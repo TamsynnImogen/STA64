@@ -19,7 +19,7 @@
 //! | `repair` | authored `enginesRepairTime`, `weaponsRepairTime`, `shieldGeneratorRepairTime`, `lifeSupportRepairTime`, `sensorsRepairTime` seconds per system hit point before runtime modifiers; `repairFacility`, `repairHardpoint`, `repairSide`, `canShipyardRepair` (metadata only; no effective defaults) |
 //! | `sounds` | the unit voice keys of [`crate::VoiceTopic`] (`eventSelect`, `eventMove`, `eventAttack`, ... and the Fleet Operations combat variants), `ambientSound` (event and file names, resolved by the client) |
 //! | `fx` | `fireball` |
-//! | specials, mining | `maxSpecialEnergy`, `specialEnergyRate`, `miner` (`miner = 0` says not a miner even for class `freighter`: [`UnitDef::mines`]), `maxdilithium`, `miningRate`, `dilithiumTransferRate`, `resource`, `freighterName` (a mining station's free unit, `free_unit`) |
+//! | specials, mining | `maxSpecialEnergy`, `specialEnergyRate`, `miner` (`miner = 0` says not a miner even for class `freighter`: [`UnitDef::mines`]), `maxdilithium` (Armada I: `maxScrap`), `miningRate`, `dilithiumTransferRate`, `resource`, `freighterName` (a mining station's free unit, `free_unit`); the latinum freighter and destroyed-cost keys: `crate::freight` |
 
 use sta_core::{Fixed, TICK_HZ};
 use sta_odf::Odf;
@@ -502,6 +502,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     }
     d.mining_rate = r.fixed("miningRate");
     d.transfer_rate = r.fixed("dilithiumTransferRate");
+    crate::freight::read_unit(&mut d, odf, &mut r, profile);
     d.resource = r.text("resource").map(|t| resource_id(&t));
     // A mining station's free unit (`freighterName`; the engine's default "Unknown" is none).
     d.free_unit = r

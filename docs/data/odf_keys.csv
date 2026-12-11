@@ -51,7 +51,7 @@ affectsAI,0,0,1,0,bool,If 0 the cap does not limit AI players,no,,
 aftShieldPos,0,0,0,1,list,"Rectangle x y w h for the aft facing graphic, in UI units from the graphic origin",no,,
 aftShieldStrength,0,0,0,1,float,Maximum shield capacity of the aft facing (0 or omitted = automatic share),yes,,
 aieffecttime,0,0,0,0,,,yes,,
-AIFreightersPerMoon,0,1,1,0,int,Number of freighters the AI assigns per resource object for mining; works with freighterSize,no,,
+AIFreightersPerMoon,x,x,x,0,int,Number of freighters the AI assigns per resource object for mining; works with freighterSize,no,Read by the Fleet Operations hooks and never used: the computer player's freighter cap is the RTS_CFG value.,A1;A2;FO
 aiName,1,1,1,0,string,"Selects the AI process the object runs; case sensitive, required for commandable craft",partial,Only used to tag trader and scavenger AI roles.,
 aiName#,1,1,0,0,string,,no,,
 AISpecialWeaponRange,0,?,0,0,float,"Distance at which ship AI starts using special weapons, default 750",no,,
@@ -155,6 +155,7 @@ beneficialBuildInvert,0,0,4,0,bool,Inverts beneficialBuild rules so they forbid 
 beneficialBuildRadius,0,0,1,0,float,Radius within which beneficialBuild objects count; AI builds only there,no,,
 betweenPlayerSpace,0,1,1,0,int,Vertical spacing between player entries,no,,
 betweenTabSpace,0,1,1,0,int,Spacing between tab buttons,no,,
+biomatterconversionrate,x,0,0,0,,,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1
 biomatterCost,0,1,1,0,float,Build cost in the biomatter/supply resource; negative values pay into the pool,yes,,
 biomatterTransferRate,0,1,1,0,float,Biomatter per second moved from a freighter to the station; 0 hides the order,yes,,
 bitsPerSample,1,1,x,0,int,Bits per sample of the primary sound buffer,parsed,"Read into the audio settings; not applied to playback yet. No effect under Fleet Operations, whose sound system ignores it.",FO
@@ -291,7 +292,7 @@ cfg_USER_FORMATION_RALLY_WAIT_TIME,0,1,0,0,float,"AI tuning constant, hardcoded 
 chainDamageModifier,1,1,1,0,float,Extra damage added per successive target hit in the chain,yes,,
 chainRadius,1,1,1,0,float,Search radius around the previous hit target for choosing the next chain target,yes,,
 chargeDelay,0,1,0,0,float,Seconds before the supporting ships fire in the multi-unit weapon,yes,,
-checkValidResourceInterval,0,x,x,0,float,Undocumented interval for re-checking the validity of the mined resource,no,,A2;FO
+checkValidResourceInterval,x,x,x,0,float,Undocumented interval for re-checking the validity of the mined resource,no,,A1;A2;FO
 ciadan,0,0,1,0,3 numbers,,no,,
 cityTextureName,0,1,1,0,string,City texture name for planets of this faction; empty for none,yes,,
 civilianPopulationModifier,0,1,0,0,float,Scales the global civilian growth rate for this planet,yes,,
@@ -314,7 +315,7 @@ collectiveconnectionsCost,0,0,0,1,int,Cost in the added collective-connections p
 collectiveXP,0,0,0,1,bool,Opts a faction into the pooled per-player XP system,no,,
 collectiveXPModifier,0,0,0,1,float,Scale applied to the pooled next-rank threshold (default 1),no,,
 collisionRadius,1,1,1,0,float,Collision radius; replaces the model's bounding-sphere radius when positive,yes,,
-colonists,0,1,0,0,int,,no,,
+colonists,x,x,x,0,int,,no,,A1;A2;FO
 COLONY_SHIP,0,1,0,0,bool,Commands-config relay: Shows the Colonize command,yes,,
 color,1,1,1,0,rgb;float-array,Tint applied to the shockwave texture,yes,"The shockwave ring's tint; absent: the engine's default (read from the executable, static).",
 colorActive,1,1,1,0,rgb;float-array,Colour of buttons in the active state,yes,,
@@ -418,11 +419,11 @@ deltaRadius,0,1,0,0,float,Step between search circles when scanning from min to 
 deployedMsg,x,x,x,0,string,,no,,A1;A2;FO
 Description,0,0,1,1,string,Mod description shown in the mod options screen,yes,,
 dest,0,1,1,0,string,,yes,Command ODF: the flags of the object under the cursor the command takes; decides whether a command key gives the order at once.,
-destroyedBiomatterCost,0,0,1,0,float,Biomatter deducted from owner's pool when craft is lost or captured,no,,
-destroyedCrewCost,0,0,1,0,int,Crew deducted from owner's pool when craft is lost or captured,no,,
-destroyedDilithiumCost,0,0,1,0,float,Dilithium deducted from owner's pool when craft is lost or captured,no,,
-destroyedLatinumCost,0,0,1,0,float,Latinum deducted from owner's pool when craft is lost or captured,no,,
-destroyedMetalCost,0,0,1,0,float,Metal deducted from owner's pool when craft is lost or captured,no,,
+destroyedBiomatterCost,x,x,1,0,float,Biomatter deducted from owner's pool when craft is lost or captured,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
+destroyedCrewCost,x,x,1,0,int,Crew deducted from owner's pool when craft is lost or captured,partial,Fleet Operations: crew the owner loses when the unit is destroyed (unscaled); a negative value refunds. Capture and decommission not established.,A1;A2
+destroyedDilithiumCost,x,x,1,0,float,Dilithium deducted from owner's pool when craft is lost or captured,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
+destroyedLatinumCost,x,x,1,0,float,Latinum deducted from owner's pool when craft is lost or captured,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
+destroyedMetalCost,x,x,1,0,float,Metal deducted from owner's pool when craft is lost or captured,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
 destroyFootprint,0,0,1,0,bool,Stations only: whether footprint is cleared on destruction,yes,,
 destroyMeWithResearchStation,0,0,1,0,bool,Whether a pod craft dies with its research station,yes,,
 destructionProbability,0,0,1,0,float,"Chance that ordnance damage applies; without ordnance, chance of outright kill",yes,,
@@ -436,7 +437,7 @@ dialogWinRect,0,1,1,0,rect,Position and size of the log's dialog window,no,,
 diedMsg,x,x,x,0,string,,no,,A1;A2;FO
 dilithiumCollectedData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
 dilithiumCollectedLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
-dilithiumConversionRate,0,1,0,0,float,Ratio applied to gathered dilithium when it is converted to biomatter,no,,
+dilithiumConversionRate,x,1,0,0,float,Ratio applied to gathered dilithium when it is converted to biomatter,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1
 dilithiumCost,1,1,1,0,float,Build cost in the dilithium resource; negative values pay into the pool,yes,,
 dilithiumHeaderRect,0,1,1,0,rect,Economy tab: dilithium column header area,no,,
 dilithiumPurchasedData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
@@ -484,12 +485,12 @@ disableWeaponsTime,0,0,1,0,float;multirow,Seconds the target weapons subsystem s
 disbandTime,0,1,0,0,float,Seconds allowed to gather before fusion is cancelled,no,,
 displayKey,0,1,1,0,string,Localised string key for the faction name shown in the interface,yes,,
 displayName,1,0,0,0,string,,yes,,
-displayTrade,0,1,1,0,int,,no,,
+displayTrade,x,1,1,0,int,,no,Armada II family trade button exchange-rate label (not yet).,A1
 distanceBelowGrid,1,1,1,0,float,Depth below the map plane when moved below the combat area,yes,,
 distanceFactor,1,1,1,0,float,Meters per map unit for the 3D sound environment,parsed,Read into the audio settings; not applied to playback yet.,
-dockingBuffer,1,0,0,0,float,,no,,
+dockingBuffer,1,x,x,0,float,,no,Armada I dock and repair queue point offset along the node axis (not yet). No effect in the Armada II family.,A2;FO
 dockingHardpoint,0,1,0,0,string,Model hardpoint where freighters dock and mining-station units appear,partial,Used for the dock point; a missing node falls back to a fixed interim distance.,
-dockingSpeedFactor,1,0,0,0,float,,parsed,Read into the unit's stats; no system uses it yet.,
+dockingSpeedFactor,1,x,x,0,float,,parsed,"Armada I docking move speed factor; read into the unit's stats, not applied yet. No effect in the Armada II family.",A2;FO
 dominion,1,1,1,0,3 numbers,,no,,
 dominionraceicon,0,0,1,0,string,,no,,
 dominionraceiconh,0,0,1,0,string,,no,,
@@ -599,7 +600,7 @@ explosionShieldHit,0,0,1,0,string;explosion-odf,Explosion ODF shown when the sho
 explosionSizeFactor,0,0,1,0,float,Scales radius to give the impact explosion size,no,,
 explosionSprite,1,x,1,0,string;sprite,Sprite for the detonation,no,Has effect in Fleet Operations (beam impact effect of every ordnance); none in Armada II. Not read yet.,A2
 explosionSpriteRadius,1,x,x,0,float,Radius scale for the explosion sprite,no,,A2;FO
-explosionUnitsPerLatinum,0,1,1,0,float,Extra explosion radius per carried latinum unit on destruction,no,,
+explosionUnitsPerLatinum,x,1,1,0,float,Extra explosion radius per carried latinum unit on destruction,yes,"Armada II family freighters: dying with latinum aboard, the self-destruct explosion over load x value (engine default when absent). Roots also tests it for a marker value that sends a human player's stopped freighter back to mining.",A1
 explSound,1,1,1,0,string,Sound file played when the explosion fires (short filename limit),yes,,
 extractionInterval,0,x,x,0,float,Seconds between hull drain ticks,no,"Until #1709 STA64 drained the extraction beam once per this interval. No game reads it, so the beam now drains every tick: the same total, with a spark every tick. The original interval is not traced.",A2;FO
 extraWeapon,0,0,1,0,string;weapon-odf,Weapon ODF that the target may be given temporarily by the hit,yes,,
@@ -668,7 +669,7 @@ forwardShieldPos,0,0,0,1,list,"Rectangle x y w h for the forward facing graphic,
 forwardShieldStrength,0,0,0,1,float,Maximum shield capacity of the forward facing (0 or omitted = automatic share),yes,,
 frameDelay,x,x,x,0,float,,no,,A1;A2;FO
 freighterName,1,1,1,0,string,Object spawned alongside the station that auto-mines the nearest resource,yes,,
-freighterSize,0,0,1,0,int,AI-only size weight of a freighter against the per-moon freighter allowance,no,,
+freighterSize,x,x,1,0,int,AI-only size weight of a freighter against the per-moon freighter allowance,no,Fleet Operations computer-player freighter cap weight; left to the AI package.,A1;A2
 frequency,x,x,x,0,float,Crest count per radius; non-functional,no,,A1;A2;FO
 frigateOrdnance,0,1,0,0,string,Ordnance used for the main unit's charged shot,no,,
 frontBackInertia,1,1,1,0,float,Hover physics: forward/backward inertia; higher overshoots and turns sluggishly,yes,,
@@ -720,8 +721,8 @@ healthRepair,1,0,0,0,int,,no,,
 heatSignature,1,1,0,0,float,,no,,
 hidden,1,1,1,0,bool,"Makes the object untargetable, unselectable and invisible outside the editor",yes,,
 hideContents,1,1,1,0,bool,Hides contents of the nebula,yes,,
-hisPilots,1,1,0,0,int,,no,,
-hisScrap,1,1,0,0,int,,no,,
+hisPilots,x,x,x,0,int,,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO
+hisScrap,x,x,x,0,int,,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO
 hitChance,1,1,1,0,float;pair-array,Hit probability 0..1 with optional per-ordnance overrides,yes,,
 hitChanceMod,0,0,1,0,int,,no,,
 hitCloaked,0,0,1,0,enum,"Whether cloaked targets are skipped, allowed even if unrevealed, or exclusively hit",yes,,
@@ -821,7 +822,7 @@ invalidAsTarget,0,0,1,0,bool,Ignored by default; ordered attackers fire only onc
 invincible,0,0,1,0,bool,Can be fired at but takes no damage,no,,
 is_starbase,1,1,1,0,bool,Creates a footprint buffer after construction and a placement ghost,yes,,
 is_station,0,1,0,0,int,,no,,
-isBuy,0,1,1,0,int,,no,,
+isBuy,x,1,1,0,int,,no,Armada II family trade button label shows the inverse rate (not yet); buy or sell comes from the command.,A1
 isColonizable,0,1,0,0,bool,Whether the planet can be colonised; false hides the colonize command,yes,,
 isHero,1,1,1,0,bool,"Marks a hero craft: no commission entry, longer death sequence",yes,,
 isInfinite,0,1,1,0,bool,Resource never depletes; changes the resource bar tooltip,yes,,
@@ -843,11 +844,11 @@ klingonRaceIcon,0,1,0,0,string,,no,,
 klingonRaceIconH,0,1,0,0,string,,no,,
 label,1,1,1,0,string,Overrides editor name; used to refer to hero ships from scripts,no,,
 large_shield_bar,0,0,0,1,sprite,Sprite required for ammunition capacity bar mode,no,,
-latinum_spray_emitter,0,1,1,0,sprite,Emitter sprite entry for the latinum spray,no,,
-latinum_spray_hardpoint,0,1,0,0,string,Model hardpoint where the latinum spray emerges,no,,
+latinum_spray_emitter,x,1,1,0,sprite,Emitter sprite entry for the latinum spray,no,"Armada II family freighter latinum spray emitter (render, not yet).",A1
+latinum_spray_hardpoint,x,1,0,0,string,Model hardpoint where the latinum spray emerges,no,"Armada II family freighter latinum spray node (render, not yet).",A1
 latinumCollectedData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
 latinumCollectedLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
-latinumConversionRate,0,1,0,0,float,Ratio applied to gathered latinum when it is converted to biomatter,no,,
+latinumConversionRate,x,1,0,0,float,Ratio applied to gathered latinum when it is converted to biomatter,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1
 latinumCost,0,1,1,0,float,Build cost in the latinum/tritanium resource; negative values pay into the pool,yes,,
 latinumcostmodifier,0,0,0,0,,,yes,,
 latinumEarnedData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
@@ -934,7 +935,7 @@ maxCap,0,0,1,0,int,Maximum total cap value of this fleet cap,yes,,
 maxCiviliansKilled,0,1,0,0,int,"Upper limit of colonists killed on a planet hit, scaled by a random 0-1 factor",yes,,
 maxCrewGain,0,1,1,0,int,Crew cap increase from this object,yes,,
 maxCrewMembersKilled,0,1,0,0,int,"Upper limit of crew killed on a planet hit, scaled by a random 0-1 factor",yes,,
-maxDilithium,0,1,1,0,float,Dilithium carrying capacity,yes,,
+maxDilithium,x,1,1,0,float,Dilithium carrying capacity,yes,Armada II family freighter hold; Armada I reads maxScrap instead.,A1
 maxExtraTargets,0,0,1,0,int,Extra randomly chosen targets beyond baseTargets,yes,,
 maxExtraWeapons,0,1,1,0,int,Cap on extra weapons the craft may take over or carry,yes,,
 maxforwardspeed,0,0,0,0,,,yes,,
@@ -956,7 +957,7 @@ maxRoll,1,1,1,0,float,Hover physics: maximum roll while turning; must be nonzero
 maxRotationSpeed,1,1,1,0,float,Maximum rotation speed about vertical axis; 0 disables rotation,yes,,
 maxScale,1,1,1,0,float,Largest size of the effect model; sets final effect radius,yes,,
 maxScaleFactor,1,1,1,0,float,Maximum stretch factor reached at the centre,yes,,
-maxScrap,1,0,0,0,int,,no,,
+maxScrap,1,x,x,0,int,,yes,Armada I freighter hold (the engine default when absent). No effect in the Armada II family.,A2;FO
 maxSeparation,1,0,0,0,int,,no,,
 maxshield,0,0,0,0,,,yes,,
 maxShields,0,1,1,0,float,Shield hitpoints at construction (planets: cap once a shield upgrade is researched),yes,,
@@ -975,9 +976,9 @@ menuTitle,0,1,1,1,string,In-game title of a map editor menu (child config files)
 menuView,0,0,0,1,string,Named Refit backdrop scene for the campaign or mission; mission wins,no,,
 metalCollectedData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
 metalCollectedLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
-metalConversionRate,0,1,0,0,float,Ratio applied to gathered metal when it is converted to biomatter,no,,
+metalConversionRate,x,1,0,0,float,Ratio applied to gathered metal when it is converted to biomatter,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1
 metalCost,0,1,1,0,float,Build cost in the metal/Connections resource; negative values pay into the pool,yes,,
-metalcostcost,0,0,1,0,int,,no,,
+metalcostcost,x,x,x,0,int,,no,,A1;A2;FO
 metalHeaderRect,0,1,0,0,rect,Economy tab: metal column header area,no,,
 metalPurchasedData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
 metalPurchasedLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
@@ -1032,8 +1033,8 @@ muzzleFlashColor,0,0,0,1,rgb,Three 0-1 colour multipliers for the muzzle flash,n
 muzzleFlashDuration,0,0,0,1,float,"Lifetime of the muzzle flash in seconds, default 0.12",no,,
 muzzleFlashSize,0,0,0,1,float,"Particle size of the muzzle flash in scene units, default 8",no,,
 muzzleFlashSprite,0,0,0,1,sprite,Registered sprite id drawn at the firing hardpoint on each shot; empty disables,no,,
-myPilots,1,1,0,0,int,,no,,
-myScrap,1,1,0,0,int,,no,,
+myPilots,x,x,x,0,int,,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO
+myScrap,x,x,x,0,int,,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO
 name,1,1,1,1,string,Identifier of the faction used by code and scripts; relays the race key,yes,,
 nameLabel,0,1,1,0,rect,Area of the first player's name in the debriefing,no,,
 nation,1,1,0,0,string,,no,,
@@ -1148,7 +1149,7 @@ photonTorpedoValueDisplayMode,0,0,0,1,enum,"Value format for photon torpedo: per
 photonTorpedoVerboseTooltip,0,0,0,1,string,Custom verbose tooltip text for the photon torpedo row,yes,,
 physics,0,1,1,0,string,,no,,
 physicsFile,1,1,1,0,string,"Physics ODF governing movement, repulsion and collision",yes,,
-pilotHold,1,0,0,0,int,,no,,
+pilotHold,x,x,x,0,int,,no,,A1;A2;FO
 pink,1,1,0,0,3 numbers,,no,,
 pitchAlpha,0,1,1,0,float,Smooth physics: pitch acceleration and deceleration,no,,
 pitchAlphaFractionAtRest,0,1,1,0,float,Smooth physics: pitch acceleration while at rest,no,Has effect: pitch acceleration at rest in Armada II and Fleet Operations. Not read yet.,
@@ -1373,7 +1374,7 @@ scorchtexture#,0,0,0,0,,,yes,,
 scorchTextureX,0,0,0,?,string;array,"Legacy damage decal texture, converted to automatic entries",no,,
 scout,1,1,1,0,bool,AI uses it as a scout that explores the map,yes,,
 scrapCost,1,1,0,0,int,,yes,,
-scrapHold,1,0,0,0,int,,no,,
+scrapHold,x,x,x,0,int,,no,,A1;A2;FO
 scrapValue,1,1,0,0,int,,yes,,
 Screenshot,0,0,1,0,string,Preview image file for the mod options screen,parsed,Read from the mod manifest into a typed value; nothing shows it yet.,
 SCROLL_DOWN_BUTTON_DOWN,0,1,1,0,string,"Scrollbar down arrow bitmap, pressed",no,,
@@ -1559,7 +1560,7 @@ SPECIES_MINE,x,1,1,0,bool,Commands-config relay: species mine flag; command file
 speed_change_period_divisor,1,1,1,0,float,Divisor for the light-change step,no,,
 speed_change_range,1,1,1,0,float,Added to the minimum to give the maximum light-change rate,no,,
 speedEffectRange,1,1,1,0,float,Distance from centre at which entering craft begin to accelerate,yes,,
-speedFractionCarryingLatinum,0,1,1,0,float,Speed multiplier while hauling latinum,no,,
+speedFractionCarryingLatinum,x,1,1,0,float,Speed multiplier while hauling latinum,partial,"Armada II family freighters carrying latinum: speed cap interpolated by the load fraction (engine default when absent). Warp is scaled by the same factor (interim, not measured).",A1
 speedModifier,1,1,1,0,float,Multiplier on the owner's impulse speed; not applied during combat,partial,"Applied to the chant and the speed boost in Armada II and Fleet Operations. Until #1709 the chant also applied it in Armada I, which never reads it, so it is ignored there. The original applies the chant value to hover-controlled craft only (not modelled yet).",
 spinRate,0,1,0,0,vector,Spin applied to affected craft per axis,no,,
 spl_lvelocAngleCoeff,1,0,0,0,float,,no,,

@@ -714,6 +714,8 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             if profile != Profile::Native || keys.iter().any(|key| odf.raw(key).is_some()) {
                 def.freight_transfer = Some(rates.map(|rate| rate.unwrap_or(Fixed::ZERO)));
             }
+            let mut reader = Reader { odf, file: &file, warnings: &mut warnings };
+            def.freight_conversion = crate::freight::conversion(&mut reader, profile, &def.class.0);
         }
         def.station_mining = crate::orbital_income::resolve_station(&file, odf, &def.class.0, def.free_unit.is_some(), &model, &mut warnings);
         if profile == Profile::Sta2Classic && def.class.0 == "freighter" && def.mines() {

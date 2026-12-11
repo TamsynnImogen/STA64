@@ -1431,6 +1431,26 @@ impl Sim {
         }
     }
 
+    /// An Armada II family freighter that explodes with latinum aboard: its self-destruct
+    /// explosion over `radius` (load times `explosionUnitsPerLatinum`) in place of the usual one
+    /// (read from the executable, static). `false`: no blast (no self-destruct explosion rule, or
+    /// no radius), and the craft's own explosion rules stay as they are.
+    pub(crate) fn queue_latinum_blast(&mut self, db: &ContentDb, id: EntityId, radius: Fixed) -> bool {
+        let Some(craft) = self.units.get(id) else { return false };
+        if radius <= Fixed::ZERO || db.unit(craft.def).and_then(|d| d.self_destruct_blast).is_none() {
+            return false;
+        }
+        self.specials.a2.blasts.push(Blast {
+            source: craft.id,
+            def: craft.def,
+            weapon: ContentKey::NONE,
+            at: craft.pos,
+            radius,
+            reached: Fixed::ZERO,
+        });
+        true
+    }
+
     fn queue_self_destruct_blast(&mut self, db: &ContentDb, effect: Effect) {
         let Some(A2Effect::SelfDestruct(radius)) = db.weapon(effect.weapon).and_then(|w| w.a2_special).map(|s| s.effect) else { return };
         let Some(caster) = self.units.get(effect.target) else { return };

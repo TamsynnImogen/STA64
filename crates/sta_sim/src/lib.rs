@@ -546,6 +546,10 @@ impl Sim {
                 eligible.sort();
                 eligible.dedup();
                 if eligible.is_empty() { return false; }
+                if !stand_down {
+                    self.resume_mining_on_stop(&mut eligible);
+                    if eligible.is_empty() { return true; }
+                }
                 for &id in &eligible {
                     self.recrew.cancel(id, self.clock);
                 }
@@ -722,7 +726,11 @@ impl Sim {
         // warp decisions: a cap that leaves no room above impulse blocks warp (#1102).
         let nebulae = self.nebula_contents();
         self.hold_nebula_sensors(&nebulae);
-        let speed_caps = if nebulae.is_empty() { Vec::new() } else { self.nebula_speed_caps(&nebulae) };
+        let mut speed_caps = if nebulae.is_empty() { Vec::new() } else { self.nebula_speed_caps(&nebulae) };
+        // Armada II family freighters carrying latinum (`speedFractionCarryingLatinum`).
+        if let Some(db) = self.content.as_deref() {
+            self.economy.merge_latinum_speed_caps(db, &self.units, &mut speed_caps);
+        }
         let hidden = if nebulae.is_empty() { Vec::new() } else { self.nebula_hidden(&nebulae) };
         // #1483: before the approach, so a new attack order steers this tick.
         self.step_computer_engage(&hidden);

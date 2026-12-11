@@ -287,7 +287,12 @@ impl Sim {
 
     fn despawn_as(&mut self, id: EntityId, by: Option<EntityId>, cause: Removal) -> bool {
         if cause == Removal::Exploded {
-            self.release_self_destruct(id);
+            // A freighter with latinum aboard explodes over its load's radius instead (Armada II
+            // family, read from the executable, static).
+            if !self.queue_latinum_explosion(id) {
+                self.release_self_destruct(id);
+            }
+            self.charge_destroyed_cost(id);
             if let Some(killer) = by {
                 self.credit_rank_kill(id, killer);
             }
@@ -300,6 +305,26 @@ impl Sim {
             self.refresh_ship_upgrades();
         }
         removed
+    }
+
+    fn queue_latinum_explosion(&mut self, id: EntityId) -> bool {
+        let Some(db) = self.content.clone() else { return false };
+        self.economy.latinum_blast_radius(&db, &self.units, id)
+            .is_some_and(|radius| self.queue_latinum_blast(&db, id, radius))
+    }
+
+    /// Fleet Operations `destroyed*Cost`: the owner pays when its craft or station is destroyed
+    /// (the hooks' destroy routine, static). Whether a capture or a decommission pays is not
+    /// established; neither does here.
+    fn charge_destroyed_cost(&mut self, id: EntityId) {
+        let Some(db) = self.content.clone() else { return };
+        let Some(u) = self.units.get(id).filter(|u| {
+            matches!(u.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) && u.owner.is_player()
+        }) else { return };
+        if let Some(cost) = db.unit(u.def).and_then(|d| d.destroyed_cost) {
+            let owner = u.owner;
+            self.economy.charge_destroyed(owner, &cost);
+        }
     }
 
     /// [`Sim::despawn`] without the [`SimEvent::Destroyed`]: a start helper

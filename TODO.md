@@ -1968,6 +1968,18 @@ FO total: 396 of 474 key names in its `gui_*.cfg` files and hook reads are not m
 - [ ] `[A1 A2]` Advisor lines from other teams: the `Global` flag decides who hears an event; STA64's voice layer plays only the local player's own lines, so `Global` is parsed but has nothing to gate yet.
 - [ ] `[A1 A2]` `audio.odf`: apply `distanceFactor`, `dopplerFactor`, `rolloffFactor` and `minimumDistance3D` to positional sounds (only the maximum distance is applied).
 
+### Mining and economy keys (#NNNN, read from the executables and hooks, static)
+
+- [ ] `[A2 FO]` Computer-player freighter cap: the engines cap only computer-player freighters per resource by the `RTS_CFG.h` value `cfgFREIGHTERS_PER_MOON`, counting every team's live freighters on that resource; the FO hooks weight each by `freighterSize` (0: not counted). STA64's AI uses a fixed cap of its own miners. Left to the AI package (#916); `AIFreightersPerMoon` has no effect anywhere.
+- [ ] `[A2]` Trade button label: a command with `displayTrade` shows the exchange rate of dilithium or metal as a whole percentage number on its button (`isBuy`: the inverse rate); other resources show zero.
+- [ ] `[A2]` Dock node: unload queue at the station's `dockingHardpoint` (mining stations default to a fixed node name, starbases to their `buildHardpoint`), at the model root when the node is missing; replaces the fixed interim dock distance and the launch fallback.
+- [ ] `[A1]` Dock point: `dockingBuffer` moves the mining dock point and the shipyard repair queue point out along the node's axis (each class has its own engine default); `dockingSpeedFactor` scales docking and spline moves.
+- [ ] `[A2]` Latinum spray: with both `latinum_spray_emitter` and `latinum_spray_hardpoint` set and the node present, an emitter at the node whose strength is the latinum load over the capacity.
+- [ ] `[FO]` Destroyed-unit cost scaling: the hooks scale the resource part by the unit cost modifier and, for a computer player, by its difficulty handicap and the cost slider; STA64 applies neither (nor to build costs). Bench: whether a capture or a decommission pays the cost.
+- [ ] `[A2]` Latinum freighter speed: the engine caps one speed field; STA64 scales warp by the same factor (interim). Bench: speed at a full latinum hold and the explosion size against the load.
+- [ ] `[FO]` Roots back-to-work marker. Bench: a human player's stopped marked freighter goes back to mining at once.
+- [ ] `[A1]` A freighter whose `maxScrap` is zero takes STA64's fixed hold fallback, not an empty hold.
+
 ## Done recently
 
 - [x] Map-confinement geometry prerequisite (SIM-22 stage 1): checked Fixed boundary volumes, strict edge comparisons, asymmetric upper projection and inspect-only reporting pass five focused tests, including a 405-point containment/idempotence grid. This is a pure shared helper; entity state, movement enforcement, profile/ODF defaults, save/replay integration and Lua ForceOntoMap remain unfinished. No new in-game test applies until that integration is delivered.
