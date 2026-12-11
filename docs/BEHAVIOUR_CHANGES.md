@@ -13,6 +13,13 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
+## PR (#1773): panel group tint read from the install's button ODF
+
+Evidence grade: read from data (the `colorNormal`, `colorMouseOver`, `colorPressed` keys of the shared button ODF); that the engine tints by their ratios is read from the executable, static.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| hover and pressed tint of the button panel group | Sta2Classic stock HUD | fixed per-channel factors in code, measured at one window size | per-channel ratios of the shared button ODF's `colorMouseOver` and `colorPressed` to `colorNormal`; no tint when the install's ODF lacks the trio | clean-room (ADR 0003): no game-file values in code; the original reads them from the ODF |
 ## PR #1788: HUD name colours, status tiers and tooltip delays follow each game
 
 Evidence grade for every row: read from the executable and the hook DLLs, static (Armada I, stock

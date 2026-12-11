@@ -12,4 +12,4 @@ Scene: formation Seed=3
 3. Run 2 ticks
 4. Run until tick 165
 5. Run 30 ticks
-6. Expect digest at tick 195 is "b947e770d3b7c4e1"
+6. Expect digest at tick 195 is "08ef4828918dcc10"

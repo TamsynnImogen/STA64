@@ -1946,6 +1946,10 @@ mod button_panel {
     fn only_the_armada_ii_looks_group_buttons_carry_the_display_space_tint() {
         for (profile, want) in [(UiProfile::Armada2, true), (UiProfile::FleetOps, false)] {
             let mut app = app_with_content_and_config(content(), placed_config(4.0 / 3.0), profile);
+            assert_eq!(app.world_mut().query_filtered::<(), With<crate::ui::gui_sprites::DisplayTint>>().iter(app.world()).count(), 0, "no button ODF mounted: no tint");
+            let mut state = app.world_mut().resource_mut::<StockState>();
+            state.native.button_tint = Some(crate::ui::gui_sprites::DisplayTint { hovered: [1.5, 0.5, 2.0], pressed: [2.0, 2.0, 1.0] });
+            state.layout = None;
             app.update();
             let tinted = app.world_mut().query_filtered::<&crate::ui::gui_sprites::DisplayTint, With<PanelButton>>().iter(app.world()).count();
             let buttons = app.world_mut().query::<&PanelButton>().iter(app.world()).count();
@@ -1954,8 +1958,6 @@ mod button_panel {
             let others = app.world_mut().query_filtered::<(), (With<crate::ui::gui_sprites::DisplayTint>, Without<PanelButton>)>().iter(app.world()).count();
             assert_eq!(others, 0, "no other button carries it");
         }
-        let t = buttons::GROUP_TINT;
-        assert!(t.hovered.iter().chain(&t.pressed).all(|v| *v > 0.0));
     }
 
     #[test]

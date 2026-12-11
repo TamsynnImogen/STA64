@@ -314,11 +314,10 @@ to match run "<scenario>"`, `Expect mark "fire.start obj=shooter" by tick 90`,
   `fx_moon`). Real content needs no aliases. The runner's content also has
   the cloakers of `sta_sim::specials::fixture` (`fx_cloaker`,
   `fx_cloaker_frail`, `fx_cloaker_loud`; table in that file), and craft
-  carrying real physics ODF values for the movement scenarios (SIM-15):
-  `fx_a2_scout` and `fx_a2_battle` (stock `sscoutphys`, `sbattphys`),
-  `fx_fo_escort`, `fx_fo_cruiser` and `fx_fo_battle` (FO 4.0
-  `smooth_physics_150`, `_100`, `_60`), and `fx_fo_rig`, a construction
-  ship with invented physics values (`construction-fo`).
+  carrying invented physics values for the movement scenarios (SIM-15):
+  `fx_move_swift` and `fx_move_heavy` (Classic profile), `fx_move_light`,
+  `fx_move_medium` and `fx_move_massive` (Fleet Operations 4 profile), and
+  `fx_fo_rig`, a construction ship (`construction-fo`).
 - **Profile.** A scene's `Profile=` (`STA2Classic`, `FO4`, ...; or the
   `Scene:` override) runs the content under that profile, which picks the
   sim's rules, the movement model among them. The `move-*` scenarios use it.

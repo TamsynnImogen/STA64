@@ -799,7 +799,8 @@ pub(super) fn refresh(
         a1::action::spawn(&mut commands, body, &layout, &theme, strings.as_deref(), action.as_deref(), a1_networked);
     }
     if !a1 && replaced {
-        buttons::spawn(&mut commands, body, &layout, &theme, more.0, profile.as_deref() == Some(&UiProfile::Armada2),
+        buttons::spawn(&mut commands, body, &layout, &theme, more.0,
+            (profile.as_deref() == Some(&UiProfile::Armada2)).then_some(state.native.button_tint).flatten(),
             feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4));
         // #1073: the cinematic window, when the mounted layout declares one (nothing otherwise).
         window::spawn_a2(&mut commands, body, &layout, action.as_deref());
