@@ -1,4 +1,4 @@
-# PR #NNNN: Fleet caps follow the Dominion War hook only
+# PR #1797: Fleet caps follow the Dominion War hook only
 
 Evidence grade for every row: read from the executable, static (the Dominion War hook's cap-file reader and build
 check; no reader in the Armada engines or the Fleet Operations 4.0 and Roots hooks). Not measured in the running game.

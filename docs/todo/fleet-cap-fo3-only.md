@@ -1,4 +1,4 @@
-# Fleet caps follow the Dominion War hook only (PR #NNNN)
+# Fleet caps follow the Dominion War hook only (PR #1797)
 
 ## Follow-ups
 
