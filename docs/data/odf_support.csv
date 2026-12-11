@@ -903,6 +903,7 @@ speakonattack,no,,A1
 special,yes,
 specialenergycost,yes,
 specialenergydelay,yes,
+specialenergydisplaymode,yes,Fleet Operations profiles: the info bar's special-energy text (percentage; now / max; or ready / empty / seconds until full). No effect in Armada I or stock Armada II (no reader in their executables): ignored on purpose there.,A1;A2
 specialenergydrainrate,yes,
 specialenergyiconcolor,yes,
 specialenergylossrate,yes,

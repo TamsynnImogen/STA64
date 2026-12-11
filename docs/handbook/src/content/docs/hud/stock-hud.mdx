@@ -12,6 +12,7 @@ sources:
   - crates/sta64/src/ui/cursor.rs
   - crates/sta64/src/ui/hud/stock/commands.rs
   - crates/sta64/src/ui/hud/stock/orders.rs
+  - crates/sta64/src/ui/hud/stock/infobar.rs
   - docs/STOCK_HUD_CFG.md
   - docs/STOCK_HUD_CFG_AUDIT.md
   - docs/GUI_BUTTON_SPRITES.md
@@ -110,6 +111,27 @@ can choose a stretched fit in the settings (`hud_layout`: `centred` or
 it is a candidate like any other. This follows ADR 0008, whose status is
 *proposed* (H1 to H3 are in use). A layout file that anchors groups of panels
 (H5) is only proposed and is not read today.
+
+### Info bar: special-energy text
+
+The info bar shows the unit under the pointer. Its special-energy value is a
+percentage, except in the Fleet Operations profiles, where the unit's ODF can
+choose another form with `specialEnergyDisplayMode` (default 0):
+
+| value | text |
+|---|---|
+| 0 (or any other value) | percentage of the unit's maximum |
+| 1 | current / maximum, each rounded to a whole number (halves to even) |
+| 2 | the install's localized "ready" string at exactly `maxSpecialEnergy` (taken as a whole number), its "empty" string at zero, otherwise the seconds until full, `(maxSpecialEnergy − current) / specialEnergyRate`, with one decimal and an `s` |
+
+Only the text changes; the bar and its colour stay as they are. Armada I and
+stock Armada II have no reader for the key and keep the percentage. If the
+install has no string for the ready or empty text, or the unit has no positive
+`specialEnergyRate`, mode 2 shows the percentage instead.
+
+```ini title="ship ODF"
+specialEnergyDisplayMode = 2
+```
 
 ### Sprites
 
