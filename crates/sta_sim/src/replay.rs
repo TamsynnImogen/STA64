@@ -71,8 +71,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// Format 20 records the Armada I multiplayer diplomacy mode.
 /// Format 21 records games with Armada I's shared exploration grid.
 /// Format 22 integrates the seeded service order for freighters arriving on the same tick.
+/// Format 23 (#1717) changes the smooth flight model's turn limits and Fleet Operations braking for
+/// the Armada II family; the content digest does not move for Sta2Classic, so the format is what
+/// refuses an older recording that would diverge: format 22 is refused, not migrated.
 /// Earlier parity formats still decode and retain their recorded digest checks.
-pub const FORMAT_VERSION: u16 = 22;
+pub const FORMAT_VERSION: u16 = 23;
 const PRE_FAIR_MINING_FORMAT: u16 = 21;
 pub(crate) const PRE_A1_SCOUT_FORMAT: u16 = 20;
 const PRE_A1_DIPLOMACY_FORMAT: u16 = 19;

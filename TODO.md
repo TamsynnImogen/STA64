@@ -405,6 +405,8 @@ Run with `--mod "STA2 Classic Mod" --map a2_borg01` and a couple of FO4 maps.
 - [ ] Smooth physics: `combatPhysicsFile` as the second parameter set (dogfight maneuvers, Borg spin).
 - [ ] ODF inventory: docs-only reclassification of the physics group (Armada I servo keys, leftover keys of older engines, special-weapon and mine keys filed under physics) in `odf_support.csv`.
 - [ ] Fleet Operations: the hooks' forward/back speed servo (requested speed never negative); not implemented.
+- [ ] Smooth physics: the speed-zero brake of the by-distance branch (nothing ahead to cover) also fires on an intermediate leg whose chase point lies abeam or behind the craft inside its turning circle, braking at the FO brake acceleration there; the original's own servo for that case is not ported (see the line above).
+- [ ] Replays: the content digest carries only switches that are on, so a rule change for a profile whose digest does not move (e.g. Sta2Classic movement) is only caught by `replay::FORMAT_VERSION`; bump it with the change (done for #1717's follow-up, 23). No sim-rules version of its own exists.
 - [ ] `production::deploy_reach` still blends `turnOmegaFractionAtRest` as the native model reads it; re-check for the smooth profiles, where the fraction has no effect below impulse speed.
 - [ ] Borg lattice groups (`basic_borg_alpha`): lit or self-illuminated? (your call from the game)
 - [ ] Star Trek: Legacy LOD (type 11) and effect (type 2) nodes; M3D 1.93 layout

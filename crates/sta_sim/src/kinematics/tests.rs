@@ -73,7 +73,7 @@ fn fly(u: &mut Unit, legs: &[Vec3], max: u32) -> (Option<u32>, Fixed) {
     let mut slowest = u.stats.max_speed;
     let mut moving = false;
     for t in 0..max {
-        step(Model::Smooth, u, Leg { queued: &queue, a1: None, turn_speed: None });
+        step(Model::Smooth, u, Leg { queued: &queue, a1: None, turn_speed: None, impulse: None });
         if u.target.is_none() && !queue.is_empty() {
             u.target = Some(queue.remove(0));
         }
@@ -167,7 +167,7 @@ fn at_rest_fractions_change_nothing_at_or_below_impulse() {
             for speed in [0.0, 45.0, 90.0] {
                 let mut u = craft(stats, NORTH);
                 u.speed = f(speed);
-                let lim = smooth::limits(&u, None);
+                let lim = smooth::limits(&u, None, None);
                 assert_eq!(lim.omega, lim.omega_full, "{profile:?} f {rest} at {speed}");
                 assert!((lim.omega.to_f32() - 22.5).abs() < 1e-3, "{profile:?}: {}", lim.omega.to_f32());
                 assert_eq!(lim.alpha, stats.turn_alpha * lim.omega_full, "{profile:?} f {rest} at {speed}");
@@ -192,16 +192,94 @@ fn at_rest_fractions_raise_turn_rates_above_impulse() {
         let stats = MoveStats { turn_at_rest: f(0.2), turn_alpha_at_rest: f(0.5), ..heavy_craft() };
         let mut u = craft(stats, NORTH);
         u.speed = f(180.0);
-        let lim = smooth::limits(&u, None);
+        let lim = smooth::limits(&u, None, None);
         assert!((lim.omega.to_f32() - 1.8 * 22.5).abs() < 1e-3, "{profile:?}: {}", lim.omega.to_f32());
         assert!((lim.alpha.to_f32() - 1.5 * 22.5).abs() < 1e-3, "{profile:?}: {}", lim.alpha.to_f32());
         u.speed = f(90.0);
-        let warp = smooth::limits(&u, Some(f(180.0)));
+        let warp = smooth::limits(&u, Some(f(180.0)), None);
         assert_eq!((warp.omega, warp.alpha), (lim.omega, lim.alpha));
         let one = MoveStats { turn_at_rest: Fixed::ONE, turn_alpha_at_rest: Fixed::ONE, ..stats };
-        let lim = smooth::limits(&craft(one, NORTH), Some(f(180.0)));
+        let lim = smooth::limits(&craft(one, NORTH), Some(f(180.0)), None);
         assert_eq!(lim.omega, lim.omega_full);
     }
+}
+
+/// A craft slowing under a temporary cap (the unit's `max_speed` lowered for the tick) measures
+/// its speed against its own impulse speed, passed in [`Leg::impulse`]: it keeps the limits
+/// it has at impulse speed instead of the raised ones of a craft above a lower impulse.
+#[test]
+fn turn_limits_measure_speed_against_the_units_own_impulse() {
+    let stats = MoveStats { turn_at_rest: f(0.2), turn_alpha_at_rest: f(0.5), ..heavy_craft() };
+    let own = stats.max_speed;
+    let at_impulse = {
+        let mut u = craft(stats, NORTH);
+        u.speed = own;
+        smooth::limits(&u, None, None)
+    };
+    let mut capped = craft(MoveStats { max_speed: own / Fixed::from_int(2), ..stats }, NORTH);
+    capped.speed = own;
+    let naive = smooth::limits(&capped, None, None);
+    assert!(naive.omega > at_impulse.omega, "the cap alone raised nothing");
+    let kept = smooth::limits(&capped, None, Some(own));
+    assert_eq!((kept.omega, kept.alpha), (at_impulse.omega, at_impulse.alpha));
+    // Through a step: the turn rate one tick later is the impulse one.
+    let (mut a, mut b) = (capped.clone(), capped);
+    for (u, impulse) in [(&mut a, None), (&mut b, Some(own))] {
+        u.target = Some(v(2000, 0, 0));
+        step(Model::Smooth, u, Leg { impulse, ..Leg::default() });
+    }
+    assert!(a.omega.abs() > b.omega.abs(), "{} vs {}", a.omega.to_f32(), b.omega.to_f32());
+}
+
+/// The warp step runs at impulse speed but passes the warp speed into the turn limits: a craft
+/// at warp turns faster than the same craft at impulse.
+#[test]
+fn steer_at_passes_the_warp_speed_into_the_turn_limits() {
+    let stats = MoveStats { turn_at_rest: f(0.2), turn_alpha_at_rest: f(0.5), ..heavy_craft() };
+    let mut omegas = Vec::new();
+    for v_now in [stats.max_speed, stats.max_speed * Fixed::from_int(2)] {
+        let mut u = craft(stats, NORTH);
+        u.speed = stats.max_speed;
+        u.target = Some(v(2000, 0, 0));
+        steer_at(Model::Smooth, &mut u, Leg::default(), v_now, Fixed::ZERO);
+        omegas.push(u.omega);
+    }
+    assert!(omegas[1].abs() > omegas[0].abs(), "{:?}", omegas.iter().map(|o| o.to_f32()).collect::<Vec<_>>());
+}
+
+/// With the speed asked for zero and nothing ahead to cover (`d == 0`: the last point lies
+/// behind the nose, close), the speed controller brakes at `backwardAccel` times the forward
+/// acceleration under `brake_accel`, and at the forward acceleration elsewhere.
+#[test]
+fn zero_distance_brake_uses_the_brake_acceleration() {
+    let drop = |stats: MoveStats| {
+        let mut u = craft(stats, NORTH);
+        u.speed = stats.max_speed;
+        u.target = Some(v(0, 0, -40));
+        step(Model::Smooth, &mut u, Leg::default());
+        (stats.max_speed - u.speed).to_f32() * 30.0
+    };
+    let stock = drop(light_craft());
+    let fo = drop(MoveStats { backward_accel: f(BACKWARD), ..light_craft() });
+    assert!((stock - 32.5).abs() < 1.0, "{stock}");
+    assert!((fo - 260.0).abs() < 4.0, "{fo}");
+}
+
+/// Slowing to a speed above zero (the chase speed over a leg) uses the forward acceleration
+/// also where `brake_accel` is on: only a brake to a stop is the faster one.
+#[test]
+fn slowing_to_a_nonzero_speed_keeps_the_forward_acceleration() {
+    let drop = |stats: MoveStats| {
+        let mut u = craft(MoveStats { max_speed: stats.max_speed / Fixed::from_int(2), ..stats }, NORTH);
+        u.speed = stats.max_speed;
+        u.target = Some(v(0, 0, 3000));
+        step(Model::Smooth, &mut u, Leg::default());
+        (stats.max_speed - u.speed).to_f32() * 30.0
+    };
+    let stock = drop(light_craft());
+    let fo = drop(MoveStats { backward_accel: f(BACKWARD), ..light_craft() });
+    assert!((stock - 32.5).abs() < 1.0, "{stock}");
+    assert!((fo - stock).abs() < 1e-2, "{fo} vs {stock}");
 }
 
 /// The native model (Native, and Armada I until its own model has its parameters) keeps its
@@ -468,7 +546,7 @@ fn smooth_trajectory_golden() {
             let mut queue: Vec<Vec3> = legs[1..].to_vec();
             u.target = Some(legs[0]);
             for _ in 0..1500 {
-                step(Model::Smooth, &mut u, Leg { queued: &queue, a1: None, turn_speed: None });
+                step(Model::Smooth, &mut u, Leg { queued: &queue, a1: None, turn_speed: None, impulse: None });
                 if u.target.is_none() && !queue.is_empty() {
                     u.target = Some(queue.remove(0));
                 }
