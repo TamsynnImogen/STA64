@@ -76,8 +76,10 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// refuses an older recording that would diverge: format 22 is refused, not migrated.
 /// Format 24 (#1724; 23 is #1721's) runs the cloaking core rules per game (#1724): most leave the
 /// content digest unchanged, so earlier recordings with a cloak are refused, not replayed into a desync.
+/// Format 25 (#1727) flies Armada II engine Borg craft by their own control: earlier recordings
+/// with Borg craft would desync, so format 24 is refused, not replayed.
 /// Earlier parity formats still decode and retain their recorded digest checks.
-pub const FORMAT_VERSION: u16 = 24;
+pub const FORMAT_VERSION: u16 = 25;
 const PRE_FAIR_MINING_FORMAT: u16 = 21;
 pub(crate) const PRE_A1_SCOUT_FORMAT: u16 = 20;
 const PRE_A1_DIPLOMACY_FORMAT: u16 = 19;

@@ -70,6 +70,12 @@
 //! little faster than the game's. Heights move as in the native model (the
 //! game pitches; we have no pitch).
 //!
+//! **Borg** (Armada II's "borg" control, [`borg`]). Not a profile model: under
+//! [`Model::Smooth`], a unit whose physics file names the Borg control flies
+//! [`borg::step`] instead (velocity servo independent of the facing, the
+//! nearest side leading, the Borg spin law). Hover-control units fly smooth
+//! (interim: no hover model yet).
+//!
 //! Units with no target brake to rest under every model.
 
 use sta_content::Profile;
@@ -79,6 +85,7 @@ use crate::{Sim, Unit};
 
 mod placement;
 pub mod a1;
+pub(crate) mod borg;
 
 /// The movement model a profile flies by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -317,7 +324,14 @@ pub(crate) fn warp_shape(db: Option<&sta_content::ContentDb>, u: &Unit) -> bool 
 /// the at-rest fractions as the original's do: read from the executable, static).
 fn steer_at(model: Model, u: &mut Unit, leg: Leg, v: Fixed, shift: Fixed) {
     let dt = dt();
-    let (from, heading, goal) = (u.pos, u.heading, u.target);
+    // A Borg craft travels toward its goal (the engine's warp moves it along the velocity it
+    // asks for, at its chase point), else along its velocity; not along its nose.
+    let heading = match u.target {
+        Some(t) if borg::params(u).is_some() && (t.x != u.pos.x || t.z != u.pos.z) =>
+            crate::world::unit_heading((t.x - u.pos.x, t.z - u.pos.z)),
+        _ => borg::travel_dir(u),
+    };
+    let (from, goal) = (u.pos, u.target);
     u.speed = u.speed.min(u.stats.max_speed);
     step(model, u, Leg { turn_speed: Some(v), ..leg });
     let ds = v * dt + shift;
@@ -329,6 +343,7 @@ fn steer_at(model: Model, u: &mut Unit, leg: Leg, v: Fixed, shift: Fixed) {
         }
     }
     u.speed = v;
+    borg::carry(u, heading);
 }
 
 /// The leaving side of a warp under `warp_shape`, for this tick: a craft still faster than its
@@ -389,7 +404,7 @@ pub(crate) fn step_shaped(model: Model, u: &mut Unit, leg: Leg, plan: Option<Pla
         Some(IN_WARP) => steer_at(model, u, leg, vw, Fixed::ZERO),
         _ => {
             let shift = leave_step(warp, u, now, radius, false);
-            let heading = u.heading;
+            let heading = borg::travel_dir(u);
             let plan = Plan { warp: false, warp_out: false, ..plan.unwrap_or_default() };
             step_planned(model, u, leg, plan);
             u.pos.x = u.pos.x + heading.0 * shift;
@@ -407,7 +422,9 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
         // The planner allows entry within a heading tolerance. Set the exact
         // course at impulse before accelerating so the straight warp leg does
         // not drift away from its aim and repeatedly drop out to correct it.
+        let borg = borg::params(u).is_some();
         if model == Model::Smooth
+            && !borg
             && u.speed <= u.stats.max_speed
             && let Some(target) = u.target
         {
@@ -416,7 +433,15 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
         u.speed = approach(u.speed, warp, warp * warp_rate() * dt);
         u.omega = Fixed::ZERO;
         let flat = u.target.map(|t| flat_distance(u.pos, t));
-        advance(u, dt);
+        if borg {
+            // A Borg craft warps along its velocity, toward its goal, whatever its facing.
+            let dir = u.target.map_or_else(|| borg::travel_dir(u), |t| crate::world::unit_heading((t.x - u.pos.x, t.z - u.pos.z)));
+            u.pos.x = u.pos.x + dir.0 * u.speed * dt;
+            u.pos.z = u.pos.z + dir.1 * u.speed * dt;
+            borg::carry(u, dir);
+        } else {
+            advance(u, dt);
+        }
         if let Some(t) = u.target {
             match (model, flat) {
                 (Model::Smooth, Some(flat)) => climb_line(u, t, u.speed * dt, flat, dt),
@@ -430,7 +455,14 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
         // Dropping out of warp: straight on, down to the cap.
         u.speed = approach(u.speed, cap, warp.max(u.speed) * warp_rate() * dt);
         u.omega = Fixed::ZERO;
-        advance(u, dt);
+        let dir = borg::travel_dir(u);
+        if borg::params(u).is_some() {
+            u.pos.x = u.pos.x + dir.0 * u.speed * dt;
+            u.pos.z = u.pos.z + dir.1 * u.speed * dt;
+            borg::carry(u, dir);
+        } else {
+            advance(u, dt);
+        }
         return;
     }
     if u.target.is_none()
@@ -458,6 +490,8 @@ fn face(model: Model, u: &mut Unit, p: Vec3, dt: Fixed) {
     };
     let err = atan2(cross, dot);
     match model {
+        // The Borg control has no facing servo: it brakes and keeps its last facing goal.
+        Model::Smooth if let Some(b) = borg::params(u).copied() => borg::step(u, &b, Leg::default()),
         Model::Smooth => smooth::face(u, err, dt),
         Model::Native | Model::A1 => {
             let st = u.stats;
@@ -507,10 +541,16 @@ fn drifts(db: Option<&sta_content::ContentDb>, u: &Unit) -> bool {
 /// drifting craft too (the caller applies it to this step's result).
 pub(crate) fn coast(u: &mut Unit) {
     let hz = Fixed::from_int(TICK_HZ as i32);
+    // A Borg craft drifts along its velocity.
+    let dir = borg::travel_dir(u);
     u.speed = u.speed.min(u.stats.max_speed);
-    u.pos.x = u.pos.x + u.heading.0 * u.speed / hz;
-    u.pos.z = u.pos.z + u.heading.1 * u.speed / hz;
+    u.pos.x = u.pos.x + dir.0 * u.speed / hz;
+    u.pos.z = u.pos.z + dir.1 * u.speed / hz;
     u.speed = u.speed - u.speed * DRIFT_DECAY / hz;
+    borg::carry(u, dir);
+    // The engine's drift makes the current facing the one wanted (read from the executable,
+    // static).
+    borg::hold_facing(u);
 }
 
 impl Sim {
@@ -573,9 +613,10 @@ impl Sim {
                 } else {
                     Fixed::ZERO
                 };
+                let dir = borg::travel_dir(u);
                 coast(u);
-                u.pos.x = u.pos.x + u.heading.0 * shift;
-                u.pos.z = u.pos.z + u.heading.1 * shift;
+                u.pos.x = u.pos.x + dir.0 * shift;
+                u.pos.z = u.pos.z + dir.1 * shift;
                 crate::avoid::finish_motion(&mut self.confinement, u, previous, db, obstacles, &self.economy);
                 continue;
             }
@@ -698,7 +739,10 @@ impl Sim {
 pub fn step(model: Model, u: &mut Unit, leg: Leg) {
     match model {
         Model::Native => native::step(u),
-        Model::Smooth => smooth::step(u, leg),
+        Model::Smooth => match borg::params(u).copied() {
+            Some(b) => borg::step(u, &b, leg),
+            None => smooth::step(u, leg),
+        },
         Model::A1 => match leg.a1 {
             Some(p) => a1::step(u, p, leg.queued, None, None),
             None => native::step(u),

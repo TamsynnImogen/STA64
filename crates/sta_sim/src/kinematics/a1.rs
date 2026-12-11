@@ -524,20 +524,12 @@ fn integrate(u: &mut Unit, p: &A1Params, cmd: &Cmd, dt: Fixed, speed_limit: Opti
                 Some(err) if v >= b.too_slow_to_turn => err,
                 _ => Fixed::ZERO,
             };
-            let k = b.rotation_stiffness.max(Fixed::ZERO);
-            let scale = b.rotation_acceleration * b.max_rotation_speed;
-            if scale > Fixed::ZERO {
-                let want = k * err - Fixed::from_int(2) * k.sqrt() * u.omega;
-                let share = clamp(
-                    (want + b.rotation_acceleration * u.omega) / scale,
-                    -Fixed::ONE,
-                    Fixed::ONE,
-                );
-                let accel = share * scale - b.rotation_acceleration * u.omega;
-                let max = Fixed::from_f64(MAX_TURN_RATE);
-                u.omega = clamp(u.omega + accel * dt, -max, max);
-            } else {
-                u.omega = Fixed::ZERO;
+            match super::borg::spin_accel(err, u.omega, b.rotation_stiffness, b.rotation_acceleration, b.max_rotation_speed) {
+                Some(accel) => {
+                    let max = Fixed::from_f64(MAX_TURN_RATE);
+                    u.omega = clamp(u.omega + accel * dt, -max, max);
+                }
+                None => u.omega = Fixed::ZERO,
             }
         }
     }

@@ -224,6 +224,8 @@ pub struct Entity {
     /// Current turn rate, radians per second; positive turns from +X toward +Z.
     pub omega: Fixed,
     pub(crate) a1_flight: Option<crate::kinematics::a1::flight::Flight>,
+    /// The Armada II engine's Borg control state ([`crate::kinematics::borg`]).
+    pub(crate) borg: Option<crate::kinematics::borg::State>,
     /// Where it is moving to.
     pub target: Option<Vec3>,
     /// Copied from the definition at spawn, so movement never looks it up.
@@ -269,6 +271,7 @@ impl Entity {
             speed: Fixed::ZERO,
             omega: Fixed::ZERO,
             a1_flight: None,
+            borg: None,
             target: None,
             stats,
             hull: [Fixed::ZERO; 2],
@@ -382,6 +385,9 @@ impl Entity {
         }
         if let Some(flight) = self.a1_flight {
             flight.hash_into(h);
+        }
+        if let Some(borg) = self.borg {
+            borg.hash_into(h);
         }
         match self.target {
             Some(t) => {

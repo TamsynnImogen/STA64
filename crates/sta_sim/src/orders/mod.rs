@@ -867,7 +867,7 @@ impl Sim {
                 && to_goal >= approach::warp_lead(vw, vi, radius) && !gravity.suppresses(u.pos, radius) && self.warp_gates_pass(u, caps);
             // Armada II gates the start on 0.9 of impulse speed; Armada I's
             // throttle factor applies at once.
-            let up_to_speed = keyed || u.speed > Fixed::from_f64(0.9) * vi;
+            let up_to_speed = keyed || approach::up_to_warp_speed(u);
             let still_braking = phase == Some(approach::WARP_OUT) && (u.speed > vi || self.approach_warp.ramp(id).is_some());
             let warp = if was { can } else { can && to_goal > too_close && up_to_speed && !still_braking };
             let mut plan = Plan { warp, ..Plan::default() };
