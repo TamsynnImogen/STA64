@@ -7,3 +7,5 @@ purpose = "Scale factor for the minimap sprite"
 
 [support]
 status = "yes"
+note = "Footprint size in minimap texels; craft 2, stations 3, anything else 1 without the key. A value of zero or less draws nothing. Nebulae, asteroid fields and planets (Armada II engine): only the key's presence counts, the width comes from the model sphere (nebula, planet) or fieldRadius (field). Also the minimum size of a mapIcon."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "derived", Roots = "exe" }

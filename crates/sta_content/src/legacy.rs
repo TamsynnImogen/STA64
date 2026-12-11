@@ -69,6 +69,7 @@ impl Legacy {
         // Sorted and de-duplicated, so the same names give the same database.
         let wanted: BTreeMap<String, &str> = names.into_iter().map(|n| (stem(n), n)).collect();
         let mut builder = ContentDb::builder();
+        let mut defs = Vec::new();
         for (key, given) in wanted {
             let Some(odf) = self.odf(vfs, &key) else { continue };
             let model = odf.str("basename").map(str::trim).filter(|b| !b.is_empty()).unwrap_or(given.trim()).to_owned();
@@ -83,6 +84,11 @@ impl Legacy {
             def.special_energy_max = energy("maxSpecialEnergy");
             def.special_energy_rate = energy("specialEnergyRate");
             def.raw = odf;
+            defs.push(def);
+        }
+        // The minimap's footprint sphere, as the full loader attaches it.
+        crate::model_sphere::attach(vfs, defs.iter_mut());
+        for def in defs {
             builder = builder.unit(def);
         }
         builder.build().expect("legacy definitions have unique names and no references")

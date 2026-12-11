@@ -39,6 +39,7 @@ pub mod layered;
 pub mod index;
 pub mod json5;
 pub mod legacy;
+pub mod model_sphere;
 pub mod profile;
 pub mod planet;
 pub mod race;

@@ -7,3 +7,5 @@ purpose = "Minimap sprite scaling with map size; visible through fog but not shr
 
 [support]
 status = "yes"
+note = "Drawn into the minimap's map picture: the sprite's texture read at the picture's own texels under a soft ellipse (Armada I: a halving cross), overlaps OR-ed. A resolved sprite replaces the icon and dot. Redrawn only when such objects are created or destroyed."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "derived", Roots = "exe" }

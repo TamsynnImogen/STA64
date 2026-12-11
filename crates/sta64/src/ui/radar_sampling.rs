@@ -1,10 +1,11 @@
-//! RGB sampling of a cropped minimap sprite before it is added to the map picture.
+//! Bilinear RGB sampling of a picture, for the minimap's tests (the map picture itself reads its
+//! sprite texels unfiltered).
 
 use bevy::prelude::Vec2;
 
 /// Sample tightly packed RGBA8 with bilinear filtering. UVs address the full image,
 /// with texel centres at `(i + 0.5) / size`; outside UVs clamp to the edge texel.
-/// Alpha is ignored because the minimap picture adds source RGB directly.
+/// Alpha is ignored.
 pub(super) fn sample_rgb(rgba: &[u8], width: usize, height: usize, uv: Vec2) -> [u8; 3] {
     assert!(width > 0 && height > 0);
     assert_eq!(rgba.len(), width * height * 4);
