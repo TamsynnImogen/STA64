@@ -1,4 +1,4 @@
-# PR #0: Keys with no effect in a game are ignored there (re-audit must-stops)
+# PR #1798: Keys with no effect in a game are ignored there (re-audit must-stops)
 
 Evidence grade for every row: read from the executables and hooks, static (each game's key
 strings and readers; "no such key" means the game has no string for it). Dormant in shipped data:

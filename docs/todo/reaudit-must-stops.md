@@ -1,4 +1,4 @@
-# Keys with no effect in a game are ignored there (re-audit must-stops, #0)
+# Keys with no effect in a game are ignored there (re-audit must-stops, #1798)
 
 ## Follow-ups
 
