@@ -204,7 +204,7 @@ buildArrowUpRect,0,1,1,0,rect,Build tab scrollbar: up arrow area,no,,
 BUILDER_FACILITY,0,1,1,0,bool,Commands-config relay: Shows the Build Options button for structures,yes,,
 BUILDER_SHIP,0,1,1,0,bool,Commands-config relay: Shows the Build Options button; rally point for non-SHIP,yes,,
 buildHardpoint,1,1,1,1,string,Model hardpoint units spawn from when built,yes,,
-buildItem#,1,1,1,0,string;array,Second-level map editor menu entries pointing to child config files,yes,,
+buildItem#,1,1,1,0,string;array,Second-level map editor menu entries pointing to child config files,yes,Each engine reads a fixed number of items from index 0 (Armada I fewer than stock Armada II; the Fleet Operations hooks more); later items are ignored in that profile. Native reads any.,
 buildItem#Availability,0,0,1,0,int;flags,Conditionally hides a build button via combined flag values,yes,,
 buildItem#AvailabilityParent,0,0,1,0,int,Overrides availability by checking another build button's state,no,,
 buildItem#Code,0,1,1,0,string,Suffix used to match a build item once module choices are made,yes,,
@@ -408,7 +408,7 @@ damageVariance,1,1,1,0,float;pair-array,"Random plus/minus damage variation, wit
 dbName,1,1,1,0,string,Model used for the explosion,yes,"The fireball's model; absent: the engine's default model (read from the executable, static).",
 decloakonhit,0,0,0,0,,,yes,,
 decloakShieldDelay,x,x,1,0,float,Time before shields come back after decloaking,yes,,A1;A2
-decommissionFacility,0,1,1,0,bool,Whether the shipyard can decommission objects,yes,,
+decommissionFacility,x,1,1,0,bool,Whether the shipyard can decommission objects,yes,Armada II family: on by default for the shipyard class; the starbase class is always off. Armada I has no such key: ignored there.,A1
 decommissionValue,1,0,0,0,int,,parsed,Read into the unit's stats; no system uses it yet.,
 defaultAlertStatus,0,0,4,0,enum,"Per-craft default alert status override (0-3), -1 inherits from producer",no,,
 DefaultGameSpeed,0,0,0,1,int,Default game speed (1-6) for new profiles,parsed,Read from the mod manifest into a typed value; nothing applies it yet.,
@@ -442,7 +442,7 @@ dilithiumCost,1,1,1,0,float,Build cost in the dilithium resource; negative value
 dilithiumHeaderRect,0,1,1,0,rect,Economy tab: dilithium column header area,no,,
 dilithiumPurchasedData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
 dilithiumPurchasedLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
-dilithiumRecyclingFraction,0,1,0,0,float,Fraction of dilithium cost refunded on recycling when the craft has no explicit recycle costs,yes,,
+dilithiumRecyclingFraction,x,1,0,0,float,Fraction of dilithium cost refunded on recycling when the craft has no explicit recycle costs,yes,Armada II family yard fraction; absent or negative uses the race fraction. Armada I has no such key.,A1
 dilithiumSoldData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
 dilithiumSoldLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
 dilithiumSpentData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
@@ -982,7 +982,7 @@ metalcostcost,x,x,x,0,int,,no,,A1;A2;FO3;FO4;Roots
 metalHeaderRect,0,1,0,0,rect,Economy tab: metal column header area,no,,
 metalPurchasedData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
 metalPurchasedLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
-metalRecyclingFraction,0,1,0,0,float,Fraction of metal cost refunded on recycling when the craft has no explicit recycle costs,yes,,
+metalRecyclingFraction,x,1,0,0,float,Fraction of metal cost refunded on recycling when the craft has no explicit recycle costs,yes,Armada II family yard fraction; absent or negative uses the race fraction. Armada I has no such key.,A1
 metalSoldData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
 metalSoldLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
 metalSpentData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
@@ -1191,7 +1191,7 @@ priorityBuild,0,0,1,0,bool,"Queues this item right after the active build, bumpi
 propSpeed,0,x,x,0,float,"Unknown stock key, purpose not known; may be non-functional",no,,A2;FO3;FO4;Roots
 ptypeallowed,0,0,1,0,int,,yes,,
 purple,1,1,0,0,3 numbers,,no,,
-pushBuildItem#,0,0,1,0,string;indexed,"Objects queued automatically when the shipyard is built, in numeric order, ignoring the tech tree",yes,,
+pushBuildItem#,x,x,1,0,string;indexed,"Objects queued automatically when the shipyard is built, in numeric order, ignoring the tech tree",yes,Fleet Operations hooks only: the shipyard and starbase and research station classes queue them when construction completes. Armada I and stock Armada II do not read it.,A1;A2
 quantumTorpedoColor,0,0,0,1,rgb,RGB colour of the quantum torpedo row when healthy,no,,
 quantumTorpedoCost,0,0,0,1,int,Units of the quantum torpedo store each projectile consumes (use only one cost per weapon),yes,,
 quantumTorpedoCriticalColor,0,0,0,1,rgb,RGB colour of the quantum torpedo row at critical level,no,,
