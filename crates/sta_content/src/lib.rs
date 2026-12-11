@@ -62,7 +62,7 @@ pub use aip::{Aip, AipList, AipValue, AipVar, BuildItem};
 pub use confinement::{ConfinementInitial, ConfinementOverrides, ConfinementRules, ConfinementSpatial};
 pub use a1_physics::{A1AttitudeDynamics, A1Borg, A1Dynamics};
 pub use db::{ContentBuilder, ContentDb, DEFAULT_TECH_TREE};
-pub use def::{A1BaseOfficers, A1SpecialDef, A1SpecialKind, A2Effect, A2SpecialDef, A2Target, BuildDef, CasualtyDef, ClassLabel, ColonizePodDef, DefRef, DestroyedCost, FederationWeaponDef, FireArc, FxRefs, Hardpoint, LatinumFreighter, LaunchPoint, Lookup, MoveStats, NebulaEffects, NebulaPathing, OrdnanceCrewLoss, RepairDef, ResourceWeaponDef, SelfDestructBlast, ShieldDef, ShotFlare, ShotLight, ShotLook, ShotScale, SoundRefs, TargetMaskDef, ToHitDef, TradeGood, TradeStationDef, TransportDef, UnitDef, UnitStatsDef, VoiceEvents, VoiceTopic, WeaponBaseDef, WeaponDef, WeaponKind, WormholeTransitDef};
+pub use def::{A1BaseOfficers, A1SpecialDef, A1SpecialKind, A2Effect, A2SpecialDef, A2Target, BorgFlight, BorgLinear, BuildDef, CasualtyDef, ClassLabel, ColonizePodDef, DefRef, DestroyedCost, FederationWeaponDef, FireArc, FlightControl, FxRefs, Hardpoint, LatinumFreighter, LaunchPoint, Lookup, MoveStats, NebulaEffects, NebulaPathing, OrdnanceCrewLoss, RepairDef, ResourceWeaponDef, SelfDestructBlast, ShieldDef, ShotFlare, ShotLight, ShotLook, ShotScale, SoundRefs, TargetMaskDef, ToHitDef, TradeGood, TradeStationDef, TransportDef, UnitDef, UnitStatsDef, VoiceEvents, VoiceTopic, WeaponBaseDef, WeaponDef, WeaponKind, WormholeTransitDef};
 pub use explosion::{ChunkCfg, ExplosionDef, ExplosionTable, ShockwaveDef};
 pub use features::{Features, Profile};
 pub use formation::{BuiltIn, Formation, Formations, Slot as FormationSlot};

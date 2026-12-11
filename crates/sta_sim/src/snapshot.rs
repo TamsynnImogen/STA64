@@ -665,6 +665,8 @@ impl EntityRec {
                 too_close_for_warp: Fixed::ZERO,
                 heading_close_for_warp: Fixed::ZERO,
                 backward_accel: Fixed::ZERO,
+                control: sta_content::FlightControl::Smooth,
+                borg: None,
             },
             hull: self.hull,
             crew: None,
@@ -1334,6 +1336,8 @@ impl Sim {
                     unit.stats.too_close_for_warp = def.movement.too_close_for_warp;
                     unit.stats.heading_close_for_warp = def.movement.heading_close_for_warp;
                     unit.stats.backward_accel = def.movement.backward_accel;
+                    unit.stats.control = def.movement.control;
+                    unit.stats.borg = def.movement.borg;
                 }
             }
         }

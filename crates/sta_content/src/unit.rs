@@ -24,7 +24,7 @@
 use sta_core::{Fixed, TICK_HZ};
 use sta_odf::Odf;
 
-use crate::def::{ClassLabel, DefRef, Hardpoint, MoveStats, ShieldDef, UnitDef};
+use crate::def::{BorgFlight, BorgLinear, ClassLabel, DefRef, FlightControl, Hardpoint, MoveStats, ShieldDef, UnitDef};
 use crate::odf::{numbered, stem, words, Reader};
 use crate::Warning;
 
@@ -36,6 +36,84 @@ pub fn movement(phys: Option<&Odf>, file: &str, warnings: &mut Vec<Warning>) -> 
     let Some(ph) = phys else { return MoveStats::STATIC };
     let mut r = Reader { odf: ph, file, warnings };
     movement_from_keys(|key| r.num(key), false)
+}
+
+/// Movement under the Armada II engine (Sta2Classic, Fo3, FleetOps4, Fo4):
+/// [`movement`] plus the engine's rules for the physics file. `combat` is the
+/// ODF the physics file's `combatPhysicsFile` names, where it resolves.
+///
+/// - The file counts only with `combatSpeed > 0`; otherwise the craft gets no
+///   control and never moves (read from the executable, static).
+/// - `physics` picks the control class ([`FlightControl::of_value`]); a Borg
+///   craft's keys are read into [`BorgFlight`].
+pub(crate) fn a2_movement(phys: Option<&Odf>, combat: Option<&Odf>, file: &str, warnings: &mut Vec<Warning>) -> MoveStats {
+    let Some(ph) = phys else { return MoveStats::STATIC };
+    let mut m = movement(Some(ph), file, warnings);
+    if m.max_speed <= Fixed::ZERO {
+        return m;
+    }
+    let mut r = Reader { odf: ph, file, warnings };
+    if r.num("combatSpeed").is_none_or(|v| v <= 0.0) {
+        warnings.push(Warning::new(file, "physics file has no positive combatSpeed; the unit does not move (Armada II engine rule)"));
+        return MoveStats::STATIC;
+    }
+    m.control = FlightControl::of_value(ph.str("physics"));
+    match m.control {
+        FlightControl::Smooth => {}
+        FlightControl::Borg => m.borg = Some(borg_flight(ph, combat, file, warnings)),
+        // TODO(hover): an Armada II hover model; interim (STA64): flies smooth.
+        FlightControl::Hover => warnings.push(Warning::new(file, match ph.str("physics") {
+            Some(v) => format!("physics \"{v}\" selects the hover control, which STA64 does not have yet; the unit flies smooth (interim)"),
+            None => "physics is absent, which selects the hover control; STA64 does not have it yet and the unit flies smooth (interim)".to_owned(),
+        })),
+    }
+    m
+}
+
+/// Values for Borg keys absent from both files. The original leaves such a
+/// field undefined (its parameter set is allocated without initialising it);
+/// these are its unused initialiser's values (read from the executable,
+/// static). Interim (STA64): a defined value for an undefined one.
+const BORG_ABSENT: [(&str, f64); 6] = [
+    ("braccelControlStiffness", 10.0),
+    ("frontBackInertia", 2.0),
+    ("tooSlowToTurn", 1.0),
+    ("maxRotationSpeed", 0.25),
+    ("rotationAcceleration", 2.0),
+    ("rotationStiffness", 1.0),
+];
+
+/// A Borg craft's keys: set 0 from `phys`, set 1 from `combat` over `phys`;
+/// the spin keys from set 1. A key absent from both files takes
+/// [`BORG_ABSENT`] with a warning; negative values count as zero.
+pub(crate) fn borg_flight(phys: &Odf, combat: Option<&Odf>, file: &str, warnings: &mut Vec<Warning>) -> BorgFlight {
+    let set1: Vec<&Odf> = combat.into_iter().chain([phys]).collect();
+    // A key absent from set 1 is absent from set 0 too: warn once, on the set read last.
+    let mut read = |odfs: &[&Odf], key: &str, warn: bool| {
+        let found = odfs.iter().find_map(|odf| Reader { odf, file, warnings: &mut *warnings }.num(key));
+        let value = found.unwrap_or_else(|| {
+            let default = BORG_ABSENT.iter().find(|(k, _)| *k == key).map_or(0.0, |(_, v)| *v);
+            if warn {
+                warnings.push(Warning::new(file, format!(
+                    "Borg physics key {key} is absent; the original leaves it undefined, STA64 uses {default} (interim)"
+                )));
+            }
+            default
+        });
+        Fixed::from_f64(value.max(0.0))
+    };
+    let mut linear = |odfs: &[&Odf], warn: bool| BorgLinear {
+        braccel_control_stiffness: read(odfs, "braccelControlStiffness", warn),
+        front_back_inertia: read(odfs, "frontBackInertia", warn),
+        too_slow_to_turn: read(odfs, "tooSlowToTurn", warn),
+    };
+    let sets = [linear(&[phys], true), linear(&set1, false)];
+    BorgFlight {
+        sets,
+        max_rotation_speed: read(&set1, "maxRotationSpeed", true),
+        rotation_acceleration: read(&set1, "rotationAcceleration", true),
+        rotation_stiffness: read(&set1, "rotationStiffness", true),
+    }
 }
 
 pub(crate) fn movement_from_keys(mut num: impl FnMut(&str) -> Option<f64>, armada_one: bool) -> MoveStats {
@@ -108,7 +186,7 @@ fn resource_id(text: &str) -> u8 {
 /// Weapon and build references carry ODF names only; [`crate::odf::load_with`]
 /// drops those that are not defined and fills the arcs.
 pub fn unit_def(name: &str, odf: &Odf, phys: Option<&Odf>, warnings: &mut Vec<Warning>) -> UnitDef {
-    let mut unit = unit_def_for_profile(name, odf, phys, crate::Profile::Native, false, warnings);
+    let mut unit = unit_def_for_profile(name, odf, phys, None, crate::Profile::Native, false, warnings);
     if odf.bool("Feature_directional_shields") != Some(false) {
         directional_shields(&mut unit, odf, &format!("{}.odf", stem(name)), warnings);
     }
@@ -171,7 +249,7 @@ pub(crate) fn directional_shields(def: &mut UnitDef, odf: &Odf, file: &str, warn
     }
 }
 
-pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, profile: crate::Profile, a1_compat: bool, warnings: &mut Vec<Warning>) -> UnitDef {
+pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, combat: Option<&Odf>, profile: crate::Profile, a1_compat: bool, warnings: &mut Vec<Warning>) -> UnitDef {
     let file = format!("{}.odf", stem(name));
     let class = odf.class_label().unwrap_or("");
     let mut d = UnitDef::new(name.trim().trim_end_matches(".odf"), class);
@@ -558,7 +636,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
         d.movement = movement;
         d.a1_combat_dynamics = dynamics;
         d.a1_borg = borg;
+    } else if profile.is_armada2() {
+        d.movement = a2_movement(phys, combat, &file, warnings);
     } else {
+        // Native: STA64's own model reads no control class (`physics`).
         d.movement = movement(phys, &file, warnings);
     }
     d
@@ -701,19 +782,21 @@ turnRadius = 21
 borgPhysics = 1
 ");
         let physics = odf("impulseSpeed = 160
+combatSpeed = 160
+physics = \"smooth\"
 warpSpeed = 500
 turnRadius = 35
 frontBackInertia = 5
 maxRotationSpeed = 0.5
 ");
-        let one = unit_def_for_profile("ship", &ship, Some(&physics), crate::Profile::Sta1Classic, false, &mut Vec::new());
+        let one = unit_def_for_profile("ship", &ship, Some(&physics), None, crate::Profile::Sta1Classic, false, &mut Vec::new());
         assert_eq!(one.movement.max_speed, Fixed::from_int(80));
         assert_eq!(one.movement.warp_speed, Fixed::ZERO);
         let dynamics = one.a1_combat_dynamics.unwrap();
         assert_eq!(dynamics.turn_radius, Fixed::from_int(21));
         assert_eq!(dynamics.front_back_inertia, Fixed::from_int(5));
         assert_eq!(one.a1_borg.unwrap().max_rotation_speed, Fixed::from_f64(0.5));
-        let two = unit_def_for_profile("ship", &ship, Some(&physics), crate::Profile::Sta2Classic, false, &mut Vec::new());
+        let two = unit_def_for_profile("ship", &ship, Some(&physics), None, crate::Profile::Sta2Classic, false, &mut Vec::new());
         assert_eq!(two.movement.max_speed, Fixed::from_int(160));
         assert_eq!(two.movement.warp_speed, Fixed::from_int(500));
         assert!(two.a1_combat_dynamics.is_none() && two.a1_borg.is_none());
@@ -722,13 +805,13 @@ maxRotationSpeed = 0.5
     #[test]
     fn armada_one_ignores_the_command_palette_relay_flags() {
         let station = odf("classLabel = \"starbase\"\nfacility = 0\nhas_crew = 0\n");
-        let read = |profile| unit_def_for_profile("base", &station, None, profile, false, &mut Vec::new());
+        let read = |profile| unit_def_for_profile("base", &station, None, None, profile, false, &mut Vec::new());
         let one = read(crate::Profile::Sta1Classic);
         assert_eq!((one.facility, one.has_crew), (None, None));
         let two = read(crate::Profile::Sta2Classic);
         assert_eq!((two.facility, two.has_crew), (Some(false), Some(false)));
         // The Armada I compatibility feature reads none of them either, under any profile.
-        let compat = unit_def_for_profile("base", &station, None, crate::Profile::Sta2Classic, true, &mut Vec::new());
+        let compat = unit_def_for_profile("base", &station, None, None, crate::Profile::Sta2Classic, true, &mut Vec::new());
         assert_eq!((compat.facility, compat.has_crew), (None, None));
     }
 
@@ -738,7 +821,7 @@ maxRotationSpeed = 0.5
         let ship = |value: &str| odf(&format!("classLabel = \"craft\"\ndefaultSpecialWeaponAutonomy = {value}\n"));
         let read = |profile, value: &str| {
             let mut w = Vec::new();
-            let d = unit_def_for_profile("ship", &ship(value), None, profile, &mut w);
+            let d = unit_def_for_profile("ship", &ship(value), None, None, profile, false, &mut w);
             (d.stats.default_special_weapon_autonomy, w.len())
         };
         for profile in [FleetOps4, Fo4] {
@@ -756,7 +839,7 @@ maxRotationSpeed = 0.5
     fn armada_two_engine_freighters_name_their_weapon_for_ships() {
         let read = |class: &str, index: &str, profile| {
             let text = format!("classLabel = \"{class}\"\nweapon1 = \"mine_a\"\nweapon2 = \"mine_b\"\nweapon3 = \"drain\"\nweaponIndexForShips = {index}\n");
-            unit_def_for_profile("f", &odf(&text), None, profile, &mut Vec::new()).weapon_for_ships
+            unit_def_for_profile("f", &odf(&text), None, None, profile, false, &mut Vec::new()).weapon_for_ships
         };
         use crate::Profile::*;
         for profile in [Sta2Classic, Fo3, FleetOps4, Fo4, Native] {
@@ -833,13 +916,13 @@ maxRotationSpeed = 0.5
     #[test]
     fn expire_on_close_is_read_by_the_armada_two_family_only() {
         let gate = odf("classLabel = \"wormhole_obj\"\nexpireOnClose = 1\n");
-        let read = |profile| unit_def_for_profile("g", &gate, None, profile, &mut Vec::new()).wormhole_transit.expire_on_close;
+        let read = |profile| unit_def_for_profile("g", &gate, None, None, profile, false, &mut Vec::new()).wormhole_transit.expire_on_close;
         for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4, crate::Profile::Native] {
             assert!(read(profile), "{profile:?}");
         }
         assert!(!read(crate::Profile::Sta1Classic));
         let off = odf("classLabel = \"wormhole_obj\"\nexpireOnClose = 0\n");
-        assert!(!unit_def_for_profile("g", &off, None, crate::Profile::Sta2Classic, &mut Vec::new()).wormhole_transit.expire_on_close);
+        assert!(!unit_def_for_profile("g", &off, None, None, crate::Profile::Sta2Classic, false, &mut Vec::new()).wormhole_transit.expire_on_close);
     }
 
     /// `criticalHitPercent` has no effect in any game (Armada I reads it but the value cancels out of
@@ -851,7 +934,7 @@ maxRotationSpeed = 0.5
         let plain = odf(base);
         let with = odf(&format!("{base}criticalHitPercent = 50\n"));
         for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4, crate::Profile::Native] {
-            let read = |o: &Odf| unit_def_for_profile("u", o, None, profile, &mut Vec::new()).stats;
+            let read = |o: &Odf| unit_def_for_profile("u", o, None, None, profile, false, &mut Vec::new()).stats;
             assert_eq!(read(&plain), read(&with), "{profile:?}");
         }
     }
@@ -941,5 +1024,93 @@ maxRotationSpeed = 0.5
         assert_eq!(m.turn_alpha_at_rest, Fixed::ONE);
         assert!(!m.has_smooth_keys());
         assert!(!MoveStats::default().has_smooth_keys());
+    }
+
+    /// The Armada II engine profiles: `physics` picks the control class by a
+    /// case-insensitive prefix; absent or unknown is hover (interim: flies
+    /// smooth, with a warning). Native and Armada I read no control class.
+    /// Invented values.
+    #[test]
+    fn physics_selects_the_control_class() {
+        let file = |physics: &str| odf(&format!("impulseSpeed = 60\ncombatSpeed = 50\n{physics}"));
+        let a2 = |ph: &Odf| {
+            let mut w = Vec::new();
+            (a2_movement(Some(ph), None, "p.odf", &mut w).control, w)
+        };
+        for (text, want) in [
+            ("physics = \"smooth\"\n", FlightControl::Smooth),
+            ("physics = \"smoothie\"\n", FlightControl::Smooth),
+            ("physics = \"BORG\"\n", FlightControl::Borg),
+            ("physics = \"borgish\"\n", FlightControl::Borg),
+            ("physics = \"Hover\"\n", FlightControl::Hover),
+            ("physics = \"glide\"\n", FlightControl::Hover),
+            ("", FlightControl::Hover),
+        ] {
+            let (got, w) = a2(&file(text));
+            assert_eq!(got, want, "{text}");
+            assert_eq!(w.iter().any(|w| w.message.contains("hover")), want == FlightControl::Hover, "{text}: {w:?}");
+        }
+        let borg = file("physics = \"borg\"\n");
+        for profile in crate::Profile::ALL {
+            let ship = odf("classLabel = \"craft\"\n");
+            let d = unit_def_for_profile("ship", &ship, Some(&borg), None, profile, false, &mut Vec::new());
+            let want = if profile.is_armada2() { FlightControl::Borg } else { FlightControl::Smooth };
+            assert_eq!(d.movement.control, want, "{profile:?}");
+            assert_eq!(d.movement.borg.is_some(), profile.is_armada2(), "{profile:?}");
+        }
+    }
+
+    /// Armada II engine: a physics file counts only with `combatSpeed > 0`;
+    /// otherwise the craft never moves, whatever its `impulseSpeed`. Native
+    /// keeps moving at `impulseSpeed`. Invented values.
+    #[test]
+    fn a2_physics_file_needs_positive_combat_speed() {
+        for text in ["impulseSpeed = 60\nphysics = \"smooth\"\n", "impulseSpeed = 60\ncombatSpeed = 0\nphysics = \"smooth\"\n"] {
+            let ph = odf(text);
+            let mut w = Vec::new();
+            assert_eq!(a2_movement(Some(&ph), None, "p.odf", &mut w), MoveStats::STATIC, "{text}");
+            assert!(w.iter().any(|w| w.message.contains("combatSpeed")), "{w:?}");
+            let ship = odf("classLabel = \"craft\"\n");
+            for profile in crate::Profile::ALL {
+                let d = unit_def_for_profile("ship", &ship, Some(&ph), None, profile, false, &mut Vec::new());
+                assert_eq!(d.movement.max_speed > Fixed::ZERO, !profile.is_armada2(), "{profile:?} {text}");
+            }
+        }
+        let ok = odf("impulseSpeed = 60\ncombatSpeed = 50\nphysics = \"smooth\"\n");
+        let mut w = Vec::new();
+        let m = a2_movement(Some(&ok), None, "p.odf", &mut w);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!((m.max_speed, m.combat_speed, m.control, m.borg), (Fixed::from_int(60), Fixed::from_int(50), FlightControl::Smooth, None));
+    }
+
+    /// Borg keys: set 0 from the physics file; set 1 the combat file over the
+    /// physics file; the spin keys from set 1. Absent keys take the interim
+    /// values with one warning each. Invented values.
+    #[test]
+    fn borg_keys_read_both_sets() {
+        let n = |v: f64| Fixed::from_f64(v);
+        let ph = odf(
+            "impulseSpeed = 70\ncombatSpeed = 55\nphysics = \"borg\"\nbraccelControlStiffness = 3\nfrontBackInertia = 5\n\
+             tooSlowToTurn = 7\nmaxRotationSpeed = 0.5\nrotationAcceleration = 3\nrotationStiffness = 2\n",
+        );
+        let combat = odf("frontBackInertia = 20\nrotationStiffness = 4\n");
+        let mut w = Vec::new();
+        let b = a2_movement(Some(&ph), Some(&combat), "p.odf", &mut w).borg.unwrap();
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(b.sets[0], BorgLinear { braccel_control_stiffness: n(3.0), front_back_inertia: n(5.0), too_slow_to_turn: n(7.0) });
+        assert_eq!(b.sets[1], BorgLinear { braccel_control_stiffness: n(3.0), front_back_inertia: n(20.0), too_slow_to_turn: n(7.0) });
+        assert_eq!((b.max_rotation_speed, b.rotation_acceleration, b.rotation_stiffness), (n(0.5), n(3.0), n(4.0)));
+        // No combat file: set 1 equals set 0.
+        let alone = a2_movement(Some(&ph), None, "p.odf", &mut Vec::new()).borg.unwrap();
+        assert_eq!(alone.sets[0], alone.sets[1]);
+        assert_eq!(alone.rotation_stiffness, n(2.0));
+        // Absent keys: interim values, a warning per key.
+        let bare = odf("impulseSpeed = 70\ncombatSpeed = 55\nphysics = \"borg\"\n");
+        let mut w = Vec::new();
+        let b = a2_movement(Some(&bare), Some(&odf("tooSlowToTurn = 9\n")), "p.odf", &mut w).borg.unwrap();
+        assert_eq!(b.sets[0], BorgLinear { braccel_control_stiffness: n(10.0), front_back_inertia: n(2.0), too_slow_to_turn: n(1.0) });
+        assert_eq!(b.sets[1].too_slow_to_turn, n(9.0));
+        assert_eq!((b.max_rotation_speed, b.rotation_acceleration, b.rotation_stiffness), (n(0.25), n(2.0), n(1.0)));
+        assert_eq!(w.iter().filter(|w| w.message.contains("Borg physics key")).count(), 6, "{w:?}");
     }
 }

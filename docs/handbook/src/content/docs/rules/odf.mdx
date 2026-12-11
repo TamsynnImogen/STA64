@@ -17,6 +17,7 @@ sources:
   - crates/sta_content/src/weapon.rs
   - crates/sta_sim/src/spawn.rs
   - crates/sta_content/src/stock_special.rs
+  - crates/sta_content/src/def.rs
   - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_sim/src/context.rs
   - crates/sta_sim/src/economy/ships.rs
@@ -25,16 +26,12 @@ sources:
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/orders/missile_detonator.rs
   - crates/sta_sim/src/specials/a2_channel.rs
-
   - crates/sta_sim/src/specials/mod.rs
-  - crates/sta_content/src/weapon.rs
   - crates/sta64/src/render/turrets.rs
-
   - crates/sta64/src/render/space.rs
   - crates/sta64/src/render/asteroid_field.rs
   - crates/sta_sim/src/wormholes.rs
   - crates/sta_mission/src/api/transwarp.rs
-  - docs/data/odf_keys.csv
   - docs/data/odf_support.csv
 adr:
   - "0004 D1"
@@ -320,6 +317,41 @@ the gate's closing animation ends, as the mission call does for one gate
 (Armada II and Fleet Operations; Armada I does not read the key). A sensor
 array class with `isTranswarpGate = 1` is what the mission queries for the
 nearest transwarp gate and its exit find, in every game.
+
+### Flight control of a physics file
+
+Under the Armada II and Fleet Operations profiles a craft's `physicsFile`
+counts only when it sets a positive `combatSpeed`. Without one the craft never
+moves, whatever its `impulseSpeed`, as in the original engine.
+
+The physics file's `physics` key picks the flight control by the start of its
+value, in any case: `smooth`, `borg` or `hover`. An absent or unknown value
+means hover, not smooth.
+
+```ini title="mymod_rotor_phys.odf"
+physics = "borg"
+combatSpeed = 60
+impulseSpeed = 70
+braccelControlStiffness = 2
+frontBackInertia = 4
+tooSlowToTurn = 6
+maxRotationSpeed = 0.6
+rotationAcceleration = 2
+rotationStiffness = 1
+combatPhysicsFile = "mymod_rotor_fight.odf"
+```
+
+A Borg craft reads `braccelControlStiffness`, `frontBackInertia` and
+`tooSlowToTurn` from the physics file, and a second set of them from its
+`combatPhysicsFile` where that file sets them (other keys come from the
+physics file). The spin keys, `maxRotationSpeed`, `rotationAcceleration` and
+`rotationStiffness`, come from the combat file first in every mode. Set every
+key: the original leaves an absent one undefined, and STA64 then warns and uses
+a fixed value of its own.
+
+STA64 reads these keys today but still flies Borg and hover craft with the
+smooth model; it warns at load for hover. The Borg model is planned. The
+Armada I and native profiles do not read `physics`.
 
 ## Reference
 
