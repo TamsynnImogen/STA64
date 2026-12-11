@@ -15,4 +15,4 @@ bench run.
 | victory re-check after a lost unit or a zero-hull edit | Fo3, Fo4 | every lost unit re-checked the owner | only units that count for victory (no change to the result) | `IamGameToTheDeathCondition` is read in every hook |
 | HUD communications menu (gifts, vessel log) | Fo3, Fo4 | did not open | opens | the sim already accepted gifts and logged replacements in every FO profile |
 | craft `ShieldHit` / `ShieldHitCritical` | Fo3 | the default shield-hit model | the craft's own model by shield level, as in Fo4 and FleetOps4 (the default model stays per game) | the 3.x hook reads both keys |
-| replay format | every profile | format 26 recordings replayed | format 29; format 26 and older are refused | the rules above change Fo3 and Fo4 play where the content digest may not move |
+| replay format | every profile | format 28 recordings replayed | format 29; format 28 and older are refused | the rules above change Fo3 and Fo4 play where the content digest may not move |
