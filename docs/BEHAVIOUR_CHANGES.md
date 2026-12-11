@@ -13,7 +13,7 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
-## PR #NNNN: physics selector and Borg flight keys are read per game
+## PR #1726: physics selector and Borg flight keys are read per game
 
 Evidence grade for every row: read from the executable, static (stock Armada II;
 the Fleet Operations engines and hooks leave the routine unchanged).
