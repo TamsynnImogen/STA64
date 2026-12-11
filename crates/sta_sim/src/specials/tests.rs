@@ -338,6 +338,20 @@ fn running_out_of_energy_decloaks() {
 }
 
 #[test]
+fn the_cloak_button_is_ignored_while_a_fleet_ops_cloak_engages() {
+    for profile in sta_content::Profile::ALL {
+        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker", 2000);
+        run(&mut sim, &[special(1, c, 0)], 10);
+        let out = sim.step(&[special(1, c, 0)]);
+        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
+        assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Engaging(_))), "{profile:?}");
+        let ev = run(&mut sim, &[], 30);
+        assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}: the engage goes on");
+        assert!(!cloak_events(&ev).contains(&(1, false)), "{profile:?}");
+    }
+}
+
+#[test]
 fn a_hit_decloaks_only_when_the_data_says_so() {
     let hit = |target| SimEvent::Hit {
         target,

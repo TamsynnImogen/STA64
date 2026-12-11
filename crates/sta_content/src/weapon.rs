@@ -56,7 +56,7 @@ pub fn mining_hardpoint(db: &crate::ContentDb, unit: &crate::UnitDef, slot: usiz
 /// Weapon classes that shoot down ordnance.
 const POINT_DEFENCE: &[&str] = &["ordnancedefenseweapon", "pointdefenselaser"];
 /// The stock engines' own cloaking device classes.
-pub const STOCK_CLOAK_CLASSES: &[&str] = &["cloakingdevice", "phasecloakdevice"];
+const STOCK_CLOAK_CLASSES: &[&str] = &["cloakingdevice", "phasecloakdevice"];
 /// Every cloaking device class, the Fleet Operations hook's included.
 const CLOAK_CLASSES: &[&str] = &["cloakingdevice", "phasecloakdevice", "cloakingdeviceimp"];
 /// Seconds to engage and to disengage a cloak whose ODF sets no `effectTimer`: the engines'

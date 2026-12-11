@@ -30,8 +30,9 @@
 //! `SimEvent::CloakChanged { on: true }` comes when the unit becomes cloaked,
 //! `{ on: false }` when it stops being so (the start of disengaging). Running
 //! out of energy disengages. Special energy does not refill in any cloak
-//! state. A toggle (`Order::Special`, the cloak button) is ignored while a
-//! stock device engages or disengages; a decloak order (`Order::Cloak`) is
+//! state. A toggle (`Order::Special`, the cloak button) is ignored while any
+//! cloak engages or disengages (the Fleet Operations device, too, acts on a
+//! trigger only while off or fully cloaked); a decloak order (`Order::Cloak`) is
 //! ignored while engaging in Armada I and II and finishes the engage and
 //! starts a full disengage in the Fleet Operations profiles (all read from
 //! the executable, static). Cloaked units are not picked as targets by other
@@ -123,8 +124,6 @@ pub struct CloakDef {
     pub disable_weapons: bool,
     pub decloak_on_hit: bool,
     pub phased: bool,
-    /// One of the stock engines' own device classes (not the Fleet Operations cloak).
-    pub stock: bool,
 }
 
 /// The unit's specials in hardpoint order.
@@ -209,7 +208,6 @@ pub fn cloak_def(db: &ContentDb, u: &UnitDef) -> Option<CloakDef> {
         disable_weapons: w.disable_weapons,
         decloak_on_hit: w.decloak_on_hit,
         phased: w.class.0 == "phasecloakdevice" || w.fleet_cloak.is_some_and(|c| c.phase),
-        stock: sta_content::weapon::STOCK_CLOAK_CLASSES.contains(&w.class.0.as_str()),
     })
 }
 
@@ -454,12 +452,6 @@ impl Specials {
             true
         } else {
             match state {
-                Some(CloakState::Engaging(_)) if on.is_none() && !def.stock => {
-                    // Interim (Fleet Operations cloak class, see TODO.md): a toggle stops
-                    // the engage at once; it never became visible to the sensors as cloaked.
-                    self.cloak.remove(id);
-                    true
-                }
                 Some(CloakState::Engaging(_)) if on == Some(false) && decloak_aborts_engage(db.profile()) => {
                     // The Fleet Operations hooks' decloak finishes the engage and decloaks at
                     // once, so the full disengage time runs (read from a hook DLL, static).

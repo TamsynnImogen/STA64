@@ -29,7 +29,8 @@ from the hook DLLs, static. Native follows the stock Armada II rules here.
 | firing from a cloak | all | the ship that fired dropped its cloak (unless enhanced or an Armada I cloak special) | firing never decloaks | no engine or hook decloaks a ship because it fired |
 | decloak order while engaging | Sta1Classic, Sta2Classic, Native | stopped the engage at once | ignored; the engage goes on | the engines decloak only a fully cloaked craft |
 | decloak order while engaging | Fo3, FleetOps4, Fo4 | stopped the engage at once | the engage finishes and a full disengage starts at once | the FO hooks' decloak does this for every device |
-| cloak button while a stock device engages | all | stopped the engage at once | ignored | the device ignores a trigger while engaging |
+| cloak button while a cloak engages (stock devices and `cloakingdeviceimp`) | all | stopped the engage at once | ignored | the stock devices ignore a trigger while engaging; the FO hook's device acts on one only while off or fully cloaked (read from the hook DLLs, static) |
+| replay format | all | format 22 | format 24 (23 is taken by #1721); recordings of format 22 are refused | most of these rules leave the content digest unchanged, so an older recording with a cloak would be accepted and then desync |
 | `detectTimer` | Sta1Classic | read into the detector's duration (unused by any rule) | not read (no effect) | the engines copy and save it, never read it |
 
 ## PR #1723: weapon index for ships and bio-pulse keys follow each game's rule
