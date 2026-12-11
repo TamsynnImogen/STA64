@@ -5,21 +5,18 @@ use std::fmt::Write;
 
 use sta_assets::cfg_h::CfgH;
 use sta_content::{ContentDb, ContentKey};
+use sta_core::TeamId;
 use sta_sim::event::{Removal, SimEvent};
 use sta_sim::replay::Replay;
 use sta_sim::view::{UnitFlags, UnitView};
 use sta_sim::world::EntityKind;
 use sta_sim::{Fixed, PlayerId, WorldView};
 
+use super::scoring::{Counts, Facts, Score, Totals, Weights, score};
+
 const HISTORY_LIMIT: usize = 512;
 const SAMPLE_LIMIT: usize = 240;
 const SAMPLE_TICKS: u64 = sta_core::TICK_HZ as u64 * 30;
-// Military and colony scoring weights (read from Armada II stock data).
-const STOCK_WEIGHTS: [f64; 8] = [2000., -100., 200., 5000., -500., 500., 10000., -5000.];
-const WEIGHT_KEYS: [&str; 8] = [
-    "cfgShipsKilled", "cfgShipsLost", "cfgShipsBuilt", "cfgStationsKilled",
-    "cfgStationsLost", "cfgStationsBuilt", "cfgPlanetsColonized", "cfgPlanetsLost",
-];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tab {
@@ -63,12 +60,23 @@ struct Seat {
     name: String,
     fleet: [Tally; 2],
     classes: BTreeMap<ContentKey, Tally>,
-    delivered: [Fixed; 4],
-    balance: [Fixed; 4],
+    team: TeamId,
+    race: String,
+    /// Resources delivered to a station per slot (the log's "gathered").
+    gathered: [f32; 4],
+    /// Build costs paid when a job started per slot (INTERIM: the original's own "spent" events are
+    /// not mapped yet, see TODO.md).
+    spent: [f32; 4],
+    /// Research pods created (the science column).
+    pods: f32,
     colonized: u32,
     colonies_lost: u32,
-    peak: u32,
+    /// Highest live ship count and station count sampled.
+    peak: [u32; 2],
+    planets: u32,
+    planets_peak: u32,
     eliminated: bool,
+    winner: bool,
     samples: VecDeque<(u64, u32)>,
 }
 
@@ -92,7 +100,10 @@ pub(super) struct Report {
     pub(super) tick: u64,
     from_tick: u64,
     players: BTreeMap<PlayerId, Seat>,
-    weights: [f64; 8],
+    weights: Weights,
+    /// The seats' Score screen figures, built when the log opens (the engine builds them at dialog
+    /// start); `None` until then.
+    built: Option<BTreeMap<PlayerId, Score>>,
     history: VecDeque<Entry>,
     next_sample: u64,
     names: BTreeMap<ContentKey, String>,
@@ -108,23 +119,28 @@ fn bucket(db: &ContentDb, unit: &UnitView) -> Option<usize> {
 }
 
 impl Report {
-    pub(super) fn new(view: &WorldView, db: &ContentDb, title: String, local: PlayerId, replay: Option<&Replay>, cfg: Option<&str>) -> Self {
-        let cfg = cfg.map(CfgH::parse);
-        let weights = std::array::from_fn(|i| cfg.as_ref().and_then(|cfg| cfg.f32(WEIGHT_KEYS[i]))
-            .filter(|v| v.is_finite()).map_or(STOCK_WEIGHTS[i], f64::from));
+    pub(super) fn new(view: &WorldView, db: &ContentDb, title: String, local: PlayerId, replay: Option<&Replay>, cfg: Option<&CfgH>) -> Self {
+        let weights = cfg.map_or_else(Weights::builtin, Weights::from_cfg);
         let mut report = Self {
             title, result: None, local, tick: view.tick, from_tick: view.tick,
             players: view.players.iter().filter(|p| p.id.is_player()).map(|p| {
                 let race = replay.and_then(|r| r.players.iter().find(|s| s.id == p.id)).map(|s| s.race.as_str()).unwrap_or("");
                 let name = if race.is_empty() { format!("Player {}", p.id.0 + 1) } else { format!("Player {} · {race}", p.id.0 + 1) };
-                (p.id, Seat { name, ..Seat::default() })
+                (p.id, Seat { name, team: p.team, race: race.to_owned(), ..Seat::default() })
             }).collect(),
-            weights, history: VecDeque::new(), next_sample: view.tick,
+            weights, built: None, history: VecDeque::new(), next_sample: view.tick,
             names: BTreeMap::new(),
             resources: std::array::from_fn(|i| db.resources().name(i).to_owned()),
         };
         report.refresh(view, db, true);
         report
+    }
+
+    /// The seats' races when no replay names them.
+    pub(super) fn set_races(&mut self, races: &[(PlayerId, String)]) {
+        for (id, race) in races {
+            if let Some(seat) = self.players.get_mut(id) { seat.race.clone_from(race); }
+        }
     }
 
     fn name_def(&mut self, db: &ContentDb, key: ContentKey) {
@@ -137,8 +153,8 @@ impl Report {
         for (id, seat) in &mut self.players {
             for group in &mut seat.fleet { group.active = 0; }
             for class in seat.classes.values_mut() { class.active = 0; }
+            seat.planets = view.colonies.iter().filter(|c| view.unit(c.id).is_some_and(|u| u.owner == *id)).count() as u32;
             if let Some(p) = view.players.iter().find(|p| p.id == *id) {
-                seat.balance = std::array::from_fn(|i| p.resources.get(i).copied().unwrap_or(Fixed::ZERO));
                 seat.eliminated = p.eliminated;
             }
         }
@@ -151,8 +167,9 @@ impl Report {
             self.name_def(db, unit.def);
         }
         for seat in self.players.values_mut() {
+            for (peak, group) in seat.peak.iter_mut().zip(&seat.fleet) { *peak = (*peak).max(group.active); }
+            seat.planets_peak = seat.planets_peak.max(seat.planets);
             let strength = seat.fleet.iter().map(|g| g.active).sum();
-            seat.peak = seat.peak.max(strength);
             if sample && seat.samples.back().is_none_or(|&(tick, _)| tick != view.tick) {
                 if seat.samples.len() >= SAMPLE_LIMIT { seat.samples.pop_front(); }
                 seat.samples.push_back((view.tick, strength));
@@ -165,8 +182,8 @@ impl Report {
         if before.tick != self.tick {
             // An Instant Action save may replace the world before its first resumed tick.
             for seat in self.players.values_mut() {
-                let name = std::mem::take(&mut seat.name);
-                *seat = Seat { name, ..Seat::default() };
+                let (name, race, team) = (std::mem::take(&mut seat.name), std::mem::take(&mut seat.race), seat.team);
+                *seat = Seat { name, race, team, ..Seat::default() };
             }
             self.history.clear();
             self.from_tick = before.tick;
@@ -175,8 +192,24 @@ impl Report {
         self.tick = view.tick;
         for event in events {
             let entry = match *event {
+                SimEvent::BuildStarted { builder, what } => {
+                    // INTERIM: the cost of a job counts as spent when it starts (not measured against
+                    // the original's own spending events).
+                    let owner = view.unit(builder).or_else(|| before.unit(builder)).map(|u| u.owner);
+                    if let (Some(seat), Some(def)) = (owner.and_then(|o| self.players.get_mut(&o)), db.unit(what)) {
+                        for (spent, cost) in seat.spent.iter_mut().zip(&def.build.cost) { *spent += cost.to_f32().max(0.0); }
+                    }
+                    continue;
+                }
                 SimEvent::Built { id, .. } => {
                     let Some(unit) = view.unit(id).or_else(|| before.unit(id)) else { continue };
+                    // INTERIM: a research pod is a unit with a system upgrade (the original counts the
+                    // pods its research stations create).
+                    if db.unit(unit.def).is_some_and(|d| d.system_upgrade.is_some())
+                        && let Some(seat) = self.players.get_mut(&unit.owner)
+                    {
+                        seat.pods += 1.0;
+                    }
                     let Some(group) = bucket(db, unit) else { continue };
                     let Some(seat) = self.players.get_mut(&unit.owner) else { continue };
                     seat.fleet[group].built += 1;
@@ -202,8 +235,8 @@ impl Report {
                     Entry { tick: view.tick, owner: unit.owner, attacker, def: unit.def, kind: EntryKind::Loss }
                 }
                 SimEvent::Delivered { player, resource, amount } => {
-                    if let Some(total) = self.players.get_mut(&player).and_then(|s| s.delivered.get_mut(resource as usize)) {
-                        *total = *total + amount;
+                    if let Some(total) = self.players.get_mut(&player).and_then(|s| s.gathered.get_mut(resource as usize)) {
+                        *total += amount.to_f32();
                     }
                     continue;
                 }
@@ -242,33 +275,98 @@ impl Report {
         self.players.get(&player).into_iter().flat_map(|s| s.samples.iter().copied())
     }
 
-    fn points(&self, seat: &Seat) -> f64 {
-        let [ship, station] = seat.fleet;
-        [ship.killed, ship.lost, ship.built, station.killed, station.lost, station.built, seat.colonized, seat.colonies_lost]
-            .into_iter().zip(self.weights).map(|(count, weight)| f64::from(count) * weight).sum()
+    fn facts(seat: &Seat) -> Facts {
+        let counts = |t: &Tally| Counts { killed: t.killed, lost: t.lost, built: t.built };
+        Facts {
+            ships: counts(&seat.fleet[0]), stations: counts(&seat.fleet[1]),
+            colonized: seat.colonized, planets_lost: seat.colonies_lost,
+            gathered: seat.gathered, spent: seat.spent,
+            // Not fed yet: exchange purchases and sales, and trade profit (see TODO.md).
+            bought: [0.0; 4], sold: [0.0; 4], trade_profit: 0.0,
+            pods: seat.pods, winner: seat.winner, race: seat.race.clone(),
+        }
+    }
+
+    /// Builds the Score, Military and Economy figures as the engine does when the log dialog starts:
+    /// each seat's economy total carries over from the previous log built for its slot, which the
+    /// biomatter race's path never resets (an original bug kept on purpose, BEHAVIOUR_CHANGES.md).
+    pub(super) fn build(&mut self, totals: &mut Totals) {
+        let built = self.players.iter().map(|(&id, seat)| {
+            (id, score(&self.weights, &Self::facts(seat), totals.entry(id.0).or_default()))
+        }).collect();
+        self.built = Some(built);
+    }
+
+    fn score_of(&self, id: PlayerId, seat: &Seat) -> Score {
+        self.built.as_ref().and_then(|built| built.get(&id)).copied()
+            .unwrap_or_else(|| score(&self.weights, &Self::facts(seat), &mut 0))
+    }
+
+    /// The seats that won, from the result: the local team on a victory, the standing seats of the
+    /// other teams on a defeat, nobody when the game was abandoned. INTERIM: STA64's own derivation; the
+    /// engine asks its own winner flag per team, which is not mapped yet.
+    pub(super) fn mark_winners(&mut self, local_won: Option<bool>) {
+        let local_team = self.players.get(&self.local).map(|s| s.team);
+        for seat in self.players.values_mut() {
+            seat.winner = match local_won {
+                Some(true) => Some(seat.team) == local_team,
+                Some(false) => Some(seat.team) != local_team && !seat.eliminated,
+                None => false,
+            };
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn winner(&self, id: PlayerId) -> bool {
+        self.players.get(&id).is_some_and(|s| s.winner)
     }
 
     pub(super) fn rows(&self, tab: Tab, player: PlayerId) -> Vec<Row> {
         let row = |label: &str, detail: String| (label.to_owned(), detail);
         let name = |key| self.names.get(&key).map_or("Unit", String::as_str);
         if tab == Tab::Score {
-            let mut seats: Vec<_> = self.players.values().collect();
-            seats.sort_by(|a, b| self.points(b).total_cmp(&self.points(a)));
-            return seats.into_iter().map(|s| row(&s.name,
-                format!("{:.0} military points · {}", self.points(s), if s.eliminated { "Eliminated" } else { "Active" }))).collect();
+            return self.players.iter().map(|(&id, s)| {
+                let score = self.score_of(id, s);
+                row(&s.name, format!("{} game points · {} military · {} economy · {} science · {} total{}",
+                    score.game_points, score.military, score.economy, score.science, score.total,
+                    if s.eliminated { " · Eliminated" } else { "" }))
+            }).collect();
         }
         let Some(seat) = self.players.get(&player) else { return Vec::new(); };
         let active = |t: &Tally| format!("{} active · {} built · {} lost", t.active, t.built, t.lost);
         match tab {
             Tab::Score => unreachable!(),
-            Tab::Military => vec![
-                row("Ships", format!("{} killed · {}", seat.fleet[0].killed, active(&seat.fleet[0]))),
-                row("Stations", format!("{} destroyed · {}", seat.fleet[1].killed, active(&seat.fleet[1]))),
-                row("Colonies", format!("{} gained · {} lost", seat.colonized, seat.colonies_lost)),
-                row("Peak forces sampled", seat.peak.to_string()),
-            ],
-            Tab::Economy => self.resources.iter().enumerate()
-                .map(|(i, label)| row(label, format!("{:.0} available · {:.0} delivered", seat.balance[i].to_f32(), seat.delivered[i].to_f32()))).collect(),
+            Tab::Military => {
+                let group = |label: &str, t: &Tally, peak: u32| {
+                    let ratio = if t.lost > 0 { format!("{:.2}", f64::from(t.killed) / f64::from(t.lost)) } else { "0.00".to_owned() };
+                    row(label, format!("{} killed · {} lost · {} built · {} max · ratio {ratio}", t.killed, t.lost, t.built, peak))
+                };
+                vec![
+                    group("Ships", &seat.fleet[0], seat.peak[0]),
+                    group("Stations", &seat.fleet[1], seat.peak[1]),
+                    row("Planets", format!("{} colonized · {} lost · {} max", seat.colonized, seat.colonies_lost, seat.planets_peak)),
+                    row("Total", self.score_of(player, seat).military.to_string()),
+                ]
+            }
+            Tab::Economy => {
+                // The biomatter race's cells for the other resources, crew and trade are "-".
+                let bio = super::scoring::is_biomatter_race(&seat.race);
+                let cell = |slot: usize, extra: bool| {
+                    let whole = |v: f32| v as i32;
+                    let mut text = format!("{} gathered · {} spent", whole(seat.gathered[slot]), whole(seat.spent[slot]));
+                    if extra { text.push_str(" · 0 bought · 0 sold"); }
+                    text
+                };
+                let dash = || "-".to_owned();
+                vec![
+                    row(&self.resources[0], if bio { dash() } else { cell(0, true) }),
+                    row(&self.resources[1], if bio { dash() } else { cell(1, false) }),
+                    if bio { row(&self.resources[3], cell(3, false)) } else { row(&self.resources[2], cell(2, true)) },
+                    row("Crew", dash()),
+                    row("Trade", if bio { dash() } else { "0 profit".to_owned() }),
+                    row("Total", self.score_of(player, seat).economy.to_string()),
+                ]
+            }
             Tab::Timeline => seat.samples.iter().rev().map(|&(tick, n)| row(&clock(tick), format!("{n} ships and stations"))).collect(),
             Tab::Ships | Tab::Tally => seat.classes.iter()
                 .filter(|(_, t)| tab == Tab::Tally || t.active > 0)

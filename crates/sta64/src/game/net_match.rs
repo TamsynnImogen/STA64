@@ -249,6 +249,8 @@ pub struct NetShared {
     pub violations: BTreeMap<PlayerId, String>,
     /// The replay was written to this path when the match ended without a desync.
     pub replay_path: Option<PathBuf>,
+    /// Each seat's race key, from the match setup (a networked link keeps no replay to read them from).
+    pub races: Vec<(PlayerId, String)>,
 }
 
 impl NetShared {
@@ -525,6 +527,7 @@ pub fn link(mut nm: NetMatch, setup: &GameSetup, sim: Sim, races: &Races, contro
         stalls: 0,
         violations: BTreeMap::new(),
         replay_path: None,
+        races: setup.players.iter().map(|p| (p.id, p.race.clone())).collect(),
     };
     let game = NetGame(Arc::new(Mutex::new(shared)));
     let link = SimLink::new(Box::new(PeerSource(game.clone())), Box::new(PeerRouter(game.clone())), nm.me).with_controllers(controllers);

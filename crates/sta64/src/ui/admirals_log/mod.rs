@@ -2,11 +2,12 @@
 //! match's views and events, without adding gameplay state or commands.
 
 mod report;
+mod scoring;
 #[cfg(test)]
 mod tests;
 
 use bevy::prelude::*;
-use sta_content::{ContentDb, Profile};
+use sta_content::ContentDb;
 use sta_sim::{PlayerId, SimEvent, WorldView};
 
 use crate::app::{AppState, GameSet};
@@ -16,8 +17,12 @@ use crate::ui::theme::{ButtonClicked, Theme, disabled_button, kit_button, kit_te
 use report::{Report, Tab};
 
 const PAGE_ROWS: usize = 8;
-// Armada II loads Admiral’s Log scoring weights from this file (read from stock data).
-const SCORING_CONFIG: &str = "ADLOG_CFG.h";
+/// The rules file the Armada II family parses for the scoring weights; its own includes bring in the
+/// scoring header (read from the executable, static, and from data).
+const RULES_CONFIG: &str = "RTS_CFG.h";
+/// The campaign whose missions end without the log (the original skips the log after a tutorial: read
+/// from the executable, static; the id is STA64's campaign table slot name, a lookup name used in code only).
+const TUTORIAL_CAMPAIGN: &str = "tutorials";
 
 #[derive(Component, Clone, Copy)]
 pub(crate) enum OpenLog {
@@ -31,6 +36,8 @@ pub(crate) struct AdmiralsLog {
     last: Option<Report>,
     last_campaign: bool,
     dialog: Option<Dialog>,
+    /// Each seat slot's economy total from the last log built, kept for the life of the process.
+    economy_totals: scoring::Totals,
 }
 
 struct Dialog {
@@ -55,10 +62,11 @@ impl AdmiralsLog {
 
     fn open(&mut self, source: OpenLog) {
         let report = match source {
-            OpenLog::Current => &self.current,
-            OpenLog::Last => &self.last,
+            OpenLog::Current => &mut self.current,
+            OpenLog::Last => &mut self.last,
         };
         if let Some(report) = report {
+            report.build(&mut self.economy_totals);
             self.dialog = Some(Dialog { source, tab: Tab::Score, seat: report.local, page: 0, status: None });
         }
     }
@@ -85,15 +93,29 @@ fn start(
     log.dialog = None;
     log.current = None;
     let (Some(link), Some(content)) = (link, content) else { return; };
-    if content.0.profile() != Profile::Sta2Classic || net.is_some() || editing.is_some() || authoring.is_some()
+    // Only the Armada II family has the log; a map-editor session never opens it. Multiplayer
+    // matches keep one like any other game (read from the executable, static).
+    if !content.0.profile().is_armada2() || editing.is_some() || authoring.is_some()
         || link.is_observer() || !link.player().is_player()
     {
         return;
     }
-    let Some(replay) = link.replay() else { return; };
-    let cfg = mounted.and_then(|v| v.0.read(SCORING_CONFIG)).and_then(Result::ok);
-    let cfg = cfg.as_deref().map(sta_content::strings::decode_text);
-    log.current = Some(Report::new(link.real_curr(), &content.0, replay.map.name.clone(), link.player(), Some(replay), cfg.as_deref()));
+    let cfg = mounted.and_then(|v| sta_content::layered::cfg_h(&v.0, RULES_CONFIG));
+    let replay = link.replay();
+    let title = replay.map_or_else(|| "Match".to_owned(), |r| r.map.name.clone());
+    let mut report = Report::new(link.real_curr(), &content.0, title, link.player(), replay, cfg.as_ref());
+    if replay.is_none() && let Some(net) = net {
+        // A networked link keeps no replay; the seats' races come from the match setup.
+        report.set_races(&net.read(|n| n.races.clone()));
+    }
+    log.current = Some(report);
+}
+
+/// Whether the match that ends now opens no log: a tutorial, or a game left to load another (the
+/// original skips the log after the map editor, a load or restart in game, a tutorial and Exit to
+/// Windows; the editor has no report and Exit to Windows never leaves the state).
+fn skips_log(mission: Option<&crate::game::mission_host::MissionRun>, loading: bool) -> bool {
+    loading || mission.is_some_and(|m| m.campaign == TUTORIAL_CAMPAIGN)
 }
 
 fn finish(
@@ -101,10 +123,12 @@ fn finish(
     link: Option<Res<SimLink>>,
     content: Option<Res<ContentRes>>,
     mission: Option<Res<crate::game::mission_host::MissionRun>>,
+    loading: Option<Res<crate::save::PendingLoad>>,
     state: Option<Res<State<AppState>>>,
 ) {
     log.dialog = None;
     let (Some(mut report), Some(link), Some(content)) = (log.current.take(), link, content) else { return; };
+    if skips_log(mission.as_deref(), loading.is_some()) { return; }
     report.refresh(link.real_curr(), &content.0, true);
     let is_campaign = mission.is_some();
     let result = if let Some(mission) = mission {
@@ -116,11 +140,13 @@ fn finish(
         })
     };
     report.result = Some(result.unwrap_or("Abandoned"));
+    report.mark_winners(result.map(|r| r == "Victory"));
     log.last = Some(report);
     log.last_campaign = is_campaign;
-    // Campaign progression still owns its debrief screen. Instant Action
-    // opens its completed report once the player accepts the match result.
-    if !is_campaign && result.is_some() && state.is_some_and(|state| *state.get() == AppState::FrontEnd) {
+    // Every game that ends opens the log, won, lost or quit to the main menu (the last INTERIM: the
+    // original's menu path was not traced button by button). The dialog overlays whatever screen the
+    // front end shows next, such as a campaign debrief.
+    if state.is_some_and(|state| *state.get() == AppState::FrontEnd) {
         log.open(OpenLog::Last);
     }
 }

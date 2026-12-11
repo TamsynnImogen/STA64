@@ -1,0 +1,69 @@
+---
+title: Admiral's Log
+description: How the end-of-game log scores a match, which config entries set the weights, and when the log opens.
+status: partial
+sources:
+  - crates/sta64/src/ui/admirals_log/scoring.rs
+  - crates/sta64/src/ui/admirals_log/report.rs
+  - crates/sta64/src/ui/admirals_log/mod.rs
+  - docs/data/cfg_support.csv
+adr:
+  - "0004 D9"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+In the Armada II family (the Armada II, Fleet Operations 3.x, Fleet Operations 4.0 and Roots
+profiles) a finished game opens the Admiral's Log, whose Score, Military and Economy screens
+give every seat points. Armada I has no log. The weights come from config entries a mod can
+change.
+
+## Where the weights are set
+
+STA64 reads the rules header `RTS_CFG.h` with its includes, like the original: the scoring
+header it includes and the winners' bonus entry in the rules header itself count the same.
+Names are case sensitive.
+
+| Entries | Used for |
+|---|---|
+| `cfgShipsKilled`, `cfgShipsLost`, `cfgShipsBuilt` | military points for ships |
+| `cfgStationsKilled`, `cfgStationsLost`, `cfgStationsBuilt` | military points for stations |
+| `cfgPlanetsColonized`, `cfgPlanetsLost` | military points for planets |
+| `cfgDilithiumGathered`, `cfgDilithiumSpent`, `cfgDilithiumBought`, `cfgDilithiumSold` | economy points |
+| `cfgLatinumGathered`, `cfgLatinumSpent` | economy points |
+| `cfgMetalGathered`, `cfgMetalSpent`, `cfgMetalBought`, `cfgMetalSold` | economy points |
+| `cfgBiomatterGathered`, `cfgBiomatterSpent` | economy points of the biomatter race |
+| `cfgTradeProfit` | economy points |
+| `cfgWINNERS_BONUS` | game points of a winning seat |
+
+An entry that is missing, or is not a number, keeps the engine's own built-in value, so a mod
+that leaves one out still scores it. Seven further entries of the scoring header (crew, trade
+station, cargo ship, ships sent and ships received) are read by nothing in the original and
+have no effect here either.
+
+## How a score is made
+
+Every count is cut toward zero to a whole number, multiplied by its weight, and each column is
+cut toward zero again. Military adds ships, stations and planets. Economy uses the dilithium,
+latinum, metal and trade weights, except for the biomatter race, which uses only the
+biomatter weights. The crew column is shown and never scored. Science is the research pods
+created times a fixed factor. The total is the winners' bonus, military, economy and science.
+
+The biomatter race's economy total is never reset: it grows from the total of the previous
+log built for the same seat slot (a bug of the original, kept; see
+[BEHAVIOUR_CHANGES](https://github.com/TamsynnImogen/STA64/blob/main/docs/BEHAVIOUR_CHANGES.md)).
+
+## When the log opens
+
+After every game ends: Instant Action, campaign missions (won, lost or quit) and multiplayer
+matches. It does not open after a map-editor session, after a tutorial, when a game is left to
+load another or to restart, or when you exit to the desktop. Quitting to the main menu opens
+it (interim: not traced in the original).
+
+## Not done yet
+
+Exchange purchases and sales, trade profit and the crew counts are not recorded, so their
+columns read zero or a dash; "spent" counts the cost of the jobs started. Layout files for
+the dialog are not read yet.
