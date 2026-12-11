@@ -349,11 +349,13 @@ impl ShotCfg {
         self.normal_weapon_team_color.unwrap_or(false)
     }
 
-    /// The Fleet Ops 4 family tints shield hits only for integer value 1 (its default).
-    /// Other profiles keep their existing colour rule.
+    /// The Fleet Ops 4 family tints shield hits only for integer value 1 (its default). The FO 3.x
+    /// hook removes the engine's tint, so its shield hits are always white whatever `RTS_CFG.h` says
+    /// (read from the executable, static). The other profiles tint (the engine's rule).
     pub fn shield_damage_tint(&self, profile: crate::Profile) -> bool {
         match profile {
             crate::Profile::FleetOps4 | crate::Profile::Fo4 => self.shield_effect_damage_colored.unwrap_or(true),
+            crate::Profile::Fo3 => false,
             _ => true,
         }
     }
@@ -1962,9 +1964,10 @@ mod shot_cfg_tests {
             for profile in [Profile::FleetOps4, Profile::Fo4] {
                 assert_eq!(cfg.shield_damage_tint(profile), enabled);
             }
-            for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
+            for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native] {
                 assert!(cfg.shield_damage_tint(profile));
             }
+            assert!(!cfg.shield_damage_tint(Profile::Fo3), "FO 3.x hits are white whatever the switch says");
         }
         let (invalid, warnings) = parse("int SHIELD_EFFECT_DAMAGE_COLORED = invalid;");
         assert_eq!(warnings, 1);

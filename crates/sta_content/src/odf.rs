@@ -357,11 +357,10 @@ fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader:
     };
     let file = format!("{}.odf", stem(&shockwave_name));
     let mut reader = Reader { odf: &shockwave, file: &file, warnings };
-    let blast = crate::SelfDestructBlast {
-        damage: reader.fixed("damageBase"),
-        radius_factor: reader.fixed("radiusFactor"),
-        rate: reader.fixed("rate"),
-    };
+    // An absent `radiusFactor` or `rate` takes the engine's value (read from the executable, static).
+    let present = |reader: &mut Reader<'_>, key: &str| reader.num(key).map(|v| Fixed::from_f64(v.max(0.0)));
+    let (radius_factor, rate) = crate::explosion::blast_defaults(present(&mut reader, "radiusFactor"), present(&mut reader, "rate"));
+    let blast = crate::SelfDestructBlast { damage: reader.fixed("damageBase"), radius_factor, rate };
     (blast.damage > Fixed::ZERO && blast.radius_factor > Fixed::ZERO && blast.rate > Fixed::ZERO).then_some(blast)
 }
 
@@ -855,6 +854,24 @@ mod tests {
         let override_blast = db.unit(db.key("override").unwrap()).unwrap().self_destruct_blast.unwrap();
         assert_eq!((override_blast.damage, override_blast.radius_factor, override_blast.rate), (Fixed::from_int(50), Fixed::from_f64(0.5), Fixed::from_int(10)));
         assert_eq!(db.unit(db.key("disabled").unwrap()).unwrap().self_destruct_blast, None);
+    }
+
+    #[test]
+    fn a_self_destruct_shockwave_without_radius_factor_or_rate_takes_the_engine_defaults() {
+        let files = [
+            ("ship", "classLabel = \"craft\"\nselfDestruct = \"boom\"\n"),
+            ("boom", "classLabel = \"fireballexplode\"\nshockwave = \"wave\"\n"),
+            ("wave", "classLabel = \"shockwavexplode\"\ndamageBase = 50\n"),
+        ];
+        let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (db, warnings) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
+            assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
+            let blast = db.unit(db.key("ship").unwrap()).unwrap().self_destruct_blast;
+            // Before: an absent key read as zero, so the unit had no blast at all.
+            assert_eq!(blast.map(|b| (b.damage, b.radius_factor, b.rate)), Some((Fixed::from_int(50), Fixed::from_int(4), Fixed::from_int(10))), "{profile:?}");
+        }
     }
 
     const FIXTURES: &[(&str, &str)] = &[

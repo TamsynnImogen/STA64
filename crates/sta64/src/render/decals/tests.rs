@@ -393,7 +393,12 @@ fn registry_images_and_text_follow_original_rows_with_explicit_orientation_contr
             let identity = crate::ui::hud::model::craft_names::identity(&def, EntityId(id));
             let first = identity.name == "First";
             seen[usize::from(!first)] = true;
-            let output = sources(&instance, EntityId(id), &def, &mut loader, &mut materials);
+            let output = sources(&instance, EntityId(id), &def, sta_content::Profile::Fo3, &mut loader, &mut materials);
+            // Neither the Armada I nor the stock Armada II engine reads `logoFileNames`: only the registry text is left.
+            for classic in [sta_content::Profile::Sta1Classic, sta_content::Profile::Sta2Classic] {
+                let only_text = sources(&instance, EntityId(id), &def, classic, &mut loader, &mut materials);
+                assert_eq!(only_text.len(), 1, "{classic:?} ignores logoFileNames");
+            }
             assert_eq!(
                 output.len(),
                 if first { 2 } else { 1 },

@@ -47,9 +47,10 @@ fn wave(name: &str) -> ShockwaveDef {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn the_fireball_lives_its_length_and_without_the_key_as_long_as_its_sprites() {
-    assert_eq!(fireball_life(&explosion("a", Some(2.5), None, None, None), 1.5), 2.5);
-    assert_eq!(fireball_life(&explosion("a", None, None, None, None), 1.5), 1.5, "no key: the sprites' end (INTERIM)");
+fn the_fireball_lives_its_length_and_without_the_key_the_engines_one_second() {
+    assert_eq!(fireball_life(&explosion("a", Some(2.5), None, None, None)), 2.5);
+    // Before: without the key it lived as long as its sprites.
+    assert_eq!(fireball_life(&explosion("a", None, None, None, None)), 1.0, "no key: the engine's default");
 }
 
 #[test]
@@ -59,7 +60,7 @@ fn the_shockwave_is_due_after_its_delay_above_its_minimum_and_only_when_one_is_n
     assert!(shockwave_due(&d, true, 0.5, 60.0));
     assert!(!shockwave_due(&d, true, 0.5, 35.0), "the radius must be above the minimum");
     assert!(!shockwave_due(&d, false, 0.5, 60.0), "no shockwave named");
-    // Absent keys: zero (INTERIM).
+    // Absent keys: zero (the engine's default).
     let bare = explosion("b", None, Some("ring"), None, None);
     assert!(shockwave_due(&bare, true, 0.01, 1.0));
 }
@@ -74,12 +75,25 @@ fn the_ring_grows_by_rate_and_its_outer_edge_twice_that_and_fades_to_nothing_at_
     assert!((k - (120.0 - 90.0) / 60.0).abs() < 1e-5, "outer edge at 90: linear, got {k}");
     assert!(ring_state(&w, 30.0, 6.0).is_some_and(|(_, k)| k.abs() < 1e-5), "the edge reaches the end: nothing is left");
     assert!(ring_state(&w, 30.0, 6.1).is_none(), "past the end: removed");
-    // Without a rate, factor or fade there is no ring (INTERIM).
-    for strip in [|w: &mut ShockwaveDef| w.rate = None, |w: &mut ShockwaveDef| w.radius_factor = None, |w: &mut ShockwaveDef| w.fade_factor = None] {
-        let mut w = wave("ring");
-        strip(&mut w);
-        assert!(ring_state(&w, 30.0, 1.0).is_none());
-    }
+}
+
+#[test]
+fn a_ring_without_its_keys_takes_the_engine_defaults() {
+    // Before: without `rate`, `radiusFactor` or `fadeFactor` there was no ring, and without `color` no tint.
+    let bare = ShockwaveDef { name: "bare".into(), class: "shockwavexplode".into(), rays: None, color: None, texture: None, radius_factor: None, fade_factor: None, rate: None };
+    assert_eq!(bare.ray_count(), 10);
+    // Rate 10: the outer edge is at 20 t. Radius 30, factor 4: it ends at 120, so at t = 6; it fades from 0.8 of that.
+    assert_eq!(ring_state(&bare, 30.0, 2.0), Some((20.0, 1.0)), "outer edge at 40");
+    assert_eq!(ring_state(&bare, 30.0, 4.8).map(|(_, k)| k), Some(1.0), "outer edge at 96: the fade starts here");
+    let (_, k) = ring_state(&bare, 30.0, 5.4).unwrap();
+    assert!((k - (120.0 - 108.0) / 24.0).abs() < 1e-4, "outer edge at 108: linear, got {k}");
+    assert!(ring_state(&bare, 30.0, 6.01).is_none(), "past the end: removed");
+    assert!((ring_tint(&bare, 1.0) - Vec4::new(0.5, 0.5, 0.5, 1.0)).abs().max_element() < 1e-4, "mid grey");
+    assert!(!bare.texture_name().is_empty() && !bare_explosion().model_name().is_empty(), "a default texture and model are named");
+}
+
+fn bare_explosion() -> ExplosionDef {
+    ExplosionDef { name: "bare".into(), class: "fireballexplode".into(), sound: None, model: None, length: None, shockwave: None, shockwave_delay: None, shockwave_minimum: None }
 }
 
 #[test]
@@ -316,7 +330,6 @@ fn the_cluster_is_spawned_animated_and_hidden_and_the_ring_is_tinted_and_ended()
                 radius: 30.0,
                 explosion: explosion("a", Some(2.0), Some("ring"), Some(0.2), Some(10.0)),
                 wave: Some(wave("ring")),
-                sprites_end: 0.0,
                 ring_made: false,
                 axis: Vec3::Y,
                 visuals: true,
@@ -366,7 +379,7 @@ fn the_cluster_is_spawned_animated_and_hidden_and_the_ring_is_tinted_and_ended()
         let t = (app.world().resource::<AnimClock>().now() * TICK_HZ as f64 - now) as f32 / TICK_HZ as f32;
         let Some((scale, k)) = ring_state(&w, 30.0, t.max(0.0)) else { continue };
         let tint = app.world().resource::<Assets<StockShotMaterial>>().get(&material).unwrap().params.tint;
-        assert!((tint - ring_tint(&w, k).unwrap()).abs().max_element() < 1e-3, "at {t} s: {tint}");
+        assert!((tint - ring_tint(&w, k)).abs().max_element() < 1e-3, "at {t} s: {tint}");
         assert!((app.world().get::<Transform>(ring).unwrap().scale.x - scale.max(1e-4)).abs() < 1e-3);
     }
     assert!(app.world().get::<Transform>(ring).unwrap().scale.x > 1.0);
