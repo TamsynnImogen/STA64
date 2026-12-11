@@ -3,7 +3,9 @@
 Evidence grade for every row: read from the executables, static (Armada I, stock Armada II, and the
 Fleet Operations 3.x, Fleet Operations 4 and Roots engines and hooks, which change none of these
 rules). Sizes of stock models were derived from install data with the static rule. No frame of the
-original compared yet (#1772). Map view only: the sim, saves and replays are unchanged.
+original compared yet (#1772). Armada I: its sizes, shape, blend, edges and skip test were read;
+its redraw triggers and its icon skip for a resolved map sprite were not, and follow the Armada II
+rule (not measured). Map view only: the sim, saves and replays are unchanged.
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|

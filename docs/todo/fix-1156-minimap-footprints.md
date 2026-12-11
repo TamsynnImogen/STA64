@@ -10,6 +10,7 @@
 - [ ] #1156 (bench, #1772): one isolated nebula on a map of known size, at two window sizes: does the footprint side match the model sphere rule?
 - [ ] #1156 (bench, #1772): a nebula moved by a script: does its footprint wait for the next rebuild?
 - [ ] #1156 (bench, #1772): Armada I with a non-uniform map sprite: which texture row and columns the cross reads (static read, low-medium confidence).
+- [ ] #1156 (bench, #1772): Armada I's redraw triggers (create, destroy, move) and whether a resolved map sprite always replaces the icon: not read; STA64 applies the Armada II rule.
 - [ ] #1156 (bench, #1772): a Fleet Operations hook-built craft class with a map sprite and no `mapSize`: the craft default or one texel.
 - [ ] #1156 (bench, #1772): the 16-bit map picture formats' blends, if a 16-bit display mode is still reachable (only the 32-bit one was read).
 - [ ] #1156: the minimap draws every object of the sim's view with these rules, script-built ones included; whether a nebula or field a mission script builds also gets its region effects in the sim (cover, routing) is not part of this change and not checked.
