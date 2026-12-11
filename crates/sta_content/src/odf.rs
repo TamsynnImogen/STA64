@@ -379,7 +379,8 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
     };
     let mut resolved: BTreeMap<String, Option<Arc<Odf>>> = BTreeMap::new();
     let features = resolve_features(profile, &[mod_overrides]);
-    let a1_officers = profile == Profile::Sta1Classic || a1_module || features.a1_compat;
+    let a1_features = features.a1_compat;
+    let a1_officers = profile == Profile::Sta1Classic || a1_module || a1_features;
     let mut get = |name: &str, warn: &mut Vec<Warning>, loader: &mut Loader<'_>| -> Option<Arc<Odf>> {
         let key = stem(name);
         if let Some(o) = resolved.get(&key) {
@@ -500,7 +501,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             }
             None => None,
         };
-        let mut def = crate::unit::unit_def_for_profile(s, odf, phys.as_deref(), profile, &mut warnings);
+        let mut def = crate::unit::unit_def_for_profile(s, odf, phys.as_deref(), profile, a1_features, &mut warnings);
         // The explosion ODF a unit names (`fireball`) carries the sound of its death
         // (`explSound`, as stock `fireballexplode` / `rumbleexplode` ODFs set it).
         // Presentation only: sounds are not part of the content digest.
