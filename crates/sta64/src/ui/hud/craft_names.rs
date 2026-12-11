@@ -31,6 +31,13 @@ pub(super) fn instance(def: &UnitDef, id: EntityId, table: &StringTable) -> Stri
     identity_in(def, id, table).name
 }
 
+/// Whether the profile's engine reads `logoFileNames`: the Fleet Operations hooks do; neither the Armada I nor the
+/// stock Armada II engine has the key (read from the executable, static), so those profiles ignore it. STA64's own
+/// profile keeps it.
+pub(crate) fn reads_logo_file_names(profile: sta_content::Profile) -> bool {
+    !matches!(profile, sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+}
+
 pub(crate) struct Identity {
     pub name: String,
     pub captain: Option<String>,

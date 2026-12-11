@@ -22,8 +22,9 @@
 //! - **Fireball.** The model `dbName` names is a cluster of sprite nodes at fixed offsets, each a camera-facing
 //!   additive sprite with its own flipbook, played once and then hidden (read from the executable, static;
 //!   measured: once, then hidden; the mechanism, a sprite animation played without looping, is INTERIM). Its
-//!   size does not depend on the unit (measured). It lives `length` seconds (read from the executable,
-//!   static); without the key it lives as long as its sprites do (INTERIM, no default is documented). It
+//!   size does not depend on the unit (measured). It lives `length` seconds, else the engine's default, and sprites
+//!   still playing then are cut (read from the executable, static). Without `dbName` it is the engine's default
+//!   model (read from the executable, static). It
 //!   turns a fixed angle per rendered frame about a random axis, so the turn depends on the frame rate
 //!   (read from the executable, static; measured as movement). Node colour animations are not played
 //!   (INTERIM). No light, no camera shake (read from the executable, static). The cluster is built in the
@@ -32,7 +33,7 @@
 //!   fireball's whole life (INTERIM: STA64's choice, not in the evidence).
 //! - **Shockwave.** Made once when the fireball's age passes `shockwaveDelay` and the unit's radius is above
 //!   `shockwaveMinimum`, if the definition names a shockwave (read from the executable, static; measured for
-//!   the delay). Absent delay or minimum: zero (INTERIM, no default is documented). Its ring lies in the
+//!   the delay). Absent delay or minimum: zero (read from the executable, static). Its ring lies in the
 //!   world plane at the unit's place: `rays` rays, each three bands between one and two ring radii, one flat
 //!   and two crossed above and below the plane; `u` mirrored from ray to ray, `v` from inner to outer edge
 //!   (read from the executable, static; measured). The inner edge grows by `rate` per second and the outer
@@ -43,7 +44,8 @@
 //!   the texture `texture` names times `color`, added; the gain on the colour was measured above one, its
 //!   factor not separated (INTERIM: one). Whether scene light touches the ring is not measured (INTERIM: it
 //!   does not). The ring is not drawn before it has reached a small minimum age (read from the executable,
-//!   static; INTERIM: not applied). The radius used is the unit's `SelectRadius` (INTERIM: the original's
+//!   static; INTERIM: not applied). A key the shockwave ODF leaves out takes the engine's default (read from the
+//!   executable, static: `ShockwaveDef`'s accessors). The radius used is the unit's `SelectRadius` (INTERIM: the original's
 //!   radius is its bounding sphere, and the measurements differ from the model's own).
 //! - **Not drawn.** Death sparks and the hull drawn through the dying phase (they wait for #1100; the hull pieces of
 //!   an explosion the local player sees are `stock_chunks.rs`), the hull-hit node particle, the explosion's sound and its
@@ -138,22 +140,23 @@ pub(super) fn with_definition(db: &ContentDb, explosion: &ExplosionDef, unit: En
     Some(ExplosionRequest { unit, at, heading, radius, born, explosion, wave })
 }
 
-/// How long the fireball lives, seconds: `length`; without the key as long as its sprites do (`sprites_end`, the
-/// longest of them; INTERIM: no default is documented).
-pub fn fireball_life(def: &ExplosionDef, sprites_end: f32) -> f32 {
-    def.length.map_or(sprites_end, |l| l.to_f32())
+/// How long the fireball lives, seconds: `length`, else the engine's default (`ExplosionDef::life`; read from the
+/// executable, static). Sprites still playing then are cut with it.
+pub fn fireball_life(def: &ExplosionDef) -> f32 {
+    def.life().to_f32()
 }
 
 /// Whether the shockwave is due: the definition names one, the fireball is older than `shockwaveDelay` and the
-/// unit's radius is above `shockwaveMinimum` (absent keys: zero, INTERIM).
+/// unit's radius is above `shockwaveMinimum` (absent keys: zero, the engine's default; read from the executable, static).
 pub fn shockwave_due(def: &ExplosionDef, has_wave: bool, age: f32, radius: f32) -> bool {
-    has_wave && age > def.shockwave_delay.map_or(0.0, |d| d.to_f32()) && radius > def.shockwave_minimum.map_or(0.0, |m| m.to_f32())
+    has_wave && age > def.delay().to_f32() && radius > def.minimum().to_f32()
 }
 
 /// The ring `t` seconds after it was made: the scale of its unit mesh and the factor on its colour, or none once it
-/// has ended. A wave without `rate`, `radiusFactor` or `fadeFactor` has no ring (INTERIM: no default is documented).
+/// has ended. An absent `rate`, `radiusFactor` or `fadeFactor` takes the engine's default (read from the executable,
+/// static).
 pub fn ring_state(wave: &ShockwaveDef, radius: f32, t: f32) -> Option<(f32, f32)> {
-    let (rate, factor, fade) = (wave.rate?.to_f32(), wave.radius_factor?.to_f32(), wave.fade_factor?.to_f32());
+    let (rate, factor, fade) = (wave.growth().to_f32(), wave.end_factor().to_f32(), wave.fade_from().to_f32());
     let outer = 2.0 * rate * t;
     let max = radius * factor;
     if outer > max {
@@ -254,8 +257,6 @@ pub struct StockExplosion {
     pub radius: f32,
     pub explosion: ExplosionDef,
     pub wave: Option<ShockwaveDef>,
-    /// Seconds the cluster's sprites last, once the model is attached.
-    pub sprites_end: f32,
     pub ring_made: bool,
     /// The turn per frame's axis.
     axis: Vec3,
@@ -324,7 +325,7 @@ fn spawn_explosions(mut cmds: Commands, mut queue: ResMut<ExplosionQueue>) {
         // Built in the unit's frame: the last seen heading (INTERIM: no pitch or roll in the view).
         let frame = Transform::IDENTITY.looking_to(r.heading, Vec3::Y).rotation;
         cmds.spawn((
-            StockExplosion { unit: r.unit, born: r.born, radius: r.radius, explosion: r.explosion, wave: r.wave, sprites_end: 0.0, ring_made: false, axis, visuals: false },
+            StockExplosion { unit: r.unit, born: r.born, radius: r.radius, explosion: r.explosion, wave: r.wave, ring_made: false, axis, visuals: false },
             Transform::from_translation(r.at).with_rotation(frame),
             Visibility::default(),
         ));
@@ -343,8 +344,7 @@ fn update_explosions(mut cmds: Commands, clock: Res<AnimClock>, mut q: Query<(En
                 cmds.spawn((StockRing { unit: x.unit, born: clock.now() * TICK_HZ as f64, radius: x.radius, wave, visuals: false }, Transform::from_translation(tf.translation), Visibility::default()));
             }
         }
-        // Without `length` its sprites' end is the life, known once they are attached.
-        if (x.explosion.length.is_some() || x.visuals) && age >= fireball_life(&x.explosion, x.sprites_end) {
+        if age >= fireball_life(&x.explosion) {
             cmds.entity(e).try_despawn();
             continue;
         }
@@ -362,7 +362,7 @@ fn update_rings(mut cmds: Commands, clock: Res<AnimClock>, mut rings: Query<(Ent
         };
         tf.scale = Vec3::new(scale.max(1e-4), 1.0, scale.max(1e-4));
         // A material is written only when its value changes (a write marks it changed and prepares it again).
-        if let (Some(m), Some(tint), Some(mats)) = (material, ring_tint(&ring.wave, k), mats.as_mut())
+        if let (Some(m), Some(tint), Some(mats)) = (material, Some(ring_tint(&ring.wave, k)), mats.as_mut())
             && mats.get(&m.0).is_some_and(|mat| mat.params.tint != tint)
             && let Some(mut mat) = mats.get_mut(&m.0)
         {
@@ -437,10 +437,10 @@ fn spawn_cluster(cmds: &mut Commands, parent: Entity, nodes: &[ClusterNode], qua
     end
 }
 
-/// The ring's colour factor: `color` times the gain times the fade (none without `color`).
-fn ring_tint(wave: &ShockwaveDef, fade: f32) -> Option<Vec4> {
-    let c = wave.color?;
-    Some((Vec3::new(c[0].to_f32(), c[1].to_f32(), c[2].to_f32()) * (RING_GAIN * fade)).extend(1.0))
+/// The ring's colour factor: `color` (else the engine's default) times the gain times the fade.
+fn ring_tint(wave: &ShockwaveDef, fade: f32) -> Vec4 {
+    let c = wave.tint();
+    (Vec3::new(c[0].to_f32(), c[1].to_f32(), c[2].to_f32()) * (RING_GAIN * fade)).extend(1.0)
 }
 
 /// Give each new fireball its sprite nodes (loading the model of its `dbName` once) and each new ring its mesh and texture.
@@ -461,7 +461,7 @@ fn attach_visuals(
             continue;
         }
         x.visuals = true;
-        let Some(name) = x.explosion.model.clone() else { continue };
+        let name = x.explosion.model_name().to_owned();
         let key = name.to_ascii_lowercase();
         if !assets.clusters.contains_key(&key) {
             let nodes = match super::mining_beam::load_named_model(&vfs.0, &name, "stock explosion model") {
@@ -475,19 +475,19 @@ fn attach_visuals(
         }
         let Some(nodes) = assets.clusters[&key].clone() else { continue };
         let quad = assets.quad.get_or_insert_with(|| meshes.add(cluster_quad())).clone();
-        x.sprites_end = spawn_cluster(&mut cmds, e, &nodes, &quad, &tables.0, &mut mats);
+        spawn_cluster(&mut cmds, e, &nodes, &quad, &tables.0, &mut mats);
     }
     for (e, mut ring) in &mut rings {
         if ring.visuals {
             continue;
         }
         ring.visuals = true;
-        let Some(name) = ring.wave.texture.clone() else { continue };
+        let name = ring.wave.texture_name().to_owned();
         let Some(texture) = texture(&mut assets, &mut loader, &name) else {
             warn!("stock explosions: the shockwave texture {name} is not in the mounted files; the ring is not drawn");
             continue;
         };
-        let rays = ring.wave.rays.unwrap_or(0);
+        let rays = ring.wave.ray_count();
         if rays == 0 {
             continue;
         }

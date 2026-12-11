@@ -8,10 +8,11 @@
 //! [`crate::SelfDestructBlast`]). Any explosion key the sim later reads enters the digest then
 //! (ADR 0004 D10), with goldens regenerated and the `full-ci` label.
 //!
-//! A key that is absent stays `None`. The default explosion for a unit that names none and the
-//! defaults for absent chunk keys are known at grade "read from the executable, static" and are
-//! not implemented yet; for the other explosion and shockwave keys no default is documented, and
-//! the client marks the value it uses for an absent key as interim.
+//! A key that is absent stays `None` in the fields, which say what the ODF sets; the accessors
+//! ([`ExplosionDef::life`], [`ShockwaveDef::growth`] and the others) apply the engine's value for an
+//! absent key (read from the executable, static; the same in every game). The default explosion for a
+//! unit that names none and the defaults for absent chunk keys are known at the same grade and are not
+//! implemented yet.
 //!
 //! Evidence grades in the doc comments: "data" is a key the ODF class defines, "static" is read
 //! from the executable, static; "inferred" and "not measured" are as stated. Profile rules
@@ -75,6 +76,89 @@ pub struct ShockwaveDef {
     pub fade_factor: Option<Fixed>,
     /// `rate`: growth in units per second (static; the outer edge measured once).
     pub rate: Option<Fixed>,
+}
+
+// The engine's values for an explosion or shockwave key the ODF (with its includes) does not set: the
+// defaults the explosion classes' default prototype holds (read from the executable, static; the same in
+// Armada I, Armada II and the engine every Fleet Operations build runs).
+
+/// `length` when absent: seconds (read from the executable, static).
+const DEFAULT_LENGTH: f64 = 1.0;
+/// `dbName` when absent: the explosion model the engine falls back to, a file of the player's install
+/// (read from the executable, static).
+const DEFAULT_MODEL: &str = "xplode";
+/// `rays` when absent (read from the executable, static).
+const DEFAULT_RAYS: u32 = 10;
+/// `color` when absent: each component (read from the executable, static).
+const DEFAULT_COLOR: f64 = 0.5;
+/// `texture` when absent: the ring texture the engine falls back to, a file of the player's install
+/// (read from the executable, static).
+const DEFAULT_TEXTURE: &str = "wselfdes";
+/// `radiusFactor` when absent (read from the executable, static).
+const DEFAULT_RADIUS_FACTOR: f64 = 4.0;
+/// `fadeFactor` when absent (read from the executable, static).
+const DEFAULT_FADE_FACTOR: f64 = 0.8;
+/// `rate` when absent: units per second (read from the executable, static).
+const DEFAULT_RATE: f64 = 10.0;
+
+impl ExplosionDef {
+    /// How long the fireball lives, seconds: `length`, else the engine's 1.0 (read from the executable, static).
+    pub fn life(&self) -> Fixed {
+        self.length.unwrap_or_else(|| Fixed::from_f64(DEFAULT_LENGTH))
+    }
+
+    /// The fireball's model: `dbName`, else the engine's default model (read from the executable, static).
+    pub fn model_name(&self) -> &str {
+        self.model.as_deref().filter(|m| !m.trim().is_empty()).unwrap_or(DEFAULT_MODEL)
+    }
+
+    /// `shockwaveDelay`, else zero (read from the executable, static).
+    pub fn delay(&self) -> Fixed {
+        self.shockwave_delay.unwrap_or(Fixed::ZERO)
+    }
+
+    /// `shockwaveMinimum`, else zero (read from the executable, static).
+    pub fn minimum(&self) -> Fixed {
+        self.shockwave_minimum.unwrap_or(Fixed::ZERO)
+    }
+}
+
+impl ShockwaveDef {
+    /// `rays`, else the engine's 10 (read from the executable, static).
+    pub fn ray_count(&self) -> u32 {
+        self.rays.unwrap_or(DEFAULT_RAYS)
+    }
+
+    /// `color`, else the engine's mid grey (read from the executable, static).
+    pub fn tint(&self) -> [Fixed; 3] {
+        self.color.unwrap_or([Fixed::from_f64(DEFAULT_COLOR); 3])
+    }
+
+    /// `texture`, else the engine's default ring texture (read from the executable, static).
+    pub fn texture_name(&self) -> &str {
+        self.texture.as_deref().filter(|t| !t.trim().is_empty()).unwrap_or(DEFAULT_TEXTURE)
+    }
+
+    /// `radiusFactor`, else the engine's 4.0 (read from the executable, static).
+    pub fn end_factor(&self) -> Fixed {
+        self.radius_factor.unwrap_or_else(|| Fixed::from_f64(DEFAULT_RADIUS_FACTOR))
+    }
+
+    /// `fadeFactor`, else the engine's 0.8 (read from the executable, static).
+    pub fn fade_from(&self) -> Fixed {
+        self.fade_factor.unwrap_or_else(|| Fixed::from_f64(DEFAULT_FADE_FACTOR))
+    }
+
+    /// `rate`, else the engine's 10.0 units per second (read from the executable, static).
+    pub fn growth(&self) -> Fixed {
+        self.rate.unwrap_or_else(|| Fixed::from_f64(DEFAULT_RATE))
+    }
+}
+
+/// `radiusFactor` and `rate` of a shockwave ODF as the self-destruct blast reads them: the value the ODF sets,
+/// else the engine's default (read from the executable, static).
+pub(crate) fn blast_defaults(radius_factor: Option<Fixed>, rate: Option<Fixed>) -> (Fixed, Fixed) {
+    (radius_factor.unwrap_or_else(|| Fixed::from_f64(DEFAULT_RADIUS_FACTOR)), rate.unwrap_or_else(|| Fixed::from_f64(DEFAULT_RATE)))
 }
 
 /// The chunk settings of `ART_CFG.h` (the pieces of a hull flying off a removed craft). A key
@@ -317,6 +401,28 @@ mod tests {
         assert_eq!(t.shockwaves().count(), 0);
         assert!(t.explosion("missing").is_none() && w.is_empty(), "{w:?}");
         assert_eq!(t.explosions().count(), 1);
+    }
+
+    #[test]
+    fn absent_keys_resolve_to_the_engine_defaults_and_set_keys_win() {
+        let (t, w) = table(
+            &[
+                ("plain", "classLabel = \"fireballexplode\"\ndbName = \"cluster\"\nshockwave = \"bare\"\n"),
+                ("bare", "classLabel = \"shockwavexplode\"\n"),
+                ("set", "classLabel = \"fireballexplode\"\nlength = 2.5\nshockwaveDelay = 0.5\nshockwaveMinimum = 30\n"),
+            ],
+            &["plain", "set"],
+        );
+        assert!(w.is_empty(), "{w:?}");
+        let e = t.explosion("plain").unwrap();
+        assert_eq!((e.length, e.life(), e.delay(), e.minimum(), e.model_name()), (None, fx(1.0), Fixed::ZERO, Fixed::ZERO, "cluster"));
+        let s = t.shockwave("bare").unwrap();
+        assert_eq!((s.ray_count(), s.tint(), s.end_factor(), s.fade_from(), s.growth()), (10, [fx(0.5); 3], fx(4.0), fx(0.8), fx(10.0)));
+        assert!(!s.texture_name().is_empty());
+        let set = t.explosion("set").unwrap();
+        assert_eq!((set.life(), set.delay(), set.minimum()), (fx(2.5), fx(0.5), fx(30.0)));
+        let unnamed = ExplosionDef { model: None, ..e.clone() };
+        assert!(!unnamed.model_name().is_empty() && unnamed.model_name() != "cluster", "no dbName: the engine's default model");
     }
 
     #[test]

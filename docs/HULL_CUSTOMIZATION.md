@@ -92,7 +92,9 @@ system target-hardpoint lists are supported only where an unambiguous mapping
 can be made; explicit entries take precedence.
 
 Permanent `logoDecalN` projections select `logoFileNames` by the original
-source row of the existing deterministic craft-name choice. Blank or short
+source row of the existing deterministic craft-name choice (not under the
+Armada I and Armada II profiles, whose engines do not read `logoFileNames`;
+registry text still draws there). Blank or short
 lists stay blank; duplicate craft names do not collapse rows. Existing Suffix,
 ColourKey and FlipU controls retain their image meaning. Direct registry text
 from `possibleCraftRegistry` uses the same row and projection path, explicitly

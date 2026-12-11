@@ -10,6 +10,8 @@ sources:
   - crates/sta64/src/render/appearance/factions.rs
   - crates/sta64/src/render/appearance/subsystems.rs
   - crates/sta64/src/render/mapped.rs
+  - crates/sta64/src/render/decals/mod.rs
+  - crates/sta64/src/ui/hud/craft_names.rs
 adr:
   - "0004 D1"
   - "0004 D2"
@@ -97,7 +99,7 @@ nothing is drawn if the box hits no hull.
 | `damageThreshold` | damage interval; default 0.1 |
 | `damageDecalPreview` | a preview switch for damage decals (meaning not checked beyond its name) |
 | `hullScorchN`, `sensorsScorchN`, `enginesScorchN`, `weaponsScorchN`, `lifeSupportScorchN`, `shieldGeneratorScorchN` | sparse; entry N appears at N damage intervals |
-| `logoDecalN`, `logoFileNames` | permanent logo; the image row is chosen like the craft name |
+| `logoDecalN`, `logoFileNames` | permanent logo; the image row is chosen like the craft name. The Armada I and Armada II profiles ignore `logoFileNames`, as those engines do; `logoDecalNText` still draws there |
 | `logoDecalNText = "registry"` | draw text from `possibleCraftRegistry` instead of an image |
 | `logoDecalNFont`, `logoDecalNColor` | an installed sprite font (a small font by default) and an RGB or RGBA byte tuple |
 | `Suffix`, `ColourKey`, `FlipU` | image controls with their legacy meaning |

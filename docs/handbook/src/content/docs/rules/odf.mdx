@@ -9,6 +9,8 @@ sources:
   - docs/data/odf_keys.csv
   - crates/sta_content/src/odf.rs
   - crates/sta_content/src/unit.rs
+  - crates/sta_content/src/explosion.rs
+  - crates/sta64/src/render/fx/stock_explosions.rs
   - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_sim/src/combat/damage.rs
   - crates/sta64/src/render/turrets.rs
@@ -137,6 +139,31 @@ Set `STA64_shieldsAsArmour = 1` on the same unit for non-regenerating plates
 and hull impact effects. Conventional quad shields use the unit's normal
 `shieldRate`. This contract covers quad mode. Units without an authored quad
 layout retain the profile's usual shield behaviour.
+
+### Explosions and shockwaves
+
+A unit's `fireball` names an explosion ODF; its `shockwave` names the ring that
+follows. A key the explosion or shockwave ODF (with its `#include`s) leaves out
+takes the engine's own default, as in every original game: `length`, `dbName`,
+`shockwaveDelay` and `shockwaveMinimum` on the explosion, and `rays`, `color`,
+`texture`, `rate`, `radiusFactor` and `fadeFactor` on the shockwave. A ring
+without `rate` or `radiusFactor` still grows and ends, and a self-destruct
+shockwave without them still deals its `damageBase`. Set `length` when your
+fireball's sprites play longer than the default: the fireball ends at its
+`length` and cuts sprites still playing.
+
+```ini title="my_boom.odf"
+classLabel = "fireballexplode"
+dbName = "my_cluster"
+length = 2.5
+shockwave = "my_ring"
+```
+
+```ini title="my_ring.odf"
+classLabel = "shockwavexplode"
+texture = "my_ring_tex"
+color = 1.0 0.6 0.2
+```
 
 ## Reference
 

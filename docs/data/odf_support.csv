@@ -138,7 +138,7 @@ closedscale,yes,
 closesound,yes,
 collisionradius,yes,
 colony_ship,yes,
-color,parsed,Read into the explosion table; not drawn from it yet.
+color,yes,"The shockwave ring's tint; absent: the engine's default (read from the executable, static)."
 coloractive,yes,
 colordisabled,yes,
 colormouseover,yes,
@@ -196,7 +196,7 @@ damagerate,yes,
 damagethreshold,yes,
 damagevalue,partial,Ion storm damage. On the utritium ball it has no effect in any game (the ball fires its own weapons); STA64 still uses it there in Armada II and Fleet Operations until the ball fires them.
 damagevariance,yes,
-dbname,parsed,Read into the explosion table; not drawn from it yet.
+dbname,yes,"The fireball's model; absent: the engine's default model (read from the executable, static)."
 decloakonhit,yes,
 decloakshielddelay,yes,
 decommissionfacility,yes,
@@ -326,7 +326,7 @@ extraweapontime,yes,
 extraweapontimerreset,yes,
 facility,yes,"Armada II family: opens the orders menu, command source and target; with has_crew = 1 the ship or station recrews; off when absent. Armada I does not read it.",A1
 factiontexturesuffix,yes,
-fadefactor,parsed,Read into the explosion table; not drawn from it yet. Has effect: it fades the shockwave ring. No effect on the nebula creator.
+fadefactor,yes,"Fades the shockwave ring; absent: the engine's default (read from the executable, static). No effect on the nebula creator."
 feature_<switch>,yes,
 feature_dying_phase,yes,
 feature_fire_arcs,yes,
@@ -449,7 +449,7 @@ latinumcost,yes,
 latinumcostmodifier,yes,
 latinumtransferrate,yes,
 leftrightinertia,yes,
-length,parsed,Read into the explosion table; not drawn from it yet.
+length,yes,"The fireball's life, which cuts sprites still playing; absent: the engine's default, not the sprites' end (read from the executable, static)."
 lengthscale,yes,
 lensflare,no,,A1;A2;FO
 lifespan,yes,
@@ -482,7 +482,7 @@ logodecal#font,yes,
 logodecal#hardpoint,yes,
 logodecal#suffix,yes,
 logodecal#text,yes,
-logofilenames,parsed,Read; the HUD does not show it yet.
+logofilenames,partial,"Fleet Operations: drawn through STA64's logoDecal# keys, not yet on the model's logo mesh group as the hooks do. Not read by the Armada I or stock Armada II engine (read from the executable, static).",A1;A2
 lotsbiomatter,yes,
 lotscrew,yes,
 lotsdilithium,yes,
@@ -678,7 +678,7 @@ rankupdilithium,yes,
 rankuplatinum,yes,
 rankupmetal,yes,
 rate,yes,
-rays,parsed,"Read into the explosion table; not drawn from it yet. Has effect on the repulsion wave too (Armada II, Fleet Operations), not implemented."
+rays,partial,"The shockwave ring's rays; absent: the engine's default (read from the executable, static). Has effect on the repulsion wave too (Armada II, Fleet Operations), not implemented."
 recrewrate,yes,
 recyclebiomatter,yes,
 recycledilithium,yes,
@@ -812,8 +812,8 @@ shipnamecolor,yes,
 shipregistrycolor,yes,
 shiptype,yes,
 shockwave,yes,
-shockwavedelay,parsed,Read into the explosion table; not drawn from it yet.
-shockwaveminimum,parsed,Read into the explosion table; not drawn from it yet. Has effect: the smallest exploding object that makes a ring.
+shockwavedelay,yes,"Delay before the shockwave ring; absent: zero (read from the executable, static)."
+shockwaveminimum,yes,"The smallest exploding object that makes a ring; absent: zero (read from the executable, static)."
 shotaccel,yes,
 shotcolor,no,,A2;FO
 shotcycleresettime,yes,
@@ -941,7 +941,7 @@ targetrange,yes,
 targetself,yes,
 targetspeed,no,,A1;A2;FO
 targetterrainonly,yes,
-texture,parsed,Read into the explosion table; not drawn from it yet.
+texture,yes,"The shockwave ring's texture; absent: the engine's default (read from the executable, static)."
 texture#,yes,
 tier#builditem#,yes,
 timeatmaxsize,partial,"Until #1709 STA64 used the ODF value as the full-size hold everywhere. Armada II and Fleet Operations look it up under a name no ODF line can match, so the engine default hold applies there now. Armada I reads it (only with a space before the `=`; STA64 accepts both forms).",A2;FO
