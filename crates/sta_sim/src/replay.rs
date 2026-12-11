@@ -78,8 +78,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// content digest unchanged, so earlier recordings with a cloak are refused, not replayed into a desync.
 /// Format 25 (#1727) flies Armada II engine Borg craft by their own control: earlier recordings
 /// with Borg craft would desync, so format 24 is refused, not replayed.
+/// Format 26 (#1780) applies the Fleet Operations hook keys in all three FO profiles: allied gifts,
+/// the FO cloak and other rules change under Fo3 and Fo4 where the content digest may not move, so
+/// format 25 is refused, not replayed into a desync.
 /// Earlier parity formats still decode and retain their recorded digest checks.
-pub const FORMAT_VERSION: u16 = 25;
+pub const FORMAT_VERSION: u16 = 26;
 const PRE_FAIR_MINING_FORMAT: u16 = 21;
 pub(crate) const PRE_A1_SCOUT_FORMAT: u16 = 20;
 const PRE_A1_DIPLOMACY_FORMAT: u16 = 19;
@@ -1050,6 +1053,12 @@ mod tests {
         assert_eq!(
             Replay::decode(&bytes).unwrap_err(),
             ReplayError::FormatVersion { found: other }
+        );
+        // #1780: recordings from before the FO hook keys applied under Fo3 and Fo4 are refused.
+        bytes[4] = 25;
+        assert_eq!(
+            Replay::decode(&bytes).unwrap_err(),
+            ReplayError::FormatVersion { found: 25 }
         );
         let mut other = replay.clone();
         other.seam_rev = SEAM_REV + 1;

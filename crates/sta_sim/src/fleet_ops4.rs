@@ -80,7 +80,7 @@ pub(crate) struct MatchState {
 impl MatchState {
     pub(crate) fn valid(&self, db: Option<&ContentDb>) -> bool {
         (self.cease_fire_until == 0 && self.retained_footprints.is_empty() && self.refit_log.is_empty()
-            || db.is_some_and(|db| db.profile() == Profile::FleetOps4))
+            || db.is_some_and(|db| db.profile().has_fo_hook()))
             && self.retained_footprints.iter().all(|r| r.min.0 < r.max.0 && r.min.1 < r.max.1)
             && self.refit_log.iter().all(|(&id, row)| id == row.vessel && row.source < id
                 && row.log_id <= id && row.log_id != EntityId::NONE
@@ -218,6 +218,35 @@ mod tests {
         let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
         assert_eq!(restored.digest(), sim.digest());
         assert_eq!(restored.view().retained_footprints, sim.view().retained_footprints);
+    }
+
+    #[test]
+    fn every_fleet_operations_hook_keeps_footprints_and_neutral_looks_through_a_snapshot() {
+        use crate::command::{Command, CommandKind, Edit};
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let mut scout = UnitDef::new("fixture_scout", "craft");
+            scout.hull = Fixed::from_int(10);
+            scout.fleet_policy.neutral_appearance = true;
+            let mut base = UnitDef::new("base", "shipyard");
+            base.hull = Fixed::from_int(100);
+            base.fleet_policy.keep_footprint = true;
+            let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+                .unit(scout).unit(base).build().unwrap());
+            let seats = [0, 1].map(|id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fixture".into(), control: Control::Human });
+            let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: db.clone(), map: Arc::new(MapDef::empty()),
+                players: seats.to_vec(), options: GameOptions::default() });
+            let spawn = |sim: &mut Sim, name, x, owner| sim.spawn_def(db.key(name).unwrap(), owner,
+                Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let scout = spawn(&mut sim, "fixture_scout", 10, PlayerId(1));
+            let base = spawn(&mut sim, "base", 10, PlayerId(1));
+            spawn(&mut sim, "base", 300, PlayerId(1));
+            assert_eq!(sim.perceived_owner(scout), Some(crate::world::NEUTRAL), "{profile:?}");
+            sim.step(&[Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Hull(base, Fixed::ZERO)) }]);
+            assert_eq!(sim.view().retained_footprints.len(), 1, "{profile:?}");
+            let restored = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).expect("restores");
+            assert_eq!(restored.view().retained_footprints, sim.view().retained_footprints, "{profile:?}");
+            assert_eq!(restored.digest(), sim.digest(), "{profile:?}");
+        }
     }
 
     #[test]

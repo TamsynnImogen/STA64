@@ -45,7 +45,7 @@ addToPlanner,0,1,1,0,bool,Whether the craft leaves a footprint that pathing plan
 adLogBG,0,1,1,0,string,Background bitmap of the Admiral's Log window,no,,
 affectedByPsionicInsanity,x,1,1,0,bool,Whether this faction own-race objects are hit by the psionic insanity ordnance,yes,Armada II family: psionic insanity takes the race's units only when set (default 1) and only with at least one crew aboard. Armada I has no such key: ignored on purpose there.,A1
 affectedSystem,0,1,1,0,enum;int,Which pool the effect hits: hull or special energy,yes,,
-affectedSystems,0,0,1,0,int,Cap on how many different effects one hit may apply to the target at once,yes,,
+affectedSystems,x,x,1,0,int,Cap on how many different effects one hit may apply to the target at once,yes,,A1;A2
 affectorType,0,1,1,0,enum,"Effect applied in range: fire while cloaked, damage boost, or sensor scramble",yes,,
 affectsAI,0,0,1,0,bool,If 0 the cap does not limit AI players,no,,
 aftShieldPos,0,0,0,1,list,"Rectangle x y w h for the aft facing graphic, in UI units from the graphic origin",no,,
@@ -59,12 +59,12 @@ AItargetLocation,1,1,1,0,bool,AI uses the weapon on areas only,parsed,Read into 
 alert,x,1,1,0,bool,Relay enabling the formation/AI alert command menus for this object,yes,Armada II family command palette flag: opens the AI menu and is a command source; on when absent for producer classes. Armada I does not read it.,A1
 alien,0,1,0,0,3 numbers,,no,,
 alliedRepairUpgrade,0,0,1,0,string,"Buildable object that, once built, lets allies repair at this shipyard",yes,,
-allowBuildQueuePop,0,0,1,0,bool,Whether the craft can be removed from the build queue,yes,,
-allowGiveBiomatter,0,1,1,0,bool,Whether this faction may gift biomatter to allies via the comms menu,yes,,
-allowGiveCrew,0,1,1,0,bool,Whether this faction may gift crew to allies via the comms menu,yes,,
-allowGiveDilithium,0,1,1,0,bool,Whether this faction may gift dilithium to allies via the comms menu,yes,,
-allowGiveLatinum,0,1,1,0,bool,Whether this faction may gift latinum to allies via the comms menu,yes,,
-allowGiveMetal,0,1,1,0,bool,Whether this faction may gift metal to allies via the comms menu,yes,,
+allowBuildQueuePop,x,x,1,0,bool,Whether the craft can be removed from the build queue,yes,,A1;A2
+allowGiveBiomatter,x,x,1,0,bool,Whether this faction may gift biomatter to allies via the comms menu,yes,,A1;A2
+allowGiveCrew,x,x,1,0,bool,Whether this faction may gift crew to allies via the comms menu,yes,,A1;A2
+allowGiveDilithium,x,x,1,0,bool,Whether this faction may gift dilithium to allies via the comms menu,yes,,A1;A2
+allowGiveLatinum,x,x,1,0,bool,Whether this faction may gift latinum to allies via the comms menu,yes,,A1;A2
+allowGiveMetal,x,x,1,0,bool,Whether this faction may gift metal to allies via the comms menu,yes,,A1;A2
 alphaDamp,1,1,0,0,float,,no,,
 alphaSteer,1,1,0,0,float,,no,,
 alphaTrack,1,1,0,0,float,,no,,
@@ -125,7 +125,7 @@ attackSpeech,x,1,1,0,bool,"Special-weapon order says the attack line if set, the
 atypeallowed,0,0,1,0,int,,yes,,
 Author,0,0,1,0,string,Mod author shown in the mod options screen,yes,,
 autoExpireTime,0,0,1,0,float,Seconds after which the craft vanishes; 0 disables,yes,,
-autoTargetClosest,0,0,1,0,bool,Non-primary targets chosen purely by nearest distance to hardpoint,yes,,
+autoTargetClosest,x,x,1,0,bool,Non-primary targets chosen purely by nearest distance to hardpoint,yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2
 avatarBoxIcon,0,0,1,0,sprite,Sprite shown in the avatar box GUI once the craft has appeared,no,,
 avatarBoxTooltip,0,0,1,0,string,Tooltip for the avatar box icon,no,,
 avioidanceClass,1,0,0,0,int,,no,,
@@ -137,7 +137,7 @@ background_#,0,1,1,0,string,Frame bitmap behind log screen number N,no,,
 backwardAccel,0,x,1,0,float,Smooth physics: deceleration as fraction of forward acceleration,partial,"Fleet Operations: braking to a stop is backwardAccel times the forward acceleration (smooth physics, the brake_accel switch). No effect in Armada II, which reads it and never uses it.",A2
 barHeight,0,1,1,0,int,Ships tab: height of the divider line between entries,no,,
 baseName,1,1,1,0,string,Model (SOD) the object uses; also selects matching build button and ship images,yes,,
-baseTargets,0,0,1,0,int,Number of targets hit per shot,yes,,
+baseTargets,x,x,1,0,int,Number of targets hit per shot,yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2
 battle#Data,0,1,1,0,rect,Battles tab: area of the first battle row (N=1),no,,
 battleAlliedHeaderRect,0,1,1,0,rect,Battles tab: allied column header area,no,,
 battleEnemyHeaderRect,0,1,1,0,rect,Battles tab: enemy column header area,no,,
@@ -167,12 +167,12 @@ blockedGeyserMsg,x,x,x,0,string,,no,,A1;A2;FO3;FO4;Roots
 blue,1,1,0,0,3 numbers,,no,,
 blue_glow,1,1,1,0,float,"Blue glow intensity, 0 to 1",yes,,
 blue_glow_range,1,1,1,0,float,Random variance of the blue glow,no,,
-boardingCrewSubtract,0,0,1,0,bool,"If true, crew used for boarding is taken from the firing owner",yes,,
+boardingCrewSubtract,x,x,1,0,bool,"If true, crew used for boarding is taken from the firing owner",yes,Read by the Evolution and Roots hooks; the 3.x hook has no such key and keeps the default.,A1;A2;FO3
 boardingDelay,1,1,1,0,float,Seconds between boarding events,yes,,
 boardingInterval,1,1,1,0,float,Seconds each boarding event lasts,yes,,
 boardingPartyStrength,0,1,1,0,float,Multiplier on crew strength in boarding actions,yes,,
 boardingPercent,0,0,1,0,float;multirow,"Chance that the hit boards the target; allies gain crew, enemies lose it",yes,,
-boardingRate,0,0,1,0,int,Crew boarding the target per second while boarding time lasts,yes,,
+boardingRate,x,x,1,0,int,Crew boarding the target per second while boarding time lasts,yes,,A1;A2
 boardingSize,1,1,1,0,int,"Crew sent per boarding event, removed from the owner crew",yes,,
 boardingStrength,1,1,1,0,float,Strength multiplier of the faction's crew when boarding or defending,yes,,
 boardingTeam,0,0,1,0,string,Listed under FO commands with no function,no,,
@@ -250,7 +250,7 @@ canBeCommandeered,0,1,1,0,bool,Whether objects of this faction can be captured b
 canCommandeer,0,1,1,0,bool,Whether this faction can capture objects by transporting,yes,,
 canDamageHull,0,0,0,1,bool,Set false to discard hull damage and spillover from this weapon,yes,,
 canDamageShields,0,0,0,1,bool,Set false so shields stop this weapon completely (no pass-through),yes,,
-canGainXP,0,1,1,0,bool,Whether objects under this faction can gain experience and show rank icons,yes,,
+canGainXP,x,x,1,0,bool,Whether objects under this faction can gain experience and show rank icons,yes,,A1;A2
 canHaveOrbitalStation,0,1,1,0,bool,Whether a planet mining base may be built on the resource,yes,,
 canOnlyAttackPlanets,0,1,0,0,bool,Restricts regular-weapon attack orders to planets only,yes,,
 canPlayCaptureTheFlag,0,1,1,0,bool,Whether the faction is allowed in capture-the-flag multiplayer mode,yes,,
@@ -306,7 +306,7 @@ classLabel=wingman,0,0,0,1,enum,Class label alias to craft when A1Compat is acti
 cleansingWeaponIndex,0,1,0,0,int,Index of the weapon# slot used for the colonizing action,yes,,
 clearEffects,0,1,0,0,bool,Removes timed non-subsystem-disabling effects from objects inside,no,,
 clearFog,0,0,1,0,int,,yes,,
-clearsFog,0,0,1,0,bool,If false the object does not clear fog or shroud,yes,,
+clearsFog,x,x,1,0,bool,If false the object does not clear fog or shroud,yes,,A1;A2
 cloakEnable,1,1,1,0,bool,Special weapon may be used while owner is cloaked,yes,,
 closedScale,1,1,1,0,float,Size multiplier when fully closed,yes,,
 closeSound,1,1,0,0,string,Sound file (with extension) played on closing,yes,,
@@ -354,7 +354,7 @@ countConstructions,0,0,1,0,bool,Whether queued builds count toward the cap,parse
 craft_max_speed_fraction,0,1,0,0,float,Fraction of maximum impulse speed allowed inside,yes,,
 craft_speed_coefficient,1,1,1,0,float,Controls how rapidly craft are slowed to the speed fraction,yes,,
 craft_speed_limit,1,1,1,0,float,Absolute speed cap inside; -1 means unlimited,yes,,
-createFootprint,0,0,1,0,bool,Stations only: whether a footprint is created,yes,,
+createFootprint,x,x,1,0,bool,Stations only: whether a footprint is created,yes,Fleet Operations hooks: 0 builds without a footprint. On destruction of a unit whose ODF has destroyFootprint the footprint is released only when createFootprint = 1 (absent counts as 0).,A1;A2
 createObject,0,0,1,0,string,ODF of an object spawned when the explosion occurs,no,,
 creationLabel,0,1,1,0,string,Admiral's-log text key used when an object is commissioned,no,,
 creditsCost,0,0,0,1,int,Cost in the added credits pool; default 0,no,,
@@ -399,7 +399,7 @@ damageFactor,0,1,1,0,float,Fractional change to damage dealt by allied craft in 
 damageFlame,1,1,0,0,int,,no,,
 damageHullModifier,0,1,0,0,float,Modifies damage that kills crew inside the nebula,yes,,
 damageImpact,1,1,0,0,int,,no,,
-damageMode,0,0,1,0,enum;int,"Selects how damage splits between shields and hull (shield-first, hull-only, other modes)",yes,,
+damageMode,x,x,1,0,enum;int,"Selects how damage splits between shields and hull (shield-first, hull-only, other modes)",yes,,A1;A2
 damageModifier,1,1,1,0,float,Multiplier on damage dealt by affected objects,yes,,
 damageRate,0,1,0,0,float,"Damage per second while active, increased per supporting unit",yes,"Bio pulse damage a second for every ship of the group, the main unit included; the engine's own default when absent. Until #1723 STA64 counted the supporting ships only and used zero when absent.",
 damageThreshold,1,1,1,1,float;pair-array,Per-shot damage needed to cause crew casualties through shields,yes,,
@@ -407,7 +407,7 @@ damageValue,1,1,1,0,int,Damage per second dealt to affected objects,partial,Ion 
 damageVariance,1,1,1,0,float;pair-array,"Random plus/minus damage variation, with optional overrides",yes,,
 dbName,1,1,1,0,string,Model used for the explosion,yes,"The fireball's model; absent: the engine's default model (read from the executable, static).",
 decloakonhit,0,0,0,0,,,yes,,
-decloakShieldDelay,0,0,1,0,float,Time before shields come back after decloaking,yes,,
+decloakShieldDelay,x,x,1,0,float,Time before shields come back after decloaking,yes,,A1;A2
 decommissionFacility,0,1,1,0,bool,Whether the shipyard can decommission objects,yes,,
 decommissionValue,1,0,0,0,int,,parsed,Read into the unit's stats; no system uses it yet.,
 defaultAlertStatus,0,0,4,0,enum,"Per-craft default alert status override (0-3), -1 inherits from producer",no,,
@@ -424,9 +424,9 @@ destroyedCrewCost,x,x,1,0,int,Crew deducted from owner's pool when craft is lost
 destroyedDilithiumCost,x,x,1,0,float,Dilithium deducted from owner's pool when craft is lost or captured,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
 destroyedLatinumCost,x,x,1,0,float,Latinum deducted from owner's pool when craft is lost or captured,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
 destroyedMetalCost,x,x,1,0,float,Metal deducted from owner's pool when craft is lost or captured,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
-destroyFootprint,0,0,1,0,bool,Stations only: whether footprint is cleared on destruction,yes,,
-destroyMeWithResearchStation,0,0,1,0,bool,Whether a pod craft dies with its research station,yes,,
-destructionProbability,0,0,1,0,float,"Chance that ordnance damage applies; without ordnance, chance of outright kill",yes,,
+destroyFootprint,x,x,1,0,bool,Stations only: whether footprint is cleared on destruction,yes,"Fleet Operations hooks: only its presence counts, its value is never read. Present: the footprint is kept on destruction unless createFootprint = 1.",A1;A2
+destroyMeWithResearchStation,x,x,1,0,bool,Whether a pod craft dies with its research station,yes,"Read by every Fleet Operations hook. Roots stores it where Evolution keeps preferredSelect; its consumer is not traced, so Roots does not read it yet.",A1;A2
+destructionProbability,x,x,1,0,float,"Chance that ordnance damage applies; without ordnance, chance of outright kill",yes,,A1;A2
 destructRadius,x,x,x,0,float,Radius of the explosion when the mine array is destroyed,no,,A1;A2;FO3;FO4;Roots
 detectClass,1,1,1,0,int,"Detection class value, must be 3",yes,,
 detectCloak,x,x,1,0,float,Probe torpedo cloak-detection value; no effect in the stock engines,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots a probe with it set reveals fully cloaked craft inside the probe's sensor circle to its owner; not implemented yet.",A1;A2;FO3;FO4
@@ -471,7 +471,7 @@ disableLifeSupportTime,0,0,1,0,float;multirow,Seconds the target life support su
 disableSensors,1,1,1,0,bool,Disables sensors of units inside,yes,,
 disableSensorsPercent,0,0,1,0,float;multirow,Chance the hit disables the target sensors subsystem,yes,,
 disableSensorsTime,0,0,1,0,float;multirow,Seconds the target sensors subsystem stays disabled,yes,,
-disableShield,0,0,1,0,bool,"If false, shields stay on while cloaked",yes,,
+disableShield,x,x,1,0,bool,"If false, shields stay on while cloaked",yes,,A1;A2
 disableShields,1,1,1,0,bool,Disables shields of units inside,yes,,
 disableShieldsOnTransport,0,1,1,0,bool,Whether shields drop while transporters are in use,yes,,
 disableShieldsPercent,0,0,1,0,float;multirow,Chance the hit disables the target shields subsystem,yes,,
@@ -594,20 +594,20 @@ experienceBarColor,0,0,0,1,rgb,XP bar fill colour,no,,
 expireOnClose,x,1,1,0,bool,Wormhole closes permanently the first time it closes,yes,"Armada II family: a gate whose class sets it deletes itself when its closing animation ends, as after the mission call (until #1725 only the mission call set it). Armada I does not read it.",A1
 explosionChunks,0,0,4,0,bool,"If false, destroying the craft leaves no wreckage",yes,,
 explosionDuration,0,0,1,0,float,Seconds the sprite explosion lasts,no,Has effect in Fleet Operations (beam impact effect duration). Not read yet.,
-explosionHit,0,0,1,0,string;explosion-odf,Explosion ODF shown when the shot strikes the target hull,yes,,
+explosionHit,x,x,1,0,string;explosion-odf,Explosion ODF shown when the shot strikes the target hull,yes,,A1;A2
 explosionRadius,1,1,0,0,float,Distance the wave travels before fading out and ceasing to act,no,,
-explosionShieldHit,0,0,1,0,string;explosion-odf,Explosion ODF shown when the shot strikes the target shield,yes,,
+explosionShieldHit,x,x,1,0,string;explosion-odf,Explosion ODF shown when the shot strikes the target shield,yes,,A1;A2
 explosionSizeFactor,0,0,1,0,float,Scales radius to give the impact explosion size,no,,
 explosionSprite,1,x,1,0,string;sprite,Sprite for the detonation,no,Has effect in Fleet Operations (beam impact effect of every ordnance); none in Armada II. Not read yet.,A2
 explosionSpriteRadius,1,x,x,0,float,Radius scale for the explosion sprite,no,,A2;FO3;FO4;Roots
 explosionUnitsPerLatinum,x,1,1,0,float,Extra explosion radius per carried latinum unit on destruction,yes,"Armada II family freighters: dying with latinum aboard, the self-destruct explosion over load x value (engine default when absent). Roots also tests it for a marker value that sends a human player's stopped freighter back to mining.",A1
 explSound,1,1,1,0,string,Sound file played when the explosion fires (short filename limit),yes,,
 extractionInterval,0,x,x,0,float,Seconds between hull drain ticks,no,"Until #1709 STA64 drained the extraction beam once per this interval. No game reads it, so the beam now drains every tick: the same total, with a spark every tick. The original interval is not traced.",A2;FO3;FO4;Roots
-extraWeapon,0,0,1,0,string;weapon-odf,Weapon ODF that the target may be given temporarily by the hit,yes,,
+extraWeapon,x,x,1,0,string;weapon-odf,Weapon ODF that the target may be given temporarily by the hit,yes,,A1;A2
 extraWeaponHardpoints,x,x,1,0,string,Hardpoints that weapons added in play fire from,partial,"Fleet Operations and native profiles: the node a weapon gained in play fires from (first name used); without it the first weapon slot's node, which stock Armada II uses for every such weapon. Not read by Armada I or stock Armada II: ignored on purpose. Fleet Operations 3 without the key is not measured (stock fallback for now).",A1;A2
 extraWeaponPercent,0,0,1,0,float;multirow,Chance that the hit grants the target the extra weapon,yes,,
 extraWeaponTime,0,0,1,0,float;multirow,Seconds the granted extra weapon remains,yes,,
-extraWeaponTimerReset,0,0,4,0,bool,Re-casting resets existing extra-weapon expiry timers instead of adding time,yes,,
+extraWeaponTimerReset,x,x,4,0,bool,Re-casting resets existing extra-weapon expiry timers instead of adding time,yes,Read by the Evolution and Roots hooks; the 3.x hook has no such key and keeps the default.,A1;A2;FO3
 FACILITY,x,1,1,0,bool,Commands-config relay: Shows the Recrew command (needs HAS_CREW),yes,"Armada II family: opens the orders menu, command source and target; with has_crew = 1 the ship or station recrews; off when absent. Armada I does not read it.",A1
 factionTextureSuffix,0,0,0,1,string,Suffix appended to mesh texture names (and ODF names) for units owned by this faction; up to 32 chars,yes,,
 fadeFactor,1,1,1,0,float,Fade of the shockwave ring; no effect on the nebula creator,yes,"Fades the shockwave ring; absent: the engine's default (read from the executable, static). No effect on the nebula creator.",
@@ -681,7 +681,7 @@ ghostAmbient,1,1,1,0,rgb;array,Ghost (placement preview) object ambient light ti
 ghostDiffuse,1,1,1,0,rgb;array,Ghost (placement preview) object diffuse colour,yes,,
 ghostSpecular,1,1,1,0,rgb;array,Ghost (placement preview) object specular colour (no description given),yes,,
 ghostTeamColorFactor,0,1,1,0,float,Ghost (placement preview) object darkness of team colours,yes,,
-giveIsAllowed,0,0,1,0,bool,Whether the craft can be gifted to another player,yes,,
+giveIsAllowed,x,x,1,0,bool,Whether the craft can be gifted to another player,yes,,A1;A2
 giveToOtherRaceBiomatterRatio,0,0,1,0,float,Fraction of biomatter the receiver gets when given by this faction,no,,
 giveToOtherRaceDilithiumRatio,0,0,1,0,float,Fraction of dilithium the receiver gets when given by this faction,no,,
 giveToOtherRaceLatinumRatio,0,0,1,0,float,Fraction of latinum the receiver gets when given by this faction,no,,
@@ -709,7 +709,7 @@ GUI_SD_DIRSHIELD_PORT_VTOOLTIP,0,0,0,1,string,Verbose tooltip for the port shiel
 GUI_SD_DIRSHIELD_STARBOARD_TOOLTIP,0,0,0,1,string,Short tooltip for the starboard shield facing,no,,
 GUI_SD_DIRSHIELD_STARBOARD_VTOOLTIP,0,0,0,1,string,Verbose tooltip for the starboard shield facing,no,,
 GUI_SD_DIRSHIELD_STRENGTH,0,0,0,1,string,Label text placed before live current/max shield values in tooltips,no,,
-HardpointShift,0,0,1,0,bool,Alternates between the best hardpoints each shot,yes,,
+HardpointShift,x,x,1,0,bool,Alternates between the best hardpoints each shot,yes,,A1;A2
 HAS_CREW,x,1,1,0,bool,Commands-config relay: Shows Recrew and permits transporting onto it,yes,Armada II family: command source and target; with facility = 1 the ship or station recrews; off when absent. Armada I does not read it.,A1
 HAS_HITPOINTS,x,1,1,0,bool,Commands-config relay: Lets units attack it via the Attack hotkey,yes,Armada II family command target flag (dest): a command key over such an object gives the order at once; off when absent. Armada I does not read it.,A1
 HAS_RESOURCE,x,1,1,0,bool,Commands-config relay: Lets miners harvest the object via hotkey if it holds resources,yes,Armada II family command target flag (dest): a command key over such an object gives the order at once; off when absent. Armada I does not read it.,A1
@@ -725,11 +725,11 @@ hisPilots,x,x,x,0,int,,no,Armada I reads it from the map ODF and drops it.,A1;A2
 hisScrap,x,x,x,0,int,,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO3;FO4;Roots
 hitChance,1,1,1,0,float;pair-array,Hit probability 0..1 with optional per-ordnance overrides,yes,,
 hitChanceMod,0,0,1,0,int,,no,,
-hitCloaked,0,0,1,0,enum,"Whether cloaked targets are skipped, allowed even if unrevealed, or exclusively hit",yes,,
+hitCloaked,x,x,1,0,enum,"Whether cloaked targets are skipped, allowed even if unrevealed, or exclusively hit",yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2
 hitCondition,1,1,1,0,enum,"Which side the area weapon affects (all, allies, enemies)",yes,,
 hitFriends,x,x,x,0,bool,"If set, the ordnance also affects allied vessels",no,,A1;A2;FO3;FO4;Roots
-hitInvalid,0,0,1,0,enum,"Whether invalid targets are skipped, allowed or exclusively hit",yes,,
-hitMode,0,0,1,0,enum,Which relations the weapon may pick as targets (0 default through 6 owner team),yes,,
+hitInvalid,x,x,1,0,enum,"Whether invalid targets are skipped, allowed or exclusively hit",yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2
+hitMode,x,x,1,0,enum,Which relations the weapon may pick as targets (0 default through 6 owner team),yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2
 hitModifier,x,x,x,0,float,Listed but non-functional,no,"Until #1709 STA64 applied it as a hit-roll buff of the chant; no game reads it, so it is ignored.",A1;A2;FO3;FO4;Roots
 hitPercent,0,1,0,0,int,Undocumented percentage value of the planet shield,no,planet_shield (Armada II family): the planet's shield generator hit percent once the shield is built. Not applied yet.,
 hitPoints,0,1,0,0,int,"Hit points of the planet's shield generator after construction, overriding the craft value",no,planet_shield (Armada II family): the planet's shield generator hit points once the shield is built. Not applied yet.,
@@ -746,14 +746,14 @@ hullscorch#hardpoint,0,0,0,0,,,yes,,
 hullTargetHardpoints,x,x,1,0,string;array,Model hardpoints where hits on the crew land (Fleet Operations),partial,Fleet Operations and native profiles: aim list for crew hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there.,A1;A2
 hullTooltip,0,0,4,0,string,Overrides unit name in the single-select unit display,no,,
 HUNT_STUCK_TIME_LIMIT,0,?,0,0,float,"Seconds a pursuing unit may make no progress before giving up, default 6",no,,
-IamGameToTheDeathCondition,0,0,1,0,bool,Whether this craft's destruction counts toward ending the game,yes,,
+IamGameToTheDeathCondition,x,x,1,0,bool,Whether this craft's destruction counts toward ending the game,yes,,A1;A2
 Icon,0,0,1,0,string,"Icon file used for window, shortcut and mod settings",no,,
 iconian,0,0,1,0,3 numbers,,no,,
 iconianraceicon,0,0,1,0,string,,no,,
 iconianraceiconh,0,0,1,0,string,,no,,
-ignoredAsTarget,0,0,1,0,bool,Ignored by auto-targeting but attackable by explicit order,yes,,
+ignoredAsTarget,x,x,1,0,bool,Ignored by auto-targeting but attackable by explicit order,yes,,A1;A2
 ignoreFleetCap,0,0,1,0,bool,Let replacement skip fleet caps; listed as removed in FO4.0,no,,
-ignoreInterface,0,0,1,0,bool,Object cannot be selected by any means but can still be auto-attacked,yes,,
+ignoreInterface,x,x,1,0,bool,Object cannot be selected by any means but can still be auto-attacked,yes,,A1;A2
 ignoreParentMaps,0,0,1,0,bool,"Show only this mod's own maps, not the parent's",yes,,
 ignoresameclass,0,0,0,0,,,yes,,
 ignoreShield,1,1,1,0,bool,Visual only: hide shield impact so the shot appears to hit the hull,yes,,
@@ -806,7 +806,7 @@ infoSingleShieldBarArea,0,0,0,?,table;rect,Existing shield bar rect; A2FO adds h
 infoSingleShuttleCraftTextArea,0,0,0,1,list,Rect x y w h of the selected-panel shuttle craft row,yes,,
 infoTextColor,0,0,0,?,rgb,Shared fallback text colour for selected panel,yes,,
 initDelay,x,x,x,0,float,,no,,A1;A2;FO3;FO4;Roots
-initialCloak,0,0,1,0,bool,Cloak is enabled at creation once tech requirements are met,yes,,
+initialCloak,x,x,1,0,bool,Cloak is enabled at creation once tech requirements are met,yes,,A1;A2
 initialDistance,1,1,1,0,float,Distance from the craft at which the warp sprite appears,yes,,
 initialScale,1,1,1,0,float,Starting size of the effect model; sets initial effect radius,no,,
 initialShotDelayModifier,x,x,1,0,float,Scales shotDelay for the first shot after spawn; negative means random,yes,"Fleet Operations 4.0 and Roots (and native) only; no effect in Armada I, II and Fleet Operations 3.x.",A1;A2;FO3
@@ -924,10 +924,10 @@ mainDelay,0,1,0,0,float,Seconds after supporters fire before the main unit fires
 mapIcon,1,1,1,0,sprite,Minimap icon of constant size; hidden by fog until first explored,yes,,
 mapSize,1,1,1,0,int,Scale factor for the minimap sprite,yes,,
 mapSprite,1,1,1,0,sprite,Minimap sprite scaling with map size; visible through fog but not shroud,yes,,
-MarkColor,0,0,1,0,rgb,Colour of the ping markers (three 0..1 floats),yes,,
-MarkRadius,0,0,1,0,float,Starting radius of the ping marker for cloaked ships,yes,,
-MarkShrink,0,0,1,0,float,Final radius of the ping marker,yes,,
-MarkTime,0,0,1,0,float,Seconds for the marker to shrink from start to final size,yes,,
+MarkColor,x,x,1,0,rgb,Colour of the ping markers (three 0..1 floats),yes,,A1;A2
+MarkRadius,x,x,1,0,float,Starting radius of the ping marker for cloaked ships,yes,,A1;A2
+MarkShrink,x,x,1,0,float,Final radius of the ping marker,yes,,A1;A2
+MarkTime,x,x,1,0,float,Seconds for the marker to shrink from start to final size,yes,,A1;A2
 maxAmmo,1,1,0,0,int,,no,,
 maxAsteroids,1,1,1,0,int,Maximum count of visual asteroids; below 1 crashes,partial,Rock count is drawn; without the key the engine's own maximum applies (until #1725 STA64 used a smaller one of its own). Placement approximates the original.,
 maxBiomatter,0,1,1,0,float,Biomatter/supply carrying capacity,yes,,
@@ -936,7 +936,7 @@ maxCiviliansKilled,0,1,0,0,int,"Upper limit of colonists killed on a planet hit,
 maxCrewGain,0,1,1,0,int,Crew cap increase from this object,yes,,
 maxCrewMembersKilled,0,1,0,0,int,"Upper limit of crew killed on a planet hit, scaled by a random 0-1 factor",yes,,
 maxDilithium,x,1,1,0,float,Dilithium carrying capacity,yes,Armada II family freighter hold; Armada I reads maxScrap instead.,A1
-maxExtraTargets,0,0,1,0,int,Extra randomly chosen targets beyond baseTargets,yes,,
+maxExtraTargets,x,x,1,0,int,Extra randomly chosen targets beyond baseTargets,yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2
 maxExtraWeapons,0,1,1,0,int,Cap on extra weapons the craft may take over or carry,yes,,
 maxforwardspeed,0,0,0,0,,,yes,,
 maxHealth,1,1,1,0,float,Maximum hull hitpoints (description absent in the guide),yes,,
@@ -1047,8 +1047,8 @@ needsTarget,0,1,1,0,int,,yes,,
 needTarget,1,1,1,0,bool,Special weapon requires the player to pick a target after clicking,yes,,
 NeutralBumpWhenDisabled,0,0,0,1,bool,Keeps DOT3 fast path with flat normal when bump disabled,no,,
 newRepulsiveCoefficient,1,0,0,0,int,,no,,
-nextRankClass,0,0,1,0,string,ODF of the craft this one is replaced by on rank-up,yes,,
-nextRankXP,0,0,1,0,float,Experience needed to be replaced by the next-rank craft,yes,,
+nextRankClass,x,x,1,0,string,ODF of the craft this one is replaced by on rank-up,yes,Read by every Fleet Operations hook. Roots runs the Evolution rank-up routine byte for byte; the 3.x award and promotion routine is not compared (derived).,A1;A2
+nextRankXP,x,x,1,0,float,Experience needed to be replaced by the next-rank craft,yes,Read by every Fleet Operations hook. Roots runs the Evolution rank-up routine byte for byte; the 3.x award and promotion routine is not compared (derived).,A1;A2
 noGeyserMsg,x,x,x,0,string,,no,,A1;A2;FO3;FO4;Roots
 normalBiomatter,0,1,1,0,int,Starting biomatter at Normal resource setting; defaults from RTS_CFG.h,yes,,
 normalCollectiveConnections,0,0,0,1,int,Starting collective connections in normal mode,no,,
@@ -1111,11 +1111,11 @@ ordName,1,1,1,0,string,Ordnance ODF the weapon launches; an invalid file crashes
 originalClass,0,0,1,0,string,Name used to group ships for double-click selection,no,,
 otherMsg,x,x,x,0,string,,no,,A1;A2;FO3;FO4;Roots
 otypeallowed,0,0,1,0,int,,yes,,
-overlaySod,0,0,1,0,string,Extra model drawn around the craft (e.g. shuttle traffic around buildings),yes,,
-overrideCeaseFire,0,0,1,0,bool,Weapon may be used during ceasefire,yes,,
-overrideSubSystem,0,0,1,0,bool,Weapon works even when the weapon subsystem is disabled (special weapons only),yes,,
+overlaySod,x,x,1,0,string,Extra model drawn around the craft (e.g. shuttle traffic around buildings),yes,,A1;A2
+overrideCeaseFire,x,x,1,0,bool,Weapon may be used during ceasefire,yes,,A1;A2
+overrideSubSystem,x,x,1,0,bool,Weapon works even when the weapon subsystem is disabled (special weapons only),yes,,A1;A2
 overview,0,0,0,1,string,Descriptive text for a campaign,no,,
-ownerGainsXP,0,0,1,0,bool,Owner gains experience when this weapon destroys a vessel,yes,,
+ownerGainsXP,x,x,1,0,bool,Owner gains experience when this weapon destroys a vessel,yes,,A1;A2
 ownerSystemDuration,1,1,1,0,float,Seconds the firing hardpoint plays its effect animation after the hit,no,,
 packedMsg,x,x,x,0,string,,no,,A1;A2;FO3;FO4;Roots
 param,0,1,1,0,int,,yes,,
@@ -1127,13 +1127,13 @@ partySize,1,1,0,0,int,Colonists landed on the planet per pod hit,yes,,
 passiveWeaponIconColor,0,0,0,1,rgb,Fixed colour for passive utility weapon icons,no,,
 pathing_cost,1,1,1,0,int,Pathing cost of the nebula,yes,,
 pathLeadDistance,1,1,1,0,int,Distance to destination at which the craft stops path-following and aims straight at it,yes,,
-perceivedNeutral,0,0,1,0,bool,Treated as team 0: not auto-targeted; needs explicit attack order,yes,,
+perceivedNeutral,x,x,1,0,bool,Treated as team 0: not auto-targeted; needs explicit attack order,yes,,A1;A2
 percentage,1,1,1,0,float,Fraction of the target current crew that is killed,yes,,
 percentNebulaWarn,0,1,1,0,float,Health/crew fraction below which the nebula-death-imminent event fires,parsed,Read into the unit's stats; no system uses it yet.,
 percentReduction,0,1,1,0,float,Fractional change to hit chance of ordnance aimed at affected craft (affectorType 2),yes,,
 percentTradeProfit,0,1,0,0,float,Percentage modifier on the profit per cargo unit delivered,yes,,
 periodScan,1,1,0,0,float,Interval between shroud and fog reveals at the probe position,no,,
-phaseCloak,0,0,1,0,bool,Ship can pass through objects while cloaked,yes,,
+phaseCloak,x,x,1,0,bool,Ship can pass through objects while cloaked,yes,,A1;A2
 photonTorpedoColor,0,0,0,1,rgb,RGB colour of the photon torpedo row when healthy,no,,
 photonTorpedoCost,0,0,0,1,int,Units of the photon torpedo store each projectile consumes (use only one cost per weapon),yes,,
 photonTorpedoCriticalColor,0,0,0,1,rgb,RGB colour of the photon torpedo row at critical level,no,,
@@ -1186,7 +1186,7 @@ possibleCraftRegistry,0,0,0,1,list,Registry strings aligned with possibleCraftNa
 preferredPosition,0,1,1,0,4 numbers,,yes,,
 preferredSelect,0,0,1,0,bool,Craft with this set are preferred in box selection,yes,,
 preloadUnits#,0,1,1,0,string;array,Objects whose build lists are preloaded into memory to avoid a stall when first placed,no,,
-preserveStatus,0,0,1,0,bool,Keep the shot delay state when the weapon owner changes,yes,,
+preserveStatus,x,x,1,0,bool,Keep the shot delay state when the weapon owner changes,yes,,A1;A2
 priorityBuild,0,0,1,0,bool,"Queues this item right after the active build, bumping the last if full",no,,
 propSpeed,0,x,x,0,float,"Unknown stock key, purpose not known; may be non-functional",no,,A2;FO3;FO4;Roots
 ptypeallowed,0,0,1,0,int,,yes,,
@@ -1217,11 +1217,11 @@ radiusScale,1,1,1,0,float,"Scale of the beam model radius, varying with target d
 range,1,1,1,0,float,Maximum firing range in map units; needed for self-targeting weapons,yes,,
 rangeFactor,0,1,1,0,float,Fractional change to weapon range of affected craft (affectorType 1),yes,,
 rangeScan,1,1,1,0,float,Sensor line-of-sight radius while sensors work; also drives target facing and some weapon energy logic,yes,,
-rankupBiomatter,0,0,1,0,float,Biomatter/supply granted on rank-up,yes,,
-rankupCrew,0,0,1,0,int,Crew granted on rank-up,yes,,
-rankupDilithium,0,0,1,0,float,Dilithium granted to the player's pool on rank-up,yes,,
-rankupLatinum,0,0,1,0,float,Latinum/tritanium granted on rank-up,yes,,
-rankupMetal,0,0,1,0,float,Metal/connections granted on rank-up,yes,,
+rankupBiomatter,x,x,1,0,float,Biomatter/supply granted on rank-up,yes,,A1;A2
+rankupCrew,x,x,1,0,int,Crew granted on rank-up,yes,,A1;A2
+rankupDilithium,x,x,1,0,float,Dilithium granted to the player's pool on rank-up,yes,,A1;A2
+rankupLatinum,x,x,1,0,float,Latinum/tritanium granted on rank-up,yes,,A1;A2
+rankupMetal,x,x,1,0,float,Metal/connections granted on rank-up,yes,,A1;A2
 rate,1,1,1,0,float,Expansion speed of the shockwave ring,yes,,
 rays,1,1,1,0,int,Must be present or selecting the owner crashes; the effective value comes from the wave ODF,partial,"The shockwave ring's rays; absent: the engine's default (read from the executable, static). Has effect on the repulsion wave too (Armada II, Fleet Operations), not implemented.",
 recrewRate,0,1,0,0,float,Crew per second restored by the recrew command,yes,,
@@ -1249,7 +1249,7 @@ reflectionRatio,0,1,1,0,float,Fraction of incoming eligible shots that get refle
 reflectMissile,1,1,1,0,bool,Whether missile ordnance is reflected,yes,,
 regenModifier,1,1,1,0,float,Multiplier on the owner's regeneration rate while active,yes,,
 regenValue,1,1,1,0,float,Multiplier on craft shield regeneration inside,yes,,
-registerTargetHit,0,0,1,0,bool,"If false, a hit does not draw the struck craft toward its attacker; events still fire",yes,,
+registerTargetHit,x,x,1,0,bool,"If false, a hit does not draw the struck craft toward its attacker; events still fire",yes,,A1;A2
 regularWeaponDelay,1,1,1,0,float,Delay imposed on regular weapons after this one fires,parsed,Read into the weapon's data; no system uses it yet.,
 reject#,0,0,0,1,string,Excludes a module from the mod,no,,
 rejectX,0,0,0,1,string;array,Names a module declared incompatible with this mod chain; inherited,no,,
@@ -1278,7 +1278,7 @@ replacement#Condition,0,0,1,0,string,"Faction, class or label a vessel must matc
 replacementafterwarpin,0,0,1,0,int,,no,,
 replacementAnimate,0,0,1,0,bool,Plays the model's animation on the replacement,no,,
 replacementChance,0,0,0,?,int,Companion chance field in the example module for destroyed-object replacement,no,,
-replacementCreationType,0,0,1,0,enum,"How the new vessel is recorded in the post-game log (normal, evolved, fused, separated, taken, assimilated)",yes,,
+replacementCreationType,x,x,1,0,enum,"How the new vessel is recorded in the post-game log (normal, evolved, fused, separated, taken, assimilated)",yes,,A1;A2
 replacementDontRemoveFootprint,0,0,1,0,bool,Keeps the station's building-blocking area instead of removing it on replacement,no,,
 replacementEnemyOfAll,0,0,1,0,bool,Spawned vessel is hostile to everyone while still controlled by its team,no,,
 replacementEvent,0,0,1,0,event,Event triggered when the replacement activates (needs a craft involved),yes,,
@@ -1296,7 +1296,7 @@ replacementKeepOwner,0,0,1,0,bool,Original vessel is kept rather than deleted on
 replacementMaintainOrders,0,0,1,0,bool,Replacement inherits and carries out the original's orders,yes,,
 replacementMode,0,0,1,0,enum,"Replacement logic: direct, by faction, by class, by map label, or next rank",yes,,
 replacementOdf,0,0,0,?,string,Field a module requests for destroyed-object replacement policy; appears as example module,no,,
-replacementRegisterAsNew,0,0,1,0,bool,Replacement gets its own new log entry rather than continuing the original's,yes,,
+replacementRegisterAsNew,x,x,1,0,bool,Replacement gets its own new log entry rather than continuing the original's,yes,,A1;A2
 replacementResetCrew,0,0,1,0,bool,Replacement starts with default crew rather than the original's crew ratio,yes,,
 replacementResetSpecialEnergy,0,0,1,0,bool,Replacement gets default special energy instead of the original's ratio,yes,,
 replacementUseLabelAsClass,0,0,1,0,bool,Treat the replacement label as a class name; meant for map object replacement only,no,,
@@ -1360,7 +1360,7 @@ saveBmp,0,1,1,0,string,"Bitmap of the Save button, normal state",no,,
 saveBmpH,0,1,1,0,string,"Bitmap of the Save button, pressed state",no,,
 saveButtonRect,0,1,1,0,rect,Position and size of the Save button,no,,
 saveFire,0,1,0,0,bool,Weapon may bank shots and fire them in a burst,no,,
-saveFireCyclePoint,0,0,1,1,int,Cycle index looped back to when in battle,yes,,
+saveFireCyclePoint,x,x,1,1,int,Cycle index looped back to when in battle,yes,Read by every Fleet Operations hook; Armada I and stock Armada II read only the plain shotDelay. The sim runs the numbered cycle under Fleet Operations 4 only until the combat claim opens it.,A1;A2
 scaleCount,1,x,x,0,float,Apparently unused scaling count,partial,"Until #1709 STA64 used the ODF count for the utritium field size everywhere. Armada II and Fleet Operations store it and never use it, so the engine's own count applies there now; Armada I still reads it.",A2;FO3;FO4;Roots
 scaleEffectRange,1,1,1,0,float,Distance from centre at which entering craft begin to stretch,yes,,
 scaleSize,1,x,x,0,float,Size scale of the transwarp sprite effect,no,,A2;FO3;FO4;Roots
@@ -1415,7 +1415,7 @@ sensorsTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed a
 setAltitude,1,1,0,0,float,,no,,
 SettingsDirectory,0,0,0,1,string,Redirects the mod's user settings directory,parsed,Read from the mod manifest into a typed value; nothing applies it yet.,
 ShieldAdd,0,0,1,0,string,Shield effect model for energy-converter ordnance hits,no,,
-shieldAmount,0,0,1,0,float,"Shield hitpoints restored to an allied target, capped at its maximum",yes,,
+shieldAmount,x,x,1,0,float,"Shield hitpoints restored to an allied target, capped at its maximum",yes,,A1;A2
 shieldCrewModifer,0,1,0,0,float;pair-array,Multiplier turning excess damage into crew loss with shields up,no,,
 shieldCrewModifier,1,1,1,0,float;pair-array,Scales excess damage into percent crew lost while shields hold,yes,,
 shieldDamageModifier,0,0,0,1,float;table,"Multiplier on damage dealt to shields, with optional per-target-ODF overrides",yes,,
@@ -1466,9 +1466,9 @@ shockwaveDelay,1,1,1,0,float,Delay before the shockwave is created,yes,"Delay be
 shockwaveMinimum,1,1,1,0,float,Smallest exploding object that makes a shockwave ring,yes,"The smallest exploding object that makes a ring; absent: zero (read from the executable, static).",
 shotAccel,1,1,1,0,float,Acceleration from firing up to the shot maximum speed,yes,,
 shotColor,1,x,x,0,rgb,"RGB colour, apparently no effect",no,,A2;FO3;FO4;Roots
-shotCycleResetTime,0,0,1,1,float,Out-of-battle seconds after which the shot cycle resets,yes,,
+shotCycleResetTime,x,x,1,1,float,Out-of-battle seconds after which the shot cycle resets,yes,Read by every Fleet Operations hook; Armada I and stock Armada II read only the plain shotDelay. The sim runs the numbered cycle under Fleet Operations 4 only until the combat claim opens it.,A1;A2
 shotDelay,1,1,1,0,float,Reload time between shots,yes,,
-shotDelay#,0,0,1,1,float;array,Indexed reload delays forming a repeating shot cycle; plain shotDelay unused,yes,,
+shotDelay#,x,x,1,1,float;array,Indexed reload delays forming a repeating shot cycle; plain shotDelay unused,yes,Read by every Fleet Operations hook; Armada I and stock Armada II read only the plain shotDelay. The sim runs the numbered cycle under Fleet Operations 4 only until the combat claim opens it.,A1;A2
 shotDelayN,0,0,0,1,float;array,"Per-success firing delay cycle, N 0..63",no,,
 shotGeometry,1,1,1,0,string,Model used for the ordnance (only some ordnance classes use it),yes,,
 shotInfo,1,1,1,0,event,Effect event triggered on impact of the ordnance,no,,
@@ -1479,14 +1479,14 @@ SHOW_SW_AUTONOMY,x,1,1,0,bool,Commands-config relay: Shows special weapon autono
 showAsEffectIcon,0,0,1,0,bool,Show this weapon as an effect icon on the owner's buff bar,no,,
 showChoiceDialog,0,0,1,0,bool,"Shows the command-info-bar dialog, used for avatar selection",yes,,
 showEffectIcon,0,0,1,0,bool,"If false, hide the effect icon this weapon puts on the target",no,,
-showInMultiSelect,0,0,1,0,bool,"If false, special weapon button shows only with a single selection",yes,,
+showInMultiSelect,x,x,1,0,bool,"If false, special weapon button shows only with a single selection",yes,,A1;A2
 SHOWMETHEMONEY_CREW,0,0,0,1,int,Cheat grant amount of crew,yes,,
 SHOWMETHEMONEY_DILITHIUM,0,0,0,1,int,"Cheat grant amount of dilithium (0..100000000, default 10000)",yes,,
 SHOWMETHEMONEY_METAL,0,0,0,1,int,Cheat grant amount of metal,yes,,
 SHOWMETHEMONEY_SUPPLIES,0,0,0,1,int,Cheat grant amount of supplies,no,,
 SHOWMETHEMONEY_TRITANIUM,0,0,0,1,int,Cheat grant amount of tritanium,no,,
 showOnlyIfHasTech,0,0,1,0,bool,Hide the special weapon button entirely until tech requirements are met,no,,
-showRange,0,0,1,0,bool,Show weapon range circle when its icon or button is hovered,yes,,
+showRange,x,x,1,0,bool,Show weapon range circle when its icon or button is hovered,yes,,A1;A2
 shp_pitchAngleCoeff,1,0,0,0,float,,no,,
 shp_pitchVelocCoeff,1,0,0,0,float,,no,,
 shp_verticalPosCoeff,1,0,0,0,float,,no,,
@@ -1593,7 +1593,7 @@ sta64_workerbeestandoff,0,0,0,0,,,yes,,
 stableTime,0,1,0,0,float,Seconds the spawned object stays at full size,yes,,
 Standalone,0,0,1,0,bool,Total conversion flag; skips parent mod and base game files,yes,,
 standardUnits#,1,1,1,0,string;array,Objects a player starts with in skirmish/multiplayer for this faction (standard); list begins at 1,yes,,
-standbyTime,0,0,1,0,float,Seconds the ship is uncommandable before the effects are cleared,yes,,
+standbyTime,x,x,1,0,float,Seconds the ship is uncommandable before the effects are cleared,yes,,A1;A2
 starboardShieldPos,0,0,0,1,list,"Rectangle x y w h for the starboard facing graphic, in UI units from the graphic origin",no,,
 starboardShieldStrength,0,0,0,1,float,Maximum shield capacity of the starboard facing (0 or omitted = automatic share),yes,,
 stardateHeaderRect,0,1,1,0,rect,Build tab: stardate column header area,no,,
@@ -1612,7 +1612,7 @@ streamBufferLength,1,1,x,0,float,Length of the streaming buffer in seconds,parse
 streamBufferSections,x,1,x,0,int,Number of sections the stream buffer is split into,parsed,Read into the audio settings; not applied to playback yet. No effect in Armada I (it uses another key) or under Fleet Operations.,A1;FO3;FO4;Roots
 streamChunkLength,1,0,0,0,float,,no,,
 stypeallowed,0,0,1,0,int,,yes,,
-successChance,0,1,1,0,float,Probability the ram succeeds; on failure the owner is left without crew,yes,,
+successChance,x,x,1,0,float,Probability the ram succeeds; on failure the owner is left without crew,yes,,A1;A2
 superUnits#,1,1,1,0,string;array,Objects a player starts with in skirmish/multiplayer for this faction (super-units mode); list begins at 1,no,,
 supplyClasses,0,0,1,0,float;pair-array,Per ship class preference (0-1) for use as a carrier,yes,,
 supplyCost,0,0,0,1,int,Cost in the added supply pool; default 0,no,,
@@ -1684,12 +1684,12 @@ targetEnemyCraft,1,1,1,0,bool,Allows or forbids firing at enemy ships,yes,,
 targetEnemyPlanets,0,1,0,0,bool,Lets a special weapon target enemy planets,yes,,
 targetEnemyPlanetsOnly,0,1,0,0,bool,Weapon may target enemy planets only,yes,,
 targetLocation,1,1,1,0,bool,Weapon targets a ground position rather than the object itself,yes,,
-targetLoop,0,0,1,0,bool,Weapon picks a new target after every shot,yes,,
+targetLoop,x,x,1,0,bool,Weapon picks a new target after every shot,yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2
 targetRange,1,1,1,0,float,Extra active range beyond weapon range for the holding beam,yes,,
-targetSelf,0,0,1,0,bool,"Weapon targets its own owner, for buffs and self effects",yes,,
+targetSelf,x,x,1,0,bool,"Weapon targets its own owner, for buffs and self effects",yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2
 targetSpeed,x,x,x,0,float,"Unknown stock key, purpose not known; may be non-functional",no,,A1;A2;FO3;FO4;Roots
 targetSystemDuration,1,1,1,0,float,Seconds the affected hardpoint plays its animation after the preceding delays,no,,
-targetTerrainOnly,0,0,1,0,bool,"Fires only at ground area, not following the target vessel",yes,,
+targetTerrainOnly,x,x,1,0,bool,"Fires only at ground area, not following the target vessel",yes,,A1;A2
 techFile#,1,1,1,0,string;array,Techtree file listed at slot X in the game setup dropdown,no,,
 texture,1,1,1,0,string,Texture used for the shockwave ring,yes,"The shockwave ring's texture; absent: the engine's default (read from the executable, static).",
 texture#,0,0,0,0,,,yes,,
@@ -1800,14 +1800,14 @@ upgradeLevel,0,1,1,1,int,Upgrade tier; only 2 or 3 are supported and missing val
 upgradeMultiplier,0,1,1,0,float,Multiplier applied to the upgraded characteristic; linked second upgrades overwrite the first,yes,,
 upgradePodMaximumTier,0,0,0,1,int,"Highest upgrade-pod tier, read from inherited config files by the feature pack",yes,,
 upgradeSystem,0,1,1,0,enum;string,"Which subsystem the upgrade affects (weapon control, sensors, shields, engines, life support)",yes,,
-usePrimaryTarget,0,0,1,0,bool,"If false, weapon picks targets independently of the owner's primary target",yes,,
+usePrimaryTarget,x,x,1,0,bool,"If false, weapon picks targets independently of the owner's primary target",yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2
 user#Msg,x,x,x,0,string,,no,,A1;A2;FO3;FO4;Roots
 usesBiomatter,0,0,4,0,bool,If false the faction ignores biomatter costs and hides them in tooltips,no,,
 usesCrew,0,0,4,0,bool,If false the faction ignores crew costs and hides them in tooltips,no,,
 usesDilithium,0,0,4,0,bool,If false the faction ignores dilithium costs and hides them in tooltips,no,,
 usesLatinum,0,0,4,0,bool,If false the faction ignores latinum costs and hides them in tooltips,no,,
 usesMetal,0,0,4,0,bool,If false the faction ignores metal costs and hides them in tooltips,no,,
-validTargets,0,0,1,0,bool;pair-array,Per-target-type filter of what the weapon may hit,yes,,
+validTargets,x,x,1,0,bool;pair-array,Per-target-type filter of what the weapon may hit,yes,Read by every Fleet Operations hook; the sim runs the Fleet Operations point-defence path under Fleet Operations 4 only until the combat claim opens it.,A1;A2
 vanishEffect,0,0,1,0,enum;int,"How the build yard disappears after constructing its object (fragment, disassemble, nothing)",yes,,
 velocCoeffStill,1,1,0,0,float,"Hover physics: turning speed when stopped, as fraction of combat speed",yes,,
 velocForward,1,1,0,0,float,,no,,
@@ -1821,7 +1821,7 @@ verboseTooltipDelay,0,1,1,0,float,Seconds from hover to showing the verbose tool
 Version,0,0,1,0,string,Mod version shown on the main and options screens,yes,,
 verticalOverlay,0,1,1,0,string,Bitmap used for vertical overlay lines on log screens,no,,
 vertOverlayRect_#,0,1,1,0,rect,Placement of vertical overlay line number N,no,,
-visibleRange,0,0,1,0,float,Override for the range circle displayed by showRange; visual only,yes,,
+visibleRange,x,x,1,0,float,Override for the range circle displayed by showRange; visual only,yes,,A1;A2
 visualFactor,1,1,1,0,float,Visual-only scale of the effect model,no,,
 vtypeallowed,0,0,1,0,int,,yes,,
 warpEnable,0,1,0,0,bool,Weapon may fire while owner is at warp,yes,,
@@ -1876,7 +1876,7 @@ workerBeeHardpoints,1,1,1,0,string;array,Rig hardpoint each worker bee leaves fr
 workerBeeName,1,1,1,0,string,Worker bee object name,yes,,
 wormhole,0,1,1,0,string,Wormhole object ODF placed on the shipyard through which finished builds emerge,yes,,
 wormholeID,1,1,0,0,string,Wormhole ODF the quantum singularity opens,yes,,
-worthXP,0,0,1,0,float,Experience granted to the killer; also weights the craft in the Admiral's Log,yes,,
+worthXP,x,x,1,0,float,Experience granted to the killer; also weights the craft in the Admiral's Log,yes,Read by every Fleet Operations hook. Roots runs the Evolution rank-up routine byte for byte; the 3.x award and promotion routine is not compared (derived).,A1;A2
 wpnCategory,1,1,1,0,string,,no,,
 wpnName,1,1,1,0,string,Display name used in tooltip and tech-requirement text,yes,,
 wpnPriority,1,1,1,0,int,,no,,
@@ -1884,7 +1884,7 @@ wpnReticle,1,1,1,0,string,,no,,
 wreckage,0,0,0,1,string,"ODF spawned in place of a destroyed object (documented just before this slice, shown on p571)",no,,
 wreckageChance,0,0,0,1,int,"Percent chance 0-100 that the wreckage replacement appears; deterministic roll, default 100",no,,
 xplBuilding,x,x,x,0,string,,no,,A1;A2;FO3;FO4;Roots
-XPlevel,0,0,1,0,int,Current experience level (base 1); unset means no levelling; picks rank icon,yes,,
+XPlevel,x,x,1,0,int,Current experience level (base 1); unset means no levelling; picks rank icon,yes,,A1;A2
 xplGround,x,x,x,0,string,,no,,A1;A2;FO3;FO4;Roots
 xplVehicle,x,x,x,0,string,,no,,A1;A2;FO3;FO4;Roots
 yardItem#,0,0,0,1,string;array,Build list entry produced through shipyard method,no,,

@@ -10,7 +10,7 @@ addtopathplanner,yes,,,
 addtoplanner,yes,,,
 affectedbypsionicinsanity,yes,Armada II family: psionic insanity takes the race's units only when set (default 1) and only with at least one crew aboard. Armada I has no such key: ignored on purpose there.,A1,A1:exe
 affectedsystem,yes,,,
-affectedsystems,yes,,,
+affectedsystems,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 affectortype,yes,,,
 aftshieldstrength,yes,,,
 aieffecttime,yes,,,
@@ -19,12 +19,12 @@ ainame,partial,Only used to tag trader and scavenger AI roles.,,
 aitargetlocation,parsed,Read into the weapon's data; no system uses it yet.,,
 alert,yes,Armada II family command palette flag: opens the AI menu and is a command source; on when absent for producer classes. Armada I does not read it.,A1,A1:exe
 alliedrepairupgrade,yes,,,
-allowbuildqueuepop,yes,,,
-allowgivebiomatter,yes,,,
-allowgivecrew,yes,,,
-allowgivedilithium,yes,,,
-allowgivelatinum,yes,,,
-allowgivemetal,yes,,,
+allowbuildqueuepop,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+allowgivebiomatter,yes,,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
+allowgivecrew,yes,,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
+allowgivedilithium,yes,,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
+allowgivelatinum,yes,,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
+allowgivemetal,yes,,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
 alwaysactiveai,yes,,,
 alwaysactiveplayer,yes,,,
 alwaysshowshields,yes,,,
@@ -60,12 +60,12 @@ attackspeech,no,,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 atypeallowed,yes,,,
 author,yes,,,
 autoexpiretime,yes,,,
-autotargetclosest,yes,,,
+autotargetclosest,yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 avoidanceclass,parsed,Read into the unit's stats; no system uses it yet. Has effect on obstacle avoidance in Armada II and Fleet Operations.,,A2:exe;FO3:exe;FO4:exe
 avoidme,yes,,,
 backwardaccel,partial,"Fleet Operations: braking to a stop is backwardAccel times the forward acceleration (smooth physics, the brake_accel switch). No effect in Armada II, which reads it and never uses it.",A2,A1:exe;A2:exe;FO3:exe
 basename,yes,,,
-basetargets,yes,,,
+basetargets,yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 beneficial,yes,,,
 biomatterconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1,A1:exe
 biomattercost,yes,,,
@@ -74,12 +74,12 @@ bitspersample,parsed,"Read into the audio settings; not applied to playback yet.
 blastradius,yes,,,
 blockedgeysermsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 blue_glow,yes,,,
-boardingcrewsubtract,yes,,,
+boardingcrewsubtract,yes,Read by the Evolution and Roots hooks; the 3.x hook has no such key and keeps the default.,A1;A2;FO3,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 boardingdelay,yes,,,
 boardinginterval,yes,,,
 boardingpartystrength,yes,,,
 boardingpercent,yes,,,
-boardingrate,yes,,,
+boardingrate,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 boardingsize,yes,,,
 boardingstrength,yes,,,
 boardingtime,yes,,,
@@ -114,7 +114,7 @@ canbecommandeered,yes,,,
 cancommandeer,yes,,,
 candamagehull,yes,,,
 candamageshields,yes,,,
-cangainxp,yes,,,
+cangainxp,yes,,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
 canhaveorbitalstation,yes,,,
 canonlyattackplanets,yes,,,
 canplaycapturetheflag,yes,,,
@@ -139,7 +139,7 @@ civilianpopulationmodifier,yes,,,
 classlabel,yes,,,
 cleansingweaponindex,yes,,,
 clearfog,yes,,,
-clearsfog,yes,,,
+clearsfog,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 cloakenable,yes,,,A1:exe;A2:exe
 closedscale,yes,,,
 closesound,yes,,,
@@ -176,7 +176,7 @@ countconstructions,parsed,Read into the tech-tree data; nothing applies it yet.,
 craft_max_speed_fraction,yes,,,
 craft_speed_coefficient,yes,,,
 craft_speed_limit,yes,,,
-createfootprint,yes,,,
+createfootprint,yes,Fleet Operations hooks: 0 builds without a footprint. On destruction of a unit whose ODF has destroyFootprint the footprint is released only when createFootprint = 1 (absent counts as 0).,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 crewaccumulationrate,yes,,,
 crewaffectsweapondelay,yes,,,
 crewcost,yes,,,
@@ -201,7 +201,7 @@ damagedecalpreview,yes,,,
 damagedscan,yes,,,
 damagefactor,yes,,,
 damagehullmodifier,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe
-damagemode,yes,,,
+damagemode,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 damagemodifier,yes,,,
 damagerate,yes,"Bio pulse damage a second for every ship of the group, the main unit included; the engine's own default when absent. Until #1723 STA64 counted the supporting ships only and used zero when absent.",,
 damagethreshold,yes,,,
@@ -209,7 +209,7 @@ damagevalue,partial,Ion storm damage. On the utritium ball it has no effect in a
 damagevariance,yes,,,
 dbname,yes,"The fireball's model; absent: the engine's default model (read from the executable, static).",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 decloakonhit,yes,,,
-decloakshielddelay,yes,,,
+decloakshielddelay,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 decommissionfacility,yes,,,
 decommissionvalue,parsed,Read into the unit's stats; no system uses it yet.,,
 defaultgamespeed,parsed,Read from the mod manifest into a typed value; nothing applies it yet.,,
@@ -224,9 +224,9 @@ destroyedcrewcost,partial,Fleet Operations: crew the owner loses when the unit i
 destroyeddilithiumcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2,A1:exe;A2:exe
 destroyedlatinumcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2,A1:exe;A2:exe
 destroyedmetalcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2,A1:exe;A2:exe
-destroyfootprint,yes,,,
-destroymewithresearchstation,yes,,,
-destructionprobability,yes,,,
+destroyfootprint,yes,"Fleet Operations hooks: only its presence counts, its value is never read. Present: the footprint is kept on destruction unless createFootprint = 1.",A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+destroymewithresearchstation,yes,"Read by every Fleet Operations hook. Roots stores it where Evolution keeps preferredSelect; its consumer is not traced, so Roots does not read it yet.",A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe
+destructionprobability,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 destructradius,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 detectclass,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 detectcloak,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots a probe with it set reveals fully cloaked craft inside the probe's sensor circle to its owner; not implemented yet.",A1;A2;FO3;FO4,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
@@ -248,7 +248,7 @@ disablelifesupporttime,yes,,,
 disablesensors,yes,,,
 disablesensorspercent,yes,,,
 disablesensorstime,yes,,,
-disableshield,yes,,,
+disableshield,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 disableshields,yes,,,
 disableshieldsontransport,yes,,,
 disableshieldspercent,yes,,,
@@ -337,18 +337,18 @@ expansiontime,yes,,,
 expireonclose,yes,"Armada II family: a gate whose class sets it deletes itself when its closing animation ends, as after the mission call (until #1725 only the mission call set it). Armada I does not read it.",A1,A1:exe
 explosionchunks,yes,,,
 explosionduration,no,Has effect in Fleet Operations (beam impact effect duration). Not read yet.,,A1:exe;A2:exe;FO3:exe;FO4:exe
-explosionhit,yes,,,
-explosionshieldhit,yes,,,
+explosionhit,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+explosionshieldhit,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 explosionsprite,no,Has effect in Fleet Operations (beam impact effect of every ordnance); none in Armada II. Not read yet.,A2,A2:exe;FO3:exe;FO4:exe
 explosionspriteradius,no,,A2;FO3;FO4;Roots,A2:exe;FO3:exe;FO4:exe;Roots:exe
 explosionunitsperlatinum,yes,"Armada II family freighters: dying with latinum aboard, the self-destruct explosion over load x value (engine default when absent). Roots also tests it for a marker value that sends a human player's stopped freighter back to mining.",A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 explsound,yes,,,
 extractioninterval,no,"Until #1709 STA64 drained the extraction beam once per this interval. No game reads it, so the beam now drains every tick: the same total, with a spark every tick. The original interval is not traced.",A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
-extraweapon,yes,,,
+extraweapon,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 extraweaponhardpoints,partial,"Fleet Operations and native profiles: the node a weapon gained in play fires from (first name used); without it the first weapon slot's node, which stock Armada II uses for every such weapon. Not read by Armada I or stock Armada II: ignored on purpose. Fleet Operations 3 without the key is not measured (stock fallback for now).",A1;A2,A1:exe;A2:exe
 extraweaponpercent,yes,,,
 extraweapontime,yes,,,
-extraweapontimerreset,yes,,,
+extraweapontimerreset,yes,Read by the Evolution and Roots hooks; the 3.x hook has no such key and keeps the default.,A1;A2;FO3,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 facility,yes,"Armada II family: opens the orders menu, command source and target; with has_crew = 1 the ship or station recrews; off when absent. Armada I does not read it.",A1,A1:exe
 factiontexturesuffix,yes,,,
 fadefactor,yes,"Fades the shockwave ring; absent: the engine's default (read from the executable, static). No effect on the nebula creator.",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
@@ -398,7 +398,7 @@ ghostambient,yes,,,
 ghostdiffuse,yes,,,
 ghostspecular,yes,,,
 ghostteamcolorfactor,yes,,,
-giveisallowed,yes,,,
+giveisallowed,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 glow_falloff_range,yes,,,
 glow_falloff_start,yes,,,
 gogeysermsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
@@ -409,7 +409,7 @@ green_flow,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 green_glow,yes,,,
 groundtexturename,yes,,,
 growtime,yes,,,
-hardpointshift,yes,,,
+hardpointshift,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 has_crew,yes,Armada II family: command source and target; with facility = 1 the ship or station recrews; off when absent. Armada I does not read it.,A1,A1:exe
 has_hitpoints,yes,Armada II family command target flag (dest): a command key over such an object gives the order at once; off when absent. Armada I does not read it.,A1,A1:exe
 has_resource,yes,Armada II family command target flag (dest): a command key over such an object gives the order at once; off when absent. Armada I does not read it.,A1,A1:exe
@@ -420,11 +420,11 @@ hidecontents,yes,,,
 hispilots,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 hisscrap,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 hitchance,yes,,,
-hitcloaked,yes,,,
+hitcloaked,yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 hitcondition,yes,,,
 hitfriends,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
-hitinvalid,yes,,,
-hitmode,yes,,,
+hitinvalid,yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+hitmode,yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 hitmodifier,no,"Until #1709 STA64 applied it as a hit-roll buff of the chant; no game reads it, so it is ignored.",A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 hitpercent,no,planet_shield (Armada II family): the planet's shield generator hit percent once the shield is built. Not applied yet.,,
 hitpoints,no,planet_shield (Armada II family): the planet's shield generator hit points once the shield is built. Not applied yet.,,
@@ -436,9 +436,9 @@ hullhitpercent,yes,,,
 hullscorch#,yes,,,
 hullscorch#hardpoint,yes,,,
 hulltargethardpoints,partial,Fleet Operations and native profiles: aim list for crew hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there.,A1;A2,A1:exe;A2:exe
-iamgametothedeathcondition,yes,,,
-ignoredastarget,yes,,,
-ignoreinterface,yes,,,
+iamgametothedeathcondition,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+ignoredastarget,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+ignoreinterface,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 ignoreparentmaps,yes,,,
 ignoresameclass,yes,,,
 ignoreshield,yes,,,
@@ -456,7 +456,7 @@ infosingleshieldbararea,yes,,,
 infosingleshuttlecrafttextarea,yes,,,
 infotextcolor,yes,,,
 initdelay,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
-initialcloak,yes,,,
+initialcloak,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 initialdistance,yes,,,
 initialshotdelaymodifier,yes,"Fleet Operations 4.0 and Roots (and native) only; no effect in Armada I, II and Fleet Operations 3.x.",A1;A2;FO3,A1:exe;A2:exe;FO3:exe
 instantactionslot,yes,,,
@@ -531,10 +531,10 @@ maindelay,yes,The bio pulse's wait from the cast to the main unit's shot; the en
 mapicon,yes,,,
 mapsize,yes,,,
 mapsprite,yes,,,
-markcolor,yes,,,
-markradius,yes,,,
-markshrink,yes,,,
-marktime,yes,,,
+markcolor,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+markradius,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+markshrink,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+marktime,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 maxasteroids,partial,Rock count is drawn; without the key the engine's own maximum applies (until #1725 STA64 used a smaller one of its own). Placement approximates the original.,,
 maxbiomatter,yes,,,
 maxcap,yes,,,
@@ -542,7 +542,7 @@ maxcivilianskilled,yes,,,
 maxcrewgain,yes,,,
 maxcrewmemberskilled,yes,,,
 maxdilithium,yes,Armada II family freighter hold; Armada I reads maxScrap instead.,A1,A1:exe
-maxextratargets,yes,,,
+maxextratargets,yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 maxextraweapons,yes,,,
 maxforwardspeed,yes,,,
 maxhealth,yes,,,
@@ -613,8 +613,8 @@ name,yes,,,
 nebulaid,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe
 needstarget,yes,,,
 needtarget,yes,,,
-nextrankclass,yes,,,
-nextrankxp,yes,,,
+nextrankclass,yes,Read by every Fleet Operations hook. Roots runs the Evolution rank-up routine byte for byte; the 3.x award and promotion routine is not compared (derived).,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
+nextrankxp,yes,Read by every Fleet Operations hook. Roots runs the Evolution rank-up routine byte for byte; the 3.x award and promotion routine is not compared (derived).,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
 nogeysermsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 normalbiomatter,yes,,,
 normalcrew,yes,,,
@@ -655,10 +655,10 @@ orbittime,yes,,,
 ordname,yes,,,
 othermsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 otypeallowed,yes,,,
-overlaysod,yes,,,
-overrideceasefire,yes,,,
-overridesubsystem,yes,,,
-ownergainsxp,yes,,,
+overlaysod,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+overrideceasefire,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+overridesubsystem,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+ownergainsxp,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 packedmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 param,yes,,,
 parentmod,yes,,,
@@ -667,12 +667,12 @@ particletexture,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 partysize,yes,,,
 pathing_cost,yes,,,A2:exe;FO3:exe;FO4:exe
 pathleaddistance,yes,,,
-perceivedneutral,yes,,,
+perceivedneutral,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 percentage,yes,,,
 percentnebulawarn,parsed,Read into the unit's stats; no system uses it yet.,,
 percentreduction,yes,,,
 percenttradeprofit,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe
-phasecloak,yes,,,
+phasecloak,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 photontorpedocost,yes,,,
 photontorpedodisplaymode,yes,,,
 photontorpedoicon,yes,,,
@@ -698,7 +698,7 @@ possiblecraftnames,yes,,,
 possiblecraftregistry,yes,,,
 preferredposition,yes,,,
 preferredselect,yes,,,
-preservestatus,yes,,,
+preservestatus,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 propspeed,no,,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 ptypeallowed,yes,,,
 pushbuilditem#,yes,,,
@@ -721,11 +721,11 @@ radiusscale,yes,,,
 range,yes,,,
 rangefactor,yes,,,
 rangescan,yes,,,
-rankupbiomatter,yes,,,
-rankupcrew,yes,,,
-rankupdilithium,yes,,,
-rankuplatinum,yes,,,
-rankupmetal,yes,,,
+rankupbiomatter,yes,,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
+rankupcrew,yes,,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
+rankupdilithium,yes,,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
+rankuplatinum,yes,,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
+rankupmetal,yes,,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
 rate,yes,,,
 rays,partial,"The shockwave ring's rays; absent: the engine's default (read from the executable, static). Has effect on the repulsion wave too (Armada II, Fleet Operations), not implemented.",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 recrewrate,yes,,,
@@ -747,7 +747,7 @@ reflectionratio,yes,,,
 reflectmissile,yes,,,
 regenmodifier,yes,,,
 regenvalue,yes,,,
-registertargethit,yes,,,
+registertargethit,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 regularweapondelay,parsed,Read into the weapon's data; no system uses it yet.,,
 reloadmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 repair_ship,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1,A1:exe
@@ -767,7 +767,7 @@ replacement#class#,yes,,,
 replacement#class#position,yes,,,
 replacement#class#randomweight,yes,,,
 replacement#condition,yes,,,
-replacementcreationtype,yes,,,
+replacementcreationtype,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 replacementevent,yes,,,
 replacementfindopenspot,yes,,,
 replacementignorefleetcap,yes,,,
@@ -780,7 +780,7 @@ replacementkeepname,yes,,,
 replacementkeepowner,yes,,,
 replacementmaintainorders,yes,,,
 replacementmode,yes,,,
-replacementregisterasnew,yes,,,
+replacementregisterasnew,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 replacementresetcrew,yes,,,
 replacementresetspecialenergy,yes,,,
 repulsionforce,yes,,,
@@ -806,7 +806,7 @@ rtypeallowed,yes,,,
 samplerate,parsed,"Read into the audio settings; not applied to playback yet. No effect under Fleet Operations, whose sound system ignores it.",FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 sanecrewlossmethod,yes,,,
 saucerformation,yes,,,
-savefirecyclepoint,yes,,,
+savefirecyclepoint,yes,Read by every Fleet Operations hook; Armada I and stock Armada II read only the plain shotDelay. The sim runs the numbered cycle under Fleet Operations 4 only until the combat claim opens it.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 scalecount,partial,"Until #1709 STA64 used the ODF count for the utritium field size everywhere. Armada II and Fleet Operations store it and never use it, so the engine's own count applies there now; Armada I still reads it.",A2;FO3;FO4;Roots,A2:exe;FO3:exe;FO4:exe;Roots:exe
 scaleeffectrange,yes,,,
 scalesize,no,,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
@@ -838,7 +838,7 @@ sensorsrepairtime,yes,,,
 sensorssparktime,parsed,Read into the unit's stats; no system uses it yet.,,
 sensorstargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own).",,
 settingsdirectory,parsed,Read from the mod manifest into a typed value; nothing applies it yet.,,
-shieldamount,yes,,,
+shieldamount,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 shieldcrewmodifier,yes,,,
 shielddamagemodifier,yes,,,
 shielddelay,yes,,,
@@ -867,20 +867,20 @@ shockwavedelay,yes,"Delay before the shockwave ring; absent: zero (read from the
 shockwaveminimum,yes,"The smallest exploding object that makes a ring; absent: zero (read from the executable, static).",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 shotaccel,yes,,,
 shotcolor,no,,A2;FO3;FO4;Roots,A2:exe;FO3:exe;FO4:exe;Roots:exe
-shotcycleresettime,yes,,,
+shotcycleresettime,yes,Read by every Fleet Operations hook; Armada I and stock Armada II read only the plain shotDelay. The sim runs the numbered cycle under Fleet Operations 4 only until the combat claim opens it.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 shotdelay,yes,,,
-shotdelay#,yes,,,
+shotdelay#,yes,Read by every Fleet Operations hook; Armada I and stock Armada II read only the plain shotDelay. The sim runs the numbered cycle under Fleet Operations 4 only until the combat claim opens it.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 shotgeometry,yes,,,
 shotsound,no,,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 shotspeed,yes,,,
 show_movement_autonomy,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1,A1:exe
 show_sw_autonomy,yes,"Armada II family command palette flag (command source); when absent, on with at least one whole point of maxSpecialEnergy. Armada I does not read it.",A1,A1:exe
 showchoicedialog,yes,,,
-showinmultiselect,yes,,,
+showinmultiselect,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 showmethemoney_crew,yes,,,
 showmethemoney_dilithium,yes,,,
 showmethemoney_metal,yes,,,
-showrange,yes,,,
+showrange,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 shrinktime,yes,,,
 shuttlecraftcost,yes,,,
 shuttlecraftdisplaymode,yes,,,
@@ -959,7 +959,7 @@ sta64_workerbeestandoff,yes,,,
 stabletime,yes,,,
 standalone,yes,,,
 standardunits#,yes,,,
-standbytime,yes,,,
+standbytime,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 starboardshieldstrength,yes,,,
 steamframes,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 steamlifetime,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
@@ -971,7 +971,7 @@ stoptohitmodifier,yes,,,
 streambufferlength,parsed,"Read into the audio settings; not applied to playback yet. No effect under Fleet Operations, whose sound system ignores it.",FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 streambuffersections,parsed,Read into the audio settings; not applied to playback yet. No effect in Armada I (it uses another key) or under Fleet Operations.,A1;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 stypeallowed,yes,,,
-successchance,yes,,,
+successchance,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 supplyclasses,yes,,,
 switchtoattack,parsed,Read into the weapon's data; no system uses it yet.,,
 sy_rollanglecoeff,yes,,,
@@ -990,11 +990,11 @@ targetenemycraft,yes,,,
 targetenemyplanets,yes,,,
 targetenemyplanetsonly,yes,,,
 targetlocation,yes,,,
-targetloop,yes,,,
+targetloop,yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 targetrange,yes,,,
-targetself,yes,,,
+targetself,yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 targetspeed,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
-targetterrainonly,yes,,,
+targetterrainonly,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 texture,yes,"The shockwave ring's texture; absent: the engine's default (read from the executable, static).",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 texture#,yes,,,
 tier#builditem#,yes,,,
@@ -1066,9 +1066,9 @@ upgradelevel,yes,,,
 upgrademultiplier,yes,,,
 upgradepodmaximumtier,yes,,,
 upgradesystem,yes,,,
-useprimarytarget,yes,,,
+useprimarytarget,yes,Read by every Fleet Operations hook; the sim applies the cannon target rule under Fleet Operations 4 only until the combat claim opens it.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 user#msg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
-validtargets,yes,,,
+validtargets,yes,Read by every Fleet Operations hook; the sim runs the Fleet Operations point-defence path under Fleet Operations 4 only until the combat claim opens it.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 vanisheffect,yes,,,
 veloccoeffstill,yes,,,
 velocwhencoeffhalf,yes,,,
@@ -1076,7 +1076,7 @@ verbose,yes,,,
 verbosetooltip,yes,,,
 verbosetooltipdelay,yes,,,
 version,yes,,,
-visiblerange,yes,,,
+visiblerange,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 vtypeallowed,yes,,,
 warpenable,yes,,,
 warpin,yes,,,
@@ -1114,10 +1114,10 @@ workerbeehardpoints,yes,,,
 workerbeename,yes,,,
 wormhole,yes,,,
 wormholeid,yes,,,
-worthxp,yes,,,
+worthxp,yes,Read by every Fleet Operations hook. Roots runs the Evolution rank-up routine byte for byte; the 3.x award and promotion routine is not compared (derived).,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
 wpnname,yes,,,
 xplbuilding,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
-xplevel,yes,,,
+xplevel,yes,,A1;A2,A1:exe;A2:exe;FO3:derived;FO4:exe;Roots:exe
 xplground,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 xplvehicle,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 ztypeallowed,yes,,,

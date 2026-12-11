@@ -480,7 +480,7 @@ impl Races {
                     if o.bool("canGainXP") == Some(false) {
                         xp_denied.push(name.clone());
                     }
-                    if profile == Profile::FleetOps4 {
+                    if profile.has_fo_hook() {
                         let keys = ["allowGiveDilithium", "allowGiveLatinum", "allowGiveMetal", "allowGiveBiomatter", "allowGiveCrew"];
                         let mask = keys.iter().enumerate().fold(0, |mask, (slot, key)| {
                             if o.bool(key) == Some(false) { mask | (1 << slot) } else { mask }

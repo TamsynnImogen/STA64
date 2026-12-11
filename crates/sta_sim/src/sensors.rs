@@ -132,7 +132,7 @@ impl Inputs {
             .iter()
             .map(|e| {
                 let base = range_override(e, content, subsystems, specials, tick).unwrap_or_else(|| range(e, content));
-                let clears_fog = content.filter(|db| db.profile() == sta_content::Profile::FleetOps4)
+                let clears_fog = content.filter(|db| db.profile().has_fo_hook())
                     .and_then(|db| db.unit(e.def)).and_then(|def| def.fighter.as_ref()).is_none_or(|fighter| fighter.clears_fog);
                 let range = if clears_fog { base * upgrades.as_ref().map_or(Fixed::ONE, |u| u.sensor_multiplier(e.owner)) } else { Fixed::ZERO };
                 let detector = range > Fixed::ZERO && content.is_some_and(|db| crate::specials::Specials::a1_detector(db, units, dip, e));
@@ -433,6 +433,24 @@ mod tests {
         let (hits, misses) = memoised.nav.sight.counts;
         assert!(hits > 100 && misses > 100, "answered {hits} from the memo, computed {misses}");
         assert_eq!(plain.nav.sight.counts.0, 0, "the comparison run never used its memo");
+    }
+
+    #[test]
+    fn a_fighter_without_clears_fog_sees_nothing_under_every_fleet_operations_hook() {
+        use sta_content::{ContentDb, Lookup, MapDef, Profile, UnitDef, def::FighterDef};
+        for profile in Profile::ALL {
+            let mut fighter = UnitDef::new("fixture_fighter", "fighter");
+            fighter.hull = Fixed::from_int(10);
+            fighter.sensor = Fixed::from_int(100);
+            fighter.fighter = Some(FighterDef { carriers: Lookup::default(), operation_range: Fixed::from_int(25), clears_fog: false });
+            let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(fighter).build().unwrap());
+            let mut sim = Sim::from_setup(&GameSetup { seed: 3, content: Arc::clone(&db), map: Arc::new(MapDef::empty()),
+                players: vec![seat(0, 0)], options: GameOptions::default() });
+            sim.spawn_def(db.key("fixture_fighter").unwrap(), PlayerId(0), at(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+            let inputs = Inputs::read(&sim.units, sim.content.as_deref(), Diplomacy::new(&sim.players, &sim.relations), &sim.specials, &sim.subsystems, sim.tick);
+            let blind = inputs.seers.iter().all(|seer| seer.range == Fixed::ZERO);
+            assert_eq!(blind, profile.has_fo_hook(), "{profile:?}");
+        }
     }
 
     /// The inputs are everything the pass reads: two worlds that differ in something it does not

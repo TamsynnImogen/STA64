@@ -25,7 +25,7 @@ impl Sim {
 
     fn gift_recipient(&self, from: PlayerId, to: PlayerId) -> bool {
         self.communications_peers(from, to)
-            && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4)
+            && self.content.as_deref().is_some_and(|db| db.profile().has_fo_hook())
             && crate::relations::Diplomacy::new(&self.players, &self.relations).confirmed_ally(from, to)
     }
 

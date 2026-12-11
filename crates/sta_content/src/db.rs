@@ -256,7 +256,7 @@ impl ContentDb {
         }
         let (races, race_warnings) = crate::Races::load(vfs, index);
         db.race_officer_text = Arc::from(races.officer_texts());
-        if profile == Profile::FleetOps4 {
+        if profile.has_fo_hook() {
             db.xp_denied = Arc::from(races.xp_denied_races());
             db.gift_denied = Arc::from(races.gift_denied());
         }
@@ -978,13 +978,14 @@ impl ContentDb {
 
     /// Fleet Operations stock slots 0–3 and crew at slot 4.
     pub fn allows_resource_gift(&self, race: &str, slot: u8) -> bool {
-        self.profile == Profile::FleetOps4 && slot <= 4
+        self.profile.has_fo_hook() && slot <= 4
             && !self.gift_denied.iter().any(|(key, mask)| key.eq_ignore_ascii_case(race) && mask & (1 << slot) != 0)
     }
 
-    /// The native race flag defaults to allowing experience.
+    /// The native race flag defaults to allowing experience. Every Fleet Operations hook build
+    /// reads `canGainXP` (read from the hooks, static).
     pub fn race_earns_xp(&self, race: &str) -> bool {
-        self.profile == Profile::FleetOps4 && !self.xp_denied.iter().any(|name| name.eq_ignore_ascii_case(race))
+        self.profile.has_fo_hook() && !self.xp_denied.iter().any(|name| name.eq_ignore_ascii_case(race))
     }
 
     /// A clean Fleet Operations 4 BuildYard disposes of itself on successful
@@ -1731,7 +1732,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     if let Some(weapon) = &u.weapon_for_ships {
         c.text("weapon_for_ships", weapon);
     }
-    if era >= ContentEra::PreStockArtillery && db.profile() == Profile::FleetOps4 && let Some(rank) = &u.rank {
+    if era >= ContentEra::PreStockArtillery && db.profile().has_fo_hook() && let Some(rank) = &u.rank {
         let mut value = Canon::new();
         value.int("level", rank.level).fixed("worth", rank.worth_xp);
         if let Some(promotion) = &rank.promotion {
@@ -1746,7 +1747,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
             c.raw("modules", &modules.rules_text());
         }
     }
-    if era >= ContentEra::PreStockArtillery && db.profile() == Profile::FleetOps4 {
+    if era >= ContentEra::PreStockArtillery && db.profile().has_fo_hook() {
         if let Some(fighter) = &u.fighter {
             c.raw("fighter", &group(Canon::new().fixed("range", fighter.operation_range).flag("fog", fighter.clears_fog)
                 .fixed("carrier_default", fighter.carriers.base)

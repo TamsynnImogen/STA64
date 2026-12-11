@@ -15,6 +15,7 @@ sources:
   - crates/sta_sim/src/economy/mod.rs
   - crates/sta_sim/src/economy/freight_rules.rs
   - crates/sta_content/src/weapon.rs
+  - crates/sta_content/src/profile.rs
   - crates/sta_sim/src/spawn.rs
   - crates/sta_content/src/stock_special.rs
   - crates/sta_content/src/def.rs
@@ -407,6 +408,14 @@ The Fleet Operations builds do not always agree, because their engines differ:
 the FO column shows "no effect" only when every build ignores the key, and names
 the builds otherwise ("no effect in Roots"). The builds are FO3 (Fleet
 Operations 3.x), FO4 (Fleet Operations 4.0) and Roots.
+
+The keys the Fleet Operations hook adds (experience and ranks, the craft policy
+keys such as `perceivedNeutral` or `giveIsAllowed`, the cloak, special and
+ordnance-effect classes, `explosionHit`, `showRange` and the like) work in all
+three Fleet Operations profiles, since every hook build reads them. Where one
+build lacks a key the note says so. The numbered `shotDelay0`, `shotDelay1`, …
+cannon cycle runs under Fleet Operations 4.0 only for now; Armada I and stock
+Armada II read only the plain `shotDelay`.
 
 The table is generated from `docs/data/odf_keys.csv`, which `tools/data_inventory.py`
 builds from the game scan and two hand-maintained files, `docs/data/odf_manual.csv`
