@@ -590,6 +590,28 @@ pub struct TradeStationDef {
     pub goods: Vec<TradeGood>,
 }
 
+/// The latinum cargo rules of an Armada II family freighter (read from the executable, static).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LatinumFreighter {
+    /// `explosionUnitsPerLatinum`: a freighter dying with latinum aboard explodes with its
+    /// self-destruct explosion over a radius of its load times this.
+    pub explosion_units: Fixed,
+    /// `speedFractionCarryingLatinum`: the speed cap at a full latinum hold, as a fraction of the
+    /// craft's speed; interpolated by the load fraction.
+    pub speed_fraction: Fixed,
+    /// Fleet Operations Roots only: `explosionUnitsPerLatinum` holds the engine's marker value, so
+    /// a human player's stop order sends the freighter back to mining.
+    pub stop_resumes_mining: bool,
+}
+
+/// What a Fleet Operations unit costs its owner when it is destroyed (read from the hooks, static).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DestroyedCost {
+    /// Per resource slot; negative: a refund.
+    pub resources: [Fixed; crate::resources::SLOTS],
+    pub crew: Fixed,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SelfDestructBlast {
     pub damage: Fixed,
@@ -811,6 +833,15 @@ pub struct UnitDef {
     /// The transfer interface's per-resource rates. Loaded receiver ODFs
     /// use zero for an absent rate; hand-built definitions can omit the array.
     pub freight_transfer: Option<[Fixed; crate::resources::SLOTS]>,
+    /// Armada II family mining stations and starbases: `<slot>ConversionRate` per slot; an
+    /// unloaded amount of a slot whose rate is above zero is banked as that many times biomatter.
+    /// `None` when no slot has a rate.
+    pub freight_conversion: Option<[Fixed; crate::resources::SLOTS]>,
+    /// Armada II family freighters: the latinum cargo rules.
+    pub latinum_freighter: Option<LatinumFreighter>,
+    /// Fleet Operations: what the owner pays when the unit is destroyed (`destroyed<slot>Cost`,
+    /// `destroyedCrewCost`; negative values refund). `None` when every value is zero.
+    pub destroyed_cost: Option<DestroyedCost>,
     /// Resource id a node gives (`resource`, text: latinum 1, metal or
     /// tritanium 2, biomatter 3, anything else 0); `None` when not set.
     pub resource: Option<u8>,
@@ -1152,6 +1183,9 @@ impl UnitDef {
             mining_rate: Fixed::ZERO,
             transfer_rate: Fixed::ZERO,
             freight_transfer: None,
+            freight_conversion: None,
+            latinum_freighter: None,
+            destroyed_cost: None,
             resource: None,
             a1_infinite_moon: false,
             a1_scout: false,

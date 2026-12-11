@@ -13,6 +13,7 @@ affectedsystems,yes,
 affectortype,yes,
 aftshieldstrength,yes,
 aieffecttime,yes,
+aifreighterspermoon,no,Read by the Fleet Operations hooks and never used: the computer player's freighter cap is the RTS_CFG value.,A1;A2;FO
 ainame,partial,Only used to tag trader and scavenger AI roles.
 aitargetlocation,parsed,Read into the weapon's data; no system uses it yet.
 alert,yes,Armada II family command palette flag: opens the AI menu and is a command source; on when absent for producer classes. Armada I does not read it.,A1
@@ -63,6 +64,7 @@ avoidme,yes,
 basename,yes,
 basetargets,yes,
 beneficial,yes,
+biomatterconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1
 biomattercost,yes,
 biomattertransferrate,yes,
 bitspersample,parsed,"Read into the audio settings; not applied to playback yet. No effect under Fleet Operations, whose sound system ignores it.",FO
@@ -126,7 +128,7 @@ cargovalue#,yes,
 chaindamagemodifier,yes,
 chainradius,yes,
 chargedelay,yes,
-checkvalidresourceinterval,no,,A2;FO
+checkvalidresourceinterval,no,,A1;A2;FO
 citytexturename,yes,
 civilianpopulationmodifier,yes,
 classlabel,yes,
@@ -137,6 +139,7 @@ cloakenable,yes,
 closedscale,yes,
 closesound,yes,
 collisionradius,yes,
+colonists,no,,A1;A2;FO
 colony_ship,yes,
 color,yes,"The shockwave ring's tint; absent: the engine's default (read from the executable, static)."
 coloractive,yes,
@@ -207,6 +210,11 @@ deltaradius,yes,
 deployedmsg,no,,A1;A2;FO
 description,yes,
 dest,yes,Command ODF: the flags of the object under the cursor the command takes; decides whether a command key gives the order at once.,
+destroyedbiomattercost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
+destroyedcrewcost,partial,Fleet Operations: crew the owner loses when the unit is destroyed (unscaled); a negative value refunds. Capture and decommission not established.,A1;A2
+destroyeddilithiumcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
+destroyedlatinumcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
+destroyedmetalcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
 destroyfootprint,yes,
 destroymewithresearchstation,yes,
 destructionprobability,yes,
@@ -216,6 +224,7 @@ detectcloak,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. Root
 detectradius,yes,
 detecttimer,partial,Read in Armada I only; no effect in Armada II and Fleet Operations.,A2;FO
 diedmsg,no,,A1;A2;FO
+dilithiumconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1
 dilithiumcost,yes,
 dilithiumrecyclingfraction,yes,
 dilithiumtransferrate,yes,
@@ -242,10 +251,12 @@ disableweaponspercent,yes,
 disableweaponstime,yes,
 displaykey,yes,
 displayname,yes,
+displaytrade,no,Armada II family trade button exchange-rate label (not yet).,A1
 distancebelowgrid,yes,
 distancefactor,parsed,Read into the audio settings; not applied to playback yet.
+dockingbuffer,no,Armada I dock and repair queue point offset along the node axis (not yet). No effect in the Armada II family.,A2;FO
 dockinghardpoint,partial,Used for the dock point; a missing node falls back to a fixed interim distance.
-dockingspeedfactor,parsed,Read into the unit's stats; no system uses it yet.
+dockingspeedfactor,parsed,"Armada I docking move speed factor; read into the unit's stats, not applied yet. No effect in the Armada II family.",A2;FO
 dont_load_sod,yes,
 dopplerfactor,parsed,Read into the audio settings; not applied to playback yet.
 downbuffer,no,Has effect (placement clearance); not read yet. Roots raises its engine default.,
@@ -317,6 +328,7 @@ explosionhit,yes,
 explosionshieldhit,yes,
 explosionsprite,no,Has effect in Fleet Operations (beam impact effect of every ordnance); none in Armada II. Not read yet.,A2
 explosionspriteradius,no,,A2;FO
+explosionunitsperlatinum,yes,"Armada II family freighters: dying with latinum aboard, the self-destruct explosion over load x value (engine default when absent). Roots also tests it for a marker value that sends a human player's stopped freighter back to mining.",A1
 explsound,yes,
 extractioninterval,no,"Until #1709 STA64 drained the extraction beam once per this interval. No game reads it, so the beam now drains every tick: the same total, with a spark every tick. The original interval is not traced.",A2;FO
 extraweapon,yes,
@@ -363,6 +375,7 @@ forwardcontroldistance,yes,
 forwardshieldstrength,yes,
 framedelay,no,,A1;A2;FO
 freightername,yes,
+freightersize,no,Fleet Operations computer-player freighter cap weight; left to the AI package.,A1;A2
 frequency,no,,A1;A2;FO
 frontbackinertia,yes,
 fusedclass,yes,
@@ -390,6 +403,8 @@ headingcloseenoughforwarp,yes,
 healthrate,yes,
 hidden,yes,
 hidecontents,yes,
+hispilots,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO
+hisscrap,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO
 hitchance,yes,
 hitcloaked,yes,
 hitcondition,yes,
@@ -435,6 +450,7 @@ interfacespritesoverrideglobal,yes,"STA64 extension, not read by the original en
 intrinsicvalue,yes,
 invalidastarget,yes,
 is_starbase,yes,
+isbuy,no,Armada II family trade button label shows the inverse rate (not yet); buy or sell comes from the command.,A1
 iscolonizable,yes,
 ishero,yes,
 isinfinite,yes,
@@ -445,6 +461,9 @@ isupgrade,yes,
 item#,yes,
 itypeallowed,yes,
 killedmsg,no,,A1;A2;FO
+latinum_spray_emitter,no,"Armada II family freighter latinum spray emitter (render, not yet).",A1
+latinum_spray_hardpoint,no,"Armada II family freighter latinum spray node (render, not yet).",A1
+latinumconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1
 latinumcost,yes,
 latinumcostmodifier,yes,
 latinumtransferrate,yes,
@@ -506,7 +525,7 @@ maxcap,yes,
 maxcivilianskilled,yes,
 maxcrewgain,yes,
 maxcrewmemberskilled,yes,
-maxdilithium,yes,
+maxdilithium,yes,Armada II family freighter hold; Armada I reads maxScrap instead.,A1
 maxextratargets,yes,
 maxextraweapons,yes,
 maxforwardspeed,yes,
@@ -528,6 +547,7 @@ maxroll,yes,
 maxrotationspeed,yes,
 maxscale,yes,
 maxscalefactor,yes,
+maxscrap,yes,Armada I freighter hold (the engine default when absent). No effect in the Armada II family.,A2;FO
 maxshield,yes,
 maxshields,yes,
 maxshuttlecraft,yes,
@@ -538,7 +558,9 @@ maxtargets,yes,
 menu,yes,
 menuname#,yes,
 menutitle,yes,
+metalconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1
 metalcost,yes,
+metalcostcost,no,,A1;A2;FO
 metalrecyclingfraction,yes,
 metaltransferrate,yes,
 minasteroids,partial,Rock count is drawn; placement approximates the original.
@@ -567,6 +589,8 @@ multiplayermusic,yes,
 multireqclass#,yes,
 multireqmax#,yes,
 multireqmin#,yes,
+mypilots,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO
+myscrap,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO
 name,yes,
 nebulaid,yes,
 needstarget,yes,
@@ -637,6 +661,7 @@ photontorpedotooltip,yes,
 photontorpedovaluedisplaymode,yes,
 photontorpedoverbosetooltip,yes,
 physicsfile,yes,
+pilothold,no,,A1;A2;FO
 pitchalphafractionatrest,no,Has effect: pitch acceleration at rest in Armada II and Fleet Operations. Not read yet.,
 pitchomegafractionatrest,no,Has effect: pitch rate at rest in Armada II and Fleet Operations. Not read yet.,
 pitchrotationspeed,yes,
@@ -767,6 +792,7 @@ scalingstepsize,no,Has effect on ion storms in Armada II and Fleet Operations (g
 scorchtexture#,yes,
 scout,yes,
 scrapcost,yes,
+scraphold,no,,A1;A2;FO
 scrapvalue,yes,
 screenshot,parsed,Read from the mod manifest into a typed value; nothing shows it yet.
 secondarybuilditem#,yes,
@@ -883,6 +909,7 @@ specialenergyrate,yes,
 specialvalue,yes,
 species_mine,yes,"Armada II family command palette flag (command source, used as an exclusion); off when absent. Armada I does not read it.",A1
 speedeffectrange,yes,
+speedfractioncarryinglatinum,yes,Armada II family freighters carrying latinum: speed cap interpolated by the load fraction (engine default when absent); the cap bounds warp too, so a laden freighter under one cannot warp.,A1
 speedmodifier,partial,"Applied to the chant and the speed boost in Armada II and Fleet Operations. Until #1709 the chant also applied it in Armada I, which never reads it, so it is ignored there. The original applies the chant value to hover-controlled craft only (not modelled yet)."
 sprayframes,no,,A1;A2;FO
 spraylifetime,no,,A1;A2;FO

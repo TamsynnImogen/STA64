@@ -11,7 +11,9 @@
 //!   a finished transfer station that handles its cargo. It waits in that
 //!   station's arrival queue, then unloads at the station's per-resource rate.
 //!   [`SimEvent::Delivered`] marks the end of the unload.
-//!   Hold size: ODF `maxdilithium`, default 150.
+//!   Hold size: ODF `maxdilithium` (Armada I: `maxScrap`, its default applied by content), else 150.
+//!   A station's `<slot>ConversionRate` (Armada II family) banks the unloaded amount as biomatter;
+//!   the latinum cargo rules and destroyed-unit costs are in [`freight_rules`].
 //! - A `Move` (not queued) or `Stop` ends mining, but a loaded freighter keeps
 //!   its cargo while idle. A later Mine order delivers that cargo first.
 //! - Which resource a node gives comes from its class (`latinum`) or its
@@ -31,8 +33,7 @@
 //!   stops and works that same tick, so a trip with no travel takes exactly
 //!   `capacity / rate + capacity / unload` ticks.
 //! - Passive income from `resourceweapon` hardpoints is in [`passive`] (SIM-24).
-//! - Not yet: mining stations (`mining` class) producing by themselves,
-//!   trade and resource conversion.
+//! - Not yet: mining stations (`mining` class) producing by themselves.
 //! - Persistent state (stock, nodes, miners) is [`Economy`]; the snapshot
 //!   (`to_rec`/`from_rec`) must include it. It is in the digest once any
 //!   exists.
@@ -50,6 +51,7 @@ use crate::world::{Entities, EntityKind, Fnv, Table};
 pub const RESOURCES: usize = 4;
 
 pub(crate) mod dock;
+mod freight_rules;
 mod orbital;
 mod passive;
 mod crew;
@@ -887,9 +889,9 @@ impl Economy {
                         let transfer = self.docks.get(id).and_then(|ticket| units.get(ticket.station))
                             .and_then(|station| {
                                 let rate = dock::rate(db, station, units.get(id)?, m.res, cfg.unload)?;
-                                Some((rate, dock::Berth::of(db, station)))
+                                Some((rate, dock::Berth::of(db, station), station.def))
                             });
-                        let Some((rate, berth)) = transfer else {
+                        let Some((rate, berth, station_def)) = transfer else {
                             self.docks.remove(id);
                             m.unloaded = Fixed::ZERO;
                             m.phase = Phase::ToDock;
@@ -907,7 +909,8 @@ impl Economy {
                         let give = rate.min(m.cargo);
                         m.cargo = m.cargo - give;
                         m.unloaded = m.unloaded + give;
-                        self.credit_stock(Some(db), owner, m.res, give);
+                        let (slot, banked) = Self::banked(db, station_def, m.res, give);
+                        self.credit_stock(Some(db), owner, slot, banked);
                         if m.cargo == Fixed::ZERO {
                             self.docks.remove(id);
                             dock = None;
@@ -1068,3 +1071,5 @@ mod orbit_tests;
 mod node_tests;
 #[cfg(test)]
 mod income_tests;
+#[cfg(test)]
+mod freight_rules_tests;

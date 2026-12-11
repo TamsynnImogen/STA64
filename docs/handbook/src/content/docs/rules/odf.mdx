@@ -11,6 +11,10 @@ sources:
   - crates/sta_content/src/unit.rs
   - crates/sta_content/src/explosion.rs
   - crates/sta64/src/render/fx/stock_explosions.rs
+  - crates/sta_content/src/freight.rs
+  - crates/sta_sim/src/economy/mod.rs
+  - crates/sta_sim/src/economy/freight_rules.rs
+  - crates/sta_sim/src/spawn.rs
   - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_sim/src/combat/damage.rs
   - crates/sta64/src/render/turrets.rs
@@ -163,6 +167,38 @@ shockwave = "my_ring"
 classLabel = "shockwavexplode"
 texture = "my_ring_tex"
 color = 1.0 0.6 0.2
+```
+
+### Freighters and resource keys per game
+
+Each profile reads the freighter and economy keys its original game reads:
+
+- **Hold.** Armada I reads `maxScrap` (the engine's default when absent) and
+  never `maxDilithium`; the Armada II family reads `maxDilithium` and the
+  per-resource `max<Resource>` keys and has no `maxScrap`.
+- **Latinum cargo** (Armada II family freighters). While a freighter carries
+  latinum its speed is capped at
+  `1 + (speedFractionCarryingLatinum - 1) x load / capacity` of its speed.
+  The cap bounds warp too, so a laden freighter below `1` cannot warp.
+  When it is destroyed with latinum aboard, it explodes with its
+  `selfDestruct` explosion over a radius of `load x explosionUnitsPerLatinum`.
+  Set the fraction to `1` and the explosion factor to `0` to turn both off.
+- **Conversion** (Armada II family mining stations and starbases).
+  `<resource>ConversionRate` above zero banks each unloaded amount of that
+  resource as `amount x rate` biomatter. Without the key, or at `0`, the station
+  banks the resource unchanged.
+- **Destroyed-unit cost** (Fleet Operations builds). When a unit takes lethal
+  damage, its owner loses `destroyed<Resource>Cost` of each resource and
+  `destroyedCrewCost` crew. A negative value refunds. A pool never goes below
+  zero.
+- **Back to work** (Fleet Operations Roots). The Roots engine tests
+  `explosionUnitsPerLatinum` for one marker value. A freighter that carries it
+  goes back to mining when a human player stops it.
+
+```ini title="mymod_refinery.odf"
+classLabel = "mining"
+dilithiumTransferRate = 20
+dilithiumConversionRate = 0.75
 ```
 
 ## Reference
