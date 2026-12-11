@@ -47,7 +47,7 @@ fn wave(name: &str) -> ShockwaveDef {
 // ---------------------------------------------------------------------------------------------
 
 #[test]
-fn the_fireball_lives_its_length_and_without_the_key_the_engines_one_second() {
+fn the_fireball_lives_its_length_and_without_the_key_the_engine_default() {
     assert_eq!(fireball_life(&explosion("a", Some(2.5), None, None, None)), 2.5);
     // Before: without the key it lived as long as its sprites.
     assert_eq!(fireball_life(&explosion("a", None, None, None, None)), 1.0, "no key: the engine's default");
