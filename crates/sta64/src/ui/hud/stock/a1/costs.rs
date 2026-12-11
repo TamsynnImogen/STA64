@@ -242,12 +242,12 @@ mod tests {
 
     #[test]
     fn needs_read_the_officer_key_of_the_items_race_from_the_race_odf_not_from_its_name() {
-        let base = db(10, 1, "borg");
+        let base = db(10, 1, "vexan");
         let plain = needs(&base, station(&base)).unwrap();
-        assert_eq!(plain.officers_key, "GUI_CP_OFFICERS_RES", "a race named like a Borg race gets no key by name");
+        assert_eq!(plain.officers_key, "GUI_CP_OFFICERS_RES", "a race name is no key: the default stands");
         let named = Arc::new(
             ContentDb::clone(&base).with_race_officer_text(vec![(
-                "borg".into(),
+                "vexan".into(),
                 sta_content::RaceOfficerText { res: Some("K_OWN_RES".into()), ..Default::default() },
             )]),
         );

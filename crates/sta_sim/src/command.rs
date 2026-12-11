@@ -264,7 +264,8 @@ impl TradeResource {
     /// The whole number a trade command's button shows for this resource (Armada II family, read from the
     /// executable, static): the exchange rate of dilithium or metal as a percentage, the inverse rate when the
     /// command buys, zero for any other resource. The rate is the station exchange's own (latinum paid out
-    /// per unit sold), so the label and the trade agree.
+    /// per unit sold), so the label and the trade agree. INTERIM: the engine reads the user team's exchange
+    /// rate; STA64's exchange has one fixed rate for every team, so the label shows that one (not measured).
     pub fn exchange_rate_percent(self, buy: bool) -> i64 {
         if !matches!(self, Self::Dilithium | Self::Metal) {
             return 0;
