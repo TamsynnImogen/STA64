@@ -1,7 +1,7 @@
 //! Shared UniBeam and UniTorpedo impact effects from the Fleet Ops 4 hook (static).
 
 use serde::{Deserialize, Serialize};
-use sta_content::{A2Effect, A2SpecialDef, ContentDb, Lookup, Profile, WeaponDef, def::{FleetCloak, FleetSpecial, FleetSpecialKind}};
+use sta_content::{A2Effect, A2SpecialDef, ContentDb, Lookup, WeaponDef, def::{FleetCloak, FleetSpecial, FleetSpecialKind}};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, seconds_to_ticks};
 
 use super::{Effect, Shot, Status as A2Status};
@@ -26,7 +26,7 @@ pub(super) enum Status {
 }
 
 pub(super) fn valid(db: Option<&ContentDb>, weapon: ContentKey, status: Status) -> bool {
-    let Some(db) = db.filter(|db| db.profile() == Profile::FleetOps4) else { return false };
+    let Some(db) = db.filter(|db| db.profile().has_fo_hook()) else { return false };
     let Some(w) = db.weapon(weapon) else { return false };
     if let Status::Spy(owner) = status {
         return owner.is_player() && matches!(w.a2_special.map(|rule| rule.effect),
@@ -99,7 +99,7 @@ fn for_target(table: &Lookup, name: &str) -> Fixed {
 
 impl Sim {
     pub(crate) fn register_fleet_cloak(&mut self, id: EntityId) {
-        let Some(db) = self.content.as_deref().filter(|db| db.profile() == Profile::FleetOps4) else { return };
+        let Some(db) = self.content.as_deref().filter(|db| db.profile().has_fo_hook()) else { return };
         let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { return };
         if let Some(w) = def.hardpoints.iter().filter_map(|hp| db.weapon(hp.weapon.key)).find(|w| w.fleet_cloak.is_some_and(|cloak| cloak.initial)) {
             self.specials.a2.record_effect(Effect { source: id, target: id, weapon: w.key,
@@ -108,7 +108,7 @@ impl Sim {
     }
 
     pub(crate) fn update_fleet_cloak(&mut self, db: &ContentDb) {
-        if db.profile() != Profile::FleetOps4 { return; }
+        if !db.profile().has_fo_hook() { return; }
         let initial: Vec<_> = self.specials.a2.effects.iter().copied().filter(|e| e.status == A2Status::Fleet(Status::InitialCloak)).collect();
         for effect in initial {
             let (Some(unit), Some(w)) = (self.units.get(effect.target), db.weapon(effect.weapon)) else { continue };
@@ -278,7 +278,7 @@ impl Sim {
         }
     }
     pub(crate) fn apply_uni_ordnance(&mut self, db: &ContentDb, from: usize) {
-        if db.profile() != Profile::FleetOps4 { return; }
+        if !db.profile().has_fo_hook() { return; }
         let hits: Vec<_> = self.events[from..].iter().filter_map(|event| match *event {
             SimEvent::Hit { by: source, target, weapon, .. } if db.weapon(weapon).is_some_and(|w|
                 w.fleet_cloak_reveal > 0 || w.uni_ordnance.as_deref().is_some_and(|r| r.rolls > 0)) => Some((source, target, weapon)),
@@ -402,6 +402,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sta_content::Profile;
     use sta_content::{DefRef, Hardpoint, MapDef, UnitDef, WeaponKind, def::UniOrdnanceDef};
     use sta_core::{TeamId, Vec3};
     use std::sync::Arc;

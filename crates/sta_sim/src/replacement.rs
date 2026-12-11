@@ -120,7 +120,7 @@ fn scaled(old: [Fixed; 2], new: [Fixed; 2]) -> Fixed {
 
 impl Sim {
     fn copy_preserved_weapons(&mut self, db: &ContentDb, source: &Entity, new: EntityId) {
-        if db.profile() != sta_content::Profile::FleetOps4 { return; }
+        if !db.profile().has_fo_hook() { return; }
         let (Some(old_def), Some(new_def)) = (db.unit(source.def), self.units.get(new).and_then(|u| db.unit(u.def))) else { return };
         let mut used = vec![false; old_def.hardpoints.len()];
         for (to, new_mount) in new_def.hardpoints.iter().enumerate() {
@@ -218,7 +218,7 @@ impl Sim {
             let Some(source) = self.units.get(id).filter(|u| !player.is_player() || u.owner == player) else { continue };
             let Some(def) = db.unit(source.def) else { continue };
             let Some((index, SpecialKind::Replace, weapon)) = specials_indexed(db, def).nth(slot as usize) else { continue };
-            if db.profile() == sta_content::Profile::FleetOps4 && !weapon.fleet_policy.override_subsystem
+            if db.profile().has_fo_hook() && !weapon.fleet_policy.override_subsystem
                 && (source.flags.contains(UnitFlags::WEAPONS_OFF)
                     || self.specials.a2_held(id, crate::command::Subsystem::Weapons, self.clock))
             {
@@ -403,7 +403,7 @@ impl Sim {
             spawned.push(new);
         }
         let Some(&last) = spawned.last() else { return false };
-        if db.profile() == sta_content::Profile::FleetOps4 {
+        if db.profile().has_fo_hook() {
             for (i, &new) in spawned.iter().enumerate() {
                 self.log_fleet_replacement(id, new, i == 0 && weapon.replacement_keeps_log, weapon.replacement_log_creation != 0);
             }

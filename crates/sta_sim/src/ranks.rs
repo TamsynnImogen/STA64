@@ -2,7 +2,7 @@
 //! destroyed class's worth to a credited enemy craft and uses the owner's
 //! race flag and cumulative experience to admit each authored rank (static).
 
-use sta_content::{ContentDb, Profile, def::PromotionDef};
+use sta_content::{ContentDb, def::PromotionDef};
 use sta_core::{EntityId, Fixed, PlayerId};
 
 use crate::{Sim, SimEvent, relations::Diplomacy, view::UnitFlags};
@@ -23,7 +23,7 @@ impl RankProgress {
     }
 
     pub(crate) fn restore(rows: RankProgressRec, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {
-        if !rows.is_empty() && (db.is_none_or(|db| db.profile() != Profile::FleetOps4)
+        if !rows.is_empty() && (db.is_none_or(|db| !db.profile().has_fo_hook())
             || rows.iter().any(|&(id, xp)| xp <= Fixed::ZERO || units.get(id).is_none_or(|u| !vessel(u.kind))))
         {
             return None;
@@ -57,7 +57,7 @@ impl Sim {
     }
 
     pub(crate) fn credit_rank_kill(&mut self, victim: EntityId, by: EntityId) {
-        let Some(db) = self.content.as_deref().filter(|db| db.profile() == Profile::FleetOps4) else { return };
+        let Some(db) = self.content.as_deref().filter(|db| db.profile().has_fo_hook()) else { return };
         let (Some(dead), Some(killer)) = (self.units.get(victim), self.units.get(by)) else { return };
         if !vessel(killer.kind) || killer.hull[0] <= Fixed::ZERO || killer.flags.contains(UnitFlags::DYING)
             || !Diplomacy::new(&self.players, &self.relations).is_enemy(killer.owner, dead.owner)
@@ -73,7 +73,7 @@ impl Sim {
     }
 
     pub(crate) fn step_rank_promotions(&mut self, db: &ContentDb) {
-        if self.ranks.0.is_empty() || db.profile() != Profile::FleetOps4 { return; }
+        if self.ranks.0.is_empty() || !db.profile().has_fo_hook() { return; }
         for (mut id, xp) in self.ranks.to_rec() {
             let original = id;
             // Strictly ascending authored levels bound even a malformed class
@@ -117,6 +117,7 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sta_content::Profile;
     use std::sync::Arc;
     use sta_content::{DefRef, MapDef, MoveStats, UnitDef, def::RankDef};
     use sta_core::{TeamId, Vec3};
@@ -211,12 +212,26 @@ mod tests {
         let bytes = sim.snapshot();
         let old = crate::snapshot::chain::legacy(&bytes, crate::snapshot::chain::RANKS, 75);
         assert!(Sim::from_snapshot(&old, Some(current_db)).unwrap().ranks.0.is_empty());
-        for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        for profile in [Profile::Sta2Classic, Profile::Native] {
             let mut sim = game(content(profile, true));
             let ship = spawn(&mut sim, "patrol", 0, 1000, 1000);
             let enemy = spawn(&mut sim, "victim", 1, 1800, 1000);
             sim.despawn(enemy, Some(ship));
-            assert_eq!(sim.experience(ship), Fixed::ZERO);
+            assert_eq!(sim.experience(ship), Fixed::ZERO, "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn every_fleet_operations_hook_awards_experience_and_keeps_it_through_a_snapshot() {
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let db = content(profile, true);
+            let mut sim = game(Arc::clone(&db));
+            let ship = spawn(&mut sim, "patrol", 0, 1000, 1000);
+            let enemy = spawn(&mut sim, "victim", 1, 1800, 1000);
+            sim.despawn(enemy, Some(ship));
+            assert_eq!(sim.experience(ship), n(8), "{profile:?}");
+            let restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+            assert_eq!(restored.experience(ship), n(8), "{profile:?}");
         }
     }
 }

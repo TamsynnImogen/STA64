@@ -251,7 +251,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
             .collect();
         return (!movers.is_empty()).then_some(Order::Move { units: movers, to: t.pos, queue: false, mode: None });
     }
-    let target_owner = if db.is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4) {
+    let target_owner = if db.is_some_and(|db| db.profile().has_fo_hook()) {
         view.perceived_owner(target).unwrap_or(t.owner)
     } else {
         t.owner

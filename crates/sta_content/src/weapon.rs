@@ -134,7 +134,7 @@ fn damage_controls(r: &mut Reader) -> Option<Box<crate::def::WeaponDamageControl
     })
 }
 
-fn uni_ordnance(r: &mut Reader) -> Option<Box<crate::def::UniOrdnanceDef>> {
+fn uni_ordnance(r: &mut Reader, profile: crate::Profile) -> Option<Box<crate::def::UniOrdnanceDef>> {
     let damage_mode = r.odf.i64("damageMode").and_then(|mode| i32::try_from(mode).ok()).unwrap_or(0);
     let rolls = r.odf.i64("affectedSystems").unwrap_or(0).clamp(0, i64::from(u16::MAX)) as u16;
     if damage_mode == 0 && rolls == 0 { return None; }
@@ -148,9 +148,11 @@ fn uni_ordnance(r: &mut Reader) -> Option<Box<crate::def::UniOrdnanceDef>> {
         effects,
         drain_rates: ["drainCrewRate", "drainShieldRate", "drainSpecialEnergyRate", "drainHullRate"].map(|key| r.fixed(key)),
         extra_weapon: r.text("extraWeapon").map(|name| stem(&name)).filter(|name| !name.is_empty() && name != "null"),
-        extra_timer_reset: r.flag("extraWeaponTimerReset").unwrap_or(true),
+        // The 3.x hook has no string for these two keys (read from the hook, static): its fixed
+        // behaviour is not traced, so Fo3 keeps the Evolution defaults.
+        extra_timer_reset: profile == crate::Profile::Fo3 || r.flag("extraWeaponTimerReset").unwrap_or(true),
         boarding_rate: r.fixed("boardingRate"),
-        boarding_subtract: r.flag("boardingCrewSubtract").unwrap_or(false),
+        boarding_subtract: profile != crate::Profile::Fo3 && r.flag("boardingCrewSubtract").unwrap_or(false),
     }))
 }
 
@@ -334,7 +336,10 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     }
     d.resupply_filter = (own == "resupplyweapon").then(|| crate::ammunition::TargetFilter::read(&mut r));
     d.range = r.fixed("range");
-    d.refire = if odf.raw("shotDelay").is_some() {
+    // Numbered `shotDelay#` keys exist only in the Fleet Operations hooks; Armada I and stock
+    // Armada II read the plain key alone (read from the executable and hooks, static).
+    let numbered_delays = profile.has_fo_hook() || profile == crate::Profile::Native;
+    d.refire = if odf.raw("shotDelay").is_some() || !numbered_delays {
         r.ticks("shotDelay")
     } else {
         match numbered(odf, "shotdelay").first() {
@@ -363,8 +368,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     } else {
         r.flag("disableWeapons").unwrap_or(true)
     };
-    d.preserve_status = profile == crate::Profile::FleetOps4 && r.flag("preserveStatus") == Some(true);
-    if profile == crate::Profile::FleetOps4 {
+    // The Fleet Operations weapon keys below are read by every hook build (3.x, Evolution and
+    // Roots: string and code reference in each, read from the hooks, static).
+    let fo_hook = profile.has_fo_hook();
+    d.preserve_status = fo_hook && r.flag("preserveStatus") == Some(true);
+    if fo_hook {
         d.fleet_policy = crate::def::FleetWeaponPolicy {
             override_subsystem: r.flag("overrideSubSystem") == Some(true),
             override_cease_fire: r.flag("overrideCeaseFire") == Some(true),
@@ -376,11 +384,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             ..Default::default()
         };
     }
-    if profile == crate::Profile::FleetOps4 && own == "replaceweapon" {
+    if fo_hook && own == "replaceweapon" {
         d.replacement_keeps_log = r.flag("replacementRegisterAsNew") == Some(false);
         d.replacement_log_creation = u8::from(odf.i64("replacementCreationType") == Some(1));
     }
-    if profile == crate::Profile::FleetOps4 && own == "cloakingdeviceimp" {
+    if fo_hook && own == "cloakingdeviceimp" {
         d.fleet_cloak = Some(fleet_cloak(&mut r));
     }
     d.decloak_on_hit = r.flag("decloakOnHit").unwrap_or(false);
@@ -398,7 +406,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         d.ordnance_defence_targets = lookup(&mut r, "validTargets");
     }
     if own == "cannonimp" {
-        if profile == crate::Profile::FleetOps4 && ["baseTargets", "maxExtraTargets", "usePrimaryTarget", "targetLoop", "targetSelf", "autoTargetClosest", "hitMode", "hitInvalid", "hitCloaked"]
+        if fo_hook && ["baseTargets", "maxExtraTargets", "usePrimaryTarget", "targetLoop", "targetSelf", "autoTargetClosest", "hitMode", "hitInvalid", "hitCloaked"]
             .into_iter().any(|key| odf.raw(key).is_some())
         {
             let mode = |name| odf.i64(name).and_then(|v| u8::try_from(v).ok()).unwrap_or(0);
@@ -469,7 +477,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         let mut o = Reader { odf: ord, file: &file, warnings };
         let impact = |reader: &mut Reader, key| reader.text(key).map(|name| stem(&name))
             .filter(|name| !name.is_empty() && name != "null");
-        if profile == crate::Profile::FleetOps4 {
+        if fo_hook {
             d.fleet_policy.suppress_retaliation = o.flag("registerTargetHit") == Some(false);
             d.hull_impact = impact(&mut o, "explosionHit");
             d.shield_impact = impact(&mut o, "explosionShieldHit");
@@ -488,10 +496,10 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
                 d.energy_cost = o.fixed("specialEnergyCost").max(Fixed::ZERO);
             }
         }
-        if profile == crate::Profile::FleetOps4 && matches!(class.as_str(), "unitorpedo" | "unibeam") {
-            d.uni_ordnance = uni_ordnance(&mut o);
+        if fo_hook && matches!(class.as_str(), "unitorpedo" | "unibeam") {
+            d.uni_ordnance = uni_ordnance(&mut o, profile);
         }
-        if profile == crate::Profile::FleetOps4 && class == "cloakdetector" {
+        if fo_hook && class == "cloakdetector" {
             d.fleet_cloak_reveal = o.ticks("specialValue");
         }
         d.damage = o.fixed("damageBase");
@@ -566,7 +574,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         }
         if d.a1_special.is_none() {
             d.a2_special = a2_special(odf, ordnance, &own, ord_class.as_deref(), a1, &file, warnings);
-            if profile == crate::Profile::FleetOps4 && d.base.special == Some(true) {
+            if fo_hook && d.base.special == Some(true) {
                 let mut launch = Reader { odf, file: &file, warnings };
                 d.a2_special = fleet_special(&mut launch, &own).or(d.a2_special);
                 if d.ground_ordnance.is_some() && let Some(ord) = ordnance {
@@ -1115,6 +1123,60 @@ mod tests {
         }
         for profile in [Sta1Classic, Sta2Classic, Fo3] {
             assert_eq!(read(profile), None, "{profile:?} has no effect");
+        }
+    }
+
+    #[test]
+    fn fleet_operations_weapon_keys_apply_under_every_fo_hook() {
+        use crate::Profile::*;
+        let resolve = |name: &str, text: &'static str| sta_odf::resolve(name, &mut |_| Some(text.to_owned())).unwrap();
+        let gun = resolve("gun", "[WeaponClass]\nclassLabel = \"cannonimp\"\nordName = \"slug\"\npreserveStatus = 1\n\
+            overrideSubSystem = 1\nHardpointShift = 1\nshowRange = 1\nvisibleRange = 321\nusePrimaryTarget = 0\nmaxExtraTargets = 2\n");
+        let slug = resolve("slug", "[OrdnanceClass]\nclassLabel = \"photontorpedo\"\nexplosionHit = \"bang\"\n\
+            explosionShieldHit = \"fizz\"\nregisterTargetHit = 0\n");
+        let cloak = resolve("veil", "[WeaponClass]\nclassLabel = \"cloakingdeviceimp\"\ninitialCloak = 1\ndecloakShieldDelay = 3\n");
+        for profile in crate::Profile::ALL {
+            let fo = matches!(profile, Fo3 | FleetOps4 | Fo4);
+            let w = weapon_def_for_profile("gun", &gun, Some(&slug), profile, false, &mut Vec::new()).0;
+            let p = w.fleet_policy;
+            assert_eq!((w.preserve_status, p.override_subsystem, p.shift_hardpoint, p.display_range), (fo, fo, fo, fo), "{profile:?}");
+            assert_eq!(p.visible_range, fo.then(|| Fixed::from_int(321)), "{profile:?}");
+            assert_eq!(w.cannon_targets.map(|t| (t.primary, t.extra)), fo.then_some((false, 2)), "{profile:?}");
+            assert_eq!((w.hull_impact.as_deref(), w.shield_impact.as_deref()), if fo { (Some("bang"), Some("fizz")) } else { (None, None) }, "{profile:?}");
+            assert_eq!(p.suppress_retaliation, fo, "{profile:?}");
+            let c = weapon_def_for_profile("veil", &cloak, None, profile, false, &mut Vec::new()).0;
+            assert_eq!(c.fleet_cloak.map(|c| (c.initial, c.shield_delay)), fo.then(|| (true, sta_core::seconds_to_ticks(3.0))), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn the_three_x_hook_has_no_uni_ordnance_timer_reset_or_crew_subtract_keys() {
+        use crate::Profile::*;
+        let resolve = |name: &str, text: &'static str| sta_odf::resolve(name, &mut |_| Some(text.to_owned())).unwrap();
+        let gun = resolve("gun", "[WeaponClass]\nclassLabel = \"cannon\"\nordName = \"jolt\"\n");
+        let jolt = resolve("jolt", "[OrdnanceClass]\nclassLabel = \"unitorpedo\"\naffectedSystems = 1\nboardingRate = 4\n\
+            extraWeaponTimerReset = 0\nboardingCrewSubtract = 1\n");
+        let read = |profile| weapon_def_for_profile("gun", &gun, Some(&jolt), profile, false, &mut Vec::new()).0.uni_ordnance
+            .map(|u| (u.boarding_rate, u.extra_timer_reset, u.boarding_subtract));
+        for profile in [FleetOps4, Fo4] {
+            assert_eq!(read(profile), Some((Fixed::from_int(4), false, true)), "{profile:?}");
+        }
+        assert_eq!(read(Fo3), Some((Fixed::from_int(4), true, false)), "Fo3 keeps the defaults");
+        for profile in [Sta1Classic, Sta2Classic, Native] {
+            assert_eq!(read(profile), None, "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn numbered_shot_delays_are_read_only_where_a_fleet_operations_hook_runs() {
+        use crate::Profile::*;
+        let gun = sta_odf::resolve("gun", &mut |_| Some("[WeaponClass]\nclassLabel = \"cannon\"\nshotDelay0 = 2.5\n".to_owned())).unwrap();
+        let read = |profile| weapon_def_for_profile("gun", &gun, None, profile, false, &mut Vec::new()).0.refire;
+        for profile in [Fo3, FleetOps4, Fo4, Native] {
+            assert_eq!(read(profile), sta_core::seconds_to_ticks(2.5), "{profile:?}");
+        }
+        for profile in [Sta1Classic, Sta2Classic] {
+            assert_eq!(read(profile), 0, "{profile:?} reads the plain key only");
         }
     }
 }

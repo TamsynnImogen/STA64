@@ -96,6 +96,13 @@ impl Profile {
         matches!(self, Self::Sta2Classic | Self::Fo3 | Self::FleetOps4 | Self::Fo4)
     }
 
+    /// The game runs a Fleet Operations hook. Every hook build (3.x, Evolution, Roots) reads the
+    /// same Fleet Operations craft and weapon keys: each has its string and a code reference in all
+    /// three hooks (read from the hooks, static). Rules a hook build changes stay per profile.
+    pub fn has_fo_hook(self) -> bool {
+        matches!(self, Self::Fo3 | Self::FleetOps4 | Self::Fo4)
+    }
+
     /// Stable lower-case key used in saves and content hashes.
     pub fn name(self) -> &'static str {
         match self {

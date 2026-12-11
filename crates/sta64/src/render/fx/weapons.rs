@@ -265,7 +265,9 @@ pub(crate) fn spawn_fx(
                         _ => None,
                     })
                     .unwrap_or(from);
-                let cannon = content.0.profile() == sta_content::Profile::FleetOps4
+                // Every Fleet Operations hook build has the cannon class and `HardpointShift` (read from
+                // the hooks, static).
+                let cannon = content.0.profile().has_fo_hook()
                     && (def.fleet_policy.shift_hardpoint
                         || def.raw.class_label().is_some_and(|class| class.eq_ignore_ascii_case("cannonimp")));
                 let muzzle = if cannon {

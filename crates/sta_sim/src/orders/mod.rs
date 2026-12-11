@@ -349,7 +349,7 @@ impl Sim {
     /// Drop the scripted orders of `ids` (a new ordinary order replaces them).
     /// Only crafts `player` may order lose theirs (any, for scripts and the bench).
     pub(crate) fn clear_scripted(&mut self, player: PlayerId, ids: &[EntityId]) {
-        let ramming = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4)
+        let ramming = self.content.as_deref().is_some_and(|db| db.profile().has_fo_hook())
             && self.specials.has_fleet_ram();
         if self.scripted.is_empty() && !ramming {
             return;
