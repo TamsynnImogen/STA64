@@ -7,3 +7,6 @@ purpose = "Cap slots the matching class occupies; negative raises the cap instea
 
 [support]
 status = "yes"
+note = "Cap file only (Fleet Operations 3.x, Native): the weight of the matching class, default 1; a negative weight raises the limit."
+ignored = ["A1", "A2", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

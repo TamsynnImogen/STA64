@@ -271,7 +271,7 @@ pub(crate) fn replacement_allowed(
     let Some(builder) = db.name(b.def) else { return (false, false) };
     let state = Owned::in_sim(db, sim, b.owner, race).excluding((!keep_source).then_some(source));
     let ai = sim.ai_seats.contains(&b.owner);
-    let capacity = ignore_cap || tree.capacity_available_for(db, name, &state);
+    let capacity = ignore_cap || tree.capacity_available_for(db, name, &state, ai);
     let tech = ignore_tech || if reverse_tech || ignore_cap {
         tree.availability_for_builder_without_capacity(db, name, builder, &state, ai).is_available()
     } else {

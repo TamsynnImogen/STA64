@@ -7,3 +7,6 @@ purpose = "Craft class counted against this cap; index # selects the entry"
 
 [support]
 status = "yes"
+note = "Cap file only (Fleet Operations 3.x, Native): the counted classes, from index 0 upward; the list stops at the first index the file lacks. A class naming the file but not listed weighs nothing. Skipped in simpleCapMode."
+ignored = ["A1", "A2", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

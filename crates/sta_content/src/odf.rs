@@ -550,7 +550,13 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             def.resource.get_or_insert(crate::resources::DILITHIUM as u8);
             def.a1_infinite_moon = unit_flag(&file, odf, "infinite", profile, &mut warnings);
         }
-        if let Some(cap) = odf.str("fleetCapFile").map(str::trim).filter(|c| !c.is_empty()) {
+        // `fleetCapFile` is read by the Dominion War hook only; the Armada engines and the
+        // Evolution and Roots hooks have no reader (their caps are tech-tree lists). Native
+        // content keeps the Dominion War rule so a mod can still cap a fleet from an ODF.
+        // (read from the executable, static)
+        if matches!(profile, Profile::Fo3 | Profile::Native)
+            && let Some(cap) = odf.str("fleetCapFile").map(str::trim).filter(|c| !c.is_empty())
+        {
             let key = stem(cap);
             if !caps.contains_key(&key) {
                 let list = get(cap, &mut warnings, loader).map(|c| Arc::new(fleet_cap_list(&key, &c, &mut warnings)));
@@ -789,10 +795,14 @@ pub fn load(vfs: &sta_vfs::Vfs, profile: Profile, index: &OdfIndex) -> Result<(C
     Ok((db.with_explosions(table), warnings))
 }
 
-/// A `fleetCapFile` ODF (SIM-44) as a [`CapacityList`](crate::CapacityList): `fleetCapClass<n>`
-/// members with `fleetCapClass<n>CapValue` weights (default 1, as the XML's `capValue`), `maxCap`
-/// the limit (absent: none of its own, `i64::MAX`; the XML list of that name, where there is
-/// one, governs), `capTooltip` / `capTooltipReached` the texts (read from data).
+/// A `fleetCapFile` ODF (SIM-44) as a [`CapacityList`](crate::CapacityList), read as the
+/// Dominion War hook reads it (read from the executable, static): `maxCap` the limit (absent: 1);
+/// `fleetCapClass0`, `fleetCapClass1`, ... the members while the next index is present, weighted
+/// by `fleetCapClass<n>capValue` (absent: 1); `simpleCapMode` (default off) skips the list and
+/// counts each class naming the file on its own; `affectsAI` (default on) off refuses the
+/// classes to AI players; `countConstructions` (default on) counts builds in progress;
+/// `capTooltip`, `capTooltipReached` (absent: `capTooltip`), `capTooltipOver` (absent:
+/// `capTooltipReached`) the texts.
 pub(crate) fn fleet_cap_list(name: &str, odf: &Odf, warnings: &mut Vec<Warning>) -> crate::CapacityList {
     let file = format!("{name}.odf");
     let int = |key: &str, warnings: &mut Vec<Warning>| -> Option<i64> {
@@ -803,23 +813,33 @@ pub(crate) fn fleet_cap_list(name: &str, odf: &Odf, warnings: &mut Vec<Warning>)
         }
         v.map(|v| v.clamp(-1_000_000_000, 1_000_000_000))
     };
+    let simple_mode = odf.bool("simpleCapMode").unwrap_or(false);
     let mut members = Vec::new();
-    for (n, raw) in numbered(odf, "fleetCapClass") {
-        let member = stem(raw.trim().trim_matches('"').trim());
-        if member.is_empty() {
-            continue;
+    // The hook stops at the first index the file lacks.
+    for n in 0u32.. {
+        if simple_mode {
+            break;
         }
-        members.push((member, int(&format!("fleetCapClass{n}CapValue"), warnings).unwrap_or(1)));
+        let Some(raw) = odf.str(&format!("fleetCapClass{n}")) else { break };
+        let member = stem(raw.trim().trim_matches('"').trim());
+        if !member.is_empty() {
+            members.push((member, int(&format!("fleetCapClass{n}capValue"), warnings).unwrap_or(1)));
+        }
     }
-    let text = |key: &str| odf.str(key).map(|t| t.trim().trim_matches('"').to_owned()).unwrap_or_default();
+    let text = |key: &str| odf.str(key).map(|t| t.trim().trim_matches('"').to_owned());
+    let tooltip = text("capTooltip").unwrap_or_default();
+    let tooltip_reached = text("capTooltipReached").unwrap_or_else(|| tooltip.clone());
+    let tooltip_over = text("capTooltipOver").unwrap_or_else(|| tooltip_reached.clone());
     crate::CapacityList {
-        count_constructions: false,
+        count_constructions: odf.bool("countConstructions").unwrap_or(true),
         name: name.to_owned(),
-        max: int("maxCap", warnings).unwrap_or(i64::MAX),
-        tooltip: text("capTooltip"),
-        tooltip_reached: text("capTooltipReached"),
-        tooltip_over: text("capTooltipReached"),
+        max: int("maxCap", warnings).unwrap_or(1),
+        tooltip,
+        tooltip_reached,
+        tooltip_over,
         members,
+        simple_mode,
+        refuses_ai: !odf.bool("affectsAI").unwrap_or(true),
     }
 }
 

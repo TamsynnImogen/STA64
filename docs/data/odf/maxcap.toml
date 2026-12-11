@@ -7,3 +7,6 @@ purpose = "Maximum total cap value of this fleet cap"
 
 [support]
 status = "yes"
+note = "Cap file only (Fleet Operations 3.x, Native): the limit; absent means one unit, as in the Dominion War hook. A build is allowed while the weighted count plus the new unit's own weight stays at or below it."
+ignored = ["A1", "A2", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -775,10 +775,10 @@ pub struct UnitDef {
     /// e.g. `ResourcePlanet.odf`): an orbital station may be built in its orbit
     /// (SIM-62). False for moons, rocks and everything without the key.
     pub can_have_orbital_station: bool,
-    /// SIM-44: the cap file the unit names (`fleetCapFile`, FO/Roots), read into the same
-    /// [`CapacityList`](crate::CapacityList) as the XML tech tree's `<capacitylist>`: members from
-    /// `fleetCapClass#`, weights from `fleetCapClass#CapValue` (default 1), the limit from `maxCap`
-    /// (absent: no limit of its own). Shared by every unit naming the same file.
+    /// SIM-44: the cap file the unit names (`fleetCapFile`), read only where the Dominion War
+    /// hook reads it (Fo3, and Native), into a [`CapacityList`](crate::CapacityList) the build
+    /// gate applies by the hook's rule (`CapacityList::fleet_cap_allows`; keys at
+    /// `odf::fleet_cap_list`). Shared by every unit naming the same file.
     pub fleet_cap: Option<std::sync::Arc<crate::CapacityList>>,
     /// Seconds one orbit takes (`orbitTime`) for a station of class `p_mining`,
     /// the class of the orbital mining and processing facilities: `Some` marks a

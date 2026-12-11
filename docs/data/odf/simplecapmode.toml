@@ -4,3 +4,9 @@ key = "simpleCapMode"
 engine = "FO"
 kind = "bool"
 purpose = "Each craft kind may be built only up to the cap; kinds do not share the pool"
+
+[support]
+status = "yes"
+note = "Cap file only (Fleet Operations 3.x, Native): the class list is not read; each class naming the file is counted on its own, weight 1, against maxCap. Default off."
+ignored = ["A1", "A2", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
