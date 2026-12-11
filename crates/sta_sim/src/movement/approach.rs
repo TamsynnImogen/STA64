@@ -489,13 +489,25 @@ pub(crate) fn ceiling_allows_warp(impulse: Fixed, cap: Option<(Fixed, Fixed)>) -
     cap.is_none_or(|(_, ceiling)| impulse < ceiling)
 }
 
-/// Distance and alignment of the current steering aim, in the map plane.
+/// Distance and alignment of the current steering aim, in the map plane. A Borg craft is
+/// aligned when its facing is near the facing it wants for that travel direction
+/// ([`crate::kinematics::borg::warp_facing_ok`]).
 pub(crate) fn warp_leg(unit: &Entity, goal: Vec3) -> (Fixed, bool) {
     let (gx, gz) = (goal.x - unit.pos.x, goal.z - unit.pos.z);
     let distance = (gx * gx + gz * gz).sqrt();
-    let aligned = distance > Fixed::ZERO
-        && (unit.heading.0 * gx + unit.heading.1 * gz) / distance > Fixed::from_f64(0.99);
+    let aligned = if crate::kinematics::borg::params(unit).is_some() {
+        crate::kinematics::borg::warp_facing_ok(unit, goal)
+    } else {
+        distance > Fixed::ZERO
+            && (unit.heading.0 * gx + unit.heading.1 * gz) / distance > Fixed::from_f64(0.99)
+    };
     (distance, aligned)
+}
+
+/// Whether a craft is fast enough to enter warp: above 0.9 of impulse speed; a Borg craft at
+/// any speed (read from the executable, static).
+pub(crate) fn up_to_warp_speed(unit: &Entity) -> bool {
+    crate::kinematics::borg::params(unit).is_some() || unit.speed > Fixed::from_f64(0.9) * unit.stats.max_speed
 }
 
 /// Whether an armed craft's definition offers Armada II combat patterns.
@@ -726,7 +738,7 @@ impl Sim {
                 let can = self.warp_allowed() && vw > vi && vi > crate::speed_override::HELD_SPEED && plan.cap.is_none() && on_line
                     && to_goal >= warp_lead(vw, vi, r_own) && !gravity.suppresses(u.pos, r_own) && self.warp_gates_pass(u, caps);
                 let still_braking = phase == Some(WARP_OUT) && (u.speed > vi || self.approach_warp.ramp(id).is_some());
-                warp = if warp { can } else { can && far && u.speed > Fixed::from_f64(0.9) * vi && !still_braking };
+                warp = if warp { can } else { can && far && up_to_warp_speed(u) && !still_braking };
                 // LUA-31: a keyed craft's warp speed below impulse caps the aligned far leg.
                 if plan.cap.is_none() && far && aligned && u.stats.too_close_for_warp > Fixed::ZERO && to_goal > u.stats.too_close_for_warp {
                     plan.cap = crate::warp_override::slow_leg(vw, vi);

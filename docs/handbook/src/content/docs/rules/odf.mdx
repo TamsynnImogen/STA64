@@ -18,6 +18,7 @@ sources:
   - crates/sta_sim/src/spawn.rs
   - crates/sta_content/src/stock_special.rs
   - crates/sta_content/src/def.rs
+  - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_sim/src/context.rs
   - crates/sta_sim/src/economy/ships.rs
@@ -349,9 +350,16 @@ physics file). The spin keys, `maxRotationSpeed`, `rotationAcceleration` and
 key: the original leaves an absent one undefined, and STA64 then warns and uses
 a fixed value of its own.
 
-STA64 reads these keys today but still flies Borg and hover craft with the
-smooth model; it warns at load for hover. The Borg model is planned. The
-Armada I and native profiles do not read `physics`.
+A Borg craft steers by velocity: it flies straight at its point at
+`impulseSpeed`, in any direction, and turns only so that the side of it
+nearest the travel direction leads. `braccelControlStiffness` sets how fast its
+speed follows; `frontBackInertia` limits its thrust when it is pushed hard.
+Near its point (within `tooCloseToTurn`) it holds onto it and keeps its facing
+while slower than `tooSlowToTurn`. It may enter warp once its facing is close
+to the one it wants, at any speed.
+
+STA64 does not have the hover control yet: hover craft fly the smooth model and
+STA64 warns at load. The Armada I and native profiles do not read `physics`.
 
 ## Reference
 
