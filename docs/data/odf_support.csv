@@ -678,7 +678,7 @@ photontorpedorechargemode,yes,
 photontorpedotooltip,yes,
 photontorpedovaluedisplaymode,yes,
 photontorpedoverbosetooltip,yes,
-physics,partial,Armada II and Fleet Operations: picks the flight control class (case-insensitive prefix smooth; borg or hover; absent or unknown is hover). Borg and hover units still fly smooth until those models exist (interim; hover warns at load).,
+physics,partial,Armada II and Fleet Operations: picks the flight control class (case-insensitive prefix smooth, borg or hover; absent or unknown is hover). Borg and hover units still fly smooth until those models exist (interim; hover warns at load).,
 physicsfile,yes,
 pilothold,no,,A1;A2;FO
 pitchalphafractionatrest,no,"Has effect in Armada II and Fleet Operations: scales the pitch acceleration above impulse speed only, as turnAlphaFractionAtRest does the turn acceleration. Not read yet (no pitch).",
