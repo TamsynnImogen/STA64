@@ -816,3 +816,33 @@ fn a_fleet_member_whose_spawn_failed_is_skipped_without_raising() {
     rt.eval::<()>("f:SetFleetDestination(Vector(5, 0, 0)); f:AddShip(f.ships[1])").unwrap();
     assert!(rt.take_commands().is_empty());
 }
+
+/// The Armada II family reads `isTranswarpGate` for the same two queries as Armada I (read from the
+/// executable, static).
+#[test]
+fn transwarp_queries_read_is_transwarp_gate_in_the_armada_two_family() {
+    use sta_content::{Profile, UnitDef};
+
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut transwarp = UnitDef::new("transwarp_sensor", "sensor");
+        transwarp.is_transwarp_gate = true;
+        let db = Arc::new(ContentDb::builder().profile(profile)
+            .unit(UnitDef::new("sensor_station", "sensor"))
+            .unit(UnitDef::new("exit_gate", "wormhole_obj")).unit(transwarp).build().unwrap());
+        let mut view = WorldView::default();
+        let make = |name, id, pos| {
+            let def = db.unit(db.key(name).unwrap()).unwrap();
+            let mut unit = sta_sim::world::Entity::from_def(def, db.features(), PlayerId(1), pos, (Fixed::ONE, Fixed::ZERO));
+            unit.id = EntityId(id);
+            unit.view()
+        };
+        view.units = vec![make("sensor_station", 1, Vec3::ZERO), make("exit_gate", 2, Vec3::ZERO),
+            make("transwarp_sensor", 3, Vec3::from_f32([20.0, 1000.0, 0.0])), make("transwarp_sensor", 4, Vec3::from_f32([40.0, 0.0, 0.0]))];
+        view.a1_specials.transwarp_exits = vec![(EntityId(1), EntityId(2)), (EntityId(3), EntityId(2))];
+        let cfg = MissionConfig { content: Some(db), view: Some(view), ..MissionConfig::default() };
+        let rt = MissionRuntime::from_source_with("exit.lua", "", 3, cfg);
+        rt.eval::<()>("assert(A2.GetNearestTranswarpGate(1) == 3); assert(A2.GetNearestTranswarpGate(3) == 4); \
+            assert(A2.GetTranswarpExitWormhole(3) == 2); assert(A2.GetTranswarpExitWormhole(2) == 0); \
+            assert(A2.GetTranswarpExitWormhole(1) == 0); assert(A2.GetNearestTranswarpGate(99) == 0)").unwrap();
+    }
+}

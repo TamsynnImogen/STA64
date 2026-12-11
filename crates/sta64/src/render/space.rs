@@ -132,6 +132,66 @@ impl StarSizing {
     }
 }
 
+/// The starfield layers' key prefixes, in the engine's order (background, medium, close).
+pub const STAR_PREFIXES: [&str; 3] = ["bstar", "mstar", "cstar"];
+
+/// How many indices each prefix may use when `ART_CFG.h` does not say
+/// (`cfgSTARFIELD_NUM_<B|M|C>STAR`). Interim: the engine's built-in fallback was not
+/// measured; this is the value the A2-family configs set.
+const STAR_INDEX_LIMIT_FALLBACK: i64 = 20;
+
+/// The `ART_CFG.h` count keys of the Armada I layers, in [`STAR_PREFIXES`] order (the detail
+/// level 2 row, as [`StarSizing::from_cfg`] reads).
+const A1_STAR_COUNT_KEYS: [&str; 3] = [
+    "DETAIL_2_STARFIELD_BACKGROUND_STAR_COUNT",
+    "DETAIL_2_STARFIELD_MEDIUM_STAR_COUNT",
+    "DETAIL_2_STARFIELD_CLOSE_STAR_COUNT",
+];
+
+/// The starfield's `(sprite, count, scale)` entries for `profile`.
+///
+/// Armada II family (rule: read from the executable, static): the engine reads only
+/// `<prefix>.<N>` (int count, default 0) and `<prefix>.<N>.scale` (float, default 1) from the
+/// starfield ODF, for each prefix in [`STAR_PREFIXES`] and N below `cfgSTARFIELD_NUM_<X>STAR`
+/// of `ART_CFG.h`; every other key of that ODF is not a star entry. The sprite is the entry's
+/// key name.
+///
+/// Armada I (rule: read from the executable, static): no starfield ODF is read. Each layer
+/// takes its count from `ART_CFG.h` and draws its one representation (`<prefix>.0`, scale 1).
+///
+/// The count rule (MIN/MAX/SCALE per detail level) and the per-layer sizes are not applied yet.
+pub fn star_entries(
+    profile: sta_content::Profile,
+    odf: Option<&sta_odf::Odf>,
+    cfg: Option<&sta_assets::cfg_h::CfgH>,
+) -> Option<Vec<(String, u32, f32)>> {
+    if profile == sta_content::Profile::Sta1Classic {
+        let entries = STAR_PREFIXES
+            .iter()
+            .zip(A1_STAR_COUNT_KEYS)
+            .filter_map(|(p, key)| {
+                let n = cfg?.i64(key)?;
+                (n > 0).then(|| (format!("{p}.0"), n as u32, 1.0))
+            })
+            .collect();
+        return Some(entries);
+    }
+    let odf = odf?;
+    let mut entries = Vec::new();
+    for p in STAR_PREFIXES {
+        let limit = cfg
+            .and_then(|c| c.i64(&format!("cfgSTARFIELD_NUM_{}", p.to_ascii_uppercase())))
+            .unwrap_or(STAR_INDEX_LIMIT_FALLBACK);
+        for i in 0..limit.max(0) {
+            let key = format!("{p}.{i}");
+            let Some(n) = odf.i64(&key).filter(|n| *n > 0) else { continue };
+            let scale = odf.f32(&format!("{key}.scale")).unwrap_or(1.0);
+            entries.push((key, n as u32, scale));
+        }
+    }
+    Some(entries)
+}
+
 /// A sprite at least this many texels wide is a sheet of many stars, not one star.
 const TILE_TEXELS: f32 = 512.0;
 
@@ -420,6 +480,40 @@ mod tests {
         let s = StarSizing::from_cfg(Some(&c));
         assert_eq!((s.size, s.distance, s.size_variation), (90.0, 50000.0, 35.0));
         assert_eq!(StarSizing::from_cfg(None), StarSizing::default());
+    }
+
+    fn star_odf(text: &str) -> sta_odf::Odf {
+        sta_odf::resolve("sky.odf", &mut |_| Some(text.to_owned())).unwrap()
+    }
+
+    const ODF_WITH_STRAYS: &str = "classLabel = \"starfield\"\nbstar.0 = 5\nbstar.25 = 9\nfoo.1 = 3\nbstar.x = 4\n\
+        mstar.2 = 3\nmstar.2.scale = 0.5\ncstar.1 = 0\nnumber = 7\n";
+
+    /// Armada II family: only `bstar|mstar|cstar.<N>` below the index limit are star entries.
+    #[test]
+    fn only_prefixed_star_keys_below_the_limit_are_entries() {
+        let odf = star_odf(ODF_WITH_STRAYS);
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4, sta_content::Profile::Native] {
+            let entries = star_entries(profile, Some(&odf), None).unwrap();
+            assert_eq!(entries, [("bstar.0".to_owned(), 5, 1.0), ("mstar.2".to_owned(), 3, 0.5)], "{profile:?}");
+        }
+        let cfg = sta_assets::cfg_h::CfgH::parse("int cfgSTARFIELD_NUM_BSTAR = 30;\nint cfgSTARFIELD_NUM_MSTAR = 2;\n");
+        let entries = star_entries(sta_content::Profile::Sta2Classic, Some(&odf), Some(&cfg)).unwrap();
+        assert_eq!(entries, [("bstar.0".to_owned(), 5, 1.0), ("bstar.25".to_owned(), 9, 1.0)], "the limit comes from ART_CFG.h");
+        assert_eq!(star_entries(sta_content::Profile::Sta2Classic, None, None), None);
+    }
+
+    /// Armada I reads no starfield ODF: its layers' counts come from `ART_CFG.h`.
+    #[test]
+    fn armada_one_takes_its_counts_from_art_cfg_not_the_odf() {
+        let odf = star_odf(ODF_WITH_STRAYS);
+        assert_eq!(star_entries(sta_content::Profile::Sta1Classic, Some(&odf), None), Some(Vec::new()));
+        let cfg = sta_assets::cfg_h::CfgH::parse(
+            "int DETAIL_2_STARFIELD_BACKGROUND_STAR_COUNT = 12;\nint DETAIL_2_STARFIELD_MEDIUM_STAR_COUNT = 2;\nint DETAIL_2_STARFIELD_CLOSE_STAR_COUNT = 0;\n",
+        );
+        let entries = star_entries(sta_content::Profile::Sta1Classic, Some(&odf), Some(&cfg)).unwrap();
+        assert_eq!(entries, [("bstar.0".to_owned(), 12, 1.0), ("mstar.0".to_owned(), 2, 1.0)]);
+        assert_eq!(star_entries(sta_content::Profile::Sta1Classic, None, Some(&cfg)).unwrap().len(), 2);
     }
 
     /// Install-gated: Fleet Ops 4.0's own `ART_CFG.h` and `stars_default.odf`.

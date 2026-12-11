@@ -124,6 +124,8 @@ pub(crate) struct GateParams {
     /// depth rule).
     pub depth: Fixed,
     pub below_area: bool,
+    /// The class's `expireOnClose` (Armada II family; the content leaves it off for Armada I).
+    pub expire_on_close: bool,
 }
 
 impl GateParams {
@@ -141,6 +143,7 @@ impl GateParams {
             max_scale: or(w.max_scale_factor, 2.5),
             depth: def.and_then(|d| d.stats.distance_below_grid).unwrap_or(Fixed::ZERO),
             below_area: w.move_below_combat_area.unwrap_or(true),
+            expire_on_close: w.expire_on_close,
         }
     }
 
@@ -450,7 +453,7 @@ mod tests {
 
     #[test]
     fn speed_and_stretch_fall_off_with_the_square_of_the_distance() {
-        let p = GateParams { animation_ticks: Fixed::ONE, closed: Fixed::ONE, open: Fixed::ONE, speed_range: Fixed::from_int(75), max_speed: Fixed::from_int(5), scale_range: Fixed::from_int(75), max_scale: Fixed::from_int(2), depth: Fixed::ZERO, below_area: false };
+        let p = GateParams { animation_ticks: Fixed::ONE, closed: Fixed::ONE, open: Fixed::ONE, speed_range: Fixed::from_int(75), max_speed: Fixed::from_int(5), scale_range: Fixed::from_int(75), max_scale: Fixed::from_int(2), depth: Fixed::ZERO, below_area: false, expire_on_close: false };
         assert_eq!(p.stretch(Fixed::ZERO), Fixed::from_int(2));
         assert_eq!(p.stretch(Fixed::from_int(75)), Fixed::ONE);
         assert_eq!(p.speed_factor(Fixed::from_int(200)), Fixed::ONE);

@@ -354,12 +354,13 @@ fn transwarp_queries_find_the_marked_sensor_and_its_active_exit() {
     };
     view.units = vec![make("sensor_station", 1, Vec3::ZERO), make("exit_gate", 2, Vec3::ZERO),
         make("transwarp_sensor", 3, Vec3::from_f32([20.0, 1000.0, 0.0])), make("transwarp_sensor", 4, Vec3::from_f32([40.0, 0.0, 0.0]))];
-    view.a1_specials.transwarp_exits = vec![(EntityId(3), EntityId(2))];
+    // Sensor 1 holds an exit too, but its class has no `isTranswarpGate`: the query answers 0.
+    view.a1_specials.transwarp_exits = vec![(EntityId(1), EntityId(2)), (EntityId(3), EntityId(2))];
     let cfg = MissionConfig { content: Some(db), view: Some(view), ..MissionConfig::default() };
     let rt = MissionRuntime::from_source_with("exit.lua", "", 1, cfg);
     rt.eval::<()>("assert(A1.GetNearestTranswarpGate(1) == 3); assert(A1.GetNearestTranswarpGate(3) == 4); \
         assert(A1.GetTranswarpExitWormhole(3) == 2); assert(A1.GetTranswarpExitWormhole(2) == 0); \
-        assert(A1.GetTranswarpExitWormhole(0) == 0)").unwrap();
+        assert(A1.GetTranswarpExitWormhole(1) == 0); assert(A1.GetTranswarpExitWormhole(0) == 0)").unwrap();
 }
 
 #[test]
@@ -1021,6 +1022,7 @@ fn recruited_armada_one_sensor_station_opens_its_scripted_transwarp_tunnel() {
     use sta_sim::setup::Controller;
     use sta_content::{A2Effect, A2SpecialDef, A2Target, DefRef, FederationWeaponDef, Hardpoint, Profile, UnitDef, WeaponDef, WeaponKind};
     let mut station = UnitDef::new("gate_station", "sensor");
+    station.is_transwarp_gate = true;
     station.hull = Fixed::from_int(500);
     station.hardpoints.push(Hardpoint { weapon: DefRef::new("gate"), node: "hp01".into(), arc: None });
     let mut gate = WeaponDef::new("gate", "wormholegen", WeaponKind::Beam);

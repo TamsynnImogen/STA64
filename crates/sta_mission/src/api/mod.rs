@@ -77,6 +77,7 @@ mod player;
 mod taint;
 mod label_gap;
 mod timer;
+mod transwarp;
 mod objectives;
 pub(crate) mod objectives_file;
 mod spawn;

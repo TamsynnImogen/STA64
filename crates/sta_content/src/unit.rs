@@ -485,6 +485,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
             scale_effect_range: key("ScaleEffectRange"),
             max_scale_factor: key("MaxScaleFactor"),
             move_below_combat_area: r.num("moveBelowCombatArea").map(|v| v != 0.0),
+            expire_on_close: profile != crate::Profile::Sta1Classic && r.num("expireOnClose").is_some_and(|v| v != 0.0),
         };
     }
 
@@ -639,7 +640,6 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
     let list = |key: &str| odf.raw(key).map(names).unwrap_or_default();
     crate::def::UnitStatsDef {
         intrinsic_value: signed(&mut r, "intrinsicValue"),
-        critical_hit_percent: signed(&mut r, "criticalHitPercent"),
         hull_target_hardpoints: list("hullTargetHardpoints"),
         critical_target_hardpoints: list("criticalTargetHardpoints"),
         system_target_hardpoints: SYSTEMS.map(|s| list(&format!("{s}TargetHardpoints"))),
@@ -828,6 +828,34 @@ maxRotationSpeed = 0.5
         assert_eq!(craft.wormhole_transit, crate::WormholeTransitDef::default());
     }
 
+    /// `expireOnClose` is read by the Armada II family's gate class and not by Armada I's (read from
+    /// the executable, static).
+    #[test]
+    fn expire_on_close_is_read_by_the_armada_two_family_only() {
+        let gate = odf("classLabel = \"wormhole_obj\"\nexpireOnClose = 1\n");
+        let read = |profile| unit_def_for_profile("g", &gate, None, profile, &mut Vec::new()).wormhole_transit.expire_on_close;
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4, crate::Profile::Native] {
+            assert!(read(profile), "{profile:?}");
+        }
+        assert!(!read(crate::Profile::Sta1Classic));
+        let off = odf("classLabel = \"wormhole_obj\"\nexpireOnClose = 0\n");
+        assert!(!unit_def_for_profile("g", &off, None, crate::Profile::Sta2Classic, &mut Vec::new()).wormhole_transit.expire_on_close);
+    }
+
+    /// `criticalHitPercent` has no effect in any game (Armada I reads it but the value cancels out of
+    /// its roll; the Armada II family never reads it: read from the executable, static), so it
+    /// leaves the unit's typed stats as they are in every profile.
+    #[test]
+    fn critical_hit_percent_changes_nothing() {
+        let base = "classLabel = \"craft\"\nintrinsicValue = 0.5\n";
+        let plain = odf(base);
+        let with = odf(&format!("{base}criticalHitPercent = 50\n"));
+        for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4, crate::Profile::Native] {
+            let read = |o: &Odf| unit_def_for_profile("u", o, None, profile, &mut Vec::new()).stats;
+            assert_eq!(read(&plain), read(&with), "{profile:?}");
+        }
+    }
+
     #[test]
     fn stat_keys_are_read() {
         let (d, w) = unit(
@@ -843,7 +871,6 @@ maxRotationSpeed = 0.5
         assert!(w.is_empty(), "{w:?}");
         let s = &d.stats;
         assert_eq!(s.intrinsic_value, Some(Fixed::from_f64(0.45f32 as f64)));
-        assert_eq!(s.critical_hit_percent, Some(Fixed::from_int(5)));
         assert_eq!(s.hull_target_hardpoints, ["hp01", "", "hp03"], "an empty name keeps its place");
         assert_eq!(s.critical_target_hardpoints, ["hp10", "hp11", "hp12"], "a continued list is one list");
         assert_eq!(s.system_target_hardpoints[0], ["e1", "e2"]);

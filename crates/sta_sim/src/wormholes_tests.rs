@@ -47,6 +47,7 @@ fn gate_def() -> UnitDef {
         scale_effect_range: f(60.0),
         max_scale_factor: f(1.5),
         move_below_combat_area: None,
+        expire_on_close: false,
     };
     gate.stats.distance_below_grid = Some(Fixed::from_int(30));
     gate
@@ -1070,13 +1071,59 @@ fn stock_a2_gate_team_limits_entry_without_changing_the_partner() {
 
 #[test]
 fn scripted_a2_gate_expires_after_closing_and_preserves_the_exit() {
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    gate_expires_after_closing(&db, true);
+}
+
+/// A gate class with `expireOnClose` expires the same way without any script call (Armada II
+/// family; the class value seeds the gate's flag at creation, read from the executable, static).
+#[test]
+fn odf_expire_on_close_gate_expires_after_closing_without_a_script() {
+    let fake = db_of(sta_content::Profile::Sta2Classic, false);
+    let mut b = ContentDb::builder().profile(sta_content::Profile::Sta2Classic).features(fake.features().clone());
+    for w in fake.weapons().cloned() {
+        b = b.weapon(w);
+    }
+    for mut u in fake.units().cloned() {
+        if u.odf == "fx_gate" {
+            u.wormhole_transit.expire_on_close = true;
+        }
+        b = b.unit(u);
+    }
+    let db = Arc::new(b.build().unwrap());
+    assert_ne!(db.hash(), fake.hash(), "the flag is in the content digest");
+    gate_expires_after_closing(&db, false);
+}
+
+/// Without the class flag and without the script call the gate stays after it closes.
+#[test]
+fn a2_gate_without_expire_on_close_stays_after_closing() {
+    use crate::view::GateState;
+    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let (mut sim, ship, _) = world2(&db);
+    let (entry, _) = sim.gate_pairs()[0];
+    let send = Command { player: PlayerId(1), seq: 1,
+        kind: CommandKind::Order(Order::move_to(vec![ship], v(1000, 0), false)) };
+    let mut closed = false;
+    for tick in 0..sta_core::TICK_HZ * 30 {
+        let commands = if tick == 0 { std::slice::from_ref(&send) } else { &[] };
+        let frame = sim.step(commands);
+        assert!(frame.view.unit(entry).is_some(), "a gate without the flag never expires");
+        closed |= frame.view.wormhole_gate(entry).is_some_and(|gate| gate.state == GateState::Closing);
+    }
+    assert!(closed, "the gate went through a closing animation");
+}
+
+fn gate_expires_after_closing(db: &Arc<ContentDb>, scripted: bool) {
     use crate::command::WormholeEdit;
     use crate::view::GateState;
 
-    let db = db_of(sta_content::Profile::Sta2Classic, false);
+    let db = db.clone();
     let (mut sim, ship, _) = world2(&db);
     let (entry, exit) = sim.gate_pairs()[0];
-    script(&mut sim, WormholeEdit::ExpireOnClose(entry));
+    if scripted {
+        script(&mut sim, WormholeEdit::ExpireOnClose(entry));
+    }
     sim.step(&[]);
     assert!(sim.view().unit(entry).is_some());
     let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
@@ -1093,7 +1140,11 @@ fn scripted_a2_gate_expires_after_closing_and_preserves_the_exit() {
         started_closing |= frame.view.wormhole_gate(entry).is_some_and(|gate| gate.state == GateState::Closing);
         if frame.view.unit(entry).is_none() {
             assert!(transported && started_closing);
-            assert!(frame.view.unit(exit).is_some());
+            // A scripted flag is the entry's own; a class flag also marks the exit, which is of the
+            // same class and expires when it closes in turn.
+            if scripted {
+                assert!(frame.view.unit(exit).is_some());
+            }
             assert!(frame.view.unit(ship).is_some());
             return;
         }

@@ -1572,15 +1572,14 @@ fn rebuild(
         }
         if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("asteroidfield")) {
             // minAsteroids..maxAsteroids rocks from the engine's table within
-            // fieldRadius, scaled by ScaleSOD; the field turns at orbitingSpeed
-            // (degrees/s, our reading) and each rock tumbles at rotationSpeed (rad/s).
+            // fieldRadius, scaled by ScaleSOD; each rock tumbles at rotationSpeed (rad/s).
+            // orbitingSpeed moves nothing yet (render::asteroid_field::field_spin).
             // Placement is our approximation of the engine's.
             let mut rng = Lcg(o.entity_id as u32 as u64 ^ 0x9e37_79b9_7f4a_7c15);
-            let (lo, hi) = (odf.i64("minAsteroids").unwrap_or(3).max(0), odf.i64("maxAsteroids").unwrap_or(6).max(0));
-            let count = lo + ((hi - lo + 1) as f32 * rng.next()) as i64;
+            let count = crate::render::asteroid_field::asteroid_count(odf, rng.next());
             let radius = crate::ui::radar_layers::field_radius(odf);
             let scale = odf.f32("ScaleSOD").or_else(|| odf.f32("scaleSOD")).filter(|s| *s > 0.0).unwrap_or(1.0);
-            let orbit = odf.f32("orbitingSpeed").unwrap_or(0.0).to_radians();
+            let orbit = crate::render::asteroid_field::field_spin(odf);
             let tumble = odf.f32("rotationSpeed").unwrap_or(0.0);
             let gate = sight_gate(&mut commands, root, &mut fog_regions, Some(sta_content::RegionKind::AsteroidField), o, radius, gates_start_hidden);
             // An Armada I field bound to a belt moves with the sim (#1482).
@@ -1816,21 +1815,12 @@ fn rebuild(
         }).1
     };
 
-    // Starfield: the map's starfield ODF, `<sprite> = count` and `<sprite>.scale`.
+    // Starfield: the map's starfield ODF (`bstar|mstar|cstar.<N>` and `.scale`), or Armada I's ART_CFG counts.
     let mut star_note = format!("{} (not found)", map.starfield_odf);
-    if let Some(sf) = db.key(&star_odf).and_then(|k| db.unit(k)).map(|d| &*d.raw) {
-        let entries: Vec<(String, u32, f32)> = sf
-            .keys()
-            .filter(|k| !k.to_ascii_lowercase().ends_with(".scale"))
-            .filter_map(|k| {
-                let n = sf.i64(k)?;
-                let scale = sf.f32(&format!("{k}.scale")).unwrap_or(1.0);
-                (n > 0).then(|| (k.to_owned(), n as u32, scale))
-            })
-            .collect();
-        let sizing = crate::render::space::StarSizing::from_cfg(
-            sta_content::layered::cfg_h(&vfs.0, "ART_CFG.h").as_ref(),
-        );
+    let art_cfg = sta_content::layered::cfg_h(&vfs.0, "ART_CFG.h");
+    let star_def = db.key(&star_odf).and_then(|k| db.unit(k)).map(|d| &*d.raw);
+    if let Some(entries) = crate::render::space::star_entries(content.profile(), star_def, art_cfg.as_ref()) {
+        let sizing = crate::render::space::StarSizing::from_cfg(art_cfg.as_ref());
         let stars = commands.spawn((Sky, Transform::IDENTITY, Visibility::default())).id();
         let mut loader = Loader {
             vfs: &vfs.0,
