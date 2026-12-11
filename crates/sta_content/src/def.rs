@@ -688,6 +688,9 @@ pub struct UnitDef {
     pub planet_max_population: u8,
     /// Weapon named by the zero-based `cleansingWeaponIndex` of a colony ship.
     pub cleansing_weapon: Option<String>,
+    /// Weapon named by the zero-based `weaponIndexForShips` of a freighter (Armada II engine):
+    /// a Mine order on an enemy craft attacks it with this weapon.
+    pub weapon_for_ships: Option<String>,
     /// `canHaveOrbitalStation` of the resource node a planet names (`resource =`,
     /// e.g. `ResourcePlanet.odf`): an orbital station may be built in its orbit
     /// (SIM-62). False for moons, rocks and everything without the key.
@@ -1124,6 +1127,7 @@ impl UnitDef {
             planet_crew_modifier: None,
             planet_colonizable: false,
             cleansing_weapon: None,
+            weapon_for_ships: None,
             planet_civilian_population_modifier: Fixed::ZERO,
             planet_max_population: 0,
             can_have_orbital_station: false,

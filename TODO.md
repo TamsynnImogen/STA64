@@ -1787,7 +1787,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [ ] [A2] research station (2): `reserveItem%d`, `secondaryBuildItem%d`
 - [ ] [A2] command info (6): `needsTarget`, `displayTrade`, `isBuy`, `sourceNot`, `sourceTypeOr`, `isToggle`
 - [ ] [A1] freighter (1): `maxScrap`
-- [ ] [A2] freighter (5): `explosionUnitsPerLatinum`, `latinum_spray_emitter`, `speedFractionCarryingLatinum`, `latinum_spray_hardpoint`, `weaponIndexForShips`
+- [ ] [A2] freighter (4): `explosionUnitsPerLatinum`, `latinum_spray_emitter`, `speedFractionCarryingLatinum`, `latinum_spray_hardpoint`
 - [ ] [FO] utility weapon (2): `isToggledOn`, `linkWeapon`
 - [ ] [A1] control panel (1): `buildName`
 - [ ] [A1 A2] control panel (1): `forceToNeutral`
@@ -1852,7 +1852,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [ ] [A1] instant 4X mission (4): `hisPilots`, `hisScrap`, `myPilots`, `myScrap`
 - [ ] [A1 A2] repulsion field (1): `repulsionForce`
 - [x] [A2] trading station (4): `cargoTransferRate`, `percentTradeProfit`, `cargoKey%d`, `cargoValue%d`
-- [ ] [A2] bio pulse (8): `battleOrdnance`, `chargeDelay`, `damageRate`, `formationBehind`, `formationRadius`, `frigateOrdnance`, `mainDelay`, `specialEnergyLossRate`
+- [ ] [A2] bio pulse (4): `battleOrdnance`, `formationBehind`, `formationRadius`, `frigateOrdnance`
 - [ ] [FO] detector weapon (4): `MarkColor`, `MarkRadius`, `MarkShrink`, `MarkTime`
 - [ ] [FO] cloaking device control (3): `disableShield`, `initialCloak`, `phaseCloak`
 - [ ] [A1 A2] standard button (3): `colorBorderDisabled`, `colorBorderMouseOver`, `colorBorderNormal`
@@ -2013,6 +2013,13 @@ FO total: 396 of 474 key names in its `gui_*.cfg` files and hook reads are not m
 - [ ] `[A2 FO]` `missileDetonator` (INTERIM): the craft runs the attack approach with the detonator's range; the original runs its commanded special-weapon task. What the craft does after the weapon fires depends on weapon flags not traced yet; STA64 ends the attack order. Bench: approach distance and post-fire behaviour.
 - [ ] `[A2 FO]` `missileDetonator` naming a regular (non-special) weapon: the original fires it through the commanded special-weapon task; STA64 only closes to its range and lets regular fire take over.
 - [ ] `[A1 A2 FO]` Bore `attackRange` (INTERIM): the beam start is the caster's centre, not its hardpoint's world position. Absent key: zero, inferred from the prototype class having no default.
+
+### Weapon for ships and bio pulse (#1723, read from the executable, static)
+
+- [ ] `[A1]` `weaponIndexForShips` (not compared yet): Armada I's freighter class was not searched; STA64 keeps ignoring the key there.
+- [ ] `[A2]` `weaponIndexForShips` on a regular weapon (STA64's own, interim): the original gives the freighter an attack order that names the weapon, but a freighter's own regular-fire routine does nothing, so whether a regular weapon fires at all is not established; STA64 gives a plain attack with every weapon. A special is cast as itself.
+- [ ] `[A2]` Bio pulse formation (not implemented yet): the original builds a ring of radius `formationRadius`, `formationBehind` behind the main unit, flies the group to the target, takes the supporters' movement and special autonomy away at red alert, and starts `mainDelay` only when every supporter sits in its slot. STA64 counts supporters within the weapon's range of the main unit (interim) and starts `mainDelay` at the cast. Needs the group movement work.
+- [ ] `[A2]` Bio pulse beams (not implemented yet): each supporter fires `battleOrdnance` at the main unit and the main unit fires `frigateOrdnance` at the target, as real ordnance (a mod may give them damage). STA64 fires neither; only the special's own beam is drawn.
 
 ## Done recently
 

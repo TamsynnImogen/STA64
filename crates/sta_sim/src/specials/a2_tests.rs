@@ -521,7 +521,61 @@ fn bio_pulse_needs_its_authored_frigate_and_battleship_group() {
     assert!(!fire(&mut sim, battle));
     assert!(fire(&mut sim, frigate));
     for _ in 0..2 { sim.step(&[]); }
-    assert_eq!(sim.view().unit(enemy).unwrap().hull[0], fixed(196));
+    // One tick of 30 a second for each of the five ships, the frigate included.
+    assert_eq!(sim.view().unit(enemy).unwrap().hull[0], fixed(195));
+}
+
+/// A frigate of the given special energy with four battleships beside it, casting the pulse
+/// (no time limit, 3 ticks to the frigate's shot, 30 damage a second a ship, 60 energy a second).
+fn bio_pulse_group(energy: i32) -> (Sim, EntityId, EntityId) {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let mut beam = special("pulse", A2Effect::Stock(StockSpecial::Beam {
+        effect: Beam::BioPulse { charge: 3, rate: fixed(30), min: 4, max: 8 },
+        drain: fixed(60), reach: fixed(200),
+    }), A2Target::Entity, false);
+    beam.a2_special.as_mut().unwrap().flight = sta_core::Tick::MAX;
+    beam.stock_object = Some("frigate".into());
+    beam.stock_secondary = Some("battle".into());
+    let mut frigate = ship("frigate", &["pulse"]);
+    frigate.special_energy_max = fixed(energy);
+    let mut target = ship("target", &[]);
+    target.hull = fixed(5000);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(frigate).unit(ship("battle", &[])).unit(target).weapon(beam).build().unwrap();
+    let mut sim = setup(db);
+    let frigate = spawn(&mut sim, "frigate", 0, 0);
+    let enemy = spawn(&mut sim, "target", 1, 90);
+    for x in [-20, -40, -60, -80] { spawn(&mut sim, "battle", 0, x); }
+    let out = sim.step(&[cast(0, frigate, 0, Target::Entity(enemy))]);
+    assert!(out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == frigate)));
+    (sim, frigate, enemy)
+}
+
+#[test]
+fn bio_pulse_drains_from_the_main_shot_and_holds_until_the_energy_is_gone() {
+    let (mut sim, frigate, enemy) = bio_pulse_group(60);
+    let energy = |sim: &Sim| sim.view().unit(frigate).unwrap().energy.unwrap()[0];
+    let hull = |sim: &Sim| sim.view().unit(enemy).unwrap().hull[0];
+    // Charging: neither energy nor hull moves before the frigate's shot.
+    for _ in 0..2 { sim.step(&[]); }
+    assert_eq!((energy(&sim), hull(&sim)), (fixed(60), fixed(5000)));
+    // From the shot on: 2 energy and 5 hull a tick, until the 60 energy is gone.
+    for tick in 1..=30 {
+        sim.step(&[]);
+        assert_eq!(energy(&sim), fixed(60 - 2 * tick), "tick {tick}");
+    }
+    assert_eq!(hull(&sim), fixed(5000 - 5 * 30));
+    for _ in 0..5 { sim.step(&[]); }
+    assert_eq!(hull(&sim), fixed(5000 - 5 * 30), "the pulse ends with the energy");
+}
+
+#[test]
+fn bio_pulse_has_no_time_limit_while_energy_lasts() {
+    let (mut sim, _, enemy) = bio_pulse_group(10_000);
+    // Well past the old fixed limit of charge plus fifteen seconds.
+    for _ in 0..(20 * 30) { sim.step(&[]); }
+    let dealt = fixed(5000) - sim.view().unit(enemy).unwrap().hull[0];
+    assert_eq!(dealt, fixed(5 * (20 * 30 - 2)));
 }
 
 #[test]
@@ -543,6 +597,41 @@ fn resource_extraction_respects_the_biomatter_hold_and_available_hull() {
     sim.step(&[cast(0, collector, 0, Target::Entity(enemy))]);
     assert_eq!(sim.economy.cargo(collector), Some(fixed(6)));
     assert_eq!(sim.view().unit(enemy).unwrap().hull[0], fixed(197));
+}
+
+#[test]
+fn a_mine_order_on_an_enemy_ship_fires_the_freighters_weapon_for_ships() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let beam = special("extract", A2Effect::Stock(StockSpecial::Beam {
+        effect: Beam::ResourceExtraction { rate: fixed(30), conversion: fixed(1), interval: 1 },
+        drain: Fixed::ZERO, reach: fixed(200),
+    }), A2Target::Entity, false);
+    let harvester = |name: &str, ships: bool| {
+        let mut u = ship(name, &["extract"]);
+        u.miner = true;
+        u.max_dilithium = fixed(40);
+        u.max_biomatter = Some(fixed(100));
+        u.weapon_for_ships = ships.then(|| "extract".to_owned());
+        u
+    };
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(harvester("harvester", true)).unit(harvester("plain", false))
+        .unit(ship("target", &[])).weapon(beam).build().unwrap();
+    let mut sim = setup(db);
+    let with = spawn(&mut sim, "harvester", 0, 0);
+    let without = spawn(&mut sim, "plain", 0, 10);
+    let own = spawn(&mut sim, "target", 0, -90);
+    let enemy = spawn(&mut sim, "target", 1, 90);
+    let mine = |units: Vec<EntityId>, node| Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Mine { units, node }) };
+    let fired = |out: &crate::view::TickOutput, id| out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == id));
+    // Without the key, or on an own ship, nothing fires.
+    let out = sim.step(&[mine(vec![without], enemy), mine(vec![with], own)]);
+    assert!(!fired(&out, without) && !fired(&out, with));
+    // With it, the mine order on the enemy is an attack with that weapon.
+    let out = sim.step(&[mine(vec![with], enemy)]);
+    assert!(fired(&out, with));
+    sim.step(&[]);
+    assert!(sim.view().unit(enemy).unwrap().hull[0] < fixed(200));
 }
 
 #[test]

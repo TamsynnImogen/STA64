@@ -14,17 +14,18 @@ sources:
   - crates/sta_content/src/freight.rs
   - crates/sta_sim/src/economy/mod.rs
   - crates/sta_sim/src/economy/freight_rules.rs
-
   - crates/sta_content/src/weapon.rs
   - crates/sta_sim/src/spawn.rs
+  - crates/sta_content/src/stock_special.rs
   - crates/sta_sim/src/combat/weapons.rs
+  - crates/sta_sim/src/context.rs
+  - crates/sta_sim/src/economy/ships.rs
+  - crates/sta_sim/src/specials/stock.rs
   - crates/sta_sim/src/combat/damage.rs
   - crates/sta_sim/src/specials/a2.rs
-
   - crates/sta_sim/src/orders/missile_detonator.rs
   - crates/sta_sim/src/specials/a2_channel.rs
   - crates/sta64/src/render/turrets.rs
-  - docs/data/odf_keys.csv
   - docs/data/odf_support.csv
 adr:
   - "0004 D1"
@@ -228,6 +229,23 @@ every tick, from the caster to the target. A beam longer than the ordnance's
 `attackRange` is destroyed, in every game. Keep `attackRange` at or above the
 weapon's `range`, or the beam ends as soon as the target is farther away than
 `attackRange`; without the key it is zero and the beam ends at once.
+
+
+### A freighter that mines ships
+
+In the Armada II, Fleet Operations and native profiles a freighter can "mine" enemy
+ships: `weaponIndexForShips` names one of its weapons, counted from zero in
+`weapon1`, `weapon2`, ... order. A Mine order (or a right-click) on an enemy
+craft or station then attacks it with that weapon, and the mining cursor shows
+over enemies. Without the key, or with `-1`, a freighter mines resources only.
+Armada I has not been compared yet and ignores the key.
+
+```ini title="mymod_harvester.odf"
+classLabel = "freighter"
+weapon1 = "mymod_miningbeam"
+weapon2 = "mymod_drainbeam"
+weaponIndexForShips = 1
+```
 
 ## Reference
 
