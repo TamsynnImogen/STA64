@@ -393,7 +393,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         .insert_resource(profile.theme())
         .insert_resource(Mounted(vfs))
         .insert_resource(GuiSkin {
-            table: Some("gui_federation.spr".into()),
+            table: Some("gui_federation.spr".into()), ..default()
         })
         .insert_resource(HudConfig {
             gui: Some(layout),
@@ -1346,7 +1346,7 @@ fn installed_armada1_resource_readouts_render_on_gpu() {
             .insert_resource(UiProfile::Armada2)
             .insert_resource(UiProfile::Armada2.theme())
             .insert_resource(Mounted(vfs))
-            .insert_resource(GuiSkin { table: Some(spr.into()) })
+            .insert_resource(GuiSkin { table: Some(spr.into()), ..default() })
             .insert_resource(HudConfig { gui: Some(layout), aspect: size.x as f32 / size.y as f32, fit: Default::default(), fit_scale: false, log: false })
             .insert_resource(UiScale(size.y as f32 / 1080.0))
             .insert_resource(hud_feed)
@@ -1557,7 +1557,7 @@ fn installed_armada1_stock_hud_renders_on_gpu() {
             .insert_resource(UiProfile::Armada1.theme())
             .insert_resource(palette)
             .insert_resource(Mounted(vfs))
-            .insert_resource(GuiSkin { table: Some(spr.into()) })
+            .insert_resource(GuiSkin { table: Some(spr.into()), ..default() })
             .insert_resource(HudConfig { gui: Some(layout), aspect: size.x as f32 / size.y as f32, fit, fit_scale: false, log: false })
             .insert_resource(UiScale(size.y as f32 / 1080.0))
             .insert_resource(hud_feed)
@@ -1737,7 +1737,7 @@ fn installed_armada1_speed_rail_transport_button_renders_on_gpu() {
         .insert_resource(UiProfile::Armada1)
         .insert_resource(UiProfile::Armada1.theme())
         .insert_resource(Mounted(vfs))
-        .insert_resource(GuiSkin { table: Some(spr.into()) })
+        .insert_resource(GuiSkin { table: Some(spr.into()), ..default() })
         .insert_resource(HudConfig { gui: Some(layout), aspect: size.x as f32 / size.y as f32, fit, fit_scale: false, log: false })
         .insert_resource(UiScale(size.y as f32 / 1080.0))
         .insert_resource(Selection(hud_feed.selected.clone()))
@@ -1855,7 +1855,7 @@ fn installed_armada1_build_costs_tooltip_renders_on_gpu() {
         .insert_resource(UiProfile::Armada1.theme())
         .insert_resource(Mounted(vfs))
         .insert_resource(strings)
-        .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()) })
+        .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()), ..default() })
         .insert_resource(HudConfig { gui: Some(layout), aspect: size.x as f32 / size.y as f32, fit_scale: false, ..default() })
         .insert_resource(UiScale(size.y as f32 / 1080.0))
         .insert_resource(hud_feed)

@@ -149,7 +149,7 @@ fn a_start_unit_without_a_model_is_reported() {
         display_key: None,
         slot: Some(1),
         interface: None,
-        interface_sprites: None,
+        interface_sprites: None, interface_sprites_override_global: false,
         single_player_music: None,
         multiplayer_music: None, music_tracks: Vec::new(),
         standard_units: vec!["fx_yard".into(), "fx_station".into()],

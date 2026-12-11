@@ -95,7 +95,7 @@ fn setup(profile: Profile, models: bool, only_static: bool) -> (GameSetup, Arc<R
         display_key: Some("Visitors".into()),
         slot: Some(0),
         interface: None,
-        interface_sprites: None,
+        interface_sprites: None, interface_sprites_override_global: false,
         single_player_music: None,
         multiplayer_music: None,
         music_tracks: vec![],

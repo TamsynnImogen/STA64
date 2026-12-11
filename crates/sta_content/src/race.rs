@@ -54,6 +54,10 @@ pub struct RaceDef {
     pub interface: Option<String>,
     /// Authored `interfaceSprites` GUI table, independent of the layout cfg.
     pub interface_sprites: Option<String>,
+    /// `interfaceSpritesOverrideGlobal`: 1 makes this race's `interfaceSprites` table win over the
+    /// global GUI sprite file for the names it defines (default 0: the global file wins, as in the
+    /// original). STA64 extension, not read by the original engines.
+    pub interface_sprites_override_global: bool,
     pub single_player_music: Option<String>,
     pub multiplayer_music: Option<String>,
     /// Armada I's music play list: `track0`, `track1`, ... in order (read from the race ODFs).
@@ -520,6 +524,7 @@ impl Races {
                         slot,
                         interface: text("interfaceconfiguration"),
                         interface_sprites: text("interfacesprites"),
+                        interface_sprites_override_global: o.bool("interfacespritesoverrideglobal").unwrap_or(false),
                         single_player_music: text("singleplayermusic"),
                         multiplayer_music: text("multiplayermusic"),
                         // Gaps are kept, as with `standardunits`; empty entries are dropped.
@@ -915,6 +920,21 @@ mod tests {
         assert_eq!(child.interface_sprites.as_deref(), Some("authored.spr"));
         assert_eq!(races.get("blank").unwrap().interface_sprites, None);
         assert_eq!(races.get("absent").unwrap().interface_sprites, None);
+    }
+
+    #[test]
+    fn interface_sprites_override_global_is_off_unless_set_and_inherited() {
+        let (races, warnings) = Races::load_with(&mut loader(&[
+            ("races", "race0=child\nrace1=off\nrace2=absent"),
+            ("base", "name=fx\ninterfaceSprites=authored.spr\ninterfaceSpritesOverrideGlobal=1"),
+            ("child", "#include \"base.odf\"\ninstantActionSlot=0"),
+            ("off", "name=off\ninterfaceSprites=authored.spr\ninterfaceSpritesOverrideGlobal=0"),
+            ("absent", "name=absent\ninterfaceSprites=authored.spr"),
+        ]));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(races.get("child").unwrap().interface_sprites_override_global);
+        assert!(!races.get("off").unwrap().interface_sprites_override_global);
+        assert!(!races.get("absent").unwrap().interface_sprites_override_global);
     }
 
     #[test]

@@ -98,7 +98,7 @@ fn race(name: &str, slot: i64) -> RaceDef {
         display_key: None,
         slot: Some(slot),
         interface: None,
-        interface_sprites: None,
+        interface_sprites: None, interface_sprites_override_global: false,
         single_player_music: None,
         multiplayer_music: None, music_tracks: Vec::new(),
         standard_units: vec!["fx_yard".into(), "fx_cruiser".into(), "fx_cruiser".into(), "fx_frigate".into()],

@@ -33,7 +33,7 @@ fn build_match(mut commands: Commands, active: Res<ActiveMatch>, link: Option<Re
     let link = SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), active.local.unwrap_or(sta_sim::PlayerId::BENCH));
     let link = if let Some(seat) = active.mcp_seat { link.with_mcp_seat(seat, active.setup.map.bounds) } else { link };
     commands.insert_resource(if active.local.is_none() { link.with_observer() } else { link });
-    commands.insert_resource(LocalRace { name: "built".into(), interface: None, interface_sprites: None, music: Vec::new() });
+    commands.insert_resource(LocalRace { name: "built".into(), interface: None, interface_sprites: None, music: Vec::new(), sprites_override_global: false });
 }
 
 fn app() -> (App, CallLog) {

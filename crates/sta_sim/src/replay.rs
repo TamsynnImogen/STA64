@@ -994,7 +994,7 @@ mod tests {
         assert_eq!(replay.play(db.clone()).unwrap_err(), ReplayError::StartsNeedRaces);
         let other = Races::from_defs(vec![sta_content::RaceDef {
             stem: "fx".into(), name: "fx".into(), display_key: None, slot: Some(0),
-            interface: None, interface_sprites: None,
+            interface: None, interface_sprites: None, interface_sprites_override_global: false,
             single_player_music: None, multiplayer_music: None, music_tracks: Vec::new(),
             standard_units: vec!["fx_cruiser".into()],
             minimal_units: vec![], stock: [9, 0, 0, 0],

@@ -97,7 +97,7 @@ pub const READ_ODF_KEYS: &[&str] = &[
     "colorpressed", "buttonname", "commandname", "combatspeed", "forwardcontroldistance",
     "pathleaddistance", "tooclosetoturn", "turnalphafractionatrest", "turncontrolangle",
     "turncontrolsquared", "crewredstatus", "crewyellowstatus", "displaykey", "disableweapons",
-    "interfaceconfiguration", "interfacesprites", "maxdilithium", "multiplayermusic",
+    "interfaceconfiguration", "interfacesprites", "interfacespritesoverrideglobal", "maxdilithium", "multiplayermusic",
     "singleplayermusic", "miningrate", "dilithiumtransferrate", "timeuntilclosure",
     "timeuntiltakeoff", "timewelding", "weldingbeamwidth", "workerbeename", "instantactionslot",
     "commandnames", "warpspeed", "attackpower", "facility", "has_crew",

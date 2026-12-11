@@ -60,6 +60,9 @@ pub struct LocalRace {
     pub name: String,
     pub interface: Option<String>,
     pub interface_sprites: Option<String>,
+    /// The race ODF's `interfaceSpritesOverrideGlobal` (STA64 extension): its sprite table wins
+    /// over the global GUI sprite file.
+    pub sprites_override_global: bool,
     /// The gameplay playlist (calm music), empty when the install names none.
     pub music: Vec<String>,
 }
@@ -140,6 +143,7 @@ pub fn local_race(races: &Races, name: &str) -> LocalRace {
         interface: def.and_then(|r| r.interface.clone()),
         interface_sprites: def.and_then(|r| r.interface_sprites.clone()),
         music: def.map(|r| r.playlist(true)).unwrap_or_default(),
+        sprites_override_global: def.is_some_and(|r| r.interface_sprites_override_global),
     }
 }
 
@@ -281,8 +285,13 @@ pub fn apply_race(
         }
         return;
     };
-    if let Some(mut skin) = skin && skin.table != race.interface_sprites {
-        skin.table.clone_from(&race.interface_sprites);
+    if let Some(mut skin) = skin {
+        if skin.table != race.interface_sprites {
+            skin.table.clone_from(&race.interface_sprites);
+        }
+        if skin.override_global != race.sprites_override_global {
+            skin.override_global = race.sprites_override_global;
+        }
     }
     let source = race.interface.as_ref();
     if race.is_changed()
@@ -583,7 +592,7 @@ mod gui_selection_tests {
             .add_systems(Update, apply_race);
         app.insert_resource(LocalRace {
             name: "test".into(), interface: Some("gui_test.cfg".into()),
-            interface_sprites: Some("gui_test.spr".into()), music: Vec::new(),
+            interface_sprites: Some("gui_test.spr".into()), music: Vec::new(), sprites_override_global: false,
         });
         app.update();
         assert_eq!(app.world().resource::<HudConfig>().gui.as_ref().unwrap().canvas, (1600, 1200));

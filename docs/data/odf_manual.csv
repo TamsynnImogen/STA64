@@ -679,6 +679,7 @@ instantActionSlot,A2,int,Position of the faction in game-setup lists; negative h
 insufficientOfficersEvent,A2,event,Event played when player lacks officers to build an object
 interfaceConfiguration,A2,string,GUI configuration file used by the faction
 interfaceSprites,A2,string,Sprite file used by the faction's interface
+interfaceSpritesOverrideGlobal,,int,"STA64 extension: 1 lets the race's sprite table win over the global GUI sprite file (default 0)"
 interPlayerHeight,A2,int,Vertical gap value between player buttons (sample only)
 intrinsicValue,A2,float,Target worth used by AI global goal evaluation
 invalidAsTarget,FO,bool,Ignored by default; ordered attackers fire only once

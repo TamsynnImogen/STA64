@@ -101,7 +101,7 @@ fn capture(vfs: sta_vfs::Vfs, label: &str, cfg: &str, profile: UiProfile, size: 
     app.insert_resource(profile)
         .insert_resource(profile.theme())
         .insert_resource(Mounted(vfs))
-        .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()) })
+        .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()), ..default() })
         .insert_resource(HudConfig { gui: Some(gui), aspect: size.x as f32 / size.y as f32, fit_scale: false, ..default() })
         .insert_resource(UiScale(size.y as f32 / 1080.0))
         .init_resource::<GuiSprites>()
