@@ -260,7 +260,7 @@ disableweaponspercent,yes,,,
 disableweaponstime,yes,,,
 displaykey,yes,,,
 displayname,yes,,,
-displaytrade,no,Armada II family trade button exchange-rate label (not yet).,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+displaytrade,yes,"Armada II family: the command's button shows the exchange rate of its param resource (dilithium or metal) as a whole percentage, zero for any other resource. The rate is the station exchange's fixed one; the label's size and place are interim.",A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 distancebelowgrid,yes,,,
 distancefactor,parsed,Read into the audio settings; not applied to playback yet.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 dockingbuffer,no,Armada I dock and repair queue point offset along the node axis (not yet). No effect in the Armada II family.,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
@@ -466,7 +466,7 @@ interfacespritesoverrideglobal,yes,"STA64 extension, not read by the original en
 intrinsicvalue,yes,,,
 invalidastarget,yes,,,
 is_starbase,yes,,,
-isbuy,no,Armada II family trade button label shows the inverse rate (not yet); buy or sell comes from the command.,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+isbuy,yes,Armada II family: the trade button's label shows the inverse rate; buy or sell comes from the command.,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 iscolonizable,yes,,,
 ishero,yes,,,
 isinfinite,yes,,,
@@ -636,7 +636,12 @@ objectname,yes,,,
 officercost,yes,,,
 officergain,yes,,,
 officericoncolor,yes,,,
+officername,no,"Armada I only: the label of its officer text widget, which STA64 does not draw yet. Not read in the Armada II family.",A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+officeroperate,yes,Armada I only: the 'to operate' text of the officer requirement tooltip. Not read in the Armada II family (fixed key).,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+officerres,yes,"The officer word of a cost or requirement text, from the race ODF (default key when absent): Armada I its build cost; Armada II family the requirement text, and the build tooltip's cost glyph from the player's race.",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+officertooltip,yes,"Armada II family: the officer readout's tooltip, from the player's race ODF. Armada I reads it from the race's GUI cfg, not the race ODF, and so does STA64.",A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 officerupgradeodf,yes,,,
+officerverbosetooltip,yes,"Armada II family: the officer readout's verbose tooltip, from the player's race ODF. Armada I reads it from the race's GUI cfg, not the race ODF, and so does STA64.",A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 omegaturn,yes,,,
 omegatype,yes,,,
 one_in_n_chance_of_light_source,no,,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe

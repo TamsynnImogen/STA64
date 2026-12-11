@@ -73,7 +73,7 @@ pub use gui_cfg::{Colour, GuiCfg, GuiLayout, GuiValue, Panel, Rect};
 pub use index::{OdfEntry, OdfIndex};
 pub use strings::{LabelMap, StringTable};
 pub use race::{
-    Loadout, RaceBoarding, RaceCrew, RaceDef, RaceRepair, Races, SeatRaceRule, StartingResources, dominant_race,
+    Loadout, RaceBoarding, RaceCrew, RaceDef, RaceOfficerText, RaceRepair, Races, SeatRaceRule, StartingResources, dominant_race,
 };
 pub use map::{field_radius, nebula_radius};
 pub use repair_geometry::RepairAttachment;

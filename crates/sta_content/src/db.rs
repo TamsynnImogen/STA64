@@ -62,6 +62,8 @@ pub struct ContentDb {
     a1_play: Option<crate::A1Dynamics>,
     a1_officer_policy: bool,
     xp_denied: Arc<[String]>,
+    /// The officer text keys the race ODFs author, by race key (presentation only: never in the digest).
+    race_officer_text: Arc<[(String, crate::RaceOfficerText)]>,
     gift_denied: Arc<[(String, u8)]>,
     /// Explosion definitions the units name and the `ART_CFG.h` chunk settings (#1153).
     /// Presentation only: never in the digest.
@@ -118,6 +120,18 @@ impl ContentDb {
     /// `canTrade = 0` default to true.
     pub fn can_trade(&self, race: &str) -> bool {
         self.rules.can_trade(race)
+    }
+
+    /// The officer text keys a race's ODF authors (`officerRes`, `officerTooltip`, ...), by race key in any
+    /// case; `None` when the race writes none of them.
+    pub fn race_officer_text(&self, race: &str) -> Option<&crate::RaceOfficerText> {
+        self.race_officer_text.iter().find(|(key, _)| key.eq_ignore_ascii_case(race.trim())).map(|(_, text)| text)
+    }
+
+    /// This database with these race officer text keys, as the race ODFs would give them.
+    pub fn with_race_officer_text(mut self, text: Vec<(String, crate::RaceOfficerText)>) -> Self {
+        self.race_officer_text = Arc::from(text);
+        self
     }
 
     /// Whether the resolved content uses Armada I officer rules.
@@ -241,6 +255,7 @@ impl ContentDb {
             }
         }
         let (races, race_warnings) = crate::Races::load(vfs, index);
+        db.race_officer_text = Arc::from(races.officer_texts());
         if profile == Profile::FleetOps4 {
             db.xp_denied = Arc::from(races.xp_denied_races());
             db.gift_denied = Arc::from(races.gift_denied());
@@ -1196,6 +1211,7 @@ impl ContentBuilder {
             map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(),
             a1_play: self.a1_play.filter(|_| self.profile == Profile::Sta1Classic), a1_officer_policy: false, explosions: Arc::default(), packs: Vec::new(),
             xp_denied: Arc::default(),
+            race_officer_text: Arc::default(),
             gift_denied: Arc::default(),
             digest: ContentDigest::default(),
         };

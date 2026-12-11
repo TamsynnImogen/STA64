@@ -261,6 +261,20 @@ impl TradeResource {
         }
     }
 
+    /// The whole number a trade command's button shows for this resource (Armada II family, read from the
+    /// executable, static): the exchange rate of dilithium or metal as a percentage, the inverse rate when the
+    /// command buys, zero for any other resource. The rate is the station exchange's own (latinum paid out
+    /// per unit sold), so the label and the trade agree. INTERIM: the engine reads the user team's exchange
+    /// rate; STA64's exchange has one fixed rate for every team, so the label shows that one (not measured).
+    pub fn exchange_rate_percent(self, buy: bool) -> i64 {
+        if !matches!(self, Self::Dilithium | Self::Metal) {
+            return 0;
+        }
+        let rate = f64::from(crate::economy::trade::SALE_PRICE.to_f32()) / f64::from(crate::economy::trade::LOT.to_f32());
+        let shown = if buy { 1.0 / rate } else { rate };
+        (shown * 100.0 + 0.5).floor() as i64
+    }
+
     pub fn stock_slot(self) -> Option<u8> {
         match self {
             Self::Crew => None,
@@ -679,6 +693,17 @@ impl CommandRouter for LocalRouter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_trade_label_is_the_exchange_rate_of_dilithium_or_metal_and_zero_for_the_rest() {
+        assert_eq!(TradeResource::Dilithium.exchange_rate_percent(false), 70);
+        assert_eq!(TradeResource::Metal.exchange_rate_percent(false), 70);
+        assert_eq!(TradeResource::Dilithium.exchange_rate_percent(true), 143);
+        assert_eq!(TradeResource::Metal.exchange_rate_percent(true), 143);
+        for other in [TradeResource::Crew, TradeResource::Latinum] {
+            assert_eq!((other.exchange_rate_percent(false), other.exchange_rate_percent(true)), (0, 0));
+        }
+    }
 
     fn stop(player: u8, seq: u32) -> Command {
         Command { player: PlayerId(player), seq, kind: CommandKind::Order(Order::Stop { units: vec![EntityId(1)] }) }

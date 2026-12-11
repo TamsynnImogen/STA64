@@ -222,24 +222,31 @@ fn shield_bits(unit: &UnitView) -> (i128, i128) {
     })
 }
 
-fn value(unit: &UnitView, field: InfoBarField) -> Option<(String, Option<f32>)> {
+/// The sign after a hull, shields or special-energy percentage: the Armada II family appends a percent sign
+/// (read from the executable and the Fleet Operations hooks, static); Armada I's info bar is not read, so it
+/// keeps the bare number (INTERIM, not measured).
+fn percent_sign(profile: Option<Profile>) -> &'static str {
+    if profile == Some(Profile::Sta1Classic) { "" } else { "%" }
+}
+
+fn value(unit: &UnitView, field: InfoBarField, sign: &str) -> Option<(String, Option<f32>)> {
     let pair = match field {
         InfoBarField::Hull => {
             let (now, max) = (
                 i128::from(unit.hull[0].to_bits()),
                 i128::from(unit.hull[1].to_bits()),
             );
-            return percent(now, max).map(|p| (p.to_string(), ratio(now, max)));
+            return percent(now, max).map(|p| (format!("{p}{sign}"), ratio(now, max)));
         }
         InfoBarField::Shields => {
             let (now, max) = shield_bits(unit);
-            return percent(now, max).map(|p| (p.to_string(), ratio(now, max)));
+            return percent(now, max).map(|p| (format!("{p}{sign}"), ratio(now, max)));
         }
         InfoBarField::Crew => unit.crew?,
         InfoBarField::Energy => {
             let [now, max] = unit.energy?;
             let (now, max) = (i128::from(now.to_bits()), i128::from(max.to_bits()));
-            return percent(now, max).map(|p| (p.to_string(), ratio(now, max)));
+            return percent(now, max).map(|p| (format!("{p}{sign}"), ratio(now, max)));
         }
         InfoBarField::Name => return None,
     };
@@ -314,9 +321,9 @@ fn tenths_of_seconds(seconds: f64) -> String {
 /// otherwise the seconds until full at the class's rate; any other mode is the stock percentage. Where
 /// the install has no string for the key, or the class has no positive rate, the percentage stands in
 /// (INTERIM: not measured).
-fn special_energy_text(mode: i64, energy: SpecialEnergy, local: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+fn special_energy_text(mode: i64, energy: SpecialEnergy, local: &dyn Fn(&str) -> Option<String>, sign: &str) -> Option<String> {
     let SpecialEnergy { now, max, class_max, rate } = energy;
-    let stock = || percent(i128::from(now.to_bits()), i128::from(max.to_bits())).map(|p| p.to_string());
+    let stock = || percent(i128::from(now.to_bits()), i128::from(max.to_bits())).map(|p| format!("{p}{sign}"));
     match mode {
         1 => Some(format!("{} / {}", round_half_even(now), round_half_even(max))),
         2 => {
@@ -346,7 +353,7 @@ fn energy_text(profile: Profile, unit: &UnitView, def: &UnitDef) -> Option<Strin
         let text = crate::ui::i18n::tr(key);
         (text != key).then_some(text)
     };
-    special_energy_text(special_energy_display_mode(profile, def), energy, &local)
+    special_energy_text(special_energy_display_mode(profile, def), energy, &local, percent_sign(Some(profile)))
 }
 
 // A2FOCraftIdentity's existing palette applies to percentage-based hull,
@@ -430,7 +437,8 @@ pub(in crate::ui::hud) fn update(
             if *field == InfoBarField::Name {
                 return Some((feed.unit_label(unit), None));
             }
-            let shown = value(unit, *field);
+            let sign = percent_sign(feed.content.as_deref().map(sta_content::ContentDb::profile));
+            let shown = value(unit, *field, sign);
             match (field, shown, feed.content.as_deref().zip(feed.def(unit))) {
                 (InfoBarField::Energy, Some((_, status)), Some((db, def))) => {
                     energy_text(db.profile(), unit, def).map(|text| (text, status))
@@ -465,7 +473,7 @@ pub(in crate::ui::hud) fn update(
         }
     }
     for (icon, mut image, mut visibility) in &mut icons {
-        let shown = unit.and_then(|unit| value(unit, icon.0));
+        let shown = unit.and_then(|unit| value(unit, icon.0, ""));
         let color = if let Some((_, status)) = shown.as_ref() {
             let race = unit
                 .and_then(|unit| feed.content.as_deref().and_then(|db| db.unit(unit.def)))
@@ -546,17 +554,18 @@ mod tests {
         actor.hull = [Fixed::from_int(1), Fixed::from_int(2)];
         actor.shields = [[Fixed::from_int(1), Fixed::from_int(4)]; 4];
         actor.crew = Some([Fixed::from_int(73), Fixed::from_int(150)]);
-        assert_eq!(value(&actor, InfoBarField::Hull).unwrap().0, "50");
-        assert_eq!(value(&actor, InfoBarField::Shields).unwrap().0, "25");
-        assert_eq!(value(&actor, InfoBarField::Crew).unwrap().0, "73");
-        assert_eq!(value(&actor, InfoBarField::Energy), None);
+        assert_eq!(value(&actor, InfoBarField::Hull, "%").unwrap().0, "50%");
+        assert_eq!(value(&actor, InfoBarField::Hull, "").unwrap().0, "50");
+        assert_eq!(value(&actor, InfoBarField::Shields, "%").unwrap().0, "25%");
+        assert_eq!(value(&actor, InfoBarField::Crew, "%").unwrap().0, "73", "crew is a count, never a percentage");
+        assert_eq!(value(&actor, InfoBarField::Energy, "%"), None);
         actor.crew = Some([Fixed::ZERO; 2]);
         assert_eq!(
-            value(&actor, InfoBarField::Crew),
+            value(&actor, InfoBarField::Crew, "%"),
             Some(("0".into(), Some(1.0)))
         );
         actor.crew = None;
-        assert_eq!(value(&actor, InfoBarField::Crew), None);
+        assert_eq!(value(&actor, InfoBarField::Crew, "%"), None);
     }
 
     #[test]
@@ -678,14 +687,15 @@ mod tests {
     #[test]
     fn special_energy_mode_0_and_unknown_modes_keep_the_stock_percentage() {
         for mode in [0, 3, -1, 99] {
-            assert_eq!(special_energy_text(mode, energy(17.0, 600.0, 600.0, 2.0), &strings).as_deref(), Some("3"));
-            assert_eq!(special_energy_text(mode, energy(1.0, 2.0, 2.0, 1.0), &strings).as_deref(), Some("50"));
+            assert_eq!(special_energy_text(mode, energy(17.0, 600.0, 600.0, 2.0), &strings, "%").as_deref(), Some("3%"));
+            assert_eq!(special_energy_text(mode, energy(1.0, 2.0, 2.0, 1.0), &strings, "%").as_deref(), Some("50%"));
+            assert_eq!(special_energy_text(mode, energy(1.0, 2.0, 2.0, 1.0), &strings, "").as_deref(), Some("50"));
         }
     }
 
     #[test]
     fn special_energy_mode_1_shows_now_over_max_rounded_half_to_even() {
-        let text = |now, max| special_energy_text(1, energy(now, max, max, 1.0), &strings).unwrap();
+        let text = |now, max| special_energy_text(1, energy(now, max, max, 1.0), &strings, "%").unwrap();
         assert_eq!(text(17.0, 600.0), "17 / 600");
         assert_eq!(text(2.5, 600.0), "2 / 600");
         assert_eq!(text(3.5, 600.0), "4 / 600");
@@ -697,7 +707,7 @@ mod tests {
 
     #[test]
     fn special_energy_mode_2_reads_ready_empty_or_seconds_until_full() {
-        let text = |e, local: &dyn Fn(&str) -> Option<String>| special_energy_text(2, e, local).unwrap();
+        let text = |e, local: &dyn Fn(&str) -> Option<String>| special_energy_text(2, e, local, "%").unwrap();
         // Ready only at exactly the class maximum, taken as a whole number.
         assert_eq!(text(energy(600.0, 600.0, 600.0, 2.0), &strings), "<GUI_SD_SPE_READY>");
         assert_eq!(text(energy(600.0, 600.0, 600.75, 2.0), &strings), "<GUI_SD_SPE_READY>");
@@ -712,9 +722,9 @@ mod tests {
         // Above the class maximum the time runs negative, as the formula gives.
         assert_eq!(text(energy(610.0, 700.0, 600.0, 4.0), &strings), "-2.5s");
         // No string in the install or no positive rate: the percentage stands in.
-        assert_eq!(text(energy(600.0, 600.0, 600.0, 2.0), &no_strings), "100");
-        assert_eq!(text(energy(0.0, 600.0, 600.0, 2.0), &no_strings), "0");
-        assert_eq!(text(energy(300.0, 600.0, 600.0, 0.0), &strings), "50");
+        assert_eq!(text(energy(600.0, 600.0, 600.0, 2.0), &no_strings), "100%");
+        assert_eq!(text(energy(0.0, 600.0, 600.0, 2.0), &no_strings), "0%");
+        assert_eq!(text(energy(300.0, 600.0, 600.0, 0.0), &strings), "50%");
     }
 
     fn special_energy_def(keys: &str) -> UnitDef {
@@ -723,6 +733,15 @@ mod tests {
         def.special_energy_rate = Fixed::from_int(2);
         def.raw = std::sync::Arc::new(sta_odf::resolve("fx_cruiser.odf", &mut |_| Some(keys.to_owned())).unwrap());
         def
+    }
+
+    #[test]
+    fn the_percent_sign_follows_the_game_family() {
+        assert_eq!(percent_sign(Some(Profile::Sta1Classic)), "");
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+            assert_eq!(percent_sign(Some(profile)), "%", "{profile:?}");
+        }
+        assert_eq!(percent_sign(None), "%");
     }
 
     #[test]
@@ -737,9 +756,9 @@ mod tests {
             assert_eq!(special_energy_display_mode(profile, &one), if fo { 1 } else { 0 }, "{profile:?}");
             assert_eq!(special_energy_display_mode(profile, &two), if fo { 2 } else { 0 }, "{profile:?}");
             assert_eq!(special_energy_display_mode(profile, &absent), 0, "{profile:?}");
-            assert_eq!(energy_text(profile, &actor, &one).as_deref(), Some(if fo { "17 / 600" } else { "3" }), "{profile:?}");
-            assert_eq!(energy_text(profile, &actor, &two).as_deref(), Some(if fo { "291.5s" } else { "3" }), "{profile:?}");
-            assert_eq!(energy_text(profile, &actor, &absent).as_deref(), Some("3"), "{profile:?}");
+            assert_eq!(energy_text(profile, &actor, &one).as_deref(), Some(if fo { "17 / 600" } else if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
+            assert_eq!(energy_text(profile, &actor, &two).as_deref(), Some(if fo { "291.5s" } else if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
+            assert_eq!(energy_text(profile, &actor, &absent).as_deref(), Some(if profile == Profile::Sta1Classic { "3" } else { "3%" }), "{profile:?}");
         }
         actor.energy = None;
         assert_eq!(energy_text(Profile::Fo4, &actor, &one), None, "no special energy: no text");
