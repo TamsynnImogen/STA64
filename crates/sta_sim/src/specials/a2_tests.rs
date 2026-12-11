@@ -81,6 +81,7 @@ fn world() -> Sim {
         damage: fixed(40),
         radius_factor: Fixed::ONE,
         rate: fixed(300),
+        variance: Fixed::ZERO,
     });
     let profile = Profile::Sta2Classic;
     let db = ContentDb::builder()
@@ -431,6 +432,30 @@ fn a_raised_nebula_holds_the_craft_inside_it() {
     let inside = sim.nebula_contents();
     assert!(inside.contains(caster) && inside.contains(near));
     assert!(!inside.contains(far));
+}
+
+#[test]
+fn a_nebula_creator_holds_its_casters_engines_while_the_cloud_grows() {
+    use sta_content::stock_special::{FieldKind, Hazard, StockSpecial};
+    let growth = 6;
+    let mut raise = special("raise_gas", A2Effect::Stock(StockSpecial::Field {
+        kind: FieldKind::Nebula, growth, shrink: 0, scale: Fixed::ONE,
+    }), A2Target::Immediate, false);
+    raise.stock_object = Some("gas_fixture".into());
+    let mut gas = crate::nebula::tests::nebula("gas_fixture", "");
+    gas.special_hazard = Some(Hazard { radius: fixed(75), damage: Fixed::ZERO, lifetime: 20 });
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("caster", &["raise_gas"])).unit(gas)
+        .weapon(raise).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let cast_at = sim.clock;
+    sim.step(&[cast(0, caster, 0, Target::None)]);
+    // Before: the caster could fly away from the cloud it was raising.
+    assert!(sim.specials.engines_held(caster, cast_at + growth - 1));
+    assert!(!sim.specials.engines_held(caster, cast_at + growth + 1));
+    let loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert!(loaded.specials.engines_held(caster, cast_at + growth - 1));
 }
 
 #[test]
@@ -900,6 +925,56 @@ fn a2_self_destruct_blast_survives_save() {
     assert_eq!(sim.view().unit(far).unwrap().hull[0], fixed(200));
 }
 
+/// The hull each tick of a self-destruct shockwave takes off one enemy craft.
+fn shockwave_hits(profile: Profile, variance: Fixed) -> Vec<Fixed> {
+    let mut caster = ship("caster", &["destruct"]);
+    caster.self_destruct_blast = Some(sta_content::SelfDestructBlast {
+        damage: fixed(40),
+        radius_factor: fixed(2),
+        rate: fixed(10),
+        variance,
+    });
+    let mut target = ship("target", &[]);
+    target.hull = fixed(1000);
+    let mut destruct = special("destruct", A2Effect::SelfDestruct(fixed(200)), A2Target::Immediate, false);
+    destruct.energy_cost = Fixed::ZERO;
+    destruct.a2_special.as_mut().unwrap().duration = 1;
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(caster).unit(target).weapon(destruct).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let enemy = spawn(&mut sim, "target", 1, 120);
+    sim.step(&[cast(0, caster, 0, Target::None)]);
+    let mut hits = Vec::new();
+    for _ in 0..(30 * sta_core::TICK_HZ) {
+        for event in sim.step(&[]).events {
+            if let SimEvent::Hit { target, by, hull, .. } = event && target == enemy && by == caster {
+                hits.push(hull);
+            }
+        }
+    }
+    hits
+}
+
+/// Every engine adds the shockwave's `damageVariance` times a uniform draw in [-1, 1] to each
+/// frame's damage.
+#[test]
+fn self_destruct_shockwave_varies_each_ticks_damage() {
+    for profile in Profile::ALL {
+        let steady = shockwave_hits(profile, Fixed::ZERO);
+        let varied = shockwave_hits(profile, fixed(30));
+        assert!(!steady.is_empty(), "{profile:?}");
+        assert_eq!(steady.len(), varied.len(), "{profile:?}");
+        // Before: the variance was not applied and both runs took the same damage.
+        assert_ne!(steady, varied, "{profile:?}");
+        for (plain, hit) in steady.iter().zip(&varied) {
+            // Never further from the plain hit than the variance's share of it.
+            let reach = *plain * fixed(30) / fixed(40);
+            assert!((*hit - *plain).abs() <= reach + Fixed::from_f64(0.01), "{profile:?}: {hit:?} vs {plain:?}");
+        }
+    }
+}
+
 /// A slow shockwave in both games: its ring grows at twice `rate` and every tick hurts each craft
 /// it has reached by `damageBase x (1 - d / ring) / TICK_HZ`, own units included, so a unit's
 /// whole loss is the integral `D x [(T - d/v) - (d/v) ln(T v / d)]` (v = 2 rate, T = max / v).
@@ -911,6 +986,7 @@ fn self_destruct_shockwave_falls_off_with_distance_and_hurts_friends() {
             damage: fixed(40),
             radius_factor: fixed(2),
             rate: fixed(10),
+            variance: Fixed::ZERO,
         });
         let mut target = ship("target", &[]);
         target.hull = fixed(1000);

@@ -450,6 +450,9 @@ impl State {
                             | StockSpecial::Beam { effect: sta_content::stock_special::Beam::ShieldDisruptor
                                 | sta_content::stock_special::Beam::PsionicDisruption
                                 | sta_content::stock_special::Beam::TechAssimilation { .. }, .. })) => true,
+                        (Status::Disable(Subsystem::Engines), A2Effect::Stock(StockSpecial::Field {
+                            kind: sta_content::stock_special::FieldKind::Nebula, ..
+                        })) => e.target == e.source,
                         (Status::Stock(status), A2Effect::Stock(effect)) => {
                             status.matches(effect)
                                 && status.slot().is_none_or(|slot| by_slot(e.target, slot).is_some_and(|(_, w, _)| w.key == e.weapon))
@@ -1506,9 +1509,6 @@ impl Sim {
             let Some(rule) = rule else { continue; };
             let step = (rule.rate * Fixed::from_int(2) / ticks).max(Fixed::from_bits(1));
             blast.reached = add_capped(blast.reached, step, blast.radius);
-            // INTERIM: the shockwave's `damageVariance` term (a random share added to the base,
-            // read from the executable, static; its range not established) is not applied.
-            let per_tick = rule.damage / ticks;
             let spatial = artillery.is_some_and(crate::combat::weapons::regular_artillery);
             for target in self.units.iter().filter(|u| {
                 matches!(u.kind, EntityKind::Craft | EntityKind::Station)
@@ -1522,6 +1522,12 @@ impl Sim {
                 let height = if spatial { dy * dy } else { Fixed::ZERO };
                 let d = (dx * dx + dz * dz + height).sqrt();
                 let share = (Fixed::ONE - d / blast.reached).max(Fixed::ZERO);
+                if share <= Fixed::ZERO {
+                    continue;
+                }
+                // Each frame the shockwave deals `damageBase + damageVariance x U[-1, 1]` times the
+                // falloff (read from the executables, static).
+                let per_tick = crate::combat::casualty::varied(rule.damage, rule.variance, &mut self.rng) / ticks;
                 let hull = per_tick * share;
                 if hull <= Fixed::ZERO {
                     continue;

@@ -1372,10 +1372,12 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         c.flag("evolves_in_place", true);
     }
     if let Some(blast) = u.self_destruct_blast {
-        c.raw("self_destruct_blast", &group(Canon::new()
-            .fixed("damage", blast.damage)
-            .fixed("radius_factor", blast.radius_factor)
-            .fixed("rate", blast.rate)));
+        let mut rule = Canon::new();
+        rule.fixed("damage", blast.damage).fixed("radius_factor", blast.radius_factor).fixed("rate", blast.rate);
+        if blast.variance > Fixed::ZERO {
+            rule.fixed("variance", blast.variance);
+        }
+        c.raw("self_destruct_blast", &group(&mut rule));
     }
     if let Some(rates) = u.freight_transfer {
         c.list("freight_transfer", rates.into_iter().map(fixed_text));
@@ -2071,6 +2073,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         }
         if let Some(blast) = ground.blast {
             rule.fixed("damage", blast.damage).fixed("radius_factor", blast.radius_factor).fixed("rate", blast.rate);
+            if blast.variance > Fixed::ZERO {
+                rule.fixed("variance", blast.variance);
+            }
         }
         c.raw("ground_ordnance", &group(&mut rule));
     }

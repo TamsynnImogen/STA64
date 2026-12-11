@@ -7,3 +7,5 @@ purpose = "Random plus/minus damage variation, with optional overrides"
 
 [support]
 status = "yes"
+note = "Weapon ordnance and shockwave ODFs: the value times a uniform draw in [-1, 1] is added to damageBase (every game). Self-destruct, latinum freighter and artillery blasts add it every tick. Not yet applied on nebulae (see docs/todo)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

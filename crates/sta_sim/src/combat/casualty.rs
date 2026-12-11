@@ -144,7 +144,7 @@ fn set_off(t: &mut Entity, ctx: &mut Ctx, n: usize) {
 }
 
 /// `D +- variance`, uniform, never below 0. No draw without a variance.
-pub(super) fn varied(damage: Fixed, variance: Fixed, rng: &mut Rng) -> Fixed {
+pub(crate) fn varied(damage: Fixed, variance: Fixed, rng: &mut Rng) -> Fixed {
     if variance <= Fixed::ZERO {
         return damage;
     }

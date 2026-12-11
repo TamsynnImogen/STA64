@@ -7,3 +7,5 @@ purpose = "Seconds for the spawned object to grow to its stable size"
 
 [support]
 status = "yes"
+note = "Nebula creator (Armada II family): the cloud grows to maxSize over this time, and the casting ship's engines are off for it."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

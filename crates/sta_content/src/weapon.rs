@@ -495,7 +495,10 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             d.hull_impact = impact(&mut o, "explosionHit");
             d.shield_impact = impact(&mut o, "explosionShieldHit");
         }
-        let stock_artillery = matches!(profile, crate::Profile::Sta1Classic | crate::Profile::Sta2Classic)
+        // Every engine runs the stock artillery class, the Fleet Operations builds included: their
+        // hooks leave it alone (read from the executables and hooks, static). The hooks'
+        // terrain-only cannon keeps its own rule; Native has no artillery class of its own yet.
+        let stock_artillery = profile != crate::Profile::Native && !d.fleet_policy.terrain_only
             && d.base.targets.location == Some(true) && d.base.special != Some(true);
         if class == "artillery" && (stock_artillery || d.fleet_policy.terrain_only) {
             // The native ArtilleryClass reads the shockwave name and radius from the ordnance (static).

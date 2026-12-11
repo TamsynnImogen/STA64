@@ -7,3 +7,5 @@ purpose = "Seconds the chosen weapon stays disabled"
 
 [support]
 status = "yes"
+note = "Plasma cannon ordnance (Armada II family): seconds the chosen weapon of the caster stays disabled. Repulsion wave explosion (class shockwavecannon, every game): seconds a pushed craft's engines stay off, the class default when absent."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

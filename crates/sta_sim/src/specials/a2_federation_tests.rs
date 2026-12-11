@@ -97,6 +97,7 @@ fn world_with_gate(profile: Profile, drain: Fixed, duration: sta_core::Tick) -> 
         damage: fixed(40),
         radius_factor: Fixed::ONE,
         rate: fixed(300),
+        variance: Fixed::ZERO,
     });
     let mut portal = UnitDef::new("portal", "wormhole_obj");
     portal.hull = fixed(100);

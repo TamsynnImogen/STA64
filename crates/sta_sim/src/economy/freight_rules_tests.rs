@@ -112,6 +112,7 @@ fn blast_hits(units: f64, res: usize) -> usize {
                 damage: Fixed::from_int(100),
                 radius_factor: Fixed::ONE,
                 rate: Fixed::from_int(400),
+                variance: Fixed::ZERO,
             });
         }
     }));

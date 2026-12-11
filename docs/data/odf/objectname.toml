@@ -7,3 +7,5 @@ purpose = "GameObject spawned by the shot (a wormhole the owner then enters)"
 
 [support]
 status = "yes"
+note = "Artillery ordnance: the explosion made where the shot lands, in every game (the Fleet Operations engines run the same artillery class). Ion storm torpedo and utritium beam: the field object. Transient rift: the wormhole the owner enters."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

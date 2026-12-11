@@ -7,3 +7,5 @@ purpose = "Base radius of the explosion"
 
 [support]
 status = "yes"
+note = "Artillery ordnance: the radius of the explosion where the shot lands (an engine default when absent), in every game."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

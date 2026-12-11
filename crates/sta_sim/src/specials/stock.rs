@@ -574,7 +574,7 @@ impl Sim {
                     }
                 }
             }
-            StockSpecial::Field { kind, .. } => {
+            StockSpecial::Field { kind, growth, .. } => {
                 let Some(field) = weapon
                     .stock_object
                     .as_deref()
@@ -600,6 +600,17 @@ impl Sim {
                     return Some(false);
                 }
                 launch(&mut self.specials.a2.shots, point, EntityId(0), delay);
+                if kind == FieldKind::Nebula && growth > 0 {
+                    // The nebula creator switches its caster's engines off while the cloud grows
+                    // (`growTime`; read from the executable, static).
+                    self.specials.a2.record_effect(Effect {
+                        target: caster.id,
+                        source: caster.id,
+                        weapon: weapon.key,
+                        status: super::Status::Disable(crate::command::Subsystem::Engines),
+                        until: self.clock.saturating_add(growth),
+                    });
+                }
             }
             StockSpecial::Singularity { .. } | StockSpecial::FluxWave { .. } => {
                 let point = match target {

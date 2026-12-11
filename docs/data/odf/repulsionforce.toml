@@ -7,3 +7,5 @@ purpose = "Strength of the push on a hit craft, independent of its physics"
 
 [support]
 status = "yes"
+note = "The push a hit craft gets, away from the shooter: on repulsion field ordnance and on the repulsion wave's explosion ODF (class shockwavecannon, its class default when absent), which the wave builds by a fixed name. The repulsion wave ordnance's own copy is read and never used in any game, so STA64 ignores it there. Stations are not pushed."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
