@@ -29,11 +29,14 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import odf_progress  # noqa: E402
+
 HERE = Path(__file__).resolve().parent.parent / "docs" / "data"
 STATUSES = ("yes", "partial", "parsed")
-# Games of the `ignored` column of odf_support.csv: the Fleet Operations builds are told apart
-# (FO3 = 3.x / Dominion War, FO4 = 4.0 / Evolution, Roots) because their engines differ; `FO`
-# is short for all three.
+# Games of the `ignored` and `verified` columns of odf_support.csv: the Fleet Operations builds
+# are told apart (FO3 = 3.x / Dominion War, FO4 = 4.0 / Evolution, Roots) because their engines
+# differ.
 IGNORED_GAMES = ("A1", "A2", "FO3", "FO4", "Roots")
 FO_BUILDS = ("FO3", "FO4", "Roots")
 TYPES = ("odf", "tt", "xml", "cfg", "aip")
@@ -481,26 +484,19 @@ def load_manual(path: Path):
 
 def parse_ignored(path: Path, key: str, cell) -> set:
     """The `ignored` cell: games where the key has no effect in the original and STA64 ignores it on
-    purpose, `;`-joined from IGNORED_GAMES, `FO` standing for every Fleet Operations build."""
+    purpose, `;`-joined from IGNORED_GAMES."""
     out = set()
     for g in filter(None, (cell or "").split(";")):
-        if g == "FO":
-            out.update(FO_BUILDS)
-        elif g in IGNORED_GAMES:
+        if g in IGNORED_GAMES:
             out.add(g)
         else:
-            sys.exit(f"{path}: bad ignored game {g!r} for {key} (use {', '.join(IGNORED_GAMES)} or FO)")
+            sys.exit(f"{path}: bad ignored game {g!r} for {key} (use {', '.join(IGNORED_GAMES)})")
     return out
 
 
 def ignored_text(games: set) -> str:
-    """`ignored` set back to its cell, all three Fleet Operations builds collapsed to `FO`."""
-    out = [g for g in ("A1", "A2") if g in games]
-    if set(FO_BUILDS) <= games:
-        out.append("FO")
-    else:
-        out += [g for g in FO_BUILDS if g in games]
-    return ";".join(out)
+    """`ignored` set back to its cell: the game tokens in IGNORED_GAMES order."""
+    return ";".join(g for g in IGNORED_GAMES if g in games)
 
 
 def load_support(path: Path):
@@ -511,6 +507,7 @@ def load_support(path: Path):
     for r in csv.DictReader(open(path, newline="")):
         if r["status"] not in STATUSES + ("no",):
             sys.exit(f"{path}: bad status {r['status']!r} for {r['key']}")
+        odf_progress.parse_verified(r.get("verified", ""), f"{path}: {r['key']}")  # validates the grades
         out[norm_key(r["key"])] = (r["status"], r["note"], parse_ignored(path, r["key"], r.get("ignored")))
     return out
 
@@ -739,7 +736,8 @@ def main():
              "(ADR 0003).", "",
              "| file | contents |", "|---|---|",
              "| [odf_keys.md](odf_keys.md) ([csv](odf_keys.csv)) | every ODF key: games it exists in, value kind, purpose, STA64 support |",
-             "| [odf_support.csv](odf_support.csv) | hand-maintained: STA64's graded support per key, from code review, and the games where it is ignored on purpose |",
+             "| [odf_support.csv](odf_support.csv) | hand-maintained: STA64's graded support per key, from code review, the games where it is ignored on purpose, and the games where its rule is verified, with the kind of evidence |",
+             "| [cfg_support.csv](cfg_support.csv) | hand-maintained: the same for the config-file entries (`RTS_CFG.h`, `ART_CFG.h`, ...) that ODF keys depend on |",
              "| [odf_manual.csv](odf_manual.csv) | hand-maintained: per key the engine it belongs to, value kind and a short purpose |",
              "", "The other reports in this folder (`odf_classes.md`, `techtree.md`, `cfg.md`, `aip.md`) are",
              "older output of this script; they carry game-file counts and sample values and are not",
@@ -755,6 +753,25 @@ def main():
               f"{nign} keys have no effect in at least one of the original games and are ignored there on",
               "purpose (`ignored` in `odf_support.csv`, `x` in the game columns of `odf_keys`): STA64 takes",
               "no behaviour from them in that game's profile. This is not the same as \"not implemented yet\".", "",
+              "## Columns of `odf_support.csv` and `cfg_support.csv`", "",
+              "`cfg_support.csv` has the columns `file,entry,status,note,ignored,verified`; `odf_support.csv`",
+              "has `key,status,note,ignored,verified`. Entry and key names only, never values from game files.", "",
+              "- `ignored`: the profiles where the key has no effect in the original and STA64 takes nothing",
+              "  from it, `;`-joined from `A1`, `A2`, `FO3`, `FO4`, `Roots` (Armada I, stock Armada II, Fleet",
+              "  Operations 3.x, Fleet Operations 4.0, Roots).",
+              "- `verified`: per profile, how the rule was checked against the original, `<profile>:<grade>`",
+              "  `;`-joined, e.g. `A1:exe;A2:exe;FO3:derived`. A profile that is not listed is not verified.",
+              "  Grades: `exe` read from the executable or its hooks (static), `data` read from data, `derived`",
+              "  carried over from another game by a scripted check, `bench` measured in the running game.",
+              "  The strongest grade is kept (`bench` over `exe` over `data` over `derived`). A key is verified in",
+              "  a profile when it was found to read the key, to ignore it, or to lack it; a key not yet compared",
+              "  is not verified.", "",
+              "## Progress", "",
+              "Keys STA64 reads (status `yes`, `partial` or `parsed`), per profile. Each key counts once, in the",
+              "first column that applies: *ignored* (the profile is in `ignored`), *verified* (it has a grade",
+              "there), *not in game* (the data scan of that game does not know the key), *unverified*.",
+              "Regenerate with `python3 tools/odf_progress.py --write` (and `tools/data_inventory.py`).", "",
+              *odf_progress.lines(Path(a.support), out / "odf_keys.csv"), "",
               "## ODF syntax notes", "",
               "- Some games' ODFs chain a base with `#include`; others are flat.",
               "- A leading `#` starts a comment line; only `#include` and `#define` are directives.",

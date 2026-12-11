@@ -27,7 +27,7 @@ const docs = defineCollection({
 // x (no effect in that game, so STA64 ignores it there on purpose; FO only when
 // every Fleet Operations build ignores it). sta64 is yes, partial, parsed or no
 // (graded from code review). ignored lists the games where the key is ignored on
-// purpose (A1, A2, FO for every Fleet Operations build, or FO3, FO4, Roots).
+// purpose, from A1, A2, FO3, FO4, Roots (the cell is not read by the table when the FO column is x).
 const presence = z.enum(['0', '1', '?', '4', 'x']);
 const odfKeys = defineCollection({
   loader: file('../data/odf_keys.csv', {

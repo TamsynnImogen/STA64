@@ -1,1118 +1,1118 @@
-key,status,note,ignored
-#typeallowed,yes,
-activateonteamchange,yes,
-addbiomatter,yes,
-addcrew,yes,
-adddilithium,yes,
-addlatinum,yes,
-addmetal,yes,
-addtopathplanner,yes,
-addtoplanner,yes,
-affectedbypsionicinsanity,yes,Armada II family: psionic insanity takes the race's units only when set (default 1) and only with at least one crew aboard. Armada I has no such key: ignored on purpose there.,A1
-affectedsystem,yes,
-affectedsystems,yes,
-affectortype,yes,
-aftshieldstrength,yes,
-aieffecttime,yes,
-aifreighterspermoon,no,Read by the Fleet Operations hooks and never used: the computer player's freighter cap is the RTS_CFG value.,A1;A2;FO
-ainame,partial,Only used to tag trader and scavenger AI roles.
-aitargetlocation,parsed,Read into the weapon's data; no system uses it yet.
-alert,yes,Armada II family command palette flag: opens the AI menu and is a command source; on when absent for producer classes. Armada I does not read it.,A1
-alliedrepairupgrade,yes,
-allowbuildqueuepop,yes,
-allowgivebiomatter,yes,
-allowgivecrew,yes,
-allowgivedilithium,yes,
-allowgivelatinum,yes,
-allowgivemetal,yes,
-alwaysactiveai,yes,
-alwaysactiveplayer,yes,
-alwaysshowshields,yes,
-alwaysusespecialweapons,yes,
-ambientmaximumdistance,no,,A1;A2;FO
-ambientmaximumfactor,no,,A1
-ambientminimumdistance,no,,A1;A2;FO
-ambientminimumfactor,no,,A1
-ambientsound,parsed,Read into the unit's stats; no system uses it yet.
-amplitude,no,,A1;A2;FO
-amtbiomatter,yes,
-amtdilithium,yes,
-amtlatinum,yes,
-amtmetal,yes,
-amtsupply,yes,
-amttritan,yes,
-animateowner,yes,
-animation,yes,
-animationradius,no,,A1;A2;FO
-animationtime,yes,
-animframes,no,,A1;A2;FO
-animtexture,no,,A1;A2;FO
-assault,yes,
-assetversion,yes,
-assimilatable,yes,
-assimilationtime,yes,
-atmospheretexturename,yes,
-attack_path#,yes,
-attackmsg,no,,A1;A2;FO
-attackpower,yes,
-attackrange,yes,Crew-draining toggled beam: a beam longer than this (caster centre to target centre) is destroyed; every game. Absent: zero (inferred).
-attackspeech,no,,A1
-atypeallowed,yes,
-author,yes,
-autoexpiretime,yes,
-autotargetclosest,yes,
-avoidanceclass,parsed,Read into the unit's stats; no system uses it yet. Has effect on obstacle avoidance in Armada II and Fleet Operations.
-avoidme,yes,
-backwardaccel,partial,"Fleet Operations: braking to a stop is backwardAccel times the forward acceleration (smooth physics, the brake_accel switch). No effect in Armada II, which reads it and never uses it.",A2
-basename,yes,
-basetargets,yes,
-beneficial,yes,
-biomatterconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1
-biomattercost,yes,
-biomattertransferrate,yes,
-bitspersample,parsed,"Read into the audio settings; not applied to playback yet. No effect under Fleet Operations, whose sound system ignores it.",FO
-blastradius,yes,
-blockedgeysermsg,no,,A1;A2;FO
-blue_glow,yes,
-boardingcrewsubtract,yes,
-boardingdelay,yes,
-boardinginterval,yes,
-boardingpartystrength,yes,
-boardingpercent,yes,
-boardingrate,yes,
-boardingsize,yes,
-boardingstrength,yes,
-boardingtime,yes,
-bombmsg,no,,A1;A2;FO
-borgphysics,yes,
-braccelcontrolstiffness,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control.,
-bstar.#,partial,"Armada II family: a star entry of the starfield ODF for each index below the ART_CFG.h limit; until #1725 every integer key of that ODF counted as one. Armada I reads no starfield ODF (its counts come from ART_CFG.h). Layers, the count rule and placement are not the original's yet.",A1
-bstar.#.scale,partial,Armada II family: the scale of the star entry of the same index. Armada I does not read it.,A1
-btypeallowed,yes,
-builder_facility,yes,
-builder_ship,yes,
-buildhardpoint,yes,
-builditem#,yes,
-builditem#availability,yes,
-builditem#code,yes,
-builditem#provided,yes,
-buildmsg,no,,A1;A2;FO
-buildtime,yes,
-buttonborder,no,Armada I draws the weapon button border from it (not implemented). No effect in Armada II and Fleet Operations; Roots reuses its slot for hitChanceMod.,A2;FO
-buttonname,yes,
-buttonpriority,yes,
-buttonslot,yes,
-cameramsg,no,,A1;A2;FO
-can_explore,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1
-can_guard,yes,Armada II family command palette flag (command source); on when absent. Armada I does not read it.,A1
-can_repair,yes,Armada II family command palette flag (command source); on when absent. Armada I does not read it.,A1
-can_sandd,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1
-canattack,yes,
-canattackplanets,yes,
-canattackstations,yes,
-canbecommandeered,yes,
-cancommandeer,yes,
-candamagehull,yes,
-candamageshields,yes,
-cangainxp,yes,
-canhaveorbitalstation,yes,
-canonlyattackplanets,yes,
-canplaycapturetheflag,yes,
-canplaycollectlatinum,yes,
-canplaycolonizeplanets,yes,
-canresupplyself,yes,
-canshipyardrepair,yes,
-cantrade,yes,
-captainnamecolor,yes,
-captooltip,yes,
-captooltipreached,yes,
-cargo_ship,yes,
-cargokey#,yes,
-cargotransferrate,yes,
-cargovalue#,yes,
-chaindamagemodifier,yes,
-chainradius,yes,
-chargedelay,no,"Until #1723 STA64 added it to mainDelay as the bio pulse's wait before the main unit's shot. The Armada II engine reads it in the constructor only, so it has no effect there; Armada I has no bio pulse.",A2;FO
-checkvalidresourceinterval,no,,A1;A2;FO
-citytexturename,yes,
-civilianpopulationmodifier,yes,
-classlabel,yes,
-cleansingweaponindex,yes,
-clearfog,yes,
-clearsfog,yes,
-cloakenable,yes,
-closedscale,yes,
-closesound,yes,
-collisionradius,yes,
-colonists,no,,A1;A2;FO
-colony_ship,yes,
-color,yes,"The shockwave ring's tint; absent: the engine's default (read from the executable, static)."
-coloractive,yes,
-colordisabled,yes,
-colormouseover,yes,
-colornormal,yes,
-colorpressed,yes,
-combat,yes,
-combatphysicsfile,partial,Armada II and Fleet Operations: read for Borg craft; its spin keys are applied (a key it leaves out comes from the physics file). Not yet: its linear Borg keys and the smooth model's switch to it in dogfight maneuvers.,
-combatspeed,yes,
-commandname,yes,
-commandnames,yes,
-computerenginesoffline#,no,,A1;A2;FO
-computerfacilityconstructionbegin#,no,,A1;A2;FO
-computerfacilityconstructioncomplete#,no,,A1;A2;FO
-computerlifesupportoffline#,no,,A1;A2;FO
-computersensorsoffline#,no,,A1;A2;FO
-computershieldgeneratoroffline#,no,,A1;A2;FO
-computershipconstructionbegin#,no,,A1;A2;FO
-computershipconstructioncomplete#,no,,A1;A2;FO
-computerunderattack#,no,,A1;A2;FO
-computerweaponsoffline#,no,,A1;A2;FO
-concurrentchilds,yes,
-constantlycloaked,no,No game reads it.,A1;A2;FO
-constructionchunks,yes,
-constructionvoice,no,,A1;A2
-conversionrate,yes,
-countconstructions,parsed,Read into the tech-tree data; nothing applies it yet.
-craft_max_speed_fraction,yes,
-craft_speed_coefficient,yes,
-craft_speed_limit,yes,
-createfootprint,yes,
-crewaccumulationrate,yes,
-crewaffectsweapondelay,yes,
-crewcost,yes,
-crewhitpercent,yes,
-crewmodifier,parsed,"Read for Armada I background planets; no effect in Armada II and Fleet Operations, where nothing reads it.",A2;FO
-crewredstatus,yes,
-crewretreatratio,parsed,Read into the race's boarding rules; nothing uses it yet.
-crewyellowstatus,yes,
-criticalhitpercent,no,"Until #1725 STA64 read it into the unit's stats (nothing used it). No game takes an effect from it: Armada I reads it but the value cancels out of its roll, and the Armada II family never reads it.",A1;A2;FO
-criticaltargethardpoints,partial,Fleet Operations and native profiles: aim list for hull hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there. Not yet: its share of the facing roll.,A1;A2
-cstar.#,partial,As bstar.#: the close layer (drawn with the background layer's sizes for now).,A1
-cstar.#.scale,partial,As bstar.#.scale.,A1
-ctfunits#,yes,
-curhealth,yes,
-curshield,yes,
-curshields,yes,
-damage,yes,
-damage_range,yes,
-damagebase,yes,
-damagecrewmodifier,yes,
-damagedecalpreview,yes,
-damagedscan,yes,
-damagefactor,yes,
-damagehullmodifier,yes,
-damagemode,yes,
-damagemodifier,yes,
-damagerate,yes,"Bio pulse damage a second for every ship of the group, the main unit included; the engine's own default when absent. Until #1723 STA64 counted the supporting ships only and used zero when absent."
-damagethreshold,yes,
-damagevalue,partial,Ion storm damage. On the utritium ball it has no effect in any game (the ball fires its own weapons); STA64 still uses it there in Armada II and Fleet Operations until the ball fires them.
-damagevariance,yes,
-dbname,yes,"The fireball's model; absent: the engine's default model (read from the executable, static)."
-decloakonhit,yes,
-decloakshielddelay,yes,
-decommissionfacility,yes,
-decommissionvalue,parsed,Read into the unit's stats; no system uses it yet.
-defaultgamespeed,parsed,Read from the mod manifest into a typed value; nothing applies it yet.
-defaultgreenalert,yes,
-defaultspecialweaponautonomy,yes,"Fleet Operations 4.0 and Roots: 0 to 2 sets a new craft's special-weapon autonomy; -1 (or an unknown value, with a warning) keeps the RTS_CFG.h default. No effect in Armada I, II and Fleet Operations 3.x.",A1;A2;FO3
-deltaradius,yes,
-deployedmsg,no,,A1;A2;FO
-description,yes,
-dest,yes,Command ODF: the flags of the object under the cursor the command takes; decides whether a command key gives the order at once.,
-destroyedbiomattercost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
-destroyedcrewcost,partial,Fleet Operations: crew the owner loses when the unit is destroyed (unscaled); a negative value refunds. Capture and decommission not established.,A1;A2
-destroyeddilithiumcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
-destroyedlatinumcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
-destroyedmetalcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
-destroyfootprint,yes,
-destroymewithresearchstation,yes,
-destructionprobability,yes,
-destructradius,no,,A1;A2;FO
-detectclass,yes,
-detectcloak,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots a probe with it set reveals fully cloaked craft inside the probe's sensor circle to its owner; not implemented yet.",A1;A2;FO3;FO4
-detectradius,yes,
-detecttimer,no,No effect in any game: the engines copy and save it but never read it.,A1;A2;FO
-diedmsg,no,,A1;A2;FO
-dilithiumconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1
-dilithiumcost,yes,
-dilithiumrecyclingfraction,yes,
-dilithiumtransferrate,yes,
-directionalshields,yes,
-directorradiusscale,partial,Read for the action camera; a parent class's value is not inherited yet.
-disablecloak,yes,
-disablecrew,yes,
-disableenginespercent,yes,
-disableenginestime,yes,
-disablelifesupportpercent,yes,
-disablelifesupporttime,yes,
-disablesensors,yes,
-disablesensorspercent,yes,
-disablesensorstime,yes,
-disableshield,yes,
-disableshields,yes,
-disableshieldsontransport,yes,
-disableshieldspercent,yes,
-disableshieldstime,yes,
-disabletime,yes,
-disableweapon,yes,
-disableweapons,yes,"A nebula key in every game, and the Fleet Operations cloak's weapon switch; the stock cloaking devices do not read it."
-disableweaponspercent,yes,
-disableweaponstime,yes,
-displaykey,yes,
-displayname,yes,
-displaytrade,no,Armada II family trade button exchange-rate label (not yet).,A1
-distancebelowgrid,yes,
-distancefactor,parsed,Read into the audio settings; not applied to playback yet.
-dockingbuffer,no,Armada I dock and repair queue point offset along the node axis (not yet). No effect in the Armada II family.,A2;FO
-dockinghardpoint,partial,Used for the dock point; a missing node falls back to a fixed interim distance.
-dockingspeedfactor,parsed,"Armada I docking move speed factor; read into the unit's stats, not applied yet. No effect in the Armada II family.",A2;FO
-dont_load_sod,yes,
-dopplerfactor,parsed,Read into the audio settings; not applied to playback yet.
-downbuffer,no,Has effect (placement clearance); not read yet. Roots raises its engine default.,
-draincrewpercent,yes,
-draincrewrate,yes,
-draincrewtime,yes,
-drainhullpercent,yes,
-drainhullrate,yes,
-drainhulltime,yes,
-drainrate,yes,Since #1709 also the wormhole gate's running cost in Armada II and Fleet Operations: special energy a second while open; the gate closes when the pool cannot pay it.
-drainshieldpercent,yes,
-drainshieldrate,yes,
-drainshieldtime,yes,
-drainspecialenergypercent,yes,
-drainspecialenergyrate,yes,
-drainspecialenergytime,yes,
-draintime,yes,
-dtypeallowed,yes,
-duration,yes,
-eastbuffer,yes,
-effectduration,no,,A2;FO
-effectradius,yes,
-effecttexture,no,,A1;A2;FO
-effecttimer,yes,Cloak classes: absent means the engines' default (not 0).
-email,parsed,"A Fleet Operations mod-manifest field, not an ODF key. Read from the manifest into a typed value; nothing shows it yet."
-emissive#warp,yes,
-emissivewarp,yes,
-empty,yes,
-energydrainrate,yes,"Phase cloak and Fleet Operations cloak, while fully cloaked; the plain cloaking device does not read it."
-enginemesh#,yes,
-enginemesh#explosion,yes,
-enginescrewloss,yes,
-engineshitpercent,yes,
-engineshitpoints,yes,
-enginesrepairtime,yes,
-enginessparktime,parsed,Read into the unit's stats; no system uses it yet.
-enginestargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
-enhancedcloaktime,no,No game reads it.,A1;A2;FO
-etypeallowed,yes,
-eventacknowledge,yes,"Unit voice on build, mine, search-and-destroy, autonomy and colonize orders (and, interim, special-weapon orders)."
-eventattack,yes,Unit voice on attack orders; absent means silent.
-eventcancel,no,,A1
-eventcancelbuild,no,Read by the engines but never played in Armada I or II. Fleet Operations is not settled.,A1;A2
-eventcloakdisengage,no,"Said when decloaking starts, in every game; not played yet."
-eventcloakengage,no,"Said when a cloak engage is accepted, in every game; not played yet."
-eventdecommission,no,No game reads it; a decommission order always plays the fixed decommission line.,A1;A2;FO
-eventfire,no,,A1
-eventgreenalert,yes,Unit voice on green alert; absent: the fixed alert line (not under Fleet Operations 3.x).
-eventmove,yes,Unit voice on move-type orders.
-eventmovefleecombat,parsed,"Fleet Operations combat variant; enemies around a unit are not tracked yet, so it is never chosen.",A1;A2
-eventradius,yes,
-eventredalert,yes,Unit voice on red alert; absent: the fixed alert line (not under Fleet Operations 3.x).
-eventrepair,yes,Unit voice on a repair order when the team has a shipyard; else the fixed cannot-repair line.
-eventrepaircombat,parsed,"Fleet Operations combat variant; enemies around a unit are not tracked yet, so it is never chosen.",A1;A2
-eventrepairtargetship,parsed,Read as a voice topic; no repair-ship order says it yet.,A1
-eventrepairtargetstation,parsed,Read as a voice topic; no repair-ship order says it yet.,A1
-eventselect,yes,Unit voice on select. Under the Fleet Operations profiles the combat variants may replace it.
-eventselectaftercombat,partial,"Fleet Operations: said on select shortly after the unit last fired or was hit (enemies around it are not tracked yet).",A1;A2
-eventselectcombat,parsed,"Fleet Operations combat variant; the enemy powers around a unit are not tracked yet, so it is never chosen.",A1;A2
-eventselecteasycombat,parsed,"Fleet Operations combat variant; the enemy powers around a unit are not tracked yet, so it is never chosen.",A1;A2
-eventselecthardcombat,parsed,"Fleet Operations combat variant; the enemy powers around a unit are not tracked yet, so it is never chosen.",A1;A2
-eventselfdestruct,no,No game reads it; self-destruct plays fixed lines.,A1;A2;FO
-eventstanddown,no,Read by the engines but never played in Armada I or II. Fleet Operations is not settled.,A1;A2
-eventstop,yes,Unit voice on a stop order.
-eventtransport,yes,"Unit voice on a transport order, ships only."
-eventyellowalert,yes,Unit voice on yellow alert; absent: the fixed alert line (not under Fleet Operations 3.x).
-evolve,yes,
-expansiontime,yes,
-expireonclose,yes,"Armada II family: a gate whose class sets it deletes itself when its closing animation ends, as after the mission call (until #1725 only the mission call set it). Armada I does not read it.",A1
-explosionchunks,yes,
-explosionduration,no,Has effect in Fleet Operations (beam impact effect duration). Not read yet.,
-explosionhit,yes,
-explosionshieldhit,yes,
-explosionsprite,no,Has effect in Fleet Operations (beam impact effect of every ordnance); none in Armada II. Not read yet.,A2
-explosionspriteradius,no,,A2;FO
-explosionunitsperlatinum,yes,"Armada II family freighters: dying with latinum aboard, the self-destruct explosion over load x value (engine default when absent). Roots also tests it for a marker value that sends a human player's stopped freighter back to mining.",A1
-explsound,yes,
-extractioninterval,no,"Until #1709 STA64 drained the extraction beam once per this interval. No game reads it, so the beam now drains every tick: the same total, with a spark every tick. The original interval is not traced.",A2;FO
-extraweapon,yes,
-extraweaponhardpoints,partial,"Fleet Operations and native profiles: the node a weapon gained in play fires from (first name used); without it the first weapon slot's node, which stock Armada II uses for every such weapon. Not read by Armada I or stock Armada II: ignored on purpose. Fleet Operations 3 without the key is not measured (stock fallback for now).",A1;A2
-extraweaponpercent,yes,
-extraweapontime,yes,
-extraweapontimerreset,yes,
-facility,yes,"Armada II family: opens the orders menu, command source and target; with has_crew = 1 the ship or station recrews; off when absent. Armada I does not read it.",A1
-factiontexturesuffix,yes,
-fadefactor,yes,"Fades the shockwave ring; absent: the engine's default (read from the executable, static). No effect on the nebula creator."
-feature_<switch>,yes,
-feature_dying_phase,yes,
-feature_fire_arcs,yes,
-feature_ordnance_flight,yes,
-feature_weapon_damage_controls,yes,
-fieldradius,yes,
-finaldistance,yes,
-firearc,yes,
-firearcangle,yes,
-firearcboundarycolor,yes,
-firearccenter,yes,
-firearccentercolor,yes,
-firearcmode,yes,
-firearcpitch,yes,
-firearcpitchangle,yes,
-firearcvalidtargetcolor,yes,
-firearcwidth,yes,
-firearcyaw,yes,
-firearcyawangle,yes,
-fireball,yes,
-firemodifier,yes,
-firesound,yes,
-flareradiusmultiplier,yes,
-flaresprite,yes,
-fleetcapclass#,yes,
-fleetcapclass#capvalue,yes,
-fleetcapfile,yes,
-followmemsg,no,,A1;A2;FO
-followmsg,no,,A1;A2;FO
-forceaudiovisual,no,"Not implemented yet: Fleet Operations plays the fire sound and owner animation on a fire cycle that fires nothing (decided in the combat code). No effect in Armada I and II.",A1;A2
-forceinvalidatetarget,parsed,Read into the weapon's data; no system uses it yet.
-forcetoneutral,yes,
-forwardaccel,yes,
-forwardcontroldistance,yes,
-forwardshieldstrength,yes,
-framedelay,no,,A1;A2;FO
-freightername,yes,
-freightersize,no,Fleet Operations computer-player freighter cap weight; left to the AI package.,A1;A2
-frequency,no,,A1;A2;FO
-frontbackinertia,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control.,
-fusedclass,yes,
-fusingmetalcost,yes,
-ghostambient,yes,
-ghostdiffuse,yes,
-ghostspecular,yes,
-ghostteamcolorfactor,yes,
-giveisallowed,yes,
-glow_falloff_range,yes,
-glow_falloff_start,yes,
-gogeysermsg,no,,A1;A2;FO
-gomsg,no,,A1;A2;FO
-gravityforce,yes,
-gravityradius,yes,
-green_flow,no,,A1;A2;FO
-green_glow,yes,
-groundtexturename,yes,
-growtime,yes,
-hardpointshift,yes,
-has_crew,yes,Armada II family: command source and target; with facility = 1 the ship or station recrews; off when absent. Armada I does not read it.,A1
-has_hitpoints,yes,Armada II family command target flag (dest): a command key over such an object gives the order at once; off when absent. Armada I does not read it.,A1
-has_resource,yes,Armada II family command target flag (dest): a command key over such an object gives the order at once; off when absent. Armada I does not read it.,A1
-headingcloseenoughforwarp,yes,
-healthrate,yes,
-hidden,yes,
-hidecontents,yes,
-hispilots,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO
-hisscrap,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO
-hitchance,yes,
-hitcloaked,yes,
-hitcondition,yes,
-hitfriends,no,,A1;A2;FO
-hitinvalid,yes,
-hitmode,yes,
-hitmodifier,no,"Until #1709 STA64 applied it as a hit-roll buff of the chant; no game reads it, so it is ignored.",A1;A2;FO
-hitpercent,no,planet_shield (Armada II family): the planet's shield generator hit percent once the shield is built. Not applied yet.
-hitpoints,no,planet_shield (Armada II family): the planet's shield generator hit points once the shield is built. Not applied yet.
-hotkeylabel,yes,
-htypeallowed,yes,
-hullcrewmodifier,yes,
-hulldamagemodifier,yes,
-hullhitpercent,yes,
-hullscorch#,yes,
-hullscorch#hardpoint,yes,
-hulltargethardpoints,partial,Fleet Operations and native profiles: aim list for crew hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there.,A1;A2
-iamgametothedeathcondition,yes,
-ignoredastarget,yes,
-ignoreinterface,yes,
-ignoreparentmaps,yes,
-ignoresameclass,yes,
-ignoreshield,yes,
-ignoreshotdelayeffects,yes,
-ignoretechtree,yes,
-ignorevalidastarget,yes,
-impulsespeed,yes,
-impulsetohitmodifier,yes,
-infinite,yes,
-infosinglecaptaintextarea,yes,
-infosinglephotontorpedoestextarea,yes,
-infosinglequantumtorpedoestextarea,yes,
-infosingleregistrytextarea,yes,
-infosingleshieldbararea,yes,
-infosingleshuttlecrafttextarea,yes,
-infotextcolor,yes,
-initdelay,no,,A1;A2;FO
-initialcloak,yes,
-initialdistance,yes,
-initialshotdelaymodifier,yes,"Fleet Operations 4.0 and Roots (and native) only; no effect in Armada I, II and Fleet Operations 3.x.",A1;A2;FO3
-instantactionslot,yes,
-interfaceconfiguration,yes,
-interfacesprites,yes,
-interfacespritesoverrideglobal,yes,"STA64 extension, not read by the original engines: 1 = this race's interfaceSprites table wins over the global GUI sprite file",
-intrinsicvalue,yes,
-invalidastarget,yes,
-is_starbase,yes,
-isbuy,no,Armada II family trade button label shows the inverse rate (not yet); buy or sell comes from the command.,A1
-iscolonizable,yes,
-ishero,yes,
-isinfinite,yes,
-isresearchedbyyard,yes,
-isshipupgrade,yes,
-istranswarpgate,partial,"A sensor array's transwarp gate flag for the mission queries GetNearestTranswarpGate and GetTranswarpExitWormhole, in Armada I and (since #1725) the Armada II family; until #1725 Armada I's exit query did not check it. Ordering a craft into a gate's generated wormhole is not done yet."
-isupgrade,yes,
-item#,yes,
-itypeallowed,yes,
-killedmsg,no,,A1;A2;FO
-latinum_spray_emitter,no,"Armada II family freighter latinum spray emitter (render, not yet).",A1
-latinum_spray_hardpoint,no,"Armada II family freighter latinum spray node (render, not yet).",A1
-latinumconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1
-latinumcost,yes,
-latinumcostmodifier,yes,
-latinumtransferrate,yes,
-leftrightinertia,yes,
-length,yes,"The fireball's life, which cuts sprites still playing; absent: the engine's default, not the sprites' end (read from the executable, static)."
-lengthscale,yes,
-lensflare,no,,A1;A2;FO
-lifespan,yes,
-lifesupportcrewloss,yes,
-lifesupporthitpercent,yes,
-lifesupporthitpoints,yes,
-lifesupportloss,yes,
-lifesupportrepairtime,yes,
-lifesupportsparktime,parsed,Read into the unit's stats; no system uses it yet.
-lifesupporttargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
-lifetime,partial,"Until #1709 STA64 closed the wormhole gate after this time in every profile. Armada II and Fleet Operations never test it, so there the gate stays open until it is switched off or drainRate empties the special energy. Armada I keeps the timed gate.",A2;FO
-lifetimer,yes,
-lightcolor,partial,Used as the fallback colour of a weapon without an authored recipe.
-lightfalloffrange,yes,
-lightfalloffstart,yes,
-loadbarcolorend,yes,
-loadbarcolorstart,yes,
-loadbarheight,partial,Loading screen layout; the value is clamped to the window.
-loadbarinvert,yes,
-loadbarpositionx,partial,Loading screen layout; the value is clamped to the window.
-loadbarpositiony,partial,Loading screen layout; the value is clamped to the window.
-loadbartransparencyend,yes,
-loadbartransparencystart,yes,
-loadbarvertical,yes,
-loadbarwidth,partial,Loading screen layout; the value is clamped to the window.
-logodecal#color,yes,
-logodecal#colourkey,yes,
-logodecal#flipu,yes,
-logodecal#font,yes,
-logodecal#hardpoint,yes,
-logodecal#suffix,yes,
-logodecal#text,yes,
-logofilenames,partial,"Fleet Operations: drawn through STA64's logoDecal# keys, not yet on the model's logo mesh group as the hooks do. Not read by the Armada I or stock Armada II engine (read from the executable, static).",A1;A2
-lotsbiomatter,yes,
-lotscrew,yes,
-lotsdilithium,yes,
-lotslatinum,yes,
-lotsmetal,yes,
-lotssupply,yes,
-lotstritan,yes,
-ltypeallowed,yes,
-m_maxresource,yes,
-maindelay,yes,"The bio pulse's wait from the cast to the main unit's shot; the engine's own default when absent. Until #1723 STA64 waited chargeDelay plus mainDelay."
-mapicon,yes,
-mapsize,yes,
-mapsprite,yes,
-markcolor,yes,
-markradius,yes,
-markshrink,yes,
-marktime,yes,
-maxasteroids,partial,Rock count is drawn; without the key the engine's own maximum applies (until #1725 STA64 used a smaller one of its own). Placement approximates the original.
-maxbiomatter,yes,
-maxcap,yes,
-maxcivilianskilled,yes,
-maxcrewgain,yes,
-maxcrewmemberskilled,yes,
-maxdilithium,yes,Armada II family freighter hold; Armada I reads maxScrap instead.,A1
-maxextratargets,yes,
-maxextraweapons,yes,
-maxforwardspeed,yes,
-maxhealth,yes,
-maxhits,yes,
-maximumcrew,yes,
-maximumdistance#d,parsed,Read into the audio settings; not applied to playback yet.
-maximumupgrades,yes,
-maxlatinum,yes,
-maxmetal,yes,
-maxofficermultiplier,yes,
-maxphotontorpedoes,yes,
-maxpitch,yes,
-maxpopulation,yes,
-maxquantumtorpedoes,yes,
-maxradius,yes,
-maxreversespeed,yes,
-maxroll,yes,
-maxrotationspeed,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control (yaw only; STA64 does not tilt craft).,
-maxscale,yes,
-maxscalefactor,yes,
-maxscrap,yes,Armada I freighter hold (the engine default when absent). No effect in the Armada II family.,A2;FO
-maxshield,yes,
-maxshields,yes,
-maxshuttlecraft,yes,
-maxsize,yes,
-maxspecialenergy,yes,
-maxspeedfactor,yes,
-maxtargets,yes,
-menu,yes,
-menuname#,yes,
-menutitle,yes,
-metalconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1
-metalcost,yes,
-metalcostcost,no,,A1;A2;FO
-metalrecyclingfraction,yes,
-metaltransferrate,yes,
-minasteroids,partial,Rock count is drawn; without the key the engine's own minimum applies (until #1725 STA64 used a smaller one of its own). Placement approximates the original.
-miner,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.
-minimalunits#,yes,
-minimumdistance#d,parsed,Read into the audio settings; not applied to playback yet.
-miningmultiplier,yes,
-miningrate,yes,
-miningratemodifier,yes,
-minradius,yes,
-missiledetonator,partial,"An attack order closes to this weapon's range and fires it; the attack cursor is offered without a regular weapon. Not yet: no collision avoidance of the weapon's target. Armada I has no such key: ignored there.",A1
-mobile,partial,Read as a command-button source flag; when absent it is derived from the object's class.
-module#buttonrect,yes,
-module#buttonsprite,yes,
-module#buttontooltip,yes,
-module#group,yes,
-module#pseudotechnology,yes,
-module#requiredtechnology,yes,
-module#technologyentry,yes,
-module#type,yes,
-moduleconf,yes,
-movebelowcombatarea,yes,
-mpcolor#,yes,
-mstar.#,partial,As bstar.#: the medium layer (drawn with the background layer's sizes for now).,A1
-mstar.#.scale,partial,As bstar.#.scale.,A1
-mtypeallowed,yes,
-multiplayermusic,yes,
-multireqclass#,yes,
-multireqmax#,yes,
-multireqmin#,yes,
-mypilots,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO
-myscrap,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO
-name,yes,
-nebulaid,yes,
-needstarget,yes,
-needtarget,yes,
-nextrankclass,yes,
-nextrankxp,yes,
-nogeysermsg,no,,A1;A2;FO
-normalbiomatter,yes,
-normalcrew,yes,
-normaldilithium,yes,
-normallatinum,yes,
-normalmetal,yes,
-normalsupply,yes,
-normaltritan,yes,
-northbuffer,yes,
-ntypeallowed,yes,
-numberofmodules,yes,
-numberofraces,yes,
-numberoftips,yes,
-numberofworkerbees,yes,
-numcities,yes,
-numdrones,yes,
-numsections,yes,
-objectname,yes,
-officercost,yes,
-officergain,yes,
-officericoncolor,yes,
-officerupgradeodf,yes,
-omegaturn,yes,
-omegatype,yes,
-one_in_n_chance_of_light_source,no,,A2;FO
-onetimemode,yes,
-openscale,yes,
-opensound,yes,
-operationrange,yes,
-orbitingspeed,no,"Until #1725 STA64 turned the whole asteroid field at this value read as degrees per second. The original takes it as the strength of the forces between the rocks (and their starting speed), not as a field spin; that force model is not implemented yet, so the key moves nothing for now (interim)."
-orbitrange,yes,
-orbittime,yes,
-ordname,yes,
-othermsg,no,,A1;A2;FO
-otypeallowed,yes,
-overlaysod,yes,
-overrideceasefire,yes,
-overridesubsystem,yes,
-ownergainsxp,yes,
-packedmsg,no,,A1;A2;FO
-param,yes,
-parentmod,yes,
-particleframes,no,,A1;A2;FO
-particletexture,no,,A1;A2;FO
-partysize,yes,
-pathing_cost,yes,
-pathleaddistance,yes,
-perceivedneutral,yes,
-percentage,yes,
-percentnebulawarn,parsed,Read into the unit's stats; no system uses it yet.
-percentreduction,yes,
-percenttradeprofit,yes,
-phasecloak,yes,
-photontorpedocost,yes,
-photontorpedodisplaymode,yes,
-photontorpedoicon,yes,
-photontorpedoiconpos,yes,
-photontorpedolabel,yes,
-photontorpedorate,yes,
-photontorpedorechargemode,yes,
-photontorpedotooltip,yes,
-photontorpedovaluedisplaymode,yes,
-photontorpedoverbosetooltip,yes,
-physics,partial,Armada II and Fleet Operations: picks the flight control class (case-insensitive prefix smooth, borg or hover; absent or unknown is hover). Smooth and Borg are flown; hover units fly smooth (interim; warns at load).,
-physicsfile,yes,
-pilothold,no,,A1;A2;FO
-pitchalphafractionatrest,no,"Has effect in Armada II and Fleet Operations: scales the pitch acceleration above impulse speed only, as turnAlphaFractionAtRest does the turn acceleration. Not read yet (no pitch).",
-pitchomegafractionatrest,no,"Has effect in Armada II and Fleet Operations: scales the pitch rate above impulse speed only, as turnOmegaFractionAtRest does the turn rate. Not read yet (no pitch).",
-pitchrotationspeed,yes,
-planet,partial,"Armada II family command palette flag (command source and target); off when absent. Crew losses and weapon targeting follow the planet class, not the flag. Armada I does not read it.",A1
-planetcrewaccumulationmodifier,parsed,"Read; no effect in any game (the race loader stores it and nothing reads it), so it stays unapplied.",A1;A2;FO
-podhardpoints,yes,
-portshieldstrength,yes,
-possiblecaptainnames,yes,
-possiblecraftnames,yes,
-possiblecraftregistry,yes,
-preferredposition,yes,
-preferredselect,yes,
-preservestatus,yes,
-propspeed,no,,A2;FO
-ptypeallowed,yes,
-pushbuilditem#,yes,
-quantumtorpedocost,yes,
-quantumtorpedodisplaymode,yes,
-quantumtorpedoicon,yes,
-quantumtorpedoiconpos,yes,
-quantumtorpedolabel,yes,
-quantumtorpedorate,yes,
-quantumtorpedorechargemode,yes,
-quantumtorpedotooltip,yes,
-quantumtorpedovaluedisplaymode,yes,
-quantumtorpedoverbosetooltip,yes,
-queueinstantdeduct,yes,
-race,yes,
-race#,yes,
-radius,yes,
-radiusfactor,yes,
-radiusscale,yes,
-range,yes,
-rangefactor,yes,
-rangescan,yes,
-rankupbiomatter,yes,
-rankupcrew,yes,
-rankupdilithium,yes,
-rankuplatinum,yes,
-rankupmetal,yes,
-rate,yes,
-rays,partial,"The shockwave ring's rays; absent: the engine's default (read from the executable, static). Has effect on the repulsion wave too (Armada II, Fleet Operations), not implemented."
-recrewrate,yes,
-recyclebiomatter,yes,
-recycledilithium,yes,
-recycledilithiumfraction,yes,
-recycleexchangerate,yes,
-recyclelatinum,yes,
-recyclemetal,yes,
-recyclemetalfraction,yes,
-recyclemsg,no,,A1;A2;FO
-recycler,partial,"Armada II family command palette flag (command source); off when absent. The computer player's recycling, which needs it, is not implemented. Armada I does not read it.",A1
-recyclesinplace,yes,
-recycletime,yes,
-red_glow,yes,
-reflectbeam,yes,
-reflecthitownerratio,yes,
-reflectionratio,yes,
-reflectmissile,yes,
-regenmodifier,yes,
-regenvalue,yes,
-registertargethit,yes,
-regularweapondelay,parsed,Read into the weapon's data; no system uses it yet.
-reloadmsg,no,,A1;A2;FO
-repair_ship,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1
-repairanimation,yes,
-repairfacility,yes,
-repairhardpoint,yes,
-repairmodifier,yes,
-repairmsg,no,,A1;A2;FO
-repairrate,yes,
-repairred,yes,
-repairside,yes,
-repairsshields,yes,
-repairstrength,yes,
-repairvalue,yes,
-repairyellow,yes,
-replacement#class#,yes,
-replacement#class#position,yes,
-replacement#class#randomweight,yes,
-replacement#condition,yes,
-replacementcreationtype,yes,
-replacementevent,yes,
-replacementfindopenspot,yes,
-replacementignorefleetcap,yes,
-replacementinstantai,yes,
-replacementinstantcycle,yes,
-replacementinstantdelay,yes,
-replacementinstantderelict,yes,
-replacementinstantplayer,yes,
-replacementkeepname,yes,
-replacementkeepowner,yes,
-replacementmaintainorders,yes,
-replacementmode,yes,
-replacementregisterasnew,yes,
-replacementresetcrew,yes,
-replacementresetspecialenergy,yes,
-repulsionforce,yes,
-requiredofficers,yes,
-requiresterraform,no,No game reads it.,A1;A2;FO
-rescuemsg,no,,A1;A2;FO
-research,yes,
-reserveitem#,yes,
-resource,yes,
-resourcescanhandle,yes,
-restrictfirearc,yes,
-resupplytargettype,yes,
-resupplyvalidtargets,yes,
-retractiontime,yes,
-rollofffactor,parsed,Read into the audio settings; not applied to playback yet.
-rollrate,no,Has effect on nanites in Armada II and Fleet Operations. Not read yet.,
-rollrotationspeed,yes,
-rotation,no,"Has effect on ion storms, black holes and background planets in every game (spin); none on the utritium ball or wormhole. Not read yet.",
-rotationacceleration,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control (yaw only; STA64 does not tilt craft).,
-rotationspeed,yes,"No effect on the latinum nebula (Roots reuses that slot for lifeTimer); planets, scrap and asteroid fields spin by it."
-rotationstiffness,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control (yaw only; STA64 does not tilt craft).,
-rtypeallowed,yes,
-samplerate,parsed,"Read into the audio settings; not applied to playback yet. No effect under Fleet Operations, whose sound system ignores it.",FO
-sanecrewlossmethod,yes,
-saucerformation,yes,
-savefirecyclepoint,yes,
-scalecount,partial,"Until #1709 STA64 used the ODF count for the utritium field size everywhere. Armada II and Fleet Operations store it and never use it, so the engine's own count applies there now; Armada I still reads it.",A2;FO
-scaleeffectrange,yes,
-scalesize,no,,A2;FO
-scalesod,yes,
-scalevalue,yes,
-scalingcount,no,Has effect on ion storms in Armada II and Fleet Operations (growth); none on the utritium ball. Not read yet.,
-scalingstepsize,no,Has effect on ion storms in Armada II and Fleet Operations (growth); none on the utritium ball. Not read yet.,
-scorchtexture#,yes,
-scout,yes,
-scrapcost,yes,
-scraphold,no,,A1;A2;FO
-scrapvalue,yes,
-screenshot,parsed,Read from the mod manifest into a typed value; nothing shows it yet.
-secondarybuilditem#,yes,
-seektime,yes,
-segments,no,Has effect: shapes the repulsion wave in Armada II and Fleet Operations. Not read yet.,
-selectattackmsg,no,,A1;A2;FO
-selectfollowmsg,no,,A1;A2;FO
-selectgomsg,no,,A1;A2;FO
-selectmode,yes,
-selectothermsg,no,,A1;A2;FO
-selectwaitmsg,no,,A1;A2;FO
-self_destruct,no,Has effect: a generic command-requirement flag in Armada II and Fleet Operations (no stock command uses it). Not read yet.,
-selfdestruct,yes,
-sensorscrewloss,yes,
-sensorshitpercent,yes,
-sensorshitpoints,yes,
-sensorsrepairtime,yes,
-sensorssparktime,parsed,Read into the unit's stats; no system uses it yet.
-sensorstargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
-settingsdirectory,parsed,Read from the mod manifest into a typed value; nothing applies it yet.
-shieldamount,yes,
-shieldcrewmodifier,yes,
-shielddamagemodifier,yes,
-shielddelay,yes,
-shieldduration,yes,
-shieldgeneratorcrewloss,yes,
-shieldgeneratorhitpercent,yes,
-shieldgeneratorhitpoints,yes,
-shieldgeneratorrepairtime,yes,
-shieldgeneratorsparktime,parsed,Read into the unit's stats; no system uses it yet.
-shieldgeneratortargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
-shieldhit,yes,
-shieldhitcritical,yes,
-shieldpad,yes,
-shieldprotection,yes,
-shieldrate,yes,
-shieldsreturned,yes,
-ship,partial,"Armada II family: opens the orders and formations menus, command source and target; off when absent. The game-setup build-time modifier it selects is not applied. Armada I does not read it."
-shipid,yes,
-shipisbuiltbyevolution,parsed,Read into the unit's stats; no system uses it yet.
-shipisbuiltbyships,parsed,Read into the unit's stats; no system uses it yet.
-shipnamecolor,yes,
-shipregistrycolor,yes,
-shiptype,yes,
-shockwave,yes,
-shockwavedelay,yes,"Delay before the shockwave ring; absent: zero (read from the executable, static)."
-shockwaveminimum,yes,"The smallest exploding object that makes a ring; absent: zero (read from the executable, static)."
-shotaccel,yes,
-shotcolor,no,,A2;FO
-shotcycleresettime,yes,
-shotdelay,yes,
-shotdelay#,yes,
-shotgeometry,yes,
-shotsound,no,,A2;FO
-shotspeed,yes,
-show_movement_autonomy,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1
-show_sw_autonomy,yes,"Armada II family command palette flag (command source); when absent, on with at least one whole point of maxSpecialEnergy. Armada I does not read it.",A1
-showchoicedialog,yes,
-showinmultiselect,yes,
-showmethemoney_crew,yes,
-showmethemoney_dilithium,yes,
-showmethemoney_metal,yes,
-showrange,yes,
-shrinktime,yes,
-shuttlecraftcost,yes,
-shuttlecraftdisplaymode,yes,
-shuttlecrafticon,yes,
-shuttlecrafticonpos,yes,
-shuttlecraftlabel,yes,
-shuttlecraftrate,yes,
-shuttlecraftrechargemode,yes,
-shuttlecrafttooltip,yes,
-shuttlecraftvaluedisplaymode,yes,
-shuttlecraftverbosetooltip,yes,
-singleplayermusic,yes,
-slowpercent,yes,
-slowtohitmodifier,parsed,Read; hit rolls use only the impulse and stop modifiers.
-smokeblack,no,,A1;A2;FO
-smokebrown,no,,A1;A2;FO
-smokedelay,no,,A1;A2;FO
-smokeframes,no,,A1;A2;FO
-smokeinherit,no,,A1;A2;FO
-smokelifespan,no,,A1;A2;FO
-smokelifetime,no,,A1;A2;FO
-smokepause,no,,A1;A2;FO
-smokeradius,no,,A1;A2;FO
-smokescale,no,,A1;A2;FO
-smoketan,no,,A1;A2;FO
-smoketexture,no,,A1;A2;FO
-smokevariance,no,,A1;A2;FO
-smokewhite,no,,A1;A2;FO
-soundbuild,no,,A1;A2;FO
-sounddeploy,no,,A1;A2;FO
-soundsteer,no,,A1;A2;FO
-soundthrust,no,,A1;A2;FO
-soundturbo,no,,A1;A2;FO
-soundundeploy,no,,A1;A2;FO
-source,yes,
-sourcenot,yes,
-sourcetypeor,yes,
-southbuffer,yes,
-sp_pitchanglecoeff,yes,
-sp_pitchveloccoeff,yes,
-sp_velocanglecoeff,yes,
-spatial_object,yes,Armada II family command target flag (dest); empty space under the cursor counts as one; off when absent. Armada I does not read it.,A1
-speakonattack,no,,A1
-special,yes,
-specialenergycost,yes,
-specialenergydelay,yes,
-specialenergydisplaymode,yes,Fleet Operations profiles: the info bar's special-energy text (percentage; now / max; or ready / empty / seconds until full). No effect in Armada I or stock Armada II (no reader in their executables): ignored on purpose there.,A1;A2
-specialenergydrainrate,yes,
-specialenergyiconcolor,yes,
-specialenergylossrate,yes,"The bio pulse drains the main unit from its shot on and ends when the energy is gone, with no time limit; the engine's own default when absent. Until #1723 STA64 drained from the cast, ended the pulse after a fixed time and used zero when absent."
-specialenergyrate,yes,
-specialvalue,yes,
-species_mine,yes,"Armada II family command palette flag (command source, used as an exclusion); off when absent. Armada I does not read it.",A1
-speedeffectrange,yes,
-speedfractioncarryinglatinum,yes,Armada II family freighters carrying latinum: speed cap interpolated by the load fraction (engine default when absent); the cap bounds warp too, so a laden freighter under one cannot warp.,A1
-speedmodifier,partial,"Applied to the chant and the speed boost in Armada II and Fleet Operations. Until #1709 the chant also applied it in Armada I, which never reads it, so it is ignored there. The original applies the chant value to hover-controlled craft only (not modelled yet)."
-sprayframes,no,,A1;A2;FO
-spraylifetime,no,,A1;A2;FO
-sprayradius,no,,A1;A2;FO
-sprayscale,no,,A1;A2;FO
-spraytexture,no,,A1;A2;FO
-spreadspeed,no,,A2;FO
-sprite,yes,
-spriteduration,yes,
-sta64_duration,yes,
-sta64_firearc#,yes,
-sta64_mapconfinement,yes,
-sta64_mapconfinementinitial,yes,
-sta64_mapconfinementinset,yes,
-sta64_mapconfinementrearm,yes,
-sta64_mapconfinementupperepsilon,yes,
-sta64_planetrole,yes,
-sta64_queuelimit,yes,
-sta64_shieldsasarmour,yes,
-sta64_workerbeestandoff,yes,
-stabletime,yes,
-standalone,yes,
-standardunits#,yes,
-standbytime,yes,
-starboardshieldstrength,yes,
-steamframes,no,,A1;A2;FO
-steamlifetime,no,,A1;A2;FO
-steamradius,no,,A1;A2;FO
-steamscale,no,,A1;A2;FO
-steamtexture,no,,A1;A2;FO
-stepsize,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots 0 makes a craft with a stock cloaking device engage its cloak when built; not implemented yet.",A1;A2;FO3;FO4
-stoptohitmodifier,yes,
-streambufferlength,parsed,"Read into the audio settings; not applied to playback yet. No effect under Fleet Operations, whose sound system ignores it.",FO
-streambuffersections,parsed,Read into the audio settings; not applied to playback yet. No effect in Armada I (it uses another key) or under Fleet Operations.,A1;FO
-stypeallowed,yes,
-successchance,yes,
-supplyclasses,yes,
-switchtoattack,parsed,Read into the weapon's data; no system uses it yet.
-sy_rollanglecoeff,yes,
-sy_rollveloccoeff,yes,
-sy_yawanglecoeff,yes,
-sy_yawveloccoeff,yes,
-systemiconcriticalcolor,yes,
-systemicondestroyedcolor,yes,
-systemicondisabledcolor,yes,
-systemiconhealthycolor,yes,
-systemiconlowcolor,yes,
-targetalliedbuildings,yes,
-targetalliedcraft,yes,
-targetenemybuildings,yes,
-targetenemycraft,yes,
-targetenemyplanets,yes,
-targetenemyplanetsonly,yes,
-targetlocation,yes,
-targetloop,yes,
-targetrange,yes,
-targetself,yes,
-targetspeed,no,,A1;A2;FO
-targetterrainonly,yes,
-texture,yes,"The shockwave ring's texture; absent: the engine's default (read from the executable, static)."
-texture#,yes,
-tier#builditem#,yes,
-timeatmaxsize,partial,"Until #1709 STA64 used the ODF value as the full-size hold everywhere. Armada II and Fleet Operations look it up under a name no ODF line can match, so the engine default hold applies there now. Armada I reads it (only with a space before the `=`; STA64 accepts both forms).",A2;FO
-timebetween,yes,
-timedelay,yes,Commando team ordnance: the team boards this many seconds after the hit (absent: at once). Armada I and the Armada II family alike.,
-timer,yes,
-timeuntilclosure,yes,
-timeuntiltakeoff,yes,
-timewelding,yes,
-tip#,yes,
-tip#sprite,yes,
-tippositionx,partial,Loading screen layout; the value is clamped to the window.
-tippositiony,partial,Loading screen layout; the value is clamped to the window.
-tipspritesize,partial,Loading screen layout; the value is clamped to the window.
-tipspritex,partial,Loading screen layout; the value is clamped to the window.
-tipspritey,partial,Loading screen layout; the value is clamped to the window.
-tipwidth,partial,Loading screen layout; the value is clamped to the window.
-tohitimpulsemodifier,yes,
-tohitslowmodifier,parsed,Read; hit rolls use only the impulse and stop modifiers.
-tohitstopmodifier,yes,
-tohitwarpmodifier,parsed,Read; hit rolls use only the impulse and stop modifiers.
-toocloseforwarp,yes,
-tooclosetoturn,yes,
-tooltip,yes,
-tooltipdelay,yes,
-tooslowtoturn,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control.,
-torpedoresupply,yes,
-torpedoresupplyrange,yes,
-track#,yes,
-trade_station,yes,Armada II family command palette flag (command source and target); off when absent. Armada I does not read it.,A1
-transferamount,yes,
-transferstats,yes,
-transfertime,yes,
-transparency,no,No effect in any game: the cloaked opacity is an engine constant.,A1;A2;FO
-transporter,yes,Armada II family: whether the player's palette offers the transport command; off when an original ODF leaves it out. Orders that arrive otherwise are taken without it. Armada I does not read it.,A1
-transportradius,no,,A1;A2;FO
-transportsprite,parsed,Read into the race's boarding rules; nothing uses it yet.
-transporttoenemyonhard,parsed,Read into the race's boarding rules; nothing uses it yet.
-transporttofriendsonnoteasy,parsed,Read into the race's boarding rules; nothing uses it yet.
-traveltimefraction,yes,
-trickleamount,yes,
-trickleminingratefraction,yes,
-ttypeallowed,yes,
-turnalpha,yes,
-turnalphafractionatrest,yes,"Smooth physics: scales the turn acceleration by f + (1 - f) x speed / impulseSpeed above impulse speed (at warp); no effect at or below impulse speed, at rest included.",
-turncontrolangle,yes,
-turncontrolsquared,yes,
-turnmodifier,no,"Until #1709 STA64 applied it as a turn-rate buff of the chant; no game reads it, so it is ignored.",A1;A2;FO
-turnomega,yes,
-turnomegafractionatrest,yes,"Smooth physics: scales the turn rate by f + (1 - f) x speed / impulseSpeed above impulse speed (at warp); no effect at or below impulse speed, at rest included. The native model keeps its own reading.",
-turnradius,yes,
-turret#,partial,Mounts are placed; only their presence is checked.
-turrethardpoint#,yes,
-turretpitchmax,yes,
-turretpitchmin,yes,
-turretpitchrate,yes,
-turretrestpitch,yes,
-turretrestyaw,yes,
-turretreturntorest,yes,
-turretyawmax,yes,
-turretyawmin,yes,
-turretyawrate,yes,
-unitname,yes,
-unsafecloakdistance,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots a nonzero value makes the stock cloaking device drop shields while cloaked and 0 keeps them up; not implemented yet.",A1;A2;FO3;FO4
-upbuffer,no,"Has effect in Armada II, Fleet Operations 3.x and 4.0 (placement clearance); not read yet. No effect in Roots, which reuses its slot for shieldScale.",Roots
-updowninertia,yes,
-upgradelevel,yes,
-upgrademultiplier,yes,
-upgradepodmaximumtier,yes,
-upgradesystem,yes,
-useprimarytarget,yes,
-user#msg,no,,A1;A2;FO
-validtargets,yes,
-vanisheffect,yes,
-veloccoeffstill,yes,
-velocwhencoeffhalf,yes,
-verbose,yes,
-verbosetooltip,yes,
-verbosetooltipdelay,yes,
-version,yes,
-visiblerange,yes,
-vtypeallowed,yes,
-warpenable,yes,
-warpin,yes,
-warpinspeed,yes,
-warpspeed,yes,
-warptohitmodifier,parsed,Read; hit rolls use only the impulse and stop modifiers.
-wavearc,yes,
-wavelength,no,Has effect: shapes the repulsion wave in Armada II and Fleet Operations. Not read yet.,
-wavespeed,no,,A1;A2;FO
-weapon#,yes,
-weapon#iconpos,yes,
-weaponhardpoints#,yes,
-weaponiconcolor,yes,
-weaponiconcriticalcolor,yes,
-weaponicondestroyedcolor,yes,
-weaponicondisabledcolor,yes,
-weaponiconlowcolor,yes,
-weaponindexforships,partial,"Armada II engine: a freighter's Mine order on an enemy craft or station attacks it with the named weapon (zero-based), and the right-click and Mine button offer it. Armada I is not compared yet and ignores it.",
-weaponmsg,no,,A1;A2;FO
-weaponred,yes,
-weaponscrewloss,yes,
-weaponshitpercent,yes,
-weaponshitpoints,yes,
-weaponsrepairtime,yes,
-weaponssparktime,parsed,Read into the unit's stats; no system uses it yet.
-weaponstargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
-weaponyellow,yes,
-website,yes,
-weldinganimspeed,yes,
-weldingbeamsprite,yes,
-weldingbeamwidth,yes,
-westbuffer,yes,
-white,yes,
-workerbeehardpoints,yes,
-workerbeename,yes,
-wormhole,yes,
-wormholeid,yes,
-worthxp,yes,
-wpnname,yes,
-xplbuilding,no,,A1;A2;FO
-xplevel,yes,
-xplground,no,,A1;A2;FO
-xplvehicle,no,,A1;A2;FO
-ztypeallowed,yes,
+key,status,note,ignored,verified
+#typeallowed,yes,,,
+activateonteamchange,yes,,,
+addbiomatter,yes,,,
+addcrew,yes,,,
+adddilithium,yes,,,
+addlatinum,yes,,,
+addmetal,yes,,,
+addtopathplanner,yes,,,
+addtoplanner,yes,,,
+affectedbypsionicinsanity,yes,Armada II family: psionic insanity takes the race's units only when set (default 1) and only with at least one crew aboard. Armada I has no such key: ignored on purpose there.,A1,A1:exe
+affectedsystem,yes,,,
+affectedsystems,yes,,,
+affectortype,yes,,,
+aftshieldstrength,yes,,,
+aieffecttime,yes,,,
+aifreighterspermoon,no,Read by the Fleet Operations hooks and never used: the computer player's freighter cap is the RTS_CFG value.,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+ainame,partial,Only used to tag trader and scavenger AI roles.,,
+aitargetlocation,parsed,Read into the weapon's data; no system uses it yet.,,
+alert,yes,Armada II family command palette flag: opens the AI menu and is a command source; on when absent for producer classes. Armada I does not read it.,A1,A1:exe
+alliedrepairupgrade,yes,,,
+allowbuildqueuepop,yes,,,
+allowgivebiomatter,yes,,,
+allowgivecrew,yes,,,
+allowgivedilithium,yes,,,
+allowgivelatinum,yes,,,
+allowgivemetal,yes,,,
+alwaysactiveai,yes,,,
+alwaysactiveplayer,yes,,,
+alwaysshowshields,yes,,,
+alwaysusespecialweapons,yes,,,A2:exe;FO3:exe;FO4:exe
+ambientmaximumdistance,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+ambientmaximumfactor,no,,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+ambientminimumdistance,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+ambientminimumfactor,no,,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+ambientsound,parsed,Read into the unit's stats; no system uses it yet.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+amplitude,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+amtbiomatter,yes,,,
+amtdilithium,yes,,,
+amtlatinum,yes,,,
+amtmetal,yes,,,
+amtsupply,yes,,,
+amttritan,yes,,,
+animateowner,yes,,,
+animation,yes,,,
+animationradius,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+animationtime,yes,,,
+animframes,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+animtexture,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+assault,yes,,,
+assetversion,yes,,,
+assimilatable,yes,,,
+assimilationtime,yes,,,
+atmospheretexturename,yes,,,
+attack_path#,yes,,,
+attackmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+attackpower,yes,,,
+attackrange,yes,Crew-draining toggled beam: a beam longer than this (caster centre to target centre) is destroyed; every game. Absent: zero (inferred).,,
+attackspeech,no,,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+atypeallowed,yes,,,
+author,yes,,,
+autoexpiretime,yes,,,
+autotargetclosest,yes,,,
+avoidanceclass,parsed,Read into the unit's stats; no system uses it yet. Has effect on obstacle avoidance in Armada II and Fleet Operations.,,A2:exe;FO3:exe;FO4:exe
+avoidme,yes,,,
+backwardaccel,partial,"Fleet Operations: braking to a stop is backwardAccel times the forward acceleration (smooth physics, the brake_accel switch). No effect in Armada II, which reads it and never uses it.",A2,A1:exe;A2:exe;FO3:exe
+basename,yes,,,
+basetargets,yes,,,
+beneficial,yes,,,
+biomatterconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1,A1:exe
+biomattercost,yes,,,
+biomattertransferrate,yes,,,
+bitspersample,parsed,"Read into the audio settings; not applied to playback yet. No effect under Fleet Operations, whose sound system ignores it.",FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+blastradius,yes,,,
+blockedgeysermsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+blue_glow,yes,,,
+boardingcrewsubtract,yes,,,
+boardingdelay,yes,,,
+boardinginterval,yes,,,
+boardingpartystrength,yes,,,
+boardingpercent,yes,,,
+boardingrate,yes,,,
+boardingsize,yes,,,
+boardingstrength,yes,,,
+boardingtime,yes,,,
+bombmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+borgphysics,yes,,,
+braccelcontrolstiffness,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control.,,
+bstar.#,partial,"Armada II family: a star entry of the starfield ODF for each index below the ART_CFG.h limit; until #1725 every integer key of that ODF counted as one. Armada I reads no starfield ODF (its counts come from ART_CFG.h). Layers, the count rule and placement are not the original's yet.",A1,A1:exe
+bstar.#.scale,partial,Armada II family: the scale of the star entry of the same index. Armada I does not read it.,A1,A1:exe
+btypeallowed,yes,,,
+builder_facility,yes,,,
+builder_ship,yes,,,
+buildhardpoint,yes,,,
+builditem#,yes,,,
+builditem#availability,yes,,,
+builditem#code,yes,,,
+builditem#provided,yes,,,
+buildmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+buildtime,yes,,,
+buttonborder,no,Armada I draws the weapon button border from it (not implemented). No effect in Armada II and Fleet Operations; Roots reuses its slot for hitChanceMod.,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+buttonname,yes,,,
+buttonpriority,yes,,,
+buttonslot,yes,,,
+cameramsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+can_explore,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1,A1:exe
+can_guard,yes,Armada II family command palette flag (command source); on when absent. Armada I does not read it.,A1,A1:exe
+can_repair,yes,Armada II family command palette flag (command source); on when absent. Armada I does not read it.,A1,A1:exe
+can_sandd,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1,A1:exe
+canattack,yes,,,
+canattackplanets,yes,,,
+canattackstations,yes,,,
+canbecommandeered,yes,,,
+cancommandeer,yes,,,
+candamagehull,yes,,,
+candamageshields,yes,,,
+cangainxp,yes,,,
+canhaveorbitalstation,yes,,,
+canonlyattackplanets,yes,,,
+canplaycapturetheflag,yes,,,
+canplaycollectlatinum,yes,,,
+canplaycolonizeplanets,yes,,,
+canresupplyself,yes,,,
+canshipyardrepair,yes,,,
+cantrade,yes,,,
+captainnamecolor,yes,,,
+captooltip,yes,,,
+captooltipreached,yes,,,
+cargo_ship,yes,,,
+cargokey#,yes,,,
+cargotransferrate,yes,,,
+cargovalue#,yes,,,
+chaindamagemodifier,yes,,,
+chainradius,yes,,,
+chargedelay,no,"Until #1723 STA64 added it to mainDelay as the bio pulse's wait before the main unit's shot. The Armada II engine reads it in the constructor only, so it has no effect there; Armada I has no bio pulse.",A2;FO3;FO4;Roots,A2:exe;FO3:exe;FO4:exe;Roots:exe
+checkvalidresourceinterval,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+citytexturename,yes,,,
+civilianpopulationmodifier,yes,,,
+classlabel,yes,,,
+cleansingweaponindex,yes,,,
+clearfog,yes,,,
+clearsfog,yes,,,
+cloakenable,yes,,,A1:exe;A2:exe
+closedscale,yes,,,
+closesound,yes,,,
+collisionradius,yes,,,A2:exe;FO3:exe;FO4:exe
+colonists,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+colony_ship,yes,,,
+color,yes,"The shockwave ring's tint; absent: the engine's default (read from the executable, static).",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+coloractive,yes,,,
+colordisabled,yes,,,
+colormouseover,yes,,,
+colornormal,yes,,,
+colorpressed,yes,,,
+combat,yes,,,
+combatphysicsfile,partial,Armada II and Fleet Operations: read for Borg craft; its spin keys are applied (a key it leaves out comes from the physics file). Not yet: its linear Borg keys and the smooth model's switch to it in dogfight maneuvers.,,A1:exe;A2:exe;FO3:exe;FO4:exe
+combatspeed,yes,,,
+commandname,yes,,,
+commandnames,yes,,,
+computerenginesoffline#,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+computerfacilityconstructionbegin#,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+computerfacilityconstructioncomplete#,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+computerlifesupportoffline#,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+computersensorsoffline#,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+computershieldgeneratoroffline#,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+computershipconstructionbegin#,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+computershipconstructioncomplete#,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+computerunderattack#,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+computerweaponsoffline#,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+concurrentchilds,yes,,,
+constantlycloaked,no,No game reads it.,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+constructionchunks,yes,,,
+constructionvoice,no,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+conversionrate,yes,,,
+countconstructions,parsed,Read into the tech-tree data; nothing applies it yet.,,
+craft_max_speed_fraction,yes,,,
+craft_speed_coefficient,yes,,,
+craft_speed_limit,yes,,,
+createfootprint,yes,,,
+crewaccumulationrate,yes,,,
+crewaffectsweapondelay,yes,,,
+crewcost,yes,,,
+crewhitpercent,yes,,,
+crewmodifier,parsed,"Read for Armada I background planets; no effect in Armada II and Fleet Operations, where nothing reads it.",A2;FO3;FO4;Roots,A2:exe;FO3:exe;FO4:exe;Roots:exe
+crewredstatus,yes,,,
+crewretreatratio,parsed,Read into the race's boarding rules; nothing uses it yet.,,
+crewyellowstatus,yes,,,
+criticalhitpercent,no,"Until #1725 STA64 read it into the unit's stats (nothing used it). No game takes an effect from it: Armada I reads it but the value cancels out of its roll, and the Armada II family never reads it.",A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+criticaltargethardpoints,partial,Fleet Operations and native profiles: aim list for hull hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there. Not yet: its share of the facing roll.,A1;A2,A1:exe;A2:exe
+cstar.#,partial,As bstar.#: the close layer (drawn with the background layer's sizes for now).,A1,A1:exe
+cstar.#.scale,partial,As bstar.#.scale.,A1,A1:exe
+ctfunits#,yes,,,
+curhealth,yes,,,
+curshield,yes,,,
+curshields,yes,,,
+damage,yes,,,
+damage_range,yes,,,
+damagebase,yes,,,
+damagecrewmodifier,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe
+damagedecalpreview,yes,,,
+damagedscan,yes,,,
+damagefactor,yes,,,
+damagehullmodifier,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe
+damagemode,yes,,,
+damagemodifier,yes,,,
+damagerate,yes,"Bio pulse damage a second for every ship of the group, the main unit included; the engine's own default when absent. Until #1723 STA64 counted the supporting ships only and used zero when absent.",,
+damagethreshold,yes,,,
+damagevalue,partial,Ion storm damage. On the utritium ball it has no effect in any game (the ball fires its own weapons); STA64 still uses it there in Armada II and Fleet Operations until the ball fires them.,,A1:exe;A2:exe;FO3:exe;FO4:exe
+damagevariance,yes,,,
+dbname,yes,"The fireball's model; absent: the engine's default model (read from the executable, static).",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+decloakonhit,yes,,,
+decloakshielddelay,yes,,,
+decommissionfacility,yes,,,
+decommissionvalue,parsed,Read into the unit's stats; no system uses it yet.,,
+defaultgamespeed,parsed,Read from the mod manifest into a typed value; nothing applies it yet.,,
+defaultgreenalert,yes,,,
+defaultspecialweaponautonomy,yes,"Fleet Operations 4.0 and Roots: 0 to 2 sets a new craft's special-weapon autonomy; -1 (or an unknown value, with a warning) keeps the RTS_CFG.h default. No effect in Armada I, II and Fleet Operations 3.x.",A1;A2;FO3,A1:exe;A2:exe;FO3:exe
+deltaradius,yes,,,
+deployedmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+description,yes,,,
+dest,yes,Command ODF: the flags of the object under the cursor the command takes; decides whether a command key gives the order at once.,,
+destroyedbiomattercost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+destroyedcrewcost,partial,Fleet Operations: crew the owner loses when the unit is destroyed (unscaled); a negative value refunds. Capture and decommission not established.,A1;A2,A1:exe;A2:exe
+destroyeddilithiumcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2,A1:exe;A2:exe
+destroyedlatinumcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2,A1:exe;A2:exe
+destroyedmetalcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2,A1:exe;A2:exe
+destroyfootprint,yes,,,
+destroymewithresearchstation,yes,,,
+destructionprobability,yes,,,
+destructradius,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+detectclass,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+detectcloak,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots a probe with it set reveals fully cloaked craft inside the probe's sensor circle to its owner; not implemented yet.",A1;A2;FO3;FO4,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+detectradius,yes,,,
+detecttimer,no,No effect in any game: the engines copy and save it but never read it.,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+diedmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+dilithiumconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1,A1:exe
+dilithiumcost,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+dilithiumrecyclingfraction,yes,,,
+dilithiumtransferrate,yes,,,
+directionalshields,yes,,,
+directorradiusscale,partial,Read for the action camera; a parent class's value is not inherited yet.,,A1:exe;A2:exe;FO3:exe;FO4:exe
+disablecloak,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+disablecrew,yes,,,
+disableenginespercent,yes,,,
+disableenginestime,yes,,,
+disablelifesupportpercent,yes,,,
+disablelifesupporttime,yes,,,
+disablesensors,yes,,,
+disablesensorspercent,yes,,,
+disablesensorstime,yes,,,
+disableshield,yes,,,
+disableshields,yes,,,
+disableshieldsontransport,yes,,,
+disableshieldspercent,yes,,,
+disableshieldstime,yes,,,
+disabletime,yes,,,
+disableweapon,yes,,,
+disableweapons,yes,"A nebula key in every game, and the Fleet Operations cloak's weapon switch; the stock cloaking devices do not read it.",,
+disableweaponspercent,yes,,,
+disableweaponstime,yes,,,
+displaykey,yes,,,
+displayname,yes,,,
+displaytrade,no,Armada II family trade button exchange-rate label (not yet).,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+distancebelowgrid,yes,,,
+distancefactor,parsed,Read into the audio settings; not applied to playback yet.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+dockingbuffer,no,Armada I dock and repair queue point offset along the node axis (not yet). No effect in the Armada II family.,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+dockinghardpoint,partial,Used for the dock point; a missing node falls back to a fixed interim distance.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+dockingspeedfactor,parsed,"Armada I docking move speed factor; read into the unit's stats, not applied yet. No effect in the Armada II family.",A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+dont_load_sod,yes,,,
+dopplerfactor,parsed,Read into the audio settings; not applied to playback yet.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+downbuffer,no,Has effect (placement clearance); not read yet. Roots raises its engine default.,,A1:exe;A2:exe;FO3:exe;FO4:exe
+draincrewpercent,yes,,,
+draincrewrate,yes,,,
+draincrewtime,yes,,,
+drainhullpercent,yes,,,
+drainhullrate,yes,,,
+drainhulltime,yes,,,
+drainrate,yes,Since #1709 also the wormhole gate's running cost in Armada II and Fleet Operations: special energy a second while open; the gate closes when the pool cannot pay it.,,
+drainshieldpercent,yes,,,
+drainshieldrate,yes,,,
+drainshieldtime,yes,,,
+drainspecialenergypercent,yes,,,
+drainspecialenergyrate,yes,,,
+drainspecialenergytime,yes,,,
+draintime,yes,,,
+dtypeallowed,yes,,,
+duration,yes,,,
+eastbuffer,yes,,,
+effectduration,no,,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+effectradius,yes,,,
+effecttexture,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+effecttimer,yes,Cloak classes: absent means the engines' default (not 0).,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+email,parsed,"A Fleet Operations mod-manifest field, not an ODF key. Read from the manifest into a typed value; nothing shows it yet.",,A1:exe;A2:exe
+emissive#warp,yes,,,
+emissivewarp,yes,,,
+empty,yes,,,
+energydrainrate,yes,"Phase cloak and Fleet Operations cloak, while fully cloaked; the plain cloaking device does not read it.",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+enginemesh#,yes,,,
+enginemesh#explosion,yes,,,
+enginescrewloss,yes,,,
+engineshitpercent,yes,,,
+engineshitpoints,yes,,,
+enginesrepairtime,yes,,,
+enginessparktime,parsed,Read into the unit's stats; no system uses it yet.,,
+enginestargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own).",,
+enhancedcloaktime,no,No game reads it.,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+etypeallowed,yes,,,
+eventacknowledge,yes,"Unit voice on build, mine, search-and-destroy, autonomy and colonize orders (and, interim, special-weapon orders).",,
+eventattack,yes,Unit voice on attack orders; absent means silent.,,
+eventcancel,no,,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+eventcancelbuild,no,Read by the engines but never played in Armada I or II. Fleet Operations is not settled.,A1;A2,A1:exe;A2:exe
+eventcloakdisengage,no,"Said when decloaking starts, in every game; not played yet.",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+eventcloakengage,no,"Said when a cloak engage is accepted, in every game; not played yet.",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+eventdecommission,no,No game reads it; a decommission order always plays the fixed decommission line.,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+eventfire,no,,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+eventgreenalert,yes,Unit voice on green alert; absent: the fixed alert line (not under Fleet Operations 3.x).,,
+eventmove,yes,Unit voice on move-type orders.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+eventmovefleecombat,parsed,"Fleet Operations combat variant; enemies around a unit are not tracked yet, so it is never chosen.",A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+eventradius,yes,,,
+eventredalert,yes,Unit voice on red alert; absent: the fixed alert line (not under Fleet Operations 3.x).,,
+eventrepair,yes,Unit voice on a repair order when the team has a shipyard; else the fixed cannot-repair line.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+eventrepaircombat,parsed,"Fleet Operations combat variant; enemies around a unit are not tracked yet, so it is never chosen.",A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+eventrepairtargetship,parsed,Read as a voice topic; no repair-ship order says it yet.,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+eventrepairtargetstation,parsed,Read as a voice topic; no repair-ship order says it yet.,A1,A1:exe
+eventselect,yes,Unit voice on select. Under the Fleet Operations profiles the combat variants may replace it.,,
+eventselectaftercombat,partial,Fleet Operations: said on select shortly after the unit last fired or was hit (enemies around it are not tracked yet).,A1;A2,A1:exe;A2:exe
+eventselectcombat,parsed,"Fleet Operations combat variant; the enemy powers around a unit are not tracked yet, so it is never chosen.",A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+eventselecteasycombat,parsed,"Fleet Operations combat variant; the enemy powers around a unit are not tracked yet, so it is never chosen.",A1;A2,A1:exe;A2:exe
+eventselecthardcombat,parsed,"Fleet Operations combat variant; the enemy powers around a unit are not tracked yet, so it is never chosen.",A1;A2,A1:exe;A2:exe
+eventselfdestruct,no,No game reads it; self-destruct plays fixed lines.,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+eventstanddown,no,Read by the engines but never played in Armada I or II. Fleet Operations is not settled.,A1;A2,A1:exe;A2:exe
+eventstop,yes,Unit voice on a stop order.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+eventtransport,yes,"Unit voice on a transport order, ships only.",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+eventyellowalert,yes,Unit voice on yellow alert; absent: the fixed alert line (not under Fleet Operations 3.x).,,
+evolve,yes,,,
+expansiontime,yes,,,
+expireonclose,yes,"Armada II family: a gate whose class sets it deletes itself when its closing animation ends, as after the mission call (until #1725 only the mission call set it). Armada I does not read it.",A1,A1:exe
+explosionchunks,yes,,,
+explosionduration,no,Has effect in Fleet Operations (beam impact effect duration). Not read yet.,,A1:exe;A2:exe;FO3:exe;FO4:exe
+explosionhit,yes,,,
+explosionshieldhit,yes,,,
+explosionsprite,no,Has effect in Fleet Operations (beam impact effect of every ordnance); none in Armada II. Not read yet.,A2,A2:exe;FO3:exe;FO4:exe
+explosionspriteradius,no,,A2;FO3;FO4;Roots,A2:exe;FO3:exe;FO4:exe;Roots:exe
+explosionunitsperlatinum,yes,"Armada II family freighters: dying with latinum aboard, the self-destruct explosion over load x value (engine default when absent). Roots also tests it for a marker value that sends a human player's stopped freighter back to mining.",A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+explsound,yes,,,
+extractioninterval,no,"Until #1709 STA64 drained the extraction beam once per this interval. No game reads it, so the beam now drains every tick: the same total, with a spark every tick. The original interval is not traced.",A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+extraweapon,yes,,,
+extraweaponhardpoints,partial,"Fleet Operations and native profiles: the node a weapon gained in play fires from (first name used); without it the first weapon slot's node, which stock Armada II uses for every such weapon. Not read by Armada I or stock Armada II: ignored on purpose. Fleet Operations 3 without the key is not measured (stock fallback for now).",A1;A2,A1:exe;A2:exe
+extraweaponpercent,yes,,,
+extraweapontime,yes,,,
+extraweapontimerreset,yes,,,
+facility,yes,"Armada II family: opens the orders menu, command source and target; with has_crew = 1 the ship or station recrews; off when absent. Armada I does not read it.",A1,A1:exe
+factiontexturesuffix,yes,,,
+fadefactor,yes,"Fades the shockwave ring; absent: the engine's default (read from the executable, static). No effect on the nebula creator.",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+feature_<switch>,yes,,,
+feature_dying_phase,yes,,,
+feature_fire_arcs,yes,,,
+feature_ordnance_flight,yes,,,
+feature_weapon_damage_controls,yes,,,
+fieldradius,yes,,,
+finaldistance,yes,,,
+firearc,yes,,,
+firearcangle,yes,,,
+firearcboundarycolor,yes,,,
+firearccenter,yes,,,
+firearccentercolor,yes,,,
+firearcmode,yes,,,
+firearcpitch,yes,,,
+firearcpitchangle,yes,,,
+firearcvalidtargetcolor,yes,,,
+firearcwidth,yes,,,
+firearcyaw,yes,,,
+firearcyawangle,yes,,,
+fireball,yes,,,
+firemodifier,yes,,,
+firesound,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+flareradiusmultiplier,yes,,,
+flaresprite,yes,,,
+fleetcapclass#,yes,,,
+fleetcapclass#capvalue,yes,,,
+fleetcapfile,yes,,,
+followmemsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+followmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+forceaudiovisual,no,Not implemented yet: Fleet Operations plays the fire sound and owner animation on a fire cycle that fires nothing (decided in the combat code). No effect in Armada I and II.,A1;A2,A1:exe;A2:exe
+forceinvalidatetarget,parsed,Read into the weapon's data; no system uses it yet.,,
+forcetoneutral,yes,,,
+forwardaccel,yes,,,
+forwardcontroldistance,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe
+forwardshieldstrength,yes,,,
+framedelay,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+freightername,yes,,,
+freightersize,no,Fleet Operations computer-player freighter cap weight; left to the AI package.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+frequency,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+frontbackinertia,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control.,,
+fusedclass,yes,,,
+fusingmetalcost,yes,,,
+ghostambient,yes,,,
+ghostdiffuse,yes,,,
+ghostspecular,yes,,,
+ghostteamcolorfactor,yes,,,
+giveisallowed,yes,,,
+glow_falloff_range,yes,,,
+glow_falloff_start,yes,,,
+gogeysermsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+gomsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+gravityforce,yes,,,
+gravityradius,yes,,,
+green_flow,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+green_glow,yes,,,
+groundtexturename,yes,,,
+growtime,yes,,,
+hardpointshift,yes,,,
+has_crew,yes,Armada II family: command source and target; with facility = 1 the ship or station recrews; off when absent. Armada I does not read it.,A1,A1:exe
+has_hitpoints,yes,Armada II family command target flag (dest): a command key over such an object gives the order at once; off when absent. Armada I does not read it.,A1,A1:exe
+has_resource,yes,Armada II family command target flag (dest): a command key over such an object gives the order at once; off when absent. Armada I does not read it.,A1,A1:exe
+headingcloseenoughforwarp,yes,,,
+healthrate,yes,,,
+hidden,yes,,,
+hidecontents,yes,,,
+hispilots,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+hisscrap,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+hitchance,yes,,,
+hitcloaked,yes,,,
+hitcondition,yes,,,
+hitfriends,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+hitinvalid,yes,,,
+hitmode,yes,,,
+hitmodifier,no,"Until #1709 STA64 applied it as a hit-roll buff of the chant; no game reads it, so it is ignored.",A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+hitpercent,no,planet_shield (Armada II family): the planet's shield generator hit percent once the shield is built. Not applied yet.,,
+hitpoints,no,planet_shield (Armada II family): the planet's shield generator hit points once the shield is built. Not applied yet.,,
+hotkeylabel,yes,,,
+htypeallowed,yes,,,
+hullcrewmodifier,yes,,,
+hulldamagemodifier,yes,,,
+hullhitpercent,yes,,,
+hullscorch#,yes,,,
+hullscorch#hardpoint,yes,,,
+hulltargethardpoints,partial,Fleet Operations and native profiles: aim list for crew hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there.,A1;A2,A1:exe;A2:exe
+iamgametothedeathcondition,yes,,,
+ignoredastarget,yes,,,
+ignoreinterface,yes,,,
+ignoreparentmaps,yes,,,
+ignoresameclass,yes,,,
+ignoreshield,yes,,,
+ignoreshotdelayeffects,yes,,,
+ignoretechtree,yes,,,
+ignorevalidastarget,yes,,,
+impulsespeed,yes,,,
+impulsetohitmodifier,yes,,,A1:exe
+infinite,yes,,,
+infosinglecaptaintextarea,yes,,,
+infosinglephotontorpedoestextarea,yes,,,
+infosinglequantumtorpedoestextarea,yes,,,
+infosingleregistrytextarea,yes,,,
+infosingleshieldbararea,yes,,,
+infosingleshuttlecrafttextarea,yes,,,
+infotextcolor,yes,,,
+initdelay,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+initialcloak,yes,,,
+initialdistance,yes,,,
+initialshotdelaymodifier,yes,"Fleet Operations 4.0 and Roots (and native) only; no effect in Armada I, II and Fleet Operations 3.x.",A1;A2;FO3,A1:exe;A2:exe;FO3:exe
+instantactionslot,yes,,,
+interfaceconfiguration,yes,,,
+interfacesprites,yes,,,
+interfacespritesoverrideglobal,yes,"STA64 extension, not read by the original engines: 1 = this race's interfaceSprites table wins over the global GUI sprite file",,
+intrinsicvalue,yes,,,
+invalidastarget,yes,,,
+is_starbase,yes,,,
+isbuy,no,Armada II family trade button label shows the inverse rate (not yet); buy or sell comes from the command.,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+iscolonizable,yes,,,
+ishero,yes,,,
+isinfinite,yes,,,
+isresearchedbyyard,yes,,,
+isshipupgrade,yes,,,
+istranswarpgate,partial,"A sensor array's transwarp gate flag for the mission queries GetNearestTranswarpGate and GetTranswarpExitWormhole, in Armada I and (since #1725) the Armada II family; until #1725 Armada I's exit query did not check it. Ordering a craft into a gate's generated wormhole is not done yet.",,
+isupgrade,yes,,,
+item#,yes,,,
+itypeallowed,yes,,,
+killedmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+latinum_spray_emitter,no,"Armada II family freighter latinum spray emitter (render, not yet).",A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+latinum_spray_hardpoint,no,"Armada II family freighter latinum spray node (render, not yet).",A1,A1:exe
+latinumconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1,A1:exe
+latinumcost,yes,,,
+latinumcostmodifier,yes,,,
+latinumtransferrate,yes,,,
+leftrightinertia,yes,,,
+length,yes,"The fireball's life, which cuts sprites still playing; absent: the engine's default, not the sprites' end (read from the executable, static).",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+lengthscale,yes,,,
+lensflare,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+lifespan,yes,,,
+lifesupportcrewloss,yes,,,
+lifesupporthitpercent,yes,,,
+lifesupporthitpoints,yes,,,
+lifesupportloss,yes,,,
+lifesupportrepairtime,yes,,,
+lifesupportsparktime,parsed,Read into the unit's stats; no system uses it yet.,,
+lifesupporttargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own).",,
+lifetime,partial,"Until #1709 STA64 closed the wormhole gate after this time in every profile. Armada II and Fleet Operations never test it, so there the gate stays open until it is switched off or drainRate empties the special energy. Armada I keeps the timed gate.",A2;FO3;FO4;Roots,A2:exe;FO3:exe;FO4:exe;Roots:exe
+lifetimer,yes,,,
+lightcolor,partial,Used as the fallback colour of a weapon without an authored recipe.,,A1:exe;A2:exe;FO3:exe
+lightfalloffrange,yes,,,
+lightfalloffstart,yes,,,
+loadbarcolorend,yes,,,
+loadbarcolorstart,yes,,,
+loadbarheight,partial,Loading screen layout; the value is clamped to the window.,,
+loadbarinvert,yes,,,
+loadbarpositionx,partial,Loading screen layout; the value is clamped to the window.,,
+loadbarpositiony,partial,Loading screen layout; the value is clamped to the window.,,
+loadbartransparencyend,yes,,,
+loadbartransparencystart,yes,,,
+loadbarvertical,yes,,,
+loadbarwidth,partial,Loading screen layout; the value is clamped to the window.,,
+logodecal#color,yes,,,
+logodecal#colourkey,yes,,,
+logodecal#flipu,yes,,,
+logodecal#font,yes,,,
+logodecal#hardpoint,yes,,,
+logodecal#suffix,yes,,,
+logodecal#text,yes,,,
+logofilenames,partial,"Fleet Operations: drawn through STA64's logoDecal# keys, not yet on the model's logo mesh group as the hooks do. Not read by the Armada I or stock Armada II engine (read from the executable, static).",A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+lotsbiomatter,yes,,,
+lotscrew,yes,,,
+lotsdilithium,yes,,,
+lotslatinum,yes,,,
+lotsmetal,yes,,,
+lotssupply,yes,,,
+lotstritan,yes,,,
+ltypeallowed,yes,,,
+m_maxresource,yes,,,
+maindelay,yes,The bio pulse's wait from the cast to the main unit's shot; the engine's own default when absent. Until #1723 STA64 waited chargeDelay plus mainDelay.,,
+mapicon,yes,,,
+mapsize,yes,,,
+mapsprite,yes,,,
+markcolor,yes,,,
+markradius,yes,,,
+markshrink,yes,,,
+marktime,yes,,,
+maxasteroids,partial,Rock count is drawn; without the key the engine's own maximum applies (until #1725 STA64 used a smaller one of its own). Placement approximates the original.,,
+maxbiomatter,yes,,,
+maxcap,yes,,,
+maxcivilianskilled,yes,,,
+maxcrewgain,yes,,,
+maxcrewmemberskilled,yes,,,
+maxdilithium,yes,Armada II family freighter hold; Armada I reads maxScrap instead.,A1,A1:exe
+maxextratargets,yes,,,
+maxextraweapons,yes,,,
+maxforwardspeed,yes,,,
+maxhealth,yes,,,
+maxhits,yes,,,
+maximumcrew,yes,,,
+maximumdistance#d,parsed,Read into the audio settings; not applied to playback yet.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+maximumupgrades,yes,,,
+maxlatinum,yes,,,
+maxmetal,yes,,,
+maxofficermultiplier,yes,,,
+maxphotontorpedoes,yes,,,
+maxpitch,yes,,,
+maxpopulation,yes,,,
+maxquantumtorpedoes,yes,,,
+maxradius,yes,,,
+maxreversespeed,yes,,,A2:exe;FO3:exe;FO4:exe
+maxroll,yes,,,
+maxrotationspeed,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control (yaw only; STA64 does not tilt craft).,,
+maxscale,yes,,,
+maxscalefactor,yes,,,
+maxscrap,yes,Armada I freighter hold (the engine default when absent). No effect in the Armada II family.,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+maxshield,yes,,,
+maxshields,yes,,,
+maxshuttlecraft,yes,,,
+maxsize,yes,,,
+maxspecialenergy,yes,,,
+maxspeedfactor,yes,,,
+maxtargets,yes,,,
+menu,yes,,,
+menuname#,yes,,,
+menutitle,yes,,,
+metalconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+metalcost,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+metalcostcost,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+metalrecyclingfraction,yes,,,
+metaltransferrate,yes,,,
+minasteroids,partial,Rock count is drawn; without the key the engine's own minimum applies (until #1725 STA64 used a smaller one of its own). Placement approximates the original.,,
+miner,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,,
+minimalunits#,yes,,,
+minimumdistance#d,parsed,Read into the audio settings; not applied to playback yet.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+miningmultiplier,yes,,,
+miningrate,yes,,,
+miningratemodifier,yes,,,
+minradius,yes,,,
+missiledetonator,partial,An attack order closes to this weapon's range and fires it; the attack cursor is offered without a regular weapon. Not yet: no collision avoidance of the weapon's target. Armada I has no such key: ignored there.,A1,A1:exe
+mobile,partial,Read as a command-button source flag; when absent it is derived from the object's class.,,
+module#buttonrect,yes,,,
+module#buttonsprite,yes,,,
+module#buttontooltip,yes,,,
+module#group,yes,,,
+module#pseudotechnology,yes,,,
+module#requiredtechnology,yes,,,
+module#technologyentry,yes,,,
+module#type,yes,,,
+moduleconf,yes,,,
+movebelowcombatarea,yes,,,
+mpcolor#,yes,,,
+mstar.#,partial,As bstar.#: the medium layer (drawn with the background layer's sizes for now).,A1,A1:exe
+mstar.#.scale,partial,As bstar.#.scale.,A1,A1:exe
+mtypeallowed,yes,,,
+multiplayermusic,yes,,,
+multireqclass#,yes,,,
+multireqmax#,yes,,,
+multireqmin#,yes,,,
+mypilots,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+myscrap,no,Armada I reads it from the map ODF and drops it.,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+name,yes,,,
+nebulaid,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe
+needstarget,yes,,,
+needtarget,yes,,,
+nextrankclass,yes,,,
+nextrankxp,yes,,,
+nogeysermsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+normalbiomatter,yes,,,
+normalcrew,yes,,,
+normaldilithium,yes,,,
+normallatinum,yes,,,
+normalmetal,yes,,,
+normalsupply,yes,,,
+normaltritan,yes,,,
+northbuffer,yes,,,
+ntypeallowed,yes,,,
+numberofmodules,yes,,,
+numberofraces,yes,,,
+numberoftips,yes,,,
+numberofworkerbees,yes,,,
+numcities,yes,,,
+numdrones,yes,,,
+numsections,yes,,,
+objectname,yes,,,
+officercost,yes,,,
+officergain,yes,,,
+officericoncolor,yes,,,
+officerupgradeodf,yes,,,
+omegaturn,yes,,,
+omegatype,yes,,,
+one_in_n_chance_of_light_source,no,,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+onetimemode,yes,,,
+openscale,yes,,,
+opensound,yes,,,
+operationrange,yes,,,
+orbitingspeed,no,"Until #1725 STA64 turned the whole asteroid field at this value read as degrees per second. The original takes it as the strength of the forces between the rocks (and their starting speed), not as a field spin; that force model is not implemented yet, so the key moves nothing for now (interim).",,
+orbitrange,yes,,,
+orbittime,yes,,,
+ordname,yes,,,
+othermsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+otypeallowed,yes,,,
+overlaysod,yes,,,
+overrideceasefire,yes,,,
+overridesubsystem,yes,,,
+ownergainsxp,yes,,,
+packedmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+param,yes,,,
+parentmod,yes,,,
+particleframes,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+particletexture,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+partysize,yes,,,
+pathing_cost,yes,,,A2:exe;FO3:exe;FO4:exe
+pathleaddistance,yes,,,
+perceivedneutral,yes,,,
+percentage,yes,,,
+percentnebulawarn,parsed,Read into the unit's stats; no system uses it yet.,,
+percentreduction,yes,,,
+percenttradeprofit,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe
+phasecloak,yes,,,
+photontorpedocost,yes,,,
+photontorpedodisplaymode,yes,,,
+photontorpedoicon,yes,,,
+photontorpedoiconpos,yes,,,
+photontorpedolabel,yes,,,
+photontorpedorate,yes,,,
+photontorpedorechargemode,yes,,,
+photontorpedotooltip,yes,,,
+photontorpedovaluedisplaymode,yes,,,
+photontorpedoverbosetooltip,yes,,,
+physics,partial,Armada II and Fleet Operations: picks the flight control class (case-insensitive prefix smooth,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+physicsfile,yes,,,
+pilothold,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+pitchalphafractionatrest,no,"Has effect in Armada II and Fleet Operations: scales the pitch acceleration above impulse speed only, as turnAlphaFractionAtRest does the turn acceleration. Not read yet (no pitch).",,A1:exe;A2:exe;FO3:exe
+pitchomegafractionatrest,no,"Has effect in Armada II and Fleet Operations: scales the pitch rate above impulse speed only, as turnOmegaFractionAtRest does the turn rate. Not read yet (no pitch).",,A1:exe;A2:exe;FO3:exe
+pitchrotationspeed,yes,,,
+planet,partial,"Armada II family command palette flag (command source and target); off when absent. Crew losses and weapon targeting follow the planet class, not the flag. Armada I does not read it.",A1,A1:exe
+planetcrewaccumulationmodifier,parsed,"Read; no effect in any game (the race loader stores it and nothing reads it), so it stays unapplied.",A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+podhardpoints,yes,,,
+portshieldstrength,yes,,,
+possiblecaptainnames,yes,,,
+possiblecraftnames,yes,,,
+possiblecraftregistry,yes,,,
+preferredposition,yes,,,
+preferredselect,yes,,,
+preservestatus,yes,,,
+propspeed,no,,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+ptypeallowed,yes,,,
+pushbuilditem#,yes,,,
+quantumtorpedocost,yes,,,
+quantumtorpedodisplaymode,yes,,,
+quantumtorpedoicon,yes,,,
+quantumtorpedoiconpos,yes,,,
+quantumtorpedolabel,yes,,,
+quantumtorpedorate,yes,,,
+quantumtorpedorechargemode,yes,,,
+quantumtorpedotooltip,yes,,,
+quantumtorpedovaluedisplaymode,yes,,,
+quantumtorpedoverbosetooltip,yes,,,
+queueinstantdeduct,yes,,,
+race,yes,,,
+race#,yes,,,
+radius,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe
+radiusfactor,yes,,,
+radiusscale,yes,,,
+range,yes,,,
+rangefactor,yes,,,
+rangescan,yes,,,
+rankupbiomatter,yes,,,
+rankupcrew,yes,,,
+rankupdilithium,yes,,,
+rankuplatinum,yes,,,
+rankupmetal,yes,,,
+rate,yes,,,
+rays,partial,"The shockwave ring's rays; absent: the engine's default (read from the executable, static). Has effect on the repulsion wave too (Armada II, Fleet Operations), not implemented.",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+recrewrate,yes,,,
+recyclebiomatter,yes,,,
+recycledilithium,yes,,,
+recycledilithiumfraction,yes,,,
+recycleexchangerate,yes,,,
+recyclelatinum,yes,,,
+recyclemetal,yes,,,
+recyclemetalfraction,yes,,,
+recyclemsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+recycler,partial,"Armada II family command palette flag (command source); off when absent. The computer player's recycling, which needs it, is not implemented. Armada I does not read it.",A1,A1:exe
+recyclesinplace,yes,,,
+recycletime,yes,,,
+red_glow,yes,,,
+reflectbeam,yes,,,
+reflecthitownerratio,yes,,,
+reflectionratio,yes,,,
+reflectmissile,yes,,,
+regenmodifier,yes,,,
+regenvalue,yes,,,
+registertargethit,yes,,,
+regularweapondelay,parsed,Read into the weapon's data; no system uses it yet.,,
+reloadmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+repair_ship,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1,A1:exe
+repairanimation,yes,,,
+repairfacility,yes,,,
+repairhardpoint,yes,,,
+repairmodifier,yes,,,
+repairmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+repairrate,yes,,,
+repairred,yes,,,
+repairside,yes,,,
+repairsshields,yes,,,
+repairstrength,yes,,,
+repairvalue,yes,,,
+repairyellow,yes,,,
+replacement#class#,yes,,,
+replacement#class#position,yes,,,
+replacement#class#randomweight,yes,,,
+replacement#condition,yes,,,
+replacementcreationtype,yes,,,
+replacementevent,yes,,,
+replacementfindopenspot,yes,,,
+replacementignorefleetcap,yes,,,
+replacementinstantai,yes,,,
+replacementinstantcycle,yes,,,
+replacementinstantdelay,yes,,,
+replacementinstantderelict,yes,,,
+replacementinstantplayer,yes,,,
+replacementkeepname,yes,,,
+replacementkeepowner,yes,,,
+replacementmaintainorders,yes,,,
+replacementmode,yes,,,
+replacementregisterasnew,yes,,,
+replacementresetcrew,yes,,,
+replacementresetspecialenergy,yes,,,
+repulsionforce,yes,,,
+requiredofficers,yes,,,
+requiresterraform,no,No game reads it.,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+rescuemsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+research,yes,,,
+reserveitem#,yes,,,
+resource,yes,,,
+resourcescanhandle,yes,,,
+restrictfirearc,yes,,,
+resupplytargettype,yes,,,
+resupplyvalidtargets,yes,,,
+retractiontime,yes,,,
+rollofffactor,parsed,Read into the audio settings; not applied to playback yet.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+rollrate,no,Has effect on nanites in Armada II and Fleet Operations. Not read yet.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+rollrotationspeed,yes,,,
+rotation,no,"Has effect on ion storms, black holes and background planets in every game (spin); none on the utritium ball or wormhole. Not read yet.",,A1:exe;A2:exe;FO3:exe;FO4:exe
+rotationacceleration,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control (yaw only; STA64 does not tilt craft).,,
+rotationspeed,yes,"No effect on the latinum nebula (Roots reuses that slot for lifeTimer); planets, scrap and asteroid fields spin by it.",,A2:exe;FO3:exe;FO4:exe
+rotationstiffness,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control (yaw only; STA64 does not tilt craft).,,
+rtypeallowed,yes,,,
+samplerate,parsed,"Read into the audio settings; not applied to playback yet. No effect under Fleet Operations, whose sound system ignores it.",FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+sanecrewlossmethod,yes,,,
+saucerformation,yes,,,
+savefirecyclepoint,yes,,,
+scalecount,partial,"Until #1709 STA64 used the ODF count for the utritium field size everywhere. Armada II and Fleet Operations store it and never use it, so the engine's own count applies there now; Armada I still reads it.",A2;FO3;FO4;Roots,A2:exe;FO3:exe;FO4:exe;Roots:exe
+scaleeffectrange,yes,,,
+scalesize,no,,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+scalesod,yes,,,
+scalevalue,yes,,,
+scalingcount,no,Has effect on ion storms in Armada II and Fleet Operations (growth); none on the utritium ball. Not read yet.,,A1:exe;A2:exe;FO3:exe;FO4:exe
+scalingstepsize,no,Has effect on ion storms in Armada II and Fleet Operations (growth); none on the utritium ball. Not read yet.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+scorchtexture#,yes,,,
+scout,yes,,,
+scrapcost,yes,,,
+scraphold,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+scrapvalue,yes,,,
+screenshot,parsed,Read from the mod manifest into a typed value; nothing shows it yet.,,
+secondarybuilditem#,yes,,,
+seektime,yes,,,
+segments,no,Has effect: shapes the repulsion wave in Armada II and Fleet Operations. Not read yet.,,A2:exe;FO3:exe;FO4:exe
+selectattackmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+selectfollowmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+selectgomsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+selectmode,yes,,,
+selectothermsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+selectwaitmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+self_destruct,no,Has effect: a generic command-requirement flag in Armada II and Fleet Operations (no stock command uses it). Not read yet.,,A2:exe;FO3:exe;FO4:exe
+selfdestruct,yes,,,
+sensorscrewloss,yes,,,
+sensorshitpercent,yes,,,
+sensorshitpoints,yes,,,
+sensorsrepairtime,yes,,,
+sensorssparktime,parsed,Read into the unit's stats; no system uses it yet.,,
+sensorstargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own).",,
+settingsdirectory,parsed,Read from the mod manifest into a typed value; nothing applies it yet.,,
+shieldamount,yes,,,
+shieldcrewmodifier,yes,,,
+shielddamagemodifier,yes,,,
+shielddelay,yes,,,
+shieldduration,yes,,,
+shieldgeneratorcrewloss,yes,,,
+shieldgeneratorhitpercent,yes,,,
+shieldgeneratorhitpoints,yes,,,
+shieldgeneratorrepairtime,yes,,,
+shieldgeneratorsparktime,parsed,Read into the unit's stats; no system uses it yet.,,
+shieldgeneratortargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own).",,
+shieldhit,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe
+shieldhitcritical,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe
+shieldpad,yes,,,
+shieldprotection,yes,,,
+shieldrate,yes,,,
+shieldsreturned,yes,,,
+ship,partial,"Armada II family: opens the orders and formations menus, command source and target; off when absent. The game-setup build-time modifier it selects is not applied. Armada I does not read it.",,
+shipid,yes,,,
+shipisbuiltbyevolution,parsed,Read into the unit's stats; no system uses it yet.,,
+shipisbuiltbyships,parsed,Read into the unit's stats; no system uses it yet.,,
+shipnamecolor,yes,,,
+shipregistrycolor,yes,,,
+shiptype,yes,,,
+shockwave,yes,,,
+shockwavedelay,yes,"Delay before the shockwave ring; absent: zero (read from the executable, static).",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+shockwaveminimum,yes,"The smallest exploding object that makes a ring; absent: zero (read from the executable, static).",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+shotaccel,yes,,,
+shotcolor,no,,A2;FO3;FO4;Roots,A2:exe;FO3:exe;FO4:exe;Roots:exe
+shotcycleresettime,yes,,,
+shotdelay,yes,,,
+shotdelay#,yes,,,
+shotgeometry,yes,,,
+shotsound,no,,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+shotspeed,yes,,,
+show_movement_autonomy,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,A1,A1:exe
+show_sw_autonomy,yes,"Armada II family command palette flag (command source); when absent, on with at least one whole point of maxSpecialEnergy. Armada I does not read it.",A1,A1:exe
+showchoicedialog,yes,,,
+showinmultiselect,yes,,,
+showmethemoney_crew,yes,,,
+showmethemoney_dilithium,yes,,,
+showmethemoney_metal,yes,,,
+showrange,yes,,,
+shrinktime,yes,,,
+shuttlecraftcost,yes,,,
+shuttlecraftdisplaymode,yes,,,
+shuttlecrafticon,yes,,,
+shuttlecrafticonpos,yes,,,
+shuttlecraftlabel,yes,,,
+shuttlecraftrate,yes,,,
+shuttlecraftrechargemode,yes,,,
+shuttlecrafttooltip,yes,,,
+shuttlecraftvaluedisplaymode,yes,,,
+shuttlecraftverbosetooltip,yes,,,
+singleplayermusic,yes,,,
+slowpercent,yes,,,
+slowtohitmodifier,parsed,Read; hit rolls use only the impulse and stop modifiers.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+smokeblack,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+smokebrown,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+smokedelay,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+smokeframes,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+smokeinherit,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+smokelifespan,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+smokelifetime,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+smokepause,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+smokeradius,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+smokescale,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+smoketan,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+smoketexture,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+smokevariance,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+smokewhite,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+soundbuild,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+sounddeploy,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+soundsteer,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+soundthrust,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+soundturbo,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+soundundeploy,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+source,yes,,,
+sourcenot,yes,,,
+sourcetypeor,yes,,,
+southbuffer,yes,,,
+sp_pitchanglecoeff,yes,,,
+sp_pitchveloccoeff,yes,,,
+sp_velocanglecoeff,yes,,,
+spatial_object,yes,Armada II family command target flag (dest); empty space under the cursor counts as one; off when absent. Armada I does not read it.,A1,A1:exe
+speakonattack,no,,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+special,yes,,,
+specialenergycost,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+specialenergydelay,yes,,,
+specialenergydisplaymode,yes,Fleet Operations profiles: the info bar's special-energy text (percentage; now / max; or ready / empty / seconds until full). No effect in Armada I or stock Armada II (no reader in their executables): ignored on purpose there.,A1;A2,A1:exe;A2:exe
+specialenergydrainrate,yes,,,
+specialenergyiconcolor,yes,,,
+specialenergylossrate,yes,"The bio pulse drains the main unit from its shot on and ends when the energy is gone, with no time limit; the engine's own default when absent. Until #1723 STA64 drained from the cast, ended the pulse after a fixed time and used zero when absent.",,
+specialenergyrate,yes,,,
+specialvalue,yes,,,
+species_mine,yes,"Armada II family command palette flag (command source, used as an exclusion); off when absent. Armada I does not read it.",A1,A1:exe;A2:exe;FO3:exe;FO4:exe
+speedeffectrange,yes,,,
+speedfractioncarryinglatinum,yes,Armada II family freighters carrying latinum: speed cap interpolated by the load fraction (engine default when absent); the cap bounds warp too,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+speedmodifier,partial,"Applied to the chant and the speed boost in Armada II and Fleet Operations. Until #1709 the chant also applied it in Armada I, which never reads it, so it is ignored there. The original applies the chant value to hover-controlled craft only (not modelled yet).",,A1:exe;A2:exe;FO3:exe;FO4:exe
+sprayframes,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+spraylifetime,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+sprayradius,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+sprayscale,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+spraytexture,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+spreadspeed,no,,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+sprite,yes,,,
+spriteduration,yes,,,
+sta64_duration,yes,,,
+sta64_firearc#,yes,,,
+sta64_mapconfinement,yes,,,
+sta64_mapconfinementinitial,yes,,,
+sta64_mapconfinementinset,yes,,,
+sta64_mapconfinementrearm,yes,,,
+sta64_mapconfinementupperepsilon,yes,,,
+sta64_planetrole,yes,,,
+sta64_queuelimit,yes,,,
+sta64_shieldsasarmour,yes,,,
+sta64_workerbeestandoff,yes,,,
+stabletime,yes,,,
+standalone,yes,,,
+standardunits#,yes,,,
+standbytime,yes,,,
+starboardshieldstrength,yes,,,
+steamframes,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+steamlifetime,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+steamradius,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+steamscale,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+steamtexture,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+stepsize,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots 0 makes a craft with a stock cloaking device engage its cloak when built; not implemented yet.",A1;A2;FO3;FO4,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+stoptohitmodifier,yes,,,
+streambufferlength,parsed,"Read into the audio settings; not applied to playback yet. No effect under Fleet Operations, whose sound system ignores it.",FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+streambuffersections,parsed,Read into the audio settings; not applied to playback yet. No effect in Armada I (it uses another key) or under Fleet Operations.,A1;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+stypeallowed,yes,,,
+successchance,yes,,,
+supplyclasses,yes,,,
+switchtoattack,parsed,Read into the weapon's data; no system uses it yet.,,
+sy_rollanglecoeff,yes,,,
+sy_rollveloccoeff,yes,,,
+sy_yawanglecoeff,yes,,,
+sy_yawveloccoeff,yes,,,
+systemiconcriticalcolor,yes,,,
+systemicondestroyedcolor,yes,,,
+systemicondisabledcolor,yes,,,
+systemiconhealthycolor,yes,,,
+systemiconlowcolor,yes,,,
+targetalliedbuildings,yes,,,
+targetalliedcraft,yes,,,
+targetenemybuildings,yes,,,
+targetenemycraft,yes,,,
+targetenemyplanets,yes,,,
+targetenemyplanetsonly,yes,,,
+targetlocation,yes,,,
+targetloop,yes,,,
+targetrange,yes,,,
+targetself,yes,,,
+targetspeed,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+targetterrainonly,yes,,,
+texture,yes,"The shockwave ring's texture; absent: the engine's default (read from the executable, static).",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+texture#,yes,,,
+tier#builditem#,yes,,,
+timeatmaxsize,partial,"Until #1709 STA64 used the ODF value as the full-size hold everywhere. Armada II and Fleet Operations look it up under a name no ODF line can match, so the engine default hold applies there now. Armada I reads it (only with a space before the `=`; STA64 accepts both forms).",A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+timebetween,yes,,,
+timedelay,yes,Commando team ordnance: the team boards this many seconds after the hit (absent: at once). Armada I and the Armada II family alike.,,
+timer,yes,,,
+timeuntilclosure,yes,,,
+timeuntiltakeoff,yes,,,
+timewelding,yes,,,
+tip#,yes,,,
+tip#sprite,yes,,,
+tippositionx,partial,Loading screen layout; the value is clamped to the window.,,
+tippositiony,partial,Loading screen layout; the value is clamped to the window.,,
+tipspritesize,partial,Loading screen layout; the value is clamped to the window.,,
+tipspritex,partial,Loading screen layout; the value is clamped to the window.,,
+tipspritey,partial,Loading screen layout; the value is clamped to the window.,,
+tipwidth,partial,Loading screen layout; the value is clamped to the window.,,
+tohitimpulsemodifier,yes,,,A1:exe
+tohitslowmodifier,parsed,Read; hit rolls use only the impulse and stop modifiers.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+tohitstopmodifier,yes,,,
+tohitwarpmodifier,parsed,Read; hit rolls use only the impulse and stop modifiers.,,A2:exe;FO3:exe;FO4:exe;Roots:exe
+toocloseforwarp,yes,,,
+tooclosetoturn,yes,,,
+tooltip,yes,,,
+tooltipdelay,yes,,,
+tooslowtoturn,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control.,,A2:exe;FO3:exe;FO4:exe
+torpedoresupply,yes,,,
+torpedoresupplyrange,yes,,,
+track#,yes,,,
+trade_station,yes,Armada II family command palette flag (command source and target); off when absent. Armada I does not read it.,A1,A1:exe
+transferamount,yes,,,
+transferstats,yes,,,
+transfertime,yes,,,
+transparency,no,No effect in any game: the cloaked opacity is an engine constant.,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+transporter,yes,Armada II family: whether the player's palette offers the transport command; off when an original ODF leaves it out. Orders that arrive otherwise are taken without it. Armada I does not read it.,A1,A1:exe
+transportradius,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+transportsprite,parsed,Read into the race's boarding rules; nothing uses it yet.,,
+transporttoenemyonhard,parsed,Read into the race's boarding rules; nothing uses it yet.,,
+transporttofriendsonnoteasy,parsed,Read into the race's boarding rules; nothing uses it yet.,,
+traveltimefraction,yes,,,
+trickleamount,yes,,,
+trickleminingratefraction,yes,,,
+ttypeallowed,yes,,,
+turnalpha,yes,,,
+turnalphafractionatrest,yes,"Smooth physics: scales the turn acceleration by f + (1 - f) x speed / impulseSpeed above impulse speed (at warp); no effect at or below impulse speed, at rest included.",,
+turncontrolangle,yes,,,
+turncontrolsquared,yes,,,
+turnmodifier,no,"Until #1709 STA64 applied it as a turn-rate buff of the chant; no game reads it, so it is ignored.",A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+turnomega,yes,,,
+turnomegafractionatrest,yes,"Smooth physics: scales the turn rate by f + (1 - f) x speed / impulseSpeed above impulse speed (at warp); no effect at or below impulse speed, at rest included. The native model keeps its own reading.",,
+turnradius,yes,,,
+turret#,partial,Mounts are placed; only their presence is checked.,,
+turrethardpoint#,yes,,,
+turretpitchmax,yes,,,
+turretpitchmin,yes,,,
+turretpitchrate,yes,,,
+turretrestpitch,yes,,,
+turretrestyaw,yes,,,
+turretreturntorest,yes,,,
+turretyawmax,yes,,,
+turretyawmin,yes,,,
+turretyawrate,yes,,,
+unitname,yes,,,
+unsafecloakdistance,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots a nonzero value makes the stock cloaking device drop shields while cloaked and 0 keeps them up; not implemented yet.",A1;A2;FO3;FO4,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+upbuffer,no,"Has effect in Armada II, Fleet Operations 3.x and 4.0 (placement clearance); not read yet. No effect in Roots, which reuses its slot for shieldScale.",Roots,A1:exe;A2:exe;FO3:exe;FO4:exe
+updowninertia,yes,,,
+upgradelevel,yes,,,
+upgrademultiplier,yes,,,
+upgradepodmaximumtier,yes,,,
+upgradesystem,yes,,,
+useprimarytarget,yes,,,
+user#msg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+validtargets,yes,,,
+vanisheffect,yes,,,
+veloccoeffstill,yes,,,
+velocwhencoeffhalf,yes,,,
+verbose,yes,,,
+verbosetooltip,yes,,,
+verbosetooltipdelay,yes,,,
+version,yes,,,
+visiblerange,yes,,,
+vtypeallowed,yes,,,
+warpenable,yes,,,
+warpin,yes,,,
+warpinspeed,yes,,,
+warpspeed,yes,,,
+warptohitmodifier,parsed,Read; hit rolls use only the impulse and stop modifiers.,,A2:exe;FO3:exe;FO4:exe;Roots:exe
+wavearc,yes,,,A2:exe;FO3:exe;FO4:exe
+wavelength,no,Has effect: shapes the repulsion wave in Armada II and Fleet Operations. Not read yet.,,A2:exe;FO3:exe;FO4:exe
+wavespeed,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+weapon#,yes,,,
+weapon#iconpos,yes,,,
+weaponhardpoints#,yes,,,
+weaponiconcolor,yes,,,
+weaponiconcriticalcolor,yes,,,
+weaponicondestroyedcolor,yes,,,
+weaponicondisabledcolor,yes,,,
+weaponiconlowcolor,yes,,,
+weaponindexforships,partial,"Armada II engine: a freighter's Mine order on an enemy craft or station attacks it with the named weapon (zero-based), and the right-click and Mine button offer it. Armada I is not compared yet and ignores it.",,
+weaponmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+weaponred,yes,,,
+weaponscrewloss,yes,,,
+weaponshitpercent,yes,,,
+weaponshitpoints,yes,,,
+weaponsrepairtime,yes,,,
+weaponssparktime,parsed,Read into the unit's stats; no system uses it yet.,,
+weaponstargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own).",,
+weaponyellow,yes,,,
+website,yes,,,
+weldinganimspeed,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe
+weldingbeamsprite,yes,,,
+weldingbeamwidth,yes,,,
+westbuffer,yes,,,
+white,yes,,,
+workerbeehardpoints,yes,,,
+workerbeename,yes,,,
+wormhole,yes,,,
+wormholeid,yes,,,
+worthxp,yes,,,
+wpnname,yes,,,
+xplbuilding,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+xplevel,yes,,,
+xplground,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+xplvehicle,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+ztypeallowed,yes,,,
