@@ -17,7 +17,7 @@ ticks, the tick it comes to rest and where.
 5. Expect "swift" speed at tick 351 is above 0
 6. Expect "swift" speed at tick 352 is 0
 7. Expect "swift" z at tick 352 is 1498.0 within 0.01
-8. Expect "swift" x at tick 328 is 0 within 0.01
+8. Expect "swift" x at tick 352 is 0 within 0.01
 9. Wait up to 60 seconds until "heavy" speed is 0
 10. Expect "heavy" speed at tick 518 is above 0
 11. Expect "heavy" speed at tick 519 is 0
