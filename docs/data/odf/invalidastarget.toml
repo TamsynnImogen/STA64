@@ -7,3 +7,6 @@ purpose = "Ignored by default; ordered attackers fire only once"
 
 [support]
 status = "yes"
+note = "Fleet Operations hook key: automatic target selection skips the unit. No effect in Armada I or stock Armada II, whose own valid-as-target state is a mission-set mask, not an ODF key."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

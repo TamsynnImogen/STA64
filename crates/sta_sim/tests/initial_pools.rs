@@ -75,10 +75,11 @@ fn entity_initialization_preserves_partial_zero_and_directional_strengths() {
     }
 }
 
-fn classic(initial: i32) -> Arc<ContentDb> {
-    let text = format!("classLabel = \"craft\"\nmaxHealth = 150\ncurHealth = {initial}\n");
+/// Starting values below the maxima: only STA64's own profile reads them (no game does).
+fn partial_start(initial: i32) -> Arc<ContentDb> {
+    let text = format!("classLabel = \"craft\"\nmaxHealth = 150\ncurHealth = {initial}\nmaxShields = 150\ncurShields = 75\n");
     let (db, warnings) = sta_content::odf::load_with(
-        Profile::Sta2Classic,
+        Profile::Native,
         &Overrides::default(),
         &["partial".into()],
         &mut |_, _| Some(text.clone()),
@@ -89,8 +90,8 @@ fn classic(initial: i32) -> Arc<ContentDb> {
 }
 
 #[test]
-fn loaded_health_fallback_reaches_map_script_view_and_save_without_refilling() {
-    let db = classic(75);
+fn loaded_starting_values_reach_map_script_view_and_save_without_refilling() {
+    let db = partial_start(75);
     let game = setup(db.clone(), vec![object("partial")]);
     let mut sim = Sim::from_setup(&game);
     let first = sim.view().units[0].id;
@@ -123,7 +124,7 @@ fn loaded_health_fallback_reaches_map_script_view_and_save_without_refilling() {
     assert_eq!(restored.snapshot(), bytes);
     assert_eq!(restored.digest(), sim.digest());
     assert!(
-        Sim::from_snapshot(&bytes, Some(classic(74))).is_err(),
+        Sim::from_snapshot(&bytes, Some(partial_start(74))).is_err(),
         "changed starting rules must fail content admission"
     );
 }

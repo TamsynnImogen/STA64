@@ -12,6 +12,13 @@ definitions constructed in Rust. Existing maximum fields keep their meaning.
 The shared Entity::from_def path applies these values to map, starting-fleet,
 script and production spawns; presentation reads the resulting live pools.
 
+**Since the re-audit must-stops (#1763):** no game reads `curHealth` or
+`curShields` from an ODF (they are save-file labels; read from the executables
+and hooks, static), so only the Native profile reads starting values. The game
+profiles start every unit with full hull and shields, and Armada I reads no
+shield strength keys. The rest of this contract describes the Native rule and
+the A2/FO health fallback for an absent maximum.
+
 Read maxHealth as maximum hull and curHealth as starting hull. Accept singular
 maxShield/curShield as well as the existing plural maxShields/curShields.
 When both spellings exist, singular takes precedence for that value. Missing

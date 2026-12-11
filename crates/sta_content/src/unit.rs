@@ -6,10 +6,10 @@
 //! |---|---|
 //! | `class`, `race` | `classLabel`, `race` |
 //! | `model`, `scale` | `basename` (else the ODF's own name), `ScaleSOD` |
-//! | `hull`, `initial_hull` | `maxHealth`, optional `curHealth` (otherwise maximum) |
-//! | `shields`, `initial_shields` | `maxShield`/`maxShields`, `curShield`/`curShields`, `shieldRate` per second; A2/FO absent strength inherits health |
+//! | `hull`, `initial_hull` | `maxHealth`, optional `curHealth` (Native only; otherwise maximum) |
+//! | `shields`, `initial_shields` | `maxShield`/`maxShields` (not Armada I), `curShield`/`curShields` (Native only), `shieldRate` per second; A2/FO absent strength inherits health |
 //! | `crew`, `maximum_crew` | `crewCost` (starting/build amount), optional `maximumCrew` (otherwise `crewCost`) |
-//! | `transport` | `transporter`, `assault`, `boardingPartyStrength` (1.0), `disableShieldsOnTransport` (true), `weldingAnimSpeed`, `shieldDelay`, `eventTransport` (SIM-46 P0, typed only) |
+//! | `transport` | `transporter`, `assault`, `boardingPartyStrength` (1.0; not Armada I), `disableShieldsOnTransport` (true), `weldingAnimSpeed`, `shieldDelay`, `eventTransport` (SIM-46 P0, typed only) |
 //! | `facility`, `has_crew` | optional `facility`, `has_crew` flags for station recrewing; explicit false is preserved |
 //! | `sensor` | `rangeScan` |
 //! | `attack_power` | `attackPower` (absent: `None`) |
@@ -251,12 +251,18 @@ pub(crate) fn directional_shields(def: &mut UnitDef, odf: &Odf, file: &str, warn
 
 pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, combat: Option<&Odf>, profile: crate::Profile, a1_compat: bool, warnings: &mut Vec<Warning>) -> UnitDef {
     let file = format!("{}.odf", stem(name));
+    // Armada I rules, also under the Armada I compatibility feature.
+    let armada_one = profile == crate::Profile::Sta1Classic || a1_compat;
     let class = odf.class_label().unwrap_or("");
     let mut d = UnitDef::new(name.trim().trim_end_matches(".odf"), class);
     d.class = ClassLabel::new(class.trim());
     d.raw = std::sync::Arc::new(odf.clone());
     d.hidden = crate::lifecycle::hidden(odf);
-    d.invalid_as_target = crate::lifecycle::invalid_as_target(odf);
+    // Armada I and stock Armada II have no such key: only the Fleet Operations hooks read it
+    // (read from the executables and hooks, static). The stock engines' "valid as target" is a
+    // mission-set mask, not an ODF key.
+    d.invalid_as_target = (profile.has_fo_hook() || profile == crate::Profile::Native)
+        && crate::lifecycle::invalid_as_target(odf);
     d.life = crate::lifecycle::life_ticks(odf);
     d.a1_scout = odf.bool("scout") == Some(true);
     d.confinement = crate::confinement::from_odf(odf, &file, warnings);
@@ -350,15 +356,23 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         _ => Fixed::ONE,
     };
     d.hull = r.fixed("maxHealth");
-    d.initial_hull = odf.raw("curHealth").map(|_| r.fixed("curHealth"));
-    // Test presence, not value: an authored zero must never inherit health.
+    // No game reads a current hull or shield strength from an ODF: `curHealth` and `curShields` are
+    // labels of the save file, and a unit starts with full hull and shields (read from the
+    // executables and hooks, static). Only STA64's own profile reads them as starting values.
+    let starting_values = profile == crate::Profile::Native;
+    d.initial_hull = odf.raw("curHealth").filter(|_| starting_values).map(|_| r.fixed("curHealth"));
+    // Test presence, not value: an authored zero must never inherit health. Armada I has a single
+    // health pool and no shield strength keys (read from the executable, static); the Armada I
+    // compatibility feature keeps its profile's shield rules.
+    let single_pool = profile == crate::Profile::Sta1Classic;
     let shield_key = |singular, plural| {
-        if odf.raw(singular).is_some() { Some(singular) }
+        if single_pool { None }
+        else if odf.raw(singular).is_some() { Some(singular) }
         else if odf.raw(plural).is_some() { Some(plural) }
         else { None }
     };
     let max_key = shield_key("maxShield", "maxShields");
-    let current_key = shield_key("curShield", "curShields");
+    let current_key = shield_key("curShield", "curShields").filter(|_| starting_values);
     d.initial_shields = current_key.map(|key| r.fixed(key));
     let max_shields = match max_key {
         Some(key) => r.fixed(key),
@@ -375,7 +389,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     d.maximum_crew = odf.raw("maximumCrew").map(|_| r.fixed("maximumCrew"));
     // Command-palette relay flags: Armada I reads none of them (read from the executable, static),
     // so they stay absent there and recrew follows the class alone.
-    if profile != crate::Profile::Sta1Classic && !a1_compat {
+    if !armada_one {
         d.facility = r.flag("facility");
         d.has_crew = r.flag("has_crew");
     }
@@ -388,7 +402,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     d.transport = crate::def::TransportDef {
         transporter: r.flag("transporter"),
         assault: r.flag("assault").unwrap_or(false),
-        boarding_party_strength: r.num("boardingPartyStrength").map_or(Fixed::ONE, |v| Fixed::from_f64(v.max(0.0))),
+        // Armada I has no such key (read from the executable, static).
+        boarding_party_strength: if armada_one { Fixed::ONE } else {
+            r.num("boardingPartyStrength").map_or(Fixed::ONE, |v| Fixed::from_f64(v.max(0.0)))
+        },
         disable_shields_on_transport: r.flag("disableShieldsOnTransport").unwrap_or(true),
         welding_anim_speed: r.num("weldingAnimSpeed").map(|v| Fixed::from_f64(v.max(0.0))),
         shield_delay: r.num("shieldDelay").map(|v| Fixed::from_f64(v.max(0.0))),
@@ -402,7 +419,8 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         r.fixed("sensorsHitPoints"),
     ];
     d.casualty = crate::def::CasualtyDef {
-        shield_protection: r.odf.raw("shieldProtection").map(|_| r.fixed("shieldProtection")),
+        // Armada I has no such key (read from the executable, static).
+        shield_protection: r.odf.raw("shieldProtection").filter(|_| !single_pool).map(|_| r.fixed("shieldProtection")),
         system_hit_percent: [
             r.fixed("enginesHitPercent"),
             r.fixed("weaponsHitPercent"),
@@ -474,7 +492,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         Some(v) if v < 0.0 => None,
         v => Some(Fixed::from_f64(v.unwrap_or(0.0)).min(Fixed::from_int(1_000))),
     });
-    d.attack_modes_off = r.flag("combat") == Some(false);
+    // A command-palette relay flag of the Armada II family; Armada I has no such key (read from the
+    // executable, static).
+    d.attack_modes_off = !armada_one && r.flag("combat") == Some(false);
     d.repair.dilithium_recycling = fraction(&mut r, "dilithiumRecyclingFraction");
     d.repair.metal_recycling = fraction(&mut r, "metalRecyclingFraction");
     let amount_keys = ["recycleDilithium", "recycleLatinum", "recycleMetal", "recycleBiomatter"];
@@ -491,7 +511,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         let rate = r.fixed("recycleExchangeRate");
         d.repair.recycle_exchange_rate = (rate > Fixed::ZERO).then_some(rate);
     }
-    d.repair.recycle_time = odf.raw("recycleTime").map(|_| r.fixed("recycleTime").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
+    // Only the Fleet Operations hooks read it; Armada I and stock Armada II have no such key (read
+    // from the executables and hooks, static).
+    let reads_recycle_time = profile.has_fo_hook() || profile == crate::Profile::Native;
+    d.repair.recycle_time = odf.raw("recycleTime").filter(|_| reads_recycle_time).map(|_| r.fixed("recycleTime").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
     d.sensor = r.fixed("rangeScan");
     d.attack_power = odf.raw("attackPower").map(|_| r.fixed("attackPower").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
 
@@ -640,6 +663,11 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         });
     }
     d.stats = stats(odf, &file, warnings);
+    if armada_one {
+        // Armada II family keys with no string in Armada I (read from the executable, static).
+        d.stats.ship_type = None;
+        d.stats.add_to_planner = None;
+    }
     if !reads_push_build_items(profile, &d.class.0) {
         d.stats.push_build_items.clear();
     }
@@ -870,6 +898,43 @@ maxRotationSpeed = 0.5
         // The Armada I compatibility feature reads none of them either, under any profile.
         let compat = unit_def_for_profile("base", &station, None, None, crate::Profile::Sta2Classic, true, &mut Vec::new());
         assert_eq!((compat.facility, compat.has_crew), (None, None));
+    }
+
+    #[test]
+    fn fleet_operations_target_and_decommission_keys_have_no_effect_in_the_stock_games() {
+        use crate::Profile::*;
+        let ship = odf("classLabel = \"craft\"\ninvalidAsTarget = 1\nrecycleTime = 12\n");
+        for profile in crate::Profile::ALL {
+            let reads = matches!(profile, Fo3 | FleetOps4 | Fo4 | Native);
+            let d = unit_def_for_profile("ship", &ship, None, None, profile, false, &mut Vec::new());
+            assert_eq!(d.invalid_as_target, reads, "{profile:?}");
+            assert_eq!(d.repair.recycle_time, reads.then(|| Fixed::from_int(12)), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn armada_one_ignores_the_armada_two_craft_keys() {
+        use crate::Profile::*;
+        let ship = odf("classLabel = \"craft\"\nboardingPartyStrength = 3\nshieldProtection = 0.5\ncombat = 0\n\
+            shipType = \"Q\"\naddToPlanner = 0\n");
+        let read = |profile, compat| unit_def_for_profile("ship", &ship, None, None, profile, compat, &mut Vec::new());
+        for profile in crate::Profile::ALL {
+            let d = read(profile, false);
+            if profile == Sta1Classic {
+                assert_eq!(d.transport.boarding_party_strength, Fixed::ONE);
+                assert_eq!(d.casualty.shield_protection, None);
+                assert!(!d.attack_modes_off);
+                assert_eq!((d.stats.ship_type, d.stats.add_to_planner), (None, None));
+            } else {
+                assert_eq!(d.transport.boarding_party_strength, Fixed::from_int(3), "{profile:?}");
+                assert_eq!(d.casualty.shield_protection, Some(Fixed::from_f64(0.5)), "{profile:?}");
+                assert!(d.attack_modes_off, "{profile:?}");
+                assert_eq!((d.stats.ship_type.as_deref(), d.stats.add_to_planner), (Some("q"), Some(false)), "{profile:?}");
+            }
+        }
+        // The Armada I compatibility feature follows Armada I.
+        let compat = read(Sta2Classic, true);
+        assert_eq!((compat.transport.boarding_party_strength, compat.attack_modes_off), (Fixed::ONE, false));
     }
 
     #[test]

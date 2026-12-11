@@ -7,3 +7,6 @@ purpose = "Owner plays its animation when the weapon fires; only some weapon cla
 
 [support]
 status = "yes"
+note = "Armada II family: a shot plays the owner's animation once when set. No effect in Armada I, which has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

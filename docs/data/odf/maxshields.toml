@@ -7,3 +7,6 @@ purpose = "Shield hitpoints at construction (planets: cap once a shield upgrade 
 
 [support]
 status = "yes"
+note = "Shield strength in the Armada II family; absent, the hull maximum. No effect in Armada I, which has a single health pool and no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
