@@ -13,7 +13,7 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
-## PR #NNNN: mining and economy keys follow each game's rule
+## PR #1716: mining and economy keys follow each game's rule
 
 Evidence grade for every row: read from the executable, static (Armada I, stock Armada II, the
 three Fleet Operations hook builds, the Roots engine for the stop row). Not measured.

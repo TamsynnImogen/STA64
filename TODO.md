@@ -1968,7 +1968,7 @@ FO total: 396 of 474 key names in its `gui_*.cfg` files and hook reads are not m
 - [ ] `[A1 A2]` Advisor lines from other teams: the `Global` flag decides who hears an event; STA64's voice layer plays only the local player's own lines, so `Global` is parsed but has nothing to gate yet.
 - [ ] `[A1 A2]` `audio.odf`: apply `distanceFactor`, `dopplerFactor`, `rolloffFactor` and `minimumDistance3D` to positional sounds (only the maximum distance is applied).
 
-### Mining and economy keys (#NNNN, read from the executables and hooks, static)
+### Mining and economy keys (#1716, read from the executables and hooks, static)
 
 - [ ] `[A2 FO]` Computer-player freighter cap: the engines cap only computer-player freighters per resource by the `RTS_CFG.h` value `cfgFREIGHTERS_PER_MOON`, counting every team's live freighters on that resource; the FO hooks weight each by `freighterSize` (0: not counted). STA64's AI uses a fixed cap of its own miners. Left to the AI package (#916); `AIFreightersPerMoon` has no effect anywhere.
 - [ ] `[A2]` Trade button label: a command with `displayTrade` shows the exchange rate of dilithium or metal as a whole percentage number on its button (`isBuy`: the inverse rate); other resources show zero.
