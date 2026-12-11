@@ -1339,6 +1339,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // elsewhere), so content without it digests as before.
     if m.backward_accel > Fixed::ZERO {
         c.fixed("backward_accel", m.backward_accel);
+    }
     // The Armada II engine's control class and Borg keys: only where the class is not
     // smooth, so content without them digests as before.
     if m.control != crate::FlightControl::Smooth {
