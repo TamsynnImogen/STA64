@@ -269,6 +269,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     // was not compared: read from the hooks, static).
     if profile.has_fo_hook() {
         use crate::def::{FleetUnitPolicy, PromotionDef, RankDef};
+        let create_footprint = r.flag("createFootprint");
         d.fleet_policy = FleetUnitPolicy {
             ignore_interface: r.flag("ignoreInterface") == Some(true),
             ignored_target: r.flag("ignoredAsTarget") == Some(true),
@@ -278,8 +279,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
             // consumers swap too is not traced, so Fo4 does not read it yet.
             keep_research: profile != crate::Profile::Fo4 && r.flag("destroyMeWithResearchStation") == Some(false),
             lock_queue: r.flag("allowBuildQueuePop") == Some(false),
-            no_footprint: r.flag("createFootprint") == Some(false),
-            keep_footprint: r.flag("destroyFootprint") == Some(false),
+            no_footprint: create_footprint == Some(false),
+            // Only the presence of `destroyFootprint` counts: the footprint is then released only when
+            // `createFootprint = 1`, its own value is never read (read from the hooks, static).
+            keep_footprint: odf.raw("destroyFootprint").is_some() && create_footprint != Some(true),
             gift_allowed: r.flag("giveIsAllowed"),
         };
         d.overlay_model = r.text("overlaySod").filter(|model| !model.is_empty() && !model.eq_ignore_ascii_case("null"));
@@ -858,6 +861,19 @@ maxRotationSpeed = 0.5
             // Roots stores this key where Evolution keeps another; its consumer is not traced.
             assert_eq!(p.keep_research, matches!(profile, Fo3 | FleetOps4), "{profile:?}");
         }
+    }
+
+    #[test]
+    fn destroy_footprint_counts_by_presence_and_releases_only_with_create_footprint_set() {
+        let kept = |body: &str| {
+            let ship = odf(&format!("classLabel = \"starbase\"\n{body}"));
+            unit_def_for_profile("depot", &ship, None, None, crate::Profile::FleetOps4, false, &mut Vec::new()).fleet_policy.keep_footprint
+        };
+        assert!(!kept("destroyFootprint = 0\ncreateFootprint = 1\n"), "released");
+        assert!(kept("destroyFootprint = 1\n"), "create absent counts as 0: kept");
+        assert!(kept("destroyFootprint = 0\n"), "the value of destroyFootprint is never read");
+        assert!(!kept("createFootprint = 1\n"), "no destroyFootprint: the stock rule");
+        assert!(!kept(""), "no keys: the stock rule");
     }
 
     #[test]

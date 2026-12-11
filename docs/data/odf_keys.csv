@@ -354,7 +354,7 @@ countConstructions,0,0,1,0,bool,Whether queued builds count toward the cap,parse
 craft_max_speed_fraction,0,1,0,0,float,Fraction of maximum impulse speed allowed inside,yes,,
 craft_speed_coefficient,1,1,1,0,float,Controls how rapidly craft are slowed to the speed fraction,yes,,
 craft_speed_limit,1,1,1,0,float,Absolute speed cap inside; -1 means unlimited,yes,,
-createFootprint,x,x,1,0,bool,Stations only: whether a footprint is created,yes,,A1;A2
+createFootprint,x,x,1,0,bool,Stations only: whether a footprint is created,yes,Fleet Operations hooks: 0 builds without a footprint. On destruction of a unit whose ODF has destroyFootprint the footprint is released only when createFootprint = 1 (absent counts as 0).,A1;A2
 createObject,0,0,1,0,string,ODF of an object spawned when the explosion occurs,no,,
 creationLabel,0,1,1,0,string,Admiral's-log text key used when an object is commissioned,no,,
 creditsCost,0,0,0,1,int,Cost in the added credits pool; default 0,no,,
@@ -424,7 +424,7 @@ destroyedCrewCost,x,x,1,0,int,Crew deducted from owner's pool when craft is lost
 destroyedDilithiumCost,x,x,1,0,float,Dilithium deducted from owner's pool when craft is lost or captured,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
 destroyedLatinumCost,x,x,1,0,float,Latinum deducted from owner's pool when craft is lost or captured,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
 destroyedMetalCost,x,x,1,0,float,Metal deducted from owner's pool when craft is lost or captured,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2
-destroyFootprint,x,x,1,0,bool,Stations only: whether footprint is cleared on destruction,yes,,A1;A2
+destroyFootprint,x,x,1,0,bool,Stations only: whether footprint is cleared on destruction,yes,"Fleet Operations hooks: only its presence counts, its value is never read. Present: the footprint is kept on destruction unless createFootprint = 1.",A1;A2
 destroyMeWithResearchStation,x,x,1,0,bool,Whether a pod craft dies with its research station,yes,"Read by every Fleet Operations hook. Roots stores it where Evolution keeps preferredSelect; its consumer is not traced, so Roots does not read it yet.",A1;A2
 destructionProbability,x,x,1,0,float,"Chance that ordnance damage applies; without ordnance, chance of outright kill",yes,,A1;A2
 destructRadius,x,x,x,0,float,Radius of the explosion when the mine array is destroyed,no,,A1;A2;FO3;FO4;Roots

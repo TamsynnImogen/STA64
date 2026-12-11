@@ -176,7 +176,7 @@ countconstructions,parsed,Read into the tech-tree data; nothing applies it yet.,
 craft_max_speed_fraction,yes,,,
 craft_speed_coefficient,yes,,,
 craft_speed_limit,yes,,,
-createfootprint,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+createfootprint,yes,Fleet Operations hooks: 0 builds without a footprint. On destruction of a unit whose ODF has destroyFootprint the footprint is released only when createFootprint = 1 (absent counts as 0).,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 crewaccumulationrate,yes,,,
 crewaffectsweapondelay,yes,,,
 crewcost,yes,,,
@@ -224,7 +224,7 @@ destroyedcrewcost,partial,Fleet Operations: crew the owner loses when the unit i
 destroyeddilithiumcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2,A1:exe;A2:exe
 destroyedlatinumcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2,A1:exe;A2:exe
 destroyedmetalcost,partial,"Fleet Operations: the owner pays it when the unit is destroyed; a negative value refunds and a pool never goes below zero. Not yet: the unit cost modifier and computer-player handicap scaling (STA64 applies neither to build costs), capture and decommission (not established).",A1;A2,A1:exe;A2:exe
-destroyfootprint,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
+destroyfootprint,yes,"Fleet Operations hooks: only its presence counts, its value is never read. Present: the footprint is kept on destruction unless createFootprint = 1.",A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 destroymewithresearchstation,yes,"Read by every Fleet Operations hook. Roots stores it where Evolution keeps preferredSelect; its consumer is not traced, so Roots does not read it yet.",A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe
 destructionprobability,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 destructradius,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe

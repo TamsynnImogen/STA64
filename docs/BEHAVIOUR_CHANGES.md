@@ -31,6 +31,7 @@ executable). The 3.x award and promotion routine is derived, not compared.
 | FO special classes (sleeper agent, saboteur, ram, detector, repair weapon, terrain artillery), `unitorpedo`/`unibeam` effects, `cloakdetector` reveal | Fo3, Fo4 | not applied | applied by the FleetOps4 rule; Fo3 keeps the defaults of `extraWeaponTimerReset` and `boardingCrewSubtract` | every hook build has the classes; the 3.x hook lacks those two keys |
 | cannon muzzle choice (`cannonimp`, `HardpointShift`) | Fo3, Fo4 | stock muzzle | the FO muzzle choice | every hook build has the class and key |
 | numbered `shotDelay#` as the plain reload when `shotDelay` is absent | Sta1Classic, Sta2Classic | the first numbered delay | the plain key only (absent: STA64's default) | neither engine has numbered keys |
+| `destroyFootprint` and `createFootprint` on destruction | FleetOps4 (and Fo3, Fo4 with this PR) | footprint kept when `destroyFootprint = 0` | footprint kept whenever `destroyFootprint` is present, unless `createFootprint = 1`; the value of `destroyFootprint` is ignored | the hooks read only whether `destroyFootprint` is present and then release the footprint by `createFootprint` alone (read from the hooks, static; bug-compatible) |
 | replay format | every profile | format 25 recordings replayed | format 26; format 25 recordings are refused | allied gifts, the FO cloak and other rules now differ under Fo3 and Fo4 where the content digest may not move, so an older recording would desync |
 
 ## PR #1776: FO loading screen follows the Fleet Operations hook
