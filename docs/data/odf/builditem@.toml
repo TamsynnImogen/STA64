@@ -7,3 +7,5 @@ purpose = "Second-level map editor menu entries pointing to child config files"
 
 [support]
 status = "yes"
+note = "Each engine reads a fixed number of items from index 0 (Armada I fewer than stock Armada II; the Fleet Operations hooks more); later items are ignored in that profile. Native reads any."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
