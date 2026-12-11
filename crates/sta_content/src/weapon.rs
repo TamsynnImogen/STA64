@@ -55,6 +55,13 @@ pub fn mining_hardpoint(db: &crate::ContentDb, unit: &crate::UnitDef, slot: usiz
 
 /// Weapon classes that shoot down ordnance.
 const POINT_DEFENCE: &[&str] = &["ordnancedefenseweapon", "pointdefenselaser"];
+/// The stock engines' own cloaking device classes.
+const STOCK_CLOAK_CLASSES: &[&str] = &["cloakingdevice", "phasecloakdevice"];
+/// Every cloaking device class, the Fleet Operations hook's included.
+const CLOAK_CLASSES: &[&str] = &["cloakingdevice", "phasecloakdevice", "cloakingdeviceimp"];
+/// Seconds to engage and to disengage a cloak whose ODF sets no `effectTimer`: the engines'
+/// parameter default for the cloak classes (read from the executable, static).
+const CLOAK_EFFECT_TIMER_DEFAULT: f64 = 10.0;
 
 /// An arc ahead of the mount, `half` radians either side.
 pub(crate) fn fire_arc(half: f64) -> FireArc {
@@ -336,13 +343,26 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         }
     };
     d.fire_sound = r.text("fireSound");
-    d.effect_ticks = r.ticks("effectTimer");
-    d.energy_drain = r.fixed("energyDrainRate");
+    let cloak_class = CLOAK_CLASSES.contains(&own.as_str());
+    d.effect_ticks = match r.num("effectTimer") {
+        None if cloak_class => sta_core::seconds_to_ticks(CLOAK_EFFECT_TIMER_DEFAULT),
+        _ => r.ticks("effectTimer"),
+    };
+    // A plain cloaking device never reads `energyDrainRate`: only the phase cloak (and the Fleet
+    // Operations cloak, which derives from it) drains while cloaked (read from the executable, static).
+    d.energy_drain = if own == "cloakingdevice" { Fixed::ZERO } else { r.fixed("energyDrainRate") };
     d.energy_cost = r.fixed("specialEnergyCost");
     // `STA64_duration`: seconds the weapon stays active, for kinds whose ordnance
     // gives none (point defence). Overrides the ordnance's `lifespan`.
     let own_duration = r.num("STA64_duration").filter(|s| *s >= 0.0).map(sta_core::seconds_to_ticks);
-    d.disable_weapons = r.flag("disableWeapons").unwrap_or(true);
+    // `disableWeapons` is a nebula key in the stock engines: their cloaking devices never read it
+    // and always hold the craft's weapons (read from the executable, static). The Fleet Operations
+    // cloak (`cloakingdeviceimp`) reads it from its hook.
+    d.disable_weapons = if STOCK_CLOAK_CLASSES.contains(&own.as_str()) {
+        true
+    } else {
+        r.flag("disableWeapons").unwrap_or(true)
+    };
     d.preserve_status = profile == crate::Profile::FleetOps4 && r.flag("preserveStatus") == Some(true);
     if profile == crate::Profile::FleetOps4 {
         d.fleet_policy = crate::def::FleetWeaponPolicy {
@@ -868,9 +888,8 @@ fn a1_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
     s.reflect_missile = l.flag("reflectMissile").unwrap_or(false);
     s.reflect_beam = l.flag("reflectBeam").unwrap_or(false);
     s.detect_class = l.num("detectClass").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32);
-    if kind == A1SpecialKind::DetectCloak {
-        s.duration_ticks = ticks(&mut l, "detectTimer");
-    }
+    // `detectTimer` has no effect in any game: the engines copy and save it but never read it
+    // (read from the executable, static); the detector is passive.
     if let Some(ord) = ordnance {
         let mut o = Reader { odf: ord, file, warnings };
         s.flight_ticks = ticks(&mut o, "lifeSpan");

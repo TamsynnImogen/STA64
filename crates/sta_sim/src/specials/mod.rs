@@ -14,18 +14,28 @@
 //!   names a special by `slot`, counting the unit's specials in hardpoint
 //!   order; `Order::Cloak` engages or disengages the unit's cloak directly.
 //! - Cloak weapon keys: `effectTimer` (seconds to engage, and to disengage;
-//!   default 0), `energyDrainRate` (per second while engaging or cloaked),
-//!   `specialEnergyCost` (paid when ordered; the order is rejected without
-//!   it), `disableWeapons` (default 1: the unit cannot fire from engage to
-//!   the end of disengage; with 0 it can, and firing decloaks it).
-//!   `decloakOnHit` is ours, not in stock ODFs: 1 makes a hit decloak.
+//!   absent: the engines' default for the cloak classes, in `sta_content`), `energyDrainRate` (per second while
+//!   fully cloaked; the phase cloak and the Fleet Operations cloak only, a
+//!   plain `cloakingdevice` never drains), `specialEnergyCost` (paid once when
+//!   the engage is accepted; the order is rejected without it),
+//!   `disableWeapons` (Fleet Operations cloak only, default 1: the unit cannot
+//!   fire from engage to the end of disengage; with 0 it can). The stock
+//!   devices always hold the weapons (interim: the stock fire gates are
+//!   finer, see TODO.md). Firing never decloaks. `decloakOnHit` is ours, not
+//!   in stock ODFs: 1 makes a hit decloak.
 //!
 //! Cloak states: engaging (still visible, timer), cloaked
 //! (`UnitFlags::CLOAKED`, so `sensors.rs` hides it from every other team),
 //! disengaging (visible again, weapons still off until the timer ends).
 //! `SimEvent::CloakChanged { on: true }` comes when the unit becomes cloaked,
 //! `{ on: false }` when it stops being so (the start of disengaging). Running
-//! out of energy disengages. Cloaked units are not picked as targets by other
+//! out of energy disengages. Special energy does not refill in any cloak
+//! state. A toggle (`Order::Special`, the cloak button) is ignored while any
+//! cloak engages or disengages (the Fleet Operations device, too, acts on a
+//! trigger only while off or fully cloaked); a decloak order (`Order::Cloak`) is
+//! ignored while engaging in Armada I and II and finishes the engage and
+//! starts a full disengage in the Fleet Operations profiles (all read from
+//! the executable, static). Cloaked units are not picked as targets by other
 //! teams (`weapons.rs`).
 //!
 //! Weapons are blocked through `UnitFlags::WEAPONS_OFF`, which the bench's
@@ -108,7 +118,7 @@ fn per_tick(per_second: Fixed) -> Fixed {
 pub struct CloakDef {
     /// Ticks to engage, and to disengage.
     pub ticks: Tick,
-    /// Energy per tick while engaging or cloaked.
+    /// Energy per tick while fully cloaked.
     pub drain: Fixed,
     pub cost: Fixed,
     pub disable_weapons: bool,
@@ -442,9 +452,10 @@ impl Specials {
             true
         } else {
             match state {
-                Some(CloakState::Engaging(_)) => {
-                    // Never became visible to the sensors as cloaked: just stop.
-                    self.cloak.remove(id);
+                Some(CloakState::Engaging(_)) if on == Some(false) && decloak_aborts_engage(db.profile()) => {
+                    // The Fleet Operations hooks' decloak finishes the engage and decloaks at
+                    // once, so the full disengage time runs (read from a hook DLL, static).
+                    self.cloak.insert(id, CloakState::Disengaging(def.ticks));
                     true
                 }
                 Some(CloakState::Cloaked) => {
@@ -495,6 +506,8 @@ impl Specials {
                 continue;
             };
             match self.energy.get_mut(id) {
+                // No refill in any cloak state (read from the executable, static).
+                Some(_) if self.cloak.get(id).is_some() => {}
                 Some(v) => {
                     // Widen before adding: Fixed addition wraps before a cap
                     // can apply, including when a mission sets a full pool.
@@ -523,9 +536,8 @@ impl Specials {
                     set_flag(units, id, UnitFlags::WEAPONS_OFF, false);
                 }
             }
-            let draining = (state == CloakState::Cloaked
-                || !def.phased && matches!(state, CloakState::Engaging(_)))
-                && def.drain > Fixed::ZERO;
+            // Drains only while fully cloaked (read from the executable, static).
+            let draining = state == CloakState::Cloaked && def.drain > Fixed::ZERO;
             if draining && let Some(e) = self.energy.get_mut(id) {
                 *e = *e - def.drain;
                 if *e <= Fixed::ZERO {
@@ -583,38 +595,34 @@ impl Specials {
         }
     }
 
-    /// After combat: units that fired from a cloak that allows it, or were hit
-    /// while cloaked and decloak on hit, drop the cloak. Looks at `events[from..]`.
-    /// A craft in `enhanced` (as for [`Specials::step`]) keeps its cloak when it fires.
+    /// After combat: units hit while cloaked whose cloak decloaks on hit drop
+    /// the cloak. Looks at `events[from..]`. Firing never decloaks: no engine
+    /// or hook drops a cloak because its craft fired (read from the executable
+    /// and the hook DLLs, static).
     pub(crate) fn react(
         &mut self,
         units: &mut Entities,
         db: &ContentDb,
         events: &mut Vec<SimEvent>,
         from: usize,
-        enhanced: &[EntityId],
     ) {
         if self.cloak.is_empty() {
             return;
         }
-        let mut drop: Vec<EntityId> = Vec::new();
-        for ev in &events[from..] {
-            match *ev {
-                SimEvent::Fired { shooter, weapon, .. } if enhanced.binary_search(&shooter).is_err()
-                    && !db.weapon(weapon).is_some_and(|weapon| db.a1_cloaked_special(weapon)) => drop.push(shooter),
-                SimEvent::Hit { target, .. } => {
-                    let hit_decloaks = units
-                        .get(target)
-                        .and_then(|u| db.unit(u.def))
-                        .and_then(|d| cloak_def(db, d))
-                        .is_some_and(|d| d.decloak_on_hit);
-                    if hit_decloaks {
-                        drop.push(target);
-                    }
-                }
-                _ => {}
-            }
-        }
+        let drop: Vec<EntityId> = events[from..]
+            .iter()
+            .filter_map(|ev| match *ev {
+                SimEvent::Hit { target, .. } => Some(target),
+                _ => None,
+            })
+            .filter(|&target| {
+                units
+                    .get(target)
+                    .and_then(|u| db.unit(u.def))
+                    .and_then(|d| cloak_def(db, d))
+                    .is_some_and(|d| d.decloak_on_hit)
+            })
+            .collect();
         self.drop_cloaks(units, db, events, drop);
     }
 
@@ -666,6 +674,14 @@ impl crate::Sim {
                 || a1::researched_in_world(db, &self.units, crate::relations::Diplomacy::new(&self.players, &self.relations), unit, w)
         })
     }
+}
+
+/// Whether a decloak order finishes an engaging cloak and starts a full disengage. The Fleet
+/// Operations hooks replace the engine's decloak with one that does, for every device; Armada I
+/// and II decloak only a fully cloaked craft (read from the executable and hook DLLs, static).
+fn decloak_aborts_engage(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4)
 }
 
 fn set_flag(units: &mut Entities, id: EntityId, f: UnitFlags, on: bool) {

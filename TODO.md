@@ -1544,6 +1544,22 @@ Has effect, not implemented (the modding guide or the old key list called them d
 - [ ] `[A2 FO]` `defaultGreenAlert` also sets both autonomies to low at creation in the stock engine (read from the executable, static); STA64 sets only the alert. The FO 4.0 and Roots class overrides then apply on top.
 - [ ] `[FO4 Roots]` Bench: does the stock computer-player step (high special-weapon autonomy with auto special weapons) still overwrite a class's `defaultSpecialWeaponAutonomy` on computer craft (inferred from the call order)? STA64 applies the class value to every craft in those profiles, as it applies no computer-player overwrite there.
 
+### Follow-ups from the cloaking core (#1724, 2026-12-11; read from the executable and hook DLLs, static)
+- [ ] Cloak fire gates (combat, interim): the stock devices hold every weapon from engage to the end of disengage. The originals block regular fire only while fully cloaked, let weapons with `cloakEnable` fire from a full cloak without decloaking, open the gates for craft inside an allied cloak enhancer, and turn `weapon_cloak_fire` on for Armada I too (no enhancer there).
+- [ ] Attack order decloaks (combat): a fully cloaked craft with no enhancer and no `cloakEnable` weapon decloaks when ordered to attack a target.
+- [ ] Shields while cloaked (combat): shields read zero from the engage order to the end of disengage, do not regenerate, and come back at the recorded value after the craft's `shieldDelay`; the shields-down effect is suppressed while cloaked. Roots: only when `unsafeCloakDistance` is nonzero. FO cloak class: `disableShield` and `decloakShieldDelay` (generalise the `fleetops4` hold).
+- [ ] FO cloak class in `fo3` and `fo4`: parse the `cloakingdeviceimp` and `cloakingdevicecontrol` keys in every FO profile (`fo3` does not read the control's `initialCloak`); an engage request short of energy stays pending; recloak cooldown from `shotDelay`; `disableWeapons = 0` fires every weapon from the cloak.
+- [ ] FO cloak class toggle while engaging: the hook's device acts on a trigger only while off or fully cloaked (read from the hook DLLs, static), so STA64 rejects the cloak button while a `cloakingdeviceimp` engages. Whether the hook keeps the request pending and decloaks once the cloak completes is not established.
+- [ ] Decloaking craft are not valid targets for shooters whose own sensors do not see cloaked craft; mines ignore craft in any cloak state (STA64: only fully cloaked).
+- [ ] Roots probe `detectCloak`: a probe with it set reveals fully cloaked craft inside its sensor circle to its owner's team (probe sensor radius not measured).
+- [ ] Roots `avoidanceClass` exemption: craft with the Roots fire-from-cloak class fire regular weapons from a full cloak without decloaking.
+- [ ] Roots `stepSize`: zero makes a craft with a stock cloaking device engage its cloak when built (a normal engage). Roots cloaked opacity and no alert change on engage (presentation).
+- [ ] Nebula `disableCloak` decloaks only fully cloaked craft in the engines; STA64 also stops an engaging cloak.
+- [ ] Energy-out decloak timing: the engines request the decloak when the remaining energy is below one tick's drain; STA64 starts it when the energy reaches zero.
+- [ ] Cloak presentation: `eventCloakEngage` / `eventCloakDisengage` on the state change, `fireSound` / `offSound`, alert green to yellow on a human engage (stock devices, not Roots), the stock look (opacity ramp over `effectTimer` plus shimmer, the cloaked material, FO persistent shimmer, Armada I's shared ramp), the enhanced-cloak light.
+- [ ] AI cloaking (sta_ai): the `RTS_CFG.h` cloak percents by difficulty and the minimum move distance, follower and spotter cloaking, Roots AI changes.
+- [ ] Bench: whether an Armada II ship fires regular weapons while engaging or disengaging; shield value after decloak against `shieldDelay` (Armada I too); FO cloak class shield restore with `decloakShieldDelay = 0`.
+
 ## Backward compatibility gaps (Armada I, Armada II, Fleet Operations)
 
 What the original games read or do that STA64 does not yet, so original

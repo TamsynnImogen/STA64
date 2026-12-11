@@ -21,7 +21,25 @@ const AHEAD: (Fixed, Fixed) = (Fixed::ONE, Fixed::ZERO);
 
 /// Seats 1 and 3 are allies (team 1), seat 2 the enemy (team 2).
 fn world() -> (Sim, Arc<ContentDb>) {
-    let db = Arc::new(fixture::db());
+    world_with(Arc::new(fixture::db()))
+}
+
+/// The fixture content under `profile`.
+fn content_in(profile: sta_content::Profile) -> Arc<ContentDb> {
+    let fake = sta_content::fake::db();
+    let (units, weapons) = fixture::defs();
+    let (stock_units, stock_weapons) = fixture::stock_defs();
+    let mut b = sta_content::ContentDb::builder().profile(profile).features(fake.features().clone());
+    for w in fake.weapons().cloned().chain(weapons).chain(stock_weapons) {
+        b = b.weapon(w);
+    }
+    for u in fake.units().cloned().chain(units).chain(stock_units) {
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+fn world_with(db: Arc<ContentDb>) -> (Sim, Arc<ContentDb>) {
     let seat = |id: u8, team: u8| PlayerSetup {
         id: PlayerId(id),
         team: TeamId(team),
@@ -41,7 +59,15 @@ fn world() -> (Sim, Arc<ContentDb>) {
 /// A cloaker of `odf` for seat 1 at the origin facing +x, an enemy frigate
 /// of seat 2 `gap` ahead and an ally frigate of seat 3 behind. Beams reach 600.
 fn scene(odf: &str, gap: i32) -> (Sim, EntityId, EntityId, EntityId) {
-    let (mut sim, db) = world();
+    scene_with(world(), odf, gap)
+}
+
+/// [`scene`] on the fixture content under `profile`.
+fn scene_in(profile: sta_content::Profile, odf: &str, gap: i32) -> (Sim, EntityId, EntityId, EntityId) {
+    scene_with(world_with(content_in(profile)), odf, gap)
+}
+
+fn scene_with((mut sim, db): (Sim, Arc<ContentDb>), odf: &str, gap: i32) -> (Sim, EntityId, EntityId, EntityId) {
     let k = |n: &str| db.key(n).unwrap();
     let c = sim.spawn_def(k(odf), PlayerId(1), v(0, 0), AHEAD).unwrap();
     let e = sim
@@ -151,19 +177,50 @@ fn engage_takes_the_timer_then_hides_from_enemies_only() {
 }
 
 #[test]
-fn energy_is_paid_and_drains_while_cloaked() {
-    let (mut sim, c, _, _) = scene("fx_cloaker", 2000);
-    run(&mut sim, &[], 1);
-    assert_eq!(sim.specials.energy_of(c), Some(Fixed::from_int(600)));
-    run(&mut sim, &[cloak(1, c, true)], 1);
-    // Paid 50 at the order, then one tick of drain (0.5) and regeneration (0.2).
-    let want = 550.0 - 0.5 + 0.2;
-    let got = sim.specials.energy_of(c).unwrap().to_f32();
-    assert!((got - want).abs() < 0.01, "{got}");
-    // Net loss per tick while cloaked is 0.3.
-    run(&mut sim, &[], 99);
-    let got = sim.specials.energy_of(c).unwrap().to_f32();
-    assert!((got - (want - 99.0 * 0.3)).abs() < 0.05, "{got}");
+fn energy_is_paid_once_and_drains_only_while_fully_cloaked() {
+    for profile in sta_content::Profile::ALL {
+        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker", 2000);
+        run(&mut sim, &[], 1);
+        assert_eq!(sim.specials.energy_of(c), Some(Fixed::from_int(600)));
+        // Paid 50 at the order; no drain and no refill while engaging (30 ticks).
+        run(&mut sim, &[cloak(1, c, true)], 30);
+        assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}");
+        assert_eq!(sim.specials.energy_of(c), Some(Fixed::from_int(550)), "{profile:?}");
+        // Then 0.5 a tick while cloaked, with no refill.
+        run(&mut sim, &[], 100);
+        let got = sim.specials.energy_of(c).unwrap().to_f32();
+        assert!((got - 500.0).abs() < 0.05, "{profile:?}: {got}");
+    }
+}
+
+#[test]
+fn a_phase_cloak_drains_only_while_fully_cloaked_and_a_plain_one_never() {
+    for profile in sta_content::Profile::ALL {
+        for (odf, cloaked_loss) in [("fx_cloaker_phase", 100.0), ("fx_cloaker_plain", 0.0)] {
+            let (mut sim, c, _, _) = scene_in(profile, odf, 2000);
+            run(&mut sim, &[cloak(1, c, true)], 30);
+            assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?} {odf}");
+            assert_eq!(sim.specials.energy_of(c), Some(Fixed::from_int(550)), "{profile:?} {odf}: engaging drains nothing");
+            run(&mut sim, &[], 200);
+            let got = sim.specials.energy_of(c).unwrap().to_f32();
+            assert!((got - (550.0 - cloaked_loss)).abs() < 0.05, "{profile:?} {odf}: {got}");
+        }
+    }
+}
+
+#[test]
+fn special_energy_does_not_refill_in_any_cloak_state() {
+    for profile in sta_content::Profile::ALL {
+        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker_plain", 2000);
+        run(&mut sim, &[cloak(1, c, true)], 40);
+        run(&mut sim, &[cloak(1, c, false)], 29);
+        assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Disengaging(_))), "{profile:?}");
+        assert_eq!(sim.specials.energy_of(c), Some(Fixed::from_int(550)), "{profile:?}");
+        // Refills again once the disengage ends (6/s = 0.2 a tick).
+        run(&mut sim, &[], 11);
+        assert!(sim.specials.cloak_state(c).is_none(), "{profile:?}");
+        assert!(sim.specials.energy_of(c).unwrap() > Fixed::from_int(550), "{profile:?}");
+    }
 }
 
 #[test]
@@ -225,21 +282,51 @@ fn bench_weapons_off_survives_a_cloak_cycle() {
 }
 
 #[test]
-fn cancelling_an_engage_never_shows_a_cloak() {
-    let (mut sim, c, _, _) = scene("fx_cloaker", 2000);
-    let mut ev = run(&mut sim, &[cloak(1, c, true)], 10);
-    ev.extend(run(&mut sim, &[cloak(1, c, false)], 60));
-    assert!(cloak_events(&ev).is_empty());
-    assert!(sim.specials.cloak_state(c).is_none());
-    assert!(!sim.unit(c).unwrap().flags.contains(UnitFlags::WEAPONS_OFF));
+fn a_decloak_order_while_engaging_is_ignored_in_armada_and_runs_a_full_disengage_in_fleet_ops() {
+    use sta_content::Profile;
+    for profile in Profile::ALL {
+        let fleet_ops = matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4);
+        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker_plain", 2000);
+        let mut ev = run(&mut sim, &[cloak(1, c, true)], 10);
+        let out = sim.step(&[cloak(1, c, false)]);
+        let rejected = out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. }));
+        assert_eq!(rejected, !fleet_ops, "{profile:?}");
+        if fleet_ops {
+            // Never shown cloaked; the full disengage time runs (30 ticks, this one included).
+            assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Disengaging(29)), "{profile:?}");
+            ev.extend(run(&mut sim, &[], 29));
+            assert!(sim.specials.cloak_state(c).is_none(), "{profile:?}");
+            assert!(!sim.unit(c).unwrap().flags.contains(UnitFlags::WEAPONS_OFF), "{profile:?}");
+        } else {
+            ev.extend(run(&mut sim, &[], 19));
+            assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}: the engage goes on");
+        }
+        assert!(!cloak_events(&ev).contains(&(1, false)), "{profile:?}");
+    }
+}
+
+#[test]
+fn the_cloak_button_is_ignored_while_a_stock_device_engages_or_disengages() {
+    for profile in sta_content::Profile::ALL {
+        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker_plain", 2000);
+        run(&mut sim, &[special(1, c, 0)], 10);
+        let out = sim.step(&[special(1, c, 0)]);
+        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
+        assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Engaging(_))), "{profile:?}");
+        run(&mut sim, &[], 30);
+        run(&mut sim, &[special(1, c, 0)], 5);
+        let out = sim.step(&[special(1, c, 0)]);
+        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}: no re-cloak while disengaging");
+        assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Disengaging(_))), "{profile:?}");
+    }
 }
 
 #[test]
 fn running_out_of_energy_decloaks() {
     let (mut sim, c, _, _) = scene("fx_cloaker_frail", 2000);
-    // 100 - 10 = 90 left, 1 a tick: cloaked at step 30, dry at step 90.
+    // 100 - 10 = 90 left, 1 a tick once cloaked: cloaked at step 30, dry at step 120.
     let ev = run(&mut sim, &[cloak(1, c, true)], 150);
-    assert_eq!(cloak_events(&ev), [(30, true), (90, false)]);
+    assert_eq!(cloak_events(&ev), [(30, true), (120, false)]);
     assert_eq!(sim.specials.energy_of(c), Some(Fixed::ZERO));
     // Dry, no regeneration: the next order is refused.
     let out = sim.step(&[cloak(1, c, true)]);
@@ -248,6 +335,20 @@ fn running_out_of_energy_decloaks() {
             .iter()
             .any(|e| matches!(e, SimEvent::Rejected { .. }))
     );
+}
+
+#[test]
+fn the_cloak_button_is_ignored_while_a_fleet_ops_cloak_engages() {
+    for profile in sta_content::Profile::ALL {
+        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker", 2000);
+        run(&mut sim, &[special(1, c, 0)], 10);
+        let out = sim.step(&[special(1, c, 0)]);
+        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
+        assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Engaging(_))), "{profile:?}");
+        let ev = run(&mut sim, &[], 30);
+        assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}: the engage goes on");
+        assert!(!cloak_events(&ev).contains(&(1, false)), "{profile:?}");
+    }
 }
 
 #[test]
@@ -267,7 +368,7 @@ fn a_hit_decloaks_only_when_the_data_says_so() {
         assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked));
         let db = sim.content().unwrap().clone();
         let mut events = vec![hit(c)];
-        sim.specials.react(&mut sim.units, &db, &mut events, 0, &[]);
+        sim.specials.react(&mut sim.units, &db, &mut events, 0);
         assert_eq!(
             sim.unit(c).unwrap().flags.contains(UnitFlags::CLOAKED),
             !decloaks,
@@ -282,23 +383,22 @@ fn a_hit_decloaks_only_when_the_data_says_so() {
 }
 
 #[test]
-fn a_unit_that_fires_from_its_cloak_is_revealed() {
-    // Enemy out of the cloaker's reach at first; the loud cloaker is
-    // cloaked, then the enemy closes in and the cloaker fires on its order.
-    let (mut sim, c, e, _) = scene("fx_cloaker_loud", 3000);
-    run(&mut sim, &[cloak(1, c, true)], 2);
-    assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked));
-    assert!(!sees(&sim.view(), 2, c));
-    // Move the enemy next to it by an edit-free route: teleport in the test.
-    sim.units.get_mut(e).unwrap().pos = v(300, 0);
-    let ev = run(&mut sim, &[], 2);
-    // The ally-team cloaker fires (enemy is visible to it), which decloaks it.
-    assert!(!fired_by(&ev, c).is_empty(), "{ev:?}");
-    assert!(
-        cloak_events(&ev).contains(&(1, false)) || cloak_events(&ev).contains(&(2, false)),
-        "{ev:?}"
-    );
-    assert!(!sim.unit(c).unwrap().flags.contains(UnitFlags::CLOAKED));
+fn firing_from_a_cloak_never_decloaks() {
+    for profile in sta_content::Profile::ALL {
+        // Enemy out of the cloaker's reach at first; the loud cloaker (weapons left on) is
+        // cloaked, then the enemy closes in and the cloaker fires on its own.
+        let (mut sim, c, e, _) = scene_in(profile, "fx_cloaker_loud", 3000);
+        run(&mut sim, &[cloak(1, c, true)], 2);
+        assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}");
+        sim.units.get_mut(e).unwrap().pos = v(300, 0);
+        let ev = run(&mut sim, &[], 2);
+        // Armada I's fire gate holds regular weapons from a full cloak (combat, not this module).
+        let fires = profile != sta_content::Profile::Sta1Classic;
+        assert_eq!(!fired_by(&ev, c).is_empty(), fires, "{profile:?}: {ev:?}");
+        assert!(cloak_events(&ev).is_empty(), "{profile:?}: {ev:?}");
+        assert!(sim.unit(c).unwrap().flags.contains(UnitFlags::CLOAKED), "{profile:?}");
+        assert!(!sees(&sim.view(), 2, c), "{profile:?}");
+    }
 }
 
 #[test]

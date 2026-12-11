@@ -343,7 +343,7 @@ computerShipConstructionComplete#,x,x,x,0,string,,no,,A1;A2;FO
 computerUnderAttack#,x,x,x,0,string,,no,,A1;A2;FO
 computerWeaponsOffline#,x,x,x,0,string,,no,,A1;A2;FO
 concurrentChilds,0,0,1,0,int,Maximum number of units this weapon may have alive at once,yes,,
-ConstantlyCloaked,0,1,0,0,int,,no,,
+ConstantlyCloaked,x,x,x,0,int,,no,No game reads it.,A1;A2;FO
 constructionchunks,0,0,0,0,,,yes,,
 constructionVoice,x,x,1,0,enum,Selects the hardcoded construction begin/complete/cancel event set,no,,A1;A2
 constructItem#,0,0,0,1,string;array,Station build list entry using constructor placement,no,,
@@ -429,10 +429,10 @@ destroyMeWithResearchStation,0,0,1,0,bool,Whether a pod craft dies with its rese
 destructionProbability,0,0,1,0,float,"Chance that ordnance damage applies; without ordnance, chance of outright kill",yes,,
 destructRadius,x,x,x,0,float,Radius of the explosion when the mine array is destroyed,no,,A1;A2;FO
 detectClass,1,1,1,0,int,"Detection class value, must be 3",yes,,
-detectCloak,x,x,1,0,float,Probe torpedo cloak-detection value; no effect in the stock engines,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. Roots copies it into the probe scanner, which likely has an effect (not confirmed).",A1;A2;FO3;FO4
+detectCloak,x,x,1,0,float,Probe torpedo cloak-detection value; no effect in the stock engines,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots a probe with it set reveals fully cloaked craft inside the probe's sensor circle to its owner; not implemented yet.",A1;A2;FO3;FO4
 detectRadius,1,1,1,0,float,Distance from the mine within which it detects and chases foes,yes,,
 detectRange,0,1,0,0,float,Distance within which the mine array detects and chases foes,no,,
-detectTimer,1,x,x,0,float,Intended reveal delay for cloaked hostiles; no effect in stock,partial,Read in Armada I only; no effect in Armada II and Fleet Operations.,A2;FO
+detectTimer,x,x,x,0,float,Intended reveal delay for cloaked hostiles; no effect in stock,no,No effect in any game: the engines copy and save it but never read it.,A1;A2;FO
 dialogWinRect,0,1,1,0,rect,Position and size of the log's dialog window,no,,
 diedMsg,x,x,x,0,string,,no,,A1;A2;FO
 dilithiumCollectedData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
@@ -479,7 +479,7 @@ disableShieldsTime,0,0,1,0,float;multirow,Seconds the target shields subsystem s
 disableTime,1,1,1,0,float,Seconds the chosen weapon stays disabled,yes,,
 disableTimer,1,1,1,0,float,"Unknown stock key, purpose not known; may be non-functional",no,,
 disableWeapon,0,1,1,0,int,Index of the owner's weapon slot that this ordnance disables,yes,,
-disableWeapons,1,1,1,0,bool,"If false, weapons stay enabled while cloaked",yes,,
+disableWeapons,1,1,1,0,bool,"If false, weapons stay enabled while cloaked",yes,"A nebula key in every game, and the Fleet Operations cloak's weapon switch; the stock cloaking devices do not read it.",
 disableWeaponsPercent,0,0,1,0,float;multirow,Chance the hit disables the target weapons subsystem,yes,,
 disableWeaponsTime,0,0,1,0,float;multirow,Seconds the target weapons subsystem stays disabled,yes,,
 disbandTime,0,1,0,0,float,Seconds allowed to gather before fusion is cancelled,no,,
@@ -528,7 +528,7 @@ economyHeaderRect,0,1,1,0,rect,Score tab: economy column header area,no,,
 effectDuration,0,x,x,0,float,How long the link sprite between owner and target stays visible,no,,A2;FO
 effectRadius,1,1,1,0,int,"Radius of the area effect, independent of the model size",yes,,
 effectTexture,x,x,x,0,string;sprite,Sprite for the effect,no,,A1;A2;FO
-effectTimer,1,1,1,0,float,Cloak cooldown/cycle duration in seconds,yes,,
+effectTimer,1,1,1,0,float,Cloak cooldown/cycle duration in seconds,yes,Cloak classes: absent means the engines' default (not 0).,
 Email,0,0,1,0,string,"Author e-mail, stored but not used by the game",parsed,"A Fleet Operations mod-manifest field, not an ODF key. Read from the manifest into a typed value; nothing shows it yet.",
 emissive#warp,0,0,0,0,,,yes,,
 emissiveImpulse,0,0,0,1,string,Emissive map for impulse subsystem,no,,
@@ -544,7 +544,7 @@ emissiveXShields,0,0,0,1,string;array,Indexed emissive map for shields,no,,
 emissiveXWarp,0,0,0,1,string;array,"Indexed emissive map for warp, material X",no,,
 emissiveXWeapons,0,0,0,1,string;array,Indexed emissive map for weapons,no,,
 empty,1,1,1,0,rgb;array,Entry with no description given in the TeamColor configuration,yes,,
-energyDrainRate,1,1,1,0,float,Special energy drained per second while active,yes,,
+energyDrainRate,1,1,1,0,float,Special energy drained per second while active,yes,"Phase cloak and Fleet Operations cloak, while fully cloaked; the plain cloaking device does not read it.",
 enginemesh#,0,0,0,0,,,yes,,
 enginemesh#explosion,0,0,0,0,,,yes,,
 engineMeshX,0,0,0,1,string,Numbered SOD node (1-64) hidden when the engines subsystem is destroyed,no,,
@@ -555,15 +555,15 @@ enginesHitpoints,1,1,1,0,float,Subsystem hitpoints; 0 means the craft lacks this
 enginesRepairTime,1,1,1,0,float,Seconds to repair one hitpoint of this subsystem,yes,,
 enginessparktime,0,0,0,0,,,parsed,Read into the unit's stats; no system uses it yet.,
 enginesTargetHardpoints,1,1,1,0,string;array,Model hardpoints where fire aimed at the engines lands,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own).",
-enhancedCloakTime,0,0,1,0,int,,no,,
+enhancedCloakTime,x,x,x,0,int,,no,No game reads it.,A1;A2;FO
 entity,1,0,0,0,3 numbers,,no,,
 etypeallowed,0,0,1,0,int,,yes,,
 eventAcknowledge,1,1,1,0,event,Event on autonomy change or special-weapon order,yes,"Unit voice on build, mine, search-and-destroy, autonomy and colonize orders (and, interim, special-weapon orders).",
 eventAttack,1,1,1,0,event,Event on attack order,yes,Unit voice on attack orders; absent means silent.,
 eventCancel,x,1,0,0,string,Event played when fusion is cancelled,no,,A1
 eventCancelBuild,x,x,0,0,event,Event when construction is halted,no,Read by the engines but never played in Armada I or II. Fleet Operations is not settled.,A1;A2
-eventCloakDisengage,1,1,1,0,event,Event when cloak is dropped,no,,
-eventCloakEngage,1,1,1,0,event,Event when cloak is engaged,no,,
+eventCloakDisengage,1,1,1,0,event,Event when cloak is dropped,no,"Said when decloaking starts, in every game; not played yet.",
+eventCloakEngage,1,1,1,0,event,Event when cloak is engaged,no,"Said when a cloak engage is accepted, in every game; not played yet.",
 eventdecommission,x,x,x,0,string,,no,No game reads it; a decommission order always plays the fixed decommission line.,A1;A2;FO
 eventFire,x,1,1,0,event,Event played when the weapon is triggered,no,,A1
 eventGreenAlert,1,1,1,0,event,"Event on green alert, overriding the built-in label",yes,Unit voice on green alert; absent: the fixed alert line (not under Fleet Operations 3.x).,
@@ -1606,7 +1606,7 @@ steamLifetime,x,x,x,0,float,,no,,A1;A2;FO
 steamRadius,x,x,x,0,float,,no,,A1;A2;FO
 steamScale,x,x,x,0,float,,no,,A1;A2;FO
 steamTexture,x,x,x,0,string,,no,,A1;A2;FO
-stepSize,1,1,1,0,float,Radian step of the cloak fade animation; superseded by FO effects,no,,
+stepSize,x,x,1,0,float,Radian step of the cloak fade animation; superseded by FO effects,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots 0 makes a craft with a stock cloaking device engage its cloak when built; not implemented yet.",A1;A2;FO3;FO4
 stopToHitModifier,1,1,1,0,float,Hit-chance adjustment applied when the owner is stationary,yes,,
 streamBufferLength,1,1,x,0,float,Length of the streaming buffer in seconds,parsed,"Read into the audio settings; not applied to playback yet. No effect under Fleet Operations, whose sound system ignores it.",FO
 streamBufferSections,x,1,x,0,int,Number of sections the stream buffer is split into,parsed,Read into the audio settings; not applied to playback yet. No effect in Armada I (it uses another key) or under Fleet Operations.,A1;FO
@@ -1753,7 +1753,7 @@ transferAmount,0,1,0,0,int,Colonists added to the planet per hit,yes,,
 transferExtraWeapons,0,0,1,0,bool,"If false, extra weapons added by a replacement are not carried to the next replacement",no,,
 transferStats,0,0,1,0,bool,Replacement inherits shield/hull ratios and crew level of the parent,yes,,
 transferTime,0,1,0,0,float,Time over which the colonist transfer completes; shorter beam life sends fewer per shot,yes,,
-transparency,1,1,1,0,float,Opacity fraction of the owner while cloaked,no,,
+transparency,x,x,x,0,float,Opacity fraction of the owner while cloaked,no,No effect in any game: the cloaked opacity is an engine constant.,A1;A2;FO
 TRANSPORTER,x,1,1,0,bool,Commands-config relay: Transporter command availability (description absent in the guide),yes,Armada II family: whether the player's palette offers the transport command; off when an original ODF leaves it out. Orders that arrive otherwise are taken without it. Armada I does not read it.,A1
 transportRadius,x,x,x,0,float,"Unknown stock key, purpose not known; may be non-functional",no,,A1;A2;FO
 transportSprite,0,1,1,0,sprite,Texture used for the faction animated transport effect,parsed,Read into the race's boarding rules; nothing uses it yet.,
@@ -1793,7 +1793,7 @@ unitedfederationraceicon,0,0,1,0,string,,no,,
 unitedfederationraceiconh,0,0,1,0,string,,no,,
 unitName,1,1,1,0,string,"Display name used in tooltips, unit list and map editor",yes,,
 unlocked,0,0,0,1,bool,Whether a custom campaign or mission can be started; default unlocked,no,,
-unsafeCloakDistance,x,x,x,0,float,Required distance from hostiles before cloaking; reported non-functional,no,,A1;A2;FO
+unsafeCloakDistance,x,x,1,0,float,Required distance from hostiles before cloaking; reported non-functional,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots a nonzero value makes the stock cloaking device drop shields while cloaked and 0 keeps them up; not implemented yet.",A1;A2;FO3;FO4
 upBuffer,0,?,0,0,float,Placement clearance buffer above the object,no,"Has effect in Armada II, Fleet Operations 3.x and 4.0 (placement clearance); not read yet. No effect in Roots, which reuses its slot for shieldScale.",Roots
 upDownInertia,1,1,0,0,float,Hover physics: inertia of vertical motion causing skid,yes,,
 upgradeLevel,0,1,1,1,int,Upgrade tier; only 2 or 3 are supported and missing value crashes,yes,,

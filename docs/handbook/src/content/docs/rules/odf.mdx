@@ -25,6 +25,9 @@ sources:
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/orders/missile_detonator.rs
   - crates/sta_sim/src/specials/a2_channel.rs
+
+  - crates/sta_sim/src/specials/mod.rs
+  - crates/sta_content/src/weapon.rs
   - crates/sta64/src/render/turrets.rs
   - docs/data/odf_support.csv
 adr:
@@ -246,6 +249,42 @@ weapon1 = "mymod_miningbeam"
 weapon2 = "mymod_drainbeam"
 weaponIndexForShips = 1
 ```
+
+### Cloaking devices
+
+A cloak is a weapon whose class is `cloakingdevice`, `phasecloakdevice` or the
+Fleet Operations `cloakingdeviceimp`. In every profile:
+
+- `effectTimer` is the time to engage and, again, to disengage. Left out, it
+  takes the engines' own default, not zero.
+- `specialEnergyCost` is paid once, when the engage is accepted; without enough
+  special energy the order does nothing. Special energy does not refill while
+  the ship engages, is cloaked or disengages.
+- `energyDrainRate` drains special energy per second only while fully cloaked,
+  and only on a `phasecloakdevice` or a `cloakingdeviceimp`. A plain
+  `cloakingdevice` ignores it. When the energy runs out, the ship decloaks.
+- `disableWeapons` is read by `cloakingdeviceimp` only. The two stock device
+  classes ignore it (in the stock engines it is a nebula key) and hold the
+  ship's weapons from the engage to the end of the disengage. For now this
+  holds `cloakEnable` specials too, except in `sta1classic`; the original
+  games let those fire from a full cloak.
+- Firing never decloaks a ship.
+- The cloak button is ignored while any cloak is still engaging or
+  disengaging. A decloak order from a mission script is ignored while engaging
+  in `sta1classic`, `sta2classic` and `native`; in the Fleet Operations
+  profiles it lets the engage finish and starts a full disengage at once.
+
+```ini
+// mymod_cloak.odf: a phase cloak that drains while cloaked
+classLabel = "phasecloakdevice"
+effectTimer = 2
+specialEnergyCost = 80
+energyDrainRate = 5
+```
+
+`transparency`, `stepSize` and `unsafeCloakDistance` change nothing in Armada I,
+Armada II or Fleet Operations 3.x and 4.0. Roots gives the last two a meaning
+of its own that STA64 does not implement yet.
 
 ## Reference
 

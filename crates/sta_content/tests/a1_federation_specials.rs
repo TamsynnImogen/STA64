@@ -166,7 +166,8 @@ fn launch_only_forms_and_energy_precedence() {
             payload(&detect).detect_class,
             payload(&detect).duration_ticks
         ),
-        (K::DetectCloak, 3, ticks(10.0))
+        (K::DetectCloak, 3, 0),
+        "detectTimer has no effect: not read"
     );
     let pd = load(
         Profile::Sta1Classic,

@@ -166,6 +166,7 @@ computershipconstructioncomplete#,no,,A1;A2;FO
 computerunderattack#,no,,A1;A2;FO
 computerweaponsoffline#,no,,A1;A2;FO
 concurrentchilds,yes,
+constantlycloaked,no,No game reads it.,A1;A2;FO
 constructionchunks,yes,
 constructionvoice,no,,A1;A2
 conversionrate,yes,
@@ -224,9 +225,9 @@ destroymewithresearchstation,yes,
 destructionprobability,yes,
 destructradius,no,,A1;A2;FO
 detectclass,yes,
-detectcloak,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. Roots copies it into the probe scanner, which likely has an effect (not confirmed).",A1;A2;FO3;FO4
+detectcloak,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots a probe with it set reveals fully cloaked craft inside the probe's sensor circle to its owner; not implemented yet.",A1;A2;FO3;FO4
 detectradius,yes,
-detecttimer,partial,Read in Armada I only; no effect in Armada II and Fleet Operations.,A2;FO
+detecttimer,no,No effect in any game: the engines copy and save it but never read it.,A1;A2;FO
 diedmsg,no,,A1;A2;FO
 dilithiumconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1
 dilithiumcost,yes,
@@ -250,7 +251,7 @@ disableshieldspercent,yes,
 disableshieldstime,yes,
 disabletime,yes,
 disableweapon,yes,
-disableweapons,yes,
+disableweapons,yes,"A nebula key in every game, and the Fleet Operations cloak's weapon switch; the stock cloaking devices do not read it."
 disableweaponspercent,yes,
 disableweaponstime,yes,
 displaykey,yes,
@@ -284,12 +285,12 @@ eastbuffer,yes,
 effectduration,no,,A2;FO
 effectradius,yes,
 effecttexture,no,,A1;A2;FO
-effecttimer,yes,
+effecttimer,yes,Cloak classes: absent means the engines' default (not 0).
 email,parsed,"A Fleet Operations mod-manifest field, not an ODF key. Read from the manifest into a typed value; nothing shows it yet."
 emissive#warp,yes,
 emissivewarp,yes,
 empty,yes,
-energydrainrate,yes,
+energydrainrate,yes,"Phase cloak and Fleet Operations cloak, while fully cloaked; the plain cloaking device does not read it."
 enginemesh#,yes,
 enginemesh#explosion,yes,
 enginescrewloss,yes,
@@ -298,11 +299,14 @@ engineshitpoints,yes,
 enginesrepairtime,yes,
 enginessparktime,parsed,Read into the unit's stats; no system uses it yet.
 enginestargethardpoints,partial,"Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
+enhancedcloaktime,no,No game reads it.,A1;A2;FO
 etypeallowed,yes,
 eventacknowledge,yes,"Unit voice on build, mine, search-and-destroy, autonomy and colonize orders (and, interim, special-weapon orders)."
 eventattack,yes,Unit voice on attack orders; absent means silent.
 eventcancel,no,,A1
 eventcancelbuild,no,Read by the engines but never played in Armada I or II. Fleet Operations is not settled.,A1;A2
+eventcloakdisengage,no,"Said when decloaking starts, in every game; not played yet."
+eventcloakengage,no,"Said when a cloak engage is accepted, in every game; not played yet."
 eventdecommission,no,No game reads it; a decommission order always plays the fixed decommission line.,A1;A2;FO
 eventfire,no,,A1
 eventgreenalert,yes,Unit voice on green alert; absent: the fixed alert line (not under Fleet Operations 3.x).
@@ -946,6 +950,7 @@ steamlifetime,no,,A1;A2;FO
 steamradius,no,,A1;A2;FO
 steamscale,no,,A1;A2;FO
 steamtexture,no,,A1;A2;FO
+stepsize,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots 0 makes a craft with a stock cloaking device engage its cloak when built; not implemented yet.",A1;A2;FO3;FO4
 stoptohitmodifier,yes,
 streambufferlength,parsed,"Read into the audio settings; not applied to playback yet. No effect under Fleet Operations, whose sound system ignores it.",FO
 streambuffersections,parsed,Read into the audio settings; not applied to playback yet. No effect in Armada I (it uses another key) or under Fleet Operations.,A1;FO
@@ -1008,6 +1013,7 @@ trade_station,yes,Armada II family command palette flag (command source and targ
 transferamount,yes,
 transferstats,yes,
 transfertime,yes,
+transparency,no,No effect in any game: the cloaked opacity is an engine constant.,A1;A2;FO
 transporter,yes,Armada II family: whether the player's palette offers the transport command; off when an original ODF leaves it out. Orders that arrive otherwise are taken without it. Armada I does not read it.,A1
 transportradius,no,,A1;A2;FO
 transportsprite,parsed,Read into the race's boarding rules; nothing uses it yet.
@@ -1037,7 +1043,7 @@ turretyawmax,yes,
 turretyawmin,yes,
 turretyawrate,yes,
 unitname,yes,
-unsafecloakdistance,no,,A1;A2;FO
+unsafecloakdistance,no,"No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots a nonzero value makes the stock cloaking device drop shields while cloaked and 0 keeps them up; not implemented yet.",A1;A2;FO3;FO4
 upbuffer,no,"Has effect in Armada II, Fleet Operations 3.x and 4.0 (placement clearance); not read yet. No effect in Roots, which reuses its slot for shieldScale.",Roots
 updowninertia,yes,
 upgradelevel,yes,
