@@ -500,16 +500,16 @@ lifetimer,yes,,,
 lightcolor,partial,Used as the fallback colour of a weapon without an authored recipe.,,A1:exe;A2:exe;FO3:exe
 lightfalloffrange,yes,,,
 lightfalloffstart,yes,,,
-loadbarcolorend,yes,,,
-loadbarcolorstart,yes,,,
-loadbarheight,partial,Loading screen layout; the value is clamped to the window.,,
-loadbarinvert,yes,,,
-loadbarpositionx,partial,Loading screen layout; the value is clamped to the window.,,
-loadbarpositiony,partial,Loading screen layout; the value is clamped to the window.,,
-loadbartransparencyend,yes,,,
-loadbartransparencystart,yes,,,
-loadbarvertical,yes,,,
-loadbarwidth,partial,Loading screen layout; the value is clamped to the window.,,
+loadbarcolorend,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
+loadbarcolorstart,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
+loadbarheight,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
+loadbarinvert,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
+loadbarpositionx,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
+loadbarpositiony,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
+loadbartransparencyend,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
+loadbartransparencystart,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
+loadbarvertical,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
+loadbarwidth,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
 logodecal#color,yes,,,
 logodecal#colourkey,yes,,,
 logodecal#flipu,yes,,,
@@ -1007,12 +1007,12 @@ timeuntiltakeoff,yes,,,
 timewelding,yes,,,
 tip#,yes,,,
 tip#sprite,yes,,,
-tippositionx,partial,Loading screen layout; the value is clamped to the window.,,
-tippositiony,partial,Loading screen layout; the value is clamped to the window.,,
-tipspritesize,partial,Loading screen layout; the value is clamped to the window.,,
-tipspritex,partial,Loading screen layout; the value is clamped to the window.,,
-tipspritey,partial,Loading screen layout; the value is clamped to the window.,,
-tipwidth,partial,Loading screen layout; the value is clamped to the window.,,
+tippositionx,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
+tippositiony,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
+tipspritesize,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
+tipspritex,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
+tipspritey,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
+tipwidth,yes,,A1;A2,FO3:exe;FO4:exe;Roots:exe
 tohitimpulsemodifier,yes,,,A1:exe
 tohitslowmodifier,parsed,Read; hit rolls use only the impulse and stop modifiers.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 tohitstopmodifier,yes,,,

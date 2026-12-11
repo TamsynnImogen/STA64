@@ -17,14 +17,17 @@ import StatusBadge from '../../../components/StatusBadge.astro';
 <StatusBadge status="partial" />
 
 On the stock look, STA64 draws the loading screen from the files the mounted game
-and mod provide, not from its own theme. When the content has no such file (the
-other profiles, mods that do not ship one) the screen is unchanged.
+and mod provide, not from its own theme. Only the Fleet Operations profiles (Fo3,
+FleetOps4, Fo4) read the loading-screen ODF, as the Fleet Operations hook does. Under the
+Armada I and Armada II profiles, and where the content has no such file, the screen is
+unchanged, even if a mod mounts a copy.
 
 ## What you can change
 
 | You want to | How | Status |
 |---|---|---|
 | Move, resize or recolour the progress bar | the content's loading-screen ODF: bar colour at the start and the end of the load, opacity at both ends, size and position as fractions of the window, a vertical and an inverted flag | works |
+| Leave a key out | the hook's own default applies per key; an absent colour is black, and an absent end colour does not copy the start colour | works |
 | Give the screen tips | the same ODF: a count, and per tip a string key and a sprite name; the text comes from the game's string table, the sprite from the sprite files | works |
 | Choose how long the full bar stays up | the load delay in the content's art config, in milliseconds, held in real time | works |
 | Replace the picture | the logo model and its textures, drawn in a 4:3 box centred on black | partial |
@@ -34,6 +37,12 @@ The ODF is found like any other: a mod's copy replaces the one below it as a who
 and may include its own name to override single keys (ADR 0004 D11). Which tip
 shows is chosen at random each load. A tip whose string key is not in the string
 table shows the key text as written, so a tip may also be plain words.
+
+Values are not limited to the window: a bar wider than the window runs past its edge,
+as in the hook. A vertical bar swaps the axes the way the hook does: its x position
+scales with the window height, its y position and its thickness with the window width,
+and it grows downward. An inverted bar starts at the far end and grows back, with a
+negative thickness (a horizontal one extends upward from its y).
 
 The file, key and sprite names are the ones the original engine opens, so copy
 them from a mod that already has a loading screen. They are deliberately not

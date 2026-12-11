@@ -694,6 +694,7 @@ fn show_screen(
     mut screen_sky: ResMut<ScreenSky>,
     deployment: Option<Res<super::deployment::Deployment>>,
     (profile, strings, mut stock): (Option<Res<UiProfile>>, Option<Res<Strings>>, ResMut<StockLoadScreen>),
+    window: Option<Single<&Window, With<PrimaryWindow>>>,
 ) {
     let briefing = deployment.as_ref().filter(|d| d.show_briefing());
     if (deployment.is_some() && briefing.is_none())
@@ -710,7 +711,9 @@ fn show_screen(
         && let Some(v) = vfs.as_deref()
     {
         let seed = stock.next_seed();
-        stock.plan = StockPlan::build(&v.0, profile.as_deref().is_some_and(|p| p.is_stock()), seed);
+        let stock_look = profile.as_deref().is_some_and(|p| p.is_stock());
+        // The profile is read only for a stock look; it decides which engine's rules the file has.
+        stock.plan = stock_look.then(|| StockPlan::build(&v.0, true, sta_content::Profile::detect(&v.0), seed)).flatten();
     }
     let plan = if briefing.is_none() { stock.plan.clone() } else { None };
     let mut logo = Vec::new();
@@ -768,7 +771,7 @@ fn show_screen(
             spawn_backdrop(p, t);
         }
         if let Some(plan) = &plan {
-            spawn_stock_chrome(p, t, plan, tip, progress.fraction());
+            spawn_stock_chrome(p, plan, tip, progress.fraction(), window_px(window.as_deref().map(|w| &**w)));
             return;
         }
         if let Some(deployment) = briefing {
@@ -803,7 +806,12 @@ fn spawn_stock_picture(p: &mut ChildSpawnerCommands, logo: &[([f32; 4], Handle<I
 }
 
 /// The stock look's bar and tip, placed in fractions of the window.
-fn spawn_stock_chrome(p: &mut ChildSpawnerCommands, t: &Theme, plan: &StockPlan, tip: Option<(String, Option<String>)>, fraction: f32) {
+/// The window's size in pixels; a 16:9 stand-in where there is no window (a headless run).
+fn window_px(window: Option<&Window>) -> [f32; 2] {
+    window.map_or([16.0, 9.0], |w| [w.width().max(1.0), w.height().max(1.0)])
+}
+
+fn spawn_stock_chrome(p: &mut ChildSpawnerCommands, plan: &StockPlan, tip: Option<(String, Option<String>)>, fraction: f32, window: [f32; 2]) {
     let pct = |v: f32| Val::Percent(v * 100.0);
     if let Some((words, sprite)) = tip {
         let l = &plan.cfg.tip_layout;
@@ -825,7 +833,7 @@ fn spawn_stock_chrome(p: &mut ChildSpawnerCommands, t: &Theme, plan: &StockPlan,
         }
     }
     let bar = &plan.cfg.bar;
-    p.spawn((StockBarFill, stock_fill_node(bar.fill_rect(fraction)), BackgroundColor(bar.color_at(fraction, t.fill)), Pickable::IGNORE));
+    p.spawn((StockBarFill, stock_fill_node(bar.fill_rect(fraction, window)), BackgroundColor(bar.color_at(fraction)), Pickable::IGNORE));
 }
 
 fn stock_fill_node([x, y, w, h]: [f32; 4]) -> Node {
@@ -851,16 +859,16 @@ fn fit_stock_box(window: Option<Single<&Window, With<PrimaryWindow>>>, mut boxes
 
 /// The stock bar's fill and colour follow the progress.
 fn update_stock_bar(
-    progress: Res<LoadProgress>, stock: Res<StockLoadScreen>, theme: Res<Theme>,
+    progress: Res<LoadProgress>, stock: Res<StockLoadScreen>, window: Option<Single<&Window, With<PrimaryWindow>>>,
     mut fill: Query<(&mut Node, &mut BackgroundColor), With<StockBarFill>>,
 ) {
     let Some(plan) = &stock.plan else { return };
     for (mut node, mut color) in &mut fill {
-        let want = stock_fill_node(plan.cfg.bar.fill_rect(progress.fraction()));
+        let want = stock_fill_node(plan.cfg.bar.fill_rect(progress.fraction(), window_px(window.as_deref().map(|w| &**w))));
         if (node.left, node.top, node.width, node.height) != (want.left, want.top, want.width, want.height) {
             (node.left, node.top, node.width, node.height) = (want.left, want.top, want.width, want.height);
         }
-        color.0 = plan.cfg.bar.color_at(progress.fraction(), theme.fill);
+        color.0 = plan.cfg.bar.color_at(progress.fraction());
     }
 }
 
@@ -1267,12 +1275,22 @@ mod tests {
     }
 
     fn stock_app(files: &[(&str, &str)], profile: UiProfile) -> (App, std::path::PathBuf) {
-        let (root, vfs) = loading_stock::tests::mount(files, &[]);
+        stock_app_as(files, profile, FO_INFO.1)
+    }
+
+    /// As [`stock_app`], with the mount's `info.ini` text given (the content profile).
+    fn stock_app_as(files: &[(&str, &str)], profile: UiProfile, info: &str) -> (App, std::path::PathBuf) {
+        let mut all = files.to_vec();
+        all.push((FO_INFO.0, info));
+        let (root, vfs) = loading_stock::tests::mount(&all, &[]);
         let mut app = app();
         app.insert_resource(Mounted(vfs)).insert_resource(profile);
         app.update(); // the strings table is read from the mount
         (app, root)
     }
+
+    /// Marks a mount as Fleet Operations 3.x content (the profile the ODF's reader belongs to).
+    const FO_INFO: (&str, &str) = ("info.ini", "[Mod]\nProfile=fo3\n");
 
     const STOCK_ODF: &str = "[LoadScreen]\nloadbarColorStart = \"0.4 0.2 0.0\"\nloadbarColorEnd = \"0.4 0.2 0.0\"\nloadbarPositionX = 0.1\nloadbarPositionY = 0.9\nloadbarWidth = 0.8\nloadbarHeight = 0.04\nnumberOfTips = 1\ntip0 = \"INVENTED_TIP\"\ntip0Sprite = \"invented_sprite\"\n";
 
@@ -1286,7 +1304,10 @@ mod tests {
         assert_eq!(count::<RingDot>(&mut app), 0);
         let (node, color) = app.world_mut().query_filtered::<(&Node, &BackgroundColor), With<StockBarFill>>().single(app.world()).unwrap();
         // A quarter of the load, 0.8 of the window wide: 20 percent.
-        assert_eq!((node.left, node.top, node.height), (Val::Percent(10.0), Val::Percent(90.0), Val::Percent(4.0)));
+        let pct = |v: Val| match v { Val::Percent(p) => p, other => panic!("{other:?}") };
+        for (got, want) in [(node.left, 10.0), (node.top, 90.0), (node.height, 4.0)] {
+            assert!((pct(got) - want).abs() < 1e-3, "{got:?} != {want}");
+        }
         assert!(matches!(node.width, Val::Percent(w) if (w - 20.0).abs() < 1e-3), "{:?}", node.width);
         assert_eq!(color.0, Color::srgba(0.4, 0.2, 0.0, 1.0));
         let texts: Vec<String> = app.world_mut().query::<&SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
@@ -1319,6 +1340,19 @@ mod tests {
             let t = gone_at.unwrap_or_else(|| panic!("never went at {fps} fps"));
             assert!((0.5 - 1.0 / fps..=0.5 + 3.0 / fps).contains(&t), "{fps} fps: gone after {t}s");
             assert!(app.world().resource::<StockLoadScreen>().plan.is_none(), "the next load picks again");
+            std::fs::remove_dir_all(root).ok();
+        }
+    }
+
+    /// The file is the Fleet Operations hook's: a stock look on Armada content ignores a mounted copy.
+    #[test]
+    fn an_armada_profile_ignores_a_mounted_loading_screen_file() {
+        for info in ["[Mod]\nProfile=sta2\n", "[Mod]\nProfile=sta1\n"] {
+            let (mut app, root) = stock_app_as(&[("odf/system/loadscreen.odf", STOCK_ODF)], UiProfile::Armada2, info);
+            app.world_mut().write_message(LoadReport::counts(LoadStage::Assets, 1, 2));
+            app.update();
+            assert_eq!(count::<StockBarFill>(&mut app), 0, "{info}");
+            assert_eq!(count::<LoadingBar>(&mut app), 1, "{info}: the screen's own bar");
             std::fs::remove_dir_all(root).ok();
         }
     }
