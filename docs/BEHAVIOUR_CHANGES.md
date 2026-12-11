@@ -13,7 +13,7 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
-## PR #TBD: Admiral's Log scoring and opening follow the Armada II engine
+## PR #1746: Admiral's Log scoring and opening follow the Armada II engine
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the Fleet Operations
 engines and hooks leave the routines unchanged). Native and Armada I have no log.
