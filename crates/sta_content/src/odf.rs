@@ -375,7 +375,8 @@ fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader:
     // An absent `radiusFactor` or `rate` takes the engine's value (read from the executable, static).
     let present = |reader: &mut Reader<'_>, key: &str| reader.num(key).map(|v| Fixed::from_f64(v.max(0.0)));
     let (radius_factor, rate) = crate::explosion::blast_defaults(present(&mut reader, "radiusFactor"), present(&mut reader, "rate"));
-    let blast = crate::SelfDestructBlast { damage: reader.fixed("damageBase"), radius_factor, rate };
+    let variance = reader.fixed("damageVariance").max(Fixed::ZERO);
+    let blast = crate::SelfDestructBlast { damage: reader.fixed("damageBase"), radius_factor, rate, variance };
     (blast.damage > Fixed::ZERO && blast.radius_factor > Fixed::ZERO && blast.rate > Fixed::ZERO).then_some(blast)
 }
 
@@ -468,8 +469,27 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             s, odf, ord.as_deref(), profile, a1_module, &mut warnings,
         );
         weapon_explosions.extend([def.hull_impact.clone(), def.shield_impact.clone()].into_iter().flatten());
+        if crate::stock_special::is_repulsion_wave(&def) {
+            let name = crate::stock_special::REPULSION_WAVE_EXPLOSION;
+            let wave = match resolve_for_profile(name, profile, loader) {
+                Ok(odf) => Some(odf),
+                Err(error) => {
+                    warnings.push(Warning::new(format!("{s}.odf"), format!("Repulsion wave explosion {name}.odf unavailable, using the class defaults: {error}")));
+                    None
+                }
+            };
+            let file = format!("{name}.odf");
+            let mut reader = wave.as_ref().map(|odf| Reader { odf, file: &file, warnings: &mut warnings });
+            let (effect, disable) = crate::stock_special::repulsion_wave(reader.as_mut());
+            if let Some(special) = &mut def.a2_special {
+                special.effect = crate::A2Effect::Stock(effect);
+                special.duration = disable;
+            }
+        }
         if let Some(ground) = &mut def.ground_ordnance {
-            let stock = matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic);
+            // The engines' artillery class takes the explosion itself when it is a shockwave; the
+            // Fleet Operations terrain-only cannon goes through the explosion's `shockwave` key.
+            let stock = !def.fleet_policy.terrain_only;
             ground.blast = explosion_blast(&ground.explosion, profile, stock, loader, &mut warnings);
             weapon_explosions.insert(ground.explosion.clone());
         }
@@ -874,13 +894,14 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
-    fn stock_artillery_resolves_an_explosion_that_is_itself_a_shockwave() {
+    fn artillery_in_every_profile_resolves_an_explosion_that_is_itself_a_shockwave() {
         let files = [
             ("gun.odf", "classLabel = \"cannon\"\nordName = \"round\"\ntargetLocation = 1\nrange = 650\n"),
             ("round.odf", "classLabel = \"artillery\"\nobjectName = \"wave\"\nblastRadius = 95\nlifeSpan = 4\nshotSpeed = 250\n"),
             ("wave.odf", "classLabel = \"shockwavexplode\"\ndamageBase = 70\nradiusFactor = 1.5\nrate = 40\n"),
         ];
-        for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        // Before: only Armada I and stock Armada II; the Fleet Operations engines run the same class.
+        for profile in Profile::ALL.into_iter().filter(|p| *p != Profile::Native) {
             let (db, warnings) = load_with(profile, &Overrides::default(), &["gun".into()], &mut |name, _| {
                 files.iter().find(|(file, _)| name.eq_ignore_ascii_case(file)).map(|(_, body)| (*body).to_owned())
             }).unwrap();
@@ -894,6 +915,36 @@ mod tests {
             assert_eq!(blast.damage, Fixed::from_int(70));
             assert_eq!(blast.radius_factor, Fixed::from_f64(1.5));
             assert_eq!(blast.rate, Fixed::from_int(40));
+        }
+    }
+
+    #[test]
+    fn repulsion_wave_takes_force_arc_and_engine_hold_from_its_explosion() {
+        use crate::stock_special::{REPULSION_WAVE_EXPLOSION, StockSpecial};
+        let launcher = ("pusher.odf", "classLabel = \"cannon\"\nspecial = 1\nordName = \"pushround\"\n");
+        let ordnance = ("pushround.odf", "classLabel = \"repulsionwave\"\nrepulsionForce = 7\nwaveArc = 300\nspecialValue = 3\n");
+        let wave_file = format!("{REPULSION_WAVE_EXPLOSION}.odf");
+        let wave = "classLabel = \"shockwavecannon\"\nrepulsionForce = 12\nwaveArc = 60\ndisableTime = 5\n";
+        let wave_effect = |force: f64, arc: f64| StockSpecial::Repulsion {
+            force: Fixed::from_f64(force),
+            cone_cos: Some(crate::weapon::fire_arc(arc.to_radians() / 2.0).min_dot),
+        };
+        // Native has no stock special weapons.
+        for profile in Profile::ALL.into_iter().filter(|p| *p != Profile::Native) {
+            for with_wave in [true, false] {
+                let (db, warnings) = load_with(profile, &Overrides::default(), &["pusher".into()], &mut |name, _| {
+                    if name.eq_ignore_ascii_case(&wave_file) {
+                        return with_wave.then(|| wave.to_owned());
+                    }
+                    [launcher, ordnance].iter().find(|(file, _)| name.eq_ignore_ascii_case(file)).map(|(_, body)| (*body).to_owned())
+                }).unwrap();
+                let special = db.weapon(db.key("pusher").unwrap()).unwrap().a2_special.unwrap();
+                // Before: the ordnance's force, arc and `specialValue` drove the wave.
+                let (effect, hold) = if with_wave { (wave_effect(12.0, 60.0), 5.0) } else { (wave_effect(50.0, 90.0), 10.0) };
+                assert_eq!(special.effect, crate::A2Effect::Stock(effect), "{profile:?} {with_wave}");
+                assert_eq!(special.duration, sta_core::seconds_to_ticks(hold), "{profile:?} {with_wave}");
+                assert_eq!(warnings.is_empty(), with_wave, "{profile:?}: {warnings:?}");
+            }
         }
     }
 

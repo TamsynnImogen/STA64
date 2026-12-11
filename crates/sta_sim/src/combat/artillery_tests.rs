@@ -26,7 +26,7 @@ fn game(profile: Profile, scan: i32) -> (Sim, Arc<ContentDb>) {
         explosion: "blast".into(),
         radius: fx(80),
         life: 180,
-        blast: Some(SelfDestructBlast { damage: fx(120), radius_factor: Fixed::ONE, rate: fx(120) }),
+        blast: Some(SelfDestructBlast { damage: fx(120), radius_factor: Fixed::ONE, rate: fx(120), variance: Fixed::ZERO }),
     });
     let mut beam = WeaponDef::new("beam", "phaser", WeaponKind::Beam);
     beam.range = fx(700);

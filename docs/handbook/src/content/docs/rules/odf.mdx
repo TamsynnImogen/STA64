@@ -183,7 +183,9 @@ takes the engine's own default, as in every original game: `length`, `dbName`,
 `shockwaveDelay` and `shockwaveMinimum` on the explosion, and `rays`, `color`,
 `texture`, `rate`, `radiusFactor` and `fadeFactor` on the shockwave. A ring
 without `rate` or `radiusFactor` still grows and ends, and a self-destruct
-shockwave without them still deals its `damageBase`. Set `length` when your
+shockwave without them still deals its `damageBase`. Each tick a damaging
+shockwave adds `damageVariance` times a random number between -1 and 1 to its
+`damageBase`, as in every original game. Set `length` when your
 fireball's sprites play longer than the default: the fireball ends at its
 `length` and cuts sprites still playing.
 
@@ -192,6 +194,10 @@ as a 3D sound at the explosion, when it is made: for a unit's death, a weapon
 impact, a self-destruct or a ring. A name longer than 15 characters, extension
 included, is cut and then names no file, so it is silent; so is a file that does
 not exist. A key the ODF leaves out takes the parent class's value.
+
+Artillery ordnance (`classLabel = "artillery"`) fired at a location makes its
+`objectName` explosion where it lands, with `blastRadius`, in Armada I, Armada
+II and every Fleet Operations build alike.
 
 ```ini title="my_boom.odf"
 classLabel = "fireballexplode"
@@ -205,6 +211,20 @@ classLabel = "shockwavexplode"
 texture = "my_ring_tex"
 color = 1.0 0.6 0.2
 ```
+
+### Special weapons that move ships
+
+- **Repulsion wave** (`repulsionwave` ordnance). When it fires, the wave builds
+  a fixed explosion ODF of class `shockwavecannon`: that file's `waveArc` (the
+  arc in front of the caster, in degrees), `repulsionForce` (how fast a hit
+  craft is pushed away) and `disableTime` (seconds its engines stay off) are
+  the ones that count. The ordnance's own `repulsionForce` and `waveArc` are
+  read by the original games and never used, so STA64 ignores them too. To
+  change the wave, override that explosion ODF in your mod. Stations are not
+  pushed.
+- **Nebula creator** (`nebcreator` ordnance, Armada II family). The cloud grows
+  to `maxSize` over `growTime` seconds, holds for `stableTime` and shrinks over
+  `shrinkTime`. The casting ship's engines are off while the cloud grows.
 
 ### Freighters and resource keys per game
 

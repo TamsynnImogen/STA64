@@ -705,6 +705,9 @@ pub struct SelfDestructBlast {
     pub damage: Fixed,
     pub radius_factor: Fixed,
     pub rate: Fixed,
+    /// The shockwave's `damageVariance`: each frame's damage is `damage` plus this times a
+    /// uniform draw in [-1, 1] (read from the executables, static).
+    pub variance: Fixed,
 }
 
 /// Fleet Operations class flags with stock behavior as the default.

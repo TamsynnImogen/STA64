@@ -84,8 +84,10 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// Format 27 pays Fleet Operations promotion payouts without the seat race's latinum factor: a
 /// mod's authored factor leaves the content digest unchanged, so format 26 is refused, not replayed
 /// into a desync.
+/// Format 28 holds a nebula creator's engines while its cloud grows, a rule the
+/// content digest does not record: earlier formats are refused, not replayed into a desync.
 /// Earlier parity formats still decode and retain their recorded digest checks.
-pub const FORMAT_VERSION: u16 = 27;
+pub const FORMAT_VERSION: u16 = 28;
 const PRE_FAIR_MINING_FORMAT: u16 = 21;
 pub(crate) const PRE_A1_SCOUT_FORMAT: u16 = 20;
 const PRE_A1_DIPLOMACY_FORMAT: u16 = 19;

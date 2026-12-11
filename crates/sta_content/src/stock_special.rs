@@ -299,6 +299,40 @@ const BIO_PULSE_MAIN_DELAY_SECONDS: f64 = 1.0;
 /// (read from the executable, static).
 const BIO_PULSE_RATE_DEFAULT: f64 = 100.0;
 
+/// The explosion the repulsion wave builds by this fixed name when it fires (Armada I and the
+/// Armada II family alike; read from the executables, static).
+pub(crate) const REPULSION_WAVE_EXPLOSION: &str = "wrwave";
+
+/// The wave explosion class's defaults for `repulsionForce`, `waveArc` (degrees) and
+/// `disableTime` (seconds) (read from the executables, static).
+const WAVE_FORCE_DEFAULT: f64 = 50.0;
+const WAVE_ARC_DEFAULT: f64 = 90.0;
+const WAVE_DISABLE_SECONDS_DEFAULT: f64 = 10.0;
+
+/// The repulsion wave from its explosion ODF ([`REPULSION_WAVE_EXPLOSION`]): craft inside
+/// `waveArc` are pushed away at `repulsionForce` and their engines stay off for `disableTime`.
+/// `None` (no such ODF) leaves the explosion class's defaults.
+pub(crate) fn repulsion_wave(mut wave: Option<&mut Reader<'_>>) -> (StockSpecial, Tick) {
+    let mut num = |key, default: f64| wave.as_deref_mut().and_then(|r| r.num(key)).unwrap_or(default);
+    let force = num("repulsionForce", WAVE_FORCE_DEFAULT).max(0.0);
+    let arc = num("waveArc", WAVE_ARC_DEFAULT).clamp(0.0, 360.0);
+    let disable = num("disableTime", WAVE_DISABLE_SECONDS_DEFAULT).max(0.0);
+    (
+        StockSpecial::Repulsion {
+            force: Fixed::from_f64(force),
+            cone_cos: Some(crate::weapon::fire_arc(arc.to_radians() / 2.0).min_dot),
+        },
+        sta_core::seconds_to_ticks(disable),
+    )
+}
+
+/// Is this weapon's special the repulsion wave, whose numbers come from its explosion ODF?
+pub(crate) fn is_repulsion_wave(weapon: &crate::WeaponDef) -> bool {
+    weapon.a2_special.is_some_and(|special| {
+        matches!(special.effect, crate::A2Effect::Stock(StockSpecial::Repulsion { cone_cos: Some(_), .. }))
+    })
+}
+
 pub(crate) fn parse(
     launcher: &mut Reader<'_>,
     ordnance: Option<&sta_odf::Odf>,
@@ -437,19 +471,10 @@ pub(crate) fn parse(
             force: Fixed::from_f64(ord.num("repulsionForce").unwrap_or(10.0).max(0.0)),
             cone_cos: None,
         },
-        ("cannon", Some("repulsionwave")) => StockSpecial::Repulsion {
-            force: Fixed::from_f64(ord.num("repulsionForce").unwrap_or(10.0).max(0.0)),
-            cone_cos: Some(
-                crate::weapon::fire_arc(
-                    ord.num("waveArc")
-                        .unwrap_or(90.0)
-                        .clamp(0.0, 360.0)
-                        .to_radians()
-                        / 2.0,
-                )
-                .min_dot,
-            ),
-        },
+        // The ordnance's own `repulsionForce` and `waveArc` are read and never used: the push,
+        // the arc and the engine hold come from the explosion the wave builds, which the loader
+        // reads through [`repulsion_wave`] (read from the executables, static).
+        ("cannon", Some("repulsionwave")) => return Some(repulsion_wave(None)),
         ("areacannon", Some("holoemitter")) => StockSpecial::HoloEmitter,
         ("cannon", Some("nanitesordnance")) => StockSpecial::Nanites {
             ai_duration: sta_core::seconds_to_ticks(
