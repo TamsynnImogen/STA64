@@ -13,7 +13,7 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
-## PR #PRNUM: FO loading screen follows the Fleet Operations hook
+## PR #1776: FO loading screen follows the Fleet Operations hook
 
 Evidence grade for every row: read from the executable, static (the hook that reads the loading-screen
 ODF; its defaults are the same in all three hook builds). The zero colour is read from the file image
