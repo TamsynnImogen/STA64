@@ -900,9 +900,9 @@ mod tests {
     fn backward_accel_follows_brake_accel() {
         let files = [
             ("ship", "classLabel = \"craft\"\nphysicsFile = \"ship_phys\"\n"),
-            ("ship_phys", "impulseSpeed = 50\nforwardAccel = 0.5\nbackwardAccel = 6\n"),
+            ("ship_phys", "impulseSpeed = 50\ncombatSpeed = 40\nforwardAccel = 0.5\nbackwardAccel = 6\n"),
             ("plain", "classLabel = \"craft\"\nphysicsFile = \"plain_phys\"\n"),
-            ("plain_phys", "impulseSpeed = 50\nforwardAccel = 0.5\n"),
+            ("plain_phys", "impulseSpeed = 50\ncombatSpeed = 40\nforwardAccel = 0.5\n"),
         ];
         let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
         let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
