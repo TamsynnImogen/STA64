@@ -1,4 +1,4 @@
-# PR #1800: map objects: repulsion wave, nebula creator, shockwave variance, FO artillery
+# PR #1801: map objects: repulsion wave, nebula creator, shockwave variance, FO artillery
 
 Evidence grade for every row: read from the executables, static (Armada I and stock Armada II);
 the Dominion War and Evolution engines and the Roots engine run the same routines unchanged

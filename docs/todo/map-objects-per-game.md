@@ -1,4 +1,4 @@
-# Map objects: repulsion wave, nebula creator, shockwave variance, FO artillery (#1800, part of #1785)
+# Map objects: repulsion wave, nebula creator, shockwave variance, FO artillery (#1801, part of #1785)
 
 ## Needs your check
 
