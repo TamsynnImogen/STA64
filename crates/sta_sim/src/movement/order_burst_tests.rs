@@ -2,7 +2,7 @@
 //!
 //! The issue reports, from a playtest capture, a target that flickered between set and unset on
 //! every tick and a turn rate far above the craft's limit. These tests pin what the sim does with
-//! a burst on invented data (a capital ship that cannot turn at rest, smooth model). Bursts of
+//! a burst on invented data (a capital ship with at-rest fractions 0, smooth model). Bursts of
 //! Move orders did not turn a craft past its full-speed limit either; that guard was dropped as
 //! it passed with or without the turn-rate fixes of this PR (see `kinematics/tests.rs` for those).
 //!
@@ -34,7 +34,7 @@ fn f(x: f64) -> Fixed {
     Fixed::from_f64(x)
 }
 
-/// A capital ship of invented stats: it cannot turn or accelerate its turn at rest.
+/// A capital ship of invented stats: at-rest fractions 0 (no effect at or below impulse speed).
 fn capital() -> MoveStats {
     MoveStats {
         combat_speed: f(36.0),

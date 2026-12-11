@@ -245,6 +245,9 @@ impl Profile {
                     warp_routing: true,
                     shield_zero_hold: true,
                     engines_off_drift: true,
+                    // The hook patches the smooth controller's braking to a stop (read from
+                    // the hook, static).
+                    brake_accel: true,
                     // The hit roll and the dying phase: the hook keeps the stock routines,
                     // the Roots executable rewrites them (read from the executable, static),
                     // so only FO 4 off Roots has them; Roots' variants are not implemented.
@@ -318,6 +321,9 @@ impl Profile {
                 warp_routing: true,
                 shield_zero_hold: true,
                 engines_off_drift: true,
+                // The hook patches the smooth controller's braking to a stop (read from the
+                // hook, static).
+                brake_accel: true,
                 ..off
             },
             // Stock A2: toggled point defence, turrets and original shot timing.
@@ -712,7 +718,7 @@ fn read_ini_named(root: &Path, name: &str) -> Option<Ini> {
 }
 
 /// Switch names, in `Features` declaration order.
-pub const FEATURE_NAMES: [&str; 49] = [
+pub const FEATURE_NAMES: [&str; 50] = [
     "weapon_damage_controls",
     "point_defense_cycles",
     "fire_arcs",
@@ -762,6 +768,7 @@ pub const FEATURE_NAMES: [&str; 49] = [
     "warp_shape",
     "ordnance_flight",
     "warp_routing",
+    "brake_accel",
 ];
 
 impl Features {
@@ -816,6 +823,7 @@ impl Features {
             "warp_shape" => &mut self.warp_shape,
             "ordnance_flight" => &mut self.ordnance_flight,
             "warp_routing" => &mut self.warp_routing,
+            "brake_accel" => &mut self.brake_accel,
             _ => return None,
         })
     }
@@ -1108,7 +1116,8 @@ mod tests {
                 "engines_off_drift",
                 "warp_shape",
                 "ordnance_flight",
-                "warp_routing"
+                "warp_routing",
+                "brake_accel"
             ]
         );
         let roots = Profile::Fo4.features();
@@ -1150,7 +1159,8 @@ mod tests {
                 "engines_off_drift",
                 "warp_shape",
                 "ordnance_flight",
-                "warp_routing"
+                "warp_routing",
+                "brake_accel"
             ]
         );
         let f = Profile::Fo3.features();

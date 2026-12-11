@@ -54,6 +54,10 @@ pub(crate) fn movement_from_keys(mut num: impl FnMut(&str) -> Option<f64>, armad
         num("turnOmegaFractionAtRest").unwrap_or(0.2) as f32,
     );
     let mut m = with_smooth_keys(m, &mut num);
+    // Kept only where the unit's `brake_accel` feature is on (`crate::odf` clears it elsewhere).
+    if let Some(v) = num("backwardAccel").filter(|v| *v > 0.0) {
+        m.backward_accel = Fixed::from_f64(v);
+    }
     if let Some(v) = num("warpSpeed").filter(|v| *v > 0.0) {
         m.warp_speed = Fixed::from_f64(v);
     }

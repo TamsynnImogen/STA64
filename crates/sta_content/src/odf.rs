@@ -583,6 +583,11 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         }
         let (unit_features, _) = features_of(&file, odf, &native, &mut warnings);
         let (directional, mounted) = (unit_features.directional_shields, unit_features.turrets);
+        // `backwardAccel` has no effect where the unit's `brake_accel` is off (stock Armada II
+        // reads it and never uses it: read from the executable, static).
+        if !unit_features.brake_accel {
+            def.movement.backward_accel = sta_core::Fixed::ZERO;
+        }
         def.features = Some(unit_features);
         // References to ODFs that are not definitions are dropped and listed,
         // so the database always builds.
@@ -874,6 +879,28 @@ mod tests {
             let blast = db.unit(db.key("ship").unwrap()).unwrap().self_destruct_blast;
             // Before: an absent key read as zero, so the unit had no blast at all.
             assert_eq!(blast.map(|b| (b.damage, b.radius_factor, b.rate)), Some((Fixed::from_int(50), Fixed::from_int(4), Fixed::from_int(10))), "{profile:?}");
+        }
+    }
+
+    /// `backwardAccel` is kept where the unit's `brake_accel` is on (the Fleet Operations
+    /// family) and cleared elsewhere, where the original never uses it. Invented values.
+    #[test]
+    fn backward_accel_follows_brake_accel() {
+        let files = [
+            ("ship", "classLabel = \"craft\"\nphysicsFile = \"ship_phys\"\n"),
+            ("ship_phys", "impulseSpeed = 50\nforwardAccel = 0.5\nbackwardAccel = 6\n"),
+            ("plain", "classLabel = \"craft\"\nphysicsFile = \"plain_phys\"\n"),
+            ("plain_phys", "impulseSpeed = 50\nforwardAccel = 0.5\n"),
+        ];
+        let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
+        for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (db, _) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
+            let on = profile.features().brake_accel;
+            assert_eq!(on, matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4), "{profile:?}");
+            let got = db.unit(db.key("ship").unwrap()).unwrap().movement.backward_accel;
+            assert_eq!(got, if on { Fixed::from_int(6) } else { Fixed::ZERO }, "{profile:?}");
+            assert_eq!(db.unit(db.key("plain").unwrap()).unwrap().movement.backward_accel, Fixed::ZERO, "{profile:?}");
         }
     }
 

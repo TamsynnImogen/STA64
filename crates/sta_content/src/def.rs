@@ -54,13 +54,14 @@ pub struct MoveStats {
     /// `turnAlpha`. Native model: radians per second squared. Smooth model:
     /// a share of the turn rate per second.
     pub turn_alpha: Fixed,
-    /// Share of the turn rate available at rest (`turnOmegaFractionAtRest`).
+    /// `turnOmegaFractionAtRest`. Native model: the share of the turn rate available at
+    /// rest. Smooth model: raises the turn rate above impulse speed only.
     pub turn_at_rest: Fixed,
     /// `combatSpeed`, units per second: the scale of the smooth model's
     /// acceleration and turn rates. Defaults to `max_speed`.
     pub combat_speed: Fixed,
-    /// Share of the turn acceleration available at rest
-    /// (`turnAlphaFractionAtRest`). Defaults to `turn_at_rest`.
+    /// `turnAlphaFractionAtRest`: as `turn_at_rest`, for the smooth model's turn
+    /// acceleration. Defaults to `turn_at_rest`.
     pub turn_alpha_at_rest: Fixed,
     /// `tooCloseToTurn`, units: inside it a craft stops rather than circling
     /// round to its point, and arrives once slow enough. Default 50 (the
@@ -92,6 +93,12 @@ pub struct MoveStats {
     /// `headingCloseEnoughForWarp` (Armada I), degrees: the craft may warp
     /// while its heading is within this of the goal. Zero when absent.
     pub heading_close_for_warp: Fixed,
+    /// `backwardAccel`: the smooth model's braking acceleration to a stop as a multiple of
+    /// its forward acceleration, where the unit's `brake_accel` feature is on (the Fleet
+    /// Operations hooks); zero where it is off or the key is absent or not positive, and
+    /// then the unit brakes at its forward acceleration. Like `warp_speed` the sim reads it
+    /// from the definition (not in the snapshot's stats mirror nor the movement digest).
+    pub backward_accel: Fixed,
 }
 
 impl MoveStats {
@@ -168,6 +175,7 @@ const SMOOTH_DEFAULTS: MoveStats = MoveStats {
     warp_speed: Fixed::ZERO,
     too_close_for_warp: Fixed::ZERO,
     heading_close_for_warp: Fixed::ZERO,
+    backward_accel: Fixed::ZERO,
 };
 
 impl Default for MoveStats {

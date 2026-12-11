@@ -1335,6 +1335,11 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     for (field, capacity) in [("max_latinum", u.max_latinum), ("max_metal", u.max_metal), ("max_biomatter", u.max_biomatter)] {
         if let Some(capacity) = capacity { c.fixed(field, capacity); }
     }
+    // `backwardAccel`: set only where the unit's `brake_accel` is on (the loader clears it
+    // elsewhere), so content without it digests as before.
+    if m.backward_accel > Fixed::ZERO {
+        c.fixed("backward_accel", m.backward_accel);
+    }
     // Peers using the old constructor behavior would diverge on Evolution.
     if u.is_evolver() {
         c.flag("evolves_in_place", true);

@@ -18,21 +18,28 @@
 //!
 //! **Smooth** (Armada II's "smooth" physics). Stock Armada II, its STA2
 //! Classic mod and Fleet Operations 4 all run the same executable, so they
-//! share this model; only their physics ODFs differ (stock: quick, car-like
-//! ships that cannot turn at rest; FO: slow acceleration, slow turn
-//! acceleration, full turning at rest). Behaviour as analysed from the stock
-//! executable, in our words:
+//! share this model; only their physics ODFs differ (stock: quick ships;
+//! FO: slow acceleration, slow turn acceleration). Fleet Operations' hooks
+//! change one rule, the braking to a stop (`brake_accel`, below). Behaviour as
+//! analysed from the stock executable and the hooks (read from the executable,
+//! static), in our words:
 //!
 //! - *Scale.* Rates scale with `combatSpeed` (`K`), not `impulseSpeed`
 //!   (cruise speed, the cap). Acceleration and braking are both
-//!   `1.3 K forwardAccel` per second (`backwardAccel` is read by the game but
-//!   never used by this controller, so it is not read here). The turn rate
-//!   limit is `0.5 K turnOmega` radians per second, the turn acceleration
-//!   `turnAlpha` times that.
-//! - *At rest.* With `s` the share of cruise speed, the turn rate limit is
-//!   scaled by `f + (1 - f) s` for `f = turnOmegaFractionAtRest`, the turn
-//!   acceleration likewise by `turnAlphaFractionAtRest`. 0 is a car (no
-//!   turning when stopped), 1 a spaceship.
+//!   `1.3 K forwardAccel` per second; stock Armada II reads `backwardAccel`
+//!   but never uses it. The turn rate limit is `0.5 K turnOmega` radians per
+//!   second, the turn acceleration `turnAlpha` times that.
+//! - *Braking to a stop* (`brake_accel` feature, the Fleet Operations family):
+//!   when the speed a unit asks for this tick is zero (no target, arrived,
+//!   turning to face, or past its last point), it brakes at
+//!   `backwardAccel` times its forward acceleration. Slowing to a lower speed
+//!   that is not zero keeps the forward acceleration.
+//! - *Above impulse.* With `s` the unit's speed over its impulse speed, the
+//!   turn rate limit is scaled by `f + (1 - f) max(1, s)` for
+//!   `f = turnOmegaFractionAtRest`, the turn acceleration likewise by
+//!   `turnAlphaFractionAtRest`. At or below impulse speed (at rest too) the
+//!   fractions change nothing; at warp they raise the turn rates. Despite
+//!   their names they never make a craft car-like.
 //! - *Controllers.* Speed and turn rate follow a time-optimal bang-bang
 //!   controller: full acceleration, cruise at the limit, full braking timed
 //!   to stop on the goal (or to pass it at an end speed), integrated exactly
@@ -124,6 +131,10 @@ pub struct Leg<'a> {
     pub queued: &'a [Vec3],
     /// The Armada I parameters of this unit ([`Model::A1`] only).
     pub a1: Option<&'a a1::A1Params>,
+    /// The speed the smooth model's turn limits see when it is not the unit's own: at warp,
+    /// where the step runs at impulse speed for its speed controller but the craft flies at
+    /// warp speed (`None`: the unit's speed).
+    pub turn_speed: Option<Fixed>,
 }
 
 pub(crate) fn dt() -> Fixed {
@@ -298,13 +309,13 @@ pub(crate) fn warp_shape(db: Option<&sta_content::ContentDb>, u: &Unit) -> bool 
 /// One tick at the speed `v` plus the extra forward `shift`, with the model's own controller
 /// doing the steering as it would at impulse speed: the craft turns (and hands a waypoint on)
 /// as on any move, and its travel along the heading the tick began with is `v` for the tick
-/// and the shift. INTERIM: the turn limits at warp are taken to be the normal ones (not
-/// measured).
+/// and the shift. The smooth model's turn limits see the speed `v` (at warp, they rise with
+/// the at-rest fractions as the original's do: read from the executable, static).
 fn steer_at(model: Model, u: &mut Unit, leg: Leg, v: Fixed, shift: Fixed) {
     let dt = dt();
     let (from, heading, goal) = (u.pos, u.heading, u.target);
     u.speed = u.speed.min(u.stats.max_speed);
-    step(model, u, leg);
+    step(model, u, Leg { turn_speed: Some(v), ..leg });
     let ds = v * dt + shift;
     u.pos = Vec3 { x: from.x + heading.0 * ds, y: from.y, z: from.z + heading.1 * ds };
     if let Some(t) = goal {
@@ -654,12 +665,12 @@ impl Sim {
                 // `warp_shape`: a craft with a warp phase enters, flies and leaves by the shape.
                 (None, plan) if self.approach_warp.phase(u.id).is_some() && warp_shape(db, u) => {
                     let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius);
-                    step_shaped(model, u, Leg { queued, a1: None }, plan, &mut self.approach_warp, self.clock, radius);
+                    step_shaped(model, u, Leg { queued, a1: None, turn_speed: None }, plan, &mut self.approach_warp, self.clock, radius);
                 }
-                (None, Some(plan)) => step_planned(model, u, Leg { queued, a1: None }, plan),
+                (None, Some(plan)) => step_planned(model, u, Leg { queued, a1: None, turn_speed: None }, plan),
                 // Out of warp with no attack left: the warp-out still runs.
-                (None, None) if u.speed > u.stats.max_speed => step_planned(model, u, Leg { queued, a1: None }, Plan::default()),
-                (None, None) => step(model, u, Leg { queued, a1: None }),
+                (None, None) if u.speed > u.stats.max_speed => step_planned(model, u, Leg { queued, a1: None, turn_speed: None }, Plan::default()),
+                (None, None) => step(model, u, Leg { queued, a1: None, turn_speed: None }),
             }
             (u.stats.max_speed, u.stats.warp_speed, u.stats.turn_omega, u.stats.combat_speed) = own;
             if crate::avoid::finish_motion(&mut self.confinement, u, previous, db, obstacles, &self.economy) {
@@ -991,28 +1002,39 @@ mod smooth {
     }
 
     /// A unit's rate limits this tick.
-    struct Limits {
-        accel: Fixed,
-        omega: Fixed,
-        alpha: Fixed,
-        /// The turn rate limit at full speed (sets the turning circle).
-        omega_full: Fixed,
+    pub(super) struct Limits {
+        pub(super) accel: Fixed,
+        /// The acceleration of a brake to a stop: `accel`, or `backwardAccel` times it under
+        /// `brake_accel` (the loader keeps the key only there).
+        pub(super) brake: Fixed,
+        pub(super) omega: Fixed,
+        pub(super) alpha: Fixed,
+        /// The turn rate limit at impulse speed (sets the turning circle).
+        pub(super) omega_full: Fixed,
     }
 
-    fn limits(u: &Unit) -> Limits {
+    /// The limits at the unit's speed, or at `turn_speed` for the turn ([`Leg::turn_speed`]).
+    /// The turn limits are scaled by `f + (1 - f) max(1, s)`, `s` the speed over the impulse
+    /// speed and `f` the at-rest fraction: no change at or below impulse speed (read from the
+    /// executable, static). A held craft (a script's speed 0) has no share to take and turns
+    /// at its impulse limits.
+    pub(super) fn limits(u: &Unit, turn_speed: Option<Fixed>) -> Limits {
         let st = u.stats;
         let k = st.combat_speed;
+        let speed = turn_speed.unwrap_or(u.speed);
         let s = if st.max_speed > crate::speed_override::HELD_SPEED {
-            clamp(u.speed / st.max_speed, Fixed::ZERO, Fixed::ONE)
+            (speed / st.max_speed).max(Fixed::ONE)
         } else {
-            Fixed::ZERO
+            Fixed::ONE
         };
         let omega_full = turn_scale() * k * st.turn_omega;
-        let blend = |f: Fixed| f + (Fixed::ONE - f) * s;
+        let scale = |f: Fixed| f + (Fixed::ONE - f) * s;
+        let accel = accel_scale() * k * st.forward_accel;
         Limits {
-            accel: accel_scale() * k * st.forward_accel,
-            omega: omega_full * blend(st.turn_at_rest),
-            alpha: st.turn_alpha * omega_full * blend(st.turn_alpha_at_rest),
+            accel,
+            brake: if st.backward_accel > Fixed::ZERO { accel * st.backward_accel } else { accel },
+            omega: omega_full * scale(st.turn_at_rest),
+            alpha: st.turn_alpha * omega_full * scale(st.turn_alpha_at_rest),
             omega_full,
         }
     }
@@ -1030,43 +1052,18 @@ mod smooth {
 
     /// Brake to rest while turning by `err` radians (to face a target).
     pub(super) fn face(u: &mut Unit, err: Fixed, dt: Fixed) {
-        let lim = limits(u);
-        let (ds, v) = vc(u.speed, Fixed::ZERO, lim.accel, dt);
-        let (dyaw, mut w) = steer_turn(u, &lim, err, dt);
-        // The controller stops within its tolerance of a zero limit; that is at rest.
-        if lim.alpha > Fixed::ZERO && lim.omega <= tol() && w.abs() < tol() {
-            w = Fixed::ZERO;
-        }
+        let lim = limits(u, None);
+        let (ds, v) = vc(u.speed, Fixed::ZERO, lim.brake, dt);
+        let (dyaw, w) = pc(err, u.omega, lim.alpha, lim.omega, dt);
         u.speed = v.max(Fixed::ZERO);
         u.omega = w;
         apply(u, dyaw, ds);
     }
 
-    /// The rate at which a turn already under way is brought to rest. A craft whose
-    /// `turnAlphaFractionAtRest` is 0 has no turn acceleration once it stands still;
-    /// braking its leftover turn with that alone would keep it spinning forever, so it
-    /// then takes the full-speed rate. INTERIM: the original's spin-down is not measured.
-    fn spin_down_alpha(u: &Unit, lim: &Limits) -> Fixed {
-        if lim.alpha > Fixed::ZERO { lim.alpha } else { u.stats.turn_alpha * lim.omega_full }
-    }
-
-    /// The turn toward `err` radians: the time-optimal controller while the craft has turn
-    /// acceleration at its speed; with none (`turnAlphaFractionAtRest` 0 at rest, or a craft
-    /// held at the speed floor) it cannot start a turn, and a rate it still has is braked
-    /// like [`halt`] brakes it, so it is not kept for ever. With turn acceleration this is
-    /// exactly the controller as before.
-    fn steer_turn(u: &Unit, lim: &Limits, err: Fixed, dt: Fixed) -> (Fixed, Fixed) {
-        if lim.alpha > Fixed::ZERO {
-            pc(err, u.omega, lim.alpha, lim.omega, dt)
-        } else {
-            vc(u.omega, Fixed::ZERO, spin_down_alpha(u, lim), dt)
-        }
-    }
-
-    /// No target: brake to rest and stop turning.
+    /// No target: brake to rest and stop turning, at the turn acceleration.
     fn halt(u: &mut Unit, lim: &Limits, dt: Fixed) {
-        let (ds, v) = vc(u.speed, Fixed::ZERO, lim.accel, dt);
-        let (dyaw, w) = vc(u.omega, Fixed::ZERO, spin_down_alpha(u, lim), dt);
+        let (ds, v) = vc(u.speed, Fixed::ZERO, lim.brake, dt);
+        let (dyaw, w) = vc(u.omega, Fixed::ZERO, lim.alpha, dt);
         u.speed = v.max(Fixed::ZERO);
         u.omega = w;
         apply(u, dyaw, ds);
@@ -1075,7 +1072,7 @@ mod smooth {
     pub(super) fn step(u: &mut Unit, leg: Leg) {
         let dt = dt();
         let st = u.stats;
-        let lim = limits(u);
+        let lim = limits(u, leg.turn_speed);
         let Some(target) = u.target else {
             halt(u, &lim, dt);
             return;
@@ -1155,7 +1152,9 @@ mod smooth {
             if ve > Fixed::ZERO {
                 pc_through(d, u.speed, ve, lim.accel, st.max_speed, dt)
             } else {
-                pc(d, u.speed, lim.accel, st.max_speed, dt)
+                // Nothing ahead to cover: the speed asked for is zero, a brake to a stop.
+                let a = if d == Fixed::ZERO { lim.brake } else { lim.accel };
+                pc(d, u.speed, a, st.max_speed, dt)
             }
         } else {
             let want = st.max_speed * (chase_dist / slow_radius()).min(Fixed::ONE);
@@ -1164,7 +1163,7 @@ mod smooth {
 
         // Turn toward the chase point, damped near the heading; or not at all.
         let (dyaw, w) = if close {
-            vc(u.omega, Fixed::ZERO, spin_down_alpha(u, &lim), dt)
+            vc(u.omega, Fixed::ZERO, lim.alpha, dt)
         } else {
             let err = atan2(cross, dot);
             let band = st.turn_control_angle * pi() / Fixed::from_int(180);
@@ -1176,7 +1175,7 @@ mod smooth {
                     aim_err = aim_err * share;
                 }
             }
-            steer_turn(u, &lim, aim_err, dt)
+            pc(aim_err, u.omega, lim.alpha, lim.omega, dt)
         };
 
         u.speed = v.max(Fixed::ZERO);

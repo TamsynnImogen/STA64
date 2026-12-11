@@ -61,6 +61,7 @@ autoexpiretime,yes,
 autotargetclosest,yes,
 avoidanceclass,parsed,Read into the unit's stats; no system uses it yet. Has effect on obstacle avoidance in Armada II and Fleet Operations.
 avoidme,yes,
+backwardaccel,partial,"Fleet Operations: braking to a stop is backwardAccel times the forward acceleration (smooth physics, the brake_accel switch). No effect in Armada II, which reads it and never uses it.",A2
 basename,yes,
 basetargets,yes,
 beneficial,yes,
@@ -662,8 +663,8 @@ photontorpedovaluedisplaymode,yes,
 photontorpedoverbosetooltip,yes,
 physicsfile,yes,
 pilothold,no,,A1;A2;FO
-pitchalphafractionatrest,no,Has effect: pitch acceleration at rest in Armada II and Fleet Operations. Not read yet.,
-pitchomegafractionatrest,no,Has effect: pitch rate at rest in Armada II and Fleet Operations. Not read yet.,
+pitchalphafractionatrest,no,"Has effect in Armada II and Fleet Operations: scales the pitch acceleration above impulse speed only, as turnAlphaFractionAtRest does the turn acceleration. Not read yet (no pitch).",
+pitchomegafractionatrest,no,"Has effect in Armada II and Fleet Operations: scales the pitch rate above impulse speed only, as turnOmegaFractionAtRest does the turn rate. Not read yet (no pitch).",
 pitchrotationspeed,yes,
 planet,partial,"Armada II family command palette flag (command source and target); off when absent. Crew losses and weapon targeting follow the planet class, not the flag. Armada I does not read it.",A1
 planetcrewaccumulationmodifier,parsed,"Read; no effect in any game (the race loader stores it and nothing reads it), so it stays unapplied.",A1;A2;FO
@@ -1011,12 +1012,12 @@ trickleamount,yes,
 trickleminingratefraction,yes,
 ttypeallowed,yes,
 turnalpha,yes,
-turnalphafractionatrest,yes,
+turnalphafractionatrest,yes,"Smooth physics: scales the turn acceleration by f + (1 - f) x speed / impulseSpeed above impulse speed (at warp); no effect at or below impulse speed, at rest included.",
 turncontrolangle,yes,
 turncontrolsquared,yes,
 turnmodifier,no,"Until #1709 STA64 applied it as a turn-rate buff of the chant; no game reads it, so it is ignored.",A1;A2;FO
 turnomega,yes,
-turnomegafractionatrest,yes,
+turnomegafractionatrest,yes,"Smooth physics: scales the turn rate by f + (1 - f) x speed / impulseSpeed above impulse speed (at warp); no effect at or below impulse speed, at rest included. The native model keeps its own reading.",
 turnradius,yes,
 turret#,partial,Mounts are placed; only their presence is checked.
 turrethardpoint#,yes,

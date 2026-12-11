@@ -17,7 +17,7 @@
 //! ceiling keeps the fixed-point products of the movement code (squares of the
 //! speed, `forward_accel * speed * distance` in the braking curve) from wrapping.
 //! A held craft (at or below [`HELD_SPEED`]) never
-//! warps, is not watched by the stuck-order timer, and turns at its at-rest rate. An override above the
+//! warps, is not watched by the stuck-order timer, and turns at its impulse-speed limits (the smooth model). An override above the
 //! definition's warp speed disables warp for that craft (movement compares the
 //! two); not checked against the original.
 

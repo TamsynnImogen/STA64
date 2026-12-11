@@ -1,6 +1,6 @@
 //! The movement models on their own (SIM-15). The craft are invented: round
-//! numbers of a heavy craft that cannot turn at rest and a light one that
-//! can, chosen to exercise the same code paths. They are no unit's or
+//! numbers of a heavy craft whose at-rest fractions are 0 and a light one
+//! whose are 1, chosen to exercise the same code paths. They are no unit's or
 //! game's data.
 
 use super::*;
@@ -20,8 +20,8 @@ fn f(x: f64) -> Fixed {
     Fixed::from_f64(x)
 }
 
-/// Invented heavy craft: no turn acceleration at rest (it pulls away before it
-/// turns), a high speed acceleration and a short turn-in distance.
+/// Invented heavy craft: at-rest fractions 0 (no effect at or below impulse
+/// speed), a high speed acceleration and a short turn-in distance.
 fn heavy_craft() -> MoveStats {
     MoveStats {
         combat_speed: f(50.0),
@@ -35,8 +35,8 @@ fn heavy_craft() -> MoveStats {
     }
 }
 
-/// Invented light craft: turns at once at rest, accelerates slowly, long
-/// path lead.
+/// Invented light craft: at-rest fractions 1, accelerates slowly, long path
+/// lead.
 fn light_craft() -> MoveStats {
     MoveStats {
         combat_speed: f(100.0),
@@ -73,7 +73,7 @@ fn fly(u: &mut Unit, legs: &[Vec3], max: u32) -> (Option<u32>, Fixed) {
     let mut slowest = u.stats.max_speed;
     let mut moving = false;
     for t in 0..max {
-        step(Model::Smooth, u, Leg { queued: &queue, a1: None });
+        step(Model::Smooth, u, Leg { queued: &queue, a1: None, turn_speed: None });
         if u.target.is_none() && !queue.is_empty() {
             u.target = Some(queue.remove(0));
         }
@@ -151,27 +151,121 @@ fn acceleration_scales_with_combat_speed() {
     }
 }
 
-/// `turnOmegaFractionAtRest = 0`: the heavy craft cannot turn at rest, so it
-/// pulls away first; the light one turns at once.
-#[test]
-fn turning_at_rest_follows_the_fractions() {
-    let mut a = craft(heavy_craft(), NORTH);
-    a.target = Some(v(2000, 0, 0));
-    step(Model::Smooth, &mut a, Leg::default());
-    assert_eq!(a.heading, NORTH);
-    assert!(a.speed > Fixed::ZERO);
+/// The profiles that fly the smooth model.
+const SMOOTH_PROFILES: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
 
-    let mut b = craft(light_craft(), NORTH);
-    b.target = Some(v(2000, 0, 0));
-    step(Model::Smooth, &mut b, Leg::default());
-    assert_ne!(b.heading, NORTH);
+/// At rest and at impulse speed the at-rest fractions change nothing, whatever their value:
+/// the turn limit is `0.5 K turnOmega`, the turn acceleration `turnAlpha` times that (the
+/// heavy craft: 22.5 rad/s and 22.5 rad/s^2; invented numbers). Every smooth profile.
+#[test]
+fn at_rest_fractions_change_nothing_at_or_below_impulse() {
+    for profile in SMOOTH_PROFILES {
+        let model = Model::of(profile);
+        assert_eq!(model, Model::Smooth);
+        for rest in [0.0, 0.2, 1.0] {
+            let stats = MoveStats { turn_at_rest: f(rest), turn_alpha_at_rest: f(rest), ..heavy_craft() };
+            for speed in [0.0, 45.0, 90.0] {
+                let mut u = craft(stats, NORTH);
+                u.speed = f(speed);
+                let lim = smooth::limits(&u, None);
+                assert_eq!(lim.omega, lim.omega_full, "{profile:?} f {rest} at {speed}");
+                assert!((lim.omega.to_f32() - 22.5).abs() < 1e-3, "{profile:?}: {}", lim.omega.to_f32());
+                assert_eq!(lim.alpha, stats.turn_alpha * lim.omega_full, "{profile:?} f {rest} at {speed}");
+            }
+            // From rest, a point to the side: the craft turns on the first tick.
+            let mut u = craft(stats, NORTH);
+            u.target = Some(v(2000, 0, 0));
+            step(model, &mut u, Leg::default());
+            assert_ne!(u.heading, NORTH, "{profile:?} f {rest}: did not turn from rest");
+            assert_ne!(u.omega, Fixed::ZERO);
+        }
+    }
 }
 
-/// A craft that cannot turn at rest (both fractions 0) and stops with turn left over
-/// settles instead of spinning for ever (capture of a capital ship that kept turning on the
-/// spot with no target; the spin-down rate is interim).
+/// Above impulse speed the fractions raise the turn limits by `f + (1 - f) s`, `s` the speed
+/// over the impulse speed: at twice impulse with `f` 0.2 that is 1.8 times the impulse limit;
+/// with `f` 1 nothing changes. The warp step passes its speed in [`Leg::turn_speed`].
 #[test]
-fn leftover_turn_settles_for_a_craft_that_cannot_turn_at_rest() {
+fn at_rest_fractions_raise_turn_rates_above_impulse() {
+    for profile in SMOOTH_PROFILES {
+        assert_eq!(Model::of(profile), Model::Smooth);
+        let stats = MoveStats { turn_at_rest: f(0.2), turn_alpha_at_rest: f(0.5), ..heavy_craft() };
+        let mut u = craft(stats, NORTH);
+        u.speed = f(180.0);
+        let lim = smooth::limits(&u, None);
+        assert!((lim.omega.to_f32() - 1.8 * 22.5).abs() < 1e-3, "{profile:?}: {}", lim.omega.to_f32());
+        assert!((lim.alpha.to_f32() - 1.5 * 22.5).abs() < 1e-3, "{profile:?}: {}", lim.alpha.to_f32());
+        u.speed = f(90.0);
+        let warp = smooth::limits(&u, Some(f(180.0)));
+        assert_eq!((warp.omega, warp.alpha), (lim.omega, lim.alpha));
+        let one = MoveStats { turn_at_rest: Fixed::ONE, turn_alpha_at_rest: Fixed::ONE, ..stats };
+        let lim = smooth::limits(&craft(one, NORTH), Some(f(180.0)));
+        assert_eq!(lim.omega, lim.omega_full);
+    }
+}
+
+/// The native model (Native, and Armada I until its own model has its parameters) keeps its
+/// own reading of `turnOmegaFractionAtRest`: a craft with 0 does not turn at rest.
+#[test]
+fn native_model_keeps_its_at_rest_turn() {
+    for profile in [Profile::Native, Profile::Sta1Classic] {
+        let mut u = craft(heavy_craft(), NORTH);
+        u.target = Some(v(2000, 0, 0));
+        step(Model::of(profile), &mut u, Leg::default());
+        assert_eq!(u.heading, NORTH, "{profile:?}");
+    }
+}
+
+/// Invented braking factor for the `brake_accel` tests.
+const BACKWARD: f64 = 8.0;
+
+/// Ticks and distance for `u` to come to rest from cruise with no target.
+fn brake_to_rest(mut u: Unit) -> (u32, Fixed) {
+    u.speed = u.stats.max_speed;
+    let from = u.pos.z;
+    for t in 0..3000 {
+        step(Model::Smooth, &mut u, Leg::default());
+        if u.speed == Fixed::ZERO {
+            return (t + 1, u.pos.z - from);
+        }
+    }
+    panic!("did not stop");
+}
+
+/// `brake_accel` (the Fleet Operations family; the loader keeps `backwardAccel` only there):
+/// braking to a stop is `backwardAccel` times the forward acceleration, so the light craft
+/// (32.5 u/s^2 forward) stops from cruise 100 in `100^2 / (2 * 260)`, about 19 units, against
+/// about 154 for the same craft where the key is ignored (stock Armada II, Armada I, Native).
+/// Speeding up is unchanged.
+#[test]
+fn backward_accel_brakes_to_a_stop() {
+    let stock = craft(light_craft(), NORTH);
+    let fo = craft(MoveStats { backward_accel: f(BACKWARD), ..light_craft() }, NORTH);
+    let (stock_ticks, stock_d) = brake_to_rest(stock);
+    let (fo_ticks, fo_d) = brake_to_rest(fo);
+    assert!((stock_d.to_f32() - 153.8).abs() < 3.0, "stock {}", stock_d.to_f32());
+    assert!((fo_d.to_f32() - 19.2).abs() < 3.0, "brake_accel {}", fo_d.to_f32());
+    assert!(fo_ticks * 6 < stock_ticks, "{fo_ticks} vs {stock_ticks}");
+    // Speeding up uses the forward acceleration either way.
+    for stats in [light_craft(), MoveStats { backward_accel: f(BACKWARD), ..light_craft() }] {
+        let mut u = craft(stats, NORTH);
+        u.target = Some(v(0, 0, 5000));
+        step(Model::Smooth, &mut u, Leg::default());
+        assert!((u.speed.to_f32() - 32.5 / 30.0).abs() < 1e-3, "{}", u.speed.to_f32());
+    }
+    // Turning to face a target brakes the same way.
+    let plan = Plan { face: Some(v(2000, 0, 0)), ..Plan::default() };
+    let mut u = craft(MoveStats { backward_accel: f(BACKWARD), ..light_craft() }, NORTH);
+    u.speed = f(100.0);
+    step_planned(Model::Smooth, &mut u, Leg::default(), plan);
+    assert!((u.speed.to_f32() - (100.0 - 260.0 / 30.0)).abs() < 1e-2, "{}", u.speed.to_f32());
+}
+
+/// A craft whose at-rest fractions are 0 and that stops with turn left over brakes the turn
+/// at its turn acceleration (the fractions do not take it away at rest), with no target and
+/// with a target close enough to count as arrived.
+#[test]
+fn leftover_turn_settles_for_a_craft_with_zero_fractions() {
     let mut u = craft(heavy_craft(), NORTH);
     u.speed = f(40.0);
     u.omega = f(-5.0);
@@ -203,10 +297,13 @@ fn invented(turn_at_rest: f64, turn_alpha_at_rest: f64) -> MoveStats {
 }
 
 const ACCEL: f64 = 78.0;
+/// Ticks to turn onto a bearing up to half a turn away and settle there (1.2 rad/s limit,
+/// 1.08 rad/s^2): about 4 s, with slack.
+const FACE_SETTLE: usize = 30 * 6;
 const SPIN_ALPHA: f64 = 1.08;
 
 /// Ticks to bring `speed` and then a turn rate of at most `omega` to zero: the time to rest,
-/// then the turn's braking at the full-speed turn acceleration (the interim spin-down), one
+/// then the turn's braking at the turn acceleration (the same at rest as at impulse), one
 /// tick of slack each.
 fn bound(speed: f64, omega: f64) -> usize {
     ((speed / ACCEL * 30.0).ceil() + 1.0 + (omega / SPIN_ALPHA * 30.0).ceil() + 1.0) as usize
@@ -225,26 +322,23 @@ fn settles_within(mut u: Unit, bound: usize, what: &str, mut tick: impl FnMut(&m
 }
 
 /// #1039, the facing step: a craft in range of its attack target brakes while turning to face
-/// it (`Plan::face`). A craft with no turn acceleration at rest (`turnAlphaFractionAtRest` 0)
-/// keeps a turn left over when it stops, for ever, whether it can turn at rest or not. The
-/// spin-down rate is interim (STA64's own; the original's is not measured).
+/// it (`Plan::face`); with at-rest fractions 0 a turn left over is braked at the turn
+/// acceleration and the craft settles on the target's bearing.
 #[test]
 fn leftover_turn_settles_while_facing_an_attack_target() {
     for side in [-1.0, 1.0] {
         let plan = Plan { face: Some(v((2000.0 * side) as i32, 0, 0)), ..Plan::default() };
         for omega in [-1.0, 1.0] {
-            // Cannot turn or accelerate its turn at rest, under way at half cruise: braked to
-            // rest first (omega up to the full-speed limit 1.2 while moving).
+            // At-rest fractions 0, under way at half cruise.
             let mut u = craft(invented(0.0, 0.0), NORTH);
             u.speed = f(30.0);
             u.omega = f(omega);
-            settles_within(u, bound(30.0, 1.2), "car-like, moving", |u| step_planned(Model::Smooth, u, Leg::default(), plan));
+            settles_within(u, bound(30.0, 1.2) + FACE_SETTLE, "fractions 0, moving", |u| step_planned(Model::Smooth, u, Leg::default(), plan));
         }
     }
 }
 
-/// The same for a craft that can turn at rest (limit 0.6 rad/s there) but has no turn
-/// acceleration at rest: a turn within the limit kept its rate for ever while "facing".
+/// The same with `turnOmegaFractionAtRest` 0.5 and `turnAlphaFractionAtRest` 0 at rest.
 #[test]
 fn leftover_turn_settles_while_facing_with_no_turn_acceleration_at_rest() {
     for side in [-1.0, 1.0] {
@@ -252,14 +346,14 @@ fn leftover_turn_settles_while_facing_with_no_turn_acceleration_at_rest() {
         for omega in [-0.4, 0.4] {
             let mut u = craft(invented(0.5, 0.0), NORTH);
             u.omega = f(omega);
-            settles_within(u, bound(0.0, 0.4), "turns at rest, no acceleration, at rest", |u| step_planned(Model::Smooth, u, Leg::default(), plan));
+            settles_within(u, bound(0.0, 0.4) + FACE_SETTLE, "fractions 0.5 and 0, at rest", |u| step_planned(Model::Smooth, u, Leg::default(), plan));
         }
     }
 }
 
 /// #1039, the steering step of a held craft (a script's speed 0, or a nebula's floor: its top
-/// speed is the held floor, so the turn limit sees speed 0): with a far target and no turn
-/// acceleration at that speed it kept its turn rate for ever.
+/// speed is the held floor): it turns at its impulse limits and settles on a far target's
+/// bearing instead of keeping a turn rate.
 #[test]
 fn a_held_craft_does_not_keep_a_turn_it_cannot_steer() {
     for side in [-1.0, 1.0] {
@@ -269,7 +363,7 @@ fn a_held_craft_does_not_keep_a_turn_it_cannot_steer() {
             let mut u = craft(stats, NORTH);
             u.omega = f(omega);
             u.target = Some(v((5000.0 * side) as i32, 0, 0));
-            settles_within(u, bound(0.0, 0.5), "held craft with a far target", |u| step(Model::Smooth, u, Leg::default()));
+            settles_within(u, bound(0.0, 0.5) + FACE_SETTLE, "held craft with a far target", |u| step(Model::Smooth, u, Leg::default()));
         }
     }
 }
@@ -374,7 +468,7 @@ fn smooth_trajectory_golden() {
             let mut queue: Vec<Vec3> = legs[1..].to_vec();
             u.target = Some(legs[0]);
             for _ in 0..1500 {
-                step(Model::Smooth, &mut u, Leg { queued: &queue, a1: None });
+                step(Model::Smooth, &mut u, Leg { queued: &queue, a1: None, turn_speed: None });
                 if u.target.is_none() && !queue.is_empty() {
                     u.target = Some(queue.remove(0));
                 }
@@ -394,7 +488,7 @@ fn smooth_trajectory_golden() {
     }
     assert_eq!(h.0, SMOOTH_GOLDEN, "{:#x}", h.0);
 }
-const SMOOTH_GOLDEN: u64 = 0x315e_7a06_598b_e63a;
+const SMOOTH_GOLDEN: u64 = 0x1a30_1599_35b3_3efa;
 
 /// The native model is the one profiles without a measured model fly.
 #[test]
