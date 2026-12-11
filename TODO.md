@@ -1560,6 +1560,19 @@ Has effect, not implemented (the modding guide or the old key list called them d
 - [ ] AI cloaking (sta_ai): the `RTS_CFG.h` cloak percents by difficulty and the minimum move distance, follower and spotter cloaking, Roots AI changes.
 - [ ] Bench: whether an Armada II ship fires regular weapons while engaging or disengaging; shield value after decloak against `shieldDelay` (Armada I too); FO cloak class shield restore with `decloakShieldDelay = 0`.
 
+### Planets, nebulae, asteroids, starfield (#PRNUM, read from the executable, static)
+- [ ] R1 Starfield (render): three layers with their own `ART_CFG.h` size and distance rows; the per-detail-level MIN/MAX/SCALE count rule (`floor(count x factor + 0.5)` per entry); a world-fixed random shell at the map centre (parallax) with the star far clip; `.scale` checked against that sizing; `TILE_GAIN` dropped or marked Remaster. Armada I: one representation per layer, no scale (its counts already come from `ART_CFG.h`).
+- [ ] R2 Nebula tumble and glow pulse (render): per-nebula factor and axis weights, a phase step per sim tick while on screen driven by `min_speed_change`, `speed_change_period_divisor` and `speed_change_range`, the light colour pulse from the `*_glow_range` keys (clamped at 0); Roots: no tumble. Render-side RNG seeded per object, off the sim RNG.
+- [ ] R3 Planet geometry (render): `groundDistance`'s three cases (atmosphere and ground; ground only; atmosphere only), the engine's default ground texture, `relativeAtmosphereSpeed` counter-rotation in the stock look, the `turbulence` UV wobble (on when above 0), `atmosphereTint` blended by the planet's population share.
+- [ ] R4 Asteroid fields (render): `orbitingSpeed` as the strength of the pairwise rock forces (and the rocks' starting speed), with `repelIfWithin` setting the spacing; box placement within `fieldRadius` less the largest rock; simulate only on screen. Until then the key moves nothing (interim).
+- [ ] R5 `Rotation` (render): background planet spin (engine default when absent), black hole and ion storm; ignored on wormholes and the utritium ball.
+- [ ] S1 `nebulaType` (sim, Armada II family): the entry voice for the crew and damage types (once per entry), timed damage cleared in the hiding type, the AI refuge list for the refuge type (Armada I keeps its name rule).
+- [ ] S2 `percentNebulaWarn` (sim): the low crew and low shields voice in nebulae; Roots' sentinel value for the officer cap is a separate economy rule.
+- [ ] S3 Planet shield `hitPoints` / `hitPercent` (sim, Armada II family): when a planet finishes a `planet_shield` item, its shield generator gets these hit points and hit percent and is present, and the computer voice plays. Needs per-entity system hit points in the damage and casualty code (`combat/`, #883), so not done in #PRNUM.
+- [ ] Transwarp gate orders (sim/UI): a right-click on a sensor array with `isTranswarpGate` whose generator holds a wormhole open sends the craft into that wormhole (both families).
+- [ ] Bench: whether `one_in_n_chance_of_light_source` gates the nebula light anywhere (static: no gate found); the tumble's on-screen duty at usual camera views; the nebula voice wording per race; whether wormhole `Rotation` shows through the gate's animation; the asteroid force law beyond its square-of-speed stiffness.
+- [ ] `STAR_INDEX_LIMIT_FALLBACK` (interim): the starfield index limit used when `ART_CFG.h` has no `cfgSTARFIELD_NUM_*` entry; the engine's own fallback is not read yet.
+
 ## Backward compatibility gaps (Armada I, Armada II, Fleet Operations)
 
 What the original games read or do that STA64 does not yet, so original

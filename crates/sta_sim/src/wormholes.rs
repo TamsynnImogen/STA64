@@ -609,7 +609,7 @@ impl Sim {
                     }
                 }
                 GateState::Closing => {
-                    let expires = self.wormhole_links.expires_on_close(gate);
+                    let expires = p.expire_on_close || self.wormhole_links.expires_on_close(gate);
                     let closed = if expires { Fixed::ZERO } else { p.closed };
                     a.scale = toward(a.scale, closed, step(closed));
                     if a.scale == closed {

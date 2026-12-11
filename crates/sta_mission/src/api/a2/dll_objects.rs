@@ -3,7 +3,8 @@
 //! `BuildObject`, `SetSpecialForcesFlag`, `RecruitSpecialForces`,
 //! `GetNearestObjectNearPosition` / `NearMe`, `GetFirstCraft`, the
 //! `GetLocation(path, index)` overload, `DestroyCritical`, `ExplodeNow`,
-//! `SetCanBeDecommissioned`, `DisableShieldGenerator`, and scripted wormholes.
+//! `SetCanBeDecommissioned`, `DisableShieldGenerator`, scripted wormholes and the
+//! transwarp gate queries.
 //!
 //! # Handles
 //!
@@ -919,6 +920,20 @@ fn seams(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
         }
         Ok(Value::Nil)
     })?)?;
+    // Transwarp gates (`isTranswarpGate`, read from the executable, static): the same queries as Armada I.
+    // A handle that names no live object answers 0.
+    for (name, query) in [
+        ("GetTranswarpExitWormhole", crate::api::transwarp::exit_wormhole as fn(&Ctx, EntityId) -> Option<EntityId>),
+        ("GetNearestTranswarpGate", crate::api::transwarp::nearest_gate),
+    ] {
+        let c = ctx.clone();
+        table.set(name, lua.create_function(move |_, args: MultiValue| {
+            let id = handle(name, &args, 1)?;
+            let ctx = c.borrow();
+            ctx.note_query(id, name);
+            Ok(query(&ctx, id).map_or(0, |found| found.0))
+        })?)?;
+    }
     let c = ctx.clone();
     table.set("GetNearestShipyard", lua.create_function(move |_, args: MultiValue| {
         let name = "GetNearestShipyard";

@@ -224,32 +224,15 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     // The sensor's active transwarp exit, or 0 without one (read from the executable, static).
     table.set("GetTranswarpExitWormhole", def(lua, env, "GetTranswarpExitWormhole", &["h"], |_, e, _, a| {
         let id = a[0].id();
-        let Some(unit) = e.ordered("GetTranswarpExitWormhole", id)? else { return Ok(Value::Integer(0)); };
-        let ctx = e.ctx.borrow();
-        if !ctx.def(&unit).is_some_and(|def| def.class.0 == "sensor") { return Ok(Value::Integer(0)); }
-        let exits = &ctx.view.a1_specials.transwarp_exits;
-        let exit = exits.binary_search_by_key(&id, |row| row.0).ok()
-            .and_then(|i| ctx.alive(exits[i].1)).map(|exit| exit.id);
+        if e.ordered("GetTranswarpExitWormhole", id)?.is_none() { return Ok(Value::Integer(0)); }
+        let exit = crate::api::transwarp::exit_wormhole(&e.ctx.borrow(), id);
         Ok(e.handle_value(exit))
     })?)?;
     table.set("GetNearestTranswarpGate", def(lua, env, "GetNearestTranswarpGate", &["h"], |_, e, _, a| {
-        let Some(origin) = e.ordered("GetNearestTranswarpGate", a[0].id())? else { return Ok(Value::Integer(0)) };
-        let ctx = e.ctx.borrow();
-        let mut nearest = (1e30, None);
-        for gate in &ctx.view.units {
-            if gate.id == origin.id || ctx.alive(gate.id).is_none()
-                || !ctx.def(gate).is_some_and(|def| def.is_transwarp_gate)
-            {
-                continue;
-            }
-            let dx = origin.pos.x.to_f32() - gate.pos.x.to_f32();
-            let dz = origin.pos.z.to_f32() - gate.pos.z.to_f32();
-            let distance = dx * dx + dz * dz;
-            if distance < nearest.0 {
-                nearest = (distance, Some(gate.id));
-            }
-        }
-        Ok(e.handle_value(nearest.1))
+        let id = a[0].id();
+        if e.ordered("GetNearestTranswarpGate", id)?.is_none() { return Ok(Value::Integer(0)) };
+        let nearest = crate::api::transwarp::nearest_gate(&e.ctx.borrow(), id);
+        Ok(e.handle_value(nearest))
     })?)?;
 
     // Mission flow. `FailMission(seconds, text)` and `SucceedMission(seconds,

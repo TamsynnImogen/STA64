@@ -29,6 +29,12 @@ sources:
   - crates/sta_sim/src/specials/mod.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta64/src/render/turrets.rs
+
+  - crates/sta64/src/render/space.rs
+  - crates/sta64/src/render/asteroid_field.rs
+  - crates/sta_sim/src/wormholes.rs
+  - crates/sta_mission/src/api/transwarp.rs
+  - docs/data/odf_keys.csv
   - docs/data/odf_support.csv
 adr:
   - "0004 D1"
@@ -285,6 +291,35 @@ energyDrainRate = 5
 `transparency`, `stepSize` and `unsafeCloakDistance` change nothing in Armada I,
 Armada II or Fleet Operations 3.x and 4.0. Roots gives the last two a meaning
 of its own that STA64 does not implement yet.
+
+### Starfields, asteroid fields and wormholes
+
+A map's **starfield ODF** lists its star sprites. Under the Armada II and Fleet
+Operations profiles only keys of the form `bstar.<n>`, `mstar.<n>` and
+`cstar.<n>` count as entries (the value is the number of stars, the sprite is
+the key's own name), with `<n>` below the limit `ART_CFG.h` sets per layer
+(`cfgSTARFIELD_NUM_BSTAR` and its `M` and `C` siblings); `<key>.scale` scales
+an entry's stars. Any other key in that file draws nothing. Armada I reads no
+starfield ODF: its three layers take their counts from `ART_CFG.h`.
+
+```ini
+// my_stars.odf: two background entries and one close one
+bstar.0 = 400
+bstar.0.scale = 0.5
+bstar.3 = 80
+cstar.0 = 6
+```
+
+An **asteroid field** makes between `minAsteroids` and `maxAsteroids` rocks;
+without the keys the engine's own defaults apply. `orbitingSpeed` is not a spin
+of the whole field: the original uses it as the strength of the pull between
+the rocks. STA64 does not model that yet, so for now the key moves nothing.
+
+A **wormhole** class with `expireOnClose = 1` deletes each of its gates once
+the gate's closing animation ends, as the mission call does for one gate
+(Armada II and Fleet Operations; Armada I does not read the key). A sensor
+array class with `isTranswarpGate = 1` is what the mission queries for the
+nearest transwarp gate and its exit find, in every game.
 
 ## Reference
 

@@ -1438,6 +1438,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     if let Some(below) = w.move_below_combat_area {
         c.flag("wormhole_move_below_combat_area", below);
     }
+    if w.expire_on_close {
+        c.flag("wormhole_expire_on_close", true);
+    }
     for (name, v) in [
         ("wormhole_animation_time", w.animation_time),
         ("wormhole_closed_scale", w.closed_scale),

@@ -302,6 +302,10 @@ pub struct WormholeTransitDef {
     /// `moveBelowCombatArea`: whether the gate hangs below the combat area. The engine's gate
     /// classes set it where the file has none (read from the executable, static).
     pub move_below_combat_area: Option<bool>,
+    /// `expireOnClose`: the gate deletes itself once its closing animation ends. Read by the
+    /// Armada II family's gate class at creation; Armada I does not read it (read from the
+    /// executable, static). A script's `SetWormholeExpireOnClose` sets the same flag.
+    pub expire_on_close: bool,
 }
 
 /// Where a finished unit leaves its builder (SIM-16), in the builder's own
@@ -914,8 +918,6 @@ pub struct FighterDef {
 pub struct UnitStatsDef {
     /// `intrinsicValue`: the unit's worth to target scoring and the AI.
     pub intrinsic_value: Option<Fixed>,
-    /// `criticalHitPercent` (Armada I).
-    pub critical_hit_percent: Option<Fixed>,
     /// `hullTargetHardpoints`, as written: an empty name keeps its place.
     pub hull_target_hardpoints: Vec<String>,
     /// `criticalTargetHardpoints`.
