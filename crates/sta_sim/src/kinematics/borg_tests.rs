@@ -371,3 +371,31 @@ fn borg_rows_are_checked_and_an_older_snapshot_loads_without_them() {
     segments[chain::BORG_FLIGHT] = postcard::to_allocvec(&vec![(ship, State { side: 4, ..state })]).unwrap();
     assert!(Sim::from_snapshot(&segments.concat(), Some(db)).is_err());
 }
+
+/// Warp to a goal square to the side: the craft leads with its flank and travels toward the
+/// goal while entering warp and at warp, not along the direction it started from.
+#[test]
+fn a_warp_to_the_side_arrives_at_the_goal() {
+    let (mut sim, _, ship) = game(Profile::Sta2Classic, 400.0);
+    let goal = at_angle(90.0, 6000.0);
+    sim.step(&[order(Order::MoveWarp { units: vec![ship], to: goal, queue: false })]);
+    let mut warped = false;
+    for _ in 0..(40 * TICK_HZ) {
+        sim.step(&[]);
+        warped |= sim.approach_warp.phase(ship).is_some();
+    }
+    let u = sim.unit(ship).unwrap();
+    let off = crate::combat::ordnance_motion::length(difference(goal, u.pos));
+    assert!(warped, "went to warp");
+    assert!(off < f(120.0) && u.speed < f(1.0), "at the goal: {} off at speed {}", off.to_f32(), u.speed.to_f32());
+}
+
+/// Adrift (engines off), the craft stops wanting the facing it had: it keeps the one it has.
+#[test]
+fn adrift_the_facing_wanted_is_the_current_one() {
+    let mut u = craft(keys());
+    u.speed = f(IMPULSE);
+    u.borg = Some(State { desired: rotate_by(NORTH, f(1.0)), ..State::at_rest(&u) });
+    crate::kinematics::coast(&mut u);
+    assert_eq!(u.borg.unwrap().desired, u.heading);
+}

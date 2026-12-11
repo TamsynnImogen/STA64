@@ -221,6 +221,14 @@ pub(crate) fn carry(u: &mut Unit, dir: (Fixed, Fixed)) {
     }
 }
 
+/// The facing wanted becomes the current one (a craft adrift).
+pub(crate) fn hold_facing(u: &mut Unit) {
+    let heading = u.heading;
+    if let Some(s) = &mut u.borg {
+        s.desired = heading;
+    }
+}
+
 /// What the order asks of the craft this control frame.
 enum Servo {
     /// Brake to rest; keep turning to the last facing wanted.

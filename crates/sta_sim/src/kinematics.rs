@@ -324,8 +324,14 @@ pub(crate) fn warp_shape(db: Option<&sta_content::ContentDb>, u: &Unit) -> bool 
 /// the at-rest fractions as the original's do: read from the executable, static).
 fn steer_at(model: Model, u: &mut Unit, leg: Leg, v: Fixed, shift: Fixed) {
     let dt = dt();
-    // A Borg craft travels along its velocity, not its nose.
-    let (from, heading, goal) = (u.pos, borg::travel_dir(u), u.target);
+    // A Borg craft travels toward its goal (the engine's warp moves it along the velocity it
+    // asks for, at its chase point), else along its velocity; not along its nose.
+    let heading = match u.target {
+        Some(t) if borg::params(u).is_some() && (t.x != u.pos.x || t.z != u.pos.z) =>
+            crate::world::unit_heading((t.x - u.pos.x, t.z - u.pos.z)),
+        _ => borg::travel_dir(u),
+    };
+    let (from, goal) = (u.pos, u.target);
     u.speed = u.speed.min(u.stats.max_speed);
     step(model, u, Leg { turn_speed: Some(v), ..leg });
     let ds = v * dt + shift;
@@ -542,6 +548,9 @@ pub(crate) fn coast(u: &mut Unit) {
     u.pos.z = u.pos.z + dir.1 * u.speed / hz;
     u.speed = u.speed - u.speed * DRIFT_DECAY / hz;
     borg::carry(u, dir);
+    // The engine's drift makes the current facing the one wanted (read from the executable,
+    // static).
+    borg::hold_facing(u);
 }
 
 impl Sim {
