@@ -11,8 +11,8 @@
 //!   the original's dying phase waits for #1100: INTERIM, the explosion starts at removal, which is when the
 //!   original's fireball starts: read from the executable, static; measured). A unit and a building share the
 //!   rule (read from the executable, static). Which definition: the unit's `fireball` (the `selfDestruct`
-//!   explosion for a self-destruct, below). A unit whose definition does not resolve keeps today's effect (INTERIM: the
-//!   original's default definition name is not applied yet).
+//!   explosion for a self-destruct, below); a craft whose definitions never set it takes the engine's default
+//!   (content, #1783; read from the executable, static). A unit whose definition does not resolve keeps today's effect.
 //! - **Self-destruct.** A unit that removed itself (the event names the unit as its own killer) while the previous view
 //!   had its self-destruct counting down explodes with its `selfDestruct` definition, sized by the self-destruct's own
 //!   radius (the launcher's `radius`), not the unit's: the shockwave's minimum, and the ring, which ends at that radius

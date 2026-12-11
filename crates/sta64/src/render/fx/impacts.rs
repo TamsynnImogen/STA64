@@ -370,10 +370,11 @@ pub(super) fn spawn_impacts(
                 let authored_fx = content.as_ref().and_then(|c| {
                     let db = &*c.0;
                     let gun = db.weapon(*weapon)?;
-                    let impact = if *shield > sta_sim::Fixed::ZERO { gun.shield_impact.as_deref() } else { gun.hull_impact.as_deref() }?;
+                    let after = link.as_ref().and_then(|link| link.curr().unit(*target));
+                    let impact = gun.impact_explosion(shields_after_hit(after, *facing))?;
                     let definition = db.explosions().explosion(impact)?;
                     let spot = points.as_ref().and_then(|p| p.of(*by, *weapon, *target)).unwrap_or(at);
-                    let radius = gun.look.radius.unwrap_or(8.0).max(1.0);
+                    let radius = gun.impact_radius();
                     super::stock_explosions::with_definition(db, definition, *target, spot, dir, radius, clock.now() * TICK_HZ as f64)
                 });
                 if let (Some(queue), Some(request)) = (explosions.as_mut(), authored_fx) {
@@ -878,6 +879,13 @@ fn apply_quads(clock: Res<AnimClock>, mats: Option<ResMut<Assets<FxQuadMaterial>
     }
 }
 
+/// Whether the target's shields are above zero after a hit on `facing`, as the Fleet Operations hooks test it to choose
+/// the impact explosion (read from the hooks, static): the view that holds the hit; a unit gone with it has none. INTERIM:
+/// the view is the tick's end, after every hit of that tick.
+fn shields_after_hit(after: Option<&sta_sim::UnitView>, facing: u8) -> bool {
+    after.and_then(|u| u.shields.get(usize::from(facing))).is_some_and(|s| s[0] > sta_sim::Fixed::ZERO)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -888,6 +896,24 @@ mod tests {
         assert_eq!(hull.placed(2.0, None, false), ShieldHull { centre: Vec3::X * 2.0, axes: Vec3::new(20.0, 10.0, 40.0) });
         assert!((hull.placed(2.0, None, true).axes.z - 40.5).abs() < 0.0001);
         assert_eq!(hull.placed(2.0, Some(1.0), false), hull.placed(2.0, Some(1.0), true));
+    }
+
+    /// #1783: the impact explosion follows the target's shields after the hit, not the hit's shield damage: the hit
+    /// that empties them takes the hull explosion, a hit that passes raised shields the shield one. Invented values.
+    #[test]
+    fn the_impact_explosion_follows_the_shields_left_after_the_hit() {
+        use sta_sim::Fixed;
+        let mut gun = sta_content::WeaponDef::new("w", "photontorpedo", WeaponKind::Projectile);
+        (gun.hull_impact, gun.shield_impact) = (Some("hullboom".into()), Some("shieldboom".into()));
+        let mut u = sta_sim::world::Entity::new(sta_sim::world::EntityKind::Craft, ContentKey::NONE, sta_sim::PlayerId(1), sta_sim::Vec3::ZERO,
+            (Fixed::ZERO, Fixed::ONE), sta_content::MoveStats::default()).view();
+        u.shields = [[Fixed::from_int(5), Fixed::from_int(50)], [Fixed::ZERO, Fixed::from_int(50)], [Fixed::from_int(5), Fixed::from_int(50)], [Fixed::ZERO, Fixed::from_int(50)]];
+        // Shields left on the facing hit: the shield explosion, whatever the hit did to them.
+        assert_eq!(gun.impact_explosion(shields_after_hit(Some(&u), 0)), Some("shieldboom"));
+        // Before: a hit that did shield damage took the shield explosion even when it emptied them.
+        assert_eq!(gun.impact_explosion(shields_after_hit(Some(&u), 1)), Some("hullboom"));
+        assert_eq!(gun.impact_explosion(shields_after_hit(None, 0)), Some("hullboom"), "a unit gone with the hit");
+        assert!(!shields_after_hit(Some(&u), 9));
     }
     use crate::app::configure_sets;
     use crate::sim_link::{ContentRes, SimLinkPlugin};

@@ -83,6 +83,20 @@ fn which_classes_take_the_stock_path_in_each_look() {
     }
 }
 
+/// #1783: a shot built on the engine's phaser class (`drawn_as`, a Fleet Operations `unibeam`) is drawn as a phaser,
+/// muzzle flare included; without it the class keeps today's drawing. Invented values.
+#[test]
+fn a_shot_drawn_as_a_phaser_takes_the_ribbon_and_the_muzzle_flare() {
+    let t = table();
+    let uni = |drawn_as: Option<&str>| WeaponDef { look: ShotLook { drawn_as: drawn_as.map(str::to_owned), ..phaser().look }, ..weapon("w_uni", "unibeam", WeaponKind::Beam, look("beamspr")) };
+    // Before: no stock drawing and no muzzle flare for the class.
+    assert_eq!(stock_spec(RenderProfile::Stock, &uni(Some("phaser")), &t).map(|s| s.path), Some(ShotPath::Ribbon));
+    assert!(has_muzzle_flare(drawing_class(&uni(Some("phaser")))));
+    assert_eq!(stock_spec(RenderProfile::Stock, &uni(None), &t), None);
+    assert!(!has_muzzle_flare(drawing_class(&uni(None))));
+    assert_eq!(stock_spec(RenderProfile::Refit, &uni(Some("phaser")), &t), None);
+}
+
 #[test]
 fn a_shot_without_what_the_drawing_reads_keeps_todays_drawing() {
     let t = table();

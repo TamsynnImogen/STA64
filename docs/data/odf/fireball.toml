@@ -7,3 +7,5 @@ purpose = "Explosion ODF spawned when the craft is destroyed"
 
 [support]
 status = "yes"
+note = "Craft-derived classes (ships, stations, pods, research and the like; planets in the Armada II family only; Armada I planets not established) whose definition chain never sets it die with the engine's default death explosion in every game profile; an install or mod without that file gets none. `null` means none. Native content names its own."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

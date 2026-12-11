@@ -7,3 +7,5 @@ purpose = "Sprite for the muzzle flare at the firing hardpoint"
 
 [support]
 status = "yes"
+note = "Muzzle flare of the phaser class, the engine default sprite when absent. Under the Fleet Operations hooks `unibeam` is built on the phaser class: it reads the key too and is drawn as a phaser. Other beam classes never read it."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -109,6 +109,21 @@ pub const WEAPON_CLASSES: &[&str] = &[
     "pointdefenselaser",
 ];
 
+/// The death explosion a craft gets when no definition in its chain sets `fireball`: the engines' root craft
+/// prototype names it (Armada I and the Armada II family; read from the executable, static).
+const DEFAULT_FIREBALL: &str = "xfirebal";
+
+/// Whether a unit without `fireball` takes [`DEFAULT_FIREBALL`]: the engines read the key in the craft class, so every
+/// craft-derived class does, in every game profile; Native content names its own. The craft-derived classes are the
+/// ones that carry the key in the games' data (read from data); planets carry it only in the Armada II family.
+fn takes_default_fireball(odf: &Odf, profile: Profile) -> bool {
+    let class = odf.class_label().unwrap_or("").trim().to_ascii_lowercase();
+    profile != Profile::Native
+        && (CRAFT_CLASSES.contains(&class.as_str())
+            || matches!(class.as_str(), "pod" | "research")
+            || profile.is_armada2() && matches!(class.as_str(), "colony" | "trading_station" | "minearray" | "planet"))
+}
+
 /// The name of an ODF as the lookups key it: lower case, no folder, no `.odf`.
 pub(crate) fn stem(name: &str) -> String {
     let n = name.trim().trim_matches('"').rsplit(['/', '\\']).next().unwrap_or("").trim().to_ascii_lowercase();
@@ -514,6 +529,10 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
                 found
             });
         let mut def = crate::unit::unit_def_for_profile(s, odf, phys.as_deref(), combat.as_deref(), profile, a1_features, &mut warnings);
+        let default_fireball = def.fx.explosion.is_none() && odf.raw("fireball").is_none() && takes_default_fireball(odf, profile);
+        if default_fireball {
+            def.fx.explosion = Some(DEFAULT_FIREBALL.to_owned());
+        }
         // The explosion ODF a unit names (`fireball`) carries the sound of its death
         // (`explSound`, as stock `fireballexplode` / `rumbleexplode` ODFs set it).
         // Presentation only: sounds are not part of the content digest.
@@ -521,6 +540,8 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             let target = stem(f);
             match resolve_for_profile(&target, profile, loader) {
                 Ok(e) => def.sounds.explode = e.str("explSound").map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()),
+                // The engine's default is not the data's choice: an install or mod without it has no death explosion.
+                Err(_) if default_fireball => {}
                 // Native content can name an explosion effect directly.
                 Err(e) if !f.eq_ignore_ascii_case("null") && (profile != Profile::Native
                     || f.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("odf"))) => warnings.push(Warning::new(format!("{s}.odf"), format!(
@@ -897,6 +918,51 @@ mod tests {
         let override_blast = db.unit(db.key("override").unwrap()).unwrap().self_destruct_blast.unwrap();
         assert_eq!((override_blast.damage, override_blast.radius_factor, override_blast.rate), (Fixed::from_int(50), Fixed::from_f64(0.5), Fixed::from_int(10)));
         assert_eq!(db.unit(db.key("disabled").unwrap()).unwrap().self_destruct_blast, None);
+    }
+
+    /// #1783: a craft whose definitions never set `fireball` dies with the engine's default explosion in every game
+    /// profile; an authored name or `null` is kept, and Native content gets none. Invented values.
+    #[test]
+    fn a_craft_without_fireball_takes_the_engines_default_explosion() {
+        let default_body = "classLabel = \"fireballexplode\"\nexplSound = \"bang.wav\"\nlength = 1.5\n".to_owned();
+        let files = [
+            ("ship".to_owned(), "classLabel = \"craft\"\n".to_owned()),
+            ("child".to_owned(), "#include \"ship.odf\"\nunitName = \"Child\"\n".to_owned()),
+            ("pod".to_owned(), "classLabel = \"pod\"\n".to_owned()),
+            ("authored".to_owned(), "classLabel = \"craft\"\nfireball = \"own\"\n".to_owned()),
+            ("silent".to_owned(), "classLabel = \"craft\"\nfireball = \"null\"\n".to_owned()),
+            ("rock".to_owned(), "classLabel = \"asteroid\"\n".to_owned()),
+            ("world".to_owned(), "classLabel = \"planet\"\n".to_owned()),
+            ("own".to_owned(), "classLabel = \"fireballexplode\"\nlength = 2.5\n".to_owned()),
+            (DEFAULT_FIREBALL.to_owned(), default_body),
+        ];
+        let stems: Vec<_> = files.iter().map(|(name, _)| name.clone()).collect();
+        let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), body.clone())).collect();
+        let explosion = |db: &ContentDb, unit: &str| db.unit(db.key(unit).unwrap()).and_then(|u| db.explosion_of(u)).map(|x| x.name.clone());
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (db, warnings) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
+            assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
+            // Before: no definition, so no death explosion and no death sound.
+            for unit in ["ship", "child", "pod"] {
+                assert_eq!(explosion(&db, unit).as_deref(), Some(DEFAULT_FIREBALL), "{profile:?} {unit}");
+            }
+            let ship = db.unit(db.key("ship").unwrap()).unwrap();
+            assert_eq!(ship.sounds.explode.as_deref(), Some("bang.wav"), "{profile:?}");
+            assert_eq!(explosion(&db, "authored").as_deref(), Some("own"), "{profile:?}");
+            assert_eq!(explosion(&db, "silent"), None, "{profile:?}");
+            assert_eq!(explosion(&db, "rock"), None, "{profile:?}: not a craft");
+            let planet = explosion(&db, "world");
+            assert_eq!(planet.as_deref(), profile.is_armada2().then_some(DEFAULT_FIREBALL), "{profile:?}");
+        }
+        let (db, warnings) = load_with(Profile::Native, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(explosion(&db, "ship"), None);
+        // An install or mod without the default definition: no explosion, no warning.
+        let bare: HashMap<_, _> = map.iter().filter(|(name, _)| !name.starts_with(DEFAULT_FIREBALL)).map(|(n, b)| (n.clone(), b.clone())).collect();
+        let bare_stems: Vec<_> = stems.iter().filter(|s| *s != DEFAULT_FIREBALL).cloned().collect();
+        let (db, warnings) = load_with(Profile::Sta2Classic, &Overrides::default(), &bare_stems, &mut |name, _| bare.get(&name.to_ascii_lowercase()).cloned()).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(explosion(&db, "ship"), None);
     }
 
     #[test]
