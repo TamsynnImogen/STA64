@@ -1044,11 +1044,17 @@ impl Sim {
                         .is_some_and(|d| d.is_starbase || d.class.0 == "starbase"),
             },
             StockSpecial::ComputerOverride | StockSpecial::Insanity => {
+                let race = db.rules().race_boarding(self.unit_race(unit.id).unwrap_or(""));
+                // Psionic insanity takes a unit whose race has `affectedByPsionicInsanity` set and
+                // that has at least one crew aboard; `canBeCommandeered` does not gate it (read from
+                // the executable, static; Armada II and every Fleet Operations engine alike).
+                let open = if effect == StockSpecial::Insanity {
+                    race.affected_by_psionic_insanity && unit.crew.is_some_and(|[now, _]| now >= Fixed::ONE)
+                } else {
+                    race.can_be_commandeered
+                };
                 if unit.kind != EntityKind::Craft
-                    || !db
-                        .rules()
-                        .race_boarding(self.unit_race(unit.id).unwrap_or(""))
-                        .can_be_commandeered
+                    || !open
                     || self.specials.a2.effects.iter().any(|e| {
                         e.target == unit.id
                             && matches!(e.status, super::Status::Stock(Status::Override { .. }))

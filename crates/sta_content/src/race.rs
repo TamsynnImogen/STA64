@@ -129,6 +129,10 @@ pub struct RaceBoarding {
     pub transport_to_enemy_on_hard: bool,
     /// `transportToFriendsOnNotEasy` (true): AI policy, AI-02's.
     pub transport_to_friends_on_not_easy: bool,
+    /// `affectedByPsionicInsanity`: the race's units can be driven insane by the psionic insanity
+    /// ordnance (true). Armada II and the Fleet Operations engines read it; Armada I has no such key
+    /// and keeps the default (read from the executable, static).
+    pub affected_by_psionic_insanity: bool,
 }
 
 /// The sprite the engine shows on a transporting unit when the race names none
@@ -146,6 +150,7 @@ impl Default for RaceBoarding {
             crew_retreat_ratio: Fixed::from_f64(f64::from(0.15f32)),
             transport_to_enemy_on_hard: false,
             transport_to_friends_on_not_easy: true,
+            affected_by_psionic_insanity: true,
         }
     }
 }
@@ -469,9 +474,10 @@ impl Races {
                     }
                     // SIM-46 P0: typed boarding keys; a bad value keeps the default.
                     {
-                        const KEYS: [&str; 7] = [
+                        const KEYS: [&str; 8] = [
                             "boardingstrength", "cancommandeer", "canbecommandeered", "transportsprite",
                             "crewretreatratio", "transporttoenemyonhard", "transporttofriendsonnoteasy",
+                            "affectedbypsionicinsanity",
                         ];
                         if KEYS.iter().any(|k| o.raw(k).is_some()) {
                             let d = RaceBoarding::default();
@@ -487,6 +493,12 @@ impl Races {
                                 crew_retreat_ratio: real("crewretreatratio", d.crew_retreat_ratio),
                                 transport_to_enemy_on_hard: flag("transporttoenemyonhard", d.transport_to_enemy_on_hard),
                                 transport_to_friends_on_not_easy: flag("transporttofriendsonnoteasy", d.transport_to_friends_on_not_easy),
+                                // No reader in Armada I's executable (static): the default there.
+                                affected_by_psionic_insanity: if profile == Profile::Sta1Classic {
+                                    d.affected_by_psionic_insanity
+                                } else {
+                                    flag("affectedbypsionicinsanity", d.affected_by_psionic_insanity)
+                                },
                             }));
                         }
                     }
@@ -973,6 +985,23 @@ mod tests {
             ("fed", "name=federation\ndisplayName=\"Federation\"\ninstantActionSlot=0"),
         ]));
         assert_eq!(modern.get_playable("federation").unwrap().display_key, None);
+    }
+
+    /// `affectedByPsionicInsanity` (default 1) is read in the Armada II family; Armada I has no
+    /// such key and keeps the default.
+    #[test]
+    fn psionic_insanity_race_flag_is_read_in_the_armada2_family_only() {
+        const FILES: &[(&str, &str)] = &[
+            ("races", "numberOfRaces = 2\nrace0 = \"a.odf\"\nrace1 = \"b.odf\"\n"),
+            ("a", "name = \"alpha\"\naffectedByPsionicInsanity = 0\n"),
+            ("b", "name = \"beta\"\naffectedByPsionicInsanity = 1\n"),
+        ];
+        for profile in Profile::ALL {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(FILES));
+            let read = profile != Profile::Sta1Classic;
+            assert_eq!(races.boarding("alpha").affected_by_psionic_insanity, !read, "{profile:?}");
+            assert!(races.boarding("beta").affected_by_psionic_insanity, "{profile:?}");
+        }
     }
 
     #[test]

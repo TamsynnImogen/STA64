@@ -1874,6 +1874,10 @@ impl Rules {
                     .finish();
                 out.push(DigestEntry::new(crate::digest::key("race-boarding:", race), value));
             }
+            // The psionic insanity gate reads it; only when it differs, so other content keeps its digest.
+            if !b.affected_by_psionic_insanity {
+                out.push(DigestEntry::new(crate::digest::key("race-insanity:", race), "affected=0"));
+            }
         }
         // CON-51: only when a race authors one, so content without the key keeps its hash.
         if !self.race_mining.is_empty() {
