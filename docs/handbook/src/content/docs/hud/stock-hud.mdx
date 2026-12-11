@@ -14,6 +14,10 @@ sources:
   - crates/sta64/src/ui/hud/stock/orders.rs
   - crates/sta64/src/ui/hud/stock/infobar.rs
   - crates/sta64/src/ui/hud/stock/info.rs
+  - crates/sta64/src/ui/hud/stock/identity.rs
+  - crates/sta64/src/ui/hud/stock/selection_readouts.rs
+  - crates/sta64/src/ui/hud/stock/weapon_icons.rs
+  - crates/sta64/src/ui/stock_tooltip.rs
   - crates/sta64/src/ui/hud/officer_text.rs
   - crates/sta64/src/ui/hud/readouts.rs
   - docs/STOCK_HUD_CFG.md
@@ -139,6 +143,60 @@ percent sign.
 
 ```ini title="ship ODF"
 specialEnergyDisplayMode = 2
+```
+
+### Name, class and status colours
+
+The layout file colours the selected unit's name and class lines (single and
+builder panel) per game. STA64's own `infoSingleNameTextColor` and
+`infoSingleClassTextColor` come first in every profile; then:
+
+| profile | name line | class line |
+|---|---|---|
+| stock Armada II | `infoTextColor` | `infoTextColor` |
+| Fleet Operations 3.x and 4 | `nameTextColor`, else `infoTextColor` | `classTextColor`, else `infoTextColor` |
+| Roots | `shipNameColor`, else `infoTextColor` | `classTextColor`, else `infoTextColor` |
+
+The name in the info bar (the unit under the pointer) is `infoTextColor` in
+every game; `shipNameColor` does not reach it. `captainNameColor` is read by no
+original engine; STA64 uses it, as A2FOExtensions does, for a captain name from
+`possibleCaptainNames` only.
+
+The percentage readouts (info bar and selected panel: hull, shields, crew) take
+the `systemIconHealthyColor`, `systemIconLowColor` and `systemIconCriticalColor`
+of their tier. In Roots the tier follows the owner race's `crewYellowStatus`
+and `crewRedStatus`: above the first is healthy, above the second low, else
+critical, zero included; a negative value is grey. Elsewhere the keys follow
+the A2FOExtensions tiers (healthy above half, low above a quarter, critical
+below, `systemIconDestroyedColor` at zero); a Roots layout that states
+`systemIconDestroyedColor` gets that tier at zero too. A tier whose key is
+absent keeps the faction palette.
+
+Weapon pictures placed with `weapon<n>IconPos` in a unit ODF appear in the Fleet
+Operations profiles and Roots only; stock Armada II and Armada I have no reader,
+and Native content shows none.
+
+```ini title="race layout file (Roots)"
+shipNameColor = 0.9 0.8 0.2
+systemIconLowColor = 0.95 0.8 0.15
+```
+
+### Tooltips
+
+The component definition ODF sets the tooltip delays in seconds:
+`tooltipDelay` (the short text) and `verboseTooltipDelay` (the verbose text that
+replaces it). Every game reads them, and STA64 applies them under every stock
+look; a key that is absent takes the engine's default (Armada I has its own,
+shorter verbose default). STA64's own look and Native content keep STA64's
+delays.
+
+Unit and weapon ODFs give their tooltips with `tooltip` and `verboseTooltip`;
+command ODFs with `tooltip` and `verbose`. Each reads only its own pair: a
+`verbose` in a unit ODF, or a `verboseTooltip` in a command ODF, has no effect.
+
+```ini title="component definition ODF"
+tooltipDelay = 0.6
+verboseTooltipDelay = 2.5
 ```
 
 ### Officer text

@@ -500,7 +500,8 @@ fn inherited_a2_info_colour_tints_single_and_builder_text() {
         };
         assert_eq!(stock_colour_at(&mut app, name_key, false), Color::srgba(1.0, 0.0, 1.0, 1.0));
         assert_eq!(stock_colour_at(&mut app, class_key, false), Color::srgba(1.0, 0.0, 1.0, 1.0));
-        assert_eq!(stock_colour_at(&mut app, "shipName", true), Color::srgba(0.0, 1.0, 0.0, 1.0));
+        // The strip's name is `infoTextColor` in every engine; `shipNameColor` does not reach it.
+        assert_eq!(stock_colour_at(&mut app, "shipName", true), Color::srgba(1.0, 0.0, 1.0, 1.0));
         assert_eq!(stock_colour_at(&mut app, "hull", true), Color::srgb(0.0, 1.0, 0.0));
         assert_eq!(resource_colour(&mut app, 2), Color::srgba(1.0, 0.0, 0.0, 1.0));
     }
@@ -544,6 +545,57 @@ fn fo_separate_colours_and_legacy_overrides_take_precedence() {
         };
         assert_eq!(stock_colour_at(&mut app, name_key, false), Color::srgba(1.0, 0.0, 0.0, 1.0));
         assert_eq!(stock_colour_at(&mut app, class_key, false), Color::srgba(0.0, 0.0, 1.0, 1.0));
+    }
+}
+
+/// [`content`] under another rule profile.
+fn content_with_profile(profile: sta_content::Profile) -> Arc<ContentDb> {
+    let base = content();
+    let mut builder = ContentDb::builder().profile(profile).features(base.features().clone());
+    for weapon in base.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    for unit in base.units() {
+        builder = builder.unit(unit.clone());
+    }
+    Arc::new(builder.build().unwrap())
+}
+
+#[test]
+fn the_selected_name_and_class_colours_follow_each_games_keys() {
+    use sta_content::Profile;
+    let (red, green, blue, magenta) = (
+        Color::srgba(1.0, 0.0, 0.0, 1.0),
+        Color::srgba(0.0, 1.0, 0.0, 1.0),
+        Color::srgba(0.0, 0.0, 1.0, 1.0),
+        Color::srgba(1.0, 0.0, 1.0, 1.0),
+    );
+    let cfg = inherited_config("", "nameTextColor = 1 0 0 1\nshipNameColor = 0 1 0 1\nclassTextColor = 0 0 1 1\ninfoTextColor = 1 0 1 1\n");
+    // Stock Armada II reads none of the three name and class keys; the Fleet Operations hooks read
+    // `nameTextColor` and `classTextColor`; the Roots hook reads `shipNameColor` for the name instead.
+    for (profile, name, class) in [
+        (Profile::Sta2Classic, magenta, magenta),
+        (Profile::Fo3, red, blue),
+        (Profile::FleetOps4, red, blue),
+        (Profile::Fo4, green, blue),
+        (Profile::Native, red, blue),
+    ] {
+        for yard in [false, true] {
+            let look = if profile == Profile::Sta2Classic { UiProfile::Armada2 } else { UiProfile::FleetOps };
+            let mut app = app_with_content_and_config(content_with_profile(profile), cfg.clone(), look);
+            let (name_key, class_key) = if yard {
+                let mut feed = app.world().resource::<HudFeed>().clone();
+                let def = feed.content.as_ref().unwrap().key("fx_yard").unwrap();
+                Arc::make_mut(&mut feed.view).units[0].def = def;
+                *app.world_mut().resource_mut::<HudFeed>() = feed;
+                app.update();
+                ("infoBuildName", "infoBuildClass")
+            } else {
+                ("infoSingleNameTextArea", "infoSingleClassTextArea")
+            };
+            assert_eq!(stock_colour_at(&mut app, name_key, false), name, "{profile:?} {name_key}");
+            assert_eq!(stock_colour_at(&mut app, class_key, false), class, "{profile:?} {class_key}");
+        }
     }
 }
 
@@ -726,7 +778,7 @@ fn resolved_cfg_supplies_optional_selection_gauge_dimensions() {
 #[test]
 fn info_bar_follows_only_the_pointer_and_updates_real_pools_in_place() {
     use infobar::InfoBarField::{Name, Hull, Shields, Crew, Energy};
-    let mut app = populated_info_bar(true, "hull_color = 0.2 0.4 0.6 0.8\ncrew_amt_color = 0 1 1 1\nshipNameColor = 1 0 1 1\n");
+    let mut app = populated_info_bar(true, "hull_color = 0.2 0.4 0.6 0.8\ncrew_amt_color = 0 1 1 1\ninfoTextColor = 1 0 1 1\nshipNameColor = 1 1 0 1\n");
     let fields = [Name, Hull, Shields, Crew, Energy];
     let ids: Vec<_> = fields.iter().map(|&field| info_bar_label(&mut app, field).unwrap().0).collect();
     assert_eq!(info_bar_label(&mut app, Name).unwrap().1, "", "the selection alone shows nothing: the bar follows the pointer");

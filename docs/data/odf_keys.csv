@@ -120,7 +120,7 @@ atmosphereTint,0,1,1,0,rgb,Tint applied to planet atmosphere for this faction,no
 attack_path#,1,1,0,0,string,,yes,,
 attackMsg,x,x,x,0,string,,no,,A1;A2;FO3;FO4;Roots
 attackPower,1,1,1,0,float,Strength rating the AI uses to compare craft and pick attack priorities,yes,,
-attackRange,1,1,1,0,float,Longest crew-draining toggled beam, start to end; a longer beam is destroyed,yes,,
+attackRange,1,1,1,0,float,"Longest crew-draining toggled beam, start to end; a longer beam is destroyed",yes,Crew-draining toggled beam: a beam longer than this (caster centre to target centre) is destroyed; every game. Absent: zero (inferred).,
 attackSpeech,x,1,1,0,bool,"Special-weapon order says the attack line if set, the acknowledge line if not",no,,A1
 atypeallowed,0,0,1,0,int,,yes,,
 Author,0,0,1,0,string,Mod author shown in the mod options screen,yes,,
@@ -222,7 +222,7 @@ builtHeaderX,0,1,1,0,int,Build tab: X position of the built header button,no,,
 burntsienna,0,1,0,0,3 numbers,,no,,
 buttonBorder,1,x,x,0,enum,Legacy button border style from Armada I; no effect in A2/FO,no,Armada I draws the weapon button border from it (not implemented). No effect in Armada II and Fleet Operations; Roots reuses its slot for hitChanceMod.,A2;FO3;FO4;Roots
 buttonName,0,1,1,0,string,,yes,,
-buttonPriority,1,1,1,0,int,Picks which button wins when two share a slot (A2 only; FO uses craft weapon order),yes,,
+buttonPriority,1,x,x,0,int,Armada I: order of the special-weapon rail. The Armada II family does not read it,yes,Armada I only: the order of the special-weapon rail. No reader in the Armada II family.,A2;FO3;FO4;Roots
 buttonSlot,1,1,1,0,int,Special-weapon button position and order; 0 or negative hides the button,yes,,
 buttonTextColor,0,1,1,0,rgb,Text color for log buttons,no,,
 cameraMsg,x,x,x,0,string,,no,,A1;A2;FO3;FO4;Roots
@@ -262,7 +262,7 @@ canShipyardRepair,0,0,1,0,bool,Whether a shipyard can repair the craft,yes,,
 canTrade,0,1,1,0,bool,Whether faction may use trading stations and cargo ship trade menus,yes,,
 canWeBuildInHere,0,1,1,0,bool,When true no footprint is made so structures may be built inside,no,,
 captainName,0,0,0,?,table;rect,Legacy fallback rectangle for captain text,no,,
-captainNameColor,0,0,0,1,rgb,Captain name colour,yes,,
+captainNameColor,0,0,0,1,rgb,Captain name colour,yes,No original engine or hook reads it (layout files set it). STA64 colours an A2FOExtensions captain name with it and nothing else.,
 capTooltip,0,0,1,0,string,Tooltip format with two %d for used and maximum cap,yes,,
 capTooltipOver,0,0,1,0,string,Tooltip shown when the cap is exceeded,no,,
 capTooltipReached,0,0,1,0,string,Tooltip shown on build buttons whose cap is full,yes,,
@@ -370,9 +370,9 @@ crewKilledLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
 crewModifier,1,x,x,0,float,Legacy Armada I crew-gain modifier; no effect in stock Armada II,parsed,"Read for Armada I background planets; no effect in Armada II and Fleet Operations, where nothing reads it.",A2;FO3;FO4;Roots
 crewRecruitedData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
 crewRecruitedLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
-crewRedStatus,1,1,1,0,float,Crew fraction at which an object enters red status,yes,,
+crewRedStatus,1,1,1,0,float,Crew fraction at which an object enters red status,yes,Tier of the percentage readouts. Roots also picks the layout's systemIcon tier colours by it.,
 crewRetreatRatio,1,1,1,0,float,Remaining crew fraction at which ships retreat,parsed,Read into the race's boarding rules; nothing uses it yet.,
-crewYellowStatus,1,1,1,0,float,Crew fraction at which an object enters yellow status,yes,,
+crewYellowStatus,1,1,1,0,float,Crew fraction at which an object enters yellow status,yes,Tier of the percentage readouts. Roots also picks the layout's systemIcon tier colours by it.,
 criticalHitPercent,x,x,x,0,float,,no,"Until #1725 STA64 read it into the unit's stats (nothing used it). No game takes an effect from it: Armada I reads it but the value cancels out of its roll, and the Armada II family never reads it.",A1;A2;FO3;FO4;Roots
 criticalTargetHardpoints,x,x,1,0,string,Model hardpoints where hits on the hull land (Fleet Operations),partial,Fleet Operations and native profiles: aim list for hull hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there. Not yet: its share of the facing roll.,A1;A2
 cStar.#,x,1,0,0,int,Number of stars of type X in the foreground layer,partial,As bstar.#: the close layer (drawn with the background layer's sizes for now).,A1
@@ -804,7 +804,7 @@ infoSingleQuantumTorpedoesTextArea,0,0,0,1,list,Rect x y w h of the selected-pan
 infoSingleRegistryTextArea,0,0,0,1,table;rect,Registry text rectangle,yes,,
 infoSingleShieldBarArea,0,0,0,?,table;rect,Existing shield bar rect; A2FO adds hover region on it,yes,,
 infoSingleShuttleCraftTextArea,0,0,0,1,list,Rect x y w h of the selected-panel shuttle craft row,yes,,
-infoTextColor,0,0,0,?,rgb,Shared fallback text colour for selected panel,yes,,
+infoTextColor,0,0,0,?,rgb,Shared fallback text colour for selected panel,yes,"Selected-panel name, class and population text and the info-bar name in the Armada II family; the Fleet Operations hooks and Roots override name and class with their own keys.",
 initDelay,x,x,x,0,float,,no,,A1;A2;FO3;FO4;Roots
 initialCloak,x,x,1,0,bool,Cloak is enabled at creation once tech requirements are met,yes,,A1;A2
 initialDistance,1,1,1,0,float,Distance from the craft at which the warp sprite appears,yes,,
@@ -877,17 +877,17 @@ liftControlStiffness,1,0,0,0,int,,no,,
 lightColor,1,1,1,0,rgb,Glow color emitted from the object centre,partial,Used as the fallback colour of a weapon without an authored recipe.,
 lightFalloffRange,1,1,1,0,float,Extra distance over which the glow fades to zero,yes,,
 lightFalloffStart,1,1,1,0,float,Distance where the glow begins to fade,yes,,
-loadbarColorEnd,0,0,1,0,rgb,"Loading screen: colour of the loading bar at its end, blended gradually",yes,,
-loadbarColorStart,0,0,1,0,rgb,Loading screen: colour of the loading bar at start,yes,,
-loadbarHeight,0,0,1,0,float,Loading screen: height of the loading bar,partial,Loading screen layout; the value is clamped to the window.,
-loadbarInvert,0,0,1,0,bool,Loading screen: make the bar fill right to left,yes,,
+loadbarColorEnd,x,x,1,0,rgb,"Loading screen: colour of the loading bar at its end, blended gradually",yes,,A1;A2
+loadbarColorStart,x,x,1,0,rgb,Loading screen: colour of the loading bar at start,yes,,A1;A2
+loadbarHeight,x,x,1,0,float,Loading screen: height of the loading bar,yes,,A1;A2
+loadbarInvert,x,x,1,0,bool,Loading screen: make the bar fill right to left,yes,,A1;A2
 loadbarPosition#,0,0,1,0,float,Loading screen: horizontal screen position of the loading bar,no,,
-loadbarpositionx,0,0,1,0,float,,partial,Loading screen layout; the value is clamped to the window.,
-loadbarPositionY,0,0,1,0,float,Loading screen: vertical screen position of the loading bar (no description given),partial,Loading screen layout; the value is clamped to the window.,
-loadbarTransparencyEnd,0,0,1,0,float,"Loading screen: opacity of the bar at end, blended from start",yes,,
-loadbarTransparencyStart,0,0,1,0,float,Loading screen: opacity of the bar at start,yes,,
-loadbarVertical,0,0,1,0,bool,Loading screen: make the bar fill vertically instead of horizontally,yes,,
-loadbarWidth,0,0,1,0,float,Loading screen: width of the loading bar,partial,Loading screen layout; the value is clamped to the window.,
+loadbarpositionx,x,x,1,0,float,,yes,,A1;A2
+loadbarPositionY,x,x,1,0,float,Loading screen: vertical screen position of the loading bar (no description given),yes,,A1;A2
+loadbarTransparencyEnd,x,x,1,0,float,"Loading screen: opacity of the bar at end, blended from start",yes,,A1;A2
+loadbarTransparencyStart,x,x,1,0,float,Loading screen: opacity of the bar at start,yes,,A1;A2
+loadbarVertical,x,x,1,0,bool,Loading screen: make the bar fill vertically instead of horizontally,yes,,A1;A2
+loadbarWidth,x,x,1,0,float,Loading screen: width of the loading bar,yes,,A1;A2
 lodShift,0,?,1,0,float,Undocumented level-of-detail shift value,no,,
 logodecal#color,0,0,0,0,,,yes,,
 logodecal#colourkey,0,0,0,0,,,yes,,
@@ -1147,7 +1147,7 @@ photonTorpedoRechargeMode,0,0,0,1,enum,"Photon torpedo recharge: 0 none, 1 autom
 photonTorpedoTooltip,0,0,0,1,string,Custom tooltip text for the photon torpedo row,yes,,
 photonTorpedoValueDisplayMode,0,0,0,1,enum,"Value format for photon torpedo: percent, current/max, ready/reload status, or capacity bar",yes,,
 photonTorpedoVerboseTooltip,0,0,0,1,string,Custom verbose tooltip text for the photon torpedo row,yes,,
-physics,0,1,1,0,string,"Flight control class of a physics file: smooth, borg or hover",partial,Armada II and Fleet Operations: picks the flight control class (case-insensitive prefix smooth,,
+physics,0,1,1,0,string,"Flight control class of a physics file: smooth, borg or hover",partial,"Armada II and Fleet Operations: picks the flight control class (case-insensitive prefix smooth, borg or hover; absent or unknown is hover). Smooth and Borg are flown; hover units fly smooth (interim; warns at load).",
 physicsFile,1,1,1,0,string,"Physics ODF governing movement, repulsion and collision",yes,,
 pilotHold,x,x,x,0,int,,no,,A1;A2;FO3;FO4;Roots
 pink,1,1,0,0,3 numbers,,no,,
@@ -1453,7 +1453,7 @@ shipInfoData,0,1,1,0,rect,Value area for a debriefing statistic row,no,,
 shipInfoLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
 shipIsBuiltByEvolution,0,1,1,0,bool,AI may build it by evolving another object,parsed,Read into the unit's stats; no system uses it yet.,
 shipIsBuiltByShips,0,1,0,0,bool,AI may build it with construction rig workers,parsed,Read into the unit's stats; no system uses it yet.,
-shipNameColor,0,0,0,?,rgb,Selected ship-name colour (native low-strip colour; extended by CraftIdentity),yes,,
+shipNameColor,x,x,0,?,rgb,Selected ship-name colour in Roots (single and builder panel); A2FOExtensions CraftIdentity uses it too. Not the info-bar name,yes,Roots only: the selected unit's name (single and builder panel). Stock layout files set it with no reader; no game uses it for the info-bar name.,A1;A2;FO3;FO4
 shipRegistry,0,0,0,?,table;rect,Legacy fallback rectangle for registry text,no,,
 shipRegistryColor,0,0,0,1,rgb,Registry text colour,yes,,
 shipsArrowDownRect,0,1,1,0,rect,Ships tab scrollbar: down arrow area,no,,
@@ -1560,7 +1560,7 @@ SPECIES_MINE,x,1,1,0,bool,Commands-config relay: species mine flag; command file
 speed_change_period_divisor,1,1,1,0,float,Divisor for the light-change step,no,,
 speed_change_range,1,1,1,0,float,Added to the minimum to give the maximum light-change rate,no,,
 speedEffectRange,1,1,1,0,float,Distance from centre at which entering craft begin to accelerate,yes,,
-speedFractionCarryingLatinum,x,1,1,0,float,Speed multiplier while hauling latinum,yes,Armada II family freighters carrying latinum: speed cap interpolated by the load fraction (engine default when absent); the cap bounds warp too,,A1
+speedFractionCarryingLatinum,x,1,1,0,float,Speed multiplier while hauling latinum,yes,"Armada II family freighters carrying latinum: speed cap interpolated by the load fraction (engine default when absent); the cap bounds warp too, so a laden freighter under one cannot warp.",A1
 speedModifier,1,1,1,0,float,Multiplier on the owner's impulse speed; not applied during combat,partial,"Applied to the chant and the speed boost in Armada II and Fleet Operations. Until #1709 the chant also applied it in Armada I, which never reads it, so it is ignored there. The original applies the chant value to hover-controlled craft only (not modelled yet).",
 spinRate,0,1,0,0,vector,Spin applied to affected craft per axis,no,,
 spl_lvelocAngleCoeff,1,0,0,0,float,,no,,
@@ -1662,11 +1662,11 @@ sy_velocAngleCoeff,1,0,0,0,float,,no,,
 sy_yawAngleCoeff,1,1,0,0,float,Hover physics: servo yaw angle correction coefficient,yes,,
 sy_yawVelocCoeff,1,1,0,0,float,Hover physics: servo yaw velocity correction coefficient,yes,,
 systemicon_default,0,0,1,0,sprite,Default icon used when no explicit system icon is defined,no,,
-systemIconCriticalColor,0,0,0,1,rgb,Subsystem icon colour at 25% or lower,yes,,
-systemIconDestroyedColor,0,0,0,1,rgb,Subsystem icon colour when destroyed or zero value,yes,,
-systemIconDisabledColor,0,0,0,1,rgb,Subsystem icon colour when disabled,yes,,
-systemIconHealthyColor,0,0,0,1,rgb,Subsystem icon/value colour above 50%,yes,,
-systemIconLowColor,0,0,0,1,rgb,Subsystem icon colour from 25 to 50%,yes,,
+systemIconCriticalColor,0,0,0,1,rgb,Subsystem icon colour at 25% or lower,yes,"Roots: readout tier colour on the owner race's crew thresholds, zero included. No other engine reads it; STA64 keeps it there as the A2FOExtensions surface with fixed tiers.",
+systemIconDestroyedColor,0,0,0,1,rgb,Subsystem icon colour when destroyed or zero value,yes,A2FOExtensions key; no engine reads it. In Roots only where the layout states it.,
+systemIconDisabledColor,0,0,0,1,rgb,Subsystem icon colour when disabled,yes,Roots reads it (repair icon); A2FOExtensions surface elsewhere.,
+systemIconHealthyColor,0,0,0,1,rgb,Subsystem icon/value colour above 50%,yes,Roots: readout tier colour on the owner race's crew thresholds. No other engine reads it; STA64 keeps it there as the A2FOExtensions surface with fixed tiers.,
+systemIconLowColor,0,0,0,1,rgb,Subsystem icon colour from 25 to 50%,yes,Roots: readout tier colour on the owner race's crew thresholds. No other engine reads it; STA64 keeps it there as the A2FOExtensions surface with fixed tiers.,
 tabBmp_#,0,1,1,0,string,Bitmap for tab number N in its unselected state,no,,
 tabBmpH_#,0,1,1,0,string,Bitmap for tab number N while it is clicked,no,,
 tabRect1,0,1,1,0,rect,Position and size of the first tab button,no,,
@@ -1719,13 +1719,13 @@ timeWelding,1,1,1,0,float,Seconds bees spend at each weld point,yes,,
 tip#,0,0,1,0,string;array,"Loading screen: text (or string key) of tip number X, counting from 0",yes,,
 tip#Sprite,0,0,1,0,sprite;array,"Loading screen: image shown with tip number X, counting from 0",yes,,
 tipPosition#,0,0,1,0,float,Loading screen: horizontal position of the tip text,no,,
-tippositionx,0,0,1,0,float,,partial,Loading screen layout; the value is clamped to the window.,
-tipPositionY,0,0,1,0,float,Loading screen: vertical position of the tip text,partial,Loading screen layout; the value is clamped to the window.,
+tippositionx,x,x,1,0,float,,yes,,A1;A2
+tipPositionY,x,x,1,0,float,Loading screen: vertical position of the tip text,yes,,A1;A2
 tipSprite#,0,0,1,0,float,Loading screen: horizontal position of the tip image,no,,
-tipSpriteSize,0,0,1,0,float,Loading screen: size of the tip image,partial,Loading screen layout; the value is clamped to the window.,
-tipspritex,0,0,1,0,float,,partial,Loading screen layout; the value is clamped to the window.,
-tipSpriteY,0,0,1,0,float,Loading screen: vertical position of the tip image,partial,Loading screen layout; the value is clamped to the window.,
-tipWidth,0,0,1,0,float,Loading screen: width of the tip text box,partial,Loading screen layout; the value is clamped to the window.,
+tipSpriteSize,x,x,1,0,float,Loading screen: size of the tip image,yes,,A1;A2
+tipspritex,x,x,1,0,float,,yes,,A1;A2
+tipSpriteY,x,x,1,0,float,Loading screen: vertical position of the tip image,yes,,A1;A2
+tipWidth,x,x,1,0,float,Loading screen: width of the tip text box,yes,,A1;A2
 title,0,0,0,1,string,Display title of a campaign or mission in the combined browser,no,,
 titleLabelRect,0,1,1,0,rect,Position and size of the debriefing title label,no,,
 toggle,1,1,1,0,bool,Unknown toggle flag; appears non-functional,no,,
@@ -1736,8 +1736,8 @@ toHitStopModifier,1,1,1,0,float,Hit-chance adjustment applied when the target is
 toHitWarpModifier,1,0,0,0,float,,parsed,Read; hit rolls use only the impulse and stop modifiers.,
 tooCloseForWarp,1,0,0,0,int,,yes,,
 tooCloseToTurn,1,1,1,0,int,Minimum move distance below which the craft refuses to move,yes,,
-tooltip,1,1,1,0,string,"Short hover text, replacing the unit name",yes,,
-tooltipDelay,1,1,1,0,float,Seconds from hover to showing the tooltip,yes,,
+tooltip,1,1,1,0,string,"Short hover text, replacing the unit name",yes,"Unit, weapon and command definitions.",
+tooltipDelay,1,1,1,0,float,Seconds from hover to showing the tooltip,yes,"Component definition, every game, applied under every stock look; absent: the engine default. STA64's own look and Native keep STA64's delays.",
 tooSlowToTurn,1,1,1,0,int,Close-pursuit speed threshold compared with the craft's speed,yes,Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control.,
 topBarY,0,1,1,0,int,Ships tab: Y position of the top bar,no,,
 topEdgeModifier,1,1,0,0,float,"How far inward the upper and lower wave edges start; 0 flat, 1 fully separate rings",no,,
@@ -1815,9 +1815,9 @@ velocJam,1,1,0,0,float,,no,,
 velocReverse,1,1,0,0,float,,no,,
 velocStrafe,1,1,0,0,float,,no,,
 velocWhenCoeffHalf,1,1,0,0,float,Hover physics: speed at which in-place turn coefficient falls to half,yes,,
-verbose,0,1,1,0,string,,yes,,
-verboseTooltip,1,1,1,0,string,Longer description shown after hovering for a while,yes,,
-verboseTooltipDelay,0,1,1,0,float,Seconds from hover to showing the verbose tooltip,yes,,
+verbose,0,1,1,0,string,,yes,Command definitions only (Armada II family); unit and weapon definitions never read it.,
+verboseTooltip,1,1,1,0,string,Longer description shown after hovering for a while,yes,Unit and weapon definitions only; command definitions read verbose instead.,
+verboseTooltipDelay,0,1,1,0,float,Seconds from hover to showing the verbose tooltip,yes,"Component definition, every game, applied under every stock look; absent: the engine default (Armada I's is shorter). STA64's own look and Native keep STA64's delays.",
 Version,0,0,1,0,string,Mod version shown on the main and options screens,yes,,
 verticalOverlay,0,1,1,0,string,Bitmap used for vertical overlay lines on log screens,no,,
 vertOverlayRect_#,0,1,1,0,rect,Placement of vertical overlay line number N,no,,
@@ -1839,7 +1839,7 @@ waveName,1,1,1,0,string,Explosion ODF used for the wave effect,no,,
 waveRange,0,1,0,0,float,Radius of the wave; falls back to the weapon's range when unset,no,,
 waveSpeed,x,x,x,0,float,Wave up-down cycle speed; non-functional,no,,A1;A2;FO3;FO4;Roots
 weapon#,1,1,1,0,string;array,"Weapon ODF carried, numbered from 1 with no gaps, paired with a hardpoint",yes,,
-weapon#iconpos,0,0,1,0,vector,X Y position (0-100) of weapon icon on the wireframe; max 32 icons,yes,,
+weapon#iconpos,x,x,1,0,vector,"X Y position (0-100) of weapon icon on the wireframe; Fleet Operations hooks, one per weapon key, no fixed cap",yes,Fleet Operations hooks only (Roots included): weapon pictures on the selected panel. No reader in stock Armada II or Armada I.,A1;A2
 weaponHard#,1,1,0,0,string,,no,,
 weaponHardpoint#,1,1,0,0,string list,,no,,
 weaponHardpoints#,1,1,1,0,string;array,"Model hardpoint(s) from which the matching weapon fires, numbered in order",yes,,

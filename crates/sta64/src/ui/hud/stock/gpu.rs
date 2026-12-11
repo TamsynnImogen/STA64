@@ -218,18 +218,26 @@ fn crew_colour(vfs: &sta_vfs::Vfs, feed: &HudFeed, unit: &sta_sim::UnitView, sto
     if let Some(colour) = stock.colour("crew_amt_color") { return colour; }
     let [now, max] = unit.crew.expect("visible crew pool");
     let ratio = if max == Fixed::ZERO { 1.0 } else { (now.to_bits() as f64 / max.to_bits() as f64).min(1.0) };
-    let tier = if ratio <= 0.0 { "systemIconDestroyedColor" }
+    let (index, _) = sta_content::OdfIndex::build(vfs);
+    let (races, _) = sta_content::Races::load(vfs, &index);
+    let race = feed.content.as_ref().and_then(|db| db.unit(unit.def)).and_then(|def| races.get(&def.race));
+    let thresholds = race.map(|race| {
+        let odf = sta_assets::a2fmt::odf::Odf::load_layered(&format!("{}.odf",race.stem), |name, version| index.load(vfs,name,version).map(String::into_bytes)).unwrap();
+        (odf.get_f32("crewYellowStatus").filter(|v| v.is_finite()).unwrap_or(0.5) as f64,
+            odf.get_f32("crewRedStatus").filter(|v| v.is_finite()).unwrap_or(0.25) as f64)
+    });
+    // Roots: the race's thresholds pick the sheet's tier, zero is critical; elsewhere the A2FOExtensions tiers.
+    let tier = if feed.content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Fo4) {
+        match thresholds {
+            Some((yellow, red)) if ratio <= yellow => if ratio > red { "systemIconLowColor" } else { "systemIconCriticalColor" },
+            _ => "systemIconHealthyColor",
+        }
+    } else if ratio <= 0.0 { "systemIconDestroyedColor" }
         else if ratio > 0.5 { "systemIconHealthyColor" }
         else if ratio > 0.25 { "systemIconLowColor" }
         else { "systemIconCriticalColor" };
     if let Some(colour) = stock.colour(tier) { return colour; }
-    let (index, _) = sta_content::OdfIndex::build(vfs);
-    let (races, _) = sta_content::Races::load(vfs, &index);
-    let race = feed.content.as_ref().and_then(|db| db.unit(unit.def)).and_then(|def| races.get(&def.race));
-    let Some(race) = race else { return Color::srgb(0.0, 1.0, 0.0) };
-    let odf = sta_assets::a2fmt::odf::Odf::load_layered(&format!("{}.odf",race.stem), |name, version| index.load(vfs,name,version).map(String::into_bytes)).unwrap();
-    let yellow = odf.get_f32("crewYellowStatus").filter(|v| v.is_finite()).unwrap_or(0.5) as f64;
-    let red = odf.get_f32("crewRedStatus").filter(|v| v.is_finite()).unwrap_or(0.25) as f64;
+    let Some((yellow, red)) = thresholds else { return Color::srgb(0.0, 1.0, 0.0) };
     if ratio > yellow { Color::srgb(0.0, 1.0, 0.0) }
     else if ratio > red { Color::srgb(1.0, 1.0, 0.0) }
     else { Color::srgb(1.0, 0.0, 0.0) }
@@ -941,7 +949,7 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
         assert_eq!(visibility,if expected.is_some() {Visibility::Inherited} else {Visibility::Hidden});
         if expected.is_some() {
             let expected_colour=if *field==super::infobar::InfoBarField::Name {
-                stock.colour("shipNameColor").unwrap_or_else(|| profile.theme().text)
+                stock.colour("infoTextColor").unwrap_or_else(|| profile.theme().text)
             } else if *field==super::infobar::InfoBarField::Crew {crew_tint.unwrap()}
             else {stock.colour(&format!("{key}_color")).or_else(|| stock.colour(if *field==super::infobar::InfoBarField::Energy {"specialEnergyIconColor"} else {"systemIconHealthyColor"})).unwrap_or(Color::srgb(0.0,1.0,0.0))};
             assert_eq!(colour,expected_colour,"{label}: InfoBar {key} tint");

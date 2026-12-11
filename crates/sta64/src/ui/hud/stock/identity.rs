@@ -41,12 +41,12 @@ fn colour(
     builder: bool,
     medium: &str,
     tall: &str,
-    global: &str,
+    global: Option<&str>,
     fallback: Color,
 ) -> Color {
     (if builder { layout.colour(tall) } else { None })
         .or_else(|| layout.colour(medium))
-        .or_else(|| layout.colour(global))
+        .or_else(|| global.and_then(|global| layout.colour(global)))
         .or_else(|| layout.colour("infoTextColor"))
         .unwrap_or(fallback)
 }
@@ -67,7 +67,7 @@ fn row(
     legacy_area: &str,
     medium_colour: &str,
     tall_colour: &str,
-    global_colour: &str,
+    global_colour: Option<&str>,
 ) {
     let value = value.filter(|value| !value.trim().is_empty());
     if value.is_none() && live.is_none() {
@@ -124,7 +124,10 @@ pub(super) fn spawn(
         "captainName",
         "infoSingleCaptainTextColor",
         "infoBuildCaptainTextColor",
-        "captainNameColor",
+        // No engine or hook reads `captainNameColor`, although the stock and Fleet Operations sheets set
+        // it (read from the executable and the hooks, static); A2FOExtensions reads it for its captain
+        // name. So it colours a captain name only, never the construction rig's job text.
+        single.captain.as_deref().is_some_and(|c| !c.trim().is_empty()).then_some("captainNameColor"),
     );
     row(
         commands,
@@ -141,6 +144,6 @@ pub(super) fn spawn(
         "shipRegistry",
         "infoSingleRegistryTextColor",
         "infoBuildRegistryTextColor",
-        "shipRegistryColor",
+        Some("shipRegistryColor"),
     );
 }
