@@ -60,20 +60,34 @@ pub const TIP_TEXT_SIZE: f32 = 22.0;
 // INTERIM: the sprite key gives one size only; the screen draws the sprite square, that
 // fraction of the window's width (the sprite's anchor is its top left corner).
 
-// INTERIM: what the original does for an absent key is not read; these are our own
-// window-fraction placeholders (x, y of the window; widths of the window's width).
-const DEFAULT_BAR: [f32; 4] = [0.05, 0.9, 0.9, 0.04];
-const DEFAULT_TIP_POS: [f32; 2] = [0.3, 0.1];
-const DEFAULT_TIP_WIDTH: f32 = 0.4;
-const DEFAULT_SPRITE_POS: [f32; 2] = [0.2, 0.1];
-const DEFAULT_SPRITE_SIZE: f32 = 0.07;
+// What the hook uses for a key the ODF lacks (read from the hook, static; the same in every
+// hook build). Window fractions: bar `[x, y, width, height]`, tip and sprite positions, and
+// sizes (the sprite's side is that fraction of the window's width).
+const DEFAULT_BAR: [f32; 4] = [0.0375, 0.9625, 0.925, 0.0167];
+const DEFAULT_TIP_POS: [f32; 2] = [0.8, 0.8];
+const DEFAULT_TIP_WIDTH: f32 = 0.3;
+const DEFAULT_SPRITE_POS: [f32; 2] = [0.1, 0.1];
+const DEFAULT_SPRITE_SIZE: f32 = 0.1;
+// Both bar colours default to the zero colour; the end colour does not fall back to the
+// start colour (read from the hook, static; the zero value is read from the file image).
+const DEFAULT_BAR_COLOR: [f32; 3] = [0.0; 3];
+// Both bar opacities default to fully opaque (read from the hook, static).
+const DEFAULT_BAR_ALPHA: f32 = 1.0;
+
+/// Only the Fleet Operations hook reads the loading-screen ODF; neither Armada I nor stock
+/// Armada II opens it, so under their profiles a mounted copy is ignored (read from the
+/// executables, static).
+pub fn profile_reads_loadscreen(profile: sta_content::Profile) -> bool {
+    use sta_content::Profile;
+    matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4)
+}
 
 /// The bar's look and place.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BarCfg {
-    /// RGB at 0 percent and at 100 percent; `None` takes the theme's fill colour.
-    pub color_start: Option<[f32; 3]>,
-    pub color_end: Option<[f32; 3]>,
+    /// RGB at 0 percent and at 100 percent.
+    pub color_start: [f32; 3],
+    pub color_end: [f32; 3],
     pub alpha_start: f32,
     pub alpha_end: f32,
     /// `[x, y, width, height]`, fractions of the window.
@@ -84,33 +98,59 @@ pub struct BarCfg {
 
 impl Default for BarCfg {
     fn default() -> Self {
-        BarCfg { color_start: None, color_end: None, alpha_start: 1.0, alpha_end: 1.0, rect: DEFAULT_BAR, vertical: false, invert: false }
+        BarCfg {
+            color_start: DEFAULT_BAR_COLOR,
+            color_end: DEFAULT_BAR_COLOR,
+            alpha_start: DEFAULT_BAR_ALPHA,
+            alpha_end: DEFAULT_BAR_ALPHA,
+            rect: DEFAULT_BAR,
+            vertical: false,
+            invert: false,
+        }
     }
 }
 
 impl BarCfg {
-    /// Colour of the fill at `fraction` (0..1): start to end, alpha too. `fallback` stands in
-    /// for a colour the ODF does not give.
-    pub fn color_at(&self, fraction: f32, fallback: Color) -> Color {
+    /// Colour of the fill at `fraction` (0..1): start to end, alpha too. The result is
+    /// limited to what a display shows (the hook does not limit the keys' values).
+    pub fn color_at(&self, fraction: f32) -> Color {
         let f = fraction.clamp(0.0, 1.0);
-        let base = fallback.to_srgba();
-        let rgb = |c: Option<[f32; 3]>| c.unwrap_or([base.red, base.green, base.blue]);
-        let (a, b) = (rgb(self.color_start), rgb(self.color_end));
-        let mix = |i: usize| a[i] + (b[i] - a[i]) * f;
-        Color::srgba(mix(0), mix(1), mix(2), self.alpha_start + (self.alpha_end - self.alpha_start) * f)
+        let mix = |i: usize| (self.color_start[i] + (self.color_end[i] - self.color_start[i]) * f).clamp(0.0, 1.0);
+        let alpha = self.alpha_start + (self.alpha_end - self.alpha_start) * f;
+        Color::srgba(mix(0), mix(1), mix(2), alpha.clamp(0.0, 1.0))
     }
 
-    /// The filled part at `fraction`, `[left, top, width, height]` as fractions of the window.
-    /// INTERIM: a vertical bar fills from the bottom up, a horizontal one from the left; invert
-    /// flips that (the executable has the flags, the direction they flip is not measured).
-    pub fn fill_rect(&self, fraction: f32) -> [f32; 4] {
+    /// The filled part at `fraction`, `[left, top, width, height]` as fractions of a window
+    /// of `window` pixels (width, height). Nothing is clamped to the window (read from the
+    /// hook, static). A horizontal bar has its origin at `(x·W, y·H)`, its length
+    /// `width·W·f` to the right and its thickness `height·H` downward. A vertical bar swaps
+    /// the axes: origin `(x·H, y·W)`, thickness `height·W` to the right, length `width·H·f`
+    /// downward. Invert moves the origin by the full width (`W` or `H`) and negates length
+    /// and thickness: leftward and upward for horizontal, upward and leftward for vertical
+    /// (read from the hook, static; how the draw routine treats the negative thickness is
+    /// not measured).
+    pub fn fill_rect(&self, fraction: f32, window: [f32; 2]) -> [f32; 4] {
         let f = fraction.clamp(0.0, 1.0);
-        let [x, y, w, h] = self.rect;
-        match (self.vertical, self.invert) {
-            (false, false) => [x, y, w * f, h],
-            (false, true) => [x + w * (1.0 - f), y, w * f, h],
-            (true, false) => [x, y + h * (1.0 - f), w, h * f],
-            (true, true) => [x, y, w, h * f],
+        let [w_px, h_px] = window;
+        let [x, y, width, height] = self.rect;
+        // Pixels: origin, extent along the bar's growing axis, extent across it.
+        let (ox, oy, run_axis, length_unit, thick_unit) = if self.vertical { (x * h_px, y * w_px, h_px, h_px, w_px) } else { (x * w_px, y * h_px, w_px, w_px, h_px) };
+        let (mut length, mut thick) = (width * length_unit * f, height * thick_unit);
+        let mut origin_along = if self.vertical { oy } else { ox };
+        if self.invert {
+            origin_along += width * run_axis;
+            length = -length;
+            thick = -thick;
+        }
+        let origin_across = if self.vertical { ox } else { oy };
+        // Signed extents become boxes with a positive size.
+        let (a0, a1) = (origin_along, origin_along + length);
+        let (c0, c1) = (origin_across, origin_across + thick);
+        let (along, across) = ((a0.min(a1), (a1 - a0).abs()), (c0.min(c1), (c1 - c0).abs()));
+        if self.vertical {
+            [across.0 / w_px, along.0 / h_px, across.1 / w_px, along.1 / h_px]
+        } else {
+            [along.0 / w_px, across.0 / h_px, along.1 / w_px, across.1 / h_px]
         }
     }
 }
@@ -156,38 +196,40 @@ fn rgb(odf: &sta_odf::Odf, key: &str) -> Option<[f32; 3]> {
         .filter(|s| !s.is_empty())
         .filter_map(|s| s.trim_end_matches('f').parse().ok())
         .collect();
-    (v.len() >= 3).then(|| [v[0], v[1], v[2]].map(|c| c.clamp(0.0, 1.0)))
+    (v.len() >= 3 && v[..3].iter().all(|c| c.is_finite())).then(|| [v[0], v[1], v[2]])
 }
 
-fn frac(odf: &sta_odf::Odf, key: &str, default: f32) -> f32 {
-    // INTERIM: a fraction outside 0..1 is clamped to the window; the original's behaviour is unknown.
-    odf.f32(key).filter(|v| v.is_finite() && *v >= 0.0).map_or(default, |v| v.min(1.0))
+/// A number key; absent or not finite takes the default. Values are not limited (the hook
+/// has no range checks, read from the hook, static).
+fn num(odf: &sta_odf::Odf, key: &str, default: f32) -> f32 {
+    odf.f32(key).filter(|v| v.is_finite()).unwrap_or(default)
 }
 
 impl LoadScreenCfg {
-    /// Read the keys; any the ODF lacks keeps a neutral default. A tip without a string key
+    /// Read the keys; any the ODF lacks takes the hook's default. A tip without a string key
     /// is left out; a tip without a sprite key has no picture.
     pub fn parse(odf: &sta_odf::Odf) -> LoadScreenCfg {
         let d = BarCfg::default();
         let bar = BarCfg {
-            color_start: rgb(odf, KEY_COLOR_START),
-            color_end: rgb(odf, KEY_COLOR_END).or_else(|| rgb(odf, KEY_COLOR_START)),
-            alpha_start: frac(odf, KEY_ALPHA_START, d.alpha_start).min(1.0),
-            alpha_end: frac(odf, KEY_ALPHA_END, d.alpha_end).min(1.0),
-            rect: {
-                let [x, y] = [frac(odf, KEY_BAR_X, d.rect[0]), frac(odf, KEY_BAR_Y, d.rect[1])];
-                // INTERIM: the bar is kept inside the window.
-                [x, y, frac(odf, KEY_BAR_WIDTH, d.rect[2]).min(1.0 - x), frac(odf, KEY_BAR_HEIGHT, d.rect[3]).min(1.0 - y)]
-            },
+            color_start: rgb(odf, KEY_COLOR_START).unwrap_or(d.color_start),
+            color_end: rgb(odf, KEY_COLOR_END).unwrap_or(d.color_end),
+            alpha_start: num(odf, KEY_ALPHA_START, d.alpha_start),
+            alpha_end: num(odf, KEY_ALPHA_END, d.alpha_end),
+            rect: [
+                num(odf, KEY_BAR_X, d.rect[0]),
+                num(odf, KEY_BAR_Y, d.rect[1]),
+                num(odf, KEY_BAR_WIDTH, d.rect[2]),
+                num(odf, KEY_BAR_HEIGHT, d.rect[3]),
+            ],
             vertical: odf.bool(KEY_BAR_VERTICAL).unwrap_or(false),
             invert: odf.bool(KEY_BAR_INVERT).unwrap_or(false),
         };
         let l = TipLayout::default();
         let tip_layout = TipLayout {
-            text_pos: [frac(odf, KEY_TIP_X, l.text_pos[0]), frac(odf, KEY_TIP_Y, l.text_pos[1])],
-            text_width: frac(odf, KEY_TIP_WIDTH, l.text_width),
-            sprite_pos: [frac(odf, KEY_SPRITE_X, l.sprite_pos[0]), frac(odf, KEY_SPRITE_Y, l.sprite_pos[1])],
-            sprite_size: frac(odf, KEY_SPRITE_SIZE, l.sprite_size),
+            text_pos: [num(odf, KEY_TIP_X, l.text_pos[0]), num(odf, KEY_TIP_Y, l.text_pos[1])],
+            text_width: num(odf, KEY_TIP_WIDTH, l.text_width),
+            sprite_pos: [num(odf, KEY_SPRITE_X, l.sprite_pos[0]), num(odf, KEY_SPRITE_Y, l.sprite_pos[1])],
+            sprite_size: num(odf, KEY_SPRITE_SIZE, l.sprite_size),
         };
         // Bounded so a hostile count cannot make a long list of lookups.
         let count = odf.i64(KEY_TIP_COUNT).unwrap_or(0).clamp(0, 4096) as usize;
@@ -315,9 +357,10 @@ pub struct StockPlan {
 }
 
 impl StockPlan {
-    /// The stock screen for this mount, when the look is stock and the mount has the ODF.
-    pub fn build(vfs: &Vfs, stock_look: bool, seed: u64) -> Option<StockPlan> {
-        if !stock_look {
+    /// The stock screen for this mount, when the look is stock, the content profile is one
+    /// whose engine reads the ODF ([`profile_reads_loadscreen`]) and the mount has it.
+    pub fn build(vfs: &Vfs, stock_look: bool, profile: sta_content::Profile, seed: u64) -> Option<StockPlan> {
+        if !stock_look || !profile_reads_loadscreen(profile) {
             return None;
         }
         let cfg = LoadScreenCfg::load(vfs)?;
@@ -373,8 +416,8 @@ pub(crate) mod tests {
     #[test]
     fn parses_every_key() {
         let cfg = LoadScreenCfg::parse(&odf(SAMPLE));
-        assert_eq!(cfg.bar.color_start, Some([0.5, 0.0, 0.2]));
-        assert_eq!(cfg.bar.color_end, Some([0.9, 0.4, 0.0]));
+        assert_eq!(cfg.bar.color_start, [0.5, 0.0, 0.2]);
+        assert_eq!(cfg.bar.color_end, [0.9, 0.4, 0.0]);
         assert_eq!((cfg.bar.alpha_start, cfg.bar.alpha_end), (0.2, 1.0));
         assert_eq!(cfg.bar.rect, [0.1, 0.8, 0.5, 0.05]);
         assert!(!cfg.bar.vertical && !cfg.bar.invert);
@@ -385,57 +428,94 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn missing_keys_take_neutral_defaults_and_zero_tips() {
+    fn missing_keys_take_the_hooks_defaults_and_zero_tips() {
         let cfg = LoadScreenCfg::parse(&odf("[LoadScreen]\nloadbarVertical = 1\n"));
         assert_eq!(cfg.bar, BarCfg { vertical: true, ..BarCfg::default() });
+        assert_eq!(cfg.bar.rect, DEFAULT_BAR);
         assert_eq!(cfg.tip_layout, TipLayout::default());
+        assert_eq!(cfg.tip_layout, TipLayout { text_pos: DEFAULT_TIP_POS, text_width: DEFAULT_TIP_WIDTH, sprite_pos: DEFAULT_SPRITE_POS, sprite_size: DEFAULT_SPRITE_SIZE });
+        assert_eq!((cfg.bar.alpha_start, cfg.bar.alpha_end), (DEFAULT_BAR_ALPHA, DEFAULT_BAR_ALPHA));
         assert!(cfg.tips.is_empty());
         assert_eq!(pick_tip(cfg.tips.len(), 7), None);
-        // A start colour alone stands for both ends.
+        // Absent colours are the zero colour, not the theme's.
+        assert_eq!((cfg.bar.color_start, cfg.bar.color_end), ([0.0; 3], [0.0; 3]));
+        // The end colour does not fall back to the start colour.
         let one = LoadScreenCfg::parse(&odf("[LoadScreen]\nloadbarColorStart = \"0.1 0.2 0.3\"\n"));
-        assert_eq!(one.bar.color_end, Some([0.1, 0.2, 0.3]));
-        // Nonsense numbers fall back instead of poisoning the layout.
-        let bad = LoadScreenCfg::parse(&odf("[LoadScreen]\nloadbarWidth = -3\nnumberOfTips = -2\n"));
+        assert_eq!((one.bar.color_start, one.bar.color_end), ([0.1, 0.2, 0.3], [0.0; 3]));
+        let end_only = LoadScreenCfg::parse(&odf("[LoadScreen]\nloadbarColorEnd = \"0.4 0.5 0.6\"\n"));
+        assert_eq!((end_only.bar.color_start, end_only.bar.color_end), ([0.0; 3], [0.4, 0.5, 0.6]));
+        // Values are not limited to the window or to 0..1; only a number that is not one falls back.
+        let wide = LoadScreenCfg::parse(&odf("[LoadScreen]\nloadbarPositionX = 0.25\nloadbarWidth = 7\nloadbarPositionY = 0.5\nloadbarHeight = 3\ntipWidth = 2.5\ntipPositionX = -0.5\n"));
+        assert_eq!(wide.bar.rect, [0.25, 0.5, 7.0, 3.0]);
+        assert_eq!((wide.tip_layout.text_width, wide.tip_layout.text_pos[0]), (2.5, -0.5));
+        let bad = LoadScreenCfg::parse(&odf("[LoadScreen]\nloadbarWidth = nan\nnumberOfTips = -2\n"));
         assert_eq!(bad.bar.rect, DEFAULT_BAR);
         assert!(bad.tips.is_empty());
-        // Out of range is clamped into the window.
-        let wide = LoadScreenCfg::parse(&odf("[LoadScreen]\nloadbarPositionX = 0.25\nloadbarWidth = 7\nloadbarPositionY = 0.5\nloadbarHeight = 3\n"));
-        assert_eq!(wide.bar.rect, [0.25, 0.5, 0.75, 0.5]);
         // Colour separators: blanks, commas, brackets.
         for text in ["0.1 0.2 0.3", "0.1\t0.2\t0.3", "0.1, 0.2, 0.3", "(0.1,0.2,0.3)", "0.1f 0.2f 0.3f", "0.1;0.2;0.3"] {
             let c = LoadScreenCfg::parse(&odf(&format!("[LoadScreen]\nloadbarColorStart = \"{text}\"\n")));
-            assert_eq!(c.bar.color_start, Some([0.1, 0.2, 0.3]), "{text}");
+            assert_eq!(c.bar.color_start, [0.1, 0.2, 0.3], "{text}");
         }
     }
 
+    fn near(got: [f32; 4], want: [f32; 4]) {
+        assert!(got.iter().zip(want).all(|(g, w)| (g - w).abs() < 1e-5), "{got:?} != {want:?}");
+    }
+
     #[test]
-    fn bar_geometry_is_window_fractions() {
+    fn horizontal_bar_geometry_is_window_fractions_and_spills_past_the_window() {
+        let sq = [1000.0, 1000.0];
         let bar = BarCfg { rect: [0.1, 0.8, 0.5, 0.05], ..BarCfg::default() };
-        assert_eq!(bar.fill_rect(0.0), [0.1, 0.8, 0.0, 0.05]);
-        assert_eq!(bar.fill_rect(0.5), [0.1, 0.8, 0.25, 0.05]);
-        assert_eq!(bar.fill_rect(2.0), [0.1, 0.8, 0.5, 0.05], "clamped");
-        let inv = BarCfg { invert: true, ..bar.clone() };
-        let r = inv.fill_rect(0.25);
-        assert!((r[0] - 0.475).abs() < 1e-6 && (r[2] - 0.125).abs() < 1e-6, "{r:?}");
-        let v = BarCfg { vertical: true, ..bar.clone() };
-        let r = v.fill_rect(0.5);
-        assert!((r[1] - 0.825).abs() < 1e-6 && (r[3] - 0.025).abs() < 1e-6 && r[2] == 0.5, "{r:?}");
-        let vi = BarCfg { vertical: true, invert: true, ..bar };
-        let r = vi.fill_rect(0.5);
-        assert!((r[1] - 0.8).abs() < 1e-6 && (r[3] - 0.025).abs() < 1e-6, "{r:?}");
+        near(bar.fill_rect(0.0, sq), [0.1, 0.8, 0.0, 0.05]);
+        near(bar.fill_rect(0.5, sq), [0.1, 0.8, 0.25, 0.05]);
+        near(bar.fill_rect(2.0, sq), [0.1, 0.8, 0.5, 0.05]); // the load fraction is limited, not the keys
+        // Invert: starts at the far end, grows leftward, and the negative thickness puts the bar above y.
+        near(BarCfg { invert: true, ..bar.clone() }.fill_rect(0.25, sq), [0.475, 0.75, 0.125, 0.05]);
+        // A width of 1.2 starting at 0.3 runs past the right edge; nothing pulls it back.
+        let wide = BarCfg { rect: [0.3, 0.5, 1.2, 0.1], ..BarCfg::default() };
+        near(wide.fill_rect(1.0, sq), [0.3, 0.5, 1.2, 0.1]);
+        // The window's shape does not change a horizontal bar.
+        near(bar.fill_rect(0.5, [2100.0, 900.0]), [0.1, 0.8, 0.25, 0.05]);
+    }
+
+    #[test]
+    fn vertical_bar_swaps_the_axes_and_grows_downward() {
+        // 21:9 window: 2100 x 900 pixels. x uses the height, y the width, thickness the width,
+        // length the height.
+        let win = [2100.0, 900.0];
+        let bar = BarCfg { rect: [0.1, 0.2, 0.5, 0.05], vertical: true, ..BarCfg::default() };
+        // left = 0.1*900/2100, top = 0.2*2100/900, width = 0.05, height = 0.5*f
+        near(bar.fill_rect(0.5, win), [0.1 * 900.0 / 2100.0, 0.2 * 2100.0 / 900.0, 0.05, 0.25]);
+        near(bar.fill_rect(0.0, win), [0.1 * 900.0 / 2100.0, 0.2 * 2100.0 / 900.0, 0.05, 0.0]);
+        // Invert: starts `width` further down, grows upward, thickness leftward.
+        let inv = BarCfg { invert: true, ..bar };
+        let top = 0.2 * 2100.0 / 900.0;
+        near(inv.fill_rect(0.5, win), [0.1 * 900.0 / 2100.0 - 0.05, top + 0.5 - 0.25, 0.05, 0.25]);
+    }
+
+    #[test]
+    fn only_the_fleet_operations_profiles_read_the_odf() {
+        use sta_content::Profile;
+        for p in Profile::ALL {
+            assert_eq!(profile_reads_loadscreen(p), matches!(p, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4), "{p:?}");
+        }
     }
 
     #[test]
     fn colour_and_alpha_lerp_from_start_to_end() {
         let bar = LoadScreenCfg::parse(&odf(SAMPLE)).bar;
-        let at = |f| bar.color_at(f, Color::BLACK).to_srgba();
+        let at = |f| bar.color_at(f).to_srgba();
         let (s, e, m) = (at(0.0), at(1.0), at(0.5));
         assert_eq!([s.red, s.green, s.blue, s.alpha], [0.5, 0.0, 0.2, 0.2]);
         assert_eq!([e.red, e.green, e.blue, e.alpha], [0.9, 0.4, 0.0, 1.0]);
         assert!((m.red - 0.7).abs() < 1e-6 && (m.green - 0.2).abs() < 1e-6 && (m.blue - 0.1).abs() < 1e-6 && (m.alpha - 0.6).abs() < 1e-6);
-        // No colour in the ODF: the fallback, whole.
-        let plain = BarCfg::default().color_at(0.3, Color::srgb(0.2, 0.4, 0.6)).to_srgba();
-        assert_eq!([plain.red, plain.green, plain.blue, plain.alpha], [0.2, 0.4, 0.6, 1.0]);
+        // No colour in the ODF: black, whatever the load fraction.
+        let plain = BarCfg::default().color_at(0.3).to_srgba();
+        assert_eq!([plain.red, plain.green, plain.blue, plain.alpha], [0.0, 0.0, 0.0, 1.0]);
+        // Start only: it fades to black, not to itself.
+        let start = LoadScreenCfg::parse(&odf("[LoadScreen]\nloadbarColorStart = \"0.8 0.4 0.2\"\n")).bar;
+        let end = start.color_at(1.0).to_srgba();
+        assert_eq!([end.red, end.green, end.blue], [0.0, 0.0, 0.0]);
     }
 
     #[test]
@@ -498,6 +578,8 @@ pub(crate) mod tests {
         assert_eq!(q[1].rect, [0.0, 0.0, 1.0, 0.5]);
     }
 
+    const FO: sta_content::Profile = sta_content::Profile::Fo3;
+
     // The mount helpers: a loose layer with authored files.
     pub(crate) fn mount(base: &[(&str, &str)], modded: &[(&str, &str)]) -> (std::path::PathBuf, Vfs) {
         let root = std::env::temp_dir().join(format!("sta64-loadstock-{}-{:x}", std::process::id(), crate::clock::splitmix64(base.len() as u64 * 31 + modded.len() as u64 + std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos() as u64)));
@@ -528,7 +610,7 @@ pub(crate) mod tests {
         assert_eq!(cfg.tips.len(), 1);
         assert_eq!(cfg.tips[0].as_ref().unwrap().text_key, "MOD_TIP");
         assert_eq!(hold_secs(&vfs), Some(1.0));
-        let plan = StockPlan::build(&vfs, true, 3).unwrap();
+        let plan = StockPlan::build(&vfs, true, FO, 3).unwrap();
         assert_eq!(plan.tip, Some(0));
         assert_eq!(plan.hold_secs, Some(1.0));
         assert!(plan.quads.is_empty(), "no model: the screen keeps its own backdrop");
@@ -539,11 +621,15 @@ pub(crate) mod tests {
     fn no_odf_or_not_the_stock_look_means_no_stock_screen() {
         let (root, vfs) = mount(&[("ART_CFG.h", "float LOAD_DELAY = 1000.0;\r\n")], &[]);
         assert!(LoadScreenCfg::load(&vfs).is_none());
-        assert!(StockPlan::build(&vfs, true, 1).is_none());
+        assert!(StockPlan::build(&vfs, true, FO, 1).is_none());
         std::fs::remove_dir_all(&root).ok();
         let (root, vfs) = mount(&[("odf/system/loadscreen.odf", SAMPLE)], &[]);
-        assert!(StockPlan::build(&vfs, false, 1).is_none(), "the native look is untouched");
-        assert!(StockPlan::build(&vfs, true, 1).is_some());
+        assert!(StockPlan::build(&vfs, false, FO, 1).is_none(), "the native look is untouched");
+        assert!(StockPlan::build(&vfs, true, FO, 1).is_some());
+        // A mounted file does nothing under the Armada profiles or STA64's own.
+        for p in [sta_content::Profile::Sta1Classic, sta_content::Profile::Sta2Classic, sta_content::Profile::Native] {
+            assert!(StockPlan::build(&vfs, true, p, 1).is_none(), "{p:?}");
+        }
         assert_eq!(hold_secs(&vfs), None, "no ART_CFG.h: the screen's own hold");
         std::fs::remove_dir_all(root).ok();
     }
@@ -556,12 +642,12 @@ pub(crate) mod tests {
             return;
         };
         let cfg = LoadScreenCfg::load(&vfs).expect("the install has the loading-screen ODF");
-        assert!(cfg.bar.color_start.is_some() && cfg.bar.color_end.is_some(), "the colour format parses");
+        assert!(cfg.bar.color_start != [0.0; 3] || cfg.bar.color_end != [0.0; 3], "the colour format parses");
         assert!(cfg.bar.rect[2] > 0.0 && cfg.bar.rect[3] > 0.0, "bar size parsed");
         assert!(!cfg.tips.is_empty(), "the tip count parsed");
         assert!(cfg.tips.iter().any(Option::is_some), "tips have strings");
         assert!(hold_secs(&vfs).is_some(), "the delay key is in the art config");
-        let plan = StockPlan::build(&vfs, true, 1).unwrap();
+        let plan = StockPlan::build(&vfs, true, FO, 1).unwrap();
         assert!(!plan.quads.is_empty(), "the logo model gives a backdrop");
         assert!(plan.quads.iter().all(|q| q.rect.iter().all(|v| (-1e-4..=1.0001).contains(v))), "{:?}", plan.quads);
     }
