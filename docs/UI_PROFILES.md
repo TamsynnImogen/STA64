@@ -31,7 +31,7 @@ D1/D2/D3 and supported A2/Roots scope D5.
 - UI-18 follows the race's `interfaceConfiguration`, aspect-specific sibling
   CFG where supplied, existing own/earlier-include precedence and mounted VFS.
   Zero-size rectangles disable elements. Panel piece sprites use native
-  indices after verification; `gui_global.spr` is the fallback. All gameplay
+  indices after verification; `gui_global.spr` is searched first, the race table second. All gameplay
   buttons continue through the existing action/command path.
 
 ## Gates

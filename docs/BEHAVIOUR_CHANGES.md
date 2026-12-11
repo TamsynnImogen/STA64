@@ -13,7 +13,7 @@ why. Pure additions do not go here.
 - Generic descriptors only: key names are fine; no stock names, values,
   addresses or counts (clean-room rules, "Research and game files").
 
-## GUI sprite lookup order: global art first, as in the original
+## PR #1713: GUI sprite lookup order, global art first as in the original
 
 Evidence grade: read from the executable, static (stock Armada II and both Fleet Operations hook builds;
 Armada I not compared, its order is unchanged).
