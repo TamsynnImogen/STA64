@@ -414,7 +414,7 @@ defaultAlertStatus,0,0,4,0,enum,"Per-craft default alert status override (0-3), 
 DefaultGameSpeed,0,0,0,1,int,Default game speed (1-6) for new profiles,parsed,Read from the mod manifest into a typed value; nothing applies it yet.,
 defaultGreenAlert,0,1,1,0,bool,New craft start at green alert instead of inheriting builder settings,yes,,
 defaultMovementAutonomy,0,0,4,0,enum,"Per-craft default movement autonomy (0-2), -1 inherits",no,,
-defaultSpecialWeaponAutonomy,0,0,1,0,enum,"Per-craft default special-weapon autonomy (0-2), -1 inherits",no,,
+defaultSpecialWeaponAutonomy,x,x,1,0,enum,"Per-craft default special-weapon autonomy (0-2), -1 inherits",yes,"Fleet Operations 4.0 and Roots: 0 to 2 sets a new craft's special-weapon autonomy; -1 (or an unknown value, with a warning) keeps the RTS_CFG.h default. No effect in Armada I, II and Fleet Operations 3.x.",A1;A2;FO3
 deltaRadius,0,1,0,0,float,Step between search circles when scanning from min to max radius,yes,,
 deployedMsg,x,x,x,0,string,,no,,A1;A2;FO
 Description,0,0,1,1,string,Mod description shown in the mod options screen,yes,,
@@ -658,7 +658,7 @@ followMeMsg,x,x,x,0,string,,no,,A1;A2;FO
 followMsg,x,x,x,0,string,,no,,A1;A2;FO
 footprintAligned,0,0,1,0,bool,Station snaps to the grid when placed by a construction rig,no,,
 footPrintBuffer,1,1,1,0,float,Rectangular footprint size blocking nearby building,no,,
-forceAudioVisual,0,0,1,0,bool,Always play weapon sound and effect even without a hit,no,,
+forceAudioVisual,x,x,1,0,bool,Play the fire sound and owner animation even when a fire cycle fires nothing,no,"Not implemented yet: Fleet Operations plays the fire sound and owner animation on a fire cycle that fires nothing (decided in the combat code). No effect in Armada I and II.",A1;A2
 forceInvalidateTarget,0,1,1,0,bool,Target is ignored by default while hit by this ordnance; manual attack orders still fire once,parsed,Read into the weapon's data; no system uses it yet.,
 forceToNeutral,1,1,1,1,bool,"Place the listed items as team 0, neutral and not capturable",yes,,
 formationBehind,0,1,0,0,int,Distance the central firing unit sits ahead of the charging units,no,,
@@ -809,7 +809,7 @@ initDelay,x,x,x,0,float,,no,,A1;A2;FO
 initialCloak,0,0,1,0,bool,Cloak is enabled at creation once tech requirements are met,yes,,
 initialDistance,1,1,1,0,float,Distance from the craft at which the warp sprite appears,yes,,
 initialScale,1,1,1,0,float,Starting size of the effect model; sets initial effect radius,no,,
-initialShotDelayModifier,0,0,1,0,float,Scales shotDelay for the first shot after spawn; negative means random,yes,,
+initialShotDelayModifier,x,x,1,0,float,Scales shotDelay for the first shot after spawn; negative means random,yes,"Fleet Operations 4.0 and Roots (and native) only; no effect in Armada I, II and Fleet Operations 3.x.",A1;A2;FO3
 initialshotmodifier,0,0,1,0,float,,no,,
 instantActionSlot,0,1,1,0,int,Position of the faction in game-setup lists; negative hides it,yes,,
 insufficientOfficersEvent,0,1,1,0,event,Event played when player lacks officers to build an object,no,,

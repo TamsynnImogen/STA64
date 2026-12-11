@@ -4,6 +4,7 @@ description: Change global tuning in RTS_CFG.h and art settings in ART_CFG.h, wi
 status: partial
 sources:
   - crates/sta_content/src/rules.rs
+  - crates/sta_sim/src/spawn.rs
   - crates/sta_content/src/layered.rs
   - crates/sta_assets/src/cfg_h.rs
   - crates/sta_content/src/digest.rs
@@ -79,6 +80,11 @@ everything not on it.
 | Shots (render only, not in the digest) | `BEAM_MISS_LIFETIME`, `NORMAL_WEAPON_TEAM_COLOR` |
 
 {/* TODO: generate this table from rules::TYPED_CFG_KEYS (the list above was copied by hand). */}
+
+Under the Fleet Operations 4.0 and Roots profiles a craft's own ODF can override
+the special-weapon default: `defaultSpecialWeaponAutonomy = 0`, `1` or `2` sets
+that class's starting level, and `-1` keeps the header default. Other profiles
+ignore the key, as the original games do.
 
 Rules for values:
 

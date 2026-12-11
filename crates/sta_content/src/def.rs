@@ -933,6 +933,10 @@ pub struct UnitStatsDef {
     pub default_green_alert: Option<bool>,
     /// `alwaysUseSpecialWeapons`.
     pub always_use_special_weapons: Option<bool>,
+    /// `defaultSpecialWeaponAutonomy` (Fleet Operations 4 and Roots only): the
+    /// special-weapon autonomy a new craft starts with, 0 low to 2 high. `None`
+    /// when absent, -1 (no override) or another profile.
+    pub default_special_weapon_autonomy: Option<u8>,
     /// `damagedScan`.
     pub damaged_scan: Option<Fixed>,
     /// `avoidanceClass`.

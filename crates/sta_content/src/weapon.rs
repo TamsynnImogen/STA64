@@ -364,7 +364,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         d.fleet_cloak = Some(fleet_cloak(&mut r));
     }
     d.decloak_on_hit = r.flag("decloakOnHit").unwrap_or(false);
-    d.initial_shot_delay_modifier = r.num("initialShotDelayModifier").map(Fixed::from_f64);
+    // `initialShotDelayModifier`: only the Evolution and Roots hooks read it; Armada I, stock
+    // Armada II and the 3.x hook ignore it (read from the executable, static). Native keeps it.
+    if matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4 | crate::Profile::Native) {
+        d.initial_shot_delay_modifier = r.num("initialShotDelayModifier").map(Fixed::from_f64);
+    }
     d.ignore_shot_delay_effects = r.flag("ignoreShotDelayEffects").unwrap_or(false);
     d.ordnance_defence = own == "ordnancedefenseweapon";
     if kind == WeaponKind::Projectile {
@@ -1080,6 +1084,19 @@ mod tests {
         assert!(w.ordnance_defence && w.kind == WeaponKind::PointDefence);
         let w = parse("[WeaponClass]\nclassLabel = \"pointdefenselaser\"\n");
         assert!(!w.ordnance_defence);
+    }
+
+    #[test]
+    fn initial_shot_delay_modifier_is_read_only_by_the_evolution_and_roots_hooks() {
+        use crate::Profile::*;
+        let launcher = sta_odf::resolve("gun", &mut |_| Some("[WeaponClass]\nclassLabel = \"cannon\"\ninitialShotDelayModifier = 0.5\n".to_owned())).unwrap();
+        let read = |profile| weapon_def_for_profile("gun", &launcher, None, profile, false, &mut Vec::new()).0.initial_shot_delay_modifier;
+        for profile in [FleetOps4, Fo4, Native] {
+            assert_eq!(read(profile), Some(Fixed::from_f64(0.5)), "{profile:?}");
+        }
+        for profile in [Sta1Classic, Sta2Classic, Fo3] {
+            assert_eq!(read(profile), None, "{profile:?} has no effect");
+        }
     }
 }
 
