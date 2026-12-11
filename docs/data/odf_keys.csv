@@ -43,7 +43,7 @@ addMetalThreshold,0,0,1,0,float,Cap on metal obtainable through addMetal; zero d
 addToPathPlanner,0,1,1,0,bool,"When false no footprint is made and units path straight through, allowing building inside",yes,,
 addToPlanner,0,1,1,0,bool,Whether the craft leaves a footprint that pathing plans around,yes,,
 adLogBG,0,1,1,0,string,Background bitmap of the Admiral's Log window,no,,
-affectedByPsionicInsanity,0,1,1,0,bool,Whether this faction own-race objects are hit by the psionic insanity ordnance,no,,
+affectedByPsionicInsanity,x,1,1,0,bool,Whether this faction own-race objects are hit by the psionic insanity ordnance,yes,Armada II family: psionic insanity takes the race's units only when set (default 1) and only with at least one crew aboard. Armada I has no such key: ignored on purpose there.,A1
 affectedSystem,0,1,1,0,enum;int,Which pool the effect hits: hull or special energy,yes,,
 affectedSystems,0,0,1,0,int,Cap on how many different effects one hit may apply to the target at once,yes,,
 affectorType,0,1,1,0,enum,"Effect applied in range: fire while cloaked, damage boost, or sensor scramble",yes,,
@@ -1700,7 +1700,7 @@ tierTBuildItemX,0,0,0,1,string;array,Build-menu row used instead of the normal o
 timeAtMaxSize,1,x,x,0,float,Seconds held at maximum size,partial,"Until #1709 STA64 used the ODF value as the full-size hold everywhere. Armada II and Fleet Operations look it up under a name no ODF line can match, so the engine default hold applies there now. Armada I reads it (only with a space before the `=`; STA64 accepts both forms).",A2;FO
 timeBetween,0,1,1,0,float,Seconds between successive wave explosions,yes,,
 timeBetweenSystems,1,1,1,0,float,Delay between the owner animation ending and the target hardpoint animation starting,no,,
-timeDelay,1,1,0,0,float,Delay between impact and the boarding taking effect,no,,
+timeDelay,1,1,0,0,float,Delay between impact and the boarding taking effect,yes,Commando team ordnance: the team boards this many seconds after the hit (absent: at once). Armada I and the Armada II family alike.,
 timeDeploy,1,0,0,0,float,,no,,
 timeLineArea,0,1,1,0,rect,Timeline tab: overall drawing area,no,,
 timeLineBattlesArea,0,1,1,0,rect,Timeline tab: battles text area of an entry,no,,

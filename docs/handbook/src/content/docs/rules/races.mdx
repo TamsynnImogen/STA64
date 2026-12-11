@@ -5,6 +5,7 @@ status: works
 sources:
   - crates/sta_content/src/race.rs
   - crates/sta_content/src/race/
+  - crates/sta_sim/src/specials/stock.rs
   - docs/PLAYABLE_RACES.md
   - docs/RACE_DISPLAY_NAMES.md
 adr:
@@ -64,6 +65,7 @@ campaigns and scripts).
 | `minimalUnits1`, ... | what a minimal start places |
 | start stock | normal and "lots" starting resources per resource, and crew |
 | per-race rules | `canTrade`, `miningRateModifier`, repair, boarding and crew keys, `allowGive` for each resource |
+| `affectedByPsionicInsanity` | 1 (default) or 0: whether the psionic insanity weapon can take the race's units. It takes a unit only with at least one crew aboard; `canBeCommandeered` does not matter for it (that key gates the computer override and boarding). Armada II and Fleet Operations profiles; Armada I has no such weapon or key |
 
 {/* TODO: generate the per-race rule keys from sta_content::race. */}
 

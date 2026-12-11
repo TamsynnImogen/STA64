@@ -1031,3 +1031,110 @@ fn a_weapon_aura_multiplies_only_its_ordnance_classes() {
     assert!(plain > Fixed::ZERO);
     assert_eq!(hull_lost("pulse", true), plain, "another class keeps its damage");
 }
+
+fn insanity_owner(profile: Profile, rows: Vec<(String, sta_content::RaceBoarding)>, target_crew: Fixed) -> PlayerId {
+    use sta_content::stock_special::StockSpecial;
+    let mad = special("insanity_fixture", A2Effect::Stock(StockSpecial::Insanity), A2Target::Entity, false);
+    let mut target = ship("target", &[]);
+    target.race = "beta".into();
+    target.crew = target_crew;
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(ship("caster", &["insanity_fixture"])).unit(target).weapon(mad)
+        .build().unwrap();
+    let db = db.with_rules(sta_content::Rules::default().with_race_boarding(rows));
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 50);
+    sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+    sim.view().unit(target).unwrap().owner
+}
+
+/// Psionic insanity follows the race's `affectedByPsionicInsanity` and needs a crew of one or more;
+/// `canBeCommandeered` does not gate it (Armada II and the Fleet Operations engines).
+#[test]
+fn psionic_insanity_follows_the_race_flag_and_needs_crew_aboard() {
+    use sta_content::RaceBoarding;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let row = |b: RaceBoarding| vec![("beta".to_owned(), b)];
+        assert_ne!(insanity_owner(profile, Vec::new(), fixed(40)), PlayerId(1), "{profile:?}: default race is affected");
+        let immune = RaceBoarding { affected_by_psionic_insanity: false, ..RaceBoarding::default() };
+        assert_eq!(insanity_owner(profile, row(immune), fixed(40)), PlayerId(1), "{profile:?}: flag 0 is immune");
+        let not_capturable = RaceBoarding { can_be_commandeered: false, ..RaceBoarding::default() };
+        assert_ne!(insanity_owner(profile, row(not_capturable), fixed(40)), PlayerId(1), "{profile:?}: canBeCommandeered does not gate");
+        assert_eq!(insanity_owner(profile, Vec::new(), Fixed::from_f64(0.5)), PlayerId(1), "{profile:?}: under one crew is immune");
+    }
+}
+
+/// The computer override keeps `canBeCommandeered` as its gate.
+#[test]
+fn computer_override_still_follows_can_be_commandeered() {
+    use sta_content::RaceBoarding;
+    use sta_content::stock_special::StockSpecial;
+    let take = special("override_fixture", A2Effect::Stock(StockSpecial::ComputerOverride), A2Target::Entity, false);
+    let mut target = ship("target", &[]);
+    target.race = "beta".into();
+    let rows = vec![("beta".to_owned(), RaceBoarding { can_be_commandeered: false, ..RaceBoarding::default() })];
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("caster", &["override_fixture"])).unit(target).weapon(take)
+        .build().unwrap()
+        .with_rules(sta_content::Rules::default().with_race_boarding(rows));
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 50);
+    sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+    assert_eq!(sim.view().unit(target).unwrap().owner, PlayerId(1));
+}
+
+fn commando_world(profile: Profile, delay: u64) -> (Sim, EntityId) {
+    let mut team = special("commando_fixture", A2Effect::Commando(fixed(10)), A2Target::Entity, false);
+    team.a2_special.as_mut().unwrap().duration = delay;
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(ship("caster", &["commando_fixture"])).unit(ship("target", &[])).weapon(team)
+        .build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 50);
+    sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+    (sim, target)
+}
+
+fn crew_of(sim: &Sim, id: EntityId) -> Fixed {
+    sim.view().unit(id).unwrap().crew.unwrap()[0]
+}
+
+/// A commando team boards `timeDelay` after the hit, not at once (Armada I and II alike).
+#[test]
+fn a_commando_team_boards_after_the_time_delay() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo4] {
+        let (mut sim, target) = commando_world(profile, 6);
+        let full = fixed(40);
+        assert_eq!(crew_of(&sim, target), full, "{profile:?}: nobody aboard at the hit");
+        for _ in 0..4 {
+            sim.step(&[]);
+            assert_eq!(crew_of(&sim, target), full, "{profile:?}: nobody aboard before the delay");
+        }
+        // A save while the team is on its way keeps it.
+        let mut loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        for _ in 0..4 {
+            assert_eq!(sim.step(&[]).view.digest, loaded.step(&[]).view.digest);
+        }
+        assert!(crew_of(&sim, target) < full, "{profile:?}: the team fought aboard after the delay");
+        assert_eq!(crew_of(&loaded, target), crew_of(&sim, target));
+        // No delay: the team boards at the hit, as before.
+        let (sim, target) = commando_world(profile, 0);
+        assert!(crew_of(&sim, target) < full, "{profile:?}: no delay boards at once");
+    }
+}
+
+/// A commando team on its way is lost with its target.
+#[test]
+fn a_commando_team_on_its_way_is_lost_with_its_target() {
+    let (mut sim, target) = commando_world(Profile::Sta2Classic, 6);
+    sim.step(&[Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::Remove(target)) }]);
+    assert!(sim.view().unit(target).is_none());
+    // Past the caster's reload and the team's delay nothing of the cast is left.
+    for _ in 0..8 {
+        sim.step(&[]);
+    }
+    assert!(sim.specials.a2.is_empty(), "the team is lost with its target");
+}

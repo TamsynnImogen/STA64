@@ -97,6 +97,9 @@ enum Status {
     Chant,
     Stock(stock::Status),
     Fleet(fleet_ops4::Status),
+    /// A commando team on its way aboard: it boards when the effect ends, `timeDelay` after the hit
+    /// (read from the executable, static), and is lost with its target.
+    Boarding { size: Fixed, team: PlayerId },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -438,7 +441,8 @@ impl State {
                         | (Status::Disable(_), A2Effect::Polaron)
                         | (Status::Drain, A2Effect::MicroDrain { .. })
                         | (Status::Remodulate, A2Effect::Remodulate)
-                        | (Status::Chant, A2Effect::DeathChant { .. }) => true,
+                        | (Status::Chant, A2Effect::DeathChant { .. })
+                        | (Status::Boarding { .. }, A2Effect::Commando(_)) => true,
                         (Status::Disable(Subsystem::Engines | Subsystem::Shields), A2Effect::FleetOps(sta_content::def::FleetSpecial {
                             kind: sta_content::def::FleetSpecialKind::Ram { .. }, ..
                         })) => true,
@@ -1086,6 +1090,9 @@ impl Sim {
                 if effect.status == Status::Fleet(fleet_ops4::Status::Repair) {
                     self.fleet_repair_effects(effect.target);
                 }
+                if let Status::Boarding { size, team } = effect.status {
+                    self.commando_boards(db, effect.target, effect.source, size, team);
+                }
                 continue;
             }
             match effect.status {
@@ -1188,6 +1195,21 @@ impl Sim {
         lost
     }
 
+    /// A commando team boards its target now: a boarding party of the team's race.
+    fn commando_boards(&mut self, db: &ContentDb, target: EntityId, source: EntityId, size: Fixed, team: PlayerId) {
+        let party = crate::combat::boarding::Party {
+            arrive: self.clock,
+            seq: 0,
+            target,
+            size,
+            strength: crate::combat::boarding::race_strength(db, "klingon"),
+            race: "klingon".into(),
+            team,
+            source,
+        };
+        self.resolve_party(db, party);
+    }
+
     fn a2_impact(&mut self, db: &ContentDb, w: &WeaponDef, rule: A2SpecialDef, shot: Shot) {
         let id = shot.target;
         let status = match rule.effect {
@@ -1203,18 +1225,21 @@ impl Sim {
             A2Effect::Plasma | A2Effect::PlasmaOverload { .. } | A2Effect::Damage => None,
             A2Effect::Stock(stock) => self.impact_stock(db, w, rule, shot, stock).map(Status::Stock),
             A2Effect::Commando(size) => {
-                let party = crate::combat::boarding::Party {
-                    arrive: self.clock,
-                    seq: 0,
-                    target: id,
-                    size,
-                    strength: crate::combat::boarding::race_strength(db, "klingon"),
-                    race: "klingon".into(),
-                    team: shot.owner,
-                    source: shot.source,
-                };
+                // The team boards `timeDelay` after the hit (the weapon's duration), in Armada I and
+                // II alike (read from the executable, static); with no delay it boards at once.
                 if size > Fixed::ZERO {
-                    self.resolve_party(db, party);
+                    if rule.duration == 0 {
+                        self.commando_boards(db, id, shot.source, size, shot.owner);
+                    } else {
+                        // Pushed, not merged: two teams from one weapon board separately.
+                        self.specials.a2.effects.push(Effect {
+                            target: id,
+                            source: shot.source,
+                            weapon: w.key,
+                            status: Status::Boarding { size, team: shot.owner },
+                            until: self.clock.saturating_add(rule.duration),
+                        });
+                    }
                 }
                 None
             }

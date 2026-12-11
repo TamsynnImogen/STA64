@@ -768,7 +768,12 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
             A2Effect::PsychonicBlast(_) => data.effect = A2Effect::PsychonicBlast(
                 o.fixed("percentage").max(Fixed::ZERO).min(Fixed::ONE),
             ),
-            A2Effect::Commando(_) => data.effect = A2Effect::Commando(o.fixed("partySize").max(Fixed::ZERO)),
+            A2Effect::Commando(_) => {
+                data.effect = A2Effect::Commando(o.fixed("partySize").max(Fixed::ZERO));
+                // The team boards `timeDelay` seconds after the hit (Armada I and II alike, read from
+                // the executable, static); absent, it boards at once (default not read).
+                data.duration = o.ticks("timeDelay");
+            }
             A2Effect::Plasma if !a1 => {
                 // The ordnance initializer adds disableTime to the caster's
                 // weapon timer. disableWeapon is the one-based weapon slot.
@@ -1375,5 +1380,22 @@ mod look_tests {
             .0.a2_special.map(|s| s.effect);
         assert_eq!(effect(crate::Profile::Sta2Classic), Some(A2Effect::PlasmaOverload { mount: 1, delay: sta_core::seconds_to_ticks(3.0) }));
         assert_eq!(effect(crate::Profile::Sta1Classic), Some(A2Effect::Plasma));
+    }
+
+    /// A commando team's `timeDelay` becomes the special's duration, in Armada I and the Armada II family.
+    #[test]
+    fn a_commando_team_reads_its_time_delay() {
+        let launch = sta_odf::resolve("w", &mut |_| Some(
+            "classLabel = \"launcher\"\nspecial = 1\nordName = \"o\"\n".to_owned()
+        )).unwrap();
+        for (text, seconds) in [("partySize = 4\ntimeDelay = 5\n", 5.0), ("partySize = 4\n", 0.0)] {
+            let ordnance = sta_odf::resolve("o", &mut |_| Some(format!("classLabel = \"klingoncommandoteam\"\n{text}"))).unwrap();
+            for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+                let special = weapon_def_for_profile("w", &launch, Some(&ordnance), profile, false, &mut Vec::new())
+                    .0.a2_special.expect("a commando special");
+                assert_eq!(special.effect, A2Effect::Commando(Fixed::from_int(4)), "{profile:?}");
+                assert_eq!(special.duration, sta_core::seconds_to_ticks(seconds), "{profile:?}");
+            }
+        }
     }
 }

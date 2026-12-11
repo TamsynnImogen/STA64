@@ -156,6 +156,16 @@ fn race_keys_are_read_with_their_defaults() {
     assert!(!d.transport_to_enemy_on_hard && d.transport_to_friends_on_not_easy);
 }
 
+/// `affectedByPsionicInsanity` is digested only when it is 0.
+#[test]
+fn psionic_insanity_race_flag_is_digested_when_off() {
+    assert!(RaceBoarding::default().affected_by_psionic_insanity);
+    let immune = RaceBoarding { affected_by_psionic_insanity: false, ..RaceBoarding::default() };
+    let plain = Rules::from_header("").0;
+    assert_ne!(plain.clone().with_race_boarding(vec![("x".into(), immune)]).digest_entries(), plain.digest_entries());
+    assert_eq!(plain.clone().with_race_boarding(vec![("x".into(), RaceBoarding::default())]).digest_entries(), plain.digest_entries());
+}
+
 #[test]
 fn every_new_key_is_counted_as_read_by_the_coverage_list() {
     for k in [
