@@ -104,7 +104,7 @@ fn resource_id(text: &str) -> u8 {
 /// Weapon and build references carry ODF names only; [`crate::odf::load_with`]
 /// drops those that are not defined and fills the arcs.
 pub fn unit_def(name: &str, odf: &Odf, phys: Option<&Odf>, warnings: &mut Vec<Warning>) -> UnitDef {
-    let mut unit = unit_def_for_profile(name, odf, phys, crate::Profile::Native, warnings);
+    let mut unit = unit_def_for_profile(name, odf, phys, crate::Profile::Native, false, warnings);
     if odf.bool("Feature_directional_shields") != Some(false) {
         directional_shields(&mut unit, odf, &format!("{}.odf", stem(name)), warnings);
     }
@@ -167,7 +167,7 @@ pub(crate) fn directional_shields(def: &mut UnitDef, odf: &Odf, file: &str, warn
     }
 }
 
-pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, profile: crate::Profile, warnings: &mut Vec<Warning>) -> UnitDef {
+pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, profile: crate::Profile, a1_compat: bool, warnings: &mut Vec<Warning>) -> UnitDef {
     let file = format!("{}.odf", stem(name));
     let class = odf.class_label().unwrap_or("");
     let mut d = UnitDef::new(name.trim().trim_end_matches(".odf"), class);
@@ -277,7 +277,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, pr
     d.maximum_crew = odf.raw("maximumCrew").map(|_| r.fixed("maximumCrew"));
     // Command-palette relay flags: Armada I reads none of them (read from the executable, static),
     // so they stay absent there and recrew follows the class alone.
-    if profile != crate::Profile::Sta1Classic {
+    if profile != crate::Profile::Sta1Classic && !a1_compat {
         d.facility = r.flag("facility");
         d.has_crew = r.flag("has_crew");
     }
@@ -672,14 +672,14 @@ turnRadius = 35
 frontBackInertia = 5
 maxRotationSpeed = 0.5
 ");
-        let one = unit_def_for_profile("ship", &ship, Some(&physics), crate::Profile::Sta1Classic, &mut Vec::new());
+        let one = unit_def_for_profile("ship", &ship, Some(&physics), crate::Profile::Sta1Classic, false, &mut Vec::new());
         assert_eq!(one.movement.max_speed, Fixed::from_int(80));
         assert_eq!(one.movement.warp_speed, Fixed::ZERO);
         let dynamics = one.a1_combat_dynamics.unwrap();
         assert_eq!(dynamics.turn_radius, Fixed::from_int(21));
         assert_eq!(dynamics.front_back_inertia, Fixed::from_int(5));
         assert_eq!(one.a1_borg.unwrap().max_rotation_speed, Fixed::from_f64(0.5));
-        let two = unit_def_for_profile("ship", &ship, Some(&physics), crate::Profile::Sta2Classic, &mut Vec::new());
+        let two = unit_def_for_profile("ship", &ship, Some(&physics), crate::Profile::Sta2Classic, false, &mut Vec::new());
         assert_eq!(two.movement.max_speed, Fixed::from_int(160));
         assert_eq!(two.movement.warp_speed, Fixed::from_int(500));
         assert!(two.a1_combat_dynamics.is_none() && two.a1_borg.is_none());
@@ -688,11 +688,14 @@ maxRotationSpeed = 0.5
     #[test]
     fn armada_one_ignores_the_command_palette_relay_flags() {
         let station = odf("classLabel = \"starbase\"\nfacility = 0\nhas_crew = 0\n");
-        let read = |profile| unit_def_for_profile("base", &station, None, profile, &mut Vec::new());
+        let read = |profile| unit_def_for_profile("base", &station, None, profile, false, &mut Vec::new());
         let one = read(crate::Profile::Sta1Classic);
         assert_eq!((one.facility, one.has_crew), (None, None));
         let two = read(crate::Profile::Sta2Classic);
         assert_eq!((two.facility, two.has_crew), (Some(false), Some(false)));
+        // The Armada I compatibility feature reads none of them either, under any profile.
+        let compat = unit_def_for_profile("base", &station, None, crate::Profile::Sta2Classic, true, &mut Vec::new());
+        assert_eq!((compat.facility, compat.has_crew), (None, None));
     }
 
     #[test]
