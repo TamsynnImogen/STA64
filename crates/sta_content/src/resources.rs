@@ -48,16 +48,15 @@ pub fn amount_key(slot: usize) -> String {
     format!("amt{}", KEYS[slot])
 }
 
-/// Early Fleet Operations writes `tritan` for the latinum slot and `supply`
-/// for the biomatter slot. Prefer the stock spelling when a file has both.
-pub(crate) fn odf_key(odf: &Odf, slot: usize, prefix: &str, suffix: &str) -> String {
-    let canonical = format!("{prefix}{}{suffix}", KEYS[slot]);
-    if odf.raw(&canonical).is_some() { return canonical; }
-    match slot {
-        LATINUM => format!("{prefix}tritan{suffix}"),
-        BIOMATTER => format!("{prefix}supply{suffix}"),
-        _ => canonical,
-    }
+/// The key of a slot composed from the engine's slot name (`maxlatinum`,
+/// `normalbiomatter`, `metalTransferRate`). Every engine and hook composes
+/// these from its own resource names, the same in every game, so the spellings
+/// some Fleet Operations files carry (`tritan`, `supply`: `maxTritan`,
+/// `supplyCost`, `amtTritan`) are read by none and ignored here (read from the
+/// executables and hooks, static). A2FOExtensions' `supplyCost` and
+/// `tritaniumCost` charge pools of their own, not these slots.
+pub(crate) fn odf_key(slot: usize, prefix: &str, suffix: &str) -> String {
+    format!("{prefix}{}{suffix}", KEYS[slot])
 }
 
 /// The stock slot a resource node's unit definition yields: a latinum field by its class, else its
@@ -71,7 +70,7 @@ pub fn def_node_slot(def: &crate::UnitDef) -> usize {
 /// `amtlatinum` and `amtbiomatter`, Roots' holds `amtmetal` and
 /// `amtbiomatter`, a dilithium moon `amtdilithium` and `amtbiomatter`.
 pub fn node_slot(odf: &Odf) -> Option<usize> {
-    (0..SLOTS).find(|&s| odf.f32(&odf_key(odf, s, "amt", "")).is_some_and(|v| v > 0.0))
+    (0..SLOTS).find(|&s| odf.f32(&odf_key(s, "amt", "")).is_some_and(|v| v > 0.0))
 }
 
 /// Whether an Armada I ODF is a resource moon. Armada I marks none with a `resource` key or an
@@ -153,7 +152,6 @@ impl ResourceModel {
     /// (`None` here, so the caller chooses).
     pub fn slot_of_text(&self, text: &str) -> Option<usize> {
         let t = text.to_ascii_lowercase();
-        if t == "tritan" { return Some(LATINUM); }
         let has = |w: &str| !w.is_empty() && t.contains(&w.to_ascii_lowercase());
         // The game's own words first: on Fleet Operations "tritanium" is the latinum slot.
         for s in [LATINUM, METAL, BIOMATTER, DILITHIUM] {
@@ -229,5 +227,8 @@ mod tests {
         assert_eq!(fo.slot_of_text("map_tritanium_moon_res"), Some(LATINUM));
         assert_eq!(fo.slot_of_text("map_biomatter_moon_res"), Some(BIOMATTER));
         assert_eq!(fo.slot_of_text("nothing"), None);
+        // No engine knows the short spelling some Fleet Operations files use.
+        assert_eq!(fo.slot_of_text("tritan"), None);
+        assert_eq!(stock.slot_of_text("tritan"), None);
     }
 }

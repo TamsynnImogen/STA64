@@ -131,7 +131,7 @@ pub(crate) fn resolve_node(file: &str, node: &Odf, warnings: &mut Vec<Warning>) 
     });
     let mut amounts = [None; SLOTS];
     for (slot, amount) in amounts.iter_mut().enumerate() {
-        *amount = read_nonneg(file, node, &crate::resources::odf_key(node, slot, "amt", ""), warnings);
+        *amount = read_nonneg(file, node, &crate::resources::odf_key(slot, "amt", ""), warnings);
     }
     let income = NodeIncome {
         mining_rate: read_nonneg(file, node, "miningRate", warnings),

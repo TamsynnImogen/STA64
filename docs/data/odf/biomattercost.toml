@@ -7,3 +7,6 @@ purpose = "Build cost in the biomatter/supply resource; negative values pay into
 
 [support]
 status = "yes"
+note = "Build cost; Armada I has no biomatter (no such key). The Evolution and Roots hooks free a race of it through its usesBiomatter flag."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

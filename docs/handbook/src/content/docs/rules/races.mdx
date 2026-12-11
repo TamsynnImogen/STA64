@@ -5,6 +5,8 @@ status: works
 sources:
   - crates/sta_content/src/race.rs
   - crates/sta_content/src/race/
+  - crates/sta_sim/src/economy/seat.rs
+  - crates/sta_sim/src/ranks.rs
   - crates/sta_sim/src/specials/stock.rs
   - docs/PLAYABLE_RACES.md
   - docs/RACE_DISPLAY_NAMES.md
@@ -63,7 +65,9 @@ campaigns and scripts).
 | `track0`, `track1`, ... | Armada I playlist, read only when neither key above names a file |
 | `standardUnits1`, ... | what a normal start places, in order; duplicates are kept; unknown entries are skipped |
 | `minimalUnits1`, ... | what a minimal start places |
-| start stock | normal and "lots" starting resources per resource, and crew |
+| start stock | normal and "lots" starting resources per resource (`normalDilithium`, `lotsLatinum`, ...), and crew |
+| `usesDilithium`, `usesLatinum`, `usesMetal`, `usesBiomatter` | Fleet Operations 4 and Roots only, default 1. `0`: the race's teams pay none of that resource's build cost. Promotion payouts are not affected. Other games have no such keys. `usesCrew` is not read yet |
+| `latinumCostModifier` | STA64 extension, not read by the original engines: a factor on the latinum part of the race's build costs. Without it, stock Armada II's rule applies under that profile only: the engine charges the Borg race no latinum. The Fleet Operations hooks drop that rule (3.x: every race pays; Fleet Operations 4 and Roots: `usesLatinum` decides) |
 | per-race rules | `canTrade`, `miningRateModifier`, repair, boarding and crew keys, `allowGive` for each resource |
 | `affectedByPsionicInsanity` | 1 (default) or 0: whether the psionic insanity weapon can take the race's units. It takes a unit only with at least one crew aboard; `canBeCommandeered` does not matter for it (that key gates the computer override and boarding). Armada II and Fleet Operations profiles; Armada I has no such weapon or key |
 

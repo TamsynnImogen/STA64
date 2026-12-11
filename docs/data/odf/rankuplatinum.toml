@@ -7,5 +7,6 @@ purpose = "Latinum/tritanium granted on rank-up"
 
 [support]
 status = "yes"
+note = "Paid as authored on promotion: no race exemption or cost factor applies to it."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

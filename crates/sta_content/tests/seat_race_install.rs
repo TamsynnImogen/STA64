@@ -53,10 +53,15 @@ fn every_installed_profile_loads_the_seat_race_rules() {
             "A1" => assert_eq!(spec.officer_multiplier, Fixed::ONE, "{label}: A1 has no such key"),
             _ => assert_eq!(spec.officer_multiplier, Fixed::ONE, "{label}"),
         }
-        // The Borg latinum rule is derived from the race name, except for Armada I (not traced).
-        let want = if label == "A1" { Fixed::ONE } else { Fixed::ZERO };
+        // The Borg latinum exemption is stock Armada II's only: Armada I has no latinum, the Fleet
+        // Operations hooks remove the name test or replace it with the race `uses<resource>` flags.
+        // The Classic mods run on the Roots engine (profile Fo4) and free the race of latinum with
+        // the race flag instead (read from data).
+        let want = if label == "A2" { Fixed::ZERO } else { Fixed::ONE };
         assert_eq!(borg.latinum_scale, want, "{label}");
         assert_eq!(borg.officer_multiplier, Fixed::ONE, "{label}");
+        let unused = matches!(label, "Classic" | "Classic Enhanced");
+        assert_eq!(borg.unused, [false, unused, false, false], "{label}");
         // No other race of any install changes the cap or the cost.
         assert_eq!(rules.seat_race("federation").latinum_scale, Fixed::ONE, "{label}");
     }

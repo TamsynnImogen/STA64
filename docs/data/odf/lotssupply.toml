@@ -6,4 +6,7 @@ kind = "int"
 purpose = "Starting supply in lots mode"
 
 [support]
-status = "yes"
+status = "no"
+note = "No engine or hook composes this name from its resources, so it does not fill the biomatter slot in any profile. A2FOExtensions reads it for a resource pool of its own, beside the stock slots; STA64 has no such pool yet."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

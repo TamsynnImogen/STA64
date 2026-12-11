@@ -1852,7 +1852,15 @@ impl Rules {
             let rows = self
                 .seat_races
                 .iter()
-                .map(|(k, r)| format!("{}:{}:{}", quoted(k), crate::digest::fixed_text(r.officer_multiplier), crate::digest::fixed_text(r.latinum_scale)))
+                .map(|(k, r)| {
+                    let row = format!("{}:{}:{}", quoted(k), crate::digest::fixed_text(r.officer_multiplier), crate::digest::fixed_text(r.latinum_scale));
+                    // Appended only when set, so rules without `uses<resource>` flags keep their text.
+                    if r.unused.contains(&true) {
+                        format!("{row}:unused={}", r.unused.map(|u| if u { '1' } else { '0' }).iter().collect::<String>())
+                    } else {
+                        row
+                    }
+                })
                 .collect::<Vec<_>>();
             out.push(DigestEntry::new("race:seat-rules", format!("[{}]", rows.join(","))));
         }
@@ -2625,7 +2633,7 @@ mod crew_tests {
         let none = ContentDigest::from_entries(Rules::default().digest_entries());
         assert_eq!(none.get("RTS_CFG.h:MAX_CREW"), None);
         assert_eq!(none.get("race:seat-rules"), None);
-        let rule = SeatRaceRule { officer_multiplier: Fixed::from_f64(0.5), latinum_scale: Fixed::ONE };
+        let rule = SeatRaceRule { officer_multiplier: Fixed::from_f64(0.5), ..SeatRaceRule::default() };
         let set = Rules::default().with_seat_races(vec![("x".into(), rule)]);
         assert_eq!(set.seat_race("X"), rule);
         assert_eq!(set.seat_race("y"), SeatRaceRule::default());

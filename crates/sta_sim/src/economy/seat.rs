@@ -47,15 +47,24 @@ impl Economy {
     }
 
     /// The factor on the latinum part of what `player` pays for a build: 0 for
-    /// a team of a race the data frees of latinum (the original's Borg), else 1.
+    /// a team of a race the data frees of latinum (stock Armada II's Borg), else 1.
     pub fn latinum_scale(&self, player: PlayerId) -> Fixed {
         self.seat_rule(player).latinum_scale
     }
 
-    /// `cost` per resource id with the seat race's latinum factor applied.
+    /// `cost` per resource id as `player` pays it: nothing for a resource the
+    /// seat race does not use (`uses<resource> = 0`), and the latinum factor.
     pub fn scaled_cost(&self, player: PlayerId, cost: &[Fixed]) -> Vec<Fixed> {
-        let scale = self.latinum_scale(player);
-        cost.iter().enumerate().map(|(i, &c)| if i == LATINUM && scale != Fixed::ONE { mul(c, scale) } else { c }).collect()
+        let rule = self.seat_rule(player);
+        let scale = rule.latinum_scale;
+        cost.iter()
+            .enumerate()
+            .map(|(i, &c)| match i {
+                _ if rule.unused.get(i) == Some(&true) => Fixed::ZERO,
+                LATINUM if scale != Fixed::ONE => mul(c, scale),
+                _ => c,
+            })
+            .collect()
     }
 
     fn adjust_of(&self, player: PlayerId) -> (Fixed, Fixed) {

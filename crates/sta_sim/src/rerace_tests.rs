@@ -34,7 +34,7 @@ fn content(max_crew: Option<i64>) -> Arc<ContentDb> {
         }
         b = b.unit(u);
     }
-    for (odf, race) in [("alt_ship", "alt"), ("borg_ship", "borg")] {
+    for (odf, race) in [("alt_ship", "alt"), ("borg_ship", "borg"), ("frugal_ship", "frugal")] {
         let mut u = UnitDef::new(odf, "craft");
         u.race = race.into();
         u.hull = n(100);
@@ -49,8 +49,9 @@ fn content(max_crew: Option<i64>) -> Arc<ContentDb> {
         .with_crew(CrewRules { starting_capacity: Some(250), max_crew, clamps_stock: false, races: vec![("fx".into(), n(4))] })
         .with_seat_races(vec![
             // As the race ODF's float: `0.24f` is a hair under 0.24.
-            ("alt".into(), SeatRaceRule { officer_multiplier: f(0.24f32 as f64), latinum_scale: Fixed::ONE }),
-            ("borg".into(), SeatRaceRule { officer_multiplier: Fixed::ONE, latinum_scale: Fixed::ZERO }),
+            ("alt".into(), SeatRaceRule { officer_multiplier: f(0.24f32 as f64), ..SeatRaceRule::default() }),
+            ("borg".into(), SeatRaceRule { latinum_scale: Fixed::ZERO, ..SeatRaceRule::default() }),
+            ("frugal".into(), SeatRaceRule { unused: [true, false, false, false], ..SeatRaceRule::default() }),
         ]);
     Arc::new(b.build().unwrap().with_rules(rules))
 }
@@ -276,4 +277,19 @@ fn unit_crew_calls_clamp_to_the_units_own_maximum() {
     assert_eq!(crew(&sim), [n(7), n(500)], "never raised");
     assert!(script(&mut sim, Edit::UnitCrew(id, n(400))));
     assert_eq!(crew(&sim)[0], n(400), "the larger instance maximum now allows it");
+}
+
+#[test]
+fn a_race_that_does_not_use_a_resource_pays_none_of_it_and_the_rest_in_full() {
+    let mut sim = game(None);
+    sim.step(&[
+        Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Cargo(P0, 0, n(2000))) },
+        Command { player: PlayerId::BENCH, seq: 2, kind: CommandKind::Edit(Edit::Cargo(P0, 1, n(500))) },
+    ]);
+    let yard = spawn(&mut sim, "fx_yard", P0);
+    assert!(script(&mut sim, Edit::PlayerRace(P0, "frugal".into())));
+    let o = Order::Build { builder: yard, what: key(&sim, "fx_frigate"), at: None };
+    sim.step(&[Command { player: P0, seq: 5, kind: CommandKind::Order(o) }]);
+    assert_eq!(sim.economy.stock_of(P0)[0], n(2000), "no dilithium for a race that does not use it");
+    assert_eq!(sim.economy.stock_of(P0)[1], n(400), "latinum in full");
 }

@@ -4,3 +4,9 @@ key = "usesMetal"
 engine = "FO4"
 kind = "bool"
 purpose = "If false the faction ignores metal costs and hides them in tooltips"
+
+[support]
+status = "yes"
+note = "Race ODF flag, default 1. With 0 a team of the race pays none of this resource's build cost (the Evolution and Roots hooks' cost getters). Read under Fleet Operations 4 and Roots only; Armada I, stock Armada II and the 3.x hook have no such key. Promotion payouts are not affected; tooltips still show the cost."
+ignored = ["A1", "A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

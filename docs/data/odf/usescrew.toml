@@ -4,3 +4,9 @@ key = "usesCrew"
 engine = "FO4"
 kind = "bool"
 purpose = "If false the faction ignores crew costs and hides them in tooltips"
+
+[support]
+status = "no"
+note = "Race ODF flag of the Evolution and Roots hooks (crew build cost 0 with 0). Not read yet: what the hooks' crew cost getter feeds is not traced. Armada I, stock Armada II and the 3.x hook have no such key."
+ignored = ["A1", "A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
