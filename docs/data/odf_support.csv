@@ -92,7 +92,7 @@ btypeallowed,yes,,,
 builder_facility,yes,,,
 builder_ship,yes,,,
 buildhardpoint,yes,,,
-builditem#,yes,,,
+builditem#,yes,Each engine reads a fixed number of items from index 0 (Armada I fewer than stock Armada II; the Fleet Operations hooks more); later items are ignored in that profile. Native reads any.,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 builditem#availability,yes,,,
 builditem#code,yes,,,
 builditem#provided,yes,,,
@@ -210,7 +210,7 @@ damagevariance,yes,,,
 dbname,yes,"The fireball's model; absent: the engine's default model (read from the executable, static).",,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 decloakonhit,yes,,,
 decloakshielddelay,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
-decommissionfacility,yes,,,
+decommissionfacility,yes,Armada II family: on by default for the shipyard class; the starbase class is always off. Armada I has no such key: ignored there.,A1,A1:exe;A2:exe;FO3:derived;FO4:derived;Roots:derived
 decommissionvalue,parsed,Read into the unit's stats; no system uses it yet.,,
 defaultgamespeed,parsed,Read from the mod manifest into a typed value; nothing applies it yet.,,
 defaultgreenalert,yes,,,
@@ -235,7 +235,7 @@ detecttimer,no,No effect in any game: the engines copy and save it but never rea
 diedmsg,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 dilithiumconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1,A1:exe
 dilithiumcost,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
-dilithiumrecyclingfraction,yes,,,
+dilithiumrecyclingfraction,yes,Armada II family yard fraction; absent or negative uses the race fraction. Armada I has no such key.,A1,A1:exe;A2:exe;FO3:derived;FO4:derived;Roots:derived
 dilithiumtransferrate,yes,,,
 directionalshields,yes,,,
 directorradiusscale,partial,Read for the action camera; a parent class's value is not inherited yet.,,A1:exe;A2:exe;FO3:exe;FO4:exe
@@ -577,7 +577,7 @@ menutitle,yes,,,
 metalconversionrate,yes,Armada II family mining stations and starbases: an unloaded amount of the slot is banked as amount x rate biomatter when the rate is above zero; absent or zero banks it as it is.,A1,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 metalcost,yes,,,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 metalcostcost,no,,A1;A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
-metalrecyclingfraction,yes,,,
+metalrecyclingfraction,yes,Armada II family yard fraction; absent or negative uses the race fraction. Armada I has no such key.,A1,A1:exe;A2:exe;FO3:derived;FO4:derived;Roots:derived
 metaltransferrate,yes,,,
 minasteroids,partial,Rock count is drawn; without the key the engine's own minimum applies (until #1725 STA64 used a smaller one of its own). Placement approximates the original.,,
 miner,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,,
@@ -701,7 +701,7 @@ preferredselect,yes,,,
 preservestatus,yes,,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 propspeed,no,,A2;FO3;FO4;Roots,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 ptypeallowed,yes,,,
-pushbuilditem#,yes,,,
+pushbuilditem#,yes,Fleet Operations hooks only: the shipyard and starbase and research station classes queue them when construction completes. Armada I and stock Armada II do not read it.,A1;A2,A1:exe;A2:exe;FO3:exe;FO4:exe;Roots:exe
 quantumtorpedocost,yes,,,
 quantumtorpedodisplaymode,yes,,,
 quantumtorpedoicon,yes,,,
