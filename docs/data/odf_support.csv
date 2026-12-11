@@ -86,7 +86,7 @@ boardingtime,yes,
 bombmsg,no,,A1;A2;FO
 borgphysics,yes,
 braccelcontrolstiffness,yes,
-bstar.#,partial,"Armada II family: a star entry of the starfield ODF for each index below the ART_CFG.h limit; until #PRNUM every integer key of that ODF counted as one. Armada I reads no starfield ODF (its counts come from ART_CFG.h). Layers, the count rule and placement are not the original's yet.",A1
+bstar.#,partial,"Armada II family: a star entry of the starfield ODF for each index below the ART_CFG.h limit; until #1725 every integer key of that ODF counted as one. Armada I reads no starfield ODF (its counts come from ART_CFG.h). Layers, the count rule and placement are not the original's yet.",A1
 bstar.#.scale,partial,Armada II family: the scale of the star entry of the same index. Armada I does not read it.,A1
 btypeallowed,yes,
 builder_facility,yes,
@@ -185,7 +185,7 @@ crewmodifier,parsed,"Read for Armada I background planets; no effect in Armada I
 crewredstatus,yes,
 crewretreatratio,parsed,Read into the race's boarding rules; nothing uses it yet.
 crewyellowstatus,yes,
-criticalhitpercent,no,"Until #PRNUM STA64 read it into the unit's stats (nothing used it). No game takes an effect from it: Armada I reads it but the value cancels out of its roll, and the Armada II family never reads it.",A1;A2;FO
+criticalhitpercent,no,"Until #1725 STA64 read it into the unit's stats (nothing used it). No game takes an effect from it: Armada I reads it but the value cancels out of its roll, and the Armada II family never reads it.",A1;A2;FO
 criticaltargethardpoints,partial,Fleet Operations and native profiles: aim list for hull hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there. Not yet: its share of the facing roll.,A1;A2
 cstar.#,partial,As bstar.#: the close layer (drawn with the background layer's sizes for now).,A1
 cstar.#.scale,partial,As bstar.#.scale.,A1
@@ -334,7 +334,7 @@ eventtransport,yes,"Unit voice on a transport order, ships only."
 eventyellowalert,yes,Unit voice on yellow alert; absent: the fixed alert line (not under Fleet Operations 3.x).
 evolve,yes,
 expansiontime,yes,
-expireonclose,yes,"Armada II family: a gate whose class sets it deletes itself when its closing animation ends, as after the mission call (until #PRNUM only the mission call set it). Armada I does not read it.",A1
+expireonclose,yes,"Armada II family: a gate whose class sets it deletes itself when its closing animation ends, as after the mission call (until #1725 only the mission call set it). Armada I does not read it.",A1
 explosionchunks,yes,
 explosionduration,no,Has effect in Fleet Operations (beam impact effect duration). Not read yet.,
 explosionhit,yes,
@@ -472,7 +472,7 @@ ishero,yes,
 isinfinite,yes,
 isresearchedbyyard,yes,
 isshipupgrade,yes,
-istranswarpgate,partial,"A sensor array's transwarp gate flag for the mission queries GetNearestTranswarpGate and GetTranswarpExitWormhole, in Armada I and (since #PRNUM) the Armada II family; until #PRNUM Armada I's exit query did not check it. Ordering a craft into a gate's generated wormhole is not done yet."
+istranswarpgate,partial,"A sensor array's transwarp gate flag for the mission queries GetNearestTranswarpGate and GetTranswarpExitWormhole, in Armada I and (since #1725) the Armada II family; until #1725 Armada I's exit query did not check it. Ordering a craft into a gate's generated wormhole is not done yet."
 isupgrade,yes,
 item#,yes,
 itypeallowed,yes,
@@ -535,7 +535,7 @@ markcolor,yes,
 markradius,yes,
 markshrink,yes,
 marktime,yes,
-maxasteroids,partial,Rock count is drawn; without the key the engine's own maximum applies (until #PRNUM STA64 used a smaller one of its own). Placement approximates the original.
+maxasteroids,partial,Rock count is drawn; without the key the engine's own maximum applies (until #1725 STA64 used a smaller one of its own). Placement approximates the original.
 maxbiomatter,yes,
 maxcap,yes,
 maxcivilianskilled,yes,
@@ -579,7 +579,7 @@ metalcost,yes,
 metalcostcost,no,,A1;A2;FO
 metalrecyclingfraction,yes,
 metaltransferrate,yes,
-minasteroids,partial,Rock count is drawn; without the key the engine's own minimum applies (until #PRNUM STA64 used a smaller one of its own). Placement approximates the original.
+minasteroids,partial,Rock count is drawn; without the key the engine's own minimum applies (until #1725 STA64 used a smaller one of its own). Placement approximates the original.
 miner,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.
 minimalunits#,yes,
 minimumdistance#d,parsed,Read into the audio settings; not applied to playback yet.
@@ -644,7 +644,7 @@ onetimemode,yes,
 openscale,yes,
 opensound,yes,
 operationrange,yes,
-orbitingspeed,no,"Until #PRNUM STA64 turned the whole asteroid field at this value read as degrees per second. The original takes it as the strength of the forces between the rocks (and their starting speed), not as a field spin; that force model is not implemented yet, so the key moves nothing for now (interim)."
+orbitingspeed,no,"Until #1725 STA64 turned the whole asteroid field at this value read as degrees per second. The original takes it as the strength of the forces between the rocks (and their starting speed), not as a field spin; that force model is not implemented yet, so the key moves nothing for now (interim)."
 orbitrange,yes,
 orbittime,yes,
 ordname,yes,

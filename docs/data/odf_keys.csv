@@ -194,7 +194,7 @@ breederSeed,0,0,0,1,string,Seed ODF spawned at the Mother when this unit is chos
 breen,1,1,0,0,3 numbers,,no,,
 brickred,1,1,0,0,3 numbers,,no,,
 brown,1,1,0,0,3 numbers,,no,,
-bStar.#,x,1,1,0,int,Number of stars of type X in the background layer,partial,"Armada II family: a star entry of the starfield ODF for each index below the ART_CFG.h limit; until #PRNUM every integer key of that ODF counted as one. Armada I reads no starfield ODF (its counts come from ART_CFG.h). Layers, the count rule and placement are not the original's yet.",A1
+bStar.#,x,1,1,0,int,Number of stars of type X in the background layer,partial,"Armada II family: a star entry of the starfield ODF for each index below the ART_CFG.h limit; until #1725 every integer key of that ODF counted as one. Armada I reads no starfield ODF (its counts come from ART_CFG.h). Layers, the count rule and placement are not the original's yet.",A1
 bStar.#.scale,x,1,1,0,float,Scale of stars of type X in the background layer,partial,Armada II family: the scale of the star entry of the same index. Armada I does not read it.,A1
 btypeallowed,0,0,1,0,int,,yes,,
 buildableByOwnerRaceOnly,0,0,1,0,bool,Restricts building to the owning faction and hides build buttons otherwise (removed in 3.2.6),no,,
@@ -373,7 +373,7 @@ crewRecruitedLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
 crewRedStatus,1,1,1,0,float,Crew fraction at which an object enters red status,yes,,
 crewRetreatRatio,1,1,1,0,float,Remaining crew fraction at which ships retreat,parsed,Read into the race's boarding rules; nothing uses it yet.,
 crewYellowStatus,1,1,1,0,float,Crew fraction at which an object enters yellow status,yes,,
-criticalHitPercent,x,x,x,0,float,,no,"Until #PRNUM STA64 read it into the unit's stats (nothing used it). No game takes an effect from it: Armada I reads it but the value cancels out of its roll, and the Armada II family never reads it.",A1;A2;FO
+criticalHitPercent,x,x,x,0,float,,no,"Until #1725 STA64 read it into the unit's stats (nothing used it). No game takes an effect from it: Armada I reads it but the value cancels out of its roll, and the Armada II family never reads it.",A1;A2;FO
 criticalTargetHardpoints,x,x,1,0,string,Model hardpoints where hits on the hull land (Fleet Operations),partial,Fleet Operations and native profiles: aim list for hull hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there. Not yet: its share of the facing roll.,A1;A2
 cStar.#,x,1,0,0,int,Number of stars of type X in the foreground layer,partial,As bstar.#: the close layer (drawn with the background layer's sizes for now).,A1
 cStar.#.scale,x,1,0,0,float,Scale of stars of type X in the foreground layer,partial,As bstar.#.scale.,A1
@@ -591,7 +591,7 @@ evolveItemX,0,0,0,1,string;array,Evolver transformation list items,no,,
 expansionTime,1,1,1,0,float,Seconds to grow from minimum to maximum size,yes,,
 experienceBarBackgroundColor,0,0,0,1,rgb,XP bar empty-track colour,no,,
 experienceBarColor,0,0,0,1,rgb,XP bar fill colour,no,,
-expireOnClose,x,1,1,0,bool,Wormhole closes permanently the first time it closes,yes,"Armada II family: a gate whose class sets it deletes itself when its closing animation ends, as after the mission call (until #PRNUM only the mission call set it). Armada I does not read it.",A1
+expireOnClose,x,1,1,0,bool,Wormhole closes permanently the first time it closes,yes,"Armada II family: a gate whose class sets it deletes itself when its closing animation ends, as after the mission call (until #1725 only the mission call set it). Armada I does not read it.",A1
 explosionChunks,0,0,4,0,bool,"If false, destroying the craft leaves no wreckage",yes,,
 explosionDuration,0,0,1,0,float,Seconds the sprite explosion lasts,no,Has effect in Fleet Operations (beam impact effect duration). Not read yet.,
 explosionHit,0,0,1,0,string;explosion-odf,Explosion ODF shown when the shot strikes the target hull,yes,,
@@ -830,7 +830,7 @@ isResearchedByYard,0,0,1,0,bool,Pod is researched by a yard,yes,,
 isShipUpgrade,0,1,1,0,bool,Upgrade applies to all craft and uses the ship-upgrade event labels,yes,,
 isToggle,0,1,1,0,int,,no,,
 isToggledOn,0,0,1,0,bool,Visual only: makes the special button look toggled on,no,,
-isTranswarpGate,1,1,0,0,bool,"Sensor array relays wormhole-enter commands, showing the enter icon when hovered",partial,"A sensor array's transwarp gate flag for the mission queries GetNearestTranswarpGate and GetTranswarpExitWormhole, in Armada I and (since #PRNUM) the Armada II family; until #PRNUM Armada I's exit query did not check it. Ordering a craft into a gate's generated wormhole is not done yet.",
+isTranswarpGate,1,1,0,0,bool,"Sensor array relays wormhole-enter commands, showing the enter icon when hovered",partial,"A sensor array's transwarp gate flag for the mission queries GetNearestTranswarpGate and GetTranswarpExitWormhole, in Armada I and (since #1725) the Armada II family; until #1725 Armada I's exit query did not check it. Ordering a craft into a gate's generated wormhole is not done yet.",
 isUpgrade,1,1,0,0,int,Nonzero makes the pod an invisible root-built upgrade that merges its health into the producer,yes,,
 item#,0,1,1,0,string;array,Third-level map editor entries: objects that can be placed on the map,yes,,
 itemX,0,0,0,?,string;array,Placeable object in an edit-menu leaf,no,,
@@ -929,7 +929,7 @@ MarkRadius,0,0,1,0,float,Starting radius of the ping marker for cloaked ships,ye
 MarkShrink,0,0,1,0,float,Final radius of the ping marker,yes,,
 MarkTime,0,0,1,0,float,Seconds for the marker to shrink from start to final size,yes,,
 maxAmmo,1,1,0,0,int,,no,,
-maxAsteroids,1,1,1,0,int,Maximum count of visual asteroids; below 1 crashes,partial,Rock count is drawn; without the key the engine's own maximum applies (until #PRNUM STA64 used a smaller one of its own). Placement approximates the original.,
+maxAsteroids,1,1,1,0,int,Maximum count of visual asteroids; below 1 crashes,partial,Rock count is drawn; without the key the engine's own maximum applies (until #1725 STA64 used a smaller one of its own). Placement approximates the original.,
 maxBiomatter,0,1,1,0,float,Biomatter/supply carrying capacity,yes,,
 maxCap,0,0,1,0,int,Maximum total cap value of this fleet cap,yes,,
 maxCiviliansKilled,0,1,0,0,int,"Upper limit of colonists killed on a planet hit, scaled by a random 0-1 factor",yes,,
@@ -990,7 +990,7 @@ metalSpentLabel,0,1,1,0,rect,Label area for a debriefing statistic row,no,,
 metalTransferRate,0,1,1,0,float,Metal units per second a freighter can deposit at this station; 0 hides the mine order,yes,,
 militaryHeaderRect,0,1,1,0,rect,Score tab: military column header area,no,,
 min_speed_change,1,1,1,0,float,Minimum rate at which the nebula's pulsating light changes,no,,
-minAsteroids,1,1,1,0,int,Minimum count of visual asteroids; below 1 crashes,partial,Rock count is drawn; without the key the engine's own minimum applies (until #PRNUM STA64 used a smaller one of its own). Placement approximates the original.,
+minAsteroids,1,1,1,0,int,Minimum count of visual asteroids; below 1 crashes,partial,Rock count is drawn; without the key the engine's own minimum applies (until #1725 STA64 used a smaller one of its own). Placement approximates the original.,
 MINER,0,1,1,0,bool,Commands-config relay: Shows the Mine command for freighters,yes,Armada II family command palette flag (command source); off when absent. Armada I does not read it.,
 minimalUnits#,1,1,1,0,string;array,Objects a player starts with in skirmish/multiplayer for this faction (minimal-units mode); list begins at 1,yes,,
 minimumDistance3D,1,1,1,0,float,Distance from a source where attenuation starts,parsed,Read into the audio settings; not applied to playback yet.,
@@ -1103,7 +1103,7 @@ openScale,1,1,1,0,float,Size multiplier when fully open,yes,,
 openSound,1,1,1,0,string,Sound file (with extension) played on opening,yes,,
 operationRange,0,0,1,0,float,Maximum distance a fighter strays from its carrier,yes,,
 orange,1,1,0,0,3 numbers,,no,,
-orbitingSpeed,1,1,1,0,float,Visual orbit speed of asteroids around the centre,no,"Until #PRNUM STA64 turned the whole asteroid field at this value read as degrees per second. The original takes it as the strength of the forces between the rocks (and their starting speed), not as a field spin; that force model is not implemented yet, so the key moves nothing for now (interim).",
+orbitingSpeed,1,1,1,0,float,Visual orbit speed of asteroids around the centre,no,"Until #1725 STA64 turned the whole asteroid field at this value read as degrees per second. The original takes it as the strength of the forces between the rocks (and their starting speed), not as a field spin; that force model is not implemented yet, so the key moves nothing for now (interim).",
 orbitRange,0,1,0,0,float,Height above the planet centre at which the colony ship orbits while using the pod,yes,,
 orbitTime,0,1,0,0,float,Seconds for one orbit around the planet,yes,,
 ord_light,0,?,0,0,string,"Probably only a script/label reference, not a real command",no,,
