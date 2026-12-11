@@ -731,10 +731,10 @@ pub fn fake_content() -> ContentDb {
     b.unit(dread).tech_tree(tree).build().expect("fake content plus a rig is consistent")
 }
 
-/// Craft with physics values for the `move-*` scenarios (SIM-15): two for
-/// the stock Armada II movement profile (a fast scout and a slow battle
-/// craft) and three for the Fleet Operations one (escort, cruiser, battle
-/// craft). Numbers only; what they mean is the movement model's business.
+/// Craft with invented physics values for the `move-*` scenarios (SIM-15): two
+/// for the Classic movement profile (a swift and a heavy craft) and three for
+/// the smooth Fleet Operations one (light, medium and heavy). Numbers only;
+/// what they mean is the movement model's business.
 fn movers() -> Vec<sta_content::UnitDef> {
     use sta_content::{MoveStats, UnitDef};
     let f = Fixed::from_f64;
@@ -743,11 +743,11 @@ fn movers() -> Vec<sta_content::UnitDef> {
     //  squared, forwardControlDistance)
     type Row = (&'static str, f64, f64, f64, f64, f64, f64, f64, f64, f64, bool, f64);
     let rows: [Row; 5] = [
-        ("fx_a2_scout", 160.0, 80.0, 1.0, 1.0, 1.0, 0.2, 40.0, 150.0, 20.0, false, 70.0),
-        ("fx_a2_battle", 80.0, 40.0, 3.0, 1.0, 1.0, 0.0, 50.0, 150.0, 30.0, false, 100.0),
-        ("fx_fo_escort", 180.0, 180.0, 0.2, 0.145, 0.24, 1.0, 100.0, 400.0, 20.0, false, 70.0),
-        ("fx_fo_cruiser", 120.0, 120.0, 0.2, 0.145, 0.24, 1.0, 100.0, 400.0, 20.0, false, 70.0),
-        ("fx_fo_battle", 72.0, 72.0, 0.2, 0.145, 0.24, 1.0, 100.0, 400.0, 20.0, false, 70.0),
+        ("fx_move_swift", 140.0, 70.0, 1.5, 0.9, 1.1, 0.25, 45.0, 120.0, 25.0, false, 80.0),
+        ("fx_move_heavy", 90.0, 45.0, 2.5, 0.8, 0.9, 0.0, 55.0, 130.0, 35.0, false, 90.0),
+        ("fx_move_light", 170.0, 170.0, 0.25, 0.15, 0.22, 1.0, 90.0, 350.0, 22.0, false, 65.0),
+        ("fx_move_medium", 110.0, 110.0, 0.25, 0.15, 0.22, 1.0, 90.0, 350.0, 22.0, false, 65.0),
+        ("fx_move_massive", 65.0, 65.0, 0.25, 0.15, 0.22, 1.0, 90.0, 350.0, 22.0, false, 65.0),
     ];
     // `fx_fo_rig`: a construction ship of the smooth profile with invented
     // round physics values (impulse and combat speed 110, both at rest 1).

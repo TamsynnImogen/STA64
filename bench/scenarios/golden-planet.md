@@ -8,4 +8,4 @@ Tier: 1
 Scene: planet Seed=7
 
 1. Run 100 ticks
-2. Expect digest at tick 100 is "d1e8ea3c3746f7e4"
+2. Expect digest at tick 100 is "cdde7af67a3a728f"

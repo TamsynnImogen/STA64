@@ -8,4 +8,4 @@ Tier: 1
 Scene: combat-duel Seed=7
 
 1. Run 120 ticks
-2. Expect digest at tick 120 is "02db37f4f9b5444f"
+2. Expect digest at tick 120 is "4191e5ae6f8d7b7c"

@@ -620,12 +620,12 @@ mod tests {
 
     #[test]
     fn display_multiply_scales_each_channel_in_display_values_clamps_at_white_and_keeps_alpha() {
-        let k = [1.355, 0.979, 0.786];
-        // 200 * 1.355 = 271 clamps; 100 * 0.979 = 97.9 rounds to 98; 0 stays 0; alpha untouched.
+        let k = [1.5, 0.5, 0.8];
+        // 200 * 1.5 = 300 clamps; 100 * 0.5 = 50; 0 stays 0; alpha untouched.
         let mut px = [200, 100, 0, 77, 10, 10, 10, 255];
         display_multiply(&mut px, k);
-        // A dark texel: 13.55 -> 14, 9.79 -> 10, 7.86 -> 8.
-        assert_eq!(px, [255, 98, 0, 77, 14, 10, 8, 255]);
+        // A dark texel: 15, 5, 8.
+        assert_eq!(px, [255, 50, 0, 77, 15, 5, 8, 255]);
         let mut unit = [1, 2, 3, 4];
         display_multiply(&mut unit, [1.0; 3]);
         assert_eq!(unit, [1, 2, 3, 4]);
@@ -656,7 +656,7 @@ mod tests {
             .insert_resource(GuiSkin { table: None, ..default() })
             .insert_resource(Mounted(vfs))
             .add_systems(Update, paint);
-        let tint = DisplayTint { hovered: [1.355, 0.979, 0.786], pressed: [1.5, 1.0, 0.5] };
+        let tint = DisplayTint { hovered: [1.25, 0.5, 0.8], pressed: [1.5, 1.0, 0.5] };
         let spawn = |app: &mut App, with: bool| {
             let mut e = app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton { names: vec!["face".into()], keep_label: false }, Node::default(), BackgroundColor(Color::WHITE)));
             if with {
@@ -671,7 +671,7 @@ mod tests {
         };
         app.update();
         assert_eq!(pixel(&app, tinted), (vec![150, 100, 40], Color::WHITE), "normal: the plain picture");
-        for (state, expect) in [(WidgetState::Hovered, [203, 98, 31]), (WidgetState::Pressed, [225, 100, 20])] {
+        for (state, expect) in [(WidgetState::Hovered, [188, 50, 32]), (WidgetState::Pressed, [225, 100, 20])] {
             *app.world_mut().get_mut::<WidgetState>(tinted).unwrap() = state;
             *app.world_mut().get_mut::<WidgetState>(plain).unwrap() = state;
             app.update();
