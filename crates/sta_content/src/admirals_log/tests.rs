@@ -314,5 +314,5 @@ fn build_rows_sort_by_each_key() {
 
 #[test]
 fn the_ship_picture_is_looked_up_by_the_base_odf_name() {
-    assert_eq!(individual::ship_image_path("Made_Up_Hull"), "bitmaps/AdmiralsLog/ShipImages/made_up_hull.bmp");
+    assert_eq!(individual::ship_image_path("Made_Up_Hull"), format!("{}/made_up_hull.bmp", individual::SHIP_IMAGE_DIR));
 }

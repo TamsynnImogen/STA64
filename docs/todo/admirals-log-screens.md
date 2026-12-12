@@ -14,3 +14,8 @@
 - [ ] Admiral's Log: nebula, trade and spending events of a ship are not recorded, so the Ships entries lack those lines.
 - [ ] Admiral's Log: an unknown `shipClass` word keeps the previous value in the engine; STA64 uses the default, because ODF layering of the word is not traced.
 - [ ] Admiral's Log: the Fleet Operations hook's picture search for ship pictures is the `.png`-first rule only.
+- [ ] Admiral's Log: a ship that changes owner (captured, given away) stays on its first owner's Ships list as present; the engine's own rule for that (its team-change record) is not traced.
+- [ ] Admiral's Log: a ship destroyed while its decommission order runs is shown as recycled, not destroyed; whether the engine records it so is not established.
+- [ ] Admiral's Log: Tally rows that would run past `bottomY` are left out (no scroll bar); the engine's clip of the Tally rows is not traced. An overlay rectangle with no size draws the picture at its own size (not established either).
+- [ ] Admiral's Log: the Ships record cap drops the oldest ended ship first, but can grow past the cap while every recorded ship is still alive.
+- [ ] Admiral's Log code: the classic individual-screen helpers (`ships`, `battles`, `build`, `scrollbar`, `cell`) pass the same eight values each and carry `#[allow(clippy::too_many_arguments)]`; a small per-screen context struct would drop the allows.

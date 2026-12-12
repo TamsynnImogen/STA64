@@ -621,7 +621,7 @@ fn ships_record_how_they_came_and_ended_and_the_filter_uses_the_class_word() {
     assert_eq!(by_born.iter().filter(|(built, _)| *built).count(), 1);
     assert!(ships.iter().any(|s| matches!(&s.end, Some((_, ShipEnd::Destroyed(Some(by)))) if by == "Player 2")));
     assert!(ships.iter().any(|s| matches!(s.end, Some((_, ShipEnd::Recycled)))));
-    assert_eq!(ships[0].creation_key, "ADM_COMMISSIONED", "the engine's default key when the race names none");
+    assert_eq!(ships[0].creation_key, report::DEFAULT_CREATION_LABEL, "the engine's default key when the race names none");
     assert_eq!(ships[0].base, "fx_cruiser");
     // The fixture's cruiser names no class word: the smallest-craft word, which the last button takes.
     assert_eq!(report.ships(PlayerId(0), 5).len(), 4);
@@ -638,7 +638,7 @@ fn a_race_names_its_own_commissioned_and_recycled_keys_up_to_32_characters() {
     report.observe(&before, &after, &[], &db);
     let ship = &report.ships(PlayerId(0), 0)[0];
     assert_eq!(ship.creation_key, long.chars().take(32).collect::<String>());
-    assert_eq!(ship.recycled_key, "ADM_DECOMMISSIONED");
+    assert_eq!(ship.recycled_key, report::DEFAULT_RECYCLED_LABEL);
 }
 
 #[test]

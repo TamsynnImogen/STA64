@@ -26,8 +26,8 @@ const BATTLE_LIMIT: usize = 256;
 const BATTLE_GAP_TICKS: u64 = sta_core::TICK_HZ as u64 * 20;
 /// The string-table keys a Ships entry's commissioned and recycled lines use when the race ODF
 /// names none (lookup names; read from the executable, static).
-const DEFAULT_CREATION_LABEL: &str = "ADM_COMMISSIONED";
-const DEFAULT_RECYCLED_LABEL: &str = "ADM_DECOMMISSIONED";
+pub(super) const DEFAULT_CREATION_LABEL: &str = "ADM_COMMISSIONED";
+pub(super) const DEFAULT_RECYCLED_LABEL: &str = "ADM_DECOMMISSIONED";
 /// A race's label key is read up to this many characters (read from the executable, static).
 const LABEL_KEY_CHARS: usize = 32;
 
