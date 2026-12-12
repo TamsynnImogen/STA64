@@ -198,6 +198,13 @@ shockwave adds `damageVariance` times a random number between -1 and 1 to its
 fireball's sprites play longer than the default: the fireball ends at its
 `length` and cuts sprites still playing.
 
+For Armada I, Armada II and Fleet Operations, a unit with a self-destruct
+weapon that omits `selfDestruct` uses the same default explosion for the
+blast and the Stock effect. Set `selfDestruct` to another explosion to
+override it. An explicit `"null"` suppresses the default, including when
+inherited. The Stock effect falls back to the ordinary death effect if the
+self-destruct explosion cannot be resolved. Native keeps its explicit choices.
+
 Every explosion object, a shockwave ring included, plays its `explSound` once,
 as a 3D sound at the explosion, when it is made: for a unit's death, a weapon
 impact, a self-destruct or a ring. A name longer than 15 characters, extension

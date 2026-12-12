@@ -7,3 +7,4 @@ purpose = "Explosion ODF used on self-destruction (observed to matter for freigh
 
 [support]
 status = "yes"
+note = "On legacy units with a self-destruct weapon the missing-key blast default also supplies the Stock effect. Explicit null suppresses that default."
