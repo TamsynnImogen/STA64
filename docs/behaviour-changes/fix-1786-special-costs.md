@@ -1,4 +1,4 @@
-# PR #TBD: Gate special use costs by class
+# PR #1854: Gate special use costs by class
 
 Evidence grade: static hook class readers (#1786). No runtime measurement. The race scaling of costs on paying classes is a separate question in #1800.
 
