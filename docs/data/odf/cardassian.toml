@@ -1,0 +1,7 @@
+key = "cardassian"
+
+[support]
+status = "yes"
+note = "Read into the team colour table by name in Armada I and Armada II, whatever its line in the file; absent gives black. Not in the Fleet Operations table: no effect there."
+ignored = ["FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

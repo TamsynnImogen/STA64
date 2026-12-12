@@ -1,0 +1,7 @@
+key = "entity"
+
+[support]
+status = "no"
+note = "Not in any game's team colour name table: no effect anywhere, and STA64 ignores it."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

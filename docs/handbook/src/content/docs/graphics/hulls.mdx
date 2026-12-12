@@ -12,6 +12,7 @@ sources:
   - crates/sta64/src/render/mapped.rs
   - crates/sta64/src/render/decals/mod.rs
   - crates/sta64/src/ui/hud/craft_names.rs
+  - crates/sta64/src/viewer/mod.rs
 adr:
   - "0004 D1"
   - "0004 D2"
@@ -134,3 +135,16 @@ pixel equality with the extension.
 Ordinary weapon hits cause subsystem damage only under the `crew_loss_on_hit`
 switch. Dock and yard repair exists (`crates/sta_sim/src/repair`). See
 `docs/HULL_CUSTOMIZATION.md`.
+
+### Team colours
+
+Hulls, marks and the set-up screen's swatches take their colours from the
+install's team colour ODF. As in the originals, the file is read by entry
+name, not by line: each game looks up a fixed list of names built into its
+engine (one list for Armada I, one for Armada II, and the Fleet Operations
+hooks' own list of numbered seat colours followed by a few race entries).
+Entry *n* of the table is the value of the list's *n*-th name wherever it
+stands in the file; a name the file leaves out is black; keys outside the
+game's list have no effect. The ODF key table shows which colour keys each
+game reads. Under STA64's own profile the file is used as written, in file
+order.
