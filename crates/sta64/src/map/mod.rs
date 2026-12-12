@@ -1,7 +1,7 @@
 //! Map view: a BZN from the mounted install, every object placed with its model.
 //!
 //! Object to model: the SOD (or M3D, glTF) named like the object's ODF, scaled by
-//! the ODF's `ScaleSOD`; `dont_load_SOD = 1` objects (asteroid fields) have no
+//! the ODF's `ScaleSOD`; asteroid fields are drawn as individual rocks and have no
 //! model. The BZN team picks the object's entry in `teamcolor.odf`. The map's
 //! `BackgroundArt` SOD is the skybox, drawn unlit around the camera.
 //!
@@ -613,6 +613,12 @@ pub(crate) struct BackgroundObject;
 /// its objects. Armada II and the other profiles keep their sight rule (`render::fog_objects`).
 pub(crate) fn planet_under_the_layers(profile: sta_content::Profile, class: &str) -> bool {
     profile == sta_content::Profile::Sta1Classic && class.eq_ignore_ascii_case("planet_obj")
+}
+
+// The legacy engines choose procedural objects by class. Only Native
+// exposes a separate switch to omit the ordinary model.
+fn suppress_model(profile: sta_content::Profile, odf: &sta_odf::Odf) -> bool {
+    profile == sta_content::Profile::Native && odf.i64("dont_load_SOD").unwrap_or(0) != 0
 }
 
 /// Shared F11 debug overlay state: hidden by default in matches, visible in the bare map viewer.
@@ -1649,7 +1655,7 @@ fn rebuild(
             drawn += 1;
             continue;
         }
-        if odf.i64("dont_load_SOD").unwrap_or(0) != 0 {
+        if suppress_model(content.profile(), odf) {
             no_model += 1;
             continue;
         }
@@ -2114,6 +2120,17 @@ mod a1_start_tests;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_ordinary_legacy_object_keeps_its_model_despite_the_native_switch() {
+        for value in ["", "dont_load_SOD=0", "dont_load_SOD=1"] {
+            let odf = sta_odf::resolve("sample", &mut |_| Some(format!("classLabel=craft\n{value}\n"))).unwrap();
+            for profile in sta_content::Profile::ALL {
+                assert_eq!(super::suppress_model(profile, &odf),
+                    profile == sta_content::Profile::Native && value.ends_with('1'), "{profile:?} {value}");
+            }
+        }
+    }
+
     #[test]
     fn armada_one_map_lights_keep_their_slots_when_scripts_toggle_them() {
         use super::*;
