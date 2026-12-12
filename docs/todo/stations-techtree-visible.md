@@ -8,7 +8,6 @@
 
 ## Follow-ups
 
-- [ ] Fo3 `buildItem#Availability` / `buildItem#AvailabilityParent` (#1787): build-button visibility by the team's race (flags 1/2), the tech tree (4/8) and the fleet-cap helper's two results (16/32, 64/128), with the parent link (0 takes the parent's visibility, -1 its opposite). The fleet-cap helper's second result (a race-bound vessel class whose race must be alive among the teams) needs tracing before the 64/128 flags can be modelled.
-- [ ] Armada I below-grid placement (#1787): moons (`scrap` class), the black hole and wormholes default to `moveBelowCombatArea` and sit at the combat floor minus `distanceBelowGrid`; STA64 applies the depth to wormhole transits only. Decide whether the depth moves the sim position or only the drawn one (moons are mining targets; wait for #1811).
+- [ ] Armada I below-grid placement (#1787): moons (`scrap` class), the black hole and wormholes default to `moveBelowCombatArea` and sit at the combat floor minus `distanceBelowGrid`; STA64 applies the depth to wormhole transits only. Decide whether the depth moves the sim position or only the drawn one (moons are mining targets).
 - [ ] Fleet Operations repair-yard ties: the replacement routine's score is float; STA64 keeps its fixed-point score and first-tie rule.
 - [ ] Ship-upgrade pods in Fo3: two pods of different levels write the same field in the original, so the later-built one wins; STA64 keeps the higher level while both stand.
