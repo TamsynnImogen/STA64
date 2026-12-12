@@ -1683,6 +1683,12 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     if era >= ContentEra::PreDilithiumCap && db.profile == Profile::Sta1Classic && u.a1_infinite_moon {
         c.flag("a1_infinite_moon", true);
     }
+    // Match group::ship_type_char: slot priority uses one ASCII-folded letter.
+    if era == ContentEra::Current
+        && let Some(letter) = u.stats.ship_type.as_deref().and_then(|s| s.chars().next())
+    {
+        c.text("ship_type", &letter.to_ascii_uppercase().to_string());
+    }
     // SIM-65: `addToPlanner = 0` leaves the unit out of path planning (read by `sta_sim::nav`); only when set.
     if let Some(on) = u.stats.add_to_planner {
         c.raw("add_to_planner", if on { "1" } else { "0" });
@@ -2180,6 +2186,10 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     // The weapon's `special` key (read by `sta_sim::movement::approach`); only when set to 1.
     if w.base.special == Some(true) {
         c.raw("special", "1");
+    }
+    // specials::a2 only bypasses invalidation for an explicit true.
+    if era == ContentEra::Current && w.base.ignore_valid_as_target == Some(true) {
+        c.flag("ignore_valid_as_target", true);
     }
     if features.weapon_cloak_fire && w.base.cloak_enable == Some(true) {
         c.raw("cloak_enable", "1");

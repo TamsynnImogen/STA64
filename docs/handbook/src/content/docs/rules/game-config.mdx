@@ -8,6 +8,7 @@ sources:
   - crates/sta_content/src/layered.rs
   - crates/sta_assets/src/cfg_h.rs
   - crates/sta_content/src/digest.rs
+  - crates/sta_content/src/db.rs
   - crates/sta_content/examples/check_pack.rs
   - crates/sta64/src/render/space.rs
 adr:
@@ -30,6 +31,12 @@ with `//` and `/* */` comments. There is no new rules file in v1 (D9).
 STA64 reads **only some** keys. A key the mod sets that no STA64 code reads is
 accepted and has no effect. The rules it does read are typed once at load time
 and enter the content digest (D10), so peers in a match must agree on them.
+
+The digest also compares resolved ODF rules. For example, formation placement
+uses the first letter of a unit's `shipType`, ignoring ASCII case. The weapon
+flag `ignoreValidAsTarget` changes the digest only when enabled. Changing
+either effective value can prevent a match, save or replay from loading with
+a different content set.
 
 ## Examples
 
