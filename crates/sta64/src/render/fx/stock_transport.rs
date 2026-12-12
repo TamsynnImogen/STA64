@@ -27,8 +27,9 @@
 //!   whatever filled it first. A transport ending or cancelling clears it on carrier and target, a script glow
 //!   included. The script's removal call names the object by its handle and clears the slot whichever add filled
 //!   it, a running transport's glow included. There is no timer and no fade: a removed object takes its glow with it
-//!   at once. A script's request names no sprite in STA64; in the Armada II family it shows the object's own race's
-//!   sprite (interim: the original's call names its sprite, which the converted request does not carry).
+//!   at once. A script's transporter-effect request names only the object; in the Armada II family it fills the slot
+//!   with [`DEFAULT_TRANSPORT_SPRITE`] (read from the executable, static).
+//! - **Whose race**: the carrier's current race (a script's set-race row, else its definition's).
 
 use bevy::prelude::*;
 use sta_content::race::DEFAULT_TRANSPORT_SPRITE;
@@ -146,14 +147,23 @@ pub(super) fn update(
     let view = link.curr();
     let db = &content.0;
     let family = family(db.profile());
-    let own_sprite = |id: EntityId| Some(race_sprite(db, &db.unit(view.unit(id)?.def)?.race));
-    slots.follow(&view.transport_rows, |id| view.unit(id).is_some(), |carrier| (family == Some(Family::ArmadaTwo)).then(|| own_sprite(carrier)).flatten());
+    // The carrier's current race: a script's set-race row, else its definition's.
+    let carrier_sprite = |id: EntityId| {
+        let races = &view.attrs.races;
+        let race = match races.binary_search_by_key(&id, |(e, _)| *e) {
+            Ok(i) => races[i].1.as_str(),
+            Err(_) => db.unit(view.unit(id)?.def)?.race.as_str(),
+        };
+        Some(race_sprite(db, race))
+    };
+    slots.follow(&view.transport_rows, |id| view.unit(id).is_some(), |carrier| (family == Some(Family::ArmadaTwo)).then(|| carrier_sprite(carrier)).flatten());
     let mut wanted: BTreeMap<EntityId, String> = BTreeMap::new();
     if ctx.special_weapons_stock() {
         for id in slots.ids() {
             let sprite = match family {
                 Some(Family::ArmadaOne) => Some(SPRITE.to_owned()),
-                Some(Family::ArmadaTwo) => slots.sprite(id).map(str::to_owned).or_else(|| own_sprite(id)),
+                // A script's request carries no sprite: the engine's fixed default (read from the executable, static).
+                Some(Family::ArmadaTwo) => Some(slots.sprite(id).map_or(DEFAULT_TRANSPORT_SPRITE, |s| s).to_owned()),
                 None => None,
             };
             if let Some(sprite) = sprite {

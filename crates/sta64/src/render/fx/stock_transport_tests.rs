@@ -120,17 +120,17 @@ fn the_armada_ii_family_draws_the_carriers_race_sprite_on_both_ships() {
     }
 }
 
-/// A carrier whose race names no sprite shows the engine's default one; a script's request shows the object's own
-/// race's sprite (interim) and a transport starting on a full slot keeps the sprite already there.
+/// A carrier whose race names no sprite shows the engine's default one; a script's request shows the default sprite
+/// whatever the object's race, and a transport starting on a full slot keeps the sprite already there.
 #[test]
 fn a_race_without_a_sprite_takes_the_default_and_a_full_slot_keeps_its_sprite() {
     let mut app = app(Profile::Sta2Classic, RenderProfile::Stock);
     request(&mut app, 3);
     request(&mut app, 2);
     run_to(&mut app, 3);
-    assert_eq!(sprites(&mut app), [(2, "beta_beam".to_owned()), (3, DEFAULT_TRANSPORT_SPRITE.to_owned())]);
+    assert_eq!(sprites(&mut app), [(2, DEFAULT_TRANSPORT_SPRITE.to_owned()), (3, DEFAULT_TRANSPORT_SPRITE.to_owned())]);
     run_to(&mut app, 10);
-    assert_eq!(sprites(&mut app), [(1, "alpha_beam".to_owned()), (2, "beta_beam".to_owned()), (3, DEFAULT_TRANSPORT_SPRITE.to_owned())]);
+    assert_eq!(sprites(&mut app), [(1, "alpha_beam".to_owned()), (2, DEFAULT_TRANSPORT_SPRITE.to_owned()), (3, DEFAULT_TRANSPORT_SPRITE.to_owned())]);
     run_to(&mut app, 25);
     app.update();
     assert_eq!(sprites(&mut app), [(3, DEFAULT_TRANSPORT_SPRITE.to_owned())], "the end clears both ends, the script's glow on unit 2 included");

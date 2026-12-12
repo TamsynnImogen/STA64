@@ -8,7 +8,6 @@
 ## Follow-ups
 
 - [ ] Transport glow: the Armada II family offsets the billboard by the unscaled bounding radius and scales only its size by the model's scale (read from the executable, static); STA64 uses the scaled radius for both (differs only for a unit whose scale is not 1). The sprite node's own colour is not applied (white in the shipped tables).
-- [ ] Transport glow: a script's billboard call names its sprite in the Armada II family; the converted request carries none, so STA64 shows the object's own race's sprite (interim).
 - [ ] Transport glow: the original clears the target's glow on a transport's end only when the target is a craft that is not dying; STA64 clears it in every case.
 - [ ] `ghostTeamColorFactor`: applies to team groups of copies; copies of owned stations and ships come with the station-copy step (#1144). The original also draws copies at a global half intensity while it renders them (see the #1146 item on the copies' global intensity).
 - [ ] Left from #1790: start modes and `minimalUnits#`, Fo3 fleet-cap defaults (#1779), `lotsSupply` / `normalSupply` must-stop, `cityTextureName` default, `normal*` / `lots*` absent defaults, start-unit and `fleetCapClass#` index caps.

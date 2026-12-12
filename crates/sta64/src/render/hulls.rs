@@ -142,7 +142,7 @@ pub struct HullPart {
     /// colours (a `team*` material, the Borg glow family left out). Only the Armada I Stock look reads it
     /// (`render/stock/hulls.rs`).
     pub team_face: bool,
-    /// The group takes the owner's team colour (a `team*` material, the Borg glow family included): out of sight
+    /// The group takes the owner's team colour (a `team*` material, the self-lit glow family included): out of sight
     /// its team colour is scaled by the ghost team factor ([`HullView::ghost_team`]).
     pub team: bool,
 }

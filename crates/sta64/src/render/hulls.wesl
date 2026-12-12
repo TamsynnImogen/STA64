@@ -84,7 +84,10 @@ var<private> team_scale: f32 = 1.0;
 // The diffuse colour, a team group's scaled by `team_scale` in its stored (gamma-space) numbers, as the engine
 // scales the team colour it draws a copy with.
 fn tint() -> vec3<f32> {
-    return select(from_srgb(to_srgb(k.tint.rgb) * team_scale), k.tint.rgb, team_scale == 1.0);
+    if team_scale == 1.0 {
+        return k.tint.rgb;
+    }
+    return from_srgb(to_srgb(k.tint.rgb) * team_scale);
 }
 
 fn glint(n: vec3<f32>, l: vec3<f32>, v: vec3<f32>) -> f32 {

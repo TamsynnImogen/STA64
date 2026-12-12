@@ -422,8 +422,9 @@ pub fn ghost_team_factor(profile: sta_content::Profile, keys: Option<&sta_conten
     }
 }
 
-/// Keep the hull materials' ghost team factor ([`ghost_team_factor`]) on the mounted game's. The keys are read the
-/// first time a copy exists after a mount (a copy's team groups are the only ones it changes).
+/// Keep the hull materials' ghost team factor ([`ghost_team_factor`]) on the mounted game's, under the Stock look only:
+/// it is part of how the original draws a copy, and the Remaster look (a placeholder) keeps its own copies' colours.
+/// The keys are read the first time a copy exists after a mount (a copy's team groups are the only ones it changes).
 #[allow(clippy::type_complexity)]
 pub fn sync_ghost_team(
     mounted: Option<Res<crate::viewer::Mounted>>,
@@ -441,7 +442,7 @@ pub fn sync_ghost_team(
         let keys = sta_content::GhostLighting::load(&mounted.0, &sta_content::OdfIndex::build(&mounted.0).0).0;
         *cache = Some(ghost_team_factor(content.0.profile(), keys.as_ref()));
     }
-    let factor = cache.flatten();
+    let factor = cache.flatten().filter(|_| view.stock);
     if view.ghost_team() != factor {
         view.set_ghost_team(factor);
         for (_, m) in materials.iter_mut() {
@@ -784,6 +785,31 @@ mod tests {
         assert_eq!(ghost_team_factor(Profile::Sta1Classic, Some(&keys)), None, "no reader");
         assert_eq!(ghost_team_factor(Profile::Native, Some(&keys)), Some(0.625));
         assert_eq!(ghost_team_factor(Profile::Native, Some(&none)), None);
+    }
+
+    /// #1790: the factor is written into the hull view under the Stock look only; the Remaster look keeps its copies'
+    /// team colours, and switching back to Stock brings the factor back.
+    #[test]
+    fn the_ghost_team_factor_is_drawn_under_the_stock_look_only() {
+        use crate::render::hulls::{HullMaterial, HullView};
+        use sta_content::{ContentBuilder, Profile};
+        let profile = Profile::Sta2Classic;
+        let db = ContentBuilder::default().profile(profile).features(profile.features()).build().unwrap();
+        let mut app = App::new();
+        app.insert_resource(crate::viewer::Mounted(sta_vfs::Vfs::default()))
+            .insert_resource(crate::sim_link::ContentRes(std::sync::Arc::new(db)))
+            .init_resource::<HullView>()
+            .init_resource::<Assets<HullMaterial>>()
+            .add_systems(Update, sync_ghost_team);
+        app.world_mut().spawn(GhostLight(0.5));
+        app.update();
+        assert_eq!(app.world().resource::<HullView>().ghost_team(), None, "Remaster look: no factor");
+        app.world_mut().resource_mut::<HullView>().set_stock(true);
+        app.update();
+        assert_eq!(app.world().resource::<HullView>().ghost_team(), Some(0.0), "Stock look: the engine's default without a light file");
+        app.world_mut().resource_mut::<HullView>().set_stock(false);
+        app.update();
+        assert_eq!(app.world().resource::<HullView>().ghost_team(), None, "back to Remaster");
     }
 
     /// F6: a grid is expected exactly where `update_fog` can run (its resources), and not otherwise.
