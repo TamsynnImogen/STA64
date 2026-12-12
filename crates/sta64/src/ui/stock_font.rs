@@ -19,6 +19,14 @@
 //!   otherwise (clamp to edge). Measured in one frame, matching the executable (static).
 //! - No drop shadow on HUD readouts. Measured on two frames.
 //!
+//! Roots (profile `Fo4`) has its own rule beside it ([`FontRule::Roots`]), the engine's font
+//! setup replaced by the install's hook. Read from the executable, static; not seen on screen:
+//! - the default role asks for a smaller base size, and an extra, smaller role (a fourth set,
+//!   [`StockRole::Small`]) is added; title and big keep the stock base sizes;
+//! - a glyph draws at one texel per physical pixel on both axes, whatever the font's tier;
+//! - the sampling choice is the stock rule's inverse: linear when the chosen size equals the
+//!   target, nearest otherwise.
+//!
 //! Interim, STA64's rule for a case the original does not have: the effective width `w`
 //! (see [`effective_width`]) when the HUD is centred on a window wider than its sheet.
 
@@ -33,9 +41,49 @@ pub const STOCK_TIERS: [u32; 4] = [800, 1024, 1280, 1600];
 /// The HUD's own coordinate space, whatever a sheet's canvas is. Measured.
 pub const STOCK_SPACE: Vec2 = Vec2::new(1600.0, 1200.0);
 
+/// The font file stem prefix of Roots' extra small role set. Read from data.
+pub const ROOTS_SMALL_PREFIX: &str = "fontsmall_";
+
+/// Which engine's font setup a mounted install runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FontRule {
+    /// The stock Armada II engine's setup.
+    Stock,
+    /// Roots' hook, which replaces it (see the module doc).
+    Roots,
+}
+
+impl FontRule {
+    /// The base size a role asks for; `None` when the rule has no such role. Read from the
+    /// executable, static (Roots' default and small bases; the rest as stock).
+    pub const fn base(self, role: StockRole) -> Option<u32> {
+        match (self, role) {
+            (Self::Stock, StockRole::Default) => Some(10),
+            (Self::Roots, StockRole::Default) => Some(9),
+            (Self::Roots, StockRole::Small) => Some(5),
+            (Self::Stock, StockRole::Small) => None,
+            (_, StockRole::Title) => Some(15),
+            (_, StockRole::Big) => Some(24),
+        }
+    }
+
+    /// The font file stem prefix of a role's set. Read from data.
+    pub const fn prefix(self, role: StockRole) -> &'static str {
+        match role {
+            StockRole::Small => ROOTS_SMALL_PREFIX,
+            _ => STOCK_FONT_PREFIX,
+        }
+    }
+
+    /// Whether `stem` (lower case) belongs to one of this rule's role sets.
+    pub fn is_role_set(self, stem: &str) -> bool {
+        stem.starts_with(STOCK_FONT_PREFIX) || (self == Self::Roots && stem.starts_with(ROOTS_SMALL_PREFIX))
+    }
+}
+
 /// A font role of the original's text: which base size it asks for. The caller picks it by
 /// what the text is.
-// Title and Big have no caller yet (notices and markup are not wired; see the PR).
+// Title, Big and Small have no caller yet (notices and markup are not wired; see the PR).
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum StockRole {
@@ -46,17 +94,8 @@ pub enum StockRole {
     Title,
     /// Only reached through text markup.
     Big,
-}
-
-impl StockRole {
-    /// Base size; read from the executable, static.
-    pub const fn base(self) -> u32 {
-        match self {
-            Self::Default => 10,
-            Self::Title => 15,
-            Self::Big => 24,
-        }
-    }
+    /// Roots' extra, smaller role; the stock rule has none. Which texts use it is not measured.
+    Small,
 }
 
 /// How a font's glyph texels are sampled.
@@ -74,10 +113,11 @@ pub fn size_at(base: u32, w: f32) -> u32 {
 
 /// The sizes a role has loaded, with the tier each stands at: its index in this list picks
 /// the tier. `has(size)` says whether the font file of that size exists.
-pub fn loaded_sizes(role: StockRole, has: &dyn Fn(u32) -> bool) -> Vec<(u32, u32)> {
+pub fn loaded_sizes(rule: FontRule, role: StockRole, has: &dyn Fn(u32) -> bool) -> Vec<(u32, u32)> {
     let mut out: Vec<(u32, u32)> = Vec::new();
+    let Some(base) = rule.base(role) else { return out };
     for tier in STOCK_TIERS {
-        let n = size_at(role.base(), tier as f32);
+        let n = size_at(base, tier as f32);
         if n > 0 && has(n) && !out.iter().any(|(s, _)| *s == n) {
             // The tier is that of the index in the loaded list, not of the width it came from.
             out.push((n, STOCK_TIERS[out.len()]));
@@ -97,15 +137,24 @@ pub struct StockChoice {
 
 /// The font size, tier and filter for `role` at effective width `w` (physical px).
 /// `None` when the role has no loaded size.
-pub fn choose(role: StockRole, w: f32, has: &dyn Fn(u32) -> bool) -> Option<StockChoice> {
-    let loaded = loaded_sizes(role, has);
-    let target = size_at(role.base(), w);
+pub fn choose(rule: FontRule, role: StockRole, w: f32, has: &dyn Fn(u32) -> bool) -> Option<StockChoice> {
+    let loaded = loaded_sizes(rule, role, has);
+    let target = size_at(rule.base(role)?, w);
     let (size, tier) = loaded
         .iter()
         .copied()
         .rfind(|(s, _)| *s <= target)
         .or_else(|| loaded.first().copied())?;
-    let filter = if size == target { GlyphFilter::Nearest } else { GlyphFilter::Linear };
+    // Roots' sampling is the stock rule's inverse (read from the executable, static).
+    let exact = match rule {
+        FontRule::Stock => GlyphFilter::Nearest,
+        FontRule::Roots => GlyphFilter::Linear,
+    };
+    let other = match exact {
+        GlyphFilter::Nearest => GlyphFilter::Linear,
+        GlyphFilter::Linear => GlyphFilter::Nearest,
+    };
+    let filter = if size == target { exact } else { other };
     Some(StockChoice { size, tier, target, filter })
 }
 
@@ -120,10 +169,14 @@ pub fn effective_width(fit: HudFit, canvas_w: f32, window_w: f32) -> f32 {
     }
 }
 
-/// The glyph scale per axis for a choice: the HUD canvas's own scale against the 1600x1200
-/// space times `1600 / tier`. `canvas` is the HUD rectangle's size in physical px.
-pub fn glyph_scale(choice: &StockChoice, canvas: Vec2) -> Vec2 {
-    canvas / STOCK_SPACE * (STOCK_SPACE.x / choice.tier as f32)
+/// The glyph scale per axis (physical px per texel) for a choice. Stock: the HUD canvas's own
+/// scale against the 1600x1200 space times `1600 / tier`, `canvas` being the HUD rectangle's
+/// size in physical px. Roots: one texel per physical pixel, whatever the tier.
+pub fn glyph_scale(rule: FontRule, choice: &StockChoice, canvas: Vec2) -> Vec2 {
+    match rule {
+        FontRule::Stock => canvas / STOCK_SPACE * (STOCK_SPACE.x / choice.tier as f32),
+        FontRule::Roots => Vec2::ONE,
+    }
 }
 
 /// Horizontal alignment of a stock text's line box in its rectangle.
@@ -236,16 +289,16 @@ mod tests {
     #[test]
     fn sizes_come_from_the_tiers_and_the_missing_one_shifts_the_index() {
         let all = |_: u32| true;
-        assert_eq!(loaded_sizes(StockRole::Default, &all), vec![(10, 800), (13, 1024), (16, 1280), (20, 1600)]);
+        assert_eq!(loaded_sizes(FontRule::Stock, StockRole::Default, &all), vec![(10, 800), (13, 1024), (16, 1280), (20, 1600)]);
         // With the top title size left out, the largest stands at the third tier, not the fourth.
         let no30 = has_all_but(&[30]);
-        assert_eq!(loaded_sizes(StockRole::Title, &no30), vec![(15, 800), (19, 1024), (24, 1280)]);
+        assert_eq!(loaded_sizes(FontRule::Stock, StockRole::Title, &no30), vec![(15, 800), (19, 1024), (24, 1280)]);
         // A missing size in the middle shifts the later ones down.
         let no13 = has_all_but(&[13]);
-        assert_eq!(loaded_sizes(StockRole::Default, &no13), vec![(10, 800), (16, 1024), (20, 1280)]);
+        assert_eq!(loaded_sizes(FontRule::Stock, StockRole::Default, &no13), vec![(10, 800), (16, 1024), (20, 1280)]);
         let none = |_: u32| false;
-        assert!(loaded_sizes(StockRole::Big, &none).is_empty());
-        assert_eq!(choose(StockRole::Big, 1600.0, &none), None);
+        assert!(loaded_sizes(FontRule::Stock, StockRole::Big, &none).is_empty());
+        assert_eq!(choose(FontRule::Stock, StockRole::Big, 1600.0, &none), None);
     }
 
     #[test]
@@ -253,7 +306,7 @@ mod tests {
         let all = |_: u32| true;
         let want = [(800.0, 10, 10), (1024.0, 13, 13), (1280.0, 16, 16), (1600.0, 20, 20), (1920.0, 24, 20), (3440.0, 43, 20), (640.0, 8, 10), (1152.0, 14, 13)];
         for (w, target, size) in want {
-            let c = choose(StockRole::Default, w, &all).unwrap();
+            let c = choose(FontRule::Stock, StockRole::Default, w, &all).unwrap();
             assert_eq!((c.target, c.size), (target, size), "width {w}");
         }
     }
@@ -261,7 +314,7 @@ mod tests {
     #[test]
     fn filter_is_nearest_only_when_the_size_is_the_target() {
         let all = |_: u32| true;
-        let f = |w| choose(StockRole::Default, w, &all).unwrap().filter;
+        let f = |w| choose(FontRule::Stock, StockRole::Default, w, &all).unwrap().filter;
         assert_eq!(f(800.0), GlyphFilter::Nearest);
         assert_eq!(f(1280.0), GlyphFilter::Nearest);
         assert_eq!(f(1600.0), GlyphFilter::Nearest);
@@ -276,11 +329,11 @@ mod tests {
     fn the_measured_square_frame_with_authored_sets() {
         let canvas = Vec2::new(1600.0, 1200.0);
         let all = |_: u32| true;
-        let d = choose(StockRole::Default, 1600.0, &all).unwrap();
-        assert_eq!((d.size, d.filter, glyph_scale(&d, canvas)), (20, GlyphFilter::Nearest, Vec2::ONE));
+        let d = choose(FontRule::Stock, StockRole::Default, 1600.0, &all).unwrap();
+        assert_eq!((d.size, d.filter, glyph_scale(FontRule::Stock, &d, canvas)), (20, GlyphFilter::Nearest, Vec2::ONE));
         let no30 = has_all_but(&[30]);
-        let t = choose(StockRole::Title, 1600.0, &no30).unwrap();
-        assert_eq!((t.size, t.target, t.filter, glyph_scale(&t, canvas)), (24, 30, GlyphFilter::Linear, Vec2::splat(1.25)));
+        let t = choose(FontRule::Stock, StockRole::Title, 1600.0, &no30).unwrap();
+        assert_eq!((t.size, t.target, t.filter, glyph_scale(FontRule::Stock, &t, canvas)), (24, 30, GlyphFilter::Linear, Vec2::splat(1.25)));
     }
 
     /// A stretched 1280x720 canvas: the second axis scales on its own.
@@ -289,10 +342,47 @@ mod tests {
         let (w, h) = (1280.0, 720.0);
         let all = |_: u32| true;
         let w_eff = effective_width(HudFit::Stretched, w, w);
-        let c = choose(StockRole::Default, w_eff, &all).unwrap();
+        let c = choose(FontRule::Stock, StockRole::Default, w_eff, &all).unwrap();
         assert_eq!((c.size, c.filter), (16, GlyphFilter::Nearest));
-        let s = glyph_scale(&c, Vec2::new(w, h));
+        let s = glyph_scale(FontRule::Stock, &c, Vec2::new(w, h));
         assert!((s.x - 1.0).abs() < 1e-6 && (s.y - 0.75).abs() < 1e-6, "{s:?}");
+    }
+
+    /// Roots' rule beside the stock one: other base sizes and an extra role, title and big
+    /// as stock, a texel per physical pixel, and the sampling inverted.
+    #[test]
+    fn the_roots_rule_differs_from_the_stock_one() {
+        let all = |_: u32| true;
+        use FontRule::{Roots, Stock};
+        assert_eq!(loaded_sizes(Roots, StockRole::Default, &all), vec![(9, 800), (12, 1024), (14, 1280), (18, 1600)]);
+        assert_eq!(loaded_sizes(Roots, StockRole::Small, &all), vec![(5, 800), (6, 1024), (8, 1280), (10, 1600)]);
+        assert_eq!(loaded_sizes(Stock, StockRole::Small, &all), vec![]);
+        assert_eq!(choose(Stock, StockRole::Small, 1600.0, &all), None);
+        for role in [StockRole::Title, StockRole::Big] {
+            assert_eq!(Roots.base(role), Stock.base(role));
+            assert_eq!(loaded_sizes(Roots, role, &all), loaded_sizes(Stock, role, &all));
+        }
+        assert_ne!(Roots.base(StockRole::Default), Stock.base(StockRole::Default));
+        assert_eq!(Roots.prefix(StockRole::Small), ROOTS_SMALL_PREFIX);
+        assert_eq!(Roots.prefix(StockRole::Default), STOCK_FONT_PREFIX);
+        assert!(Roots.is_role_set("fontsmall_8") && !Stock.is_role_set("fontsmall_8") && Stock.is_role_set("fontfinal4_9"));
+
+        // 1600 wide: the target is the top size, drawn linear (the stock rule draws it nearest);
+        // 1920 wide: the target 22 is past the top size 18, drawn nearest.
+        let at = |w| choose(Roots, StockRole::Default, w, &all).unwrap();
+        assert_eq!((at(1600.0).size, at(1600.0).filter), (18, GlyphFilter::Linear));
+        assert_eq!((at(1920.0).size, at(1920.0).target, at(1920.0).filter), (18, 22, GlyphFilter::Nearest));
+        assert_eq!(choose(Stock, StockRole::Default, 1600.0, &all).unwrap().filter, GlyphFilter::Nearest);
+
+        // The scale is 1 on both axes on any canvas and at every tier; the stock one is not.
+        for canvas in [Vec2::new(1600.0, 1200.0), Vec2::new(1280.0, 720.0), Vec2::new(1920.0, 1440.0)] {
+            for w in [800.0, 1024.0, 1280.0, 1600.0] {
+                let c = choose(Roots, StockRole::Default, w, &all).unwrap();
+                assert_eq!(glyph_scale(Roots, &c, canvas), Vec2::ONE);
+            }
+        }
+        let c = choose(Stock, StockRole::Default, 1280.0, &all).unwrap();
+        assert_ne!(glyph_scale(Stock, &c, Vec2::new(1280.0, 720.0)), Vec2::ONE);
     }
 
     #[test]
@@ -307,8 +397,8 @@ mod tests {
         assert_eq!(effective_width(HudFit::Stretched, canvas.x, 1920.0), 1920.0);
         let all = |_: u32| true;
         // The same two windows through the choice: size 24 target at 1920, 18 at 1440.
-        assert_eq!(choose(StockRole::Default, 1920.0, &all).unwrap().target, 24);
-        assert_eq!(choose(StockRole::Default, 1440.0, &all).unwrap().target, 18);
+        assert_eq!(choose(FontRule::Stock, StockRole::Default, 1920.0, &all).unwrap().target, 24);
+        assert_eq!(choose(FontRule::Stock, StockRole::Default, 1440.0, &all).unwrap().target, 18);
         let c = StockCanvas { hud: Vec2::new(1600.0, 1200.0), window: Vec2::new(2752.0, 1152.0), fit: HudFit::Centred };
         assert!((c.width(0.9) - 1440.0).abs() < 1e-2);
     }
