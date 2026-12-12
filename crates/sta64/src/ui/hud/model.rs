@@ -2334,6 +2334,31 @@ mod tests {
     }
 
     #[test]
+    fn compatibility_mods_keep_their_host_presentation_keys() {
+        use sta_content::{Overrides, Profile};
+        let files = [
+            ("sample", "classLabel=craft\nunitName=Sample\nhotkeyLabel=HOTKEY_K\n"),
+            ("emitter", "classLabel=cannon\nwpnName=Emitter\nordName=pulse\nanimateOwner=1\n"),
+            ("pulse", "classLabel=phaser\nflareRadiusMultiplier=2.75\n"),
+        ];
+        let stems = files.map(|(name, _)| name.to_owned());
+        let mut overrides = Overrides::default();
+        overrides.insert("a1_compat", true);
+        for profile in Profile::ALL.into_iter().filter(|p| p.is_armada2()) {
+            let (db, _) = sta_content::odf::load_with(profile, &overrides, &stems, &mut |name, version| {
+                files.iter().find(|(stem, _)| *stem == name.trim_end_matches(".odf") && version == 0)
+                    .map(|(_, data)| (*data).to_owned())
+            }).unwrap();
+            assert!(db.features().a1_compat);
+            let craft = db.unit(db.key("sample").unwrap()).unwrap();
+            let emitter = db.weapon(db.key("emitter").unwrap()).unwrap();
+            assert_eq!(hotkey_label(&db, craft), Some("HOTKEY_K"), "{profile:?}");
+            assert!(crate::render::anim::owner_animates(emitter, db.profile()), "{profile:?}");
+            assert_eq!(emitter.look.flare.as_ref().unwrap().radius_multiplier, 2.75, "{profile:?}");
+        }
+    }
+
+    #[test]
     fn armada_one_reads_no_build_item_hotkey_label() {
         let fake = sta_content::fake::db();
         let hotkey = |profile| {

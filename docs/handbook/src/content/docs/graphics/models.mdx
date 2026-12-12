@@ -131,3 +131,17 @@ Whether a glTF replaces a SOD's hardpoint and emitter nodes (weapon mounts,
 engine glows) in the renderer was not checked here. Hardpoint *positions* for
 the simulation come from the SOD.
 :::
+
+## Model visibility on the map
+
+Native map objects can set `dont_load_SOD = 1` to omit their ordinary model.
+Legacy profiles ignore that key. Special classes still use their own drawing
+paths, including asteroid fields that draw individual rocks.
+
+## Armada I compatibility mods
+
+The `a1_compat` switch applies selected Armada I rules on an Armada II
+family host. It keeps the host's presentation keys, including the
+`hotkeyLabel` supplied by compatibility defaults, the shot's
+`animateOwner` and the flare's `flareRadiusMultiplier`. Stock Armada I
+ignores those keys.
