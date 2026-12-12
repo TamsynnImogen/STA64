@@ -469,7 +469,7 @@ impl Sim {
                 .and_then(|e| db.and_then(|db| db.unit(e.def)))
                 .is_none_or(|d| d.stats.add_to_planner != Some(false))
         };
-        let mut solids: Vec<_> = self.obstacles().into_iter().filter(planned).collect();
+        let mut solids: Vec<_> = self.obstacles_with_planner_bounds(true).into_iter().filter(planned).collect();
         let holes = self.black_hole_navigation().filter(planned);
         let cost = db.filter(|db| db.profile() == sta_content::Profile::Sta1Classic)
             .and_then(|db| db.rules().a1_black_hole_pathing().cost)

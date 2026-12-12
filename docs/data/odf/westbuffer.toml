@@ -7,3 +7,5 @@ purpose = "Per-direction adjustment of the footprint buffer on the west side"
 
 [support]
 status = "yes"
+note = "Stock Armada II adds the west margin to the fixed station box. Roots and A2FOExtensions rotate authored margins with the station."
+verified = { A2 = "exe", Roots = "exe" }

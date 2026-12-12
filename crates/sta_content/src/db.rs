@@ -2439,6 +2439,18 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                             Canon::new().list("margins", margins.map(fixed_text)).finish()));
                     }
                 }
+                // Explicitly distinguish a fixed box with no margins from the
+                // old clear-radius rule, even when no buffer keys are present.
+                // Keep the stock entry under A2FOExtensions too. Removing the
+                // rotation module must recover the stock digest for replay.
+                if era == ContentEra::Current && db.profile == Profile::Sta2Classic
+                    && u.repair_bounds.is_some()
+                    && matches!(u.class.0.as_str(), "starbase" | "shipyard" | "buildyard" | "research"
+                        | "mining" | "p_mining" | "sensor" | "trading_station")
+                {
+                    out.push(DigestEntry::new(digest::key("stock-station-box:", name),
+                        Canon::new().list("margins", u.stock_placement_margins().map(fixed_text)).finish()));
+                }
                 let vector = |v: sta_core::Vec3| format!("[{},{},{}]", fixed_text(v.x), fixed_text(v.y), fixed_text(v.z));
                 if era >= ContentEra::PreA1BeamHardpoints && db.profile == Profile::Sta1Classic && !u.a1_attack_paths.is_empty() {
                     let mut entry = Canon::new();

@@ -1152,6 +1152,16 @@ impl UnitDef {
         })
     }
 
+    /// Stock Armada II adds the common clearance to every side of the
+    /// fixed model box. Keep extension rotation independent of this rule.
+    pub fn stock_placement_margins(&self) -> [Fixed; 4] {
+        let buffer = self.raw.f32("footprintBuffer").filter(|v| v.is_finite())
+            .map_or(Fixed::ZERO, |v| Fixed::from_f64(v as f64));
+        self.station_placement_margins().map(|side| {
+            Fixed::from_bits(side.to_bits().saturating_add(buffer.to_bits()))
+        })
+    }
+
     /// Armada II's yard model animates on dock/undock unless the ODF opts out.
     pub fn animates_repair(&self, profile: crate::Profile) -> bool {
         profile.is_armada2() && self.is_repair_facility(profile) && !self.receives_freight()

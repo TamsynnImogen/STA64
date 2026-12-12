@@ -205,6 +205,51 @@ fn station_evolution_has_a_site_and_stop_cancels_the_cocoon() {
 }
 
 #[test]
+fn stock_station_clearance_is_shared_by_placement_and_planning_only() {
+    let load = |buffer: i32| {
+        let (content, _) = sta_content::odf::load_with(
+            sta_content::Profile::Sta2Classic,
+            &Default::default(),
+            &["yard".into()],
+            &mut |_, version| (version == 0).then(|| format!(
+                "classLabel = \"shipyard\"\nwestBuffer = 2\nsouthBuffer = 4\neastBuffer = 8\nnorthBuffer = 16\nfootPrintBuffer = {buffer}"
+            )),
+        ).unwrap();
+        let mut yard = content.units().next().unwrap().clone();
+        yard.hull = Fixed::from_int(100);
+        yard.radius = Fixed::from_int(60);
+        yard.scale = Fixed::from_int(2);
+        yard.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
+            min: v(-10, -5),
+            max: v(20, 30),
+        });
+        Arc::new(ContentDb::builder().profile(sta_content::Profile::Sta2Classic).unit(yard).build().unwrap())
+    };
+    let db = load(3);
+    assert_ne!(db.hash(), load(0).hash());
+    let yard = db.key("yard").unwrap();
+    let at = v(100, 100);
+    let expected = site::Bounds {
+        min: (Fixed::from_int(75), Fixed::from_int(83)),
+        max: (Fixed::from_int(151), Fixed::from_int(179)),
+    };
+    for turns in 0..4 {
+        assert_eq!(site::placement_bounds(&db, yard, at, site::cardinal_heading(turns)), expected);
+    }
+    let check = |z| site::check_site(&db, None, yard, at, [(v(100, z), Fixed::ONE)]);
+    assert_eq!(check(179), Err(site::SiteError::Blocked));
+    assert_eq!(check(180), Ok(()));
+    let mut sim = game_with_content(db);
+    let id = spawn(&mut sim, "yard", at);
+    let hull = sim.obstacles().into_iter().find(|o| o.source == Some(id)).unwrap();
+    assert!(matches!(hull.solid, crate::spatial::Solid::Sphere { radius, .. } if radius == Fixed::from_int(45)));
+    let obstacle = sim.obstacles_with_planner_bounds(true).into_iter().find(|o| o.source == Some(id)).unwrap();
+    let crate::spatial::Solid::Box { min, max } = obstacle.solid else { panic!("expected a box") };
+    assert_eq!((min.x, min.z), expected.min);
+    assert_eq!((max.x, max.z), expected.max);
+}
+
+#[test]
 fn facing_changes_placement_and_survives_pending_and_completed_saves() {
     let mut rig = UnitDef::new("rotation_rig", "constructionrig");
     rig.movement = MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
