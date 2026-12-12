@@ -1,4 +1,4 @@
-# PR #NNNN: Nanite hits make the HUD panels drift (Armada II family)
+# PR #1805: Nanite hits make the HUD panels drift (Armada II family)
 
 Evidence grade: read from the Armada II executable, static; the Fleet Operations hooks and the Roots
 engine leave the routines unchanged, so the rule holds in every Armada II-family profile. Not measured
