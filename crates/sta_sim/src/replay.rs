@@ -1071,8 +1071,9 @@ mod tests {
             Replay::decode(&bytes).unwrap_err(),
             ReplayError::FormatVersion { found: other }
         );
-        // Recordings from before the FO hook keys (#1780) and the FO hook rules applied under Fo3 and Fo4 are refused.
-        for found in [25, 26, 27, 28] {
+        // Recordings from before the FO hook keys (#1780), the FO hook rules applied under Fo3 and Fo4
+        // and the map-object rules of format 31 (30 is #1811's) are refused.
+        for found in 25..=30u16 {
             bytes[4] = found as u8;
             assert_eq!(Replay::decode(&bytes).unwrap_err(), ReplayError::FormatVersion { found });
         }
