@@ -109,7 +109,8 @@ pub const MINIMAL_TEXELS: f32 = 1.0;
 /// no such rule, keeps `mapSize` as texels and never comes here): the world width of the square and
 /// a fixed edge in texels when the definition has no `mapSize` key. The key's value is never
 /// used; only its presence matters. `None` for every other class.
-/// `sphere_radius` is the engine's bounding sphere of the model ([`UnitDef::sphere_radius`]):
+/// `sphere_radius` is the engine's class sphere radius of the model, the largest radius of its
+/// shield ellipsoid ([`UnitDef::sphere_radius`]):
 /// - nebula: the sphere radius is the full width (no other key stands in: a model without points
 ///   draws nothing);
 /// - asteroid field: twice its `fieldRadius`;

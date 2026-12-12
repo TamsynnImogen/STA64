@@ -1,9 +1,12 @@
-//! The original engine's bounding sphere of a model (#1156): what the minimap sizes nebula and
-//! planet footprints by. Separate from [`UnitDef::radius`], the collision radius, which keeps its
-//! own rule.
+//! The original engine's class sphere radius of a model (#1156, #1808): what the minimap sizes
+//! nebula and planet footprints by. Separate from [`UnitDef::radius`], the collision radius, which
+//! keeps its own rule.
 //!
-//! Rule (read from the executable, static; Armada II, Fleet Operations 3.x and 4 and Roots alike,
-//! the engine routines are unchanged in all of them):
+//! Rule (read from the executable, static; a bench check fits the footprint width of every stock
+//! nebula measured. Armada II, Fleet Operations 3.x and 4 and Roots alike: the engine routines are
+//! unchanged in all of them). The radius the class keeps is not the model's bounding sphere but
+//! the largest radius of its shield ellipsoid, which the shield set-up writes over the model's
+//! sphere just before the class copies it:
 //! - The model is the definition's model at its `scaleSOD`. Every node's own translation is
 //!   multiplied by the scale and so are mesh vertices; sprite-node sizes are not.
 //! - The points are those of the database root, the *last* node without a parent, and of every
@@ -15,12 +18,20 @@
 //!   half extent), any other quad the corners at plus and minus half the size in the node's own x/y
 //!   plane, through the node's transform. An unknown entry adds nothing. Other nodes add nothing
 //!   (particle emitters are not read for this rule: no model a footprint uses has one).
-//! - The sphere's centre is the centre of the points' bounding box; its radius is the largest 3D
-//!   distance of a point from that centre (zero with no points).
+//! - The ellipsoid's centre is the centre of the points' axis-aligned box; its radius on each axis
+//!   is the square root of three times the box's half extent on that axis.
+//! - When the model has mesh vertices (not all at the centre), all three radii are scaled together
+//!   so that the ellipsoid just holds every mesh vertex, and then grown in proportion so that the
+//!   largest one gains the definition's `shieldPad` (default [`Ellipsoid::DEFAULT_SHIELD_PAD`]).
+//!   A model made only of sprites skips this step.
+//! - The radius is the largest of the three (zero with no points).
 //! - A model that cannot be found is replaced by the engine's fallback model of that name,
 //!   [`FALLBACK_MODEL`], at the same scale. If neither loads, the radius stays zero.
+//!
+//! The shield bubble and shield hits use the same ellipsoid in the original; STA64 fits theirs
+//! separately ([`crate::launch`], the renderer's shield hull) from the mesh vertices alone.
 
-use a2fmt::math::Matrix34;
+use a2fmt::math::{Ellipsoid, Matrix34};
 use a2fmt::sod::{NodeKind, Sod};
 use sta_core::Fixed;
 
@@ -33,11 +44,20 @@ pub const FALLBACK_MODEL: &str = "default";
 /// A `@sprite_node` entry's size and whether it is a billboard.
 pub type SpriteNodeSize = ([f32; 2], bool);
 
-/// The bounding sphere radius of `sod` at `scale`, as the engine computes it (module docs).
-/// `sprite_node` gives the size of a `@sprite_node` entry by id.
-pub fn radius(sod: &Sod, scale: f32, sprite_node: &mut dyn FnMut(&str) -> Option<SpriteNodeSize>) -> f32 {
-    let Some(root) = (0..sod.nodes.len()).rev().find(|&i| sod.nodes[i].parent.is_none()) else { return 0.0 };
+/// The class sphere radius of `sod` at `scale`, as the engine computes it (module docs), with
+/// `shield_pad` the definition's `shieldPad`. `sprite_node` gives the size of a `@sprite_node`
+/// entry by id.
+pub fn radius(sod: &Sod, scale: f32, shield_pad: f32, sprite_node: &mut dyn FnMut(&str) -> Option<SpriteNodeSize>) -> f32 {
+    let (points, mesh) = points(sod, scale, sprite_node);
+    shield_radius(&points, &mesh, shield_pad)
+}
+
+/// The model's points (module docs) and, separately, its mesh vertices among them, placed and
+/// scaled the same way.
+fn points(sod: &Sod, scale: f32, sprite_node: &mut dyn FnMut(&str) -> Option<SpriteNodeSize>) -> (Vec<[f32; 3]>, Vec<[f32; 3]>) {
     let mut points: Vec<[f32; 3]> = Vec::new();
+    let mut mesh_points: Vec<[f32; 3]> = Vec::new();
+    let Some(root) = (0..sod.nodes.len()).rev().find(|&i| sod.nodes[i].parent.is_none()) else { return (points, mesh_points) };
     // (node, its world transform); the root's own transform is left out.
     let mut stack = vec![(root, Matrix34::IDENTITY)];
     let mut visits = 0;
@@ -48,7 +68,7 @@ pub fn radius(sod: &Sod, scale: f32, sprite_node: &mut dyn FnMut(&str) -> Option
         }
         let node = &sod.nodes[i];
         match &node.kind {
-            NodeKind::Mesh(mesh) => points.extend(mesh.positions.iter().map(|p| world.transform_point([p[0] * scale, p[1] * scale, p[2] * scale]))),
+            NodeKind::Mesh(mesh) => mesh_points.extend(mesh.positions.iter().map(|p| world.transform_point([p[0] * scale, p[1] * scale, p[2] * scale]))),
             NodeKind::Sprite => {
                 if let Some(([w, h], billboard)) = sprite_node(node.sprite_node_id()) {
                     if billboard {
@@ -70,11 +90,14 @@ pub fn radius(sod: &Sod, scale: f32, sprite_node: &mut dyn FnMut(&str) -> Option
             stack.push((c, local.then(&world)));
         }
     }
-    sphere(&points)
+    points.extend_from_slice(&mesh_points);
+    (points, mesh_points)
 }
 
-/// The radius of the sphere about the centre of the points' bounding box that holds them all.
-fn sphere(points: &[[f32; 3]]) -> f32 {
+/// The largest radius of the engine's shield ellipsoid of `points` (module docs): the box's half
+/// extents times the square root of three, or, with mesh vertices, the box-shaped ellipsoid that
+/// just holds them grown by `shield_pad`.
+fn shield_radius(points: &[[f32; 3]], mesh: &[[f32; 3]], shield_pad: f32) -> f32 {
     let Some(first) = points.first() else { return 0.0 };
     let (mut lo, mut hi) = (*first, *first);
     for p in points {
@@ -83,11 +106,15 @@ fn sphere(points: &[[f32; 3]]) -> f32 {
             hi[k] = hi[k].max(p[k]);
         }
     }
-    let c = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0, (lo[2] + hi[2]) / 2.0];
-    points.iter().map(|p| ((p[0] - c[0]).powi(2) + (p[1] - c[1]).powi(2) + (p[2] - c[2]).powi(2)).sqrt()).fold(0.0, f32::max)
+    // The mesh fit scales the box's radii by one factor, so starting from the half extents (as
+    // `Ellipsoid::fit` does) or from three times their square root ends at the same ellipsoid.
+    if let Some(fitted) = Ellipsoid::fit(lo, hi, mesh.iter().copied()) {
+        return fitted.scaled(1.0, shield_pad).axes.into_iter().fold(0.0, f32::max);
+    }
+    (0..3).map(|k| 3.0f32.sqrt() * (hi[k] - lo[k]) / 2.0).fold(0.0, f32::max)
 }
 
-/// The sphere radius of `def`'s model: its own model, else [`FALLBACK_MODEL`] at the same scale,
+/// The class sphere radius of `def`'s model: its own model, else [`FALLBACK_MODEL`] at the same scale,
 /// else zero. A model that exists only as a render replacement (glTF/GLB/M3D) with no readable
 /// SOD has no counterpart in the original: STA64's own stand-in for it is the collision radius
 /// ([`UnitDef::radius`], itself a fallback for such models).
@@ -104,7 +131,8 @@ pub(crate) fn of_def(def: &UnitDef, read: &mut dyn FnMut(&str) -> ModelSod, spri
             _ => None,
         },
     };
-    let r = sod.map_or(0.0, |s| radius(&s, scale, sprite_node));
+    let pad = def.stats.shield_pad.map_or(Ellipsoid::DEFAULT_SHIELD_PAD, Fixed::to_f32);
+    let r = sod.map_or(0.0, |s| radius(&s, scale, pad, sprite_node));
     Fixed::from_f64(if r.is_finite() { f64::from(r) } else { 0.0 })
 }
 
@@ -176,39 +204,74 @@ mod tests {
         (a - b).abs() < 1e-3
     }
 
-    /// Mesh vertices and node translations scale; the sphere is 3D about the box centre, not about
-    /// the origin.
-    #[test]
-    fn mesh_points_scale_and_the_sphere_is_centred_on_their_box() {
-        let s = sod(vec![node("root", None, [0.0; 3], NodeKind::Null), node("hull", Some(0), [100.0, 0.0, 0.0], mesh(&[[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 30.0, 0.0]]))]);
-        // Points x 90..110, y 0..30: centre (100, 15, 0); the corners are 15 from it in y and 10 in x.
-        let want = (10.0f32 * 10.0 + 15.0 * 15.0).sqrt();
-        assert!(near(radius(&s, 1.0, &mut sprites), want));
-        assert!(near(radius(&s, 2.0, &mut sprites), 2.0 * want));
+    const PAD: f32 = Ellipsoid::DEFAULT_SHIELD_PAD;
+
+    fn cube(h: f32) -> NodeKind {
+        mesh(&[[-h, -h, -h], [h, -h, -h], [h, h, -h], [-h, h, -h], [-h, -h, h], [h, -h, h], [h, h, h], [-h, h, h]])
     }
 
-    /// Sprite-node sizes are not scaled; their positions are. A billboard is its size each way on
-    /// x and y, an oriented quad half its size each way in its own plane.
+    /// A cube mesh: the box's radii (the square root of three times its half extent) already just
+    /// hold the corners, so the mesh fit leaves them, and the pad is added once.
     #[test]
-    fn sprite_nodes_add_unscaled_corners_at_scaled_positions() {
+    fn a_cube_mesh_is_root_three_times_its_half_extent_plus_the_pad() {
+        let s = sod(vec![node("root", None, [0.0; 3], NodeKind::Null), node("hull", Some(0), [0.0; 3], cube(10.0))]);
+        assert!(near(radius(&s, 1.0, 0.0, &mut sprites), 3.0f32.sqrt() * 10.0));
+        assert!(near(radius(&s, 1.0, PAD, &mut sprites), 3.0f32.sqrt() * 10.0 + PAD));
+        // The scale grows the mesh, not the pad.
+        assert!(near(radius(&s, 3.0, 2.0, &mut sprites), 3.0f32.sqrt() * 30.0 + 2.0));
+    }
+
+    /// Mesh vertices and node translations scale; the ellipsoid is centred on the points' box, not
+    /// on the origin, and scaled to just hold the vertices.
+    #[test]
+    fn mesh_points_scale_and_the_ellipsoid_is_centred_on_their_box() {
+        let s = sod(vec![node("root", None, [0.0; 3], NodeKind::Null), node("hull", Some(0), [100.0, 0.0, 0.0], mesh(&[[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 30.0, 0.0]]))]);
+        // Points x 90..110, y 0..30: centre (100, 15, 0), half extents 10 and 15. The corners
+        // (+-10, -15) are sqrt 2 out in box units, so the radii are the half extents times sqrt 2.
+        let want = 15.0 * 2.0f32.sqrt();
+        assert!(near(radius(&s, 1.0, 0.0, &mut sprites), want));
+        assert!(near(radius(&s, 1.0, PAD, &mut sprites), want + PAD));
+        assert!(near(radius(&s, 2.0, PAD, &mut sprites), 2.0 * want + PAD));
+    }
+
+    /// A model of sprites only: the square root of three times the box's largest half extent, no
+    /// fit and no pad. Sprite-node sizes are not scaled; their positions are. A billboard is its
+    /// size each way on x and y, an oriented quad half its size each way in its own plane.
+    #[test]
+    fn a_sprite_only_model_is_root_three_times_its_largest_half_extent() {
+        let root3 = 3.0f32.sqrt();
         let billboard = sod(vec![node("root", None, [0.0; 3], NodeKind::Null), node("glowa_1", Some(0), [0.0, 0.0, 50.0], NodeKind::Sprite)]);
-        // Corners (+-10, +-20) about the node: radius = |(10, 20)|, whatever the scale.
-        let want = (10.0f32 * 10.0 + 20.0 * 20.0).sqrt();
-        assert!(near(radius(&billboard, 1.0, &mut sprites), want));
-        assert!(near(radius(&billboard, 3.0, &mut sprites), want));
+        // Corners (+-10, +-20) about the node: half extents 10 and 20, whatever the scale and pad.
+        assert!(near(radius(&billboard, 1.0, PAD, &mut sprites), root3 * 20.0));
+        assert!(near(radius(&billboard, 3.0, 9.0, &mut sprites), root3 * 20.0));
         // Two billboards apart: the scale spreads their positions only.
         let two = sod(vec![
             node("root", None, [0.0; 3], NodeKind::Null),
             node("glowa_1", Some(0), [-100.0, 0.0, 0.0], NodeKind::Sprite),
             node("glowa_2", Some(0), [100.0, 0.0, 0.0], NodeKind::Sprite),
         ]);
-        assert!(near(radius(&two, 2.0, &mut sprites), (210.0f32 * 210.0 + 20.0 * 20.0).sqrt()));
+        assert!(near(radius(&two, 2.0, PAD, &mut sprites), root3 * 210.0));
         // An oriented quad: corners (+-20, +-30) in its own plane.
         let flat = sod(vec![node("root", None, [0.0; 3], NodeKind::Null), node("flatb", Some(0), [0.0; 3], NodeKind::Sprite)]);
-        assert!(near(radius(&flat, 5.0, &mut sprites), (20.0f32 * 20.0 + 30.0 * 30.0).sqrt()));
+        assert!(near(radius(&flat, 5.0, PAD, &mut sprites), root3 * 30.0));
         // An entry the tables do not have adds nothing: no points, radius zero.
         let unknown = sod(vec![node("root", None, [0.0; 3], NodeKind::Null), node("nothere_1", Some(0), [0.0; 3], NodeKind::Sprite)]);
-        assert_eq!(radius(&unknown, 1.0, &mut sprites), 0.0);
+        assert_eq!(radius(&unknown, 1.0, PAD, &mut sprites), 0.0);
+    }
+
+    /// Sprites and a mesh: the box spans the sprites, but the fit scales it to just hold the mesh
+    /// vertices, so a small mesh pulls the radii in from the square root of three.
+    #[test]
+    fn with_a_mesh_the_sprites_shape_the_box_and_the_mesh_sets_its_size() {
+        let s = sod(vec![
+            node("root", None, [0.0; 3], NodeKind::Null),
+            node("glowa_1", Some(0), [-100.0, 0.0, 0.0], NodeKind::Sprite),
+            node("glowa_2", Some(0), [100.0, 0.0, 0.0], NodeKind::Sprite),
+            node("core", Some(0), [0.0; 3], cube(1.0)),
+        ]);
+        // Box half extents (110, 20, 1); a corner of the cube is this far out in box units.
+        let fit = ((1.0f32 / 110.0).powi(2) + (1.0f32 / 20.0).powi(2) + 1.0).sqrt();
+        assert!(near(radius(&s, 1.0, PAD, &mut sprites), 110.0 * fit + PAD));
     }
 
     /// The root is the last node without a parent and its own transform is left out; nodes of an
@@ -220,8 +283,9 @@ mod tests {
             node("last", None, [5000.0, 0.0, 0.0], mesh(&[[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0]])),
             node("child", Some(1), [0.0, 0.0, 30.0], mesh(&[[0.0, 0.0, 0.0]])),
         ]);
-        // Points (-10, 0, 0), (10, 0, 0) (root, no transform) and (0, 0, 30): box centre (0, 0, 15).
-        assert!(near(radius(&s, 1.0, &mut sprites), (10.0f32 * 10.0 + 15.0 * 15.0).sqrt()));
+        // Points (-10, 0, 0), (10, 0, 0) (root, no transform) and (0, 0, 30): box centre (0, 0, 15),
+        // half extents 10 and 15, the first two points sqrt 2 out in box units.
+        assert!(near(radius(&s, 1.0, 0.0, &mut sprites), 15.0 * 2.0f32.sqrt()));
     }
 
     fn def(model: &str, scale: f32) -> UnitDef {
@@ -231,25 +295,72 @@ mod tests {
         d
     }
 
-    /// A missing model reads the fallback model at the same scale; a model with no points, or no
-    /// fallback either, gives zero; a render-only model takes the collision radius (STA64's own).
+    /// A missing model reads the fallback model at the same scale (a small cube: a footprint well
+    /// under a texel on any but the smallest map); a model with no points, or no fallback either,
+    /// gives zero; a render-only model takes the collision radius (STA64's own). `shieldPad` comes
+    /// from the definition, half a unit without the key.
     #[test]
     fn a_missing_model_falls_back_to_the_default_model_and_nothing_else() {
-        let cube = || sod(vec![node("root", None, [0.0; 3], mesh(&[[-1.0, -1.0, -1.0], [1.0, 1.0, 1.0]]))]);
         let mut with_default = |key: &str| match key {
             "lt_model" => ModelSod::Sod(Box::new(sod(vec![node("root", None, [0.0; 3], NodeKind::Null)]))),
-            FALLBACK_MODEL => ModelSod::Sod(Box::new(cube())),
+            FALLBACK_MODEL => ModelSod::Sod(Box::new(sod(vec![node("root", None, [0.0; 3], cube(1.0))]))),
             "lt_render" => ModelSod::RenderOnly,
             _ => ModelSod::Missing,
         };
         let cube_r = 3.0f32.sqrt();
         let got = |d: &UnitDef, read: &mut dyn FnMut(&str) -> ModelSod| of_def(d, read, &mut sprites).to_f32();
-        assert!(near(got(&def("lt_gone", 4.0), &mut with_default), 4.0 * cube_r));
+        let fallback = got(&def("lt_gone", 4.0), &mut with_default);
+        assert!(near(fallback, 4.0 * cube_r + PAD));
+        // The footprint's side in texels is the radius times 128 over the map's extent.
+        assert_eq!((fallback * 128.0 / 6400.0) as i32, 0, "the fallback model draws nothing on a large map");
+        let mut padded = def("lt_gone", 4.0);
+        padded.stats.shield_pad = Some(Fixed::from_int(3));
+        assert!(near(got(&padded, &mut with_default), 4.0 * cube_r + 3.0));
         assert_eq!(got(&def("lt_model", 1.0), &mut with_default), 0.0, "a model without points: nothing");
         let mut render = def("lt_render", 1.0);
         render.radius = Fixed::from_int(77);
         assert_eq!(got(&render, &mut with_default), 77.0);
         let mut nothing = |_: &str| ModelSod::Missing;
         assert_eq!(got(&def("lt_gone", 1.0), &mut nothing), 0.0);
+    }
+
+    /// Install-gated (any install kind, `sta_testkit::Kind::Any`; skipped without one):
+    /// every definition with a map sprite gets the rule's radius, recomputed here from its model
+    /// as the install gives it: a sprite-only model is the square root of three times its points'
+    /// largest half extent; with a mesh, the largest half extent times how far out the farthest
+    /// mesh vertex lies in box units, plus the pad.
+    #[test]
+    fn install_map_sprite_models_follow_the_shield_rule() {
+        let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
+        let vfs = found.mount().expect("the install mounts");
+        let (index, _) = crate::OdfIndex::build(&vfs);
+        let (db, _) = crate::ContentDb::load(&vfs, &index).unwrap();
+        let table = sta_assets::load_sprite_table(&vfs);
+        let mut sprite_node = |id: &str| table.sprite_node(id).map(|s| (s.size, s.billboard));
+        let mut checked = 0;
+        for u in db.units().filter(|u| wanted(u)) {
+            let key = u.model.trim().to_ascii_lowercase();
+            let ModelSod::Sod(sod) = crate::launch::read_sod(&vfs, key.trim_end_matches(".sod")) else { continue };
+            let scale = if u.scale.to_f32() > 0.0 { u.scale.to_f32() } else { 1.0 };
+            let pad = u.stats.shield_pad.map_or(PAD, Fixed::to_f32);
+            let (all, mesh) = points(&sod, scale, &mut sprite_node);
+            let got = u.sphere_radius.to_f32();
+            let tol = 1e-3 * got.max(1.0) + 0.01;
+            if all.is_empty() {
+                assert_eq!(got, 0.0, "{}: no points", u.odf);
+                continue;
+            }
+            let lo: [f32; 3] = core::array::from_fn(|k| all.iter().map(|p| p[k]).fold(f32::INFINITY, f32::min));
+            let hi: [f32; 3] = core::array::from_fn(|k| all.iter().map(|p| p[k]).fold(f32::NEG_INFINITY, f32::max));
+            let c: [f32; 3] = core::array::from_fn(|k| (lo[k] + hi[k]) / 2.0);
+            let half: [f32; 3] = core::array::from_fn(|k| (hi[k] - lo[k]) / 2.0);
+            let largest = half.into_iter().fold(0.0, f32::max);
+            // How far out the farthest mesh vertex is in box units (flat axes left out).
+            let fit = mesh.iter().map(|v| (0..3).filter(|&k| half[k] > 1e-3).map(|k| ((v[k] - c[k]) / half[k]).powi(2)).sum::<f32>()).fold(0.0, f32::max);
+            let want = if fit > 0.0 { fit.sqrt() * largest + pad } else { 3.0f32.sqrt() * largest };
+            assert!((got - want).abs() <= tol, "{}: {got}, its points give {want}", u.odf);
+            checked += 1;
+        }
+        eprintln!("{} + {}: {checked} map-sprite models checked", found.root_string(), found.mod_string());
     }
 }

@@ -7,7 +7,7 @@
 
 ## Follow-ups
 
-- [ ] #1156 (bench, #1772): one isolated nebula on a map of known size, at two window sizes: does the footprint side match the model sphere rule?
+- [x] #1156 (bench, #1772): one isolated nebula on a map of known size, at two window sizes: does the footprint side match the model sphere rule? No: the shield-ellipsoid radius does (#1808).
 - [ ] #1156 (bench, #1772): a nebula moved by a script: does its footprint wait for the next rebuild?
 - [ ] #1156 (bench, #1772): Armada I with a non-uniform map sprite: which texture row and columns the cross reads (static read, low-medium confidence).
 - [ ] #1156 (bench, #1772): Armada I's redraw triggers (create, destroy, move) and whether a resolved map sprite always replaces the icon: not read; STA64 applies the Armada II rule.
