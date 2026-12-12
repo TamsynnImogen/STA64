@@ -128,6 +128,21 @@ fn apply_shield_capacity(ship: &mut Entity, max: Fixed, fill: bool) {
 }
 
 impl Sim {
+    /// A replacement is built with its owner's shield-capacity upgrade already
+    /// in its maximum, before current shields are carried over as a fraction
+    /// of that maximum. The memo then matches, so the refresh leaves them be.
+    pub(crate) fn apply_owner_shield_upgrade(&mut self, db: &ContentDb, id: EntityId) {
+        let Some(ship) = self.units.get(id) else { return };
+        let Some(def) = db.unit(ship.def) else { return };
+        let shields = ShipUpgrades::collect(db, &self.units).ship_stats(ship.owner).shields;
+        if shields == Fixed::ONE { return; }
+        let ship = self.units.get_mut(id).expect("replacement exists");
+        ship.shields.max = def.shields.max * shields;
+        // Only the carried-over fractions matter after this, so charge fully.
+        ship.shields.set_fraction(Fixed::ONE);
+        self.ship_upgrades.0.insert(id, Stats { shields, engines: Fixed::ONE });
+    }
+
     pub(crate) fn refresh_ship_upgrades(&mut self) {
         let Some(db) = self.content.as_deref() else { return };
         let upgrades = ShipUpgrades::collect(db, &self.units);

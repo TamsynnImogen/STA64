@@ -143,6 +143,7 @@ impl Sim {
             self.autonomy.copy_to(source.id, new);
             self.edit_alert(new, self.alert_of(source.id));
         }
+        if new_vessel { self.apply_owner_shield_upgrade(db, new); }
         let Some(unit) = self.units.get_mut(new) else { return };
         unit.hull[0] = scaled(source.hull, unit.hull);
         let old_shields = source.shields.view();
@@ -745,5 +746,96 @@ mod tests {
         }
         assert!(pushed_finished, "the pushed build never completed");
         assert!(replaced, "the installed retrofit weapon never fired");
+    }
+
+    /// Owner PlayerId(1) holds a pod raising shield capacity by `factor` (Fo3 redirects every
+    /// shield pod to capacity). Returns the sim, content and the base and result keys.
+    fn upgraded_fixture(factor: f64, with_pod: bool) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
+        use sta_content::{Profile, SystemUpgrade, UpgradeSystem};
+        let n = Fixed::from_int;
+        let mut base = UnitDef::new("swap_base", "craft");
+        base.hull = n(100);
+        base.shields.max = n(100);
+        base.hardpoints.push(Hardpoint { weapon: DefRef::new("swap_test"), node: "hp01".into(), arc: None });
+        let mut result = UnitDef::new("swap_result", "craft");
+        result.hull = n(100);
+        result.shields.max = n(100);
+        result.hardpoints.push(Hardpoint { weapon: DefRef::new("swap_test"), node: "hp01".into(), arc: None });
+        let mut pod = UnitDef::new("swap_pod", "pod");
+        pod.hull = n(10);
+        pod.system_upgrade = Some(SystemUpgrade { system: UpgradeSystem::Shields, tier: 3, multiplier: Fixed::from_f64(factor) });
+        let raw = sta_odf::resolve("swap_test", &mut |_| Some(
+            "classLabel = replaceweapon\nreplacement0Class0 = swap_result\nreplacement0Class0Weight = 1\n".to_owned()
+        )).unwrap();
+        let mut weapon = WeaponDef::new("swap_test", "replaceweapon", WeaponKind::Beam);
+        weapon.replace = sta_content::lifecycle::replace_def(&raw);
+        weapon.refire = 60;
+        let db = Arc::new(ContentDb::builder().profile(Profile::Fo3)
+            .unit(base).unit(result).unit(pod).weapon(weapon).build().unwrap());
+        let (old, new) = (db.key("swap_base").unwrap(), db.key("swap_result").unwrap());
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 7, content: db.clone(), map: Arc::new(MapDef::empty()),
+            players: vec![PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: Control::Human }],
+            options: GameOptions::default(),
+        });
+        if with_pod {
+            sim.spawn_def(db.key("swap_pod").unwrap(), OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.step(&[]);
+        }
+        (sim, db, old, new)
+    }
+
+    fn shield_of(sim: &Sim, def: ContentKey) -> (Fixed, Fixed) {
+        let unit = sim.units.iter().find(|u| u.def == def && u.hull[0] > Fixed::ZERO).expect("unit exists");
+        (unit.shields.now[0], unit.shields.max)
+    }
+
+    #[test]
+    fn swap_keeps_the_shield_fraction_of_the_upgraded_maximum_without_cumulative_loss() {
+        let n = Fixed::from_int;
+        let (mut sim, _db, old, new) = upgraded_fixture(1.5, true);
+        let ship = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.step(&[]);
+        assert_eq!(shield_of(&sim, old), (n(150), n(150)));
+        sim.units.get_mut(ship).unwrap().shields.now[0] = n(75);
+        sim.step(&[use_weapon(ship, Target::None)]);
+        assert!(!sim.units.contains(ship));
+        assert_eq!(shield_of(&sim, new), (n(75), n(150)));
+        // A second and third swap (the result swaps to itself) lose nothing more.
+        for _ in 0..2 {
+            let id = sim.units.iter().find(|u| u.def == new).unwrap().id;
+            sim.step(&[use_weapon(id, Target::None)]);
+            assert_eq!(shield_of(&sim, new), (n(75), n(150)));
+        }
+    }
+
+    #[test]
+    fn swap_leaves_full_shields_full_and_an_unupgraded_owner_unchanged() {
+        let n = Fixed::from_int;
+        let (mut sim, _db, old, new) = upgraded_fixture(1.5, true);
+        let ship = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.step(&[use_weapon(ship, Target::None)]);
+        assert_eq!(shield_of(&sim, new), (n(150), n(150)));
+        let (mut sim, _db, old, new) = upgraded_fixture(1.5, false);
+        let ship = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.units.get_mut(ship).unwrap().shields.now[0] = n(40);
+        sim.step(&[use_weapon(ship, Target::None)]);
+        let (now, max) = shield_of(&sim, new);
+        assert!((now - n(40)).abs() < Fixed::from_f64(0.000_001) && max == n(100));
+    }
+
+    #[test]
+    fn promotion_keeps_the_shield_fraction_of_the_upgraded_maximum() {
+        let n = Fixed::from_int;
+        let (mut sim, db, old, new) = upgraded_fixture(1.5, true);
+        let ship = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.step(&[]);
+        sim.units.get_mut(ship).unwrap().shields.now[0] = n(30);
+        sim.promote_vessel(&db, ship, new).unwrap();
+        for _ in 0..2 {
+            let (now, max) = shield_of(&sim, new);
+            assert!((now - n(30)).abs() < Fixed::from_f64(0.000_001) && max == n(150), "{now:?}");
+            sim.step(&[]);
+        }
     }
 }
