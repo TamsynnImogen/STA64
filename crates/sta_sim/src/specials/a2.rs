@@ -517,7 +517,9 @@ impl State {
             _ => None,
         }));
         view.scrambled.extend(self.effects.iter().filter_map(|e| match e.status {
-            Status::Stock(stock::Status::Nanites(player)) if e.until > tick => Some((player, e.until)),
+            Status::Stock(stock::Status::Nanites(player)) if e.until > tick => {
+                Some(super::a1::ScrambleView { player, until: e.until, weapon: e.weapon })
+            }
             _ => None,
         }));
         if let Some(db) = db {

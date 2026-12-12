@@ -1128,7 +1128,7 @@ impl Sim {
                     as_owner: shot.owner,
                 }
             }
-            StockSpecial::Nanites { ai_duration } if unit.owner.is_player() => {
+            StockSpecial::Nanites { ai_duration, .. } if unit.owner.is_player() => {
                 if self.specials.command_jammed(unit.owner, self.clock) {
                     return None;
                 }

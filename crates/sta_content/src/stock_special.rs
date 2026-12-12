@@ -51,6 +51,27 @@ pub enum Aura {
     Sensors { fraction: Fixed },
 }
 
+/// How a nanite hit scrambles the hit player's HUD: the ordnance's `movementSpeed`, `minTime`,
+/// `maxTime` and `startReturnTime` (read from the Armada II executable, static: the nanite class reads
+/// all four with these defaults; Armada I's class reads them too, its consumer is not traced). Client
+/// presentation only: no rule of the simulation reads them, so they stay out of the content digest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NaniteDrift {
+    /// Whole screen pixels: each panel's velocity per axis is drawn from `0..speed` minus half of it.
+    pub speed: i32,
+    /// Seconds a panel keeps one direction: `min_time` plus a random part of the span to `max_time`.
+    pub min_time: Fixed,
+    pub max_time: Fixed,
+    /// Seconds before the effect ends at which the panels go back to their places.
+    pub return_time: Fixed,
+}
+
+impl Default for NaniteDrift {
+    fn default() -> Self {
+        Self { speed: 2, min_time: Fixed::from_int(2), max_time: Fixed::from_int(5), return_time: Fixed::from_int(2) }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StockSpecial {
     GravityMine {
@@ -70,6 +91,7 @@ pub enum StockSpecial {
     HoloEmitter,
     Nanites {
         ai_duration: Tick,
+        drift: NaniteDrift,
     },
     Insanity,
     Field {
@@ -142,7 +164,8 @@ impl StockSpecial {
                 "speed_boost"
             }
             Self::HoloEmitter => "holo_emitter",
-            Self::Nanites { ai_duration } => {
+            // `drift` is HUD presentation on the hit player's client, not a sim rule.
+            Self::Nanites { ai_duration, drift: _ } => {
                 c.int("ai_duration", ai_duration);
                 "nanites"
             }
@@ -312,6 +335,20 @@ const WAVE_DISABLE_SECONDS_DEFAULT: f64 = 10.0;
 /// The repulsion wave from its explosion ODF ([`REPULSION_WAVE_EXPLOSION`]): craft inside
 /// `waveArc` are pushed away at `repulsionForce` and their engines stay off for `disableTime`.
 /// `None` (no such ODF) leaves the explosion class's defaults.
+/// The nanite HUD scramble's keys, with the class defaults where absent. The speed is an integer key
+/// (a fraction is cut off); negative values count as zero (STA64's guard: the original's random draw
+/// is not defined for them, not measured).
+fn nanite_drift(ord: &mut Reader<'_>) -> NaniteDrift {
+    let default = NaniteDrift::default();
+    let seconds = |ord: &mut Reader<'_>, key, default: Fixed| ord.num(key).map_or(default, |v| Fixed::from_f64(v.max(0.0)));
+    NaniteDrift {
+        speed: ord.num("movementSpeed").map_or(default.speed, |v| v.max(0.0).min(f64::from(i32::MAX)) as i32),
+        min_time: seconds(ord, "minTime", default.min_time),
+        max_time: seconds(ord, "maxTime", default.max_time),
+        return_time: seconds(ord, "startReturnTime", default.return_time),
+    }
+}
+
 pub(crate) fn repulsion_wave(mut wave: Option<&mut Reader<'_>>) -> (StockSpecial, Tick) {
     let mut num = |key, default: f64| wave.as_deref_mut().and_then(|r| r.num(key)).unwrap_or(default);
     let force = num("repulsionForce", WAVE_FORCE_DEFAULT).max(0.0);
@@ -480,6 +517,7 @@ pub(crate) fn parse(
             ai_duration: sta_core::seconds_to_ticks(
                 ord.num("AIeffectTime").unwrap_or(10.0).max(0.0),
             ),
+            drift: nanite_drift(&mut ord),
         },
         ("areacannon", Some("insanity")) if !a1 => StockSpecial::Insanity,
         ("cannon", Some("ionstorm_tp")) => StockSpecial::Field {

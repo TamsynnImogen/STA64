@@ -20,6 +20,7 @@ sources:
   - crates/sta_content/src/profile.rs
   - crates/sta_sim/src/spawn.rs
   - crates/sta_content/src/stock_special.rs
+  - crates/sta64/src/ui/hud/stock/drift.rs
   - crates/sta_content/src/def.rs
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/combat/weapons.rs
@@ -225,6 +226,38 @@ color = 1.0 0.6 0.2
 - **Nebula creator** (`nebcreator` ordnance, Armada II family). The cloud grows
   to `maxSize` over `growTime` seconds, holds for `stableTime` and shrinks over
   `shrinkTime`. The casting ship's engines are off while the cloud grows.
+
+### Nanites: the scrambled HUD
+
+A `nanitesordnance` hit on a computer player stops its orders for
+`AIeffectTime` seconds. A hit on a human player scrambles that player's own
+HUD for the ordnance's `specialValue` seconds; nobody else's screen changes,
+and a second hit does nothing while one is running. In the Armada II family
+(`sta2classic`, `fo3`, `fleetops4`, `fo4`) the HUD panels drift:
+
+- `movementSpeed` (whole pixels per step): each panel's speed per axis is
+  drawn between minus and plus half of it. Use an even number: an odd one
+  leaves more panels standing still. On the first draw every panel moves up
+  or stays put, as in the original.
+- `minTime`, `maxTime` (seconds): how long a panel keeps a direction before it
+  draws a new one.
+- `startReturnTime` (seconds): this long before the end, the panels glide
+  back to their places.
+
+Panels bounce off the window edges and off each other, and their buttons keep
+working. Under `sta1classic` the command buttons trade places instead; the
+four keys are read there but do nothing yet.
+
+```ini
+// my_nanites.odf (invented values)
+classLabel = "nanitesordnance"
+specialValue = 12
+AIeffectTime = 8
+movementSpeed = 6
+minTime = 1
+maxTime = 3
+startReturnTime = 1.5
+```
 
 ### Freighters and resource keys per game
 

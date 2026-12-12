@@ -4,3 +4,8 @@ key = "movementSpeed"
 engine = "A2"
 kind = "float"
 purpose = "Speed at which scrambled interface panels move"
+
+[support]
+status = "yes"
+note = "Nanite ordnance, Armada II family: the hit player's HUD panels drift at a speed per axis drawn from zero to this many whole pixels per step minus half of it (the first vertical draw subtracts all of it, so panels start upward or still); a fraction is cut off. Armada I reads the key too; what it does with it there is not traced, so its HUD keeps the command buttons trading places. Whether a step is a simulation tick or a drawn frame is a bench question (#1772)."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
