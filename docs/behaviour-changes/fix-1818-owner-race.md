@@ -1,4 +1,4 @@
-# PR #TBD: Check product race restrictions when building
+# PR #1832: Check product race restrictions when building
 
 Evidence grade: read from the executables and hooks, static (#1818). Original runtime not measured.
 
