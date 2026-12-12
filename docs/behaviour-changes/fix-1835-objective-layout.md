@@ -1,4 +1,4 @@
-# PR #TBD: Stable spacing and marks in briefing redraws
+# PR #1850: Stable spacing and marks in briefing redraws
 
 Evidence grade: STA64 regression tests and prior layout behaviour (#1835). No claim about original rendering on a modified game.
 
