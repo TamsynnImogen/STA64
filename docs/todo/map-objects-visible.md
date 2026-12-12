@@ -12,5 +12,4 @@
 - [ ] Quantum singularity mechanism: the original stuffs the ship into a self-partnered team-0 wormhole and it comes out of it; STA64 spawns it neutral beside the gate. The original's spot test is the wormhole class's own placement test, STA64's a body clearance (#1785).
 - [ ] Nebula `lifeTimer` above 0 on map-placed nebulae (every profile; dormant in shipped data): the nebula should be removed when it runs out; STA64's map nebulae are regions, not units (#1785).
 - [ ] Nebula flux: the original counts nebula kinds by its class layers (at most 13); STA64 counts every kind at the cell. Only a map with more than 13 nebula classes differs (dormant).
-- [ ] Replay format 31 assumes #1811 takes 30: whichever of the two merges later re-checks the number.
 - [ ] Nebula damage below 0 (`damageVariance` above `damageValue`; dormant in shipped data): STA64 floors the tick's hit at 0, the originals pass the negative sum on; trace what their damage routine does with it (#1785).
