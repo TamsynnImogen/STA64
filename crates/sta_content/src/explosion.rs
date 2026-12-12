@@ -289,7 +289,7 @@ impl ExplosionTable {
             let mut r = Reader { odf: &odf, file: &file, warnings };
             let def = ExplosionDef {
                 class: odf.class_label().unwrap_or("").trim().to_ascii_lowercase(),
-                sound: r.text("explSound"),
+                sound: explosion_sound(&odf, profile),
                 model: r.text("dbName"),
                 length: nonneg(&mut r, "length"),
                 shockwave: r.text("shockwave"),
@@ -315,7 +315,7 @@ impl ExplosionTable {
                         radius_factor: nonneg(&mut r, "radiusFactor"),
                         fade_factor: nonneg(&mut r, "fadeFactor"),
                         rate: nonneg(&mut r, "rate"),
-                        sound: r.text("explSound"),
+                        sound: explosion_sound(&odf, profile),
                         name: wave.clone(),
                     };
                     table.shockwaves.insert(wave, def);
@@ -325,6 +325,13 @@ impl ExplosionTable {
         }
         table
     }
+}
+
+/// The legacy lookup keeps the first 15 characters including the extension (Armada I and II
+/// static, Fleet Operations derived). Keep a whole character when the decoded name is UTF-8.
+pub(crate) fn explosion_sound(odf: &sta_odf::Odf, profile: Profile) -> Option<String> {
+    let name = odf.str("explSound").map(str::trim).filter(|s| !s.is_empty())?;
+    Some(if profile == Profile::Native { name.to_owned() } else { name.chars().take(15).collect() })
 }
 
 /// A non-negative number, `None` when the key is absent or not a number (the latter warns).
@@ -465,6 +472,36 @@ mod tests {
         assert_eq!((c.max_chunks, c.size_factor, c.lifetime_average, c.max_velocity, c.density), (Some(100), Some(fx(0.25)), Some(fx(2.0)), Some(fx(50.0)), Some(fx(0.5))));
         assert_eq!((c.lifetime_deviation, c.max_angular_velocity, c.max_lifetime), (None, None, None));
         assert_eq!(ChunkCfg::from_cfg("ART_CFG.h", &CfgH::parse(""), &mut Vec::new()), ChunkCfg::default());
+    }
+
+    #[test]
+    fn explosion_sound_limit_applies_to_inherited_fireballs_and_rings_in_legacy_profiles() {
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+            for (name, prefix) in [
+                ("0123456789.wav", "0123456789.wav"),
+                ("01234567890.wav", "01234567890.wav"),
+                ("012345678901.wav", "012345678901.wa"),
+                ("01234567890123éx", "01234567890123é"),
+            ] {
+                let files = [
+                    ("ship", "classLabel = \"craft\"\nunitName = \"Ship\"\nfireball = \"burst\"\n".to_owned()),
+                    ("base", format!("explSound = \"{name}\"\n")),
+                    ("burst", "#include \"base.odf\"\nclassLabel = \"fireballexplode\"\nshockwave = \"ring\"\n".to_owned()),
+                    ("ring", format!("classLabel = \"shockwavexplode\"\nexplSound = \"{name}\"\n")),
+                ];
+                let (db, _) = crate::odf::load_with(profile, &crate::Overrides::default(), &["ship".into()], &mut |file, version| {
+                    if version != 0 {
+                        return None;
+                    }
+                    files.iter().find(|(key, _)| *key == file.trim_end_matches(".odf")).map(|(_, body)| body.clone())
+                }).unwrap();
+                let ship = db.unit(db.key("ship").unwrap()).unwrap();
+                let want = Some(if profile == Profile::Native { name } else { prefix });
+                assert_eq!(ship.sounds.explode.as_deref(), want, "{profile:?} unit");
+                assert_eq!(db.explosion_of(ship).unwrap().sound.as_deref(), want, "{profile:?} explosion");
+                assert_eq!(db.explosions().shockwave("ring").unwrap().sound.as_deref(), want, "{profile:?} ring");
+            }
+        }
     }
 
     fn loaded(length: &str) -> crate::ContentDb {

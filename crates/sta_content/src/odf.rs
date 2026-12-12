@@ -559,7 +559,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         if let Some(f) = def.fx.explosion.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
             let target = stem(f);
             match resolve_for_profile(&target, profile, loader) {
-                Ok(e) => def.sounds.explode = e.str("explSound").map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()),
+                Ok(e) => def.sounds.explode = crate::explosion::explosion_sound(&e, profile),
                 // The engine's default is not the data's choice: an install or mod without it has no death explosion.
                 Err(_) if default_fireball => {}
                 // Native content can name an explosion effect directly.
