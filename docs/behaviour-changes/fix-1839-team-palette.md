@@ -1,4 +1,4 @@
-# PR #TBD: Diagnose numbered seats under the stock Armada II profile
+# PR #1884: Diagnose numbered seats under the stock Armada II profile
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
