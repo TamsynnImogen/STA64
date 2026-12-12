@@ -1,4 +1,4 @@
-# PR #0000: Minimap footprints use the engine's shield-ellipsoid radius
+# PR #1812: Minimap footprints use the engine's shield-ellipsoid radius
 
 Evidence grade: read from the executable, static (Armada II; the routines are unchanged in the Fleet
 Operations 3.x and 4 engines and in Roots, and no hook touches them); a bench check of stock Armada II at
