@@ -1,4 +1,4 @@
-# PR #TBD: Compare formation and targeting rules in the content digest
+# PR #1829: Compare formation and targeting rules in the content digest
 
 Evidence grade: read from STA64 simulation consumers. Legacy key support follows the per-key grades.
 
