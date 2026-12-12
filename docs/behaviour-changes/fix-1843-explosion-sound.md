@@ -1,4 +1,4 @@
-# PR #TBD: Limit legacy explosion sound lookups
+# PR #1880: Limit legacy explosion sound lookups
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
