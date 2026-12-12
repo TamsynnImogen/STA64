@@ -1,4 +1,4 @@
-# PR #0: Roots HUD text follows Roots' own font rule
+# PR #1876: Roots HUD text follows Roots' own font rule
 
 Evidence grade: read from the executable, static (not seen on screen).
 
