@@ -19,13 +19,14 @@
 //! - From `startReturnTime` seconds before the end, each panel glides back in a straight line at the
 //!   speed that brings it home when the effect ends.
 //!
-//! STA64's own choices: a step is one simulation tick (whether the original steps per tick or per
-//! frame is a bench question, #1772); the random draws come from a client generator, not the
-//! simulation's, so nothing here touches determinism; the panels are the GUI cfg's visible
-//! `<name>PanelArea` panels (the info panel at the size it had when the scramble started), the
-//! command palette and the minimap (which of its interfaces the original counts as movable is not
-//! traced); panels snap home when the effect ends. Armada I keeps its own rule (the control grid's
-//! buttons trade places, [`crate::ui::hud::model::scramble_buttons`]) until its consumer is traced.
+//! The random draws come from a client generator, not the simulation's, so nothing here touches
+//! determinism. INTERIM (STA64's own choices, each with a line in the PR's TODO file): a step is one
+//! simulation tick (whether the original steps per tick or per frame is a bench question, #1772);
+//! the panels are the GUI cfg's visible `<name>PanelArea` panels (the info panel at the size it had
+//! when the scramble started), the command palette and the minimap (which of its interfaces the
+//! original counts as movable is not traced); panels move in window pixels and snap home when the
+//! effect ends. Armada I keeps its own rule (the control grid's buttons trade places,
+//! [`crate::ui::hud::model::scramble_buttons`]) until its consumer is traced.
 
 use std::collections::HashMap;
 
@@ -204,6 +205,8 @@ impl Drift {
                 // pixel of step: the smaller one is the axis the panel crossed into the other last.
                 let depth_x = if v.x > 0.0 { at.right - other.left } else { other.right - at.left };
                 let depth_y = if v.y > 0.0 { at.bottom - other.top } else { other.bottom - at.top };
+                // A speed under one whole pixel (an odd movementSpeed) divides by one: STA64's guard;
+                // the original divides by zero there (read from the executable, static).
                 let per_x = depth_x as f32 / sx.abs().max(1) as f32;
                 let per_y = depth_y as f32 / sy.abs().max(1) as f32;
                 if per_x == per_y {
@@ -271,7 +274,9 @@ struct Run {
     drift: Drift,
 }
 
-/// The home rectangles of the panels that drift, on this layout and selection.
+/// The home rectangles of the panels that drift, on this layout and selection. INTERIM: the cfg's
+/// visible panels, the command palette and the minimap; which interfaces the original counts as
+/// movable is not traced (#1772).
 pub(super) fn panel_homes(layout: &StockLayout, feed: &HudFeed) -> Vec<R> {
     let variant = layout.info_variant(&model::info(feed));
     let mut homes: Vec<R> = layout
@@ -354,6 +359,7 @@ pub(in crate::ui::hud) fn update(
 ) {
     let scramble = local_scramble(&feed, super::a1::is_a1(profile.as_deref()));
     let (Some(layout), Some((until, weapon))) = (stock.layout.as_ref(), scramble) else {
+        // INTERIM: the panels snap home when the effect ends (the original's clean-up is not decoded).
         state.run = None;
         clear(&mut state, &mut transforms);
         return;
@@ -368,6 +374,8 @@ pub(in crate::ui::hud) fn update(
     }
     let screen = IVec2::new(layout.screen.x.round() as i32, layout.screen.y.round() as i32);
     let run = state.run.as_mut().expect("started above");
+    // INTERIM: one step per simulation tick, in window pixels (per tick or per frame is a bench
+    // question, #1772).
     let dt = 1.0 / TICK_HZ as f32;
     // A long hitch steps at most two seconds' worth.
     let steps = tick.saturating_sub(run.last_tick).min(2 * u64::from(TICK_HZ));

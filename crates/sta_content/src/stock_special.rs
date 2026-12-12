@@ -332,9 +332,6 @@ const WAVE_FORCE_DEFAULT: f64 = 50.0;
 const WAVE_ARC_DEFAULT: f64 = 90.0;
 const WAVE_DISABLE_SECONDS_DEFAULT: f64 = 10.0;
 
-/// The repulsion wave from its explosion ODF ([`REPULSION_WAVE_EXPLOSION`]): craft inside
-/// `waveArc` are pushed away at `repulsionForce` and their engines stay off for `disableTime`.
-/// `None` (no such ODF) leaves the explosion class's defaults.
 /// The nanite HUD scramble's keys, with the class defaults where absent. The speed is an integer key
 /// (a fraction is cut off); negative values count as zero (STA64's guard: the original's random draw
 /// is not defined for them, not measured).
@@ -349,6 +346,9 @@ fn nanite_drift(ord: &mut Reader<'_>) -> NaniteDrift {
     }
 }
 
+/// The repulsion wave from its explosion ODF ([`REPULSION_WAVE_EXPLOSION`]): craft inside
+/// `waveArc` are pushed away at `repulsionForce` and their engines stay off for `disableTime`.
+/// `None` (no such ODF) leaves the explosion class's defaults.
 pub(crate) fn repulsion_wave(mut wave: Option<&mut Reader<'_>>) -> (StockSpecial, Tick) {
     let mut num = |key, default: f64| wave.as_deref_mut().and_then(|r| r.num(key)).unwrap_or(default);
     let force = num("repulsionForce", WAVE_FORCE_DEFAULT).max(0.0);
