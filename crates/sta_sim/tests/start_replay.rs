@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use sta_content::{ContentDb, MapDef, OdfIndex, Races};
 use sta_core::{PlayerId, TeamId};
-use sta_sim::command::{Command, CommandKind, Order};
+use sta_sim::command::{Command, CommandKind, Edit, Order};
 use sta_sim::replay::{Recorder, Replay, ReplayError, StartRec};
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::{Sim, WorldSource};
@@ -63,30 +63,53 @@ fn installed_race_starts_record_and_replay_to_equal_digests() {
     let at_start = recorder.sim().view().units.len();
     assert!(at_start > 0, "the races' start forces were placed");
     for t in 0..90u32 {
-        // Every 30 ticks seat 0 orders its craft to move, so the log has commands.
+        if t % 30 != 0 {
+            recorder.step(&[]);
+            continue;
+        }
         let mine: Vec<_> = recorder.sim().view().units.iter()
-            .filter(|u| u.owner == PlayerId(0) && u.flags.contains(sta_sim::view::UnitFlags::SELECTABLE) && u.speed >= sta_core::Fixed::ZERO)
+            .filter(|u| u.owner == PlayerId(0)
+                && u.flags.contains(sta_sim::view::UnitFlags::SELECTABLE)
+                && db.unit(u.def).is_some_and(sta_sim::world::EntityKind::orderable_def))
             .map(|u| (u.id, u.pos)).collect();
-        let cmds: Vec<Command> = if t % 30 == 0 && !mine.is_empty() {
-            let to = mine[0].1;
-            vec![Command { player: PlayerId(0), seq: t, kind: CommandKind::Order(Order::Move {
+        if let Some(&(_, to)) = mine.first() {
+            let kind = CommandKind::Order(Order::Move {
                 units: mine.iter().map(|m| m.0).collect(),
-                to: sta_core::Vec3 { x: to.x + sta_core::Fixed::from_int(400), y: to.y, z: to.z },
+                to: sta_core::Vec3 { x: to.x + sta_core::Fixed::from_int(400), ..to },
                 queue: false,
                 mode: None,
-            }) }]
+            });
+            recorder.step(&[Command { player: PlayerId(0), seq: t, kind }]);
+        } else if t == 0 {
+            // Some starts supply only hidden helpers. Keep the authored loadout
+            // and record a bench spawn so later ticks exercise a real order.
+            let craft = db.units().find(|d| !d.hidden && !d.fleet_policy.ignore_interface
+                && d.resource.is_none() && sta_sim::world::EntityKind::orderable_def(d))
+                .expect("a selectable craft in the installed content");
+            let start = setup.map.start_for(0).unwrap();
+            let kind = CommandKind::Edit(Edit::Spawn {
+                odf: craft.key,
+                player: PlayerId(0),
+                pos: start.pos,
+                heading: start.heading,
+            });
+            recorder.step(&[Command { player: PlayerId::BENCH, seq: t, kind }]);
         } else {
-            vec![]
-        };
-        recorder.step(&cmds);
+            recorder.step(&[]);
+        }
     }
+    let recorded = recorder.sim().view();
     let digest = recorder.sim().digest();
     let replay = Replay::decode(&recorder.finish().encode()).unwrap();
     assert!(matches!(replay.starts, StartRec::Races { .. }));
-    assert!(!replay.commands.is_empty());
+    assert!(replay.commands.iter().any(|entry| {
+        matches!(entry.command.kind, CommandKind::Order(Order::Move { .. }))
+    }), "the replay must exercise a movement order");
     assert_ne!(replay.digests[0].1, Sim::from_setup(&setup).digest());
     assert_eq!(replay.play(db.clone()).unwrap_err(), ReplayError::StartsNeedRaces);
     let sim = replay.play_with_starts(db, &races).unwrap();
     assert_eq!(sim.digest(), digest);
-    assert!(sim.view().units.len() >= at_start);
+    // Start helpers may expire. Compare the exact recorded state instead
+    // of assuming a non-decreasing body count.
+    assert_eq!(sim.view(), recorded);
 }
