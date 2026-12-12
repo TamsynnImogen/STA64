@@ -4,6 +4,7 @@ description: Change global tuning in RTS_CFG.h and art settings in ART_CFG.h, wi
 status: partial
 sources:
   - crates/sta_content/src/rules.rs
+  - crates/sta_content/src/race.rs
   - crates/sta_sim/src/spawn.rs
   - crates/sta_content/src/layered.rs
   - crates/sta_assets/src/cfg_h.rs
@@ -67,9 +68,10 @@ value.
 
 ## Reference
 
-Keys STA64 reads from the rules header, by group. This list was taken from the
-reader; the authoritative list for your install is `--cfg-unread`, which names
-everything not on it.
+These groups come from the rules header reader. The `--cfg-unread` report
+lists entries outside that reader. The compatibility race loader reads
+the three starting grants separately, so they can appear in this report
+even when a compatibility mod uses them.
 
 | Group | Keys |
 |---|---|
@@ -81,12 +83,27 @@ everything not on it.
 | Craft autonomy | `CRAFT_DEFAULT_MOVEMENT_AUTONOMY`, `CRAFT_DEFAULT_SPECIALWEAPON_AUTONOMY` |
 | Transporters | `TRANSPORTER_RANGE`, `TRANSPORTER_DELAY`, `TRANSPORTER_ACTION_DELAY`, `TRANSPORTER_MAX` |
 | Combat and repair | `SHIELD_DAMAGE_PROTECTION`, `REPAIR_SHIP_DISTANCE`, `HARD_AI_COST_HANDICAP`, `HARD_AI_SPEED_HANDICAP`, `DECONSTRUCT_PERCENT_TIME`, `cfgFACING_WEIGHT`, `cfgFACING_CONSTANT` |
-| Economy | `cfgFREIGHTERS_PER_NEBULA`, `cfgBIOMATTER_RECYCLE_FRACTION`, `upgradePodMaximumTier` |
+| Economy | `cfgFREIGHTERS_PER_NEBULA`, `cfgBIOMATTER_RECYCLE_FRACTION` |
+| A2FOExtensions | `upgradePodMaximumTier`, `firearc` |
 | Planets | `cfgPOP_SPARSE`, `cfgPOP_LIGHT`, `cfgPOP_MEDIUM`, `cfgPOP_HEAVY`, `cfgPLANET_CIVILIAN_RATE_MODIFIER` |
 | Armada I combat space | `ANCHOR_PURSUIT_POINT_ANGLE`, `ANCHOR_RADIUS`, `SHIP_COMBAT_FLOOR`, `SHIP_COMBAT_CEILING` |
 | Shots (render only, not in the digest) | `BEAM_MISS_LIFETIME`, `NORMAL_WEAPON_TEAM_COLOR` |
 
 {/* TODO: generate this table from rules::TYPED_CFG_KEYS (the list above was copied by hand). */}
+
+STA64 supports these A2FOExtensions settings in `RTS_CFG.h` independently
+of the original game profiles' built-in rules.
+
+- In an Armada I compatibility mod on a later host, `SHOWMETHEMONEY_CREW`,
+  `SHOWMETHEMONEY_DILITHIUM` and `SHOWMETHEMONEY_METAL` supply missing race
+  starting amounts. Normal takes the grant. Lots takes one and a half times
+  the grant, rounded half up. Each mode checks its own race key first, so an
+  authored zero wins. Stock Armada I does not use this fallback.
+- `upgradePodMaximumTier` caps ship-system upgrade tiers. Use an integer
+  from 3 through 16. The extension default is 6.
+- `firearc` enables custom weapon arcs by default. Set it to 0 to disable
+  them or 1 to enable them. The weapon ODF's `fireArc` angle is a separate
+  setting.
 
 Under the Fleet Operations 4.0 and Roots profiles a craft's own ODF can override
 the special-weapon default: `defaultSpecialWeaponAutonomy = 0`, `1` or `2` sets

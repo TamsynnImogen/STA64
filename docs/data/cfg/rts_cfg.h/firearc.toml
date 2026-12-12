@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "firearc"
+status = "yes"
+note = "A2FOExtensions switch for custom weapon arcs. STA64 accepts 0 to disable or 1 to enable, enabled by default. This is separate from the weapon ODF angle."
