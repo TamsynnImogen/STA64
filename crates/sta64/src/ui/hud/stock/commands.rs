@@ -21,10 +21,11 @@ pub struct NativeCommands {
     /// own (a special weapon's). Read from data (the key); which file it is and that the engine tints a lit special
     /// with it is read from the executable, static, and measured (a lit special is blue).
     pub button_active: Option<Color>,
-    /// The hover and pressed tints of the panel group's buttons in the Armada II look: the shared button ODF's
-    /// `colorMouseOver` and `colorPressed` divided per channel by its `colorNormal`. Read from data (the keys);
-    /// that the engine tints those buttons by these ratios is read from the executable, static. `None` when the
-    /// install's button ODF lacks a usable trio (the group's buttons then take the generic tint).
+    /// The normal, hover and pressed tints of the panel group's buttons in the Armada II look: the shared button
+    /// ODF's `colorNormal`, `colorMouseOver` and `colorPressed`, each multiplying the art in its state. Read from
+    /// data (the keys); normal and hover are measured (bench, stock Armada II). The pressed colour is applied the
+    /// same way, not measured (INTERIM). `None` when the install's button ODF lacks one of the three (the group's
+    /// buttons then take the generic tint).
     pub button_tint: Option<DisplayTint>,
     /// The install's command hotkey table (`commandHotkeys` of the command list), in file order; `None` when no
     /// command list was loaded or the profile reads no such table (Armada I), so the HUD's own key list applies.
@@ -153,16 +154,13 @@ pub(crate) fn colour(odf: &Odf, key: &str) -> Option<Color> {
     ))
 }
 
-/// `colorMouseOver / colorNormal` and `colorPressed / colorNormal` per channel; `None` unless all three are set
-/// and the normal colour has no zero channel.
+/// `colorNormal`, `colorMouseOver` and `colorPressed` as per-channel factors; `None` unless all three are set.
 fn button_tint(odf: &Odf) -> Option<DisplayTint> {
-    let normal = colour(odf, "colorNormal")?.to_srgba();
-    let ratio = |key: &str| {
+    let factors = |key: &str| {
         let c = colour(odf, key)?.to_srgba();
-        (normal.red > 0.0 && normal.green > 0.0 && normal.blue > 0.0)
-            .then_some([c.red / normal.red, c.green / normal.green, c.blue / normal.blue])
+        Some([c.red, c.green, c.blue])
     };
-    Some(DisplayTint { hovered: ratio("colorMouseOver")?, pressed: ratio("colorPressed")? })
+    Some(DisplayTint { normal: factors("colorNormal")?, hovered: factors("colorMouseOver")?, pressed: factors("colorPressed")? })
 }
 
 /// An ODF by name through the install's index, layered as [`NativeCommands::load`] always did (stock Armada II
@@ -412,21 +410,19 @@ mod tests {
     }
 
     #[test]
-    fn the_shared_button_odf_gives_the_panel_groups_tint_as_ratios_of_its_colours() {
+    fn the_shared_button_odf_gives_the_panel_groups_tint_as_its_own_colours() {
         let install = Install::new("button_tint");
         install.file(
             "Data/odf/other/button.odf",
             "colorNormal = 0.5 0.25 0.2\ncolorMouseOver = 0.75 0.125 0.4\ncolorPressed = 1.0 0.5 0.2\n",
         );
         let tint = NativeCommands::load(&install.mount(None)).button_tint.unwrap();
-        assert_eq!(tint.hovered, [1.5, 0.5, 2.0]);
-        assert_eq!(tint.pressed, [2.0, 2.0, 1.0]);
+        assert_eq!(tint.normal, [0.5, 0.25, 0.2]);
+        assert_eq!(tint.hovered, [0.75, 0.125, 0.4]);
+        assert_eq!(tint.pressed, [1.0, 0.5, 0.2]);
         let partial = Install::new("button_tint_partial");
         partial.file("Data/odf/other/button.odf", "colorNormal = 0.5 0.5 0.5\ncolorPressed = 1 1 1\n");
         assert_eq!(NativeCommands::load(&partial.mount(None)).button_tint, None);
-        let zero = Install::new("button_tint_zero");
-        zero.file("Data/odf/other/button.odf", "colorNormal = 0 0.5 0.5\ncolorMouseOver = 1 1 1\ncolorPressed = 1 1 1\n");
-        assert_eq!(NativeCommands::load(&zero.mount(None)).button_tint, None);
     }
 
     #[test]

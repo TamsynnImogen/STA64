@@ -7,3 +7,5 @@ purpose = "Colour of buttons when available"
 
 [support]
 status = "yes"
+note = "Applied to the panel group buttons' face in the Armada II look as the factor of the normal state (art times the colour, in display values), with the bench-measured limit that only the stock Armada II look is verified."
+verified = { A2 = "bench" }

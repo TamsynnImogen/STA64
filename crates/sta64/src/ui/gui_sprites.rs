@@ -74,12 +74,13 @@ impl Default for GuiButtonColors {
     }
 }
 
-/// Opt-in per button: while hovered or pressed the picture is replaced by a copy multiplied per channel in
-/// display (sRGB-encoded) values and clamped at white, drawn with a white tint, instead of the generic tint
-/// (which multiplies in linear light). Factors are for hover and pressed. Other states and buttons without
-/// this component are untouched.
+/// Opt-in per button: while normal, hovered or pressed the picture is replaced by a copy multiplied per channel
+/// in display (sRGB-encoded) values and clamped at white, drawn with a white tint, instead of the generic tint
+/// (which multiplies in linear light). The factors are the button ODF's colours of those states. Other states
+/// (disabled, an armed command) and buttons without this component are untouched.
 #[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct DisplayTint {
+    pub normal: [f32; 3],
     pub hovered: [f32; 3],
     pub pressed: [f32; 3],
 }
@@ -496,6 +497,7 @@ pub fn paint(
         // A display-space tint draws a pre-multiplied copy with a white tint; where that copy cannot be
         // built, the plain picture keeps the generic tint.
         let factors = display_tint.and_then(|t| match state {
+            WidgetState::Normal if !active.is_some_and(|a| a.0) => Some(t.normal),
             WidgetState::Hovered => Some(t.hovered),
             WidgetState::Pressed => Some(t.pressed),
             _ => None,
@@ -656,7 +658,7 @@ mod tests {
             .insert_resource(GuiSkin { table: None, ..default() })
             .insert_resource(Mounted(vfs))
             .add_systems(Update, paint);
-        let tint = DisplayTint { hovered: [1.25, 0.5, 0.8], pressed: [1.5, 1.0, 0.5] };
+        let tint = DisplayTint { normal: [0.5, 0.75, 1.0], hovered: [1.25, 0.5, 0.8], pressed: [1.5, 1.0, 0.5] };
         let spawn = |app: &mut App, with: bool| {
             let mut e = app.world_mut().spawn((UiButton, WidgetState::Normal, GuiButton { names: vec!["face".into()], keep_label: false }, Node::default(), BackgroundColor(Color::WHITE)));
             if with {
@@ -670,7 +672,8 @@ mod tests {
             (app.world().resource::<Assets<Image>>().get(&node.image).unwrap().data.as_ref().unwrap()[..3].to_vec(), node.color)
         };
         app.update();
-        assert_eq!(pixel(&app, tinted), (vec![150, 100, 40], Color::WHITE), "normal: the plain picture");
+        assert_eq!(pixel(&app, tinted), (vec![75, 75, 40], Color::WHITE), "normal: multiplied by its colour");
+        assert_eq!(pixel(&app, plain).0, vec![150, 100, 40], "normal: a button without the component keeps the picture");
         for (state, expect) in [(WidgetState::Hovered, [188, 50, 32]), (WidgetState::Pressed, [225, 100, 20])] {
             *app.world_mut().get_mut::<WidgetState>(tinted).unwrap() = state;
             *app.world_mut().get_mut::<WidgetState>(plain).unwrap() = state;
