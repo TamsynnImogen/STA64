@@ -7,4 +7,7 @@
 ## Follow-ups
 
 - [ ] Confinement detour fallback (`contact`, the "leg only skims the blocker" test) still uses the box's bounding circle for its centre and ring; only the leg test and the aim points moved to the box. Move them if a confined craft is seen holding beside a box.
-- [ ] A craft that reaches its goal at speed after a long curve can circle it at minimum speed for a while (arrival kinematics, seen in the new far-leg test); not caused by steering, not investigated.
+- [ ] Native flight model only: a craft that reaches its goal slightly off its nose after a long curve can circle it for ever at its minimum speed (the alignment floor keeps it outside the arrival distance). Seen with the box layout of the #1865 tests under the Native profile, which never has station rotation in play; the Armada II family model arrives. Kinematics, not steering.
+- [ ] Of several boxes on a leg, steering goes round the one whose centre projects nearest along the leg, not the one the leg enters first; a long box lying along the leg can be passed over for a shorter one behind it. Rank by entry distance if a craft is seen picking the far box.
+- [ ] A box corner aim point can lie inside a neighbouring box or outside the map when two boxes nearly touch or a box sits at the border; outside confinement nothing checks it, and separation alone keeps the craft out. The route planner normally routes such cases first.
+- [ ] Box-shaped asteroid field regions (only the fake content makes them today) are steered round by the same box test in every profile, not only with station rotation; the behaviour record names station boxes only.

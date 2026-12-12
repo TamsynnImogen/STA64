@@ -540,15 +540,19 @@ pub(crate) fn constrain_position(
 }
 
 /// Whether the leg `p` to `t` (unit direction `dir`) crosses the box grown
-/// by `grow` on every side. Touching does not count. A leg that starts inside
-/// the grown box and ends outside it is leaving, not blocked. Separating-axis
-/// test, division free so distant boxes cannot overflow.
+/// by `grow` on every side. Touching does not count. A craft already closer
+/// to the box than `grow` (one resting against it after a push) is tested
+/// against the box grown only to its own distance: a leg away from the box or
+/// along its face is free, one through the box is still blocked. A craft
+/// inside the box itself is left to separation. Separating-axis test, division
+/// free so distant boxes cannot overflow.
 fn leg_hits_box(p: Vec3, t: Vec3, dir: (Fixed, Fixed), min: Vec3, max: Vec3, grow: Fixed) -> bool {
-    let (lo_x, hi_x, lo_z, hi_z) = (min.x - grow, max.x + grow, min.z - grow, max.z + grow);
-    let inside = |q: Vec3| q.x > lo_x && q.x < hi_x && q.z > lo_z && q.z < hi_z;
-    if inside(p) {
-        return inside(t);
+    let distance = (min.x - p.x).max(p.x - max.x).max(min.z - p.z).max(p.z - max.z);
+    if distance <= Fixed::ZERO {
+        return false;
     }
+    let grow = grow.min(distance);
+    let (lo_x, hi_x, lo_z, hi_z) = (min.x - grow, max.x + grow, min.z - grow, max.z + grow);
     if p.x.max(t.x) <= lo_x || p.x.min(t.x) >= hi_x || p.z.max(t.z) <= lo_z || p.z.min(t.z) >= hi_z {
         return false;
     }

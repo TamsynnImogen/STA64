@@ -502,10 +502,23 @@ fn a_move_through_a_planet_never_enters_it_at_impulse_and_warp() {
 // With station rotation on, a station is a box obstacle (#1655). Leg steering
 // used to go round the box's bounding circle: two long boxes with a wide gap
 // but overlapping circles trapped a craft between them in an endless loop
-// (#1865). Invented layout: two 1200 x 120 boxes, 480 apart.
+// (#1865). Invented layout: two 1200 x 120 boxes, 480 apart, under the Fo4
+// profile (station rotation and the Armada II family flight model, as in play).
 
 fn box_content() -> Arc<ContentDb> {
-    let base = content_with(|u| {
+    let fake = sta_content::fake::db();
+    let profile = sta_content::Profile::Fo4;
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in fake.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in fake.units() {
+        let mut u = u.clone();
+        u.radius = Fixed::from_int(match u.odf.as_str() {
+            "fx_cruiser" => 100,
+            "fx_station" => 200,
+            _ => 0,
+        });
         if u.odf == "fx_station" {
             u.scale = Fixed::ONE;
             u.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
@@ -513,8 +526,11 @@ fn box_content() -> Arc<ContentDb> {
                 max: Vec3::from_f32([600.0, 50.0, 60.0]),
             });
         }
-    });
-    Arc::new(base.as_ref().clone().with_rules(base.rules().clone().with_a2fo_station_rotation(true)))
+        b = b.unit(u);
+    }
+    let base = b.build().unwrap();
+    let rules = base.rules().clone().with_a2fo_station_rotation(true);
+    Arc::new(base.with_rules(rules))
 }
 
 fn box_pair() -> Sim {
@@ -534,8 +550,8 @@ fn a_ship_between_two_station_boxes_with_overlapping_circles_crosses_the_gap() {
     for _ in 0..600 {
         sim.step(&[]);
     }
-    let at = sim.unit(ship).unwrap().pos;
-    assert!(gap(at, v(900, 0)) < 10.0, "ended at {at:?}");
+    let u = sim.unit(ship).unwrap();
+    assert!(u.target.is_none() && gap(u.pos, v(900, 0)) < 25.0, "ended at {:?}, target {:?}", u.pos, u.target);
 }
 
 #[test]
@@ -551,8 +567,21 @@ fn a_leg_that_truly_crosses_a_station_box_goes_round_it() {
             assert!(!inside, "inside a box at {p:?}");
         }
     }
-    let at = sim.unit(ship).unwrap().pos;
-    // It may still be circling its goal at minimum speed after the long curve
-    // (arrival kinematics, not steering); it is past the boxes either way.
-    assert!(gap(at, v(0, 1000)) < 120.0, "ended at {at:?}");
+    let u = sim.unit(ship).unwrap();
+    assert!(u.target.is_none() && gap(u.pos, v(0, 1000)) < 25.0, "ended at {:?}, target {:?}", u.pos, u.target);
+}
+
+#[test]
+fn a_craft_resting_against_a_box_is_still_blocked_by_a_leg_through_it() {
+    let (min, max) = (Vec3::from_f32([-600.0, -50.0, -60.0]), Vec3::from_f32([600.0, 50.0, 60.0]));
+    let grow = Fixed::from_int(81);
+    // 75 from the south face: inside the grown box, as separation leaves a
+    // craft of radius 75 that was pushed against it.
+    let p = v(0, -135);
+    let north = (Fixed::ZERO, Fixed::ONE);
+    assert!(super::leg_hits_box(p, v(0, 400), north, min, max, grow), "through the box");
+    assert!(!super::leg_hits_box(p, v(0, -600), (Fixed::ZERO, -Fixed::ONE), min, max, grow), "away from it");
+    assert!(!super::leg_hits_box(p, v(900, -135), (Fixed::ONE, Fixed::ZERO), min, max, grow), "along the face");
+    // Inside the box itself: separation moves it out, steering does not hold it.
+    assert!(!super::leg_hits_box(v(0, -30), v(0, 400), north, min, max, grow));
 }
