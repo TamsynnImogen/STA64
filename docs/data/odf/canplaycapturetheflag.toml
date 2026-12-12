@@ -7,6 +7,6 @@ purpose = "Whether the faction is allowed in capture-the-flag multiplayer mode"
 
 [support]
 status = "yes"
-note = "Ignored by stock Armada I. The Armada II compatibility extension retains the key."
+note = "Filters race selection for the corresponding multiplayer map type in Armada II and Fleet Operations. Ignored by stock Armada I. The Armada II compatibility extension retains the key."
 ignored = ["A1"]
 verified = { A1 = "exe" }

@@ -203,3 +203,37 @@ fn sparse_declared_references_are_not_truncated_at_sixty_four() {
     assert!(warnings.is_empty());
     assert_eq!(skirmish_races(&races, &crate::fake::db()), ["last", "first"]);
 }
+
+#[test]
+fn multiplayer_map_types_filter_the_corresponding_races_in_the_armada_two_family() {
+    use crate::{MapDef, MapObjective};
+
+    let files = [
+        ("races", "numberOfRaces=3\nrace0=sun\nrace1=moon\nrace2=star"),
+        ("sun", "name=sun\ncanPlayCollectLatinum=0"),
+        ("moon", "name=moon\ncanPlayCaptureTheFlag=0"),
+        ("star", "name=star\ncanPlayColonizePlanets=0"),
+    ];
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let (races, _) = load(profile, &files);
+        let db = ContentDb::builder().profile(profile).build().unwrap();
+        for (kind, denied) in [
+            (" MP-collect_Latinum ", "sun"),
+            ("mp-ctf", "moon"),
+            ("mp-colonize_planets", "star"),
+            ("mp-defend_planet", "star"),
+            ("mp-regular", ""),
+            ("mp-assault", ""),
+        ] {
+            let map = sta_bzn::Map { mission_type: kind.into(), ..Default::default() };
+            let objective = MapDef::convert_bzn(&map, &db, &mut |_| None).map.objective;
+            let restricted = !matches!(profile, Profile::Sta1Classic | Profile::Native);
+            for race in ["sun", "moon", "star"] {
+                assert_eq!(races.can_play_objective(race, &objective), !restricted || race != denied, "{profile:?} {kind} {race}");
+            }
+            if kind == "mp-assault" {
+                assert_eq!(matches!(objective, MapObjective::Assault { .. }), profile == Profile::Sta2Classic);
+            }
+        }
+    }
+}

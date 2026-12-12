@@ -72,7 +72,7 @@ pub struct MapDef {
     /// The asteroid fields that move along a belt path (#1482), in map order.
     #[serde(default)]
     pub belts: Vec<AsteroidBelt>,
-    /// Win condition authored in stock Armada II multiplayer map metadata.
+    /// Multiplayer objective for race eligibility. Only stock Armada II runs the matching victory rules.
     #[serde(default)]
     pub objective: MapObjective,
 }
@@ -529,7 +529,10 @@ impl MapDef {
         let text = |s: &str| Some(s.trim().to_owned()).filter(|s| !s.is_empty());
         map.label = text(&m.description);
         map.mission = m.scripts.iter().find_map(|s| text(s));
-        if db.profile() == crate::Profile::Sta2Classic {
+        // The hooks share the Armada II race eligibility gate (static, #1793).
+        // Assault has no race gate and also locks teams and starts in stock Armada II.
+        let stock = db.profile() == crate::Profile::Sta2Classic;
+        if stock || db.profile().has_fo_hook() {
             let kind = m.mission_type.trim();
             if kind.eq_ignore_ascii_case("mp-collect_latinum") {
                 let authored = m.latinum_goal.filter(|v| v.is_finite() && *v > 0.0);
@@ -543,7 +546,7 @@ impl MapDef {
                 map.objective = MapObjective::ColonizePlanets;
             } else if kind.eq_ignore_ascii_case("mp-defend_planet") {
                 map.objective = MapObjective::DefendPlanet;
-            } else if kind.eq_ignore_ascii_case("mp-assault") {
+            } else if stock && kind.eq_ignore_ascii_case("mp-assault") {
                 let duration = m.defend_time.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(3600.0);
                 let starts = m.start_locs.iter().skip(1).take(m.start_count.clamp(0, 8) as usize)
                     .enumerate().map(|(slot, start)| AssaultStart {
