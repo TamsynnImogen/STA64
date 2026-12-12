@@ -205,7 +205,7 @@ fn station_evolution_has_a_site_and_stop_cancels_the_cocoon() {
 }
 
 #[test]
-fn stock_station_clearance_is_fixed_and_shared_by_placement_and_solids() {
+fn stock_station_clearance_is_shared_by_placement_and_planning_only() {
     let load = |buffer: i32| {
         let (content, _) = sta_content::odf::load_with(
             sta_content::Profile::Sta2Classic,
@@ -241,7 +241,9 @@ fn stock_station_clearance_is_fixed_and_shared_by_placement_and_solids() {
     assert_eq!(check(180), Ok(()));
     let mut sim = game_with_content(db);
     let id = spawn(&mut sim, "yard", at);
-    let obstacle = sim.obstacles().into_iter().find(|o| o.source == Some(id)).unwrap();
+    let hull = sim.obstacles().into_iter().find(|o| o.source == Some(id)).unwrap();
+    assert!(matches!(hull.solid, crate::spatial::Solid::Sphere { radius, .. } if radius == Fixed::from_int(45)));
+    let obstacle = sim.obstacles_with_planner_bounds(true).into_iter().find(|o| o.source == Some(id)).unwrap();
     let crate::spatial::Solid::Box { min, max } = obstacle.solid else { panic!("expected a box") };
     assert_eq!((min.x, min.z), expected.min);
     assert_eq!((max.x, max.z), expected.max);

@@ -120,6 +120,10 @@ impl Sim {
     }
 
     pub(crate) fn obstacles(&self) -> Vec<Obstacle> {
+        self.obstacles_with_planner_bounds(false)
+    }
+
+    pub(crate) fn obstacles_with_planner_bounds(&self, planning: bool) -> Vec<Obstacle> {
         // A moving asteroid field still pushes units out. The separate planner footprint follows
         // the authored track, so this list only describes the stationary physical obstacles.
         let mut out: Vec<Obstacle> = crate::regions::solids_where(&self.regions, |i| !self.belts.moving(i))
@@ -147,7 +151,14 @@ impl Sim {
                 _ => false,
             };
             if solid {
-                let solid = crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading)
+                // Stock construction clearance is reserved by the planner, not a
+                // larger collision hull. Tows must still approach the starbase.
+                let bounds = if planning || db.rules().a2fo_station_rotation() {
+                    crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading)
+                } else {
+                    None
+                };
+                let solid = bounds
                     .map_or(Solid::Sphere { centre: e.pos, radius }, |site| Solid::Box {
                         min: Vec3 { x: site.min.0, y: e.pos.y - radius, z: site.min.1 },
                         max: Vec3 { x: site.max.0, y: e.pos.y + radius, z: site.max.1 },

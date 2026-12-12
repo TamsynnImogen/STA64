@@ -427,8 +427,9 @@ of its own that STA64 does not implement yet.
 For a stock station with a model box, `footPrintBuffer` adds clearance on
 all four sides. Use `westBuffer`, `southBuffer`, `eastBuffer` and
 `northBuffer` for extra space on individual sides. The box stays aligned
-with the map even if the station faces another direction. Placement, solid
-obstacles and route planning use the same horizontal limits. Setting
+with the map even if the station faces another direction. Placement and route
+planning use the same horizontal limits. Ships can still close to the
+physical hull, for example when towing a flag to a starbase. Setting
 `addToPlanner = 0` removes the obstacle from route planning only.
 
 Roots and the A2FOExtensions rotation option turn the side margins with the

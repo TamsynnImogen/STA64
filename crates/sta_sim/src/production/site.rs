@@ -5,8 +5,9 @@
 //!
 //! STA64 rule: a site is blocked by any other
 //! object under the footprint, own or foreign ships included, and by the
-//! edge of the map; the builder itself is ignored. Footprints are squares
-//! derived from the unit's model ([`UnitDef::launch`](sta_content::UnitDef) `clear`,
+//! edge of the map; the builder itself is ignored. Stations with a usable model box
+//! use its horizontal bounds and margins under the stock Armada II and
+//! rotation rules. The fallback footprint is a square derived from the unit's model ([`UnitDef::launch`](sta_content::UnitDef) `clear`,
 //! the loosest circle round the model), taken at three quarters since a
 //! bounding circle is looser than the hull. Positive-area overlap is refused;
 //! exact edge contact is permitted. This is STA64's declared placement rule,
