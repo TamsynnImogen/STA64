@@ -1,4 +1,4 @@
-# PR #TBD: Respect legacy map classes
+# PR #1853: Respect legacy map classes
 
 Evidence grade: static reader checks (#1793) and synthetic definitions. Original runtime comparison pending.
 
