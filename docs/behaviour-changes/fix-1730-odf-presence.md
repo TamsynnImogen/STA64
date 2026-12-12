@@ -1,4 +1,4 @@
-# PR #TBD: Keep absent ODF keys out of game filters
+# PR #1809: Keep absent ODF keys out of game filters
 
 Evidence grade: measured in STA64's generator with authored rows and the committed scan.
 
