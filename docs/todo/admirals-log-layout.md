@@ -1,4 +1,4 @@
-# Admiral's Log layout from the log ODF (PR #0)
+# Admiral's Log layout from the log ODF (PR #1821)
 
 ## Needs your check
 

@@ -1,4 +1,4 @@
-# PR #0: Admiral's Log window drawn from the log layout ODF in the classic looks
+# PR #1821: Admiral's Log window drawn from the log layout ODF in the classic looks
 
 Evidence grade: read from the executable, static (stock Armada II; the Fleet Operations 3.x and 4.0
 engines and Roots run the same log code, Roots with a larger canvas and four changed drawing
