@@ -1,4 +1,4 @@
-# Transport glow in the Armada II family, ghost team colour factor, race track lists (#NN, part of #1790)
+# Transport glow in the Armada II family, ghost team colour factor, race track lists (#1822, part of #1790)
 
 ## Needs your check
 

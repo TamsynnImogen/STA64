@@ -1,4 +1,4 @@
-# PR #NN: Transport glow in the Armada II family, ghost team colour factor, race track lists per game
+# PR #1822: Transport glow in the Armada II family, ghost team colour factor, race track lists per game
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the Fleet Operations 3.x and 4.0
 engines carry the same routines; the `track#` rows also from the Fleet Operations hooks, static). Not measured.
