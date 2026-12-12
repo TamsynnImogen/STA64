@@ -194,7 +194,7 @@ pub fn once_uv(table: &SpriteTable, sprite: &sta_assets::a2fmt::spr::Sprite, age
 
 /// A sprite node's colour factor `age` seconds after the explosion was made, or none while the node is not drawn.
 /// The node's `@animation` plays once from the creation and holds its last key (read from the executable, static;
-/// play flags 0): a colour value multiplies the node's colour (as `render/sprites.rs` does for a hull's sprite
+/// played without the loop flag): a colour value multiplies the node's colour (as `render/sprites.rs` does for a hull's sprite
 /// nodes), a draw value of false hides it, and a colour that is black draws nothing (additive). A node without an
 /// animation keeps its own colour.
 pub fn node_look(table: &SpriteTable, animation: Option<&str>, colour: Vec3, age: f32) -> Option<Vec3> {
