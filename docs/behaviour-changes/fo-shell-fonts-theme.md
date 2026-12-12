@@ -1,4 +1,4 @@
-# PR #0000: Fleet Operations shell fonts, palette, and dedicated screen backdrops
+# PR #1886: Fleet Operations shell fonts, palette, and dedicated screen backdrops
 
 Evidence grade: read from the executable, static (Fleet Operations hook VCL form resources and shell font setup across FO 3.x, FO 4 and Roots), read from data (shipped shell backdrop and button tables) and measured on the bench (Roots 5.0Z12). Armada I, stock Armada II (`Sta2Classic`), and the Native profile (`lcars`) are unchanged.
 
