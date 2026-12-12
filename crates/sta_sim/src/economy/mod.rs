@@ -32,7 +32,8 @@
 //!   It also gives every other slot its resource ODF has an `amt<slot>` above zero for,
 //!   each from a pool of its own (`sta_content::resources::node_slots`). A freighter keeps
 //!   the resource it carries while the node has it, else takes the first slot in id order that
-//!   it can carry and the node still has (read from the executable, static).
+//!   it can carry and the node still has (the order is the engine's, read from the executable,
+//!   static; the engine tests `resourcesCanHandle` where STA64 tests a hold above zero).
 //!   Typed Background planets reject mining; typed Producer planets need an
 //!   explicit resource slot.
 //! - A freighter whose ODF has a mining beam (ordnance class `minebm`) works once the surface gap

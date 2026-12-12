@@ -247,7 +247,10 @@ Each profile reads the freighter and economy keys its original game reads:
   resource it carries while the node still has it, else takes the first
   resource in the order dilithium, latinum, metal, biomatter that the node
   still has and the freighter can carry. So one moon can feed a dilithium
-  freighter and a supply freighter, each from its own pool.
+  freighter and a supply freighter, each from its own pool. The original
+  engine makes this choice by the freighter's `resourcesCanHandle`; STA64
+  asks for a hold above zero as well, so give a freighter a hold for every
+  resource its `resourcesCanHandle` names.
 - **Latinum cargo** (Armada II family freighters). While a freighter carries
   latinum its speed is capped at
   `1 + (speedFractionCarryingLatinum - 1) x load / capacity` of its speed.
