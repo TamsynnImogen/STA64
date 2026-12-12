@@ -95,7 +95,8 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// refused, not replayed into a desync.
 /// Format 31 varies nebula damage by `damageVariance`, hits the nebula flux's
 /// square box once per nebula kind, searches for a quantum singularity's exit as the original
-/// does and lets Roots latinum objects expire: only the variance moves the content digest, so
+/// does and lets Roots latinum objects expire: the variance moves every nebula's content digest,
+/// the other rules only that of keys at the old clamps or a Roots latinum `autoExpireTime`, so
 /// earlier formats are refused, not replayed into a desync.
 /// Earlier parity formats still decode and retain their recorded digest checks.
 pub const FORMAT_VERSION: u16 = 31;

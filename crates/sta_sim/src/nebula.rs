@@ -25,9 +25,12 @@
 //!   nebula's `damageThreshold`, `damageCrewModifier` and `damageHullModifier`
 //!   as the crew law; otherwise shields, then hull. Each tick's hit is
 //!   `(damageValue + damageVariance x U[-1, 1]) x dt`, one draw per kind and
-//!   craft from the sim generator (never below 0; `damageVariance` 2 when
-//!   absent). Every profile: the Armada I and Armada II nebula routines run in
-//!   the same order and draw from the same uniform generator.
+//!   craft from the sim generator (`damageVariance` 2 when absent). Every
+//!   profile: the Armada I and Armada II nebula routines run in the same order
+//!   and draw from the same uniform generator. **Interim:** the hit is floored
+//!   at 0 as a weapon hit's is; the originals pass a negative sum on unfloored
+//!   (what it does there is not traced; only `damageVariance` above
+//!   `damageValue` reaches it).
 //! - `regenValue`: shield points per second, up to the maximum, not on a
 //!   derelict.
 //! - `repairValue`: system hit points per second on every damaged system, not
