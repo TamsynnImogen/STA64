@@ -316,3 +316,97 @@ fn build_rows_sort_by_each_key() {
 fn the_ship_picture_is_looked_up_by_the_base_odf_name() {
     assert_eq!(individual::ship_image_path("Made_Up_Hull"), format!("{}/made_up_hull.bmp", individual::SHIP_IMAGE_DIR));
 }
+
+const TIMELINE_LAYOUT: &str = r#"
+timeLineArea = 10 20 300 100
+timeLineTextArea = 10 5 200 14
+timeLineBattlesArea = 60 130 100 14
+timeLinePlanetArea = 200 130 100 14
+timeLineBattlesIconArea = 20 125 26 26
+timeLinePlanetIconArea = 160 125 26 26
+timelineBattlesIcon = "art\made_up_battle.bmp"
+timelinePlanetIcon = "art\made_up_planet.bmp"
+"#;
+
+fn timeline_layout(text: &str) -> timeline::TimelineLayout {
+    LogLayout::parse(&sta_odf::resolve("log.odf", &mut |_| Some(text.to_owned())).unwrap()).timeline
+}
+
+#[test]
+fn the_timeline_keys_name_the_graph_the_legend_and_the_icons() {
+    let t = timeline_layout(TIMELINE_LAYOUT);
+    assert_eq!(t.area, Rect { x: 10, y: 20, w: 300, h: 100 });
+    assert_eq!(t.text_area, Rect { x: 10, y: 5, w: 200, h: 14 });
+    assert_eq!(t.battles_icon_area, Rect { x: 20, y: 125, w: 26, h: 26 });
+    assert_eq!(t.planet_icon_area, Rect { x: 160, y: 125, w: 26, h: 26 });
+    assert_eq!(t.battles_icon.as_deref(), Some("art/made_up_battle.bmp"));
+    assert!(t.has_planets());
+}
+
+#[test]
+fn absent_planet_keys_mean_no_planet_icons_or_legend() {
+    let t = timeline_layout(&TIMELINE_LAYOUT.replace("timelinePlanetIcon", "unrelated"));
+    assert!(!t.has_planets());
+    assert!(t.battles_icon.is_some());
+    assert_eq!(timeline_layout("").area, Rect::default(), "an empty layout is all null rectangles");
+}
+
+#[test]
+fn stacked_shares_fill_the_column_exactly() {
+    for height in [1, 7, 100, 101] {
+        for strengths in [vec![1, 1, 1], vec![5, 0, 3, 9], vec![1, 2], vec![0, 0, 7], vec![1_000_000, 1, 1]] {
+            let heights = timeline::stack_column(height, &strengths);
+            assert_eq!(heights.iter().sum::<i32>(), height, "{strengths:?} over {height}");
+            assert!(heights.iter().all(|&h| h >= 0));
+            for (h, s) in heights.iter().zip(&strengths) {
+                if *s == 0 { assert_eq!(*h, 0, "a player with no strength gets no pixel"); }
+            }
+        }
+    }
+}
+
+#[test]
+fn stacked_shares_round_the_cumulative_edges() {
+    assert_eq!(timeline::stack_column(100, &[1, 1, 1]), [33, 34, 33]);
+    assert_eq!(timeline::stack_column(10, &[3, 1]), [8, 2], "7.5 rounds up");
+    assert_eq!(timeline::stack_column(10, &[1, 0, 0]), [10, 0, 0]);
+}
+
+#[test]
+fn a_column_without_any_strength_owns_no_pixel() {
+    assert_eq!(timeline::stack_column(50, &[0, 0]), [0, 0]);
+    assert!(timeline::stack_column(50, &[]).is_empty());
+}
+
+#[test]
+fn snapshots_spread_over_the_width() {
+    use timeline::snapshot_of;
+    assert_eq!((snapshot_of(0, 101, 3), snapshot_of(50, 101, 3), snapshot_of(100, 101, 3)), (0, 1, 2));
+    assert_eq!(snapshot_of(0, 101, 1), 0);
+    assert_eq!(snapshot_of(77, 101, 0), 0);
+    let mut seen: Vec<usize> = (0..11).map(|x| snapshot_of(x, 11, 4)).collect();
+    assert_eq!((seen[0], seen[10]), (0, 3), "first and last columns show first and last snapshot");
+    assert!(seen.windows(2).all(|w| w[0] <= w[1]), "time runs left to right");
+    seen.dedup();
+    assert_eq!(seen, [0, 1, 2, 3]);
+}
+
+#[test]
+fn icons_keep_the_minimum_edge_distance() {
+    use timeline::{icon_rect, icon_x};
+    assert_eq!(icon_x(0, 0, 1000, 300), timeline::MIN_ICON_X);
+    assert_eq!(icon_x(500, 0, 1000, 301), 150);
+    assert_eq!(icon_x(1000, 0, 1000, 300), 300 - timeline::MIN_ICON_X);
+    assert_eq!(icon_x(5, 5, 5, 300), timeline::MIN_ICON_X, "a match of no length");
+    let area = Rect { x: 0, y: 0, w: 300, h: 100 };
+    assert_eq!(icon_rect(timeline::MIN_ICON_X, true, area), Rect { x: 0, y: 74, w: 26, h: 26 });
+    assert_eq!(icon_rect(50, false, area).y, 0);
+}
+
+#[test]
+fn battle_icons_lie_at_least_ten_pixels_apart() {
+    assert_eq!(timeline::spaced_battles(&[13, 20, 23, 24, 35, 36, 45]), [13, 23, 35, 45]);
+    assert!(timeline::spaced_battles(&[]).is_empty());
+    let kept = timeline::spaced_battles(&(13..200).collect::<Vec<_>>());
+    assert!(kept.windows(2).all(|w| w[1] - w[0] >= timeline::BATTLE_SPACING));
+}

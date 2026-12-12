@@ -16,8 +16,14 @@ use sta_sim::{Fixed, PlayerId, WorldView};
 use super::scoring::{Counts, Facts, Score, Totals, Weights, score};
 
 const HISTORY_LIMIT: usize = 512;
-const SAMPLE_LIMIT: usize = 240;
-const SAMPLE_TICKS: u64 = sta_core::TICK_HZ as u64 * 30;
+const SAMPLE_LIMIT: usize = 1024;
+/// Colonisation points kept for the Timeline.
+const COLONY_LIMIT: usize = 256;
+/// The snapshot frequency the engine keeps when `RTS_CFG.h` has no `cfgTIMELINE_FREQ` (read from the
+/// executable, static; the unit, snapshots per game minute, is INTERIM: not measured).
+const TIMELINE_FREQ_BUILTIN: f32 = 2.0;
+/// The `RTS_CFG.h` entry of the snapshot frequency (a lookup name; read from the executable, static).
+const TIMELINE_FREQ_KEY: &str = "cfgTIMELINE_FREQ";
 /// Ship records kept; the oldest ended ones go first.
 const SHIP_LIMIT: usize = 1024;
 const BATTLE_LIMIT: usize = 256;
@@ -159,6 +165,10 @@ pub(super) struct Report {
     built: Option<BTreeMap<PlayerId, Score>>,
     history: VecDeque<Entry>,
     next_sample: u64,
+    /// Ticks between two strength snapshots.
+    sample_ticks: u64,
+    /// When a seat colonised a planet (the Timeline's planet points).
+    colonies: VecDeque<u64>,
     names: BTreeMap<ContentKey, String>,
     /// Each unit definition's base ODF name, which the Ships screen looks its picture up by.
     bases: BTreeMap<ContentKey, String>,
@@ -167,6 +177,25 @@ pub(super) struct Report {
     /// The race ODFs' Ships screen label keys, by race name.
     labels: BTreeMap<String, RaceLogLabels>,
     resources: [String; 4],
+}
+
+/// The Timeline screen's records.
+pub(super) struct Timeline {
+    pub seats: Vec<PlayerId>,
+    /// Per snapshot, oldest first, each seat's strength in `seats` order.
+    pub snapshots: Vec<Vec<u32>>,
+    pub from: u64,
+    pub to: u64,
+    pub colonies: Vec<u64>,
+    pub battles: Vec<u64>,
+}
+
+/// Ticks between two strength snapshots: the `cfgTIMELINE_FREQ` entry (snapshots per game minute,
+/// INTERIM unit), the engine's own value when the entry is absent or not a positive number.
+fn sample_ticks(cfg: Option<&CfgH>) -> u64 {
+    let freq = cfg.and_then(|c| super::scoring::number(c, TIMELINE_FREQ_KEY))
+        .filter(|f| f.is_finite() && *f > 0.0).unwrap_or(TIMELINE_FREQ_BUILTIN);
+    ((f64::from(sta_core::TICK_HZ) * 60.0 / f64::from(freq)).round() as u64).max(1)
 }
 
 /// A Ships screen entry, with what its text lines need.
@@ -245,6 +274,7 @@ impl Report {
                 (p.id, Seat { name, team: p.team, race: race.to_owned(), ..Seat::default() })
             }).collect(),
             weights, built: None, history: VecDeque::new(), next_sample: view.tick,
+            sample_ticks: sample_ticks(cfg), colonies: VecDeque::new(),
             names: BTreeMap::new(), bases: BTreeMap::new(), ships: BTreeMap::new(), battles: Vec::new(), labels: BTreeMap::new(),
             resources: std::array::from_fn(|i| db.resources().name(i).to_owned()),
         };
@@ -300,7 +330,7 @@ impl Report {
                 seat.samples.push_back((view.tick, strength));
             }
         }
-        if sample { self.next_sample = view.tick.saturating_add(SAMPLE_TICKS); }
+        if sample { self.next_sample = view.tick.saturating_add(self.sample_ticks); }
     }
 
     pub(super) fn observe(&mut self, before: &WorldView, view: &WorldView, events: &[SimEvent], db: &ContentDb) {
@@ -311,6 +341,7 @@ impl Report {
                 *seat = Seat { name, race, team, ..Seat::default() };
             }
             self.history.clear();
+            self.colonies.clear();
             self.ships.clear();
             self.battles.clear();
             self.from_tick = before.tick;
@@ -403,6 +434,8 @@ impl Report {
             if let Some(seat) = self.players.get_mut(&previous.owner) { seat.colonies_lost += 1; }
             if let Some(seat) = self.players.get_mut(&unit.owner) {
                 seat.colonized += 1;
+                if self.colonies.len() >= COLONY_LIMIT { self.colonies.pop_front(); }
+                self.colonies.push_back(view.tick);
                 self.push(db, Entry { tick: view.tick, owner: unit.owner, attacker: None, def: unit.def, kind: EntryKind::Colony });
             }
         }
@@ -470,6 +503,21 @@ impl Report {
 
     pub(super) fn samples(&self, player: PlayerId) -> impl DoubleEndedIterator<Item = (u64, u32)> + '_ {
         self.players.get(&player).into_iter().flat_map(|s| s.samples.iter().copied())
+    }
+
+    /// What the Timeline screen draws: the strength snapshots (one strength per seat, in seat order)
+    /// and the colonisation and battle points, over the span the log has recorded.
+    pub(super) fn timeline(&self) -> Timeline {
+        let seats: Vec<PlayerId> = self.players.keys().copied().collect();
+        // Every seat is sampled on the same ticks; a seat that lacks one counts as zero.
+        let ticks: BTreeSet<u64> = self.players.values().flat_map(|s| s.samples.iter().map(|&(t, _)| t)).collect();
+        let snapshots = ticks.iter().map(|tick| self.players.values()
+            .map(|s| s.samples.iter().find(|&&(t, _)| t == *tick).map_or(0, |&(_, n)| n)).collect()).collect();
+        Timeline {
+            seats, snapshots, from: self.from_tick, to: self.tick.max(self.from_tick),
+            colonies: self.colonies.iter().copied().collect(),
+            battles: self.battles.iter().map(|b| b.start).collect(),
+        }
     }
 
     fn facts(seat: &Seat) -> Facts {

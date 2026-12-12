@@ -21,6 +21,7 @@
 //! time; nothing of it is kept here.
 
 pub mod individual;
+pub mod timeline;
 
 use std::collections::BTreeMap;
 
@@ -143,6 +144,8 @@ pub struct LogLayout {
     race_icons: BTreeMap<String, String>,
     /// The four individual screens' own keys (LOG-B).
     pub individual: individual::IndividualLayout,
+    /// The Timeline screen's own keys (LOG-C).
+    pub timeline: timeline::TimelineLayout,
 }
 
 /// The suffixes of the race icon keys (normal, selected player).
@@ -203,6 +206,7 @@ impl LogLayout {
             horizontal_overlay_rects: std::array::from_fn(|i| rect(&format!("horzOverlayRect_{i}"))),
             race_icons,
             individual: individual::IndividualLayout::parse(odf),
+            timeline: timeline::TimelineLayout::parse(odf),
         }
     }
 

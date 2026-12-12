@@ -1,0 +1,5 @@
+file = "RTS_CFG.h"
+entry = "cfgTIMELINE_FREQ"
+status = "partial"
+note = "Admiral's Log timeline snapshot frequency, read as snapshots per game minute (unit not measured: interim); a missing, non-numeric or non-positive entry keeps the engine's own value."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

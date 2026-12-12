@@ -18,10 +18,13 @@
 //! - Fleet Operations hooks load a `.png` before the named file at every location (Fleet Operations
 //!   3.x read from its hook, static; 4.0 and Roots inferred: the same patch set).
 //!
-//! The four individual screens are in `individual`. INTERIM until LOG-C: the Timeline shows its frame
-//! art with STA64's own entry list inside the screen; its own layout is not drawn yet.
+//! The four individual screens are in `individual`, the Timeline in `timeline`.
 
 mod individual;
+mod timeline;
+
+#[cfg(test)]
+pub(super) use timeline::{graph_pixels as timeline_graph_pixels, icon_points as timeline_icon_points};
 
 use std::collections::HashMap;
 
@@ -361,16 +364,6 @@ fn screen_body(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l
     if matches!(dialog.tab, Tab::Battles | Tab::Ships | Tab::Build | Tab::Tally) {
         return individual::draw(s, report, dialog, l, k, f, fo);
     }
-    // INTERIM (LOG-C): STA64's entry list for the selected player inside the Timeline's frame.
-    let colour = f.colours.owner_colour(dialog.seat).unwrap_or(Color::WHITE);
-    s.spawn((Node { position_type: PositionType::Absolute, left: px(LINE * k), top: px(LINE * k), right: px(LINE * k), bottom: px(LINE * k),
-        flex_direction: FlexDirection::Column, overflow: Overflow::clip(), ..default() }, Pickable::IGNORE))
-        .with_children(|list| {
-            let rows = report.rows(dialog.tab, dialog.seat);
-            if rows.is_empty() { list.spawn(text(f, tr("No entries yet"), size, colour, false)); }
-            for (label, detail) in rows {
-                list.spawn(text(f, format!("{label}   {detail}"), size, colour, false));
-            }
-        });
+    timeline::draw(s, report, l, k, f, fo);
     (0, 0)
 }

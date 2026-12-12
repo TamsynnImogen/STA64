@@ -413,6 +413,96 @@ fn the_table_screens_have_the_engine_column_counts() {
     assert_eq!(economy[1].1.iter().filter(|c| *c == "-").count(), 4, "the biomatter race's other cells are dashes");
 }
 
+// Timeline (LOG-C). Every number and name below is invented.
+
+#[test]
+fn the_graph_stacks_every_column_to_the_full_height_in_the_seat_colours() {
+    let (red, blue) = ([255, 0, 0], [0, 0, 255]);
+    let pixels = stock::timeline_graph_pixels(3, 4, &[vec![1, 1], vec![3, 1]], &[red, blue]);
+    let at = |x: usize, y: usize| &pixels[(y * 3 + x) * 4..(y * 3 + x) * 4 + 4];
+    // Columns spread over two snapshots: even shares, even shares, three to one.
+    assert_eq!((at(0, 0), at(0, 1), at(0, 2), at(0, 3)), ([255, 0, 0, 255].as_slice(), [255, 0, 0, 255].as_slice(), [0, 0, 255, 255].as_slice(), [0, 0, 255, 255].as_slice()));
+    assert_eq!((at(2, 2), at(2, 3)), ([255, 0, 0, 255].as_slice(), [0, 0, 255, 255].as_slice()));
+    for x in 0..3 { for y in 0..4 { assert_eq!(at(x, y)[3], 255, "no gap in column {x}"); } }
+    // No snapshot, or no strength at all, draws nothing.
+    assert!(stock::timeline_graph_pixels(3, 4, &[], &[red]).iter().all(|&b| b == 0));
+    assert!(stock::timeline_graph_pixels(3, 4, &[vec![0, 0]], &[red, blue]).iter().all(|&b| b == 0));
+}
+
+fn timeline_of(colonies: &[u64], battles: &[u64]) -> report::Timeline {
+    report::Timeline { seats: vec![PlayerId(0)], snapshots: vec![vec![1]], from: 0, to: 1000, colonies: colonies.to_vec(), battles: battles.to_vec() }
+}
+
+#[test]
+fn icons_follow_their_time_and_battle_icons_keep_their_distance() {
+    let layout = |planet: bool| sta_content::admirals_log::timeline::TimelineLayout {
+        area: sta_content::admirals_log::Rect { x: 0, y: 0, w: 1001, h: 100 },
+        planet_icon: planet.then(|| "art/p.bmp".to_owned()), battles_icon: Some("art/b.bmp".to_owned()), ..default()
+    };
+    let t = timeline_of(&[500], &[0, 5, 100, 104, 300]);
+    // Battles at 13 (held to the edge), 13 (too close), 100, 104 (too close), 300; one planet at 500.
+    assert_eq!(stock::timeline_icon_points(&t, &layout(true)), [(500, false), (13, true), (100, true), (300, true)]);
+    // Without the planet key there are no planet icons.
+    assert_eq!(stock::timeline_icon_points(&t, &layout(false)), [(13, true), (100, true), (300, true)]);
+}
+
+#[test]
+fn the_snapshot_frequency_is_the_cfg_entry_or_the_engine_value() {
+    let ticks = |cfg: Option<&str>| {
+        let db = fixture();
+        let cfg = cfg.map(CfgH::parse);
+        let mut report = Report::new(&WorldView { players: vec![seat(0, false)], ..default() }, &db, "t".into(), PlayerId(0), None, cfg.as_ref());
+        // Sample on a quiet world until a second snapshot appears.
+        let mut tick = 0;
+        while report.timeline().snapshots.len() < 2 {
+            tick += 1;
+            let (a, b) = (WorldView { tick: tick - 1, players: vec![seat(0, false)], ..default() }, WorldView { tick, players: vec![seat(0, false)], ..default() });
+            report.observe(&a, &b, &[], &db);
+        }
+        tick
+    };
+    let minute = u64::from(sta_core::TICK_HZ) * 60;
+    assert_eq!(ticks(None), minute / 2, "the engine's own value");
+    assert_eq!(ticks(Some("float cfgTIMELINE_FREQ = 0.5;")), minute * 2);
+    assert_eq!(ticks(Some("float cfgTIMELINE_FREQ = 4;")), minute / 4);
+    assert_eq!(ticks(Some("float cfgTIMELINE_FREQ = 0;")), minute / 2, "a value that is no frequency keeps the engine's own");
+}
+
+#[test]
+fn the_report_records_snapshots_colonisation_and_battle_points() {
+    let db = fixture();
+    let def = db.key("fx_cruiser").unwrap();
+    let unit = |id, owner| UnitView {
+        id: EntityId(id), def, owner: PlayerId(owner), pos: Vec3::ZERO, heading: (Fixed::ONE, Fixed::ZERO),
+        speed: Fixed::ZERO, hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
+        flags: UnitFlags::SELECTABLE, progress: None, crew: None, energy: None, autonomy: None,
+    };
+    let players = vec![seat(0, false), seat(1, false)];
+    let before = WorldView { players: players.clone(), units: vec![unit(1, 0), unit(2, 1), unit(3, 1), unit(9, 255)], ..default() };
+    let mut report = Report::new(&before, &db, "t".into(), PlayerId(0), None, None);
+    let colony = sta_sim::colony::ColonyView { id: EntityId(9), population: Fixed::ONE, max_population: Fixed::ONE, colonizer: None };
+    let after = WorldView { tick: 40, players, units: vec![unit(1, 0), unit(3, 1), unit(9, 0)], colonies: vec![colony], ..default() };
+    report.observe(&before, &after, &[SimEvent::Destroyed { id: EntityId(2), by: Some(EntityId(1)), cause: Removal::Exploded }], &db);
+    report.refresh(&after, &db, true);
+    let t = report.timeline();
+    assert_eq!((t.seats.as_slice(), t.from, t.to), ([PlayerId(0), PlayerId(1)].as_slice(), 0, 40));
+    // Ships and stations alive per seat: the start, then after the loss (the unit of a colony is no ship).
+    assert_eq!(t.snapshots, [vec![1, 2], vec![2, 1]]);
+    assert_eq!((t.colonies, t.battles), (vec![40], vec![40]));
+}
+
+#[test]
+fn the_timeline_screen_draws_the_graph_and_the_legend_icons_from_the_layout() {
+    let layout = format!("{LAYOUT}timeLineArea = 20 30 200 80\ntimeLineTextArea = 0 0 100 14\ntimelinePlanetIcon = \"art/p.bmp\"\n");
+    let mut app = app_with(Profile::Sta2Classic, |app| { app.init_resource::<Assets<Image>>().insert_resource(layout_mount_with(&layout)).insert_resource(UiProfile::Armada2); });
+    app.world_mut().resource_mut::<AdmiralsLog>().open(OpenLog::Current);
+    app.world_mut().resource_mut::<AdmiralsLog>().dialog.as_mut().unwrap().tab = Tab::Timeline;
+    app.update();
+    let mut q = app.world_mut().query::<(&Node, &ImageNode)>();
+    let graph = q.iter(app.world()).find(|(n, _)| n.width == px(200) && n.height == px(80));
+    assert!(graph.is_some_and(|(n, _)| n.left == px(20) && n.top == px(30)), "the graph fills timeLineArea");
+}
+
 #[derive(Resource)]
 struct CaptureCamera(Entity);
 
