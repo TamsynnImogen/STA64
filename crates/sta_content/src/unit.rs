@@ -480,7 +480,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         d.fighter = Some(crate::def::FighterDef {
             carriers: crate::weapon::lookup(&mut r, "supplyClasses").unwrap_or_default(),
             operation_range: r.num("operationRange").map_or(Fixed::from_int(1_000), Fixed::from_f64).max(Fixed::ZERO),
-            clears_fog: r.flag("clearsFog").or_else(|| r.flag("clearFog")).unwrap_or(true),
+            // The three FO hooks read only the plural spelling (static).
+            clears_fog: r.flag("clearsFog")
+                .or_else(|| (profile == crate::Profile::Native).then(|| r.flag("clearFog")).flatten())
+                .unwrap_or(true),
         });
     }
     if class.eq_ignore_ascii_case("buildyard") {
@@ -953,6 +956,21 @@ maxRotationSpeed = 0.5
             let d = unit_def_for_profile("ship", &ship, None, None, profile, false, &mut Vec::new());
             assert_eq!(d.invalid_as_target, reads, "{profile:?}");
             assert_eq!(d.repair.recycle_time, reads.then(|| Fixed::from_int(12)), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn only_native_accepts_the_fighter_fog_alias() {
+        use crate::Profile::*;
+        let clears = |profile, keys| {
+            let ship = odf(&format!("classLabel = \"fighter\"\n{keys}"));
+            unit_def_for_profile("ship", &ship, None, None, profile, false, &mut Vec::new())
+                .fighter.unwrap().clears_fog
+        };
+        for profile in [Fo3, FleetOps4, Fo4, Native] {
+            assert!(clears(profile, ""));
+            assert_eq!(clears(profile, "clearFog = 0"), profile != Native);
+            assert!(!clears(profile, "clearsFog = 0\nclearFog = 1"));
         }
     }
 

@@ -750,7 +750,7 @@ impl Races {
         &self.officer_text
     }
 
-    /// Race-specific starting forces authored for Capture the Flag.
+    /// Authored metadata only. Legacy games use the normal loadout for Capture the Flag.
     pub fn ctf_units(&self, name: &str) -> Option<&[String]> {
         let race = self.get_playable(name).or_else(|| self.get(name))?;
         self.ctf_units.iter().find(|(stem, _)| *stem == race.stem).map(|(_, units)| units.as_slice())
