@@ -1,4 +1,4 @@
-# PR #TBD: Respect an empty Armada I hold
+# PR #1858: Respect an empty Armada I hold
 
 Evidence grade: static (#1716, #1731) and synthetic simulation fixture. No runtime comparison.
 
