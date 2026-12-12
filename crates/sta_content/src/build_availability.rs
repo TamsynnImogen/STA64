@@ -66,6 +66,16 @@ pub trait AvailabilityTests {
     fn required_ally(&self, item: &DefRef) -> bool;
 }
 
+// The hook only reads a parent for visibility chaining or a known test.
+// Unrecognised bits alone leave the button visible (Fo3, static).
+fn ignores_parent(slot: &AvailabilitySlot, index: usize) -> bool {
+    match slot.flags {
+        0 => slot.parent == index as i64,
+        -1 => false,
+        flags => flags & flag::TESTS == 0,
+    }
+}
+
 /// Whether the button of slot `index` is shown. `slots` is [`BuildDef::availability`]
 /// (crate::BuildDef::availability): empty, or one entry per slot `0..SLOTS`. A slot outside it is
 /// shown. A slot the original engine crashes on ([`fault`]) is hidden (STA64's own choice).
@@ -85,7 +95,7 @@ fn visible(slots: &[AvailabilitySlot], index: usize, tests: &dyn AvailabilityTes
     }
     let slot = slots.get(index)?;
     let own = slot.parent == index as i64;
-    if slot.flags == 0 && own {
+    if ignores_parent(slot, index) {
         return Some(true);
     }
     let parent = usize::try_from(slot.parent).ok().filter(|p| *p < slots.len())?;
@@ -95,9 +105,6 @@ fn visible(slots: &[AvailabilitySlot], index: usize, tests: &dyn AvailabilityTes
         -1 => visible(slots, parent, tests, depth + 1).map(|shown| !shown),
         flags => {
             let bits = flags & flag::TESTS;
-            if bits == 0 {
-                return Some(true);
-            }
             // Every test looks at the parent slot's item (the slot's own item by default).
             let item = slots[parent].item.as_ref()?;
             let pair = |off: i64, on: i64, holds: &dyn Fn() -> bool| {
@@ -121,7 +128,7 @@ pub fn fault(slots: &[AvailabilitySlot], index: usize) -> Option<String> {
     let mut at = index;
     loop {
         let slot = slots.get(at)?;
-        if slot.flags == 0 && slot.parent == at as i64 {
+        if ignores_parent(slot, at) {
             return None;
         }
         let Some(parent) = usize::try_from(slot.parent).ok().filter(|p| *p < slots.len()) else {
@@ -136,8 +143,8 @@ pub fn fault(slots: &[AvailabilitySlot], index: usize) -> Option<String> {
                 }
                 at = parent;
             }
-            flags => {
-                if flags & flag::TESTS != 0 && slots[parent].item.is_none() {
+            _ => {
+                if slots[parent].item.is_none() {
                     return Some(format!("buildItem{at}Availability tests the empty slot {parent}"));
                 }
                 return None;
@@ -340,6 +347,30 @@ mod tests {
         assert!(slot_visible(&slots, 0, &race_only), "bits above the low eight are not tests");
         set(&mut slots, 0, 0x400, 0);
         assert!(slot_visible(&slots, 0, &Answers::default()));
+    }
+
+    #[test]
+    fn only_a_parent_that_is_read_must_be_in_range() {
+        let mut slots = table(&[Some("yard"), Some("probe")]);
+        let tests = Answers::default();
+        set(&mut slots, 1, -1, 0);
+        for parent in [-1, SLOTS as i64, i64::MAX] {
+            slots[0].parent = parent;
+            for flags in [0x100, 0x300, -256, i64::MIN] {
+                slots[0].flags = flags;
+                assert!(slot_visible(&slots, 0, &tests));
+                assert!(!slot_visible(&slots, 1, &tests));
+                assert_eq!(fault(&slots, 0), None);
+                assert_eq!(fault(&slots, 1), None);
+            }
+            for flags in [0, -1, 0x80, 0x101, -255] {
+                slots[0].flags = flags;
+                for i in 0..2 {
+                    assert!(!slot_visible(&slots, i, &tests));
+                    assert!(fault(&slots, i).is_some());
+                }
+            }
+        }
     }
 
     #[test]

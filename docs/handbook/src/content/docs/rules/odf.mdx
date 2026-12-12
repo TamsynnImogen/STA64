@@ -581,8 +581,10 @@ metalRecyclingFraction = 0.5
   to-the-death match. In the example the tender's button shows until the second
   tender's tech-tree requirements are met, and the second tender's button
   appears only then. A cycle of parents, -1 naming its own slot, a flag
-  testing an empty slot or a parent that is not a slot crash the original;
-  STA64 warns at load and hides that button. Only the Fleet Operations 3.x
+  testing an empty slot or a reference to a missing slot can crash the
+  original. STA64 warns at load and hides that button. A nonzero mask
+  with only bits above the low eight set leaves the button visible and
+  ignores the parent index, even if it is out of range. Only the Fleet Operations 3.x
   profile and native content read the two keys. Fleet Operations 4.0 and
   Roots data may still set them; those engines ignore them, and so does STA64
   there.
