@@ -11,6 +11,9 @@
 //! - **toggle** swaps the strategic and tactical cameras;
 //! - **comm**, **help** (cycles three tooltip states) and **palette** (the popup
 //!   palette) drive systems STA64 does not have yet: drawn, disabled.
+//! - every button takes the border picture the cfg names with `<name>Border` (the engine's standard border when
+//!   it names none), drawn over the face and tinted by the shared button ODF's border colours
+//!   ([`crate::ui::hud::button_border`]; read from the executable, static);
 //! - **more** shows and hides the second row (menu, help, palette). Grades: the install's tooltip text
 //!   for it says it shows more buttons and names help, palette and the options menu (read from data); a
 //!   static reading of the executable agrees. An older reading took it as moving the panel between two
@@ -109,6 +112,13 @@ pub(in crate::ui::hud) fn sprite(layout: &StockLayout, k: &PanelKeys) -> String 
     layout.name(k.sprite).unwrap_or(k.default_sprite).to_owned()
 }
 
+/// The border picture of a button: the cfg's `<name>Border` (`menuBorder` for `menuButtonArea`), else the engine's
+/// standard border.
+pub(in crate::ui::hud) fn border(layout: &StockLayout, k: &PanelKeys) -> String {
+    let key = format!("{}Border", k.area.strip_suffix("ButtonArea").unwrap_or(k.area));
+    layout.name(&key).unwrap_or(crate::ui::hud::button_border::STANDARD).to_owned()
+}
+
 /// The panel's rectangle: the cfg's `buttonPanelArea` placed in the HUD area like every stock panel, or,
 /// when the cfg has none, nothing (the buttons' areas then count from the window's corner).
 pub(in crate::ui::hud) fn panel_rect(layout: &StockLayout) -> Option<R> {
@@ -180,6 +190,8 @@ pub(in crate::ui::hud) fn spawn(commands: &mut Commands, parent: Entity, layout:
         if let Some(tint) = display_tint {
             button.insert(tint);
         }
+        let id = button.id();
+        crate::ui::hud::button_border::attach(commands, id, border(layout, k));
     }
 }
 

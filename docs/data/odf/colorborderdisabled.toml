@@ -4,3 +4,8 @@ key = "colorBorderDisabled"
 engine = "A2"
 kind = "rgb;float-array"
 purpose = "Colour of button borders when unavailable"
+
+[support]
+status = "partial"
+note = "Read once from the shared button ODF and tints a button's border picture: disabled colour when disabled, else mouse-over while the cursor is over it (pressed too), else normal. Drawn on every Armada I control button (command, build/research, special weapon by buttonBorder) and, in the Armada II family, on the button panel (cfg <name>Border, engine default otherwise), the pause box's unpause button and the objectives okay button. Not yet on the minimap filters, the replay panel or the comm, message and drop-player dialogs. INTERIM: where the file leaves the key out (some Fleet Operations installs) the border is not drawn in that state; the original uses a zero default (bench, #1772)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

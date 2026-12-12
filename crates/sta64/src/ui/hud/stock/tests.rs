@@ -1804,6 +1804,24 @@ mod button_panel {
     }
 
     #[test]
+    fn each_panel_button_draws_the_cfg_border_picture_or_the_engine_s_standard_one() {
+        let text = format!("{CFG}menuButtonArea = 1500 0 50 30\nidleButtonArea = 1440 0 50 30\nmenuBorder = \"my_frame\"\n");
+        let (cfg, _) = GuiCfg::parse("panel.cfg", &text);
+        let config = HudConfig { gui: Some(cfg.layout_auto()), fit_scale: false, ..default() };
+        let mut app = app_with_content_and_config(content(), config, UiProfile::Armada2);
+        app.update();
+        let got = panel(&mut app);
+        let border = |b: PanelButton| {
+            let button = got.iter().find(|g| g.1 == b).unwrap().0;
+            let first = app.world().get::<Children>(button).expect("a border child")[0];
+            assert!(app.world().get::<crate::ui::hud::button_border::ButtonBorder>(first).is_some(), "the border is the first child");
+            app.world().get::<crate::ui::gui_sprites::GuiImage>(first).unwrap().names.clone()
+        };
+        assert_eq!(border(PanelButton::Menu), ["my_frame"], "the cfg's border");
+        assert_eq!(border(PanelButton::Idle), [crate::ui::hud::button_border::STANDARD], "the engine's standard border");
+    }
+
+    #[test]
     fn objectives_shows_the_objectives_and_idle_asks_the_camera_for_an_idle_ship() {
         let mut app = panel_app();
         let got = panel(&mut app);

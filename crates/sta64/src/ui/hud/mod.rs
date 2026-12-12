@@ -40,6 +40,7 @@ pub mod layout;
 pub mod model;
 pub(in crate::ui) mod officer_text;
 pub mod commands;
+pub mod button_border;
 mod panels;
 mod portrait;
 pub(in crate::ui) mod readouts;

@@ -10,6 +10,10 @@ use bevy::prelude::*;
 /// Global z of the pause box.
 pub const PAUSE_BOX_Z: i32 = 930;
 
+/// The unpause button's border picture when the cfg names none: a fixed lookup name of the Armada I and Armada II
+/// engines' pause box (read from the executable, static). A mod may define it.
+const PAUSE_BORDER: &str = "pause_standard_border";
+
 use super::hud::HudConfig;
 use super::hud::stock::layout::HudFit;
 use super::objectives_panel::panel_fractions;
@@ -37,6 +41,9 @@ pub(crate) struct PauseLayout {
     pub button_image: Option<String>,
     pub button_text: String,
     pub button_tooltip: Option<String>,
+    /// `pauseGameUnpauseBorderImage`: the unpause button's border picture, drawn over its face and tinted by the
+    /// border colours ([`crate::ui::hud::button_border`]); the engine's default name when the cfg names none.
+    pub button_border: String,
     /// `pauseGameBackgroundPanel`: the art's sprite name and its pieces (`_n`, frame n, at the
     /// piece's rectangle in the panel; `BackgroundPanelSize` of them). Empty where the cfg draws
     /// no background (Roots: size 0, the unpause button's image is the art).
@@ -65,6 +72,7 @@ impl PauseLayout {
             button_image: name("pauseGameUnpauseButtonImage"),
             button_text: name("pauseGameUnpauseButtonText").unwrap_or_else(|| "GUI_POP_PAUSE_CONTINUE".to_owned()),
             button_tooltip: name("pauseGameUnpauseButtonTooltip"),
+            button_border: name("pauseGameUnpauseBorderImage").unwrap_or_else(|| PAUSE_BORDER.to_owned()),
             background: pause_panel.and_then(|p| p.background.clone()),
             pieces: pause_panel
                 .map(|p| {
@@ -175,6 +183,8 @@ pub(crate) fn draw(
                 if let Some(tip) = &l.button_tooltip {
                     e.insert(super::notices::Tooltip::new(tip.clone()));
                 }
+                let id = e.id();
+                super::hud::button_border::attach(&mut e.commands(), id, l.button_border.clone());
             });
             p.spawn((at(l.text), Pickable::IGNORE, children![sprite_text_styled(label, theme.heading_size, l.text_colour.unwrap_or(theme.text), SpriteTextStyle::role(font_role(&theme, theme.heading_size)).centered().wrap_to_parent())]));
         });
@@ -208,8 +218,24 @@ mod tests {
         assert_eq!((l.canvas, l.panel, l.text), ((800.0, 600.0), [10.0, 20.0, 300.0, 100.0], [5.0, 5.0, 200.0, 20.0]));
         assert_eq!(l.button, stock.button, "a zero rectangle keeps the stock place");
         assert_eq!((l.label.as_str(), l.button_image.as_deref()), ("MY_PAUSE", Some("go")));
+        assert_eq!(stock.button_border, PAUSE_BORDER, "the engine's name when the cfg names none");
         assert_eq!(l.text_colour, Some(Color::srgba(0.0, 1.0, 0.0, 1.0)));
         assert!(l.pieces.is_empty() && l.background.is_none());
+    }
+
+    #[test]
+    fn the_unpause_button_draws_the_cfg_border_picture_over_its_face() {
+        let text = "screenWidth = 800\nscreenHeight = 600\npauseGamePanelArea = 10 20 300 100\npauseGameUnpauseButtonImage = \"go\"\npauseGameUnpauseBorderImage = \"go_frame\"\n";
+        let (cfg, warnings) = sta_content::GuiCfg::parse("p.cfg", text);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(PauseLayout::from_cfg(Some(&cfg.layout_auto())).button_border, "go_frame");
+        let (mut app, _) = app_on(text, UiProfile::Armada2, 1600, 1200);
+        app.update();
+        let button = app.world_mut().query_filtered::<Entity, With<UnpauseButton>>().single(app.world()).unwrap();
+        let first = app.world().get::<Children>(button).unwrap()[0];
+        let image = app.world().get::<super::super::gui_sprites::GuiImage>(first).expect("the border is the button's first child");
+        assert_eq!(image.names, vec!["go_frame".to_owned()]);
+        assert!(app.world().get::<super::super::hud::button_border::ButtonBorder>(first).is_some());
     }
 
     #[test]

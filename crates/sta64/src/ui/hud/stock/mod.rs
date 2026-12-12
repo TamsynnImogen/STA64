@@ -597,6 +597,7 @@ fn spawn_button(
     native: &NativeCommands,
     hud: &HudState,
     feed: Option<&HudFeed>,
+    border: Option<&str>,
 ) {
     let state = if b.look == Look::Locked {
         WidgetState::Disabled
@@ -650,6 +651,9 @@ fn spawn_button(
             ),
         )],
     )).id();
+    if let Some(name) = border {
+        crate::ui::hud::button_border::attach(commands, button, name);
+    }
     // A trade command's exchange rate, white, at the button's right (read from the executable, static; the
     // size and the exact place inside the button are STA64's own, INTERIM, not measured).
     if let Some(label) = metadata(native, &b.act).and_then(NativeCommand::trade_label) {
@@ -895,7 +899,7 @@ pub(super) fn refresh(
                 }
             }
             let parent = commands.spawn((StockGrid, Pickable::IGNORE, Node::default(), ChildOf(body))).id();
-            a1::control::spawn_grid(&mut commands, parent, &theme, &layout, &next, &state, &hud);
+            a1::control::spawn_grid(&mut commands, parent, &theme, &layout, &next, &state, &hud, &feed);
         }
         state.solid.extend(a1::solid(&layout));
     } else if let Some(palette) = layout.palette() {
@@ -930,10 +934,13 @@ pub(super) fn refresh(
                     &state.native,
                     &hud,
                     Some(&feed),
+                    // The Armada II family's command and build buttons have no border picture (read from the
+                    // executable, static).
+                    None,
                 );
             }
             for (rect, button) in &module_state {
-                spawn_button(&mut commands, parent, &theme, module_rect(*rect), button, &state.native, &hud, Some(&feed));
+                spawn_button(&mut commands, parent, &theme, module_rect(*rect), button, &state.native, &hud, Some(&feed), None);
             }
             if paged {
                 for (index, delta, label) in [(capacity - 2, -1, "PREV"), (capacity - 1, 1, "NEXT")] {

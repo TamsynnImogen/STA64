@@ -1278,3 +1278,57 @@ fn group_bars_follow_the_units_and_a_tile_click_narrows_the_selection() {
     press(&mut app, tile);
     assert_eq!(app.world().resource::<Selection>().0, [EntityId(3)], "a plain click keeps only it");
 }
+
+/// One own craft mounting an authored special whose ODF has `extra` lines (button keys).
+fn bordered_special_feed(extra: &str) -> HudFeed {
+    let mut weapon = WeaponDef::new("gframe", "special", WeaponKind::Beam);
+    weapon.a1_special = Some(A1SpecialDef::new(A1SpecialKind::Mines));
+    weapon.raw = sta_odf::resolve("gframe.odf", &mut |_| Some(format!("buttonSlot = 1\n{extra}"))).unwrap().into();
+    let mut craft = UnitDef::new("frame_craft", "craft");
+    craft.hardpoints.push(Hardpoint { weapon: DefRef::new("gframe"), node: String::new(), arc: None });
+    let pod = UnitDef::new("frame_pod", "pod");
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic)
+        .features(Profile::Sta1Classic.features()).weapon(weapon).unit(craft).unit(pod).build().unwrap());
+    let view = sta_sim::WorldView {
+        units: vec![UnitView {
+            id: EntityId(1), def: db.key("frame_craft").unwrap(), owner: PlayerId(1), pos: sta_sim::Vec3::ZERO,
+            heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO, hull: [Fixed::ONE; 2],
+            shields: [[Fixed::ZERO; 2]; 4], crew: None, energy: None, autonomy: None,
+            flags: UnitFlags::SELECTABLE, progress: None,
+        }],
+        players: vec![PlayerView { crew: None, id: PlayerId(1), team: TeamId(1), resources: Vec::new(), officers: [Fixed::ZERO; 2], eliminated: false, relations: Vec::new() }],
+        ..Default::default()
+    };
+    HudFeed { view: Arc::new(view), player: PlayerId(1), selected: vec![EntityId(1)], content: Some(db), ..Default::default() }
+}
+
+#[test]
+fn each_control_button_kind_takes_its_own_border_picture() {
+    use crate::ui::hud::button_border::STANDARD;
+    // A weapon button: by the weapon's buttonBorder (0 none, 1 offensive, 2 defensive; absent none).
+    for (extra, want) in [("buttonBorder = 1\n", Some("bb_weapon")), ("buttonBorder = 2\n", Some("bb_dweapon")), ("buttonBorder = 0\n", None), ("", None)] {
+        let feed = bordered_special_feed(extra);
+        let rail = speed::buttons(&feed, None);
+        let special = rail.iter().find(|b| b.cell < speed::RAIL_BASE + 5).expect("the special's rail button");
+        assert_eq!(control::border(&feed, &special.act), want, "{extra:?}");
+    }
+    // A build item: the research border for a research pod, the build border otherwise.
+    let feed = bordered_special_feed("");
+    let db = feed.content.clone().unwrap();
+    let build = |odf: &str| Act::Build { builder: EntityId(1), what: db.key(odf).unwrap(), odf: odf.to_owned(), site: false };
+    assert_eq!(control::border(&feed, &build("frame_pod")), Some("bb_research"));
+    assert_eq!(control::border(&feed, &build("frame_craft")), Some("bb_build"));
+    // Every command the standard one.
+    for act in [Act::Stop, Act::Back, Act::OpenOrders, Act::Target(TargetMode::Move), Act::Target(TargetMode::Transport), Act::Alert(AlertState::Red)] {
+        assert_eq!(control::border(&feed, &act), Some(STANDARD), "{act:?}");
+    }
+}
+
+#[test]
+fn the_control_grid_draws_the_border_under_each_button_s_label() {
+    let mut app = app(4.0 / 3.0);
+    let stop = cell(&mut app, |a| *a == Act::Stop);
+    let first = app.world().get::<Children>(stop).expect("children")[0];
+    assert!(app.world().get::<crate::ui::hud::button_border::ButtonBorder>(first).is_some(), "the border is the first child");
+    assert_eq!(app.world().get::<GuiImage>(first).unwrap().names, [crate::ui::hud::button_border::STANDARD]);
+}

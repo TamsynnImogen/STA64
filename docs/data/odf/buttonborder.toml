@@ -6,7 +6,7 @@ kind = "enum"
 purpose = "Legacy button border style from Armada I; no effect in A2/FO"
 
 [support]
-status = "no"
-note = "Armada I draws the weapon button border from it (not implemented). No effect in Armada II and Fleet Operations; Roots reuses its slot for hitChanceMod."
+status = "yes"
+note = "Armada I: chooses the special weapon's button border picture (0 none, 1 the offensive border, 2 the defensive border; any other value or absent none, INTERIM for absent), tinted by the colorBorder* keys. No effect in Armada II and Fleet Operations (stored, never read); Roots reuses its slot for hitChanceMod."
 ignored = ["A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -30,7 +30,7 @@ pub struct NativeCommands {
 
 /// The shared button ODF every command ODF includes and the engine reads for the other buttons (a lookup name of
 /// the original's; read from the executable, static). A mod may provide its own.
-const BUTTON_ODF: &str = "button.odf";
+pub(crate) const BUTTON_ODF: &str = "button.odf";
 
 #[derive(Clone, Debug, Default)]
 pub struct NativeCommand {
@@ -125,7 +125,7 @@ fn preferred(odf: &Odf) -> Option<[usize; 2]> {
     (valid(*x) && valid(*y)).then_some([*x as usize, *y as usize])
 }
 
-fn colour(odf: &Odf, key: &str) -> Option<Color> {
+pub(crate) fn colour(odf: &Odf, key: &str) -> Option<Color> {
     let values = numbers(odf.get(key)?)?;
     if !(3..=4).contains(&values.len()) || !values.iter().all(|n| n.is_finite() && (0.0..=1.0).contains(n)) {
         return None;
@@ -150,6 +150,19 @@ fn button_tint(odf: &Odf) -> Option<DisplayTint> {
     Some(DisplayTint { hovered: ratio("colorMouseOver")?, pressed: ratio("colorPressed")? })
 }
 
+/// An ODF by name through the install's index, layered as [`NativeCommands::load`] always did (stock Armada II
+/// takes the first definition, every other profile the layered one).
+fn resolve_odf(vfs: &Vfs, index: &OdfIndex, a2_first: bool, name: &str) -> Option<Odf> {
+    let fetch = |n: &str, version| index.load(vfs, n, version).map(String::into_bytes);
+    if a2_first { Odf::load_layered_first(name, fetch) } else { Odf::load_layered(name, fetch) }.ok()
+}
+
+/// The install's shared button ODF ([`BUTTON_ODF`]), resolved as [`NativeCommands::load`] resolves it.
+pub(crate) fn shared_button_odf(vfs: &Vfs) -> Option<Odf> {
+    let (index, _) = OdfIndex::build(vfs);
+    resolve_odf(vfs, &index, Profile::detect(vfs) == Profile::Sta2Classic, BUTTON_ODF)
+}
+
 impl NativeCommands {
     pub fn formations(&self) -> impl Iterator<Item = &NativeCommand> {
         self.commands
@@ -163,10 +176,7 @@ impl NativeCommands {
             warn!("stock HUD command ODF index: {warning}");
         }
         let a2_first = Profile::detect(vfs) == Profile::Sta2Classic;
-        let resolve = |name: &str| {
-            let fetch = |n: &str, version| index.load(vfs, n, version).map(String::into_bytes);
-            if a2_first { Odf::load_layered_first(name, fetch) } else { Odf::load_layered(name, fetch) }.ok()
-        };
+        let resolve = |name: &str| resolve_odf(vfs, &index, a2_first, name);
         let mut names = Vec::new();
         let mut listed = None;
         if let Some(all) = resolve("allcommands.odf") {
