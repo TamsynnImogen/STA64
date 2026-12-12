@@ -9,6 +9,8 @@ sources:
   - docs/data/odf/
   - crates/sta_content/src/odf.rs
   - crates/sta_content/src/unit.rs
+  - crates/sta_content/src/build_availability.rs
+  - crates/sta64/src/ui/hud/model.rs
   - crates/sta_content/src/resources.rs
   - crates/sta_content/src/explosion.rs
   - crates/sta64/src/render/fx/stock_explosions.rs
@@ -477,6 +479,10 @@ STA64 warns at load. The Armada I and native profiles do not read `physics`.
 classLabel = "shipyard"
 buildItem0 = "mymod_cutter"
 buildItem1 = "mymod_tender"
+buildItem2 = "mymod_tender_mk2"
+buildItem1Availability = -1
+buildItem1AvailabilityParent = 2
+buildItem2Availability = 8
 pushBuildItem0 = "mymod_tender"
 metalRecyclingFraction = 0.5
 ```
@@ -494,6 +500,35 @@ metalRecyclingFraction = 0.5
   entries, counted from `buildItem0`: Armada I fewer than stock Armada II, the
   Fleet Operations hooks many more. Entries past that number are ignored in that
   profile; the native profile reads them all.
+- **Hiding build buttons (Fleet Operations 3.x).** `buildItem#Availability`
+  hides a slot's button from the owning player. A hidden button is gone, not
+  greyed; its cell stays empty, the other buttons keep their places, and its
+  palette hotkey does nothing. Only the button is filtered: the AI and orders
+  given another way can still build the item. The value is 0 (shown, the
+  default), -1 (shown exactly when the parent slot is hidden) or a sum of
+  flags that must all hold, tested on the parent slot's item for the player
+  who owns the building (on a captured building, the new owner):
+
+  | flag | holds when |
+  |---|---|
+  | 1 / 2 | the owner's race differs from / is the item's race |
+  | 4 / 8 | the item's tech-tree requirements are not / are met (fleet cap left out) |
+  | 16 / 32 | the item's `fleetCapFile` is full / has room for one more |
+  | 64 / 128 | the item's `requiredAlliedRace` is not / is satisfied |
+
+  `buildItem#AvailabilityParent` names the slot (0, 1, 2, ...) whose item the
+  flags test and whose visibility 0 and -1 follow; it defaults to the slot
+  itself. `requiredAlliedRace` is satisfied by a player of that race with an
+  alliance both sides have confirmed, the owner included, still alive in a
+  to-the-death match (STA64 also leaves out eliminated players in other match
+  types for now). In the example the tender's button shows until the second
+  tender's tech-tree requirements are met, and the second tender's button
+  appears only then. A cycle of parents, -1 naming its own slot, a flag
+  testing an empty slot or a parent that is not a slot crash the original;
+  STA64 warns at load and hides that button. Only the Fleet Operations 3.x
+  profile and native content read the two keys. Fleet Operations 4.0 and
+  Roots data may still set them; those engines ignore them, and so does STA64
+  there.
 - **Pushed items.** `pushBuildItem0` to `pushBuildItem9` queue units when the
   building finishes. Only the Fleet Operations profiles (and native) read them,
   and only on `shipyard`, `starbase` and `research` classes.

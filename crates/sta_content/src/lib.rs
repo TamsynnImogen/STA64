@@ -18,6 +18,7 @@ mod a1_attack_paths;
 pub mod a1_physics;
 pub mod ammunition;
 pub mod aip;
+pub mod build_availability;
 pub mod button_slots;
 pub mod confinement;
 pub mod db;

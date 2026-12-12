@@ -426,6 +426,11 @@ pub struct BuildDef {
     /// slot of this builder carries one (a menu builder). Read by
     /// `TechTree::availability_for_builder` for items the tree does not list.
     pub flagged_slots: Option<Vec<String>>,
+    /// The `buildItem#Availability` / `buildItem#AvailabilityParent` keys per slot, where the
+    /// profile reads them (Fo3, Native): one entry per slot `0..build_availability::SLOTS`, empty
+    /// slots included, or empty when no slot sets either key. A build-page filter only
+    /// ([`crate::build_availability`]).
+    pub availability: Vec<crate::build_availability::AvailabilitySlot>,
 }
 
 impl BuildDef {
@@ -783,6 +788,11 @@ pub struct UnitDef {
     /// gate applies by the hook's rule (`CapacityList::fleet_cap_allows`; keys at
     /// `odf::fleet_cap_list`). Shared by every unit naming the same file.
     pub fleet_cap: Option<std::sync::Arc<crate::CapacityList>>,
+    /// `requiredAlliedRace`, lower-case: a race a confirmed ally (the owner's own team included)
+    /// must have. Read by the Dominion War hook only (Fo3, and Native); the other engines have no
+    /// reader (read from the executables and hooks, static). Used today by the build-page
+    /// availability flags ([`crate::build_availability`]).
+    pub required_allied_race: Option<String>,
     /// Seconds one orbit takes (`orbitTime`) for a station of class `p_mining`,
     /// the class of the orbital mining and processing facilities: `Some` marks a
     /// station that can only be built in a planet's orbit (SIM-62); zero when the
@@ -1233,6 +1243,7 @@ impl UnitDef {
             planet_max_population: 0,
             can_have_orbital_station: false,
             fleet_cap: None,
+            required_allied_race: None,
             orbit_time: None,
             a1_borg: None,
             a1_combat_dynamics: None,

@@ -749,6 +749,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             *b = DefRef::new(n);
             true
         });
+        crate::build_availability::settle(&mut def.build.availability, |name| unit_names.contains(name), &file, &mut warnings);
         if profile.has_fo_hook() && def.class.0 == "buildyard"
             && let Some(config) = odf.str("moduleConf").filter(|name| !name.trim().is_empty())
         {
@@ -1272,6 +1273,48 @@ mod tests {
         assert_eq!(explode("quiet"), None);
         assert_eq!(explode("lost"), None);
         assert!(warnings.iter().any(|w| w.file == "lost.odf" && w.message.contains("fireball") && w.message.contains("nowhere.odf")), "{warnings:?}");
+    }
+
+    /// #1787: the build-button availability keys and `requiredAlliedRace` are read where the Dominion War
+    /// hook reads them (Fo3, Native), through `#include`, with empty and unknown slots kept in place.
+    #[test]
+    fn build_availability_keys_are_read_by_the_dominion_war_rule_only() {
+        let files = [
+            ("frame.odf", "buildItem2Availability = 2\n"),
+            ("dock.odf", "#include \"frame.odf\"\nclassLabel = \"starbase\"\nbuildItem0 = \"zapper\"\nbuildItem1 = \"NULL\"\nbuildItem1Availability = 2\n\
+                buildItem2 = \"hauler\"\nbuildItem3 = \"phantom\"\nbuildItem4 = \"zapper\"\nbuildItem4Availability = -1\n\
+                buildItem4AvailabilityParent = 4\nbuildItem5 = \"hauler\"\nbuildItem5Availability = 8\nbuildItem5AvailabilityParent = 3\n"),
+            ("zapper.odf", "classLabel = \"craft\"\nrace = \"hivefolk\"\nrequiredAlliedRace = \"Starfarers\"\n"),
+            ("hauler.odf", "classLabel = \"craft\"\nrace = \"hivefolk\"\n"),
+            ("plain.odf", "classLabel = \"starbase\"\nbuildItem0 = \"zapper\"\n"),
+        ];
+        let stems: Vec<String> = ["dock", "zapper", "hauler", "plain"].map(String::from).to_vec();
+        for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (db, warnings) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| {
+                files.iter().find(|(file, _)| file.eq_ignore_ascii_case(name)).map(|(_, text)| (*text).to_owned())
+            }).unwrap();
+            let def = |n: &str| db.unit(db.key(n).unwrap()).unwrap();
+            let reads = matches!(profile, Profile::Fo3 | Profile::Native);
+            let slots = &def("dock").build.availability;
+            assert!(def("plain").build.availability.is_empty(), "{profile:?}: no key set");
+            assert_eq!(def("zapper").required_allied_race.as_deref(), reads.then_some("starfarers"), "{profile:?}");
+            let crashes = warnings.iter().filter(|w| w.file == "dock.odf" && w.message.contains("crashes")).count();
+            if !reads {
+                assert!(slots.is_empty(), "{profile:?}");
+                assert_eq!(crashes, 0, "{profile:?}");
+                continue;
+            }
+            assert_eq!(slots.len(), crate::build_availability::SLOTS, "{profile:?}");
+            let items: Vec<Option<&str>> = slots.iter().take(6).map(|s| s.item.as_ref().map(|i| i.odf.as_str())).collect();
+            assert_eq!(items, vec![Some("zapper"), None, Some("hauler"), None, Some("zapper"), Some("hauler")], "{profile:?}");
+            assert_eq!((slots[2].flags, slots[2].parent), (2, 2), "{profile:?}: from the include");
+            assert_eq!((slots[0].flags, slots[0].parent), (0, 0), "{profile:?}: defaults");
+            // -1 on its own slot, and a test on the unknown item's slot: both crash the original. A flag on
+            // the empty slot itself has no button to evaluate.
+            assert_eq!(crashes, 2, "{profile:?}: {warnings:?}");
+            assert_eq!(crate::build_availability::list_slots(slots, &def("dock").build.list),
+                vec![Some(0), Some(2), Some(4), Some(5)], "{profile:?}");
+        }
     }
 
     /// #1433: `explosionChunks = 0` switches a unit's hull pieces off, also through its parent ODF; absent, they stay on.
