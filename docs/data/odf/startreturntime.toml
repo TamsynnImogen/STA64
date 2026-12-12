@@ -4,3 +4,8 @@ key = "startReturnTime"
 engine = "A2"
 kind = "float"
 purpose = "Seconds before effect end when panels begin returning to place"
+
+[support]
+status = "yes"
+note = "Nanite ordnance, Armada II family: seconds before the scramble ends at which the HUD panels stop drifting and glide back to their places in a straight line. Armada I reads the key too; what it does with it there is not traced, so its HUD keeps the command buttons trading places. A step is one simulation tick, in whole pixels of the HUD's layout space, none while paused (measured, #1772)."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

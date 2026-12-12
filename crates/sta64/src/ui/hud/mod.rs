@@ -172,6 +172,7 @@ impl Plugin for HudPlugin {
             .init_resource::<crate::input::hover::HoveredUnit>()
             .init_resource::<stock::StockState>()
             .init_resource::<stock::buttons::ShowMore>()
+            .init_resource::<stock::drift::DriftState>()
             .init_resource::<status::StatusFeed>()
             .init_resource::<status_gpu::StatusUiState>()
             .init_resource::<cinematic::CinematicState>()
@@ -241,6 +242,7 @@ impl Plugin for HudPlugin {
                     .after(crate::ui::profile::ProfileSync)
                     .after(crate::ui::radar::RadarUi),
             )
+            .add_systems(Update, stock::drift::update.in_set(GameSet::Ui).after(stock::refresh).after(host))
             .add_systems(
                 Update,
                 (cinematic::build, cinematic::show)

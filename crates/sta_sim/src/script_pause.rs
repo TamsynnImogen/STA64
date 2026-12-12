@@ -58,8 +58,8 @@ impl Sim {
         for row in &mut view.warp_rows {
             row.ramp_start += offset;
         }
-        for (_, until) in &mut view.a1_specials.scrambled {
-            *until += offset;
+        for scramble in &mut view.a1_specials.scrambled {
+            scramble.until += offset;
         }
         for status in &mut view.a1_specials.statuses {
             if let Some(until) = &mut status.until {

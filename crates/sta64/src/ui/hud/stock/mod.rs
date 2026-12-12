@@ -2,6 +2,7 @@
 pub(in crate::ui::hud) mod a1;
 pub(in crate::ui) mod buttons;
 pub(in crate::ui::hud) mod commands;
+pub(in crate::ui::hud) mod drift;
 mod info;
 mod fire_arc_preview;
 pub(super) use fire_arc_preview::draw as draw_fire_arcs;
@@ -861,7 +862,10 @@ pub(super) fn refresh(
     if module_buttons.is_some() {
         next.retain(|item| !matches!(item.act, Act::ConfigureModules(_)));
     }
-    model::scramble_buttons(&feed, &mut next);
+    if a1 {
+        // Armada I keeps its buttons trading places; the Armada II family's panels drift ([`drift`]).
+        model::scramble_buttons(&feed, &mut next);
+    }
     if state.page != hud.page {
         state.build_page = 0;
     }

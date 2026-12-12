@@ -2,7 +2,7 @@
 use sta_content::{
     A1SpecialDef, A1SpecialKind as K, ContentDb, Fixed, Overrides, Profile, odf::load_with,
 };
-use sta_content::stock_special::StockSpecial;
+use sta_content::stock_special::{NaniteDrift, StockSpecial};
 
 fn load(profile: Profile, launch: &str, ordnance: Option<&str>) -> ContentDb {
     let launch = format!("wpnName = \"Fixture\"\n{launch}");
@@ -58,8 +58,9 @@ fn shared_specials_load_with_armada_i_keys_and_optional_armada_ii_fields() {
     let a1 = a1.weapon(weapon(&a1)).unwrap().a2_special.unwrap();
     let a2 = a2.weapon(weapon(&a2)).unwrap().a2_special.unwrap();
     assert_eq!(a1.duration, a2.duration);
-    assert_eq!(a1.effect, A2Effect::Stock(StockSpecial::Nanites { ai_duration: u64::from(ticks(10.0)) }));
-    assert_eq!(a2.effect, A2Effect::Stock(StockSpecial::Nanites { ai_duration: u64::from(ticks(3.0)) }));
+    let drift = NaniteDrift::default();
+    assert_eq!(a1.effect, A2Effect::Stock(StockSpecial::Nanites { ai_duration: u64::from(ticks(10.0)), drift }));
+    assert_eq!(a2.effect, A2Effect::Stock(StockSpecial::Nanites { ai_duration: u64::from(ticks(3.0)), drift }));
 }
 
 #[test]
@@ -225,4 +226,26 @@ fn a1_provenance_gates_the_payload_and_digest() {
             .unwrap()
             .contains("a1_special")
     );
+}
+
+/// The nanite HUD scramble keys come from the ordnance, in every profile, with the class defaults
+/// where absent; a fractional speed is cut to whole pixels.
+#[test]
+fn nanite_drift_keys_are_read_from_the_ordnance() {
+    use sta_content::A2Effect;
+    use sta_core::Fixed;
+    let launch = "classLabel = \"cannon\"\nspecial = 1\nneedTarget = 1\nordName = \"shot\"\n";
+    let ordnance = "classLabel = \"nanitesordnance\"\nspecialValue = 9\nmovementSpeed = 7.9\nminTime = 1.5\n\
+        maxTime = 4\nstartReturnTime = 3.25\n";
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = load(profile, launch, Some(ordnance));
+        let special = db.weapon(db.key("fixture").unwrap()).unwrap().a2_special.unwrap();
+        let A2Effect::Stock(StockSpecial::Nanites { drift, .. }) = special.effect else { panic!("{profile:?}: {:?}", special.effect) };
+        assert_eq!(drift, NaniteDrift {
+            speed: 7,
+            min_time: Fixed::from_f64(1.5),
+            max_time: Fixed::from_int(4),
+            return_time: Fixed::from_f64(3.25),
+        }, "{profile:?}");
+    }
 }

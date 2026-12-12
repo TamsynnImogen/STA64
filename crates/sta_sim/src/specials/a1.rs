@@ -86,7 +86,7 @@ pub struct SpecialView {
     #[serde(default)]
     pub assimilated: Vec<(EntityId, ContentKey)>,
     #[serde(default)]
-    pub scrambled: Vec<(PlayerId, Tick)>,
+    pub scrambled: Vec<ScrambleView>,
     #[serde(default)]
     pub romulan_spies: Vec<EntityId>,
     /// Craft whose weapons are held only by their own cloak, in entity order.
@@ -99,6 +99,14 @@ pub struct SpecialView {
     /// digested), by unit then kind.
     #[serde(default)]
     pub statuses: Vec<StatusView>,
+}
+
+/// A nanite hit scrambling a player's HUD: whose, until when, and the weapon whose ordnance says how.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScrambleView {
+    pub player: PlayerId,
+    pub until: Tick,
+    pub weapon: ContentKey,
 }
 
 /// What an Armada I special holds on a unit.
@@ -127,7 +135,12 @@ pub struct StatusView {
 impl SpecialView {
     /// End tick of a nanite interface disruption for this player.
     pub fn scrambled_until(&self, owner: PlayerId) -> Option<Tick> {
-        self.scrambled.iter().filter_map(|&(p, until)| (p == owner).then_some(until)).max()
+        self.scramble(owner).map(|s| s.until)
+    }
+
+    /// The nanite scramble on this player's HUD that ends last.
+    pub fn scramble(&self, owner: PlayerId) -> Option<ScrambleView> {
+        self.scrambled.iter().filter(|s| s.player == owner).max_by_key(|s| s.until).copied()
     }
 
     pub(super) fn assimilated_for(&self, id: EntityId) -> impl Iterator<Item = ContentKey> + '_ {

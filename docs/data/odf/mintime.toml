@@ -4,3 +4,8 @@ key = "minTime"
 engine = "A2"
 kind = "float"
 purpose = "Minimum seconds a panel moves in one direction"
+
+[support]
+status = "yes"
+note = "Nanite ordnance, Armada II family: shortest time in seconds a drifting HUD panel keeps one direction; each draw adds a random part of the span to maxTime (a fraction at the start, whole seconds later). Armada I reads the key too; what it does with it there is not traced, so its HUD keeps the command buttons trading places. A step is one simulation tick, in whole pixels of the HUD's layout space, none while paused (measured, #1772)."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
