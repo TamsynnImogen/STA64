@@ -399,6 +399,9 @@ pub const LOADING_LAYER: usize = 29;
 pub(crate) struct LoadingCamera;
 
 #[derive(Component)]
+pub(super) struct BriefingCamera;
+
+#[derive(Component)]
 struct LoadingRoot;
 
 #[derive(Component)]
@@ -696,9 +699,9 @@ fn show_screen(
     (profile, strings, mut stock): (Option<Res<UiProfile>>, Option<Res<Strings>>, ResMut<StockLoadScreen>),
     window: Option<Single<&Window, With<PrimaryWindow>>>,
 ) {
-    let briefing = deployment.as_ref().filter(|d| d.show_briefing());
-    if (deployment.is_some() && briefing.is_none())
-        || (briefing.is_none() && !progress.is_active()) || !roots.is_empty()
+    let deployment_briefing = deployment.as_ref().filter(|d| d.show_briefing());
+    if (deployment.is_some() && deployment_briefing.is_none())
+        || (deployment_briefing.is_none() && !progress.is_active()) || !roots.is_empty()
     {
         return;
     }
@@ -706,7 +709,7 @@ fn show_screen(
     let formats = device.as_ref().map(|d| CompressedImageFormats::from_features(d.features())).unwrap_or(CompressedImageFormats::BC);
 
     // The stock look (the content's loading-screen ODF, on a stock UI profile), read once per load.
-    if briefing.is_none()
+    if progress.is_active()
         && stock.plan.is_none()
         && let Some(v) = vfs.as_deref()
     {
@@ -715,7 +718,8 @@ fn show_screen(
         // The profile is read only for a stock look; it decides which engine's rules the file has.
         stock.plan = stock_look.then(|| StockPlan::build(&v.0, true, sta_content::Profile::detect(&v.0), seed)).flatten();
     }
-    let plan = if briefing.is_none() { stock.plan.clone() } else { None };
+    let plan = if progress.is_active() { stock.plan.clone() } else { None };
+    let briefing = if plan.is_some() { None } else { deployment_briefing };
     let mut logo = Vec::new();
     if let Some(plan) = &plan
         && let (Some(v), Some(imgs)) = (vfs.as_deref(), images.as_deref_mut())
@@ -741,6 +745,9 @@ fn show_screen(
     ));
     if let Some(image) = &target.0 {
         cam.insert(RenderTarget::from(image.clone()));
+    }
+    if briefing.is_some() {
+        cam.insert(BriefingCamera);
     }
     let cam = cam.id();
 
@@ -888,11 +895,17 @@ fn layer_sky(mut commands: Commands, sky: Query<&Children, With<LoadingSky>>, la
 /// Rebuild presentation after words or theme change without resetting load progress.
 fn rebuild_on_info_or_theme_change(
     commands: Commands, info: Res<LoadInfo>, theme: Res<Theme>, parts: Query<Entity, ScreenParts>,
-    deployment: Option<Res<super::deployment::Deployment>>,
+    deployment: Option<Res<super::deployment::Deployment>>, progress: Res<LoadProgress>,
+    stock_bar: Query<(), With<StockBarFill>>,
 ) {
-    // A StartGame can show the legacy loading root in the frame before entering
-    // Loading. Replace that root when the interactive briefing becomes active.
-    if (info.is_changed() && !info.is_added()) || theme.is_changed() || deployment.is_some_and(|d| d.is_added()) {
+    // Deployment starts on entering Loading, which can be a frame after the screen appears.
+    // A stock screen hands off to the briefing only after its completed bar has been held.
+    let handoff = if stock_bar.is_empty() {
+        deployment.is_some_and(|d| d.is_added())
+    } else {
+        !progress.is_active()
+    };
+    if (info.is_changed() && !info.is_added()) || theme.is_changed() || handoff {
         despawn_all(commands, &parts);
     }
 }
@@ -908,10 +921,10 @@ fn hide_screen(
     commands: Commands, progress: Res<LoadProgress>, parts: Query<Entity, ScreenParts>,
     deployment: Option<Res<super::deployment::Deployment>>, mut stock: ResMut<StockLoadScreen>,
 ) {
+    if !progress.is_active() && stock.plan.is_some() {
+        stock.plan = None; // the next load picks its own tip
+    }
     if deployment.as_ref().map_or(!progress.is_active(), |d| !d.show_briefing()) {
-        if stock.plan.is_some() && !progress.is_active() {
-            stock.plan = None; // the next load picks its own tip
-        }
         despawn_all(commands, &parts);
     }
 }

@@ -7,7 +7,7 @@ use bevy::render::renderer::RenderDevice;
 use sta_assets::model::Model;
 
 use super::{ARRIVAL_SECONDS, Deployment, Effect, Phase};
-use crate::frontend::loading::{LOADING_LAYER, LoadingCamera, LoadingSky};
+use crate::frontend::loading::{BriefingCamera, LOADING_LAYER, LoadingCamera, LoadingSky};
 use crate::frontend::scene::{Director, Frame, star_mesh};
 use crate::render::model_scene::{self, PartCache, SpawnCtx};
 use crate::render::sprites::SpriteTables;
@@ -19,7 +19,7 @@ use crate::viewer::{Mounted, TeamColours};
 pub(super) fn register(app: &mut App) {
     app.add_systems(
         Update,
-        (spawn, pose, animate_engines, arrival, clean)
+        ((spawn, pose, animate_engines).chain().run_if(any_with_component::<BriefingCamera>), arrival, clean)
             .chain()
             .in_set(crate::app::GameSet::Ui)
             .after(super::refresh_controls),

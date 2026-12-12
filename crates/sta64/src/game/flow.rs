@@ -34,6 +34,7 @@ use sta_sim::setup::{Control, GameSetup};
 use super::{LocalRace, SkirmishCfg, verdict};
 use crate::app::{AppState, GameSet};
 use crate::frontend::loading::{LoadInfo, LoadProgress, LoadReport, LoadStage};
+use crate::frontend::loading_stock::StockLoadScreen;
 use crate::frontend::scene::{MenuMap, MenuSceneConfig};
 use crate::frontend::screens::{ActiveMod, Browse, MapEntry, ModChosen, ModLaunchOptions, Screen, ScreenData, SelectedMod, SetupDraft, StartGame};
 use crate::map::{Catalogue, MapBrowser, MapSeat};
@@ -273,6 +274,7 @@ fn drive_load(
     mut notices: MessageWriter<Notice>,
     editor_load: Option<Res<crate::editor::EditorLoad>>,
     mut deployment: Option<ResMut<crate::frontend::deployment::Deployment>>,
+    stock: Option<Res<StockLoadScreen>>,
     time: Option<Res<Time<Real>>>,
 ) {
     if editor_load.is_some() {
@@ -327,7 +329,7 @@ fn drive_load(
                     p.report(&LoadReport::finished(stage));
                 }
             }
-            if deployment.is_none() && p.is_active() {
+            if p.is_active() && (deployment.is_none() || stock.as_ref().is_some_and(|s| s.plan.is_some())) {
                 return;
             }
         }

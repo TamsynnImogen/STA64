@@ -364,6 +364,59 @@ fn automatic_entry_and_the_headless_flow_continue_without_ui_input() {
 }
 
 #[test]
+fn stock_loading_screen_survives_deployment_and_the_completed_bar_hold() {
+    use bevy::camera::ClearColorConfig;
+    use crate::frontend::loading::LoadingCamera;
+    use crate::frontend::loading_stock::tests::{SAMPLE, mount};
+    use crate::ui::profile::UiProfile;
+
+    let (setup, races) = setup(Profile::Fo4, true, false);
+    let (root, vfs) = mount(&[
+        ("info.ini", "[Mod]\nProfile=fo4\n"),
+        ("odf/system/loadscreen.odf", SAMPLE),
+        ("ART_CFG.h", "float LOAD_DELAY = 1000.0;\r\n"),
+    ], &[]);
+    let mut app = app(&setup, races, Options::default(), true);
+    app.insert_resource(Mounted(vfs)).insert_resource(UiProfile::FleetOps);
+
+    fn stock_camera(app: &mut App) -> Entity {
+        let world = app.world_mut();
+        let (entity, camera) = world.query_filtered::<(Entity, &Camera), With<LoadingCamera>>().single(world).unwrap();
+        assert!(matches!(camera.clear_color, ClearColorConfig::Custom(Color::BLACK)));
+        entity
+    }
+
+    app.update();
+    let camera = stock_camera(&mut app);
+    app.update();
+    assert!(app.world().contains_resource::<Deployment>());
+    assert_eq!(stock_camera(&mut app), camera);
+
+    for _ in 0..10 {
+        if app.world().resource::<LoadProgress>().is_complete() {
+            break;
+        }
+        app.update();
+    }
+    assert!(app.world().resource::<LoadProgress>().is_complete());
+    for _ in 0..5 {
+        app.update();
+        assert_eq!(stock_camera(&mut app), camera);
+        assert_eq!(app.world().resource::<Deployment>().phase, Phase::Loading);
+        assert_eq!(view(&app).tick, 0);
+    }
+
+    run(&mut app, 10);
+    assert!(app.world().get_entity(camera).is_err());
+    assert_eq!(app.world().resource::<Deployment>().phase, Phase::Ready);
+    assert_eq!(view(&app).tick, 0);
+    click(&mut app, Act::Enter);
+    run(&mut app, 4);
+    assert_eq!(*app.world().resource::<State<AppState>>().get(), AppState::InGame);
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
 fn sol_camera_and_absent_mounted_models_are_safe() {
     let (setup, _) = setup(Profile::Native, true, false);
     let scene = MenuMap::deployment(None, &setup.content);
