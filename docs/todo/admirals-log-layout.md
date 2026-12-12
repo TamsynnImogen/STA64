@@ -11,3 +11,4 @@
 - [ ] Admiral's Log: a player button's team line shows the team number; the engine's own team status text is not traced.
 - [ ] Admiral's Log: the Fleet Operations hooks' art search folders beyond the `.png`-first rule, and the Fleet Operations 4.0 and Roots window-enhancement hook (placement, scale), are not established.
 - [ ] Admiral's Log: the save button keeps STA64's own text export and status line (the engine writes its own file name and shows a one-button popup).
+- [ ] Admiral's Log: the Fleet Operations hooks replace the window background with a picture of their own and paint the localised log title onto it (read from the hook, static; the title text source partly inferred); STA64 draws the layout's background in every profile.

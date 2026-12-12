@@ -2,8 +2,8 @@
 
 Evidence grade: read from the executable, static (stock Armada II; the Fleet Operations 3.x and 4.0
 engines and Roots run the same log code, Roots with a larger canvas and four changed drawing
-constants), unless the row says otherwise. Armada I has no log; Native and the Remaster look keep
-STA64's themed dialog.
+constants), unless the row says otherwise. Armada I and the Native profile have no log; the native UI
+profile (`lcars`) keeps STA64's themed dialog.
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
