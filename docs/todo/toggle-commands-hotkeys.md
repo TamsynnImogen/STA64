@@ -5,4 +5,4 @@
 - [ ] Bench (#1772): Fleet Operations `isToggledOn`, what changes on a special-system button with it set.
 - [ ] `commandHotkeys` labels STA64 has no key action for yet: the alert levels, movement and special-weapon autonomy levels, rally, harvest and start trade. Their pairs are skipped; the patrol key still sets a yard's rally point (STA64's own).
 - [ ] The stop label's pair is not read from the table: STA64's own stop key (`input/orders.rs`) gives it in every case.
-- [ ] Labels are matched exactly and the controls table is STA64's fixed bindings, not the install's `Input.map`; a mod that rebinds a label in its `Input.map` keeps STA64's key.
+- [ ] Labels are matched as written (whether the original's controls lookup ignores case is not checked) and the controls table is STA64's fixed bindings, not the install's `Input.map`; a mod that rebinds a label in its `Input.map` keeps STA64's key.

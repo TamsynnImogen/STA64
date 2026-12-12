@@ -287,12 +287,13 @@ works as it would without the key.
 
 The command list's `commandHotkeys` key gives the palette's command keys: a
 list of string pairs, each an input action label followed by a command ODF
-name exactly as the command list's `commandNames` spells it. A key press tries
+name as the command list's `commandNames` gives it (case does not matter). A key press tries
 every pair whose key is down, as a press of that command's button, so the
 selection decides which command takes (two commands can share a key) and a
 command with no button in any menu can still be given by key. A pair whose
-label STA64 has no key for, or whose command is not listed, is skipped; with an
-odd number of strings the first one is left over. When the install has a
+label STA64 has no key for, or whose command is not listed, is skipped. Give the
+list an even number of strings: the original misreads an odd one, and STA64
+drops its first string. When the install has a
 command list, only the pairs give these keys: a command without a pair has no
 key. STA64 binds the labels of its own order keys (transport, attack, guard,
 patrol, repair, priority repair, scout, search and destroy, decommission) and

@@ -259,7 +259,7 @@ mod tests {
         let before = bindings.clone();
         let mut draft = ControlsDraft::default();
         draft.reload(&bindings);
-        draft.text[0] = "KeyQ".into();
+        draft.text[0] = "KeyL".into();
         draft.text[1] = "KeyJ, NotAKey".into();
         assert!(draft.validate(&bindings).is_none());
         assert_eq!(bindings, before);
@@ -267,7 +267,7 @@ mod tests {
         assert!(draft.error.as_ref().unwrap().contains("NotAKey"));
         draft.text[1] = "KeyJ".into();
         bindings = draft.validate(&bindings).unwrap();
-        assert_eq!(bindings.keys(Action::AddModifier), [KeyCode::KeyQ]);
+        assert_eq!(bindings.keys(Action::AddModifier), [KeyCode::KeyL]);
         assert_eq!(bindings.keys(Action::GroupModifier), [KeyCode::KeyJ]);
         draft.text[1] = ", ,".into();
         assert!(draft.validate(&bindings).is_none());
@@ -280,7 +280,7 @@ mod tests {
         let mut draft = ControlsDraft::default();
         draft.reload(&bindings);
         assert_eq!(draft.text.len(), Action::ALL.len());
-        draft.text[0] = "KeyQ".into();
+        draft.text[0] = "KeyL".into();
         draft.page = 3;
         let row = Action::ALL.iter().position(|&action| action == Action::RevealShroud).unwrap();
         draft.text[row] = "KeyI".into();

@@ -178,13 +178,14 @@ pub(crate) fn shared_button_odf(vfs: &Vfs) -> Option<Odf> {
     resolve_odf(vfs, &index, Profile::detect(vfs) == Profile::Sta2Classic, BUTTON_ODF)
 }
 
-/// The pairs of a `commandHotkeys` list, in file order. The engine takes the list two strings at a time from its end,
-/// so an odd first string is left over; the first string of a pair is the input action label, the second a command
-/// ODF name that must equal one of the command list's names exactly, else the pair is skipped (read from the
-/// executable, static).
+/// The pairs of a `commandHotkeys` list, in file order. The first string of a pair is the input action label, the
+/// second a command ODF name that must equal one of the command list's names, case ignored, else the pair is skipped
+/// (read from the executable, static; every Armada II family engine alike). The engine takes the list two strings at
+/// a time from its end; with an odd count its last step reads past the list, so STA64's own choice is to drop the
+/// first string.
 fn hotkey_pairs_of(list: &[&str], command_names: &[String]) -> Vec<CommandHotkey> {
     let mut pairs: Vec<_> = list.rchunks_exact(2)
-        .filter(|pair| command_names.iter().any(|name| name == pair[1]))
+        .filter(|pair| command_names.iter().any(|name| name.eq_ignore_ascii_case(pair[1])))
         .map(|pair| CommandHotkey { label: pair[0].to_owned(), command: odf_stem(pair[1]) })
         .collect();
     pairs.reverse();
@@ -500,8 +501,8 @@ mod tests {
         let files = |install: &Install| {
             install.file("Data/odf/commands/allcommands.odf", concat!(
                 "commandNames = \"zz_beam.odf\" \"zz_halt.odf\" \"zz_fix.odf\"\n",
-                // A leftover first string, a pair naming a listed command, one whose name differs from the
-                // list's spelling, one naming an unlisted command and one whose listed command did not load.
+                // A leftover first string, a pair naming a listed command, one spelling it in other case, one
+                // naming an unlisted command and one whose listed command did not load.
                 "commandHotkeys = \"zz_left\" \"zz_key_beam\" \"zz_beam.odf\" \"zz_key_halt\" \"ZZ_HALT.odf\"\n",
                 "  \"zz_key_other\" \"zz_other.odf\" \"zz_key_fix\" \"zz_fix.odf\" \"zz_key_halt2\" \"zz_halt.odf\"\n",
             ))
@@ -517,6 +518,7 @@ mod tests {
         let pairs = |table: &[CommandHotkey]| table.iter().map(|p| (p.label.clone(), p.command.clone())).collect::<Vec<_>>();
         assert_eq!(pairs(loaded.hotkeys.as_deref().unwrap()), [
             ("zz_key_beam".to_owned(), "zz_beam".to_owned()),
+            ("zz_key_halt".to_owned(), "zz_halt".to_owned()),
             ("zz_key_halt2".to_owned(), "zz_halt".to_owned()),
         ]);
 

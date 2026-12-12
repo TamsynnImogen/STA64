@@ -281,13 +281,13 @@ fn the_options_panel_changes_a_volume_and_the_settings_store_saves_it() {
         settle(&mut app, 2);
     }
     let game_menu = field(&mut app, Action::GameMenu);
-    app.world_mut().get_mut::<TextField>(game_menu).unwrap().text = "KeyQ".into();
+    app.world_mut().get_mut::<TextField>(game_menu).unwrap().text = "KeyL".into();
     let apply = control_button(&mut app, ControlsAct::Apply);
     click(app.world_mut(), apply);
     settle(&mut app, 4);
     let (saved, warnings) = crate::ui::settings::Stored::parse(&std::fs::read_to_string(&path).unwrap());
     assert!(warnings.is_empty());
-    assert_eq!(saved.bindings.keys(Action::GameMenu), [KeyCode::KeyQ]);
+    assert_eq!(saved.bindings.keys(Action::GameMenu), [KeyCode::KeyL]);
     assert_eq!(saved.settings.music, 12.0);
     let applied_text = std::fs::read_to_string(&path).unwrap();
 
@@ -296,7 +296,7 @@ fn the_options_panel_changes_a_volume_and_the_settings_store_saves_it() {
     let apply = control_button(&mut app, ControlsAct::Apply);
     click(app.world_mut(), apply);
     settle(&mut app, 4);
-    assert_eq!(app.world().resource::<KeyBindings>().keys(Action::GameMenu), [KeyCode::KeyQ]);
+    assert_eq!(app.world().resource::<KeyBindings>().keys(Action::GameMenu), [KeyCode::KeyL]);
     assert_eq!(std::fs::read_to_string(&path).unwrap(), applied_text, "invalid Apply must not rewrite settings");
     assert!(app.world().resource::<ControlsDraft>().error.as_ref().unwrap().contains("NotAKey"));
 
@@ -304,9 +304,9 @@ fn the_options_panel_changes_a_volume_and_the_settings_store_saves_it() {
     click(app.world_mut(), reset);
     settle(&mut app, 2);
     button(&mut app, MenuAct::Back);
-    assert_eq!(app.world().resource::<KeyBindings>().keys(Action::GameMenu), [KeyCode::KeyQ]);
+    assert_eq!(app.world().resource::<KeyBindings>().keys(Action::GameMenu), [KeyCode::KeyL]);
     button(&mut app, MenuAct::Options);
-    assert_eq!(app.world().resource::<ControlsDraft>().text[Action::ALL.iter().position(|a| *a == Action::GameMenu).unwrap()], "KeyQ");
+    assert_eq!(app.world().resource::<ControlsDraft>().text[Action::ALL.iter().position(|a| *a == Action::GameMenu).unwrap()], "KeyL");
     let reset = control_button(&mut app, ControlsAct::Reset);
     click(app.world_mut(), reset);
     settle(&mut app, 2);
@@ -550,19 +550,19 @@ fn direct_match_controls_apply_after_input_and_reset_only_keys() {
         settle(&mut app, 2);
     }
     let field = app.world_mut().query::<(Entity, &BindingField)>().iter(app.world()).find(|(_, f)| f.0 == Action::GameMenu).unwrap().0;
-    app.world_mut().get_mut::<TextField>(field).unwrap().text = "KeyQ".into();
+    app.world_mut().get_mut::<TextField>(field).unwrap().text = "KeyL".into();
     let apply = act(&mut app, ControlsAct::Apply);
-    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyQ);
+    app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::KeyL);
     click(app.world_mut(), apply);
     app.update();
-    assert_eq!(app.world().resource::<KeyBindings>().keys(Action::GameMenu), [KeyCode::KeyQ]);
+    assert_eq!(app.world().resource::<KeyBindings>().keys(Action::GameMenu), [KeyCode::KeyL]);
     assert_eq!(menu(&app).page, MenuPage::Options, "new binding must not fire in the Apply frame");
     app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
     let reset = act(&mut app, ControlsAct::Reset);
     app.world_mut().resource_mut::<Settings>().music = 13.0;
     click(app.world_mut(), reset);
     settle(&mut app, 2);
-    assert_eq!(app.world().resource::<KeyBindings>().keys(Action::GameMenu), [KeyCode::KeyQ]);
+    assert_eq!(app.world().resource::<KeyBindings>().keys(Action::GameMenu), [KeyCode::KeyL]);
     assert_eq!(app.world().resource::<ControlsDraft>().text[Action::ALL.iter().position(|a| *a == Action::GameMenu).unwrap()], "Escape");
     let apply = act(&mut app, ControlsAct::Apply);
     click(app.world_mut(), apply);

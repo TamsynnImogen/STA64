@@ -7,6 +7,6 @@ purpose = "Pairs command ODFs with input-map hotkey labels"
 
 [support]
 status = "partial"
-note = "Armada II family, the command list's key: pairs of an input action label and a command ODF name spelt as in commandNames, read two strings at a time from the end (an odd first string is left over). A key press tries every pair whose key is down as a press of that command's button; with a command list loaded only the pairs give the palette commands' keys. Pairs whose command is not listed or did not load are skipped, as are labels STA64 has no key action for (it binds its order keys and recrew; the alert, autonomy, rally, harvest and trade labels are not bound yet). Armada I does not read it."
+note = "Armada II family, the command list's key: pairs of an input action label and a command ODF name as commandNames gives it, case ignored. With an odd number of strings the original reads past the list; STA64 drops the first string (its own choice). A key press tries every pair whose key is down as a press of that command's button; with a command list loaded only the pairs give the palette commands' keys. Pairs whose command is not listed or did not load are skipped, as are labels STA64 has no key action for (it binds its order keys and recrew; the alert, autonomy, rally, harvest and trade labels are not bound yet). Armada I does not read it."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

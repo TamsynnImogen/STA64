@@ -42,12 +42,6 @@ fn label_action(label: &str) -> Option<Action> {
     })
 }
 
-/// The key actions whose commands come from the hotkey table when the install has one.
-pub(in crate::ui::hud) fn table_action(action: Action) -> bool {
-    matches!(action, Action::Transport | Action::Attack | Action::Guard | Action::Patrol | Action::Repair
-        | Action::PriorityRepair | Action::Scout | Action::Search | Action::Decommission | Action::Recrew)
-}
-
 /// The HUD acts a command record can stand for, in the order a key looks them up (an immediate order before the
 /// map pick of the same command).
 fn shared_acts() -> [Act; 19] {

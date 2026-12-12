@@ -684,7 +684,7 @@ fn press(
         // HUD's own list keeps the rest.
         let table = stock::toggles::hotkey_acts(stock.as_deref());
         let keyed: Vec<(Action, Act)> = match table {
-            Some(table) => actions.into_iter().filter(|(action, _)| !stock::toggles::table_action(*action)).chain(table).collect(),
+            Some(table) => actions.into_iter().filter(|(action, _)| !action.command_table()).chain(table).collect(),
             None => actions.into_iter().collect(),
         };
         let mut pressed: Vec<(Action, Act)> = Vec::new();

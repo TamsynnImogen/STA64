@@ -173,6 +173,13 @@ impl Action {
         }
     }
 
+    /// Whether an Armada II family palette with a command hotkey table gives this action's command
+    /// (`ui::hud::stock::toggles`).
+    pub fn command_table(self) -> bool {
+        matches!(self, Action::Transport | Action::Attack | Action::Guard | Action::Patrol | Action::Repair
+            | Action::PriorityRepair | Action::Scout | Action::Search | Action::Decommission | Action::Recrew)
+    }
+
     pub fn from_name(s: &str) -> Option<Action> {
         Action::ALL.into_iter().find(|a| a.name() == s)
     }
@@ -316,9 +323,7 @@ impl KeyBindings {
         use KeyCode::*;
         for profile in PROFILES {
             let mut used = BTreeMap::new();
-            // The originals bind recrew to a key other commands use as well (repair, and on Roots a letter free
-            // in the other games): the selection decides which command takes, so it shares its key with anything.
-            for action in Action::ALL.into_iter().filter(|&action| action != Recrew) {
+            for action in Action::ALL {
                 let chord = match action {
                     Group(_) => 0, // Group digits can fire with held modifiers.
                     Capture | RevealFog | RevealShroud | GridToggle => 3,
@@ -343,6 +348,9 @@ impl KeyBindings {
                         key == bound && action != other
                             && (kind == chord || kind == 0 || chord == 0)
                             && !matches!((other, action), (GroupModifier, MoveModeModifier) | (CentreModifier, RevealModifier))
+                            // Two palette commands of the command hotkey table may share a key (the originals bind
+                            // repair and recrew to one): the selection decides which command takes.
+                            && !(other.command_table() && action.command_table())
                     }) {
                         return Some((action, Some(other), format!("{key:?} is shared by {} and {} in {profile:?}", other.name(), action.name())));
                     }
@@ -488,8 +496,8 @@ mod tests {
     }
 
     #[test]
-    fn the_recrew_key_follows_each_games_input_map_and_shares_its_key() {
-        let mut bindings = KeyBindings::default();
+    fn the_recrew_key_follows_each_games_input_map_and_shares_its_key_only_with_table_commands() {
+        let bindings = KeyBindings::default();
         let mut keys = ButtonInput::default();
         keys.press(KeyCode::KeyR);
         for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
@@ -501,15 +509,26 @@ mod tests {
         keys = ButtonInput::default();
         keys.press(KeyCode::KeyQ);
         assert!(bindings.game_just_pressed(Action::Recrew, Profile::Fo4, &keys));
-        bindings.rebind(Action::SelectType, KeyCode::KeyQ);
-        assert_eq!(bindings.conflict(), None, "the recrew key is shared, not owned");
+        assert_eq!(bindings.conflict(), None, "repair and recrew share a key by default");
         assert_eq!(Action::from_name("recrew"), Some(Action::Recrew));
+
+        let mut select = KeyBindings::default();
+        select.rebind(Action::SelectType, KeyCode::KeyQ);
+        assert!(matches!(select.conflict(), Some((Action::Recrew, Some(Action::SelectType), _)) | Some((Action::SelectType, Some(Action::Recrew), _))),
+            "{:?}", select.conflict());
+        let mut reserved = KeyBindings::default();
+        reserved.rebind(Action::Recrew, KeyCode::Tab);
+        assert!(matches!(reserved.conflict(), Some((Action::Recrew, None, _))));
+        let mut guard = KeyBindings::default();
+        guard.rebind(Action::Recrew, KeyCode::KeyG);
+        assert!(!matches!(guard.conflict(), Some((Action::Recrew, Some(Action::Guard), _)) | Some((Action::Guard, Some(Action::Recrew), _))),
+            "two table commands may share a key");
     }
 
     #[test]
     fn text_round_trips_and_overrides_defaults() {
         let mut b = KeyBindings::default();
-        b.rebind(Action::SelectType, KeyCode::KeyQ);
+        b.rebind(Action::SelectType, KeyCode::KeyL);
         assert_eq!(KeyBindings::from_text(&b.to_text()), b);
         let partial = KeyBindings::from_text("select_type = KeyZ\nbogus = KeyA\n");
         assert_eq!(partial.keys(Action::SelectType), [KeyCode::KeyZ]);
@@ -594,7 +613,7 @@ mod tests {
         for profile in PROFILES {
             assert!(b.game_just_pressed(Action::BuildMenu, profile, &keys));
         }
-        b.rebind(Action::BuildMenu, KeyCode::KeyQ);
+        b.rebind(Action::BuildMenu, KeyCode::KeyL);
         assert_eq!(KeyBindings::from_text(&b.to_text()), b);
     }
 }

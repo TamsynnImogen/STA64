@@ -609,7 +609,7 @@ mod tests {
         let dir = temp_dir("restart");
         let file = dir.join("config/settings.cfg");
         let mut a = app(&file, false, false);
-        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::SelectType, KeyCode::KeyQ);
+        a.world_mut().resource_mut::<KeyBindings>().rebind(Action::SelectType, KeyCode::KeyL);
         a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealModifier, KeyCode::AltRight);
         a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealFog, KeyCode::KeyJ);
         a.world_mut().resource_mut::<KeyBindings>().rebind(Action::RevealShroud, KeyCode::KeyI);
@@ -622,7 +622,7 @@ mod tests {
         drop(a);
 
         let b = app(&file, false, false);
-        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::SelectType), [KeyCode::KeyQ]);
+        assert_eq!(b.world().resource::<KeyBindings>().keys(Action::SelectType), [KeyCode::KeyL]);
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::Stop), [KeyCode::KeyS, KeyCode::Space]);
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealModifier), [KeyCode::AltRight]);
         assert_eq!(b.world().resource::<KeyBindings>().keys(Action::RevealFog), [KeyCode::KeyJ]);
@@ -655,9 +655,9 @@ mod tests {
         assert_eq!(a.world().resource::<MaxSelection>().get(), 40);
         drop(a);
         // Older: no version, one key; the rest default.
-        std::fs::write(&file, "select_type = KeyQ\n").unwrap();
+        std::fs::write(&file, "select_type = KeyL\n").unwrap();
         let a = app(&file, false, false);
-        assert_eq!(a.world().resource::<KeyBindings>().keys(Action::SelectType), [KeyCode::KeyQ]);
+        assert_eq!(a.world().resource::<KeyBindings>().keys(Action::SelectType), [KeyCode::KeyL]);
         assert_eq!(a.world().resource::<KeyBindings>().keys(Action::RevealModifier), [KeyCode::AltLeft, KeyCode::AltRight]);
         assert_eq!(a.world().resource::<KeyBindings>().keys(Action::RevealFog), [KeyCode::KeyF]);
         assert_eq!(a.world().resource::<KeyBindings>().keys(Action::RevealShroud), [KeyCode::KeyV]);
