@@ -142,7 +142,7 @@ pub fn local_race(races: &Races, name: &str) -> LocalRace {
         name: name.to_owned(),
         interface: def.and_then(|r| r.interface.clone()),
         interface_sprites: def.and_then(|r| r.interface_sprites.clone()),
-        music: def.map(|r| r.playlist(true)).unwrap_or_default(),
+        music: def.map(|r| races.playlist(r, true)).unwrap_or_default(),
         sprites_override_global: def.is_some_and(|r| r.interface_sprites_override_global),
     }
 }

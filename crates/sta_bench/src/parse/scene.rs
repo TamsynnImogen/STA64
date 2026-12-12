@@ -210,6 +210,8 @@ pub struct SceneObject {
     pub vent: Option<VentTarget>,
     /// `Attack`: the name of an object to attack, ordered once everything is built.
     pub attack: Option<String>,
+    /// `Transport`: the name of an object to transport crew to, ordered once everything is built.
+    pub transport: Option<String>,
     /// `Population`: a planet colonised at once. Empty: not colonised.
     pub population: Option<Population>,
     /// `Colonist`, default 1: the team that holds a planet with `Population=`.
@@ -638,6 +640,7 @@ fn object_section(
             })?
             .flatten(),
         attack: e.string("Attack", w),
+        transport: e.string("Transport", w),
         population: e.get("Population", w, population)?,
         colonist: team(e, w, "Colonist", 1)?,
         line,
@@ -770,7 +773,7 @@ mod tests {
     fn object_keys() {
         let f = parse(
             "[Object.p]\nOdf=pb_clssm\nTeam=0\nPopulation=full\nColonist=2\n\
-             [Object.s]\nOdf=fgalaxy\nTech=gcorbom fedpod1\nVent=shields\nEnergy=1\nAttack=p\nPopulation=12\nImmortal=0\n\
+             [Object.s]\nOdf=fgalaxy\nTech=gcorbom fedpod1\nVent=shields\nEnergy=1\nAttack=p\nTransport=n\nPopulation=12\nImmortal=0\n\
              [Object.n]\nOdf=x\nVent=none\nPopulation=\n",
         );
         let p = f.object("P").unwrap();
@@ -786,6 +789,7 @@ mod tests {
         );
         assert!(s.energy && !s.immortal);
         assert_eq!(s.attack.as_deref(), Some("p"));
+        assert_eq!(s.transport.as_deref(), Some("n"));
         assert_eq!(s.population, Some(Population::Count(12)));
         let n = f.object("n").unwrap();
         assert_eq!((n.vent, n.population), (None, None));

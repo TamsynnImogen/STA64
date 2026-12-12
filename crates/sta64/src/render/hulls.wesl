@@ -20,11 +20,11 @@ import bevy_pbr::render::mesh_functions::get_tag;
 
 struct HullParams {
     amb: vec4<f32>,   // ambient rgb; a: self-illumination (0: none; above 1 brighter than the texture)
-    tint: vec4<f32>,  // the diffuse colour (team colour on team groups, else white)
+    tint: vec4<f32>,  // the diffuse colour (team colour on team groups, else white); w: 1 on a team group
     misc: vec4<f32>,  // x: alpha out; y: specular strength; z: its exponent; w: the Key's strength
     rim: vec4<f32>,   // rim light colour; a: its exponent
     cut: vec4<f32>,   // x: 1 to cut out at texture alpha 0.5; y: the normal map's strength (0: none); z: the highlight knee; w: 1 draws a Stock model 0 material unlit
-    uv: vec4<f32>,    // xy: the flipbook's UV offset
+    uv: vec4<f32>,    // xy: the flipbook's UV offset; z: the factor on a team group's colour out of sight
     dvec: array<vec4<f32>, 16>,  // xyz: towards each directional light; first w: Stock light count
     dcol: array<vec4<f32>, 16>,  // its colour; a: 1 for the Key
     sh: array<vec4<f32>, 3>,    // the Key's shadow map (shadows.rs): world -> u, v, depth along the Key
@@ -75,6 +75,16 @@ struct FragInInstance {
 fn ghost_light(instance_index: u32) -> f32 {
     let tag = get_tag(instance_index);
     return select(1.0, bitcast<f32>(tag), tag != 0u);
+}
+
+// The factor on the team colour of the part being drawn: `uv.z` on a team group of a model out of sight (the
+// Armada II family's `ghostTeamColorFactor`, #1790), else 1. Set by the colour pass before it shades.
+var<private> team_scale: f32 = 1.0;
+
+// The diffuse colour, a team group's scaled by `team_scale` in its stored (gamma-space) numbers, as the engine
+// scales the team colour it draws a copy with.
+fn tint() -> vec3<f32> {
+    return select(from_srgb(to_srgb(k.tint.rgb) * team_scale), k.tint.rgb, team_scale == 1.0);
 }
 
 fn glint(n: vec3<f32>, l: vec3<f32>, v: vec3<f32>) -> f32 {
@@ -213,13 +223,13 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
     if k.map.x > 0.5 {
         highlight = mapped_highlight(n, wp, sm);
     }
-    var lit = ts * to_srgb(k.tint.rgb) * sum + highlight;
+    var lit = ts * to_srgb(tint()) * sum + highlight;
     if k.mdif.a > 0.5 {
         // An Armada I team face: the team colour is the diffuse colour, so it tints the light terms and not the
         // ambient one (`sum` is the clamped sum; the ambient part alone is the scene's ambient light here).
         let amb_only = clamp(k.mamb.rgb + k.amb.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
         let dif = sum_diffuse;
-        lit = ts * clamp(amb_only + to_srgb(k.tint.rgb) * dif, vec3<f32>(0.0), vec3<f32>(1.0)) + highlight;
+        lit = ts * clamp(amb_only + to_srgb(tint()) * dif, vec3<f32>(0.0), vec3<f32>(1.0)) + highlight;
     }
     let c = clamp(mix(lit, ts * max(k.amb.a, 1.0), saturate(t.a * min(k.amb.a, 1.0))), vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(add_emissive(from_srgb(c), em), k.misc.x);
@@ -246,7 +256,7 @@ fn shade(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec3<f32>
     if k.map.x > 0.5 {
         highlight = mapped_highlight(n, wp, sm);
     }
-    let lit = t.rgb * k.tint.rgb * max(sum, vec3<f32>(0.0)) + highlight;
+    let lit = t.rgb * tint() * max(sum, vec3<f32>(0.0)) + highlight;
     let glow = t.rgb * max(k.amb.a, 1.0);
     let c = shoulder(mix(lit, glow, saturate(t.a * min(k.amb.a, 1.0))), k.cut.z);
     return vec4<f32>(add_emissive(c, em), k.misc.x);
@@ -329,6 +339,7 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
             n = nb / l;
         }
     }
+    team_scale = select(1.0, k.uv.z, get_tag(i.instance_index) != 0u && k.tint.w > 0.5);
     let c = shade(n, wp, t, sm, em);
     return vec4<f32>(c.rgb * ghost_light(i.instance_index), c.a);
 }

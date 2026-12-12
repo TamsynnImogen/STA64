@@ -121,7 +121,7 @@ answers "..."` steps port unchanged.
 
 They split into three kinds, by how they reach the sim:
 
-- **Orders** (`goto`/`move`, `attack`, `stop`, `build`, `formation`,
+- **Orders** (`goto`/`move`, `attack`, `transport`, `stop`, `build`, `formation`,
   `special`, `cloak`): the same `sta_sim::Command`s a player's input makes.
   They go into the command log, so a run replays.
 - **Bench edits** (`spawn`, `kill`, `damage`, `heal`, `immortal`, `engines`,
@@ -334,7 +334,7 @@ to match run "<scenario>"`, `Expect mark "fire.start obj=shooter" by tick 90`,
   spawned with `Sim::spawn_def` (so ids are known: file order, `#1`...). Team
   `N>0` is `PlayerId(N)` with a seat made for it, team 0 is neutral. Scene
   keys become edits from `PlayerId::BENCH` on tick 0 (`Immortal`, `Engines=0`,
-  `Weapons=0`, `Attack=` as an order from the owner). `Allies=1,2` puts those players on one team
+  `Weapons=0`, `Attack=` and `Transport=` as orders from the owner). `Allies=1,2` puts those players on one team
   (each `Team=N` is otherwise a team of its own). `Heal=1` is one `Heal`
   edit a tick. `Scene: name Key=v` overrides `Seed`, `Pause`, `Map`,
   `MapObjects`, `Profile`, `Delay`, `Start`.

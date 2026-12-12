@@ -1,29 +1,38 @@
-//! The Stock look's Armada I transporter effect (#1551): while a transport runs, an animated glow on the carrier and
-//! on the target. The gate is [`Effect::SpecialWeapons`](crate::render::profile::Effect::SpecialWeapons), registered by
-//! `a1.rs`; other game families draw nothing here.
+//! The Stock look's transporter effect (#1551 Armada I, #1790 the Armada II family): while a transport runs, an
+//! animated glow on the carrier and on the target. The gate is
+//! [`Effect::SpecialWeapons`](crate::render::profile::Effect::SpecialWeapons), registered by `a1.rs`; the Refit look
+//! and the Native profile draw nothing here.
 //!
 //! The rules and their grades (read from data: a model or key; read from the executable, static: what the code does;
 //! measured: on the original in a bench session):
 //!
 //! - **When**: for as long as the transport runs, on both ships, not per party; gone the tick it ends for any reason
-//!   (measured). One per ship, however many transports it takes part in (read from the executable, static; with
-//!   several carriers on one target the original clears the target's when any of them stops, which STA64 does not
-//!   copy: it stays while one runs).
-//! - **Sprite**: [`SPRITE`] of the mounted sprite tables (a lookup name; no data key names it), with the table's own
-//!   flipbook and blend (read from data).
+//!   (Armada I measured; the Armada II family read from the executable, static: the transport's start fills the slot
+//!   of both, its end and each way it is cancelled empty both). One per ship, however many transports it takes part
+//!   in (read from the executable, static; with several carriers on one target the original clears the target's when
+//!   any of them stops, which STA64 does not copy: it stays while one runs).
+//! - **Sprite**: Armada I: [`SPRITE`] of the mounted sprite tables (a lookup name; no data key names it). The
+//!   Armada II family (Sta2Classic, Fo3, FleetOps4, Fo4; one routine, unchanged by the Fleet Operations engines and
+//!   hooks): the carrier's race's `transportSprite` on both ends, the target's race playing no part, and
+//!   [`DEFAULT_TRANSPORT_SPRITE`] for a race that names none (read from the executable, static). Either way with the
+//!   table's own flipbook and blend (read from data).
 //! - **Size and place**: a screen-aligned square whose half size is the model's database radius (the largest vertex
-//!   distance from the centre of its bounds; measured), about the unit, moved that far toward the eye (read from the
-//!   executable, static).
+//!   distance from the centre of its bounds; measured in Armada I), about the unit, moved that far toward the eye
+//!   (read from the executable, static, in both families; that the Armada II engine's bounding radius is the same
+//!   database radius is not measured).
 //! - **Visibility**: only while the unit is drawn.
-//! - **One slot per object** (#1700; Armada I read from the executable, static; Armada II not measured): the glow is
-//!   one effect slot on the object ([`TransporterSlots`]), shared by a script's transporter-effect request and the
-//!   ordinary transport. A request, or a transport starting, fills the slot only if it is empty. A transport ending
-//!   or cancelling clears it on carrier and target, a script glow included. The script's removal call names the
-//!   object by its handle and clears the slot whichever add filled it, a running transport's glow included. There
-//!   is no timer and no fade: a removed object takes its glow with it at once.
+//! - **One slot per object** (#1700; read from the executable, static, in both families): the glow is one effect slot
+//!   on the object ([`TransporterSlots`]), shared by a script's transporter-effect request and the ordinary
+//!   transport. A request, or a transport starting, fills the slot only if it is empty, so the sprite is the one of
+//!   whatever filled it first. A transport ending or cancelling clears it on carrier and target, a script glow
+//!   included. The script's removal call names the object by its handle and clears the slot whichever add filled
+//!   it, a running transport's glow included. There is no timer and no fade: a removed object takes its glow with it
+//!   at once. A script's request names no sprite in STA64; in the Armada II family it shows the object's own race's
+//!   sprite (interim: the original's call names its sprite, which the converted request does not carry).
 
 use bevy::prelude::*;
-use sta_content::{ContentKey, Profile};
+use sta_content::race::DEFAULT_TRANSPORT_SPRITE;
+use sta_content::{ContentDb, ContentKey, Profile};
 use sta_sim::EntityId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,11 +51,35 @@ pub struct TransportGlow {
     pub unit: EntityId,
 }
 
-/// The objects whose single transporter-effect slot is full (#1700). The client's presentation consumer fills and
-/// clears it for the script's calls; [`update`] applies transports starting and ending and draws it.
+/// Which effect a game family draws on a transporting unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Family {
+    /// Armada I: the fixed [`SPRITE`].
+    ArmadaOne,
+    /// The Armada II family: the carrier's race's `transportSprite`.
+    ArmadaTwo,
+}
+
+fn family(profile: Profile) -> Option<Family> {
+    match profile {
+        Profile::Sta1Classic => Some(Family::ArmadaOne),
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Some(Family::ArmadaTwo),
+        Profile::Native => None,
+    }
+}
+
+/// The transport sprite of race `race` (a unit definition's race), lower case: its `transportSprite`, else the
+/// engine's default.
+pub fn race_sprite(db: &ContentDb, race: &str) -> String {
+    db.rules().race_boarding(race).transport_sprite.filter(|s| !s.trim().is_empty()).as_deref().unwrap_or(DEFAULT_TRANSPORT_SPRITE).trim().to_ascii_lowercase()
+}
+
+/// The objects whose single transporter-effect slot is full (#1700), each with the sprite of the transport that
+/// filled it (`None`: a script's request). The client's presentation consumer fills and clears it for the script's
+/// calls; [`update`] applies transports starting and ending and draws it.
 #[derive(Resource, Default, Debug)]
 pub struct TransporterSlots {
-    filled: BTreeSet<EntityId>,
+    filled: BTreeMap<EntityId, Option<String>>,
     /// The transports seen last frame, to find the ones that started or ended.
     running: BTreeSet<(EntityId, EntityId)>,
 }
@@ -54,31 +87,38 @@ pub struct TransporterSlots {
 impl TransporterSlots {
     /// A fill request: does nothing when the slot is already full.
     pub fn add(&mut self, on: EntityId) {
-        self.filled.insert(on);
+        self.filled.entry(on).or_insert(None);
     }
     /// The script's removal: empties the slot whoever filled it.
     pub fn remove(&mut self, on: EntityId) {
         self.filled.remove(&on);
     }
     pub fn ids(&self) -> impl Iterator<Item = EntityId> + '_ {
-        self.filled.iter().copied()
+        self.filled.keys().copied()
+    }
+    /// The sprite of the transport that filled `on`'s slot (`None`: empty, or filled by a script's request).
+    pub fn sprite(&self, on: EntityId) -> Option<&str> {
+        self.filled.get(&on)?.as_deref()
     }
     /// Mission end, restart, quit or load: nothing carries over to the next match.
     pub fn clear(&mut self) {
         *self = Self::default();
     }
-    fn follow(&mut self, rows: &[(EntityId, EntityId)], alive: impl Fn(EntityId) -> bool) {
+    /// Apply the transports `rows` (`(carrier, target)`) that started or ended since the last call; `sprite` gives a
+    /// starting transport's sprite from its carrier.
+    fn follow(&mut self, rows: &[(EntityId, EntityId)], alive: impl Fn(EntityId) -> bool, sprite: impl Fn(EntityId) -> Option<String>) {
         let now: BTreeSet<_> = rows.iter().copied().collect();
         for &(a, b) in self.running.difference(&now) {
             self.filled.remove(&a);
             self.filled.remove(&b);
         }
         for &(a, b) in now.difference(&self.running) {
-            self.filled.insert(a);
-            self.filled.insert(b);
+            let s = sprite(a);
+            self.filled.entry(a).or_insert_with(|| s.clone());
+            self.filled.entry(b).or_insert(s);
         }
         self.running = now;
-        self.filled.retain(|&id| alive(id));
+        self.filled.retain(|&id, _| alive(id));
     }
 }
 
@@ -104,17 +144,29 @@ pub(super) fn update(
     mut live: Query<(Entity, &TransportGlow, &mut PoseSprite)>,
 ) {
     let view = link.curr();
-    let mut wanted: BTreeSet<EntityId> = BTreeSet::new();
-    slots.follow(&view.transport_rows, |id| view.unit(id).is_some());
-    if ctx.special_weapons_stock() && content.0.profile() == Profile::Sta1Classic {
-        wanted.extend(slots.ids());
+    let db = &content.0;
+    let family = family(db.profile());
+    let own_sprite = |id: EntityId| Some(race_sprite(db, &db.unit(view.unit(id)?.def)?.race));
+    slots.follow(&view.transport_rows, |id| view.unit(id).is_some(), |carrier| (family == Some(Family::ArmadaTwo)).then(|| own_sprite(carrier)).flatten());
+    let mut wanted: BTreeMap<EntityId, String> = BTreeMap::new();
+    if ctx.special_weapons_stock() {
+        for id in slots.ids() {
+            let sprite = match family {
+                Some(Family::ArmadaOne) => Some(SPRITE.to_owned()),
+                Some(Family::ArmadaTwo) => slots.sprite(id).map(str::to_owned).or_else(|| own_sprite(id)),
+                None => None,
+            };
+            if let Some(sprite) = sprite {
+                wanted.insert(id, sprite);
+            }
+        }
     }
     if vfs.as_ref().is_some_and(|v| v.is_changed()) {
         radii.0.clear();
     }
     let eye = camera.single().ok().map(|c| c.translation());
     let alpha = clock.alpha();
-    let mut pose_of = |id: EntityId| -> Option<PoseSprite> {
+    let mut pose_of = |id: EntityId, sprite: &str| -> Option<PoseSprite> {
         if !ctx.object_visible(id, &visibility) {
             return None;
         }
@@ -128,10 +180,10 @@ pub(super) fn update(
         }))?;
         let centre = ctx.body(&link, id, alpha, &offsets, None)?.centre;
         let toward = eye.and_then(|eye| (eye - centre).try_normalize()).unwrap_or(Vec3::Y);
-        Some(PoseSprite { sprite: SPRITE.to_owned(), at: centre + toward * half, half })
+        Some(PoseSprite { sprite: sprite.to_owned(), at: centre + toward * half, half })
     };
     for (e, glow, mut pose) in &mut live {
-        match wanted.remove(&glow.unit).then(|| pose_of(glow.unit)).flatten() {
+        match wanted.remove(&glow.unit).and_then(|sprite| pose_of(glow.unit, &sprite)) {
             Some(next) => {
                 if *pose != next {
                     *pose = next;
@@ -140,8 +192,8 @@ pub(super) fn update(
             None => cmds.entity(e).try_despawn(),
         }
     }
-    for unit in wanted {
-        if let Some(pose) = pose_of(unit) {
+    for (unit, sprite) in wanted {
+        if let Some(pose) = pose_of(unit, &sprite) {
             cmds.spawn((TransportGlow { unit }, pose));
         }
     }

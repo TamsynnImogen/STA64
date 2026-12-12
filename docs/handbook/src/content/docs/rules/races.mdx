@@ -5,6 +5,7 @@ status: works
 sources:
   - crates/sta_content/src/race.rs
   - crates/sta_content/src/race/
+  - crates/sta64/src/render/fx/stock_transport.rs
   - crates/sta_sim/src/economy/seat.rs
   - crates/sta_sim/src/ranks.rs
   - crates/sta_sim/src/specials/stock.rs
@@ -62,7 +63,8 @@ campaigns and scripts).
 | `interfaceConfiguration`, `interfaceSprites` | the GUI layout file and the sprite table for the race |
 | `interfaceSpritesOverrideGlobal` | STA64 extension, not read by the original engines. `1`: this race's sprite table wins over the global GUI sprite table for names both define. Default `0`: the global table wins, as in the original (see [Stock HUD](../../hud/stock-hud/)) |
 | `singlePlayerMusic`, `multiPlayerMusic` | one music file each; see [Music](../../audio/music/) |
-| `track0`, `track1`, ... | Armada I playlist, read only when neither key above names a file |
+| `track0`, `track1`, ... | music list up to the first missing number: in place of a missing file (Armada I, Native), after the file (Fleet Operations 4.0, Roots), never read (stock Armada II, Fleet Operations 3.x); see [Music](../../audio/music/) |
+| `transportSprite` | Armada II and Fleet Operations: the sprite that glows on a transporting carrier and its target while a transport runs, the carrier's race's on both ends (Stock look). Absent: the engine's default transport sprite. Armada I has no such key and draws its own fixed sprite |
 | `standardUnits1`, ... | what a normal start places, in order; duplicates are kept; unknown entries are skipped |
 | `minimalUnits1`, ... | what a minimal start places |
 | start stock | normal and "lots" starting resources per resource (`normalDilithium`, `lotsLatinum`, ...), and crew |

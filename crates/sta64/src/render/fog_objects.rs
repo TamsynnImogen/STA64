@@ -407,6 +407,49 @@ pub fn still_sprites(
     }
 }
 
+/// The factor a copy's team colour is drawn with (#1790), from the game's `light.odf` keys. The Armada II family
+/// (Sta2Classic, Fo3, FleetOps4, Fo4): `ghostTeamColorFactor`, and 0 (black team groups) when the key is absent, the
+/// engine's own default; it scales the team colour's stored numbers of every copy (read from the executable, static;
+/// one routine, unchanged by the Fleet Operations engines and hooks). Armada I reads no such key: `None`, the copy
+/// keeps its team colour. Native applies the key only when it is given.
+pub fn ghost_team_factor(profile: sta_content::Profile, keys: Option<&sta_content::GhostLighting>) -> Option<f32> {
+    use sta_content::Profile;
+    let key = keys.and_then(|k| k.team_factor);
+    match profile {
+        Profile::Sta1Classic => None,
+        Profile::Native => key,
+        Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Some(key.unwrap_or(0.0)),
+    }
+}
+
+/// Keep the hull materials' ghost team factor ([`ghost_team_factor`]) on the mounted game's. The keys are read the
+/// first time a copy exists after a mount (a copy's team groups are the only ones it changes).
+#[allow(clippy::type_complexity)]
+pub fn sync_ghost_team(
+    mounted: Option<Res<crate::viewer::Mounted>>,
+    content: Option<Res<crate::sim_link::ContentRes>>,
+    ghosts: Query<(), With<GhostLight>>,
+    view: Option<ResMut<crate::render::hulls::HullView>>,
+    materials: Option<ResMut<Assets<crate::render::hulls::HullMaterial>>>,
+    mut cache: Local<Option<Option<f32>>>,
+) {
+    let (Some(mounted), Some(content), Some(mut view), Some(mut materials)) = (mounted, content, view, materials) else { return };
+    if mounted.is_changed() || content.is_changed() {
+        *cache = None;
+    }
+    if cache.is_none() && !ghosts.is_empty() {
+        let keys = sta_content::GhostLighting::load(&mounted.0, &sta_content::OdfIndex::build(&mounted.0).0).0;
+        *cache = Some(ghost_team_factor(content.0.profile(), keys.as_ref()));
+    }
+    let factor = cache.flatten();
+    if view.ghost_team() != factor {
+        view.set_ghost_team(factor);
+        for (_, m) in materials.iter_mut() {
+            view.write(&mut m.params);
+        }
+    }
+}
+
 #[cfg(test)]
 #[path = "ghost_meshes_gpu.rs"]
 mod ghost_meshes_gpu;
@@ -423,6 +466,7 @@ impl Plugin for FogObjectsPlugin {
                 apply_gates.in_set(GameSet::Render).after(update_region_sights).run_if(resource_exists::<LocalPlayer>),
                 tag_ghost_meshes.after(apply_gates),
                 still_sprites.after(apply_gates),
+                sync_ghost_team.after(apply_gates),
             ),
         );
     }
@@ -724,6 +768,22 @@ mod tests {
         }
         assert_eq!(tag(&app, late), None, "a stale tag is taken off at the next sweep");
         assert_eq!(tag(&app, hull), Some(0.25f32.to_bits()), "the others keep theirs");
+    }
+
+    /// #1790: the Armada II family draws a copy's team colour times the key, 0 without it; Armada I has no such key.
+    #[test]
+    fn the_ghost_team_factor_follows_the_game() {
+        use sta_content::{GhostLighting, Profile};
+        let keys = GhostLighting { team_factor: Some(0.625), ..GhostLighting::default() };
+        let none = GhostLighting { ambient: Some([0.5; 3]), ..GhostLighting::default() };
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(ghost_team_factor(profile, Some(&keys)), Some(0.625), "{profile:?}");
+            assert_eq!(ghost_team_factor(profile, Some(&none)), Some(0.0), "{profile:?}: the engine's default");
+            assert_eq!(ghost_team_factor(profile, None), Some(0.0), "{profile:?}: no light file");
+        }
+        assert_eq!(ghost_team_factor(Profile::Sta1Classic, Some(&keys)), None, "no reader");
+        assert_eq!(ghost_team_factor(Profile::Native, Some(&keys)), Some(0.625));
+        assert_eq!(ghost_team_factor(Profile::Native, Some(&none)), None);
     }
 
     /// F6: a grid is expected exactly where `update_fog` can run (its resources), and not otherwise.

@@ -142,6 +142,9 @@ pub struct HullPart {
     /// colours (a `team*` material, the Borg glow family left out). Only the Armada I Stock look reads it
     /// (`render/stock/hulls.rs`).
     pub team_face: bool,
+    /// The group takes the owner's team colour (a `team*` material, the Borg glow family included): out of sight
+    /// its team colour is scaled by the ghost team factor ([`HullView::ghost_team`]).
+    pub team: bool,
 }
 
 /// Hull lighting on (Refit's look) or off (Bevy's PBR, as before): the A/B switch.
@@ -289,6 +292,8 @@ pub struct HullView {
     sdcol: [Vec4; DIRS],
     sh: [Vec4; 3],
     shp: Vec4,
+    /// The factor on a team group's colour while its model is out of sight (`None`: none), written into `uv.z`.
+    ghost_team: Option<f32>,
     shadow: Option<Handle<Image>>,
     /// The Stock profile draws hulls (RND-24) and the scene's ambient light colour.
     pub(crate) stock: bool,
@@ -313,7 +318,18 @@ impl HullView {
         self.armada_one = on;
     }
 
+    /// The factor on a team group's colour out of sight (`render/fog_objects.rs`, #1790; `None`: none).
+    pub fn ghost_team(&self) -> Option<f32> {
+        self.ghost_team
+    }
+
+    /// Set [`Self::ghost_team`]; the materials take it with the next [`Self::write`].
+    pub fn set_ghost_team(&mut self, factor: Option<f32>) {
+        self.ghost_team = factor;
+    }
+
     pub(crate) fn write(&self, p: &mut HullParams) {
+        p.uv.z = self.ghost_team.unwrap_or(1.0);
         if p.mamb.w > 0.5 {
             p.amb = self.ambient.extend(p.amb.w);
         }
@@ -513,6 +529,8 @@ pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> 
         misc: Vec4::new(1.0, spec, pow, sun),
         rim: Vec3::from(rim).extend(RIM_POW),
         cut: Vec4::new(if cut { 1.0 } else { 0.0 }, if bump { BUMP } else { 0.0 }, KNEE, 0.0),
+        // w marks a team group for the ghost team factor; `set_source` fills in the colour.
+        tint: Vec4::new(0.0, 0.0, 0.0, if part.team { 1.0 } else { 0.0 }),
         emission_a: Vec4::ONE,
         emission_b: Vec4::new(1.0, 1.0, 0.0, 0.0),
         ..default()
@@ -596,8 +614,8 @@ fn update_emissive(
 /// (the viewer's T) and the flipbook's UV offset.
 fn set_source(p: &mut HullParams, m: &StandardMaterial) {
     let c = m.base_color.to_linear();
-    p.tint = Vec4::new(c.red, c.green, c.blue, 0.0);
-    p.uv = Vec4::new(m.uv_transform.translation.x, m.uv_transform.translation.y, 0.0, 0.0);
+    p.tint = Vec4::new(c.red, c.green, c.blue, p.tint.w);
+    p.uv = Vec4::new(m.uv_transform.translation.x, m.uv_transform.translation.y, p.uv.z, 0.0);
 }
 
 /// Give new hull parts their material, and show each part the look the switch says.
@@ -919,6 +937,27 @@ mod tests {
         assert_eq!(m.params.tint, Vec4::new(0.2, 0.4, 0.6, 0.0));
         assert!(m.double_sided);
         assert!(!hull_material(&StandardMaterial { cull_mode: Some(bevy::render::render_resource::Face::Back), ..standard() }, &HullPart::default(), &HullView::default()).double_sided);
+    }
+
+    /// #1790: a team group carries its flag and the view's ghost team factor into the shader; a group that is no team
+    /// group, or a view with no factor, leaves the colour as it is (1).
+    #[test]
+    fn a_team_group_takes_the_ghost_team_factor_of_the_view() {
+        let mut view = HullView::default();
+        let team = HullPart { team: true, ..default() };
+        let m = hull_material(&standard(), &team, &view);
+        assert_eq!((m.params.tint.w, m.params.uv.z), (1.0, 1.0), "no factor: none");
+        view.set_ghost_team(Some(0.375));
+        let mut m = hull_material(&standard(), &team, &view);
+        assert_eq!((m.params.tint.w, m.params.uv.z), (1.0, 0.375));
+        assert_eq!(hull_material(&standard(), &HullPart::default(), &view).params.tint.w, 0.0, "not a team group");
+        // The source material changing (a flipbook step, a capture) keeps both.
+        set_source(&mut m.params, &StandardMaterial { base_color: Color::linear_rgb(0.2, 0.4, 0.6), ..standard() });
+        assert_eq!(m.params.tint, Vec4::new(0.2, 0.4, 0.6, 1.0));
+        assert_eq!(m.params.uv.z, 0.375);
+        view.set_ghost_team(None);
+        view.write(&mut m.params);
+        assert_eq!(m.params.uv.z, 1.0);
     }
 
     #[test]

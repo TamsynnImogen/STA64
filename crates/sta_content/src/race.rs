@@ -10,8 +10,8 @@
 //!   zero; absent or invalid slots do not make a modern race playable;
 //! - `interfaceconfiguration`: its GUI cfg (`gui_federation.cfg`), and its music:
 //!   `singleplayermusic` / `multiplayermusic` (Armada II, Fleet Operations: one file
-//!   each) or Armada I's `track0`, `track1`, ... play list; see [`RaceDef::playlist`]
-//!   for which wins (the single files, then `track0..` only when neither is named);
+//!   each) or the `track0`, `track1`, ... play list, which only Armada I and the Fleet Operations 4 engines read
+//!   ([`track_rule`]); see [`Races::playlist`] for how they combine;
 //! - `standardunits1..`: what a normal start places (an outpost, the race's
 //!   faction object and an effect), `minimalunits1..`: what a minimal start
 //!   places (a construction ship), and the stock of a start at the "normal"
@@ -76,7 +76,8 @@ pub struct RaceDef {
     pub interface_sprites_override_global: bool,
     pub single_player_music: Option<String>,
     pub multiplayer_music: Option<String>,
-    /// Armada I's music play list: `track0`, `track1`, ... in order (read from the race ODFs).
+    /// The music play list `track0`, `track1`, ... in order, up to the first missing index, empty entries left out;
+    /// empty in a profile whose engine reads no such key ([`track_rule`]).
     pub music_tracks: Vec<String>,
     /// `standardunits1..`, ODF stems.
     pub standard_units: Vec<String>,
@@ -94,14 +95,41 @@ pub struct RaceDef {
 impl RaceDef {
     /// The race's gameplay music: the one file of `singleplayermusic` / `multiplayermusic`
     /// (`multiplayer` picks which is tried first, the other is the fallback), and only when
-    /// neither key gives a file, Armada I's `track0..` list. A race that names an Armada II key
-    /// keeps the Armada II meaning (stock Species 8472 also carries unused leftover `track0..`).
+    /// neither key gives a file, the `track0..` list. A race that names an Armada II key
+    /// keeps the Armada II meaning. [`Races::playlist`] adds the Fleet Operations 4 rule.
     pub fn playlist(&self, multiplayer: bool) -> Vec<String> {
-        let (first, second) = if multiplayer { (&self.multiplayer_music, &self.single_player_music) } else { (&self.single_player_music, &self.multiplayer_music) };
-        match first.clone().or_else(|| second.clone()) {
+        match self.music_file(multiplayer) {
             Some(file) => vec![file],
             None => self.music_tracks.clone(),
         }
+    }
+
+    /// The one music file for the mode: `multiplayer` picks which key is tried first, the other is the fallback.
+    fn music_file(&self, multiplayer: bool) -> Option<String> {
+        let (first, second) = if multiplayer { (&self.multiplayer_music, &self.single_player_music) } else { (&self.single_player_music, &self.multiplayer_music) };
+        first.clone().or_else(|| second.clone())
+    }
+}
+
+/// How a profile's engine reads a race's `track#` music list (#1790; read from the executable, static, and for the
+/// Fleet Operations 4 engines from their hook, static).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum TrackRule {
+    /// Not read (stock Armada II, Fleet Operations 3.x: no reader in the engine or the hook).
+    Unread,
+    /// Armada I and Native: played when the race names no music file.
+    #[default]
+    InPlaceOfFile,
+    /// FleetOps4 and Fo4: the hook plays the race's music file for the mode, then every track after it.
+    AfterFile,
+}
+
+/// The [`TrackRule`] of `profile`. Native keeps STA64's own rule (the list in place of a missing file).
+pub fn track_rule(profile: Profile) -> TrackRule {
+    match profile {
+        Profile::Sta2Classic | Profile::Fo3 => TrackRule::Unread,
+        Profile::Sta1Classic | Profile::Native => TrackRule::InPlaceOfFile,
+        Profile::FleetOps4 | Profile::Fo4 => TrackRule::AfterFile,
     }
 }
 
@@ -151,8 +179,8 @@ pub struct RaceBoarding {
     pub affected_by_psionic_insanity: bool,
 }
 
-/// The sprite the engine shows on a transporting unit when the race names none
-/// (read from the executable, static).
+/// The sprite the Armada II family's engines show on a transporting unit when its race names none: a lookup
+/// name of the original (ADR 0003), read from the executable, static; a mod's sprite table may define it.
 pub const DEFAULT_TRANSPORT_SPRITE: &str = "ftransport";
 
 impl Default for RaceBoarding {
@@ -278,6 +306,8 @@ pub struct Races {
     /// The officer text keys of races that author any, by race key.
     officer_text: Vec<(String, RaceOfficerText)>,
     gift_denied: Vec<(String, u8)>,
+    /// How the loading profile reads `track#` ([`track_rule`]).
+    tracks: TrackRule,
     /// Legacy profiles and loaded catalogues are authoritative. Only a bare
     /// native/fake database may infer its choices from unit definitions.
     authoritative: bool,
@@ -371,13 +401,13 @@ impl Races {
             Ok(o) => o,
             Err(e) => {
                 warnings.push(Warning::new("races.odf", e.to_string()));
-                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative }, warnings);
+                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative }, warnings);
             }
         };
         let declared = nonnegative_integer(&list, "numberofraces");
         if list.raw("numberofraces").is_some() && declared.is_none() {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
-            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative }, warnings);
+            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative }, warnings);
         }
         // Walk authored keys rather than an arbitrary fixed cap or a potentially
         // enormous declared count. Inherited trailing keys are inactive when a
@@ -600,12 +630,17 @@ impl Races {
                         interface_sprites_override_global: o.bool("interfacespritesoverrideglobal").unwrap_or(false),
                         single_player_music: text("singleplayermusic"),
                         multiplayer_music: text("multiplayermusic"),
-                        // Gaps are kept, as with `standardunits`; empty entries are dropped.
-                        music_tracks: crate::odf::numbered(&o, "track")
-                            .into_iter()
-                            .map(|(_, raw)| raw.trim().trim_matches('"').trim().to_owned())
-                            .filter(|s| !s.is_empty())
-                            .collect(),
+                        // `track0`, `track1`, ... while the key exists (the first missing index ends the list);
+                        // empty entries are dropped. Not read at all where the engine has no reader.
+                        music_tracks: if track_rule(profile) == TrackRule::Unread {
+                            Vec::new()
+                        } else {
+                            (0..)
+                                .map_while(|i| o.raw(&format!("track{i}")))
+                                .map(|raw| raw.trim().trim_matches('"').trim().to_owned())
+                                .filter(|s| !s.is_empty())
+                                .collect()
+                        },
                         standard_units: numbered(&o, "standardunits"),
                         minimal_units: numbered(&o, "minimalunits"),
                         stock: std::array::from_fn(|slot| stock("normal", slot)),
@@ -643,11 +678,11 @@ impl Races {
         collect_latinum_denied.dedup();
         xp_denied.sort();
         xp_denied.dedup();
-        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, officer_text, gift_denied, mining: mining_rates, authoritative }, warnings)
+        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, officer_text, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative }, warnings)
     }
 
     pub fn from_defs(races: Vec<RaceDef>) -> Races {
-        Races { races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), authoritative: true }
+        Races { races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
     }
 
     /// The crew keys of a race by its key (`unitedfederation`), any case.
@@ -755,6 +790,15 @@ impl Races {
             .find(|r| r.stem == n)
             .or_else(|| self.races.iter().find(|r| r.name == n && r.slot.is_some_and(|slot| slot >= 0)))
             .or_else(|| self.races.iter().find(|r| r.name == n))
+    }
+
+    /// The gameplay music of race `def` under the loading profile's [`TrackRule`]: [`RaceDef::playlist`], and with
+    /// the Fleet Operations 4 rule the mode's file followed by every track.
+    pub fn playlist(&self, def: &RaceDef, multiplayer: bool) -> Vec<String> {
+        match (self.tracks, def.music_file(multiplayer)) {
+            (TrackRule::AfterFile, Some(file)) => std::iter::once(file).chain(def.music_tracks.iter().cloned()).collect(),
+            _ => def.playlist(multiplayer),
+        }
     }
 
     /// The playable races in setup order (`instantactionslot`).
@@ -1129,7 +1173,43 @@ mod tests {
         assert!(races.get("none").unwrap().playlist(false).is_empty());
         assert_eq!(races.get("both").unwrap().playlist(false), ["mp.wav"]);
         assert_eq!(races.get("both").unwrap().playlist(true), ["mp.wav"]);
-        assert_eq!(races.get("gap").unwrap().playlist(false), ["a.wav", "c.wav"]);
+        assert_eq!(races.get("gap").unwrap().playlist(false), ["a.wav"], "the first missing index ends the list");
+    }
+
+    /// #1790: stock Armada II and Fleet Operations 3.x never read `track#`; the Fleet Operations 4 engines play the
+    /// mode's file and then every track; Armada I plays the list in place of a file. The list ends at the first
+    /// missing index everywhere it is read.
+    #[test]
+    fn the_track_list_follows_each_engine() {
+        let files: &[(&str, &str)] = &[
+            ("races", "race0=both\nrace1=list\nrace2=gap"),
+            ("both", "name=qa\ninstantActionSlot=0\nsinglePlayerMusic=\"solo.wav\"\nmultiPlayerMusic=\"group.wav\"\ntrack0=\"t0.wav\"\ntrack1=\"t1.wav\""),
+            ("list", "name=qb\ninstantActionSlot=1\ntrack0=\"t0.wav\"\ntrack1=\"\"\ntrack2=\"t2.wav\""),
+            ("gap", "name=qc\ninstantActionSlot=2\ntrack1=\"t1.wav\""),
+        ];
+        for profile in Profile::ALL {
+            let (races, warnings) = Races::load_with_profile(profile, &mut loader(files));
+            assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
+            let play = |stem: &str, mp: bool| races.playlist(races.get(stem).unwrap(), mp);
+            let (both_sp, both_mp, list, gap) = (play("both", false), play("both", true), play("list", false), play("gap", false));
+            match profile {
+                Profile::Sta2Classic | Profile::Fo3 => {
+                    assert_eq!((both_sp, both_mp), (vec!["solo.wav".to_owned()], vec!["group.wav".to_owned()]), "{profile:?}");
+                    assert!(list.is_empty() && gap.is_empty(), "{profile:?}: no reader");
+                }
+                Profile::FleetOps4 | Profile::Fo4 => {
+                    assert_eq!(both_sp, ["solo.wav", "t0.wav", "t1.wav"], "{profile:?}");
+                    assert_eq!(both_mp, ["group.wav", "t0.wav", "t1.wav"], "{profile:?}");
+                    assert_eq!(list, ["t0.wav", "t2.wav"], "{profile:?}: an empty entry is skipped, not a stop");
+                    assert!(gap.is_empty(), "{profile:?}: no index 0");
+                }
+                Profile::Sta1Classic | Profile::Native => {
+                    assert_eq!((both_sp, both_mp), (vec!["solo.wav".to_owned()], vec!["group.wav".to_owned()]), "{profile:?}");
+                    assert_eq!(list, ["t0.wav", "t2.wav"], "{profile:?}");
+                    assert!(gap.is_empty(), "{profile:?}: no index 0");
+                }
+            }
+        }
     }
 
     #[test]

@@ -154,6 +154,42 @@ fn a_hull_mesh_out_of_sight_is_dimmed_by_its_tag_and_in_sight_is_as_before_on_gp
     assert!(g < l * 0.4 && g > 0.0, "out of sight is dimmer by the tag's factor: {g} against {l}");
 }
 
+/// A red sphere drawn as a team group (`team`) or not, under a gate out of sight with no dimming of its light (factor
+/// 1), the view carrying the ghost team factor `factor`.
+fn team_hull_frame(team: bool, factor: Option<f32>) -> Option<image::RgbaImage> {
+    let (mut app, target) = scene();
+    app.add_plugins(HullPlugin);
+    app.world_mut().resource_mut::<HullView>().set_ghost_team(factor);
+    app.insert_resource(GlobalAmbientLight { color: Color::WHITE, brightness: 100.0, ..default() });
+    let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Sphere::new(1.0).mesh().ico(4).unwrap());
+    let source = StandardMaterial { base_color: Color::srgb(0.9, 0.3, 0.2), ..default() };
+    let part = HullPart { team, ..default() };
+    let view = app.world().resource::<HullView>().clone();
+    let material = app.world_mut().resource_mut::<Assets<HullMaterial>>().add(hull_material(&source, &part, &view));
+    let g = gate(&mut app, true, Some(1.0)).unwrap();
+    app.world_mut().spawn((Mesh3d(mesh), MeshMaterial3d(material), Transform::IDENTITY, ChildOf(g)));
+    capture(app, &target, &format!("team-{team}-{factor:?}"))
+}
+
+/// #1790: out of sight a team group's colour is scaled by the ghost team factor; a group that is no team group, or
+/// no factor, draws as before.
+#[test]
+fn a_team_group_out_of_sight_takes_the_ghost_team_factor_on_gpu() {
+    if !enabled() {
+        return;
+    }
+    let _serial = crate::bench::frames::gpu_serial();
+    let Some(plain) = team_hull_frame(true, None) else { return };
+    let Some(scaled) = team_hull_frame(true, Some(0.25)) else { return };
+    let Some(other) = team_hull_frame(false, Some(0.25)) else { return };
+    let Some(other_plain) = team_hull_frame(false, None) else { return };
+    let (p, s) = (mean(&plain), mean(&scaled));
+    eprintln!("team group out of sight: no factor {p:.2}, factor 0.25 {s:.2} (ratio {:.3})", s / p);
+    assert!(p > 20.0, "the hull is lit: {p}");
+    assert!(s < p * 0.7 && s > 0.0, "the team colour is scaled: {s} against {p}");
+    assert_eq!(other.as_raw(), other_plain.as_raw(), "a group that is no team group is untouched");
+}
+
 /// A rock sphere with a key light along -Z and an authored ambient; `keys`: the lighting keys given to the material.
 fn rock_frame(gated: bool, out: Option<f32>, keys: Option<sta_content::GhostLighting>) -> Option<image::RgbaImage> {
     let (mut app, target) = scene();
