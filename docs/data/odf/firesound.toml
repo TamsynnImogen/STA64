@@ -7,4 +7,5 @@ purpose = "Sound file (with extension) played when the weapon fires"
 
 [support]
 status = "yes"
+note = "A cloaking device plays it when the engage is accepted."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

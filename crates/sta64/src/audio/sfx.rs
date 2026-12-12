@@ -10,6 +10,7 @@
 //!   the same path as every weapon and plays its `fireSound` once per shot (read from the executable,
 //!   static; the key from data). Whether a long clip is cut at the next shot or at the end of the
 //!   beam is not established: each shot starts its own clip (INTERIM, see TODO.md).
+//! - `CloakStarted`: the cloaking device's `fireSound` on an engage, its `offSound` when a disengage starts.
 //! - `Hit`: [`SfxNames::shield_hit`] when shields took damage, else [`SfxNames::hull_hit`],
 //!   at the impact point. (`WeaponDef` has no `hitSound` yet; until CON-03 maps it these
 //!   are the stock `xhit_*` files.)
@@ -238,6 +239,17 @@ fn run_sfx(
                     want.push((name, pos));
                 }
             }
+            // A cloak's `fireSound` as the engage is accepted and its `offSound` as a disengage
+            // starts (read from the executable, static), at the craft.
+            SimEvent::CloakStarted { id, on, weapon, .. } => {
+                let Some(&(pos, _, owner)) = st.seen.get(id) else { continue };
+                let name = db.weapon(*weapon).and_then(|w| if *on { w.fire_sound.clone() } else { w.raw.str("offSound").map(str::to_owned) });
+                if let Some(name) = name.filter(|n| !n.trim().is_empty())
+                    && sees(*id, owner)
+                {
+                    want.push((name, pos));
+                }
+            }
             SimEvent::GroundImpact { weapon, at } => {
                 if let Some(ground) = db.weapon(*weapon).and_then(|w| w.ground_ordnance.as_ref())
                     && let Some((delay, name)) = db.explosions().explosion(&ground.explosion).and_then(|x| ring_sound(db, x, ground.radius.to_f32()))
@@ -455,6 +467,34 @@ mod tests {
         assert!(sta_content::fake::db().weapon(sta_content::fake::db().key("fx_pd").unwrap()).unwrap().fire_sound.is_none());
         mining_shot(&mut app, "fx_pd");
         assert!(run(&mut app, &log, 4).is_empty());
+    }
+
+    #[test]
+    fn a_cloak_plays_its_fire_sound_on_engage_and_its_off_sound_when_the_disengage_starts() {
+        let fake = sta_content::fake::db();
+        let key = fake.key("fx_beam").unwrap().0;
+        let mut b = sta_content::ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+        for w in fake.weapons() {
+            let mut w = w.clone();
+            if w.odf == "fx_beam" {
+                w.raw = std::sync::Arc::new(sta_odf::resolve("fx_beam", &mut |_| Some("offSound = \"cloak_off.wav\"\n".to_owned())).unwrap());
+            }
+            b = b.weapon(w);
+        }
+        for u in fake.units() {
+            b = b.unit(u.clone());
+        }
+        let tl = format!(
+            r#"{{ units: [{{ id: 1, def: "fx_cruiser", owner: 0, hull: 800, rails: [{{ at: 0, pos: {{ x: 5, y: 0, z: 7 }} }}] }}],
+              events: [
+                {{ at: 10, event: {{ CloakStarted: {{ id: 1, on: true, weapon: {key}, ticks: 30 }} }} }},
+                {{ at: 40, event: {{ CloakChanged: {{ id: 1, on: true }} }} }},
+                {{ at: 70, event: {{ CloakStarted: {{ id: 1, on: false, weapon: {key}, ticks: 30 }} }} }},
+              ] }}"#
+        );
+        let (mut app, log) = scene_in(b.build().unwrap(), &tl, Some(PlayerId(0)));
+        let got: Vec<_> = run(&mut app, &log, 400).into_iter().map(|(name, bus, _)| (name, bus)).collect();
+        assert_eq!(got, [("fx_beam_fire".to_owned(), Bus::Sfx), ("cloak_off.wav".to_owned(), Bus::Sfx)]);
     }
 
     fn explosion(name: &str, sound: Option<&str>) -> sta_content::ExplosionDef {

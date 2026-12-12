@@ -124,6 +124,10 @@ pub struct CloakDef {
     pub disable_weapons: bool,
     pub decloak_on_hit: bool,
     pub phased: bool,
+    /// The device's weapon, for the sounds of a state change.
+    pub weapon: sta_core::ContentKey,
+    /// A stock engine device (not the Fleet Operations hook's cloak).
+    pub stock_class: bool,
 }
 
 /// The unit's specials in hardpoint order.
@@ -208,6 +212,8 @@ pub fn cloak_def(db: &ContentDb, u: &UnitDef) -> Option<CloakDef> {
         disable_weapons: w.disable_weapons,
         decloak_on_hit: w.decloak_on_hit,
         phased: w.class.0 == "phasecloakdevice" || w.fleet_cloak.is_some_and(|c| c.phase),
+        weapon: w.key,
+        stock_class: matches!(w.class.0.as_str(), "cloakingdevice" | "phasecloakdevice"),
     })
 }
 
@@ -229,6 +235,9 @@ pub struct Specials {
     cloak: Table<CloakState>,
     /// Units whose `WEAPONS_OFF` this module set.
     muted: Table<()>,
+    /// State changes of a cloak not yet said as [`SimEvent::CloakStarted`]; flushed by the step
+    /// that follows (never carried over a tick boundary, so neither hashed nor saved).
+    started: Vec<(EntityId, bool, CloakDef)>,
     pub(crate) a1: a1::State,
     pub(crate) a2: a2::State,
 }
@@ -302,6 +311,24 @@ impl Specials {
         }
     }
 
+    /// The renderer's cloak rows, ascending id.
+    pub(crate) fn cloak_rows(&self, db: Option<&ContentDb>, units: &Entities) -> Vec<crate::view::CloakRow> {
+        use crate::view::{CloakPhase, CloakRow};
+        let Some(db) = db else { return Vec::new() };
+        self.cloak
+            .iter()
+            .filter_map(|(id, state)| {
+                let total = self.effective_cloak(db, units.get(id)?)?.ticks;
+                let (phase, left) = match *state {
+                    CloakState::Engaging(n) => (CloakPhase::Engaging, n),
+                    CloakState::Cloaked => (CloakPhase::Cloaked, 0),
+                    CloakState::Disengaging(n) => (CloakPhase::Disengaging, n),
+                };
+                Some(CloakRow { id, phase, left, total })
+            })
+            .collect()
+    }
+
     pub fn cloak_state(&self, id: EntityId) -> Option<CloakState> {
         self.cloak.get(id).copied()
     }
@@ -362,6 +389,7 @@ impl Specials {
             energy: Table::from_rows(r.energy)?,
             cloak: Table::from_rows(r.cloak)?,
             muted: Table::from_rows(r.muted.into_iter().map(|i| (i, ())).collect())?,
+            started: Vec::new(),
             a1: a1::State::from_rec(r.a1)?,
             a2: r.a2,
         })
@@ -446,6 +474,7 @@ impl Specials {
                 None => {}
             }
             self.cloak.insert(id, CloakState::Engaging(def.ticks));
+            self.started.push((id, true, def));
             if def.disable_weapons && !u.flags.contains(UnitFlags::WEAPONS_OFF) {
                 self.muted.insert(id, ());
             }
@@ -456,11 +485,13 @@ impl Specials {
                     // The Fleet Operations hooks' decloak finishes the engage and decloaks at
                     // once, so the full disengage time runs (read from a hook DLL, static).
                     self.cloak.insert(id, CloakState::Disengaging(def.ticks));
+                    self.started.push((id, false, def));
                     true
                 }
                 Some(CloakState::Cloaked) => {
                     // The flag drops and the event comes with the next step.
                     self.cloak.insert(id, CloakState::Disengaging(def.ticks));
+                    self.started.push((id, false, def));
                     true
                 }
                 _ => false,
@@ -543,6 +574,7 @@ impl Specials {
                 if *e <= Fixed::ZERO {
                     *e = Fixed::ZERO;
                     state = CloakState::Disengaging(def.ticks);
+                    self.started.push((id, false, def));
                 }
             }
             match state {
@@ -581,6 +613,14 @@ impl Specials {
             if !on {
                 self.muted.remove(id);
             }
+        }
+        self.flush_started(events);
+    }
+
+    /// Say the cloak state changes made since the last flush, in the order they happened.
+    fn flush_started(&mut self, events: &mut Vec<SimEvent>) {
+        for (id, on, def) in std::mem::take(&mut self.started) {
+            events.push(SimEvent::CloakStarted { id, on, weapon: def.weapon, ticks: def.ticks });
         }
     }
 
@@ -651,13 +691,41 @@ impl Specials {
                 Some(CloakState::Engaging(_) | CloakState::Cloaked)
             ) {
                 self.cloak.insert(id, CloakState::Disengaging(def.ticks));
+                self.started.push((id, false, def));
                 self.settle_visible(units, id, events);
             }
         }
+        self.flush_started(events);
     }
 }
 
 impl crate::Sim {
+    /// Roots (`Fo4`): a craft built with a stock cloaking device whose `stepSize` reads zero engages
+    /// its cloak at once, as a normal engage (cost and `effectTimer` apply). Rule (read from the
+    /// Roots executable, static): the object constructor ends by triggering the cloak when the
+    /// device's `stepSize` raw bits are zero; an absent key is the default 0.1, so no. Only units a
+    /// yard finished are covered here; whether a script's or a map's spawn goes the same way is
+    /// not established (TODO).
+    pub(crate) fn cloak_built_units(&mut self, from: usize) {
+        let Some(db) = self.content.clone() else { return };
+        if db.profile() != sta_content::Profile::Fo4 {
+            return;
+        }
+        let built: Vec<EntityId> = self.events[from..].iter().filter_map(|e| match e { SimEvent::Spawned { id } => Some(*id), _ => None }).collect();
+        for id in built {
+            let Some(unit) = self.units.get(id) else { continue };
+            let owner = unit.owner;
+            let spawns_cloaked = db.unit(unit.def).and_then(|d| specials_of(&db, d).find(|s| s.0 == SpecialKind::Cloak)).is_some_and(|(_, w)| {
+                matches!(w.class.0.as_str(), "cloakingdevice" | "phasecloakdevice")
+                    && w.raw.raw("stepSize").and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v.to_bits() == 0)
+            });
+            if spawns_cloaked {
+                self.specials.cloak_one(&db, &self.units, owner, id, Some(true));
+            }
+        }
+        // The engage says itself at the next step, with the other cloak events.
+    }
+
     pub(crate) fn phase_cloak_researched(&self, db: &ContentDb, player: PlayerId, id: EntityId, slot: Option<u8>) -> bool {
         if !player.is_player() || self.specials.cloak_state(id).is_some() {
             return true;

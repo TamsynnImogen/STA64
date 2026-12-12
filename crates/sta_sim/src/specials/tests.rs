@@ -537,3 +537,6 @@ fn with_the_cloak_fire_switch_only_cloak_enabled_weapons_fire_from_a_cloak() {
     assert_eq!(shots_from_cloak(true, Some(false)), 0);
     assert!(shots_from_cloak(true, Some(true)) > 0, "`cloakEnable = 1` fires from the cloak");
 }
+
+#[path = "cloak_presentation_tests.rs"]
+mod cloak_presentation_tests;

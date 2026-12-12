@@ -131,6 +131,11 @@ pub enum SimEvent {
     FlagRecovered { owner: PlayerId },
     /// A Defend Planet seat lost its assigned colony.
     DefendedPlanetLost { owner: PlayerId },
+    /// A cloak engages (`on`) or starts to disengage, the moment the state changes: the engines
+    /// say `eventCloakEngage` / `eventCloakDisengage` and play the device's `fireSound` /
+    /// `offSound` then (read from the executable, static). `ticks` is the transition's length.
+    /// [`SimEvent::CloakChanged`] keeps its meaning: the moment the cloak completes or drops.
+    CloakStarted { id: EntityId, on: bool, weapon: ContentKey, ticks: Tick },
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

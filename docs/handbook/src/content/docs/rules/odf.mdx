@@ -415,6 +415,18 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   holds `cloakEnable` specials too, except in `sta1classic`; the original
   games let those fire from a full cloak.
 - Firing never decloaks a ship.
+- The state change says itself once, when the engage is accepted and when a
+  disengage starts: the ship's `eventCloakEngage` / `eventCloakDisengage` voice
+  (the local player's ships) and the device's `fireSound` (engage) or `offSound`
+  (disengage). A human player's ship at green alert that engages a stock device
+  goes to yellow alert in `sta2classic`, `fo3` and `fleetops4`; `sta1classic`
+  and `fo4` leave the alert alone, and so does `cloakingdeviceimp`.
+- Look, under the stock look: the hull's opacity runs linearly over
+  `effectTimer` from full to the cloaked opacity and back (one fixed value per
+  game, `transparency` is not read; Roots' is higher). `sta1classic` instead
+  shows one opacity shared by every ship in transition, not tied to
+  `effectTimer`. The shimmer, the cloaked texture and the enhanced-cloak light
+  are not drawn yet.
 - The cloak button is ignored while any cloak is still engaging or
   disengaging. A decloak order from a mission script is ignored while engaging
   in `sta1classic`, `sta2classic` and `native`; in the Fleet Operations
@@ -430,7 +442,10 @@ energyDrainRate = 5
 
 `transparency`, `stepSize` and `unsafeCloakDistance` change nothing in Armada I,
 Armada II or Fleet Operations 3.x and 4.0. Roots gives the last two a meaning
-of its own that STA64 does not implement yet.
+of its own. In `fo4`, `stepSize = 0` on a stock `cloakingdevice` or
+`phasecloakdevice` makes a ship engage its cloak (a normal engage, cost and
+`effectTimer` included) when a yard finishes it; `unsafeCloakDistance` is not
+implemented yet.
 
 ### Fleet Operations special abilities
 

@@ -426,6 +426,32 @@ impl Sim {
         }
     }
 
+    /// A human player's craft that engages a stock cloaking device at green alert goes to yellow.
+    /// Rule (stock Armada II and the Fleet Operations hooks' stock devices; read from the
+    /// executable, static): the engage branch of the device sets a human-controlled craft at the
+    /// lowest alert level to the next one. Armada I has no such step, and Roots patches it out; the
+    /// Fleet Operations cloak (`cloakingdeviceimp`) is a hook class that never touches the alert.
+    /// Which of the engine's numeric levels is STA64's green is inferred, not measured.
+    pub(crate) fn raise_alert_of_cloakers(&mut self, from: usize) {
+        let Some(db) = self.content.clone() else { return };
+        if !matches!(db.profile(), sta_content::Profile::Sta2Classic | sta_content::Profile::Fo3 | sta_content::Profile::FleetOps4) {
+            return;
+        }
+        let ids: Vec<EntityId> = self.events[from..]
+            .iter()
+            .filter_map(|e| match *e {
+                SimEvent::CloakStarted { id, on: true, weapon, .. } if db.weapon(weapon).is_some_and(|w| matches!(w.class.0.as_str(), "cloakingdevice" | "phasecloakdevice")) => Some(id),
+                _ => None,
+            })
+            .collect();
+        for id in ids {
+            let Some(owner) = self.units.get(id).map(|u| u.owner) else { continue };
+            if owner.is_player() && !self.ai_seats.contains(&owner) && self.alerts.state(id) == AlertState::Green {
+                self.alerts.set(id, AlertState::Yellow);
+            }
+        }
+    }
+
     /// A completed unit takes the producer's alert and both autonomy settings.
     pub(crate) fn inherit_builder_ai(&mut self, from: usize, free_units: Vec<(EntityId, EntityId)>) {
         let built: Vec<(EntityId, EntityId)> = self.events[from..]
