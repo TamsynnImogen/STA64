@@ -806,12 +806,20 @@ impl Races {
             .or_else(|| self.races.iter().find(|r| r.name == n))
     }
 
-    /// The gameplay music of race `def` under the loading profile's [`TrackRule`]: [`RaceDef::playlist`], and with
-    /// the Fleet Operations 4 rule the mode's file followed by every track.
+    /// Profile-aware music selection. Legacy multiplayer does not borrow the mission file (#1793).
     pub fn playlist(&self, def: &RaceDef, multiplayer: bool) -> Vec<String> {
-        match (self.tracks, def.music_file(multiplayer)) {
-            (TrackRule::AfterFile, Some(file)) => std::iter::once(file).chain(def.music_tracks.iter().cloned()).collect(),
-            _ => def.playlist(multiplayer),
+        if self.tracks == TrackRule::InPlaceOfFile {
+            // Native keeps its fallback. Stock Armada I only loads numbered tracks.
+            return def.playlist(multiplayer);
+        }
+        let file = if multiplayer {
+            def.multiplayer_music.clone()
+        } else {
+            def.music_file(false)
+        };
+        match self.tracks {
+            TrackRule::AfterFile => file.into_iter().chain(def.music_tracks.iter().cloned()).collect(),
+            _ => file.into_iter().collect(),
         }
     }
 
@@ -1196,6 +1204,25 @@ mod tests {
         assert_eq!(r.playable().iter().map(|r| r.stem.as_str()).collect::<Vec<_>>(), ["borg", "fed"]);
         let (r, _) = Races::load_with_profile(Profile::Fo4, &mut loader(A1_TABLE));
         assert!(r.playable().is_empty(), "without the module, Roots rules: no slots, no races");
+    }
+
+    #[test]
+    fn a_mission_track_alone_is_not_a_multiplayer_track_in_the_armada_two_family() {
+        let files: &[(&str, &str)] = &[
+            ("races", "race0=alpha\nrace1=beta"),
+            ("alpha", "name=alpha\nsinglePlayerMusic=solo.wav\ntrack0=extra.wav"),
+            ("beta", "name=beta\nsinglePlayerMusic=solo.wav\nmultiPlayerMusic=\"\""),
+        ];
+        for profile in Profile::ALL {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(files));
+            let play = |name| races.playlist(races.get(name).unwrap(), true);
+            match profile {
+                Profile::Sta2Classic | Profile::Fo3 => assert!(play("alpha").is_empty()),
+                Profile::FleetOps4 | Profile::Fo4 | Profile::Sta1Classic => assert_eq!(play("alpha"), ["extra.wav"]),
+                Profile::Native => assert_eq!(play("alpha"), ["solo.wav"]),
+            }
+            assert_eq!(play("beta").is_empty(), profile != Profile::Native, "{profile:?}");
+        }
     }
 
     #[test]
