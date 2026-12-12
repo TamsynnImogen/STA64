@@ -7,4 +7,5 @@ purpose = "Build cost in the dilithium resource; negative values pay into the po
 
 [support]
 status = "yes"
+note = "As a weapon use cost, ignored by ramweapon and cloakingdevicecontrol in the Fleet Operations hooks."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

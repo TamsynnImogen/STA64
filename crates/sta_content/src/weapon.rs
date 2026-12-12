@@ -719,9 +719,30 @@ fn fleet_special(r: &mut Reader, class: &str) -> Option<A2SpecialDef> {
         "cloakingdevicecontrol" => (Kind::CloakControl(fleet_cloak(r)), A2Target::Immediate, 0),
         _ => return None,
     };
-    let cost = crate::resources::KEYS.map(|key| r.fixed(&format!("{key}Cost")));
-    Some(A2SpecialDef { target, effect: A2Effect::FleetOps(FleetSpecial { kind, cost, crew_cost: r.fixed("crewCost") }),
-        duration, flight: 0, max_targets: 1, hit_condition: 0, projectile: false })
+    // These two hook classes have no resource or crew use-cost readers
+    // (static, #1786). Special energy remains a separate weapon rule.
+    let (cost, crew_cost) = match kind {
+        Kind::Ram { .. } | Kind::CloakControl(_) => {
+            ([Fixed::ZERO; crate::resources::SLOTS], Fixed::ZERO)
+        }
+        _ => (
+            crate::resources::KEYS.map(|key| r.fixed(&format!("{key}Cost"))),
+            r.fixed("crewCost"),
+        ),
+    };
+    Some(A2SpecialDef {
+        target,
+        effect: A2Effect::FleetOps(FleetSpecial {
+            kind,
+            cost,
+            crew_cost,
+        }),
+        duration,
+        flight: 0,
+        max_targets: 1,
+        hit_condition: 0,
+        projectile: false,
+    })
 }
 
 fn fleet_cloak(r: &mut Reader) -> crate::def::FleetCloak {

@@ -7,3 +7,4 @@ purpose = "Crew needed to build; also starting crew when maximumCrew is unset"
 
 [support]
 status = "yes"
+note = "As a weapon use cost, ignored by ramweapon and cloakingdevicecontrol in the Fleet Operations hooks."
