@@ -1,4 +1,4 @@
-# PR #TBD: Attach the latinum spray to the freighter
+# PR #1885: Attach the latinum spray to the freighter
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
