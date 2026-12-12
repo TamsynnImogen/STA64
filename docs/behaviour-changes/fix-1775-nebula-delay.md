@@ -1,4 +1,4 @@
-# PR #TBD: Use the craft delay after shield-disabling nebulae
+# PR #1883: Use the craft delay after shield-disabling nebulae
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
