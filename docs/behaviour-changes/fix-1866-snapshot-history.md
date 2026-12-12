@@ -1,4 +1,4 @@
-# PR #TBD: Snapshots restore weapon target histories in every profile that keeps them
+# PR #1873: Snapshots restore weapon target histories in every profile that keeps them
 
 Evidence grade: not measured against an original; this is STA64's own snapshot codec agreeing with its own sim.
 
