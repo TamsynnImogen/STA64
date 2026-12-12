@@ -78,21 +78,9 @@ impl Sim {
 }
 
 fn match_loadout(setup: &GameSetup, races: &Races, race: &str) -> sta_content::Loadout {
-    let mut loadout = races.loadout_with_mode(&setup.content, race, setup.options.starting_resources);
-    if setup.content.profile() == sta_content::Profile::Sta2Classic
-        && setup.map.objective == sta_content::MapObjective::CaptureTheFlag
-        && let Some(units) = races.ctf_units(race)
-    {
-        let resolve = |name: &str| setup.content.key(name).filter(|&key| setup.content.unit(key).is_some());
-        // The stock GOG mount omits the ctf_ variants. Use the corresponding
-        // ordinary hulls while preserving the authored composition and order.
-        if let Some(resolved) = units.iter().map(|name| {
-            resolve(name).or_else(|| name.strip_prefix("ctf_").and_then(resolve))
-        }).collect::<Option<Vec<_>>>() {
-            loadout.units = resolved;
-        }
-    }
-    loadout
+    // No original reads ctfUnits# (static). Spawning and the replay loadout
+    // hash must both follow the regular race list, even on a flag map.
+    races.loadout_with_mode(&setup.content, race, setup.options.starting_resources)
 }
 
 /// A portable hash of what [`Sim::from_setup_with_starts`] would give each
@@ -172,6 +160,31 @@ mod tests {
         // The yard stands within a grid step of the start.
         let yard = view.units.iter().find(|u| u.owner == PlayerId(0)).unwrap();
         assert!((yard.pos.x - Fixed::from_int(-4000)).abs() <= Fixed::from_int(START_SPACING) && yard.pos.z.abs() <= Fixed::from_int(START_SPACING));
+    }
+
+    #[test]
+    fn capture_the_flag_keeps_the_standard_force_and_replay_hash() {
+        use sta_content::{ContentDb, MapObjective, Profile, UnitDef};
+
+        let (races, warnings) = Races::load_with_profile(Profile::Sta2Classic, &mut |name, version| {
+            match (name, version) {
+                ("races.odf", 0) => Some("numberOfRaces=1\nrace0=fx".into()),
+                ("fx.odf", 0) => Some("name=fx\ninstantActionSlot=0\nstandardUnits1=regular\nctfUnits1=other".into()),
+                _ => None,
+            }
+        });
+        assert!(warnings.is_empty(), "{warnings:?}");
+        let mut s = setup();
+        s.content = Arc::new(ContentDb::builder()
+            .profile(Profile::Sta2Classic)
+            .unit(UnitDef::new("regular", "craft"))
+            .unit(UnitDef::new("other", "craft"))
+            .build().unwrap());
+        let standard = loadouts_hash(&s, &races);
+        Arc::make_mut(&mut s.map).objective = MapObjective::CaptureTheFlag;
+        assert_eq!(loadouts_hash(&s, &races), standard);
+        let loadout = match_loadout(&s, &races, "fx");
+        assert_eq!(loadout.units, [s.content.key("regular").unwrap()]);
     }
 
     #[test]

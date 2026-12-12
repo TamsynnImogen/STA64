@@ -8,6 +8,7 @@ sources:
   - crates/sta64/src/render/fx/stock_transport.rs
   - crates/sta_sim/src/economy/seat.rs
   - crates/sta_sim/src/ranks.rs
+  - crates/sta_sim/src/start.rs
   - crates/sta_sim/src/specials/stock.rs
   - docs/PLAYABLE_RACES.md
   - docs/RACE_DISPLAY_NAMES.md
@@ -65,7 +66,8 @@ campaigns and scripts).
 | `singlePlayerMusic`, `multiPlayerMusic` | one music file each; see [Music](../../audio/music/) |
 | `track0`, `track1`, ... | music list up to the first missing number: in place of a missing file (Armada I, Native), after the file (Fleet Operations 4.0, Roots), never read (stock Armada II, Fleet Operations 3.x); see [Music](../../audio/music/) |
 | `transportSprite` | Armada II and Fleet Operations: the sprite that glows on a transporting carrier and its target while a transport runs, the carrier's race's on both ends (Stock look). Absent: the engine's default transport sprite. Armada I has no such key and draws its own fixed sprite |
-| `standardUnits1`, ... | what a normal start places, in order; duplicates are kept; unknown entries are skipped |
+| `ctfUnits1`, ... | parsed as metadata only. These entries never replace the starting force |
+| `standardUnits1`, ... | starting force, including Capture the Flag. Duplicates are kept and unknown entries are skipped |
 | `minimalUnits1`, ... | what a minimal start places |
 | start stock | normal and "lots" starting resources per resource (`normalDilithium`, `lotsLatinum`, ...), and crew |
 | `usesDilithium`, `usesLatinum`, `usesMetal`, `usesBiomatter` | Fleet Operations 4 and Roots only, default 1. `0`: the race's teams pay none of that resource's build cost. Promotion payouts are not affected. Other games have no such keys. `usesCrew` is not read yet |
