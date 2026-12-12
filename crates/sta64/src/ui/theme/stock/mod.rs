@@ -72,7 +72,7 @@ pub fn font_role(theme: &Theme, size: f32) -> FontRole {
 
 /// Text in the theme's font for its size (UI-16).
 pub fn kit_text(theme: &Theme, s: impl Into<String>, size: f32, color: Color) -> impl Bundle {
-    sprite_text_styled(s, size, color, SpriteTextStyle::role(font_role(theme, size)))
+    sprite_text_styled(s, size, color, SpriteTextStyle::role(font_role(theme, size)).with_scalable(theme.scalable_text))
 }
 
 /// [`panel`](super::panel) with its title in the theme's sprite font (menus).

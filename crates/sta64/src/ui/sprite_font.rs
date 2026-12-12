@@ -1069,6 +1069,8 @@ pub struct SpriteTextStyle {
     /// ([`SpriteFont::underline_rects`]). Ignored on every other path (text with a character the
     /// font lacks included).
     pub underline: Vec<usize>,
+    /// Render through the scalable sans-serif TTF path instead of a mounted sprite font.
+    pub scalable: bool,
 }
 
 /// A rule drawn under a glyph of a [`SpriteTextStyle::underline`] mark.
@@ -1079,6 +1081,10 @@ pub struct UnderlineRule;
 impl SpriteTextStyle {
     pub fn role(role: FontRole) -> Self {
         SpriteTextStyle { role: Some(role), ..default() }
+    }
+    pub fn with_scalable(mut self, scalable: bool) -> Self {
+        self.scalable = scalable;
+        self
     }
     pub fn centered(mut self) -> Self {
         self.align = Align::Center;
@@ -1458,7 +1464,7 @@ fn resolve_text(
         } else {
             None
         };
-        let font = if scalable.is_some() {
+        let font = if scalable.is_some() || style.scalable {
             None
         } else if let Some((f, ..)) = stock {
             Some(f)

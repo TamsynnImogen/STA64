@@ -57,6 +57,9 @@ pub struct Theme {
     /// Titles and (LCARS) buttons are set in capitals.
     pub caps_titles: bool,
     pub caps_buttons: bool,
+    /// Use scalable sans-serif text instead of in-game bitmap sprite fonts for shell menus.
+    /// Fleet Operations' VCL forms and dialogs use system TrueType fonts (executable, static).
+    pub scalable_text: bool,
     // Space (a 4-unit grid).
     pub gap: f32,
     pub pad: f32,
@@ -123,6 +126,7 @@ impl Default for Theme {
             micro_size: 14.0,
             caps_titles: true,
             caps_buttons: true,
+            scalable_text: false,
             gap: 8.0,
             pad: 12.0,
             row_h: 32.0,

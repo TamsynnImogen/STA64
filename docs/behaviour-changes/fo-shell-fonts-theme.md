@@ -1,0 +1,10 @@
+# PR #1886: Fleet Operations shell fonts, palette, and dedicated screen backdrops
+
+Evidence grade: read from the executable, static (Fleet Operations hook VCL form resources and shell font setup across FO 3.x, FO 4 and Roots), read from data (shipped shell backdrop and button tables) and measured on the bench (Roots 5.0Z12). Armada I, stock Armada II (`Sta2Classic`), and the Native profile (`lcars`) are unchanged.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| Default UI profile for FO 3.x | Fo3 | Mapped to `UiProfile::Armada2` (unmeasured placeholder) | Mapped to `UiProfile::FleetOps` | FO 3.x, FO 4 and Roots share the same VCL shell forms, dedicated screen backdrops, button set, and palette |
+| Front-end shell typography | Fo3, FleetOps4, Fo4 (`UiProfile::FleetOps`) | Rendered shell labels and button captions with in-game bitmap sprite fonts | Renders shell labels and button captions through the scalable sans-serif TTF path (`Theme::scalable_text` / `SpriteTextStyle::scalable`) | The originals' VCL forms and shell dialogs use system TrueType sans-serif fonts, not in-game bitmap sprite fonts |
+| Fleet Operations shell theme tokens | Fo3, FleetOps4, Fo4 (`UiProfile::FleetOps`) | Muted grey-blue accents and title colour | Royal-blue border/accent tokens, crisp white titles and pill labels, dark-blue row selection (HUD-shared tokens unchanged) | Matches the originals' shell frame borders, labels, and selection highlights without affecting the in-game HUD |
+| Fleet Operations screen backdrops & main button art | Fo3, FleetOps4, Fo4 (`UiProfile::FleetOps`) | Graphics, Sound and Game options reused the main Options backdrop; Mod Manager had no backdrop; Map Editor reused the modal map-picker backdrop; Main Menu buttons used the smaller footer button art | Loads each screen's dedicated mounted backdrop (falling back when absent), renders the Map Editor backdrop full-screen when present, and prefers the wider column button art on Main Menu (falling back to the footer button art when absent) | Matches the originals' per-screen backdrops and button proportions across FO 3.x, FO 4 and Roots |
