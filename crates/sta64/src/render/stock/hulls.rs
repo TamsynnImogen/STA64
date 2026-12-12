@@ -143,6 +143,8 @@ pub fn apply_material(p: &mut crate::render::hulls::HullParams, _m: &StandardMat
     // (Armada II, Fleet Operations, Roots) by inference from that one. Armada I is not measured and keeps
     // lighting them (interim, see TODO).
     p.cut.w = if l.model == 0 && !armada_one { 1.0 } else { 0.0 };
+    // The lighting model also picks how a nebula's light reaches the group (`stock/nebula_light.rs`).
+    p.nmod.y = f32::from(l.model);
     // A bump-mapped mesh is the engine's GPU vertex path, not a look: the originals' Borg
     // faces show no relief (measured, `hull-borg` pairs), so the normal map is not applied.
     p.cut.y = 0.0;

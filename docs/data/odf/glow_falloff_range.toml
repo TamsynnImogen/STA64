@@ -7,3 +7,5 @@ purpose = "Distance beyond falloff start at which glow reaches zero"
 
 [support]
 status = "yes"
+note = "Nebula light (nebula_obj): distance over which the light falls linearly to 0 past glow_falloff_start (absent: the engine's default). Stock look; other looks keep Refit's scaled reach. Read but unused on wormholes; not read on latinum."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

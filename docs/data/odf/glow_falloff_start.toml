@@ -7,3 +7,5 @@ purpose = "Distance from centre where glow begins to fade"
 
 [support]
 status = "yes"
+note = "Nebula light (nebula_obj): full strength up to this distance, then linear to 0 over glow_falloff_range (absent: the engine's default). Stock look; other looks keep Refit's scaled reach. Read but unused on wormholes; not read on latinum."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

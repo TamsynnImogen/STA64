@@ -1547,11 +1547,20 @@ fn rebuild(
             }
             entry.0.is_some()
         } else { false };
-        // Every nebula carries a light in its glow colour (Refit's lights.rs: the ODF's
-        // red/green/blue_glow x 1.4, out to 8x its falloff; a gas class takes its
-        // recipe's hue at that strength). Calibrated against the key light at the
-        // falloff's start, cut off at its end.
+        // Every nebula carries a light (`render/stock/nebula_light.rs`). The Stock look lights hulls with the
+        // engine's light (the glow keys with their defaults, the pulse, the falloff); the other looks keep
+        // Refit's (lights.rs: the ODF's red/green/blue_glow x 1.4, out to 8x its falloff; a gas class takes
+        // its recipe's hue at that strength; calibrated against the key light at the falloff's start, cut
+        // off at its end), which the Stock look switches off.
         if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj")) {
+            let mut rng = Lcg(o.entity_id as u32 as u64 ^ 0x6e65_626c_6967_6874);
+            let stock_glow = crate::render::stock::nebula_light::NebulaGlow::from_keys(|k| odf.f32(k), rng.next(), crate::ui::radar_layers::nebula_radius(odf));
+            let light = commands.spawn((
+                stock_glow,
+                Transform::from_xyz(o.transform[9], o.transform[10], -o.transform[11]),
+                Visibility::default(),
+                ChildOf(root),
+            )).id();
             let glow = Vec3::new(odf.f32("red_glow").unwrap_or(0.0), odf.f32("green_glow").unwrap_or(0.0), odf.f32("blue_glow").unwrap_or(0.0));
             let strength = glow.length();
             if strength > 0.0 {
@@ -1559,20 +1568,16 @@ fn rebuild(
                 let c = hue / hue.max_element().max(1e-3);
                 let start = odf.f32("glow_falloff_start").unwrap_or(60.0) * 8.0;
                 let reach = start + odf.f32("glow_falloff_range").unwrap_or(60.0) * 8.0;
-                let light = commands.spawn((
-                    PointLight {
-                        color: Color::srgb(c.x, c.y, c.z),
-                        intensity: 1.4 * strength * crate::render::planet::KEY_LUX * 4.0 * std::f32::consts::PI * start * start,
-                        range: reach,
-                        shadow_maps_enabled: false,
-                        ..default()
-                    },
-                    Transform::from_xyz(o.transform[9], o.transform[10], -o.transform[11]),
-                    ChildOf(root),
-                )).id();
-                if let Some(r) = region {
-                    commands.entity(light).insert(crate::render::stock::nebula::MapRegion(r));
-                }
+                commands.entity(light).insert(PointLight {
+                    color: Color::srgb(c.x, c.y, c.z),
+                    intensity: 1.4 * strength * crate::render::planet::KEY_LUX * 4.0 * std::f32::consts::PI * start * start,
+                    range: reach,
+                    shadow_maps_enabled: false,
+                    ..default()
+                });
+            }
+            if let Some(r) = region {
+                commands.entity(light).insert(crate::render::stock::nebula::MapRegion(r));
             }
         }
         if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("asteroidfield")) {

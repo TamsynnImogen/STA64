@@ -4,6 +4,7 @@
 
 pub mod hulls;
 pub mod nebula;
+pub mod nebula_light;
 
 use super::profile::{Effect, ProfileEffects};
 use bevy::prelude::*;

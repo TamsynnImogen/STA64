@@ -3,4 +3,9 @@ key = "green_glow_range"
 [manual]
 engine = "A2"
 kind = "float"
-purpose = "Random variance of the green glow"
+purpose = "Pulse amplitude of the green part of the nebula light"
+
+[support]
+status = "partial"
+note = "Nebula light pulse amplitude (absent: 0): colour + sin(divisor x phase) x range, floored at 0. Applied in the Stock look only."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

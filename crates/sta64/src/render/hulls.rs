@@ -185,7 +185,15 @@ pub struct HullParams {
     pub emission_a: Vec4,
     /// Sensors/weapons in xy, additional warp/impulse bloom gain in zw.
     pub emission_b: Vec4,
+    /// The Stock look's nebula lights (`render/stock/nebula_light.rs`): world position and falloff start.
+    pub npos: [Vec4; NEBULA_LIGHTS],
+    /// Their colour (the light's own numbers) and falloff range.
+    pub ncol: [Vec4; NEBULA_LIGHTS],
+    /// x how many nebula lights, y the SOD lighting model of the part (Stock look).
+    pub nmod: Vec4,
 }
+
+const NEBULA_LIGHTS: usize = crate::render::stock::nebula_light::MAX_LIGHTS;
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
 #[bind_group_data(HullKey)]
@@ -298,6 +306,10 @@ pub struct HullView {
     /// SOD lighting material (its values are read and kept). Armada II and Fleet Operations
     /// are not changed by this.
     pub(crate) armada_one: bool,
+    /// The nebula lights the Stock look's hulls take this frame.
+    nebula: crate::render::stock::nebula_light::StockNebulaLights,
+    /// The nebula lights changed since the materials last took them.
+    nebula_dirty: bool,
 }
 
 impl HullView {
@@ -322,6 +334,18 @@ impl HullView {
         p.dcol = if stock { self.sdcol } else { self.dcol };
         p.sh = self.sh;
         p.shp = self.shp;
+        p.npos = self.nebula.pos;
+        p.ncol = self.nebula.col;
+        p.nmod.x = if stock { self.nebula.count as f32 } else { 0.0 };
+    }
+
+    pub(crate) fn nebula_lights(&self) -> &crate::render::stock::nebula_light::StockNebulaLights {
+        &self.nebula
+    }
+
+    pub(crate) fn set_nebula_lights(&mut self, lights: crate::render::stock::nebula_light::StockNebulaLights) {
+        self.nebula = lights;
+        self.nebula_dirty = true;
     }
 
     /// The Key's shadow map as `shadows.rs` fitted it this frame (RND-15).
@@ -369,7 +393,7 @@ impl Plugin for HullPlugin {
             .insert_resource(crate::render::mapped::MapSwitches::startup())
             .add_plugins(crate::render::stock::hulls::StockHullsPlugin)
             .add_systems(Update, (
-                toggle, update_view, apply.in_set(HullApply),
+                toggle, crate::render::stock::nebula_light::update, update_view, apply.in_set(HullApply),
                 update_emissive.after(crate::app::GameSet::SimLink).after(crate::clock::advance_idle_clock),
                 follow_source,
             ).chain());
@@ -459,11 +483,14 @@ fn update_view(
         Vec3::new(c.red, c.green, c.blue)
     });
     let now = HullView { dvec, dcol, sdvec, sdcol, stock, ambient: amb, armada_one, ..view.clone() };
-    if now.dvec == view.dvec && now.dcol == view.dcol && now.sdvec == view.sdvec && now.sdcol == view.sdcol && now.stock == view.stock && now.armada_one == view.armada_one && now.ambient == view.ambient {
+    // The nebula lights (`nebula_light::update`, this frame) are written with the rest.
+    let nebula_changed = view.nebula_dirty;
+    if !nebula_changed && now.dvec == view.dvec && now.dcol == view.dcol && now.sdvec == view.sdvec && now.sdcol == view.sdcol && now.stock == view.stock && now.armada_one == view.armada_one && now.ambient == view.ambient {
         return;
     }
     let switched = now.stock != view.stock || now.armada_one != view.armada_one;
     *view = now;
+    view.nebula_dirty = false;
     if switched {
         // The profile changed: every hull material is made again in the other look.
         let mut updated = std::collections::HashSet::new();

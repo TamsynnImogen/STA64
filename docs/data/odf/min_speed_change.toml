@@ -3,4 +3,9 @@ key = "min_speed_change"
 [manual]
 engine = "A2"
 kind = "float"
-purpose = "Minimum rate at which the nebula's pulsating light changes"
+purpose = "Smallest step of the nebula's tumble phase, which also drives its light pulse"
+
+[support]
+status = "partial"
+note = "Nebula tumble phase step (absent: the engine's default); drives the Stock look's nebula light pulse. The puffs' tumble itself is not drawn yet."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }
