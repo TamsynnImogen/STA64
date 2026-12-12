@@ -216,7 +216,7 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
                 let (key, fallback) = cards[i.min(cards.len() - 1)];
                 (cap(ctx, key, fallback), None)
             });
-            super::main_menu::picture_card(p, Slot::Card(i), r, ctx.theme.caps(&text, ctx.theme.caps_buttons), act, 0.034 * b.y);
+            super::main_menu::picture_card(p, Slot::Card(i), r, ctx.theme.caps(&text, ctx.theme.caps_buttons), act, 0.034 * b.y, ctx.theme.scalable_text);
             continue;
         }
         match crate::frontend::campaign::card(ctx.campaigns, i) {

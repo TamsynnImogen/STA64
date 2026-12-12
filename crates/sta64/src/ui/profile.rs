@@ -35,35 +35,68 @@ impl UiProfile {
             return Theme::default();
         }
         let mut t = Theme::default();
-        let (accent, accent2) = match self {
-            Self::Armada2 => (Color::srgb_u8(103, 150, 180), Color::srgb_u8(74, 102, 120)),
-            Self::FleetOps => (Color::srgb_u8(159, 175, 186), Color::srgb_u8(78, 95, 106)),
+        match self {
+            Self::Armada2 => {
+                let accent = Color::srgb_u8(103, 150, 180);
+                let accent2 = Color::srgb_u8(74, 102, 120);
+                t.panel = Color::srgb_u8(10, 17, 23);
+                t.panel_hi = Color::srgb_u8(39, 53, 62);
+                t.text = Color::srgb_u8(222, 232, 237);
+                t.text_dim = Color::srgb_u8(151, 170, 179);
+                t.text_off = Color::srgb_u8(95, 112, 122);
+                t.text_on = Color::srgb_u8(8, 15, 19);
+                // The menu kit's labels on the stock skin's dark pills and fields are light, not
+                // LCARS' black on bright. (`text_on` stays as it was: the HUD reads it.)
+                t.kit_text_on = Color::srgb_u8(222, 232, 237);
+                t.title = accent;
+                t.accent = accent;
+                t.accent2 = accent2;
+                t.accent3 = Color::srgb_u8(87, 120, 139);
+                t.button = Color::srgb_u8(45, 63, 74);
+                t.button_hot = Color::srgb_u8(68, 91, 104);
+                t.button_down = Color::srgb_u8(102, 125, 137);
+                t.button_on = accent;
+                t.button_off = Color::srgb_u8(29, 40, 48);
+                t.track = Color::srgb_u8(28, 39, 47);
+                t.fill = accent;
+                t.focus = Color::srgb_u8(192, 215, 225);
+                t.row_hot = Color::srgba_u8(87, 120, 139, 52);
+                t.row_sel = Color::srgba_u8(103, 150, 180, 88);
+                t.row_alt = Color::srgba_u8(255, 255, 255, 10);
+            }
+            Self::FleetOps => {
+                // Measured on Fleet Operations shell forms and backdrops: royal-blue rounded borders,
+                // crisp white sans-serif labels and dark-blue selection. Shared HUD tokens (`panel`,
+                // `text`, `text_dim`, `text_off`, `text_on`, `button`, `button_hot`) stay unchanged
+                // so the in-game HUD is unaffected.
+                let accent = Color::srgb_u8(85, 136, 224);
+                let accent2 = Color::srgb_u8(72, 118, 200);
+                t.panel = Color::srgb_u8(10, 17, 23);
+                t.panel_hi = Color::srgb_u8(16, 28, 48);
+                t.text = Color::srgb_u8(222, 232, 237);
+                t.text_dim = Color::srgb_u8(151, 170, 179);
+                t.text_off = Color::srgb_u8(95, 112, 122);
+                t.text_on = Color::srgb_u8(8, 15, 19);
+                t.kit_text_on = Color::srgb_u8(255, 255, 255);
+                t.title = Color::srgb_u8(240, 244, 250);
+                t.accent = accent;
+                t.accent2 = accent2;
+                t.accent3 = Color::srgb_u8(110, 160, 240);
+                t.button = Color::srgb_u8(45, 63, 74);
+                t.button_hot = Color::srgb_u8(68, 91, 104);
+                t.button_down = Color::srgb_u8(40, 72, 128);
+                t.button_on = accent;
+                t.button_off = Color::srgb_u8(29, 40, 48);
+                t.track = Color::srgb_u8(14, 22, 38);
+                t.fill = accent;
+                t.focus = Color::srgb_u8(140, 186, 255);
+                t.row_hot = Color::srgba_u8(72, 118, 200, 64);
+                t.row_sel = Color::srgba_u8(20, 48, 96, 220);
+                t.row_alt = Color::srgba_u8(255, 255, 255, 10);
+                t.scalable_text = true;
+            }
             Self::Lcars | Self::Armada1 => unreachable!(),
-        };
-        t.panel = Color::srgb_u8(10, 17, 23);
-        t.panel_hi = Color::srgb_u8(39, 53, 62);
-        t.text = Color::srgb_u8(222, 232, 237);
-        t.text_dim = Color::srgb_u8(151, 170, 179);
-        t.text_off = Color::srgb_u8(95, 112, 122);
-        t.text_on = Color::srgb_u8(8, 15, 19);
-        // The menu kit's labels on the stock skin's dark pills and fields are light, not
-        // LCARS' black on bright. (`text_on` stays as it was: the HUD reads it.)
-        t.kit_text_on = Color::srgb_u8(222, 232, 237);
-        t.title = accent;
-        t.accent = accent;
-        t.accent2 = accent2;
-        t.accent3 = Color::srgb_u8(87, 120, 139);
-        t.button = Color::srgb_u8(45, 63, 74);
-        t.button_hot = Color::srgb_u8(68, 91, 104);
-        t.button_down = Color::srgb_u8(102, 125, 137);
-        t.button_on = accent;
-        t.button_off = Color::srgb_u8(29, 40, 48);
-        t.track = Color::srgb_u8(28, 39, 47);
-        t.fill = accent;
-        t.focus = Color::srgb_u8(192, 215, 225);
-        t.row_hot = Color::srgba_u8(87, 120, 139, 52);
-        t.row_sel = Color::srgba_u8(103, 150, 180, 88);
-        t.row_alt = Color::srgba_u8(255, 255, 255, 10);
+        }
         t.caps_titles = false;
         t.caps_buttons = false;
         t.gap = 4.0;
@@ -132,9 +165,9 @@ impl UiProfiles {
 impl UiProfile {
     pub fn from_game(game: GameProfile) -> Self {
         match game {
-            // FO 3.x detected as `Sta2Classic` before CON-44 and keeps its UI profile (its own look is not measured).
-            GameProfile::Sta2Classic | GameProfile::Fo3 => Self::Armada2,
-            GameProfile::Fo4 | GameProfile::FleetOps4 => Self::FleetOps,
+            GameProfile::Sta2Classic => Self::Armada2,
+            // FO 3.x, FO 4 and Roots share the same VCL shell forms, backdrops and button set (static + data).
+            GameProfile::Fo3 | GameProfile::Fo4 | GameProfile::FleetOps4 => Self::FleetOps,
             GameProfile::Sta1Classic => Self::Armada1,
             GameProfile::Native => Self::Lcars,
         }
@@ -289,8 +322,16 @@ mod tests {
             Some(UiProfile::Armada2)
         );
         assert_eq!(profiles.resolve("unknown", GameProfile::Fo4), None);
+        assert_eq!(UiProfile::from_game(GameProfile::Sta2Classic), UiProfile::Armada2);
+        assert_eq!(UiProfile::from_game(GameProfile::Fo3), UiProfile::FleetOps);
+        assert_eq!(UiProfile::from_game(GameProfile::FleetOps4), UiProfile::FleetOps);
+        assert_eq!(UiProfile::from_game(GameProfile::Fo4), UiProfile::FleetOps);
         assert_eq!(UiProfile::from_game(GameProfile::Sta1Classic), UiProfile::Armada1);
         assert_eq!(UiProfile::from_game(GameProfile::Native), UiProfile::Lcars);
+        assert!(UiProfile::FleetOps.theme().scalable_text);
+        assert!(!UiProfile::Armada2.theme().scalable_text);
+        assert!(!UiProfile::Armada1.theme().scalable_text);
+        assert!(!UiProfile::Lcars.theme().scalable_text);
         assert_eq!(profiles.resolve("A1", GameProfile::Native), Some(UiProfile::Armada1));
         assert_eq!(profiles.resolve("armada1", GameProfile::Native), Some(UiProfile::Armada1));
         assert_eq!(profiles.resolve("stock", GameProfile::Sta1Classic), Some(UiProfile::Armada1));

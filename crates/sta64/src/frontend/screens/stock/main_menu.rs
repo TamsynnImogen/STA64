@@ -56,7 +56,7 @@ fn at(p: &mut Box_<'_>, slot: Slot, b: Vec2, content: impl Bundle) {
 /// drawn, and the name is centred on it in the mod's medium sprite font (the sans-serif the
 /// main menu uses). `act` is `None` for a locked card, which shows its locked text and stays off.
 /// Interim: tile rectangles are the arranged stock card regions. Grade: arranged.
-pub(super) fn picture_card(p: &mut Box_<'_>, slot: Slot, r: Rect, text: String, act: Option<crate::frontend::campaign::CampaignAct>, size: f32) {
+pub(super) fn picture_card(p: &mut Box_<'_>, slot: Slot, r: Rect, text: String, act: Option<crate::frontend::campaign::CampaignAct>, size: f32, scalable: bool) {
     let on = act.is_some();
     let mut entity = p.spawn((
         Placed(slot), MainMenuButton, PictureCard, UiButton,
@@ -72,15 +72,15 @@ pub(super) fn picture_card(p: &mut Box_<'_>, slot: Slot, r: Rect, text: String, 
             justify_content: JustifyContent::Center,
             ..default()
         },
-        children![(MainMenuLabel, caption(text, size, if on { WHITE } else { DIM }, FontRole::Medium))],
+        children![(MainMenuLabel, caption(text, size, if on { WHITE } else { DIM }, FontRole::Medium, scalable))],
     ));
     if let Some(act) = act {
         entity.insert((act, Focusable));
     }
 }
 
-fn caption(text: impl Into<String>, size: f32, color: Color, role: FontRole) -> impl Bundle {
-    sprite_text_styled(text, size, color, SpriteTextStyle::role(role))
+fn caption(text: impl Into<String>, size: f32, color: Color, role: FontRole, scalable: bool) -> impl Bundle {
+    sprite_text_styled(text, size, color, SpriteTextStyle::role(role).with_scalable(scalable))
 }
 
 fn title<'a>(ctx: &'a Ctx<'_>) -> &'a str {
@@ -166,7 +166,7 @@ fn version<'a>(ctx: &'a Ctx<'_>) -> Option<&'a str> {
         .filter(|v| !v.is_empty())
 }
 
-fn button(p: &mut Box_<'_>, size: f32, slot: Slot, r: Rect, text: String, act: Option<Act>) {
+fn button(p: &mut Box_<'_>, size: f32, slot: Slot, r: Rect, text: String, act: Option<Act>, scalable: bool) {
     let state = if act.is_some() { WidgetState::Normal } else { WidgetState::Disabled };
     let ink = if act.is_some() { WHITE } else { DIM };
     let mut entity = p.spawn((
@@ -183,7 +183,7 @@ fn button(p: &mut Box_<'_>, size: f32, slot: Slot, r: Rect, text: String, act: O
             ..default()
         },
         children![
-            (MainMenuLabel, caption(text, size, ink, FontRole::Medium)),
+            (MainMenuLabel, caption(text, size, ink, FontRole::Medium, scalable)),
         ],
     ));
     if let Some(act) = act {
@@ -240,7 +240,7 @@ pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
     let size = if picture { ROOTS_LABEL_CAP * pic.height() / CAP_PER_EM } else { 26.0 * scale };
     for (i, (slot, text, act)) in rows.into_iter().enumerate() {
         let r = if picture { stacked[i] } else { region(slot).px(b) };
-        button(p, size, slot, r, text, act);
+        button(p, size, slot, r, text, act, ctx.theme.scalable_text);
     }
 
     if picture && let Some(version) = version(ctx) {
@@ -258,7 +258,7 @@ pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
                 align_items: AlignItems::Center,
                 ..default()
             },
-            children![(MainMenuVersion, caption(version.to_owned(), size, DIM, FontRole::Small))],
+            children![(MainMenuVersion, caption(version.to_owned(), size, DIM, FontRole::Small, ctx.theme.scalable_text))],
         ));
     }
 }

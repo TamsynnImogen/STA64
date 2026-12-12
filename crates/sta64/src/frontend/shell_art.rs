@@ -24,6 +24,12 @@ pub(crate) const SETUP_PICTURE: &str = "bitmaps/multisetup/instactionbkg";
 pub(crate) const ADVANCED_PICTURE: &str = "bitmaps/multisetup/advanced/advancebkg";
 const MAP_PICKER_PICTURE: &str = "bitmaps/multisetup/mapselect/mapselectbkg";
 pub(crate) const OPTIONS_PICTURE: &str = "bitmaps/backgrounds/optionsbg";
+// Fleet Operations VCL forms and dialogs open dedicated backdrops per screen (static + data).
+const FO_GRAPHICS_PICTURE: &str = "bitmaps/backgrounds/graphicbg";
+const FO_SOUND_PICTURE: &str = "bitmaps/backgrounds/soundoptionsbackgroundscreen";
+const FO_GAME_PICTURE: &str = "bitmaps/backgrounds/gameoptbg";
+const FO_MODS_PICTURE: &str = "bitmaps/backgrounds/modoptbg";
+const FO_MAP_EDITOR_PICTURE: &str = "bitmaps/backgrounds/mapeditbg";
 // Sound requests the shared connection-screen bitmap (executable, static).
 const CONNECTION_PICTURE: &str = "bitmaps/multiconnect/multiplayerconnectionscreen";
 const LOBBY_PICTURE: &str = "bitmaps/multisetup/multiplaysetupbkg";
@@ -84,20 +90,36 @@ impl ShellButton {
             Self::OptionsToggle => ["dlg1button", "dlg1button_high", "dlg1buttonh", ""],
         }
     }
+
+    /// Preferred Fleet Operations stems tried before [`Self::stems`] when mounted (static + data).
+    fn fo_stems(self) -> Option<[&'static str; 4]> {
+        match self {
+            // Fleet Operations' main and options columns use the wider 241x30 pill art.
+            Self::Main => Some(["middlemediumbut", "middlemediumbut_high", "middlemediumbuth", "middlemediumbut_dis"]),
+            _ => None,
+        }
+    }
 }
 
-fn backdrop_stem(screen: Screen) -> Option<&'static str> {
-    Some(match screen {
-        Screen::Main => MAIN_PICTURE,
-        Screen::SinglePlayer => STOCK_A2_SINGLE_PLAYER_PICTURE,
-        Screen::Missions => STOCK_A2_MISSION_LIST_PICTURE,
-        Screen::Setup | Screen::Advanced => SETUP_PICTURE,
-        Screen::MapSelect | Screen::MapEditorPicker => MAP_PICKER_PICTURE,
-        Screen::Settings | Screen::SettingsPage(_) => OPTIONS_PICTURE,
-        Screen::Multiplayer | Screen::HostGame | Screen::JoinGame => CONNECTION_PICTURE,
-        Screen::Lobby => LOBBY_PICTURE,
-        Screen::Briefing | Screen::Debrief | Screen::ModSelect => return None,
-    })
+fn backdrop_stems(screen: Screen, fleet_ops: bool) -> &'static [&'static str] {
+    match screen {
+        Screen::Main => &[MAIN_PICTURE],
+        Screen::SinglePlayer => &[STOCK_A2_SINGLE_PLAYER_PICTURE],
+        Screen::Missions => &[STOCK_A2_MISSION_LIST_PICTURE],
+        Screen::Setup | Screen::Advanced => &[SETUP_PICTURE],
+        Screen::MapSelect => &[MAP_PICKER_PICTURE],
+        Screen::MapEditorPicker if fleet_ops => &[FO_MAP_EDITOR_PICTURE, MAP_PICKER_PICTURE],
+        Screen::MapEditorPicker => &[MAP_PICKER_PICTURE],
+        Screen::Settings => &[OPTIONS_PICTURE],
+        Screen::SettingsPage(OptionsPage::Graphics) if fleet_ops => &[FO_GRAPHICS_PICTURE, OPTIONS_PICTURE],
+        Screen::SettingsPage(OptionsPage::Sound) if fleet_ops => &[FO_SOUND_PICTURE, OPTIONS_PICTURE],
+        Screen::SettingsPage(OptionsPage::Game) if fleet_ops => &[FO_GAME_PICTURE, OPTIONS_PICTURE],
+        Screen::SettingsPage(_) => &[OPTIONS_PICTURE],
+        Screen::Multiplayer | Screen::HostGame | Screen::JoinGame => &[CONNECTION_PICTURE],
+        Screen::Lobby => &[LOBBY_PICTURE],
+        Screen::ModSelect if fleet_ops => &[FO_MODS_PICTURE],
+        Screen::Briefing | Screen::Debrief | Screen::ModSelect => &[],
+    }
 }
 
 struct BackdropImage {
@@ -414,8 +436,11 @@ pub(crate) fn load_art(
     art.overlay_mount = overlay_mount;
     let sources = override_art.iter().map(|source| (&source.0, true)).chain([(&mounted.0, overlay_mount)]);
     let mut backdrop = |stem, options_sound| sources.clone().find_map(|(vfs, overlay)| load_backdrop(vfs, stem, overlay, options_sound, &mut images));
-    if let Some(stem) = backdrop_stem(screen) {
+    for &stem in backdrop_stems(screen, overlay_mount) {
         art.backdrops.entry(stem).or_insert_with(|| backdrop(stem, false));
+        if art.backdrops.get(stem).is_some_and(Option::is_some) {
+            break;
+        }
     }
     if screen == Screen::Advanced {
         art.backdrops.entry(ADVANCED_PICTURE).or_insert_with(|| backdrop(ADVANCED_PICTURE, false));
@@ -444,9 +469,18 @@ pub(crate) fn load_art(
         _ => &[],
     };
     for &button in buttons.iter().chain(extra) {
-        art.buttons.entry(button).or_insert_with(|| button.stems().map(|stem| {
-            sources.clone().find_map(|(vfs, _)| load_button(vfs, button.directory(), stem, &mut images))
-        }));
+        art.buttons.entry(button).or_insert_with(|| {
+            let fallback = button.stems();
+            let preferred = overlay_mount.then(|| button.fo_stems()).flatten();
+            std::array::from_fn(|i| {
+                let first = preferred.and_then(|stems| {
+                    sources.clone().find_map(|(vfs, _)| load_button(vfs, button.directory(), stems[i], &mut images))
+                });
+                first.or_else(|| {
+                    sources.clone().find_map(|(vfs, _)| load_button(vfs, button.directory(), fallback[i], &mut images))
+                })
+            })
+        });
     }
 }
 
@@ -463,8 +497,12 @@ pub(crate) fn sync_backdrop(
     mut frames: Query<&mut Visibility, With<ShellFallbackFrame>>,
 ) {
     let screen = *screen.get();
+    let resolved = backdrop_stems(screen, art.overlay_mount)
+        .iter()
+        .find_map(|&stem| art.backdrops.get(stem).and_then(Option::as_ref).map(|img| (stem, img)));
     let layer = art.sound_page.then(|| art.sound_backdrop.as_ref().and_then(Option::as_ref)).flatten()
-        .or_else(|| backdrop_stem(screen).and_then(|stem| art.backdrops.get(stem)).and_then(Option::as_ref));
+        .or_else(|| resolved.map(|(_, img)| img));
+    let resolved_stem = resolved.map(|(stem, _)| stem);
     let root = roots.iter().find(|(_, mark)| mark.0 == screen).map(|(root, _)| root);
     let parent = root.map(|root| children.iter_descendants(root).find(|id| boxes.contains(*id)).unwrap_or(root));
     let mut exists = false;
@@ -495,7 +533,8 @@ pub(crate) fn sync_backdrop(
             match screen {
                 // the narrow modal list, centred in the box
                 Screen::Missions => (26.5, 4.0, 47.0, 92.0),
-                Screen::MapSelect | Screen::MapEditorPicker => (21.0, 13.0, 58.0, 74.0),
+                Screen::MapSelect => (21.0, 13.0, 58.0, 74.0),
+                Screen::MapEditorPicker if resolved_stem != Some(FO_MAP_EDITOR_PICTURE) => (21.0, 13.0, 58.0, 74.0),
                 _ => (0.0, 0.0, 100.0, 100.0),
             }
         };
@@ -722,5 +761,36 @@ mod tests {
         let mut authored = load(rgba.into());
         assert!(!apply_shell_key(&mut authored));
         assert_eq!(authored.pixels, [255, 0, 255, 255, 50, 75, 100, 120]);
+    }
+
+    #[test]
+    fn fleet_ops_prefers_dedicated_screen_backdrops_and_main_button_art() {
+        use crate::frontend::screens::{OptionsPage, Screen};
+        assert_eq!(
+            super::backdrop_stems(Screen::SettingsPage(OptionsPage::Graphics), true),
+            &[super::FO_GRAPHICS_PICTURE, OPTIONS_PICTURE]
+        );
+        assert_eq!(
+            super::backdrop_stems(Screen::SettingsPage(OptionsPage::Graphics), false),
+            &[OPTIONS_PICTURE]
+        );
+        assert_eq!(
+            super::backdrop_stems(Screen::SettingsPage(OptionsPage::Sound), true),
+            &[super::FO_SOUND_PICTURE, OPTIONS_PICTURE]
+        );
+        assert_eq!(
+            super::backdrop_stems(Screen::SettingsPage(OptionsPage::Game), true),
+            &[super::FO_GAME_PICTURE, OPTIONS_PICTURE]
+        );
+        assert_eq!(
+            super::backdrop_stems(Screen::ModSelect, true),
+            &[super::FO_MODS_PICTURE]
+        );
+        assert!(super::backdrop_stems(Screen::ModSelect, false).is_empty());
+        assert_eq!(
+            super::backdrop_stems(Screen::MapEditorPicker, true),
+            &[super::FO_MAP_EDITOR_PICTURE, super::MAP_PICKER_PICTURE]
+        );
+        assert!(super::ShellButton::Main.fo_stems().is_some());
     }
 }
