@@ -1,4 +1,4 @@
-# Admiral's Log individual screens (LOG-B, #1748)
+# Admiral's Log individual screens (LOG-B, #1748, PR #1862)
 
 ## Needs your check
 

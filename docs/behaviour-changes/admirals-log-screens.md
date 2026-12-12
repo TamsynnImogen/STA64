@@ -1,4 +1,4 @@
-# PR #0: Admiral's Log Ships, Build, Battles and Tally screens drawn from the log layout
+# PR #1862: Admiral's Log Ships, Build, Battles and Tally screens drawn from the log layout
 
 Evidence grade: read from the executable, static (rows marked N are STA64's own interim rules, not measured). Native and the Remaster look keep the themed dialog; Armada I has no log.
 
