@@ -1,4 +1,4 @@
-# PR #TBD: Keep minimap footprints through the death animation
+# PR #1852: Keep minimap footprints through the death animation
 
 Evidence grade: static Armada II redraw trigger (#1846) and synthetic world views. Applying this to the shared minimap is a compatibility choice. Other engines have not been measured.
 
