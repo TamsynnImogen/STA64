@@ -7,3 +7,5 @@ purpose = "Entry with no description given in the TeamColor configuration"
 
 [support]
 status = "yes"
+note = "Read into the team colour table by name in every game (the Fleet Operations hooks keep it in their own table); absent gives black. A race's base colour is also looked up by this name in the original; STA64 does not use that yet."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

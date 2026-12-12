@@ -1,0 +1,7 @@
+key = "noxter"
+
+[support]
+status = "no"
+note = "Listed last in the Fleet Operations hooks' team colour table, but their read and lookup loops stop one entry short, so it is never read (a hook bug; followed). Not in the Armada I or Armada II table. No effect anywhere; STA64 ignores it."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

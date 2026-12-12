@@ -4,3 +4,9 @@ key = "mpColor##"
 engine = "A2"
 kind = "rgb;array"
 purpose = "Player colour slot XX in game setup, in selection order"
+
+[support]
+status = "yes"
+note = "The numbered seat colours of the Fleet Operations hooks' team colour table (seats and the set-up screen's swatches); read by name, absent gives black. No effect in Armada I and Armada II."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
