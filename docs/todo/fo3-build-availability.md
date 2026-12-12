@@ -1,4 +1,4 @@
-# Dominion War build-button availability flags (PR #0000)
+# Dominion War build-button availability flags (PR #1820)
 
 ## Needs your check
 

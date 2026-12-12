@@ -1,4 +1,4 @@
-# PR #0000: Dominion War hides build buttons by their availability flags
+# PR #1820: Dominion War hides build buttons by their availability flags
 
 Evidence grade for every row: read from the executable, static (the Dominion War hook, the engine
 routines it patches, and the Fleet Operations 4.0 and Roots binaries for the absence of a reader).
