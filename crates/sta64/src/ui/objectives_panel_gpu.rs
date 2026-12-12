@@ -17,7 +17,7 @@ use sta_mission::api::{Objective, ObjectiveBriefing, ObjectiveState};
 
 use super::gui_sprites::{GuiSkin, GuiSprites};
 use super::hud::HudConfig;
-use super::objectives_panel::{canvas_of, extent, group_on_canvas, load_art, panel_area};
+use super::objectives_panel::{extent, load_art, panel_area};
 use super::presentation::{ObjectivesView, PresentationPlugin};
 use super::profile::UiProfile;
 use crate::app::{GameSet, configure_sets};
@@ -61,12 +61,14 @@ fn the_installed_games_cfg_and_sprites_give_the_panel_art_where_the_rule_is_esta
             match (expect, art) {
                 (true, Ok(a)) => {
                     assert!(!a.pieces.is_empty(), "{label} {cfg}");
-                    // The group is the drawn pieces at the panel's corner, inside the canvas once clipped.
                     let area = panel_area(Some(&gui));
                     let drawn = extent(a.pieces.iter().map(|p| p.rect)).expect("pieces with a size");
-                    let canvas = canvas_of(Some(&gui));
-                    let group = group_on_canvas(canvas, area, drawn);
-                    assert!(group[0] >= 0.0 && group[1] >= 0.0 && group[0] + group[2] <= canvas.0 && group[1] + group[3] <= canvas.1, "{label} {cfg}: {group:?}");
+                    for piece in &a.pieces {
+                        let image = images.get(&piece.image).expect("a resolved panel texture");
+                        assert!(image.data.as_ref().is_some_and(|bytes| bytes.iter().any(|&b| b != 0)),
+                            "{label} {cfg}: blank or missing image for frame {}", piece.frame);
+                        assert!(piece.crop.width() > 0.0 && piece.crop.height() > 0.0, "{label} {cfg}: empty crop");
+                    }
                     eprintln!("{label} {cfg}: {} pieces, past the panel area: {}", a.pieces.len(), drawn[2] > area[2] || drawn[3] > area[3]);
                 }
                 (true, Err(e)) => panic!("{label} {cfg}: {}", e.why),
