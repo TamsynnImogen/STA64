@@ -7,4 +7,4 @@ purpose = "Padding altering collision area and shield bubble radius"
 
 [support]
 status = "yes"
-note = "Also sizes the minimap footprint of a definition with a map sprite: the footprint takes the largest radius of the model's shield ellipsoid, which the pad grows when the model has a mesh (#1808; read from the executable, static, Armada II engine alike in Fleet Operations and Roots). Default 0.5, inherited."
+note = "Also sizes the minimap footprint of a definition with a map sprite: the footprint takes the largest radius of the model's shield ellipsoid, which the pad grows when the model has a mesh and its box has depth on every axis (a flat box: no pad) (#1808; read from the executable, static, Armada II engine alike in Fleet Operations and Roots). Default 0.5, inherited."

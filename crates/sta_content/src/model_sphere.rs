@@ -20,10 +20,11 @@
 //!   (particle emitters are not read for this rule: no model a footprint uses has one).
 //! - The ellipsoid's centre is the centre of the points' axis-aligned box; its radius on each axis
 //!   is the square root of three times the box's half extent on that axis.
-//! - When the model has mesh vertices (not all at the centre), all three radii are scaled together
-//!   so that the ellipsoid just holds every mesh vertex, and then grown in proportion so that the
-//!   largest one gains the definition's `shieldPad` (default [`Ellipsoid::DEFAULT_SHIELD_PAD`]).
-//!   A model made only of sprites skips this step.
+//! - When the model has mesh vertices (not all at the centre) and its box has depth on every axis,
+//!   all three radii are scaled together so that the ellipsoid just holds every mesh vertex, and
+//!   then grown in proportion so that the largest one gains the definition's `shieldPad` (default
+//!   [`Ellipsoid::DEFAULT_SHIELD_PAD`]). A model made only of sprites skips this step, and so does
+//!   a box flat on any axis (the engine's fit then divides by a zero radius and finds no vertex).
 //! - The radius is the largest of the three (zero with no points).
 //! - A model that cannot be found is replaced by the engine's fallback model of that name,
 //!   [`FALLBACK_MODEL`], at the same scale. If neither loads, the radius stays zero.
@@ -95,8 +96,8 @@ fn points(sod: &Sod, scale: f32, sprite_node: &mut dyn FnMut(&str) -> Option<Spr
 }
 
 /// The largest radius of the engine's shield ellipsoid of `points` (module docs): the box's half
-/// extents times the square root of three, or, with mesh vertices, the box-shaped ellipsoid that
-/// just holds them grown by `shield_pad`.
+/// extents times the square root of three, or, with mesh vertices and a box with depth on every
+/// axis, the box-shaped ellipsoid that just holds them grown by `shield_pad`.
 fn shield_radius(points: &[[f32; 3]], mesh: &[[f32; 3]], shield_pad: f32) -> f32 {
     let Some(first) = points.first() else { return 0.0 };
     let (mut lo, mut hi) = (*first, *first);
@@ -108,7 +109,9 @@ fn shield_radius(points: &[[f32; 3]], mesh: &[[f32; 3]], shield_pad: f32) -> f32
     }
     // The mesh fit scales the box's radii by one factor, so starting from the half extents (as
     // `Ellipsoid::fit` does) or from three times their square root ends at the same ellipsoid.
-    if let Some(fitted) = Ellipsoid::fit(lo, hi, mesh.iter().copied()) {
+    // A flat box gives the engine an infinite scale on that axis, every vertex a NaN distance and
+    // so no fit and no pad (read from the executable, static).
+    if (0..3).all(|k| hi[k] > lo[k]) && let Some(fitted) = Ellipsoid::fit(lo, hi, mesh.iter().copied()) {
         return fitted.scaled(1.0, shield_pad).axes.into_iter().fold(0.0, f32::max);
     }
     (0..3).map(|k| 3.0f32.sqrt() * (hi[k] - lo[k]) / 2.0).fold(0.0, f32::max)
@@ -225,10 +228,13 @@ mod tests {
     /// on the origin, and scaled to just hold the vertices.
     #[test]
     fn mesh_points_scale_and_the_ellipsoid_is_centred_on_their_box() {
-        let s = sod(vec![node("root", None, [0.0; 3], NodeKind::Null), node("hull", Some(0), [100.0, 0.0, 0.0], mesh(&[[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [0.0, 30.0, 0.0]]))]);
-        // Points x 90..110, y 0..30: centre (100, 15, 0), half extents 10 and 15. The corners
-        // (+-10, -15) are sqrt 2 out in box units, so the radii are the half extents times sqrt 2.
-        let want = 15.0 * 2.0f32.sqrt();
+        let s = sod(vec![
+            node("root", None, [0.0; 3], NodeKind::Null),
+            node("hull", Some(0), [100.0, 0.0, 0.0], mesh(&[[-10.0, 0.0, -5.0], [10.0, 0.0, -5.0], [0.0, 30.0, 5.0]])),
+        ]);
+        // Points x 90..110, y 0..30, z -5..5: centre (100, 15, 0), half extents 10, 15 and 5. The
+        // corners (+-10, -15, -5) are sqrt 3 out in box units, so the box's radii already hold them.
+        let want = 15.0 * 3.0f32.sqrt();
         assert!(near(radius(&s, 1.0, 0.0, &mut sprites), want));
         assert!(near(radius(&s, 1.0, PAD, &mut sprites), want + PAD));
         assert!(near(radius(&s, 2.0, PAD, &mut sprites), 2.0 * want + PAD));
@@ -281,11 +287,30 @@ mod tests {
         let s = sod(vec![
             node("first", None, [0.0; 3], mesh(&[[-1000.0, 0.0, 0.0], [1000.0, 0.0, 0.0]])),
             node("last", None, [5000.0, 0.0, 0.0], mesh(&[[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0]])),
-            node("child", Some(1), [0.0, 0.0, 30.0], mesh(&[[0.0, 0.0, 0.0]])),
+            node("child", Some(1), [0.0, 0.0, 30.0], mesh(&[[0.0, 4.0, 0.0]])),
         ]);
-        // Points (-10, 0, 0), (10, 0, 0) (root, no transform) and (0, 0, 30): box centre (0, 0, 15),
-        // half extents 10 and 15, the first two points sqrt 2 out in box units.
-        assert!(near(radius(&s, 1.0, 0.0, &mut sprites), 15.0 * 2.0f32.sqrt()));
+        // Points (-10, 0, 0), (10, 0, 0) (root, no transform) and (0, 4, 30): box centre (0, 2, 15),
+        // half extents 10, 2 and 15; the first two points are sqrt 3 out in box units.
+        assert!(near(radius(&s, 1.0, 0.0, &mut sprites), 15.0 * 3.0f32.sqrt()));
+    }
+
+    /// A box flat on any axis gets no mesh fit and no pad: the square root of three times its
+    /// largest half extent, as a sprite-only model.
+    #[test]
+    fn a_flat_box_skips_the_fit_and_the_pad() {
+        let root3 = 3.0f32.sqrt();
+        // A plane mesh, flat in z: half extents 10 and 15.
+        let plane = sod(vec![node("root", None, [0.0; 3], mesh(&[[-10.0, -15.0, 0.0], [10.0, -15.0, 0.0], [10.0, 15.0, 0.0], [-10.0, 15.0, 0.0]]))]);
+        assert!(near(radius(&plane, 1.0, PAD, &mut sprites), root3 * 15.0));
+        assert!(near(radius(&plane, 2.0, 7.0, &mut sprites), root3 * 30.0));
+        // Billboards and a mesh all in one plane: flat in z.
+        let mixed = sod(vec![
+            node("root", None, [0.0; 3], NodeKind::Null),
+            node("glowa_1", Some(0), [-100.0, 0.0, 0.0], NodeKind::Sprite),
+            node("core", Some(0), [0.0; 3], mesh(&[[-1.0, -1.0, 0.0], [1.0, 1.0, 0.0]])),
+        ]);
+        // x -110..1, y -20..20.
+        assert!(near(radius(&mixed, 1.0, PAD, &mut sprites), root3 * 55.5));
     }
 
     fn def(model: &str, scale: f32) -> UnitDef {
@@ -327,8 +352,8 @@ mod tests {
     /// Install-gated (any install kind, `sta_testkit::Kind::Any`; skipped without one):
     /// every definition with a map sprite gets the rule's radius, recomputed here from its model
     /// as the install gives it: a sprite-only model is the square root of three times its points'
-    /// largest half extent; with a mesh, the largest half extent times how far out the farthest
-    /// mesh vertex lies in box units, plus the pad.
+    /// largest half extent, and so is a box flat on any axis; otherwise, with a mesh, the largest
+    /// half extent times how far out the farthest mesh vertex lies in box units, plus the pad.
     #[test]
     fn install_map_sprite_models_follow_the_shield_rule() {
         let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::Any) else { return };
@@ -355,8 +380,9 @@ mod tests {
             let c: [f32; 3] = core::array::from_fn(|k| (lo[k] + hi[k]) / 2.0);
             let half: [f32; 3] = core::array::from_fn(|k| (hi[k] - lo[k]) / 2.0);
             let largest = half.into_iter().fold(0.0, f32::max);
-            // How far out the farthest mesh vertex is in box units (flat axes left out).
-            let fit = mesh.iter().map(|v| (0..3).filter(|&k| half[k] > 1e-3).map(|k| ((v[k] - c[k]) / half[k]).powi(2)).sum::<f32>()).fold(0.0, f32::max);
+            // How far out the farthest mesh vertex is in box units; a flat box: no fit, no pad.
+            let flat = (0..3).any(|k| hi[k] <= lo[k]);
+            let fit = if flat { 0.0 } else { mesh.iter().map(|v| (0..3).map(|k| ((v[k] - c[k]) / half[k]).powi(2)).sum::<f32>()).fold(0.0, f32::max) };
             let want = if fit > 0.0 { fit.sqrt() * largest + pad } else { 3.0f32.sqrt() * largest };
             assert!((got - want).abs() <= tol, "{}: {got}, its points give {want}", u.odf);
             checked += 1;

@@ -1,4 +1,4 @@
-# Minimap footprints use the engine's shield-ellipsoid radius (#1808)
+# Minimap footprints use the engine's shield-ellipsoid radius (#1812, #1808)
 
 ## Needs your check
 
