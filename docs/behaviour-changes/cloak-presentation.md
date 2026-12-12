@@ -1,4 +1,4 @@
-# PR #NN: Cloaking looks, sounds and voices as in each game; Roots cloak switches
+# PR #1879: Cloaking looks, sounds and voices as in each game; Roots cloak switches
 
 Evidence grade: read from the executables, static (stock Armada I and II; the Fleet Operations hooks'
 stock devices follow stock Armada II; Roots as patched), unless the row says otherwise. Replay format 35.
