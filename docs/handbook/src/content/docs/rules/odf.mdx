@@ -26,6 +26,7 @@ sources:
   - crates/sta64/src/ui/hud/stock/drift.rs
   - crates/sta_content/src/def.rs
   - crates/sta_sim/src/kinematics/borg.rs
+  - crates/sta_sim/src/avoid.rs
   - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_sim/src/context.rs
   - crates/sta_sim/src/economy/ships.rs
@@ -455,6 +456,13 @@ A gate pair sounds its `openSound` once when it starts to open and its
 `closeSound` once when it starts to close: only the gate whose own update
 switched the pair makes the sound, not both ends (which end that is can differ
 from the original for now).
+
+### Craft separation
+
+In Armada II and the Fleet Operations profiles, craft separate by default.
+Set `avoidMe = 0` on either craft to let the two pass through each other
+without a separation push. The craft still has to avoid solid obstacles.
+Armada I and Native keep their existing separation rules.
 
 ### Flight control of a physics file
 

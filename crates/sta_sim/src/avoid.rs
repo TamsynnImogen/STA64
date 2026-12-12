@@ -340,12 +340,14 @@ impl Sim {
         if Model::of(profile) != Model::Smooth {
             return (separate(&Grid::build(bodies, CELL_LOG2)), Vec::new());
         }
-        // Full bounding radii (the original's ellipsoid is SIM-32's change).
+        // A zero on either craft excludes the pair (Armada II, static).
+        // Only filter the pair grid. Solids still use the complete body list.
+        let db = self.content.as_deref().expect("smooth flight requires content");
         let full: Vec<Body> = bodies
             .iter()
-            .map(|b| Body {
-                radius: self.units.get(b.id).map_or(Fixed::ZERO, |u| self.full_radius(u.def)),
-                ..*b
+            .filter_map(|b| {
+                let def = db.unit(self.units.get(b.id)?.def)?;
+                (!def.skip_craft_separation).then_some(Body { radius: def.radius, ..*b })
             })
             .collect();
         let speed = |id: EntityId| self.units.get(id).map_or(Fixed::ZERO, |u| u.speed);

@@ -44,11 +44,15 @@ pub(crate) fn sim(profile: Profile) -> Sim {
 }
 
 fn sim_r(profile: Profile, radius: i32) -> Sim {
+    with_content(db(profile, radius))
+}
+
+fn with_content(content: Arc<ContentDb>) -> Sim {
     let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(1), race: "st".into(), control: Control::Idle };
     Sim::from_setup(&GameSetup {
         seed: 9,
         map: Arc::new(sta_content::MapDef::empty()),
-        content: db(profile, radius),
+        content,
         players: vec![seat(1), seat(2)],
         options: GameOptions::default(),
     })
@@ -381,6 +385,46 @@ fn at_equal_heights_the_lower_id_goes_up_and_the_higher_id_down() {
     assert!((fl(a.1 + b.1)).abs() < 0.01, "no net lift: {a:?} {b:?}");
     // Pushed apart along the line, half each.
     assert!(a.0 < Fixed::ZERO && b.0 > Fixed::ZERO);
+}
+
+#[test]
+fn either_craft_can_opt_out_of_separation_in_the_armada_two_family() {
+    let pair = |profile: Profile, left: &str, right: &str| {
+        let names = ["left".to_owned(), "right".to_owned()];
+        let (loaded, _) = sta_content::odf::load_with(profile, &Default::default(), &names, &mut |file, version| {
+            let key = match (file, version) {
+                ("left.odf", 0) => left,
+                ("right.odf", 0) => right,
+                _ => return None,
+            };
+            Some(format!("classLabel = \"craft\"\nmaxHealth = 100\n{key}\n"))
+        }).unwrap();
+        let mut builder = ContentDb::builder().profile(profile);
+        for mut unit in loaded.units().cloned() {
+            unit.radius = n(RADIUS);
+            builder = builder.unit(unit);
+        }
+        let db = Arc::new(builder.build().unwrap());
+        let mut sim = with_content(db.clone());
+        let positions = [p3(0, 0, 0), p3(10, 0, 0)];
+        let ids = [0, 1].map(|i| {
+            let id = sim.spawn_def(db.key(&names[i]).unwrap(), PlayerId(1), positions[i], (n(1), n(0))).unwrap();
+            sim.units.get_mut(id).unwrap().speed = n(5);
+            id
+        });
+        sim.separate_units();
+        (ids.map(|id| sim.unit(id).unwrap().pos) != positions, db.hash())
+    };
+    for profile in Profile::ALL {
+        let (moved, hash) = pair(profile, "", "");
+        assert!(moved, "{profile:?}");
+        assert!(pair(profile, "avoidMe = 1", "").0);
+        for (left, right) in [("avoidMe = 0", ""), ("", "avoidMe = 0")] {
+            let (moved, changed) = pair(profile, left, right);
+            assert_eq!(moved, !profile.is_armada2(), "{profile:?}");
+            assert_eq!(hash != changed, profile.is_armada2(), "{profile:?}");
+        }
+    }
 }
 
 #[test]

@@ -7,3 +7,5 @@ purpose = "If false, other units path straight through the object as if empty"
 
 [support]
 status = "yes"
+note = "Armada II family craft separate by default. Zero on either craft disables the push for both. Props keep their separate solidity rule."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
