@@ -225,3 +225,47 @@ fn a_damaged_generator_is_not_switched_off_by_the_nebula_so_the_shields_come_bac
     assert!(shields(&s, id) >= entry());
     assert!(s.subsystem_state(id, Subsystem::Shields).unwrap().0, "the generator is still on");
 }
+
+fn leave_with_delay(profile: Profile, seconds: Option<Fixed>) -> (Sim, EntityId) {
+    let db = super::tests::content_with_delay(false, Some(profile), seconds);
+    let mut s = sim_with(vec![neb("fx_still", v(NEAR, 1000), 300)], db);
+    let id = put(&mut s, "fx_cruiser", 1, v(NEAR, 1000));
+    s.units.get_mut(id).unwrap().shields.now = [entry(); 4];
+    run(&mut s, 3);
+    assert_eq!(shields(&s, id), Fixed::ZERO);
+    teleport(&mut s, id, FAR);
+    (s, id)
+}
+
+#[test]
+fn authored_delay_follows_one_second_off_only_for_armada_two_family() {
+    let second = u64::from(sta_core::TICK_HZ);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        for seconds in [None, Some(0), Some(1), Some(6)] {
+            let (mut s, id) = leave_with_delay(profile, seconds.map(Fixed::from_int));
+            let wait = match seconds {
+                Some(n) if profile != Profile::Native => (1 + n as u64) * second,
+                _ => RETURN_DELAY,
+            };
+            assert_eq!(until_back(&mut s, id, wait + 1), Some((wait + 1, entry())), "{profile:?} {seconds:?}");
+        }
+    }
+}
+
+#[test]
+fn damaged_generator_waits_for_full_repair_before_the_authored_delay_even_across_a_save() {
+    let (mut s, id) = leave_with_delay(Profile::Fo4, Some(Fixed::ONE));
+    let damage = |points| Command {
+        player: PlayerId::SCRIPT, seq: 0,
+        kind: CommandKind::Edit(Edit::SubsystemDamage(id, Subsystem::Shields, Fixed::from_int(points))),
+    };
+    s.step(&[damage(12)]);
+    run(&mut s, RETURN_DELAY as u32);
+    assert_eq!(shields(&s, id), Fixed::ZERO);
+    let mut back = Sim::from_snapshot(&s.snapshot(), s.content().cloned()).unwrap();
+    for sim in [&mut s, &mut back] {
+        sim.step(&[damage(-12)]);
+        assert_eq!(until_back(sim, id, RETURN_DELAY), Some((u64::from(sta_core::TICK_HZ), entry())));
+    }
+    assert_eq!(back.snapshot(), s.snapshot());
+}

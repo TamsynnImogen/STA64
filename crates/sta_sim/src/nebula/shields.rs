@@ -1,19 +1,17 @@
 //! Shields after leaving a shield-disabling nebula (SIM-75, slice 2).
 //!
-//! Rule (Armada II family; every profile but Armada I; the Native profile
-//! follows it by STA64's own choice). Grade: measured on stock Armada II 1.1,
-//! single runs, two nebula classes; **interim**, because the delay below is a
-//! single-run measurement and not a data key (it may derive from a per-class
-//! `shieldDelay` key plus a system off-timer: inferred, not proven). That the
-//! shields return to the value on entry and not to the maximum, and that
-//! recharge then continues from it, is **measured** (stock Armada II 1.1, five
-//! partial-shield samples over two classes). The record is taken on the first
+//! Armada II family (static, #1775): one second disabled, then a fully
+//! repaired generator, then the craft's shieldDelay. The four-second fallback
+//! for missing data and Native is the earlier stock single-run estimate.
+//! Return to the entry value followed by recharge is measured on stock
+//! Armada II 1.1 (five partial-shield samples over two classes).
+//! The record is taken on the first
 //! tick the shields are switched off and kept: not overwritten while the craft
 //! stays inside or comes back during the delay.
 //! - While a craft (or station, which never leaves) is inside a kind with `disableShields`, its shields are held
 //!   at 0 (slice 1) and the value it had on entering is remembered.
 //! - After it is out of every such kind, the shields stay at 0 for
-//!   [`RETURN_DELAY`], then return in one step to the remembered value (not a
+//!   the return interval, then return in one step to the remembered value (not a
 //!   recharge from 0).
 //!
 //! Edge cases, all **not measured**; the simplest reading of the above:
@@ -21,12 +19,8 @@
 //!   starts over at the next leaving.
 //! - Entering with the shields already at 0: that 0 is the remembered value,
 //!   so nothing comes back (the normal recharge goes on).
-//! - Shield generator switched off, or the unit a derelict, when the delay ends:
-//!   nothing is restored and the remembered value is dropped. (The original
-//!   sometimes gave nothing back at all; a generator below full hit points that
-//!   stays off is the likely cause, read from the executable, static, not
-//!   measured, and not implemented: here the generator is never switched off by
-//!   a nebula.)
+//! - Native still drops the record if the generator is off when the delay
+//!   ends. Derelicts cannot receive the restored shields.
 //! - Destroyed or removed during the delay: the state goes with it. A change of
 //!   owner or a capture does not touch it.
 //! - Two overlapping kinds with `disableShields`: it is "out" when out of both.
@@ -46,7 +40,7 @@ use crate::command::Subsystem;
 use crate::world::Fnv;
 use crate::Sim;
 
-/// How long the shields stay at 0 after the craft is out, in ticks. Measured on
+/// Total fallback wait after leaving, in ticks. Measured on
 /// stock Armada II 1.1 (single runs, two classes); interim, not a data key.
 pub const RETURN_DELAY: Tick = 4 * TICK_HZ as Tick;
 
@@ -55,7 +49,7 @@ pub const RETURN_DELAY: Tick = 4 * TICK_HZ as Tick;
 pub(crate) struct Row {
     /// The four pools as they were on entering.
     pub entry: [Fixed; 4],
-    /// The first tick the craft was out of every shield-disabling kind; none while inside.
+    /// First tick outside, shifted forward by ticks waiting on the generator. None inside.
     pub left: Option<Tick>,
 }
 
@@ -149,14 +143,27 @@ impl Sim {
         let tick = self.clock;
         let ids: Vec<EntityId> = self.nebula_shields.rows.keys().copied().filter(|id| inside.binary_search(id).is_err()).collect();
         for id in ids {
-            if !self.units.get(id).is_some_and(super::affected) {
+            let Some(unit) = self.units.get(id).filter(|u| super::affected(u)) else {
                 self.nebula_shields.remove_entity(id);
                 continue;
-            }
+            };
+            let db = self.content.as_deref().filter(|db| db.profile().is_armada2());
+            let off = TICK_HZ as Tick;
+            let delay = db.and_then(|db| db.unit(unit.def))
+                .and_then(|def| def.transport.shield_delay)
+                .map_or(RETURN_DELAY, |seconds| off.saturating_add(crate::combat::boarding::ticks(seconds)));
+            let (on, damage) = self.subsystem_state(id, Subsystem::Shields).unwrap_or_default();
             let Some(row) = self.nebula_shields.rows.get_mut(&id) else { continue };
             let left = *row.left.get_or_insert(tick);
             let entry = row.entry;
-            if tick < left.saturating_add(RETURN_DELAY) {
+            let elapsed = tick.saturating_sub(left);
+            // Keep the timer at the re-enable boundary until fully repaired.
+            // Later damage alone does not turn a working generator off.
+            let blocked = db.is_some() && elapsed >= off && (!on || (elapsed == off && damage > Fixed::ZERO));
+            if blocked {
+                row.left = Some(left + 1);
+            }
+            if blocked || elapsed < delay {
                 if let Some(u) = self.units.get_mut(id) {
                     u.shields.now = [Fixed::ZERO; 4];
                 }
@@ -164,7 +171,6 @@ impl Sim {
             }
             self.nebula_shields.remove_entity(id);
             let derelict = self.subsystems.get(id).is_some_and(|r| r.derelict);
-            let on = self.subsystem_state(id, Subsystem::Shields).is_some_and(|(on, _)| on);
             if let Some(u) = self.units.get_mut(id).filter(|_| on && !derelict) {
                 let pools = if u.shields.directional { 4 } else { 1 };
                 let caps = u.shields.caps();
