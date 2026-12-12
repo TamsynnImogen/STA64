@@ -38,6 +38,18 @@ fn keys_reach_the_loaded_definition_through_includes() {
 }
 
 #[test]
+fn formation_digest_uses_the_effective_first_letter() {
+    let with = |kind: &str| load(&[("u_a.odf", &format!("{PLAIN}shipType = \"{kind}\"\n"))]);
+    let escort = with("escort");
+    assert_eq!(escort.digest(), with("E").digest());
+    let other = with("scout");
+    let diff = escort.digest().first_difference(other.digest()).unwrap();
+    assert_eq!(diff.key, "unit:u_a");
+    assert_eq!(diff.field().unwrap().0, "ship_type");
+    assert_ne!(escort.hash(), load(&[("u_a.odf", PLAIN)]).hash());
+}
+
+#[test]
 fn stat_keys_are_hashed_when_the_stock_sim_reads_them() {
     let plain = load(&[("u_a.odf", PLAIN)]).hash();
     let with = |key: &str| load(&[("u_a.odf", &format!("{PLAIN}{key}\n"))]).hash();

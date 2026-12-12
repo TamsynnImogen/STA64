@@ -1,6 +1,6 @@
 //! CON-54: the weapon and ordnance base keys are typed on `WeaponDef::base`
-//! through the normal content load, includes and all. Nothing in the sim reads
-//! them yet, so they are not in the content digest. Authored fixtures first,
+//! through the normal content load, includes and all. The digest covers fields
+//! consumed by the simulation. Authored fixtures first,
 //! then an install-gated test of general rules.
 
 use std::path::Path;
@@ -58,6 +58,17 @@ fn keys_reach_the_loaded_definition_through_includes() {
 
 fn db_damage(db: &ContentDb) -> Fixed {
     db.weapon(db.key("w_gun").unwrap()).unwrap().damage
+}
+
+#[test]
+fn target_invalidation_override_is_digested_on_the_weapon() {
+    let plain = load(PLAIN_WEAPON, PLAIN_ORDNANCE);
+    let with = |flag| load(&format!("{PLAIN_WEAPON}ignoreValidAsTarget = {flag}\n"), PLAIN_ORDNANCE);
+    assert_eq!(plain.digest(), with(0).digest());
+    let override_on = with(1);
+    let diff = plain.digest().first_difference(override_on.digest()).unwrap();
+    assert_eq!(diff.key, "weapon:w_gun");
+    assert_eq!(diff.field().unwrap().0, "ignore_valid_as_target");
 }
 
 #[test]
