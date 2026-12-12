@@ -1,4 +1,4 @@
-# PR #0: Weapon swaps and promotions keep the shield fraction of the upgraded maximum
+# PR #1871: Weapon swaps and promotions keep the shield fraction of the upgraded maximum
 
 Evidence grade: read from the hook, static (the replace-weapon routine builds and initialises the new unit first, then
 copies hull, shields, special energy and subsystems as current/max times the new unit's max); that the new unit's max
