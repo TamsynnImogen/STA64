@@ -12,3 +12,5 @@
 - [ ] Admiral's Log: which events the engine counts as colonisation points is inferred (a planet changing to a seat that did not own it); a column whose snapshot has no strength at all draws nothing.
 - [ ] Admiral's Log: the legend text colour is the general text colour and has no per-seat colour key (not traced); data the sim does not record (#1750) is still missing: trade, spending, nebula and crew events.
 - [ ] Admiral's Log: snapshots are kept up to 1024 per seat; a longer match drops its oldest.
+- [ ] Admiral's Log (review of #1877): the planet legend label is hidden when `timelinePlanetIcon` is absent; the engine draws the label in `timeLinePlanetArea` whatever the icon key says (invisible only when the rectangle is null), so a layout with the area but no icon loses its label in STA64.
+- [ ] Admiral's Log (review of #1877): `Report::timeline` looks every seat's sample up by tick with a linear search per snapshot (snapshots x seats x samples per dialog rebuild); the seats are sampled on the same ticks, so a zip over the sample queues would do.
