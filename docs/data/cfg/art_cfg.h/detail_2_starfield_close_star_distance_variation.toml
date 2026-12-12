@@ -1,0 +1,5 @@
+file = "ART_CFG.h"
+entry = "DETAIL_2_STARFIELD_CLOSE_STAR_DISTANCE_VARIATION"
+status = "yes"
+note = "Thickness of the layer's star shell. Read per layer; the middle detail row stands in until a detail setting selects the row."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

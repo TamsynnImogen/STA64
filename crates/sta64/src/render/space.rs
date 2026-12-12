@@ -5,8 +5,10 @@
 //! - **Sky faces**: a background named by prefix is six quads at +-100 about the
 //!   camera, face `i` showing `<prefix><i>` (or `<prefix>.<i+1>`), clamped, unlit.
 //! - **Starfield**: the map's starfield ODF lists star sprites (`bstar.0 = 750`) and
-//!   their scales (`mstar.2.scale = .40`); the stars sit on a sphere about the camera.
-//!   Their angular size is our approximation.
+//!   their scales (`mstar.2.scale = .40`). The Stock look draws them as the engine does
+//!   ([`starfield_shell`]: three layers, each with its own size and distance row, the count cut
+//!   by the detail row, a shell fixed in the world about the map centre). The Remaster look keeps
+//!   its own sky ([`starfield`]: a lattice on a sphere about the camera, sheets drawn larger).
 //! - **Planets**: two hemispheres textured `<ground>1` and `<ground>2`, plus a cloud
 //!   shell (`atmosphereTextureName`, else `PA_ECFR0`) just above, with the engine's
 //!   gore UV layout (`GroundMesh::mSetUVs`).
@@ -159,7 +161,7 @@ const A1_STAR_COUNT_KEYS: [&str; 3] = [
 /// Armada I (rule: read from the executable, static): no starfield ODF is read. Each layer
 /// takes its count from `ART_CFG.h` and draws its one representation (`<prefix>.0`, scale 1).
 ///
-/// The count rule (MIN/MAX/SCALE per detail level) and the per-layer sizes are not applied yet.
+/// The count rule is [`counted`], the per-layer sizes [`layer_sizings`], applied by the caller.
 pub fn star_entries(
     profile: sta_content::Profile,
     odf: Option<&sta_odf::Odf>,
@@ -192,10 +194,174 @@ pub fn star_entries(
     Some(entries)
 }
 
+/// The detail row of `ART_CFG.h` the starfield reads (`DETAIL_<n>_STARFIELD_*`). STA64 has no
+/// detail setting that selects among the engine's rows yet, so the middle one stands in (interim,
+/// as for the other `ART_CFG.h` reads).
+pub const STAR_DETAIL_LEVEL: u8 = 2;
+
+/// The size and distance rows of the three layers, in [`STAR_PREFIXES`] order.
+///
+/// Rule (read from the executable, static): each layer has its own `MAX_DISTANCE`,
+/// `DISTANCE_VARIATION`, `MAX_SIZE` and `SIZE_VARIATION` in the detail row; a star stands in the
+/// shell `[distance - variation, distance]` and is `size - rand * variation` across times its scale.
+pub fn layer_sizings(cfg: Option<&sta_assets::cfg_h::CfgH>, level: u8) -> [StarSizing; 3] {
+    // Used only where `ART_CFG.h` has no row (a mod without one): the layers' usual spread.
+    const FALLBACK: [StarSizing; 3] = [
+        StarSizing { size: 75.0, size_variation: 35.0, distance: 20000.0, distance_variation: 10000.0 },
+        StarSizing { size: 400.0, size_variation: 60.0, distance: 20000.0, distance_variation: 6000.0 },
+        StarSizing { size: 1000.0, size_variation: 80.0, distance: 20000.0, distance_variation: 6000.0 },
+    ];
+    let names = ["BACKGROUND", "MEDIUM", "CLOSE"];
+    std::array::from_fn(|i| {
+        let d = FALLBACK[i];
+        let Some(c) = cfg else { return d };
+        let f = |k: &str, v: f32| c.f32(&format!("DETAIL_{level}_STARFIELD_{}_STAR_{k}", names[i])).unwrap_or(v);
+        StarSizing {
+            size: f("MAX_SIZE", d.size),
+            size_variation: f("SIZE_VARIATION", d.size_variation),
+            distance: f("MAX_DISTANCE", d.distance),
+            distance_variation: f("DISTANCE_VARIATION", d.distance_variation),
+        }
+    })
+}
+
+/// The per-detail-level bound on the number of stars of an Armada II family starfield ODF.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StarCountRule {
+    pub min: f32,
+    pub max: f32,
+    pub scale: f32,
+}
+
+impl StarCountRule {
+    /// `DETAIL_<n>_STARFIELD_MIN_STAR_COUNT`, `..._MAX_STAR_COUNT` and `..._STAR_COUNT_SCALE`;
+    /// `None` when the row has none of them (the ODF's counts stand).
+    pub fn from_cfg(cfg: Option<&sta_assets::cfg_h::CfgH>, level: u8) -> Option<StarCountRule> {
+        let c = cfg?;
+        let get = |k: &str| c.f32(&format!("DETAIL_{level}_STARFIELD_{k}"));
+        let (min, max, scale) = (get("MIN_STAR_COUNT"), get("MAX_STAR_COUNT"), get("STAR_COUNT_SCALE"));
+        if min.is_none() && max.is_none() && scale.is_none() {
+            return None;
+        }
+        Some(StarCountRule { min: min.unwrap_or(0.0), max: max.unwrap_or(f32::MAX), scale: scale.unwrap_or(1.0) })
+    }
+
+    /// The counts after the rule. Rule (read from the executable, static): with `total` the sum of
+    /// all entries, `x = min(max(min(MIN, total), total * SCALE), MAX)` stars are drawn, each entry
+    /// `round(count * x / total)` (to nearest, halves up).
+    pub fn apply(&self, counts: &[u32]) -> Vec<u32> {
+        let total: u64 = counts.iter().map(|c| *c as u64).sum();
+        if total == 0 {
+            return counts.to_vec();
+        }
+        let total = total as f32;
+        let x = self.min.min(total).max(total * self.scale).min(self.max);
+        let factor = x / total;
+        counts.iter().map(|c| (*c as f32 * factor + 0.5).floor() as u32).collect()
+    }
+}
+
+/// The entries with their counts cut to `rule` (none: as they are).
+pub fn counted(entries: Vec<(String, u32, f32)>, rule: Option<StarCountRule>) -> Vec<(String, u32, f32)> {
+    let Some(rule) = rule else { return entries };
+    let counts: Vec<u32> = entries.iter().map(|e| e.1).collect();
+    entries.into_iter().zip(rule.apply(&counts)).map(|((n, _, s), c)| (n, c, s)).collect()
+}
+
+/// The entries a Stock-look sky draws. Armada I draws each layer's `ART_CFG.h` count as it is
+/// (read from the executable, static); the Armada II family cuts the ODF's counts by the detail
+/// row ([`StarCountRule`]).
+pub fn stock_counts(profile: sta_content::Profile, entries: Vec<(String, u32, f32)>, cfg: Option<&sta_assets::cfg_h::CfgH>) -> Vec<(String, u32, f32)> {
+    if profile == sta_content::Profile::Sta1Classic {
+        return entries;
+    }
+    counted(entries, StarCountRule::from_cfg(cfg, STAR_DETAIL_LEVEL))
+}
+
+/// The layer (index into [`STAR_PREFIXES`]) an entry's sprite name belongs to.
+fn layer_of(name: &str) -> usize {
+    STAR_PREFIXES.iter().position(|p| name.starts_with(p)).unwrap_or(0)
+}
+
+/// One star of the world-fixed shell.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShellStar {
+    /// Index into the entries it came from.
+    pub entry: usize,
+    /// Offset from the shell's centre, in the files' frame.
+    pub offset: Vec3,
+    /// Half the quad's edge, world units.
+    pub half: f32,
+    /// Turn of the quad about its facing, radians.
+    pub roll: f32,
+}
+
+/// Where the stars of `entries` (`(sprite, count, scale)`) stand about the shell's centre.
+///
+/// Rule (read from the executable, static): each star is drawn by rejection sampling in the cube
+/// `[-D, D]^3` until its distance from the centre lies in `[D - DV, D]` (D and DV are its layer's
+/// distance and variation) and is `(MAX_SIZE - rand * SIZE_VARIATION) * scale` across, facing the
+/// centre with a random roll. The random numbers are STA64's own sequence from `seed` (render-only).
+pub fn shell_stars(entries: &[(String, u32, f32)], layers: &[StarSizing; 3], seed: u64) -> Vec<ShellStar> {
+    let mut rng = Lcg(seed);
+    let mut out = Vec::new();
+    for (entry, (name, count, scale)) in entries.iter().enumerate() {
+        let l = layers[layer_of(name)];
+        let (outer, inner) = (l.distance, (l.distance - l.distance_variation).max(0.0));
+        for _ in 0..*count {
+            let offset = loop {
+                let p = Vec3::new(rng.next() * 2.0 - 1.0, rng.next() * 2.0 - 1.0, rng.next() * 2.0 - 1.0) * outer;
+                let d = p.length();
+                if d <= outer && d >= inner {
+                    break p;
+                }
+            };
+            let size = (l.size - rng.next() * l.size_variation).max(0.0) * scale;
+            out.push(ShellStar { entry, offset, half: size * 0.5, roll: rng.next() * 2.0 * PI });
+        }
+    }
+    out
+}
+
+/// Marks the star shell entity: fixed in the world, so [`crate::map`]'s sky does not follow the camera.
+#[derive(Component)]
+pub struct WorldFixed;
+
+/// Spawn the stock starfield under `parent`, which the caller places at the map centre (and does
+/// not move). Stars are world-space quads, so the camera moving across the map shows parallax.
+/// The offsets are mirrored on Z here, like the rest of the scene. Returns the stars drawn.
+///
+/// Not applied: the engine's own far clip for the stars (read from the executable, static); the
+/// background camera's far plane stands (interim, the shell is within reach of every camera).
+#[allow(clippy::too_many_arguments)]
+pub fn starfield_shell(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    loader: &mut Loader,
+    table: &SpriteTable,
+    entries: &[(String, u32, f32)],
+    layers: &[StarSizing; 3],
+    seed: u64,
+    parent: Entity,
+) -> usize {
+    let drawn: Vec<(String, u32, f32)> = entries.iter().filter(|e| table.sprite(&e.0).is_some()).cloned().collect();
+    let mut batches: HashMap<String, Batch> = HashMap::new();
+    for s in shell_stars(&drawn, layers, seed) {
+        let Some(sprite) = table.sprite(&drawn[s.entry].0) else { continue };
+        let uv = sta_assets::spr_anim::sprite_uv(table, sprite, 0.0);
+        let at = Vec3::from(mirror(s.offset.to_array()));
+        let b = batches.entry(sprite.texture.to_ascii_lowercase()).or_default();
+        b.quad(uv, -at.normalize_or(Vec3::Z), s.roll, at, s.half);
+    }
+    spawn_batches(commands, meshes, materials, loader, batches, parent)
+}
+
 /// A sprite at least this many texels wide is a sheet of many stars, not one star.
 const TILE_TEXELS: f32 = 512.0;
 
-/// How much larger than the ODF's size a star sheet is drawn. The ODF sizes (Fleet Ops:
+/// How much larger than the ODF's size a star sheet is drawn, in the Remaster look only (the
+/// Stock look draws the engine's size, so the same sheets show patchily there, as in the engine). The ODF sizes (Fleet Ops:
 /// `scale = 250`) make a 1024 sheet about 20 degrees across, which puts two or three
 /// of its texels on every pixel of a 1080p view at the 45 degree field: the 1 to 2
 /// texel stars shrink through the mip chain to nearly nothing, and what is left shows
@@ -260,13 +426,13 @@ pub fn star_quads(entries: &[(String, u32, f32)], sizing: &StarSizing, seed: u64
     out
 }
 
-/// Spawn the starfield under `parent` at `radius`. `entries` are the starfield
+/// Spawn the Remaster look's starfield under `parent` at `radius`. `entries` are the starfield
 /// ODF's `(sprite, count, scale)`. Returns the number of stars drawn (a sprite whose texture
 /// cannot be loaded is skipped with a warning).
 ///
-/// Stock builds its stars as world-space quads about the map
-/// (`Starfield::mCreateStarSprite`); here each is a quad on a sphere of `radius`
-/// about the camera, sized by [`StarSizing`] so it subtends what the engine's would.
+/// Each star is a quad on a sphere of `radius` about the camera, sized by [`StarSizing`] (the
+/// background layer's row for every star) so it subtends what the engine's would. The Stock look
+/// uses [`starfield_shell`] instead.
 #[allow(clippy::too_many_arguments)]
 pub fn starfield(
     commands: &mut Commands,
@@ -279,12 +445,6 @@ pub fn starfield(
     radius: f32,
     parent: Entity,
 ) -> usize {
-    #[derive(Default)]
-    struct Batch {
-        pos: Vec<[f32; 3]>,
-        uv: Vec<[f32; 2]>,
-        idx: Vec<u32>,
-    }
     let mut batches: HashMap<String, Batch> = HashMap::new();
     // Entries whose sprite the table lacks are not drawn. A sheet-sized sprite is a tile
     // of many 1 to 2 texel stars, which the sky shows at about a texel a pixel (see
@@ -300,22 +460,47 @@ pub fn starfield(
         let Some(sprite) = table.sprite(&drawn[q.entry].0) else { continue };
         let uv = sta_assets::spr_anim::sprite_uv(table, sprite, 0.0);
         let b = batches.entry(sprite.texture.to_ascii_lowercase()).or_default();
-        let half = radius * q.half_tan;
-        let right = Quat::from_axis_angle(q.dir, q.roll) * q.dir.any_orthonormal_vector();
-        let up = q.dir.cross(right);
-        let c = q.dir * radius;
-        let base = b.pos.len() as u32;
-        for (corner, t) in [
-            (c - right * half + up * half, [uv[0], uv[1]]),
-            (c + right * half + up * half, [uv[0] + uv[2], uv[1]]),
-            (c + right * half - up * half, [uv[0] + uv[2], uv[1] + uv[3]]),
-            (c - right * half - up * half, [uv[0], uv[1] + uv[3]]),
-        ] {
-            b.pos.push(corner.to_array());
-            b.uv.push(t);
-        }
-        b.idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        b.quad(uv, q.dir, q.roll, q.dir * radius, radius * q.half_tan);
     }
+    spawn_batches(commands, meshes, materials, loader, batches, parent)
+}
+
+/// The quads of one star texture, ready to become one mesh.
+#[derive(Default)]
+struct Batch {
+    pos: Vec<[f32; 3]>,
+    uv: Vec<[f32; 2]>,
+    idx: Vec<u32>,
+}
+
+impl Batch {
+    /// A quad about `centre`, `half` to each side, turned by `roll` about `dir` (the direction it faces).
+    fn quad(&mut self, uv: [f32; 4], dir: Vec3, roll: f32, centre: Vec3, half: f32) {
+        let right = Quat::from_axis_angle(dir, roll) * dir.any_orthonormal_vector();
+        let up = dir.cross(right);
+        let base = self.pos.len() as u32;
+        for (corner, t) in [
+            (centre - right * half + up * half, [uv[0], uv[1]]),
+            (centre + right * half + up * half, [uv[0] + uv[2], uv[1]]),
+            (centre + right * half - up * half, [uv[0] + uv[2], uv[1] + uv[3]]),
+            (centre - right * half - up * half, [uv[0], uv[1] + uv[3]]),
+        ] {
+            self.pos.push(corner.to_array());
+            self.uv.push(t);
+        }
+        self.idx.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+}
+
+/// One additive mesh per star texture under `parent`; returns the stars drawn.
+fn spawn_batches(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    loader: &mut Loader,
+    batches: HashMap<String, Batch>,
+    parent: Entity,
+) -> usize {
     let mut drawn_stars = 0;
     for (texture, b) in batches {
         // A texture that cannot be found or decoded is not drawn: the additive material of an
@@ -341,6 +526,7 @@ pub fn starfield(
     }
     drawn_stars
 }
+
 
 /// Sphere share as one `GroundMesh` holds it: `count` quarter turns of longitude
 /// from quarter `start`, UVs for a texture holding `n` quarters. Per quarter q, at
@@ -470,6 +656,109 @@ mod tests {
             hit += usize::from(tiles.iter().any(|t| t.dir.dot(d) >= t.half_tan.atan().cos()));
         }
         assert!(hit as f32 / total as f32 > 0.4, "tiles cover {hit}/{total} of the sphere");
+    }
+
+    /// The detail-row rule with invented numbers: below MIN, between, above MAX, rounded to nearest per entry.
+    #[test]
+    fn counts_follow_the_detail_row_rule_with_rounding_per_entry() {
+        let rule = |min, max, scale| StarCountRule { min, max, scale };
+        // Total below MIN: all stay (MIN is capped by the total).
+        assert_eq!(rule(50.0, 105.0, 0.2).apply(&[20, 10]), [20, 10]);
+        // Scaled between MIN and MAX: 600 * 0.5 = 300.
+        assert_eq!(rule(105.0, 410.0, 0.5).apply(&[500, 100]), [250, 50]);
+        // Scale below MIN: MIN wins.
+        assert_eq!(rule(100.0, 400.0, 0.1).apply(&[500, 100]), [83, 17]);
+        // Above MAX: MAX wins.
+        assert_eq!(rule(10.0, 100.0, 1.0).apply(&[900, 100]), [90, 10]);
+        // Each entry rounds to nearest, halves up: 3 * 0.5 = 1.5 -> 2, 1 * 0.5 = 0.5 -> 1.
+        assert_eq!(rule(2.0, 2.0, 0.0).apply(&[3, 1]), [2, 1]);
+        assert_eq!(rule(1.0, 9.0, 1.0).apply(&[]), Vec::<u32>::new());
+    }
+
+    #[test]
+    fn the_rule_comes_from_the_levels_own_row() {
+        let cfg = sta_assets::cfg_h::CfgH::parse(
+            "int DETAIL_0_STARFIELD_MIN_STAR_COUNT = 5;\nint DETAIL_0_STARFIELD_MAX_STAR_COUNT = 7;\nfloat DETAIL_0_STARFIELD_STAR_COUNT_SCALE = 0.25;\n\
+             int DETAIL_2_STARFIELD_MAX_STAR_COUNT = 40;\n",
+        );
+        assert_eq!(StarCountRule::from_cfg(Some(&cfg), 0), Some(StarCountRule { min: 5.0, max: 7.0, scale: 0.25 }));
+        assert_eq!(StarCountRule::from_cfg(Some(&cfg), 2), Some(StarCountRule { min: 0.0, max: 40.0, scale: 1.0 }));
+        assert_eq!(StarCountRule::from_cfg(Some(&cfg), 1), None);
+        assert_eq!(StarCountRule::from_cfg(None, 2), None);
+    }
+
+    /// The Armada II family cuts the ODF's counts; Armada I draws its layer counts as they are.
+    #[test]
+    fn only_the_armada_two_family_cuts_the_counts() {
+        let cfg = sta_assets::cfg_h::CfgH::parse(
+            "int DETAIL_2_STARFIELD_MIN_STAR_COUNT = 10;\nint DETAIL_2_STARFIELD_MAX_STAR_COUNT = 20;\nfloat DETAIL_2_STARFIELD_STAR_COUNT_SCALE = 1.0;\n",
+        );
+        let entries = vec![("bstar.0".to_owned(), 90, 1.0), ("cstar.0".to_owned(), 10, 1.0)];
+        let a2 = stock_counts(sta_content::Profile::Sta2Classic, entries.clone(), Some(&cfg));
+        assert_eq!(a2.iter().map(|e| e.1).collect::<Vec<_>>(), [18, 2]);
+        let a1 = stock_counts(sta_content::Profile::Sta1Classic, entries.clone(), Some(&cfg));
+        assert_eq!(a1, entries, "Armada I: one `.0` representation per layer, counts and scale untouched");
+        assert!(a1.iter().all(|e| e.0.ends_with(".0") && e.2 == 1.0));
+    }
+
+    #[test]
+    fn each_layer_has_its_own_size_and_distance_row() {
+        let cfg = sta_assets::cfg_h::CfgH::parse(
+            "float DETAIL_2_STARFIELD_BACKGROUND_STAR_MAX_SIZE = 10.0;\nfloat DETAIL_2_STARFIELD_MEDIUM_STAR_MAX_DISTANCE = 3000.0;\n\
+             float DETAIL_2_STARFIELD_MEDIUM_STAR_DISTANCE_VARIATION = 500.0;\nfloat DETAIL_2_STARFIELD_CLOSE_STAR_MAX_SIZE = 90.0;\n\
+             float DETAIL_2_STARFIELD_CLOSE_STAR_SIZE_VARIATION = 9.0;\n",
+        );
+        let l = layer_sizings(Some(&cfg), 2);
+        assert_eq!(l[0].size, 10.0);
+        assert_eq!((l[1].distance, l[1].distance_variation), (3000.0, 500.0));
+        assert_eq!((l[2].size, l[2].size_variation), (90.0, 9.0));
+        assert_ne!(l[0], l[1]);
+        assert_ne!(l[1], l[2]);
+        assert_eq!(layer_sizings(None, 2)[2].size, layer_sizings(None, 0)[2].size);
+    }
+
+    /// Stars stand in their layer's shell, each layer's own, about the shell's centre.
+    #[test]
+    fn stars_stand_in_their_layers_shell_with_their_layers_size() {
+        let layers = [
+            StarSizing { size: 10.0, size_variation: 4.0, distance: 2000.0, distance_variation: 1000.0 },
+            StarSizing { size: 40.0, size_variation: 6.0, distance: 3000.0, distance_variation: 600.0 },
+            StarSizing { size: 100.0, size_variation: 8.0, distance: 4000.0, distance_variation: 600.0 },
+        ];
+        let entries = [("bstar.0".to_owned(), 300, 1.0), ("mstar.1".to_owned(), 300, 0.5), ("cstar.0".to_owned(), 300, 1.0)];
+        let stars = shell_stars(&entries, &layers, 9);
+        assert_eq!(stars.len(), 900);
+        for s in &stars {
+            let l = layers[s.entry];
+            let d = s.offset.length();
+            assert!(d <= l.distance && d >= l.distance - l.distance_variation, "entry {} at {d}", s.entry);
+            let scale = entries[s.entry].2;
+            let (lo, hi) = ((l.size - l.size_variation) * scale * 0.5, l.size * scale * 0.5);
+            assert!((lo..=hi).contains(&s.half), "half {} not in {lo}..{hi}", s.half);
+        }
+        // Uniform over the shell, not a patch of the sky: every octant has stars.
+        let mut octants = [0u32; 8];
+        for s in stars.iter().filter(|s| s.entry == 0) {
+            octants[usize::from(s.offset.x > 0.0) + 2 * usize::from(s.offset.y > 0.0) + 4 * usize::from(s.offset.z > 0.0)] += 1;
+        }
+        assert!(octants.iter().all(|c| *c > 10), "{octants:?}");
+        assert_eq!(shell_stars(&entries, &layers, 9), stars, "the same seed gives the same sky");
+        assert_ne!(shell_stars(&entries, &layers, 10), stars);
+    }
+
+    /// The shell is fixed in the world, so a camera that moves sees the near stars move against the far ones.
+    #[test]
+    fn the_shell_gives_parallax() {
+        let layers = layer_sizings(None, 2);
+        let entries = [("bstar.0".to_owned(), 200, 1.0)];
+        let stars = shell_stars(&entries, &layers, 3);
+        let centre = Vec3::new(500.0, 0.0, -300.0);
+        let (a, b) = (Vec3::new(0.0, 100.0, 0.0), Vec3::new(4000.0, 100.0, 0.0));
+        let moved = stars.iter().filter(|s| {
+            let at = centre + s.offset;
+            (at - a).normalize().dot((at - b).normalize()) < 0.999
+        });
+        assert!(moved.count() > 100, "most stars change direction when the camera moves 4000 units");
     }
 
     #[test]

@@ -1,0 +1,6 @@
+file = "ART_CFG.h"
+entry = "DETAIL_2_STARFIELD_STAR_COUNT_SCALE"
+status = "yes"
+note = "Scale of the starfield total (Armada II family). Armada I has no such entry. The middle detail row stands in for the detail setting."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

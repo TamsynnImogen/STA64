@@ -1,0 +1,13 @@
+# Starfield layers and background spin (#1740 R1, R5)
+
+## Needs your check
+
+- [?] Starfield, Stock look: compare the sky with the original in Armada I, stock Armada II, Fleet Operations 3.x and 4.0 and Roots (star density, layer sizes, parallax when scrolling across the map); bench checklist #1772.
+- [?] `Rotation`: the sense of a positive value about the up axis in the engine's frame is assumed (mirrored with the scene); compare a black hole's turn with the original.
+
+## Follow-ups
+
+- [ ] Starfield: the engine's own far clip for stars is not applied separately; the background camera's far plane stands.
+- [ ] Starfield: detail row 2 stands in for the player's detail setting (counts and sizes); the Stock look reads the row once when the map is built, so a look switch needs a map reload to change the sky.
+- [ ] Starfield: `STAR_INDEX_LIMIT_FALLBACK` (the index limit when `ART_CFG.h` has no `cfgSTARFIELD_NUM_*` entry) is still interim; the engine's own fallback is not read.
+- [ ] Starfield: the Remaster look keeps its own sky (lattice about the camera, sheet gain) and ignores the per-layer rows and the count rule.
