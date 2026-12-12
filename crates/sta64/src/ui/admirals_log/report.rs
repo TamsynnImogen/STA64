@@ -1,11 +1,12 @@
 //! The debrief is a client record of authoritative simulation events and views.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write;
 
 use sta_assets::cfg_h::CfgH;
-use sta_content::{ContentDb, ContentKey};
-use sta_core::TeamId;
+use sta_content::admirals_log::individual::{BuildRow, ShipClass, SortKey, filter_shows, sort_rows};
+use sta_content::{ContentDb, ContentKey, RaceLogLabels};
+use sta_core::{EntityId, TeamId};
 use sta_sim::event::{Removal, SimEvent};
 use sta_sim::replay::Replay;
 use sta_sim::view::{UnitFlags, UnitView};
@@ -17,6 +18,18 @@ use super::scoring::{Counts, Facts, Score, Totals, Weights, score};
 const HISTORY_LIMIT: usize = 512;
 const SAMPLE_LIMIT: usize = 240;
 const SAMPLE_TICKS: u64 = sta_core::TICK_HZ as u64 * 30;
+/// Ship records kept; the oldest ended ones go first.
+const SHIP_LIMIT: usize = 1024;
+const BATTLE_LIMIT: usize = 256;
+/// Losses within this many ticks of the last one belong to the same battle (INTERIM: the engine's
+/// battle boundary is not established, N).
+const BATTLE_GAP_TICKS: u64 = sta_core::TICK_HZ as u64 * 20;
+/// The string-table keys a Ships entry's commissioned and recycled lines use when the race ODF
+/// names none (lookup names; read from the executable, static).
+const DEFAULT_CREATION_LABEL: &str = "ADM_COMMISSIONED";
+const DEFAULT_RECYCLED_LABEL: &str = "ADM_DECOMMISSIONED";
+/// A race's label key is read up to this many characters (read from the executable, static).
+const LABEL_KEY_CHARS: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tab {
@@ -53,6 +66,44 @@ struct Tally {
     lost: u32,
     killed: u32,
     active: u32,
+    /// When the first of this class was built (class tallies only).
+    first: Option<u64>,
+    /// Enemy ships this class destroyed (class tallies only).
+    kills: u32,
+    /// Ships of this class lost to an enemy (class tallies only).
+    destroyed: u32,
+}
+
+/// How a recorded ship ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fate {
+    /// Exploded, with the seat that destroyed it when an enemy did.
+    Destroyed(Option<PlayerId>),
+    /// Retired by a decommission order.
+    Recycled,
+    /// Taken out by a script or a construction site's end.
+    Gone,
+}
+
+/// One ship or station of the log's Ships screen.
+struct Ship {
+    owner: PlayerId,
+    def: ContentKey,
+    class: ShipClass,
+    /// Built in the match (the others stood in the world when the log began).
+    built: bool,
+    born: u64,
+    end: Option<(u64, Fate)>,
+}
+
+/// A run of losses close in time.
+struct Battle {
+    start: u64,
+    end: u64,
+    /// Ships lost per seat.
+    lost: BTreeMap<PlayerId, u32>,
+    /// Seats that lost a ship or destroyed one.
+    involved: BTreeSet<PlayerId>,
 }
 
 #[derive(Default)]
@@ -77,6 +128,8 @@ struct Seat {
     planets_peak: u32,
     eliminated: bool,
     winner: bool,
+    /// Per opposing seat: ships this seat destroyed of it, and lost to it.
+    versus: BTreeMap<PlayerId, (u32, u32)>,
     samples: VecDeque<(u64, u32)>,
 }
 
@@ -107,7 +160,69 @@ pub(super) struct Report {
     history: VecDeque<Entry>,
     next_sample: u64,
     names: BTreeMap<ContentKey, String>,
+    /// Each unit definition's base ODF name, which the Ships screen looks its picture up by.
+    bases: BTreeMap<ContentKey, String>,
+    ships: BTreeMap<EntityId, Ship>,
+    battles: Vec<Battle>,
+    /// The race ODFs' Ships screen label keys, by race name.
+    labels: BTreeMap<String, RaceLogLabels>,
     resources: [String; 4],
+}
+
+/// A Ships screen entry, with what its text lines need.
+pub(super) struct ShipEntry {
+    /// The unit's base ODF name.
+    pub base: String,
+    pub name: String,
+    pub built: bool,
+    pub born: u64,
+    pub end: Option<(u64, ShipEnd)>,
+    /// The race's label keys for the commissioned and the recycled line.
+    pub creation_key: String,
+    pub recycled_key: String,
+}
+
+pub(super) enum ShipEnd {
+    /// Destroyed, by the named seat when an enemy did.
+    Destroyed(Option<String>),
+    Recycled,
+    Gone,
+}
+
+impl ShipEntry {
+    /// The entry's text lines: the name, how it came, and how it ended (a ship that was removed
+    /// without a trace has no third line).
+    pub(super) fn line_count(&self) -> usize {
+        2 + usize::from(!matches!(self.end, None | Some((_, ShipEnd::Gone))))
+    }
+}
+
+/// One Battles screen row.
+pub(super) struct BattleRow {
+    pub number: usize,
+    pub start: u64,
+    pub own: u32,
+    pub allied: u32,
+    pub enemy: u32,
+}
+
+/// One Tally screen row.
+pub(super) struct TallyRow {
+    pub class: String,
+    pub built: u32,
+    pub lost: u32,
+    pub kills: u32,
+    pub destroyed: u32,
+}
+
+/// The Tally screen's effectiveness texts.
+pub(super) struct Effectiveness {
+    /// Kills as a percentage of kills plus losses.
+    pub rating: Option<u32>,
+    pub most: Option<String>,
+    pub least: Option<String>,
+    /// Per opposing seat: its name, ships destroyed of it, ships lost to it.
+    pub versus: Vec<(String, u32, u32)>,
 }
 
 fn bucket(db: &ContentDb, unit: &UnitView) -> Option<usize> {
@@ -130,7 +245,7 @@ impl Report {
                 (p.id, Seat { name, team: p.team, race: race.to_owned(), ..Seat::default() })
             }).collect(),
             weights, built: None, history: VecDeque::new(), next_sample: view.tick,
-            names: BTreeMap::new(),
+            names: BTreeMap::new(), bases: BTreeMap::new(), ships: BTreeMap::new(), battles: Vec::new(), labels: BTreeMap::new(),
             resources: std::array::from_fn(|i| db.resources().name(i).to_owned()),
         };
         report.refresh(view, db, true);
@@ -145,6 +260,7 @@ impl Report {
     }
 
     fn name_def(&mut self, db: &ContentDb, key: ContentKey) {
+        self.bases.entry(key).or_insert_with(|| db.name(key).unwrap_or_default().to_owned());
         self.names.entry(key).or_insert_with(|| db.unit(key).and_then(|d| d.raw.str("unitName"))
             .filter(|s| !s.trim().is_empty()).or_else(|| db.name(key)).unwrap_or("Unit").to_owned());
     }
@@ -166,7 +282,15 @@ impl Report {
             seat.fleet[group].active += 1;
             seat.classes.entry(unit.def).or_default().active += 1;
             self.name_def(db, unit.def);
+            // A ship the log never saw built stood in the world already.
+            if !self.ships.contains_key(&unit.id) { self.track(db, unit, false, view.tick); }
         }
+        // The only way a ship leaves the world without a `Destroyed` is the end of a decommission order.
+        let present: BTreeSet<EntityId> = view.units.iter().map(|u| u.id).collect();
+        for (id, ship) in self.ships.iter_mut().filter(|(_, s)| s.end.is_none()) {
+            if !present.contains(id) { ship.end = Some((view.tick, Fate::Recycled)); }
+        }
+        self.fill_labels(db);
         for seat in self.players.values_mut() {
             for (peak, group) in seat.peak.iter_mut().zip(&seat.fleet) { *peak = (*peak).max(group.active); }
             seat.planets_peak = seat.planets_peak.max(seat.planets);
@@ -187,10 +311,13 @@ impl Report {
                 *seat = Seat { name, race, team, ..Seat::default() };
             }
             self.history.clear();
+            self.ships.clear();
+            self.battles.clear();
             self.from_tick = before.tick;
             self.refresh(before, db, true);
         }
         self.tick = view.tick;
+        self.fill_labels(db);
         for event in events {
             let entry = match *event {
                 SimEvent::BuildStarted { builder, what } => {
@@ -214,10 +341,19 @@ impl Report {
                     let Some(group) = bucket(db, unit) else { continue };
                     let Some(seat) = self.players.get_mut(&unit.owner) else { continue };
                     seat.fleet[group].built += 1;
-                    seat.classes.entry(unit.def).or_default().built += 1;
+                    let class = seat.classes.entry(unit.def).or_default();
+                    class.built += 1;
+                    class.first.get_or_insert(view.tick);
+                    self.name_def(db, unit.def);
+                    self.track(db, unit, true, view.tick);
                     Entry { tick: view.tick, owner: unit.owner, attacker: None, def: unit.def, kind: EntryKind::Build }
                 }
-                SimEvent::Destroyed { id, by, cause: Removal::Exploded } => {
+                SimEvent::Destroyed { id, cause, .. } if cause != Removal::Exploded => {
+                    let fate = if cause == Removal::Decommissioned { Fate::Recycled } else { Fate::Gone };
+                    if let Some(ship) = self.ships.get_mut(&id).filter(|s| s.end.is_none()) { ship.end = Some((view.tick, fate)); }
+                    continue;
+                }
+                SimEvent::Destroyed { id, by, cause: _ } => {
                     let Some(unit) = before.unit(id) else { continue };
                     let Some(group) = bucket(db, unit) else { continue };
                     let Some(seat) = self.players.get_mut(&unit.owner) else { continue };
@@ -233,6 +369,22 @@ impl Report {
                     if let Some(seat) = attacker.and_then(|owner| self.players.get_mut(&owner)) {
                         seat.fleet[group].killed += 1;
                     }
+                    if let Some(attacker) = attacker {
+                        let killer = by.and_then(|id| before.unit(id).or_else(|| view.unit(id))).map(|u| u.def);
+                        if let Some(killer) = killer {
+                            self.name_def(db, killer);
+                            if let Some(seat) = self.players.get_mut(&attacker) {
+                                seat.classes.entry(killer).or_default().kills += 1;
+                            }
+                        }
+                        if let Some(seat) = self.players.get_mut(&attacker) { seat.versus.entry(unit.owner).or_default().0 += 1; }
+                        if let Some(seat) = self.players.get_mut(&unit.owner) {
+                            seat.versus.entry(attacker).or_default().1 += 1;
+                            seat.classes.entry(unit.def).or_default().destroyed += 1;
+                        }
+                    }
+                    if let Some(ship) = self.ships.get_mut(&id).filter(|s| s.end.is_none()) { ship.end = Some((view.tick, Fate::Destroyed(attacker))); }
+                    self.battle(view.tick, unit.owner, attacker);
                     Entry { tick: view.tick, owner: unit.owner, attacker, def: unit.def, kind: EntryKind::Loss }
                 }
                 SimEvent::Delivered { player, resource, amount } => {
@@ -255,6 +407,41 @@ impl Report {
             }
         }
         if view.tick >= self.next_sample { self.refresh(view, db, true); }
+    }
+
+    /// Reads the Ships screen label keys of every seat's race once.
+    fn fill_labels(&mut self, db: &ContentDb) {
+        for race in self.players.values().map(|s| s.race.as_str()).filter(|r| !r.is_empty()) {
+            if !self.labels.contains_key(race) {
+                self.labels.insert(race.to_owned(), db.race_log_labels(race).cloned().unwrap_or_default());
+            }
+        }
+    }
+
+    /// Starts the record of a ship or station. Anything but a craft or a station is not part of the log.
+    fn track(&mut self, db: &ContentDb, unit: &UnitView, built: bool, tick: u64) {
+        let Some(group) = bucket(db, unit) else { return };
+        let word = db.unit(unit.def).and_then(|d| d.raw.str("shipClass"));
+        let class = ShipClass::of_craft(word, group == 1);
+        if self.ships.len() >= SHIP_LIMIT
+            && let Some(old) = self.ships.iter().find(|(_, s)| s.end.is_some()).map(|(&id, _)| id)
+        {
+            self.ships.remove(&old);
+        }
+        self.ships.insert(unit.id, Ship { owner: unit.owner, def: unit.def, class, built, born: tick, end: None });
+    }
+
+    /// Adds a lost ship to the battle it belongs to, or opens a new one.
+    fn battle(&mut self, tick: u64, victim: PlayerId, attacker: Option<PlayerId>) {
+        if self.battles.last().is_none_or(|b| tick.saturating_sub(b.end) > BATTLE_GAP_TICKS) {
+            if self.battles.len() >= BATTLE_LIMIT { self.battles.remove(0); }
+            self.battles.push(Battle { start: tick, end: tick, lost: BTreeMap::new(), involved: BTreeSet::new() });
+        }
+        let battle = self.battles.last_mut().expect("a battle is open");
+        battle.end = tick;
+        *battle.lost.entry(victim).or_default() += 1;
+        battle.involved.insert(victim);
+        battle.involved.extend(attacker);
     }
 
     fn push(&mut self, db: &ContentDb, entry: Entry) {
@@ -388,6 +575,84 @@ impl Report {
         }).collect()
     }
 
+    fn seat_name(&self, id: PlayerId) -> String {
+        self.players.get(&id).map_or_else(String::new, |s| s.name.clone())
+    }
+
+    fn class_name(&self, def: ContentKey) -> String {
+        self.names.get(&def).cloned().unwrap_or_else(|| "Unit".to_owned())
+    }
+
+    /// The Ships screen's entries of a seat that the filter button lists, in the order they came.
+    pub(super) fn ships(&self, player: PlayerId, filter: usize) -> Vec<ShipEntry> {
+        let Some(seat) = self.players.get(&player) else { return Vec::new() };
+        let labels = self.labels.get(&seat.race);
+        let key = |custom: Option<&String>, default: &str| custom.map_or(default, String::as_str).chars().take(LABEL_KEY_CHARS).collect::<String>();
+        let mut ships: Vec<_> = self.ships.iter().filter(|(_, s)| s.owner == player && filter_shows(filter, s.class)).collect();
+        ships.sort_by_key(|(id, s)| (s.born, **id));
+        ships.into_iter().map(|(_, s)| ShipEntry {
+            base: self.bases.get(&s.def).cloned().unwrap_or_default(),
+            name: self.class_name(s.def),
+            built: s.built,
+            born: s.born,
+            end: s.end.map(|(tick, fate)| (tick, match fate {
+                Fate::Destroyed(by) => ShipEnd::Destroyed(by.map(|id| self.seat_name(id))),
+                Fate::Recycled => ShipEnd::Recycled,
+                Fate::Gone => ShipEnd::Gone,
+            })),
+            creation_key: key(labels.and_then(|l| l.creation.as_ref()), DEFAULT_CREATION_LABEL),
+            recycled_key: key(labels.and_then(|l| l.recycled.as_ref()), DEFAULT_RECYCLED_LABEL),
+        }).collect()
+    }
+
+    /// The Build screen's rows: one per class the seat built, sorted by the key.
+    pub(super) fn build_rows(&self, player: PlayerId, sort: SortKey) -> Vec<BuildRow> {
+        let Some(seat) = self.players.get(&player) else { return Vec::new() };
+        let mut rows: Vec<_> = seat.classes.iter().filter(|(_, t)| t.built > 0 || t.lost > 0)
+            .map(|(&def, t)| BuildRow { class: self.class_name(def), stardate: t.first.unwrap_or(u64::MAX), built: t.built, lost: t.lost })
+            .collect();
+        sort_rows(&mut rows, sort);
+        rows
+    }
+
+    /// The Battles screen's rows, latest first, of the battles the seat took part in: ships lost by
+    /// the seat, by its allies (its team and its allied relations) and by its enemies.
+    pub(super) fn battle_rows(&self, player: PlayerId) -> Vec<BattleRow> {
+        let team = self.players.get(&player).map(|s| s.team);
+        self.battles.iter().enumerate().filter(|(_, b)| b.involved.contains(&player)).map(|(i, b)| {
+            let sum = |want: &dyn Fn(PlayerId, TeamId) -> bool| b.lost.iter()
+                .filter(|(id, _)| self.players.get(id).is_some_and(|s| want(**id, s.team))).map(|(_, n)| *n).sum();
+            BattleRow {
+                number: i + 1, start: b.start,
+                own: b.lost.get(&player).copied().unwrap_or(0),
+                allied: sum(&|id, t| id != player && Some(t) == team),
+                enemy: sum(&|_, t| Some(t) != team),
+            }
+        }).rev().collect()
+    }
+
+    /// The Tally screen's rows: one per class the seat owns or has owned.
+    pub(super) fn tally_rows(&self, player: PlayerId) -> Vec<TallyRow> {
+        let Some(seat) = self.players.get(&player) else { return Vec::new() };
+        seat.classes.iter().filter(|(_, t)| t.active > 0 || t.built > 0 || t.lost > 0 || t.kills > 0)
+            .map(|(&def, t)| TallyRow { class: self.class_name(def), built: t.built, lost: t.lost, kills: t.kills, destroyed: t.destroyed })
+            .collect()
+    }
+
+    /// The Tally screen's effectiveness: kills as a share of kills and losses, the class with the most
+    /// kills and the class with the worst share, and the record against each opposing seat.
+    /// INTERIM: the engine's rating formula is not established (N).
+    pub(super) fn effectiveness(&self, player: PlayerId) -> Effectiveness {
+        let rows = self.tally_rows(player);
+        let share = |kills: u32, lost: u32| (kills * 100).checked_div(kills + lost);
+        let (kills, lost) = rows.iter().fold((0, 0), |(k, l), r| (k + r.kills, l + r.lost));
+        let most = rows.iter().filter(|r| r.kills > 0).max_by_key(|r| (r.kills, std::cmp::Reverse(r.class.clone()))).map(|r| r.class.clone());
+        let least = rows.iter().filter(|r| r.lost > 0)
+            .min_by_key(|r| (share(r.kills, r.lost).unwrap_or(0), r.class.clone())).map(|r| r.class.clone());
+        let versus = self.players.get(&player).map(|s| s.versus.iter().map(|(&id, &(k, l))| (self.seat_name(id), k, l)).collect()).unwrap_or_default();
+        Effectiveness { rating: share(kills, lost), most, least, versus }
+    }
+
     pub(super) fn rows(&self, tab: Tab, player: PlayerId) -> Vec<Row> {
         let row = |label: &str, detail: String| (label.to_owned(), detail);
         let name = |key| self.names.get(&key).map_or("Unit", String::as_str);
@@ -469,7 +734,7 @@ impl Report {
     }
 }
 
-fn clock(tick: u64) -> String {
+pub(super) fn clock(tick: u64) -> String {
     let seconds = tick / u64::from(sta_core::TICK_HZ);
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }

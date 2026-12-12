@@ -17,6 +17,7 @@ use crate::ui::i18n::{Strings, tr};
 use crate::ui::profile::UiProfile;
 use crate::ui::theme::{ButtonClicked, Theme, disabled_button, kit_button, kit_text};
 use report::{Report, Tab};
+use sta_content::admirals_log::individual::SortKey;
 
 const PAGE_ROWS: usize = 8;
 /// The rules file the Armada II family parses for the scoring weights; its own includes bring in the
@@ -50,7 +51,22 @@ struct Dialog {
     seat: PlayerId,
     page: usize,
     status: Option<String>,
+    /// The Ships screen's filter button (0 shows every ship).
+    filter: usize,
+    /// The Build screen's sort key.
+    sort: SortKey,
+    /// How far the current individual screen's list is scrolled, in canvas pixels.
+    scroll: i32,
 }
+
+/// How far the last drawn individual screen can scroll and how tall its window is, which the scroll
+/// buttons need.
+#[derive(Resource, Default)]
+struct ScrollRange { max: i32, view: i32 }
+
+/// One press of a scroll button, in lines or in windows.
+#[derive(Clone, Copy)]
+enum Step { Line(i32), Page(i32) }
 
 impl AdmiralsLog {
     pub(crate) fn is_open(&self) -> bool { self.dialog.is_some() }
@@ -71,7 +87,7 @@ impl AdmiralsLog {
         };
         if let Some(report) = report {
             report.build(&mut self.economy_totals);
-            self.dialog = Some(Dialog { source, tab: Tab::Score, seat: report.local, page: 0, status: None });
+            self.dialog = Some(Dialog { source, tab: Tab::Score, seat: report.local, page: 0, status: None, filter: 0, sort: SortKey::default(), scroll: 0 });
         }
     }
 
@@ -159,11 +175,12 @@ fn finish(
 }
 
 #[derive(Component, Clone, Copy)]
-enum Action { Tab(Tab), Seat(PlayerId), Page(isize), Export, Done }
+enum Action { Tab(Tab), Seat(PlayerId), Page(isize), Filter(usize), Sort(SortKey), Scroll(Step), Export, Done }
 
 #[derive(Component)]
 struct LogRoot;
 
+#[allow(clippy::too_many_arguments)]
 fn input(
     mut log: ResMut<AdmiralsLog>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
@@ -172,6 +189,7 @@ fn input(
     actions: Query<&Action>,
     link: Option<Res<SimLink>>,
     content: Option<Res<ContentRes>>,
+    range: Res<ScrollRange>,
 ) {
     if log.is_open() && keys.as_ref().is_some_and(|keys| keys.just_pressed(KeyCode::Escape)) {
         log.dialog = None;
@@ -194,8 +212,17 @@ fn input(
         let saved = matches!(action, Action::Export).then(|| export(report));
         let dialog = log.dialog.as_mut().expect("open dialog");
         match action {
-            Action::Tab(tab) => { dialog.tab = tab; dialog.page = 0; }
-            Action::Seat(seat) => { dialog.seat = seat; dialog.page = 0; }
+            Action::Tab(tab) => { dialog.tab = tab; dialog.page = 0; dialog.scroll = 0; }
+            Action::Seat(seat) => { dialog.seat = seat; dialog.page = 0; dialog.scroll = 0; }
+            Action::Filter(filter) => { dialog.filter = filter; dialog.scroll = 0; }
+            Action::Sort(sort) => { dialog.sort = sort; dialog.scroll = 0; }
+            Action::Scroll(step) => {
+                let delta = match step {
+                    Step::Line(n) => n * sta_content::admirals_log::individual::LINE_HEIGHT,
+                    Step::Page(n) => n * range.view,
+                };
+                dialog.scroll = dialog.scroll.saturating_add(delta).clamp(0, range.max);
+            }
             Action::Page(delta) => { dialog.page = dialog.page.saturating_add_signed(delta).min(pages - 1); }
             Action::Export => {
                 dialog.status = saved.map(|result| match result {
@@ -259,6 +286,7 @@ struct ClassicParams<'w, 's> {
     art: ResMut<'w, stock::LogArt>,
     window: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
     scale: Option<Res<'w, UiScale>>,
+    range: ResMut<'w, ScrollRange>,
     /// The window size and look of the last draw.
     last: Local<'s, Option<(Vec2, bool)>>,
 }
@@ -279,7 +307,8 @@ fn draw(mut commands: Commands, log: Res<AdmiralsLog>, theme: Res<Theme>, roots:
             theme: &theme, strings: classic.strings.as_deref(), colours: &colours,
             vfs: classic.mounted.as_deref().map(|m| &m.0), images: classic.images.as_deref_mut(), art: &mut classic.art, avail,
         };
-        stock::draw(&mut commands, report, dialog, layout, &mut frame);
+        let (max, view) = stock::draw(&mut commands, report, dialog, layout, &mut frame);
+        if (classic.range.max, classic.range.view) != (max, view) { *classic.range = ScrollRange { max, view }; }
         return;
     }
     let t = &theme;
@@ -357,6 +386,7 @@ impl Plugin for AdmiralsLogPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AdmiralsLog>()
             .init_resource::<stock::LogArt>()
+            .init_resource::<ScrollRange>()
             .add_systems(Update, (forget_art, stock::press_art).in_set(GameSet::Ui))
             .add_systems(OnEnter(AppState::InGame), start)
             .add_systems(OnExit(AppState::InGame), finish)

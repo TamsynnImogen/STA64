@@ -64,6 +64,7 @@ pub struct ContentDb {
     xp_denied: Arc<[String]>,
     /// The officer text keys the race ODFs author, by race key (presentation only: never in the digest).
     race_officer_text: Arc<[(String, crate::RaceOfficerText)]>,
+    race_log_labels: Arc<[(String, crate::RaceLogLabels)]>,
     gift_denied: Arc<[(String, u8)]>,
     /// Explosion definitions the units name and the `ART_CFG.h` chunk settings (#1153).
     /// Presentation only: never in the digest.
@@ -126,6 +127,18 @@ impl ContentDb {
     /// case; `None` when the race writes none of them.
     pub fn race_officer_text(&self, race: &str) -> Option<&crate::RaceOfficerText> {
         self.race_officer_text.iter().find(|(key, _)| key.eq_ignore_ascii_case(race.trim())).map(|(_, text)| text)
+    }
+
+    /// The Admiral's Log label keys a race's ODF authors (`creationLabel`, `recycledLabel`), by race key
+    /// in any case; `None` when the race writes neither.
+    pub fn race_log_labels(&self, race: &str) -> Option<&crate::RaceLogLabels> {
+        self.race_log_labels.iter().find(|(key, _)| key.eq_ignore_ascii_case(race.trim())).map(|(_, labels)| labels)
+    }
+
+    /// This database with these race Admiral's Log label keys, as the race ODFs would give them.
+    pub fn with_race_log_labels(mut self, labels: Vec<(String, crate::RaceLogLabels)>) -> Self {
+        self.race_log_labels = Arc::from(labels);
+        self
     }
 
     /// This database with these race officer text keys, as the race ODFs would give them.
@@ -256,6 +269,7 @@ impl ContentDb {
         }
         let (races, race_warnings) = crate::Races::load(vfs, index);
         db.race_officer_text = Arc::from(races.officer_texts());
+        db.race_log_labels = Arc::from(races.log_label_table());
         if profile.has_fo_hook() {
             db.xp_denied = Arc::from(races.xp_denied_races());
             db.gift_denied = Arc::from(races.gift_denied());
@@ -1215,6 +1229,7 @@ impl ContentBuilder {
             a1_play: self.a1_play.filter(|_| self.profile == Profile::Sta1Classic), a1_officer_policy: false, explosions: Arc::default(), packs: Vec::new(),
             xp_denied: Arc::default(),
             race_officer_text: Arc::default(),
+            race_log_labels: Arc::default(),
             gift_denied: Arc::default(),
             digest: ContentDigest::default(),
         };

@@ -55,6 +55,15 @@ pub struct RaceOfficerText {
     pub operate: Option<String>,
 }
 
+/// The string-table keys a race ODF names for the Admiral's Log's Ships screen: the line of a ship
+/// that was commissioned and of one that was recycled (the log reads `creationLabel` and
+/// `recycledLabel` in every profile of the Armada II family; read from the executable, static).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct RaceLogLabels {
+    pub creation: Option<String>,
+    pub recycled: Option<String>,
+}
+
 /// One race ODF.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RaceDef {
@@ -309,6 +318,7 @@ pub struct Races {
     xp_denied: Vec<String>,
     /// The officer text keys of races that author any, by race key.
     officer_text: Vec<(String, RaceOfficerText)>,
+    log_labels: Vec<(String, RaceLogLabels)>,
     gift_denied: Vec<(String, u8)>,
     /// How the loading profile reads `track#` ([`track_rule`]).
     tracks: TrackRule,
@@ -405,13 +415,13 @@ impl Races {
             Ok(o) => o,
             Err(e) => {
                 warnings.push(Warning::new("races.odf", e.to_string()));
-                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative }, warnings);
+                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative }, warnings);
             }
         };
         let declared = nonnegative_integer(&list, "numberofraces");
         if list.raw("numberofraces").is_some() && declared.is_none() {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
-            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative }, warnings);
+            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative }, warnings);
         }
         // Walk authored keys rather than an arbitrary fixed cap or a potentially
         // enormous declared count. Inherited trailing keys are inactive when a
@@ -441,6 +451,7 @@ impl Races {
         let mut ctf_units = Vec::new();
         let mut xp_denied = Vec::new();
         let mut officer_text: Vec<(String, RaceOfficerText)> = Vec::new();
+        let mut log_labels: Vec<(String, RaceLogLabels)> = Vec::new();
         let mut gift_denied = Vec::new();
         for i in entries {
             let Some(file) = list.str(&format!("race{i}")) else {
@@ -630,6 +641,10 @@ impl Races {
                     if officers != RaceOfficerText::default() {
                         officer_text.push((name.clone(), officers));
                     }
+                    let labels = RaceLogLabels { creation: text("creationlabel"), recycled: text("recycledlabel") };
+                    if labels != RaceLogLabels::default() {
+                        log_labels.push((name.clone(), labels));
+                    }
                     races.push(RaceDef {
                         stem: s,
                         name,
@@ -692,11 +707,11 @@ impl Races {
         collect_latinum_denied.dedup();
         xp_denied.sort();
         xp_denied.dedup();
-        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, officer_text, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative }, warnings)
+        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, officer_text, log_labels, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative }, warnings)
     }
 
     pub fn from_defs(races: Vec<RaceDef>) -> Races {
-        Races { races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
+        Races { races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
     }
 
     /// The crew keys of a race by its key (`unitedfederation`), any case.
@@ -757,6 +772,16 @@ impl Races {
     pub fn officer_text(&self, name: &str) -> Option<&RaceOfficerText> {
         let n = name.trim().to_ascii_lowercase();
         self.officer_text.iter().find(|(k, _)| *k == n).map(|(_, t)| t)
+    }
+
+    /// The Admiral's Log label keys the race ODF authors, by race key (any case).
+    pub fn log_labels(&self, name: &str) -> Option<&RaceLogLabels> {
+        let n = name.trim().to_ascii_lowercase();
+        self.log_labels.iter().find(|(k, _)| *k == n).map(|(_, t)| t)
+    }
+
+    pub(crate) fn log_label_table(&self) -> &[(String, RaceLogLabels)] {
+        &self.log_labels
     }
 
     /// Every race's authored officer text keys, for the content database.
@@ -1417,6 +1442,20 @@ mod tests {
         assert_eq!(lots.stock, [21, 22, 27, 24].map(Fixed::from_int));
         assert_eq!(normal.crew, Some(Fixed::ZERO));
         assert_eq!(lots.crew, Some(Fixed::from_int(37)));
+    }
+
+    #[test]
+    fn the_log_label_keys_are_kept_as_authored_per_race() {
+        let (races, _) = Races::load_with(&mut loader(&[
+            ("races", "race0=alpha\nrace1=plain"),
+            ("alpha", "name=Alpha\ninstantActionSlot=0\ncreationLabel=MADE_UP_NEW\nrecycledLabel=MADE_UP_GONE"),
+            ("plain", "name=plain\ninstantActionSlot=1"),
+        ]));
+        let alpha = races.log_labels("ALPHA").unwrap();
+        assert_eq!((alpha.creation.as_deref(), alpha.recycled.as_deref()), (Some("MADE_UP_NEW"), Some("MADE_UP_GONE")));
+        assert_eq!(races.log_labels("plain"), None);
+        let db = crate::fake::db().with_race_log_labels(vec![("alpha".into(), alpha.clone())]);
+        assert_eq!(db.race_log_labels("Alpha"), Some(alpha));
     }
 
     #[test]

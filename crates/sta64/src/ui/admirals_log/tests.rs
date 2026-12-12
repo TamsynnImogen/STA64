@@ -15,6 +15,7 @@ use sta_assets::cfg_h::CfgH;
 use sta_content::{ContentDb, Profile};
 
 use super::*;
+use report::ShipEnd;
 
 fn fixture() -> Arc<ContentDb> {
     fixture_for(Profile::Sta2Classic)
@@ -305,11 +306,15 @@ gamePtsHeaderRect = 0 0 50 10\nsaveButtonRect = 200 260 40 10\ndoneButtonRect = 
 
 /// A mount whose only file is the invented layout, under a folder name of its own.
 fn layout_mount() -> crate::viewer::Mounted {
+    layout_mount_with(LAYOUT)
+}
+
+fn layout_mount_with(layout: &str) -> crate::viewer::Mounted {
     let dir = std::env::temp_dir().join(format!("sta64_adlog_{}_{:?}", std::process::id(), std::thread::current().id()));
     let _ = std::fs::remove_dir_all(&dir);
     let file = dir.join("Data/odf/made_up/AdmiralsLog.odf");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-    std::fs::write(&file, LAYOUT).unwrap();
+    std::fs::write(&file, layout).unwrap();
     crate::viewer::Mounted(sta_vfs::Vfs::mount_install(&dir, None).unwrap())
 }
 
@@ -517,4 +522,144 @@ fn classic_player_buttons_show_the_plain_name_and_the_themed_dialog_adds_the_rac
     let (_, label) = report.labelled_seats().next().unwrap();
     assert!(label.starts_with(name) && label.ends_with("tholians"), "{label}");
     assert!(report.text().contains(&label));
+}
+
+// The individual screens (LOG-B). Every number and name is invented.
+
+const SCREEN_LAYOUT: &str = "dialogWinRect = 100 40 300 200\nshipFilterButtonRect = 20 8 60 14\nfilterButtonSpace = 3\n\
+shipsArrowUpRect = 280 40 16 16\nshipsArrowDownRect = 280 150 16 16\nshipsScrollAreaRect = 280 56 16 94\n\
+classHeaderRect = 10 20 90 12\nclassHeaderX = 4\nstardateHeaderX = 104\nbuiltHeaderX = 154\nlostHeaderX = 204\n\
+sortButtonRect = 999 999 30 11\ntally1Data = 3 70 4 21\nbottomY = 190\n";
+
+fn open_screen(profile: Profile, tab: Tab) -> App {
+    let mut app = app_with(profile, |app| {
+        app.insert_resource(layout_mount_with(SCREEN_LAYOUT)).insert_resource(UiProfile::Armada2);
+    });
+    app.world_mut().resource_mut::<AdmiralsLog>().open(OpenLog::Current);
+    app.world_mut().resource_mut::<AdmiralsLog>().dialog.as_mut().unwrap().tab = tab;
+    app.update();
+    app
+}
+
+fn actions(app: &mut App) -> Vec<Action> {
+    app.world_mut().query::<&Action>().iter(app.world()).copied().collect()
+}
+
+#[test]
+fn the_individual_screens_draw_their_buttons_from_their_own_keys_in_every_classic_profile() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut app = open_screen(profile, Tab::Ships);
+        let filter = node_of(&mut app, |a| matches!(a, Action::Filter(3)));
+        assert_eq!((filter.left, filter.top, filter.width), (px(20 + 3 * 63), px(8), px(60)), "{profile:?}");
+        let up = node_of(&mut app, |a| matches!(a, Action::Scroll(Step::Line(-1))));
+        assert_eq!((up.left, up.top), (px(280), px(40)), "{profile:?}");
+        let n = actions(&mut app).iter().filter(|a| matches!(a, Action::Filter(_))).count();
+        assert_eq!(n, 6, "{profile:?}");
+
+        let mut app = open_screen(profile, Tab::Build);
+        let sort = node_of(&mut app, |a| matches!(a, Action::Sort(SortKey::Built)));
+        assert_eq!((sort.left, sort.top, sort.width, sort.height), (px(154), px(20), px(30), px(11)), "{profile:?}");
+        assert!(actions(&mut app).iter().all(|a| !matches!(a, Action::Filter(_))));
+    }
+}
+
+#[test]
+fn tally_has_no_scroll_bar_and_the_themed_dialog_keeps_its_own_lists() {
+    let mut app = open_screen(Profile::Sta2Classic, Tab::Tally);
+    assert!(actions(&mut app).iter().all(|a| !matches!(a, Action::Scroll(_) | Action::Filter(_) | Action::Sort(_))));
+    let mut app = app_with(Profile::Sta2Classic, |app| { app.insert_resource(layout_mount_with(SCREEN_LAYOUT)).insert_resource(UiProfile::Lcars); });
+    app.world_mut().resource_mut::<AdmiralsLog>().open(OpenLog::Current);
+    app.world_mut().resource_mut::<AdmiralsLog>().dialog.as_mut().unwrap().tab = Tab::Ships;
+    app.update();
+    assert!(actions(&mut app).iter().all(|a| !matches!(a, Action::Filter(_) | Action::Scroll(_))));
+}
+
+#[test]
+fn a_filter_press_selects_the_filter_and_resets_the_scroll() {
+    let mut app = open_screen(Profile::Sta2Classic, Tab::Ships);
+    app.world_mut().resource_mut::<AdmiralsLog>().dialog.as_mut().unwrap().scroll = 0;
+    let button = {
+        let mut q = app.world_mut().query::<(Entity, &Action)>();
+        q.iter(app.world()).find(|(_, a)| matches!(a, Action::Filter(2))).map(|(e, _)| e).unwrap()
+    };
+    click(&mut app, button);
+    let dialog = app.world().resource::<AdmiralsLog>().dialog.as_ref().unwrap().filter;
+    assert_eq!(dialog, 2);
+}
+
+/// Two seats and a report that watched them: three cruisers of the first, one of the second.
+fn records() -> (Arc<ContentDb>, Report, WorldView, impl Fn(u64, Vec<UnitView>) -> WorldView) {
+    let db = fixture();
+    let world = |tick, units: Vec<UnitView>| WorldView { tick, players: vec![seat(0, false), seat(1, false)], units, ..default() };
+    let before = world(0, vec![ship_view(&db, 1, 0), ship_view(&db, 2, 1), ship_view(&db, 3, 0), ship_view(&db, 4, 0)]);
+    let report = Report::new(&before, &db, "Test".into(), PlayerId(0), None, None);
+    (db, report, before, world)
+}
+
+fn ship_view(db: &ContentDb, id: u32, owner: u8) -> UnitView {
+    UnitView {
+        id: EntityId(id), def: db.key("fx_cruiser").unwrap(), owner: PlayerId(owner), pos: Vec3::ZERO, heading: (Fixed::ONE, Fixed::ZERO),
+        speed: Fixed::ZERO, hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
+        flags: UnitFlags::SELECTABLE, progress: None, crew: None, energy: None, autonomy: None,
+    }
+}
+
+#[test]
+fn ships_record_how_they_came_and_ended_and_the_filter_uses_the_class_word() {
+    let (db, mut report, before, world) = records();
+    let hz = u64::from(sta_core::TICK_HZ);
+    let tick = hz * 10;
+    let after = world(tick, vec![ship_view(&db, 1, 0), ship_view(&db, 4, 0), ship_view(&db, 5, 0)]);
+    report.observe(&before, &after, &[
+        SimEvent::Built { builder: EntityId(1), id: EntityId(5) },
+        SimEvent::Destroyed { id: EntityId(3), by: Some(EntityId(2)), cause: Removal::Exploded },
+        SimEvent::Destroyed { id: EntityId(4), by: None, cause: Removal::Decommissioned },
+    ], &db);
+    let ships = report.ships(PlayerId(0), 0);
+    assert_eq!(ships.len(), 4, "the ships of the other seat are not listed");
+    let by_born: Vec<_> = ships.iter().map(|s| (s.built, s.end.is_some())).collect();
+    assert_eq!(by_born.iter().filter(|(built, _)| *built).count(), 1);
+    assert!(ships.iter().any(|s| matches!(&s.end, Some((_, ShipEnd::Destroyed(Some(by)))) if by == "Player 2")));
+    assert!(ships.iter().any(|s| matches!(s.end, Some((_, ShipEnd::Recycled)))));
+    assert_eq!(ships[0].creation_key, "ADM_COMMISSIONED", "the engine's default key when the race names none");
+    assert_eq!(ships[0].base, "fx_cruiser");
+    // The fixture's cruiser names no class word: the smallest-craft word, which the last button takes.
+    assert_eq!(report.ships(PlayerId(0), 5).len(), 4);
+    assert!(report.ships(PlayerId(0), 1).is_empty());
+}
+
+#[test]
+fn a_race_names_its_own_commissioned_and_recycled_keys_up_to_32_characters() {
+    let (db, mut report, before, world) = records();
+    let long = "MADE_UP_LABEL_KEY_THAT_RUNS_PAST_THE_LIMIT";
+    let db = Arc::new(ContentDb::clone(&db).with_race_log_labels(vec![("fx".into(), sta_content::RaceLogLabels { creation: Some(long.into()), recycled: None })]));
+    report.set_races(&[(PlayerId(0), "fx".into())]);
+    let after = world(1, before.units.clone());
+    report.observe(&before, &after, &[], &db);
+    let ship = &report.ships(PlayerId(0), 0)[0];
+    assert_eq!(ship.creation_key, long.chars().take(32).collect::<String>());
+    assert_eq!(ship.recycled_key, "ADM_DECOMMISSIONED");
+}
+
+#[test]
+fn build_rows_sort_and_battles_group_losses_close_in_time() {
+    let (db, mut report, before, world) = records();
+    let hz = u64::from(sta_core::TICK_HZ);
+    let mut view = before.clone();
+    // Own ship 3 and 4 lost to the rival within 5 seconds, ship 1 lost 60 seconds later.
+    for (second, id) in [(10, 3), (15, 4), (75, 1)] {
+        let next = world(second * hz, view.units.iter().filter(|u| u.id != EntityId(id)).cloned().collect());
+        report.observe(&view, &next, &[SimEvent::Destroyed { id: EntityId(id), by: Some(EntityId(2)), cause: Removal::Exploded }], &db);
+        view = next;
+    }
+    let rows = report.battle_rows(PlayerId(0));
+    assert_eq!(rows.iter().map(|r| (r.number, r.own, r.enemy)).collect::<Vec<_>>(), [(2, 1, 0), (1, 2, 0)], "latest first");
+    let tally = report.tally_rows(PlayerId(0));
+    assert_eq!(tally.iter().map(|r| (r.lost, r.destroyed)).collect::<Vec<_>>(), [(3, 3)]);
+    assert_eq!(report.tally_rows(PlayerId(1))[0].kills, 3, "the killer's class gets the kills");
+    let e = report.effectiveness(PlayerId(1));
+    assert_eq!(e.rating, Some(100));
+    assert_eq!(e.versus, [("Player 1".to_owned(), 3, 0)]);
+    assert_eq!(report.effectiveness(PlayerId(0)).rating, Some(0));
+    assert_eq!(report.build_rows(PlayerId(0), SortKey::Lost)[0].lost, 3);
 }

@@ -8,6 +8,9 @@ sources:
   - crates/sta64/src/ui/admirals_log/mod.rs
   - crates/sta64/src/ui/admirals_log/stock.rs
   - crates/sta_content/src/admirals_log.rs
+  - crates/sta_content/src/admirals_log/individual.rs
+  - crates/sta_content/src/race.rs
+  - crates/sta64/src/ui/admirals_log/stock/individual.rs
   - docs/data/cfg/
   - docs/data/odf/
 adr:
@@ -105,9 +108,41 @@ modding guide describes, and `SCROLL_TAB_DOWN`, are read by no game and do nothi
 no log and reads none of these keys. In Roots the canvas is larger and its layout is authored for
 it.
 
+## The Ships, Build, Battles and Tally screens
+
+These four screens (the individual screens) are laid out from their own keys of the same layout
+file. Every rectangle is relative to `dialogWinRect`. On all four, the `verticalOverlay` and
+`horizontalOverlay` pictures are drawn at their `_0` and `_1` rectangles (a null rectangle draws
+nothing), tinted with the selected player's colour.
+
+Ships, Battles and Build have a scroll bar: the arrow, area and slider rectangles come from the
+screen's own `*ArrowUpRect`, `*ArrowDownRect` and `*ScrollAreaRect`, the art from the
+`SCROLL_*` keys (arrows normal, over and pressed; the slider's size from `SCROLL_TAB_WIDTH` and
+`SCROLL_TAB_HEIGHT`). Tally has none. `SCROLL_TAB_DOWN` is read by no game.
+
+| Screen | What the layout decides |
+|---|---|
+| Ships | six filter buttons, the first at `shipFilterButtonRect`, the next ones to the right by width plus `filterButtonSpace` (absent: a small default). Entries stack from `ship1Data`: its x and width are the text column, its y the first entry; the picture is found in the install by the unit's base ODF name and drawn at the x and width of `ship1Image` and at its own height; an entry is as tall as the larger of the two, then the `individualBarThin` divider and `barHeight` of gap. Only the part between `topBarY` (absent: just above the first entry) and `bottomY` shows |
+| Battles | four columns from the x and width of the four `battle*HeaderRect` keys; rows from the y of `battle1Data`; divider and `barHeight`; clipped from `battleTopY` to `bottomY` |
+| Build | four columns (class, date, built, lost) from the header rectangles; four sort buttons at `classHeaderX`, `stardateHeaderX`, `builtHeaderX` and `lostHeaderX`, with the size (not the position) of `sortButtonRect`; rows from the y and height of `ship1ClassData`; clipped from `buildTopY` |
+| Tally | five columns from the header rectangles (the kills header key is spelled `tallyKillsHeaderRet`), rows from the y and height of `tally1Data`, the effectiveness texts in `tallyEffectivenessRect` |
+
+The Ships filter reads each craft ODF's `shipClass`. An absent word counts as the smallest
+craft, a starbase is always the station class, and an unknown word gives the same default. The
+first filter button shows everything, each of the next four covers one or two classes, and the
+last takes every class left over. The race ODF's `creationLabel` and `recycledLabel` name the
+text lines for a ship that was built or recycled. An invented layout that gives the lists more
+room and a taller gap:
+
+```ini
+bottomY    = 540
+barHeight  = 8
+```
+
 ## Not done yet
 
 Exchange purchases and sales, trade profit and the crew counts are not recorded, so their
-columns read zero or a dash; "spent" counts the cost of the jobs started. The Timeline,
-Battles, Ships, Build and Tally screens show STA64's own entry list inside their frames; their
-own layout keys (filters, scroll bars, overlays, the timeline graph) are not drawn yet.
+columns read zero or a dash; "spent" counts the cost of the jobs started. The Timeline screen
+shows STA64's own entry list inside its frame; its graph is not drawn yet. On the four
+individual screens, the header and filter texts, the sort directions, what counts as one battle,
+the effectiveness rating and the placement of the overlay pictures are STA64's own for now.

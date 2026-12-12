@@ -18,8 +18,10 @@
 //! - Fleet Operations hooks load a `.png` before the named file at every location (Fleet Operations
 //!   3.x read from its hook, static; 4.0 and Roots inferred: the same patch set).
 //!
-//! INTERIM until LOG-B and LOG-C: the Timeline and the four individual screens show their frame art
-//! with STA64's own entry list inside the screen; their own layouts are not drawn yet.
+//! The four individual screens are in `individual`. INTERIM until LOG-C: the Timeline shows its frame
+//! art with STA64's own entry list inside the screen; its own layout is not drawn yet.
+
+mod individual;
 
 use std::collections::HashMap;
 
@@ -173,12 +175,18 @@ fn read(vfs: &sta_vfs::Vfs, path: &str) -> Option<Rgba> {
 #[derive(Component, Clone)]
 pub(super) struct PressArt {
     normal: Handle<Image>,
+    /// While the pointer is over it, when the layout has art for that.
+    over: Option<Handle<Image>>,
     pressed: Handle<Image>,
 }
 
 pub(super) fn press_art(mut buttons: Query<(&WidgetState, &PressArt, &mut ImageNode), Changed<WidgetState>>) {
     for (state, art, mut node) in &mut buttons {
-        node.image = if *state == WidgetState::Pressed { art.pressed.clone() } else { art.normal.clone() };
+        node.image = match state {
+            WidgetState::Pressed => art.pressed.clone(),
+            WidgetState::Hovered => art.over.clone().unwrap_or_else(|| art.normal.clone()),
+            _ => art.normal.clone(),
+        };
     }
 }
 
@@ -195,6 +203,11 @@ pub(super) struct Frame<'a> {
 }
 
 impl Frame<'_> {
+    /// An install picture, loaded once.
+    fn load(&mut self, path: &str, fo_hook: bool, mask_by: Option<[u8; 3]>) -> Option<Art> {
+        self.art.get(self.vfs, self.images.as_deref_mut(), path, fo_hook, mask_by)
+    }
+
     fn game_text(&self, key: &str, fallback: &str) -> String {
         self.strings.and_then(|s| s.native_text(key)).map_or_else(|| tr(fallback), str::to_owned)
     }
@@ -229,7 +242,9 @@ fn text(f: &Frame, s: impl Into<String>, size: f32, colour: Color, centred: bool
     sprite_text_styled(s, size, colour, if centred { style.centered() } else { style })
 }
 
-pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, classic: &Classic, f: &mut Frame) {
+/// Draws the log; returns how far the current screen's list can scroll and how tall its window is.
+pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, classic: &Classic, f: &mut Frame) -> (i32, i32) {
+    let mut range = (0, 0);
     let l = &*classic.layout;
     let canvas = canvas(classic.profile);
     let metrics = Metrics::of(classic.profile);
@@ -278,7 +293,7 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
                 if let Some((handle, size)) = &frame {
                     s.spawn((image(handle), Pickable::IGNORE, Node { position_type: PositionType::Absolute, width: px(size.x * k), height: px(size.y * k), ..default() }));
                 }
-                screen_body(s, report, dialog, l, screen, k, f);
+                range = screen_body(s, report, dialog, l, screen, k, f, fo);
             });
             for (i, tab) in Tab::ALL.into_iter().enumerate() {
                 let r = l.tab(i);
@@ -294,7 +309,7 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
                 let mut node = w.spawn((at(*r, Vec2::ZERO, k), UiButton, WidgetState::Normal, *action));
                 if let Some((handle, _)) = normal {
                     node.insert(image(handle));
-                    if let Some((down, _)) = pressed { node.insert(PressArt { normal: handle.clone(), pressed: down.clone() }); }
+                    if let Some((down, _)) = pressed { node.insert(PressArt { normal: handle.clone(), over: None, pressed: down.clone() }); }
                 }
                 node.with_children(|b| {
                     b.spawn((Node { width: percent(100), height: percent(100), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, Pickable::IGNORE))
@@ -321,10 +336,12 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
             }
         });
     });
+    range
 }
 
-/// The screen's content inside its dialog rectangle.
-fn screen_body(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l: &LogLayout, screen: usize, k: f32, f: &Frame) {
+/// The screen's content inside its dialog rectangle; the scroll range of its list.
+#[allow(clippy::too_many_arguments)]
+fn screen_body(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l: &LogLayout, screen: usize, k: f32, f: &mut Frame, fo: bool) -> (i32, i32) {
     let size = LINE * k;
     if let Some(table) = l.tables.get(screen) {
         for (i, key) in TABLE_LABELS[screen].iter().enumerate() {
@@ -339,9 +356,12 @@ fn screen_body(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l
                     .with_children(|c| { c.spawn(text(f, cell, size, colour, true)); });
             }
         }
-        return;
+        return (0, 0);
     }
-    // INTERIM (LOG-B, LOG-C): STA64's entry list for the selected player inside the screen.
+    if matches!(dialog.tab, Tab::Battles | Tab::Ships | Tab::Build | Tab::Tally) {
+        return individual::draw(s, report, dialog, l, k, f, fo);
+    }
+    // INTERIM (LOG-C): STA64's entry list for the selected player inside the Timeline's frame.
     let colour = f.colours.owner_colour(dialog.seat).unwrap_or(Color::WHITE);
     s.spawn((Node { position_type: PositionType::Absolute, left: px(LINE * k), top: px(LINE * k), right: px(LINE * k), bottom: px(LINE * k),
         flex_direction: FlexDirection::Column, overflow: Overflow::clip(), ..default() }, Pickable::IGNORE))
@@ -352,4 +372,5 @@ fn screen_body(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l
                 list.spawn(text(f, format!("{label}   {detail}"), size, colour, false));
             }
         });
+    (0, 0)
 }

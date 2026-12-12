@@ -6,7 +6,7 @@ kind = "rect"
 purpose = "Placement of horizontal overlay line number N"
 
 [support]
-status = "parsed"
-note = "Only _0 and _1 are read; drawn by the individual screens (LOG-B, not yet)."
+status = "yes"
+note = "Only _0 and _1 are read; a null rectangle draws nothing. Classic looks only."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

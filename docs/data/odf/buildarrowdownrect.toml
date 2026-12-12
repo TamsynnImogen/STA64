@@ -6,7 +6,7 @@ kind = "rect"
 purpose = "Build tab scrollbar: down arrow area"
 
 [support]
-status = "no"
-note = "Read by the Armada II family's log (Battles, Ships, Build or Tally screen); not drawn yet (LOG-B)."
+status = "yes"
+note = "Scroll bar arrow button of this screen; one line per press. Classic looks only."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

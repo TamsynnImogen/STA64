@@ -6,7 +6,7 @@ kind = "rect"
 purpose = "Build tab: class column header area"
 
 [support]
-status = "no"
-note = "Read by the Armada II family's log (Battles, Ships, Build or Tally screen); not drawn yet (LOG-B)."
+status = "yes"
+note = "Column x and width of this screen's header and rows (and the header label's rectangle). Classic looks only."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
