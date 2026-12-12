@@ -1,4 +1,4 @@
-# PR #0: Panel buttons draw their normal state tinted by colorNormal
+# PR #1874: Panel buttons draw their normal state tinted by colorNormal
 
 Evidence grade for rows 1 and 2: measured (bench), stock Armada II. Row 3: not measured (INTERIM).
 
