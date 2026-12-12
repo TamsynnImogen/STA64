@@ -1,4 +1,4 @@
-# PR #0: Leg steering goes round a rotated station's box, not its bounding circle
+# PR #1869: Leg steering goes round a rotated station's box, not its bounding circle
 
 Evidence grade: not measured (STA64's own steering rule; the original engines' steering round rotated station boxes is not established). The failing case was reproduced from a playtest capture on a rotation-enabled profile.
 
