@@ -7,7 +7,7 @@
 
 ## Follow-ups
 
-- [ ] Briefing and objectives panel: Roots' own font rule (#1825) sets the briefing body and the objective lines' size there.
+- [x] Briefing and objectives panel: Roots' own font rule (#1825) sets the briefing body and the objective lines' size there (done in the Roots font rule PR).
 - [ ] Briefing and objectives panel: art past the sheet's canvas is cut at the canvas's edge (interim until a frame of the original shows what it does). On Roots' and Fleet Operations 4.0's 4:3 and 5:4 sheets this also cuts the right end of every briefing and objective line and most of the OK button, its label included (Enter still closes the panel); if the original shows the whole panel there, fit the group to the canvas instead.
 - [ ] Briefing and objectives panel: text longer than its rectangle is clipped at the OK button's top (STA64's interim rule; the original's font routine at the rectangle's bottom is not measured).
 - [ ] Briefing and objectives panel: in single player the original pauses the game while the panel shows (all Armada II family profiles).

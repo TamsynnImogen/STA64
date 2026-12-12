@@ -9,6 +9,7 @@ sources:
   - crates/sta64/src/ui/hud/stock/layout.rs
   - crates/sta64/src/ui/gui_sprites.rs
   - crates/sta64/src/ui/sprite_font.rs
+  - crates/sta64/src/ui/stock_font.rs
   - crates/sta64/src/ui/cursor.rs
   - crates/sta64/src/ui/hud/stock/commands.rs
   - crates/sta64/src/ui/hud/button_border.rs
@@ -373,6 +374,16 @@ themselves and differs per mod. Text is Windows-1252 and the pen advances by
 the strip width, plus one texel for the older single-reference form. Both forms
 are detected by content. Where the mod has no font, STA64's own baked font is
 the fallback.
+
+**Size, scale and sampling.** The original engines choose a font file per text
+role from the screen width, and each family has its own rule. Stock Armada II
+names a role set of font files per size and draws each at a scale that depends
+on its size; STA64 follows that rule. Roots replaces it: its default text is
+set smaller, there is an extra smaller role with a font set of its own, each
+glyph texel covers exactly one screen pixel, and the choice between smooth and
+pixel-exact sampling is the opposite of Armada II's. STA64 applies the Roots
+rule to Roots installs only. Fleet Operations 3.x and 4.0 keep their present
+behaviour until their own rule is measured.
 
 **TrueType and OpenType.** A mod cannot supply a TTF or OTF font today. ADR 0007
 plans a STA64-only key that names a font file, baked on the player's machine,
