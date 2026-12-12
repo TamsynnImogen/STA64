@@ -1888,7 +1888,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         legacy_fire_arcs: _, // The owning unit's hardpoint digest records the effective gate.
         key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
         duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
-        disable_weapons: _, decloak_on_hit: _, initial_shot_delay_modifier: _, a1_utritium_scale: _,
+        disable_weapons: _, decloak_on_hit: _, cloak_when_built: _, initial_shot_delay_modifier: _, a1_utritium_scale: _,
         ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, ordnance_defence_targets: _, cannon_cycle: _, cannon_targets: _, a1_area_cannon: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, fleet_cloak: _, fleet_cloak_reveal: _, preserve_status: _, activate_on_team_change: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, features: _, raw: _,
     } = w;
     // `base` (CON-54): only the keys a sim rule reads are digested, and only for a
@@ -1928,6 +1928,10 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         )))
         .raw("replace", &w.replace.as_ref().map_or_else(|| "-".into(), replace_text))
         .raw("features", &features_text(db.weapon_features(w), db.profile, era, Some(&w.raw)));
+    // #1739: only when set, so content without the key keeps its digest.
+    if w.cloak_when_built {
+        c.flag("cloak_when_built", true);
+    }
     // SIM-29, SIM-39: only when set, so content without the keys keeps its digest.
     if w.activate_on_team_change {
         c.flag("activate_on_team_change", true);

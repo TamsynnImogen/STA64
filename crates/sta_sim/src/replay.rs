@@ -107,8 +107,12 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// Format 34 builds a replacement (weapon swap, rank promotion) with its owner's shield-capacity
 /// upgrade in the new maximum before current shields carry over as a fraction: the content digest
 /// does not record this, so earlier formats are refused, not replayed into a desync.
+/// Format 35 (#1739) raises a human craft's alert from red to yellow when it engages a stock
+/// cloaking device in Armada II and the stock devices of Fo3 and FleetOps4, and has a Roots craft
+/// built with a stock cloaking device whose `stepSize` is zero engage its cloak: neither moves the
+/// content digest, so format 34 is refused, not replayed into a desync.
 /// Earlier parity formats still decode and retain their recorded digest checks.
-pub const FORMAT_VERSION: u16 = 34;
+pub const FORMAT_VERSION: u16 = 35;
 const PRE_FAIR_MINING_FORMAT: u16 = 21;
 pub(crate) const PRE_A1_SCOUT_FORMAT: u16 = 20;
 const PRE_A1_DIPLOMACY_FORMAT: u16 = 19;
@@ -1083,8 +1087,8 @@ mod tests {
         // Recordings from before the FO hook keys (#1780), the FO hook rules applied under Fo3 and Fo4
         // the mining rules of format 30, the map-object rules of format 31 and the upgrade-pod and
         // repair-yard rules of format 32, the station-box steering of format 33 and the replacement
-        // shield transfer of format 34 are refused.
-        for found in 25..=33u16 {
+        // shield transfer of format 34 and the cloak alert and Roots spawn of format 35 are refused.
+        for found in 25..=34u16 {
             bytes[4] = found as u8;
             assert_eq!(Replay::decode(&bytes).unwrap_err(), ReplayError::FormatVersion { found });
         }

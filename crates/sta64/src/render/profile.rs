@@ -125,6 +125,10 @@ pub enum Effect {
     /// without a stock version keeps its Refit-derived drawing in both looks. Also the Armada I transporter
     /// effect (#1551, `fx/stock_transport.rs`), which the Refit look does not draw.
     SpecialWeapons,
+    /// What a craft's hull shows while its cloak engages, holds and disengages (#1739, `fx/stock_cloak.rs`). Finer than
+    /// [`Effect::Specials`], which is never registered as stock: under Stock the hull's opacity follows the sim's cloak
+    /// ramp over the device's `effectTimer` and the Refit bands and green front are not drawn.
+    Cloak,
 }
 
 /// What stays in the repository under Refit: each effect, its package, and the
@@ -155,6 +159,8 @@ pub const REFIT_EFFECTS: &[(Effect, &str, &[&str])] = &[
     (Effect::HullPieces, "RND-10", &[]),
     // The Refit look of an Armada I special weapon is `Effect::Weapons`' quads (`fx/quad.wesl`); `SpecialWeapons` adds the stock one.
     (Effect::SpecialWeapons, "RND-09", &[]),
+    // The Refit look of a cloak is `Effect::Specials`' fixed ramp and bands; `Cloak` adds the stock ramp.
+    (Effect::Cloak, "RND-11", &[]),
 ];
 
 /// Original, profile-independent presentation shaders. These are available

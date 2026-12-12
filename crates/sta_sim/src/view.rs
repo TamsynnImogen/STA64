@@ -105,6 +105,10 @@ pub struct WorldView {
     /// record and the craft's speed; no state of its own.
     #[serde(default)]
     pub warp_rows: Vec<WarpRow>,
+    /// Every craft whose cloak is not off, ascending entity id: the renderer's ramp over the
+    /// device's `effectTimer`. Presentation only.
+    #[serde(default)]
+    pub cloak_rows: Vec<CloakRow>,
     /// Beams in flight under `beam_damage_at_end` (#1068): fired, their damage not yet applied, sorted by
     /// shooter, weapon, target and end tick. Empty when the switch is off. Derived from the weapons state.
     #[serde(default)]
@@ -271,6 +275,24 @@ impl WorldView {
     }
 }
 
+/// Where a craft is in its cloak.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CloakPhase {
+    Engaging,
+    Cloaked,
+    Disengaging,
+}
+
+/// One craft's cloak for the renderer: the phase and, while engaging or disengaging, the ticks
+/// left of the `total` the transition takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CloakRow {
+    pub id: EntityId,
+    pub phase: CloakPhase,
+    pub left: Tick,
+    pub total: Tick,
+}
+
 /// Where a craft is in its warp (SIM-36).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WarpPhase {
@@ -334,6 +356,11 @@ impl WorldView {
     /// The flown shot `id`, if the sim still holds it (it has not hit, expired or been shot down).
     pub fn shot_row(&self, id: u32) -> Option<&ShotRow> {
         self.shot_rows.binary_search_by_key(&id, |row| row.id).ok().map(|i| &self.shot_rows[i])
+    }
+
+    /// The craft's cloak row, if its cloak is not off.
+    pub fn cloak_of(&self, id: EntityId) -> Option<&CloakRow> {
+        self.cloak_rows.binary_search_by_key(&id, |row| row.id).ok().map(|i| &self.cloak_rows[i])
     }
 
     /// The craft's warp row, if it is in warp or dropping out.

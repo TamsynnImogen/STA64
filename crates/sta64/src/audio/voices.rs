@@ -17,6 +17,8 @@
 //! - Timing is the events table's: `TriggerInterval`, `Voice` and `SoundPriority` act in
 //!   [`super::EventGate`] for every line on [`Bus::Voice`], not here.
 //!
+//! - A [`SimEvent::CloakStarted`] on one of the local player's craft says its `eventCloakEngage` or
+//!   `eventCloakDisengage` (#1739).
 //! - A [`SimEvent::Hit`] on one of the local player's units by another player plays
 //!   [`VoiceNames::base_under_attack`] for a facility and [`VoiceNames::fleet_engaged`]
 //!   for a ship (both stock advisor events), as often as their `TriggerInterval` allows.
@@ -114,8 +116,8 @@ pub fn topic_for_order(profile: Profile, kind: OrderKind, who: Speaker) -> Optio
         OrderKind::Alert(AlertState::Green) => Line::Topic(VoiceTopic::GreenAlert),
         OrderKind::Decommission => Line::Computer(if who.station { STATION_DECOMMISSION } else { SHIP_DECOMMISSION }),
         OrderKind::Recrew => Line::Computer(STATION_RECREWING),
-        // TODO: the engines say eventCloakEngage/Disengage when the cloak's state changes, not
-        // on the order.
+        // The engines say eventCloakEngage/Disengage when the cloak's state changes, not on the
+        // order (see `SimEvent::CloakStarted` in `run_voices`).
         _ => return None,
     })
 }
@@ -328,9 +330,12 @@ fn run_voices(
     let has_shipyard = || view.units.iter().any(|u| u.owner == me && db.unit(u.def).is_some_and(|d| d.class.0 == "shipyard"));
     // Fights first, so a select in the same frame already knows the unit was in combat.
     let mut hits = Vec::new();
+    let mut cloaks = Vec::new();
     for SimMsg(ev) in sim.read() {
-        if let SimEvent::Hit { target, by, .. } = ev {
-            hits.push((*target, *by));
+        match ev {
+            SimEvent::Hit { target, by, .. } => hits.push((*target, *by)),
+            SimEvent::CloakStarted { id, on, .. } => cloaks.push((*id, *on)),
+            _ => {}
         }
     }
     for &(target, by) in &hits {
@@ -371,6 +376,15 @@ fn run_voices(
             (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
         });
         speak(st, id, line, dist_sq);
+    }
+    // A cloak's state change: the craft says `eventCloakEngage` when an engage is accepted and
+    // `eventCloakDisengage` when a disengage starts (read from the executable, static; gated on
+    // the craft flag, and stations are craft objects, so a station with the key speaks too). Said for
+    // the local player's own units, once per change.
+    for (id, on) in cloaks {
+        if mine(id) {
+            speak(st, id, Line::Topic(if on { VoiceTopic::CloakEngage } else { VoiceTopic::CloakDisengage }), None);
+        }
     }
     for (target, by) in hits {
         let owner_of = |id: &EntityId| view.unit(*id).or_else(|| link.prev().unit(*id)).map(|u| u.owner);
@@ -424,7 +438,7 @@ mod tests {
     }
 
     fn db(profile: Profile) -> ContentDb {
-        let mut cruiser = voiced("cruiser", &[(VoiceTopic::Select, "CruiserSelect"), (VoiceTopic::Move, "CruiserMove"), (VoiceTopic::Acknowledge, "CruiserAck")]);
+        let mut cruiser = voiced("cruiser", &[(VoiceTopic::Select, "CruiserSelect"), (VoiceTopic::Move, "CruiserMove"), (VoiceTopic::Acknowledge, "CruiserAck"), (VoiceTopic::CloakEngage, "CruiserCloak"), (VoiceTopic::CloakDisengage, "CruiserUncloak")]);
         cruiser.race = "federation".into();
         cruiser.movement = sta_content::MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
         let mut warbird = voiced("warbird", &[(VoiceTopic::Select, "WarbirdSelect"), (VoiceTopic::Move, "WarbirdMove"), (VoiceTopic::Attack, "WarbirdAttack")]);
@@ -434,6 +448,7 @@ mod tests {
         mute.movement = cruiser.movement;
         let mut base = UnitDef::new("base", "starbase");
         base.race = "federation".into();
+        base.sounds.voice.set(VoiceTopic::CloakEngage, Some("BaseCloak".into()));
         // A shared helper unit of another race, as Roots' start loadouts open with.
         let mut pod = UnitDef::new("pod", "starbase");
         pod.race = "borg".into();
@@ -747,6 +762,45 @@ mod tests {
         }
         // Each alert once: the second waits for the first (priority 1), the repeat is inside its interval.
         assert_eq!(all, ["BaseUnderAttack", "EnemyEngaged"]);
+    }
+
+    #[test]
+    fn a_cloak_state_change_says_the_craft_line_once_for_the_local_players_craft_only() {
+        for profile in ALL_PROFILES {
+            let mut r = rig_as(r#"{ units: [
+                { id: 1, def: "cruiser", owner: 0, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
+                { id: 3, def: "mute", owner: 0, rails: [{ at: 0, pos: { x: 20, y: 0, z: 0 } }] },
+                { id: 4, def: "base", owner: 0, rails: [{ at: 0, pos: { x: 30, y: 0, z: 0 } }] },
+                { id: 9, def: "warbird", owner: 1, rails: [{ at: 0, pos: { x: 500, y: 0, z: 0 } }] },
+              ], events: [
+                { at: 20, event: { CloakStarted: { id: 1, on: true, weapon: 0, ticks: 30 } } },
+                { at: 21, event: { CloakStarted: { id: 9, on: true, weapon: 0, ticks: 30 } } },
+                { at: 23, event: { CloakStarted: { id: 3, on: true, weapon: 0, ticks: 30 } } },
+                { at: 50, event: { CloakChanged: { id: 1, on: true } } },
+                { at: 80, event: { CloakStarted: { id: 1, on: false, weapon: 0, ticks: 30 } } },
+              ] }"#, profile);
+            let mut all = Vec::new();
+            for _ in 0..60 {
+                all.extend(r.frame());
+            }
+            // The enemy and a craft without the key say nothing; the completion says nothing.
+            assert_eq!(all, ["CruiserCloak", "CruiserUncloak"], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn a_station_with_the_cloak_key_speaks_too() {
+        let mut r = rig(r#"{ units: [
+            { id: 4, def: "base", owner: 0, rails: [{ at: 0, pos: { x: 30, y: 0, z: 0 } }] },
+          ], events: [
+            { at: 20, event: { CloakStarted: { id: 4, on: true, weapon: 0, ticks: 30 } } },
+            { at: 50, event: { CloakStarted: { id: 4, on: false, weapon: 0, ticks: 30 } } },
+          ] }"#);
+        let mut all = Vec::new();
+        for _ in 0..40 {
+            all.extend(r.frame());
+        }
+        assert_eq!(all, ["BaseCloak"], "the engage line only: the station names no disengage line");
     }
 
     #[test]

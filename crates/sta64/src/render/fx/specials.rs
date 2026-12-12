@@ -47,6 +47,7 @@ use crate::render::model_scene::{self, PartCache, SpawnCtx};
 use crate::render::sprites;
 use crate::render::sprites::SpriteTables;
 use crate::render::textures::{Loader, TextureCache};
+use crate::render::profile::{Effect, ProfileEffects};
 use crate::render::units::{Cloaked, SelectRadius, TeamColour, to_bevy};
 use crate::sim_link::{ContentRes, SimEntities, SimEntity, SimLink, SimMsg};
 use crate::viewer::Mounted;
@@ -207,6 +208,8 @@ pub struct SpecialsFxPlugin;
 impl Plugin for SpecialsFxPlugin {
     fn build(&self, app: &mut App) {
         super::warp_flash::register(app);
+        app.init_resource::<ProfileEffects>();
+        app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::Cloak);
         app.init_resource::<Construction>()
             .init_resource::<ConstructionBays>()
             .init_resource::<crate::render::construction::ConstructionWork>()
@@ -214,7 +217,8 @@ impl Plugin for SpecialsFxPlugin {
                 Update,
                 (
                     read_events,
-                    fade_units,
+                    fade_units.run_if(super::stock_cloak::is_refit),
+                    super::stock_cloak::fade_units.run_if(super::stock_cloak::is_stock),
                     sync_construction,
                     update_fx,
                     attach_visuals,
@@ -353,7 +357,9 @@ fn read_events(
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
     mut cons: ResMut<Construction>,
+    (profile, effects): (Option<Res<crate::render::profile::RenderProfile>>, Option<Res<ProfileEffects>>),
 ) {
+    let stock_cloak = super::stock_cloak::stock_cloak(profile.as_deref(), effects.as_deref());
     let mut immediately_started = None;
     let uses_wormhole = |builder| {
         let Some(db) = content.as_deref() else { return false };
@@ -412,6 +418,10 @@ fn read_events(
             }
             SimEvent::CloakChanged { id, .. } => {
                 immediately_started = None;
+                // The stock look has no bands or front: its opacity ramp is `stock_cloak`'s.
+                if stock_cloak {
+                    continue;
+                }
                 if let Some(at) = point(&link, *id, clock.alpha()) {
                     cmds.spawn(fx(
                         SpecialKind::Shimmer,
