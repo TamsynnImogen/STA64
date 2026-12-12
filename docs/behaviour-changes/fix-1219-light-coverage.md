@@ -1,4 +1,4 @@
-# PR #TBD: Recognise hidden light markers in coverage reports
+# PR #1856: Recognise hidden light markers in coverage reports
 
 Evidence grade: STA64 source and synthetic fixture. No legacy runtime claim.
 
