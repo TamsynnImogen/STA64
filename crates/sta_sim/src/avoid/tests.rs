@@ -498,3 +498,61 @@ fn a_move_through_a_planet_never_enters_it_at_impulse_and_warp() {
         assert!(closest >= 300.0 + 75.0 - TOLERANCE, "came within {closest} (warp: {warp})");
     }
 }
+
+// With station rotation on, a station is a box obstacle (#1655). Leg steering
+// used to go round the box's bounding circle: two long boxes with a wide gap
+// but overlapping circles trapped a craft between them in an endless loop
+// (#1865). Invented layout: two 1200 x 120 boxes, 480 apart.
+
+fn box_content() -> Arc<ContentDb> {
+    let base = content_with(|u| {
+        if u.odf == "fx_station" {
+            u.scale = Fixed::ONE;
+            u.repair_bounds = Some(sta_content::repair_geometry::RepairBounds {
+                min: Vec3::from_f32([-600.0, -50.0, -60.0]),
+                max: Vec3::from_f32([600.0, 50.0, 60.0]),
+            });
+        }
+    });
+    Arc::new(base.as_ref().clone().with_rules(base.rules().clone().with_a2fo_station_rotation(true)))
+}
+
+fn box_pair() -> Sim {
+    let mut sim = sim_with(Vec::new(), box_content());
+    put(&mut sim, "fx_station", 1, v(0, -300));
+    put(&mut sim, "fx_station", 1, v(0, 300));
+    sim
+}
+
+#[test]
+fn a_ship_between_two_station_boxes_with_overlapping_circles_crosses_the_gap() {
+    let mut sim = box_pair();
+    let boxes: Vec<_> = sim.obstacles().into_iter().map(|o| o.solid).collect();
+    assert!(boxes.iter().all(|s| matches!(s, crate::spatial::Solid::Box { .. })));
+    let ship = put(&mut sim, "fx_cruiser", 1, v(-500, 0));
+    go(&mut sim, 1, &[ship], v(900, 0));
+    for _ in 0..600 {
+        sim.step(&[]);
+    }
+    let at = sim.unit(ship).unwrap().pos;
+    assert!(gap(at, v(900, 0)) < 10.0, "ended at {at:?}");
+}
+
+#[test]
+fn a_leg_that_truly_crosses_a_station_box_goes_round_it() {
+    let mut sim = box_pair();
+    let ship = put(&mut sim, "fx_cruiser", 1, v(0, -1000));
+    go(&mut sim, 1, &[ship], v(0, 1000));
+    for _ in 0..2400 {
+        sim.step(&[]);
+        let p = sim.unit(ship).unwrap().pos;
+        for zc in [-300, 300] {
+            let inside = p.x.abs() < Fixed::from_int(600 + 75 - 15) && (p.z - Fixed::from_int(zc)).abs() < Fixed::from_int(60 + 75 - 15);
+            assert!(!inside, "inside a box at {p:?}");
+        }
+    }
+    let at = sim.unit(ship).unwrap().pos;
+    // It may still be circling its goal at minimum speed after the long curve
+    // (arrival kinematics, not steering); it is past the boxes either way.
+    assert!(gap(at, v(0, 1000)) < 120.0, "ended at {at:?}");
+}
