@@ -1,4 +1,4 @@
-# PR #TBD: Admiral's Log timeline graph in the classic looks
+# PR #1877: Admiral's Log timeline graph in the classic looks
 
 Evidence grade: read from the executable, static (rows marked N are STA64's own interim rules, not measured). Native and the Remaster look keep the themed dialog; Armada I has no log.
 
