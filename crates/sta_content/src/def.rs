@@ -929,7 +929,7 @@ pub struct UnitDef {
     /// The ODF says `miner = 0`: not a miner even if class `freighter` (the Data
     /// Miner of stock Armada II).
     pub miner_off: bool,
-    /// Hold size (`maxdilithium`); zero: not set, the consumer's default.
+    /// Scalar hold size. Zero requests the consumer default only when `holds` is absent.
     pub max_dilithium: Fixed,
     /// Authored hold limits on Armada II freighters, including Fleet Operations' tritanium.
     pub max_latinum: Option<Fixed>,
@@ -938,8 +938,8 @@ pub struct UnitDef {
     pub max_biomatter: Option<Fixed>,
     /// Armada II family miners: the hold for each slot as the engine reads it, `max<slot>`
     /// (parent's value, root 0). Zero or absent means the freighter cannot carry that resource
-    /// (read from the executable, static). `None` (Armada I, Native, not a miner): the hold is
-    /// `max_dilithium` with STA64's default, and the other slots fall back to it.
+    /// (read from the executable, static). Armada I also uses all-zero slots for an empty
+    /// `maxScrap` hold. Without slot limits the scalar capacity and its fallback apply.
     pub holds: Option<[Fixed; crate::resources::SLOTS]>,
     /// Units mined per second (`miningRate`); zero: not set.
     pub mining_rate: Fixed,
@@ -1210,7 +1210,7 @@ impl UnitDef {
     }
 
     /// Whether this miner can collect resource `slot`: its `resourcesCanHandle` names it (where
-    /// read) and, in the Armada II family, its hold for that slot is above zero.
+    /// read) and, where slot limits apply, its hold for that slot is above zero.
     pub fn can_mine_resource(&self, slot: usize) -> bool {
         self.mines() && self.mining_resources.is_none_or(|mask| {
             mask.get(slot).copied().unwrap_or(false)

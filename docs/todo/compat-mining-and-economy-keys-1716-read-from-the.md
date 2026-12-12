@@ -8,4 +8,4 @@
 - [ ] `[FO]` Destroyed-unit cost scaling: the hooks scale the resource part by the unit cost modifier and, for a computer player, by its difficulty handicap and the cost slider; STA64 applies neither (nor to build costs). Interim (not measured): a scripted removal charges nothing. Bench: whether a capture, a decommission or a scripted removal pays the cost.
 - [ ] `[A2]` Latinum freighter. Bench: speed at a full latinum hold, no warp while laden, and the explosion size against the load.
 - [ ] `[FO]` Roots back-to-work marker. Bench: a human player's stopped marked freighter goes back to mining at once.
-- [ ] `[A1]` A freighter whose `maxScrap` is zero takes STA64's fixed hold fallback, not an empty hold.
+- [x] `[A1]` A zero `maxScrap` gives a freighter an empty hold (#1731).

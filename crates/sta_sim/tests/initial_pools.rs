@@ -130,6 +130,71 @@ fn loaded_starting_values_reach_map_script_view_and_save_without_refilling() {
 }
 
 #[test]
+fn armada_one_empty_scrap_hold_rejects_mining_even_after_restore() {
+    let load = |body: &str| {
+        let (db, _) = sta_content::odf::load_with(
+            Profile::Sta1Classic,
+            &Overrides::default(),
+            &["carrier".into(), "source".into()],
+            &mut |file, _| match file {
+                "carrier.odf" => Some(format!("classLabel = freighter\nmaxHealth = 79\n{body}")),
+                "source.odf" => Some("classLabel = scrap\nresource = dilithium\n".into()),
+                _ => None,
+            },
+        )
+        .unwrap();
+        Arc::new(db)
+    };
+    let empty = load("maxScrap = 0\n");
+    let default = load("");
+    assert_ne!(empty.digest(), default.digest());
+    for (db, denied) in [
+        (empty, true),
+        (default, false),
+        (load("maxScrap = 17\n"), false),
+    ] {
+        let game = setup(db.clone(), vec![object("carrier")]);
+        let mut sim = Sim::from_setup(&game);
+        let ship = sim.view().units[0].id;
+        let node = sim
+            .spawn_def(
+                db.key("source").unwrap(),
+                sta_sim::world::NEUTRAL,
+                Vec3 {
+                    x: n(83),
+                    ..Vec3::ZERO
+                },
+                HEADING,
+            )
+            .unwrap();
+        let capacity = db.unit(db.key("carrier").unwrap()).unwrap().max_dilithium;
+        assert_eq!(capacity == Fixed::ZERO, denied);
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        for world in [&mut sim, &mut restored] {
+            assert_eq!(
+                world.view().mission_cargo.hold(ship).unwrap().capacity,
+                capacity
+            );
+            let out = world.step(&[Command {
+                player: PlayerId(0),
+                seq: 1,
+                kind: CommandKind::Order(Order::Mine {
+                    units: vec![ship],
+                    node,
+                }),
+            }]);
+            let rejected = out
+                .events
+                .iter()
+                .any(|ev| matches!(ev, SimEvent::Rejected { .. }));
+            assert_eq!(rejected, denied, "{:?}", out.events);
+        }
+        assert_eq!(restored.digest(), sim.digest());
+        assert_eq!(restored.snapshot(), sim.snapshot());
+    }
+}
+
+#[test]
 fn completed_yard_production_uses_authored_starting_pools() {
     let fake = sta_content::fake::db();
     let mut builder = ContentDb::builder()
