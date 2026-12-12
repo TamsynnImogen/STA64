@@ -282,7 +282,8 @@ while its button shows active gives the command as "off" and stops what it
 started, with no target. The transport button shows active while any selected
 unit that takes the command is transporting, and the recrew button while every
 station it acts on recrews; STA64 knows the "off" order of these two commands
-only, so on any other command the key changes nothing yet.
+only, so on any other command `isToggle` changes nothing yet and the press
+works as it would without the key.
 
 The command list's `commandHotkeys` key gives the palette's command keys: a
 list of string pairs, each an input action label followed by a command ODF
