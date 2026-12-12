@@ -230,9 +230,9 @@ mod tests {
     #[test]
     fn only_the_handbooks_installed_dependencies_are_excluded() {
         let root = std::env::temp_dir().join(format!("sta_testkit_handbook_{}", std::process::id()));
-        let handbook = root.join("docs/handbook");
+        let handbook = root.join("docs").join("handbook");
         let modules = handbook.join("node_modules");
-        let source = handbook.join("src/node_modules");
+        let source = handbook.join("src").join("node_modules");
         let path = format!("/{}/fixture/sample", "home");
         for dir in [&modules, &source] {
             std::fs::create_dir_all(dir).unwrap();
