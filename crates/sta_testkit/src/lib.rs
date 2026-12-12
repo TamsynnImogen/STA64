@@ -206,6 +206,11 @@ mod tests {
             let path = e.path();
             let name = e.file_name().to_string_lossy().into_owned();
             if path.is_dir() {
+                // npm installs third-party sources under this ignored directory.
+                // Continue checking handbook sources, scripts and the lockfile.
+                if path.ends_with("docs/handbook/node_modules") {
+                    continue;
+                }
                 if !matches!(name.as_str(), "target" | ".git" | "__pycache__" | "vendor") {
                     scan(&path, found);
                 }
@@ -220,6 +225,23 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn only_the_handbooks_installed_dependencies_are_excluded() {
+        let root = std::env::temp_dir().join(format!("sta_testkit_handbook_{}", std::process::id()));
+        let handbook = root.join("docs/handbook");
+        let modules = handbook.join("node_modules");
+        let source = handbook.join("src/node_modules");
+        let path = format!("/{}/fixture/sample", "home");
+        for dir in [&modules, &source] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("example.md"), &path).unwrap();
+        }
+        let mut found = Vec::new();
+        scan(&root, &mut found);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(found, [format!("{}:1", source.join("example.md").display())]);
     }
 
     /// No home directory of a person, and no games folder of one machine, appears under `crates/`, `tools/` or `docs/`
