@@ -14,4 +14,5 @@
 - [ ] Nebula light (render): colour from the `*_glow` keys with the engines' falloff defaults and the `*_glow_range` pulse, in place of STA64's own colour, reach and intensity (#1785).
 - [ ] Armada I planet `crewModifier` (`economy/crew.rs`, #1785, with #1756).
 - [ ] `maxCrewGain` scope and default (#1785): only starbases (with their own default when absent) and planets add crew capacity; Armada I reads none. Waits for #1798 (same lines of `unit.rs`).
-- [ ] The rest of #1785: nebula `damageVariance` and the square flux area, the quantum singularity search, `targetEnemyPlanets` on player orders, Roots latinum `lifeTimer`, `stock_a2_wormholes` in the FO profiles, the `planet` flag (#883), the Armada I must-stops and the missing-key defaults listed there.
+- [x] Nebula `damageVariance`, the square flux area, the quantum singularity search and Roots latinum `lifeTimer` (see `docs/todo/map-objects-visible.md`).
+- [ ] The rest of #1785: `targetEnemyPlanets` on player orders, `stock_a2_wormholes` in the FO profiles, the `planet` flag (#883), the Armada I must-stops and the missing-key defaults listed there.

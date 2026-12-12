@@ -93,8 +93,12 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// factor, keeps one pool per resource on a node, and lets a freighter carry only the resources
 /// it has a hold for: the content digest does not record these rules, so earlier formats are
 /// refused, not replayed into a desync.
+/// Format 31 varies nebula damage by `damageVariance`, hits the nebula flux's
+/// square box once per nebula kind, searches for a quantum singularity's exit as the original
+/// does and lets Roots latinum objects expire: only the variance moves the content digest, so
+/// earlier formats are refused, not replayed into a desync.
 /// Earlier parity formats still decode and retain their recorded digest checks.
-pub const FORMAT_VERSION: u16 = 30;
+pub const FORMAT_VERSION: u16 = 31;
 const PRE_FAIR_MINING_FORMAT: u16 = 21;
 pub(crate) const PRE_A1_SCOUT_FORMAT: u16 = 20;
 const PRE_A1_DIPLOMACY_FORMAT: u16 = 19;

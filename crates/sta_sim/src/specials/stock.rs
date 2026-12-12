@@ -828,37 +828,57 @@ impl Sim {
         true
     }
 
-    fn singularity_exit(
-        &self,
+    /// Where a quantum singularity opens (read from the executable, static; Armada II family,
+    /// Roots' search unchanged): rings round the caster from `min` plus a uniform part of half
+    /// `step`, out while the radius stays below `max`, `step` apart; on each ring `sectors`
+    /// even steps of a full turn from a random start angle, both ends included (one try more than
+    /// the whole part of `sectors`, one for `sectors` below 1), at the caster's height. The first point at least
+    /// [`SINGULARITY_MAP_MARGIN`] inside the map and clear of other bodies is taken.
+    /// **Interim:** the clearance is STA64's (body radius + 30), not the gate class's own
+    /// placement test; a `step` of 0 or less tries one ring where the original never ends, and
+    /// rings and tries are capped.
+    pub(in crate::specials) fn singularity_exit(
+        &mut self,
         caster: &Entity,
         min: Fixed,
         max: Fixed,
         step: Fixed,
-        sectors: u8,
+        sectors: Fixed,
     ) -> Option<Vec3> {
-        let mut radius = min;
-        let angle = Fixed::from_bits(26_986_075_409) / Fixed::from_int(i32::from(sectors));
-        for _ in 0..128 {
-            if radius > max {
-                break;
-            }
-            let mut dir = caster.heading;
-            for _ in 0..sectors {
+        const MAX_RINGS: u32 = 128;
+        const MAX_TRIES: i64 = 360;
+        let tau = Fixed::from_bits(26_986_075_409);
+        let unit = |r: u64| Fixed::from_bits((r % (1 << 32)) as i64);
+        let mut radius = min + step / Fixed::from_int(2) * unit(self.rng.next_u64());
+        let start = tau * unit(self.rng.next_u64());
+        let (tries, turn) = if sectors >= Fixed::ONE {
+            (sectors.to_bits().div_euclid(1 << 32).min(MAX_TRIES) + 1, tau / sectors)
+        } else {
+            (1, Fixed::ZERO)
+        };
+        let margin = Fixed::from_int(SINGULARITY_MAP_MARGIN);
+        let mut rings = 0;
+        while radius < max && rings < MAX_RINGS {
+            for k in 0..tries {
+                let dir = crate::kinematics::rotate_by((Fixed::ONE, Fixed::ZERO), start + turn * Fixed::from_int(k as i32));
                 let point = Vec3 {
                     x: caster.pos.x + dir.0 * radius,
                     z: caster.pos.z + dir.1 * radius,
                     ..caster.pos
                 };
                 if self.bounds.is_none_or(|(lo, hi)| {
-                    point.x >= lo.x && point.x <= hi.x && point.z >= lo.z && point.z <= hi.z
+                    point.x >= lo.x + margin && point.x <= hi.x - margin && point.z >= lo.z + margin && point.z <= hi.z - margin
                 }) && self.units.iter().all(|u| {
                     !a1::in_range(point, u.pos, self.body_radius(u.def) + Fixed::from_int(30))
                 }) {
                     return Some(point);
                 }
-                dir = crate::kinematics::rotate_by(dir, angle);
+            }
+            if step <= Fixed::ZERO {
+                break;
             }
             radius = radius + step;
+            rings += 1;
         }
         None
     }
@@ -935,7 +955,7 @@ impl Sim {
                     self.specials.a2.shots.push(shot);
                 } else {
                     let inside = self.nebula_contents();
-                    self.stock_area_damage(shot, radius, damage, |u| inside.contains(u.id));
+                    self.nebula_flux_hits(shot, radius, damage, &inside);
                 }
             }
             StockSpecial::FluxWave {
@@ -1010,6 +1030,38 @@ impl Sim {
                     at: u.pos,
                 }),
         );
+    }
+
+    /// The nebula flux's one blast (read from the executable, static; Armada II family): every
+    /// live craft or station in the square box of +-`range` around the hit point (X and Z, no
+    /// circle) takes one hit of `damage` for each kind of nebula it is in, none outside a nebula.
+    fn nebula_flux_hits(&mut self, shot: Shot, range: Fixed, damage: Fixed, inside: &crate::nebula::Inside) {
+        if range <= Fixed::ZERO || damage <= Fixed::ZERO {
+            return;
+        }
+        let hits: Vec<_> = self
+            .units
+            .iter()
+            .filter(|u| {
+                matches!(u.kind, EntityKind::Craft | EntityKind::Station)
+                    && u.hull[0] > Fixed::ZERO
+                    && (u.pos.x - shot.at.x).abs() <= range
+                    && (u.pos.z - shot.at.z).abs() <= range
+            })
+            .flat_map(|u| {
+                let hit = crate::event::SimEvent::Hit {
+                    target: u.id,
+                    by: shot.source,
+                    weapon: shot.weapon,
+                    facing: crate::combat::weapons::facing(u.heading, u.pos, shot.at),
+                    shield: Fixed::ZERO,
+                    hull: damage,
+                    at: u.pos,
+                };
+                std::iter::repeat_n(hit, inside.kinds(u.id))
+            })
+            .collect();
+        self.events.extend(hits);
     }
 
     pub(super) fn mine_target(
@@ -1339,3 +1391,6 @@ fn point_travel(from: Vec3, to: Vec3, speed: Fixed) -> Tick {
     (u128::from(distance.to_bits().max(0) as u64) * u128::from(TICK_HZ))
         .div_ceil(u128::from(speed.to_bits() as u64)) as Tick
 }
+
+/// How far inside the map a quantum singularity must open (read from the executable, static).
+const SINGULARITY_MAP_MARGIN: i32 = 100;

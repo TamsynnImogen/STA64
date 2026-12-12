@@ -8,7 +8,9 @@
 //! replacement is read from the original hook (static, not measured in game):
 //!
 //! - **Expiry.** A hidden object with `autoExpireTime` (else `lifeTimer`) removes
-//!   itself that many seconds after it appears.
+//!   itself that many seconds after it appears. Under Fo4 (Roots) a visible
+//!   object of class `latinum` with `lifeTimer` does too (Roots' engine change;
+//!   read from the executable, static).
 //!   Authored ReplaceWeapon ODFs use the shared replacement runtime. This
 //!   scheduler also retains the original startup behavior for synthetic rules
 //!   which do not supply the native options.
@@ -152,7 +154,7 @@ impl Sim {
         let kind = self.owner_kind(u.owner);
         if crate::combat::a1_area_cannon::is_area_hazard(&db, def) {
             self.start_effects.expire(id, self.clock.saturating_add(def.life.unwrap_or(1).max(1)));
-        } else if def.hidden && let Some(life) = def.life {
+        } else if (def.hidden || roots_latinum(&db, def)) && let Some(life) = def.life {
             self.start_effects.expire(id, self.clock + life);
         }
         for (i, hp) in def.hardpoints.iter().enumerate().take(256) {
@@ -254,6 +256,13 @@ impl Sim {
         }
         out
     }
+}
+
+/// Roots: a `latinum` object (latinum nebula, debris field) counts its `lifeTimer` down and is
+/// removed when it runs out (read from the executable, static). The other engines give the class
+/// no countdown.
+fn roots_latinum(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
+    db.profile() == sta_content::Profile::Fo4 && def.class.0.eq_ignore_ascii_case("latinum")
 }
 
 /// What of the lifecycle of the start entry `key` this sim does not run, one
@@ -435,6 +444,35 @@ mod tests {
         let out = sim.step(&[]);
         assert_eq!(names(&sim, &db), ["plain"]);
         assert!(!out.events.iter().any(|e| matches!(e, crate::SimEvent::Destroyed { .. })), "expiry is not a death");
+    }
+
+    #[test]
+    fn a_latinum_object_expires_by_its_life_timer_in_roots_only() {
+        let left = |profile: sta_content::Profile| {
+            let mut debris = UnitDef::new("debris_fixture", "latinum");
+            debris.life = Some(6);
+            let content = Arc::new(ContentDb::builder().profile(profile).unit(debris).build().unwrap());
+            let setup = GameSetup {
+                seed: 5,
+                map: Arc::new(sta_content::fake::two_bases()),
+                content: content.clone(),
+                players: vec![PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Human }],
+                options: GameOptions::default(),
+            };
+            let mut sim = Sim::from_setup(&setup);
+            let id = put(&mut sim, &content, "debris_fixture", NEUTRAL);
+            let mut seen = Vec::new();
+            for _ in 0..7 {
+                let out = sim.step(&[]);
+                assert!(!out.events.iter().any(|e| matches!(e, crate::SimEvent::Destroyed { .. })), "expiry is not a death");
+                seen.push(sim.unit(id).is_some());
+            }
+            seen
+        };
+        assert_eq!(left(sta_content::Profile::Fo4), [true, true, true, true, true, true, false], "gone when its lifeTimer runs out");
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::FleetOps4, sta_content::Profile::Fo3] {
+            assert!(left(profile).iter().all(|&here| here), "{profile:?} gives the class no countdown");
+        }
     }
 
     #[test]

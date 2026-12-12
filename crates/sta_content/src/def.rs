@@ -1109,6 +1109,9 @@ pub struct NebulaEffects {
     pub hide_contents: bool,
     /// `damageValue`: damage per second.
     pub damage: Fixed,
+    /// `damageVariance` (default 2.0): each tick's damage is `damageValue` plus this times a
+    /// uniform draw in [-1, 1] (read from the executables, static).
+    pub damage_variance: Fixed,
     /// `damageThreshold` (default 50), `damageCrewModifier` (0.2) and
     /// `damageHullModifier` (0.1): the crew law of that damage, as an
     /// ordnance's `damageThreshold`, `shieldCrewModifier`, `hullCrewModifier`.
