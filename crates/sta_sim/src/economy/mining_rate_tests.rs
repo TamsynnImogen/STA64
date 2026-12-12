@@ -159,11 +159,47 @@ fn the_pools_are_hashed_saved_and_restored() {
     let back = crate::Sim::from_snapshot(&old, Some(Arc::clone(sim.content.as_ref().unwrap()))).unwrap();
     assert!(back.economy.pools.is_empty());
 
+    let db = sim.content.as_deref();
+    let n = node.0;
     let mut e = Economy::default();
-    assert!(!e.restore_pool_rows(&[(3, 3, 5), (3, 3, 6)]), "rows must ascend");
-    assert!(!e.restore_pool_rows(&[(3, 4, 5)]), "no such slot");
-    assert!(!e.restore_pool_rows(&[(3, 1, -1)]), "negative amount");
-    assert!(e.restore_pool_rows(&[(3, 1, 5), (3, 3, 6)]));
+    assert!(!e.restore_pool_rows(&[(n, 3, 5), (n, 3, 6)], &sim.units, db), "rows must ascend");
+    assert!(!e.restore_pool_rows(&[(n, 4, 5)], &sim.units, db), "no such slot");
+    assert!(!e.restore_pool_rows(&[(n, 1, -1)], &sim.units, db), "negative amount");
+    assert!(!e.restore_pool_rows(&[(n, 0, 5)], &sim.units, db), "the node's own resource is in the node table");
+    assert!(!e.restore_pool_rows(&[(miner.0, 3, 5)], &sim.units, db), "not a node");
+    assert!(!e.restore_pool_rows(&[(9999, 3, 5)], &sim.units, db), "no such entity");
+    assert!(e.restore_pool_rows(&[(n, 1, 5), (n, 3, 6)], &sim.units, db));
+}
+
+#[test]
+fn a_freighter_whose_pool_runs_dry_waits_instead_of_shuttling_empty() {
+    // A small supply pool beside the node's dilithium, and a station to unload at.
+    let mut income = two_pools();
+    income.amounts[3] = Some(Fixed::from_int(10));
+    for profile in A2_FAMILY {
+        let mut sim = game_with_content(world(profile, Some(income), None, supply_hold));
+        let node = spawn(&mut sim, "fx_rock", NEUTRAL, v(0, 0));
+        spawn(&mut sim, "fx_station", PlayerId(0), v(300, 0));
+        let miner = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
+        assert!(mine(&mut sim, 0, miner, node));
+        let (mut delivered, mut empty) = (0, 0);
+        for _ in 0..(TICK_HZ * 120) {
+            for e in sim.step(&[]).events {
+                if let SimEvent::Delivered { amount, .. } = e {
+                    delivered += 1;
+                    if amount == Fixed::ZERO {
+                        empty += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(empty, 0, "{profile:?}: an empty hold was delivered");
+        assert_eq!(delivered, 1, "{profile:?}: one delivery from a pool of 10");
+        assert_eq!(sim.economy.pools.get(&(node, sta_content::resources::BIOMATTER as u8)).copied(), Some(Fixed::ZERO), "{profile:?}");
+        // It stays at its work (on the node), not on the way to the dock.
+        let m = sim.economy.miners.get(miner).copied().unwrap();
+        assert!(matches!(m.phase, Phase::Mining | Phase::ToNode), "{profile:?}: {:?}", m.phase);
+    }
 }
 
 #[test]

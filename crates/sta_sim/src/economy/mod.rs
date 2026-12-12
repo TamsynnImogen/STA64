@@ -195,6 +195,13 @@ fn start_amount_of(db: &ContentDb, def: ContentKey, res: u8) -> Fixed {
         .unwrap_or(Fixed::ZERO)
 }
 
+/// The first slot the node `node_def` gives that a freighter of `miner` can carry, whatever is
+/// left of it.
+fn carriable_slot(db: &ContentDb, miner: &sta_content::UnitDef, node_def: ContentKey) -> Option<u8> {
+    let offered = db.unit(node_def).map_or([true, false, false, false], sta_content::resources::node_slots);
+    (0..RESOURCES as u8).find(|&r| offered[usize::from(r)] && miner.can_mine_resource(usize::from(r)))
+}
+
 /// Per tick, what a freighter of `def` takes from the node `node` before the trickle and the
 /// limits: Armada II family, the node's `miningRate` (absent: 10) times the freighter's race
 /// `miningRateModifier` (`modifier`; absent: 1); otherwise the freighter's own rate (Native) or 15.
@@ -572,10 +579,13 @@ impl Economy {
     }
 
     /// Restore [`Economy::pool_rows`]; `false` when the rows are out of order, name no stock
-    /// slot or hold a negative amount.
-    pub(crate) fn restore_pool_rows(&mut self, rows: &[(u32, u8, i64)]) -> bool {
+    /// slot, hold a negative amount, or name no living node or the node's own resource (kept in
+    /// the node table).
+    pub(crate) fn restore_pool_rows(&mut self, rows: &[(u32, u8, i64)], units: &Entities, db: Option<&ContentDb>) -> bool {
+        let own = |id: u32| units.get(EntityId(id)).filter(|n| n.kind == EntityKind::Resource)
+            .map(|n| db.map_or(0, |db| node_resource(db, n.def)));
         if rows.windows(2).any(|w| (w[0].0, w[0].1) >= (w[1].0, w[1].1))
-            || rows.iter().any(|&(_, res, bits)| usize::from(res) >= RESOURCES || bits < 0)
+            || rows.iter().any(|&(id, res, bits)| usize::from(res) >= RESOURCES || bits < 0 || own(id).is_none_or(|o| o == res))
         {
             return false;
         }
@@ -653,10 +663,8 @@ impl Economy {
             let (node, res) = if let Some((node, node_def)) = explicit {
                 // A node with nothing left for it still takes the order (the freighter goes and
                 // waits there) when it gives a resource the freighter can carry.
-                let offered = db.unit(node_def).map_or([true, false, false, false], sta_content::resources::node_slots);
-                let Some(res) = self.preferred(db, def, node, node_def, None, |_| true).or_else(|| {
-                    (0..RESOURCES as u8).find(|&r| offered[usize::from(r)] && def.can_mine_resource(usize::from(r)))
-                }) else {
+                let Some(res) = self.preferred(db, def, node, node_def, None, |_| true)
+                    .or_else(|| carriable_slot(db, def, node_def)) else {
                     return false;
                 };
                 (node, res)
@@ -902,7 +910,8 @@ impl Economy {
                         }
                         let capacity = capacity_for(db, def, m.res, cfg.capacity);
                         let left = self.left_of(db, m.node, node_def, m.res);
-                        if m.cargo >= capacity || (left == Fixed::ZERO && m.cargo > Fixed::ZERO)
+                        // A hold of zero for this resource is no full hold: the freighter waits.
+                        if capacity > Fixed::ZERO && m.cargo >= capacity || (left == Fixed::ZERO && m.cargo > Fixed::ZERO)
                         {
                             m.phase = Phase::ToDock;
                             break;
@@ -925,7 +934,7 @@ impl Economy {
                             let floor = planet_trickle(db, node_def).map_or(Fixed::ZERO, |(floor, _)| floor);
                             self.set_left(db, m.node, node_def, m.res, (left - take).max(floor));
                         }
-                        if m.cargo >= capacity {
+                        if capacity > Fixed::ZERO && m.cargo >= capacity {
                             m.phase = Phase::ToDock;
                         }
                         break;
@@ -1044,7 +1053,10 @@ impl Economy {
                             m.unloaded = Fixed::ZERO;
                             if let Some(n) = units.get(m.node).filter(|n| n.kind == EntityKind::Resource
                                 && db.unit(n.def).is_none_or(EntityKind::mineable_def)) {
-                                m.res = db.unit(def).and_then(|miner| self.preferred(db, miner, n.id, n.def, None, |_| true))
+                                // Nothing left for it there: it goes back and waits on a resource it can
+                                // carry (or the node's own), never shuttling an empty hold.
+                                m.res = db.unit(def).and_then(|miner| self.preferred(db, miner, n.id, n.def, None, |_| true)
+                                    .or_else(|| carriable_slot(db, miner, n.def)))
                                     .unwrap_or_else(|| node_resource(db, n.def));
                                 m.phase = Phase::ToNode;
                             } else {

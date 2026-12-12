@@ -1573,7 +1573,7 @@ impl Sim {
         let recycles = crate::economy::recycle::Recycles::from_rec(recycles_rec, |id| units.contains(id)).ok_or_else(|| corrupt("decommissions"))?;
         let nebula_shields = crate::nebula::NebulaShields::from_rec(nebula_shields_rec, clock, |id| units.contains(id)).ok_or_else(|| corrupt("nebula shields"))?;
         let mut economy = crate::economy::Economy::from_rec(&b.economy);
-        if !economy.restore_pool_rows(&node_pools) {
+        if !economy.restore_pool_rows(&node_pools, &units, content.as_deref()) {
             return Err(corrupt("invalid node resource pools"));
         }
         if !economy.restore_a1_dilithium_caps(a1_dilithium_caps, &b.players, content.as_deref()) {

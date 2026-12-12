@@ -12,7 +12,7 @@
 - [ ] Roots direct-credit mining beams (Fo4, #1786): a freighter whose mining-beam ordnance has `spriteDuration` exactly 0 banks what it mines instead of hauling it.
 - [ ] Trickle and orbital defaults (#1786): `trickleMiningRateFraction` absent, trickle on non-planet nodes, `miningMultiplier` and node `miningRate` absent for orbital stations, orbital income always banked as metal, an orbital station's first handled resource with an amount.
 - [ ] Cost and payout factors for the AI handicap (#916).
-- [ ] Computer player: the skirmish AI still picks a node by the node's own resource, so it sends no freighter to a node for another pool it gives (Fleet Operations supply freighters to shared moons).
+- [ ] Computer player: the skirmish AI balances freighters across nodes by each node's own resource, not by the resource each freighter would take there.
 - [ ] The drawn mining beam and the weapon range a freighter works at are still chosen by the node's own resource, not the one the freighter mines there.
 - [ ] Fleet Operations freighters' `resourcesCanHandle` is read only under Sta2Classic; the hold rule gives the same choice on the installed data, but a mod freighter with a hold its `resourcesCanHandle` does not name would mine that resource.
 - [ ] Armada I freighter mining rate: STA64's 15 a second is not measured.
