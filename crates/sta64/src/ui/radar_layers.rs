@@ -15,7 +15,7 @@
 //! - size: nebulae, asteroid fields and planets by the class rule ([`class_footprint`], Armada II
 //!   engine only), everything else `mapSize` texels or the class default; a present `mapSize` of
 //!   zero or less draws nothing;
-//! - shape: Armada II a soft ellipse, Armada I a cross halving away from the centre axes; the
+//! - shape: Armada II a soft ellipse (a nebula: a rounded square, [`stamp_nebula`]), Armada I a cross halving away from the centre axes; the
 //!   sprite's texture is read at the map picture's own texel, not stretched; overlaps combine by a
 //!   per-channel bitwise OR ([`build`]);
 //! - when: the picture is rebuilt when the set of objects it draws changes (one created or
@@ -67,6 +67,8 @@ pub struct LayerObject {
     pub sprite: Option<String>,
     /// The warp-suppression radius, world units.
     pub warp_radius: Option<f32>,
+    /// A nebula (class `nebula_obj`): its Armada II footprint is a rounded square ([`stamp_nebula`]).
+    pub nebula: bool,
 }
 
 /// The keys of a definition the minimap reads.
@@ -137,6 +139,8 @@ pub struct DefInfo {
     icon_filter: Kind,
     /// The warp-suppression radius ([`sta_content::Rules::warp_suppression_radius`]).
     pub warp_radius: Option<f32>,
+    /// The definition's class is `nebula_obj`.
+    pub nebula: bool,
 }
 
 type DefMap = ((usize, bool), BTreeMap<sta_sim::ContentKey, Option<Arc<DefInfo>>>);
@@ -196,7 +200,7 @@ impl DefCache {
                     } else {
                         Kind::Ship
                     };
-                    Arc::new(DefInfo { resolved: default(), keys, sprite_texels, icon_filter, radius, warp_radius: db.rules().warp_suppression_radius(d).map(|r| r.to_f32()) })
+                    Arc::new(DefInfo { resolved: default(), keys, sprite_texels, icon_filter, radius, warp_radius: db.rules().warp_suppression_radius(d).map(|r| r.to_f32()), nebula: d.class.0 == "nebula_obj" })
                 })
             })
             .clone()
@@ -250,7 +254,7 @@ impl RadarStatics {
                 rule_texels
             };
             if keys.sprite.is_some() {
-                out.layers.push((region, LayerObject { at, radius, size_texels, sprite: keys.sprite.clone(), warp_radius: None }));
+                out.layers.push((region, LayerObject { at, radius, size_texels, sprite: keys.sprite.clone(), warp_radius: None, nebula: def.class.0 == "nebula_obj" }));
             }
             if keys.icon.is_some() {
                 out.icons.push(StaticIcon { region, at, keys });
@@ -350,6 +354,8 @@ pub fn build(objects: &[LayerObject], map: &RadarMap, bounds: Option<(Vec2, Vec2
                 if stamp.w > 0 && stamp.h > 0 {
                     if armada1 {
                         stamp_armada1(&mut picture, &tex, stamp);
+                    } else if o.nebula {
+                        stamp_nebula(&mut picture, &tex, stamp);
                     } else {
                         stamp_armada2(&mut picture, &tex, stamp);
                     }
@@ -409,11 +415,41 @@ fn texel(tex: &Texture, x: i64, y: i64) -> [u8; 3] {
 pub fn stamp_armada2(picture: &mut [[u8; 3]], tex: &Texture, s: Stamp) {
     let kx = 4.0f32 / (s.w * s.w) as f32;
     let ky = 4.0f32 / (s.h * s.h) as f32;
+    stamp_weighted(picture, tex, s, |dx, dy| 1.5f64 - f64::from(dx * dx * kx + dy * dy * ky));
+}
+
+/// Corner radius of a nebula's rounded square, as a fraction of the patch size (INTERIM: the bench
+/// shows a rounded square, not the numbers; invented to fit "short soft edge on a flat square").
+const NEBULA_CORNER: f32 = 0.2;
+/// Width of a nebula patch's soft edge, as a fraction of the patch size (INTERIM, as above).
+const NEBULA_EDGE: f32 = 0.1;
+
+/// The weight of a nebula patch at `(dx, dy)` texels from the centre of a `w` by `h` rectangle: a
+/// flat interior of rounded square shape whose soft edge falls linearly across [`NEBULA_EDGE`] of the
+/// size, half weight on the rectangle's edge; zero outside the rounded corners. Measured on stock
+/// Armada II (bench): a rounded square with a short soft edge and a flat interior; the fractions
+/// are INTERIM.
+pub fn nebula_weight(dx: f32, dy: f32, w: i64, h: i64) -> f64 {
+    let (px, py) = (dx.abs() / w as f32, dy.abs() / h as f32);
+    let inner = 0.5 - NEBULA_CORNER;
+    let (qx, qy) = (px - inner, py - inner);
+    let d = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - NEBULA_CORNER;
+    f64::from(0.5 - d / NEBULA_EDGE)
+}
+
+/// A nebula's Armada II footprint: the colour of the texture at the picture texel, scaled by
+/// [`nebula_weight`] (full where the weight is one or more, nothing at zero or less), OR-ed in. The
+/// shape is measured (bench, stock Armada II); how same-kind patches combine where they overlap is
+/// not settled, the OR of every other footprint is kept.
+pub fn stamp_nebula(picture: &mut [[u8; 3]], tex: &Texture, s: Stamp) {
+    stamp_weighted(picture, tex, s, |dx, dy| nebula_weight(dx, dy, s.w, s.h));
+}
+
+fn stamp_weighted(picture: &mut [[u8; 3]], tex: &Texture, s: Stamp, weight: impl Fn(f32, f32) -> f64) {
     for y in s.top..s.top + s.h {
         for x in s.left..s.left + s.w {
-            let (dx, dy) = ((x - s.cx) as f32, (y - s.cy) as f32);
-            let a = 1.5f64 - f64::from(dx * dx * kx + dy * dy * ky);
-            if a < 0.0 {
+            let a = weight((x - s.cx) as f32, (y - s.cy) as f32);
+            if a <= 0.0 {
                 continue;
             }
             let mut c = texel(tex, x, y);
@@ -627,7 +663,7 @@ pub fn layer_objects(view: &sta_sim::WorldView, db: Option<&Arc<ContentDb>>, sta
     if let Some(db) = db {
         for u in &view.units {
             let Some(d) = defs.get(db, u.def, armada1).filter(|d| d.keys.sprite.is_some() || d.warp_radius.is_some()) else { continue };
-            out.push(LayerObject { at: Vec2::new(u.pos.x.to_f32(), u.pos.z.to_f32()), radius: d.radius, size_texels: d.sprite_texels, sprite: d.keys.sprite.clone(), warp_radius: d.warp_radius });
+            out.push(LayerObject { at: Vec2::new(u.pos.x.to_f32(), u.pos.z.to_f32()), radius: d.radius, size_texels: d.sprite_texels, sprite: d.keys.sprite.clone(), warp_radius: d.warp_radius, nebula: d.nebula });
         }
     }
     out.extend(statics.layers.iter().filter_map(|(region, layer)| {
@@ -970,11 +1006,11 @@ mod tests {
     }
 
     fn nebula(at: Vec2, radius: f32) -> LayerObject {
-        LayerObject { at, radius, size_texels: None, sprite: Some("sprite_a".into()), warp_radius: None }
+        LayerObject { at, radius, size_texels: None, sprite: Some("sprite_a".into()), warp_radius: None, nebula: false }
     }
 
     fn planet(at: Vec2, radius: f32, multiplier: f32) -> LayerObject {
-        LayerObject { at, radius, size_texels: None, sprite: None, warp_radius: Some(radius * multiplier) }
+        LayerObject { at, radius, size_texels: None, sprite: None, warp_radius: Some(radius * multiplier), nebula: false }
     }
 
     fn textures(name: &str) -> Option<Arc<Texture>> {
@@ -1029,6 +1065,32 @@ mod tests {
         assert_eq!(pixel(&edge.map, 4, 0), [50, 25, 0]);
         assert_eq!(pixel(&edge.map, 7, 0), [0, 0, 0]);
         assert!(edge.map.chunks(4).enumerate().all(|(i, c)| c[..3] == [0, 0, 0] || (i % GRID < 8 && i / GRID < 8)));
+    }
+
+    /// A nebula's Armada II footprint is a rounded square: flat inside, a short soft edge, the
+    /// corners outside the rounded corner clear (measured on stock Armada II; fractions INTERIM, the
+    /// numbers here invented). Other footprints keep the soft ellipse.
+    #[test]
+    fn a_nebula_footprint_is_a_rounded_square_with_a_short_soft_edge() {
+        // 6400 square, 50 world units a texel: width 2000 = 40 texels, centre texel 64: x 44..84.
+        let round = |at: Vec2| LayerObject { nebula: true, ..nebula(at, 2000.0) };
+        let p = a2(&[round(Vec2::new(3200.0, 3200.0))], &square(6400.0), None);
+        assert_eq!(pixel(&p.map, 64, 64), [100, 50, 0]);
+        // Flat to near the edge, on the diagonal too (a round blob would already have faded there).
+        assert_eq!(pixel(&p.map, 64 + 14, 64 + 14), [100, 50, 0], "square diagonal: full");
+        assert_eq!(pixel(&p.map, 64 + 18, 64), [100, 50, 0], "flat up to the soft edge");
+        // The soft edge: falls to half on the rectangle's edge.
+        assert_eq!(pixel(&p.map, 64 - 20, 64), [50, 25, 0]);
+        let mid = pixel(&p.map, 64 + 19, 64);
+        assert!(mid[0] > 50 && mid[0] < 100, "between full and half: {mid:?}");
+        // The corner outside the rounded corner is clear.
+        for (x, y) in [(44, 44), (83, 44), (44, 83), (45, 44), (44, 45)] {
+            assert_eq!(pixel(&p.map, x, y), [0, 0, 0], "corner texel {x},{y}");
+        }
+        assert_eq!(pixel(&p.map, 84, 64), [0, 0, 0], "past the rectangle");
+        // A nebula and a non-nebula of the same size differ at the diagonal: the other keeps the ellipse.
+        let other = a2(&[nebula(Vec2::new(3200.0, 3200.0), 2000.0)], &square(6400.0), None);
+        assert_ne!(pixel(&other.map, 64 + 14, 64 + 14), [100, 50, 0]);
     }
 
     /// The texture is read at the picture's own texel, not stretched over the footprint: a
@@ -1338,11 +1400,12 @@ mod tests {
         };
         let statics = RadarStatics::of_map(&map, &[], false, |name| db.key(name).and_then(|key| db.unit(key)));
         let sprite = Some("sprite_a".to_owned());
-        let obj = |x, z, radius| LayerObject { at: Vec2::new(x, z), radius, size_texels: None, sprite: sprite.clone(), warp_radius: None };
+        let obj = |x, z, radius| LayerObject { at: Vec2::new(x, z), radius, size_texels: None, sprite: sprite.clone(), warp_radius: None, nebula: false };
+        let nebula = |o: LayerObject| LayerObject { nebula: true, ..o };
         let one = |x, z, radius| LayerObject { size_texels: Some(MINIMAL_TEXELS), ..obj(x, z, radius) };
         // A key-less definition is one texel; `mapSize` itself never sizes a nebula or belt, and the
         // effect radius never stands in for a model without points.
-        assert_eq!(statics.layers, [(None, obj(100.0, 200.0, 700.0)), (None, one(1.0, 2.0, 0.0)), (None, one(300.0, 400.0, 250.0))]);
+        assert_eq!(statics.layers, [(None, nebula(obj(100.0, 200.0, 700.0))), (None, nebula(one(1.0, 2.0, 0.0))), (None, one(300.0, 400.0, 250.0))]);
         let a1 = RadarStatics::of_map(&map, &[], true, |name| db.key(name).and_then(|key| db.unit(key)));
         assert_eq!(a1.layers.iter().map(|(_, o)| o.size_texels).collect::<Vec<_>>(), [Some(5.0), Some(1.0), Some(1.0)]);
 
@@ -1651,7 +1714,7 @@ mod tests {
         let view = WorldSource::view(&s.sim);
         let defs = DefCache::default();
         let o = layer_objects(&view, Some(&s.db), &RadarStatics::default(), &defs, false);
-        assert_eq!(o, [LayerObject { at: Vec2::new(3200.0, 3200.0), radius: 500.0, size_texels: None, sprite: Some("sprite_a".into()), warp_radius: Some(1000.0) }]);
+        assert_eq!(o, [LayerObject { at: Vec2::new(3200.0, 3200.0), radius: 500.0, size_texels: None, sprite: Some("sprite_a".into()), warp_radius: Some(1000.0), nebula: false }]);
         let table = SpriteTable::parse(b"sprite_table\n@reference=8\nicon_a\ttex_i\t0\t0\t4\t4\n");
         let icon = |db: &Arc<ContentDb>, def| icon_info(&defs.get(db, def, false).unwrap().keys, &table).map(|i| (i.texture, i.texels));
         assert_eq!(icon(&s.db, s.planet), Some(("tex_i".into(), Vec2::splat(4.0))));
