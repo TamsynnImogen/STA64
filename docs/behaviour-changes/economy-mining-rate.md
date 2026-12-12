@@ -1,4 +1,4 @@
-# PR #NNNN: Freighters mine at the node's rate, one pool per resource on a node, holds per resource
+# PR #1811: Freighters mine at the node's rate, one pool per resource on a node, holds per resource
 
 Evidence grade for every row: read from the executables, static (stock Armada II's freighter,
 resource-node and mining-beam routines; the Dominion War and Evolution engines and the Roots engine

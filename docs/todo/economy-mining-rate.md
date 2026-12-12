@@ -1,4 +1,4 @@
-# Freighters mine at the node's rate, one pool per resource on a node, holds per resource (#NNNN)
+# Freighters mine at the node's rate, one pool per resource on a node, holds per resource (#1811)
 
 ## Needs your check
 
