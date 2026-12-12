@@ -572,7 +572,6 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         }
         // #1153: the explosion definitions the unit names are typed on the database.
         explosion_names.extend(def.fx.explosion.clone());
-        explosion_names.extend(def.stats.self_destruct.clone());
         // A node's resource: the slot its resource ODF fills (`amtlatinum` on Fleet Ops 4.0's
         // tritanium moon, `amtmetal` on Roots'), else the game's word for it in the text.
         if let Some(text) = odf.str("resource").map(str::trim).filter(|t| !t.is_empty()) {
@@ -724,15 +723,15 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             }
         }
         if profile == Profile::Sta1Classic || profile.is_armada2() || a1_module {
-            let blast_name = if odf.raw("selfDestruct").is_some() {
-                def.stats.self_destruct.clone()
-            } else if def.hardpoints.iter().any(|h| self_destruct_weapons.contains(&stem(&h.weapon.odf))) {
-                Some("xselfbal".to_owned())
-            } else {
-                None
-            };
-            if let Some(name) = blast_name {
-                let key = stem(&name);
+            // Resolve once for both the blast and the client's explosion table.
+            // Explicit null (including an inherited one) suppresses the default.
+            if odf.raw("selfDestruct").is_none()
+                && def.hardpoints.iter().any(|h| self_destruct_weapons.contains(&stem(&h.weapon.odf)))
+            {
+                def.stats.self_destruct = Some("xselfbal".to_owned());
+            }
+            if let Some(name) = def.stats.self_destruct.as_deref() {
+                let key = stem(name);
                 if !self_destruct_blasts.contains_key(&key) {
                     let blast = explosion_blast(&key, profile, false, loader, &mut warnings);
                     self_destruct_blasts.insert(key.clone(), blast);
@@ -740,6 +739,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
                 def.self_destruct_blast = self_destruct_blasts[&key];
             }
         }
+        explosion_names.extend(def.stats.self_destruct.clone());
         def.build.list.retain_mut(|b| {
             let n = stem(&b.odf);
             if !unit_names.contains(&n) {
@@ -945,6 +945,36 @@ mod tests {
                 assert_eq!(special.effect, crate::A2Effect::Stock(effect), "{profile:?} {with_wave}");
                 assert_eq!(special.duration, sta_core::seconds_to_ticks(hold), "{profile:?} {with_wave}");
                 assert_eq!(warnings.is_empty(), with_wave, "{profile:?}: {warnings:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn self_destruct_art_uses_the_same_default_as_the_blast() {
+        let files = [
+            ("scout", "classLabel = craft\nweapon1 = pulse\nfireball = normal\n"),
+            ("pulse", "classLabel = selfdestruct\nspecial = 1\n"),
+            ("plain", "classLabel = craft\n"),
+            ("disabled", "#include \"scout.odf\"\nselfDestruct = null\n"),
+            ("child", "#include \"disabled.odf\"\nunitName = Child\n"),
+            ("custom", "#include \"scout.odf\"\nselfDestruct = other\n"),
+            ("xselfbal", "classLabel = fireballexplode\ndbName = flash\n"),
+            ("normal", "classLabel = fireballexplode\ndbName = spark\n"),
+            ("other", "classLabel = fireballexplode\ndbName = flare\n"),
+        ];
+        let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
+        for profile in Profile::ALL {
+            let (db, _) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| {
+                map.get(&name.to_ascii_lowercase()).cloned()
+            }).unwrap();
+            let unit = |name: &str| db.unit(db.key(name).unwrap()).unwrap();
+            let art = |name: &str| db.self_destruct_explosion_of(unit(name)).and_then(|x| x.model.as_deref());
+            assert_eq!(art("scout"), (profile != Profile::Native).then_some("flash"), "{profile:?}");
+            assert_eq!(db.explosion_of(unit("scout")).unwrap().model.as_deref(), Some("spark"));
+            assert_eq!(art("custom"), Some("flare"));
+            for name in ["plain", "disabled", "child"] {
+                assert_eq!(art(name), None, "{profile:?} {name}");
             }
         }
     }

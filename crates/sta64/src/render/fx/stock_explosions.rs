@@ -18,7 +18,7 @@
 //!   radius (the launcher's `radius`), not the unit's: the shockwave's minimum, and the ring, which ends at that radius
 //!   times `radiusFactor` (read from the executable, static; measured: the ring starts at the hull's removal, grows
 //!   linearly, is added, fades out). Without a `selfDestruct` definition that resolves it is the `fireball` as above
-//!   (INTERIM: the original's default name is not applied). The fireball's sprites keep their fixed size (measured).
+//!   (the loader applies the legacy weapon default first). The sprites keep their fixed size (measured).
 //! - **Fireball.** The model `dbName` names is a cluster of sprite nodes at fixed offsets, each a camera-facing
 //!   additive sprite with its own flipbook, played once and then hidden (read from the executable, static;
 //!   measured: once, then hidden; the mechanism, a sprite animation played without looping, is INTERIM). Its
