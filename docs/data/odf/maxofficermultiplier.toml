@@ -7,3 +7,6 @@ purpose = "Multiplier on the player's officer capacity"
 
 [support]
 status = "yes"
+note = "Ignored by stock Armada I. The Armada II compatibility extension retains the key."
+ignored = ["A1"]
+verified = { A1 = "exe" }

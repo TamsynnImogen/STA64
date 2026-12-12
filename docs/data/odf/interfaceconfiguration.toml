@@ -7,3 +7,5 @@ purpose = "GUI configuration file used by the faction"
 
 [support]
 status = "yes"
+note = "Armada II and Fleet Operations supply a default path only when absent."
+verified = { A2 = "exe" }

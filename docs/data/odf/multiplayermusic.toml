@@ -7,3 +7,6 @@ purpose = "Music file for the faction in skirmish and multiplayer"
 
 [support]
 status = "yes"
+note = "Ignored by stock Armada I. The Armada II compatibility extension retains the key. Armada II and Fleet Operations do not substitute the mission file in multiplayer."
+ignored = ["A1"]
+verified = { A1 = "exe" }

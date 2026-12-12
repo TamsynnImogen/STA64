@@ -7,3 +7,5 @@ purpose = "Sprite file used by the faction's interface"
 
 [support]
 status = "yes"
+note = "Armada II and Fleet Operations supply a default path only when absent."
+verified = { A2 = "exe" }

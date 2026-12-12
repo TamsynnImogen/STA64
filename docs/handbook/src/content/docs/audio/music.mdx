@@ -46,7 +46,8 @@ it combines with the single files depends on the game the install runs as:
 
 | game | `track#` |
 |---|---|
-| Armada I, Native | used only when neither `singlePlayerMusic` nor `multiPlayerMusic` names a file |
+| Armada I | uses the numbered list and ignores both single-file keys |
+| Native | used only when neither `singlePlayerMusic` nor `multiPlayerMusic` names a file |
 | Fleet Operations 4.0, Roots | played after the mode's music file, or alone when no file is named |
 | stock Armada II, Fleet Operations 3.x | never read: those engines have no such key |
 
@@ -54,10 +55,12 @@ it combines with the single files depends on the game the install runs as:
 
 How the list is chosen:
 
-1. In a match, STA64 uses the local player's race. In a multiplayer match
-   `multiPlayerMusic` is tried first, then `singlePlayerMusic`; in a mission
-   it is the other way round. The `track0`, `track1`, ... list then follows the
-   table above.
+1. STA64 uses the local player's race. In Armada II and Fleet Operations,
+   skirmish and multiplayer use only `multiPlayerMusic` for the mode's file.
+   Leaving it blank or omitting it does not start the mission track. In a
+   mission STA64 tries `singlePlayerMusic` first, then `multiPlayerMusic`.
+   Native still tries the other mode's file if the requested one is missing.
+   The numbered tracks follow the table above.
 2. The in-match list plays round-robin, one track after another, and starts at
    the first track in each new match. There is no shuffle.
 3. A track that cannot be loaded is skipped. If none can be loaded STA64 waits

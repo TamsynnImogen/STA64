@@ -265,6 +265,10 @@ impl Default for SeatRaceRule {
 /// Armada II profile derives the exemption from it.
 const LATINUM_FREE_RACE: &str = "borg";
 
+// Fixed fallback lookup names in the Armada II race loader (static).
+const A2_DEFAULT_LAYOUT: &str = "gui_fed.cfg";
+const A2_DEFAULT_SPRITES: &str = "gui_federation.spr";
+
 /// The race keys that allow resource gifts, by gift slot (the four stock slots, then crew), with the
 /// value a race without the key gets. The Dominion War hook (Fo3) reads its own spellings for the
 /// second and fourth slot and leaves the first off by default; the Evolution and Roots hooks read the
@@ -485,27 +489,33 @@ impl Races {
                     };
                     let normal_crew = crew("normal");
                     let lots_crew = crew("lots");
-                    let slot = nonnegative_integer(&o, "instantactionslot");
-                    if o.raw("instantactionslot").is_some() && slot.is_none() {
+                    let a1 = profile == Profile::Sta1Classic;
+                    let slot = if a1 { None } else { nonnegative_integer(&o, "instantactionslot") };
+                    if !a1 && o.raw("instantactionslot").is_some() && slot.is_none() {
                         warnings.push(Warning::new(format!("{s}.odf"), "instantActionSlot must be a nonnegative integer"));
                     }
                     interfaces.push(o.raw("interfaceconfiguration").is_some());
-                    // Armada I gives a race without the key 3 crew per second (read from the
-                    // executable, static).
-                    let a1 = profile == Profile::Sta1Classic;
-                    if a1 || o.raw("crewaccumulationrate").is_some() {
+                    // Slot inference above uses authored presence, before the engine
+                    // supplies any missing interface paths (including in A1 compatibility mods).
+                    let interface_file = |key: &str, default: &str| {
+                        text(key).or_else(|| (profile.is_armada2() && o.raw(key).is_none()).then(|| default.to_owned()))
+                    };
+                    // Both stock loaders supply three crew per second (static).
+                    // Preserve the existing handling of malformed explicit rates.
+                    let missing = o.raw("crewaccumulationrate").is_none();
+                    if profile != Profile::Native || !missing {
                         let num = |k: &str, default: f32| o.f32(k).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(default);
                         crew_rates.push((
                             name.clone(),
                             RaceCrew {
-                                accumulation_rate: Fixed::from_f64(f64::from(num("crewaccumulationrate", if a1 { 3.0 } else { 0.0 })).min(1.0e6)),
+                                accumulation_rate: Fixed::from_f64(f64::from(num("crewaccumulationrate", if a1 || missing { 3.0 } else { 0.0 })).min(1.0e6)),
                                 planet_modifier: Fixed::from_f64(f64::from(num("planetcrewaccumulationmodifier", 1.0)).min(1.0e3)),
                             },
                         ));
                     }
                     let factor = |k: &str| o.f32(k).filter(|v| v.is_finite() && *v >= 0.0).map(|v| Fixed::from_f64(f64::from(v).min(1.0e3)));
                     let rule = SeatRaceRule {
-                        officer_multiplier: factor("maxofficermultiplier").unwrap_or(Fixed::ONE),
+                        officer_multiplier: if a1 { Fixed::ONE } else { factor("maxofficermultiplier").unwrap_or(Fixed::ONE) },
                         latinum_scale: factor("latinumcostmodifier").unwrap_or(if name == LATINUM_FREE_RACE && profile == Profile::Sta2Classic {
                             Fixed::ZERO
                         } else {
@@ -527,13 +537,13 @@ impl Races {
                             None => warnings.push(Warning::new(format!("{s}.odf"), "canTrade must be a flag; trading remains enabled")),
                         }
                     }
-                    if o.bool("canPlayCollectLatinum") == Some(false) {
+                    if !a1 && o.bool("canPlayCollectLatinum") == Some(false) {
                         collect_latinum_denied.push(name.clone());
                     }
-                    if o.bool("canPlayCaptureTheFlag") == Some(false) {
+                    if !a1 && o.bool("canPlayCaptureTheFlag") == Some(false) {
                         ctf_denied.push(name.clone());
                     }
-                    if o.bool("canPlayColonizePlanets") == Some(false) {
+                    if !a1 && o.bool("canPlayColonizePlanets") == Some(false) {
                         colonize_denied.push(name.clone());
                     }
                     let flag_units = numbered(&o, "ctfunits");
@@ -623,13 +633,17 @@ impl Races {
                     races.push(RaceDef {
                         stem: s,
                         name,
-                        display_key: text("displaykey").or_else(|| if a1_menu { text("displayname") } else { None }),
+                        display_key: if a1 {
+                            text("displayname")
+                        } else {
+                            text("displaykey").or_else(|| if a1_menu { text("displayname") } else { None })
+                        },
                         slot,
-                        interface: text("interfaceconfiguration"),
-                        interface_sprites: text("interfacesprites"),
+                        interface: interface_file("interfaceconfiguration", A2_DEFAULT_LAYOUT),
+                        interface_sprites: interface_file("interfacesprites", A2_DEFAULT_SPRITES),
                         interface_sprites_override_global: o.bool("interfacespritesoverrideglobal").unwrap_or(false),
-                        single_player_music: text("singleplayermusic"),
-                        multiplayer_music: text("multiplayermusic"),
+                        single_player_music: if a1 { None } else { text("singleplayermusic") },
+                        multiplayer_music: if a1 { None } else { text("multiplayermusic") },
                         // `track0`, `track1`, ... while the key exists (the first missing index ends the list);
                         // empty entries are dropped. Not read at all where the engine has no reader.
                         music_tracks: if track_rule(profile) == TrackRule::Unread {
@@ -792,12 +806,20 @@ impl Races {
             .or_else(|| self.races.iter().find(|r| r.name == n))
     }
 
-    /// The gameplay music of race `def` under the loading profile's [`TrackRule`]: [`RaceDef::playlist`], and with
-    /// the Fleet Operations 4 rule the mode's file followed by every track.
+    /// Profile-aware music selection. Legacy multiplayer does not borrow the mission file (#1793).
     pub fn playlist(&self, def: &RaceDef, multiplayer: bool) -> Vec<String> {
-        match (self.tracks, def.music_file(multiplayer)) {
-            (TrackRule::AfterFile, Some(file)) => std::iter::once(file).chain(def.music_tracks.iter().cloned()).collect(),
-            _ => def.playlist(multiplayer),
+        if self.tracks == TrackRule::InPlaceOfFile {
+            // Native keeps its fallback. Stock Armada I only loads numbered tracks.
+            return def.playlist(multiplayer);
+        }
+        let file = if multiplayer {
+            def.multiplayer_music.clone()
+        } else {
+            def.music_file(false)
+        };
+        match self.tracks {
+            TrackRule::AfterFile => file.into_iter().chain(def.music_tracks.iter().cloned()).collect(),
+            _ => file.into_iter().collect(),
         }
     }
 
@@ -1034,6 +1056,55 @@ mod tests {
         assert_eq!([race.normal_crew, race.lots_crew], [Some(0), Some(32)]);
     }
     #[test]
+    fn race_defaults_distinguish_absent_from_explicit_and_inherited_values() {
+        const FILES: &[(&str, &str)] = &[
+            ("races", "race0=bare\nrace1=child\nrace2=blank"),
+            ("bare", "name=bare"),
+            ("base", "interfaceConfiguration=frame.cfg\ninterfaceSprites=art.spr\ncrewAccumulationRate=0"),
+            ("child", "#include \"base.odf\"\nname=child"),
+            ("blank", "name=blank\ninterfaceConfiguration=\"\"\ninterfaceSprites=\"\"\ncrewAccumulationRate=7"),
+        ];
+        for profile in Profile::ALL {
+            let (races, warnings) = Races::load_with_profile(profile, &mut loader(FILES));
+            assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
+            let bare = races.get("bare").unwrap();
+            assert_eq!(bare.interface.as_deref(), profile.is_armada2().then_some(A2_DEFAULT_LAYOUT));
+            assert_eq!(bare.interface_sprites.as_deref(), profile.is_armada2().then_some(A2_DEFAULT_SPRITES));
+            assert_eq!(races.crew("bare").map(|r| r.accumulation_rate),
+                (profile != Profile::Native).then_some(Fixed::from_int(3)));
+            let child = races.get("child").unwrap();
+            assert_eq!(child.interface.as_deref(), Some("frame.cfg"));
+            assert_eq!(child.interface_sprites.as_deref(), Some("art.spr"));
+            assert_eq!(races.crew("child").unwrap().accumulation_rate, Fixed::ZERO);
+            let blank = races.get("blank").unwrap();
+            assert_eq!((blank.interface.as_ref(), blank.interface_sprites.as_ref()), (None, None));
+            assert_eq!(races.crew("blank").unwrap().accumulation_rate, Fixed::from_int(7));
+        }
+    }
+
+    #[test]
+    fn a1_stock_ignores_modern_race_keys_while_compat_keeps_them() {
+        const FILES: &[(&str, &str)] = &[
+            ("races", "numberOfRaces=2\nrace0=first\nrace1=second"),
+            ("first", "name=dawn\ninterfaceConfiguration=f.cfg\ninstantActionSlot=1\ndisplayName=Sun\ndisplayKey=Day\nmaxOfficerMultiplier=2\ncanPlayCaptureTheFlag=0\ncanPlayColonizePlanets=0\ncanPlayCollectLatinum=0"),
+            ("second", "name=dusk\ninstantActionSlot=0"),
+        ];
+        for profile in [Profile::Sta1Classic, Profile::Fo4, Profile::Native] {
+            let (races, warnings) = Races::load_with_policy(profile, true, &mut loader(FILES));
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let stock = profile == Profile::Sta1Classic;
+            let race = races.get("dawn").unwrap();
+            assert_eq!(race.display_key.as_deref(), Some(if stock { "Sun" } else { "Day" }));
+            assert_eq!(race.slot, Some(if stock { 0 } else { 1 }));
+            assert_eq!(races.get("dusk").unwrap().slot, (!stock).then_some(0));
+            assert_eq!(races.seat_rules().count(), usize::from(!stock));
+            for objective in [crate::MapObjective::CaptureTheFlag, crate::MapObjective::ColonizePlanets] {
+                assert_eq!(races.can_play_objective("dawn", &objective), stock);
+            }
+        }
+    }
+
+    #[test]
     fn interface_sprite_table_is_authored_and_inherited_independently() {
         let (races, warnings) = Races::load_with(&mut loader(&[
             ("races", "race0=child\nrace1=blank\nrace2=absent"),
@@ -1136,6 +1207,25 @@ mod tests {
     }
 
     #[test]
+    fn a_mission_track_alone_is_not_a_multiplayer_track_in_the_armada_two_family() {
+        let files: &[(&str, &str)] = &[
+            ("races", "race0=alpha\nrace1=beta"),
+            ("alpha", "name=alpha\nsinglePlayerMusic=solo.wav\ntrack0=extra.wav"),
+            ("beta", "name=beta\nsinglePlayerMusic=solo.wav\nmultiPlayerMusic=\"\""),
+        ];
+        for profile in Profile::ALL {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(files));
+            let play = |name| races.playlist(races.get(name).unwrap(), true);
+            match profile {
+                Profile::Sta2Classic | Profile::Fo3 => assert!(play("alpha").is_empty()),
+                Profile::FleetOps4 | Profile::Fo4 | Profile::Sta1Classic => assert_eq!(play("alpha"), ["extra.wav"]),
+                Profile::Native => assert_eq!(play("alpha"), ["solo.wav"]),
+            }
+            assert_eq!(play("beta").is_empty(), profile != Profile::Native, "{profile:?}");
+        }
+    }
+
+    #[test]
     fn reads_races_and_start_keys() {
         let r = races();
         assert_eq!(r.iter().count(), 3);
@@ -1203,7 +1293,13 @@ mod tests {
                     assert_eq!(list, ["t0.wav", "t2.wav"], "{profile:?}: an empty entry is skipped, not a stop");
                     assert!(gap.is_empty(), "{profile:?}: no index 0");
                 }
-                Profile::Sta1Classic | Profile::Native => {
+                Profile::Sta1Classic => {
+                    assert_eq!(both_sp, ["t0.wav", "t1.wav"]);
+                    assert_eq!(both_mp, both_sp);
+                    assert_eq!(list, ["t0.wav", "t2.wav"]);
+                    assert!(gap.is_empty());
+                }
+                Profile::Native => {
                     assert_eq!((both_sp, both_mp), (vec!["solo.wav".to_owned()], vec!["group.wav".to_owned()]), "{profile:?}");
                     assert_eq!(list, ["t0.wav", "t2.wav"], "{profile:?}");
                     assert!(gap.is_empty(), "{profile:?}: no index 0");
@@ -1407,7 +1503,9 @@ mod tests {
         );
         // Only stock Armada II has the name test: Armada I has no latinum, the Fleet Operations
         // hooks remove or replace it, and STA64's own profile keeps only the authored key.
-        for profile in [Profile::Sta1Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let (stock, _) = Races::load_with_profile(Profile::Sta1Classic, &mut loader(files));
+        assert_eq!(stock.seat_rules().count(), 0);
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
             let (races, _) = Races::load_with_profile(profile, &mut loader(files));
             assert_eq!(races.seat_rules().map(|(name, _)| name).collect::<Vec<_>>(), ["species8472"], "{profile:?}");
         }
