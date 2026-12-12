@@ -1304,13 +1304,17 @@ mod processes {
         let netplay = env!("CARGO_BIN_EXE_netplay");
         let referee = env!("CARGO_BIN_EXE_referee");
         let wait = Duration::from_secs(90);
+        // Keep the whole match within the retained turns and digests, even if the
+        // referee is scheduled after the seats have sent their last turn.
+        let ticks = super::RELAY_LEAD.to_string();
+        let hz = sta_core::TICK_HZ.to_string();
         let mut host = Proc::spawn(
             netplay,
-            &["host", "--relay", &addr, "--peers", "2", "--referee", "--ticks", "1500", "--hz", "150"],
+            &["host", "--relay", &addr, "--peers", "2", "--referee", "--ticks", &ticks, "--hz", &hz],
         );
         let room = host.wait_for("ROOM ", wait);
         let code = room.trim_start_matches("ROOM ").trim().to_owned();
-        let join = Proc::spawn(netplay, &["join", "--relay", &addr, "--code", &code, "--ticks", "1500", "--hz", "150"]);
+        let join = Proc::spawn(netplay, &["join", "--relay", &addr, "--code", &code, "--ticks", &ticks, "--hz", &hz]);
         host.wait_for("JOINED seat 1", wait);
         let out = std::env::temp_dir().join(format!("sta-referee-{}", std::process::id()));
         let mut referee = Proc::spawn(
@@ -1328,7 +1332,7 @@ mod processes {
         let rdone = done(&rout);
         assert_eq!(rcode, 0, "{rout:?}");
         assert!(rdone.contains("diverged=[]"), "{rdone}");
-        // Seats paced at 150 Hz (5x a game), not free-running: a referee that gave up (Behind) is no verdict.
+        // A referee that gave up (Behind) is no verdict.
         assert_ne!(field(&rdone, "ended"), "behind", "{rdone}");
         assert!(field(&rdone, "tick").parse::<u64>().unwrap() > 100, "{rdone}");
         let _ = std::fs::remove_dir_all(&out);
