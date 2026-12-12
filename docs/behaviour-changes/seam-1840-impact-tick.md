@@ -1,4 +1,4 @@
-# PR #TBD: Choose Fleet Operations impact art using the hit tick
+# PR #1855: Choose Fleet Operations impact art using the hit tick
 
 Evidence grade: static hook rule (#1802) and synthetic delayed-frame regression (#1840). Intra-tick timing remains interim.
 
