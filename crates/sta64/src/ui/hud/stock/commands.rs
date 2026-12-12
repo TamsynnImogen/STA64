@@ -26,6 +26,18 @@ pub struct NativeCommands {
     /// that the engine tints those buttons by these ratios is read from the executable, static. `None` when the
     /// install's button ODF lacks a usable trio (the group's buttons then take the generic tint).
     pub button_tint: Option<DisplayTint>,
+    /// The install's command hotkey table (`commandHotkeys` of the command list), in file order; `None` when no
+    /// command list was loaded or the profile reads no such table (Armada I), so the HUD's own key list applies.
+    pub hotkeys: Option<Vec<CommandHotkey>>,
+}
+
+/// One pair of the command hotkey table: an input action label and the command ODF a press of its key gives.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CommandHotkey {
+    /// The input action label, as written in the pair.
+    pub label: String,
+    /// The command's lower-case ODF stem (its key in [`NativeCommands::commands`]).
+    pub command: String,
 }
 
 /// The shared button ODF every command ODF includes and the engine reads for the other buttons (a lookup name of
@@ -51,6 +63,9 @@ pub struct NativeCommand {
     pub display_trade: bool,
     /// `isBuy`: that label shows the inverse rate; nothing else reads it.
     pub is_buy: bool,
+    /// `isToggle`: a press while the button is active gives the command as "off" (read from the executable, static;
+    /// Armada I reads no command ODFs).
+    pub is_toggle: bool,
     pub tooltip: Option<String>,
     pub verbose: Option<String>,
     pub normal: Option<Color>,
@@ -163,6 +178,20 @@ pub(crate) fn shared_button_odf(vfs: &Vfs) -> Option<Odf> {
     resolve_odf(vfs, &index, Profile::detect(vfs) == Profile::Sta2Classic, BUTTON_ODF)
 }
 
+/// The pairs of a `commandHotkeys` list, in file order. The first string of a pair is the input action label, the
+/// second a command ODF name that must equal one of the command list's names, case ignored, else the pair is skipped
+/// (read from the executable, static; every Armada II family engine alike). The engine takes the list two strings at
+/// a time from its end; with an odd count its last step reads past the list, so STA64's own choice is to drop the
+/// first string.
+fn hotkey_pairs_of(list: &[&str], command_names: &[String]) -> Vec<CommandHotkey> {
+    let mut pairs: Vec<_> = list.rchunks_exact(2)
+        .filter(|pair| command_names.iter().any(|name| name.eq_ignore_ascii_case(pair[1])))
+        .map(|pair| CommandHotkey { label: pair[0].to_owned(), command: odf_stem(pair[1]) })
+        .collect();
+    pairs.reverse();
+    pairs
+}
+
 impl NativeCommands {
     pub fn formations(&self) -> impl Iterator<Item = &NativeCommand> {
         self.commands
@@ -175,13 +204,18 @@ impl NativeCommands {
         for warning in warnings {
             warn!("stock HUD command ODF index: {warning}");
         }
-        let a2_first = Profile::detect(vfs) == Profile::Sta2Classic;
+        let profile = Profile::detect(vfs);
+        let a2_first = profile == Profile::Sta2Classic;
         let resolve = |name: &str| resolve_odf(vfs, &index, a2_first, name);
         let mut names = Vec::new();
         let mut listed = None;
+        let mut hotkey_pairs = None;
         if let Some(all) = resolve("allcommands.odf") {
             names.extend(all.get_strs("commandNames").into_iter().map(str::to_owned));
             listed = Some(names.iter().map(|name| odf_stem(name)).collect());
+            // Armada I has no command list; the Armada II family's palette reads the table (read from the
+            // executable, static).
+            hotkey_pairs = (profile != Profile::Sta1Classic).then(|| hotkey_pairs_of(&all.get_strs("commandHotkeys"), &names));
         } else {
             warn!("stock HUD: allcommands.odf is missing; using available command ODFs");
         }
@@ -224,6 +258,7 @@ impl NativeCommands {
                     param: odf.get("param").and_then(|value| value.trim().parse().ok()),
                     display_trade: odf.get_bool("displayTrade").unwrap_or(false),
                     is_buy: odf.get_bool("isBuy").unwrap_or(false),
+                    is_toggle: profile != Profile::Sta1Classic && odf.get_bool("isToggle").unwrap_or(false),
                     tooltip: odf.get_str("tooltip").map(str::to_owned),
                     // A command definition's verbose text is `verbose`; it never reads `verboseTooltip`
                     // (read from the executable, static).
@@ -236,10 +271,13 @@ impl NativeCommands {
                 },
             );
         }
+        // A pair whose command did not load gives no hotkey.
+        let hotkeys = hotkey_pairs.map(|pairs: Vec<CommandHotkey>| pairs.into_iter().filter(|pair| commands.contains_key(&pair.command)).collect());
         Self {
             commands,
             groups: groups.into_iter().collect(),
             listed,
+            hotkeys,
             button_active: resolve(BUTTON_ODF).and_then(|odf| colour(&odf, "colorActive")),
             button_tint: resolve(BUTTON_ODF).and_then(|odf| button_tint(&odf)),
         }
@@ -456,6 +494,48 @@ mod tests {
         let second = NativeCommands::load(&second.mount(None));
         assert_eq!(second.formations().map(|r| r.odf.as_str()).collect::<Vec<_>>(), ["arc.odf"]);
         assert_eq!(second.get("arc").unwrap().formation_sprite_names(), ["b_arc"]);
+    }
+
+    #[test]
+    fn is_toggle_and_the_hotkey_table_load_for_the_armada_two_family_only() {
+        let files = |install: &Install| {
+            install.file("Data/odf/commands/allcommands.odf", concat!(
+                "commandNames = \"zz_beam.odf\" \"zz_halt.odf\" \"zz_fix.odf\"\n",
+                // A leftover first string, a pair naming a listed command, one spelling it in other case, one
+                // naming an unlisted command and one whose listed command did not load.
+                "commandHotkeys = \"zz_left\" \"zz_key_beam\" \"zz_beam.odf\" \"zz_key_halt\" \"ZZ_HALT.odf\"\n",
+                "  \"zz_key_other\" \"zz_other.odf\" \"zz_key_fix\" \"zz_fix.odf\" \"zz_key_halt2\" \"zz_halt.odf\"\n",
+            ))
+                .file("Data/odf/commands/zz_beam.odf", "commandName = \"TRANSPORT\"\nisToggle = 1\n")
+                .file("Data/odf/commands/zz_halt.odf", "commandName = \"STOP\"\n")
+                .file("Data/odf/commands/zz_other.odf", "commandName = \"ATTACK\"\n");
+        };
+        let a2 = Install::new("toggle_a2");
+        files(&a2);
+        let loaded = NativeCommands::load(&a2.mount(None));
+        assert!(loaded.get("zz_beam").unwrap().is_toggle);
+        assert!(!loaded.get("zz_halt").unwrap().is_toggle, "off by default");
+        let pairs = |table: &[CommandHotkey]| table.iter().map(|p| (p.label.clone(), p.command.clone())).collect::<Vec<_>>();
+        assert_eq!(pairs(loaded.hotkeys.as_deref().unwrap()), [
+            ("zz_key_beam".to_owned(), "zz_beam".to_owned()),
+            ("zz_key_halt".to_owned(), "zz_halt".to_owned()),
+            ("zz_key_halt2".to_owned(), "zz_halt".to_owned()),
+        ]);
+
+        let a1 = Install::new("toggle_a1");
+        a1.file("Data/info.ini", "[Mod]\nProfile=Sta1Classic\n");
+        files(&a1);
+        let loaded = NativeCommands::load(&a1.mount(None));
+        assert!(!loaded.get("zz_beam").unwrap().is_toggle, "Armada I reads no isToggle");
+        assert_eq!(loaded.hotkeys, None, "nor a hotkey table");
+
+        let bare = Install::new("toggle_no_list");
+        bare.file("Data/odf/commands/stop.odf", "commandName = \"STOP\"\n");
+        assert_eq!(NativeCommands::load(&bare.mount(None)).hotkeys, None, "no command list, no table");
+        let empty = Install::new("toggle_empty_table");
+        empty.file("Data/odf/commands/allcommands.odf", "commandNames = \"stop.odf\"\n")
+            .file("Data/odf/commands/stop.odf", "commandName = \"STOP\"\n");
+        assert_eq!(NativeCommands::load(&empty.mount(None)).hotkeys, Some(Vec::new()), "a list without the key has an empty table");
     }
 
     #[test]

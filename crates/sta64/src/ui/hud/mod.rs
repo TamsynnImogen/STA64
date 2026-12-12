@@ -552,10 +552,6 @@ fn press(
     let mut clicked_pd_slot = None;
     let mut clicked_rail_position = None;
     let mut clicked_order = false;
-    let transport_stop = || {
-        let units = commands::rail_transport(&feed).stop;
-        (!units.is_empty()).then(|| (CommandKind::Order(Order::StopTransport { units: units.clone() }), units))
-    };
     let rotated = hotkeys.is_some_and(|(keys, _)| {
         windows.single().ok().is_none_or(|window| window.focused)
             && capture.as_ref().is_none_or(|capture| !capture.keyboard)
@@ -614,8 +610,9 @@ fn press(
                 state.placing = None;
                 state.targeting = None;
             }
-            // While transporting, the button stops instead of arming a new pick.
-            Act::Target(TargetMode::Transport) if let Some(order) = transport_stop() => {
+            // A toggle command pressed while its button is active gives its "off" order (stops a running transport)
+            // instead of arming a new pick.
+            act if let Some(order) = stock::toggles::toggle_off(stock.as_deref(), &feed, act) => {
                 state.targeting = None;
                 issue_command(order, &mut queue, &mut issued, &mut targets);
             }
@@ -667,7 +664,6 @@ fn press(
         }
     }
     if !clicked_order && !rotated && let Some((keys, bindings)) = hotkeys {
-        let patrol = if target_mode_available(&feed, TargetMode::Patrol) { TargetMode::Patrol } else { TargetMode::Rally };
         let actions = [
             (Action::Move, Act::Target(TargetMode::Move)),
             (Action::OrdersMenu, Act::OpenOrders),
@@ -676,7 +672,7 @@ fn press(
             (Action::PriorityRepair, Act::Order(UnitOrder::PriorityRepair)),
             (Action::Attack, Act::Target(TargetMode::Attack)),
             (Action::Guard, Act::Target(TargetMode::Guard)),
-            (Action::Patrol, Act::Target(patrol)),
+            (Action::Patrol, Act::Target(TargetMode::Patrol)),
             (Action::Scout, Act::Order(UnitOrder::Scout)),
             (Action::Search, Act::Order(UnitOrder::SearchAndDestroy)),
             (Action::Transport, Act::Target(TargetMode::Transport)),
@@ -684,29 +680,65 @@ fn press(
             (Action::Colonize, Act::Target(TargetMode::Colonize)),
             (Action::Decommission, Act::Target(TargetMode::Decommission)),
         ];
-        if let Some((action, act)) = actions.into_iter().find(|(action, _)| bindings.game_just_pressed(*action, command_profile, keys)) {
+        // An Armada II family palette with a command hotkey table takes the palette commands' keys from it; the
+        // HUD's own list keeps the rest.
+        let table = stock::toggles::hotkey_acts(stock.as_deref());
+        let keyed: Vec<(Action, Act)> = match table {
+            Some(table) => actions.into_iter().filter(|(action, _)| !action.command_table()).chain(table).collect(),
+            None => actions.into_iter().collect(),
+        };
+        let mut pressed: Vec<(Action, Act)> = Vec::new();
+        for (action, act) in keyed {
+            if bindings.game_just_pressed(action, command_profile, keys) && !pressed.iter().any(|(_, seen)| *seen == act) {
+                pressed.push((action, act));
+            }
+        }
+        // Every command the key names is tried, as a press of its button; the selection decides which take.
+        let mut gave = false;
+        for (_, act) in &pressed {
+            // A yard has no patrol: the patrol key sets its rally point (STA64's own; the originals give rally its
+            // own label on the same key).
+            let act = match act {
+                Act::Target(TargetMode::Patrol) if !target_mode_available(&feed, TargetMode::Patrol) => Act::Target(TargetMode::Rally),
+                act => act.clone(),
+            };
             match act {
-                Act::OpenOrders => state.page = Page::Orders,
-                Act::Target(TargetMode::Transport) if let Some(order) = transport_stop() => {
+                Act::OpenOrders => {
+                    state.page = Page::Orders;
+                    gave = true;
+                }
+                act if let Some(order) = stock::toggles::toggle_off(stock.as_deref(), &feed, &act) => {
                     state.targeting = None;
                     issue_command(order, &mut queue, &mut issued, &mut targets);
+                    gave = true;
                 }
                 Act::Target(mode) if target_mode_available(&stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode)), mode) => {
                     // The pick is armed quietly: `place_on_click` gives the order at once or announces the pick.
                     state.placing = None;
                     state.targeting = Some(mode);
                     state.key_pick = true;
+                    gave = true;
+                }
+                Act::NativeOrder(odf) => {
+                    if let Some(order) = stock.as_deref().and_then(|stock| stock.command(&feed, &odf)) {
+                        state.placing = None;
+                        state.targeting = None;
+                        issue_command(order, &mut queue, &mut issued, &mut targets);
+                        gave = true;
+                    }
                 }
                 other => {
                     if let Some(order) = command(&stock::action_feed(stock.as_deref(), &feed, &other), &other) {
                         state.placing = None;
                         state.targeting = None;
                         issue_command(order, &mut queue, &mut issued, &mut targets);
-                    } else if matches!(action, Action::Repair | Action::PriorityRepair) {
-                        notices.write(Notice::new(Severity::Warn, tr("Select a ship that can be repaired")));
+                        gave = true;
                     }
                 }
             }
+        }
+        if !gave && pressed.iter().any(|(action, _)| matches!(action, Action::Repair | Action::PriorityRepair)) {
+            notices.write(Notice::new(Severity::Warn, tr("Select a ship that can be repaired")));
         }
     }
     if let Some(slot) = pd_hotkey_slot

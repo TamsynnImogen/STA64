@@ -79,10 +79,13 @@ pub enum Action {
     MoveModeModifier,
     /// Show or leave the build page (stock `toggle_build`, B in every game).
     BuildMenu,
+    /// Recrew the selected stations. Only the Armada II family's command hotkey table gives it a command
+    /// (`ui::hud::stock::toggles`); `Input.map` binds it to R, on Roots to Q.
+    Recrew,
 }
 
 impl Action {
-    pub const ALL: [Action; 43] = [
+    pub const ALL: [Action; 44] = [
         Action::AddModifier,
         Action::GroupModifier,
         Action::CentreModifier,
@@ -126,6 +129,7 @@ impl Action {
         Action::Colonize,
         Action::Decommission,
         Action::BuildMenu,
+        Action::Recrew,
     ];
 
     pub fn name(self) -> String {
@@ -165,7 +169,15 @@ impl Action {
             Action::ToggleTactical => "toggle_tactical".into(),
             Action::MoveModeModifier => "move_mode_modifier".into(),
             Action::BuildMenu => "build_menu".into(),
+            Action::Recrew => "recrew".into(),
         }
+    }
+
+    /// Whether an Armada II family palette with a command hotkey table gives this action's command
+    /// (`ui::hud::stock::toggles`).
+    pub fn command_table(self) -> bool {
+        matches!(self, Action::Transport | Action::Attack | Action::Guard | Action::Patrol | Action::Repair
+            | Action::PriorityRepair | Action::Scout | Action::Search | Action::Decommission | Action::Recrew)
     }
 
     pub fn from_name(s: &str) -> Option<Action> {
@@ -245,6 +257,7 @@ impl Default for KeyBindings {
         m.insert(Action::ToggleTactical, vec![KeyCode::CapsLock]);
         m.insert(Action::MoveModeModifier, vec![KeyCode::ControlLeft, KeyCode::ControlRight]);
         m.insert(Action::BuildMenu, vec![KeyCode::KeyB]);
+        m.insert(Action::Recrew, vec![KeyCode::KeyR]);
         for (n, k) in DIGITS.into_iter().enumerate() {
             m.insert(Action::Group(n as u8), vec![k]);
         }
@@ -282,6 +295,9 @@ impl KeyBindings {
             (OrdersMenu | StandDown | HeroTransport, profile, _) if profile != Sta1Classic => &[],
             (Formation(_), Sta1Classic, _) => &[],
             (PriorityRepair, Fo4 | FleetOps4, [KeyR]) => &[KeyX],
+            // Armada I's palette reads no command hotkey table, so the key gives it nothing.
+            (Recrew, Sta1Classic, _) => &[],
+            (Recrew, Fo4, [KeyR]) => &[KeyQ],
             (Guard, Sta1Classic, [KeyG]) => &[KeyU],
             (Search, Sta1Classic, [KeyK]) => &[KeyD],
             (Decommission, Sta1Classic, [Delete]) => &[KeyD],
@@ -332,6 +348,9 @@ impl KeyBindings {
                         key == bound && action != other
                             && (kind == chord || kind == 0 || chord == 0)
                             && !matches!((other, action), (GroupModifier, MoveModeModifier) | (CentreModifier, RevealModifier))
+                            // Two palette commands of the command hotkey table may share a key (the originals bind
+                            // repair and recrew to one): the selection decides which command takes.
+                            && !(other.command_table() && action.command_table())
                     }) {
                         return Some((action, Some(other), format!("{key:?} is shared by {} and {} in {profile:?}", other.name(), action.name())));
                     }
@@ -477,9 +496,39 @@ mod tests {
     }
 
     #[test]
+    fn the_recrew_key_follows_each_games_input_map_and_shares_its_key_only_with_table_commands() {
+        let bindings = KeyBindings::default();
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyR);
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+            assert!(bindings.game_just_pressed(Action::Recrew, profile, &keys), "{profile:?}");
+            assert!(bindings.game_just_pressed(Action::Repair, profile, &keys), "{profile:?}: one key, two commands");
+        }
+        assert!(!bindings.game_just_pressed(Action::Recrew, Profile::Fo4, &keys));
+        assert!(!bindings.game_just_pressed(Action::Recrew, Profile::Sta1Classic, &keys), "no command hotkey table");
+        keys = ButtonInput::default();
+        keys.press(KeyCode::KeyQ);
+        assert!(bindings.game_just_pressed(Action::Recrew, Profile::Fo4, &keys));
+        assert_eq!(bindings.conflict(), None, "repair and recrew share a key by default");
+        assert_eq!(Action::from_name("recrew"), Some(Action::Recrew));
+
+        let mut select = KeyBindings::default();
+        select.rebind(Action::SelectType, KeyCode::KeyQ);
+        assert!(matches!(select.conflict(), Some((Action::Recrew, Some(Action::SelectType), _)) | Some((Action::SelectType, Some(Action::Recrew), _))),
+            "{:?}", select.conflict());
+        let mut reserved = KeyBindings::default();
+        reserved.rebind(Action::Recrew, KeyCode::Tab);
+        assert!(matches!(reserved.conflict(), Some((Action::Recrew, None, _))));
+        let mut guard = KeyBindings::default();
+        guard.rebind(Action::Recrew, KeyCode::KeyG);
+        assert!(!matches!(guard.conflict(), Some((Action::Recrew, Some(Action::Guard), _)) | Some((Action::Guard, Some(Action::Recrew), _))),
+            "two table commands may share a key");
+    }
+
+    #[test]
     fn text_round_trips_and_overrides_defaults() {
         let mut b = KeyBindings::default();
-        b.rebind(Action::SelectType, KeyCode::KeyQ);
+        b.rebind(Action::SelectType, KeyCode::KeyL);
         assert_eq!(KeyBindings::from_text(&b.to_text()), b);
         let partial = KeyBindings::from_text("select_type = KeyZ\nbogus = KeyA\n");
         assert_eq!(partial.keys(Action::SelectType), [KeyCode::KeyZ]);
@@ -564,7 +613,7 @@ mod tests {
         for profile in PROFILES {
             assert!(b.game_just_pressed(Action::BuildMenu, profile, &keys));
         }
-        b.rebind(Action::BuildMenu, KeyCode::KeyQ);
+        b.rebind(Action::BuildMenu, KeyCode::KeyL);
         assert_eq!(KeyBindings::from_text(&b.to_text()), b);
     }
 }

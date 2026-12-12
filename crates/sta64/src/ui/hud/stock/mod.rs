@@ -18,6 +18,7 @@ mod orders;
 pub(super) mod infobar;
 pub mod layout;
 pub(in crate::ui) mod tooltip_text;
+pub(in crate::ui::hud) mod toggles;
 mod window;
 
 use super::layout::R;
@@ -996,7 +997,8 @@ pub(super) fn active(
             Act::NativeOrder(odf) => state.native.commands.get(odf)
                 .and_then(|record| orders::Kind::read(record).map(|kind| kind.active(&feed, record)))
                 .unwrap_or(false),
-            Act::Target(TargetMode::Transport) => hud.targeting == Some(TargetMode::Transport) || super::commands::rail_transport(&feed).lit,
+            Act::Target(TargetMode::Transport) => hud.targeting == Some(TargetMode::Transport) || super::commands::rail_transport(&feed).lit
+                || toggles::transport_active(Some(&*state), &feed),
             Act::Target(mode) => hud.targeting == Some(*mode),
             Act::Recrew => recrew_lit(&feed.view, &super::commands::recrew_stations(&feed, &feed.own_selection())),
             // Lit when every selected unit that takes a level is at this one.
@@ -1088,6 +1090,8 @@ mod gpu;
 mod tests;
 #[cfg(test)]
 mod palette_flags_tests;
+#[cfg(test)]
+mod toggle_tests;
 
 #[cfg(test)]
 mod recrew_tests {

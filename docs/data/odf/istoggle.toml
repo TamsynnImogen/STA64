@@ -1,0 +1,12 @@
+key = "isToggle"
+
+[manual]
+engine = "A2"
+kind = "bool"
+purpose = "Command is a toggle: pressed while its button is active it is given as off"
+
+[support]
+status = "partial"
+note = "Armada II family: a press (button or key) on a toggle command while its button is active gives the command's off order with no target. STA64 has off orders for the transport command (stops the transport; the button is active while any selected unit that takes it transports) and the recrew command (sets recrew off; active while every station it acts on recrews); a toggle on any other command presses as usual (INTERIM, which other buttons count as active is not measured). Armada I has no command ODFs and does not read it."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

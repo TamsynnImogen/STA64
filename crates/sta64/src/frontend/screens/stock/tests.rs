@@ -909,11 +909,11 @@ fn controls_editor_keeps_page_text_and_applies_only_valid_bindings() {
     let field = |app: &mut App, action| app.world_mut().query::<(Entity, &controls::BindingField)>().iter(app.world()).find(|(_, f)| f.0 == action).unwrap().0;
     let button = |app: &mut App, act| app.world_mut().query::<(Entity, &controls::ControlsAct)>().iter(app.world()).find(|(_, a)| **a == act).unwrap().0;
     let add = field(&mut app, Action::AddModifier);
-    app.world_mut().get_mut::<TextField>(add).unwrap().text = "KeyQ".into();
+    app.world_mut().get_mut::<TextField>(add).unwrap().text = "KeyL".into();
     let next = button(&mut app, controls::ControlsAct::Next);
     crate::ui::theme::click(app.world_mut(), next);
     settle(&mut app);
-    assert_eq!(app.world().resource::<controls::ControlsDraft>().text[0], "KeyQ");
+    assert_eq!(app.world().resource::<controls::ControlsDraft>().text[0], "KeyL");
     for _ in 0..2 {
         let next = button(&mut app, controls::ControlsAct::Next);
         crate::ui::theme::click(app.world_mut(), next);
@@ -934,12 +934,12 @@ fn controls_editor_keeps_page_text_and_applies_only_valid_bindings() {
     crate::ui::theme::click(app.world_mut(), apply);
     settle(&mut app);
     let live = app.world().resource::<KeyBindings>();
-    assert_eq!(live.keys(Action::AddModifier), [KeyCode::KeyQ]);
+    assert_eq!(live.keys(Action::AddModifier), [KeyCode::KeyL]);
     assert_eq!(live.keys(Action::RevealShroud), [KeyCode::KeyJ]);
     assert_eq!(KeyBindings::from_text(&live.to_text()), *live);
     go(&mut app, Screen::Main);
     go(&mut app, Screen::SettingsPage(OptionsPage::Controls));
-    assert_eq!(app.world().resource::<controls::ControlsDraft>().text[0], "KeyQ");
+    assert_eq!(app.world().resource::<controls::ControlsDraft>().text[0], "KeyL");
 }
 
 #[test]

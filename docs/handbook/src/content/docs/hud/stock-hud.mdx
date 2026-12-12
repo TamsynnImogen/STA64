@@ -16,6 +16,7 @@ sources:
   - crates/sta64/src/ui/hud/stock/a1/control.rs
   - crates/sta64/src/ui/pause_box.rs
   - crates/sta64/src/ui/hud/stock/orders.rs
+  - crates/sta64/src/ui/hud/stock/toggles.rs
   - crates/sta64/src/ui/hud/stock/infobar.rs
   - crates/sta64/src/ui/hud/stock/info.rs
   - crates/sta64/src/ui/hud/stock/identity.rs
@@ -275,6 +276,28 @@ menus hold. A ship or station with both `facility = 1` and `has_crew = 1` can
 recrew. The `transporter` flag decides whether the palette offers the
 transport command; orders that arrive otherwise (scripts) are taken without
 it. Armada I has no command ODFs and reads none of these flags.
+
+A command ODF with `isToggle = 1` is a toggle: pressing it, by button or key,
+while its button shows active gives the command as "off" and stops what it
+started, with no target. The transport button shows active while any selected
+unit that takes the command is transporting, and the recrew button while every
+station it acts on recrews; STA64 knows the "off" order of these two commands
+only, so on any other command `isToggle` changes nothing yet and the press
+works as it would without the key.
+
+The command list's `commandHotkeys` key gives the palette's command keys: a
+list of string pairs, each an input action label followed by a command ODF
+name as the command list's `commandNames` gives it (case does not matter). A key press tries
+every pair whose key is down, as a press of that command's button, so the
+selection decides which command takes (two commands can share a key) and a
+command with no button in any menu can still be given by key. A pair whose
+label STA64 has no key for, or whose command is not listed, is skipped. Give the
+list an even number of strings: the original misreads an odd one, and STA64
+drops its first string. When the install has a
+command list, only the pairs give these keys: a command without a pair has no
+key. STA64 binds the labels of its own order keys (transport, attack, guard,
+patrol, repair, priority repair, scout, search and destroy, decommission) and
+of recrew. Armada I reads neither key.
 
 ### Button borders
 

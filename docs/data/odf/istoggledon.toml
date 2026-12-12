@@ -4,3 +4,8 @@ key = "isToggledOn"
 engine = "FO"
 kind = "bool"
 purpose = "Visual only: makes the special button look toggled on"
+
+[support]
+status = "no"
+note = "Read by both Fleet Operations hooks in the replacement-weapon and linked-weapon class loaders; no consumer traced, so its effect (the modding guide's \"visual only\") is not confirmed. Not read by any engine. Bench question in the checklist issue."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
