@@ -2,7 +2,8 @@
 
 ## Needs your check
 
-- [?] #1156: on an Armada II map with nebulae (stock or Fleet Operations), the minimap's nebula patches are soft round blobs sized by the nebula model, and overlapping nebulae do not brighten where they meet.
+- [x] #1156 (bench, #1772): a nebula patch's shape on the minimap is a rounded square with a short soft edge and a flat interior, each kind in its own colour (measured, stock Armada II); drawn that way since #1861. The corner radius and edge width are invented fractions of the patch size (INTERIM, `docs/todo/fix-1861-minimap-nebula-shape.md`).
+- [?] #1156: on an Armada II map with nebulae (stock or Fleet Operations), the minimap's nebula patches are sized by the nebula model, and overlapping same-kind nebulae do not brighten where they meet (unsettled: the measured scene had one brighter strip; needs a clean scene with only two same-kind patches).
 - [?] #1156: in an Armada I mission whose script moves a nebula, the minimap keeps the patch at the old place until something is built or destroyed, then shows it at the new place.
 
 ## Follow-ups
