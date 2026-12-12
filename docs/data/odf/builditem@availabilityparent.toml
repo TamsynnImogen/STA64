@@ -7,6 +7,6 @@ purpose = "Overrides availability by checking another build button's state"
 
 [support]
 status = "yes"
-note = "Read with buildItem#Availability (Fleet Operations 3.x profile, and Native content): the slot whose item the flag tests look at, and whose visibility a 0 or -1 follows. Defaults to the slot itself. Only #include passes it on, not the engine's parent class. Ignored in the profiles that ignore buildItem#Availability."
+note = "A nonzero mask with no low eight bits set ignores the parent index and leaves the slot visible. Read with buildItem#Availability (Fleet Operations 3.x profile, and Native content): the slot whose item the flag tests look at, and whose visibility a 0 or -1 follows. Defaults to the slot itself. Only #include passes it on, not the engine's parent class. Ignored in the profiles that ignore buildItem#Availability."
 ignored = ["A1", "A2", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
