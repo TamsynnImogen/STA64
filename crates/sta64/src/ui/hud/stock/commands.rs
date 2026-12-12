@@ -399,6 +399,17 @@ mod tests {
     }
 
     #[test]
+    fn the_shared_button_odf_gives_the_on_tint_of_buttons_without_a_command() {
+        let install = Install::new("shared_button");
+        install.file("Data/odf/other/button.odf", "colorNormal = 1 1 1\ncolorActive = 0.5 0.5 1.0\n");
+        let loaded = NativeCommands::load(&install.mount(None));
+        assert_eq!(loaded.button_active, Some(Color::srgba(0.5, 0.5, 1.0, 1.0)));
+        let bare = Install::new("no_shared_button");
+        bare.file("Data/odf/commands/stop.odf", "commandName = \"STOP\"\n");
+        assert_eq!(NativeCommands::load(&bare.mount(None)).button_active, None);
+    }
+
+    #[test]
     fn the_shared_button_odf_gives_the_panel_groups_tint_as_its_own_colours() {
         let install = Install::new("button_tint");
         install.file(
