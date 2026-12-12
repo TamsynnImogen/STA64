@@ -66,7 +66,9 @@ The report's parts:
 
 - **ODF key coverage**, weighted by use: every key of every effective ODF the mod
   supplies counts once per use. A key is understood when a loader reads it.
-  Keys the report calls not understood are accepted in the file and ignored.
+  For example, the map loader reads `hidden` on background light markers.
+  A misspelling such as `hiddenExtra` still appears in the report. Coverage
+  does not guarantee that a key applies to every object class.
 - **Changed cfg entries** that no code applies. A mod's change to those has no
   effect, and shows as `IGNORED`.
 - **Unresolved map references**: objects, start fields and tech trees a visible

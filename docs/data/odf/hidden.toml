@@ -7,3 +7,4 @@ purpose = "Makes the object untargetable, unselectable and invisible outside the
 
 [support]
 status = "yes"
+note = "The map loader uses hidden on background light markers. Key coverage alone does not imply support on every class."
