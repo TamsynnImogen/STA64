@@ -1,4 +1,4 @@
-# PR #TBD: Race defaults and Armada I key boundaries
+# PR #1849: Race defaults and Armada I key boundaries
 
 Evidence grade: static loader and key reads (#1793), with the compatibility extension checked separately. No original runtime comparison.
 
