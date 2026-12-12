@@ -1,4 +1,4 @@
-# PR #0: Ship-upgrade pods and repair-yard choice per game
+# PR #1817: Ship-upgrade pods and repair-yard choice per game
 
 Evidence grade: read from the stock Armada II executable and the Fleet Operations hooks, static
 (the Dominion War pod redirect is a hook patch of the engine's upgrade routine; the Evolution and

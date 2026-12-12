@@ -1,4 +1,4 @@
-# Ship-upgrade pods and repair-yard choice per game (#0, part of #1787)
+# Ship-upgrade pods and repair-yard choice per game (#1817, part of #1787)
 
 ## Needs your check
 
