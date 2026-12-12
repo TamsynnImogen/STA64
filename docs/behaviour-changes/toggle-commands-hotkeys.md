@@ -1,4 +1,4 @@
-# PR #0: toggle commands and the command hotkey table
+# PR #1819: toggle commands and the command hotkey table
 
 Evidence grade for every row: read from the executable, static (stock Armada
 II; the palette routines are the same in both Fleet Operations hooks and the
