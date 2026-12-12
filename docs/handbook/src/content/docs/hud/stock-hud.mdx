@@ -351,6 +351,11 @@ The mission's briefing and objectives window is drawn from the layout file's
   from the panel's left edge and the text column after it. A completed
   objective's text takes the engine's fixed colour; there is no failed look.
   The list's offsets and colours are the engine's, not layout keys.
+  During a redraw the list reuses the last measured line height until its
+  new font measurement is available.
+- **Armada I mods.** A classic panel with a separate title rectangle places
+  marks in their own column, so wrapped lines align with the objective text.
+  The single-block layout keeps its bullets.
 - **OK button.** `objectivesOkayButtonArea`, `objectivesOkayButtonImage`,
   `objectivesOkayButtonText`, `objectivesOkayButtonTooltip` and the border
   `objectivesOkayBorderImage` (a name no sprite table defines draws no border).

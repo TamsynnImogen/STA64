@@ -1408,7 +1408,16 @@ fn draw_panel(
                 let list_node = if stock_text { clipped([below[0], below[1], below[2], ok_top - below[1]]) } else { at(below) };
                 p.spawn(list_node).with_children(|list| {
                     for o in &c.lines {
-                        list.spawn(line(format!("* {}", o.text), complete_colour(o.state)));
+                        let colour = complete_colour(o.state);
+                        if stock_text {
+                            // A mark column and a text column, so a wrapped line hangs under its own text.
+                            list.spawn((Node { margin: UiRect::bottom(Val::Px(theme.gap)), column_gap: Val::Px(theme.gap), ..default() }, children![
+                                (Node { flex_shrink: 0.0, ..default() }, children![text(op::mark(o.state == ObjectiveState::Complete).to_owned(), theme.text_size, colour)]),
+                                (Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() }, children![text(o.text.clone(), theme.text_size, colour)]),
+                            ]));
+                        } else {
+                            list.spawn(line(format!("* {}", o.text), colour));
+                        }
                     }
                     if !c.notes.is_empty() {
                         list.spawn(line(c.notes.clone(), text_colour));
@@ -1485,8 +1494,13 @@ struct ListEntry;
 
 /// Space the list entries by the default font's height as last laid out (a frame after the list is drawn or the
 /// font changes).
-fn space_list_entries(probe: Query<&ComputedNode, With<ListLineProbe>>, mut entries: Query<&mut Node, With<ListEntry>>) {
-    let Some(height) = probe.iter().map(|n| n.size().y * n.inverse_scale_factor()).find(|h| *h > 0.0) else { return };
+fn space_list_entries(mut last_height: Local<Option<f32>>, probe: Query<&ComputedNode, With<ListLineProbe>>, mut entries: Query<&mut Node, With<ListEntry>>) {
+    // A freshly spawned probe reports zero until layout runs. During a resize
+    // every frame can have a new probe, so keep the last logical height.
+    if let Some(height) = probe.iter().map(|n| n.size().y * n.inverse_scale_factor()).find(|h| h.is_finite() && *h > 0.0) {
+        *last_height = Some(height);
+    }
+    let Some(height) = *last_height else { return };
     let want = Val::Px(height * crate::ui::objectives_panel::LIST_SPACING_LINES);
     for mut n in &mut entries {
         if n.margin.bottom != want {
@@ -3004,6 +3018,32 @@ mod tests {
             own.update();
             assert_eq!(colour_of(&mut own, "* Hold"), [Theme::default().good]);
             assert_eq!(colour_of(&mut own, "* Lose"), [Theme::default().bad]);
+        }
+
+        #[test]
+        fn armada_one_separate_layout_keeps_marks_apart_from_wrapping_text() {
+            let (vfs, _t) = art_install();
+            let mut app = stock_app(CFG, 4.0 / 3.0, UiProfile::Armada1, Some(vfs));
+            open(&mut app, "");
+            let drawn = texts(&mut app);
+            for expected in ["Find", "Hold", crate::ui::objectives_panel::mark(false), crate::ui::objectives_panel::mark(true)] {
+                assert!(drawn.iter().any(|line| line == expected), "{drawn:?}");
+            }
+        }
+
+        #[test]
+        fn redrawn_entries_keep_the_last_nonzero_logical_spacing_until_remeasured() {
+            let mut app = App::new();
+            app.add_systems(Update, space_list_entries);
+            for (height, scale, expected) in [(0., 1., 0.), (32., 0.5, 16.), (0., 1., 16.), (0., 1., 16.), (24., 1., 24.)] {
+                let probe = app.world_mut().spawn((ListLineProbe, ComputedNode { size: Vec2::new(30., height), inverse_scale_factor: scale, ..default() })).id();
+                let entry = app.world_mut().spawn((Node::default(), ListEntry)).id();
+                app.update();
+                let margin = app.world().get::<Node>(entry).unwrap().margin.bottom;
+                assert_eq!(margin, Val::Px(expected * crate::ui::objectives_panel::LIST_SPACING_LINES));
+                app.world_mut().despawn(probe);
+                app.world_mut().despawn(entry);
+            }
         }
 
         #[test]
