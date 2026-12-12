@@ -100,3 +100,26 @@ fn installs_parse_the_income_keys_without_warnings() {
         }
     }
 }
+
+/// #1786: in every Armada II family install the freighters carry what they have a `max<slot>`
+/// hold for, and none keeps a mining rate of its own (the freighter class reads none).
+#[test]
+fn armada2_family_freighters_hold_by_slot_and_read_no_rate() {
+    let cases = vec![
+        ("A2", sta_testkit::game_root("Star Trek Armada II (Stock)"), None),
+        ("Classic Enhanced", sta_testkit::game_root(ROOTS), Some("STA2 Classic Mod Enhanced Gameplay")),
+        ("FO 3.2.7", sta_testkit::game_root("Star Trek Armada II Fleet Operations"), None),
+        ("DW", sta_testkit::game_root("Star Trek Armada II Dominion War"), None),
+        ("Roots", sta_testkit::game_root(ROOTS), None),
+    ];
+    for (label, root, modname) in cases {
+        let Some((db, ..)) = load(&root, modname, false) else { continue };
+        if !db.profile().is_armada2() {
+            continue;
+        }
+        let miners: Vec<_> = db.units().filter(|u| u.mines()).collect();
+        assert!(miners.iter().all(|u| u.holds.is_some() && u.mining_rate == sta_core::Fixed::ZERO), "{label}");
+        let carrying = miners.iter().filter(|u| u.holds.is_some_and(|h| h.iter().any(|v| *v > sta_core::Fixed::ZERO))).count();
+        assert!(carrying > 0, "{label}: no freighter has a hold");
+    }
+}

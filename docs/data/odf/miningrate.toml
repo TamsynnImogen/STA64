@@ -6,4 +6,7 @@ kind = "float"
 purpose = "Speed at which resources are mined from this object (no description given)"
 
 [support]
-status = "yes"
+status = "partial"
+note = "On a resource node: Armada II family freighters mine at the node's rate (absent: 10) times the freighter race's miningRateModifier; orbital stations as before. A freighter's own miningRate is read by no original and only by Native content. Not applied yet: the single-player difficulty factor and the beam's on/off duty cycle."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

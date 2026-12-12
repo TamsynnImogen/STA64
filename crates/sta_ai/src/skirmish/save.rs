@@ -8,7 +8,7 @@ use super::{
     Sent, SimEvent, SkirmishController, Think, Tick, Vec3, Wave, WorldView, distress,
 };
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -54,11 +54,12 @@ impl Controller for SkirmishController {
         };
         let mut data = postcard::to_allocvec(&state).ok()?;
         data.extend(postcard::to_allocvec(&(self.strategy_epoch, self.last_strategy_clock)).ok()?);
+        data.extend(postcard::to_allocvec(&self.node_defs).ok()?);
         Some(ControllerState { version: VERSION, data })
     }
 
     fn restore_state(&mut self, stored: &ControllerState) -> Result<(), String> {
-        if !matches!(stored.version, 1 | VERSION) {
+        if !matches!(stored.version, 1 | 2 | VERSION) {
             return Err(format!("skirmish AI state version {} is unsupported", stored.version));
         }
         let (state, tail): (State, _) = postcard::take_from_bytes(&stored.data)
@@ -68,6 +69,15 @@ impl Controller for SkirmishController {
         } else {
             postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI strategy clock: {err}"))?
         };
+        // Version 3 adds the node definitions; earlier states fall back to each node's own resource.
+        let (node_defs, tail): (BTreeMap<EntityId, ContentKey>, _) = if stored.version < 3 {
+            (BTreeMap::new(), tail)
+        } else {
+            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI node definitions: {err}"))?
+        };
+        if node_defs.keys().any(|id| !state.nodes.contains_key(id)) {
+            return Err("invalid skirmish AI node definitions".into());
+        }
         // The Hard preset can raise the minimum above the mounted AIP's cap.
         // The draw then records the minimum and dispatch still applies the cap.
         let minimum = self.cfg.params.min_attack.max(1);
@@ -87,6 +97,7 @@ impl Controller for SkirmishController {
         self.sites_used = state.sites_used;
         self.orders = state.orders;
         self.nodes = state.nodes;
+        self.node_defs = node_defs;
         self.mining = state.mining;
         self.waves = state.waves;
         self.wave_size = state.wave_size;

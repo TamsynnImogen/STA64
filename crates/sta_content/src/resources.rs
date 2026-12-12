@@ -65,6 +65,23 @@ pub fn def_node_slot(def: &crate::UnitDef) -> usize {
     if def.class.0 == "latinum" { LATINUM } else { usize::from(def.resource.unwrap_or(0)) }
 }
 
+/// The slots a resource node gives: its own slot ([`def_node_slot`]) and every slot its resource
+/// ODF holds an `amt<slot>` above zero for. The engine keeps one amount per resource on a node, so
+/// one moon can feed dilithium freighters and supply freighters from separate pools (read from the
+/// executable, static).
+pub fn node_slots(def: &crate::UnitDef) -> [bool; SLOTS] {
+    let mut slots = [false; SLOTS];
+    slots[def_node_slot(def).min(SLOTS - 1)] = true;
+    if let Some(node) = def.node_income {
+        for (slot, amount) in node.amounts.iter().enumerate() {
+            if amount.is_some_and(|a| a > sta_core::Fixed::ZERO) {
+                slots[slot] = true;
+            }
+        }
+    }
+    slots
+}
+
 /// The slot a resource node's ODF fills: the first slot (in id order) whose
 /// `amt<slot>` is positive. Fleet Operations 4.0's tritanium moon holds
 /// `amtlatinum` and `amtbiomatter`, Roots' holds `amtmetal` and
@@ -198,6 +215,21 @@ mod tests {
         assert_eq!(node_slot(&odf("amtdilithium = 25000\namtbiomatter = 25000\n")), Some(DILITHIUM));
         assert_eq!(node_slot(&odf("amtdilithium = 0\namtmetal = 5\n")), Some(METAL));
         assert_eq!(node_slot(&odf("isinfinite = 1\n")), None);
+    }
+
+    #[test]
+    fn a_node_gives_its_own_slot_and_every_slot_it_has_an_amount_for() {
+        let mut moon = crate::UnitDef::new("moon", "scrap");
+        moon.resource = Some(DILITHIUM as u8);
+        assert_eq!(node_slots(&moon), [true, false, false, false]);
+        let some = |v: i32| Some(sta_core::Fixed::from_int(v));
+        moon.node_income = Some(crate::NodeIncome { amounts: [some(900), some(0), None, some(400)], ..crate::NodeIncome::default() });
+        assert_eq!(node_slots(&moon), [true, false, false, true]);
+        let mut hauler = crate::UnitDef::new("hauler", "freighter");
+        hauler.holds = Some([sta_core::Fixed::ZERO, sta_core::Fixed::ZERO, sta_core::Fixed::ZERO, sta_core::Fixed::from_int(30)]);
+        assert!(hauler.can_mine_node(&moon));
+        moon.node_income = None;
+        assert!(!hauler.can_mine_node(&moon));
     }
 
     #[test]

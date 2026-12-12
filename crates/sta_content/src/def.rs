@@ -925,6 +925,11 @@ pub struct UnitDef {
     pub max_metal: Option<Fixed>,
     /// Armada II Collector hold capacity for extracted biomatter.
     pub max_biomatter: Option<Fixed>,
+    /// Armada II family miners: the hold for each slot as the engine reads it, `max<slot>`
+    /// (parent's value, root 0). Zero or absent means the freighter cannot carry that resource
+    /// (read from the executable, static). `None` (Armada I, Native, not a miner): the hold is
+    /// `max_dilithium` with STA64's default, and the other slots fall back to it.
+    pub holds: Option<[Fixed; crate::resources::SLOTS]>,
     /// Units mined per second (`miningRate`); zero: not set.
     pub mining_rate: Fixed,
     /// Units unloaded per second (`dilithiumTransferRate`); zero: not set.
@@ -1178,11 +1183,19 @@ impl UnitDef {
         !self.miner_off && (self.miner || self.class.0 == "freighter")
     }
 
-    /// Whether this miner can collect the node's resolved resource slot.
+    /// Whether this miner can collect resource `slot`: its `resourcesCanHandle` names it (where
+    /// read) and, in the Armada II family, its hold for that slot is above zero.
     pub fn can_mine_resource(&self, slot: usize) -> bool {
         self.mines() && self.mining_resources.is_none_or(|mask| {
             mask.get(slot).copied().unwrap_or(false)
-        })
+        }) && self.holds.is_none_or(|holds| holds.get(slot).is_some_and(|h| *h > Fixed::ZERO))
+    }
+
+    /// Whether this miner can collect any resource the node `node` gives
+    /// ([`crate::resources::node_slots`]).
+    pub fn can_mine_node(&self, node: &UnitDef) -> bool {
+        let offered = crate::resources::node_slots(node);
+        (0..crate::resources::SLOTS).any(|slot| offered[slot] && self.can_mine_resource(slot))
     }
 
     /// [`avoid_me`](UnitDef::avoid_me) (the field).
@@ -1285,6 +1298,7 @@ impl UnitDef {
             max_latinum: None,
             max_metal: None,
             max_biomatter: None,
+            holds: None,
             mining_rate: Fixed::ZERO,
             transfer_rate: Fixed::ZERO,
             freight_transfer: None,

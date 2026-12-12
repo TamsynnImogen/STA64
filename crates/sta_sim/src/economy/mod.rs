@@ -7,23 +7,35 @@
 //! - `Order::Mine { units, node }` sends freighters (`UnitDef::mines`: class `freighter` or an
 //!   ODF with `miner 1`, unless it says `miner 0`) to a [`EntityKind::Resource`] entity. A freighter
 //!   cycles `ToNode -> Mining -> ToDock -> Unloading`: it fills its hold at
-//!   `mining rate` per second (ODF `miningRate`, default 15), carries it to
+//!   its mining rate per second, carries it to
 //!   a finished transfer station that handles its cargo. It waits in that
 //!   station's arrival queue, then unloads at the station's per-resource rate.
 //!   [`SimEvent::Delivered`] marks the end of the unload.
-//!   Hold size: ODF `maxdilithium` (Armada I: `maxScrap`, its default applied by content), else 150.
+//!   Mining rate: in the Armada II family the node's `miningRate` (absent: 10) times the
+//!   freighter's race `miningRateModifier` (absent: 1); the freighter class reads no rate of its
+//!   own (read from the executable, static). Native: the freighter's own `miningRate`, else 15;
+//!   Armada I (no such key): 15, not measured.
+//!   Hold size: in the Armada II family `max<slot>` per resource, where zero or absent means the
+//!   freighter cannot carry that resource (`UnitDef::holds`; read from the executable, static).
+//!   Armada I and Native: ODF `maxdilithium` (Armada I: `maxScrap`, its default applied by
+//!   content), else 150.
 //!   A station's `<slot>ConversionRate` (Armada II family) banks the unloaded amount as biomatter;
 //!   the latinum cargo rules and destroyed-unit costs are in [`freight_rules`].
 //! - A `Move` (not queued) or `Stop` ends mining, but a loaded freighter keeps
 //!   its cargo while idle. A later Mine order delivers that cargo first.
-//! - Which resource a node gives comes from its class (`latinum`) or its
+//! - A node's own resource comes from its class (`latinum`) or its
 //!   ODF `resource` key, which content resolves to a slot when it loads: the
 //!   `amt<slot>` of the resource ODF (Fleet Operations 4.0's tritanium moon
 //!   holds `amtlatinum`, so it fills the slot the game calls Tritanium), else
 //!   the game's word for the slot in the text, else dilithium. A node begins
-//!   with its authored `amt<slot>`, or [`RICHNESS`] when it has no amount.
+//!   with its authored `amt<slot>` of it, or [`RICHNESS`] when it has no amount.
+//!   It also gives every other slot its resource ODF has an `amt<slot>` above zero for,
+//!   each from a pool of its own (`sta_content::resources::node_slots`). A freighter keeps
+//!   the resource it carries while the node has it, else takes the first slot in id order that
+//!   it can carry and the node still has (the order is the engine's, read from the executable,
+//!   static; the engine tests `resourcesCanHandle` where STA64 tests a hold above zero).
 //!   Typed Background planets reject mining; typed Producer planets need an
-//!   explicit resource slot. This does not implement orbital/multi-resource mining.
+//!   explicit resource slot.
 //! - A freighter whose ODF has a mining beam (ordnance class `minebm`) works once the surface gap
 //!   to the node is under the beam's `range - 15`, then circles the node while it mines: it steers
 //!   at the point 30 degrees ahead on the circle of radius `range` (the original's
@@ -122,10 +134,18 @@ struct Miner {
 /// Mining numbers of one freighter, from its definition.
 #[derive(Debug, Clone, Copy)]
 struct Cfg {
+    /// The hold shown before it carries anything: Armada II family, the first slot it can
+    /// carry (`holds`); otherwise its dilithium hold.
     capacity: Fixed,
+    /// Per tick, Armada I and Native only (Native's `miningRate`, else 15): the Armada II family
+    /// mines at the node's rate.
     rate: Fixed,
     unload: Fixed,
 }
+
+/// A node's `miningRate` when its resource ODF has none (the engine's default, read from the
+/// executable, static).
+const NODE_DEFAULT_RATE: i32 = 10;
 
 fn per_tick(per_second: Fixed) -> Fixed {
     per_second / Fixed::from_int(TICK_HZ as i32)
@@ -138,8 +158,12 @@ fn cfg_of(db: &ContentDb, def: ContentKey) -> Option<Cfg> {
     }
     // Zero means the definition does not say: the defaults apply.
     let or = |v: Fixed, default: i32| if v > Fixed::ZERO { v } else { Fixed::from_int(default) };
+    let capacity = match d.holds {
+        Some(holds) => holds.into_iter().find(|h| *h > Fixed::ZERO).unwrap_or(Fixed::ZERO),
+        None => or(d.max_dilithium, DEFAULT_CAPACITY),
+    };
     Some(Cfg {
-        capacity: or(d.max_dilithium, DEFAULT_CAPACITY),
+        capacity,
         rate: per_tick(or(d.mining_rate, DEFAULT_RATE)),
         unload: per_tick(or(d.transfer_rate, DEFAULT_RATE)),
     })
@@ -150,13 +174,44 @@ fn node_resource(db: &ContentDb, def: ContentKey) -> u8 {
     db.unit(def).map_or(0, |d| sta_content::resources::def_node_slot(d) as u8)
 }
 
-/// What a fresh node holds. The Armada II family reads `amt<slot>` from the
+/// What a fresh node holds of its own resource. The Armada II family reads `amt<slot>` from the
 /// node's resource definition. A node marked infinite never falls.
 fn start_amount(db: &ContentDb, def: ContentKey) -> Fixed {
     db.unit(def)
         .and_then(|d| d.node_income)
         .and_then(|n| n.amounts[usize::from(node_resource(db, def)).min(RESOURCES - 1)])
         .unwrap_or(Fixed::from_int(RICHNESS))
+}
+
+/// What a fresh node holds of `res`: its own resource as [`start_amount`], any other its
+/// `amt<slot>` (absent: none).
+fn start_amount_of(db: &ContentDb, def: ContentKey, res: u8) -> Fixed {
+    if res == node_resource(db, def) {
+        return start_amount(db, def);
+    }
+    db.unit(def)
+        .and_then(|d| d.node_income)
+        .and_then(|n| n.amounts.get(usize::from(res)).copied().flatten())
+        .unwrap_or(Fixed::ZERO)
+}
+
+/// The first slot the node `node_def` gives that a freighter of `miner` can carry, whatever is
+/// left of it.
+fn carriable_slot(db: &ContentDb, miner: &sta_content::UnitDef, node_def: ContentKey) -> Option<u8> {
+    let offered = db.unit(node_def).map_or([true, false, false, false], sta_content::resources::node_slots);
+    (0..RESOURCES as u8).find(|&r| offered[usize::from(r)] && miner.can_mine_resource(usize::from(r)))
+}
+
+/// Per tick, what a freighter of `def` takes from the node `node` before the trickle and the
+/// limits: Armada II family, the node's `miningRate` (absent: 10) times the freighter's race
+/// `miningRateModifier` (`modifier`; absent: 1); otherwise the freighter's own rate (Native) or 15.
+fn mining_rate(db: &ContentDb, cfg: &Cfg, node: ContentKey, modifier: Option<Fixed>) -> Fixed {
+    if !db.profile().is_armada2() {
+        return cfg.rate;
+    }
+    let rate = db.unit(node).and_then(|d| d.node_income).and_then(|n| n.mining_rate)
+        .unwrap_or(Fixed::from_int(NODE_DEFAULT_RATE));
+    per_tick(orbital::product(rate, Fixed::ONE, modifier.unwrap_or(Fixed::ONE)))
 }
 
 /// `(trickleAmount, trickleMiningRateFraction)` of a planet whose data names both and a positive floor.
@@ -275,8 +330,11 @@ pub struct Economy {
     /// Script adjustments of the team pool (SIM-54), `(player, crew capacity
     /// offset, officer count offset)`; saved and hashed once any exists.
     adjust: Vec<(PlayerId, Fixed, Fixed)>,
-    /// What is left in each node that has been mined.
+    /// What is left of its own resource in each node that has been mined.
     nodes: Table<Fixed>,
+    /// What is left of each other resource a node gives (`sta_content::resources::node_slots`),
+    /// once mined: `((node, resource), amount)` ascending. Saved, and hashed once any row exists.
+    pools: BTreeMap<(EntityId, u8), Fixed>,
     miners: Table<Miner>,
     docks: Table<dock::Ticket>,
     traders: Table<trade::Merchant>,
@@ -333,17 +391,58 @@ impl crate::Sim {
     }
 }
 
+/// The hold of a freighter of `def` for `resource`: in the Armada II family exactly its
+/// `max<slot>` (zero: it cannot carry it), otherwise its authored hold for that slot, else
+/// `default`.
 pub(super) fn capacity_for(db: &ContentDb, def: ContentKey, resource: u8, default: Fixed) -> Fixed {
     use sta_content::resources::{BIOMATTER, LATINUM, METAL};
-    db.unit(def).and_then(|d| match usize::from(resource) {
-        LATINUM => d.max_latinum,
-        METAL => d.max_metal,
-        BIOMATTER => d.max_biomatter,
-        _ => None,
+    db.unit(def).and_then(|d| match d.holds {
+        Some(holds) => Some(holds.get(usize::from(resource)).copied().unwrap_or(Fixed::ZERO)),
+        None => match usize::from(resource) {
+            LATINUM => d.max_latinum,
+            METAL => d.max_metal,
+            BIOMATTER => d.max_biomatter,
+            _ => None,
+        },
     }).unwrap_or(default)
 }
 
 impl Economy {
+    /// What is left of `res` in the node `id` (definition `def`).
+    fn left_of(&self, db: &ContentDb, id: EntityId, def: ContentKey, res: u8) -> Fixed {
+        if res == node_resource(db, def) {
+            self.nodes.get(id).copied().unwrap_or_else(|| start_amount(db, def))
+        } else {
+            self.pools.get(&(id, res)).copied().unwrap_or_else(|| start_amount_of(db, def, res))
+        }
+    }
+
+    fn set_left(&mut self, db: &ContentDb, id: EntityId, def: ContentKey, res: u8, amount: Fixed) {
+        if res == node_resource(db, def) {
+            self.nodes.insert(id, amount);
+        } else {
+            self.pools.insert((id, res), amount);
+        }
+    }
+
+    /// The resource a freighter of `miner` takes from the node `node`: the one it carries
+    /// (`carried`) while the node still has it, else the first slot in id order that the node
+    /// gives, the freighter can carry, `allow` lets through and the node still has (an infinite
+    /// node always has its own). `None`: nothing for it there.
+    fn preferred(&self, db: &ContentDb, miner: &sta_content::UnitDef, node: EntityId, node_def: ContentKey,
+        carried: Option<u8>, allow: impl Fn(usize) -> bool,
+    ) -> Option<u8> {
+        let offered = db.unit(node_def).map_or([true, false, false, false], sta_content::resources::node_slots);
+        let own = node_resource(db, node_def);
+        let infinite = is_infinite(db, node_def);
+        let has = |r: u8| {
+            let slot = usize::from(r);
+            offered.get(slot).copied().unwrap_or(false) && miner.can_mine_resource(slot) && allow(slot)
+                && (infinite && r == own || self.left_of(db, node, node_def, r) > Fixed::ZERO)
+        };
+        carried.filter(|&r| has(r)).or_else(|| (0..RESOURCES as u8).find(|&r| has(r)))
+    }
+
     /// Store a validated paused-editor resource amount.
     pub(crate) fn edit_node_amount(&mut self, id: EntityId, amount: Fixed) {
         self.nodes.insert(id, amount);
@@ -361,7 +460,7 @@ impl Economy {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stock.is_empty() && self.nodes.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty()
+        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty()
     }
 
     /// A player's stock per resource id; empty until they have any.
@@ -474,6 +573,26 @@ impl Economy {
         *stock = crate::team_pool::dilithium_after(*stock, amount, cap, true);
     }
 
+    /// The other resource pools of nodes, `(node, resource, amount bits)` ascending, for the snapshot.
+    pub(crate) fn pool_rows(&self) -> Vec<(u32, u8, i64)> {
+        self.pools.iter().map(|(&(id, res), &left)| (id.0, res, left.to_bits())).collect()
+    }
+
+    /// Restore [`Economy::pool_rows`]; `false` when the rows are out of order, name no stock
+    /// slot, hold a negative amount, or name no living node or the node's own resource (kept in
+    /// the node table).
+    pub(crate) fn restore_pool_rows(&mut self, rows: &[(u32, u8, i64)], units: &Entities, db: Option<&ContentDb>) -> bool {
+        let own = |id: u32| units.get(EntityId(id)).filter(|n| n.kind == EntityKind::Resource)
+            .map(|n| db.map_or(0, |db| node_resource(db, n.def)));
+        if rows.windows(2).any(|w| (w[0].0, w[0].1) >= (w[1].0, w[1].1))
+            || rows.iter().any(|&(id, res, bits)| usize::from(res) >= RESOURCES || bits < 0 || own(id).is_none_or(|o| o == res))
+        {
+            return false;
+        }
+        self.pools = rows.iter().map(|&(id, res, bits)| ((EntityId(id), res), Fixed::from_bits(bits))).collect();
+        true
+    }
+
     pub(crate) fn a1_dilithium_caps(&self) -> &[(PlayerId, Fixed)] {
         &self.a1_dilithium_caps
     }
@@ -523,7 +642,7 @@ impl Economy {
                 && db.unit(n.def).is_none_or(EntityKind::mineable_def)) else {
                 return Vec::new();
             };
-            Some((node, node_resource(db, n.def)))
+            Some((node, n.def))
         };
         let mut ids: Vec<EntityId> = ids
             .iter()
@@ -541,19 +660,21 @@ impl Economy {
         ids.retain(|&id| {
             let Some(u) = units.get(id) else { return false };
             let Some(def) = db.unit(u.def) else { return false };
-            let (node, res) = if let Some((node, res)) = explicit {
-                if !def.can_mine_resource(usize::from(res)) {
+            let (node, res) = if let Some((node, node_def)) = explicit {
+                // A node with nothing left for it still takes the order (the freighter goes and
+                // waits there) when it gives a resource the freighter can carry.
+                let Some(res) = self.preferred(db, def, node, node_def, None, |_| true)
+                    .or_else(|| carriable_slot(db, def, node_def)) else {
                     return false;
-                }
+                };
                 (node, res)
             } else {
-                let Some(target) = self.nearest_mining_node(db, units, u.pos, |n| {
-                    def.can_mine_resource(usize::from(node_resource(db, n.def)))
-                        && (!player.is_player() || db.unit(n.def).is_none_or(|d| !d.fleet_policy.ignore_interface))
+                let Some((target, res)) = self.nearest_mining_node(db, units, def, u.pos, |n, _| {
+                    !player.is_player() || db.unit(n.def).is_none_or(|d| !d.fleet_policy.ignore_interface)
                 }) else {
                     return false;
                 };
-                (target.id, node_resource(db, target.def))
+                (target.id, res)
             };
             let old = self.miners.get(id).copied();
             let cargo = old.map_or(Fixed::ZERO, |m| m.cargo);
@@ -581,21 +702,22 @@ impl Economy {
         ids
     }
 
+    /// The nearest node with something left that a freighter of `miner` can carry and that
+    /// `eligible` lets through (with the slot), and the resource it would take there.
     fn nearest_mining_node<'a>(
         &self,
         db: &ContentDb,
         units: &'a Entities,
+        miner: &sta_content::UnitDef,
         at: Vec3,
-        eligible: impl Fn(&crate::world::Entity) -> bool,
-    ) -> Option<&'a crate::world::Entity> {
+        eligible: impl Fn(&crate::world::Entity, usize) -> bool,
+    ) -> Option<(&'a crate::world::Entity, u8)> {
         units.iter()
             .filter(|n| n.kind == EntityKind::Resource
                 && !n.flags.contains(crate::view::UnitFlags::DYING)
-                && db.unit(n.def).is_none_or(EntityKind::mineable_def)
-                && eligible(n)
-                && (is_infinite(db, n.def)
-                    || self.nodes.get(n.id).copied().unwrap_or_else(|| start_amount(db, n.def)) > Fixed::ZERO))
-            .min_by_key(|n| (crate::group::dist_sq_xz(at, n.pos), n.id))
+                && db.unit(n.def).is_none_or(EntityKind::mineable_def))
+            .filter_map(|n| self.preferred(db, miner, n.id, n.def, None, |slot| eligible(n, slot)).map(|r| (n, r)))
+            .min_by_key(|(n, _)| (crate::group::dist_sq_xz(at, n.pos), n.id))
     }
 
     /// Send a newly built station's free freighter to its nearest usable node.
@@ -613,10 +735,9 @@ impl Economy {
         let Some(def) = db.unit(s.def) else { return };
         let handles = def.station_mining.and_then(|m| m.can_handle)
             .unwrap_or([true, false, false, false]);
-        let nearest = self.nearest_mining_node(db, units, s.pos, |n| {
-            let slot = usize::from(node_resource(db, n.def));
-            handles.get(slot).copied().unwrap_or(false) && miner_def.can_mine_resource(slot)
-        }).map(|n| n.id);
+        let nearest = self.nearest_mining_node(db, units, miner_def, s.pos, |_, slot| {
+            handles.get(slot).copied().unwrap_or(false)
+        }).map(|(n, _)| n.id);
         if let Some(node) = nearest {
             self.order_mine(db, units, u.owner, &[miner], node);
         }
@@ -675,11 +796,14 @@ impl Economy {
             .collect()
     }
 
-    /// One tick of every freighter, ascending id.
+    /// One tick of every freighter, ascending id. `attrs` gives a freighter's race where a script
+    /// or a capture changed it (its race's `miningRateModifier`).
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn step(
         &mut self,
         units: &mut Entities,
         db: &ContentDb,
+        attrs: &crate::attrs::Attrs,
         tick: u64,
         confinement: &crate::boundary::state::Confinement,
         rng: &mut crate::Rng,
@@ -727,7 +851,6 @@ impl Economy {
                 self.docks.remove(id);
                 continue;
             };
-            let capacity = capacity_for(db, def, m.res, cfg.capacity);
             let stock_full = usize::from(m.res) == sta_content::resources::DILITHIUM
                 && self.a1_dilithium_cap(db, owner).is_some_and(|cap| self.stock_amount(owner, m.res) >= cap);
             let node_def = units.get(m.node).map_or(def, |n| n.def);
@@ -778,12 +901,17 @@ impl Economy {
                             m.phase = Phase::ToNode;
                             continue;
                         }
-                        let left = self
-                            .nodes
-                            .get(m.node)
-                            .copied()
-                            .unwrap_or_else(|| start_amount(db, node_def));
-                        if m.cargo >= capacity || (left == Fixed::ZERO && m.cargo > Fixed::ZERO)
+                        // An empty hold takes the resource the node offers it now.
+                        if m.cargo == Fixed::ZERO
+                            && let Some(miner) = db.unit(def)
+                            && let Some(r) = self.preferred(db, miner, m.node, node_def, Some(m.res), |_| true)
+                        {
+                            m.res = r;
+                        }
+                        let capacity = capacity_for(db, def, m.res, cfg.capacity);
+                        let left = self.left_of(db, m.node, node_def, m.res);
+                        // A hold of zero for this resource is no full hold: the freighter waits.
+                        if capacity > Fixed::ZERO && m.cargo >= capacity || (left == Fixed::ZERO && m.cargo > Fixed::ZERO)
                         {
                             m.phase = Phase::ToDock;
                             break;
@@ -796,15 +924,17 @@ impl Economy {
                         // yields `trickleMiningRateFraction` of the miner's rate (read from the
                         // executable, static). A node with data for only one of the two depletes as before.
                         let trickle = planet_trickle(db, node_def).filter(|(floor, _)| left <= *floor && !is_infinite(db, node_def));
-                        let rate = trickle.map_or(cfg.rate, |(_, fraction)| cfg.rate * fraction);
+                        let race = attrs.race(id).or_else(|| db.unit(def).map(|d| d.race.as_str())).unwrap_or("");
+                        let rate = mining_rate(db, &cfg, node_def, db.rules().race_mining_rate_modifier(race));
+                        let rate = trickle.map_or(rate, |(_, fraction)| rate * fraction);
                         let take = rate.min(capacity - m.cargo).min(if trickle.is_some() || is_infinite(db, node_def) { capacity } else { left });
                         m.cargo = m.cargo + take;
                         if !is_infinite(db, node_def) && trickle.is_none() {
                             // Taking a planet's node below its trickle amount leaves it at the amount.
                             let floor = planet_trickle(db, node_def).map_or(Fixed::ZERO, |(floor, _)| floor);
-                            self.nodes.insert(m.node, (left - take).max(floor));
+                            self.set_left(db, m.node, node_def, m.res, (left - take).max(floor));
                         }
-                        if m.cargo >= capacity {
+                        if capacity > Fixed::ZERO && m.cargo >= capacity {
                             m.phase = Phase::ToDock;
                         }
                         break;
@@ -923,7 +1053,11 @@ impl Economy {
                             m.unloaded = Fixed::ZERO;
                             if let Some(n) = units.get(m.node).filter(|n| n.kind == EntityKind::Resource
                                 && db.unit(n.def).is_none_or(EntityKind::mineable_def)) {
-                                m.res = node_resource(db, n.def);
+                                // Nothing left for it there: it goes back and waits on a resource it can
+                                // carry (or the node's own), never shuttling an empty hold.
+                                m.res = db.unit(def).and_then(|miner| self.preferred(db, miner, n.id, n.def, None, |_| true)
+                                    .or_else(|| carriable_slot(db, miner, n.def)))
+                                    .unwrap_or_else(|| node_resource(db, n.def));
                                 m.phase = Phase::ToNode;
                             } else {
                                 m.phase = Phase::Idle;
@@ -952,6 +1086,7 @@ impl Economy {
         for id in gone {
             self.nodes.remove(id);
         }
+        self.pools.retain(|(id, _), _| units.contains(*id));
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
@@ -966,6 +1101,15 @@ impl Economy {
         for (id, left) in self.nodes.iter() {
             h.u64(id.0 as u64);
             h.fixed(*left);
+        }
+        if !self.pools.is_empty() {
+            h.u64(0x6e6f_6465_706f_6f6c);
+            h.u64(self.pools.len() as u64);
+            for (&(id, res), &left) in &self.pools {
+                h.u64(u64::from(id.0));
+                h.u64(u64::from(res));
+                h.fixed(left);
+            }
         }
         h.u64(self.miners.len() as u64);
         for (id, m) in self.miners.iter() {
@@ -1072,5 +1216,7 @@ mod orbit_tests;
 mod node_tests;
 #[cfg(test)]
 mod income_tests;
+#[cfg(test)]
+mod mining_rate_tests;
 #[cfg(test)]
 mod freight_rules_tests;

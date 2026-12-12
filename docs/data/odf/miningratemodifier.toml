@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Faction-wide multiplier on resource mining speed"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Race factor on freighter mining (the freighter's race) and on orbital station income (the owner's race); absent counts 1. The single-player difficulty factor on top is not applied yet."
+verified = { A2 = "exe" }

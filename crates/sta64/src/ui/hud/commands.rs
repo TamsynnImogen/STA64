@@ -250,12 +250,12 @@ pub fn recrew_stations(feed: &HudFeed, ids: &[EntityId]) -> Vec<EntityId> {
     }).collect()
 }
 
-/// Mobile members of `ids` that can mine the chosen resource slot.
-pub fn miners(feed: &HudFeed, ids: &[EntityId], slot: usize) -> Vec<EntityId> {
+/// Mobile members of `ids` that can mine one of the resources the node `node` gives.
+pub fn miners(feed: &HudFeed, ids: &[EntityId], node: &sta_content::UnitDef) -> Vec<EntityId> {
     let Some(db) = feed.content.as_deref() else { return Vec::new() };
     ids.iter().copied().filter(|id| feed.view.unit(*id).is_some_and(|u| {
         one(db, &feed.view, u).move_order
-            && db.unit(u.def).is_some_and(|def| def.can_mine_resource(slot))
+            && db.unit(u.def).is_some_and(|def| def.can_mine_node(node))
     })).collect()
 }
 

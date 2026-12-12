@@ -163,6 +163,62 @@ fn skirmish_freighters_choose_a_compatible_resource_even_when_the_wrong_slot_ran
 }
 
 #[test]
+fn skirmish_freighters_go_to_a_node_for_its_other_pool() {
+    use sta_content::resources::DILITHIUM;
+
+    // A freighter that carries only the biomatter slot, and a dilithium node that also holds some
+    // of it (invented values). The AI must send it there, also after a save and restore.
+    for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4] {
+        let base = sta_content::fake::db();
+        let mut builder = ContentDb::builder().profile(profile).features(base.features().clone());
+        for weapon in base.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        for unit in base.units() {
+            let mut unit = unit.clone();
+            if unit.odf == "fx_miner" {
+                unit.holds = Some([Fixed::ZERO, Fixed::ZERO, Fixed::ZERO, Fixed::from_int(25)]);
+            }
+            builder = builder.unit(unit);
+        }
+        let mut shared = sta_content::UnitDef::new("fx_shared", "planet");
+        shared.resource = Some(DILITHIUM as u8);
+        shared.node_income = Some(sta_content::NodeIncome {
+            amounts: [Some(Fixed::from_int(900)), None, None, Some(Fixed::from_int(300))],
+            ..sta_content::NodeIncome::default()
+        });
+        let mut setup = setup(7, builder.unit(shared).build().unwrap());
+        setup.map = Arc::new(sta_content::MapDef::empty());
+        let mut sim = Sim::from_setup(&setup);
+        let db = &setup.content;
+        let position = |x| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::ZERO };
+        let heading = (Fixed::ZERO, Fixed::ONE);
+        sim.spawn_def(db.key("fx_station").unwrap(), P0, position(0), heading).unwrap();
+        let miner = sim.spawn_def(db.key("fx_miner").unwrap(), P0, position(0), heading).unwrap();
+        let node = sim.spawn_def(db.key("fx_shared").unwrap(), sta_sim::world::NEUTRAL, position(100), heading).unwrap();
+        sim.step(&[]);
+        let mining = |out: &[Command]| -> Vec<(Vec<EntityId>, EntityId)> {
+            out.iter().filter_map(|command| match &command.kind {
+                CommandKind::Order(Order::Mine { units, node }) => Some((units.clone(), *node)),
+                _ => None,
+            }).collect()
+        };
+        let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&setup, P0).unwrap());
+        let mut out = Vec::new();
+        ai.think_as(&sim.view(), &[], &mut out, Think::FullNow);
+        assert_eq!(mining(&out), [(vec![miner], node)], "{profile:?}");
+        let events = sim.step(&out).events;
+        assert!(!events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
+        // The node definitions survive a save.
+        let mut restored = SkirmishController::new(SkirmishConfig::from_setup(&setup, P0).unwrap());
+        let record = ai.save_state().unwrap();
+        restored.restore_state(&record).unwrap();
+        assert_eq!(restored.node_defs, ai.node_defs, "{profile:?}");
+        assert_eq!(restored.save_state().unwrap(), record, "{profile:?}");
+    }
+}
+
+#[test]
 fn saved_wave_with_a_hard_minimum_above_the_aip_cap_restores() {
     let setup = setup(7, sta_content::fake::db());
     let (aip, warnings) = Aip::parse("small-wave.aip", "int max_attack_force = 1;\nint min_attack_force = 1;");
@@ -223,7 +279,8 @@ fn armada_one_strategy_uses_the_game_clock_and_staggers_teams_after_reset() {
 
     let mut legacy = saved;
     let clock_record = postcard::to_allocvec(&(11u64, Some(13u64))).unwrap();
-    legacy.data.truncate(legacy.data.len() - clock_record.len());
+    let node_defs = postcard::to_allocvec(&BTreeMap::<EntityId, sta_core::ContentKey>::new()).unwrap();
+    legacy.data.truncate(legacy.data.len() - clock_record.len() - node_defs.len());
     legacy.version = 1;
     resumed.restore_state(&legacy).unwrap();
     assert_eq!((resumed.strategy_epoch, resumed.last_strategy_clock), (0, None));

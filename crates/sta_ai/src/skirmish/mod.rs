@@ -407,6 +407,9 @@ pub struct SkirmishController {
     orders: BTreeMap<EntityId, OrderKey>,
     /// Mining nodes seen: position and resource id.
     nodes: BTreeMap<EntityId, (Vec3, u8)>,
+    /// The definition of each node seen, so a freighter is sent to any node that gives a resource
+    /// it can carry, not only one whose own resource it carries (saved from state version 3).
+    node_defs: BTreeMap<EntityId, ContentKey>,
     /// Which node each miner works.
     mining: BTreeMap<EntityId, EntityId>,
     waves: Vec<Wave>,
@@ -446,6 +449,7 @@ impl SkirmishController {
             sites_used: 0,
             orders: BTreeMap::new(),
             nodes: BTreeMap::new(),
+            node_defs: BTreeMap::new(),
             mining: BTreeMap::new(),
             waves: Vec::new(),
             wave_size,
@@ -685,6 +689,7 @@ impl SkirmishController {
                 if let Some(d) = db.unit(u.def).filter(|d| EntityKind::mineable_def(d) && !d.fleet_policy.ignore_interface) {
                     let res = sta_content::resources::def_node_slot(d) as u8;
                     self.nodes.insert(u.id, (u.pos, res));
+                    self.node_defs.insert(u.id, u.def);
                 }
             }
         }
@@ -1086,7 +1091,10 @@ impl SkirmishController {
                 .nodes
                 .iter()
                 .filter(|(id, _)| load(**id) < MINERS_PER_NODE)
-                .filter(|(_, (_, res))| def.can_mine_resource(usize::from(*res)))
+                .filter(|(id, (_, res))| match self.node_defs.get(id).and_then(|k| self.cfg.content.unit(*k)) {
+                    Some(node) => def.can_mine_node(node),
+                    None => def.can_mine_resource(usize::from(*res)),
+                })
                 .min_by_key(|(id, v)| (res_load(v.1), dist(home, v.0), **id))
                 .map(|(&id, _)| id);
             if let Some(node) = best {

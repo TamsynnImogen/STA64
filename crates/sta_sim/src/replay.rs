@@ -89,8 +89,12 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// Format 29 runs the FO fighter, allied-repair upgrade, BuildYard and cease-fire rules under all
 /// three FO profiles: they change Fo3 and Fo4 play where the content digest may not move, so
 /// earlier formats are refused, not replayed into a desync.
+/// Format 30 mines Armada II family freighters at the node's rate times the freighter race's
+/// factor, keeps one pool per resource on a node, and lets a freighter carry only the resources
+/// it has a hold for: the content digest does not record these rules, so earlier formats are
+/// refused, not replayed into a desync.
 /// Earlier parity formats still decode and retain their recorded digest checks.
-pub const FORMAT_VERSION: u16 = 29;
+pub const FORMAT_VERSION: u16 = 30;
 const PRE_FAIR_MINING_FORMAT: u16 = 21;
 pub(crate) const PRE_A1_SCOUT_FORMAT: u16 = 20;
 const PRE_A1_DIPLOMACY_FORMAT: u16 = 19;

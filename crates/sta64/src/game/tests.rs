@@ -385,7 +385,7 @@ fn install_skirmish_freighter_mines_a_moon() {
             .filter_map(|u| {
                 let def = db.unit(u.def).filter(|d| sta_sim::world::EntityKind::mineable_def(d))?;
                 def.resource?;
-                Some((def.odf.clone(), u.id, u.pos, sta_content::resources::def_node_slot(def), def.radius))
+                Some((def.odf.clone(), u.id, u.pos, sta_content::resources::node_slots(def), def.radius))
             })
             .collect();
         let mut kinds: Vec<&String> = Vec::new();
@@ -395,13 +395,16 @@ fn install_skirmish_freighter_mines_a_moon() {
             }
         }
         let Some(kind) = kinds.get(nth).map(|k| (*k).clone()) else { break };
-        let (_, moon_id, moon_pos, resource, moon_radius) = moons.iter().find(|m| m.0 == kind).cloned().unwrap();
+        let (_, moon_id, moon_pos, offered, moon_radius) = moons.iter().find(|m| m.0 == kind).cloned().unwrap();
         // The start gives an outpost; its freighter (the Federation's `fminer`) is built there.
         // Put one beside the moon, on the side of the map's centre, as if built.
         // (`fminer` in stock A2 and FO, `ffreight` in Classic.)
         let key = ["fminer", "ffreight"].iter().filter_map(|n| db.key(n)).find(|&k| db.unit(k).is_some_and(|d| d.mines())).expect("the Federation miner");
         let miner = db.unit(key).expect("freighter definition");
-        let supported = miner.mining_resources.is_none_or(|mask| mask.get(resource).copied().unwrap_or(false));
+        // The resource it takes there: the first one the moon gives that it can carry.
+        let carried = (0..sta_content::resources::SLOTS).find(|&s| offered[s] && miner.can_mine_resource(s));
+        let supported = carried.is_some();
+        let resource = carried.unwrap_or_else(|| offered.iter().position(|&o| o).unwrap_or(0));
         let (dx, dz) = (centre[0] - moon_pos.x.to_f32(), centre[1] - moon_pos.z.to_f32());
         let len = (dx * dx + dz * dz).sqrt().max(1.0);
         let at = sta_sim::Vec3::from_f32([moon_pos.x.to_f32() + dx / len * 250.0, moon_pos.y.to_f32(), moon_pos.z.to_f32() + dz / len * 250.0]);

@@ -112,6 +112,9 @@ fn mining_fixture(mask: Option<[bool; sta_content::resources::SLOTS]>) -> sta_co
         let mut unit = unit.clone();
         if unit.odf == "fx_miner" {
             unit.mining_resources = mask;
+        } else if unit.odf == "fx_moon" {
+            // The Armada II family mines at the node's rate: keep the fake miner's 15 a second.
+            unit.node_income = Some(sta_content::NodeIncome { mining_rate: Some(Fixed::from_int(15)), ..sta_content::NodeIncome::default() });
         } else if unit.odf == "fx_station" {
             unit.station_mining = Some(sta_content::StationMining {
                 multiplier: None,
