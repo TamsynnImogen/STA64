@@ -1,4 +1,4 @@
-# Team colours by each game's fixed name list (#NNNN, part of #1752)
+# Team colours by each game's fixed name list (#1804, part of #1752)
 
 ## Needs your check
 

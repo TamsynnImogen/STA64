@@ -1,4 +1,4 @@
-# PR #NNNN: team colours by each game's fixed name list
+# PR #1804: team colours by each game's fixed name list
 
 Evidence grade for every row: read from the executable (Armada I, Armada II) and from the Fleet Operations hooks, static. That an absent entry is black is inferred (a zero-initialised static; the run-time value is a bench question).
 
