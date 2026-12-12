@@ -19,7 +19,7 @@ use crate::ui::ingame_menu::{InGameMenu, InGameMenuPlugin, MenuAct, OpenInGameMe
 use crate::ui::sprite_font::SpriteText;
 use crate::ui::theme::{TextField, WidgetState, click};
 
-fn menu_app(dir: &PathBuf, map_file: bool) -> App {
+fn menu_app(dir: &std::path::Path, map_file: bool) -> App {
     let mut a = app(dir, map_file);
     a.add_plugins((InGameMenuPlugin, SaveMenuPlugin));
     a
@@ -324,7 +324,7 @@ fn file_of(app: &App, title: &str) -> String {
     screen(app).entries[row_of(app, title)].file_name.clone()
 }
 
-fn descriptions(dir: &PathBuf) -> Vec<(String, String, u64)> {
+fn descriptions(dir: &std::path::Path) -> Vec<(String, String, u64)> {
     let mut v: Vec<_> = container::store::list(dir, None).unwrap().into_iter().map(|l| {
         let h = l.outcome.unwrap();
         (l.file_name, h.description, h.tick)
@@ -395,7 +395,7 @@ fn an_overwrite_question_replaces_the_save_it_named_with_the_description_it_was_
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn file_of_disk(dir: &PathBuf, description: &str) -> String {
+fn file_of_disk(dir: &std::path::Path, description: &str) -> String {
     descriptions(dir).into_iter().find(|d| d.1 == description).unwrap().0
 }
 

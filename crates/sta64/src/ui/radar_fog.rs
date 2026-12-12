@@ -317,8 +317,7 @@ mod tests {
         crate::app::configure_sets(&mut app);
         app.add_plugins(RadarFogPlugin);
         let map = RadarMap::of_bounds(Vec2::ZERO, Vec2::splat(6400.0));
-        let mut state = RadarState::default();
-        state.map = Some(map);
+        let state = RadarState { map: Some(map), ..Default::default() };
         let mut grid = FogGrid::new([0.0; 2], [6400.0; 2]);
         let mut binary = grid.clone();
         let centre = Vec2::new(24.3, 26.1);

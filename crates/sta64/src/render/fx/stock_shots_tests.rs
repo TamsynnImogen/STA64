@@ -410,6 +410,8 @@ fn content_with(rules: ShotCfg, at_end: bool, flight: bool) -> ContentDb {
         .with_rules(r)
 }
 
+type FlightPath = fn(i64) -> (f64, f64);
+
 /// A scripted source whose units 2 and 3 show shields.
 struct Shielded {
     inner: ScriptedSource,
@@ -423,7 +425,7 @@ struct Shielded {
     dying_from: Option<u64>,
     /// The views of the ticks (from, until) carry a flown torpedo of unit 1 at unit 2 (shot 1) at the place the path
     /// gives for the ticks since `from` (x, z), heading along the next place.
-    flown: Vec<(u64, u64, u32, sta_sim::ContentKey, fn(i64) -> (f64, f64))>,
+    flown: Vec<(u64, u64, u32, sta_sim::ContentKey, FlightPath)>,
 }
 
 impl Shielded {
@@ -506,7 +508,7 @@ struct Setup {
     /// The shooter starts to die at this tick.
     shooter_dying: Option<u64>,
     /// A flown torpedo (ticks from, until, its path), under `ordnance_flight`.
-    flown: Vec<(u64, u64, u32, fn(i64) -> (f64, f64))>,
+    flown: Vec<(u64, u64, u32, FlightPath)>,
     /// Hits scripted at a tick: (at, weapon, hull).
     hits: Vec<(u64, &'static str)>,
     /// Unit 2's height.
@@ -519,13 +521,13 @@ impl Setup {
     }
     /// The content has `ordnance_flight` on (and the torpedo a life), and the views carry a flown torpedo on `path`
     /// from tick `from` until `until`.
-    fn flight(mut self, rules: ShotCfg, from: u64, until: u64, path: fn(i64) -> (f64, f64)) -> Setup {
+    fn flight(mut self, rules: ShotCfg, from: u64, until: u64, path: FlightPath) -> Setup {
         self.db = content_with(rules, false, true);
         self.flown.push((from, until, 1, path));
         self
     }
     /// Another flown torpedo (shot number `id`).
-    fn also_flown(mut self, from: u64, until: u64, id: u32, path: fn(i64) -> (f64, f64)) -> Setup {
+    fn also_flown(mut self, from: u64, until: u64, id: u32, path: FlightPath) -> Setup {
         self.flown.push((from, until, id, path));
         self
     }
@@ -606,7 +608,9 @@ fn age(app: &App, s: &StockShot) -> f32 {
     (app.world().resource::<AnimClock>().now() * TICK_HZ as f64 - s.fired as f64) as f32
 }
 
-fn fx_rows(app: &mut App) -> Vec<(u32, u32, super::super::weapons::FxKind, Tick, [u32; 3], [u32; 3], u32)> {
+type FxRow = (u32, u32, super::super::weapons::FxKind, Tick, [u32; 3], [u32; 3], u32);
+
+fn fx_rows(app: &mut App) -> Vec<FxRow> {
     let mut q = app.world_mut().query::<(&super::super::weapons::WeaponFx, &Transform, &super::super::weapons::FxAlpha)>();
     let b = |v: Vec3| v.to_array().map(f32::to_bits);
     let mut rows: Vec<_> = q.iter(app.world()).map(|(f, t, a)| (f.shooter.0, f.weapon.0, f.kind, f.fired, b(t.translation), b(t.scale), a.0.to_bits())).collect();

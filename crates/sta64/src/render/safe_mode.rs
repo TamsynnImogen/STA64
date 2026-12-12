@@ -405,11 +405,9 @@ mod tests {
         assert!(!plays(&parse(&["--scene", "x.ini"])), "a bench scene");
         assert!(!plays(&parse(&["--map", "a_map", "--headless"])), "a headless run");
         assert!(!plays(&parse(&["--sim-only"])), "a sim-only run");
-        let mut control = LaunchConfig::default();
-        control.control = Some(Control::Stdio);
+        let control = LaunchConfig { control: Some(Control::Stdio), ..Default::default() };
         assert!(!plays(&control), "a control session");
-        let mut mcp = LaunchConfig::default();
-        mcp.mcp_seat = Some(0);
+        let mcp = LaunchConfig { mcp_seat: Some(0), ..Default::default() };
         assert!(!plays(&mcp), "an MCP seat");
     }
 }

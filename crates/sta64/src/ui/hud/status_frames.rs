@@ -489,7 +489,7 @@ fn installed_status_queue_and_cargo_render_and_clear() {
         frames.push(capture(
             &mut app,
             &target,
-            &[
+            [
                 "yard-queued-40",
                 "yard-queued-70",
                 "freighter-empty",

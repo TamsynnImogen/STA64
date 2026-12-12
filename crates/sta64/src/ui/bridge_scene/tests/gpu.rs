@@ -137,8 +137,7 @@ fn render(physical: UVec2, scale_factor: f32, live: bool) -> bevy::image::Image 
             break;
         }
     }
-    let frame = frames.lock().unwrap().first().cloned().expect("bridge scene GPU capture");
-    frame
+    frames.lock().unwrap().first().cloned().expect("bridge scene GPU capture")
 }
 
 fn near(p: &image::Rgba<u8>, c: [u8; 3]) -> bool {

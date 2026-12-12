@@ -185,7 +185,7 @@ fn production_roots_follow_head_rewind_cancel_and_independent_yards() {
     assert_eq!(before[&EntityId(2)].3, Some(0.6));
     assert_eq!(before[&EntityId(3)].2, Kind::Blueprint);
     assert!(app.world().get::<Ghost>(before[&EntityId(3)].0).is_some());
-    for (_, (e, _, _, _)) in &before {
+    for (e, _, _, _) in before.values() {
         assert!(app.world().get::<crate::sim_link::SimEntity>(*e).is_none());
         assert!(
             app.world()

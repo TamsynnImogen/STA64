@@ -1243,11 +1243,11 @@ mod view_tests {
         let root = app.world_mut().spawn((Strategic::new(Shape::Square, Color::WHITE, 4000.0), Transform::from_xyz(3000.0, 0.0, 0.0), Visibility::Inherited)).id();
         app.update();
         app.update();
-        assert_eq!(static_state(&mut app, root).1, false, "a model at 3015, past 2800");
+        assert!(!static_state(&mut app, root).1, "a model at 3015, past 2800");
         app.world_mut().get_mut::<Transform>(root).unwrap().translation.x = 3600.0;
         app.update();
         app.update();
-        assert_eq!(static_state(&mut app, root).1, true, "a symbol at 3612, past 3500");
+        assert!(static_state(&mut app, root).1, "a symbol at 3612, past 3500");
     }
 
     #[test]

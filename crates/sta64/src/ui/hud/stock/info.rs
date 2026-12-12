@@ -1714,11 +1714,11 @@ mod tests {
         for i in 0..30 {
             // The normal CFG has 16 slots; the compact CFG has 30.
             for suffix in if i < 16 { &["", "Sm"][..] } else { &["Sm"][..] } {
-                cfg.rects.insert(format!("infoMultiShipIcon{suffix}_{i}"), Rect { x: 10 + i as i32 * 50, y: 20, w: 40, h: 40 });
-                cfg.rects.insert(format!("infoMultiShipWireframe{suffix}_{i}"), Rect { x: 14 + i as i32 * 50, y: 26, w: 25, h: 25 });
+                cfg.rects.insert(format!("infoMultiShipIcon{suffix}_{i}"), Rect { x: 10 + i * 50, y: 20, w: 40, h: 40 });
+                cfg.rects.insert(format!("infoMultiShipWireframe{suffix}_{i}"), Rect { x: 14 + i * 50, y: 26, w: 25, h: 25 });
             }
             if i < 16 {
-                cfg.rects.insert(format!("infoMultiShipName_{i}"), Rect { x: 10 + i as i32 * 50, y: 61, w: 40, h: 9 });
+                cfg.rects.insert(format!("infoMultiShipName_{i}"), Rect { x: 10 + i * 50, y: 61, w: 40, h: 9 });
             }
         }
         // An explicit disabled wireframe stays disabled; an absent key uses the icon.

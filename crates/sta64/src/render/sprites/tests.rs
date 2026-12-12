@@ -845,7 +845,7 @@ fn spawn_late_mixed(mut commands: Commands, mut materials: ResMut<Assets<Standar
         let h = materials.add(m);
         fx.material = h.clone();
         let mut e = commands.spawn((fx, MeshMaterial3d(h), Visibility::default(), LateMixed(*frame)));
-        if *frame % 3 == 0 {
+        if (*frame).is_multiple_of(3) {
             e.insert(ChildOf(parent.0));
         }
     }
@@ -913,7 +913,7 @@ fn scene_1236(app: &mut App) -> Scene1236 {
 /// and back.
 fn drive_1236(app: &mut App, s: &Scene1236, n: usize) {
     // Held frames (the clock does not move), so unchanged frames come up.
-    if !matches!(n % 9, 4 | 5 | 6) {
+    if !matches!(n % 9, 4..=6) {
         app.world_mut().resource_mut::<AnimClock>().advance_idle(0.0);
     }
     let hidden = (12..20).contains(&n) || (33..47).contains(&n) || n == 60;
@@ -1294,7 +1294,7 @@ fn the_mark_lands_in_the_listed_frame(late: bool) -> Result<(), String> {
     }
     fn list(nodes: Res<Nodes>, mut marks: ResMut<material::ParityMarks>, mut frame: Local<u32>) {
         // Alternate frames only, so a mark that lands a frame late shows in the frames between.
-        if *frame % 2 == 0 {
+        if (*frame).is_multiple_of(2) {
             marks.push(nodes.0);
             marks.push(nodes.1);
         }

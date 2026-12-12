@@ -104,7 +104,8 @@ fn the_button_is_greyed_when_the_sim_would_refuse_every_carrier() {
     let a1 = feed_in(Profile::Sta1Classic, &[1], |_| {});
     assert_eq!(button(&a1).map(|b| b.look), Some(Look::Ready), "Armada I");
     assert!(commands::shared(&a1).transport_family);
-    for p in [Profile::Native] {
+    {
+        let p = Profile::Native;
         let f = feed_in(p, &[1], |_| {});
         assert_eq!(button(&f).map(|b| b.look), Some(Look::Locked), "{p:?}");
         assert!(!target_mode_available(&f, TargetMode::Transport), "{p:?}");

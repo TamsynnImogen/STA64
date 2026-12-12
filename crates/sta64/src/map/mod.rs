@@ -2311,8 +2311,7 @@ mod tests {
         assert_eq!(*app.world().get::<Visibility>(entity).unwrap(), Visibility::Hidden);
         assert_eq!(app.world().get::<Text>(entity).unwrap().0, "pending");
 
-        let mut settings = crate::frontend::screens::Settings::default();
-        settings.show_fps = true;
+        let settings = crate::frontend::screens::Settings { show_fps: true, ..Default::default() };
         app.insert_resource(settings);
         app.update();
         assert_eq!(*app.world().get::<Visibility>(entity).unwrap(), Visibility::Inherited);
@@ -2743,7 +2742,7 @@ mod sight_gate_tests {
         let (scene_e, scene, scene_layers) = {
             let mut q = w.query_filtered::<(Entity, &Camera, &RenderLayers), (With<Camera3d>, Without<BackgroundCamera>)>();
             let (e, c, l) = q.iter(w).next().expect("the scene camera");
-            (e, (c.order, c.clear_color.clone()), l.clone())
+            (e, (c.order, c.clear_color), l.clone())
         };
         let (bg_order, bg_layers, bg_parent) = {
             let mut q = w.query_filtered::<(&Camera, &RenderLayers, &ChildOf), With<BackgroundCamera>>();

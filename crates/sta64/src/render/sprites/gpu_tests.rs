@@ -430,8 +430,10 @@ struct Seen {
     grouped: Vec<usize>,
 }
 
+type ViewSeries = (Vec<Vec<u8>>, Vec<Vec<u8>>, Seen);
+
 /// Frames of the panning camera and of the fixed camera at 12 steps, and what each saw.
-fn view_series(path: Path, camera: Camera, extras: Extras) -> Option<(Vec<Vec<u8>>, Vec<Vec<u8>>, Seen)> {
+fn view_series(path: Path, camera: Camera, extras: Extras) -> Option<ViewSeries> {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -592,8 +594,8 @@ fn view_series(path: Path, camera: Camera, extras: Extras) -> Option<(Vec<Vec<u8
     }
     let mut seen = Seen { any: Vec::new(), in_a: Vec::new(), in_b: Vec::new(), grouped };
     let (mut frames_a, mut frames_b) = (Vec::new(), Vec::new());
-    for step in 0..PAN.len() {
-        *app.world_mut().get_mut::<Transform>(pan).unwrap() = Transform::from_xyz(PAN[step], 0.0, 60.0);
+    for (step, &x) in PAN.iter().enumerate() {
+        *app.world_mut().get_mut::<Transform>(pan).unwrap() = Transform::from_xyz(x, 0.0, 60.0);
         *app.world_mut().get_mut::<Transform>(still).unwrap() = Transform::from_xyz(60.0, 0.0, 60.0);
         *app.world_mut().get_mut::<Visibility>(group).unwrap() = if matches!(step, 4..=6 | 9) { Visibility::Hidden } else { Visibility::Inherited };
         if let Some(carrier) = mover {

@@ -727,8 +727,7 @@ mod tests {
     fn command_line_flags_win_and_are_not_made_permanent() {
         let dir = temp_dir("flags");
         let file = dir.join("settings.cfg");
-        let mut seed = Stored::default();
-        seed.intro = true;
+        let seed = Stored { intro: true, ..Default::default() };
         write_atomic(&file, &seed.to_text()).unwrap();
         let mut a = app(&file, true, true);
         assert!(a.world().resource::<UiPreference>().lcars);

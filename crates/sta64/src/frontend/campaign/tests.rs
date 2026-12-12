@@ -435,7 +435,7 @@ fn a_blocked_mission_shows_its_reason_and_cannot_be_started() {
     };
     // The reason is what the details block shows.
     let texts: Vec<String> = app.world_mut().query::<&crate::ui::sprite_font::SpriteText>().iter(app.world()).map(|t| t.text.clone()).collect();
-    assert!(texts.iter().any(|t| *t == reason), "{reason:?} in {texts:?}");
+    assert!(texts.contains(&reason), "{reason:?} in {texts:?}");
     press(&mut app, CampaignAct::ToBriefing);
     assert_eq!(screen(&app), Screen::Briefing);
     assert!(!has(&mut app, CampaignAct::Start), "no Start for a blocked mission");

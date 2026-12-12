@@ -7,8 +7,6 @@ use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::window::ExitCondition;
 use std::sync::{Arc, Mutex};
 
-/// Keep the two real-GPU tests from competing for the same adapter.
-
 fn count(image: &image::RgbaImage, f: impl Fn(&[u8; 4]) -> bool) -> usize {
     image.pixels().filter(|p| f(&p.0)).count()
 }

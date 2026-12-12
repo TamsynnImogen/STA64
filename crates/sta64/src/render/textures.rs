@@ -304,7 +304,7 @@ mod emissive_tests {
     #[test]
     fn six_layers_have_independent_mips_and_black_absent_planes() {
         let channels = [
-            Some(Rgba { width: 2, height: 2, pixels: vec![100, 0, 0, 255].repeat(4), has_alpha: true }),
+            Some(Rgba { width: 2, height: 2, pixels: [100, 0, 0, 255].repeat(4), has_alpha: true }),
             Some(Rgba { width: 1, height: 1, pixels: vec![0, 80, 0, 255], has_alpha: true }),
             None, None, None, None,
         ];

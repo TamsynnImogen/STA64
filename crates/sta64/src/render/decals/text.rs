@@ -303,7 +303,7 @@ mod tests {
     fn clips_source_rectangles_and_rejects_invalid_pages_dimensions_and_long_text() {
         let (mut font, page) = fixture(Some([2.0, 1.0]), 4, 2);
         font.pages[0].glyphs[33].x = -1.0;
-        let clipped = rasterize(&font, &[page.clone()], "A", [255; 4]).unwrap();
+        let clipped = rasterize(&font, std::slice::from_ref(&page), "A", [255; 4]).unwrap();
         assert_eq!((clipped.width, clipped.height), (1, 1));
         assert!(clipped.pixels.iter().all(|byte| *byte == 0));
 
@@ -336,7 +336,7 @@ mod tests {
     fn rejects_empty_text_and_layouts_over_the_output_bounds() {
         let (font, page) = fixture(Some([2.0, 1.0]), 4, 2);
         assert!(
-            rasterize(&font, &[page.clone()], "", [255; 4])
+            rasterize(&font, std::slice::from_ref(&page), "", [255; 4])
                 .unwrap_err()
                 .contains("empty")
         );

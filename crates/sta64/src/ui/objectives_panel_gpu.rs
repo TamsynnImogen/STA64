@@ -105,7 +105,7 @@ fn capture(vfs: sta_vfs::Vfs, label: &str, cfg: &str, profile: UiProfile, size: 
     let mut gui = crate::game::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("{label}: {cfg} missing"));
     if strip_art {
         gui.rects.retain(|k, _| !k.to_ascii_lowercase().starts_with("objectivesbackgroundpanel_"));
-        for (_, p) in gui.panels.iter_mut() {
+        for p in gui.panels.values_mut() {
             p.pieces.clear();
         }
     }

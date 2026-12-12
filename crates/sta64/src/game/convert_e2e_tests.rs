@@ -120,8 +120,7 @@ pub(super) struct Hook {
 
 impl Hook {
     pub(super) fn new(root: &Path, data: &Path, converter: Option<Arc<ConverterFn>>) -> Hook {
-        let mut ctx = ConvertContext::default();
-        ctx.data_dir = Some(data.to_path_buf());
+        let mut ctx = ConvertContext { data_dir: Some(data.to_path_buf()), ..Default::default() };
         if let Some(c) = converter {
             ctx.converter = c;
         }

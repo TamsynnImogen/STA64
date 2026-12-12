@@ -452,7 +452,7 @@ fn installed_sta2_classic_personnel_respects_race_cfg() {
         let cfg = crate::game::gui_layout(&vfs, cfg_name).unwrap_or_else(|| panic!("{cfg_name} missing"));
         let layout = StockLayout::new(&cfg, Vec2::new(1920.0, 1080.0));
         assert_eq!(layout.number("noCrew").is_some_and(|n| n != 0.0), !crew_visible, "{cfg_name}");
-        assert_eq!(layout.number("noOfficers").is_some_and(|n| n != 0.0), false, "{cfg_name}");
+        assert!(!layout.number("noOfficers").is_some_and(|n| n != 0.0), "{cfg_name}");
         let mut app = app_with_content_and_config(content(), HudConfig { gui: Some(cfg), ..default() }, UiProfile::Armada2);
         set_personnel(&mut app, Some(Fixed::from_int(1200)), [Fixed::from_int(16), Fixed::from_int(600)]);
         assert_eq!(resource_label(&mut app, 0).map(|r| r.1), crew_visible.then(|| "1200".to_owned()), "{cfg_name}");

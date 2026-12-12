@@ -154,7 +154,7 @@ fn a_centred_wide_hud_keeps_the_box_inside_the_hud_area_and_a_stretched_one_insi
     show(&mut app, "Hello");
     let n = node(&mut app);
     let right = px(n.left) + px(n.width);
-    assert!(right <= 1980.0 && right >= 1980.0 - 6.0 * 0.9 - 1.0, "right edge {right}");
+    assert!((1980.0 - 6.0 * 0.9 - 1.0..=1980.0).contains(&right), "right edge {right}");
     // Left of the HUD area: the left clamp, 12 units in from the HUD's own edge.
     app.world_mut().query::<&mut Window>().single_mut(app.world_mut()).unwrap().set_cursor_position(Some(Vec2::new(10.0, 300.0)));
     app.update();
@@ -166,7 +166,7 @@ fn a_centred_wide_hud_keeps_the_box_inside_the_hud_area_and_a_stretched_one_insi
     show(&mut app, "Hello");
     let n = node(&mut app);
     let right = px(n.left) + px(n.width);
-    assert!(right <= 1280.0 && right >= 1280.0 - 6.0 * 0.8 - 1.0, "right edge {right}");
+    assert!((1280.0 - 6.0 * 0.8 - 1.0..=1280.0).contains(&right), "right edge {right}");
     // Near the bottom it flips above the pointer.
     app.world_mut().query::<&mut Window>().single_mut(app.world_mut()).unwrap().set_cursor_position(Some(Vec2::new(600.0, 700.0)));
     app.update();
@@ -245,7 +245,7 @@ fn the_delays_come_from_the_component_definition_with_the_defaults_for_absent_ke
     assert_eq!(delays_from(Some(&odf("tooltipDelay = 0.25\n")), stock), TipDelays { short: 0.25, verbose: TipDelays::STOCK.verbose });
     assert_eq!(delays_from(Some(&odf("tooltipDelay = 0.1\nverboseTooltipDelay = 1.5\n")), stock), TipDelays { short: 0.1, verbose: 1.5 });
     assert_eq!(delays_from(Some(&odf("tooltipDelay = -2\n")), stock).short, TipDelays::STOCK.short);
-    assert!(TipDelays::STOCK.short > 0.0 && TipDelays::STOCK.short < TipDelays::STOCK.verbose);
+    const { assert!(TipDelays::STOCK.short > 0.0 && TipDelays::STOCK.short < TipDelays::STOCK.verbose); }
     // Armada I's own verbose default.
     assert_eq!(delays_from(Some(&odf("tooltipDelay = 0.25\n")), TipDelays::ARMADA1), TipDelays { short: 0.25, verbose: 2.0 });
 }

@@ -2403,8 +2403,7 @@ mod target_tests {
         let name = |app: &App| app.world().resource::<crate::ui::cursor::WantedCursor>().0;
         app.update();
         assert_eq!(name(&app), "c_move");
-        let mut menu = crate::ui::ingame_menu::InGameMenu::default();
-        menu.open = true;
+        let menu = crate::ui::ingame_menu::InGameMenu { open: true, ..Default::default() };
         app.insert_resource(menu);
         app.world_mut().resource_mut::<crate::ui::cursor::WantedCursor>().0 = crate::ui::cursor::DEFAULT;
         app.update();
@@ -2416,8 +2415,7 @@ mod target_tests {
         app.update();
         assert_eq!(name(&app), crate::ui::cursor::DEFAULT);
         app.world_mut().resource_mut::<crate::cheats::input::CheatInput>().open = false;
-        let mut cine = crate::ui::presentation::CineractiveState::default();
-        cine.on = true;
+        let cine = crate::ui::presentation::CineractiveState { on: true, ..Default::default() };
         app.insert_resource(cine);
         app.update();
         assert_eq!(name(&app), crate::ui::cursor::DEFAULT);
