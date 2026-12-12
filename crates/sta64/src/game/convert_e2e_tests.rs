@@ -7,6 +7,7 @@
 //! root) and are deleted with it. Converted scripts are game content: nothing here names, prints or
 //! counts one, and no mission, map or file of the games is named; what to expect is derived from the
 //! install (every mission the loader lists as legacy-only must end converted, or failed with a reason).
+//! The child reports elapsed time for each mounted install, including the cache and refusal checks.
 //!
 //! **No Python, no `objdump`.** The conversion runs in a child process (this test binary, started again
 //! on one test) whose `PATH` is an empty folder, so neither tool can be reached whatever the machine
@@ -15,10 +16,11 @@
 //! the hook's files for it on every platform, which matters because how an empty `PATH` is searched
 //! is only relied on as Linux does it. Only the child runs the conversion.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use bevy::prelude::*;
 use sta_mission_convert::install::{self, Env, Event, Install, MissionResult, Options};
@@ -35,6 +37,24 @@ use crate::frontend::campaign::{Campaigns, ProgressStore};
 const A1_VAR: &str = "STA64_TEST_A1_INSTALL";
 const A2_VAR: &str = "STA64_TEST_A2_STOCK_INSTALL";
 const CHILD_VAR: &str = "STA64_E2E_CHILD";
+
+struct ScratchDir(PathBuf);
+
+impl ScratchDir {
+    fn new(tag: &str) -> Self {
+        Self(temp_dir(tag))
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(self.path());
+    }
+}
 
 /// The base installs this machine has, by game.
 fn installs() -> Vec<(&'static str, PathBuf)> {
@@ -184,17 +204,16 @@ fn assert_every_waiting_mission_has_an_outcome(game: &str, waiting: &[(String, u
 
 fn scenario(game: &str, root: &Path) {
     let before = fingerprint(root);
-    let tmp = temp_dir("e2e");
-    let data = tmp.join("userdata");
+    let tmp = ScratchDir::new("e2e");
+    let data = tmp.path().join("userdata");
     assert_output_root(&data, root);
-    let store = tmp.join("progress");
+    let store = tmp.path().join("progress");
 
     // what is expected is derived from the install: the missions the loader lists as legacy-only
     let (_, cs0) = load(root, None, &store);
     let waiting = legacy(&cs0);
     if waiting.is_empty() {
         eprintln!("e2e: {game}: no mission waits for a conversion in this install: skipped");
-        let _ = std::fs::remove_dir_all(&tmp);
         return;
     }
     assert!(cs0.convertible, "{game}: a base install with waiting missions is convertible");
@@ -214,7 +233,7 @@ fn scenario(game: &str, root: &Path) {
     let sum1 = s1.summary.clone().expect("a summary");
     assert!(sum1.aborted.is_none() && sum1.finish_error.is_none() && !sum1.cancelled, "{game}: the run ended early");
     assert_eq!(sum1.total, sum1.missions.len(), "{game}: every planned mission is reported");
-    assert!(!sum1.missions.is_empty(), "{game}: the run had missions");
+    assert!(sum1.converted_missions() > 0, "{game}: no mission converted");
     for (i, m) in sum1.missions.iter().enumerate() {
         assert_outcome(m, &conv, i);
     }
@@ -223,7 +242,7 @@ fn scenario(game: &str, root: &Path) {
     // the campaigns after the run: every waiting mission is converted or failed with a reason
     let (vfs, cs1) = load(root, Some(&conv), &store);
     assert_every_waiting_mission_has_an_outcome(game, &waiting, &cs1, &s1);
-    assert!(cs1.convertible && !cs1.experimental.is_empty() || sum1.converted_missions() == 0, "{game}: converted missions are marked");
+    assert!(cs1.convertible && !cs1.experimental.is_empty(), "{game}: converted missions are marked");
 
     // the old-key folder is untouched
     assert_eq!(std::fs::read(old.join("missions/left_by_an_earlier_version.lua")).unwrap(), b"-- not ours\n", "{game}: the old-key folder is left alone");
@@ -254,27 +273,54 @@ fn scenario(game: &str, root: &Path) {
     assert!(!title.is_empty(), "{game}: a mission started");
 
     assert_eq!(fingerprint(root), before, "{game}: the install was written to");
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// A refused DLL fails its mission with a reason; the rest are converted and stay startable.
 fn failing_scenario(game: &str, root: &Path) {
     let before = fingerprint(root);
-    let tmp = temp_dir("e2e-fail");
-    let data = tmp.join("userdata");
+    let tmp = ScratchDir::new("e2e-fail");
+    let data = tmp.path().join("userdata");
     assert_output_root(&data, root);
-    let store = tmp.join("progress");
+    let store = tmp.path().join("progress");
     let (_, cs0) = load(root, None, &store);
     let waiting = legacy(&cs0);
     if waiting.is_empty() {
-        let _ = std::fs::remove_dir_all(&tmp);
         return;
     }
-    // the decoder refuses the first DLL it is asked for, as a fault of that file (a value)
-    let asked = Arc::new(AtomicBool::new(false));
+
+    // Pick a DLL used only by a mission that converted, so the injected refusal has an observable effect.
+    let asked = Arc::new(Mutex::new(Vec::<(usize, PathBuf)>::new()));
+    let observed = Arc::clone(&asked);
+    let recording = fake(move |inst, opts, out, cache, cancel, sink| {
+        let current = Cell::new(None);
+        let mut decoder = |path: &Path, pe: &Pe| {
+            if let Some(index) = current.get() {
+                observed.lock().unwrap().push((index, path.to_path_buf()));
+            }
+            disasm::disassemble(pe)
+        };
+        install::convert_install(inst, opts, out, cache, &mut decoder, cancel, &mut |event| {
+            if let Event::Started { index, .. } = &event {
+                current.set(Some(*index));
+            }
+            sink(event);
+        })
+    });
+    let baseline_data = tmp.path().join("baseline");
+    assert_output_root(&baseline_data, root);
+    let baseline = Hook::new(root, &baseline_data, Some(recording)).run(false).summary.expect("a baseline summary");
+    assert!(baseline.aborted.is_none() && baseline.finish_error.is_none() && !baseline.cancelled, "{game}: the baseline ended early");
+    let asked = asked.lock().unwrap();
+    let (victim, dll) = asked.iter()
+        .find(|(i, path)| baseline.missions[*i].converted && asked.iter().all(|(j, other)| j == i || other != path))
+        .cloned()
+        .unwrap_or_else(|| panic!("{game}: no converted mission has a DLL of its own to refuse"));
+    drop(asked);
+
     let converter = fake(move |inst, opts, out, cache, cancel, sink| {
-        let flag = asked.clone();
-        let mut decoder = move |_: &Path, pe: &Pe| if flag.swap(true, Ordering::SeqCst) { disasm::disassemble(pe) } else { Err(DecodeError::new("refused by the test")) };
+        let mut decoder = |path: &Path, pe: &Pe| {
+            if path == dll { Err(DecodeError::new("refused by the test")) } else { disasm::disassemble(pe) }
+        };
         install::convert_install(inst, opts, out, cache, &mut decoder, cancel, sink)
     });
     let mut hook = Hook::new(root, &data, Some(converter));
@@ -282,20 +328,19 @@ fn failing_scenario(game: &str, root: &Path) {
     let s = hook.run(false);
     assert!(matches!(s.outcome, Some(Outcome::Completed { failed, .. }) if failed >= 1), "{game}: the refusal is one failed mission, not an aborted run");
     let sum = s.summary.clone().expect("a summary");
-    assert!(sum.aborted.is_none(), "{game}: a refused DLL ended the run");
-    assert!(s.failures.iter().any(|(_, why)| why.contains("refused by the test")), "{game}: the reason is reported");
-    for (i, m) in sum.missions.iter().enumerate() {
+    assert!(sum.aborted.is_none() && sum.finish_error.is_none() && !sum.cancelled, "{game}: a refused DLL ended the run");
+    assert_eq!(sum.missions.len(), baseline.missions.len(), "{game}: the same missions were attempted");
+    for (i, (m, prior)) in sum.missions.iter().zip(&baseline.missions).enumerate() {
         assert_outcome(m, &conv, i);
+        if i == victim {
+            assert!(m.failed() && m.failures.iter().any(|why| why.contains("refused by the test")), "{game}: the selected mission reports the refusal");
+        } else {
+            assert_eq!((m.converted, m.failed(), &m.written), (prior.converted, prior.failed(), &prior.written), "{game}: mission #{i} changed after the refusal");
+        }
     }
     let (_, cs1) = load(root, Some(&conv), &store);
     assert_every_waiting_mission_has_an_outcome(game, &waiting, &cs1, &s);
-    // the rest stay startable: a mission that was converted is not blocked any more
-    let still = legacy(&cs1);
-    let converted_waiting = waiting.iter().filter(|w| !still.contains(w)).count();
-    assert!(converted_waiting >= 1 || sum.converted_missions() == 0, "{game}: the missions that did not fail are converted");
-    assert!(still.len() < waiting.len() || waiting.len() == 1, "{game}: more than the refused mission is converted");
     assert_eq!(fingerprint(root), before, "{game}: the install was written to");
-    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 /// The body of the gated test, run in the child process (`PATH` empty): nothing converts here unless
@@ -310,10 +355,11 @@ fn child_body() {
     }
     eprintln!("e2e: python and objdump are unreachable");
     for (game, root) in installs() {
+        let started = Instant::now();
         scenario(game, &root);
         eprintln!("e2e: {game}: converted, cached, started");
         failing_scenario(game, &root);
-        eprintln!("e2e: {game}: a refused DLL fails its mission only");
+        eprintln!("e2e: {game}: a refused DLL fails its mission only ({:.2}s total)", started.elapsed().as_secs_f64());
     }
     eprintln!("e2e: done");
 }
@@ -327,10 +373,10 @@ fn install_gated_the_hook_converts_each_base_install_without_python_and_a_missio
         eprintln!("SKIP: set {A1_VAR} and/or {A2_VAR} to a base install for the end-to-end conversion test");
         return;
     }
-    let empty = temp_dir("e2e-path");
+    let empty = ScratchDir::new("e2e-path");
     let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
         .args(["--exact", "game::convert_e2e_tests::child_body", "--nocapture", "--test-threads=1"])
-        .env("PATH", &empty)
+        .env("PATH", empty.path())
         .env(CHILD_VAR, "1")
         .output()
         .expect("the child starts");
@@ -349,5 +395,4 @@ fn install_gated_the_hook_converts_each_base_install_without_python_and_a_missio
     }
     assert!(out.status.success(), "the child failed (see the lines above)");
     assert!(lines.iter().any(|l| l.contains("e2e: done")), "the child ran its body");
-    let _ = std::fs::remove_dir_all(&empty);
 }
