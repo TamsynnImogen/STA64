@@ -263,7 +263,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     // mission-set mask, not an ODF key.
     d.invalid_as_target = (profile.has_fo_hook() || profile == crate::Profile::Native)
         && crate::lifecycle::invalid_as_target(odf);
-    d.life = crate::lifecycle::life_ticks(odf);
+    d.life = if profile == crate::Profile::Fo4 && d.class.0.eq_ignore_ascii_case("latinum") {
+        // Roots: a latinum object (a latinum nebula or debris field) expires by its `lifeTimer`
+        // (read from the executable, static); the sim runs it under Fo4 only.
+        crate::lifecycle::life_timer_ticks(odf)
+    } else {
+        crate::lifecycle::life_ticks(odf)
+    };
     d.a1_scout = odf.bool("scout") == Some(true);
     d.confinement = crate::confinement::from_odf(odf, &file, warnings);
     let mut r = Reader { odf, file: &file, warnings };
@@ -770,6 +776,8 @@ fn nebula_effects(r: &mut Reader) -> crate::NebulaEffects {
         disable_cloak: on(r, "disableCloak"),
         hide_contents: on(r, "hideContents"),
         damage: real(r, "damageValue", 0.0).max(Fixed::ZERO),
+        // A negative variance draws the same spread (`variance x U[-1, 1]`).
+        damage_variance: real(r, "damageVariance", 2.0).abs(),
         crew_loss: crate::OrdnanceCrewLoss {
             threshold: real(r, "damageThreshold", 50.0).max(Fixed::ZERO),
             shield: real(r, "damageCrewModifier", 0.2).max(Fixed::ZERO),
@@ -908,6 +916,14 @@ maxRotationSpeed = 0.5
         assert_eq!(two.movement.max_speed, Fixed::from_int(160));
         assert_eq!(two.movement.warp_speed, Fixed::from_int(500));
         assert!(two.a1_combat_dynamics.is_none() && two.a1_borg.is_none());
+    }
+
+    #[test]
+    fn a_roots_latinum_object_lives_by_its_life_timer_alone() {
+        let debris = odf("classLabel = \"latinum\"\nautoExpireTime = 1\nlifeTimer = 2\n");
+        let read = |profile| unit_def_for_profile("debris", &debris, None, None, profile, false, &mut Vec::new()).life;
+        assert_eq!(read(crate::Profile::Fo4), Some(60), "Roots counts lifeTimer down");
+        assert_eq!(read(crate::Profile::Sta2Classic), Some(30), "elsewhere the start-helper rule, autoExpireTime first");
     }
 
     #[test]
@@ -1067,6 +1083,7 @@ maxRotationSpeed = 0.5
         let n = d.nebula_effects.expect("a nebula_obj has effects");
         assert!(!(n.disable_weapons || n.disable_shields || n.disable_crew || n.disable_sensors || n.disable_cloak || n.hide_contents));
         assert_eq!((n.damage, n.regen, n.repair), (Fixed::ZERO, Fixed::ZERO, Fixed::ZERO));
+        assert_eq!(n.damage_variance, Fixed::from_int(2), "an absent damageVariance is 2");
         assert_eq!(n.crew_loss.threshold, Fixed::from_int(50));
         assert_eq!(n.crew_loss.shield, Fixed::from_f64(0.2f32 as f64));
         assert_eq!(n.crew_loss.hull, Fixed::from_f64(0.1f32 as f64));
@@ -1075,7 +1092,7 @@ maxRotationSpeed = 0.5
 
         let (d, w) = unit(
             "classLabel = \"nebula_obj\"\ndisableWeapons = 1\ndisableShields = 1\ndisableCrew = 2\ndisableSensors = 1\n\
-             disableCloak = 1\nhideContents = 1\ndamageValue = 12\ndamageThreshold = 5\ndamageCrewModifier = 0.5\n\
+             disableCloak = 1\nhideContents = 1\ndamageValue = 12\ndamageVariance = -3\ndamageThreshold = 5\ndamageCrewModifier = 0.5\n\
              damageHullModifier = 0.25\nregenValue = 7.9\nrepairValue = 3\ncraft_speed_coefficient = 0.75\n\
              craft_speed_limit = 40\ncraft_max_speed_fraction = 0.6\n",
         );
@@ -1083,6 +1100,7 @@ maxRotationSpeed = 0.5
         let n = d.nebula_effects.unwrap();
         assert!(n.disable_weapons && n.disable_shields && n.disable_crew && n.disable_sensors && n.disable_cloak && n.hide_contents);
         assert_eq!(n.damage, Fixed::from_int(12));
+        assert_eq!(n.damage_variance, Fixed::from_int(3), "a negative variance draws the same spread");
         assert_eq!(n.crew_loss.threshold, Fixed::from_int(5));
         assert_eq!(n.regen, Fixed::from_int(7), "a whole number: the fraction is cut");
         assert_eq!(n.repair, Fixed::from_int(3));

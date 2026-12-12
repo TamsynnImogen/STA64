@@ -23,8 +23,14 @@
 //! - `damageValue`: a hit of `damageValue x dt` on the first shield pool. Under
 //!   the casualty model (`crew_loss_on_hit`) it is the weapon hit path with the
 //!   nebula's `damageThreshold`, `damageCrewModifier` and `damageHullModifier`
-//!   as the crew law; otherwise shields, then hull. **Interim:** the nebula's
-//!   `damageVariance` term is left out (its random range is not established).
+//!   as the crew law; otherwise shields, then hull. Each tick's hit is
+//!   `(damageValue + damageVariance x U[-1, 1]) x dt`, one draw per kind and
+//!   craft from the sim generator (`damageVariance` 2 when absent). Every
+//!   profile: the Armada I and Armada II nebula routines run in the same order
+//!   and draw from the same uniform generator. **Interim:** the hit is floored
+//!   at 0 as a weapon hit's is; the originals pass a negative sum on unfloored
+//!   (what it does there is not traced; only `damageVariance` above
+//!   `damageValue` reaches it).
 //! - `regenValue`: shield points per second, up to the maximum, not on a
 //!   derelict.
 //! - `repairValue`: system hit points per second on every damaged system, not
@@ -119,8 +125,14 @@ impl Inside {
         self.rows.is_empty()
     }
 
+    #[cfg(test)]
     pub(crate) fn contains(&self, id: EntityId) -> bool {
         self.rows.binary_search_by_key(&id, |row| row.0).is_ok()
+    }
+
+    /// How many kinds (definitions) of nebula cover `id`.
+    pub(crate) fn kinds(&self, id: EntityId) -> usize {
+        self.rows.binary_search_by_key(&id, |row| row.0).map_or(0, |i| self.rows[i].1.len())
     }
 }
 
@@ -481,7 +493,7 @@ impl Sim {
                 }
                 let Some(t) = self.units.get_mut(*id).filter(|t| affected(t)) else { break };
                 let Some(def) = db.unit(t.def) else { break };
-                let d = e.damage * dt();
+                let d = crate::combat::casualty::varied(e.damage, e.damage_variance, &mut self.rng) * dt();
                 let wanted = if db.unit_features(def).crew_loss_on_hit {
                     let mut ctx = crate::combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
                     crate::combat::casualty::after_variance(t, def, db, &mut ctx, 0, d, e.crew_loss).1

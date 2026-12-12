@@ -492,8 +492,9 @@ fn the_route_digest_is_pinned() {
 }
 
 /// SIM-75 moved it (nebula effects entered the sim state); the route keeps the
-/// ship out of the nebula, so the speed rule does not touch it.
-const ROUTE_DIGEST: u64 = 0x31e5_f4ab_a01d_c800;
+/// ship out of the nebula, so the speed rule does not touch it. The nebula's
+/// `damageVariance` entering the content hash moved it again (#1785).
+const ROUTE_DIGEST: u64 = 0x8ede_6eff_9e24_5697;
 
 #[test]
 fn a_group_crossing_a_nebula_keeps_out_of_it() {

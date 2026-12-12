@@ -7,3 +7,5 @@ purpose = "Range within the nebula over which damage applies"
 
 [support]
 status = "yes"
+note = "Nebula flux (Armada II family): half the side of the square box (X and Z, no circle) round the hit point whose craft and stations are hit."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

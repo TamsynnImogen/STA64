@@ -36,7 +36,8 @@ pub(crate) fn nebula(odf: &str, text: &str) -> UnitDef {
 /// - `fx_mixed`: fraction 0.45, coefficient 0.55, `craft_speed_limit = 0`
 /// - `fx_drag`: `craft_max_speed_fraction = 0.4`
 /// - `fx_cap`: `craft_speed_coefficient = 1`, `craft_speed_limit = 30`
-/// - `fx_burn`, `fx_burn2`: 60 damage per second, shields off
+/// - `fx_burn`, `fx_burn2`: 60 damage per second, no variance, shields off
+/// - `fx_flicker`: 60 damage per second, `damageVariance = 30`, shields off
 /// - `fx_calm`: no slowing, `regenValue = 30`, `repairValue = 3`
 /// - `fx_still`, `fx_still2`: no slowing, shields off (nothing else)
 /// - `fx_quiet`: no slowing, weapons, life support and cloak off
@@ -68,8 +69,9 @@ pub(crate) fn content_in(crew_loss: bool, profile: Option<Profile>) -> Arc<Conte
         ("fx_mixed", "craft_max_speed_fraction = 0.45\ncraft_speed_coefficient = 0.55\ncraft_speed_limit = 0\n".to_owned()),
         ("fx_drag", "craft_max_speed_fraction = 0.4\n".to_owned()),
         ("fx_cap", "craft_speed_coefficient = 1\ncraft_speed_limit = 30\n".to_owned()),
-        ("fx_burn", format!("{calm}damageValue = 60\ndisableShields = 1\n")),
-        ("fx_burn2", format!("{calm}damageValue = 60\ndisableShields = 1\n")),
+        ("fx_burn", format!("{calm}damageValue = 60\ndamageVariance = 0\ndisableShields = 1\n")),
+        ("fx_burn2", format!("{calm}damageValue = 60\ndamageVariance = 0\ndisableShields = 1\n")),
+        ("fx_flicker", format!("{calm}damageValue = 60\ndamageVariance = 30\ndisableShields = 1\n")),
         ("fx_calm", format!("{calm}regenValue = 30\nrepairValue = 3\n")),
         ("fx_still", format!("{calm}disableShields = 1\n")),
         ("fx_still2", format!("{calm}disableShields = 1\n")),
@@ -161,6 +163,23 @@ fn damage_goes_to_the_hull_once_per_kind() {
     assert!(near(burn(&["fx_burn"]), Fixed::from_int(60)), "60 per second, shields held at 0: {:?}", burn(&["fx_burn"]));
     assert!(near(burn(&["fx_burn", "fx_burn"]), Fixed::from_int(60)), "two nebulae of one kind act once");
     assert!(near(burn(&["fx_burn", "fx_burn2"]), Fixed::from_int(120)), "two kinds both act");
+}
+
+#[test]
+fn each_tick_s_damage_varies_by_damage_variance() {
+    let at = v(1000, 1000);
+    let mut s = sim(vec![neb("fx_flicker", at, 300)]);
+    let id = put(&mut s, "fx_cruiser", 1, at);
+    run(&mut s, 1);
+    let mut hits = Vec::new();
+    for _ in 0..60 {
+        let before = hull(&s, id);
+        run(&mut s, 1);
+        hits.push(before - hull(&s, id));
+    }
+    // (60 + 30 x U[-1, 1]) / 30 per tick: between 1 and 3, not always the same.
+    assert!(hits.iter().all(|h| *h >= f(0.99) && *h <= f(3.01)), "{hits:?}");
+    assert!(hits.iter().any(|h| *h < f(1.9)) && hits.iter().any(|h| *h > f(2.1)), "the draw varies: {hits:?}");
 }
 
 #[test]

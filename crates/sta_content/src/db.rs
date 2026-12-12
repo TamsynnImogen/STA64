@@ -1513,6 +1513,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
             Canon::new()
                 .raw("disable", &flags.map(|f| if f { "1" } else { "0" }).concat())
                 .fixed("damage", n.damage)
+                .fixed("damage_variance", n.damage_variance)
                 .list("crew_loss", [n.crew_loss.threshold, n.crew_loss.shield, n.crew_loss.hull].map(fixed_text))
                 .fixed("regen", n.regen)
                 .fixed("repair", n.repair)

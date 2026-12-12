@@ -39,6 +39,9 @@ sources:
   - crates/sta64/src/render/space.rs
   - crates/sta64/src/render/asteroid_field.rs
   - crates/sta_sim/src/wormholes.rs
+  - crates/sta_sim/src/nebula.rs
+  - crates/sta_sim/src/start_effects.rs
+  - crates/sta_content/src/lifecycle.rs
   - crates/sta_mission/src/api/transwarp.rs
   - docs/data/odf_scan.csv
   - docs/data/cfg/
@@ -229,6 +232,29 @@ color = 1.0 0.6 0.2
 - **Nebula creator** (`nebcreator` ordnance, Armada II family). The cloud grows
   to `maxSize` over `growTime` seconds, holds for `stableTime` and shrinks over
   `shrinkTime`. The casting ship's engines are off while the cloud grows.
+- **Quantum singularity** (`quantumeffect` weapon, Armada II family). The gate
+  opens on the first free spot of a ring search round the caster: the first
+  ring is `minRadius` plus a random part of half `deltaRadius`, each next one
+  `deltaRadius` further out while the radius stays below `maxRadius`, and each
+  ring is tried at `numSections` even steps of a full turn from a random start
+  angle (a fraction counts; below 1, one try per ring). A spot must lie at
+  least 100 inside the map. Set all four keys: the original games leave them
+  unset when absent, STA64 reads 0.
+
+### Nebulae and other map objects
+
+- **Nebula damage.** Each tick a craft inside a nebula with `damageValue`
+  takes `damageValue` plus `damageVariance` times a random number between -1
+  and 1 (2 when `damageVariance` is absent), per second, in every game.
+- **Nebula flux** (`nebulaflux` ordnance, Armada II family). Its blast hits
+  every craft and station in a square of `damage_range` either side of the
+  point (not a circle), once for each kind of nebula the ship is in: a ship in
+  two different kinds of nebula takes `damage` twice, one outside any nebula
+  takes nothing.
+- **Latinum objects in Roots.** Under the Roots profile an object of class
+  `latinum` (a latinum nebula or a debris field) with `lifeTimer` above 0 is
+  removed that many seconds after it appears. The other games give the class
+  no countdown.
 
 ### Nanites: the scrambled HUD
 

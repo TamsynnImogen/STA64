@@ -190,6 +190,14 @@ pub fn life_ticks(odf: &sta_odf::Odf) -> Option<Tick> {
     Some(sta_core::seconds_to_ticks(secs as f64).max(1))
 }
 
+/// `lifeTimer` alone in ticks; `None` when absent or not positive. Roots' engine counts a
+/// `latinum` object's `lifeTimer` down and removes it when it runs out (read from its
+/// executable, static); it reads no `autoExpireTime` there.
+pub fn life_timer_ticks(odf: &sta_odf::Odf) -> Option<Tick> {
+    let secs = odf.f32("lifeTimer").filter(|v| v.is_finite() && *v > 0.0)?;
+    Some(sta_core::seconds_to_ticks(secs as f64).max(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,6 +255,8 @@ mod tests {
         assert_eq!(life_ticks(&odf("lifeTimer = 1\n")), Some(30));
         assert_eq!(life_ticks(&odf("lifeTimer = 0\n")), None);
         assert_eq!(life_ticks(&odf("autoExpireTime = 0\nlifeTimer = 1\n")), Some(30));
+        assert_eq!(life_timer_ticks(&odf("autoExpireTime = 0.5\nlifeTimer = 9\n")), Some(270), "lifeTimer alone");
+        assert_eq!(life_timer_ticks(&odf("autoExpireTime = 0.5\n")), None);
         assert_eq!(life_ticks(&odf("maxHealth = 1\n")), None);
     }
 }

@@ -7,3 +7,5 @@ purpose = "Damage dealt to objects within range inside the nebula"
 
 [support]
 status = "yes"
+note = "Nebula flux (Armada II family): one hit of this much for each kind of nebula a craft or station in the box is in; none outside a nebula. No variance, no crew keys."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -138,7 +138,8 @@ pub enum StockSpecial {
         min: Fixed,
         max: Fixed,
         step: Fixed,
-        sectors: u8,
+        /// `numSections` as written (a float in the original, no clamp).
+        sectors: Fixed,
     },
 }
 
@@ -296,7 +297,7 @@ impl StockSpecial {
                 c.fixed("search_min", min)
                     .fixed("search_max", max)
                     .fixed("search_step", step)
-                    .int("search_sectors", sectors);
+                    .fixed("search_sectors", sectors);
                 "quantum_singularity"
             }
         };
@@ -415,14 +416,14 @@ pub(crate) fn parse(
                 if launcher.odf.str("shipID").is_some()
                     && launcher.odf.str("wormholeID").is_some() =>
             {
-                let min = launcher.fixed("minRadius");
-                let max = launcher.fixed("maxRadius").max(min);
+                // The four search keys are floats read as written, with no clamp (read from the
+                // executable, static); how the sim walks them: sta_sim `singularity_exit`.
                 return Some((
                     StockSpecial::QuantumSingularity {
-                        min,
-                        max,
-                        step: launcher.fixed("deltaRadius").max(Fixed::ONE),
-                        sectors: launcher.odf.i64("numSections").unwrap_or(16).clamp(1, 64) as u8,
+                        min: launcher.fixed("minRadius"),
+                        max: launcher.fixed("maxRadius"),
+                        step: launcher.fixed("deltaRadius"),
+                        sectors: launcher.fixed("numSections"),
                     },
                     sta_core::seconds_to_ticks(10.0),
                 ));

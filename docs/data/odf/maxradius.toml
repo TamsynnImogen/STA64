@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Outer search distance for the emerged vessel; leaving it undefined crashes"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Quantum singularity (Armada II family): rings round the caster from minRadius plus a uniform part of half deltaRadius, deltaRadius apart while below maxRadius, numSections even steps of a turn from a random start angle; the first point 100 inside the map and clear of bodies opens the gate. Absent values read as 0 (the original leaves them unset). Interim: the clearance test is STA64's, and the ship appears beside the gate instead of coming out of it."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
