@@ -100,7 +100,8 @@ jobs:
               executable=("$install_dir"/sta64-*/sta64)
               ;;
             windows)
-              unzip -q "$ARCHIVE" -d "$install_dir"
+              # Git Bash on the Windows runner does not ship unzip.
+              python -m zipfile -e "$ARCHIVE" "$install_dir"
               executable=("$install_dir"/sta64-*/sta64.exe)
               ;;
             macos)

@@ -73,6 +73,21 @@ class DesktopPackageTest(unittest.TestCase):
                         files = {m.filename: archive.read(m) for m in archive.infolist() if not m.is_dir()}
                 self.assertEqual(files, expected)
 
+    def test_windows_smoke_extracts_with_the_runner_python(self):
+        result = self.package("windows")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        dest = self.root / "fresh install"
+        dest.mkdir()
+        subprocess.run(
+            [sys.executable, "-m", "zipfile", "-e", result.stdout.strip(), dest],
+            cwd=self.root, check=True,
+        )
+        executables = list(dest.glob("sta64-*/sta64.exe"))
+        self.assertEqual(len(executables), 1)
+        self.assertEqual(executables[0].read_bytes(), b"binary")
+        revision = executables[0].with_name("BUILD-COMMIT")
+        self.assertEqual(revision.read_text().strip(), REVISION)
+
     def test_missing_tester_guide_blocks_packaging(self):
         (self.root / "docs/alpha-testing/README.md").unlink()
         result = self.package("windows")
