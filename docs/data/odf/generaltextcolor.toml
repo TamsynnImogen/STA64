@@ -4,3 +4,9 @@ key = "generalTextColor"
 engine = "A2"
 kind = "rgb"
 purpose = "Text color for general log text"
+
+[support]
+status = "partial"
+note = "Header labels of the table screens (inferred: not traced to every label). Classic looks only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

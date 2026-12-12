@@ -4,3 +4,9 @@ key = "<factionname>RaceIconH"
 engine = "A2"
 kind = "string"
 purpose = "Faction logo bitmap, highlighted state"
+
+[support]
+status = "partial"
+note = "Race icon of the selected player's button (see the RaceIcon key). Classic looks only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -4,3 +4,9 @@ key = "playerButtonRect1"
 engine = "A2"
 kind = "rect"
 purpose = "Position and size of the first player's button"
+
+[support]
+status = "yes"
+note = "First player button (only index 1 is read); each next one lower by its height plus interPlayerHeight. Classic looks only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

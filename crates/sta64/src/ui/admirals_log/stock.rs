@@ -1,0 +1,347 @@
+//! The Admiral's Log in the classic looks (LOG-A): the window, tabs, player buttons, save and done
+//! buttons and the three table screens, laid out from the layout ODF (`sta_content::admirals_log`)
+//! and drawn with the install's own art, read at run time.
+//!
+//! Rules, in our own words (read from the executable, static, unless marked):
+//! - The window is drawn on the game's shell canvas; every screen is a child at the layout's dialog
+//!   rectangle.
+//! - One player button per seat, the first at the layout's first button, each next one lower by the
+//!   button height plus the gap. Its highlighted art shows only for the selected player and only on
+//!   the four individual screens (Battles, Ships, Build, Tally); the table screens ignore the
+//!   selection. Text: the seat name (at most 15 characters), a line with its team, and the winner
+//!   label for a winner. The race icon is the layout's `<race name>RaceIcon` (or `RaceIconH` when
+//!   selected) drawn bit-masked with the player colour.
+//! - Tabs: the current tab's art differs from the others; the label is centred with a fixed top
+//!   offset.
+//! - Table screens: header labels from the label file's log section in the general text colour
+//!   (inferred: not traced to each label), cells in each player's colour.
+//! - Fleet Operations hooks load a `.png` before the named file at every location (Fleet Operations
+//!   3.x read from its hook, static; 4.0 and Roots inferred: the same patch set).
+//!
+//! INTERIM until LOG-B and LOG-C: the Timeline and the four individual screens show their frame art
+//! with STA64's own entry list inside the screen; their own layouts are not drawn yet.
+
+use std::collections::HashMap;
+
+use bevy::asset::RenderAssetUsages;
+use bevy::image::ImageSampler;
+use bevy::prelude::*;
+use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use sta_assets::Rgba;
+use sta_content::Profile;
+use sta_content::admirals_log::{LABEL_SECTION, LogLayout, Rect, TABLE_LABELS};
+
+use super::report::{Report, Tab};
+use super::{Action, Dialog, LogRoot};
+use crate::ui::i18n::{Strings, tr};
+use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
+use crate::ui::theme::{Theme, UiButton, WidgetState, font_role};
+
+/// The shell canvas the log is laid out on, in pixels: the Armada II family's 800x600, and Roots'
+/// larger shell canvas, whose layout file is authored for it (read from data and the Roots engine's
+/// display defaults).
+pub(super) fn canvas(profile: Profile) -> Vec2 {
+    if profile == Profile::Fo4 { Vec2::new(1200.0, 900.0) } else { Vec2::new(800.0, 600.0) }
+}
+
+/// Drawing constants the engine keeps in code, not in the layout (read from the executable, static;
+/// Roots' engine changes these four and nothing else of the log window).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Metrics {
+    /// The race icon inside a player button: `x y w h` relative to the button.
+    pub icon: [f32; 4],
+    /// Left and top inset of a player button's text.
+    pub text_inset: Vec2,
+    /// A tab label's offset from the tab's top.
+    pub tab_text_top: f32,
+    /// The button font's height.
+    pub font_height: f32,
+}
+
+const ARMADA2: Metrics = Metrics { icon: [95.0, 11.0, 26.0, 26.0], text_inset: Vec2::new(8.0, 5.0), tab_text_top: 24.0, font_height: 16.0 };
+const ROOTS: Metrics = Metrics { icon: [127.0, 16.0, 41.0, 41.0], text_inset: Vec2::new(6.0, 5.0), tab_text_top: 40.0, font_height: 18.0 };
+
+impl Metrics {
+    pub(super) fn of(profile: Profile) -> Metrics {
+        if profile == Profile::Fo4 { ROOTS } else { ARMADA2 }
+    }
+}
+
+/// Characters of the seat name a player button shows (read from the executable, static).
+const NAME_CHARS: usize = 15;
+/// Text lines of the table cells and entry lists, in canvas pixels (INTERIM: the engine's label
+/// fonts are not established).
+const LINE: f32 = 16.0;
+
+/// The game strings the frame reads (lookup names of the install's string table; read from the
+/// executable, static).
+const TAB_LABELS: [&str; 8] = [
+    "ADLOG_SCORE_TAB", "ADLOG_MILITARY_TAB", "ADLOG_ECONOMY_TAB", "ADLOG_TIMELINE_TAB",
+    "ADLOG_BATTLES_TAB", "ADLOG_SHIPS_TAB", "ADLOG_BUILD_TAB", "ADLOG_TALLY_TAB",
+];
+const WINNER_LABEL: &str = "ADLOG_WINNER_LABEL";
+const TEAM_LABEL: &str = "ADLOG_TEAM_LABEL";
+
+/// Whether the selected player's button shows its highlighted art on this screen.
+pub(super) fn highlights_player(tab: Tab) -> bool {
+    matches!(tab, Tab::Battles | Tab::Ships | Tab::Build | Tab::Tally)
+}
+
+/// A player button's text: the name cut to its length, the team line, the winner label.
+pub(super) fn player_text(name: &str, team: &str, winner: Option<&str>) -> String {
+    let name: String = name.chars().take(NAME_CHARS).collect();
+    match winner {
+        Some(label) => format!("{name}\n{team} {label}"),
+        None => format!("{name}\n{team}"),
+    }
+}
+
+/// The files tried for a layout path, in order: a Fleet Operations hook tries the `.png` of the same
+/// name first.
+pub(super) fn candidates(path: &str, fo_hook: bool) -> Vec<String> {
+    let png = std::path::Path::new(path).with_extension("png").to_string_lossy().replace('\\', "/");
+    if fo_hook && !png.eq_ignore_ascii_case(path) { vec![png, path.to_owned()] } else { vec![path.to_owned()] }
+}
+
+/// The race icon drawn through the player colour as a bit mask: every channel of the art ANDed with
+/// the colour's channel (the engine's raster operation).
+pub(super) fn mask(rgba: &mut Rgba, colour: [u8; 3]) {
+    for px in rgba.pixels.chunks_exact_mut(4) {
+        for (c, m) in px.iter_mut().zip(colour) { *c &= m; }
+    }
+}
+
+fn srgb8(colour: Color) -> [u8; 3] {
+    let c = colour.to_srgba();
+    [c.red, c.green, c.blue].map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+fn rgb(c: [f32; 3]) -> Color { Color::srgb(c[0], c[1], c[2]) }
+
+/// The layout of the match's mount and the game profile it was read for.
+pub(crate) struct Classic {
+    pub layout: std::sync::Arc<LogLayout>,
+    pub profile: Profile,
+}
+
+/// A loaded picture and its size in pixels.
+type Art = (Handle<Image>, Vec2);
+
+/// Install art of the log, loaded on first use; cleared on a remount.
+#[derive(Resource, Default)]
+pub(crate) struct LogArt {
+    images: HashMap<(String, Option<[u8; 3]>), Option<Art>>,
+}
+
+impl LogArt {
+    pub(super) fn clear(&mut self) { self.images.clear(); }
+
+    fn get(&mut self, vfs: Option<&sta_vfs::Vfs>, images: Option<&mut Assets<Image>>, path: &str, fo_hook: bool, mask_by: Option<[u8; 3]>) -> Option<Art> {
+        self.images.entry((path.to_ascii_lowercase(), mask_by)).or_insert_with(|| {
+            let (vfs, images) = (vfs?, images?);
+            let mut rgba = candidates(path, fo_hook).iter().find_map(|file| read(vfs, file))?;
+            if let Some(colour) = mask_by { mask(&mut rgba, colour); }
+            let size = Vec2::new(rgba.width as f32, rgba.height as f32);
+            let mut image = Image::new(
+                Extent3d { width: rgba.width, height: rgba.height, depth_or_array_layers: 1 },
+                TextureDimension::D2, rgba.pixels, TextureFormat::Rgba8UnormSrgb, RenderAssetUsages::default(),
+            );
+            image.sampler = ImageSampler::linear();
+            Some((images.add(image), size))
+        }).clone()
+    }
+}
+
+fn read(vfs: &sta_vfs::Vfs, path: &str) -> Option<Rgba> {
+    let bytes = vfs.read(path)?.ok()?;
+    let ext = std::path::Path::new(path).extension()?.to_string_lossy().to_ascii_lowercase();
+    match ext.as_str() {
+        "bmp" => sta_assets::bmp::decode(&bytes).ok(),
+        "tga" => sta_assets::decode_tga(path, &bytes).ok(),
+        _ => {
+            let decoded = image::load_from_memory(&bytes).ok()?;
+            let has_alpha = decoded.color().has_alpha();
+            let decoded = decoded.into_rgba8();
+            Some(Rgba { width: decoded.width(), height: decoded.height(), pixels: decoded.into_raw(), has_alpha })
+        }
+    }
+}
+
+/// Swaps a button's art while it is pressed.
+#[derive(Component, Clone)]
+pub(super) struct PressArt {
+    normal: Handle<Image>,
+    pressed: Handle<Image>,
+}
+
+pub(super) fn press_art(mut buttons: Query<(&WidgetState, &PressArt, &mut ImageNode), Changed<WidgetState>>) {
+    for (state, art, mut node) in &mut buttons {
+        node.image = if *state == WidgetState::Pressed { art.pressed.clone() } else { art.normal.clone() };
+    }
+}
+
+/// What one draw needs besides the report.
+pub(super) struct Frame<'a> {
+    pub theme: &'a Theme,
+    pub strings: Option<&'a Strings>,
+    pub colours: &'a crate::viewer::TeamColours,
+    pub vfs: Option<&'a sta_vfs::Vfs>,
+    pub images: Option<&'a mut Assets<Image>>,
+    pub art: &'a mut LogArt,
+    /// The window's logical size.
+    pub avail: Vec2,
+}
+
+impl Frame<'_> {
+    fn game_text(&self, key: &str, fallback: &str) -> String {
+        self.strings.and_then(|s| s.native_text(key)).map_or_else(|| tr(fallback), str::to_owned)
+    }
+
+    fn label(&self, key: &str) -> String {
+        self.strings.and_then(|s| s.section_label(LABEL_SECTION, key)).map_or_else(|| key.to_owned(), str::to_owned)
+    }
+}
+
+/// Canvas pixels to window pixels: the canvas fitted inside the window, never stretched.
+pub(super) fn scale(avail: Vec2, canvas: Vec2) -> f32 {
+    if avail.x <= 0.0 || avail.y <= 0.0 { 1.0 } else { (avail / canvas).min_element() }
+}
+
+fn at(r: Rect, origin: Vec2, k: f32) -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: px((origin.x + r.x as f32) * k), top: px((origin.y + r.y as f32) * k),
+        width: px(r.w.max(0) as f32 * k), height: px(r.h.max(0) as f32 * k),
+        overflow: Overflow::clip(), ..default()
+    }
+}
+
+fn text(f: &Frame, s: impl Into<String>, size: f32, colour: Color, centred: bool) -> impl Bundle {
+    let style = SpriteTextStyle::role(font_role(f.theme, size)).wrap_to_parent();
+    // The text bundle is not pickable already.
+    sprite_text_styled(s, size, colour, if centred { style.centered() } else { style })
+}
+
+pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, classic: &Classic, f: &mut Frame) {
+    let l = &*classic.layout;
+    let canvas = canvas(classic.profile);
+    let metrics = Metrics::of(classic.profile);
+    let fo = classic.profile.has_fo_hook();
+    let k = scale(f.avail, canvas);
+    let screen = Tab::ALL.iter().position(|&t| t == dialog.tab).unwrap_or(0);
+    let art = |f: &mut Frame, path: Option<&str>, mask_by: Option<[u8; 3]>| {
+        path.and_then(|p| f.art.get(f.vfs, f.images.as_deref_mut(), p, fo, mask_by))
+    };
+    let background = art(f, Some(&l.background), None);
+    let frame = art(f, l.screen_backgrounds[screen].as_deref(), None);
+    let tabs: Vec<_> = (0..Tab::ALL.len()).map(|i| {
+        let path = if i == screen { &l.tab_art_current[i] } else { &l.tab_art[i] };
+        art(f, path.as_deref(), None)
+    }).collect();
+    let buttons = [(l.save_rect, &l.save_art, &l.save_art_pressed, "Save to text", Action::Export),
+        (l.done_rect, &l.done_art, &l.done_art_pressed, "Done", Action::Done)]
+        .map(|(r, n, p, label, action)| (r, art(f, n.as_deref(), None), art(f, p.as_deref(), None), label, action));
+    let seats: Vec<_> = report.seats().enumerate().map(|(i, (id, name))| {
+        let colour = srgb8(f.colours.owner_colour(id).unwrap_or(Color::WHITE));
+        let selected = id == dialog.seat && highlights_player(dialog.tab);
+        let button = art(f, if selected { &l.player_button_art_selected } else { &l.player_button_art }.as_deref(), None);
+        let icon = art(f, report.race(id).and_then(|race| l.race_icon(race, selected)), Some(colour));
+        let team = format!("{}{}", f.game_text(TEAM_LABEL, "Team "), report.team(id).map_or(0, |t| u32::from(t.0) + 1));
+        let winner = report.is_winner(id).then(|| f.game_text(WINNER_LABEL, "WINNER"));
+        (i, id, button, icon, player_text(name, &team, winner.as_deref()))
+    }).collect();
+    let button_colour = rgb(l.button_text_colour);
+    let font = metrics.font_height * k;
+    let image = |handle: &Handle<Image>| ImageNode { image: handle.clone(), image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() };
+
+    commands.spawn((
+        LogRoot, GlobalZIndex(980), Pickable { should_block_lower: true, is_hoverable: false },
+        Node { position_type: PositionType::Absolute, width: percent(100), height: percent(100),
+            align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+        BackgroundColor(Color::BLACK.with_alpha(0.75)),
+    )).with_children(|root| {
+        let mut window = root.spawn((Node { width: px(canvas.x * k), height: px(canvas.y * k), overflow: Overflow::clip(), ..default() },
+            BackgroundColor(Color::BLACK)));
+        if let Some((handle, size)) = &background {
+            window.insert(children![(image(handle), Pickable::IGNORE, Node { position_type: PositionType::Absolute, width: px(size.x * k), height: px(size.y * k), ..default() })]);
+        }
+        window.with_children(|w| {
+            // The current screen, at the dialog rectangle.
+            w.spawn((at(l.dialog_rect, Vec2::ZERO, k), Pickable::IGNORE)).with_children(|s| {
+                if let Some((handle, size)) = &frame {
+                    s.spawn((image(handle), Pickable::IGNORE, Node { position_type: PositionType::Absolute, width: px(size.x * k), height: px(size.y * k), ..default() }));
+                }
+                screen_body(s, report, dialog, l, screen, k, f);
+            });
+            for (i, tab) in Tab::ALL.into_iter().enumerate() {
+                let r = l.tab(i);
+                let mut node = w.spawn((at(r, Vec2::ZERO, k), UiButton, WidgetState::Normal, Action::Tab(tab)));
+                if let Some((handle, _)) = &tabs[i] { node.insert(image(handle)); }
+                node.with_children(|t| {
+                    t.spawn((Node { position_type: PositionType::Absolute, top: px(metrics.tab_text_top * k), width: percent(100), ..default() }, Pickable::IGNORE))
+                        .with_children(|t| { t.spawn(text(f, f.game_text(TAB_LABELS[i], tab.title()), font, button_colour, true)); });
+                });
+            }
+            for (r, normal, pressed, label, action) in &buttons {
+                let mut node = w.spawn((at(*r, Vec2::ZERO, k), UiButton, WidgetState::Normal, *action));
+                if let Some((handle, _)) = normal {
+                    node.insert(image(handle));
+                    if let Some((down, _)) = pressed { node.insert(PressArt { normal: handle.clone(), pressed: down.clone() }); }
+                }
+                node.with_children(|b| {
+                    b.spawn((Node { width: percent(100), height: percent(100), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, Pickable::IGNORE))
+                        .with_children(|b| { b.spawn(text(f, tr(label), font, button_colour, true)); });
+                });
+            }
+            for (i, id, button, icon, label) in &seats {
+                let r = l.player_button(*i);
+                let mut node = w.spawn((at(r, Vec2::ZERO, k), UiButton, WidgetState::Normal, Action::Seat(*id)));
+                if let Some((handle, _)) = button { node.insert(image(handle)); }
+                node.with_children(|b| {
+                    b.spawn((Node { position_type: PositionType::Absolute, left: px(metrics.text_inset.x * k), top: px(metrics.text_inset.y * k), ..default() }, Pickable::IGNORE))
+                        .with_children(|b| { b.spawn(text(f, label.clone(), font, button_colour, false)); });
+                    if let Some((handle, _)) = icon {
+                        let [x, y, w, h] = metrics.icon;
+                        b.spawn((image(handle), Pickable::IGNORE, Node { position_type: PositionType::Absolute, left: px(x * k), top: px(y * k), width: px(w * k), height: px(h * k), ..default() }));
+                    }
+                });
+            }
+            if let Some(status) = &dialog.status {
+                let r = l.dialog_rect;
+                w.spawn((Node { position_type: PositionType::Absolute, left: px(r.x as f32 * k), top: px((r.y + r.h) as f32 * k), width: px(r.w as f32 * k), ..default() }, Pickable::IGNORE))
+                    .with_children(|s| { s.spawn(text(f, status.clone(), LINE * k, button_colour, false)); });
+            }
+        });
+    });
+}
+
+/// The screen's content inside its dialog rectangle.
+fn screen_body(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l: &LogLayout, screen: usize, k: f32, f: &Frame) {
+    let size = LINE * k;
+    if let Some(table) = l.tables.get(screen) {
+        for (i, key) in TABLE_LABELS[screen].iter().enumerate() {
+            s.spawn((at(table.header(i), Vec2::ZERO, k), Pickable::IGNORE))
+                .with_children(|h| { h.spawn(text(f, f.label(key), size, rgb(l.general_text_colour), true)); });
+        }
+        let text_of = |key: &str, fallback: &str| f.game_text(key, fallback);
+        for (row, (id, cells)) in report.table(dialog.tab, &text_of).into_iter().enumerate() {
+            let colour = f.colours.owner_colour(id).unwrap_or(Color::WHITE);
+            for (i, cell) in cells.into_iter().enumerate() {
+                s.spawn((at(table.cell(row, i, l.between_player_space), Vec2::ZERO, k), Pickable::IGNORE))
+                    .with_children(|c| { c.spawn(text(f, cell, size, colour, true)); });
+            }
+        }
+        return;
+    }
+    // INTERIM (LOG-B, LOG-C): STA64's entry list for the selected player inside the screen.
+    let colour = f.colours.owner_colour(dialog.seat).unwrap_or(Color::WHITE);
+    s.spawn((Node { position_type: PositionType::Absolute, left: px(LINE * k), top: px(LINE * k), right: px(LINE * k), bottom: px(LINE * k),
+        flex_direction: FlexDirection::Column, overflow: Overflow::clip(), ..default() }, Pickable::IGNORE))
+        .with_children(|list| {
+            let rows = report.rows(dialog.tab, dialog.seat);
+            if rows.is_empty() { list.spawn(text(f, tr("No entries yet"), size, colour, false)); }
+            for (label, detail) in rows {
+                list.spawn(text(f, format!("{label}   {detail}"), size, colour, false));
+            }
+        });
+}

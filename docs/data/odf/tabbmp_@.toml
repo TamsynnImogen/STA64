@@ -4,3 +4,9 @@ key = "tabBmp_#"
 engine = "A2"
 kind = "string"
 purpose = "Bitmap for tab number N in its unselected state"
+
+[support]
+status = "yes"
+note = "Art of a tab that is not the current one (all eight). Classic looks only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

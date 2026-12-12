@@ -4,3 +4,9 @@ key = "interPlayerHeight"
 engine = "A2"
 kind = "int"
 purpose = "Vertical gap value between player buttons (sample only)"
+
+[support]
+status = "yes"
+note = "Gap between player buttons (read and used, not a sample value); absent: 0. Classic looks only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

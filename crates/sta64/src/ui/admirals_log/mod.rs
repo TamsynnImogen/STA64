@@ -3,6 +3,7 @@
 
 mod report;
 mod scoring;
+mod stock;
 #[cfg(test)]
 mod tests;
 
@@ -12,7 +13,8 @@ use sta_sim::{PlayerId, SimEvent, WorldView};
 
 use crate::app::{AppState, GameSet};
 use crate::sim_link::{ContentRes, SimLink};
-use crate::ui::i18n::tr;
+use crate::ui::i18n::{Strings, tr};
+use crate::ui::profile::UiProfile;
 use crate::ui::theme::{ButtonClicked, Theme, disabled_button, kit_button, kit_text};
 use report::{Report, Tab};
 
@@ -38,6 +40,8 @@ pub(crate) struct AdmiralsLog {
     dialog: Option<Dialog>,
     /// Each seat slot's economy total from the last log built, kept for the life of the process.
     economy_totals: scoring::Totals,
+    /// The layout file of the last match's mount, which the classic looks draw the log from.
+    classic: Option<stock::Classic>,
 }
 
 struct Dialog {
@@ -100,6 +104,9 @@ fn start(
     {
         return;
     }
+    let profile = content.0.profile();
+    log.classic = mounted.as_ref().and_then(|v| sta_content::admirals_log::LogLayout::load(&v.0, profile))
+        .map(|layout| stock::Classic { layout: std::sync::Arc::new(layout), profile });
     let cfg = mounted.and_then(|v| sta_content::layered::cfg_h(&v.0, RULES_CONFIG));
     let replay = link.replay();
     let title = replay.map_or_else(|| "Match".to_owned(), |r| r.map.name.clone());
@@ -241,11 +248,40 @@ fn chart(parent: &mut Box_, theme: &Theme, report: &Report, seat: PlayerId) {
         });
 }
 
-fn draw(mut commands: Commands, log: Res<AdmiralsLog>, theme: Res<Theme>, roots: Query<Entity, With<LogRoot>>, state: Res<State<AppState>>) {
-    if !log.is_changed() && !theme.is_changed() && !state.is_changed() && !roots.is_empty() { return; }
+/// What the classic look's draw reads besides the log.
+#[derive(bevy::ecs::system::SystemParam)]
+struct ClassicParams<'w, 's> {
+    profile: Option<Res<'w, UiProfile>>,
+    strings: Option<Res<'w, Strings>>,
+    colours: Option<Res<'w, crate::viewer::TeamColours>>,
+    mounted: Option<Res<'w, crate::viewer::Mounted>>,
+    images: Option<ResMut<'w, Assets<Image>>>,
+    art: ResMut<'w, stock::LogArt>,
+    window: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
+    scale: Option<Res<'w, UiScale>>,
+    /// The window size and look of the last draw.
+    last: Local<'s, Option<(Vec2, bool)>>,
+}
+
+fn draw(mut commands: Commands, log: Res<AdmiralsLog>, theme: Res<Theme>, roots: Query<Entity, With<LogRoot>>, state: Res<State<AppState>>, mut classic: ClassicParams) {
+    let avail = classic.window.single().map_or(Vec2::ZERO, |w| w.size() / classic.scale.as_ref().map_or(1.0, |s| s.0));
+    let stock_look = classic.profile.as_deref().is_some_and(|p| p.is_stock()) && log.classic.is_some();
+    let shape = Some((avail, stock_look));
+    if !log.is_changed() && !theme.is_changed() && !state.is_changed() && !roots.is_empty() && *classic.last == shape { return; }
+    *classic.last = shape;
     for root in &roots { commands.entity(root).despawn(); }
     let Some((report, dialog)) = log.report() else { return; };
     if !matches!(state.get(), AppState::InGame | AppState::FrontEnd) { return; }
+    // The classic looks draw the layout-driven log; Native and the Remaster look keep the themed dialog.
+    if stock_look && let Some(layout) = &log.classic {
+        let colours = classic.colours.as_deref().cloned().unwrap_or_default();
+        let mut frame = stock::Frame {
+            theme: &theme, strings: classic.strings.as_deref(), colours: &colours,
+            vfs: classic.mounted.as_deref().map(|m| &m.0), images: classic.images.as_deref_mut(), art: &mut classic.art, avail,
+        };
+        stock::draw(&mut commands, report, dialog, layout, &mut frame);
+        return;
+    }
     let t = &theme;
     let rows = report.rows(dialog.tab, dialog.seat);
     let pages = rows.len().div_ceil(PAGE_ROWS).max(1);
@@ -310,11 +346,18 @@ fn draw(mut commands: Commands, log: Res<AdmiralsLog>, theme: Res<Theme>, roots:
     });
 }
 
+/// Install art belongs to the mount it was read from.
+fn forget_art(mounted: Option<Res<crate::viewer::Mounted>>, mut art: ResMut<stock::LogArt>) {
+    if mounted.is_some_and(|m| m.is_changed()) { art.clear(); }
+}
+
 pub(crate) struct AdmiralsLogPlugin;
 
 impl Plugin for AdmiralsLogPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<AdmiralsLog>()
+            .init_resource::<stock::LogArt>()
+            .add_systems(Update, (forget_art, stock::press_art).in_set(GameSet::Ui))
             .add_systems(OnEnter(AppState::InGame), start)
             .add_systems(OnExit(AppState::InGame), finish)
             // On Escape the pause menu must see that its overlay still owns the key.

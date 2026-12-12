@@ -4,3 +4,9 @@ key = "doneBmpH"
 engine = "A2"
 kind = "string"
 purpose = "Bitmap of the Done button, pressed state"
+
+[support]
+status = "yes"
+note = "Done button art while pressed. Classic looks only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

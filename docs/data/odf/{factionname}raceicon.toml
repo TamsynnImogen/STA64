@@ -4,3 +4,9 @@ key = "<factionname>RaceIcon"
 engine = "A2"
 kind = "string"
 purpose = "Faction logo bitmap, picked by the faction's name value"
+
+[support]
+status = "partial"
+note = "Race icon in a player button, looked up by the race ODF's name; drawn masked by the player colour. Keys whose prefix matches no race are never read. Classic looks only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

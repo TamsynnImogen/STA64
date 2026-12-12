@@ -1,12 +1,15 @@
 ---
 title: Admiral's Log
-description: How the end-of-game log scores a match, which config entries set the weights, and when the log opens.
+description: How the end-of-game log scores a match, which config entries set the weights, when the log opens, and how its layout file places the window.
 status: partial
 sources:
   - crates/sta64/src/ui/admirals_log/scoring.rs
   - crates/sta64/src/ui/admirals_log/report.rs
   - crates/sta64/src/ui/admirals_log/mod.rs
+  - crates/sta64/src/ui/admirals_log/stock.rs
+  - crates/sta_content/src/admirals_log.rs
   - docs/data/cfg/
+  - docs/data/odf/
 adr:
   - "0004 D9"
 ---
@@ -62,8 +65,48 @@ matches. It does not open after a map-editor session, after a tutorial, when a g
 load another or to restart, or when you exit to the desktop. Quitting to the main menu opens
 it (interim: not traced in the original).
 
+## The window's layout
+
+In the classic looks the log is drawn from the Admiral's Log layout ODF your game already ships:
+a mod that provides a file of the same name, in any ODF folder, replaces it. Key names are not
+case sensitive. The art it names is read from the install (a Fleet Operations game tries a `.png`
+of the same name first). The Native profile and the Remaster look keep STA64's own log dialog.
+
+| Key | Meaning |
+|---|---|
+| `adLogBG` | the window background, at its own size |
+| `dialogWinRect` | where every screen sits in the window, `x y w h` |
+| `background_0` .. `background_7` | each screen's frame, in tab order: Score, Military, Economy, Timeline, Battles, Ships, Build, Tally |
+| `tabRect1`, `betweenTabSpace` | the first tab, and the gap to the next (tab n is n times width plus gap to the right) |
+| `tabBmp_0` .. `tabBmp_7`, `tabBmpH_0` .. `tabBmpH_7` | tab art, normal and current |
+| `playerButtonRect1`, `interPlayerHeight` | the first player button, and the gap to the next (one per seat, downwards) |
+| `playerButton`, `playerButtonH` | player button art; the second only for the selected player on the Battles, Ships, Build and Tally screens |
+| `<race name>RaceIcon`, `<race name>RaceIconH` | a race's icon in its player buttons, by the race ODF's `name`, masked by the player colour |
+| `saveButtonRect`, `saveBmp`, `saveBmpH`, `doneButtonRect`, `doneBmp`, `doneBmpH` | the save and done buttons and their art (normal, pressed) |
+| `buttonTextColor`, `generalTextColor` | button text colour; table header colour (three numbers from 0 to 1) |
+| `betweenPlayerSpace` | the gap below the table headers and between table rows |
+| the header rectangles of the Score, Military and Economy screens | where each column goes; only the first header's `y` places the header line |
+| `player1ScoreData`, `player1ShipData`, `player1DilData` | only their height: the row height of each table |
+
+An absent rectangle is all zero, an absent colour black, an absent gap zero, and an absent
+bitmap draws nothing (the window background has a built-in default). A column whose header
+rectangle is all zero has no width, which is how a layout hides a column. An invented example
+that widens the gap between player buttons and hides the third Score column:
+
+```ini
+interPlayerHeight   = 12
+economyHeaderRect   = 0 0 0 0
+```
+
+Only the first two overlay rectangles of each overlay family (`_0`, `_1`) and only the first row's
+data rectangles (index 1) are read. The keys of the multiplayer debriefing layout that the
+modding guide describes, and `SCROLL_TAB_DOWN`, are read by no game and do nothing. Armada I has
+no log and reads none of these keys. In Roots the canvas is larger and its layout is authored for
+it.
+
 ## Not done yet
 
 Exchange purchases and sales, trade profit and the crew counts are not recorded, so their
-columns read zero or a dash; "spent" counts the cost of the jobs started. Layout files for
-the dialog are not read yet.
+columns read zero or a dash; "spent" counts the cost of the jobs started. The Timeline,
+Battles, Ships, Build and Tally screens show STA64's own entry list inside their frames; their
+own layout keys (filters, scroll bars, overlays, the timeline graph) are not drawn yet.

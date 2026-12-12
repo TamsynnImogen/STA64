@@ -185,6 +185,11 @@ impl Strings {
         self.labels.get(key).first().map(String::as_str)
     }
 
+    /// A caption of one section of the mounted label.map, highest layer first.
+    pub fn section_label(&self, section: &str, key: &str) -> Option<&str> {
+        self.labels.get_in(section, key).first().map(String::as_str)
+    }
+
     /// Makes this the table [`tr`] reads.
     pub fn activate(&self) {
         if let Ok(mut g) = active().write() {

@@ -15,6 +15,7 @@
 //! without any install. [`legacy`] still serves the map view's scenery ODFs.
 
 mod a1_attack_paths;
+pub mod admirals_log;
 pub mod a1_physics;
 pub mod ammunition;
 pub mod aip;

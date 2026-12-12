@@ -4,3 +4,9 @@ key = "saveButtonRect"
 engine = "A2"
 kind = "rect"
 purpose = "Position and size of the Save button"
+
+[support]
+status = "yes"
+note = "Save button. Classic looks only; the saved file is STA64's own text export."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -4,3 +4,9 @@ key = "totalMilHeaderRect"
 engine = "A2"
 kind = "rect"
 purpose = "Military tab: total column header area"
+
+[support]
+status = "yes"
+note = "Military column 4: header label at its x, width and height on the first header's line; the column's cells take its x and width. A null rectangle is a zero-width (hidden) column. Classic looks only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

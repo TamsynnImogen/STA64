@@ -18,7 +18,7 @@ const HISTORY_LIMIT: usize = 512;
 const SAMPLE_LIMIT: usize = 240;
 const SAMPLE_TICKS: u64 = sta_core::TICK_HZ as u64 * 30;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tab {
     Score,
     Military,
@@ -316,9 +316,66 @@ impl Report {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn winner(&self, id: PlayerId) -> bool {
+    pub(super) fn is_winner(&self, id: PlayerId) -> bool {
         self.players.get(&id).is_some_and(|s| s.winner)
+    }
+
+    /// The seat's race (the race ODF's `name`), when known.
+    pub(super) fn race(&self, id: PlayerId) -> Option<&str> {
+        self.players.get(&id).map(|s| s.race.as_str()).filter(|r| !r.is_empty())
+    }
+
+    pub(super) fn team(&self, id: PlayerId) -> Option<TeamId> {
+        self.players.get(&id).map(|s| s.team)
+    }
+
+    /// The cells of a table screen (Score, Military, Economy), one row per seat, one text per column in
+    /// the engine's column order; empty for the other screens. `text(key, fallback)` gives a game string.
+    /// Cell lines name each figure with the engine's own string keys (lookup names; read from the
+    /// executable, static); INTERIM: the separators between label and figure are not established.
+    pub(super) fn table(&self, tab: Tab, text: &dyn Fn(&str, &str) -> String) -> Vec<(PlayerId, Vec<String>)> {
+        let line = |key: &str, fallback: &str, value: &dyn std::fmt::Display| format!("{} {value}", text(key, fallback).trim_end());
+        self.players.iter().filter_map(|(&id, seat)| {
+            let score = self.score_of(id, seat);
+            let cells = match tab {
+                Tab::Score => [score.game_points, score.military, score.economy, score.science, score.total].map(|v| v.to_string()).to_vec(),
+                Tab::Military => {
+                    let group = |t: &Tally, peak: u32| {
+                        let ratio = if t.lost > 0 { format!("{:.2}", t.killed as f32 / t.lost as f32) } else { "0.00".to_owned() };
+                        [line("ADLOG_MILITARY_KILLED", "Killed", &t.killed), line("ADLOG_MILITARY_LOST", "Lost", &t.lost),
+                            line("ADLOG_MILITARY_RATIO", "Ratio", &ratio), line("ADLOG_MILITARY_BUILT", "Built", &t.built),
+                            line("ADLOG_MILITARY_MAX", "Max", &peak)].join("\n")
+                    };
+                    vec![
+                        group(&seat.fleet[0], seat.peak[0]),
+                        group(&seat.fleet[1], seat.peak[1]),
+                        [line("ADLOG_MILITARY_COLONIZED", "Colonized", &seat.colonized), line("ADLOG_MILITARY_LOST", "Lost", &seat.colonies_lost),
+                            line("ADLOG_MILITARY_MAX", "Max", &seat.planets_peak)].join("\n"),
+                        score.military.to_string(),
+                    ]
+                }
+                Tab::Economy => {
+                    let bio = super::scoring::is_biomatter_race(&seat.race);
+                    let whole = |v: f32| v as i32;
+                    let gathered = |slot: usize| line("ADLOG_RESOURCE_GATHERED", "Gathered:", &whole(seat.gathered[slot]));
+                    let spent = |slot: usize| line("ADLOG_RESOURCE_SPENT", "Spent:", &whole(seat.spent[slot]));
+                    // Not recorded yet: exchange purchases and sales, crew and trade profit (see TODO.md).
+                    let traded = || [line("ADLOG_RESOURCE_BOUGHT", "Bought:", &0), line("ADLOG_RESOURCE_SOLD", "Sold:", &0)];
+                    let dash = || "-".to_owned();
+                    let full = |slot: usize| { let [b, s] = traded(); [gathered(slot), spent(slot), b, s].join("\n") };
+                    if bio {
+                        vec![dash(), dash(), [gathered(3), line("ADLOG_BIOMATTER_CONVERTED", "Biomatter Converted:", &whole(seat.spent[3]))].join("\n"),
+                            dash(), dash(), score.economy.to_string()]
+                    } else {
+                        vec![full(0), [gathered(1), spent(1)].join("\n"), full(2),
+                            [line("ADLOG_CREW_ENLISTED", "Enlisted:", &0), line("ADLOG_CREW_ASSIGNED", "Assigned:", &0), line("ADLOG_CREW_KILLED", "Killed:", &0)].join("\n"),
+                            line("ADLOG_TRADE_PROFIT", "Trade Profit:", &0), score.economy.to_string()]
+                    }
+                }
+                _ => return None,
+            };
+            Some((id, cells))
+        }).collect()
     }
 
     pub(super) fn rows(&self, tab: Tab, player: PlayerId) -> Vec<Row> {
