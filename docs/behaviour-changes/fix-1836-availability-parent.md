@@ -1,4 +1,4 @@
-# PR #TBD: Ignore unused build availability parents
+# PR #1847: Ignore unused build availability parents
 
 Evidence grade: read from the Fo3 hook, static (#1836). Original runtime not measured.
 
