@@ -1,4 +1,4 @@
-# PR #0: [#1864] Explosion sprite nodes play their node animation
+# PR #1872: [#1864] Explosion sprite nodes play their node animation
 
 Evidence grade: read from the executable, static; data read from the installs.
 
