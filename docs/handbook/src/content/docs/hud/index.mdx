@@ -65,6 +65,15 @@ Hide one stock panel.
    (Use the real key name from the audit linked on [Stock HUD](stock-hud/).)
 3. Start the game with your mod. The panel is gone, nothing else moved.
 
+## Minimap footprints
+
+A resolved `mapSprite` belongs to the map picture until its object is
+removed, including during its death animation. Replacing a sprite table
+refreshes the picture. Both looks keep the original grid sampling for
+oversized textures. Artwork outside the upper-left grid is cropped.
+For duplicate sprite-node IDs the last definition supplies the size and
+billboard flag, matching the stock Armada II registration order.
+
 ## Going further
 
 - [Stock HUD](stock-hud/): file syntax, which value wins, sprites, fonts, cursors.

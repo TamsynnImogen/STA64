@@ -129,6 +129,8 @@ pub fn class_footprint(class: &str, raw: &Odf, sphere_radius: f32, keys: &MapKey
 #[derive(Debug, Clone, PartialEq)]
 pub struct DefInfo {
     pub keys: MapKeys,
+    // Both hits and misses are stable for the lifetime of the sprite table.
+    resolved: std::sync::OnceLock<bool>,
     /// The map sprite's width, world units (zero: not read).
     pub radius: f32,
     pub sprite_texels: Option<f32>,
@@ -157,6 +159,10 @@ impl std::fmt::Debug for DefCache {
 }
 
 impl DefCache {
+    fn invalidate_sprites(&self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).1.clear();
+    }
+
     /// `armada1` is the Armada I rule set, the same flag [`RadarStatics::of_map`] takes: the
     /// profile is Armada I classic or the mount requires the Armada I compatibility module.
     pub fn get(&self, db: &Arc<ContentDb>, def: sta_sim::ContentKey, armada1: bool) -> Option<Arc<DefInfo>> {
@@ -190,7 +196,7 @@ impl DefCache {
                     } else {
                         Kind::Ship
                     };
-                    Arc::new(DefInfo { keys, sprite_texels, icon_filter, radius, warp_radius: db.rules().warp_suppression_radius(d).map(|r| r.to_f32()) })
+                    Arc::new(DefInfo { resolved: default(), keys, sprite_texels, icon_filter, radius, warp_radius: db.rules().warp_suppression_radius(d).map(|r| r.to_f32()) })
                 })
             })
             .clone()
@@ -595,7 +601,7 @@ pub struct LayerState {
 /// resolve, or a warp-suppression radius (read from the executable, static: creating or destroying
 /// such an object is what rebuilds the original's picture).
 fn in_layers(d: &DefInfo, resolves: &mut dyn FnMut(&str) -> bool) -> bool {
-    d.keys.sprite.as_deref().is_some_and(&mut *resolves) || d.warp_radius.is_some()
+    d.warp_radius.is_some() || *d.resolved.get_or_init(|| d.keys.sprite.as_deref().is_some_and(resolves))
 }
 
 /// The units of the sim that the layers draw, `(id, definition)` in view order. Comparing two of
@@ -603,7 +609,7 @@ fn in_layers(d: &DefInfo, resolves: &mut dyn FnMut(&str) -> bool) -> bool {
 pub fn layer_signature(view: &sta_sim::WorldView, db: &Arc<ContentDb>, defs: &DefCache, armada1: bool, resolves: &mut dyn FnMut(&str) -> bool) -> LayerSignature {
     view.units
         .iter()
-        .filter(|u| !u.flags.contains(sta_sim::view::UnitFlags::DYING))
+        // A dying object still owns its footprint until the simulation removes it.
         .filter(|u| defs.get(db, u.def, armada1).is_some_and(|d| in_layers(&d, resolves)))
         .map(|u| (u.id, u.def))
         .collect()
@@ -620,9 +626,6 @@ pub fn layer_objects(view: &sta_sim::WorldView, db: Option<&Arc<ContentDb>>, sta
     let mut out = Vec::new();
     if let Some(db) = db {
         for u in &view.units {
-            if u.flags.contains(sta_sim::view::UnitFlags::DYING) {
-                continue;
-            }
             let Some(d) = defs.get(db, u.def, armada1).filter(|d| d.keys.sprite.is_some() || d.warp_radius.is_some()) else { continue };
             out.push(LayerObject { at: Vec2::new(u.pos.x.to_f32(), u.pos.z.to_f32()), radius: d.radius, size_texels: d.sprite_texels, sprite: d.keys.sprite.clone(), warp_radius: d.warp_radius });
         }
@@ -656,6 +659,13 @@ pub fn update_layers(
     square: Query<(Entity, Option<&Children>), With<RadarSquare>>,
     pictures: Query<(&LayerPicture, &MaterialNode<AdditiveImage>)>,
 ) {
+    // Observe changes even while the minimap is hidden. A replacement table
+    // can resolve the same names to different pictures, or resolve old misses.
+    if built.sprites != tables.is_some() || tables.as_ref().is_some_and(|t| t.is_changed()) {
+        state.defs.invalidate_sprites();
+        built.sprites = tables.is_some();
+        built.map = None;
+    }
     let (Some(mut images), Some(mut materials), Some(map), Ok((sq, kids))) = (images, materials, state.map, square.single()) else { return };
     let table = tables.as_ref().map(|t| &t.0);
     let mut resolves = |name: &str| table.is_some_and(|t| t.sprite(name).is_some());
@@ -665,7 +675,6 @@ pub fn update_layers(
     let live = live_statics(&feed.view, statics_now);
     let display = windows.single().ok().map(Window::physical_size);
     let have = kids.is_some_and(|k| k.iter().any(|e| pictures.get(e).is_ok()));
-    let sprites = tables.is_some();
     let statics_changed = statics.as_ref().is_some_and(|s| s.is_changed());
     let decoded_since = built.missing && built.textures != textures.pixels.len();
     if have
@@ -673,9 +682,7 @@ pub fn update_layers(
         && built.signature == sig
         && built.statics == live
         && built.map == Some(map)
-        && built.sprites == sprites
         && built.display == display
-        && !tables.as_ref().is_some_and(|t| t.is_changed())
         && !mounted.as_ref().is_some_and(|m| m.is_changed())
         && !decoded_since
     {
@@ -694,7 +701,6 @@ pub fn update_layers(
     built.signature = sig;
     built.statics = live;
     built.map = Some(map);
-    built.sprites = sprites;
     built.display = display;
     built.missing = missing;
     built.textures = textures.pixels.len();
@@ -1202,6 +1208,51 @@ mod tests {
             feed.player = PlayerId(0);
             self.app.update();
         }
+    }
+
+    #[test]
+    fn sprite_hits_and_misses_are_cached_until_the_table_changes() {
+        let mut s = scene();
+        let first = s.spawn(s.ship, 0, 10.0, 20.0);
+        let second = s.spawn(s.ship, 0, 40.0, 60.0);
+        let mut ship = UnitDef::new("sample", "craft");
+        ship.raw = Arc::new(odf("mapSprite = \"sample_art\"\n"));
+        let db = Arc::new(ContentDb::builder().unit(ship).build().unwrap());
+        let mut view = (*WorldSource::view(&s.sim)).clone();
+        view.units.retain(|u| u.id == first || u.id == second);
+        assert_eq!(view.units.len(), 2);
+        for unit in &mut view.units {
+            unit.def = db.key("sample").unwrap();
+        }
+        let defs = DefCache::default();
+        for found in [false, true] {
+            defs.invalidate_sprites();
+            let mut scans = 0;
+            for _ in 0..3 {
+                let sig = layer_signature(&view, &db, &defs, false, &mut |_| {
+                    scans += 1;
+                    found
+                });
+                assert_eq!(sig.len(), if found { 2 } else { 0 });
+            }
+            assert_eq!(scans, 1);
+        }
+    }
+
+    #[test]
+    fn a_dying_object_survives_even_a_forced_redraw_until_removed() {
+        let mut s = scene();
+        s.spawn(s.planet, sta_sim::world::NEUTRAL.0, 100.0, 200.0);
+        let mut view = (*WorldSource::view(&s.sim)).clone();
+        let defs = DefCache::default();
+        let signature = |v: &sta_sim::WorldView| layer_signature(v, &s.db, &defs, false, &mut |_| true);
+        let objects = |v: &sta_sim::WorldView| layer_objects(v, Some(&s.db), &RadarStatics::default(), &defs, false);
+        let before = (signature(&view), objects(&view));
+        assert_eq!((before.0.len(), before.1.len()), (1, 1));
+        view.units[0].flags = sta_sim::view::UnitFlags::DYING;
+        assert_eq!((signature(&view), objects(&view)), before);
+        view.units.clear();
+        assert!(signature(&view).is_empty() && objects(&view).is_empty());
     }
 
     /// The pictures are built from the objects once, and again only when an object is created or
