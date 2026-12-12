@@ -34,6 +34,7 @@ use bevy::mesh::MeshVertexBufferLayoutRef;
 use bevy::pbr::{MaterialPipeline, MaterialPipelineKey};
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, Face, RenderPipelineDescriptor, ShaderType, SpecializedMeshPipelineError};
+use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 
 const AMBIENT: [f32; 3] = [0.05, 0.05, 0.07];
@@ -185,6 +186,8 @@ pub struct HullParams {
     pub emission_a: Vec4,
     /// Sensors/weapons in xy, additional warp/impulse bloom gain in zw.
     pub emission_b: Vec4,
+    /// x the SOD lighting model of the part (Stock look), which picks how the nebula lights reach it.
+    pub nmod: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]
@@ -210,6 +213,10 @@ pub struct HullMaterial {
     #[texture(8, dimension = "2d_array")]
     #[sampler(9)]
     pub emissive_map: Option<Handle<Image>>,
+    /// The Stock look's nebula lights (`render/stock/nebula_light.rs`): one buffer every hull material
+    /// binds, so a pulse rewrites the buffer and no material.
+    #[storage(10, read_only)]
+    pub nebula: Handle<ShaderBuffer>,
     pub double_sided: bool,
 }
 
@@ -298,6 +305,8 @@ pub struct HullView {
     /// SOD lighting material (its values are read and kept). Armada II and Fleet Operations
     /// are not changed by this.
     pub(crate) armada_one: bool,
+    /// The shared nebula light buffer every hull material binds (`stock/nebula_light.rs`).
+    pub(crate) nebula_buffer: Handle<ShaderBuffer>,
 }
 
 impl HullView {
@@ -365,15 +374,24 @@ impl Plugin for HullPlugin {
         app.add_plugins(MaterialPlugin::<HullMaterial>::default())
             .init_resource::<HullLighting>()
             .init_resource::<HullView>()
+            .init_resource::<crate::render::stock::nebula_light::NebulaLights>()
             .init_resource::<HullMaterials>()
             .insert_resource(crate::render::mapped::MapSwitches::startup())
             .add_plugins(crate::render::stock::hulls::StockHullsPlugin)
             .add_systems(Update, (
-                toggle, update_view, apply.in_set(HullApply),
+                toggle, crate::render::stock::nebula_light::update, update_view, apply.in_set(HullApply),
                 update_emissive.after(crate::app::GameSet::SimLink).after(crate::clock::advance_idle_clock),
                 follow_source,
             ).chain());
         emissive_bloom::register(app);
+    }
+
+    /// The shared nebula light buffer, made before any hull material is.
+    fn finish(&self, app: &mut App) {
+        let lights = app.world().resource::<crate::render::stock::nebula_light::NebulaLights>().0;
+        let Some(mut buffers) = app.world_mut().get_resource_mut::<Assets<ShaderBuffer>>() else { return };
+        let handle = crate::render::stock::nebula_light::new_buffer(&mut buffers, &lights);
+        app.world_mut().resource_mut::<HullView>().nebula_buffer = handle;
     }
 }
 
@@ -531,6 +549,7 @@ pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> 
         shadow: view.shadow.clone(),
         spec_map: None,
         emissive_map: None,
+        nebula: view.nebula_buffer.clone(),
         double_sided: m.double_sided || m.cull_mode.is_none(),
     }
 }

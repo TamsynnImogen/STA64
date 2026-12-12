@@ -3,7 +3,9 @@ key = "red_glow"
 [manual]
 engine = "A2"
 kind = "float"
-purpose = "Red glow intensity, 0 to 1"
+purpose = "Red part of the nebula light's colour"
 
 [support]
 status = "yes"
+note = "Nebula light (nebula_obj). Stock look: the light's colour (absent: the engine's default), pulsing by the matching *_glow_range with the tumble phase while the nebula is in view, lights hulls with the engine's falloff. Other looks keep Refit's calibrated light (colour from these keys, absent 0: no light)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

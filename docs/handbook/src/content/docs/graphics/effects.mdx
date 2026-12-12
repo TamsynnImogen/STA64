@@ -9,6 +9,7 @@ sources:
   - crates/sta64/src/render/fx/weapons.rs
   - crates/sta64/src/render/fx/mod.rs
   - crates/sta64/src/render/nebula.rs
+  - crates/sta64/src/render/stock/nebula_light.rs
   - crates/sta64/src/render/profile.rs
 adr:
   - "0004 D12"
@@ -31,6 +32,7 @@ slot (D12).
 | Beams, bolts and tractor-style cones of special weapons | `ordnance/ordnance.ini`, one section per weapon | [Recipes](../recipes/#ordnance-recipes) |
 | Nebula gas, its core, ring and lightning | `nebulae/<odf>.ini` | [Recipes](../recipes/#nebula-recipes) |
 | Planet ground, clouds, gas giant bands, rock | `surfaces/<texture>.ini` | [Recipes](../recipes/#surface-recipes) |
+| A nebula's light on nearby ships | the nebula ODF's `red_glow`, `green_glow`, `blue_glow`, their `*_glow_range` pulse, `glow_falloff_start`, `glow_falloff_range` | [Nebula light](#nebula-light) |
 | Colour of a weapon with no recipe | the weapon ODF's `lightColor` (three numbers, 0 to 1 or 0 to 255) | [ODF files](../../rules/odf/) |
 | Effect textures | replace the texture file with the same name | [Textures](../textures/) |
 | An effect's shader code | developer-only shadowing, unstable | [Shaders](../shaders/) |
@@ -47,6 +49,30 @@ lightColor = 1.0 0.4 0.1
 
 For a different look, write a recipe section named after the weapon's ODF.
 Examples are on the [Recipes](../recipes/#a-beam-a-bolt-and-a-cone) page.
+
+### Nebula light
+
+Every nebula sheds a coloured light on the ships and stations near its centre.
+In the Stock look it follows the original engine: the colour is the three
+`*_glow` numbers (the scale of a map light, 1 a full white light; no upper cap), pulsing by the matching
+`*_glow_range` while the nebula is in view, at full strength up to
+`glow_falloff_start` and fading to nothing over the next `glow_falloff_range`.
+A nebula that sets none of these keys still lights, with the engine's
+defaults. A hull material with lighting model 1 takes the light much weaker
+(divided by the distance, as in the original); model 0 takes none. The
+`min_speed_change`, `speed_change_period_divisor` and `speed_change_range` keys
+set how fast the pulse runs.
+
+```ini title="mymod_nebula.odf"
+red_glow = 0.2
+green_glow = 0.4
+blue_glow = 0.9
+blue_glow_range = 0.3
+glow_falloff_start = 40.0
+glow_falloff_range = 30.0
+```
+
+The Remaster look keeps its own, brighter light from the same colour keys.
 
 ## Reference
 

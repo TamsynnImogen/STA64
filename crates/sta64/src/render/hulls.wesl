@@ -38,6 +38,14 @@ struct HullParams {
     mhl: vec4<f32>,   // the highlight of a part with a specular map: colour and exponent (zero: none)
     emission_a: vec4<f32>,
     emission_b: vec4<f32>, // xy: sensors and weapons; zw: warp and impulse bloom boost
+    nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it
+};
+
+// The Stock look's nebula lights (render/stock/nebula_light.rs): one buffer every hull material binds.
+struct NebulaLights {
+    pos: array<vec4<f32>, 8>, // each light's world position; w its falloff start
+    col: array<vec4<f32>, 8>, // its colour (the light's own numbers); w its falloff range
+    count: vec4<f32>,         // x: how many
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0) var<uniform> k: HullParams;
@@ -52,6 +60,7 @@ struct HullParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(7) var map_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var emit_map: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(9) var emit_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(10) var<storage, read> nebula: NebulaLights;
 
 struct FragIn {
     @builtin(position) position: vec4<f32>,
@@ -177,6 +186,27 @@ fn add_emissive(c: vec3<f32>, em: vec3<f32>) -> vec3<f32> {
     return from_srgb(clamp(to_srgb(c) + to_srgb(em), vec3<f32>(0.0), vec3<f32>(1.0)));
 }
 
+// One nebula's point light on a Stock surface (render/stock/nebula_light.rs, `reaches`): N.L, full up to
+// the falloff start, then linear to nothing over the falloff range; lighting model 1 divides it by the
+// distance once more (the engine's routine for that model, bug-compatible); model 0 takes none.
+fn nebula_light(n: vec3<f32>, wp: vec3<f32>, j: i32) -> vec3<f32> {
+    let model = k.nmod.x;
+    let to = nebula.pos[j].xyz - wp;
+    let d = length(to);
+    let start = nebula.pos[j].w;
+    let range = nebula.col[j].w;
+    if model < 0.5 || d <= 0.0 || d >= start + range {
+        return vec3<f32>(0.0);
+    }
+    var f = dot(n, to / d);
+    if f <= 0.0 {
+        return vec3<f32>(0.0);
+    }
+    if d >= start { f = f * (1.0 - (d - start) / range); }
+    if model < 1.5 { f = f / d; }
+    return k.mdif.rgb * nebula.col[j].rgb * f;
+}
+
 // Stock: the original engine's fixed-function lighting from the SOD material, per light
 // diffuse colour times N.L, specular added after the texture, the lit colour clipped at 1.
 fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec3<f32>) -> vec4<f32> {
@@ -196,16 +226,22 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
             spec += c * pow(max(0.0, dot(n, h)), k.mspc.a);
         }
     }
+    // The nebulae's lights, added to the same sum as the directional ones.
+    let ncount = min(i32(nebula.count.x), 8);
+    for (var j = 0; j < ncount; j++) {
+        let nl = nebula_light(n, wp, j);
+        sum += nl; sum_diffuse += nl;
+    }
     // Lighting model 0 (`cut.w` 1, Armada II family; measured for one material, inferred for the rest): drawn
     // unlit, the colour is the material's diffuse, no ambient and no N.L (render/stock/hulls.rs).
     if k.cut.w > 0.5 {
         sum = k.mdif.rgb;
         sum_diffuse = k.mdif.rgb;
     }
-    // Armada I: the engine clamps the vertex colour to [0, 1] before the texture (read from the executable, static).
-    if k.mamb.a > 1.5 {
-        sum = clamp(sum, vec3<f32>(0.0), vec3<f32>(1.0));
-    }
+    // Every install: the engine clamps the summed vertex light to [0, 1] before the texture (read from the
+    // executable, static: Armada I's vertex lighting, and Armada II's software vertex lighting for every model;
+    // the fixed-function path clamps its lit vertex colour too). Map lights and nebula lights above 1 saturate.
+    sum = clamp(sum, vec3<f32>(0.0), vec3<f32>(1.0));
     // The engine multiplies the colours as stored (gamma-space numbers, no linear light):
     // the texture and the team colour are taken as such, the result goes out as such.
     let ts = to_srgb(t.rgb);
