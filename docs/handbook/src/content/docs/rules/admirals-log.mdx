@@ -9,6 +9,8 @@ sources:
   - crates/sta64/src/ui/admirals_log/stock.rs
   - crates/sta_content/src/admirals_log.rs
   - crates/sta_content/src/admirals_log/individual.rs
+  - crates/sta_content/src/admirals_log/timeline.rs
+  - crates/sta64/src/ui/admirals_log/stock/timeline.rs
   - crates/sta_content/src/race.rs
   - crates/sta64/src/ui/admirals_log/stock/individual.rs
   - docs/data/cfg/
@@ -43,6 +45,7 @@ Names are case sensitive.
 | `cfgBiomatterGathered`, `cfgBiomatterSpent` | economy points of the biomatter race |
 | `cfgTradeProfit` | economy points |
 | `cfgWINNERS_BONUS` | game points of a winning seat |
+| `cfgTIMELINE_FREQ` | game seconds between two Timeline strength snapshots (see below) |
 
 An entry that is missing, or is not a number, keeps the engine's own built-in value, so a mod
 that leaves one out still scores it. Seven further entries of the scoring header (crew, trade
@@ -139,10 +142,37 @@ bottomY    = 540
 barHeight  = 8
 ```
 
+## The Timeline screen
+
+The graph fills `timeLineArea`, one vertical line per horizontal pixel. Column `c` of a graph `w`
+wide shows snapshot `c` times the snapshot count divided by `w`, rounded down. A seat's strength is
+the summed raw build cost, over all four resources, of its live craft (ships and stations). In each
+column the seats are stacked from the top in seat order in their colours, each band as tall as its
+share of the total, rounded on its own; the last seat closes the column at the bottom. A snapshot
+with no strength draws nothing.
+
+Colonisation points get the `timelinePlanetIcon` picture and battle points the `timelineBattlesIcon`
+picture, both square, of one fixed size. A column takes at most one point per seat, the next one that is not
+later than the column's snapshot. The icon sits one icon width left of the column (never closer
+than a fixed margin to the dialog's left edge), and it is centred on the seat's band in that column. A
+seat's battle icons are kept only when a fixed minimum distance apart; planet icons are not spaced.
+All planet icons are drawn first, then the battle icons on top. A layout without
+`timelinePlanetIcon` has no planet icons. The legend's three labels sit in `timeLineTextArea`,
+`timeLineBattlesArea` and `timeLinePlanetArea` (the planet label is drawn whenever its rectangle
+is not null), and the two icons in `timeLineBattlesIconArea` and `timeLinePlanetIconArea`. An invented
+layout that makes the graph shorter:
+
+```ini
+timeLineArea = 20 30 400 60
+```
+
+`cfgTIMELINE_FREQ` is the number of game seconds between two snapshots (the first is taken at
+once; absent: the engine's own interval). When the count would pass a fixed limit, every second snapshot is kept and the interval
+doubles, so the whole match stays on the graph.
+
 ## Not done yet
 
 Exchange purchases and sales, trade profit and the crew counts are not recorded, so their
-columns read zero or a dash; "spent" counts the cost of the jobs started. The Timeline screen
-shows STA64's own entry list inside its frame; its graph is not drawn yet. On the four
+columns read zero or a dash; "spent" counts the cost of the jobs started. On the Timeline screen, whether a craft under construction counts toward strength is STA64's own for now. On the four
 individual screens, the header and filter texts, the sort directions, what counts as one battle,
 the effectiveness rating and the placement of the overlay pictures are STA64's own for now.

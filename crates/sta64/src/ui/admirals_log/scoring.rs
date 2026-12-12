@@ -66,7 +66,7 @@ impl Weights {
 }
 
 /// An int or float value: the engine's runtime-float lookup refuses anything else.
-fn number(cfg: &CfgH, key: &str) -> Option<f32> {
+pub(super) fn number(cfg: &CfgH, key: &str) -> Option<f32> {
     let raw = cfg.raw(key)?.trim();
     raw.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '-' | '+' | '.'))
         .then(|| cfg.f32(key))

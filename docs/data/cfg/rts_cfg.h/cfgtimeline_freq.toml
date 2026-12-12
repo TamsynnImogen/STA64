@@ -1,0 +1,5 @@
+file = "RTS_CFG.h"
+entry = "cfgTIMELINE_FREQ"
+status = "yes"
+note = "Admiral's Log timeline: game seconds between two strength snapshots (the first is taken at once); a missing entry keeps the engine's own value. STA64 also keeps it for a value that is not positive (the engine would snapshot every step)."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -6,7 +6,7 @@ kind = "rect"
 purpose = "Timeline tab: area of the planet icon"
 
 [support]
-status = "no"
-note = "Read by the Armada II family's log (Timeline screen); not drawn yet (LOG-C)."
+status = "yes"
+note = "Read by the Armada II family's log (Timeline screen) and drawn in the classic looks; the planet keys absent mean no planet icons or legend."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
