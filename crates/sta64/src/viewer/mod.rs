@@ -135,15 +135,27 @@ impl TeamColours {
 
     /// The mounted install's palette, read through `profile`'s table ([`Self::from_file`]).
     pub fn load_for(vfs: &sta_vfs::Vfs, profile: sta_content::Profile) -> TeamColours {
-        let parsed = TEAMCOLOR_PATHS
+        let Some(entries) = Self::file_entries(vfs) else {
+            return TeamColours::default();
+        };
+        if Self::numbered_seats_ignored(&entries, profile) {
+            warn!("The stock Armada II profile ignores numbered team colours. Check the selected install and Fleet Operations profile.");
+        }
+        Self::from_file(entries, profile)
+    }
+
+    fn file_entries(vfs: &sta_vfs::Vfs) -> Option<Vec<(String, Color)>> {
+        TEAMCOLOR_PATHS
             .iter()
             .filter_map(|p| vfs.read(p).and_then(Result::ok))
             .map(|b| Self::parse(&String::from_utf8_lossy(&b)))
-            .find(|t| !t.is_empty());
-        match parsed {
-            Some(entries) => Self::from_file(entries, profile),
-            None => TeamColours(Self::parse(STOCK_TEAMCOLOR)),
-        }
+            .find(|t| !t.is_empty())
+    }
+
+    fn numbered_seats_ignored(entries: &[(String, Color)], profile: sta_content::Profile) -> bool {
+        profile == sta_content::Profile::Sta2Classic && entries.iter().any(|(key, _)| {
+            FLEET_OPS_PALETTE_NAMES[1..=16].iter().any(|name| key.eq_ignore_ascii_case(name))
+        })
     }
 
     /// A file's entries as the profile's engine sees them: one entry per name of its table, in table order,
@@ -754,13 +766,51 @@ mod team_colour_tests {
         assert_eq!(MapTeamColours::from_map(&map), Some(MapTeamColours(vec![[0, 0], [1, 1]])));
     }
 
-    /// Install-gated (`STA64_TEST_INSTALL`, skips without it): every Armada I map's team table resolves to
-    /// entries the install's palette has. No values are asserted.
+    #[test]
+    fn only_stock_armada_two_warns_for_recognised_numbered_seats() {
+        for key in ["mpColor01", "MPCOLOR16"] {
+            let entries = TeamColours::parse(&format!("{key} = 0.2 0.4 0.6"));
+            for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+                assert_eq!(TeamColours::numbered_seats_ignored(&entries, profile), profile == Profile::Sta2Classic);
+            }
+        }
+        for key in ["white", "mpcolor", "mpcolor1", "mpcolor00", "mpcolor17", "mpcolor01extra"] {
+            let entries = TeamColours::parse(&format!("{key} = 0.2 0.4 0.6"));
+            assert!(!TeamColours::numbered_seats_ignored(&entries, Profile::Sta2Classic), "{key}");
+        }
+    }
+
+    /// Check against the file before fixed-table expansion fills in missing names.
+    fn check_table(table: &MapTeamColours, palette: &TeamColours, source: &TeamColours, from_file: bool, name: &str) {
+        for (team, &[hull, mark]) in table.0.iter().enumerate().skip(1) {
+            let expected = |index: u32| {
+                let key = ARMADA_ONE_PALETTE_NAMES[index as usize];
+                source.named_colour(key).or_else(|| from_file.then_some(NULL_TEAM_COLOUR))
+            };
+            assert_eq!(table.hull(palette, team as u32), expected(hull), "{name}: team {team} hull");
+            assert_eq!(table.map(palette, team as u32), expected(mark), "{name}: team {team} mark");
+        }
+    }
+
+    #[test]
+    fn a_missing_map_colour_is_distinct_from_the_authored_hull_colour() {
+        let source = TeamColours(TeamColours::parse("white = 0.3 0.7 0.6"));
+        let palette = TeamColours::from_file(source.0.clone(), Profile::Sta1Classic);
+        let table = MapTeamColours(vec![[0, 0], [1, 2]]);
+        assert_eq!(table.map(&source, 1), None);
+        assert_eq!(table.map(&palette, 1), Some(NULL_TEAM_COLOUR));
+        check_table(&table, &palette, &source, true, "synthetic");
+    }
+
+    /// Install-gated. Compare both channels of each table with the actual file or the fallback palette.
     #[test]
     fn every_installed_armada_one_map_table_resolves_to_palette_entries() {
         let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::FirstGame) else { return };
         let root = found.root_string();
-        let Ok(vfs) = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), found.active_mod.as_deref()) else { return };
+        let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), found.active_mod.as_deref()).unwrap();
+        let entries = TeamColours::file_entries(&vfs);
+        let from_file = entries.is_some();
+        let source = entries.map(TeamColours).unwrap_or_default();
         let palette = TeamColours::load(&vfs);
         let mut checked = 0;
         for name in vfs.list("bzn").into_iter().filter(|n| n.to_ascii_lowercase().ends_with(".bzn")) {
@@ -770,11 +820,10 @@ mod team_colour_tests {
                 continue;
             }
             let table = MapTeamColours::from_map(&map).unwrap();
-            for team in 1..map.team_colours.len() as u32 {
-                assert!(table.hull(&palette, team).is_some() && table.map(&palette, team).is_some(), "{name}: team {team} has an entry the palette lacks");
-            }
+            check_table(&table, &palette, &source, from_file, &name);
             checked += 1;
         }
+        assert!(checked > 0, "no Armada I maps with a team table were checked");
         eprintln!("checked {checked} maps with a team table");
     }
 
