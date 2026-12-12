@@ -44,7 +44,7 @@ pub const READ_ODF_KEYS: &[&str] = &[
     "eventattack", "ambientsound",
     "addon", "adddilithium", "addlatinum", "addmetal", "addbiomatter", "addcrew", "alwaysactiveplayer", "alwaysactiveai", "onetimemode", "atmospheretexturename", "avoidme", "buildhardpoint", "canattack", "classlabel",
     "constructionchunks", "curhealth", "dont_load_sod", "effectradius", "effecttimer",
-    "energydrainrate", "fieldradius", "firearc", "fire_arcs", "forwardaccel", "groundtexturename",
+    "energydrainrate", "fieldradius", "firearc", "fire_arcs", "forwardaccel", "groundtexturename", "hidden",
     "impulsespeed", "infinite", "is_starbase", "lightcolor", "maxasteroids", "maxcrewgain", "maxhealth",
     "maxspecialenergy", "minasteroids", "minimappanelarea", "nolatinum", "numberofraces",
     "numberofworkerbees", "orbitingspeed", "ordname", "physicsfile", "possiblecraftnames", "podhardpoints", "isupgrade",
@@ -654,6 +654,19 @@ mod tests {
         t.write("Data/Mods/Child/odf/ships/child.odf", "#include \"base.odf\"\nmaxHealth = 200\nweapon1 = \"x\"\nodd = 2\n");
         let vfs = Vfs::mount_install(&t.0, Some("Child")).unwrap();
         (t, vfs)
+    }
+
+    #[test]
+    fn light_marker_visibility_is_read_but_similar_keys_are_reported() {
+        let t = Tmp::new("light_marker");
+        t.write(
+            "Data/odf/common/sample_light.odf",
+            "classLabel = background_obj\nhidden = 1\nhiddenExtra = 1\n",
+        );
+        let vfs = Vfs::mount_install(&t.0, None).unwrap();
+        let report = check(&vfs).odf;
+        assert_eq!((report.uses, report.understood), (3, 2));
+        assert_eq!(report.unknown, [("hiddenextra".to_owned(), 1)]);
     }
 
     #[test]
