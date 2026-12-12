@@ -2,3 +2,5 @@ key = "miningmultiplier"
 
 [support]
 status = "yes"
+note = "Stock Armada II planet mining stations that handle resources inherit a multiplier of 1 when absent."
+verified = { A2 = "exe" }

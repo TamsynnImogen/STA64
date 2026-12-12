@@ -2,10 +2,9 @@
 //!
 //! The Armada II family has stations of class `p_mining` that mine their
 //! planet's resource node into the team's stock. The income rule itself is the
-//! sim's; this module only reads the keys it needs, each as `None` or empty
-//! where the key is absent (the executable's own defaults are globals that
-//! were not read, so no value is invented). Grades: key names read from data;
-//! which object reads which key read from the executable, static.
+//! sim's. Resolve stock Armada II defaults for working orbital stations and
+//! planet nodes here, before hashing the effective values (executable, static).
+//! Other profiles keep absent keys unset.
 //!
 //! - Station (`p_mining`): `miningMultiplier`, `resourcesCanHandle`.
 //!   A station with a resolved `freighterName` also reads the resource mask.
@@ -28,7 +27,7 @@ use crate::{ResourceModel, Warning};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StationMining {
     /// `miningMultiplier`: the station's factor on the node's mining rate.
-    /// `None` when absent (the engine copies it from a template class; not read).
+    /// Stock Armada II defaults to one for a station with resources to mine.
     pub multiplier: Option<Fixed>,
     /// `resourcesCanHandle` as a mask over the four stock slots. `None` when
     /// the key is absent; an authored empty list is `Some` of all false.
@@ -41,8 +40,7 @@ impl StationMining {
     }
 }
 
-/// The income keys of a planet's resource node. Every field is `None` when
-/// its key is absent (engine defaults were not read).
+/// The resolved income keys of a resource node.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NodeIncome {
     /// `miningRate`: units per second before the station and race factors.
@@ -120,8 +118,28 @@ pub(crate) fn resource_mask(
     })
 }
 
+/// Stock Armada II planet mining (static, #1786). The missing fraction denotes
+/// a base yield of two units per second, independent of the normal mining rate.
+/// Keep malformed keys distinct from omissions, and never divide by zero.
+fn stock_planet_defaults(income: &mut NodeIncome, node: &Odf) {
+    if node.raw("miningRate").is_none() {
+        income.mining_rate = Some(Fixed::from_int(10));
+    }
+    if income.trickle_amount.is_some_and(|amount| amount > Fixed::ZERO)
+        && node.raw("trickleMiningRateFraction").is_none()
+        && let Some(rate) = income.mining_rate.filter(|rate| *rate > Fixed::ZERO)
+    {
+        // Round once to the nearest fixed-point value, just as for an
+        // authored fraction. A tiny positive rate must not overflow.
+        let scale = i128::from(Fixed::ONE.to_bits());
+        let divisor = i128::from(rate.to_bits());
+        let fraction = (2 * scale * scale + divisor / 2) / divisor;
+        income.trickle_fraction = Some(Fixed::from_bits(fraction.min(1_000_000_000 * scale) as i64));
+    }
+}
+
 /// The node keys; `None` when the node has none of them.
-pub(crate) fn resolve_node(file: &str, node: &Odf, warnings: &mut Vec<Warning>) -> Option<NodeIncome> {
+pub(crate) fn resolve_node(file: &str, node: &Odf, stock_planet: bool, warnings: &mut Vec<Warning>) -> Option<NodeIncome> {
     let infinite = node.raw("isInfinite").and_then(|raw| {
         let flag = node.bool("isInfinite");
         if flag.is_none() {
@@ -133,12 +151,18 @@ pub(crate) fn resolve_node(file: &str, node: &Odf, warnings: &mut Vec<Warning>) 
     for (slot, amount) in amounts.iter_mut().enumerate() {
         *amount = read_nonneg(file, node, &crate::resources::odf_key(slot, "amt", ""), warnings);
     }
-    let income = NodeIncome {
+    let mut income = NodeIncome {
         mining_rate: read_nonneg(file, node, "miningRate", warnings),
         trickle_amount: read_nonneg(file, node, "trickleAmount", warnings),
         trickle_fraction: read_nonneg(file, node, "trickleMiningRateFraction", warnings),
         infinite,
         amounts,
     };
-    (!income.is_empty()).then_some(income)
+    if income.is_empty() {
+        return None;
+    }
+    if stock_planet {
+        stock_planet_defaults(&mut income, node);
+    }
+    Some(income)
 }

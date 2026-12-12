@@ -581,7 +581,10 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             // SIM-62: the node's `canHaveOrbitalStation` (read from data: A2 `ResourcePlanet.odf` 1; moons, rocks 0).
             def.can_have_orbital_station = node.as_ref().and_then(|n| n.bool("canHaveOrbitalStation")).unwrap_or(false);
             // CON-51: the node's income keys, typed here (the sim's use is SIM-72's).
-            def.node_income = node.as_ref().and_then(|n| crate::orbital_income::resolve_node(&format!("{}.odf", stem(text)), n, &mut warnings));
+            let stock_planet = profile == Profile::Sta2Classic && def.class.0 == "planet";
+            def.node_income = node.as_ref().and_then(|n| {
+                crate::orbital_income::resolve_node(&format!("{}.odf", stem(text)), n, stock_planet, &mut warnings)
+            });
         }
         let file = format!("{s}.odf");
         // Armada I moons may omit `resource`. `ScrapClass` reads `infinite` as an integer
@@ -786,6 +789,13 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         // the executable, static).
         let reads_can_handle = profile != Profile::Sta1Classic && !a1_features;
         def.station_mining = crate::orbital_income::resolve_station(&file, odf, &def.class.0, def.free_unit.is_some(), reads_can_handle, &model, &mut warnings);
+        // The stock planet mining class inherits a multiplier of one (static, #1786).
+        if profile == Profile::Sta2Classic && def.class.0 == "p_mining" && odf.raw("miningMultiplier").is_none()
+            && let Some(station) = &mut def.station_mining
+            && station.can_handle.is_some_and(|mask| mask.contains(&true))
+        {
+            station.multiplier = Some(Fixed::ONE);
+        }
         if profile == Profile::Sta2Classic && def.class.0 == "freighter" && def.mines() {
             def.mining_resources = crate::orbital_income::resource_mask(&file, odf, &model, &mut warnings);
         }
