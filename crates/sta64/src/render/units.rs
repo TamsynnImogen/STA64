@@ -193,7 +193,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
         .init_resource::<crate::render::moons::MoonVariants>()
         .add_systems(
             Update,
-            (sync_units, sync_projections.run_if(resource_exists::<ContentRes>), attach_models.run_if(resource_exists::<Mounted>).run_if(resource_exists::<ContentRes>), pick_bodies.run_if(resource_exists::<ContentRes>), show_damage)
+            (sync_units, sync_projections.run_if(resource_exists::<ContentRes>), attach_models.run_if(resource_exists::<Mounted>).run_if(resource_exists::<ContentRes>), pick_bodies.run_if(resource_exists::<ContentRes>), show_damage, super::particles::update_latinum_sprays)
                 .chain()
                 .before(place)
                 .in_set(GameSet::Interpolate)
@@ -702,6 +702,9 @@ pub(crate) fn attach_models(
         if override_model.is_some() {
             commands.entity(e).insert(crate::render::build_visuals::CocoonMesh);
             continue;
+        }
+        if let Some(unit) = sim && def.latinum_freighter.is_some() {
+            super::particles::attach_latinum_spray(ctx.commands, ctx.sprites, unit.0, &def.raw, &model.nodes, &stats.nodes);
         }
         if !partial && let Some(overlay) = def.overlay_model.as_deref()
             && let Some(CachedUnitModel { model, path, .. }) = models.get(&vfs.0, overlay)

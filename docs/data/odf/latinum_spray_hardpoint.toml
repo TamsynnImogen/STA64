@@ -6,7 +6,7 @@ kind = "string"
 purpose = "Model hardpoint where the latinum spray emerges"
 
 [support]
-status = "no"
-note = "Armada II family freighter latinum spray node (render, not yet)."
+status = "yes"
+note = "Armada II family freighters with both latinum_spray_emitter and latinum_spray_hardpoint draw the resolved emitter at the named model node. The spray firing clock advances in proportion to the latinum fraction of the hold. Missing node or emitter, empty hold or another cargo gives no spray."
 ignored = ["A1"]
 verified = { A1 = "exe" }

@@ -126,6 +126,8 @@ pub struct SpawnStats {
     pub sprite_nodes: usize,
     pub unknown_sprite_nodes: Vec<String>,
     pub emitters: usize,
+    /// Spawned node entities in model order. A culled branch has no attachment point.
+    pub(super) nodes: Vec<Option<Entity>>,
     pub flipbooks: usize,
     /// Model-space bounds (Bevy space): centre and radius.
     pub centre: Vec3,
@@ -409,6 +411,7 @@ fn spawn_impl(
     } else {
         stats.radius = 1.0;
     }
+    stats.nodes = entities;
     stats.missing_textures.sort();
     stats.missing_textures.dedup();
     stats.unknown_sprite_nodes.sort();
