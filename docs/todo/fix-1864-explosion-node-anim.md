@@ -1,1 +1,3 @@
-- [?] Roots bench: a ship's and a station's death glows fade out as in Roots (#1864; rule read from the executable, static).
+# Explosion sprite nodes' animation (#1864)
+
+- [?] Roots bench: a ship's and a station's death glows fade out as in Roots
