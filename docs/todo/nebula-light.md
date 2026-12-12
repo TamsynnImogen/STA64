@@ -1,4 +1,4 @@
-# Nebula light in the Stock look (#NNNN, part of #1785)
+# Nebula light in the Stock look (#1816, part of #1785)
 
 ## Needs your check
 

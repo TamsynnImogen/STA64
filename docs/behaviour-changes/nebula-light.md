@@ -1,4 +1,4 @@
-# PR #NNNN: Nebulae light their surroundings as in the original
+# PR #1816: Nebulae light their surroundings as in the original
 
 Evidence grade for every row: read from the executable, static (stock Armada II; Fleet Operations and Roots run the
 same routines; Armada I has the same light, pulse and lighting arithmetic, its registration not traced). Not measured.
