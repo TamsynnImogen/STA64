@@ -1,7 +1,8 @@
 //! Install-gated checks of the stock briefing panel on the installed games' cfg and sprites, and opt-in
 //! windowless frames of it (`STA64_GPU_TESTS=1`; `STA64_UI_CAPTURE_DIR` keeps the PNGs, which are game art and
 //! never committed). Installs: `STA64_TEST_A1_INSTALL`, `STA64_TEST_A2_STOCK_INSTALL`,
-//! `STA64_TEST_FO327_INSTALL`, `STA64_TEST_ROOTS_INSTALL`; each is skipped when unset.
+//! `STA64_TEST_FO327_INSTALL`, `STA64_TEST_ROOTS_INSTALL` (with `STA64_TEST_ROOTS_MOD`, a mod of that install with
+//! its own sheets, also checked as that mod); each is skipped when unset.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -16,7 +17,7 @@ use sta_mission::api::{Objective, ObjectiveBriefing, ObjectiveState};
 
 use super::gui_sprites::{GuiSkin, GuiSprites};
 use super::hud::HudConfig;
-use super::objectives_panel::load_art;
+use super::objectives_panel::{canvas_of, extent, group_on_canvas, load_art, panel_area};
 use super::presentation::{ObjectivesView, PresentationPlugin};
 use super::profile::UiProfile;
 use crate::app::{GameSet, configure_sets};
@@ -27,8 +28,8 @@ const GAMES: [(&str, &str, UiProfile, &str, &str, bool); 4] = [
     ("a1", "STA64_TEST_A1_INSTALL", UiProfile::Armada1, "gui_fed.cfg", "gui_fed.cfg", true),
     ("a2", "STA64_TEST_A2_STOCK_INSTALL", UiProfile::Armada2, "gui_fed.cfg", "gui_fed.cfg", true),
     ("fo327", "STA64_TEST_FO327_INSTALL", UiProfile::FleetOps, "gui_federation4x3.cfg", "gui_federation16x9.cfg", true),
-    // Its placement is not established: not read, the panel keeps its own look (TODO.md).
-    ("roots", "STA64_TEST_ROOTS_INSTALL", UiProfile::FleetOps, "gui_federation4x3.cfg", "gui_federation16x9.cfg", false),
+    // Its pieces reach past its panel area: placed at the panel's corner plus their own rectangles, as everywhere.
+    ("roots", "STA64_TEST_ROOTS_INSTALL", UiProfile::FleetOps, "gui_federation4x3.cfg", "gui_federation16x9.cfg", true),
 ];
 
 fn mount(var: &str) -> Option<sta_vfs::Vfs> {
@@ -41,18 +42,36 @@ fn mount(var: &str) -> Option<sta_vfs::Vfs> {
 
 #[test]
 fn the_installed_games_cfg_and_sprites_give_the_panel_art_where_the_rule_is_established() {
+    let roots_mod = std::env::var("STA64_TEST_ROOTS_MOD").ok();
+    let mut installs: Vec<(String, sta_vfs::Vfs, &str, &str, bool)> = Vec::new();
     for (label, var, _, cfg43, cfg169, expect) in GAMES {
         let Some(vfs) = mount(var) else { continue };
+        installs.push((label.to_owned(), vfs, cfg43, cfg169, expect));
+    }
+    match (std::env::var("STA64_TEST_ROOTS_INSTALL"), roots_mod.as_deref()) {
+        (Ok(root), Some(m)) => installs.push((format!("roots mod {m}"), sta_vfs::Vfs::mount_install(Path::new(&root), Some(m)).expect("the mod mounts"), "gui_federation4x3.cfg", "gui_federation16x9.cfg", true)),
+        _ => eprintln!("SKIP the mod: set STA64_TEST_ROOTS_INSTALL and STA64_TEST_ROOTS_MOD"),
+    }
+    for (label, vfs, cfg43, cfg169, expect) in installs {
         for cfg in [cfg43, cfg169] {
             let gui = crate::game::gui_layout(&vfs, cfg).unwrap_or_else(|| panic!("{label}: {cfg} missing"));
             let mut images = Assets::<Image>::default();
             let mut cache = GuiSprites::default();
             let art = load_art(&gui, &vfs, &mut images, &mut cache);
             match (expect, art) {
-                (true, Ok(a)) => assert!(!a.pieces.is_empty(), "{label} {cfg}"),
+                (true, Ok(a)) => {
+                    assert!(!a.pieces.is_empty(), "{label} {cfg}");
+                    // The group is the drawn pieces at the panel's corner, inside the canvas once clipped.
+                    let area = panel_area(Some(&gui));
+                    let drawn = extent(a.pieces.iter().map(|p| p.rect)).expect("pieces with a size");
+                    let canvas = canvas_of(Some(&gui));
+                    let group = group_on_canvas(canvas, area, drawn);
+                    assert!(group[0] >= 0.0 && group[1] >= 0.0 && group[0] + group[2] <= canvas.0 && group[1] + group[3] <= canvas.1, "{label} {cfg}: {group:?}");
+                    eprintln!("{label} {cfg}: {} pieces, past the panel area: {}", a.pieces.len(), drawn[2] > area[2] || drawn[3] > area[3]);
+                }
                 (true, Err(e)) => panic!("{label} {cfg}: {}", e.why),
                 (false, Ok(_)) => panic!("{label} {cfg}: the rule for this cfg is not established, yet its art was read"),
-                (false, Err(e)) => assert!(!e.transient && e.why.contains("tile more than"), "{label} {cfg}: {}", e.why),
+                (false, Err(e)) => assert!(!e.transient, "{label} {cfg}: {}", e.why),
             }
         }
     }

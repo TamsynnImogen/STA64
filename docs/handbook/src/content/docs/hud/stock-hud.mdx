@@ -15,6 +15,8 @@ sources:
   - crates/sta64/src/ui/hud/stock/buttons.rs
   - crates/sta64/src/ui/hud/stock/a1/control.rs
   - crates/sta64/src/ui/pause_box.rs
+  - crates/sta64/src/ui/objectives_panel.rs
+  - crates/sta64/src/ui/presentation.rs
   - crates/sta64/src/ui/hud/stock/orders.rs
   - crates/sta64/src/ui/hud/stock/infobar.rs
   - crates/sta64/src/ui/hud/stock/info.rs
@@ -302,6 +304,35 @@ nothing, so a mod adds borders by defining the picture.
 For now, a border colour key the shared button ODF leaves out (some Fleet
 Operations installs carry only the face colours) means no border in that
 state; what the original shows then is not measured yet.
+
+### Briefing and objectives panel
+
+The mission's briefing and objectives window is drawn from the layout file's
+`objectives…` keys in the classic looks:
+
+- **Picture.** `objectivesBackgroundPanelSize` pieces, each
+  `objectivesBackgroundPanel_<n>` (`x y w h`) showing the sprite
+  `<objectivesBackgroundPanel>.<n>` of the global sprite table, stretched to its
+  rectangle. In the Armada II family every piece, text rectangle, the OK button
+  and `objectivesBlackArea` are placed at the top left of `objectivesPanelArea`
+  plus their own rectangle; the panel area's width and height are not used, so
+  pieces may reach past it and may overlap (a later piece is drawn over an
+  earlier one). The window is sized by what it draws and moves as one group
+  with the HUD sheet. Art that reaches past the sheet's canvas is cut at its
+  edge (interim).
+- **Texts.** `objectivesTitle…` (centred), `objectivesSummary…`,
+  `objectivesText…` and `objectivesHeader…` (`…InformationArea` and `…Color`).
+  The Armada II family always shows both headings while the objectives show.
+- **Objective list (Armada II family).** Below the objectives heading, ending
+  at its right edge: a mark column (`[  ]` open, `[X]` done) at a fixed offset
+  from the panel's left edge and the text column after it. A completed
+  objective's text takes the engine's fixed colour; there is no failed look.
+  The list's offsets and colours are the engine's, not layout keys.
+- **OK button.** `objectivesOkayButtonArea`, `objectivesOkayButtonImage`,
+  `objectivesOkayButtonText`, `objectivesOkayButtonTooltip` and the border
+  `objectivesOkayBorderImage` (a name no sprite table defines draws no border).
+- **Fallback.** When a piece's sprite or texture is missing, STA64's own
+  window is drawn over the pieces' extent and the reason is logged once.
 
 ### Fonts
 

@@ -1239,28 +1239,48 @@ fn draw_panel(
     let stock = art_node.map(|a| a.0);
     let s = strings.as_deref();
     let l = &layout;
-    let [_, _, pw, ph] = l.panel;
-    let pct = |v: f32, of: f32| Val::Percent(v / of * 100.0);
-    let at = |r: [f32; 4]| Node { position_type: PositionType::Absolute, left: pct(r[0], pw), top: pct(r[1], ph), width: pct(r[2], pw), flex_direction: FlexDirection::Column, ..default() };
-    // A box on a cfg rectangle, its content kept at the box's left edge and vertically centred.
-    let boxed = |r: [f32; 4], justify: JustifyContent| Node {
-        position_type: PositionType::Absolute,
-        left: pct(r[0], pw),
-        top: pct(r[1], ph),
-        width: pct(r[2], pw),
-        height: pct(r[3], ph),
-        align_items: AlignItems::Center,
-        justify_content: justify,
-        ..default()
+    let single = stock.is_some() && !l.separate;
+    let stock_text = stock.is_some() && !single;
+    // The Armada II family's list, heading and colour rules ([`crate::ui::objectives_panel`]); Armada I's single
+    // text block and STA64's own panel keep STA64's rules.
+    let a2_stock = stock_text && matches!(profile.as_deref(), Some(crate::ui::profile::UiProfile::Armada2 | crate::ui::profile::UiProfile::FleetOps));
+    // The group is what is drawn, panel-relative: the pieces, the black area, the text and OK rectangles; without
+    // art, the pieces' extent. Placed at the panel area's corner and clipped to the canvas.
+    let drawn = match &stock {
+        Some(art) => {
+            let mut rects: Vec<[f32; 4]> = art.pieces.iter().map(|p| p.rect).collect();
+            rects.extend(art.black);
+            rects.push(l.ok);
+            if single {
+                rects.push(art.black.unwrap_or(l.text));
+            } else {
+                rects.extend([l.title, l.summary, l.text, l.header]);
+            }
+            op::extent(rects).unwrap_or([0.0, 0.0, l.panel[2], l.panel[3]])
+        }
+        None => op::fallback_extent(gui),
     };
+    let group = op::group_on_canvas(l.canvas, l.panel, drawn);
+    // The group's rectangle relative to the panel's corner, which every child is placed from.
+    let frame = [group[0] - l.panel[0], group[1] - l.panel[1], group[2], group[3]];
+    let lx = |x: f32| Val::Percent((x - frame[0]) / frame[2] * 100.0);
+    let ty = |y: f32| Val::Percent((y - frame[1]) / frame[3] * 100.0);
+    let wd = |w: f32| Val::Percent(w / frame[2] * 100.0);
+    let ht = |h: f32| Val::Percent(h / frame[3] * 100.0);
+    let at = |r: [f32; 4]| Node { position_type: PositionType::Absolute, left: lx(r[0]), top: ty(r[1]), width: wd(r[2]), flex_direction: FlexDirection::Column, ..default() };
+    let rect_node = |r: [f32; 4]| Node { position_type: PositionType::Absolute, left: lx(r[0]), top: ty(r[1]), width: wd(r[2]), height: ht(r[3]), ..default() };
+    // A box on a cfg rectangle, its content kept at the box's left edge and vertically centred.
+    let boxed = |r: [f32; 4], justify: JustifyContent| Node { align_items: AlignItems::Center, justify_content: justify, ..rect_node(r) };
     // The stock panel's text blocks are clipped to their rectangle and never reach the OK button's area (what the
     // original does with text that does not fit is not established: interim, no scroll bar is drawn).
     let ok_top = l.ok[1];
-    let clipped = |r: [f32; 4]| Node { height: pct((r[1] + r[3]).min(ok_top).max(r[1]) - r[1], ph), overflow: Overflow::clip(), ..at(r) };
+    let clipped = |r: [f32; 4]| Node { height: ht((r[1] + r[3]).min(ok_top).max(r[1]) - r[1]), overflow: Overflow::clip(), ..at(r) };
     // The body and the list lines are the default role, flowing from the top left (the original's
     // placement of the objectives text, measured at one size); headers and the title are the title
     // role (read from the executable, static), placed in their rectangle by [`StockRoleMark`].
     let text = |t: String, size: f32, colour: Color| (StockRoleMark::new(StockRole::Default), sprite_text_styled(t, size, colour, SpriteTextStyle::role(font_role(&theme, size)).wrap_to_parent()));
+    // A one-line text of the default role (a list mark).
+    let mark_text = |t: &str, colour: Color| (StockRoleMark::new(StockRole::Default), sprite_text_styled(t.to_owned(), theme.text_size, colour, SpriteTextStyle::role(font_role(&theme, theme.text_size))));
     let header = |t: String, colour: Color, h: HAlign, v: VAlign, rect: [f32; 4]| (StockRoleMark::placed(StockRole::Title, h, v, rect, l.canvas), sprite_text_styled(t, theme.heading_size, colour, SpriteTextStyle::role(font_role(&theme, theme.heading_size)).wrap_to_parent()));
     let line = |t: String, colour: Color| (Node { margin: UiRect::bottom(Val::Px(theme.gap)), ..default() }, children![text(t, theme.text_size, colour)]);
     let summary_colour = l.summary_colour.unwrap_or(Color::srgb(0.8, 1.0, 1.0));
@@ -1268,10 +1288,19 @@ fn draw_panel(
     let text_colour = l.text_colour.unwrap_or(theme.text);
     let ok = fixed(s, &l.ok_text, "OK");
     // The plain fallback sits where the art would: fitted to the window like the cfg's canvas, not stretched across it.
-    let frac = op::panel_fractions(l.canvas, l.panel, aspect, fit);
+    let frac = op::panel_fractions(l.canvas, group, aspect, fit);
     let mut panel = commands.spawn((
         PanelRoot,
-        Node { position_type: PositionType::Absolute, left: Val::Percent(frac[0] * 100.0), top: Val::Percent(frac[1] * 100.0), width: Val::Percent(frac[2] * 100.0), height: Val::Percent(frac[3] * 100.0), ..default() },
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Percent(frac[0] * 100.0),
+            top: Val::Percent(frac[1] * 100.0),
+            width: Val::Percent(frac[2] * 100.0),
+            height: Val::Percent(frac[3] * 100.0),
+            // Art past the canvas's edge is cut there (INTERIM, see `objectives_panel`).
+            overflow: if stock.is_some() { Overflow::clip() } else { Overflow::visible() },
+            ..default()
+        },
         GlobalZIndex(OBJECTIVES_Z),
     ));
     if stock.is_none() {
@@ -1284,19 +1313,16 @@ fn draw_panel(
     };
     panel.with_children(|p| {
         if let Some(art) = &stock {
-            // The black area first, then the cfg's pieces, abutting at whole canvas units.
+            // The black area first, then the cfg's pieces in list order (a later one over an earlier one), each at
+            // the panel's corner plus its own rectangle, abutting at whole canvas units.
             if let Some(b) = art.black {
-                p.spawn((Node { height: pct(b[3], ph), ..at(b) }, BackgroundColor(Color::BLACK)));
+                p.spawn((rect_node(b), BackgroundColor(Color::BLACK)));
             }
             for piece in &art.pieces {
-                let r = op::snapped(piece.rect);
-                p.spawn((
-                    Node { position_type: PositionType::Absolute, left: pct(r[0], pw), top: pct(r[1], ph), width: pct(r[2], pw), height: pct(r[3], ph), ..default() },
-                    ImageNode { image: piece.image.clone(), rect: Some(piece.crop), ..default() },
-                ));
+                // Stretched to the rectangle whatever the sprite's own shape (a square sprite on an oblong piece).
+                p.spawn((rect_node(op::snapped(piece.rect)), ImageNode { image: piece.image.clone(), rect: Some(piece.crop), image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() }));
             }
         }
-        let single = stock.is_some() && !l.separate;
         if single {
             // One text area (the cfg has no title rectangle): the file's text in order, inside the black area
             // (where it starts is not measured: interim).
@@ -1322,7 +1348,6 @@ fn draw_panel(
                 }
             });
         } else {
-            let stock_text = stock.is_some();
             if !c.title.is_empty() {
                 let colour = l.title_colour.unwrap_or(theme.title);
                 if stock_text {
@@ -1335,8 +1360,10 @@ fn draw_panel(
             // Left aligned and vertically centred in its rectangle in the stock panel (seen in one frame of the
             // Armada II window); at the rectangle's top in STA64's own.
             let heading_box = |r: [f32; 4]| if stock_text { boxed(r, JustifyContent::FlexStart) } else { at(r) };
+            // The Armada II family draws both headings whenever the objectives show (read from the executable,
+            // static); STA64's own panel shows the briefing heading only over a briefing text.
             if c.message.is_none()
-                && !c.body.is_empty()
+                && (a2_stock || !c.body.is_empty())
                 && let Some(h) = heading_text(s, "GUI_OD_BRIEFING_SUMMARY", "BRIEFING SUMMARY:")
             {
                 p.spawn((heading_box(l.summary), children![header(h, summary_colour, HAlign::Left, VAlign::Top, l.summary)]));
@@ -1344,7 +1371,31 @@ fn draw_panel(
             if !c.body.is_empty() {
                 p.spawn((if stock_text { clipped(l.text) } else { at(l.text) }, children![line(c.body.clone(), text_colour)]));
             }
-            if c.message.is_none() && !c.lines.is_empty() {
+            if c.message.is_none() && a2_stock {
+                let heading = fixed(s, "GUI_OD_OBJECTIVES", "OBJECTIVES:");
+                p.spawn((heading_box(l.header), children![header(heading, header_colour, HAlign::Left, VAlign::Top, l.header)]));
+                p.spawn(a2_list_node(l, ok_top, &lx, &ty, &wd, &ht)).with_children(|list| {
+                    // The mark column is as wide as the wider mark, whichever marks are shown: both, kept out of
+                    // sight in a row of no height. One of them measures the default font's height for the spacing.
+                    list.spawn((Node { grid_column: GridPlacement::start(1), grid_row: GridPlacement::start(1), height: Val::Px(0.0), flex_direction: FlexDirection::Column, ..default() }, Visibility::Hidden))
+                        .with_children(|probe| {
+                            probe.spawn((mark_text(op::mark(true), op::LIST_COLOUR), ListLineProbe));
+                            probe.spawn(mark_text(op::mark(false), op::LIST_COLOUR));
+                        });
+                    let mut row = 1i16;
+                    for o in &c.lines {
+                        // No failed state in the original: a failed objective stays open.
+                        let done = o.state == ObjectiveState::Complete;
+                        let colour = if done { op::LIST_COMPLETE_COLOUR } else { op::LIST_COLOUR };
+                        list.spawn((Node { grid_column: GridPlacement::start(1), grid_row: GridPlacement::start(row), ..default() }, children![mark_text(op::mark(done), op::LIST_COLOUR)]));
+                        list.spawn((Node { grid_column: GridPlacement::start(3), grid_row: GridPlacement::start(row), min_width: Val::Px(0.0), flex_direction: FlexDirection::Column, ..default() }, ListEntry, children![text(o.text.clone(), theme.text_size, colour)]));
+                        row += 1;
+                    }
+                    if !c.notes.is_empty() {
+                        list.spawn((Node { grid_column: GridPlacement::start(3), grid_row: GridPlacement::start(row), min_width: Val::Px(0.0), flex_direction: FlexDirection::Column, ..default() }, children![text(c.notes.clone(), theme.text_size, op::LIST_COLOUR)]));
+                    }
+                });
+            } else if c.message.is_none() && !c.lines.is_empty() {
                 // Objective files may carry the heading themselves as the last line of the briefing text; then it is
                 // not drawn twice. Limit: the comparison is with the table's heading, or the English fallback when
                 // the table has none, so a translated game without the string but with a translated text line can
@@ -1357,16 +1408,7 @@ fn draw_panel(
                 let list_node = if stock_text { clipped([below[0], below[1], below[2], ok_top - below[1]]) } else { at(below) };
                 p.spawn(list_node).with_children(|list| {
                     for o in &c.lines {
-                        let colour = complete_colour(o.state);
-                        if stock_text {
-                            // A mark column and a text column, so a wrapped line hangs under its own text.
-                            list.spawn((Node { margin: UiRect::bottom(Val::Px(theme.gap)), column_gap: Val::Px(theme.gap), ..default() }, children![
-                                (Node { flex_shrink: 0.0, ..default() }, children![text(op::mark(o.state == ObjectiveState::Complete).to_owned(), theme.text_size, colour)]),
-                                (Node { flex_grow: 1.0, flex_basis: Val::Px(0.0), ..default() }, children![text(o.text.clone(), theme.text_size, colour)]),
-                            ]));
-                        } else {
-                            list.spawn(line(format!("* {}", o.text), colour));
-                        }
+                        list.spawn(line(format!("* {}", o.text), complete_colour(o.state)));
                     }
                     if !c.notes.is_empty() {
                         list.spawn(line(c.notes.clone(), text_colour));
@@ -1375,9 +1417,9 @@ fn draw_panel(
             }
         }
         let ok_node = if stock.is_some() {
-            Node { position_type: PositionType::Absolute, left: pct(l.ok[0], pw), top: pct(l.ok[1], ph), width: pct(l.ok[2], pw), height: pct(l.ok[3], ph), ..default() }
+            rect_node(l.ok)
         } else {
-            Node { position_type: PositionType::Absolute, left: pct(l.ok[0], pw), top: pct(l.ok[1], ph), ..default() }
+            Node { position_type: PositionType::Absolute, left: lx(l.ok[0]), top: ty(l.ok[1]), ..default() }
         };
         let fill = stock.is_some();
         p.spawn(ok_node).with_children(|b| {
@@ -1395,6 +1437,8 @@ fn draw_panel(
             if let Some(img) = &l.ok_image {
                 e.insert(crate::ui::gui_sprites::GuiButton { names: vec![img.clone()], keep_label: true });
             }
+            // A border name no sprite table defines draws nothing and logs nothing, as in the original (read from
+            // the executable, static).
             if let Some(border) = &l.ok_border {
                 let id = e.id();
                 crate::ui::hud::button_border::attach(&mut e.commands(), id, border.clone());
@@ -1404,6 +1448,51 @@ fn draw_panel(
             }
         });
     });
+}
+
+/// The Armada II family's objective list (read from the executable, static): from the objectives heading's bottom
+/// to the OK button's top (the clip is STA64's, interim), from the mark column's fixed offset to the heading's
+/// right edge, as a grid of the mark column (as wide as the wider mark), the gap that puts the text column at that
+/// width plus [`crate::ui::objectives_panel::LIST_TEXT_AFTER_MARK`] from the panel's left edge, and the text column.
+fn a2_list_node(l: &ObjectivesLayout, ok_top: f32, lx: &dyn Fn(f32) -> Val, ty: &dyn Fn(f32) -> Val, wd: &dyn Fn(f32) -> Val, ht: &dyn Fn(f32) -> Val) -> Node {
+    use crate::ui::objectives_panel::{LIST_MARK_X, LIST_TEXT_AFTER_MARK};
+    let top = l.header[1] + l.header[3];
+    let width = (l.header[0] + l.header[2] - LIST_MARK_X).max(1.0);
+    let gap = LIST_TEXT_AFTER_MARK - LIST_MARK_X;
+    Node {
+        position_type: PositionType::Absolute,
+        left: lx(LIST_MARK_X),
+        top: ty(top),
+        width: wd(width),
+        height: ht((ok_top - top).max(0.0)),
+        overflow: Overflow::clip(),
+        display: Display::Grid,
+        grid_template_columns: vec![GridTrack::auto(), GridTrack::percent(gap / width * 100.0), GridTrack::minmax(MinTrackSizingFunction::Px(0.0), MaxTrackSizingFunction::Fraction(1.0))],
+        align_content: AlignContent::Start,
+        align_items: AlignItems::Start,
+        ..default()
+    }
+}
+
+/// A one-line default-font text of the Armada II family's objective list whose drawn height is the default font's.
+#[derive(Component)]
+struct ListLineProbe;
+
+/// An entry of the Armada II family's objective list: the next entry starts below its text plus
+/// [`crate::ui::objectives_panel::LIST_SPACING_LINES`] default-font heights.
+#[derive(Component)]
+struct ListEntry;
+
+/// Space the list entries by the default font's height as last laid out (a frame after the list is drawn or the
+/// font changes).
+fn space_list_entries(probe: Query<&ComputedNode, With<ListLineProbe>>, mut entries: Query<&mut Node, With<ListEntry>>) {
+    let Some(height) = probe.iter().map(|n| n.size().y * n.inverse_scale_factor()).find(|h| *h > 0.0) else { return };
+    let want = Val::Px(height * crate::ui::objectives_panel::LIST_SPACING_LINES);
+    for mut n in &mut entries {
+        if n.margin.bottom != want {
+            n.margin.bottom = want;
+        }
+    }
 }
 
 fn ok_pressed(
@@ -1516,7 +1605,7 @@ impl Plugin for PresentationPlugin {
             .add_systems(Startup, spawn_layers.run_if(resource_exists::<Theme>))
             .add_systems(
                 Update,
-                (clear_sounds_on_restart, consume, bridge_state, sound_replies, fade_cutscene_music, sync_notification_visibility, run_clock, movie_replies, skip_cineractive, apply_replies, end_messages_on_skip, toggle_objectives, queue_messages, ok_pressed, draw_titles.run_if(resource_exists::<Theme>), draw_fade, draw_panel.run_if(resource_exists::<Theme>)).chain().in_set(GameSet::Ui),
+                (clear_sounds_on_restart, consume, bridge_state, sound_replies, fade_cutscene_music, sync_notification_visibility, run_clock, movie_replies, skip_cineractive, apply_replies, end_messages_on_skip, toggle_objectives, queue_messages, ok_pressed, draw_titles.run_if(resource_exists::<Theme>), draw_fade, draw_panel.run_if(resource_exists::<Theme>), space_list_entries).chain().in_set(GameSet::Ui),
             );
     }
 }
@@ -2725,7 +2814,7 @@ mod tests {
             assert!(texts(&mut own).iter().any(|x| x == "* Find"), "its own line marks");
             // A stock profile whose cfg pieces cannot be had: the same panel, the reason logged once.
             let (vfs, _t2) = art_install();
-            let mut no_art = stock_app(CFG_OVERSIZE, 4.0 / 3.0, UiProfile::Armada2, Some(vfs));
+            let mut no_art = stock_app(&CFG.replace("objectives_panel", "no_such_panel"), 4.0 / 3.0, UiProfile::Armada2, Some(vfs));
             open(&mut no_art, "");
             assert_eq!(pieces(&mut no_art), 0);
             assert!(root(&mut no_art).1);
@@ -2823,6 +2912,147 @@ mod tests {
             let t = texts(&mut app);
             assert_eq!(pieces(&mut app), 2, "a message box is the same panel");
             assert!(t.iter().any(|x| x == "Orders") && t.iter().any(|x| x == "Hold.") && !t.iter().any(|x| x == "BRIEFING SUMMARY:"), "{t:?}");
+        }
+
+        fn root_frac(app: &mut App) -> [f32; 4] {
+            let (n, _) = root(app);
+            [pct(n.left), pct(n.top), pct(n.width), pct(n.height)]
+        }
+
+        fn close(a: [f32; 4], b: [f32; 4]) -> bool {
+            a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.05)
+        }
+
+        /// Pieces past the panel area are drawn at the panel's corner plus their own rectangles; the group is what is
+        /// drawn (pieces and text rectangles wider than the panel area), clipped at the canvas's edge (interim).
+        #[test]
+        fn pieces_past_the_panel_area_are_drawn_and_size_the_group_up_to_the_canvas_edge() {
+            let (vfs, _t) = art_install();
+            let mut app = stock_app(CFG_OVERSIZE, 4.0 / 3.0, UiProfile::FleetOps, Some(vfs));
+            open(&mut app, "");
+            assert_eq!(pieces(&mut app), 2, "the art is read");
+            // Drawn: x 0..750 (the second piece), y 0..300, at the corner (100, 50); the canvas ends at 800.
+            let f = root_frac(&mut app);
+            assert!(close(f, [12.5, 50.0 / 6.0, 87.5, 50.0]), "{f:?}");
+            let (n, _) = root(&mut app);
+            assert_eq!(n.overflow, Overflow::clip(), "cut at the canvas's edge");
+            // The second piece starts at 350 of the 700 units the group keeps.
+            let lefts: Vec<f32> = app.world_mut().query_filtered::<&Node, With<ImageNode>>().iter(app.world()).map(|n| pct(n.left)).collect();
+            assert!(lefts.iter().any(|l| (l - 50.0).abs() < 0.05), "{lefts:?}");
+            // Each picture fills its piece's rectangle (the sprite's 1 x 1 texel crop on a 400 x 300 piece).
+            let modes: Vec<bool> = app.world_mut().query::<&ImageNode>().iter(app.world()).map(|i| matches!(i.image_mode, bevy::ui::widget::NodeImageMode::Stretch)).collect();
+            assert_eq!(modes, [true, true], "stretched, not kept at the sprite's shape");
+        }
+
+        /// Without the art, the plain box is the pieces' extent clamped to the canvas, not the panel area.
+        #[test]
+        fn the_fallback_box_is_the_pieces_extent_on_the_canvas() {
+            let (vfs, _t) = art_install();
+            let mut app = stock_app(&CFG_OVERSIZE.replace("objectives_panel", "no_such_panel"), 4.0 / 3.0, UiProfile::FleetOps, Some(vfs));
+            open(&mut app, "");
+            assert_eq!(pieces(&mut app), 0);
+            let f = root_frac(&mut app);
+            assert!(close(f, [12.5, 50.0 / 6.0, 87.5, 50.0]), "not the panel area's 500 units of height: {f:?}");
+            assert!(root(&mut app).1, "the plain box");
+        }
+
+        fn grid_list(app: &mut App) -> Node {
+            app.world_mut().query::<&Node>().iter(app.world()).find(|n| n.display == Display::Grid).cloned().expect("the list grid")
+        }
+
+        fn colour_of(app: &mut App, text: &str) -> Vec<Color> {
+            app.world_mut().query::<&SpriteText>().iter(app.world()).filter(|t| t.text == text).map(|t| t.color).collect()
+        }
+
+        /// The list's mark column sits at a fixed offset from the panel's left edge and ends with the objectives
+        /// heading; the text column follows the wider mark after a fixed gap; a completed objective's text takes the
+        /// fixed colour while its mark stays white; a failed one shows as open.
+        #[test]
+        fn the_armada_ii_list_has_fixed_columns_fixed_colours_and_no_failed_state() {
+            use crate::ui::objectives_panel::{LIST_COLOUR, LIST_COMPLETE_COLOUR, LIST_MARK_X, LIST_TEXT_AFTER_MARK};
+            let (vfs, _t) = art_install();
+            let mut app = stock_app(CFG, 4.0 / 3.0, UiProfile::Armada2, Some(vfs));
+            let obj = [
+                Objective { id: 1, title: "Find".into(), description: String::new(), state: ObjectiveState::Active },
+                Objective { id: 2, title: "Hold".into(), description: String::new(), state: ObjectiveState::Complete },
+                Objective { id: 3, title: "Lose".into(), description: String::new(), state: ObjectiveState::Failed },
+            ];
+            let mut v = app.world_mut().resource_mut::<ObjectivesView>();
+            v.fill(&obj, Some(&ObjectiveBriefing { file: "f".into(), title: "Mission 1".into(), text: "Go.".into(), notes: "HINT: hold.".into() }));
+            v.visible = true;
+            app.update();
+            // The panel of CFG is 400 units wide; the heading ends at 20 + 360.
+            let g = grid_list(&mut app);
+            let width = 380.0 - LIST_MARK_X;
+            assert!((pct(g.left) - LIST_MARK_X / 400.0 * 100.0).abs() < 1e-3 && (pct(g.width) - width / 400.0 * 100.0).abs() < 1e-3, "{g:?}");
+            assert!((pct(g.top) - 230.0 / 300.0 * 100.0).abs() < 1e-3, "below the heading: {g:?}");
+            assert_eq!(g.grid_template_columns.len(), 3);
+            assert_eq!(g.grid_template_columns[1], GridTrack::percent((LIST_TEXT_AFTER_MARK - LIST_MARK_X) / width * 100.0));
+            assert_eq!(colour_of(&mut app, "Find"), [LIST_COLOUR]);
+            assert_eq!(colour_of(&mut app, "Hold"), [LIST_COMPLETE_COLOUR]);
+            assert_eq!(colour_of(&mut app, "Lose"), [LIST_COLOUR], "no failed state");
+            assert_eq!(colour_of(&mut app, "HINT: hold."), [LIST_COLOUR]);
+            // One shown "[X]" (and the hidden measuring one), the open marks of the other two (and the hidden one).
+            assert_eq!(colour_of(&mut app, "[X]"), [LIST_COLOUR; 2]);
+            assert_eq!(colour_of(&mut app, "[  ]").len(), 3);
+            // STA64's own panel keeps the theme's colours and its bullet lines.
+            let (vfs, _t2) = art_install();
+            let mut own = stock_app(CFG, 4.0 / 3.0, UiProfile::Lcars, Some(vfs));
+            let mut v = own.world_mut().resource_mut::<ObjectivesView>();
+            v.fill(&obj, Some(&ObjectiveBriefing { file: "f".into(), title: "Mission 1".into(), text: "Go.".into(), notes: String::new() }));
+            v.visible = true;
+            own.update();
+            assert_eq!(colour_of(&mut own, "* Hold"), [Theme::default().good]);
+            assert_eq!(colour_of(&mut own, "* Lose"), [Theme::default().bad]);
+        }
+
+        #[test]
+        fn list_entries_step_by_half_the_default_font_height() {
+            let mut app = App::new();
+            app.add_systems(Update, space_list_entries);
+            app.world_mut().spawn((ListLineProbe, ComputedNode { size: Vec2::new(30.0, 20.0), inverse_scale_factor: 0.5, ..default() }));
+            let entry = app.world_mut().spawn((Node::default(), ListEntry)).id();
+            app.update();
+            assert_eq!(app.world().get::<Node>(entry).unwrap().margin.bottom, Val::Px(20.0 * 0.5 * crate::ui::objectives_panel::LIST_SPACING_LINES));
+        }
+
+        /// Both headings show whenever the objectives do: with no briefing text, with no objectives, and after a text
+        /// that ends with the heading itself.
+        #[test]
+        fn the_armada_ii_family_always_draws_both_headings() {
+            let (vfs, _t) = art_install();
+            let mut app = stock_app(CFG, 4.0 / 3.0, UiProfile::FleetOps, Some(vfs));
+            let mut v = app.world_mut().resource_mut::<ObjectivesView>();
+            v.fill(&[], Some(&ObjectiveBriefing { file: "f".into(), title: "Mission 1".into(), text: String::new(), notes: String::new() }));
+            v.visible = true;
+            app.update();
+            let t = texts(&mut app);
+            assert!(t.iter().any(|x| x == "BRIEFING SUMMARY:") && t.iter().any(|x| x == "OBJECTIVES:"), "{t:?}");
+            let obj = [Objective { id: 1, title: "Find".into(), description: String::new(), state: ObjectiveState::Active }];
+            app.world_mut().resource_mut::<ObjectivesView>().fill(&obj, Some(&ObjectiveBriefing { file: "f".into(), title: "Mission 1".into(), text: "Go.\n\nOBJECTIVES:".into(), notes: String::new() }));
+            app.update();
+            let t = texts(&mut app);
+            assert_eq!(t.iter().filter(|x| x.as_str() == "OBJECTIVES:").count(), 1, "the heading, besides the text's own line: {t:?}");
+            assert!(t.iter().any(|x| x.ends_with("OBJECTIVES:") && x.starts_with("Go.")), "{t:?}");
+            // A message box is not the objectives display: no headings.
+            app.world_mut().write_message(MessageBox { id: 2, title: "Orders".into(), text: String::new() });
+            app.update();
+            let t = texts(&mut app);
+            assert!(!t.iter().any(|x| x == "BRIEFING SUMMARY:" || x == "OBJECTIVES:"), "{t:?}");
+        }
+
+        /// An OK border picture no sprite table defines draws nothing.
+        #[test]
+        fn a_missing_ok_border_picture_draws_nothing() {
+            let (vfs, _t) = art_install();
+            let mut app = stock_app(&format!("{CFG}objectivesOkayBorderImage = \"no_such_border\"\n"), 4.0 / 3.0, UiProfile::FleetOps, Some(vfs));
+            app.init_resource::<crate::ui::gui_sprites::GuiSprites>()
+                .insert_resource(crate::ui::gui_sprites::GuiSkin::default())
+                .add_systems(Update, crate::ui::gui_sprites::paint.after(draw_panel));
+            open(&mut app, "");
+            app.update();
+            let borders: Vec<bool> = app.world_mut().query_filtered::<Option<&ImageNode>, With<crate::ui::hud::button_border::ButtonBorder>>().iter(app.world()).map(|i| i.is_some()).collect();
+            assert_eq!(borders, [false], "the border is there and shows no picture");
         }
 
         #[test]
