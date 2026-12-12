@@ -313,6 +313,12 @@ Each profile reads the freighter and economy keys its original game reads:
   `10` when the node has none) times its race's `miningRateModifier` (`1`
   when the race has none). A `miningRate` in the freighter's own ODF is read
   by no game; only native content uses it (else `15` a second).
+- **Orbital defaults** (stock Armada II). A `p_mining` station handling a
+  resource defaults to `miningMultiplier = 1`. A planet resource node with
+  income keys defaults to `miningRate = 10`. At a positive `trickleAmount`
+  threshold, omitting `trickleMiningRateFraction` gives a base rate of 2 per
+  second before multipliers when the regular rate is positive. An explicit
+  fraction of zero stops the yield at the threshold.
 - **Several resources on one node** (Armada II family). Every `amt<Resource>`
   above zero in a node ODF is a pool of its own. A freighter keeps mining the
   resource it carries while the node still has it, else takes the first

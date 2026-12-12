@@ -123,3 +123,36 @@ fn race_modifiers_are_typed_and_digested_only_when_authored() {
     assert!(has(&rules));
     assert!(!has(&Rules::default()));
 }
+
+#[test]
+fn stock_orbital_defaults_are_resolved_before_hashing() {
+    let resolve = |profile, station_keys: &str, node_keys: &str| {
+        let (db, warnings) = load_as(profile, &[
+            ("u_rig.odf", &station(&format!("resourcesCanHandle = \"metal\"\n{station_keys}"))),
+            ("u_planet.odf", "classLabel = \"planet\"\nresource = \"ore\"\n"),
+            ("ore.odf", &format!("amtmetal = 750\ntrickleAmount = 23\n{node_keys}")),
+        ]);
+        assert!(warnings.is_empty(), "{profile:?} {warnings:?}");
+        db
+    };
+    let stock = Profile::Sta2Classic;
+    let base = resolve(stock, "", "");
+    assert_eq!(def(&base, "u_rig").station_mining.unwrap().multiplier, Some(Fixed::ONE));
+    let planet = |db: &ContentDb| def(db, "u_planet").node_income.unwrap();
+    assert_eq!(planet(&base).mining_rate, Some(fx(10.0)));
+    assert_eq!(planet(&base).trickle_fraction, Some(fx(0.2)));
+    assert_eq!(base.hash(), resolve(stock, "miningMultiplier=1", "miningRate=10\ntrickleMiningRateFraction=0.2").hash());
+    let faster = resolve(stock, "", "miningRate=16");
+    assert_eq!(planet(&faster).trickle_fraction, Some(fx(0.125)));
+    let zero = resolve(stock, "miningMultiplier=0", "trickleMiningRateFraction=0");
+    assert_eq!(planet(&zero).trickle_fraction, Some(Fixed::ZERO));
+    assert_eq!(def(&zero, "u_rig").station_mining.unwrap().multiplier, Some(Fixed::ZERO));
+    assert_ne!(zero.hash(), base.hash());
+    assert_eq!(planet(&resolve(stock, "", "miningRate=0")).trickle_fraction, None);
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let db = resolve(profile, "", "");
+        assert_eq!(def(&db, "u_rig").station_mining.unwrap().multiplier, None);
+        assert_eq!(planet(&db).mining_rate, None);
+        assert_eq!(planet(&db).trickle_fraction, None);
+    }
+}

@@ -10,7 +10,7 @@
 - [ ] Single-player difficulty factor on mining: the engines multiply a human team's freighter and orbital yield by the `RTS_CFG.h` easy and hard mining modifiers in single player; not applied (with the AI handicap, #916).
 - [ ] Mining beam duty cycle: the original mines only while a mining-beam ordnance lives (part of each shot delay); STA64 mines every tick of the mining phase.
 - [ ] Roots direct-credit mining beams (Fo4, #1786): a freighter whose mining-beam ordnance has `spriteDuration` exactly 0 banks what it mines instead of hauling it.
-- [ ] Trickle and orbital defaults (#1786): `trickleMiningRateFraction` absent, trickle on non-planet nodes, `miningMultiplier` and node `miningRate` absent for orbital stations, orbital income always banked as metal, an orbital station's first handled resource with an amount.
+- [ ] Trickle and orbital defaults (#1786): trickle on non-planet nodes, hook-specific defaults for station multipliers and node rates, orbital income always banked as metal, an orbital station's first handled resource with an amount.
 - [ ] Cost and payout factors for the AI handicap (#916).
 - [ ] Computer player: the skirmish AI balances freighters across nodes by each node's own resource, not by the resource each freighter would take there.
 - [ ] The drawn mining beam and the weapon range a freighter works at are still chosen by the node's own resource, not the one the freighter mines there.

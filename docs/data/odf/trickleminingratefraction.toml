@@ -7,3 +7,5 @@ purpose = "Mining rate multiplier once the trickle threshold is reached"
 
 [support]
 status = "yes"
+note = "Stock Armada II planet nodes with a positive trickle threshold and mining rate default to 2 divided by the mining rate. Explicit zero is retained."
+verified = { A2 = "exe" }
