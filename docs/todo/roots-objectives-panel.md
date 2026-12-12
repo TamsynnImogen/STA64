@@ -1,4 +1,4 @@
-# Briefing and objectives panel from the sheets' own art (#1824)
+# Briefing and objectives panel from the sheets' own art (PR #1827)
 
 ## Needs your check
 

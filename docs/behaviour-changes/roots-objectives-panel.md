@@ -1,4 +1,4 @@
-# PR #0: Roots and Evolution draw the briefing and objectives panel from their own art
+# PR #1827: Roots and Evolution draw the briefing and objectives panel from their own art
 
 Evidence grade: read from the executable, static (stock Armada II; the Roots engine draws the panel with the same
 code), unless the row says otherwise. Armada I keeps its single text block; the native UI profile (`lcars`) keeps
