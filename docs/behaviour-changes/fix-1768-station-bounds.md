@@ -1,4 +1,4 @@
-# PR #TBD: Use fixed station bounds in stock Armada II
+# PR #1834: Use fixed station bounds in stock Armada II
 
 Evidence grade: read from the executable, static (#1768). Original runtime not measured.
 
