@@ -6,5 +6,7 @@ kind = "sprite"
 purpose = "Texture used for the faction animated transport effect"
 
 [support]
-status = "parsed"
-note = "Read into the race's boarding rules; nothing uses it yet."
+status = "yes"
+note = "Armada II family, Stock look: while a transport runs, the carrier's race's sprite glows on carrier and target (the engine's default sprite when the race names none), sized and placed as the Armada I glow (size and placement in this family not measured). Armada I has no such key and draws its fixed sprite. A script's glow request names only the object and shows the engine's default sprite; a slot already filled keeps its sprite."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

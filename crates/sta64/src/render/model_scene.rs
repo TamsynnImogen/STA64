@@ -753,6 +753,7 @@ fn spawn_mesh(
             cut_alpha: group.blend == "default" && !self_illum,
             stock: lm.map(crate::render::stock::hulls::StockLight::from_material),
             team_face: team && !crate::render::stock::hulls::is_borg_glow(&group.material),
+            team,
         },
         );
         // Read off the local mesh, before it is handed to the renderer; only a hull part's death sparks use it.

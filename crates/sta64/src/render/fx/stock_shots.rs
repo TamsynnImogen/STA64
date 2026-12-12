@@ -252,15 +252,18 @@ pub struct ShotSprites {
 impl ShotSprites {
     pub fn build(table: &SpriteTable, db: &sta_content::ContentDb) -> ShotSprites {
         let mut map = BTreeMap::new();
-        // The shots' sprites, their muzzle flares', the impact flare's, the sparks' and the transporter's.
+        // The shots' sprites, their muzzle flares', the impact flare's, the sparks' and the transporters' (Armada I's
+        // fixed one, the Armada II family's default and each race's own).
         let names = db
             .weapons()
             .flat_map(|w| [w.look.sprite.as_deref(), w.look.flare.as_ref().map(|f| f.sprite.as_str())])
             .flatten()
             .chain(std::iter::once(stock_flares::IMPACT_SPRITE))
             .chain(stock_flares::SPARK_FAMILY)
-            .chain(std::iter::once(super::stock_transport::SPRITE));
+            .chain([super::stock_transport::SPRITE, sta_content::race::DEFAULT_TRANSPORT_SPRITE])
+            .chain(db.rules().transport_sprites());
         for name in names {
+            let name = name.trim();
             let key = name.to_ascii_lowercase();
             if map.contains_key(&key) {
                 continue;

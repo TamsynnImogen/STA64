@@ -1506,6 +1506,12 @@ impl Rules {
         self.race_boarding.iter().find(|(k, _)| *k == n).map(|(_, b)| b.clone()).unwrap_or_default()
     }
 
+    /// Every race's own `transportSprite`, as written (races that name none left out): the client resolves these
+    /// sprites up front (presentation only).
+    pub fn transport_sprites(&self) -> impl Iterator<Item = &str> {
+        self.race_boarding.iter().filter_map(|(_, b)| b.transport_sprite.as_deref())
+    }
+
     /// Set the race boarding keys (tests and content built in code).
     pub fn with_race_boarding(mut self, rows: Vec<(String, RaceBoarding)>) -> Self {
         self.race_boarding = rows.into_iter().map(|(k, b)| (k.trim().to_ascii_lowercase(), b)).collect();

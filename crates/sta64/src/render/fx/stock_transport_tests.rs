@@ -41,10 +41,16 @@ impl WorldSource for Script {
     }
 }
 
+/// Unit 1 (`t_ship`) is of race `alpha`, which names its own transport sprite; unit 2 (`t_other`) of race `beta`,
+/// which names another; unit 3 (`t_yard`) of race `gamma`, which names none.
 fn content(profile: Profile) -> ContentDb {
+    let race = |odf: &str, class: &str, race: &str| UnitDef { race: race.into(), ..UnitDef::new(odf, class) };
     let mut b = ContentBuilder::default().profile(profile).features(profile.features());
-    b = b.unit(UnitDef::new("t_ship", "craft")).unit(UnitDef::new("t_yard", "shipyard"));
-    b.build().unwrap()
+    b = b.unit(race("t_ship", "craft", "alpha")).unit(race("t_other", "craft", "beta")).unit(race("t_yard", "shipyard", "gamma"));
+    let db = b.build().unwrap();
+    let sprite = |s: &str| sta_content::RaceBoarding { transport_sprite: Some(s.into()), ..Default::default() };
+    let rules = db.rules().clone().with_race_boarding(vec![("alpha".into(), sprite("Alpha_Beam")), ("beta".into(), sprite("beta_beam"))]);
+    db.with_rules(rules)
 }
 
 fn app(profile: Profile, look: RenderProfile) -> App {
@@ -54,9 +60,9 @@ fn app(profile: Profile, look: RenderProfile) -> App {
 fn app_with(profile: Profile, look: RenderProfile, vanish: u64) -> App {
     let db = content(profile);
     let unit = |id: u32, x: i32| format!("{{ id: {id}, def: \"t_ship\", owner: 0, hull: 100, rails: [{{ at: 0, pos: {{ x: {x}, y: 0, z: 0 }} }}] }},");
-    let text = format!("{{ units: [{}{}{}], events: [] }}", unit(1, 0), unit(2, 100), unit(3, 200).replace("t_ship", "t_yard"));
+    let text = format!("{{ units: [{}{}{}], events: [] }}", unit(1, 0), unit(2, 100).replace("t_ship", "t_other"), unit(3, 200).replace("t_ship", "t_yard"));
     let source = Script(ScriptedSource::from_json5(&text, &db).unwrap(), vanish);
-    let radii = GlowRadii([(db.key("t_ship").unwrap(), Some(12.0)), (db.key("t_yard").unwrap(), Some(40.0))].into_iter().collect());
+    let radii = GlowRadii([(db.key("t_ship").unwrap(), Some(12.0)), (db.key("t_other").unwrap(), Some(12.0)), (db.key("t_yard").unwrap(), Some(40.0))].into_iter().collect());
     let mut app = App::new();
     app.add_plugins(MinimalPlugins)
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / TICK_HZ as f64)))
@@ -70,7 +76,7 @@ fn app_with(profile: Profile, look: RenderProfile, vanish: u64) -> App {
     app
 }
 
-/// `(unit, half size, height above the unit)` of every glow, by unit.
+/// `(unit, half size, height above the unit)` of every glow, by unit; every glow is Armada I's sprite.
 fn glows(app: &mut App) -> Vec<(u32, f32, f32)> {
     let mut v: Vec<_> = app.world_mut().query::<(&TransportGlow, &PoseSprite)>().iter(app.world())
         .map(|(g, p)| {
@@ -80,6 +86,63 @@ fn glows(app: &mut App) -> Vec<(u32, f32, f32)> {
         .collect();
     v.sort_by_key(|g| g.0);
     v
+}
+
+/// `(unit, sprite)` of every glow, by unit.
+fn sprites(app: &mut App) -> Vec<(u32, String)> {
+    let mut v: Vec<_> = app.world_mut().query::<(&TransportGlow, &PoseSprite)>().iter(app.world()).map(|(g, p)| (g.unit.0, p.sprite.clone())).collect();
+    v.sort();
+    v
+}
+
+const ARMADA_TWO: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// #1790: every Armada II-family engine shows the carrier's race's sprite on carrier and target (the target's race
+/// names another), at the size and place of Armada I's glow, for as long as the transport runs.
+#[test]
+fn the_armada_ii_family_draws_the_carriers_race_sprite_on_both_ships() {
+    for profile in ARMADA_TWO {
+        let mut app = app(profile, RenderProfile::Stock);
+        let mut on = 0;
+        for _ in 0..30 {
+            app.update();
+            let tick = app.world().resource::<crate::clock::AnimClock>().tick();
+            if (5..20).contains(&tick) {
+                assert_eq!(sprites(&mut app), [(1, "alpha_beam".to_owned()), (2, "alpha_beam".to_owned())], "{profile:?} tick {tick}");
+                let poses: Vec<_> = app.world_mut().query::<&PoseSprite>().iter(app.world()).map(|p| (p.half, p.at.y)).collect();
+                assert_eq!(poses, [(12.0, 12.0); 2], "{profile:?}");
+                on += 1;
+            } else {
+                assert_eq!(sprites(&mut app), [], "{profile:?} tick {tick}");
+            }
+        }
+        assert!(on >= 14, "{profile:?}");
+    }
+}
+
+/// A carrier whose race names no sprite shows the engine's default one; a script's request shows the default sprite
+/// whatever the object's race, and a transport starting on a full slot keeps the sprite already there.
+#[test]
+fn a_race_without_a_sprite_takes_the_default_and_a_full_slot_keeps_its_sprite() {
+    let mut app = app(Profile::Sta2Classic, RenderProfile::Stock);
+    request(&mut app, 3);
+    request(&mut app, 2);
+    run_to(&mut app, 3);
+    assert_eq!(sprites(&mut app), [(2, DEFAULT_TRANSPORT_SPRITE.to_owned()), (3, DEFAULT_TRANSPORT_SPRITE.to_owned())]);
+    run_to(&mut app, 10);
+    assert_eq!(sprites(&mut app), [(1, "alpha_beam".to_owned()), (2, DEFAULT_TRANSPORT_SPRITE.to_owned()), (3, DEFAULT_TRANSPORT_SPRITE.to_owned())]);
+    run_to(&mut app, 25);
+    app.update();
+    assert_eq!(sprites(&mut app), [(3, DEFAULT_TRANSPORT_SPRITE.to_owned())], "the end clears both ends, the script's glow on unit 2 included");
+}
+
+#[test]
+fn the_race_sprites_are_resolved_with_the_shot_sprites() {
+    let text = format!("sprite_table\n@referenceWidth=64\n@referenceHeight=64\n@tmaterial=additive\nalpha_beam authored 0 0 32 32\n{DEFAULT_TRANSPORT_SPRITE} authored 32 0 32 32\n");
+    let table = SpriteTable::parse(text.as_bytes());
+    let sprites = ShotSprites::build(&table, &content(Profile::Fo3));
+    assert!(sprites.get("alpha_beam").is_some() && sprites.get(DEFAULT_TRANSPORT_SPRITE).is_some());
+    assert!(sprites.get("beta_beam").is_none(), "not in the table: nothing to draw");
 }
 
 #[test]
@@ -101,8 +164,8 @@ fn both_ships_glow_for_as_long_as_the_transport_runs_and_no_longer() {
 }
 
 #[test]
-fn the_remaster_look_and_other_game_families_draw_none() {
-    for (profile, look) in [(Profile::Sta1Classic, RenderProfile::Refit), (Profile::Sta2Classic, RenderProfile::Stock)] {
+fn the_remaster_look_and_the_native_profile_draw_none() {
+    for (profile, look) in [(Profile::Sta1Classic, RenderProfile::Refit), (Profile::Sta2Classic, RenderProfile::Refit), (Profile::Fo4, RenderProfile::Refit), (Profile::Native, RenderProfile::Stock)] {
         let mut app = app(profile, look);
         for _ in 0..30 {
             app.update();
@@ -165,8 +228,8 @@ fn a_removed_object_takes_its_glow_and_its_request_with_it() {
 }
 
 #[test]
-fn a_script_request_draws_nothing_outside_the_stock_armada_i_look() {
-    for (profile, look) in [(Profile::Sta1Classic, RenderProfile::Refit), (Profile::Sta2Classic, RenderProfile::Stock)] {
+fn a_script_request_draws_nothing_under_the_remaster_look_or_the_native_profile() {
+    for (profile, look) in [(Profile::Sta1Classic, RenderProfile::Refit), (Profile::Fo3, RenderProfile::Refit), (Profile::Native, RenderProfile::Stock)] {
         let mut app = app(profile, look);
         request(&mut app, 3);
         for _ in 0..10 {

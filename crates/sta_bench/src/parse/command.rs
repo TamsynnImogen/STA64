@@ -164,6 +164,11 @@ pub enum BenchCommand {
         who: String,
         target: String,
     },
+    /// `transport <name> <target>`: a crew transport (not a capture) from `name` to `target`.
+    Transport {
+        who: String,
+        target: String,
+    },
     Stop(String),
     /// `rclick <name>`: a player's right-click on an object with the current
     /// `select`ion, the order the context rule picks (the original side
@@ -499,6 +504,13 @@ fn parse_words(w: &[&str], text: &str) -> Result<BenchCommand, String> {
         "attack" => {
             arity(a, 2, 2, "attack <name> <target>")?;
             BenchCommand::Attack {
+                who: a[0].to_owned(),
+                target: a[1].to_owned(),
+            }
+        }
+        "transport" => {
+            arity(a, 2, 2, "transport <name> <target>")?;
+            BenchCommand::Transport {
                 who: a[0].to_owned(),
                 target: a[1].to_owned(),
             }
@@ -901,6 +913,7 @@ mod tests {
             }
         );
         assert_eq!(cmd("stop shooter"), BenchCommand::Stop("shooter".into()));
+        assert_eq!(cmd("transport carrier target"), BenchCommand::Transport { who: "carrier".into(), target: "target".into() });
         assert_eq!(cmd("rclick moon"), BenchCommand::RightClick("moon".into()));
         assert_eq!(
             cmd("build rig fyard 10 0 20"),

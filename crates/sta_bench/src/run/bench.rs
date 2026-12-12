@@ -348,11 +348,14 @@ impl Bench {
                     .push(format!("! unsupported: vent/population ({})", o.name));
             }
             if let Some(t) = &o.attack {
-                attacks.push((o.name.clone(), t.clone()));
+                attacks.push(BenchCommand::Attack { who: o.name.clone(), target: t.clone() });
+            }
+            if let Some(t) = &o.transport {
+                attacks.push(BenchCommand::Transport { who: o.name.clone(), target: t.clone() });
             }
         }
-        for (who, target) in attacks {
-            self.exec(&BenchCommand::Attack { who, target });
+        for order in attacks {
+            self.exec(&order);
         }
         self.views[0] = self.sim.view();
         Ok(())
@@ -685,6 +688,12 @@ impl Bench {
                 );
                 "ok".into()
             }
+            C::Transport { who, target } => {
+                let id = self.living(who)?;
+                let t = self.living(target)?;
+                self.order(&[id], Order::Transport { units: vec![id], target: t, attack: false }, format!("transport {who} {target}"));
+                "ok".into()
+            }
             C::RightClick(n) => {
                 let t = self.living(n)?;
                 let own: Vec<EntityId> = self.selection.iter().copied().filter(|&id| self.sim.unit(id).is_some()).collect();
@@ -890,12 +899,22 @@ impl Bench {
             } => {
                 let id = self.living(name)?;
                 let owner = self.sim.unit(id).expect("living").owner;
+                // Crew is the unit's own: an amount sets it (clamped to the unit's maximum).
+                if *resource == Resource::Crew {
+                    let level = match amount {
+                        CargoAmount::Empty => 0.0,
+                        CargoAmount::Level(v) => *v,
+                        CargoAmount::Full => return Err("unsupported: cargo crew full".into()),
+                    };
+                    self.edit(Edit::UnitCrew(id, Fixed::from_f64(level)), format!("cargo {name} crew"));
+                    return Ok("ok".into());
+                }
                 let res = match resource {
                     Resource::Dilithium => 0,
                     Resource::Latinum => 1,
                     Resource::Metal => 2,
                     Resource::Biomatter => 3,
-                    _ => return Err("unsupported: cargo crew/officers".into()),
+                    _ => return Err("unsupported: cargo officers".into()),
                 };
                 let level = match amount {
                     CargoAmount::Empty => 0.0,

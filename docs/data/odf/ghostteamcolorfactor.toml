@@ -6,4 +6,7 @@ kind = "float"
 purpose = "Ghost (placement preview) object darkness of team colours"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Armada II family: an out-of-sight copy's team groups are drawn with the team colour times this factor (0 when the key is absent), under the Stock look; the Remaster look keeps the team colour. STA64 draws out-of-sight copies of neutral planets only so far; copies of owned stations and ships come with the station-copy step. No effect in Armada I, which has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

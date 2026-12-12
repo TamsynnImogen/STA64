@@ -6,6 +6,7 @@ sidebar:
   order: 5
 sources:
   - docs/HULL_CUSTOMIZATION.md
+  - crates/sta64/src/render/fog_objects.rs
   - crates/sta64/src/render/appearance/mod.rs
   - crates/sta64/src/render/appearance/factions.rs
   - crates/sta64/src/render/appearance/subsystems.rs
@@ -104,6 +105,16 @@ nothing is drawn if the box hits no hull.
 | `logoDecalNText = "registry"` | draw text from `possibleCraftRegistry` instead of an image |
 | `logoDecalNFont`, `logoDecalNColor` | an installed sprite font (a small font by default) and an RGB or RGBA byte tuple |
 | `Suffix`, `ColourKey`, `FlipU` | image controls with their legacy meaning |
+
+### Copies out of sight
+
+An object your side saw before and no longer has in sight is drawn as a still,
+dimmed copy. In the Armada II and Fleet Operations profiles the copy's team
+groups (`team*` materials) take the team colour times `ghostTeamColorFactor`
+from `light.odf` under the Stock look; without the key the factor is 0 and those
+groups go black. The Remaster look keeps the team colour.
+Armada I has no such key and keeps the team colour. STA64 draws such copies of
+neutral planets so far; copies of owned stations and ships are not drawn yet.
 
 ### Specular and emissive maps
 

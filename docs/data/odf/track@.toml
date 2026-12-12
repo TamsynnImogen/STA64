@@ -7,3 +7,6 @@ purpose = "In-game music track for the faction; index sets play order"
 
 [support]
 status = "yes"
+note = "The race's music list, read from index 0 until the first missing index (empty entries skipped). Armada I and Native: played when the race names no music file. Fleet Operations 4.0 and Roots: the race's music file for the mode, then every track. Stock Armada II and Fleet Operations 3.x never read it."
+ignored = ["A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
