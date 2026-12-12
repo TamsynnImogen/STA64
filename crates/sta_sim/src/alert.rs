@@ -426,12 +426,11 @@ impl Sim {
         }
     }
 
-    /// A human player's craft that engages a stock cloaking device at green alert goes to yellow.
+    /// A human player's craft that engages a stock cloaking device at red alert goes to yellow.
     /// Rule (stock Armada II and the Fleet Operations hooks' stock devices; read from the
-    /// executable, static): the engage branch of the device sets a human-controlled craft at the
-    /// lowest alert level to the next one. Armada I has no such step, and Roots patches it out; the
+    /// executable, static): the engage branch of the device sets a human-controlled craft at alert
+    /// 0 (red) to alert 1 (yellow); the engine's enum is 0 red, 1 yellow, 2 green. Armada I has no such step, and Roots patches it out; the
     /// Fleet Operations cloak (`cloakingdeviceimp`) is a hook class that never touches the alert.
-    /// Which of the engine's numeric levels is STA64's green is inferred, not measured.
     pub(crate) fn raise_alert_of_cloakers(&mut self, from: usize) {
         let Some(db) = self.content.clone() else { return };
         if !matches!(db.profile(), sta_content::Profile::Sta2Classic | sta_content::Profile::Fo3 | sta_content::Profile::FleetOps4) {
@@ -446,7 +445,7 @@ impl Sim {
             .collect();
         for id in ids {
             let Some(owner) = self.units.get(id).map(|u| u.owner) else { continue };
-            if owner.is_player() && !self.ai_seats.contains(&owner) && self.alerts.state(id) == AlertState::Green {
+            if owner.is_player() && !self.ai_seats.contains(&owner) && self.alerts.state(id) == AlertState::Red {
                 self.alerts.set(id, AlertState::Yellow);
             }
         }

@@ -715,10 +715,7 @@ impl crate::Sim {
         for id in built {
             let Some(unit) = self.units.get(id) else { continue };
             let owner = unit.owner;
-            let spawns_cloaked = db.unit(unit.def).and_then(|d| specials_of(&db, d).find(|s| s.0 == SpecialKind::Cloak)).is_some_and(|(_, w)| {
-                matches!(w.class.0.as_str(), "cloakingdevice" | "phasecloakdevice")
-                    && w.raw.raw("stepSize").and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v.to_bits() == 0)
-            });
+            let spawns_cloaked = db.unit(unit.def).and_then(|d| specials_of(&db, d).find(|s| s.0 == SpecialKind::Cloak)).is_some_and(|(_, w)| w.cloak_when_built);
             if spawns_cloaked {
                 self.specials.cloak_one(&db, &self.units, owner, id, Some(true));
             }

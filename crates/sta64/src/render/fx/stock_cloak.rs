@@ -10,7 +10,7 @@
 //! - **Armada I** (`Sta1Classic`): while a craft engages or disengages its opacity is one global value
 //!   shared by every transitioning craft, which ping-pongs between 0 and 1 by [`PING_STEP`] per
 //!   simulate call of a cloaking device, so it is not tied to `effectTimer` (read from the executable,
-//!   static; counting only the devices that are mid-transition is inferred). Cloaked: [`CLOAKED_ALPHA`].
+//!   static; the step runs only in a device's engage and decloak steps). Cloaked: [`CLOAKED_ALPHA`].
 //!
 //! Only what the viewer sees is drawn: an enemy's cloaked craft is not in the view at all (RND-02).
 //! The opacity is written to [`UnitFade::cloak`], the Refit look's own channel; under the Refit look

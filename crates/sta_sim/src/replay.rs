@@ -107,7 +107,7 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// Format 34 builds a replacement (weapon swap, rank promotion) with its owner's shield-capacity
 /// upgrade in the new maximum before current shields carry over as a fraction: the content digest
 /// does not record this, so earlier formats are refused, not replayed into a desync.
-/// Format 35 (#1739) raises a human craft's alert from green to yellow when it engages a stock
+/// Format 35 (#1739) raises a human craft's alert from red to yellow when it engages a stock
 /// cloaking device in Armada II and the stock devices of Fo3 and FleetOps4, and has a Roots craft
 /// built with a stock cloaking device whose `stepSize` is zero engage its cloak: neither moves the
 /// content digest, so format 34 is refused, not replayed into a desync.

@@ -378,10 +378,11 @@ fn run_voices(
         speak(st, id, line, dist_sq);
     }
     // A cloak's state change: the craft says `eventCloakEngage` when an engage is accepted and
-    // `eventCloakDisengage` when a disengage starts (read from the executable, static; a craft
-    // only: stations have no such line). Said for the local player's own craft, once per change.
+    // `eventCloakDisengage` when a disengage starts (read from the executable, static; gated on
+    // the craft flag, and stations are craft objects, so a station with the key speaks too). Said for
+    // the local player's own units, once per change.
     for (id, on) in cloaks {
-        if mine(id) && def_of(id).is_some_and(|d| !is_facility(d)) {
+        if mine(id) {
             speak(st, id, Line::Topic(if on { VoiceTopic::CloakEngage } else { VoiceTopic::CloakDisengage }), None);
         }
     }
@@ -447,6 +448,7 @@ mod tests {
         mute.movement = cruiser.movement;
         let mut base = UnitDef::new("base", "starbase");
         base.race = "federation".into();
+        base.sounds.voice.set(VoiceTopic::CloakEngage, Some("BaseCloak".into()));
         // A shared helper unit of another race, as Roots' start loadouts open with.
         let mut pod = UnitDef::new("pod", "starbase");
         pod.race = "borg".into();
@@ -773,7 +775,6 @@ mod tests {
               ], events: [
                 { at: 20, event: { CloakStarted: { id: 1, on: true, weapon: 0, ticks: 30 } } },
                 { at: 21, event: { CloakStarted: { id: 9, on: true, weapon: 0, ticks: 30 } } },
-                { at: 22, event: { CloakStarted: { id: 4, on: true, weapon: 0, ticks: 30 } } },
                 { at: 23, event: { CloakStarted: { id: 3, on: true, weapon: 0, ticks: 30 } } },
                 { at: 50, event: { CloakChanged: { id: 1, on: true } } },
                 { at: 80, event: { CloakStarted: { id: 1, on: false, weapon: 0, ticks: 30 } } },
@@ -782,9 +783,24 @@ mod tests {
             for _ in 0..60 {
                 all.extend(r.frame());
             }
-            // The enemy, the station and a craft without the key say nothing; the completion says nothing.
+            // The enemy and a craft without the key say nothing; the completion says nothing.
             assert_eq!(all, ["CruiserCloak", "CruiserUncloak"], "{profile:?}");
         }
+    }
+
+    #[test]
+    fn a_station_with_the_cloak_key_speaks_too() {
+        let mut r = rig(r#"{ units: [
+            { id: 4, def: "base", owner: 0, rails: [{ at: 0, pos: { x: 30, y: 0, z: 0 } }] },
+          ], events: [
+            { at: 20, event: { CloakStarted: { id: 4, on: true, weapon: 0, ticks: 30 } } },
+            { at: 50, event: { CloakStarted: { id: 4, on: false, weapon: 0, ticks: 30 } } },
+          ] }"#);
+        let mut all = Vec::new();
+        for _ in 0..40 {
+            all.extend(r.frame());
+        }
+        assert_eq!(all, ["BaseCloak"], "the engage line only: the station names no disengage line");
     }
 
     #[test]

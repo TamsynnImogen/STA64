@@ -66,19 +66,19 @@ fn the_view_ramps_over_the_device_timer() {
     assert_eq!(row(&sim), None);
 }
 
-fn green(sim: &mut Sim, id: EntityId) {
-    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Alert(id, AlertState::Green)));
+fn set_alert(sim: &mut Sim, id: EntityId, level: AlertState) {
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Alert(id, level)));
 }
 
 #[test]
-fn engaging_a_stock_device_raises_a_humans_green_alert_to_yellow_only_where_the_engine_does() {
+fn engaging_a_stock_device_raises_a_humans_red_alert_to_yellow_only_where_the_engine_does() {
     for profile in Profile::ALL {
         let raises = matches!(profile, Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4);
         for (odf, stock) in [("fx_cloaker_plain", true), ("fx_cloaker_phase", true), ("fx_cloaker", false)] {
             let (mut sim, c, _, _) = scene_in(profile, odf, 2000);
-            green(&mut sim, c);
+            assert_eq!(sim.alerts.state(c), AlertState::Red);
             run(&mut sim, &[cloak(1, c, true)], 1);
-            let want = if raises && stock { AlertState::Yellow } else { AlertState::Green };
+            let want = if raises && stock { AlertState::Yellow } else { AlertState::Red };
             assert_eq!(sim.alerts.state(c), want, "{profile:?} {odf}");
             // Decloaking changes nothing again.
             run(&mut sim, &[], 40);
@@ -89,32 +89,28 @@ fn engaging_a_stock_device_raises_a_humans_green_alert_to_yellow_only_where_the_
 }
 
 #[test]
-fn the_alert_step_leaves_red_and_yellow_and_an_ai_seats_craft_alone() {
+fn the_alert_step_leaves_yellow_and_green_and_an_ai_seats_craft_alone() {
+    for level in [AlertState::Yellow, AlertState::Green] {
+        let (mut sim, c, _, _) = scene_in(Profile::Sta2Classic, "fx_cloaker_plain", 2000);
+        set_alert(&mut sim, c, level);
+        run(&mut sim, &[cloak(1, c, true)], 1);
+        assert_eq!(sim.alerts.state(c), level, "{level:?} stays");
+    }
     let (mut sim, c, _, _) = scene_in(Profile::Sta2Classic, "fx_cloaker_plain", 2000);
-    run(&mut sim, &[cloak(1, c, true)], 1);
-    assert_eq!(sim.alerts.state(c), AlertState::Red, "red stays red");
-    let (mut sim, c, _, _) = scene_in(Profile::Sta2Classic, "fx_cloaker_plain", 2000);
-    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Alert(c, AlertState::Yellow)));
-    run(&mut sim, &[cloak(1, c, true)], 1);
-    assert_eq!(sim.alerts.state(c), AlertState::Yellow);
-    let (mut sim, c, _, _) = scene_in(Profile::Sta2Classic, "fx_cloaker_plain", 2000);
-    green(&mut sim, c);
     sim.ai_seats.push(PlayerId(1));
     run(&mut sim, &[cloak(1, c, true)], 1);
-    assert_eq!(sim.alerts.state(c), AlertState::Green, "an AI-controlled craft is not raised");
+    assert_eq!(sim.alerts.state(c), AlertState::Red, "an AI-controlled craft is not raised");
 }
 
-/// The fixture's stock cloakers with `stepSize = step` on the plain device.
-fn content_with_step(profile: Profile, step: Option<&str>) -> Arc<ContentDb> {
+/// The fixture's stock cloakers with the plain and phase devices' `cloak_when_built` set to `built` (the loader sets
+/// it for Roots content whose `stepSize` reads zero).
+fn content_with_step(profile: Profile, built: bool) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
     let (units, weapons) = fixture::defs();
     let (stock_units, stock_weapons) = fixture::stock_defs();
     let mut b = sta_content::ContentDb::builder().profile(profile).features(fake.features().clone());
     for mut w in fake.weapons().cloned().chain(weapons).chain(stock_weapons) {
-        if let Some(step) = step.filter(|_| w.odf == "fx_cloak_plain" || w.odf == "fx_cloak_phase") {
-            let text = format!("[WeaponClass]\nclassLabel = \"{}\"\nstepSize = {step}\n", w.class.0);
-            w.raw = Arc::new(sta_odf::resolve(&w.odf.clone(), &mut |_| Some(text.clone())).unwrap());
-        }
+        w.cloak_when_built = built && (w.odf == "fx_cloak_plain" || w.odf == "fx_cloak_phase");
         b = b.weapon(w);
     }
     for u in fake.units().cloned().chain(units).chain(stock_units) {
@@ -135,13 +131,13 @@ fn finish_build(sim: &mut Sim, odf: &str, db: &ContentDb) -> EntityId {
 #[test]
 fn roots_builds_a_craft_cloaked_when_step_size_reads_zero() {
     for profile in Profile::ALL {
-        for (step, zero) in [(Some("0"), true), (Some("0.0"), true), (Some("0.5"), false), (Some("-0.0"), false), (None, false)] {
+        for built in [true, false] {
             for odf in ["fx_cloaker_plain", "fx_cloaker_phase", "fx_cloaker"] {
-                let db = content_with_step(profile, step);
+                let db = content_with_step(profile, built);
                 let (mut sim, db) = world_with(db);
                 let id = finish_build(&mut sim, odf, &db);
-                let engages = profile == Profile::Fo4 && zero && odf != "fx_cloaker";
-                assert_eq!(sim.specials.cloak_state(id).is_some(), engages, "{profile:?} {step:?} {odf}");
+                let engages = profile == Profile::Fo4 && built && odf != "fx_cloaker";
+                assert_eq!(sim.specials.cloak_state(id).is_some(), engages, "{profile:?} {built} {odf}");
                 if engages {
                     // A normal engage: the cost is paid, the timer runs, the cloak completes.
                     assert_eq!(sim.specials.energy_of(id), Some(Fixed::from_int(550)));
@@ -158,16 +154,15 @@ fn roots_builds_a_craft_cloaked_when_step_size_reads_zero() {
 
 #[test]
 fn roots_spawn_cloak_needs_the_energy_and_leaves_alert_alone() {
-    let db = content_with_step(Profile::Fo4, Some("0"));
+    let db = content_with_step(Profile::Fo4, true);
     let (mut sim, db) = world_with(db);
     let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
-    green_then_build(&mut sim, id);
-    assert_eq!(sim.alerts.state(id), AlertState::Green, "no alert change on engage in Roots");
+    build(&mut sim, id);
+    assert_eq!(sim.alerts.state(id), AlertState::Red, "no alert change on engage in Roots");
     assert!(sim.specials.cloak_state(id).is_some());
 }
 
-fn green_then_build(sim: &mut Sim, id: EntityId) {
-    green(sim, id);
+fn build(sim: &mut Sim, id: EntityId) {
     let from = sim.events.len();
     sim.events.push(SimEvent::Spawned { id });
     sim.cloak_built_units(from);
