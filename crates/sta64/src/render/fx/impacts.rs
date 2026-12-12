@@ -49,7 +49,7 @@ use crate::app::GameSet;
 use crate::clock::AnimClock;
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
 use crate::render::units::{Cloaked, HullShare, SelectRadius, to_bevy};
-use crate::sim_link::{ContentRes, SimEntities, SimEntity, SimLink, SimMsg};
+use crate::sim_link::{ContentRes, HitShields, SimEntities, SimEntity, SimLink, SimMsg};
 
 /// Hull share under which a unit smokes lightly, and heavily.
 pub const SMOKE_LIGHT: f32 = 0.5;
@@ -287,7 +287,7 @@ pub(super) fn spawn_impacts(
     mut dying: ResMut<super::stock_hull_hits::DyingUnits>,
     points: Option<Res<super::stock_hull_hits::HullHitPoints>>,
     // One parameter: the system is at Bevy's limit of sixteen.
-    (mut logged, link): (Local<bool>, Option<Res<crate::sim_link::SimLink>>),
+    (mut logged, link, hit_shields): (Local<bool>, Option<Res<SimLink>>, Option<Res<HitShields>>),
 ) {
     let tick = clock.tick();
     let shell = refit_shield_shell(profile.as_deref(), effects.as_deref());
@@ -301,7 +301,7 @@ pub(super) fn spawn_impacts(
         link.curr().unit(id).or_else(|| link.prev().unit(id))
             .and_then(|unit| content.0.unit(unit.def)).is_some_and(|def| def.shields_as_armour)
     });
-    for SimMsg(ev) in msgs.read() {
+    for (SimMsg(ev), id) in msgs.read_with_id() {
         match ev {
             SimEvent::GroundImpact { weapon, at } => {
                 let Some(db) = content.as_ref().map(|c| &*c.0) else { continue };
@@ -370,8 +370,12 @@ pub(super) fn spawn_impacts(
                 let authored_fx = content.as_ref().and_then(|c| {
                     let db = &*c.0;
                     let gun = db.weapon(*weapon)?;
-                    let after = link.as_ref().and_then(|link| link.curr().unit(*target));
-                    let impact = gun.impact_explosion(shields_after_hit(after, *facing))?;
+                    // INTERIM: all hits in one tick share its end state. Direct
+                    // bench messages bypass the link and have only the current view.
+                    let raised = hit_shields.as_ref().and_then(|samples| samples.get(id)).unwrap_or_else(|| {
+                        HitShields::raised(link.as_ref().and_then(|link| link.curr().unit(*target)), *facing)
+                    });
+                    let impact = gun.impact_explosion(raised)?;
                     let definition = db.explosions().explosion(impact)?;
                     let spot = points.as_ref().and_then(|p| p.of(*by, *weapon, *target)).unwrap_or(at);
                     let radius = gun.impact_radius();
@@ -879,13 +883,6 @@ fn apply_quads(clock: Res<AnimClock>, mats: Option<ResMut<Assets<FxQuadMaterial>
     }
 }
 
-/// Whether the target's shields are above zero after a hit on `facing`, as the Fleet Operations hooks test it to choose
-/// the impact explosion (read from the hooks, static): the view that holds the hit; a unit gone with it has none. INTERIM:
-/// the view is the tick's end, after every hit of that tick.
-fn shields_after_hit(after: Option<&sta_sim::UnitView>, facing: u8) -> bool {
-    after.and_then(|u| u.shields.get(usize::from(facing))).is_some_and(|s| s[0] > sta_sim::Fixed::ZERO)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -909,11 +906,11 @@ mod tests {
             (Fixed::ZERO, Fixed::ONE), sta_content::MoveStats::default()).view();
         u.shields = [[Fixed::from_int(5), Fixed::from_int(50)], [Fixed::ZERO, Fixed::from_int(50)], [Fixed::from_int(5), Fixed::from_int(50)], [Fixed::ZERO, Fixed::from_int(50)]];
         // Shields left on the facing hit: the shield explosion, whatever the hit did to them.
-        assert_eq!(gun.impact_explosion(shields_after_hit(Some(&u), 0)), Some("shieldboom"));
+        assert_eq!(gun.impact_explosion(HitShields::raised(Some(&u), 0)), Some("shieldboom"));
         // Before: a hit that did shield damage took the shield explosion even when it emptied them.
-        assert_eq!(gun.impact_explosion(shields_after_hit(Some(&u), 1)), Some("hullboom"));
-        assert_eq!(gun.impact_explosion(shields_after_hit(None, 0)), Some("hullboom"), "a unit gone with the hit");
-        assert!(!shields_after_hit(Some(&u), 9));
+        assert_eq!(gun.impact_explosion(HitShields::raised(Some(&u), 1)), Some("hullboom"));
+        assert_eq!(gun.impact_explosion(HitShields::raised(None, 0)), Some("hullboom"), "a unit gone with the hit");
+        assert!(!HitShields::raised(Some(&u), 9));
     }
     use crate::app::configure_sets;
     use crate::sim_link::{ContentRes, SimLinkPlugin};

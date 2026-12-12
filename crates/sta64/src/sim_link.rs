@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use bevy::platform::cell::SyncCell;
+use bevy::ecs::message::MessageId;
 use bevy::prelude::*;
 use bevy::time::Real;
 use sta_content::ContentDb;
@@ -506,6 +507,45 @@ pub struct SimEntities(pub BTreeMap<EntityId, Entity>);
 #[derive(Message, Debug, Clone)]
 pub struct SimMsg(pub SimEvent);
 
+/// Each rendered hit needs the struck facing from the tick that emitted it.
+/// IDs distinguish repeated hits on the same target in one render frame.
+/// Keep just the answer, never a history of world views or simulation state.
+#[derive(Resource, Default)]
+pub(crate) struct HitShields(Vec<(MessageId<SimMsg>, bool)>);
+
+impl HitShields {
+    fn publish(
+        &mut self,
+        events: Vec<SimEvent>,
+        view: &WorldView,
+        messages: &mut Messages<SimMsg>,
+    ) {
+        for event in events {
+            let hit = match &event {
+                SimEvent::Hit { target, facing, .. } => Some((*target, *facing)),
+                _ => None,
+            };
+            let id = messages.write(SimMsg(event));
+            if let Some((target, facing)) = hit {
+                self.0.push((id, Self::raised(view.unit(target), facing)));
+            }
+        }
+    }
+
+    pub(crate) fn raised(unit: Option<&sta_sim::UnitView>, facing: u8) -> bool {
+        unit.and_then(|u| u.shields.get(usize::from(facing)))
+            .is_some_and(|s| s[0] > sta_sim::Fixed::ZERO)
+    }
+
+    pub(crate) fn get(&self, id: MessageId<SimMsg>) -> Option<bool> {
+        // Messages are published in ascending ID order.
+        self.0
+            .binary_search_by_key(&id, |entry| entry.0)
+            .ok()
+            .map(|index| self.0[index].1)
+    }
+}
+
 /// What kind of order input just gave; for voice acks, which play on input,
 /// not on the tick. Grouped as the original engines' order handler picks a unit voice topic
 /// (`audio::voices::topic_for_order`).
@@ -656,6 +696,7 @@ impl Plugin for SimLinkPlugin {
             .add_message::<PlayScriptSound>()
             .add_message::<StopScriptSound>()
             .add_message::<FadeScriptSound>()
+            .init_resource::<HitShields>()
             .init_resource::<AnimClock>()
             .init_resource::<CommandQueue>()
             .init_resource::<Selection>()
@@ -673,7 +714,8 @@ fn step_sim(
     mut clock: ResMut<AnimClock>,
     mut link: ResMut<SimLink>,
     mut queue: ResMut<CommandQueue>,
-    mut out: MessageWriter<SimMsg>,
+    mut out: ResMut<Messages<SimMsg>>,
+    mut hit_shields: ResMut<HitShields>,
     mut selection: ResMut<Selection>,
     mut selection_changed: MessageWriter<SelectionChanged>,
     removals: Option<Res<ScriptRemovals>>,
@@ -682,6 +724,7 @@ fn step_sim(
     for kind in queue.0.drain(..) {
         link.submit(kind);
     }
+    hit_shields.0.clear();
     let due = clock.begin_frame(time.delta_secs_f64());
     for _ in 0..due {
         // A stall (lockstep waiting for a peer) holds anim time at alpha 1.
@@ -701,7 +744,7 @@ fn step_sim(
         if remap_replaced_selection(&mut selection, &events, link.real_curr(), link.player()) {
             selection_changed.write(SelectionChanged);
         }
-        out.write_batch(events.into_iter().map(SimMsg));
+        hit_shields.publish(events, link.real_curr(), &mut out);
     }
     clock.end_frame();
 }
@@ -786,6 +829,54 @@ fn remap_replaced_selection(selection: &mut Selection, events: &[SimEvent], view
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_hits_in_one_frame_keep_their_own_ticks_shields() {
+        use sta_sim::{ContentKey, Fixed};
+        let mut unit = sta_sim::world::Entity::new(
+            sta_sim::world::EntityKind::Craft,
+            ContentKey::NONE,
+            PlayerId(1),
+            SimVec3::ZERO,
+            (Fixed::ZERO, Fixed::ONE),
+            sta_content::MoveStats::default(),
+        )
+        .view();
+        unit.id = EntityId(17);
+        unit.shields[2][0] = Fixed::from_int(7);
+        let hit = SimEvent::Hit {
+            target: unit.id,
+            by: EntityId(3),
+            weapon: ContentKey::NONE,
+            facing: 2,
+            shield: Fixed::ONE,
+            hull: Fixed::ZERO,
+            at: SimVec3::ZERO,
+        };
+        let mut view = WorldView {
+            units: vec![unit],
+            ..default()
+        };
+        let mut samples = HitShields::default();
+        let mut messages = Messages::default();
+        let mut cursor = messages.get_cursor();
+        samples.publish(vec![hit.clone()], &view, &mut messages);
+        view.tick += 1;
+        view.units[0].shields[2][0] = Fixed::ZERO;
+        samples.publish(
+            vec![SimEvent::Spawned { id: EntityId(4) }, hit.clone()],
+            &view,
+            &mut messages,
+        );
+        view.tick += 1;
+        view.units[0].shields[2][0] = Fixed::from_int(2);
+        samples.publish(vec![hit], &view, &mut messages);
+        let levels: Vec<_> = cursor
+            .read_with_id(&messages)
+            .map(|(_, id)| samples.get(id))
+            .collect();
+        assert_eq!(levels, [Some(true), None, Some(false), Some(true)]);
+    }
 
     #[test]
     fn replacement_selection_follows_chain_without_selecting_unselected_units() {
