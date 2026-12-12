@@ -503,3 +503,18 @@ fn installed_log_window_renders_on_gpu() {
         rgba.save(std::path::Path::new(&dir).join(format!("admirals-log-{profile:?}.png"))).unwrap();
     }
 }
+
+#[test]
+fn classic_player_buttons_show_the_plain_name_and_the_themed_dialog_adds_the_race() {
+    // The engine's player button shows the player name only; STA64's themed dialog and the text
+    // export name the race as well.
+    let db = fixture();
+    let before = WorldView { players: vec![seat(0, false)], ..default() };
+    let mut report = Report::new(&before, &db, "t".into(), PlayerId(0), None, None);
+    report.set_races(&[(PlayerId(0), "tholians".into())]);
+    let (_, name) = report.seats().next().unwrap();
+    assert!(!name.contains("tholians"), "{name}");
+    let (_, label) = report.labelled_seats().next().unwrap();
+    assert!(label.starts_with(name) && label.ends_with("tholians"), "{label}");
+    assert!(report.text().contains(&label));
+}

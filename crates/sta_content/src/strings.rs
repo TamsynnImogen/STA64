@@ -223,7 +223,7 @@ fn add_text(map: &mut HashMap<String, Vec<String>>, key: String, value: &str) {
 }
 
 impl LabelMap {
-    /// Only `+ key {text}` lines matter; sections and `#` comments are skipped.
+    /// `+ key {text}` lines, each under the section it sits in (`name {` ... `}`); `#` comments are skipped.
     pub fn parse(text: &str) -> LabelMap {
         let mut map = LabelMap::default();
         let mut section = String::new();

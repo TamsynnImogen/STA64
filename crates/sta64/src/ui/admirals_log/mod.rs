@@ -307,8 +307,8 @@ fn draw(mut commands: Commands, log: Res<AdmiralsLog>, theme: Res<Theme>, roots:
             });
             if dialog.tab != Tab::Score {
                 p.spawn(buttons_row()).with_children(|seats| {
-                    for (id, label) in report.seats() {
-                        button(seats, t, label, 150., Action::Seat(id), id == dialog.seat);
+                    for (id, label) in report.labelled_seats() {
+                        button(seats, t, &label, 150., Action::Seat(id), id == dialog.seat);
                     }
                 });
             }

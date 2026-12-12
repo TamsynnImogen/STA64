@@ -80,6 +80,8 @@ const TAB_LABELS: [&str; 8] = [
     "ADLOG_BATTLES_TAB", "ADLOG_SHIPS_TAB", "ADLOG_BUILD_TAB", "ADLOG_TALLY_TAB",
 ];
 const WINNER_LABEL: &str = "ADLOG_WINNER_LABEL";
+const SAVE_LABEL: &str = "ADLOG_SAVE";
+const DONE_LABEL: &str = "ADLOG_DONE";
 const TEAM_LABEL: &str = "ADLOG_TEAM_LABEL";
 
 /// Whether the selected player's button shows its highlighted art on this screen.
@@ -207,6 +209,11 @@ pub(super) fn scale(avail: Vec2, canvas: Vec2) -> f32 {
     if avail.x <= 0.0 || avail.y <= 0.0 { 1.0 } else { (avail / canvas).min_element() }
 }
 
+/// A box whose text is centred across its width.
+fn centred(r: Rect, k: f32) -> Node {
+    Node { justify_content: JustifyContent::Center, ..at(r, Vec2::ZERO, k) }
+}
+
 fn at(r: Rect, origin: Vec2, k: f32) -> Node {
     Node {
         position_type: PositionType::Absolute,
@@ -238,16 +245,16 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
         let path = if i == screen { &l.tab_art_current[i] } else { &l.tab_art[i] };
         art(f, path.as_deref(), None)
     }).collect();
-    let buttons = [(l.save_rect, &l.save_art, &l.save_art_pressed, "Save to text", Action::Export),
-        (l.done_rect, &l.done_art, &l.done_art_pressed, "Done", Action::Done)]
-        .map(|(r, n, p, label, action)| (r, art(f, n.as_deref(), None), art(f, p.as_deref(), None), label, action));
+    let buttons = [(l.save_rect, &l.save_art, &l.save_art_pressed, (SAVE_LABEL, "Save to text"), Action::Export),
+        (l.done_rect, &l.done_art, &l.done_art_pressed, (DONE_LABEL, "Close log"), Action::Done)]
+        .map(|(r, n, p, (key, own), action)| (r, art(f, n.as_deref(), None), art(f, p.as_deref(), None), f.game_text(key, own), action));
     let seats: Vec<_> = report.seats().enumerate().map(|(i, (id, name))| {
         let colour = srgb8(f.colours.owner_colour(id).unwrap_or(Color::WHITE));
         let selected = id == dialog.seat && highlights_player(dialog.tab);
         let button = art(f, if selected { &l.player_button_art_selected } else { &l.player_button_art }.as_deref(), None);
         let icon = art(f, report.race(id).and_then(|race| l.race_icon(race, selected)), Some(colour));
-        let team = format!("{}{}", f.game_text(TEAM_LABEL, "Team "), report.team(id).map_or(0, |t| u32::from(t.0) + 1));
-        let winner = report.is_winner(id).then(|| f.game_text(WINNER_LABEL, "WINNER"));
+        let team = format!("{}{}", f.game_text(TEAM_LABEL, "Group "), report.team(id).map_or(0, |t| u32::from(t.0) + 1));
+        let winner = report.is_winner(id).then(|| f.game_text(WINNER_LABEL, "Victor"));
         (i, id, button, icon, player_text(name, &team, winner.as_deref()))
     }).collect();
     let button_colour = rgb(l.button_text_colour);
@@ -278,7 +285,8 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
                 let mut node = w.spawn((at(r, Vec2::ZERO, k), UiButton, WidgetState::Normal, Action::Tab(tab)));
                 if let Some((handle, _)) = &tabs[i] { node.insert(image(handle)); }
                 node.with_children(|t| {
-                    t.spawn((Node { position_type: PositionType::Absolute, top: px(metrics.tab_text_top * k), width: percent(100), ..default() }, Pickable::IGNORE))
+                    t.spawn((Node { position_type: PositionType::Absolute, top: px(metrics.tab_text_top * k), width: percent(100),
+                        justify_content: JustifyContent::Center, ..default() }, Pickable::IGNORE))
                         .with_children(|t| { t.spawn(text(f, f.game_text(TAB_LABELS[i], tab.title()), font, button_colour, true)); });
                 });
             }
@@ -290,7 +298,7 @@ pub(super) fn draw(commands: &mut Commands, report: &Report, dialog: &Dialog, cl
                 }
                 node.with_children(|b| {
                     b.spawn((Node { width: percent(100), height: percent(100), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, Pickable::IGNORE))
-                        .with_children(|b| { b.spawn(text(f, tr(label), font, button_colour, true)); });
+                        .with_children(|b| { b.spawn(text(f, label.clone(), font, button_colour, true)); });
                 });
             }
             for (i, id, button, icon, label) in &seats {
@@ -320,14 +328,14 @@ fn screen_body(s: &mut ChildSpawnerCommands, report: &Report, dialog: &Dialog, l
     let size = LINE * k;
     if let Some(table) = l.tables.get(screen) {
         for (i, key) in TABLE_LABELS[screen].iter().enumerate() {
-            s.spawn((at(table.header(i), Vec2::ZERO, k), Pickable::IGNORE))
+            s.spawn((centred(table.header(i), k), Pickable::IGNORE))
                 .with_children(|h| { h.spawn(text(f, f.label(key), size, rgb(l.general_text_colour), true)); });
         }
         let text_of = |key: &str, fallback: &str| f.game_text(key, fallback);
         for (row, (id, cells)) in report.table(dialog.tab, &text_of).into_iter().enumerate() {
             let colour = f.colours.owner_colour(id).unwrap_or(Color::WHITE);
             for (i, cell) in cells.into_iter().enumerate() {
-                s.spawn((at(table.cell(row, i, l.between_player_space), Vec2::ZERO, k), Pickable::IGNORE))
+                s.spawn((centred(table.cell(row, i, l.between_player_space), k), Pickable::IGNORE))
                     .with_children(|c| { c.spawn(text(f, cell, size, colour, true)); });
             }
         }
