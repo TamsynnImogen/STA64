@@ -1137,6 +1137,10 @@ pub(crate) struct ObjectivesLayout {
     pub ok_image: Option<String>,
     pub ok_text: String,
     pub ok_tooltip: Option<String>,
+    /// `objectivesOkayBorderImage`: the okay button's border picture, drawn over its face and tinted by the border
+    /// colours ([`crate::ui::hud::button_border`]). INTERIM: the engine's default name for this button is not
+    /// read, so a cfg that names none draws no border.
+    pub ok_border: Option<String>,
 }
 
 impl ObjectivesLayout {
@@ -1164,6 +1168,7 @@ impl ObjectivesLayout {
             ok_image: name("objectivesOkayButtonImage"),
             ok_text: name("objectivesOkayButtonText").unwrap_or_else(|| "GUI_POP_OBJ_BUTTON".to_owned()),
             ok_tooltip: name("objectivesOkayButtonTooltip"),
+            ok_border: name("objectivesOkayBorderImage"),
         }
     }
 }
@@ -1388,8 +1393,11 @@ fn draw_panel(
                 });
             }
             if let Some(img) = &l.ok_image {
-                // The cfg's okay border image (the hover frame) is not drawn: the sprite button has no hover art.
                 e.insert(crate::ui::gui_sprites::GuiButton { names: vec![img.clone()], keep_label: true });
+            }
+            if let Some(border) = &l.ok_border {
+                let id = e.id();
+                crate::ui::hud::button_border::attach(&mut e.commands(), id, border.clone());
             }
             if let Some(tip) = &l.ok_tooltip {
                 e.insert(crate::ui::notices::Tooltip::new(tip.clone()));
@@ -2585,6 +2593,9 @@ mod tests {
         assert_eq!(l.header, stock.header, "a zero rectangle keeps the stock place");
         assert_eq!(l.title_colour, Some(Color::srgba(1.0, 0.0, 0.0, 1.0)));
         assert_eq!((l.ok_image.as_deref(), l.ok_text.as_str()), (Some("ok_spr"), "MY_OK"));
+        assert_eq!((stock.ok_border, l.ok_border), (None, None));
+        let (cfg, _) = sta_content::GuiCfg::parse("o.cfg", &format!("{text}objectivesOkayBorderImage = \"ok_frame\"\n"));
+        assert_eq!(ObjectivesLayout::from_cfg(Some(&cfg.layout_auto())).ok_border.as_deref(), Some("ok_frame"));
         assert_eq!(l.text_colour, None, "an absent colour keeps the theme's");
     }
 

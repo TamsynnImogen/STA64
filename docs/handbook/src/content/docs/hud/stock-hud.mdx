@@ -11,6 +11,10 @@ sources:
   - crates/sta64/src/ui/sprite_font.rs
   - crates/sta64/src/ui/cursor.rs
   - crates/sta64/src/ui/hud/stock/commands.rs
+  - crates/sta64/src/ui/hud/button_border.rs
+  - crates/sta64/src/ui/hud/stock/buttons.rs
+  - crates/sta64/src/ui/hud/stock/a1/control.rs
+  - crates/sta64/src/ui/pause_box.rs
   - crates/sta64/src/ui/hud/stock/orders.rs
   - crates/sta64/src/ui/hud/stock/infobar.rs
   - crates/sta64/src/ui/hud/stock/info.rs
@@ -271,6 +275,33 @@ menus hold. A ship or station with both `facility = 1` and `has_crew = 1` can
 recrew. The `transporter` flag decides whether the palette offers the
 transport command; orders that arrive otherwise (scripts) are taken without
 it. Armada I has no command ODFs and reads none of these flags.
+
+### Button borders
+
+Some buttons draw a second picture, a border, over their face and under their
+label, at the button's size. The shared button ODF that every command ODF
+includes tints it: `colorBorderDisabled` while the button is disabled, else
+`colorBorderMouseOver` while the cursor is over it (pressed too), else
+`colorBorderNormal`. A border name the sprite tables do not define draws
+nothing, so a mod adds borders by defining the picture.
+
+- **Armada II family**: each button of the button panel takes the picture its
+  layout key `<name>Border` names (`menuBorder` for `menuButtonArea`,
+  `idleBorder`, and so on), else the engine's standard border picture. The
+  pause box's unpause button takes `pauseGameUnpauseBorderImage` (else the
+  engine's own name) and the objectives display's okay button
+  `objectivesOkayBorderImage`. Command and build buttons never have a border.
+- **Armada I**: every control button has one: the standard border on command
+  buttons, the build border on build items (the research border on research
+  pods), and on a special weapon's button the border its weapon ODF's
+  `buttonBorder` names (`0` none, `1` the offensive border, `2` the defensive
+  one). The pictures are the engine's fixed names, which the install's global
+  sprite table defines and a mod's table may define too. `buttonBorder` has no
+  effect in the Armada II family.
+
+For now, a border colour key the shared button ODF leaves out (some Fleet
+Operations installs carry only the face colours) means no border in that
+state; what the original shows then is not measured yet.
 
 ### Fonts
 

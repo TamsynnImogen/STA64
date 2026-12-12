@@ -18,6 +18,9 @@
 //! Research Upgrade (later). Transport has no control-grid slot where the install's command data gives it none; it
 //! sits on the speed rail ([`super::speed`]), whose buttons the same grid carries (cells from
 //! `speed::RAIL_BASE`).
+//!
+//! Every button draws a border picture chosen by its kind ([`border`]), tinted by the shared button ODF's border
+//! colours ([`crate::ui::hud::button_border`]).
 
 use bevy::prelude::*;
 use sta_content::{ButtonSlots, SlotCommand, button_slots::SLOTS};
@@ -242,7 +245,52 @@ fn annotate(button: &mut Button, feed: &HudFeed, strings: Option<&Strings>) {
     }
 }
 
+/// Border pictures of the Armada I control buttons: fixed lookup names of the engine (read from the executable,
+/// static); the install's global sprite table defines them, a mod may too.
+const BORDER_BUILD: &str = "bb_build";
+const BORDER_RESEARCH: &str = "bb_research";
+const BORDER_WEAPON: &str = "bb_weapon";
+const BORDER_DEFENSIVE_WEAPON: &str = "bb_dweapon";
+
+/// The class label of a research pod (the engine's research pod class; read from the executable, static).
+const POD_CLASS: &str = "pod";
+
+/// The border picture of a weapon's button by its `buttonBorder`: 0 none, 1 the offensive border, 2 the defensive
+/// one; any other value none (read from the executable, static). A weapon that does not set the key (nor any ODF
+/// it includes) has none (INTERIM: the engine keeps the class's start value, inferred zero).
+fn weapon_border(weapon: &sta_content::WeaponDef) -> Option<&'static str> {
+    match weapon.raw.i64("buttonBorder") {
+        Some(1) => Some(BORDER_WEAPON),
+        Some(2) => Some(BORDER_DEFENSIVE_WEAPON),
+        _ => None,
+    }
+}
+
+/// The border picture of a control button (read from the executable, static): a build item takes the research
+/// border when it is a research pod and the build border otherwise; a special weapon's button (the speed rail, Self
+/// Destruct) its weapon's [`weapon_border`]; every command button the standard border (the engine's command table
+/// gives each command it). `None`: no border.
+pub(in crate::ui::hud) fn border(feed: &HudFeed, act: &Act) -> Option<&'static str> {
+    let db = feed.content.as_deref();
+    match act {
+        Act::Build { what, .. } => {
+            let pod = db.and_then(|db| db.unit(*what)).is_some_and(|def| def.class.0 == POD_CLASS);
+            Some(if pod { BORDER_RESEARCH } else { BORDER_BUILD })
+        }
+        Act::RailSpecial(position) | Act::Target(TargetMode::RailSpecial(position)) => speed::special_weapon(feed, *position).and_then(weapon_border),
+        Act::SelfDestruct => {
+            let db = db?;
+            let (id, slot) = *commands::self_destruct_units(feed).first()?;
+            let unit = feed.view.unit(id)?;
+            let def = db.unit(unit.def)?;
+            sta_sim::specials::specials_in_view(db, def, &feed.view, id).nth(usize::from(slot)).and_then(|(_, weapon)| weapon_border(weapon))
+        }
+        _ => Some(crate::ui::hud::button_border::STANDARD),
+    }
+}
+
 /// Spawn the grid's buttons into `parent`, one per slot rectangle the sheet has.
+#[allow(clippy::too_many_arguments)]
 pub(in crate::ui::hud) fn spawn_grid(
     commands: &mut Commands,
     parent: Entity,
@@ -251,6 +299,7 @@ pub(in crate::ui::hud) fn spawn_grid(
     buttons: &[Button],
     state: &StockState,
     hud: &HudState,
+    feed: &HudFeed,
 ) -> Vec<R> {
     let rects = cells(layout);
     let mut solid = Vec::new();
@@ -269,7 +318,7 @@ pub(in crate::ui::hud) fn spawn_grid(
         };
         let Some(rect) = rect else { continue };
         solid.push(rect);
-        super::super::spawn_button(commands, parent, theme, rect, b, &state.native, hud, None);
+        super::super::spawn_button(commands, parent, theme, rect, b, &state.native, hud, None, border(feed, &b.act));
     }
     solid
 }
