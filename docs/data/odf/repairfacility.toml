@@ -7,3 +7,5 @@ purpose = "Whether the shipyard can repair objects"
 
 [support]
 status = "yes"
+note = "On by default for the shipyard class, off for the starbase class. Which yard a ship picks: surface distance / speed plus 5 seconds per queued ship in stock Armada II, 2 in the Fleet Operations profiles (the hooks' replacement routine; the Dominion War call site is not confirmed). Stock Armada II takes only the ship's own yards; Armada I a confirmed ally's too; the FO profiles a confirmed ally's yard opened by alliedRepairUpgrade."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

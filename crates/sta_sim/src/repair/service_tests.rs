@@ -306,3 +306,44 @@ fn every_fo_hook_admits_an_allys_upgraded_yard() {
         assert_eq!(order(&mut w), profile.has_fo_hook().then_some(w.yard), "{profile:?}");
     }
 }
+
+#[test]
+fn stock_armada_two_repairs_only_at_the_ships_own_yards() {
+    use sta_content::Profile;
+    for (profile, team_mate_yard) in [(Some(Profile::Sta2Classic), false), (None, true)] {
+        let db = db_on(profile, |_| {});
+        let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(1), race: "fx".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 5, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&db), players: vec![seat(1), seat(2)], options: GameOptions::default() });
+        let yard = sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), v(0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let ship = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, 600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let mut w = W { sim, yard, ship };
+        w.damage(ship);
+        let c = Command { player: PlayerId(2), seq: 9, kind: CommandKind::Order(Order::Repair { units: vec![ship], yard: None }) };
+        w.sim.step(&[c]);
+        assert_eq!(w.sim.repairs().yard_of(ship), team_mate_yard.then_some(yard), "{profile:?}");
+    }
+}
+
+#[test]
+fn the_fleet_operations_hooks_weigh_a_yards_queue_two_seconds_a_ship() {
+    use sta_content::Profile;
+    // The far yard is 3.5 s further away; the near one has one ship queued. Stock adds 5 s for it
+    // and sends the ship to the far yard, the FO hooks add 2 s and keep it near.
+    for (profile, near) in [(Profile::Sta2Classic, false), (Profile::Fo3, true), (Profile::FleetOps4, true), (Profile::Fo4, true)] {
+        let db = db_on(Some(profile), |_| {});
+        let mut w = world(Arc::clone(&db), 600);
+        let first = w.ship;
+        let speed = w.sim.unit(first).unwrap().stats.max_speed;
+        let far_z = Fixed::from_int(-1200) - Fixed::from_f64(3.5) * speed;
+        let far = w.sim.spawn_def(db.key("fx_yard").unwrap(), PlayerId(1), Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: far_z }, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let second = w.sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(0, -600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        // `second` sits 600 from the near yard and 600 + 3.5 s of travel short of the far one.
+        w.damage(first);
+        w.damage(second);
+        let near_yard = w.yard;
+        w.order(vec![first], Some(near_yard));
+        assert_eq!(w.sim.repairs().yard_of(first), Some(near_yard), "{profile:?}");
+        w.order(vec![second], None);
+        assert_eq!(w.sim.repairs().yard_of(second), Some(if near { near_yard } else { far }), "{profile:?}");
+    }
+}

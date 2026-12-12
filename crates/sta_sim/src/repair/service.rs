@@ -6,13 +6,17 @@
 //! measured on a running game):
 //!
 //! - *Yards (D, S).* A finished, live station whose ODF says
-//!   `repairFacility = 1`, owned by the ship's owner or a team mate (ours: the
-//!   original's ally rule is not read).
+//!   `repairFacility = 1`, owned by: the ship's owner in Sta2Classic (stock
+//!   takes its own team object's yards only, S); the owner or a confirmed ally
+//!   in Armada I; the owner or a confirmed ally's yard opened by its
+//!   `alliedRepairUpgrade` in the FO profiles (H); the owner or a team mate in
+//!   Native (ours).
 //! - *Ships (D).* A live craft that can move, owned by the ordering player
 //!   (any for scripts), whose ODF does not say `canShipyardRepair = 0`, and
 //!   that needs repair (below).
 //! - *Which yard (S).* The order's yard when it is eligible, else the lowest
-//!   `surface distance / speed + 5 x queue length` (`super::select_a2_yard`).
+//!   `surface distance / speed + 5 x queue length` (`super::select_repair_yard`);
+//!   the FO hooks' replacement weighs the queue 2 (H; Armada I takes the nearest).
 //! - *Needs repair (S).* Hull below maximum, shields below maximum, a damaged
 //!   system, or at least 0.1 crew missing that the team pool can give.
 //! - *Roots* (Fo4 profile): both reaches are [`ROOTS_EXTRA_REACH`] larger (changelog, not
@@ -41,7 +45,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
-use super::{RepairTimeFactors, YardCandidate, a2_modified_system_time, select_a2_yard};
+use super::{FLEET_OPS_QUEUE_WEIGHT, RepairTimeFactors, STOCK_QUEUE_WEIGHT, YardCandidate, a2_modified_system_time, select_repair_yard};
 use super::dock::{DockFrame, DockMotion};
 use crate::Sim;
 use crate::view::UnitFlags;
@@ -334,6 +338,9 @@ impl Sim {
                 sta_content::Profile::Sta1Classic => diplomacy.confirmed_ally(owner, y.owner),
                 profile if profile.has_fo_hook() => y.owner == owner || diplomacy.confirmed_ally(owner, y.owner)
                     && self.fleet_ops4.ally_yards.contains(&yard),
+                // Stock Armada II takes the ship's own team object's yards only (read from the
+                // executable, static); a team-game ally's yard is not one.
+                sta_content::Profile::Sta2Classic => y.owner == owner,
                 _ => self.repair_team(y.owner, owner),
             };
             y.kind == EntityKind::Station
@@ -419,7 +426,8 @@ impl Sim {
                     if db.profile() == sta_content::Profile::Sta1Classic {
                         candidates.into_iter().min_by_key(|candidate| (candidate.surface_distance, candidate.id)).map(|candidate| candidate.id)
                     } else {
-                        select_a2_yard(&candidates, speed)
+                        let weight = if db.profile().has_fo_hook() { FLEET_OPS_QUEUE_WEIGHT } else { STOCK_QUEUE_WEIGHT };
+                        select_repair_yard(&candidates, speed, weight)
                     }
                 }
             };
