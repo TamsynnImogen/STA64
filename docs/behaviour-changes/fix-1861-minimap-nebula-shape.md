@@ -1,4 +1,4 @@
-# PR #0: Minimap nebula patches are rounded squares
+# PR #1875: Minimap nebula patches are rounded squares
 
 Evidence grade: measured (bench), stock Armada II; the exact corner radius and edge width are INTERIM.
 
