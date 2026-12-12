@@ -14,18 +14,18 @@
 //!   a random part of the span to `maxTime` (a fraction at the start, whole seconds on later draws).
 //! - A step moves each panel by its speed cut to whole pixels, with no scaling by the step's length.
 //!   A panel that then overlaps another undoes the step and reverses its speed on the axis it entered
-//!   by most recently (the smaller overlap per pixel of speed; both axes when equal, the other axis
-//!   when one speed is zero). A panel past a window edge is put back inside and reverses on that axis.
+//!   by most recently (the smaller whole-number quotient of overlap depth by whole-pixel speed; both
+//!   axes when the quotients are equal, the other axis when one speed is zero). A panel past a window edge is put back inside and reverses on that axis.
 //! - From `startReturnTime` seconds before the end, each panel glides back in a straight line at the
 //!   speed that brings it home when the effect ends.
 //!
 //! The random draws come from a client generator, not the simulation's, so nothing here touches
-//! determinism. INTERIM (STA64's own choices, each with a line in the PR's TODO file): a step is one
-//! simulation tick (whether the original steps per tick or per frame is a bench question, #1772);
-//! the panels are the GUI cfg's visible `<name>PanelArea` panels (the info panel at the size it had
+//! determinism. A step is one simulation tick, in whole pixels of the HUD's layout space (the units
+//! its panels are placed in, not window pixels), and nothing moves while the game is paused
+//! (measured on the original, #1772). INTERIM (STA64's own choices, each with a line in the PR's
+//! TODO file): the panels are the GUI cfg's visible `<name>PanelArea` panels (the info panel at the size it had
 //! when the scramble started), the command palette and the minimap (which of its interfaces the
-//! original counts as movable is not traced); panels move in window pixels and snap home when the
-//! effect ends. Armada I keeps its own rule (the control grid's buttons trade places,
+//! original counts as movable is not traced); panels snap home when the effect ends. Armada I keeps its own rule (the control grid's buttons trade places,
 //! [`crate::ui::hud::model::scramble_buttons`]) until its consumer is traced.
 
 use std::collections::HashMap;
@@ -201,14 +201,15 @@ impl Drift {
             } else if v.y == 0.0 {
                 panel.velocity.x = -v.x;
             } else {
-                // Depth of the overlap on each axis, measured against the direction of travel, per
-                // pixel of step: the smaller one is the axis the panel crossed into the other last.
+                // Depth of the overlap on each axis, measured against the direction of travel, divided
+                // by the whole-pixel step as whole numbers (the original divides integers): the smaller
+                // quotient is the axis the panel crossed into the other last.
                 let depth_x = if v.x > 0.0 { at.right - other.left } else { other.right - at.left };
                 let depth_y = if v.y > 0.0 { at.bottom - other.top } else { other.bottom - at.top };
                 // A speed under one whole pixel (an odd movementSpeed) divides by one: STA64's guard;
                 // the original divides by zero there (read from the executable, static).
-                let per_x = depth_x as f32 / sx.abs().max(1) as f32;
-                let per_y = depth_y as f32 / sy.abs().max(1) as f32;
+                let per_x = depth_x / sx.abs().max(1);
+                let per_y = depth_y / sy.abs().max(1);
                 if per_x == per_y {
                     panel.velocity = -v;
                 } else if per_x < per_y {
@@ -264,6 +265,40 @@ impl Drift {
 pub(in crate::ui::hud) struct DriftState {
     run: Option<Run>,
     applied: HashMap<Entity, Vec2>,
+    solid: SolidMemo,
+}
+
+/// The pointer-solid rectangles as the HUD built them and as this module last shifted them, so a
+/// frame in which the HUD did not rebuild them is shifted from the built ones again, not twice.
+#[derive(Default, Debug)]
+pub(super) struct SolidMemo {
+    built: Vec<R>,
+    shifted: Vec<R>,
+}
+
+impl SolidMemo {
+    /// Moves each rectangle inside a panel's home by that panel's offset.
+    pub fn shift(&mut self, solid: &mut Vec<R>, homes: &[R], offsets: &[Vec2]) {
+        if *solid != self.shifted {
+            self.built.clone_from(solid);
+        }
+        solid.clone_from(&self.built);
+        for r in solid.iter_mut() {
+            if let Some(i) = home_of(homes, *r) {
+                r.x += offsets[i].x;
+                r.y += offsets[i].y;
+            }
+        }
+        self.shifted.clone_from(solid);
+    }
+
+    /// Puts back the built rectangles when they still carry a shift.
+    pub fn restore(&mut self, solid: &mut Vec<R>) {
+        if !self.shifted.is_empty() && *solid == self.shifted {
+            solid.clone_from(&self.built);
+        }
+        *self = Self::default();
+    }
 }
 
 struct Run {
@@ -361,6 +396,10 @@ pub(in crate::ui::hud) fn update(
     let (Some(layout), Some((until, weapon))) = (stock.layout.as_ref(), scramble) else {
         // INTERIM: the panels snap home when the effect ends (the original's clean-up is not decoded).
         state.run = None;
+        if !state.solid.shifted.is_empty() {
+            let state = &mut *state;
+            state.solid.restore(&mut stock.solid);
+        }
         clear(&mut state, &mut transforms);
         return;
     };
@@ -374,8 +413,7 @@ pub(in crate::ui::hud) fn update(
     }
     let screen = IVec2::new(layout.screen.x.round() as i32, layout.screen.y.round() as i32);
     let run = state.run.as_mut().expect("started above");
-    // INTERIM: one step per simulation tick, in window pixels (per tick or per frame is a bench
-    // question, #1772).
+    // One step per simulation tick, in the HUD's layout units, none while paused (measured, #1772).
     let dt = 1.0 / TICK_HZ as f32;
     // A long hitch steps at most two seconds' worth.
     let steps = tick.saturating_sub(run.last_tick).min(2 * u64::from(TICK_HZ));
@@ -389,12 +427,7 @@ pub(in crate::ui::hud) fn update(
     let homes = run.homes.clone();
 
     // Pointer-solid rectangles move with their panels.
-    for r in &mut stock.solid {
-        if let Some(i) = home_of(&homes, *r) {
-            r.x += offsets[i].x;
-            r.y += offsets[i].y;
-        }
-    }
+    state.solid.shift(&mut stock.solid, &homes, &offsets);
 
     // Walk the HUD's nodes from the stock body and the minimap root down; the first node that lies
     // inside a panel's home carries that panel's offset (its children follow it).

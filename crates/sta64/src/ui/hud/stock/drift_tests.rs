@@ -4,7 +4,7 @@ use super::*;
 const SCREEN: IVec2 = IVec2::new(1000, 800);
 
 fn params(speed: i32) -> Params {
-    Params { speed, min_time: 2.0, max_time: 5.0, return_time: 2.0 }
+    Params { speed, min_time: 1.0, max_time: 4.0, return_time: 1.5 }
 }
 
 fn px(left: i32, top: i32, w: i32, h: i32) -> Px {
@@ -21,7 +21,7 @@ fn start_draws_whole_speeds_with_the_upward_vertical_quirk() {
         for p in &drift.panels {
             xs.push(p.velocity.x);
             ys.push(p.velocity.y);
-            assert!((2.0..5.0).contains(&p.timer), "{}", p.timer);
+            assert!((1.0..4.0).contains(&p.timer), "{}", p.timer);
             assert_eq!(p.at, p.home);
         }
     }
@@ -42,7 +42,7 @@ fn later_draws_are_symmetric_and_last_whole_seconds() {
         drift.step(1.0 / 30.0, 100.0, SCREEN);
         let p = &drift.panels[0];
         // minTime plus 0, 1 or 2 whole seconds (the span to maxTime is 3).
-        assert!([2.0, 3.0, 4.0].contains(&p.timer), "{}", p.timer);
+        assert!([1.0, 2.0, 3.0].contains(&p.timer), "{}", p.timer);
         assert!((-5.0..=5.0).contains(&p.velocity.y), "{:?}", p.velocity);
         ups_and_downs.0 |= p.velocity.y < 0.0;
         ups_and_downs.1 |= p.velocity.y > 0.0;
@@ -129,13 +129,13 @@ fn panels_glide_home_over_the_last_seconds() {
     let mut drift = Drift::start(params(10), &[px(400, 300, 50, 50)], ClientRng::new(9));
     drift.panels[0].at = px(460, 270, 50, 50);
     let dt = 1.0 / 30.0;
-    // Under 2 s before the end (the return time): no drift, a straight glide home.
-    let mut remaining = 2.0 - dt;
+    // Under 1.5 s before the end (the return time): no drift, a straight glide home.
+    let mut remaining = 1.5 - dt;
     let mut halfway = None;
     while remaining > 0.0 {
         drift.step(dt, remaining, SCREEN);
         remaining -= dt;
-        if halfway.is_none() && remaining <= 1.0 {
+        if halfway.is_none() && remaining <= 0.75 {
             halfway = Some(drift.panels[0].offset());
         }
     }
@@ -183,4 +183,40 @@ fn only_the_hit_players_client_scrambles_and_not_on_the_armada_i_hud() {
     feed.view = std::sync::Arc::new(view);
     assert_eq!(local_scramble(&feed, false), Some((60, weapon)));
     assert_eq!(local_scramble(&feed, true), None);
+}
+
+#[test]
+fn the_overlap_axis_compares_whole_number_quotients() {
+    // Depths 5 and 3 over steps 6 and 4: quotients 0 and 0 as whole numbers, so both axes reverse
+    // (as fractions, 0.83 and 0.75, only y would).
+    let mut drift = Drift::start(params(12), &[px(100, 100, 50, 50), px(151, 151, 50, 50)], ClientRng::new(5));
+    for p in &mut drift.panels {
+        p.timer = 10.0;
+        p.velocity = Vec2::ZERO;
+    }
+    drift.panels[0].velocity = Vec2::new(6.0, 4.0);
+    drift.step(1.0 / 30.0, 100.0, SCREEN);
+    assert_eq!(drift.panels[0].velocity, Vec2::new(-6.0, -4.0));
+    assert_eq!(drift.panels[0].at, drift.panels[0].home);
+}
+
+#[test]
+fn pointer_rectangles_shift_once_whether_or_not_the_hud_rebuilt_them() {
+    let homes = [R::new(0.0, 0.0, 100.0, 100.0)];
+    let offsets = [Vec2::new(7.0, -3.0)];
+    let built = vec![R::new(10.0, 10.0, 20.0, 20.0), R::new(300.0, 300.0, 10.0, 10.0)];
+    let shifted = vec![R::new(17.0, 7.0, 20.0, 20.0), R::new(300.0, 300.0, 10.0, 10.0)];
+    let mut memo = SolidMemo::default();
+    let mut solid = built.clone();
+    memo.shift(&mut solid, &homes, &offsets);
+    assert_eq!(solid, shifted);
+    // A frame in which the HUD did not rebuild them: still one shift.
+    memo.shift(&mut solid, &homes, &offsets);
+    assert_eq!(solid, shifted);
+    // Rebuilt: shifted from the new rectangles.
+    solid.clone_from(&built);
+    memo.shift(&mut solid, &homes, &offsets);
+    assert_eq!(solid, shifted);
+    memo.restore(&mut solid);
+    assert_eq!(solid, built);
 }
