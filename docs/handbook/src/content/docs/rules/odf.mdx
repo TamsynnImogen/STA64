@@ -301,8 +301,9 @@ startReturnTime = 1.5
 
 Each profile reads the freighter and economy keys its original game reads:
 
-- **Hold.** Armada I reads `maxScrap` (the engine's default when absent) and
-  never `maxDilithium`; the Armada II family reads `maxDilithium` and the
+- **Hold.** Armada I reads `maxScrap` and ignores `maxDilithium`. Omit
+  `maxScrap` to use the engine default. Set it to zero for an empty hold
+  that cannot take a mining order. The Armada II family reads `maxDilithium` and the
   per-resource `max<Resource>` keys and has no `maxScrap`. In the Armada II
   family a hold of `0`, or no key at all (after `#include`), means the
   freighter cannot carry that resource: it is not offered the node and a

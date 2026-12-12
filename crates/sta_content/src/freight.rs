@@ -27,6 +27,11 @@ pub(crate) fn read_unit(d: &mut UnitDef, odf: &Odf, r: &mut Reader, profile: Pro
     if profile == Profile::Sta1Classic && d.mines() {
         // Armada I's freighter hold is `maxScrap`; it has no `maxdilithium` key.
         d.max_dilithium = Fixed::from_f64(r.num("maxScrap").unwrap_or(A1_HOLD).max(0.0));
+        // A zero scalar alone asks the simulation for its generic fallback.
+        // An explicitly empty hold must also reject resource orders (#1731).
+        if d.max_dilithium == Fixed::ZERO {
+            d.holds = Some([Fixed::ZERO; SLOTS]);
+        }
     }
     if profile.is_armada2() && d.class.0 == "freighter" {
         let units = "explosionUnitsPerLatinum";
