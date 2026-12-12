@@ -19,7 +19,7 @@
 //!   `1/d^2` where the other one normalises it: bug-compatible); one of model 0 takes no light.
 //! - The light is used only while its reach (a sphere of radius start + range) is in view.
 //!
-//! STA64's own choices (interim): the original steps the phase once per game cycle, which in a
+//! STA64's own choices (INTERIM, see the TODO file): the original steps the phase once per game cycle, which in a
 //! single-player game is once per drawn frame; STA64 steps it [`CYCLES_PER_SECOND`] times per second of
 //! game time, so the pulse does not run faster on a faster screen (the original's rate on a given
 //! machine is not measured). The shader lights each pixel where the engine lit each vertex. At most
@@ -54,11 +54,11 @@ pub const DEFAULT_STEP_RANGE: f32 = 0.619;
 pub const K_BASE: f32 = 1.282;
 /// The spread of `K` above [`K_BASE`] (read from the executable, static).
 pub const K_SPREAD: f32 = 0.015;
-/// Game cycles per second of game time at which STA64 steps the phase (interim, see the module).
+/// Game cycles per second of game time at which STA64 steps the phase. INTERIM: not measured, see the module.
 pub const CYCLES_PER_SECOND: f64 = 60.0;
 /// Most cycles one frame catches up; a longer stall is dropped (STA64's).
 const MAX_CYCLES_PER_FRAME: i64 = 30;
-/// Nebula lights the hull shader takes at once (STA64's limit, see the module).
+/// Nebula lights the hull shader takes at once (STA64's limit, INTERIM, see the module).
 pub const MAX_LIGHTS: usize = 8;
 
 /// One nebula's light: its keys and its phase.

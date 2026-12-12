@@ -180,8 +180,6 @@ fn add_emissive(c: vec3<f32>, em: vec3<f32>) -> vec3<f32> {
     return from_srgb(clamp(to_srgb(c) + to_srgb(em), vec3<f32>(0.0), vec3<f32>(1.0)));
 }
 
-// Stock: the original engine's fixed-function lighting from the SOD material, per light
-// diffuse colour times N.L, specular added after the texture, the lit colour clipped at 1.
 // One nebula's point light on a Stock surface (render/stock/nebula_light.rs, `reaches`): N.L, full up to
 // the falloff start, then linear to nothing over the falloff range; lighting model 1 divides it by the
 // distance once more (the engine's routine for that model, bug-compatible); model 0 takes none.
@@ -203,6 +201,8 @@ fn nebula_light(n: vec3<f32>, wp: vec3<f32>, j: i32) -> vec3<f32> {
     return k.mdif.rgb * k.ncol[j].rgb * f;
 }
 
+// Stock: the original engine's fixed-function lighting from the SOD material, per light
+// diffuse colour times N.L, specular added after the texture, the lit colour clipped at 1.
 fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec3<f32>) -> vec4<f32> {
     let v = normalize(view.world_position - wp);
     // mamb.a 2 (Armada I): the vertex starts from scene ambient + material ambient; else their product.
