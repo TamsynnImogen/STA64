@@ -4,3 +4,9 @@ key = "buttonTextColor"
 engine = "A2"
 kind = "rgb"
 purpose = "Text color for log buttons"
+
+[support]
+status = "yes"
+note = "Text colour of the tab, save, done and player buttons; absent: black. Classic looks only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

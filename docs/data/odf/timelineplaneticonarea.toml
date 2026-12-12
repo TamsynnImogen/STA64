@@ -4,3 +4,9 @@ key = "timeLinePlanetIconArea"
 engine = "A2"
 kind = "rect"
 purpose = "Timeline tab: area of the planet icon"
+
+[support]
+status = "no"
+note = "Read by the Armada II family's log (Timeline screen); not drawn yet (LOG-C)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

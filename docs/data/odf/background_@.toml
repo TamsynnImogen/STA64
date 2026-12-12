@@ -4,3 +4,9 @@ key = "background_#"
 engine = "A2"
 kind = "string"
 purpose = "Frame bitmap behind log screen number N"
+
+[support]
+status = "yes"
+note = "Frame art of each of the eight screens, at the screen's corner, at its own size. Classic looks only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

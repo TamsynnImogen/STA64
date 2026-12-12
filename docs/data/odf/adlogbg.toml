@@ -4,3 +4,9 @@ key = "adLogBG"
 engine = "A2"
 kind = "string"
 purpose = "Background bitmap of the Admiral's Log window"
+
+[support]
+status = "yes"
+note = "The log window's background, drawn at its own size from the window's corner; absent: the engine's default path. Classic looks only (Native keeps the themed dialog)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

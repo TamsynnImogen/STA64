@@ -4,3 +4,9 @@ key = "doneButtonRect"
 engine = "A2"
 kind = "rect"
 purpose = "Position and size of the Done button"
+
+[support]
+status = "yes"
+note = "Done button. Classic looks only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

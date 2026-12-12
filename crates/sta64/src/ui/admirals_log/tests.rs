@@ -82,6 +82,10 @@ fn app() -> App {
 }
 
 fn app_for(profile: Profile) -> App {
+    app_with(profile, |_| {})
+}
+
+fn app_with(profile: Profile, prepare: impl FnOnce(&mut App)) -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, StatesPlugin, crate::ui::theme::ThemePlugin));
     app.init_state::<AppState>().init_resource::<ButtonInput<KeyCode>>();
@@ -98,6 +102,7 @@ fn app_for(profile: Profile) -> App {
     app.insert_resource(ContentRes(db))
         .insert_resource(SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0)).with_replay(Replay::new(&setup)))
         .add_plugins((crate::ui::ingame_menu::InGameMenuPlugin, AdmiralsLogPlugin));
+    prepare(&mut app);
     app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::InGame);
     app.update();
     app
@@ -233,11 +238,11 @@ fn winners_are_the_local_team_on_a_victory_and_the_standing_rival_on_a_defeat() 
     let before = WorldView { players: vec![seat(0, false), seat(1, true), seat(2, false)], ..default() };
     let mut report = Report::new(&before, &db, "t".into(), PlayerId(0), None, None);
     report.mark_winners(Some(true));
-    assert!(report.winner(PlayerId(0)) && !report.winner(PlayerId(1)) && !report.winner(PlayerId(2)));
+    assert!(report.is_winner(PlayerId(0)) && !report.is_winner(PlayerId(1)) && !report.is_winner(PlayerId(2)));
     report.mark_winners(Some(false));
-    assert!(!report.winner(PlayerId(0)) && !report.winner(PlayerId(1)) && report.winner(PlayerId(2)));
+    assert!(!report.is_winner(PlayerId(0)) && !report.is_winner(PlayerId(1)) && report.is_winner(PlayerId(2)));
     report.mark_winners(None);
-    assert!(!report.winner(PlayerId(0)) && !report.winner(PlayerId(2)));
+    assert!(!report.is_winner(PlayerId(0)) && !report.is_winner(PlayerId(2)));
 }
 
 #[test]
@@ -290,4 +295,226 @@ fn races_given_without_a_replay_select_the_biomatter_path() {
     report.build(&mut BTreeMap::new());
     assert_eq!(report.rows(Tab::Economy, PlayerId(0))[0].1, "-");
     assert_ne!(report.rows(Tab::Economy, PlayerId(1))[0].1, "-");
+}
+
+// Classic looks (LOG-A). Every number and name below is invented.
+
+const LAYOUT: &str = "tabRect1 = 100 10 40 20\nbetweenTabSpace = 5\nplayerButtonRect1 = 10 50 80 30\n\
+interPlayerHeight = 4\ndialogWinRect = 100 40 300 200\nbetweenPlayerSpace = 3\n\
+gamePtsHeaderRect = 0 0 50 10\nsaveButtonRect = 200 260 40 10\ndoneButtonRect = 250 260 40 10\n";
+
+/// A mount whose only file is the invented layout, under a folder name of its own.
+fn layout_mount() -> crate::viewer::Mounted {
+    let dir = std::env::temp_dir().join(format!("sta64_adlog_{}_{:?}", std::process::id(), std::thread::current().id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let file = dir.join("Data/odf/made_up/AdmiralsLog.odf");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, LAYOUT).unwrap();
+    crate::viewer::Mounted(sta_vfs::Vfs::mount_install(&dir, None).unwrap())
+}
+
+fn open_with_look(profile: Profile, look: UiProfile) -> App {
+    let mut app = app_with(profile, |app| {
+        app.insert_resource(layout_mount()).insert_resource(look);
+    });
+    app.world_mut().resource_mut::<AdmiralsLog>().open(OpenLog::Current);
+    app.update();
+    app
+}
+
+fn node_of(app: &mut App, want: impl Fn(&Action) -> bool) -> Node {
+    let mut q = app.world_mut().query::<(&Action, &Node)>();
+    q.iter(app.world()).find(|(a, _)| want(a)).map(|(_, n)| n.clone()).expect("button drawn")
+}
+
+#[test]
+fn the_classic_looks_place_tabs_and_player_buttons_from_the_layout() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut app = open_with_look(profile, UiProfile::Armada2);
+        // No window: one canvas pixel per logical pixel.
+        let tab = node_of(&mut app, |a| matches!(a, Action::Tab(Tab::Economy)));
+        assert_eq!((tab.position_type, tab.left, tab.top, tab.width), (PositionType::Absolute, px(100 + 2 * 45), px(10), px(40)), "{profile:?}");
+        let second = node_of(&mut app, |a| matches!(a, Action::Seat(PlayerId(1))));
+        assert_eq!((second.left, second.top, second.height), (px(10), px(50 + 34), px(30)), "{profile:?}");
+        let done = node_of(&mut app, |a| matches!(a, Action::Done));
+        assert_eq!((done.left, done.top), (px(250), px(260)), "{profile:?}");
+    }
+}
+
+#[test]
+fn native_and_the_remaster_look_keep_the_themed_dialog() {
+    let mut app = open_with_look(Profile::Sta2Classic, UiProfile::Lcars);
+    let tab = node_of(&mut app, |a| matches!(a, Action::Tab(Tab::Economy)));
+    assert_ne!(tab.position_type, PositionType::Absolute);
+    // A profile without a log reads no layout at all.
+    let app = app_with(Profile::Native, |app| { app.insert_resource(layout_mount()); });
+    assert!(app.world().resource::<AdmiralsLog>().classic.is_none());
+}
+
+#[test]
+fn the_selected_player_is_highlighted_only_on_the_individual_screens() {
+    let lit: Vec<_> = Tab::ALL.into_iter().filter(|&t| stock::highlights_player(t)).collect();
+    assert_eq!(lit, [Tab::Battles, Tab::Ships, Tab::Build, Tab::Tally]);
+}
+
+#[test]
+fn a_player_button_cuts_the_name_and_adds_the_winner_label() {
+    assert_eq!(stock::player_text("Commodore Quillon-Vex", "Side 2", None), "Commodore Quill\nSide 2");
+    assert_eq!(stock::player_text("Ada", "Side 1", Some("CHAMPION")), "Ada\nSide 1 CHAMPION");
+}
+
+#[test]
+fn fleet_operations_hooks_try_the_png_first() {
+    assert_eq!(stock::candidates("art/one.bmp", true), ["art/one.png", "art/one.bmp"]);
+    assert_eq!(stock::candidates("art/one.bmp", false), ["art/one.bmp"]);
+    assert_eq!(stock::candidates("art/one.png", true), ["art/one.png"]);
+}
+
+#[test]
+fn the_race_icon_is_masked_by_the_player_colour() {
+    let mut icon = sta_assets::Rgba { width: 1, height: 1, pixels: vec![0b1111_0000, 0b1010_1010, 255, 255], has_alpha: false };
+    stock::mask(&mut icon, [0b1100_1100, 0, 0b0000_1111]);
+    assert_eq!(icon.pixels, [0b1100_0000, 0, 0b0000_1111, 255]);
+}
+
+#[test]
+fn roots_draws_on_its_larger_canvas_with_its_own_button_constants() {
+    assert_eq!(stock::canvas(Profile::Fo4), Vec2::new(1200.0, 900.0));
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        assert_eq!(stock::canvas(profile), Vec2::new(800.0, 600.0));
+        assert_eq!(stock::Metrics::of(profile), stock::Metrics::of(Profile::Sta2Classic));
+    }
+    let (roots, stock) = (stock::Metrics::of(Profile::Fo4), stock::Metrics::of(Profile::Sta2Classic));
+    assert!(roots.icon != stock.icon && roots.tab_text_top != stock.tab_text_top && roots.font_height != stock.font_height);
+    // The canvas fits the window without stretching.
+    assert_eq!(stock::scale(Vec2::new(1600.0, 900.0), Vec2::new(800.0, 600.0)), 1.5);
+}
+
+#[test]
+fn the_table_screens_have_the_engine_column_counts() {
+    let db = fixture();
+    let before = WorldView { players: vec![seat(0, false), seat(1, false)], ..default() };
+    let mut report = Report::new(&before, &db, "t".into(), PlayerId(0), None, None);
+    report.build(&mut BTreeMap::new());
+    let text = |_: &str, fallback: &str| fallback.to_owned();
+    for (tab, columns) in [(Tab::Score, 5), (Tab::Military, 4), (Tab::Economy, 6)] {
+        let rows = report.table(tab, &text);
+        assert_eq!(rows.len(), 2, "one row per seat");
+        assert!(rows.iter().all(|(_, cells)| cells.len() == columns), "{}", tab.title());
+    }
+    assert!(report.table(Tab::Ships, &text).is_empty());
+    report.set_races(&[(PlayerId(1), "species8472".into())]);
+    let economy = report.table(Tab::Economy, &text);
+    assert_eq!(economy[1].1.iter().filter(|c| *c == "-").count(), 4, "the biomatter race's other cells are dashes");
+}
+
+#[derive(Resource)]
+struct CaptureCamera(Entity);
+
+fn aim_log(mut commands: Commands, camera: Res<CaptureCamera>, roots: Query<Entity, (With<LogRoot>, Without<bevy::ui::UiTargetCamera>)>) {
+    for root in &roots { commands.entity(root).insert(bevy::ui::UiTargetCamera(camera.0)); }
+}
+
+/// Install-gated, windowless GPU frame of the classic log window: `STA64_GPU_TESTS=1` and
+/// `STA64_TEST_A2_STOCK_INSTALL=<install>` (read at run time); `STA64_LOG_CAPTURE_DIR` keeps the
+/// frame locally (install art: never commit it).
+#[test]
+fn installed_log_window_renders_on_gpu() {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::camera::RenderTarget;
+    use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
+    use std::sync::Mutex;
+    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("SKIP: set STA64_GPU_TESTS=1 STA64_TEST_A2_STOCK_INSTALL=<install>");
+        return;
+    }
+    let Some(root) = std::env::var_os("STA64_TEST_A2_STOCK_INSTALL") else {
+        eprintln!("SKIP: set STA64_TEST_A2_STOCK_INSTALL=<install>");
+        return;
+    };
+    let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), None).expect("install mounts");
+    let profile = Profile::detect(&vfs);
+    let layout = sta_content::admirals_log::LogLayout::load(&vfs, profile).expect("the install's log layout");
+    let (index, _) = sta_content::OdfIndex::build(&vfs);
+    let (races, _) = sta_content::Races::load(&vfs, &index);
+    let names: Vec<String> = races.playable().iter().take(2).map(|r| r.name.clone()).collect();
+    let db = fixture();
+    let before = WorldView { players: vec![seat(0, false), seat(1, false)], ..default() };
+    let mut report = Report::new(&before, &db, "Capture".into(), PlayerId(0), None, None);
+    report.set_races(&names.iter().enumerate().map(|(i, n)| (PlayerId(i as u8), n.clone())).collect::<Vec<_>>());
+    report.mark_winners(Some(true));
+    let colours = crate::viewer::TeamColours::load(&vfs);
+    let size = stock::canvas(profile).as_uvec2();
+
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(bevy::window::WindowPlugin { primary_window: None, exit_condition: bevy::window::ExitCondition::DontExit, ..default() })
+            .set(bevy::render::RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+            .disable::<bevy::gilrs::GilrsPlugin>()
+            .disable::<bevy::winit::WinitPlugin>()
+            .disable::<bevy::log::LogPlugin>(),
+    );
+    crate::app::configure_sets(&mut app);
+    app.init_state::<AppState>()
+        .insert_resource(UiProfile::Armada2)
+        .insert_resource(UiProfile::Armada2.theme())
+        .insert_resource(colours)
+        .insert_resource(crate::viewer::Mounted(vfs))
+        .init_resource::<ButtonInput<KeyCode>>()
+        .add_plugins((crate::ui::theme::ThemePlugin, AdmiralsLogPlugin))
+        .add_systems(Update, aim_log.before(GameSet::Ui));
+    let mut image = Image::new_target_texture(size.x, size.y, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None);
+    image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    let target = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+    let camera = app.world_mut().spawn((Camera2d, Camera { order: 1, clear_color: ClearColorConfig::Custom(Color::BLACK), ..default() },
+        RenderTarget::from(target.clone()), Msaa::Off)).id();
+    app.insert_resource(CaptureCamera(camera));
+    app.world_mut().resource_mut::<NextState<AppState>>().set(AppState::FrontEnd);
+    app.finish();
+    app.cleanup();
+    app.update();
+    {
+        let mut log = app.world_mut().resource_mut::<AdmiralsLog>();
+        log.current = Some(report);
+        log.classic = Some(stock::Classic { layout: Arc::new(layout.clone()), profile });
+        log.open(OpenLog::Current);
+    }
+    for _ in 0..16 { app.update(); }
+    let frames = Arc::new(Mutex::new(Vec::<Image>::new()));
+    let output = Arc::clone(&frames);
+    app.world_mut().spawn(Screenshot::image(target)).observe(move |shot: On<ScreenshotCaptured>| {
+        output.lock().unwrap().push(shot.image.clone());
+    });
+    for _ in 0..60 {
+        app.update();
+        if !frames.lock().unwrap().is_empty() { break; }
+    }
+    let shot = frames.lock().unwrap().first().cloned().expect("a GPU frame");
+    let rgba = shot.try_into_dynamic().expect("GPU image").to_rgba8();
+    // The first player button shows its art: not black where the layout puts it.
+    let r = layout.player_button(0);
+    let lit = (r.y.max(0)..(r.y + r.h).min(size.y as i32)).flat_map(|y| (r.x.max(0)..(r.x + r.w).min(size.x as i32)).map(move |x| (x, y)))
+        .filter(|&(x, y)| rgba.get_pixel(x as u32, y as u32).0[..3].iter().any(|&c| c > 24)).count();
+    eprintln!("{profile:?}: lit pixels in the first player button: {lit}");
+    assert!(lit > 0, "the player button art is drawn");
+    if let Ok(dir) = std::env::var("STA64_LOG_CAPTURE_DIR") {
+        std::fs::create_dir_all(&dir).unwrap();
+        rgba.save(std::path::Path::new(&dir).join(format!("admirals-log-{profile:?}.png"))).unwrap();
+    }
+}
+
+#[test]
+fn classic_player_buttons_show_the_plain_name_and_the_themed_dialog_adds_the_race() {
+    // The engine's player button shows the player name only; STA64's themed dialog and the text
+    // export name the race as well.
+    let db = fixture();
+    let before = WorldView { players: vec![seat(0, false)], ..default() };
+    let mut report = Report::new(&before, &db, "t".into(), PlayerId(0), None, None);
+    report.set_races(&[(PlayerId(0), "tholians".into())]);
+    let (_, name) = report.seats().next().unwrap();
+    assert!(!name.contains("tholians"), "{name}");
+    let (_, label) = report.labelled_seats().next().unwrap();
+    assert!(label.starts_with(name) && label.ends_with("tholians"), "{label}");
+    assert!(report.text().contains(&label));
 }

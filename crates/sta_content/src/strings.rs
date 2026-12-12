@@ -210,15 +210,31 @@ fn read_literal(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct LabelMap {
     by_key: HashMap<String, Vec<String>>,
+    /// The same texts by section and key (`section\nkey`, both lower case), for readers that name
+    /// the section, as the engine's text-label lookup does.
+    by_section: HashMap<String, Vec<String>>,
+}
+
+fn add_text(map: &mut HashMap<String, Vec<String>>, key: String, value: &str) {
+    let v = map.entry(key).or_default();
+    if !v.iter().any(|x| x == value) {
+        v.push(value.to_owned());
+    }
 }
 
 impl LabelMap {
-    /// Only `+ key {text}` lines matter; sections and `#` comments are skipped.
+    /// `+ key {text}` lines, each under the section it sits in (`name {` ... `}`); `#` comments are skipped.
     pub fn parse(text: &str) -> LabelMap {
         let mut map = LabelMap::default();
+        let mut section = String::new();
         for line in text.lines() {
             let t = line.trim();
             let Some(rest) = t.strip_prefix('+') else {
+                if t.starts_with('}') {
+                    section.clear();
+                } else if let Some(name) = t.strip_suffix('{').filter(|_| !t.starts_with('#')) {
+                    section = name.trim().to_ascii_lowercase();
+                }
                 continue;
             };
             let Some(open) = rest.find('{') else { continue };
@@ -231,10 +247,9 @@ impl LabelMap {
             let key = rest[..open].trim();
             let value = rest[open + 1..close].trim();
             if !key.is_empty() && !value.is_empty() {
-                let v = map.by_key.entry(key.to_ascii_lowercase()).or_default();
-                if !v.iter().any(|x| x == value) {
-                    v.push(value.to_owned());
-                }
+                let key = key.to_ascii_lowercase();
+                add_text(&mut map.by_section, format!("{section}\n{key}"), value);
+                add_text(&mut map.by_key, key, value);
             }
         }
         map
@@ -248,11 +263,14 @@ impl LabelMap {
     pub fn load(vfs: &Vfs) -> LabelMap {
         let mut out = LabelMap::default();
         for text in layers_low_to_high(vfs, LABEL_FILE) {
-            for (key, mut texts) in LabelMap::parse(&text).by_key {
-                let v = out.by_key.entry(key).or_default();
-                v.retain(|x| !texts.contains(x));
-                texts.append(v);
-                *v = texts;
+            let layer = LabelMap::parse(&text);
+            for (map, top) in [(&mut out.by_key, layer.by_key), (&mut out.by_section, layer.by_section)] {
+                for (key, mut texts) in top {
+                    let v = map.entry(key).or_default();
+                    v.retain(|x| !texts.contains(x));
+                    texts.append(v);
+                    *v = texts;
+                }
             }
         }
         out
@@ -261,6 +279,14 @@ impl LabelMap {
     pub fn get(&self, key: &str) -> &[String] {
         self.by_key
             .get(&key.to_ascii_lowercase())
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// The texts of `key` inside `section` only (both without case), highest layer first.
+    pub fn get_in(&self, section: &str, key: &str) -> &[String] {
+        self.by_section
+            .get(&format!("{}\n{}", section.to_ascii_lowercase(), key.to_ascii_lowercase()))
             .map(Vec::as_slice)
             .unwrap_or(&[])
     }
@@ -311,6 +337,15 @@ mod tests {
         let l = LabelMap::parse("# c\nmulti {\n\t+ title\t{ }\n    + GoodDayToDie.bzn {A Good Day to Die}\n\t+ kling4.bzn\t{A Good Day to Die}\n}\n");
         assert_eq!(l.get("GOODDAYTODIE.bzn"), ["A Good Day to Die"]);
         assert!(l.get("title").is_empty());
+    }
+
+    #[test]
+    fn label_map_keys_can_be_read_per_section() {
+        let l = LabelMap::parse("first {\n\t+ total {Sum}\n}\nSecond_Part {\n\t+ Total {All of it}\n}\n+ total {Loose}\n");
+        assert_eq!(l.get_in("first", "TOTAL"), ["Sum"]);
+        assert_eq!(l.get_in("second_part", "total"), ["All of it"]);
+        assert!(l.get_in("third", "total").is_empty());
+        assert_eq!(l.get("total"), ["Sum", "All of it", "Loose"], "the section-blind lookup keeps every text");
     }
 
     fn tmp(name: &str) -> PathBuf {

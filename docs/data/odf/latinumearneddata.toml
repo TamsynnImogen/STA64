@@ -4,3 +4,9 @@ key = "latinumEarnedData"
 engine = "A2"
 kind = "rect"
 purpose = "Value area for a debriefing statistic row"
+
+[support]
+status = "no"
+note = "Read by no engine (stock, Fleet Operations, Roots; Armada I has no log); the multiplayer debriefing layout the modding guide names is never opened. No effect."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

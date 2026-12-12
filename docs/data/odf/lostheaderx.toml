@@ -4,3 +4,9 @@ key = "lostHeaderX"
 engine = "A2"
 kind = "int"
 purpose = "Build tab: X position of the lost header button"
+
+[support]
+status = "no"
+note = "Read by the Armada II family's log (Battles, Ships, Build or Tally screen); not drawn yet (LOG-B)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -4,3 +4,9 @@ key = "betweenPlayerSpace"
 engine = "A2"
 kind = "int"
 purpose = "Vertical spacing between player entries"
+
+[support]
+status = "yes"
+note = "Gap below the table headers and between rows of the Score, Military and Economy screens; absent: 0. Classic looks only (also the Build screen's rows, LOG-B)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

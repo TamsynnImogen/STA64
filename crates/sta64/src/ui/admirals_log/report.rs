@@ -18,7 +18,7 @@ const HISTORY_LIMIT: usize = 512;
 const SAMPLE_LIMIT: usize = 240;
 const SAMPLE_TICKS: u64 = sta_core::TICK_HZ as u64 * 30;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tab {
     Score,
     Military,
@@ -125,7 +125,8 @@ impl Report {
             title, result: None, local, tick: view.tick, from_tick: view.tick,
             players: view.players.iter().filter(|p| p.id.is_player()).map(|p| {
                 let race = replay.and_then(|r| r.players.iter().find(|s| s.id == p.id)).map(|s| s.race.as_str()).unwrap_or("");
-                let name = if race.is_empty() { format!("Player {}", p.id.0 + 1) } else { format!("Player {} · {race}", p.id.0 + 1) };
+                // The plain player name: the classic player buttons show only it.
+                let name = format!("Player {}", p.id.0 + 1);
                 (p.id, Seat { name, team: p.team, race: race.to_owned(), ..Seat::default() })
             }).collect(),
             weights, built: None, history: VecDeque::new(), next_sample: view.tick,
@@ -266,6 +267,15 @@ impl Report {
         self.players.iter().map(|(&id, p)| (id, p.name.as_str()))
     }
 
+    /// The seats as the themed dialog and the text export name them: the name and the race.
+    pub(super) fn labelled_seats(&self) -> impl Iterator<Item = (PlayerId, String)> + '_ {
+        self.players.iter().map(|(&id, p)| (id, Self::label(p)))
+    }
+
+    fn label(seat: &Seat) -> String {
+        if seat.race.is_empty() { seat.name.clone() } else { format!("{} · {}", seat.name, seat.race) }
+    }
+
     pub(super) fn duration(&self) -> String {
         if self.from_tick == 0 { return clock(self.tick); }
         format!("{} – {}", clock(self.from_tick), clock(self.tick))
@@ -316,9 +326,66 @@ impl Report {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn winner(&self, id: PlayerId) -> bool {
+    pub(super) fn is_winner(&self, id: PlayerId) -> bool {
         self.players.get(&id).is_some_and(|s| s.winner)
+    }
+
+    /// The seat's race (the race ODF's `name`), when known.
+    pub(super) fn race(&self, id: PlayerId) -> Option<&str> {
+        self.players.get(&id).map(|s| s.race.as_str()).filter(|r| !r.is_empty())
+    }
+
+    pub(super) fn team(&self, id: PlayerId) -> Option<TeamId> {
+        self.players.get(&id).map(|s| s.team)
+    }
+
+    /// The cells of a table screen (Score, Military, Economy), one row per seat, one text per column in
+    /// the engine's column order; empty for the other screens. `text(key, fallback)` gives a game string.
+    /// Cell lines name each figure with the engine's own string keys (lookup names; read from the
+    /// executable, static); INTERIM: the separators between label and figure are not established.
+    pub(super) fn table(&self, tab: Tab, text: &dyn Fn(&str, &str) -> String) -> Vec<(PlayerId, Vec<String>)> {
+        let line = |key: &str, fallback: &str, value: &dyn std::fmt::Display| format!("{} {value}", text(key, fallback).trim_end());
+        self.players.iter().filter_map(|(&id, seat)| {
+            let score = self.score_of(id, seat);
+            let cells = match tab {
+                Tab::Score => [score.game_points, score.military, score.economy, score.science, score.total].map(|v| v.to_string()).to_vec(),
+                Tab::Military => {
+                    let group = |t: &Tally, peak: u32| {
+                        let ratio = if t.lost > 0 { format!("{:.2}", t.killed as f32 / t.lost as f32) } else { "0.00".to_owned() };
+                        [line("ADLOG_MILITARY_KILLED", "Kills scored", &t.killed), line("ADLOG_MILITARY_LOST", "Losses", &t.lost),
+                            line("ADLOG_MILITARY_RATIO", "Kills per loss", &ratio), line("ADLOG_MILITARY_BUILT", "Produced", &t.built),
+                            line("ADLOG_MILITARY_MAX", "Peak", &peak)].join("\n")
+                    };
+                    vec![
+                        group(&seat.fleet[0], seat.peak[0]),
+                        group(&seat.fleet[1], seat.peak[1]),
+                        [line("ADLOG_MILITARY_COLONIZED", "Settled", &seat.colonized), line("ADLOG_MILITARY_LOST", "Losses", &seat.colonies_lost),
+                            line("ADLOG_MILITARY_MAX", "Peak", &seat.planets_peak)].join("\n"),
+                        score.military.to_string(),
+                    ]
+                }
+                Tab::Economy => {
+                    let bio = super::scoring::is_biomatter_race(&seat.race);
+                    let whole = |v: f32| v as i32;
+                    let gathered = |slot: usize| line("ADLOG_RESOURCE_GATHERED", "Harvested", &whole(seat.gathered[slot]));
+                    let spent = |slot: usize| line("ADLOG_RESOURCE_SPENT", "Used", &whole(seat.spent[slot]));
+                    // Not recorded yet: exchange purchases and sales, crew and trade profit (see TODO.md).
+                    let traded = || [line("ADLOG_RESOURCE_BOUGHT", "Purchased", &0), line("ADLOG_RESOURCE_SOLD", "Exchanged away", &0)];
+                    let dash = || "-".to_owned();
+                    let full = |slot: usize| { let [b, s] = traded(); [gathered(slot), spent(slot), b, s].join("\n") };
+                    if bio {
+                        vec![dash(), dash(), [gathered(3), line("ADLOG_BIOMATTER_CONVERTED", "Biomatter processed", &whole(seat.spent[3]))].join("\n"),
+                            dash(), dash(), score.economy.to_string()]
+                    } else {
+                        vec![full(0), [gathered(1), spent(1)].join("\n"), full(2),
+                            [line("ADLOG_CREW_ENLISTED", "Recruited", &0), line("ADLOG_CREW_ASSIGNED", "On duty", &0), line("ADLOG_CREW_KILLED", "Crew lost", &0)].join("\n"),
+                            line("ADLOG_TRADE_PROFIT", "Trade income", &0), score.economy.to_string()]
+                    }
+                }
+                _ => return None,
+            };
+            Some((id, cells))
+        }).collect()
     }
 
     pub(super) fn rows(&self, tab: Tab, player: PlayerId) -> Vec<Row> {
@@ -327,7 +394,7 @@ impl Report {
         if tab == Tab::Score {
             return self.players.iter().map(|(&id, s)| {
                 let score = self.score_of(id, s);
-                row(&s.name, format!("{} game points · {} military · {} economy · {} science · {} total{}",
+                row(&Self::label(s), format!("{} game points · {} military · {} economy · {} science · {} total{}",
                     score.game_points, score.military, score.economy, score.science, score.total,
                     if s.eliminated { " · Eliminated" } else { "" }))
             }).collect();
@@ -390,7 +457,7 @@ impl Report {
         let mut out = format!("Admiral’s Log\n{}\n{}\n{}\n", self.title, self.duration(), self.result.unwrap_or("In progress"));
         for tab in Tab::ALL {
             let _ = writeln!(out, "\n{}", tab.title());
-            for (id, name) in self.seats() {
+            for (id, name) in self.labelled_seats() {
                 if tab != Tab::Score { let _ = writeln!(out, "{name}"); }
                 for (name, value) in self.rows(tab, id) {
                     let _ = writeln!(out, "  {name}  {value}");
