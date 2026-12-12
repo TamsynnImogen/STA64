@@ -1462,6 +1462,11 @@ fn rebuild(
     let db = Arc::new(catalogue.legacy.db(&vfs.0, map.objects.iter().map(|o| o.odf.as_str()).chain([star_odf.as_str()])));
     // The minimap's regions and scenery. Prefer definitions with SOD geometry attached.
     let armada1_radar = content.profile() == sta_content::Profile::Sta1Classic || sta_content::profile::a1_compat(&vfs.0);
+    commands.queue(move |w: &mut World| {
+        if let Some(mut st) = w.get_resource_mut::<crate::ui::radar::RadarState>() {
+            st.armada1 = armada1_radar;
+        }
+    });
     commands.insert_resource(crate::ui::radar_layers::RadarStatics::of_map(&map, &map_def.regions, armada1_radar, |name| {
         content.key(name).and_then(|key| content.unit(key)).or_else(|| db.key(name).and_then(|key| db.unit(key)))
     }));

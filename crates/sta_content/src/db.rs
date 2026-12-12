@@ -366,6 +366,7 @@ impl ContentDb {
             self.profile,
         );
         warnings.extend(crate::launch::attach_radii(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile));
+        crate::model_sphere::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }));
         warnings.extend(crate::repair_geometry::attach(vfs, self.defs.iter_mut().filter_map(|(_, d)| if let Def::Unit(u) = d { Some(u) } else { None }), self.profile));
         if self.profile == Profile::Native {
             crate::native_muzzle::attach(vfs, self.defs.iter_mut().filter_map(|(_, def)| {
@@ -1264,7 +1265,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, weapon_for_ships: _, can_have_orbital_station: _, fleet_cap: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, a1_attack_paths: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, shield_facings: _, shields_as_armour: _, initial_hull: _, initial_shields: _,
-        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, radius: _,
+        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, radius: _, sphere_radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _, mining_resources: _,
         max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, mining_rate: _, transfer_rate: _, freight_transfer: _, freight_conversion: _, latinum_freighter: _, destroyed_cost: _, resource: _, features: _,
         confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _, a1_infinite_moon: _, a1_scout: _,

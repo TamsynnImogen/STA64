@@ -207,6 +207,8 @@ pub struct RadarState {
     pub bounds: Option<(Vec2, Vec2)>,
     /// What the minimap reads of each definition, cached (no key is read per unit per frame).
     pub defs: super::radar_layers::DefCache,
+    /// The Armada I rule set (classic profile or the compatibility module), set with the map.
+    pub armada1: bool,
     /// Visible units with resolved minimap artwork in this frame.
     pub(crate) art: BTreeSet<EntityId>,
 }
@@ -311,7 +313,7 @@ pub fn blips(feed: &RadarFeed, state: &RadarState, map: &RadarMap) -> Vec<Blip> 
             if state.art.contains(&u.id) {
                 return None;
             }
-            let info = feed.content.as_ref().and_then(|c| state.defs.get(c, u.def));
+            let info = feed.content.as_ref().and_then(|c| state.defs.get(c, u.def, state.armada1));
             let kind = kind(db, u.def);
             let st = standing(&feed.view, feed.player, u.owner);
             passes_filters(state, kind, st).then(|| Blip {
