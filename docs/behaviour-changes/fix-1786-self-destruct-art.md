@@ -1,4 +1,4 @@
-# PR #TBD: Resolve the self-destruct effect with the blast
+# PR #1857: Resolve the self-destruct effect with the blast
 
 Evidence grade: static default in #1786 and existing simulation rule. No runtime comparison.
 
