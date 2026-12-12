@@ -152,10 +152,10 @@ share of the total, rounded on its own; the last seat closes the column at the b
 with no strength draws nothing.
 
 Colonisation points get the `timelinePlanetIcon` picture and battle points the `timelineBattlesIcon`
-picture, both 26 by 26 pixels. A column takes at most one point per seat, the next one that is not
-later than the column's snapshot. The icon's left edge is 26 pixels left of the column (never closer
-than 13 pixels to the dialog's left edge), and it is centred on the seat's band in that column. A
-seat's battle icons are kept only when more than ten pixels apart; planet icons are not spaced.
+picture, both square, of one fixed size. A column takes at most one point per seat, the next one that is not
+later than the column's snapshot. The icon sits one icon width left of the column (never closer
+than a fixed margin to the dialog's left edge), and it is centred on the seat's band in that column. A
+seat's battle icons are kept only when a fixed minimum distance apart; planet icons are not spaced.
 All planet icons are drawn first, then the battle icons on top. A layout without
 `timelinePlanetIcon` has no planet icons. The legend's three labels sit in `timeLineTextArea`,
 `timeLineBattlesArea` and `timeLinePlanetArea` (the planet label is drawn whenever its rectangle
@@ -167,7 +167,7 @@ timeLineArea = 20 30 400 60
 ```
 
 `cfgTIMELINE_FREQ` is the number of game seconds between two snapshots (the first is taken at
-once; absent: 2). When the count would pass 1219, every second snapshot is kept and the interval
+once; absent: the engine's own interval). When the count would pass a fixed limit, every second snapshot is kept and the interval
 doubles, so the whole match stays on the graph.
 
 ## Not done yet
