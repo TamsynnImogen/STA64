@@ -85,7 +85,7 @@ impl Weapons {
     pub(crate) fn restore_cannon_history(&mut self, rows: Record, units: &Entities, db: Option<&ContentDb>) -> Option<()> {
         if !rows.windows(2).all(|rows| rows[0].0 < rows[1].0) { return None; }
         for ((id, mount), targets) in rows {
-            let db = db.filter(|db| db.profile() == sta_content::Profile::FleetOps4)?;
+            let db = db?;
             let def = db.unit(units.get(id)?.def)?;
             let weapon = db.weapon(def.hardpoints.get(usize::from(mount))?.weapon.key)?;
             if !weapon.cannon_targets.is_some_and(|rule| rule.repeat_targets) || targets.is_empty()
@@ -103,9 +103,16 @@ mod tests {
     use sta_content::{DefRef, Hardpoint, Profile, UnitDef, WeaponKind, def::CannonTargets};
     use sta_core::{PlayerId, TeamId, Vec3};
 
+    /// The target rule is read in every profile that has the Fleet Operations hook, so a snapshot
+    /// taken in any of them carries history rows and restores them (#1866: only one profile did).
     #[test]
     fn area_cannon_chooses_the_closest_unvisited_enemies_then_retries() {
-        let profile = Profile::FleetOps4;
+        for profile in [Profile::FleetOps4, Profile::Fo4, Profile::Fo3] {
+            area_cannon_round_trip(profile);
+        }
+    }
+
+    fn area_cannon_round_trip(profile: Profile) {
         let mut armament = WeaponDef::new("fixture_burst", "cannonimp", WeaponKind::Beam);
         armament.cannon_targets = Some(CannonTargets { base: 1, extra: 0, primary: false, repeat_targets: true,
             self_target: false, closest: true, relation: 4, invalid: 0, cloaked: 0 });
@@ -127,11 +134,16 @@ mod tests {
         let diplomacy = Diplomacy::new(&seats, &relations);
         let mut weapons = Weapons::default();
         let mut rng = Rng::new(3);
-        let mut fire = |tick| weapons.cannon_targets(tick, &db, &units, units.get(source).unwrap(), armament, 0,
+        let mut fire = |weapons: &mut Weapons, tick| weapons.cannon_targets(tick, &db, &units, units.get(source).unwrap(), armament, 0,
             Default::default(), None, diplomacy, &Default::default(), None, Fixed::from_int(30), usize::MAX, &mut rng).iter().map(|u| u.id).collect::<Vec<_>>();
-        assert_eq!(fire(0), [near]);
-        assert_eq!(fire(1), [distant]);
-        assert_eq!(fire(2), [near]);
+        assert_eq!(fire(&mut weapons, 0), [near]);
+        assert_eq!(fire(&mut weapons, 1), [distant]);
+        // Visited near first, then distant: the rows are kept sorted by id, which is the reverse.
+        let mut midway = Weapons::default();
+        midway.restore_cannon_history(weapons.cannon_history_rec(), &units, Some(&db)).unwrap();
+        assert_eq!(weapons.cannon_history_rec(), [((source, 0), vec![distant, near])]);
+        assert_eq!(midway.cannon_history_rec(), weapons.cannon_history_rec());
+        assert_eq!(fire(&mut weapons, 2), [near]);
         let mut restored = Weapons::default();
         restored.restore_cannon_history(weapons.cannon_history_rec(), &units, Some(&db)).unwrap();
         assert_eq!(weapons.cannon_history_rec(), restored.cannon_history_rec());
