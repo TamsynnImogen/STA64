@@ -3,8 +3,8 @@
 //! The rule follows a controlled original-instruction reference: compare
 //! surface distance / ship speed + weight * queue length. Stock Armada II
 //! weighs the queue 5; the Fleet Operations hooks replace the routine and
-//! weigh it 2 (read from the hooks, static; the Dominion War call site is not
-//! confirmed). The native float near-tie rounding and live A2/Roots behavior
+//! weigh it 2 (read from the hooks, static; the Dominion War hook patches the
+//! call to it). The native float near-tie rounding and live A2/Roots behavior
 //! have not been measured.
 
 use crate::{EntityId, Fixed};

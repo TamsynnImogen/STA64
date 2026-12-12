@@ -3,8 +3,8 @@
 ## Needs your check
 
 - [?] Bench (#1772): in Dominion War a level-2 shield pod raises shield capacity and a level-3 weapon pod raises weapon damage (Fo3, read from the hook, static).
-- [?] Bench (#1772): Dominion War runs the hook's repair-yard routine (2 seconds per queued ship): its call site was not confirmed.
-- [?] Bench (#1772): in a stock Armada II team game, a ship ordered to repair without a named yard does not pick a team mate's yard.
+- [?] Bench (#1772): Dominion War weighs a yard's queue 2 seconds per ship (the hook patches the call to its repair-yard routine; static).
+- [?] Bench (#1772): in a stock Armada II team game, a ship ordered to repair without a named yard does not pick a team mate's yard; and whether a ship can still be sent to a team mate's yard by naming it (static covers only the choice without a named yard; STA64 now refuses both).
 
 ## Follow-ups
 
