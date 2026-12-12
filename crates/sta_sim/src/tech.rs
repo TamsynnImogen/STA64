@@ -228,17 +228,20 @@ pub(crate) fn build_allowed(
 ) -> bool {
     let Some(b) = sim.units.get(builder) else { return false };
     let definition = db.unit(b.def);
-    if db.profile() == sta_content::Profile::FleetOps4 && let Some(def) = definition {
-        if def.repair.allied_upgrade.as_deref() == db.name(what) && def.repair.allied_upgrade.is_some()
-            && (sim.fleet_ops4.ally_yards.contains(&builder) || sim.production.queue(builder).iter().any(|&(key, _)| key == what))
-        {
-            return false;
-        }
-        if sim.ai_seats.contains(&b.owner) && db.unit(what).is_some_and(|product| product.yard_research)
-            && !matches!(def.class.0.as_str(), "shipyard" | "buildyard")
-        {
-            return false;
-        }
+    // Every FO hook build refuses a yard's allied-repair upgrade once it is built or queued (read from
+    // the hooks, static).
+    if db.profile().has_fo_hook() && let Some(def) = definition
+        && def.repair.allied_upgrade.as_deref() == db.name(what) && def.repair.allied_upgrade.is_some()
+        && (sim.fleet_ops4.ally_yards.contains(&builder) || sim.production.queue(builder).iter().any(|&(key, _)| key == what))
+    {
+        return false;
+    }
+    // The AI rule stays with Evolution until the AI claim compares it per hook.
+    if db.profile() == sta_content::Profile::FleetOps4 && let Some(def) = definition
+        && sim.ai_seats.contains(&b.owner) && db.unit(what).is_some_and(|product| product.yard_research)
+        && !matches!(def.class.0.as_str(), "shipyard" | "buildyard")
+    {
+        return false;
     }
     let modules = definition.and_then(|def| db.build_modules(def));
     if db.tech_tree().is_none() && modules.is_none() { return true; }

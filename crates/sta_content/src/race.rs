@@ -237,6 +237,18 @@ impl Default for SeatRaceRule {
 /// Armada II profile derives the exemption from it.
 const LATINUM_FREE_RACE: &str = "borg";
 
+/// The race keys that allow resource gifts, by gift slot (the four stock slots, then crew), with the
+/// value a race without the key gets. The Dominion War hook (Fo3) reads its own spellings for the
+/// second and fourth slot and leaves the first off by default; the Evolution and Roots hooks read the
+/// stock resource names, every slot on by default (read from the hooks, static).
+fn gift_keys(profile: Profile) -> [(&'static str, bool); 5] {
+    if profile == Profile::Fo3 {
+        [("allowGiveDilithium", false), ("allowGiveTritan", true), ("allowGiveMetal", true), ("allowGiveSupply", true), ("allowGiveCrew", true)]
+    } else {
+        [("allowGiveDilithium", true), ("allowGiveLatinum", true), ("allowGiveMetal", true), ("allowGiveBiomatter", true), ("allowGiveCrew", true)]
+    }
+}
+
 /// Every race of an install.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Races {
@@ -502,9 +514,8 @@ impl Races {
                         xp_denied.push(name.clone());
                     }
                     if profile.has_fo_hook() {
-                        let keys = ["allowGiveDilithium", "allowGiveLatinum", "allowGiveMetal", "allowGiveBiomatter", "allowGiveCrew"];
-                        let mask = keys.iter().enumerate().fold(0, |mask, (slot, key)| {
-                            if o.bool(key) == Some(false) { mask | (1 << slot) } else { mask }
+                        let mask = gift_keys(profile).iter().enumerate().fold(0, |mask, (slot, &(key, default))| {
+                            if o.bool(key).unwrap_or(default) { mask } else { mask | (1 << slot) }
                         });
                         if mask != 0 { gift_denied.push((name.clone(), mask)); }
                     }
@@ -1353,6 +1364,30 @@ latinumCostModifier=0.5"),
         for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Native] {
             let (races, _) = Races::load_with_profile(profile, &mut loader(files));
             assert!(races.seat_rules().all(|(_, rule)| rule.unused == [false; 4]), "{profile:?}");
+        }
+    }
+
+    /// Gift keys per hook: the Dominion War hook reads its own spellings for the second and fourth
+    /// slot and leaves the first off unless a race turns it on; Evolution and Roots read the stock
+    /// names with every slot on. The classic profiles read none (invented race names).
+    #[test]
+    fn gift_keys_follow_each_hook_spelling_and_default() {
+        const FILES: &[(&str, &str)] = &[
+            ("races", "numberOfRaces = 3\nrace0 = \"a.odf\"\nrace1 = \"b.odf\"\nrace2 = \"c.odf\"\n"),
+            ("a", "name = \"alpha\"\nallowGiveLatinum = 0\nallowGiveBiomatter = 0\n"),
+            ("b", "name = \"beta\"\nallowGiveTritan = 0\nallowGiveSupply = 0\nallowGiveDilithium = 1\n"),
+            ("c", "name = \"gamma\"\n"),
+        ];
+        let mask = |profile, race: &str| {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(FILES));
+            races.gift_denied().iter().find(|(name, _)| name == race).map_or(0, |&(_, mask)| mask)
+        };
+        assert_eq!([mask(Profile::Fo3, "alpha"), mask(Profile::Fo3, "beta"), mask(Profile::Fo3, "gamma")], [0b0_0001, 0b0_1010, 0b0_0001]);
+        for profile in [Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!([mask(profile, "alpha"), mask(profile, "beta"), mask(profile, "gamma")], [0b0_1010, 0, 0], "{profile:?}");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native] {
+            assert_eq!([mask(profile, "alpha"), mask(profile, "beta"), mask(profile, "gamma")], [0, 0, 0], "{profile:?}");
         }
     }
 }

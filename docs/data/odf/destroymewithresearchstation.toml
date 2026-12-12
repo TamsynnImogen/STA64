@@ -7,6 +7,6 @@ purpose = "Whether a pod craft dies with its research station"
 
 [support]
 status = "yes"
-note = "Read by every Fleet Operations hook. Roots stores it where Evolution keeps preferredSelect; its consumer is not traced, so Roots does not read it yet."
+note = "Read by every Fleet Operations hook into the same field with the same consumers (Roots only reorders two reads)."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

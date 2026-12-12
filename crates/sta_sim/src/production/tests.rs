@@ -156,7 +156,8 @@ fn fleet_ops_build_yard_launches_one_ship_and_refunds_the_paid_waiting_job() {
     ship.hull = Fixed::from_int(100);
     ship.build.ticks = 12;
     ship.build.cost = vec![Fixed::from_int(40)];
-    for profile in [sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+    // Every Fleet Operations hook build runs the same BuildYard routine; stock Armada II has no such class.
+    for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4, sta_content::Profile::Sta2Classic] {
         let mut features = profile.features();
         features.pay_on_queue = true;
         let db = ContentDb::builder().profile(profile).features(features).unit(yard.clone()).unit(ship.clone()).build().unwrap();
@@ -168,8 +169,8 @@ fn fleet_ops_build_yard_launches_one_ship_and_refunds_the_paid_waiting_job() {
         assert_eq!(dilithium(&sim), Fixed::from_int(20));
         let finished = (0..14).flat_map(|_| sim.step(&[]).events).collect::<Vec<_>>();
         assert_eq!(finished.iter().filter(|e| matches!(e, SimEvent::Built { .. })).count(), 1);
-        if profile == sta_content::Profile::FleetOps4 {
-            assert!(sim.unit(builder).is_none());
+        if profile.has_fo_hook() {
+            assert!(sim.unit(builder).is_none(), "{profile:?}");
             assert_eq!(dilithium(&sim), Fixed::from_int(60));
             assert!(finished.iter().any(|e| matches!(e, SimEvent::Replaced { old, .. } if *old == builder)));
         } else {

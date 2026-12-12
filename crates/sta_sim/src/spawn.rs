@@ -497,7 +497,8 @@ impl Sim {
             Edit::Team(id, to) => self.transfer_owner(from, id, to),
             Edit::PerceivedTeam(id, to) => self.set_perceived_owner(id, to),
             Edit::FleetCeaseFire(until) => {
-                if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::FleetOps4) { return false; }
+                // Every FO hook build patches the same cease-fire checks (read from the hooks, static).
+                if !self.content.as_deref().is_some_and(|db| db.profile().has_fo_hook()) { return false; }
                 self.fleet_ops4.rules.cease_fire_until = until;
                 true
             }

@@ -332,7 +332,7 @@ impl Sim {
             let diplomacy = crate::relations::Diplomacy::new(&self.players, &self.relations);
             let friendly = match db.profile() {
                 sta_content::Profile::Sta1Classic => diplomacy.confirmed_ally(owner, y.owner),
-                sta_content::Profile::FleetOps4 => y.owner == owner || diplomacy.confirmed_ally(owner, y.owner)
+                profile if profile.has_fo_hook() => y.owner == owner || diplomacy.confirmed_ally(owner, y.owner)
                     && self.fleet_ops4.ally_yards.contains(&yard),
                 _ => self.repair_team(y.owner, owner),
             };

@@ -281,9 +281,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
             ignored_target: r.flag("ignoredAsTarget") == Some(true),
             neutral_appearance: r.flag("perceivedNeutral") == Some(true),
             excluded_from_victory: r.flag("IamGameToTheDeathCondition") == Some(false),
-            // Roots swaps where its loader stores this key and `preferredSelect`; whether the
-            // consumers swap too is not traced, so Fo4 does not read it yet.
-            keep_research: profile != crate::Profile::Fo4 && r.flag("destroyMeWithResearchStation") == Some(false),
+            // Every hook build stores it in the same field with the same consumers (Roots only reorders
+            // two reads; read from the hooks, static).
+            keep_research: r.flag("destroyMeWithResearchStation") == Some(false),
             lock_queue: r.flag("allowBuildQueuePop") == Some(false),
             no_footprint: create_footprint == Some(false),
             // Only the presence of `destroyFootprint` counts: the footprint is then released only when
@@ -978,8 +978,7 @@ maxRotationSpeed = 0.5
             assert_eq!(d.overlay_model.as_deref(), fo.then_some("halo"), "{profile:?}");
             let rank = d.rank.as_ref().map(|r| (r.level, r.worth_xp, r.promotion.as_ref().map(|p| (p.odf.clone(), p.required_xp, p.crew))));
             assert_eq!(rank, fo.then(|| (1, Fixed::from_int(7), Some(("better".to_owned(), Fixed::from_int(30), Fixed::from_int(5))))), "{profile:?}");
-            // Roots stores this key where Evolution keeps another; its consumer is not traced.
-            assert_eq!(p.keep_research, matches!(profile, Fo3 | FleetOps4), "{profile:?}");
+            assert_eq!(p.keep_research, fo, "{profile:?}");
         }
     }
 

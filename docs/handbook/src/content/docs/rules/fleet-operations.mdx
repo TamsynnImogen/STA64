@@ -1,0 +1,56 @@
+---
+title: Fleet Operations rules per build
+description: Gifts, allied repair, build yards, fighters, cease-fire and shield caps in the three Fleet Operations profiles.
+status: partial
+sources:
+  - crates/sta_content/src/race.rs
+  - crates/sta_content/src/unit.rs
+  - crates/sta_content/src/odf.rs
+  - crates/sta_content/src/db.rs
+  - crates/sta_sim/src/fleet_ops4.rs
+  - crates/sta_sim/src/repair/service.rs
+  - crates/sta_sim/src/context.rs
+  - crates/sta_sim/src/tech.rs
+  - crates/sta_sim/src/spawn.rs
+  - crates/sta64/src/ui/hud/model.rs
+  - crates/sta64/src/ui/hud/stock/mod.rs
+  - crates/sta64/src/render/fx/stock_shield_hits.rs
+adr:
+  - "0004 D1"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+Fleet Operations runs on a hook that the 3.x (`fo3`), 4.0 (`fleetops4`) and
+Roots (`fo4`) builds each ship. The rules below come from that hook, so they
+apply in all three Fleet Operations profiles and in none of the classic ones
+(`sta1classic`, `sta2classic`). Where one build differs, the row says so.
+
+| Rule | Keys | Per build |
+|---|---|---|
+| Resource gifts to an ally | race ODF: `allowGiveDilithium`, `allowGiveMetal`, `allowGiveCrew`, and for the second and fourth resource `allowGiveLatinum` / `allowGiveBiomatter` (4.0, Roots) or `allowGiveTritan` / `allowGiveSupply` (3.x) | 4.0 and Roots: every resource may be given unless the race sets its key to `0`. 3.x: the same, except the first resource, which stays off unless the race sets `allowGiveDilithium = 1`. A race file written for one build's spelling does nothing in the other |
+| Ship gifts | unit ODF: `giveIsAllowed` | all three |
+| Communications menu (gifts, vessel log) | none | opens in all three |
+| Allied repair at a yard | shipyard ODF: `alliedRepairUpgrade` names a buildable object | once the yard has built that object, a confirmed ally may repair there, and the yard cannot build it again. All three |
+| Single-use build yard | `classLabel = "buildyard"`, `moduleConf`, `vanishEffect` | the yard launches its product and then removes itself; its module menu comes from `moduleConf`. All three |
+| Fighters and carriers | fighter ODF: `supplyClasses`, `operationRange` | a fighter picks the carrier it prefers in sensor range, stays within `operationRange` of it, and is decommissioned after a while without one. All three |
+| Cease-fire | weapon ODF: `overrideCeaseFire` | weapons hold fire during a cease-fire unless `overrideCeaseFire = 1`. All three |
+| Research pods dying with their station | unit ODF: `destroyMeWithResearchStation` | all three |
+| Shield impact model | unit ODF: `ShieldHit`, `ShieldHitCritical` | a hit uses the craft's own model, the critical one when its shields are low. All three; the default model when a craft names none differs per build |
+
+An example race file for the 3.x build that lets its players give everything
+but crew:
+
+```ini title="odf/myrace.odf"
+allowGiveDilithium = 1
+allowGiveCrew = 0
+```
+
+The same race under 4.0 or Roots would only need `allowGiveCrew = 0`.
+
+Not yet per build: the gift ratios (`giveToOtherRace…Ratio`) are not read in
+any profile; an AI-owned ally yard whose class names an `alliedRepairUpgrade`
+admits allies without the upgrade in the original, which STA64 does not do yet;
+the shield-impact tint and size are not yet set per build.

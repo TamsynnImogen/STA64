@@ -279,3 +279,30 @@ fn priority_repair_preserves_queue_position_and_ignores_orders_until_done() {
     assert!(!w.sim.repairs().is_priority(ship));
     assert!(!rejected(&w.sim.step(&[stop]).events));
 }
+
+/// Every FO hook build lets a confirmed ally repair at a yard once the yard has built its
+/// `alliedRepairUpgrade`, and not before (read from the hooks, static). Stock Armada II takes the
+/// same team only.
+#[test]
+fn every_fo_hook_admits_an_allys_upgraded_yard() {
+    use crate::command::Edit;
+    use crate::view::Relation;
+    use sta_content::Profile;
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Sta2Classic] {
+        let db = db_on(Some(profile), |u| if u.odf == "fx_yard" { u.repair.allied_upgrade = Some("fx_cruiser".into()) });
+        let mut w = world(Arc::clone(&db), 600);
+        let ship = w.sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(2), v(0, -600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let rel = |from: u8, to: u8| Command { player: PlayerId::SCRIPT, seq: 0,
+            kind: CommandKind::Edit(Edit::SetRelation { from: PlayerId(from), to: PlayerId(to), relation: Relation::Ally }) };
+        w.sim.step(&[rel(1, 2), rel(2, 1)]);
+        w.damage(ship);
+        let order = |w: &mut W| {
+            let c = Command { player: PlayerId(2), seq: 9, kind: CommandKind::Order(Order::Repair { units: vec![ship], yard: Some(w.yard) }) };
+            w.sim.step(&[c]);
+            w.sim.repairs().yard_of(ship)
+        };
+        assert_eq!(order(&mut w), None, "{profile:?}: no upgrade yet");
+        w.sim.fleet_ops4.ally_yards.insert(w.yard);
+        assert_eq!(order(&mut w), profile.has_fo_hook().then_some(w.yard), "{profile:?}");
+    }
+}

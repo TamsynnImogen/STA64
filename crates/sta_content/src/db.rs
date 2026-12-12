@@ -988,10 +988,11 @@ impl ContentDb {
         self.profile.has_fo_hook() && !self.xp_denied.iter().any(|name| name.eq_ignore_ascii_case(race))
     }
 
-    /// A clean Fleet Operations 4 BuildYard disposes of itself on successful
-    /// completion, after the underlying shipyard launches the product (static).
+    /// A Fleet Operations BuildYard disposes of itself on successful completion, after the
+    /// underlying shipyard launches the product: the same routine in every hook build (read from the
+    /// hooks, static).
     pub fn is_single_use_yard(&self, def: &UnitDef) -> bool {
-        self.profile == Profile::FleetOps4 && def.class.0 == "buildyard"
+        self.profile.has_fo_hook() && def.class.0 == "buildyard"
     }
 
     pub fn build_modules<'a>(&self, def: &'a UnitDef) -> Option<&'a crate::modules::BuildModules> {
@@ -1591,7 +1592,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         c.raw("repair", &group(&mut g));
     }
     // SIM-69: the transport keys the sim reads, only when set.
-    if era >= ContentEra::PreStockArtillery && db.profile() == Profile::FleetOps4 && let Some(upgrade) = &repair.allied_upgrade {
+    if era >= ContentEra::PreStockArtillery && db.profile().has_fo_hook() && let Some(upgrade) = &repair.allied_upgrade {
         c.text("allied_repair_upgrade", upgrade);
     }
     {
