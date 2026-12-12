@@ -1,7 +1,11 @@
 //! Ship research effects derive from live completed pods. The stock shield
-//! and weapon tiers feed different stats. Roots shield research can improve
-//! capacity at both tiers. Extended tiers replace the tier-3 value for that
-//! system, using the highest live level.
+//! and weapon tiers feed different stats: a level-2 shield pod raises shield
+//! absorption and a level-3 one capacity, a level-2 weapon pod raises damage
+//! and a level-3 one the reload rate. In Fo3 the Dominion War hook redirects
+//! both: shield pods of any level raise capacity and weapon pods of any level
+//! raise damage (read from the hook, static). The Evolution and Roots hooks and
+//! engines keep the stock split. Extended tiers replace the tier-3 value for
+//! that system, using the highest live level.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,19 +40,16 @@ impl ShipUpgrades {
     pub fn from_defs(db: &ContentDb, units: impl Iterator<Item = (PlayerId, ContentKey)>) -> Self {
         let mut upgrades = Self::default();
         let max = db.rules().upgrade_pod_maximum_tier();
-        // Roots and Fleet Ops 4 describe both levels as increases over base
-        // shield strength. Classic mods on the same engine use partial shield
-        // protection, so level 2 can still improve stock A2 absorption there.
-        let shield_capacity_at_level_two = db.profile() == Profile::Fo4
-            && db.rules().cfg.shield_damage_protection.unwrap_or(Fixed::ONE) >= Fixed::ONE;
+        // The Dominion War hook's redirect (see the module comment).
+        let dominion_war_redirect = db.profile() == Profile::Fo3;
         for (owner, def) in units {
             let Some(pod) = db.unit(def).and_then(|d| d.system_upgrade) else { continue };
             let tier = if pod.tier > max { 3 } else { pod.tier };
             let effect = match pod.system {
-                UpgradeSystem::Shields if tier == 2 && !shield_capacity_at_level_two => Effect::ShieldAbsorption,
+                UpgradeSystem::Shields if tier == 2 && !dominion_war_redirect => Effect::ShieldAbsorption,
                 UpgradeSystem::Shields => Effect::ShieldCapacity,
                 UpgradeSystem::Engines => Effect::Engines,
-                UpgradeSystem::Weapons if tier == 2 => Effect::WeaponDamage,
+                UpgradeSystem::Weapons if tier == 2 || dominion_war_redirect => Effect::WeaponDamage,
                 UpgradeSystem::Weapons => Effect::WeaponReload,
                 UpgradeSystem::LifeSupport => Effect::LifeSupport,
                 UpgradeSystem::Sensors => Effect::Sensors,
@@ -63,7 +64,7 @@ impl ShipUpgrades {
             // The native replacement keeps the first shield/weapon upgrade's
             // separate stat while the later pod in that chain remains held.
             let earlier_effect = match effect {
-                Effect::ShieldCapacity if !shield_capacity_at_level_two => Some(Effect::ShieldAbsorption),
+                Effect::ShieldCapacity if !dominion_war_redirect => Some(Effect::ShieldAbsorption),
                 Effect::WeaponReload => Some(Effect::WeaponDamage),
                 _ => None,
             };
@@ -351,56 +352,59 @@ mod tests {
     }
 
     #[test]
-    fn roots_shield_capacity_advances_at_both_tiers_and_migrates_old_saves() {
+    fn dominion_war_redirects_shield_pods_to_capacity_and_weapon_pods_to_damage() {
         let n = Fixed::from_int;
-        let pod = |name, tier, multiplier| {
-            let mut def = UnitDef::new(name, "pod");
-            def.hull = n(10);
-            def.system_upgrade = Some(SystemUpgrade { system: UpgradeSystem::Shields, tier, multiplier });
-            def
+        let db = |profile| ContentDb::builder().profile(profile)
+            .unit(pod("hull_ward_two", UpgradeSystem::Shields, 2, 1.25))
+            .unit(pod("hull_ward_three", UpgradeSystem::Shields, 3, 1.5))
+            .unit(pod("bolt_two", UpgradeSystem::Weapons, 2, 1.1))
+            .unit(pod("bolt_three", UpgradeSystem::Weapons, 3, 1.3))
+            .build().unwrap();
+        let owner = PlayerId(0);
+        let held = |db: &ContentDb, names: &[&str]| {
+            ShipUpgrades::from_defs(db, names.iter().map(|name| (owner, db.key(name).unwrap())).collect::<Vec<_>>().into_iter())
         };
+        let fo3 = db(Profile::Fo3);
+        let two = held(&fo3, &["hull_ward_two", "bolt_two"]);
+        assert_eq!(two.multiplier(owner, Effect::ShieldCapacity), Fixed::from_f64(1.25));
+        assert_eq!(two.multiplier(owner, Effect::ShieldAbsorption), Fixed::ONE);
+        assert_eq!(two.multiplier(owner, Effect::WeaponDamage), Fixed::from_f64(1.1));
+        let three = held(&fo3, &["hull_ward_two", "hull_ward_three", "bolt_two", "bolt_three"]);
+        assert_eq!(three.multiplier(owner, Effect::ShieldCapacity), Fixed::from_f64(1.5));
+        assert_eq!(three.multiplier(owner, Effect::ShieldAbsorption), Fixed::ONE, "no earlier absorption stat in Fo3");
+        assert_eq!(three.multiplier(owner, Effect::WeaponDamage), Fixed::from_f64(1.3));
+        assert_eq!(three.multiplier(owner, Effect::WeaponReload), Fixed::ONE);
+
+        // Evolution and Roots keep the stock split, whatever the shield protection header says.
+        for profile in [Profile::Sta2Classic, Profile::FleetOps4, Profile::Fo4] {
+            let stock = db(profile);
+            let held = held(&stock, &["hull_ward_two", "hull_ward_three", "bolt_two", "bolt_three"]);
+            assert_eq!(held.multiplier(owner, Effect::ShieldAbsorption), Fixed::from_f64(1.25), "{profile:?}");
+            assert_eq!(held.multiplier(owner, Effect::ShieldCapacity), Fixed::from_f64(1.5), "{profile:?}");
+            assert_eq!(held.multiplier(owner, Effect::WeaponDamage), Fixed::from_f64(1.1), "{profile:?}");
+            assert_eq!(held.multiplier(owner, Effect::WeaponReload), Fixed::from_f64(1.3), "{profile:?}");
+        }
+
         let mut ship = UnitDef::new("ship", "craft");
         ship.hull = n(100);
         ship.shields.max = n(100);
-        let db = ContentDb::builder().profile(Profile::Fo4)
+        let db = Arc::new(ContentDb::builder().profile(Profile::Fo3)
             .unit(ship)
-            .unit(pod("shields2", 2, Fixed::from_f64(1.25)))
-            .unit(pod("shields3", 3, Fixed::from_f64(1.5)))
-            .build().unwrap();
-        let owner = PlayerId(0);
-
-        let (classic_rules, _) = sta_content::Rules::from_header("float SHIELD_DAMAGE_PROTECTION = 0.8;");
-        let classic = db.clone().with_rules(classic_rules);
-        let upgrades = ShipUpgrades::from_defs(&classic, [(owner, classic.key("shields2").unwrap())].into_iter());
-        assert_eq!(upgrades.multiplier(owner, Effect::ShieldAbsorption), Fixed::from_f64(1.25));
-        assert_eq!(upgrades.multiplier(owner, Effect::ShieldCapacity), Fixed::ONE);
-
-        let db = Arc::new(db);
+            .unit(pod("hull_ward_two", UpgradeSystem::Shields, 2, 1.25))
+            .unit(pod("hull_ward_three", UpgradeSystem::Shields, 3, 1.5))
+            .build().unwrap());
         let mut sim = Sim::new(1);
         sim.content = Some(db.clone());
         let spawn = |sim: &mut Sim, name| {
             sim.spawn_def(db.key(name).unwrap(), owner, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap()
         };
         let ship = spawn(&mut sim, "ship");
-        spawn(&mut sim, "shields2");
+        spawn(&mut sim, "hull_ward_two");
         assert_eq!(sim.unit(ship).unwrap().shields.max, n(125));
-
-        // The old build stored the base capacity when only the level-2 pod was held.
-        sim.units.get_mut(ship).unwrap().shields.max = n(100);
-        let bytes = sim.snapshot();
-        let current = Sim::from_snapshot(&bytes, Some(db.clone())).unwrap();
-        assert_eq!(current.unit(ship).unwrap().shields.max, n(100), "preserve authored changes in current saves");
-        // Format 61 predates the stock special weapons: the earlier shield capacity rule, and no
-        // in-flight weapon damage cutoff record.
-        use crate::snapshot::{PRE_STOCK_SPECIALS_FORMAT, chain};
-        let old = chain::legacy(&bytes, chain::UPGRADED_ORDNANCE, PRE_STOCK_SPECIALS_FORMAT);
-        let mut restored = Sim::from_snapshot(&old, Some(db.clone())).unwrap();
-        assert_eq!(restored.unit(ship).unwrap().shields.max, n(125));
-
-        let later = spawn(&mut restored, "shields3");
-        assert_eq!(restored.unit(ship).unwrap().shields.max, n(150));
-        restored.despawn(later, None);
-        assert_eq!(restored.unit(ship).unwrap().shields.max, n(125));
+        let later = spawn(&mut sim, "hull_ward_three");
+        assert_eq!(sim.unit(ship).unwrap().shields.max, n(150));
+        sim.despawn(later, None);
+        assert_eq!(sim.unit(ship).unwrap().shields.max, n(125));
     }
 
     #[test]

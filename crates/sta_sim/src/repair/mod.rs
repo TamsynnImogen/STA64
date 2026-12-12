@@ -10,7 +10,7 @@ pub use dock::{DockBounds, a2_dock_offset};
 pub use service::{Repairs, RepairsRec};
 pub(crate) use service::DockMotionsRec;
 pub use time::{RepairTimeFactors, a2_modified_system_time};
-pub use yard::{YardCandidate, select_a2_yard};
+pub use yard::{FLEET_OPS_QUEUE_WEIGHT, STOCK_QUEUE_WEIGHT, YardCandidate, select_a2_yard, select_repair_yard};
 
 #[cfg(test)]
 mod service_tests;

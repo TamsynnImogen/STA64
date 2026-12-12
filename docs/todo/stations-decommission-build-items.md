@@ -6,4 +6,4 @@
 
 ## Follow-ups
 
-- [ ] S07 leftovers (#1787): Fo3 `buildItem#Availability` / `buildItem#AvailabilityParent` (button visibility; dead data in FleetOps4/Fo4); Fo3 ship-upgrade pod field redirect; FO repair-yard choice weight and allied yards for Fo3/Fo4; Armada I station placement. Check whether stock Armada II inherits `buildItem#` from a parent ODF (the loader clears the list per class).
+- [ ] S07 leftovers (#1787): Armada I station placement (listed in `stations-techtree-visible.md`). Done: Fo3 `buildItem#Availability` / `buildItem#AvailabilityParent` (#1820); Fo3 ship-upgrade pod redirect and the FO repair-yard weight (#1817); allied yards for Fo3/Fo4 (#1803). Check whether stock Armada II inherits `buildItem#` from a parent ODF (the loader clears the list per class).

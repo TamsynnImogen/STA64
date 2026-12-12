@@ -98,8 +98,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// does and lets Roots latinum objects expire: the variance moves every nebula's content digest,
 /// the other rules only that of keys at the old clamps or a Roots latinum `autoExpireTime`, so
 /// earlier formats are refused, not replayed into a desync.
+/// Format 32 follows the Dominion War hook's ship-upgrade pod redirect in Fo3 and the stock split
+/// in Fo4, the FO hooks' repair-yard queue weight and stock Armada II's own-yards-only repair
+/// rule: none moves the content digest, so earlier formats are refused, not replayed into a desync.
 /// Earlier parity formats still decode and retain their recorded digest checks.
-pub const FORMAT_VERSION: u16 = 31;
+pub const FORMAT_VERSION: u16 = 32;
 const PRE_FAIR_MINING_FORMAT: u16 = 21;
 pub(crate) const PRE_A1_SCOUT_FORMAT: u16 = 20;
 const PRE_A1_DIPLOMACY_FORMAT: u16 = 19;
@@ -1072,8 +1075,9 @@ mod tests {
             ReplayError::FormatVersion { found: other }
         );
         // Recordings from before the FO hook keys (#1780), the FO hook rules applied under Fo3 and Fo4
-        // and the mining rules of format 30 and the map-object rules of format 31 are refused.
-        for found in 25..=30u16 {
+        // the mining rules of format 30, the map-object rules of format 31 and the upgrade-pod and
+        // repair-yard rules of format 32 are refused.
+        for found in 25..=31u16 {
             bytes[4] = found as u8;
             assert_eq!(Replay::decode(&bytes).unwrap_err(), ReplayError::FormatVersion { found });
         }
