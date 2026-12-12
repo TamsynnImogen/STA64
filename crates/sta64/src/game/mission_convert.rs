@@ -968,8 +968,7 @@ mod tests {
         });
         // with the setting: the run goes on with the stock folder
         let mut app1 = app(&data, converter.clone());
-        let mut settings = crate::frontend::screens::Settings::default();
-        settings.stock_folder = stock.display().to_string();
+        let settings = crate::frontend::screens::Settings { stock_folder: stock.display().to_string(), ..Default::default() };
         app1.insert_resource(settings);
         app1.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false });
         finish_run(&mut app1);
@@ -1005,8 +1004,7 @@ mod tests {
         app.update();
         assert!(matches!(&seen(&app)[..], [Outcome::Refused(Refusal::NoEngine(_))]), "{:?}", seen(&app));
         assert!(engine.lock().unwrap().is_none(), "nothing ran");
-        let mut settings = crate::frontend::screens::Settings::default();
-        settings.stock_folder = stock.display().to_string();
+        let settings = crate::frontend::screens::Settings { stock_folder: stock.display().to_string(), ..Default::default() };
         app.insert_resource(settings);
         app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some("M".into()), forced: false, replace_edited: false });
         finish_run(&mut app);
@@ -1045,8 +1043,7 @@ mod tests {
         }
         let mut app = app(&data, Arc::new(real_converter));
         if let Some(stock) = stock {
-            let mut settings = crate::frontend::screens::Settings::default();
-            settings.stock_folder = stock.display().to_string();
+            let settings = crate::frontend::screens::Settings { stock_folder: stock.display().to_string(), ..Default::default() };
             app.insert_resource(settings);
         }
         app.world_mut().write_message(StartConversion { install_root: root.clone(), active_mod: Some(name.clone()), forced: false, replace_edited: false });

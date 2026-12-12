@@ -1065,19 +1065,18 @@ fn capture_one(vfs: sta_vfs::Vfs, profile: UiProfile, size: UVec2, cfg: &str, la
     let shows_hull = expected_bar.iter().any(|(field, _, value)| {
         *field == super::infobar::InfoBarField::Hull && value.is_some()
     });
-    if has_info_bar && shows_hull && stock.colour("hull_color").is_none() && stock.colour("systemIconHealthyColor").is_none() {
-        if let Some(rect)=stock.info_bar_at(bar_variant, "icon_hull") {
-            let scale=size.y as f32/1080.0;
-            let mut green=0;
-            for y in (rect.y*scale).max(0.0) as u32..((rect.y+rect.h)*scale).min(size.y as f32) as u32 {
-                for x in (rect.x*scale).max(0.0) as u32..((rect.x+rect.w)*scale).min(size.x as f32) as u32 {
-                    let p=rgba.get_pixel(x,y);
-                    if p[1]>150 && p[0]<80 && p[2]<80 {green+=1;}
-                }
+    if has_info_bar && shows_hull && stock.colour("hull_color").is_none() && stock.colour("systemIconHealthyColor").is_none()
+        && let Some(rect) = stock.info_bar_at(bar_variant, "icon_hull") {
+        let scale=size.y as f32/1080.0;
+        let mut green=0;
+        for y in (rect.y*scale).max(0.0) as u32..((rect.y+rect.h)*scale).min(size.y as f32) as u32 {
+            for x in (rect.x*scale).max(0.0) as u32..((rect.x+rect.w)*scale).min(size.x as f32) as u32 {
+                let p=rgba.get_pixel(x,y);
+                if p[1]>150 && p[0]<80 && p[2]<80 {green+=1;}
             }
-            assert!(green>=2,"{label}: native hull icon is not visibly status-tinted");
-            eprintln!("{label}: green InfoBar hull-icon pixels={green}");
         }
+        assert!(green>=2,"{label}: native hull icon is not visibly status-tinted");
+        eprintln!("{label}: green InfoBar hull-icon pixels={green}");
     }
     // A2's first two resource atlas pieces meet at canvas x=256. On a wide
     // viewport Auto letterboxes both pieces and leaves a black gap here; native

@@ -100,8 +100,7 @@ fn unit(id: u32, owner: u8) -> UnitView {
 }
 
 fn view(owner_a: u8, owner_b: u8, hp: Option<i32>) -> WorldView {
-    let mut view = WorldView::default();
-    view.units = vec![unit(1, owner_a), unit(2, owner_b)];
+    let mut view = WorldView { units: vec![unit(1, owner_a), unit(2, owner_b)], ..Default::default() };
     view.appearance.factions = vec![(PlayerId(0), "alpha".into()), (PlayerId(1), "beta".into())];
     if let Some(hp) = hp {
         let system = sta_sim::appearance::SystemAppearance {

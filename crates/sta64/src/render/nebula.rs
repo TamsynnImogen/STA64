@@ -1701,9 +1701,9 @@ mod tests {
                     assert!(!mark[j as usize], "seed {seed}: disc {i} is offered {j} twice");
                     mark[j as usize] = true;
                 }
-                for j in 0..n {
+                for (j, &offered) in mark.iter().enumerate() {
                     if !ix.skips::<false>(i, j, &scene) {
-                        assert!(mark[j], "seed {seed}: the pair loop keeps {j} for disc {i}, the index does not offer it");
+                        assert!(offered, "seed {seed}: the pair loop keeps {j} for disc {i}, the index does not offer it");
                         kept += 1;
                     }
                 }

@@ -220,7 +220,7 @@ fn install_gated_a2_opening_obeys_the_message_and_hand_over_rules() {
     assert!(!t.msgs.is_empty() && t.msgs.iter().all(|m| m.length.is_some()), "every message resolved to a clip with a length");
     for &(cut, id) in &t.ui_cuts {
         // A stop names one stream, and only a stream that is still playing (a stale id is ignored).
-        let m = t.msgs.iter().filter(|m| m.id == id && m.start <= cut).last().expect("a stop names a message the script started");
+        let m = t.msgs.iter().rfind(|m| m.id == id && m.start <= cut).expect("a stop names a message the script started");
         assert!(secs(cut) < secs(m.start) + m.length.unwrap() + slack, "message {id} was stopped at {:.1} s, after its clip had ended", secs(cut));
     }
     for m in &t.msgs {

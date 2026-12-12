@@ -163,7 +163,7 @@ jobs:
       - name: Check (PR)
         if: github.event_name == 'pull_request'
         run: cargo check --locked -p sta64 --all-targets
-      - run: cargo clippy --locked -p sta64 -- -D warnings
+      - run: cargo clippy --locked -p sta64 --all-targets -- -D warnings
       - name: Bench smoke (sim-only)
         run: cargo run --locked -p sta64 --release -- --sim-only --scene bench/scenes/synthetic.ini --ticks 300
       - name: Parallel codegen for sta64 tests (main)

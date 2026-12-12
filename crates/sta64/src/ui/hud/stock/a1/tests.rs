@@ -1181,8 +1181,10 @@ fn tiles(app: &mut App) -> Vec<(u32, Entity)> {
     found
 }
 
+type TileParts = (Vec<(String, R)>, Vec<(StockBar, Val)>);
+
 /// A tile's drawn sprites and its live bars, from all its descendants.
-fn parts(app: &mut App, tile: Entity) -> (Vec<(String, R)>, Vec<(StockBar, Val)>) {
+fn parts(app: &mut App, tile: Entity) -> TileParts {
     let (mut images, mut bars) = (Vec::new(), Vec::new());
     let mut stack = vec![tile];
     while let Some(entity) = stack.pop() {

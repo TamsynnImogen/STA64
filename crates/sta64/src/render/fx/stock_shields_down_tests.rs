@@ -134,8 +134,8 @@ impl Pools {
             if (self.dying)(self.tick) {
                 u.flags = u.flags | sta_sim::view::UnitFlags::DYING;
             }
-            for f in 0..4 {
-                u.shields[f] = [Fixed::from_int(now[f]), Fixed::from_int(100)];
+            for (f, &value) in now.iter().enumerate() {
+                u.shields[f] = [Fixed::from_int(value), Fixed::from_int(100)];
             }
         }
         Arc::new(v)

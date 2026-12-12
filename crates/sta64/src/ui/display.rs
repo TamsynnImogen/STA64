@@ -172,10 +172,12 @@ mod tests {
     fn preset_is_applied_when_windowed_and_vsync_changes_live() {
         let mut app = app();
         let entity = window(&mut app, 1100, 700);
-        let mut settings = Settings::default();
-        settings.fullscreen = true;
-        settings.window_size = WindowSize::R1600x900;
-        settings.vsync = false;
+        let settings = Settings {
+            fullscreen: true,
+            window_size: WindowSize::R1600x900,
+            vsync: false,
+            ..Default::default()
+        };
         app.insert_resource(settings);
         app.update();
         assert_eq!(app.world().get::<Window>(entity).unwrap().present_mode, PresentMode::AutoNoVsync);

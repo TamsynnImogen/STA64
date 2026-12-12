@@ -617,9 +617,9 @@ fn refused_notice_texts(profile: Option<crate::ui::profile::UiProfile>) -> Vec<S
 fn a_refused_placement_names_the_resource_on_armada_one_and_keeps_the_old_text_elsewhere() {
     use crate::ui::profile::UiProfile;
     let generic = tr("Cannot build: not enough resources");
-    assert_eq!(refused_notice_texts(None), [generic.clone()]);
-    assert_eq!(refused_notice_texts(Some(UiProfile::Lcars)), [generic.clone()]);
-    assert_eq!(refused_notice_texts(Some(UiProfile::Armada2)), [generic.clone()]);
+    assert_eq!(refused_notice_texts(None), std::slice::from_ref(&generic));
+    assert_eq!(refused_notice_texts(Some(UiProfile::Lcars)), std::slice::from_ref(&generic));
+    assert_eq!(refused_notice_texts(Some(UiProfile::Armada2)), std::slice::from_ref(&generic));
     assert_eq!(refused_notice_texts(Some(UiProfile::FleetOps)), [generic]);
     assert_eq!(refused_notice_texts(Some(UiProfile::Armada1)), ["Cannot build: not enough dilithium"]);
 }

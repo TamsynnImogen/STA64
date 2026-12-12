@@ -236,17 +236,19 @@ mod tests {
     }
 
     fn feed(db: Arc<ContentDb>) -> HudFeed {
-        let mut view = WorldView::default();
-        view.units = vec![
-            unit(&db, 1, "rig", 0, 0),
-            unit(&db, 2, "station", 0, 100),
-            unit(&db, 3, "planet", 1, 200),
-            unit(&db, 4, "latinum", 1, 300),
-            unit(&db, 5, "gate", 1, 400),
-            unit(&db, 6, "hidden", 1, 500),
-            unit(&db, 7, "gate", 1, 700),
-            unit(&db, 8, "gate", 1, 750),
-        ];
+        let mut view = WorldView {
+            units: vec![
+                unit(&db, 1, "rig", 0, 0),
+                unit(&db, 2, "station", 0, 100),
+                unit(&db, 3, "planet", 1, 200),
+                unit(&db, 4, "latinum", 1, 300),
+                unit(&db, 5, "gate", 1, 400),
+                unit(&db, 6, "hidden", 1, 500),
+                unit(&db, 7, "gate", 1, 700),
+                unit(&db, 8, "gate", 1, 750),
+            ],
+            ..Default::default()
+        };
         view.units[6].flags = UnitFlags::SELECTABLE.with(UnitFlags::CLOAKED, true);
         view.visibility = vec![(PlayerId(0), (1..=6).map(EntityId).collect())];
         HudFeed {

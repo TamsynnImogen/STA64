@@ -1055,7 +1055,7 @@ mod tests {
                     let origin = panel.area.map_or((0, 0), |r| (r.x, r.y));
                     prefixes.push((format!("{key}BackgroundPanel"), origin));
                 }
-                for (key, _) in &cfg.numbers {
+                for key in cfg.numbers.keys() {
                     if let Some(prefix) = key.strip_suffix("Size").filter(|p| !p.is_empty()) {
                         let panel = prefix.strip_suffix("Panel").unwrap_or(prefix);
                         let origin = cfg.rects.iter().find(|(k, _)| k.eq_ignore_ascii_case(&format!("{panel}PanelArea"))).map_or((0, 0), |(_, r)| (r.x, r.y));

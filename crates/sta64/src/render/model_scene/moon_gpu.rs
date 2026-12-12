@@ -187,11 +187,11 @@ fn installed_moon_has_no_highlight_and_a_lit_core() {
     for (name, s) in &stats {
         assert!(s.core > 50 && s.flat * 10 >= s.core * 9, "{name}: the fissures do not show one flat shell colour {expected:?}: {s:?}");
     }
-    for c in 0..3 {
+    for (c, &channel) in expected.iter().take(3).enumerate() {
         let means: Vec<f32> = stats.iter().map(|(_, s)| s.mean[c]).collect();
         let (lo, hi) = (means.iter().cloned().fold(f32::MAX, f32::min), means.iter().cloned().fold(f32::MIN, f32::max));
         assert!(hi - lo <= 2.0, "channel {c}: the shell colour differs between lit and dark side: {means:?}");
-        assert!((means[0] - expected[c] as f32).abs() <= 3.0, "channel {c}: the shell is {} not its diffuse {}", means[0], expected[c]);
+        assert!((means[0] - channel as f32).abs() <= 3.0, "channel {c}: the shell is {} not its diffuse {}", means[0], channel);
     }
 }
 

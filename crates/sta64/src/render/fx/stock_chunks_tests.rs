@@ -419,7 +419,7 @@ fn the_pieces_are_cut_before_the_unit_sync_removes_the_unit() {
     let most = most_pieces(&mut app, 20);
     assert!(most > 0, "pieces were cut although the sync removed the unit in the same frame");
     // The unit really did leave: its entity is gone from the table.
-    assert!(app.world().resource::<SimEntities>().0.get(&EntityId(5)).is_none());
+    assert!(!app.world().resource::<SimEntities>().0.contains_key(&EntityId(5)));
 }
 
 /// Opt-in real-GPU frame test (`STA64_GPU_TESTS=1` and a hardware adapter; `STA64_GPU_OUT` keeps the PNGs outside the

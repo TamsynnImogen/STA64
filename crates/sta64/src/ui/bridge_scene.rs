@@ -1026,7 +1026,7 @@ f_bridgeBackground_2 = 213 240 427 240
     fn the_overlay_sits_over_the_hud_and_under_every_presentation_layer() {
         use crate::ui::{ingame_menu::MENU_Z, pause_box::PAUSE_BOX_Z, presentation::{FADE_Z, OBJECTIVES_Z, TITLES_Z}};
         // The HUD's cinematic panel is the highest HUD layer (z 8).
-        assert!(BRIDGE_SCENE_Z > 8);
+        const { assert!(BRIDGE_SCENE_Z > 8); }
         for z in [TITLES_Z, OBJECTIVES_Z, PAUSE_BOX_Z, FADE_Z, MENU_Z] {
             assert!(BRIDGE_SCENE_Z < z, "{BRIDGE_SCENE_Z} must stay under {z}");
         }

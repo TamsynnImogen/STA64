@@ -256,11 +256,12 @@ mod tests {
     #[test]
     fn reveal_system_reads_rebound_actions_from_the_resource() {
         let mut app = app();
-        let mut bindings = app.world_mut().resource_mut::<KeyBindings>();
-        bindings.rebind(Action::RevealModifier, KeyCode::ControlRight);
-        bindings.rebind(Action::RevealFog, KeyCode::KeyG);
-        bindings.rebind(Action::RevealShroud, KeyCode::KeyH);
-        drop(bindings);
+        {
+            let mut bindings = app.world_mut().resource_mut::<KeyBindings>();
+            bindings.rebind(Action::RevealModifier, KeyCode::ControlRight);
+            bindings.rebind(Action::RevealFog, KeyCode::KeyG);
+            bindings.rebind(Action::RevealShroud, KeyCode::KeyH);
+        }
         chord(&mut app, KeyCode::KeyF);
         chord(&mut app, KeyCode::KeyV);
         assert_eq!(*app.world().resource::<Reveal>(), Reveal::default());
@@ -273,8 +274,8 @@ mod tests {
     #[test]
     fn rebound_chords_require_their_own_modifier_and_fresh_key_presses() {
         let mut bindings = KeyBindings::default();
-        bindings.rebind(Action::RevealModifier, KeyCode::ControlRight);
-        bindings.rebind(Action::RevealFog, KeyCode::KeyG);
+    bindings.rebind(Action::RevealModifier, KeyCode::ControlRight);
+            bindings.rebind(Action::RevealFog, KeyCode::KeyG);
         bindings.rebind(Action::RevealShroud, KeyCode::KeyH);
         let mut keys = ButtonInput::<KeyCode>::default();
         let mut reveal = Reveal::default();

@@ -2270,8 +2270,8 @@ mod tests {
         let (mut queues, mut places) = (0, 0);
         for u in db.units().filter(|u| !u.build.list.is_empty() && !u.is_evolver()) {
             let kinds: Vec<EntityKind> = u.build.list.iter().filter_map(|r| db.unit(r.key)).map(EntityKind::of_def).collect();
-            let crafts = kinds.iter().any(|k| *k == EntityKind::Craft);
-            let stations = kinds.iter().any(|k| *k == EntityKind::Station);
+            let crafts = kinds.contains(&EntityKind::Craft);
+            let stations = kinds.contains(&EntityKind::Station);
             if crafts && !stations {
                 assert!(u.build.list.iter().filter_map(|item| db.unit(item.key)).all(|product| !EntityKind::build_requires_site(u, product)), "{}: builds only craft, must queue in place", u.odf);
                 queues += 1;

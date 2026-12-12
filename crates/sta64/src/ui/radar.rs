@@ -950,7 +950,7 @@ mod tests {
             .init_resource::<RadarFeed>()
             .init_resource::<crate::ui::presentation::CineractiveState>()
             .add_systems(Update, drag.run_if(not(crate::ui::presentation::cutscene_running)));
-        app.world_mut().spawn((RadarSquare, RelativeCursorPosition { cursor_over: true, normalized: Some(Vec2::ZERO), ..default() }));
+        app.world_mut().spawn((RadarSquare, RelativeCursorPosition { cursor_over: true, normalized: Some(Vec2::ZERO) }));
         let sent = |app: &mut App| app.world_mut().resource_mut::<Messages<RadarClick>>().drain().count();
         app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(MouseButton::Left);
         app.update();
@@ -996,7 +996,7 @@ mod tests {
                 .insert_resource(RadarState { map: Some(RadarMap::of_bounds(lo, hi)), map_fixed: true, bounds: Some((lo, hi)), ..default() })
                 .insert_resource(feed)
                 .add_systems(Update, drag);
-            app.world_mut().spawn((RadarSquare, RelativeCursorPosition { cursor_over: true, normalized: Some(at), ..default() }));
+            app.world_mut().spawn((RadarSquare, RelativeCursorPosition { cursor_over: true, normalized: Some(at) }));
             app.world_mut().resource_mut::<ButtonInput<MouseButton>>().press(button);
             app.update();
             let sent: Vec<RadarClick> = app.world_mut().resource_mut::<Messages<RadarClick>>().drain().collect();

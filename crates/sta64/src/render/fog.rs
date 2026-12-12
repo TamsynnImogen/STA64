@@ -1122,7 +1122,7 @@ mod tests {
             assert_eq!(*layers, RenderLayers::layer(GROUND_LAYER));
             assert!(!layers.intersects(&RenderLayers::from_layers(&[0, crate::render::action_camera::OVERLAY_LAYER])), "the scene camera does not draw it");
         }
-        assert!(FOG_SORT < SHROUD_SORT && crate::render::map_grid::GRID_SORT < FOG_SORT, "grid, fog, shroud");
+        const { assert!(FOG_SORT < SHROUD_SORT && crate::render::map_grid::GRID_SORT < FOG_SORT, "grid, fog, shroud"); }
     }
 
     #[test]

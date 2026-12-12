@@ -65,7 +65,7 @@ impl sta_sim::setup::Controller for Counter {
         let mut s = self.state.lock().unwrap();
         s.thinks += 1;
         s.events += events.len() as u32;
-        if events.is_empty() && s.thinks % 3 != 0 {
+        if events.is_empty() && !s.thinks.is_multiple_of(3) {
             return;
         }
         if let Some(u) = view.units.iter().find(|u| u.owner == self.seat) {
@@ -187,7 +187,7 @@ pub(crate) fn temp_dir(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!("sta64-ui55-{tag}-{:016x}", u64::from_le_bytes(id)))
 }
 
-pub(crate) fn app(dir: &PathBuf, map_file: bool) -> App {
+pub(crate) fn app(dir: &std::path::Path, map_file: bool) -> App {
     let (null, _) = NullAudio::new();
     let handles = CounterHandles::default();
     let counted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -212,7 +212,7 @@ pub(crate) fn app(dir: &PathBuf, map_file: bool) -> App {
         .add_systems(Update, build_match.run_if(resource_exists::<ActiveMatch>))
         // The test steps the link itself, tick by tick.
         .insert_resource(BenchDriven)
-        .insert_resource(SaveDir(Some(dir.clone())))
+        .insert_resource(SaveDir(Some(dir.to_path_buf())))
         .insert_resource(handles.extra())
         .insert_resource(handles)
         .init_resource::<FogMemory>()
@@ -798,7 +798,7 @@ fn a_save_that_cannot_be_loaded_here_is_refused_with_its_reason_and_the_match_is
 }
 
 /// A saved game, written by a match of its own app.
-fn a_save_on_disk(dir: &PathBuf, data: &ScreenData, fog: crate::frontend::screens::SetupFog) -> (PathBuf, Vec<u64>) {
+fn a_save_on_disk(dir: &std::path::Path, data: &ScreenData, fog: crate::frontend::screens::SetupFog) -> (PathBuf, Vec<u64>) {
     let mut a = app(dir, true);
     settle(&mut a, 4);
     a.world_mut().write_message(StartGame(setup(data, [Control::Human, Control::Idle]), MatchSpeed::Fast, None, fog, None));
