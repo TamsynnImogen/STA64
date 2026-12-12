@@ -388,6 +388,9 @@ fn stock_loading_screen_survives_deployment_and_the_completed_bar_hold() {
 
     app.update();
     let camera = stock_camera(&mut app);
+    // Exercise a late metadata update deterministically, even on executors
+    // that run the start request before the screen's change detection.
+    app.world_mut().resource_mut::<LoadInfo>().title = "Late briefing".into();
     app.update();
     assert!(app.world().contains_resource::<Deployment>());
     assert_eq!(stock_camera(&mut app), camera);
@@ -399,8 +402,9 @@ fn stock_loading_screen_survives_deployment_and_the_completed_bar_hold() {
         app.update();
     }
     assert!(app.world().resource::<LoadProgress>().is_complete());
-    for _ in 0..5 {
+    for _ in 0..8 {
         app.update();
+        assert_eq!(app.world().resource::<LoadProgress>().percent(), 100);
         assert_eq!(stock_camera(&mut app), camera);
         assert_eq!(app.world().resource::<Deployment>().phase, Phase::Loading);
         assert_eq!(view(&app).tick, 0);

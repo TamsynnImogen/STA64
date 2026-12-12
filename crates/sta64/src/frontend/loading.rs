@@ -430,6 +430,11 @@ pub struct ScreenSky {
     pub faces: usize,
 }
 
+/// StartGame must publish both the map information and progress before the
+/// screen checks for changes and decides whether to spawn.
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct LoadingScreen;
+
 pub struct LoadingPlugin;
 
 impl Plugin for LoadingPlugin {
@@ -463,6 +468,7 @@ impl Plugin for LoadingPlugin {
                 )
                     .chain()
                     .in_set(GameSet::Ui)
+                    .in_set(LoadingScreen)
                     .after(crate::ui::profile::ProfileSync),
             );
     }
@@ -900,12 +906,15 @@ fn rebuild_on_info_or_theme_change(
 ) {
     // Deployment starts on entering Loading, which can be a frame after the screen appears.
     // A stock screen hands off to the briefing only after its completed bar has been held.
-    let handoff = if stock_bar.is_empty() {
-        deployment.is_some_and(|d| d.is_added())
-    } else {
+    // Only the briefing displays LoadInfo. Late title/briefing changes must
+    // not replace an already visible stock picture, tip and bar.
+    let stock = !stock_bar.is_empty();
+    let handoff = if stock {
         !progress.is_active()
+    } else {
+        deployment.is_some_and(|d| d.is_added())
     };
-    if (info.is_changed() && !info.is_added()) || theme.is_changed() || handoff {
+    if (!stock && info.is_changed() && !info.is_added()) || theme.is_changed() || handoff {
         despawn_all(commands, &parts);
     }
 }
