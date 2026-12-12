@@ -736,13 +736,6 @@ pub fn is_team_material(material: &str) -> bool {
     material.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("team"))
 }
 
-/// (team-coloured faces, all faces) of a model, by [`is_team_material`].
-#[cfg(test)]
-fn team_share(model: &sta_assets::model::Model) -> (usize, usize) {
-    let groups = model.nodes.iter().filter_map(|n| n.mesh()).flat_map(|m| m.groups.iter());
-    groups.fold((0, 0), |(t, all), g| (t + if is_team_material(&g.material) { g.faces.len() } else { 0 }, all + g.faces.len()))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -755,6 +748,44 @@ mod tests {
         assert!(!is_team_material("tea"));
         assert!(!is_team_material("glow_white"));
         assert!(!is_team_material("é"));
+    }
+
+    // Count the faces for which the shader actually receives the team flag.
+    // Keep empty groups out of the surface check.
+    fn team_share<'a>(groups: impl Iterator<Item = (&'a str, usize)>) -> (usize, usize) {
+        let mut team = 0;
+        let mut all = 0;
+        for (name, faces) in groups.filter(|(_, faces)| *faces > 0) {
+            let part = HullPart {
+                team: is_team_material(name),
+                ..default()
+            };
+            let material = hull_material(&standard(), &part, &HullView::default());
+            let marked = name.to_ascii_lowercase().starts_with("team");
+            assert_eq!(
+                material.params.tint.w,
+                if marked { 1.0 } else { 0.0 },
+                "{name}"
+            );
+            if material.params.tint.w == 1.0 {
+                team += faces;
+            }
+            all += faces;
+        }
+        (team, all)
+    }
+
+    #[test]
+    fn team_surface_counts_follow_the_materials_even_on_uniform_hulls() {
+        assert_eq!(
+            team_share([("shell", 7), ("team_light", 0)].into_iter()),
+            (0, 7)
+        );
+        assert_eq!(
+            team_share([("Team_plate", 3), ("shell", 5)].into_iter()),
+            (3, 8)
+        );
+        assert_eq!(team_share([("team", 9), ("glass", 0)].into_iter()), (9, 9));
     }
 
     /// Install-gated (`STA64_TEST_INSTALL`, optional `STA64_TEST_MOD`; skips when
@@ -778,14 +809,15 @@ mod tests {
                 let key = def.model.to_ascii_lowercase().trim_end_matches(".sod").to_owned();
                 let Some((path, fmt)) = sta_assets::find_model(&vfs, &key) else { continue };
                 let model = sta_assets::load_model(&vfs, &path, fmt).unwrap();
-                let (team, all) = team_share(&model);
-                let materials: Vec<&str> = model.nodes.iter().filter_map(|n| n.mesh()).flat_map(|m| m.groups.iter()).map(|g| g.material.as_str()).collect();
+                let groups = model.nodes.iter().filter_map(|n| n.mesh()).flat_map(|m| m.groups.iter());
+                let (team, all) = team_share(groups.clone().map(|g| (g.material.as_str(), g.faces.len())));
                 println!("{:<18} {:<22} {:>5}/{:<5} faces team = {:>3}%", r.name, def.odf, team, all, team * 100 / all.max(1));
                 assert!(all > 0, "{} has no faces", def.odf);
                 // Fully tinted only when the data marks every group team.
-                assert_eq!(team == all, materials.iter().all(|m| is_team_material(m)), "{}", def.odf);
-                // A construction ship has grey parts beside the team ones.
-                if def.class.0.contains("construct") || def.odf.ends_with("const") {
+                assert_eq!(team == all, groups.filter(|g| !g.faces.is_empty()).all(|g| is_team_material(&g.material)), "{}", def.odf);
+                // RND-17's mixed-surface check is for the Federation constructor.
+                // Other factions can have an entirely neutral hull.
+                if r.name == "unitedfederation" && (def.class.0.contains("construct") || def.odf.ends_with("const")) {
                     assert!(team > 0 && team < all, "{} is {team}/{all} team", def.odf);
                 }
                 seen += 1;
