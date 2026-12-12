@@ -336,6 +336,10 @@ Each profile reads the freighter and economy keys its original game reads:
   When it is destroyed with latinum aboard, it explodes with its
   `selfDestruct` explosion over a radius of `load x explosionUnitsPerLatinum`.
   Set the fraction to `1` and the explosion factor to `0` to turn both off.
+- **Latinum spray** (Armada II family freighters). Set `latinum_spray_emitter`
+  to a sprite table emitter and `latinum_spray_hardpoint` to a node on the
+  freighter. Both must resolve. The spray firing clock advances in proportion to
+  the fraction of the latinum hold filled. Other cargo gives no spray.
 - **Conversion** (Armada II family mining stations and starbases).
   `<resource>ConversionRate` above zero banks each unloaded amount of that
   resource as `amount x rate` biomatter. Without the key, or at `0`, the station

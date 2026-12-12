@@ -125,6 +125,57 @@ pub struct Emitter {
     pub rng: EmitterRng,
 }
 
+/// The Armada II family's freighters use the two authored keys and the carried fraction
+/// to advance the spray firing timer (Armada II static, #1731).
+#[derive(Component)]
+pub struct LatinumSpray {
+    unit: sta_sim::EntityId,
+    strength: f32,
+}
+
+pub(super) fn attach_latinum_spray(
+    commands: &mut Commands,
+    sprites: &SpriteTable,
+    unit: sta_sim::EntityId,
+    odf: &sta_odf::Odf,
+    nodes: &[sta_assets::model::Node],
+    entities: &[Option<Entity>],
+) {
+    let key = |name| odf.str(name).map(str::trim).filter(|s| !s.is_empty());
+    let Some(point) = key("latinum_spray_hardpoint") else { return };
+    let Some(index) = nodes.iter().position(|n| n.name.eq_ignore_ascii_case(point)) else { return };
+    let Some(&Some(parent)) = entities.get(index) else { return };
+    let Some(tpl) = key("latinum_spray_emitter").and_then(|name| Template::new(sprites, name)) else { return };
+    // Keep this emitter's particle list separate from the ship's damage emitters.
+    if tpl.kind != EmitterType::Spray {
+        return;
+    }
+    let mut entity = commands.spawn((
+        Transform::IDENTITY,
+        Visibility::Hidden,
+        ChildOf(parent),
+        LatinumSpray { unit, strength: 0.0 },
+    ));
+    let owner = entity.id();
+    entity.insert(Emitter { tpl: Arc::new(tpl), owner, timer: 0.0, rng: Default::default() });
+}
+
+fn latinum_strength(cargo: Option<&sta_sim::economy::view::CargoView>) -> f32 {
+    let Some(hold) = cargo.filter(|c| c.resource == Some(sta_content::resources::LATINUM as u8)
+        && c.capacity > sta_sim::Fixed::ZERO) else { return 0.0 };
+    (hold.amount.to_f32() / hold.capacity.to_f32()).clamp(0.0, 1.0)
+}
+
+pub(super) fn update_latinum_sprays(
+    link: Res<crate::sim_link::SimLink>,
+    mut sprays: Query<(&mut LatinumSpray, &mut Visibility)>,
+) {
+    for (mut spray, mut visibility) in &mut sprays {
+        spray.strength = latinum_strength(link.curr().mission_cargo.hold(spray.unit));
+        *visibility = if spray.strength > 0.0 { Visibility::Inherited } else { Visibility::Hidden };
+    }
+}
+
 /// An emitter's own [`Rng`], empty until seeded.
 #[derive(Default)]
 pub struct EmitterRng(Option<Rng>);
@@ -178,6 +229,7 @@ pub fn simulate(
     mut sys: ResMut<Particles>,
     mut emitters: Query<(&mut Emitter, &GlobalTransform, &InheritedVisibility)>,
     sims: Query<&SimEntity>,
+    sprays: Query<&LatinumSpray>,
 ) {
     for (mut em, _, _) in &mut emitters {
         if em.rng.0.is_none() {
@@ -190,7 +242,7 @@ pub fn simulate(
         }
     }
     let frame = (clock.frame_dt() as f64).min(0.25);
-    fire_sprays(&mut sys, frame as f32, &mut emitters);
+    fire_sprays(&mut sys, frame as f32, &mut emitters, &sprays);
     sys.acc += frame;
     while sys.acc >= AnimClock::SUBSTEP {
         sys.acc -= AnimClock::SUBSTEP;
@@ -209,13 +261,19 @@ fn axes(gt: &GlobalTransform) -> (Vec3, Vec3, Vec3) {
 }
 
 /// Each shown spray emitter's timer runs down by the frame time `dt`; one below zero fires one particle.
-fn fire_sprays(sys: &mut Particles, dt: f32, emitters: &mut Query<(&mut Emitter, &GlobalTransform, &InheritedVisibility)>) {
+fn fire_sprays(
+    sys: &mut Particles,
+    dt: f32,
+    emitters: &mut Query<(&mut Emitter, &GlobalTransform, &InheritedVisibility)>,
+    sprays: &Query<&LatinumSpray>,
+) {
     for (mut em, gt, vis) in emitters.iter_mut() {
         if !vis.get() || em.tpl.kind != EmitterType::Spray {
             continue;
         }
         let tpl = em.tpl.clone();
         let Some(mut rng) = em.rng.0.take() else { continue };
+        let dt = sprays.get(em.owner).map_or(dt, |spray| dt * spray.strength);
         em.timer -= dt;
         if em.timer < 0.0 {
             em.timer = if dt < tpl.period { em.timer + tpl.period } else { tpl.period };
@@ -433,6 +491,49 @@ mod tests {
     use crate::clock::ClockMode;
     use crate::render::model_scene::{self, AnimKeys, NodeAnim};
 
+    #[test]
+    fn latinum_load_controls_spray_strength_including_when_unloading_or_empty() {
+        use sta_sim::{EntityId, Fixed, economy::view::CargoView};
+        let strength = |resource, amount, capacity| latinum_strength(Some(&CargoView {
+            entity: EntityId(8), resource, amount: Fixed::from_int(amount), capacity: Fixed::from_int(capacity),
+        }));
+        assert_eq!(latinum_strength(None), 0.0);
+        assert_eq!(strength(Some(1), 6, 8), 0.75);
+        assert_eq!(strength(Some(1), 2, 8), 0.25);
+        assert_eq!(strength(Some(1), 0, 8), 0.0);
+        assert_eq!(strength(Some(1), 9, 8), 1.0);
+        assert_eq!(strength(Some(1), 3, 0), 0.0);
+        assert_eq!(strength(Some(2), 6, 8), 0.0);
+        assert_eq!(strength(None, 6, 8), 0.0);
+    }
+
+    #[test]
+    fn latinum_spray_attaches_only_to_the_named_live_node_with_a_resolved_emitter() {
+        use sta_assets::{a2fmt::Matrix34, model::{Node, NodeKind}};
+        let sprites = SpriteTable::parse(b"sprite_table\n@referenceWidth=64\n@referenceHeight=64\n@tmaterial=additive\n\
+            mist tex 0 0 32 32\n@sprite_node vapor mist const (2,2) (1,1,1) billboard\n\
+            @emitter plume\ntype=spray\nsprite=vapor\nfiring_period=0.15\nlifespan=0.7\n@end_emitter\n");
+        let nodes = ["root", "vent", "absent"].map(|name| Node {
+            name: name.into(), parent: None, children: vec![], transform: Matrix34::IDENTITY, kind: NodeKind::Null,
+        });
+        let mut world = World::new();
+        let root = world.spawn_empty().id();
+        let vent = world.spawn_empty().id();
+        for (point, emitter, count) in [
+            ("", "plume", 0), ("other", "plume", 0), ("absent", "plume", 0),
+            ("vent", "", 0), ("vent", "unknown", 0), ("VENT", "plume", 1),
+        ] {
+            let file = format!("latinum_spray_hardpoint = \"{point}\"\nlatinum_spray_emitter = \"{emitter}\"\n");
+            let odf = sta_odf::resolve("test", &mut |_| Some(file.clone())).unwrap();
+            attach_latinum_spray(&mut world.commands(), &sprites, sta_sim::EntityId(8), &odf, &nodes, &[Some(root), Some(vent), None]);
+            world.flush();
+            assert_eq!(world.query::<&LatinumSpray>().iter(&world).count(), count);
+        }
+        let (parent, emitter) = world.query::<(&ChildOf, &Emitter)>().single(&world).unwrap();
+        assert_eq!(parent.parent(), vent);
+        assert_eq!(emitter.tpl.texture, "tex");
+    }
+
     fn template(kind: EmitterType) -> Arc<Template> {
         Arc::new(Template {
             kind,
@@ -490,9 +591,24 @@ mod tests {
     /// Particles a spray of `period` has fired after `frames` bench frames of `step` seconds, and where they are, with
     /// the emitter moved along x by 10 a frame.
     fn sprays(period: f32, frames: usize, step: f64) -> Vec<Vec3> {
+        sprays_at_load(period, frames, step, None)
+    }
+
+    #[test]
+    fn quarter_load_advances_the_spray_clock_at_quarter_speed() {
+        let count = |strength| sprays_at_load(0.125, 32, 0.03125, Some(strength)).len();
+        assert_eq!(count(1.0), 8);
+        assert_eq!(count(0.25), 2);
+        assert_eq!(count(0.0), 0);
+    }
+
+    fn sprays_at_load(period: f32, frames: usize, step: f64, load: Option<f32>) -> Vec<Vec3> {
         let mut app = App::new();
         app.insert_resource(AnimClock::new(ClockMode::Bench { step }, 7)).init_resource::<Particles>().add_systems(Update, simulate);
         let owner = app.world_mut().spawn_empty().id();
+        if let Some(strength) = load {
+            app.world_mut().entity_mut(owner).insert(LatinumSpray { unit: sta_sim::EntityId(8), strength });
+        }
         let tpl = Arc::new(Template { period, speed: 0.0, spread: 0.0, life: 100.0, ..Arc::unwrap_or_clone(template(EmitterType::Spray)) });
         let em = app.world_mut().spawn((Emitter { tpl, owner, timer: 0.0, rng: Default::default() }, GlobalTransform::IDENTITY, InheritedVisibility::VISIBLE)).id();
         for i in 0..frames {
