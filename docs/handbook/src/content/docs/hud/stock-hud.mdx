@@ -279,8 +279,8 @@ it. Armada I has no command ODFs and reads none of these flags.
 ### Button borders
 
 Some buttons draw a second picture, a border, over their face and under their
-label, at the button's size. The shared button ODF that every command ODF
-includes tints it: `colorBorderDisabled` while the button is disabled, else
+label, at the button's size. The shared button ODF (the one every Armada II
+family command ODF includes; Armada I reads the same file) tints it: `colorBorderDisabled` while the button is disabled, else
 `colorBorderMouseOver` while the cursor is over it (pressed too), else
 `colorBorderNormal`. A border name the sprite tables do not define draws
 nothing, so a mod adds borders by defining the picture.
