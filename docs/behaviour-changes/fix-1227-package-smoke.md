@@ -1,4 +1,4 @@
-# PR #TBD: Limit release documentation to the tester guides
+# PR #1833: Limit release documentation to the tester guides
 
 Evidence grade: measured with synthetic staging directories on Linux.
 
