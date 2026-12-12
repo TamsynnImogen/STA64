@@ -1,6 +1,6 @@
 # Later: Follow-ups from the dying phase, warp gates, minimap and cinematic window wave (2026-11-28)
 
-- [ ] Client end-to-end conversion test (#1352, `sta64/src/game/convert_e2e_tests.rs`; the converter's own test is done, #1370): refuse the DLL of a mission the full run converted, not the first one asked for; require at least one converted mission per game; remove its temporary folders by a drop guard; state how long the gated run takes.
+- [x] The client end-to-end conversion test (#1352) refuses a DLL used by a mission that converted in the control run, requires a successful conversion per game, cleans up temporary folders on exit, and reports elapsed time per install.
 - [ ] LUA-15l (#1350): the no-Python proof starts this test binary again with an empty `PATH`; it covers the conversion, not the mission start that follows it in the same child (which needs no tool either).
 - [ ] LUA-15l (#1350): the output root is asserted to be in the temporary folder, outside the install and the repository; `STA64_DATA_DIR` set by a player is not read by these tests (the hook is given its data folder).
 - [ ] LUA-15l (#1350): `Options::cache_version` exists for the changed-version test only; a real converter version change is covered by `CONVERTER_VERSION` entering every key (`tests/cache.rs`).
