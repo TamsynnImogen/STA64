@@ -186,6 +186,27 @@ pub fn other_team_in_view(db: &ContentDb, view: &WorldView, player: PlayerId, re
     })
 }
 
+/// The Dominion War `requiredAlliedRace` test for consumers of a world view: a seat of `race` with an
+/// alliance both sides confirmed, `player`'s own seat included
+/// ([`sta_content::build_availability::required_ally_present`]). `to_the_death`: the match is to the
+/// death, where an eliminated seat no longer counts.
+pub fn required_ally_in_view(view: &WorldView, player: PlayerId, race: &str, to_the_death: bool) -> bool {
+    let Some(me) = view.player(player) else { return false };
+    let relation = |from: &crate::view::PlayerView, to: PlayerId, fallback| {
+        from.relations.iter().find_map(|&(id, relation)| (id == to).then_some(relation)).unwrap_or(fallback)
+    };
+    let teams = view.players.iter().map(|other| {
+        let fallback = if me.team == other.team { Relation::Ally } else { Relation::Enemy };
+        sta_content::build_availability::AllyTeam {
+            race: view.attrs.seats.iter().find(|seat| seat.player == other.id).and_then(|seat| seat.race.as_deref()),
+            confirmed_ally: other.id == player
+                || (relation(me, other.id, fallback) == Relation::Ally && relation(other, player, fallback) == Relation::Ally),
+            eliminated: other.eliminated,
+        }
+    });
+    sta_content::build_availability::required_ally_present(race, to_the_death, teams)
+}
+
 fn module_holdings_match(
     db: &ContentDb, requirement: &TeamRequirement, race: Option<&str>, holdings: impl Iterator<Item = ContentKey> + Clone,
 ) -> bool {

@@ -565,6 +565,7 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
         }
         Some(BuildItem { odf: odf.to_owned(), key, look, cost, why, requirements, slot })
     };
+    let hidden = availability_filter(feed, db, def);
     if let Some(slots) = research.and_then(|r| r.build_slots.as_ref()) {
         let tree = db.tech_tree();
         let state = tree.map(|_| tech_state(feed, db, &def.race, feed.player));
@@ -572,6 +573,9 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
         let mut cells = 0;
         for &(slot, key) in slots {
             cells = cells.max(slot.saturating_add(1));
+            if hidden.as_ref().is_some_and(|hidden| hidden.slot(slot)) {
+                continue;
+            }
             let Some(product) = db.unit(key) else { continue };
             let availability = tree.zip(state.as_ref()).map(|(tree, state)| {
                 tree.availability_for_builder(db, &product.odf, &def.odf, state, false)
@@ -593,7 +597,12 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
             let state = tech_state(feed, db, &def.race, feed.player);
             let mut out: Vec<BuildItem> = Vec::new();
             let mut cells = 0;
-            for o in tree.build_options(db, &def.odf, &state, false).iter() {
+            for (entry, o) in tree.build_options(db, &def.odf, &state, false).iter().enumerate() {
+                // Hidden by its availability flags: its cell stays, empty.
+                if hidden.as_ref().is_some_and(|hidden| hidden.entry(entry)) {
+                    cells += 1;
+                    continue;
+                }
                 if matches!(o.availability, Availability::Locked { hidden: true, .. }) {
                     continue;
                 }
@@ -610,14 +619,58 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
             (out, cells)
         }
         None => {
-            let out: Vec<BuildItem> = def.build.list.iter().filter_map(|d| item(&d.odf, d.key, None, 0)).enumerate().map(|(i, mut b)| {
-                b.slot = i;
-                b
-            }).collect();
-            let n = out.len();
-            (out, n)
+            let mut out = Vec::new();
+            let mut cells = 0;
+            for (entry, d) in def.build.list.iter().enumerate() {
+                if hidden.as_ref().is_some_and(|hidden| hidden.entry(entry)) {
+                    cells += 1;
+                } else if let Some(b) = item(&d.odf, d.key, None, cells) {
+                    out.push(b);
+                    cells += 1;
+                }
+            }
+            (out, cells)
         }
     }
+}
+
+/// The build slots a producer's `buildItem#Availability` flags hide from its owner (Fo3 and Native
+/// read the keys; [`sta_content::build_availability`]). `None` when the producer sets no such key.
+struct HiddenSlots {
+    /// Per slot index.
+    hidden: Vec<bool>,
+    /// The slot of each `BuildDef::list` entry.
+    list_slots: Vec<Option<usize>>,
+}
+
+impl HiddenSlots {
+    fn slot(&self, slot: usize) -> bool {
+        self.hidden.get(slot).copied().unwrap_or(false)
+    }
+    fn entry(&self, entry: usize) -> bool {
+        self.list_slots.get(entry).copied().flatten().is_some_and(|slot| self.slot(slot))
+    }
+}
+
+fn availability_filter(feed: &HudFeed, db: &ContentDb, def: &UnitDef) -> Option<HiddenSlots> {
+    use sta_content::build_availability::{list_slots, slot_visible, SeatTests};
+    let slots = &def.build.availability;
+    if slots.is_empty() {
+        return None;
+    }
+    // The tests ask about the owning seat, not the producer's class: a captured station tests its
+    // new owner's race (read from the executable, static).
+    let seat_race = feed.view.attrs.seats.iter().find(|seat| seat.player == feed.player)
+        .and_then(|seat| seat.race.as_deref()).unwrap_or(&def.race);
+    let state = tech_state(feed, db, seat_race, feed.player);
+    // The view does not carry the match objective; an eliminated seat is treated as gone in every
+    // match, as the original does in a to-the-death one (interim elsewhere).
+    let allied_race = |race: &str| sta_sim::tech::required_ally_in_view(&feed.view, feed.player, race, true);
+    let tests = SeatTests { db, builder: &def.odf, state: &state, seat_race, ai: false, allied_race: &allied_race };
+    Some(HiddenSlots {
+        hidden: (0..slots.len()).map(|slot| !slot_visible(slots, slot, &tests)).collect(),
+        list_slots: list_slots(slots, &def.build.list),
+    })
 }
 
 /// The build buttons of a builder with the build cell (`BuildItem::slot`) each sits in; the
@@ -2563,6 +2616,137 @@ mod tests {
     fn feed_of(db: ContentDb) -> HudFeed {
         let units = vec![unit(&db, 2, "fx_yard", 1, 100.0, None)];
         feed(db, units, &[2])
+    }
+
+    /// Dominion War content whose yard builds the cruiser, the frigate and the miner from slots 0, 2
+    /// and 3 (slot 1 empty); the frigate's slot carries `flags` with parent `parent` (#1787).
+    fn availability_db(flags: i64, parent: usize, tree: &str, edit: impl Fn(&mut UnitDef)) -> ContentDb {
+        use sta_content::build_availability::{AvailabilitySlot, SLOTS};
+        let fake = sta_content::fake::db();
+        let mut b = ContentDb::builder().profile(sta_content::Profile::Fo3).features(fake.features().clone());
+        for w in fake.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in fake.units() {
+            let mut u = u.clone();
+            if u.odf == "fx_yard" {
+                u.build.list = ["fx_cruiser", "fx_frigate", "fx_miner"].map(DefRef::new).to_vec();
+                let items = [Some("fx_cruiser"), None, Some("fx_frigate"), Some("fx_miner")];
+                u.build.availability = (0..SLOTS).map(|i| AvailabilitySlot {
+                    item: items.get(i).copied().flatten().map(DefRef::new),
+                    flags: if i == 2 { flags } else { 0 },
+                    parent: if i == 2 { parent as i64 } else { i as i64 },
+                }).collect();
+            }
+            edit(&mut u);
+            b = b.unit(u);
+        }
+        b.tech_tree(TechTree::parse("t.tt", tree).0).build().unwrap()
+    }
+
+    const AVAILABILITY_TREE: &str = "fx_yard 0\nfx_cruiser 0\nfx_frigate 0\nfx_miner 0\nfx_station 0\n";
+
+    fn seat(f: &mut HudFeed, player: u8, race: &str) {
+        Arc::make_mut(&mut f.view).attrs.seats.push(sta_sim::attrs::SeatView { player: PlayerId(player), race: Some(race.into()), ..Default::default() });
+    }
+
+    fn item_cells(f: &HudFeed) -> Vec<(String, usize)> {
+        build_items(f, builder(f).unwrap()).into_iter().map(|item| (item.odf, item.slot)).collect()
+    }
+
+    /// A hidden item leaves its cell empty and the others keep theirs; the race test asks about the
+    /// owning seat, not the producer's class (a captured yard).
+    #[test]
+    fn availability_flags_hide_a_button_by_the_owning_seats_race() {
+        use sta_content::build_availability::flag;
+        let db = availability_db(flag::OWN_RACE, 2, AVAILABILITY_TREE, |_| {});
+        let all = vec![("fx_cruiser".to_owned(), 0), ("fx_frigate".to_owned(), 1), ("fx_miner".to_owned(), 2)];
+        let mut f = feed_of(db.clone());
+        assert_eq!(item_cells(&f), all, "no seat race: the yard's own race");
+        seat(&mut f, 1, "Starfarers");
+        assert_eq!(item_cells(&f), vec![("fx_cruiser".to_owned(), 0), ("fx_miner".to_owned(), 2)]);
+        assert_eq!(build_holes(&f, builder(&f).unwrap()), [1]);
+        let g = grid(&f, Page::Build);
+        assert!(!g.iter().any(|b| b.cell == 1 && matches!(b.act, Act::Build { .. })), "hidden, not greyed");
+        let mut f = feed_of(db);
+        seat(&mut f, 1, "FX");
+        assert_eq!(item_cells(&f), all);
+        let db = availability_db(flag::OTHER_RACE, 2, AVAILABILITY_TREE, |_| {});
+        let mut f = feed_of(db);
+        seat(&mut f, 1, "Starfarers");
+        assert_eq!(item_cells(&f), all, "a captured yard offers the foreign item");
+    }
+
+    /// The palette hotkey of a hidden item does nothing.
+    #[test]
+    fn the_hotkey_of_a_hidden_item_does_nothing() {
+        use sta_content::build_availability::flag;
+        let label = |u: &mut UnitDef| if u.odf == "fx_frigate" {
+            u.raw = Arc::new(sta_odf::resolve("fx_frigate", &mut |_| Some("hotkeyLabel = \"HOTKEY_Q\"\n".to_owned())).unwrap());
+        };
+        let press = |f: &HudFeed| build_item_hotkey(f, builder(f).unwrap(), |key| key == bevy::input::keyboard::KeyCode::KeyQ);
+        let mut f = feed_of(availability_db(flag::OWN_RACE, 2, AVAILABILITY_TREE, label));
+        seat(&mut f, 1, "Starfarers");
+        assert_eq!(press(&f), None);
+        let mut f = feed_of(availability_db(flag::OWN_RACE, 2, AVAILABILITY_TREE, label));
+        seat(&mut f, 1, "fx");
+        assert!(matches!(press(&f), Some(Act::Build { odf, .. }) if odf == "fx_frigate"));
+    }
+
+    /// The tech and fleet-cap tests: the button appears only once buildable instead of greyed, and a
+    /// parent slot's item is the one tested.
+    #[test]
+    fn availability_flags_test_the_tree_and_the_fleet_cap_of_the_parent_item() {
+        use sta_content::build_availability::flag;
+        let locked = "fx_yard 0\nfx_cruiser 0\nfx_frigate 1 fx_station\nfx_miner 0\nfx_station 0\n";
+        let f = feed_of(availability_db(0, 2, locked, |_| {}));
+        let frigate = build_items(&f, builder(&f).unwrap()).into_iter().find(|i| i.odf == "fx_frigate").unwrap();
+        assert_eq!(frigate.look, Look::Locked, "without flags: greyed as before");
+        let f = feed_of(availability_db(flag::TECH_AVAILABLE, 2, locked, |_| {}));
+        assert!(!item_cells(&f).iter().any(|(odf, _)| odf == "fx_frigate"));
+        let db = availability_db(flag::TECH_AVAILABLE, 2, locked, |_| {});
+        let units = vec![unit(&db, 2, "fx_yard", 1, 100.0, None), unit(&db, 3, "fx_station", 1, 100.0, None)];
+        let f = feed(db, units, &[2]);
+        assert!(item_cells(&f).contains(&("fx_frigate".to_owned(), 1)));
+        // The frigate's slot tests the cruiser's slot (0), whose tree entry is open.
+        let f = feed_of(availability_db(flag::TECH_LOCKED, 0, locked, |_| {}));
+        assert!(!item_cells(&f).iter().any(|(odf, _)| odf == "fx_frigate"), "the parent item is available");
+
+        let capped = |u: &mut UnitDef| if u.odf == "fx_frigate" {
+            u.fleet_cap = Some(Arc::new(sta_content::CapacityList { name: "smallcap".into(), max: 1, simple_mode: true, ..Default::default() }));
+        };
+        let db = availability_db(flag::CAP_ROOM, 2, AVAILABILITY_TREE, capped);
+        assert!(item_cells(&feed_of(db.clone())).contains(&("fx_frigate".to_owned(), 1)));
+        let units = vec![unit(&db, 2, "fx_yard", 1, 100.0, None), unit(&db, 3, "fx_frigate", 1, 100.0, None)];
+        let f = feed(db, units, &[2]);
+        assert!(!item_cells(&f).iter().any(|(odf, _)| odf == "fx_frigate"), "the cap is full");
+    }
+
+    /// `requiredAlliedRace`: an ally of that race with the alliance confirmed both ways, the own seat
+    /// included, alive.
+    #[test]
+    fn availability_flags_test_the_required_allied_race() {
+        use sta_content::build_availability::flag;
+        let needs = |u: &mut UnitDef| if u.odf == "fx_frigate" {
+            u.required_allied_race = Some("starfarers".into());
+        };
+        let shown = |f: &HudFeed| item_cells(f).iter().any(|(odf, _)| odf == "fx_frigate");
+        let mut f = feed_of(availability_db(flag::REQUIRED_ALLY, 2, AVAILABILITY_TREE, needs));
+        seat(&mut f, 1, "fx");
+        seat(&mut f, 2, "Starfarers");
+        assert!(!shown(&f), "the other seat is no ally");
+        let view = Arc::make_mut(&mut f.view);
+        view.players[0].relations = vec![(PlayerId(2), Relation::Ally)];
+        assert!(!shown(&f), "not confirmed by the other side");
+        Arc::make_mut(&mut f.view).players[1].relations = vec![(PlayerId(1), Relation::Ally)];
+        assert!(shown(&f));
+        Arc::make_mut(&mut f.view).players[1].eliminated = true;
+        assert!(!shown(&f), "an eliminated ally does not count");
+        let mut f = feed_of(availability_db(flag::REQUIRED_ALLY, 2, AVAILABILITY_TREE, needs));
+        seat(&mut f, 1, "starfarers");
+        assert!(shown(&f), "the own seat counts");
+        let f = feed_of(availability_db(flag::NO_REQUIRED_ALLY, 2, AVAILABILITY_TREE, |_| {}));
+        assert!(!shown(&f), "no requiredAlliedRace: the test passes");
     }
 
     fn cells_of(buttons: &[Button]) -> Vec<(String, usize)> {
