@@ -1,4 +1,4 @@
-# PR #TBD: Resolve stock planet mining defaults
+# PR #1881: Resolve stock planet mining defaults
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
