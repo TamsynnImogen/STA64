@@ -1966,7 +1966,7 @@ mod button_panel {
             let mut app = app_with_content_and_config(content(), placed_config(4.0 / 3.0), profile);
             assert_eq!(app.world_mut().query_filtered::<(), With<crate::ui::gui_sprites::DisplayTint>>().iter(app.world()).count(), 0, "no button ODF mounted: no tint");
             let mut state = app.world_mut().resource_mut::<StockState>();
-            state.native.button_tint = Some(crate::ui::gui_sprites::DisplayTint { hovered: [1.5, 0.5, 2.0], pressed: [2.0, 2.0, 1.0] });
+            state.native.button_tint = Some(crate::ui::gui_sprites::DisplayTint { normal: [0.5; 3], hovered: [0.75; 3], pressed: [1.0; 3] });
             state.layout = None;
             app.update();
             let tinted = app.world_mut().query_filtered::<&crate::ui::gui_sprites::DisplayTint, With<PanelButton>>().iter(app.world()).count();

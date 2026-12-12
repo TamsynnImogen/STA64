@@ -7,3 +7,5 @@ purpose = "Colour of buttons under the cursor"
 
 [support]
 status = "yes"
+note = "Applied to the panel group buttons' face in the Armada II look as the factor of the hover state (art times the colour, in display values)."
+verified = { A2 = "bench" }
