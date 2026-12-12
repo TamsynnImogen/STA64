@@ -7,3 +7,5 @@ purpose = "Crew gained per second per starbase"
 
 [support]
 status = "yes"
+note = "Default of three crew per second in legacy profiles. Explicit zero disables accumulation."
+verified = { A2 = "exe" }

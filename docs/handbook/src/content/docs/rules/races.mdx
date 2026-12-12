@@ -64,7 +64,7 @@ campaigns and scripts).
 | `interfaceConfiguration`, `interfaceSprites` | the GUI layout file and the sprite table for the race |
 | `interfaceSpritesOverrideGlobal` | STA64 extension, not read by the original engines. `1`: this race's sprite table wins over the global GUI sprite table for names both define. Default `0`: the global table wins, as in the original (see [Stock HUD](../../hud/stock-hud/)) |
 | `singlePlayerMusic`, `multiPlayerMusic` | one music file each; see [Music](../../audio/music/) |
-| `track0`, `track1`, ... | music list up to the first missing number: in place of a missing file (Armada I, Native), after the file (Fleet Operations 4.0, Roots), never read (stock Armada II, Fleet Operations 3.x); see [Music](../../audio/music/) |
+| `track0`, `track1`, ... | music list up to the first missing number: always in Armada I, in place of a missing file in Native, after the file (Fleet Operations 4.0, Roots), never read (stock Armada II, Fleet Operations 3.x); see [Music](../../audio/music/) |
 | `transportSprite` | Armada II and Fleet Operations: the sprite that glows on a transporting carrier and its target while a transport runs, the carrier's race's on both ends (Stock look). Absent: the engine's default transport sprite. Armada I has no such key and draws its own fixed sprite |
 | `ctfUnits1`, ... | parsed as metadata only. These entries never replace the starting force |
 | `standardUnits1`, ... | starting force, including Capture the Flag. Duplicates are kept and unknown entries are skipped |
@@ -85,7 +85,18 @@ How the playable set is chosen:
 - The setup screen and a direct skirmish launch use the same result. A loaded
   race list stays authoritative even if it has no playable entries; launch is
   then disabled.
-- Armada I race files have no slot field. For that profile only, a race that
-  defines an interface configuration gets contiguous slots from zero in
-  declaration order, unless the files carry a complete valid slot table, which
-  then wins.
+- Stock Armada I assigns contiguous slots from zero in declaration order
+  to races with an authored `interfaceConfiguration`. It uses `displayName`
+  and ignores `displayKey`, `instantActionSlot`, `maxOfficerMultiplier`,
+  the three `canPlay*` switches and the single-file music keys.
+- The Armada I compatibility extension on an Armada II engine retains a
+  complete, valid explicit slot table. Otherwise it derives slots like
+  Armada I. Default interface paths never qualify a race for that fallback.
+
+## Missing values
+
+Armada II and Fleet Operations supply a default layout and sprite table
+for missing interface keys. An explicit empty string leaves that path empty.
+All legacy profiles default to three crew per second per starbase when
+`crewAccumulationRate` is absent. Set it to zero to disable the gain.
+Native requires explicit values.

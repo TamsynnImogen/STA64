@@ -7,3 +7,6 @@ purpose = "Localised string key for the faction name shown in the interface"
 
 [support]
 status = "yes"
+note = "Ignored by stock Armada I. The Armada II compatibility extension retains the key."
+ignored = ["A1"]
+verified = { A1 = "exe" }

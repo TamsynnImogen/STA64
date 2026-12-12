@@ -85,7 +85,7 @@ fn a1_legacy_menu_uses_interface_fields_in_declaration_order() {
 }
 
 #[test]
-fn a1_fully_valid_explicit_slots_override_legacy_interface_defaults() {
+fn modern_explicit_slots_allow_races_without_authored_interfaces() {
     let files = [
         A1[0],
         (
@@ -98,7 +98,7 @@ fn a1_fully_valid_explicit_slots_override_legacy_interface_defaults() {
         ),
         ("civilian", "name=civilian\ninstantActionSlot=1"),
     ];
-    let (races, warnings) = load(Profile::Sta1Classic, &files);
+    let (races, warnings) = load(Profile::Fo4, &files);
     assert!(warnings.is_empty());
     assert_eq!(
         skirmish_races(&races, &crate::fake::db()),
@@ -170,7 +170,7 @@ fn playable_keys_keep_their_own_loadout_when_an_npc_stem_collides() {
 #[test]
 fn reduced_declared_count_ignores_inherited_trailing_race_entries() {
     let (races, warnings) = load(
-        Profile::Sta1Classic,
+        Profile::Fo4,
         &[
             ("races", "#include \"parent_list\"\nnumberOfRaces=2"),
             ("parent_list", "numberOfRaces=3\nrace0=first\nrace1=second\nrace2=tail"),
