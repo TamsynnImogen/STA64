@@ -2,25 +2,37 @@
 //!
 //! **Rule.** In a stock presentation profile the panel is the game's own picture: the pieces of the gui
 //! cfg's `objectivesBackgroundPanel` (`objectivesBackgroundPanelSize`, `objectivesBackgroundPanel_<n>`),
-//! each cropped from the sprite `<name>.<n>` of `gui_global.spr`, drawn in the panel area
-//! (`objectivesPanelArea`) of the cfg's canvas, with the text on the cfg's text rectangles and the OK button
-//! on `objectivesOkayButtonArea`. The mission's text is STA64's own (objectives state from the mission
-//! runtime). Evidence: the keys and sprite names are read from data (Armada I, Armada II, Fleet Operations);
-//! the appearance of the Armada II window is seen in one frame of the original.
+//! each cropped from the sprite `<name>.<n>` of `gui_global.spr`, with the text on the cfg's text rectangles and
+//! the OK button on `objectivesOkayButtonArea`. The mission's text is STA64's own (objectives state from the
+//! mission runtime). Evidence: the keys and sprite names are read from data (Armada I, Armada II, Fleet
+//! Operations, Roots); the appearance of the Armada II window is seen in one frame of the original.
 //!
-//! **Group.** The panel is one art group: on a window whose aspect is not the cfg canvas's it keeps its
-//! aspect and moves as a whole, centred with the HUD's sheet ([`HudFit::Centred`], ADR 0008 H1/H2), or fills
-//! the window with the sheet when the player chose [`HudFit::Stretched`].
+//! **Placement (Armada II family).** Only the top left of `objectivesPanelArea` is used: every piece and every
+//! child (text rectangles, OK button, black area) is drawn at that corner plus its own rectangle, stretched to it,
+//! in list order (a later piece over an earlier one where they overlap), never clipped or scaled to the panel
+//! area's size; pieces may reach past the panel area. Read from the executable, static (the Roots engine draws the
+//! panel with the same code).
+//!
+//! **Group.** The panel is one art group, sized by what is drawn (the pieces, the black area, the text and OK
+//! rectangles), not by the panel area's width and height. On a window whose aspect is not the cfg canvas's it keeps
+//! its aspect and moves as a whole, centred with the HUD's sheet ([`HudFit::Centred`], ADR 0008 H1/H2), or fills the
+//! window with the sheet when the player chose [`HudFit::Stretched`]. INTERIM: a group that reaches past the sheet's
+//! canvas (Roots' art on its narrower sheets) is clipped to the canvas; what the original shows there is **not
+//! measured** (bench, TODO).
 //!
 //! **Black area.** A cfg that carries `objectivesBlackArea` has a black rectangle under the pieces
 //! (Armada I's frame leaves its window to it); its opacity is **not measured** (drawn opaque, interim).
 //!
-//! **Fallback.** Without the cfg's pieces, a sprite, a texture or a consistent tiling (the pieces must lie
-//! inside the panel area: a cfg whose pieces tile more than its panel area is not read, as its placement is
-//! **not measured**), the panel keeps STA64's own look and the reason is logged once.
+//! **Fallback.** Without the cfg's pieces, a sprite or a texture, the panel keeps STA64's own look and the reason
+//! is logged once; its box is the pieces' extent (else the panel area) at the panel's corner, clamped to the canvas.
 //!
-//! **Not measured here (interim, TODO.md).** The fonts and sizes of the stock texts; where Armada I's single
-//! text area starts (its text is set inside the black area); the done mark of an objective line; that the
+//! **Objective list (Armada II family).** A mark column at a fixed offset from the panel's left edge and a text
+//! column after the wider of the two marks plus a fixed gap, both ending at the objectives heading's right edge;
+//! entries step by their laid-out text height plus half the default font's height; a completed objective's text
+//! takes a fixed colour, its mark stays white; there is no failed state. Read from the executable, static.
+//!
+//! **Not measured here (interim, TODO).** Roots' own font rule (#1825); where Armada I's single text area starts
+//! (its text is set inside the black area); what the original does with text longer than its rectangle; that the
 //! stock window pauses the game and owns the mouse while it shows (Armada II: seen on the bench).
 
 use std::sync::Arc;
@@ -144,15 +156,6 @@ pub(crate) fn load_art(gui: &sta_content::GuiLayout, vfs: &sta_vfs::Vfs, images:
     if pieces.is_empty() {
         return Err(ArtError::data("the gui cfg has no `objectivesBackgroundPanel` pieces"));
     }
-    let area = panel_area(Some(gui));
-    let (mut right, mut bottom) = (0.0f32, 0.0f32);
-    for p in &pieces {
-        right = right.max(p.rect.right());
-        bottom = bottom.max(p.rect.bottom());
-    }
-    if right > area[2] + 1.0 || bottom > area[3] + 1.0 {
-        return Err(ArtError::data("the cfg's pieces tile more than its `objectivesPanelArea`, which is not read"));
-    }
     let table = gui_sprites::read_table(vfs, "sprites/gui_global.spr");
     let mut out = Vec::new();
     for piece in pieces {
@@ -179,9 +182,62 @@ pub(crate) fn panel_area(gui: Option<&sta_content::GuiLayout>) -> [f32; 4] {
         .map_or([192.0, 80.0, 1280.0, 1024.0], |r| [r.x as f32, r.y as f32, r.w as f32, r.h as f32])
 }
 
-/// The panel on a window of `aspect`, as fractions of the window (`x y w h`): the cfg canvas keeps its aspect
-/// and is centred (the group, [`HudFit::Centred`]) or fills the window ([`HudFit::Stretched`]), and the panel
-/// area sits in it as the cfg places it.
+/// The smallest rectangle (`x y w h`) holding every rectangle of `rects` that has a size; `None` without one.
+pub(crate) fn extent(rects: impl IntoIterator<Item = [f32; 4]>) -> Option<[f32; 4]> {
+    let mut out: Option<[f32; 4]> = None;
+    for r in rects.into_iter().filter(|r| r[2] > 0.0 && r[3] > 0.0) {
+        out = Some(match out {
+            None => r,
+            Some(o) => {
+                let (x0, y0) = (o[0].min(r[0]), o[1].min(r[1]));
+                let (x1, y1) = ((o[0] + o[2]).max(r[0] + r[2]), (o[1] + o[3]).max(r[1] + r[3]));
+                [x0, y0, x1 - x0, y1 - y0]
+            }
+        });
+    }
+    out
+}
+
+/// The panel's group on the canvas (`x y w h`, canvas units): `drawn` (panel-relative) at the panel area's top
+/// left, clipped to the canvas (INTERIM: the original's look past the sheet's edge is not measured). A group with
+/// nothing left after the clip keeps the panel area's corner and a size of one unit.
+pub(crate) fn group_on_canvas(canvas: (f32, f32), area: [f32; 4], drawn: [f32; 4]) -> [f32; 4] {
+    let (x0, y0) = ((area[0] + drawn[0]).max(0.0), (area[1] + drawn[1]).max(0.0));
+    let (x1, y1) = ((area[0] + drawn[0] + drawn[2]).min(canvas.0), (area[1] + drawn[1] + drawn[3]).min(canvas.1));
+    if x1 > x0 && y1 > y0 { [x0, y0, x1 - x0, y1 - y0] } else { [area[0], area[1], 1.0, 1.0] }
+}
+
+/// The plain box drawn when the art cannot be had, panel-relative: the cfg's pieces' extent, else the panel area's
+/// size, at the panel's corner. The caller clamps it to the canvas ([`group_on_canvas`]). STA64's own rule (QoL):
+/// the original has no such box.
+pub(crate) fn fallback_extent(gui: Option<&sta_content::GuiLayout>) -> [f32; 4] {
+    let area = panel_area(gui);
+    let pieces = gui.map(|g| {
+        let canvas = canvas_of(Some(g));
+        StockLayout::new(g, Vec2::new(canvas.0, canvas.1)).pieces("objectivesBackgroundPanel").into_iter().map(|p| [p.rect.x, p.rect.y, p.rect.w, p.rect.h]).collect::<Vec<_>>()
+    });
+    pieces.and_then(extent).unwrap_or([0.0, 0.0, area[2], area[3]])
+}
+
+/// The mark column's left edge, in canvas units from the panel's left edge (Armada II family). Read from the
+/// executable, static.
+pub(crate) const LIST_MARK_X: f32 = 15.0;
+/// The text column's left edge is the wider mark's width plus this, in canvas units from the panel's left edge
+/// (Armada II family). Read from the executable, static.
+pub(crate) const LIST_TEXT_AFTER_MARK: f32 = 21.0;
+/// Entries step by their laid-out text height plus this many default-font heights (Armada II family). Read from
+/// the executable, static.
+pub(crate) const LIST_SPACING_LINES: f32 = 0.5;
+/// A completed objective's text colour; its mark keeps [`LIST_COLOUR`] (Armada II family). Read from the
+/// executable, static.
+pub(crate) const LIST_COMPLETE_COLOUR: Color = Color::srgb(0.6, 0.6, 1.0);
+/// The colour of the objective marks, the open objectives' text and the notes after the list (Armada II family).
+/// Read from the executable, static.
+pub(crate) const LIST_COLOUR: Color = Color::WHITE;
+
+/// A rectangle on the canvas on a window of `aspect`, as fractions of the window (`x y w h`): the cfg canvas keeps
+/// its aspect and is centred (the group, [`HudFit::Centred`]) or fills the window ([`HudFit::Stretched`]), and the
+/// rectangle sits in it as the cfg places it.
 pub(crate) fn panel_fractions(canvas: (f32, f32), area: [f32; 4], aspect: f32, fit: HudFit) -> [f32; 4] {
     let aspect = if aspect.is_finite() && aspect > 0.0 { aspect } else { 4.0 / 3.0 };
     let screen = Vec2::new(aspect * 1000.0, 1000.0);
@@ -201,8 +257,8 @@ pub(crate) fn snapped(rect: [f32; 4]) -> [f32; 4] {
     [x0, y0, x1 - x0, y1 - y0]
 }
 
-/// The objective line's mark in the stock panel: open `[  ]`, complete `[X]` (the open mark seen in one frame of
-/// the Armada II window; the done form is interim).
+/// The objective line's mark in the stock panel: open `[  ]`, complete `[X]` (Armada II family: read from the
+/// executable, static; the open mark also seen in one frame of the Armada II window).
 pub(crate) fn mark(done: bool) -> &'static str {
     if done { "[X]" } else { "[  ]" }
 }
@@ -244,15 +300,21 @@ objectivesTextColor = 1.0 0.5 0.0
 objectivesOkayButtonArea = 250 260 120 30
 ";
 
-    /// A cfg whose pieces tile more than its panel area.
+    /// A cfg whose pieces reach past its panel area and overlap (the second over the first), whose text rectangles
+    /// are wider than the panel area, and whose art reaches past the canvas's right edge (100 + 750 > 800).
     pub const CFG_OVERSIZE: &str = "\
 screenWidth = 800
 screenHeight = 600
-objectivesPanelArea = 100 50 400 300
+objectivesPanelArea = 100 50 400 500
 objectivesBackgroundPanel = \"objectives_panel\"
 objectivesBackgroundPanelSize = 2
 objectivesBackgroundPanel_0 = 0 0 400 300
-objectivesBackgroundPanel_1 = 400 0 400 300
+objectivesBackgroundPanel_1 = 350 0 400 300
+objectivesTitleInformationArea = 20 10 600 40
+objectivesSummaryInformationArea = 20 60 600 30
+objectivesTextInformationArea = 30 90 600 100
+objectivesHeaderInformationArea = 20 200 600 30
+objectivesOkayButtonArea = 450 250 120 30
 ";
 
     pub const SPR: &[u8] = b"objectives_panel.0 tile 0 0 1 1\nobjectives_panel.1 tile 1 0 1 1\n";
@@ -372,7 +434,7 @@ mod tests {
     }
 
     #[test]
-    fn missing_keys_sprites_textures_or_a_tiling_larger_than_the_panel_give_no_art_and_say_why() {
+    fn missing_keys_sprites_or_textures_give_no_art_and_say_why() {
         let mut images = Assets::<Image>::default();
         let mut cache = GuiSprites::default();
         let (no_table, _t1) = mount(&[]);
@@ -383,8 +445,36 @@ mod tests {
         let (vfs, _t3) = art_install();
         let why = load_art(&gui("screenWidth = 800\nscreenHeight = 600\n"), &vfs, &mut images, &mut cache).unwrap_err().why;
         assert!(why.contains("no `objectivesBackgroundPanel` pieces"), "{why}");
-        let why = load_art(&gui(CFG_OVERSIZE), &vfs, &mut images, &mut cache).unwrap_err().why;
-        assert!(why.contains("tile more than"), "{why}");
+    }
+
+    /// The engine places every piece at the panel's corner plus its own rectangle and never compares the pieces with
+    /// the panel area's size: pieces past the area and overlapping pieces are read, in list order.
+    #[test]
+    fn pieces_past_the_panel_area_or_overlapping_are_read_in_order() {
+        let (vfs, _t) = art_install();
+        let mut images = Assets::<Image>::default();
+        let mut cache = GuiSprites::default();
+        let art = load_art(&gui(CFG_OVERSIZE), &vfs, &mut images, &mut cache).expect("art past the panel area");
+        assert_eq!(art.pieces.iter().map(|p| (p.frame, p.rect)).collect::<Vec<_>>(), [(0, [0.0, 0.0, 400.0, 300.0]), (1, [350.0, 0.0, 400.0, 300.0])]);
+    }
+
+    #[test]
+    fn the_group_is_what_is_drawn_at_the_panel_corner_clipped_to_the_canvas() {
+        assert_eq!(extent([[0.0, 0.0, 400.0, 300.0], [350.0, 0.0, 400.0, 300.0], [450.0, 250.0, 120.0, 30.0], [5.0, 5.0, 0.0, 0.0]]), Some([0.0, 0.0, 750.0, 300.0]));
+        assert_eq!(extent([[1.0, 1.0, 0.0, 9.0]]), None);
+        // At the corner (100, 50) the art reaches 850 on an 800-wide canvas: clipped at the canvas edge.
+        assert_eq!(group_on_canvas((800.0, 600.0), [100.0, 50.0, 400.0, 500.0], [0.0, 0.0, 750.0, 300.0]), [100.0, 50.0, 700.0, 300.0]);
+        // Inside the canvas nothing changes; the panel area's own size plays no part.
+        assert_eq!(group_on_canvas((800.0, 600.0), [100.0, 50.0, 10.0, 10.0], [0.0, 0.0, 400.0, 300.0]), [100.0, 50.0, 400.0, 300.0]);
+    }
+
+    /// The plain box (no art) is the pieces' extent, not a panel area taller than the canvas.
+    #[test]
+    fn the_fallback_box_is_the_pieces_extent_else_the_panel_area() {
+        assert_eq!(fallback_extent(Some(&gui(CFG_OVERSIZE))), [0.0, 0.0, 750.0, 300.0]);
+        let no_pieces = gui("screenWidth = 800\nscreenHeight = 600\nobjectivesPanelArea = 10 20 300 900\n");
+        assert_eq!(fallback_extent(Some(&no_pieces)), [0.0, 0.0, 300.0, 900.0]);
+        assert_eq!(group_on_canvas((800.0, 600.0), panel_area(Some(&no_pieces)), fallback_extent(Some(&no_pieces))), [10.0, 20.0, 300.0, 580.0]);
     }
 
     #[test]
@@ -398,9 +488,10 @@ mod tests {
         assert_eq!(art.generation, 1);
         assert!(Arc::ptr_eq(&first, &art.get(Some(&gui(CFG)), Some(&vfs), &mut images).unwrap()), "the same cfg is not read again");
         // A cfg the data cannot satisfy is kept as a failure (one log line), and a good one replaces it.
-        assert!(art.get(Some(&gui(CFG_OVERSIZE)), Some(&vfs), &mut images).is_none());
+        let missing = CFG.replace("objectives_panel", "no_such_panel");
+        assert!(art.get(Some(&gui(&missing)), Some(&vfs), &mut images).is_none());
         let after_failure = art.generation;
-        assert!(art.get(Some(&gui(CFG_OVERSIZE)), Some(&vfs), &mut images).is_none() && art.generation == after_failure);
+        assert!(art.get(Some(&gui(&missing)), Some(&vfs), &mut images).is_none() && art.generation == after_failure);
         assert!(art.get(Some(&gui(CFG)), Some(&vfs), &mut images).is_some());
     }
 }
