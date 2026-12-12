@@ -20,8 +20,8 @@
 //!
 //! Choices, labelled: a race without `miningRateModifier` counts 1 (the engine's default
 //! was not read); the single-player difficulty modifier is not applied (not graded); only
-//! the node's own resource is mined, because the saved node table holds one amount per
-//! node; a station without `miningMultiplier` earns nothing (its default is copied from a
+//! the node's own resource is mined (the station's first handled slot with an amount is not
+//! chosen yet); a station without `miningMultiplier` earns nothing (its default is copied from a
 //! template class in the engine, not read).
 
 use sta_content::ContentDb;
@@ -48,7 +48,7 @@ const PRODUCT_CAP: i32 = 1_000_000;
 const FACTOR_CAP: i32 = 1_000;
 
 /// `rate x multiplier x modifier`, each step capped.
-fn product(rate: Fixed, multiplier: Fixed, modifier: Fixed) -> Fixed {
+pub(super) fn product(rate: Fixed, multiplier: Fixed, modifier: Fixed) -> Fixed {
     let cap = Fixed::from_int(PRODUCT_CAP);
     let factor = Fixed::from_int(FACTOR_CAP);
     let step = rate.min(cap);

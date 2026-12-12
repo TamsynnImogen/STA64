@@ -1240,7 +1240,7 @@ fn target_order(
             } else if u.flags.contains(UnitFlags::DYING) || !EntityKind::mineable_def(def) || def.fleet_policy.ignore_interface {
                 return None;
             } else {
-                commands::miners(feed, &ids, sta_content::resources::def_node_slot(def))
+                commands::miners(feed, &ids, def)
             };
             if miners.is_empty() { return None; }
             // Only the miners take part: they are the units the order is reported for and whose targets are cleared.

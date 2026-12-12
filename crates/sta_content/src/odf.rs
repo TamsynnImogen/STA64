@@ -1170,7 +1170,7 @@ mod tests {
     #[test]
     fn stock_freighter_resources_are_resolved_without_changing_other_profiles_or_missing_keys() {
         // Pin the separate node key because Armada I looks up its first matching prefix.
-        let ship = "classLabel = \"freighter\"\nunitName = \"Prospector\"\nresource = \"dilithium\"\n";
+        let ship = "classLabel = \"freighter\"\nunitName = \"Prospector\"\nresource = \"dilithium\"\nmaxdilithium = 150\nmaxmetal = 75\n";
         let authored = format!("{ship}resourcesCanHandle = \"DILITHIUM\" \"tritan\"\n");
         let load = |profile, text: &str| {
             load_with(profile, &Overrides::default(), &["prospector".into()], &mut |name, _| {
@@ -1192,6 +1192,36 @@ mod tests {
             let authored = load(profile, &authored);
             assert_eq!(authored.unit(authored.key("prospector").unwrap()).unwrap().mining_resources, None);
             assert_eq!(authored.hash(), load(profile, ship).hash());
+        }
+    }
+
+    #[test]
+    fn armada2_family_freighters_carry_only_what_they_have_a_hold_for() {
+        // No dilithium hold, a biomatter hold and a rate of its own (invented values).
+        let text = "classLabel = \"freighter\"\nunitName = \"Hauler\"\nmaxdilithium = 0\nmaxbiomatter = 30\nminingRate = 44\n";
+        let load = |profile| {
+            let db = load_with(profile, &Overrides::default(), &["hauler".into()], &mut |name, _| {
+                (name == "hauler.odf").then(|| text.to_owned())
+            }).unwrap().0;
+            db.unit(db.key("hauler").unwrap()).unwrap().clone()
+        };
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let d = load(profile);
+            assert_eq!(d.holds, Some([Fixed::ZERO, Fixed::ZERO, Fixed::ZERO, Fixed::from_int(30)]), "{profile:?}");
+            assert!(!d.can_mine_resource(crate::resources::DILITHIUM), "{profile:?}");
+            assert!(!d.can_mine_resource(crate::resources::LATINUM), "{profile:?}");
+            assert!(d.can_mine_resource(crate::resources::BIOMATTER), "{profile:?}");
+            // The freighter class reads no rate: the node's applies.
+            assert_eq!(d.mining_rate, Fixed::ZERO, "{profile:?}");
+        }
+        // Armada I and Native keep STA64's hold default; only Native keeps the freighter's own
+        // rate (Armada I has no `miningRate`).
+        for profile in [Profile::Native, Profile::Sta1Classic] {
+            let d = load(profile);
+            assert_eq!(d.holds, None, "{profile:?}");
+            assert!(d.can_mine_resource(crate::resources::DILITHIUM), "{profile:?}");
+            let own = if profile == Profile::Native { Fixed::from_int(44) } else { Fixed::ZERO };
+            assert_eq!(d.mining_rate, own, "{profile:?}");
         }
     }
 
@@ -1362,7 +1392,11 @@ mod tests {
         assert!(near(c.energy_drain, 15.0) && near(c.energy_cost, 50.0));
         assert!(!c.disable_weapons && c.decloak_on_hit);
         let m = db.unit(db.key("fminer").unwrap()).unwrap();
-        assert!(m.mines() && near(m.max_dilithium, 300.0) && near(m.mining_rate, 20.0) && near(m.transfer_rate, 30.0));
+        assert!(m.mines() && near(m.max_dilithium, 300.0) && near(m.transfer_rate, 30.0));
+        // The Armada II family's freighters read no `miningRate` (they mine at the node's rate)
+        // and carry only what they have a hold for.
+        assert_eq!(m.mining_rate, Fixed::ZERO);
+        assert_eq!(m.holds, Some([Fixed::from_int(300), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]));
         assert_eq!(db.unit(db.key("moon").unwrap()).unwrap().resource, Some(1));
         assert_eq!(db.unit(db.key("fcruiser").unwrap()).unwrap().resource, None);
     }

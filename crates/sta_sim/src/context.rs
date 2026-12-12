@@ -45,15 +45,15 @@ use crate::world::EntityKind;
 use crate::PlayerId;
 
 /// A resource node: a moon, asteroid or latinum field, by its definition.
-fn mining_slot(db: &ContentDb, view: &WorldView, id: EntityId) -> Option<usize> {
+fn mining_node<'a>(db: &'a ContentDb, view: &WorldView, id: EntityId) -> Option<&'a sta_content::UnitDef> {
     view.unit(id).and_then(|u| db.unit(u.def))
         .filter(|d| EntityKind::mineable_def(d) && !d.fleet_policy.ignore_interface)
-        .map(sta_content::resources::def_node_slot)
 }
 
-fn can_mine(db: &ContentDb, view: &WorldView, id: EntityId, slot: Option<usize>) -> bool {
+/// Whether `id` mines: any node when `node` is `None`, else one of the resources that node gives.
+fn can_mine(db: &ContentDb, view: &WorldView, id: EntityId, node: Option<&sta_content::UnitDef>) -> bool {
     view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| {
-        slot.map_or_else(|| d.mines(), |slot| d.can_mine_resource(slot))
+        node.map_or_else(|| d.mines(), |node| d.can_mine_node(node))
     })
 }
 
@@ -113,11 +113,11 @@ pub fn takers(db: Option<&ContentDb>, view: &WorldView, order: &Order) -> Vec<En
     };
     match order {
         Order::Mine { units, node } => {
-            let slot = db.and_then(|db| mining_slot(db, view, *node));
-            if db.is_some() && *node != EntityId::NONE && slot.is_none() {
+            let is_node = db.is_some_and(|db| mining_node(db, view, *node).is_some());
+            if db.is_some() && *node != EntityId::NONE && !is_node {
                 return keep(units, &|db, id| mines_ships(db, view, id, *node));
             }
-            keep(units, &|db, id| can_mine(db, view, id, slot))
+            keep(units, &|db, id| can_mine(db, view, id, mining_node(db, view, *node)))
         }
         Order::Colonize { units, .. } => keep(units, &|db, id| view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| is_colonist(db, d))),
         Order::Trade { units, .. } => keep(units, &|db, id| is_cargo_ship(db, view, id)),
@@ -264,7 +264,7 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
     let trade_station = t.owner.is_player()
         && t.progress.is_none_or(|p| p >= Fixed::ONE)
         && db.unit(t.def).is_some_and(|d| db.can_trade(&d.race) && d.trade_station.is_some());
-    let resource = mining_slot(db, view, target);
+    let resource = mining_node(db, view, target);
     let colonizable = colonizable_planet(db, view, target);
     let repair_yard = repair_yard_for(db, view, me, target);
     let damaged_friend = is_friend(view, me, t.owner)

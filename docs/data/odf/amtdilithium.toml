@@ -7,3 +7,6 @@ purpose = "Amount of dilithium contained in the resource; also hints bar colour"
 
 [support]
 status = "yes"
+note = "A resource node keeps one pool per resource: a freighter keeps the resource it carries while the node has it, else takes the first the node still has that it can carry. Orbital stations mine the node's own resource only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

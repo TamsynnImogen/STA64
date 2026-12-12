@@ -53,8 +53,8 @@ pub struct NodeIncome {
     pub trickle_fraction: Option<Fixed>,
     /// `isInfinite` of the node ODF: the node never depletes (`0` is `Some(false)`).
     pub infinite: Option<bool>,
-    /// `amt<slot>` per slot: the quantity the ODF names. Not what a node
-    /// starts with in the sim today.
+    /// `amt<slot>` per slot: what the node starts with of each resource (absent: none of it,
+    /// except a node with no amount at all for its own slot).
     pub amounts: [Option<Fixed>; SLOTS],
 }
 

@@ -16,6 +16,7 @@ sources:
   - crates/sta_sim/src/economy/mod.rs
   - crates/sta_sim/src/economy/recycle.rs
   - crates/sta_sim/src/economy/freight_rules.rs
+  - crates/sta_sim/src/context.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/profile.rs
   - crates/sta_sim/src/spawn.rs
@@ -232,7 +233,21 @@ Each profile reads the freighter and economy keys its original game reads:
 
 - **Hold.** Armada I reads `maxScrap` (the engine's default when absent) and
   never `maxDilithium`; the Armada II family reads `maxDilithium` and the
-  per-resource `max<Resource>` keys and has no `maxScrap`.
+  per-resource `max<Resource>` keys and has no `maxScrap`. In the Armada II
+  family a hold of `0`, or no key at all (after `#include`), means the
+  freighter cannot carry that resource: it is not offered the node and a
+  Mine order on a node that gives nothing else is refused.
+- **Mining rate** (Armada II family). A freighter mines at the resource node's
+  `miningRate` (the node ODF its moon, planet or nebula names in `resource`;
+  `10` when the node has none) times its race's `miningRateModifier` (`1`
+  when the race has none). A `miningRate` in the freighter's own ODF is read
+  by no game; only native content uses it (else `15` a second).
+- **Several resources on one node** (Armada II family). Every `amt<Resource>`
+  above zero in a node ODF is a pool of its own. A freighter keeps mining the
+  resource it carries while the node still has it, else takes the first
+  resource in the order dilithium, latinum, metal, biomatter that the node
+  still has and the freighter can carry. So one moon can feed a dilithium
+  freighter and a supply freighter, each from its own pool.
 - **Latinum cargo** (Armada II family freighters). While a freighter carries
   latinum its speed is capped at
   `1 + (speedFractionCarryingLatinum - 1) x load / capacity` of its speed.

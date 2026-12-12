@@ -19,7 +19,7 @@
 //! | `repair` | authored `enginesRepairTime`, `weaponsRepairTime`, `shieldGeneratorRepairTime`, `lifeSupportRepairTime`, `sensorsRepairTime` seconds per system hit point before runtime modifiers; `repairFacility`, `repairHardpoint`, `repairSide`, `canShipyardRepair` (metadata only; no effective defaults) |
 //! | `sounds` | the unit voice keys of [`crate::VoiceTopic`] (`eventSelect`, `eventMove`, `eventAttack`, ... and the Fleet Operations combat variants), `ambientSound` (event and file names, resolved by the client) |
 //! | `fx` | `fireball` |
-//! | specials, mining | `maxSpecialEnergy`, `specialEnergyRate`, `miner` (`miner = 0` says not a miner even for class `freighter`: [`UnitDef::mines`]), `maxdilithium` (Armada I: `maxScrap`), `miningRate`, `dilithiumTransferRate`, `resource`, `freighterName` (a mining station's free unit, `free_unit`); the latinum freighter and destroyed-cost keys: `crate::freight` |
+//! | specials, mining | `maxSpecialEnergy`, `specialEnergyRate`, `miner` (`miner = 0` says not a miner even for class `freighter`: [`UnitDef::mines`]), `maxdilithium` (Armada I: `maxScrap`), the Armada II family's per-slot holds `max<slot>` (`holds`), `miningRate` (Native only), `dilithiumTransferRate`, `resource`, `freighterName` (a mining station's free unit, `free_unit`); the latinum freighter and destroyed-cost keys: `crate::freight` |
 
 use sta_core::{Fixed, TICK_HZ};
 use sta_odf::Odf;
@@ -633,8 +633,19 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         d.max_latinum = capacity(crate::resources::LATINUM);
         d.max_metal = capacity(crate::resources::METAL);
         d.max_biomatter = capacity(crate::resources::BIOMATTER);
+        // The freighter's hold per slot, `max<slot>`: zero or absent means it cannot carry that
+        // resource (Armada II family; read from the executable, static).
+        if d.mines() {
+            let max = |slot| r.fixed(&crate::resources::odf_key(slot, "max", "")).max(Fixed::ZERO);
+            d.holds = Some(std::array::from_fn(max));
+        }
     }
-    d.mining_rate = r.fixed("miningRate");
+    // No original reads a freighter's `miningRate`: the Armada II family's freighters mine at the
+    // node's rate and Armada I has no such key (read from the executables, static). Native keeps
+    // the unit's own.
+    if profile == crate::Profile::Native {
+        d.mining_rate = r.fixed("miningRate");
+    }
     d.transfer_rate = r.fixed("dilithiumTransferRate");
     crate::freight::read_unit(&mut d, odf, &mut r, profile);
     d.resource = r.text("resource").map(|t| resource_id(&t));

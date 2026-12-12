@@ -7,6 +7,6 @@ purpose = "Dilithium carrying capacity"
 
 [support]
 status = "yes"
-note = "Armada II family freighter hold; Armada I reads maxScrap instead."
+note = "Armada II family freighter hold for this resource, parent's value, root 0: zero or absent means the freighter cannot carry it (no STA64 default). Armada I reads maxScrap instead."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
