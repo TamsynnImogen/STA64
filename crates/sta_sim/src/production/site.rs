@@ -107,10 +107,13 @@ pub fn can_rotate(db: &ContentDb, builder: ContentKey, product: ContentKey) -> b
     })
 }
 
-/// Station bounds rotate around the model origin, including asymmetric margins.
+/// Stock Armada II uses a fixed box. Rotation-enabled stations turn their
+/// asymmetric margins around the model origin along with the box.
 pub fn oriented_station_bounds(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Option<Bounds> {
     let unit = db.unit(def)?;
-    if !db.rules().a2fo_station_rotation() || crate::world::EntityKind::of_def(unit) != crate::world::EntityKind::Station
+    let rotates = db.rules().a2fo_station_rotation();
+    if (!rotates && db.profile() != sta_content::Profile::Sta2Classic)
+        || crate::world::EntityKind::of_def(unit) != crate::world::EntityKind::Station
         || super::orbit::is_orbital(unit)
     {
         return None;
@@ -119,7 +122,12 @@ pub fn oriented_station_bounds(db: &ContentDb, def: ContentKey, at: Vec3, headin
     let scaled = |p| sta_content::repair_geometry::scale_position(p, unit.scale);
     let min = scaled(bounds.min);
     let max = scaled(bounds.max);
-    let [west, south, east, north] = unit.station_placement_margins();
+    let (turns, [west, south, east, north]) = if rotates {
+        let turns = (0..4).find(|&turns| cardinal_heading(turns) == heading)?;
+        (turns, unit.station_placement_margins())
+    } else {
+        (0, unit.stock_placement_margins())
+    };
     let add = |a: Fixed, b: Fixed| Fixed::from_bits(a.to_bits().saturating_add(b.to_bits()));
     let subtract = |a: Fixed, b: Fixed| Fixed::from_bits(a.to_bits().saturating_sub(b.to_bits()));
     let neg = |a: Fixed| subtract(Fixed::ZERO, a);
@@ -127,7 +135,7 @@ pub fn oriented_station_bounds(db: &ContentDb, def: ContentKey, at: Vec3, headin
     if x0 >= x1 || z0 >= z1 {
         return None;
     }
-    let (x0, z0, x1, z1) = match (0..4).find(|&turns| cardinal_heading(turns) == heading)? {
+    let (x0, z0, x1, z1) = match turns {
         1 => (z0, neg(x1), z1, neg(x0)),
         2 => (neg(x1), neg(z1), neg(x0), neg(z0)),
         3 => (neg(z1), x0, neg(z0), x1),
@@ -218,7 +226,7 @@ pub fn check_site(
 ) -> Result<(), SiteError> {
     check_bounds(
         bounds,
-        unit_bounds(db, what, at),
+        placement_bounds(db, what, at, FORWARD),
         others.into_iter().map(|(p, r)| Bounds::centered(p, r, r)),
     )
 }

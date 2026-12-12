@@ -4,3 +4,8 @@ key = "footPrintBuffer"
 engine = "A2"
 kind = "float"
 purpose = "Rectangular footprint size blocking nearby building"
+
+[support]
+status = "partial"
+note = "Stock Armada II adds this clearance to each horizontal side of a station model box. Vertical clearance and other profiles remain unverified."
+verified = { A2 = "exe" }

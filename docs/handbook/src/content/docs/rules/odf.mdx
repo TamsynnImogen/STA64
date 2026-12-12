@@ -422,6 +422,19 @@ energyDrainRate = 5
 Armada II or Fleet Operations 3.x and 4.0. Roots gives the last two a meaning
 of its own that STA64 does not implement yet.
 
+### Station clearance in Armada II
+
+For a stock station with a model box, `footPrintBuffer` adds clearance on
+all four sides. Use `westBuffer`, `southBuffer`, `eastBuffer` and
+`northBuffer` for extra space on individual sides. The box stays aligned
+with the map even if the station faces another direction. Placement, solid
+obstacles and route planning use the same horizontal limits. Setting
+`addToPlanner = 0` removes the obstacle from route planning only.
+
+Roots and the A2FOExtensions rotation option turn the side margins with the
+station. Orbital stations and models without a usable box keep their
+radius-based bounds.
+
 ### Starfields, asteroid fields and wormholes
 
 A map's **starfield ODF** lists its star sprites. Under the Armada II and Fleet
