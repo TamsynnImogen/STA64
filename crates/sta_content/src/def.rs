@@ -790,9 +790,10 @@ pub struct UnitDef {
     pub fleet_cap: Option<std::sync::Arc<crate::CapacityList>>,
     /// `requiredAlliedRace`, lower-case: a race a confirmed ally (the owner's own team included)
     /// must have. Read by the Dominion War hook only (Fo3, and Native); the other engines have no
-    /// reader (read from the executables and hooks, static). Used today by the build-page
-    /// availability flags ([`crate::build_availability`]).
+    /// reader (read from the executables and hooks, static).
     pub required_allied_race: Option<String>,
+    /// `buildableByOwnerRaceOnly`: the product and the owning seat must share a race.
+    pub buildable_by_owner_race_only: bool,
     /// Seconds one orbit takes (`orbitTime`) for a station of class `p_mining`,
     /// the class of the orbital mining and processing facilities: `Some` marks a
     /// station that can only be built in a planet's orbit (SIM-62); zero when the
@@ -1247,6 +1248,7 @@ impl UnitDef {
             can_have_orbital_station: false,
             fleet_cap: None,
             required_allied_race: None,
+            buildable_by_owner_race_only: false,
             orbit_time: None,
             a1_borg: None,
             a1_combat_dynamics: None,

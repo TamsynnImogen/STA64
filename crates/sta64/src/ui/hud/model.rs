@@ -563,6 +563,10 @@ fn build_layout(feed: &HudFeed, builder: &UnitView) -> (Vec<BuildItem>, usize) {
             look = Look::Locked;
             why = Some(why.map_or_else(|| reason.to_owned(), |existing| format!("{existing}, {reason}")));
         }
+        if !sta_sim::tech::build_races_in_view(&feed.view, builder.owner, u) {
+            look = Look::Locked;
+            why.get_or_insert_with(|| "Owner or allied race requirement unmet".into());
+        }
         Some(BuildItem { odf: odf.to_owned(), key, look, cost, why, requirements, slot })
     };
     let hidden = availability_filter(feed, db, def);
@@ -663,9 +667,8 @@ fn availability_filter(feed: &HudFeed, db: &ContentDb, def: &UnitDef) -> Option<
     let seat_race = feed.view.attrs.seats.iter().find(|seat| seat.player == feed.player)
         .and_then(|seat| seat.race.as_deref()).unwrap_or(&def.race);
     let state = tech_state(feed, db, seat_race, feed.player);
-    // The view does not carry the match objective; an eliminated seat is treated as gone in every
-    // match, as the original does in a to-the-death one (interim elsewhere).
-    let allied_race = |race: &str| sta_sim::tech::required_ally_in_view(&feed.view, feed.player, race, true);
+    let living = sta_sim::tech::build_requires_living_ally(&feed.view);
+    let allied_race = |race: &str| sta_sim::tech::required_ally_in_view(&feed.view, feed.player, race, living);
     let tests = SeatTests { db, builder: &def.odf, state: &state, seat_race, ai: false, allied_race: &allied_race };
     Some(HiddenSlots {
         hidden: (0..slots.len()).map(|slot| !slot_visible(slots, slot, &tests)).collect(),
@@ -2675,6 +2678,35 @@ mod tests {
         let mut f = feed_of(db);
         seat(&mut f, 1, "Starfarers");
         assert_eq!(item_cells(&f), all, "a captured yard offers the foreign item");
+    }
+
+    #[test]
+    fn a_captured_yards_product_locks_and_unlocks_its_button_and_hotkey() {
+        let db = availability_db(0, 2, AVAILABILITY_TREE, |u| {
+            if u.odf == "fx_frigate" {
+                u.race = "visitors".into();
+                u.buildable_by_owner_race_only = true;
+                u.required_allied_race = Some("fx".into());
+                u.raw = Arc::new(sta_odf::resolve("fx_frigate", &mut |_| Some("hotkeyLabel = \"HOTKEY_Q\"\n".into())).unwrap());
+            }
+        });
+        let mut f = feed_of(db);
+        seat(&mut f, 1, "visitors");
+        seat(&mut f, 2, "fx");
+        let check = |f: &HudFeed, enabled| {
+            let yard = builder(f).unwrap();
+            let item = build_items(f, yard).into_iter().find(|it| it.odf == "fx_frigate").unwrap();
+            assert_eq!(item.look != Look::Locked, enabled);
+            let press = build_item_hotkey(f, yard, |key| key == bevy::input::keyboard::KeyCode::KeyQ);
+            assert_eq!(press.is_some(), enabled);
+        };
+        check(&f, false);
+        let view = Arc::make_mut(&mut f.view);
+        view.players[0].relations = vec![(PlayerId(2), Relation::Ally)];
+        view.players[1].relations = vec![(PlayerId(1), Relation::Ally)];
+        check(&f, true);
+        Arc::make_mut(&mut f.view).attrs.seats[0].race = Some("fx".into());
+        check(&f, false);
     }
 
     /// The palette hotkey of a hidden item does nothing.

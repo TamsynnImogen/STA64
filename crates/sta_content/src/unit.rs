@@ -576,9 +576,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     }
     d.build.flagged_slots = crate::BuildDef::flagged_slots_of(odf);
     d.build.availability = crate::build_availability::read(odf, profile, &file, r.warnings);
-    // Only the Dominion War hook reads it (craft loader); the Armada engines and the Evolution and
-    // Roots hooks have no such key (read from the executables and hooks, static). Native keeps it.
+    // Only the Dominion War hook reads these keys. The Armada engines and the Evolution and
+    // Roots hooks ignore both (read from the executables and hooks, static). Native keeps them.
     if matches!(profile, crate::Profile::Fo3 | crate::Profile::Native) {
+        d.buildable_by_owner_race_only = r.flag("buildableByOwnerRaceOnly").unwrap_or(false);
         d.required_allied_race = r.text("requiredAlliedRace").map(|race| race.trim().to_ascii_lowercase()).filter(|race| !race.is_empty());
     }
     if d.class.0 == "research" {

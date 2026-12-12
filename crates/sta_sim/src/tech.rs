@@ -186,6 +186,25 @@ pub fn other_team_in_view(db: &ContentDb, view: &WorldView, player: PlayerId, re
     })
 }
 
+// The class restrictions are independent of the slot visibility flags and
+// of XML other-team requirements. A captured producer keeps its class race.
+fn races_allow(product: &sta_content::UnitDef, owner: Option<&str>, ally: impl FnOnce(&str) -> bool) -> bool {
+    (!product.buildable_by_owner_race_only || owner.is_some_and(|r| r.eq_ignore_ascii_case(&product.race)))
+        && product.required_allied_race.as_deref().is_none_or(ally)
+}
+
+/// Active alternative objectives keep eliminated allies eligible for this test.
+pub fn build_requires_living_ally(view: &WorldView) -> bool {
+    view.collect_latinum.is_none() && view.match_flags.is_empty() && view.planet_majority.is_none()
+        && view.defended_planets.is_empty() && view.assault.is_none()
+}
+
+/// Product race gates for the palette, its hotkeys and other view consumers.
+pub fn build_races_in_view(view: &WorldView, player: PlayerId, product: &sta_content::UnitDef) -> bool {
+    let owner = view.attrs.seats.iter().find(|s| s.player == player).and_then(|s| s.race.as_deref());
+    races_allow(product, owner, |race| required_ally_in_view(view, player, race, build_requires_living_ally(view)))
+}
+
 /// The Dominion War `requiredAlliedRace` test for consumers of a world view: a seat of `race` with an
 /// alliance both sides confirmed, `player`'s own seat included
 /// ([`sta_content::build_availability::required_ally_present`]). `to_the_death`: the match is to the
@@ -249,6 +268,22 @@ pub(crate) fn build_allowed(
 ) -> bool {
     let Some(b) = sim.units.get(builder) else { return false };
     let definition = db.unit(b.def);
+    // Class gates apply to human and AI orders even without a tech tree (#1818).
+    if let Some(product) = db.unit(what)
+        && !races_allow(product, sim.seat_race(b.owner), |race| {
+            use sta_content::build_availability::{AllyTeam, required_ally_present};
+            let diplomacy = Diplomacy::new(&sim.players, &sim.relations);
+            let to_the_death = sim.collect_latinum.is_none() && sim.match_flags.is_empty()
+                && sim.planet_majority.is_none() && sim.defended_planets.is_empty() && sim.assault.is_none();
+            required_ally_present(race, to_the_death, sim.players.iter().map(|&(id, _)| AllyTeam {
+                race: sim.seat_race(id),
+                confirmed_ally: id == b.owner || diplomacy.confirmed(b.owner, id) == Relation::Ally,
+                eliminated: sim.victory.is_eliminated(id),
+            }))
+        })
+    {
+        return false;
+    }
     // Every FO hook build refuses a yard's allied-repair upgrade once it is built or queued (read from
     // the hooks, static).
     if db.profile().has_fo_hook() && let Some(def) = definition
@@ -594,6 +629,53 @@ mod tests {
         assert!(o.has_ally(&race));
         let apart = [(P0, TeamId(0)), (P1, TeamId(1))];
         assert!(!Owned::new(&db, &sim.units, &apart, P0, "fx").has_ally(&race));
+    }
+
+    #[test]
+    fn class_race_gates_follow_the_current_owner_and_confirmed_alliances_without_a_tree() {
+        let mut sim = game_with(None, [0, 1], |unit| {
+            if unit.odf == "fx_cruiser" {
+                unit.race = "visitors".into();
+                unit.buildable_by_owner_race_only = true;
+                unit.required_allied_race = Some("fx".into());
+            }
+        });
+        let yard = spawn(&mut sim, "fx_yard", P0);
+        let db = sim.content().unwrap().clone();
+        let product = db.key("fx_cruiser").unwrap();
+        let check = |sim: &Sim, expected| {
+            let owner = sim.unit(yard).unwrap().owner;
+            assert_eq!(build_allowed(&db, sim, yard, product), expected);
+            assert_eq!(build_races_in_view(&sim.view(), owner, db.unit(product).unwrap()), expected);
+        };
+        check(&sim, false);
+        sim.attrs.set_player_race(P1, "visitors");
+        sim.units.get_mut(yard).unwrap().owner = P1;
+        check(&sim, false);
+        sim.set_relation(P1, P0, Relation::Ally);
+        check(&sim, false);
+        sim.set_relation(P0, P1, Relation::Ally);
+        check(&sim, true);
+        sim.set_relation(P1, P0, Relation::Enemy);
+        check(&sim, false);
+        sim.set_relation(P1, P0, Relation::Ally);
+        sim.victory.eliminate(P0, &mut Vec::new());
+        check(&sim, false);
+        sim.collect_latinum = crate::victory::CollectLatinum::new(Fixed::ONE);
+        check(&sim, true);
+    }
+
+    #[test]
+    fn the_owners_own_race_satisfies_the_product_alliance_gate() {
+        let mut sim = game_with(None, [0, 1], |unit| {
+            if unit.odf == "fx_cruiser" {
+                unit.required_allied_race = Some("FX".into());
+            }
+        });
+        sim.attrs.set_player_race(P1, "visitors");
+        let yard = spawn(&mut sim, "fx_yard", P0);
+        let db = sim.content().unwrap();
+        assert!(build_allowed(db, &sim, yard, db.key("fx_cruiser").unwrap()));
     }
 
     #[test]
