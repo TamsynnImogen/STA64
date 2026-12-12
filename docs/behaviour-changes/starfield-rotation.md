@@ -1,4 +1,4 @@
-# PR #NNNN: Starfield layers and background spin follow each game's rule
+# PR #1888: Starfield layers and background spin follow each game's rule
 
 Evidence grade: read from the executable, static (all five profiles unless the row says otherwise). The
 Remaster look keeps its own starfield (a lattice about the camera, sheets drawn larger); it is not changed.
