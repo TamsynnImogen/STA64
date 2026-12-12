@@ -23,6 +23,7 @@ branch made before it; their output is checked like any other fragment.
 """
 import argparse
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -115,8 +116,37 @@ def check_todo(path: Path) -> list:
     return problems + check_tables(path, lines)
 
 
+def branch_names():
+    """Consider checked-out and fetched branches, without needing a network connection."""
+    try:
+        result = subprocess.run(
+            ["git", "for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes/origin"],
+            cwd=ROOT, capture_output=True, encoding="utf-8", errors="replace", check=True,
+        )
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        return  # A source archive can still check the files themselves.
+    for ref in result.stdout.splitlines():
+        if ref != "refs/remotes/origin/HEAD":
+            yield ref.removeprefix("refs/heads/").removeprefix("refs/remotes/origin/")
+
+
+def collisions(names, stem):
+    seen = {}
+    for name in sorted(set(names)):
+        key = stem(name).casefold()
+        if key in seen:
+            yield f"fragment name collision: {seen[key]} and {name} both map to {key}"
+        seen[key] = name
+
+
 def check() -> list:
-    problems = []
+    problems = list(collisions(branch_names(), branch_slug))
+    for folder in (BEHAVIOUR_DIR, TODO_DIR):
+        paths = fragments(folder)
+        problems.extend(collisions((p.name for p in paths), str))
+        for path in paths:
+            if b"\r" in path.read_bytes():
+                problems.append(f"{path}: use LF line endings, found CR or CRLF")
     numbers = {}
     for p in fragments(BEHAVIOUR_DIR):
         problems += check_behaviour(p)
@@ -211,7 +241,7 @@ def import_behaviour(old: Path, branches: dict = None) -> list:
         path = BEHAVIOUR_DIR / f"{stem}.md"
         if path.exists():
             path = BEHAVIOUR_DIR / f"{stem}-{num}.md"
-        path.write_text("\n".join([f"# PR #{num}: {title}", ""] + body) + "\n", encoding="utf-8")
+        path.write_text("\n".join([f"# PR #{num}: {title}", ""] + body) + "\n", encoding="utf-8", newline="\n")
         have.add(num)
         written.append(path)
     return written
@@ -262,7 +292,7 @@ def import_todo(old: Path) -> list:
         path = TODO_DIR / f"{chunk_slug(parent, title)}.md"
         if path.exists():
             raise SystemExit(f"{path} exists with another title; rename one of them")
-        path.write_text("\n".join([f"# {full}", ""] + body) + "\n", encoding="utf-8")
+        path.write_text("\n".join([f"# {full}", ""] + body) + "\n", encoding="utf-8", newline="\n")
         have.add(full)
         out.append((full, path))
     return out

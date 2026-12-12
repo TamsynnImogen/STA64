@@ -1,0 +1,4 @@
+docs/data/odf/*.toml text eol=lf
+docs/data/cfg/*/*.toml text eol=lf
+docs/behaviour-changes/*.md text eol=lf
+docs/todo/*.md text eol=lf

@@ -63,11 +63,20 @@ def norm_key(k: str) -> str:
     return k if k.startswith("sta64_") else re.sub(r"\d+", "#", k)
 
 
+def portable_stem(name: str):
+    # Device names are reserved even before an extension. Indexed keys
+    # normalise a run of digits to # and then to @.
+    base = name.partition(".")[0].lower()
+    if name.endswith(".") or re.fullmatch(r"con|prn|aux|nul|(?:com|lpt)[1-9@]", base):
+        raise DataError(f"{name!r} is not a portable file name")
+
+
 def file_name(nk: str) -> str:
     """File name of a normalised key: safe on every OS and in a shell (`#` -> `@`, `<>` -> `{}`)."""
     name = nk.replace("#", "@").replace("<", "{").replace(">", "}")
     if not re.fullmatch(r"[a-z0-9_.@{}=-]+", name):
         raise DataError(f"key {nk!r} has characters no file name rule covers; extend file_name()")
+    portable_stem(name)
     return name + ".toml"
 
 
@@ -76,6 +85,7 @@ def cfg_path(file: str, entry: str, cfg_dir: Path = CFG_DIR) -> Path:
     for part in (file, entry):
         if not re.fullmatch(r"[A-Za-z0-9_.]+", part):
             raise DataError(f"config file/entry {part!r} has characters no file name rule covers")
+        portable_stem(part)
     return cfg_dir / file.lower() / (entry.lower() + ".toml")
 
 
@@ -367,8 +377,8 @@ def render(out: Path = GENERATED, keys: dict = None, scan: dict = None):
         w = csv.writer(fh)
         w.writerow(KEY_COLUMNS)
         w.writerows(rows)
-    (out / "odf_keys.md").write_text("\n".join(keys_md(rows)) + "\n", encoding="utf-8")
-    (out / "progress.md").write_text("\n".join(odf_progress.lines(keys, rows)) + "\n", encoding="utf-8")
+    (out / "odf_keys.md").write_text("\n".join(keys_md(rows)) + "\n", encoding="utf-8", newline="\n")
+    (out / "progress.md").write_text("\n".join(odf_progress.lines(keys, rows)) + "\n", encoding="utf-8", newline="\n")
     return rows
 
 
@@ -435,7 +445,7 @@ def import_csv(support: Path = None, manual: Path = None, cfg: Path = None,
         d = existing[nk]
         entry = dict(key=d["key"], manual=d.get("manual"),
                      support=check_support(d["support"], nk) if d.get("support") is not None else None)
-        (odf_dir / file_name(nk)).write_text(key_text(entry), encoding="utf-8")
+        (odf_dir / file_name(nk)).write_text(key_text(entry), encoding="utf-8", newline="\n")
     n = len(changed)
     if cfg:
         for r in changed_rows(cfg, ("file", "entry", "status", "note"), bases.get("cfg"),
@@ -443,7 +453,7 @@ def import_csv(support: Path = None, manual: Path = None, cfg: Path = None,
             sup = check_support({f: r.get(f, "") for f in SUPPORT_FIELDS}, f"{cfg}: {r['entry']}")
             path = cfg_path(r["file"], r["entry"], cfg_dir)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(cfg_text(dict(file=r["file"], entry=r["entry"], **sup)), encoding="utf-8")
+            path.write_text(cfg_text(dict(file=r["file"], entry=r["entry"], **sup)), encoding="utf-8", newline="\n")
             n += 1
     return n
 
@@ -451,9 +461,17 @@ def import_csv(support: Path = None, manual: Path = None, cfg: Path = None,
 # ---------------------------------------------------------------- main
 
 
+def check_line_endings(odf_dir=ODF_DIR, cfg_dir=CFG_DIR):
+    for files in (odf_dir.glob("*.toml"), cfg_dir.glob("*/*.toml")):
+        for path in sorted(files):
+            if b"\r" in path.read_bytes():
+                yield f"{path}: use LF line endings, found CR or CRLF"
+
+
 def check() -> list:
     """Every problem found, as messages (empty when the data is consistent)."""
     problems = []
+    problems.extend(check_line_endings())
     for fn in (load_keys, load_cfg, load_scan):
         try:
             fn()
