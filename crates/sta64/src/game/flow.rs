@@ -141,7 +141,9 @@ impl Plugin for FlowPlugin {
             .add_systems(
                 Update,
                 (
-                    on_start.run_if(in_state(AppState::FrontEnd)),
+                    on_start
+                        .before(crate::frontend::loading::LoadingScreen)
+                        .run_if(in_state(AppState::FrontEnd)),
                     remount.after(crate::frontend::screens::on_buttons).run_if(in_state(AppState::FrontEnd)).run_if(resource_exists::<FlowConfig>),
                     drive_load.run_if(in_state(AppState::Loading)),
                     (leave_keys, on_leave).chain().run_if(in_state(AppState::InGame)),
