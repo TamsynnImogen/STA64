@@ -131,6 +131,80 @@ fn a_flipbook_plays_once_and_its_sprite_is_hidden_afterwards() {
     assert!(once_uv(&table, fixed, 99.0).is_some(), "a sprite with no flipbook stays for the explosion's life (INTERIM)");
 }
 
+const GLOW_TABLE: &[u8] = b"sprite_table\n@referenceWidth=64\n@referenceHeight=64\n@tmaterial=additive\nglow tex_glow 0 0 32 32\n@animation fade\ncolour 3 1.0 linear\n@keyframes\n0.0 (0,0,0)\n0.25 (1,1,1)\n1.0 (0,0,0)\n@animation blink\ndraw 2 1.0 step\n@keyframes\n0.0 1\n0.5 0\n";
+
+#[test]
+fn a_node_colour_animation_plays_once_and_a_black_end_hides_the_node() {
+    let table = SpriteTable::parse(GLOW_TABLE);
+    let node = Vec3::new(0.5, 0.5, 1.0);
+    let look = |age: f32| node_look(&table, Some("fade"), node, age);
+    assert!(table.animation("fade").is_some(), "the authored animation parsed");
+    assert_eq!(look(0.0), None, "black at the start draws nothing");
+    let full = look(0.25).expect("shown at the fade-in key");
+    assert!((full - node).abs().max_element() < 1e-3, "full node colour at the key: {full}");
+    assert!(look(0.6).is_some_and(|c| c.x > 0.0 && c.x < node.x), "fading between the keys");
+    assert_eq!(look(1.0), None, "black after the last key");
+    assert_eq!(look(30.0), None, "held, not looped back to the first key");
+}
+
+#[test]
+fn a_node_draw_animation_hides_the_node_when_it_ends_off() {
+    let table = SpriteTable::parse(GLOW_TABLE);
+    assert_eq!(node_look(&table, Some("blink"), Vec3::ONE, 0.1), Some(Vec3::ONE));
+    assert_eq!(node_look(&table, Some("blink"), Vec3::ONE, 0.6), None);
+    assert_eq!(node_look(&table, Some("blink"), Vec3::ONE, 40.0), None, "held off");
+}
+
+#[test]
+fn a_node_with_no_animation_or_an_unknown_one_keeps_its_colour_for_the_whole_life() {
+    let table = SpriteTable::parse(GLOW_TABLE);
+    let node = Vec3::new(1.0, 0.5, 0.25);
+    assert_eq!(node_look(&table, None, node, 99.0), Some(node));
+    assert_eq!(node_look(&table, Some("missing"), node, 99.0), Some(node));
+    let glow = table.sprite("glow").unwrap();
+    assert!(once_uv(&table, glow, 99.0).is_some(), "no flipbook: stays");
+}
+
+/// A glow node with a colour track, spawned on a fireball that outlives it: tinted over the track, hidden after it
+/// while the fireball still lives; a node without a track beside it stays.
+#[test]
+fn a_glow_node_fades_in_and_out_on_a_living_fireball() {
+    let mut app = drawing_app();
+    app.insert_resource(SpriteTables(Arc::new(SpriteTable::parse(GLOW_TABLE))));
+    let image = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
+    let quad = app.world_mut().resource_mut::<Assets<Mesh>>().add(cluster_quad());
+    let node = |x: f32, animation: Option<&str>| ClusterNode { sprite: "glow".into(), offset: Vec3::new(x, 0.0, 0.0), size: Vec2::ONE, colour: Vec3::ONE, animation: animation.map(Into::into), billboard: true, texture: Some(image.clone()) };
+    let nodes = vec![node(1.0, Some("fade")), node(2.0, None)];
+    let root = app
+        .world_mut()
+        .spawn((
+            StockExplosion { unit: EntityId(1), born: 0.0, radius: 30.0, explosion: explosion("a", Some(5.0), None, None, None), wave: None, ring_made: false, axis: Vec3::Y, visuals: true },
+            Transform::IDENTITY,
+        ))
+        .id();
+    let table = app.world().resource::<SpriteTables>().0.clone();
+    app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &quad, &table, &mut mats)).unwrap();
+    let state = |app: &mut App, x: f32| {
+        let mut q = app.world_mut().query::<(&Transform, &MeshMaterial3d<StockShotMaterial>, &Visibility)>();
+        let (m, v) = q.iter(app.world()).find(|(t, _, _)| (t.translation.x - x).abs() < 0.1).map(|(_, m, v)| (m.clone(), *v)).unwrap();
+        (app.world().resource::<Assets<StockShotMaterial>>().get(&m.0).unwrap().params.tint, v)
+    };
+    step(&mut app);
+    assert!(state(&mut app, 1.0).0.x < 0.5, "still dark at the first tick");
+    let mut best = 0.0f32;
+    for _ in 0..30 {
+        step(&mut app);
+        best = best.max(state(&mut app, 1.0).0.x);
+    }
+    assert!(best > 0.5, "it lit up over the fade-in: {best}");
+    for _ in 0..90 {
+        step(&mut app);
+    }
+    assert!(app.world().get::<StockExplosion>(root).is_some(), "the fireball still lives");
+    assert_eq!(state(&mut app, 1.0).1, Visibility::Hidden, "the glow has faded out");
+    assert_eq!(state(&mut app, 2.0).1, Visibility::Inherited, "a node with neither flipbook nor animation stays");
+}
+
 // ---------------------------------------------------------------------------------------------
 // Which effect each look asks for
 // ---------------------------------------------------------------------------------------------
@@ -318,9 +392,9 @@ fn the_cluster_is_spawned_animated_and_hidden_and_the_ring_is_tinted_and_ended()
     let image = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
     let quad = app.world_mut().resource_mut::<Assets<Mesh>>().add(cluster_quad());
     let nodes = vec![
-        ClusterNode { sprite: "atlas".into(), offset: Vec3::new(1.0, 2.0, 3.0), size: Vec2::new(4.0, 6.0), colour: Vec3::new(1.0, 0.5, 0.25), billboard: true, texture: Some(image.clone()) },
-        ClusterNode { sprite: "atlas".into(), offset: Vec3::new(-1.0, 0.0, 0.0), size: Vec2::new(4.0, 6.0), colour: Vec3::ONE, billboard: false, texture: Some(image.clone()) },
-        ClusterNode { sprite: "atlas".into(), offset: Vec3::ZERO, size: Vec2::ONE, colour: Vec3::ONE, billboard: true, texture: None },
+        ClusterNode { sprite: "atlas".into(), offset: Vec3::new(1.0, 2.0, 3.0), size: Vec2::new(4.0, 6.0), colour: Vec3::new(1.0, 0.5, 0.25), animation: None, billboard: true, texture: Some(image.clone()) },
+        ClusterNode { sprite: "atlas".into(), offset: Vec3::new(-1.0, 0.0, 0.0), size: Vec2::new(4.0, 6.0), colour: Vec3::ONE, animation: None, billboard: false, texture: Some(image.clone()) },
+        ClusterNode { sprite: "atlas".into(), offset: Vec3::ZERO, size: Vec2::ONE, colour: Vec3::ONE, animation: None, billboard: true, texture: None },
     ];
     let root = app
         .world_mut()
@@ -478,7 +552,7 @@ mod defect {
         let mut app = drawing_app();
         let image = app.world_mut().resource_mut::<Assets<Image>>().add(Image::default());
         let quad = app.world_mut().resource_mut::<Assets<Mesh>>().add(quad);
-        let nodes = vec![ClusterNode { sprite: "atlas".into(), offset: Vec3::ZERO, size: Vec2::ONE, colour: Vec3::ONE, billboard: false, texture: Some(image) }];
+        let nodes = vec![ClusterNode { sprite: "atlas".into(), offset: Vec3::ZERO, size: Vec2::ONE, colour: Vec3::ONE, animation: None, billboard: false, texture: Some(image) }];
         let root = app.world_mut().spawn(Transform::IDENTITY).id();
         let table = app.world().resource::<SpriteTables>().0.clone();
         app.world_mut().run_system_once(move |mut cmds: Commands, mut mats: ResMut<Assets<StockShotMaterial>>| spawn_cluster(&mut cmds, root, &nodes, &quad, &table, &mut mats)).unwrap();

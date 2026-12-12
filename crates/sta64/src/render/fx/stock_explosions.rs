@@ -26,11 +26,12 @@
 //!   still playing then are cut (read from the executable, static). Without `dbName` it is the engine's default
 //!   model (read from the executable, static). It
 //!   turns a fixed angle per rendered frame about a random axis, so the turn depends on the frame rate
-//!   (read from the executable, static; measured as movement). Node colour animations are not played
-//!   (INTERIM). No light, no camera shake (read from the executable, static). The cluster is built in the
+//!   (read from the executable, static; measured as movement). A sprite node plays its node animation once from
+//!   the explosion's creation and holds the last key (read from the executable, static; [`node_look`]): a colour
+//!   value multiplies the node's colour, black draws nothing, a draw value of false hides the node. No light, no camera shake (read from the executable, static). The cluster is built in the
 //!   unit's frame, so its nodes' offsets turn with the unit (read from the executable, static): here from the
-//!   last seen heading (INTERIM: the view has no pitch or roll). A sprite without a flipbook stays for the
-//!   fireball's whole life (INTERIM: STA64's choice, not in the evidence).
+//!   last seen heading (INTERIM: the view has no pitch or roll). A sprite with neither a flipbook nor a node
+//!   animation stays for the fireball's whole life (INTERIM: STA64's choice, not in the evidence).
 //! - **Shockwave.** Made once when the fireball's age passes `shockwaveDelay` and the unit's radius is above
 //!   `shockwaveMinimum`, if the definition names a shockwave (read from the executable, static; measured for
 //!   the delay). Absent delay or minimum: zero (read from the executable, static). Its ring lies in the
@@ -168,7 +169,7 @@ pub fn ring_state(wave: &ShockwaveDef, radius: f32, t: f32) -> Option<(f32, f32)
 
 /// A sprite's texture rectangle `age` seconds into a flipbook that plays once, and the age it ends at; none after
 /// it ended. A sprite with no flipbook shows its rectangle for as long as the explosion lives (INTERIM: STA64's
-/// choice, not in the evidence).
+/// choice, not in the evidence); [`node_look`] ends a node that has a node animation.
 pub fn once_uv(table: &SpriteTable, sprite: &sta_assets::a2fmt::spr::Sprite, age: f32) -> Option<[f32; 4]> {
     let end = flipbook_end(table, sprite);
     if end.is_some_and(|e| age >= e) {
@@ -189,6 +190,22 @@ pub fn once_uv(table: &SpriteTable, sprite: &sta_assets::a2fmt::spr::Sprite, age
         }
     }
     Some([r[0] + off[0], r[1] + off[1], r[2], r[3]])
+}
+
+/// A sprite node's colour factor `age` seconds after the explosion was made, or none while the node is not drawn.
+/// The node's `@animation` plays once from the creation and holds its last key (read from the executable, static;
+/// play flags 0): a colour value multiplies the node's colour (as `render/sprites.rs` does for a hull's sprite
+/// nodes), a draw value of false hides it, and a colour that is black draws nothing (additive). A node without an
+/// animation keeps its own colour.
+pub fn node_look(table: &SpriteTable, animation: Option<&str>, colour: Vec3, age: f32) -> Option<Vec3> {
+    use sta_assets::spr_anim::{value, Value};
+    let anim = animation.and_then(|id| table.animation(id));
+    let tint = match anim.and_then(|a| value(a, age, 0)) {
+        Some(Value::Draw(false)) => return None,
+        Some(Value::Colour(c)) => colour * Vec3::from(c),
+        _ => colour,
+    };
+    (anim.is_none() || tint != Vec3::ZERO).then_some(tint)
 }
 
 /// The age a sprite's flipbook ends at: the longest of its animations; none for a sprite without any.
@@ -279,6 +296,9 @@ pub struct StockRing {
 #[derive(Component, Debug, Clone)]
 pub struct ExplosionSprite {
     pub sprite: String,
+    /// The node's colour and its `@animation`, which plays once from the explosion's creation ([`node_look`]).
+    pub colour: Vec3,
+    pub animation: Option<String>,
 }
 
 /// A cluster node: sprite, offset from the cluster's centre, size, colour, camera-facing.
@@ -288,6 +308,8 @@ struct ClusterNode {
     offset: Vec3,
     size: Vec2,
     colour: Vec3,
+    /// The node's `@animation` id (`SpriteNodeDef.animation`).
+    animation: Option<String>,
     billboard: bool,
     texture: Option<Handle<Image>>,
 }
@@ -306,7 +328,7 @@ impl ExplosionAssets {
     /// The assets of authored content, for a scene without mounted files: the cluster of `model` is one sprite node
     /// (`sprite`, drawn with `texture`), and the shockwave texture `ring_texture` is `texture` too.
     pub(crate) fn authored(model: &str, sprite: &str, ring_texture: &str, texture: Handle<Image>) -> Self {
-        let node = ClusterNode { sprite: sprite.into(), offset: Vec3::ZERO, size: Vec2::splat(8.0), colour: Vec3::ONE, billboard: true, texture: Some(texture.clone()) };
+        let node = ClusterNode { sprite: sprite.into(), offset: Vec3::ZERO, size: Vec2::splat(8.0), colour: Vec3::ONE, animation: None, billboard: true, texture: Some(texture.clone()) };
         let mut assets = Self::default();
         assets.clusters.insert(model.to_ascii_lowercase(), Some(Arc::new(vec![node])));
         assets.textures.insert(ring_texture.to_ascii_lowercase(), Some(texture));
@@ -398,6 +420,7 @@ fn cluster(model: &sta_assets::model::Model, table: &SpriteTable, assets: &mut E
             offset: mirror(model.model_transform(i).transform_point([0.0; 3])),
             size: Vec2::new(def.size[0], def.size[1]),
             colour: Vec3::from(def.colour),
+            animation: def.animation.clone(),
             billboard: def.billboard,
             texture: texture(assets, loader, &sprite.texture),
         });
@@ -421,7 +444,7 @@ fn spawn_cluster(cmds: &mut Commands, parent: Entity, nodes: &[ClusterNode], qua
         }
         let params = ShotParams { rect: Vec4::ZERO, flags: Vec4::ZERO, tint: n.colour.extend(1.0) };
         let mut c = cmds.spawn((
-            ExplosionSprite { sprite: n.sprite.clone() },
+            ExplosionSprite { sprite: n.sprite.clone(), colour: n.colour, animation: n.animation.clone() },
             Mesh3d(quad.clone()),
             MeshMaterial3d(mats.add(StockShotMaterial { params, texture })),
             Transform::from_translation(n.offset).with_scale(node_scale(n)),
@@ -509,17 +532,20 @@ fn animate_sprites(
         let Ok(x) = fireballs.get(parent.parent()) else { continue };
         let age = secs_since(&clock, x.born);
         let uv = tables.0.sprite(&s.sprite).and_then(|sp| once_uv(&tables.0, sp, age));
-        let want = if uv.is_some() { Visibility::Inherited } else { Visibility::Hidden };
+        let look = node_look(&tables.0, s.animation.as_deref(), s.colour, age);
+        let drawn = uv.zip(look);
+        let want = if drawn.is_some() { Visibility::Inherited } else { Visibility::Hidden };
         if *vis != want {
             *vis = want;
         }
-        // Written only when the cell changed (a write marks the material changed and prepares it again).
-        if let Some(uv) = uv {
-            let rect = Vec4::from(uv);
-            if mats.get(&m.0).is_some_and(|mat| mat.params.rect != rect)
+        // Written only when the cell or the colour changed (a write marks the material changed and prepares it again).
+        if let Some((uv, tint)) = drawn {
+            let (rect, tint) = (Vec4::from(uv), tint.extend(1.0));
+            if mats.get(&m.0).is_some_and(|mat| mat.params.rect != rect || mat.params.tint != tint)
                 && let Some(mut mat) = mats.get_mut(&m.0)
             {
                 mat.params.rect = rect;
+                mat.params.tint = tint;
             }
         }
     }
