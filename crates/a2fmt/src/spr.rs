@@ -338,6 +338,8 @@ impl SpriteTable {
     }
 
     pub fn sprite_node(&self, id: &str) -> Option<&SpriteNodeDef> {
+        // Stock Armada II registers a node at the front and searches forward
+        // (static). The parser appends, so search newest first.
         self.sprite_nodes.iter().rev().find(|s| s.id.eq_ignore_ascii_case(id))
     }
 
@@ -796,6 +798,18 @@ sprite=ventplas\r\n\
 spread_angle=3.0\r\n\
 particle_count=30\r\n\
 @end_emitter\r\n";
+
+    #[test]
+    fn later_sprite_node_with_the_same_id_wins() {
+        let table = SpriteTable::parse(
+            b"sprite_table\n@sprite_node beacon sample const (7,11) (1,1,1)\n\
+              @sprite_node beacon sample const (13,17) (1,1,1) billboard\n",
+        );
+        assert_eq!(table.sprite_nodes.len(), 2);
+        let node = table.sprite_node("beacon").unwrap();
+        assert_eq!(node.size, [13.0, 17.0]);
+        assert!(node.billboard);
+    }
 
     #[test]
     fn sample() {

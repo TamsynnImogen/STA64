@@ -2,4 +2,4 @@
 
 ## Needs your check
 
-- [?] Compare a prolonged death and a forced redraw in each original game. Verify duplicate sprite-node ordering with two same-ID nodes of different sizes before changing lookup precedence (#1846).
+- [?] Compare a prolonged death and a forced redraw in each original game. Compare duplicate sprite-node ordering outside stock Armada II, where static registration and lookup already show the last entry wins (#1846).
