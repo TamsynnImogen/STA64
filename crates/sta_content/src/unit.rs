@@ -607,7 +607,11 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
             _ => r.warnings.push(Warning::new(&file, "isShipUpgrade pod has invalid upgradeSystem, upgradeLevel, or upgradeMultiplier; ignored")),
         }
     }
-    d.avoid_me = odf.bool("avoidMe").unwrap_or(false);
+    // Armada II checks both craft, default on (executable, static).
+    // Keep the independent prop rule opt-in.
+    let avoid = odf.bool("avoidMe");
+    d.avoid_me = avoid == Some(true);
+    d.skip_craft_separation = profile.is_armada2() && avoid == Some(false);
     if d.class.0 == "wormhole_obj" {
         let mut key = |k: &str| r.num(k).filter(|v| *v >= 0.0).map(Fixed::from_f64);
         d.wormhole_transit = crate::WormholeTransitDef {

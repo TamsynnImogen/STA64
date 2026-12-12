@@ -979,8 +979,10 @@ pub struct UnitDef {
     /// Armada I map black-hole gravity and capture parameters.
     pub black_hole: Option<BlackHoleDef>,
     pub special_hazard: Option<crate::stock_special::Hazard>,
-    /// `avoidMe = 1`: other units steer around and keep out of this one
-    /// (moons and balls in Fleet Operations, SIM-21).
+    /// Props opt into solidity with `avoidMe = 1`. Craft instead opt out
+    /// of mutual separation with zero. Absence selects neither override.
+    pub skip_craft_separation: bool,
+    /// Explicit solidity flag for props (SIM-21).
     pub avoid_me: bool,
     /// `hidden = 1`: the player never sees or picks it (start helpers).
     pub hidden: bool,
@@ -1340,6 +1342,7 @@ impl UnitDef {
             nebula_effects: None,
             black_hole: None,
             special_hazard: None,
+            skip_craft_separation: false,
             avoid_me: false,
             hidden: false,
             invalid_as_target: false,
