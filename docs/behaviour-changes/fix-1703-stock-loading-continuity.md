@@ -1,4 +1,4 @@
-# PR #TBD: Keep stock loading visible through the completed bar hold
+# PR #1807: Keep stock loading visible through the completed bar hold
 
 Evidence grade: reproduced and measured in STA64 with an authored Fleet Operations mount and a controlled frame clock.
 

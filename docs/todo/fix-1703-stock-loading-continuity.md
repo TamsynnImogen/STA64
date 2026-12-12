@@ -1,4 +1,4 @@
-# Keep stock loading visible through the completed bar hold (#1703)
+# Keep stock loading visible through the completed bar hold (#1807)
 
 ## Needs your check
 
