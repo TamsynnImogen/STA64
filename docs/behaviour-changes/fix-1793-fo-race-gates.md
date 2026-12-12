@@ -1,4 +1,4 @@
-# PR #TBD: Filter Fleet Operations races by multiplayer map type
+# PR #1882: Filter Fleet Operations races by multiplayer map type
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
