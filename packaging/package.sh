@@ -37,7 +37,11 @@ copy_mcp() {
 
 copy_tester_docs() {
     mkdir -p "$1/docs/alpha-testing"
-    cp "$root"/docs/alpha-testing/*.md "$1/docs/alpha-testing/"
+    # Keep local notes out of releases and fail if a tester guide is missing.
+    local guide
+    for guide in README armada-i armada-ii fleet-operations native performance roots ui; do
+        cp "$root/docs/alpha-testing/$guide.md" "$1/docs/alpha-testing/"
+    done
     cp "$root/docs/FO_PROFILE_DETECTION.md" "$1/docs/"
     cp "$root/README.md" "$1/"
 }
