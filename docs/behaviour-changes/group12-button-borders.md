@@ -1,4 +1,4 @@
-# PR #0000: Button borders and their ODF tints per game
+# PR #1810: Button borders and their ODF tints per game
 
 Evidence grades: the border colour reader, the tint rule by state and which buttons have a border picture, read from
 the executable, static (Armada I, stock Armada II; the Fleet Operations engines run the same routine); which border
