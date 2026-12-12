@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "SHOWMETHEMONEY_CREW"
+status = "yes"
+note = "A2FOExtensions A1Compat starting crew fallback for missing race amounts. Explicit zero wins. Stock Armada I does not use this fallback."

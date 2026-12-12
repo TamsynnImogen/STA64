@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "upgradePodMaximumTier"
+status = "yes"
+note = "A2FOExtensions limit for ship-system upgrade pods. STA64 accepts whole tiers from 3 through 16 and defaults to 6."
