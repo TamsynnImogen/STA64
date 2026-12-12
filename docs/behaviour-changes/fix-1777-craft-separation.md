@@ -1,4 +1,4 @@
-# PR #TBD: Honour craft separation opt-outs
+# PR #1831: Honour craft separation opt-outs
 
 Evidence grade: read from the Armada II executable, static. Derived for the FO hooks (#1777). Runtime not measured.
 
