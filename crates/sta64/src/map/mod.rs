@@ -1553,7 +1553,7 @@ fn rebuild(
         // its recipe's hue at that strength; calibrated against the key light at the falloff's start, cut
         // off at its end), which the Stock look switches off.
         if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj")) {
-            let mut rng = Lcg(o.entity_id as u32 as u64 ^ 0x6e65_626c_6967_6874);
+            let mut rng = Lcg(o.entity_id as u32 as u64 ^ 0x51a7_c3e9_0d24_86bf);
             let stock_glow = crate::render::stock::nebula_light::NebulaGlow::from_keys(|k| odf.f32(k), rng.next(), crate::ui::radar_layers::nebula_radius(odf));
             let light = commands.spawn((
                 stock_glow,

@@ -36,7 +36,10 @@
 
 use bevy::camera::primitives::{Frustum, Sphere};
 use bevy::math::Vec3A;
+use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
+use bevy::render::render_resource::BufferUsages;
+use bevy::render::storage::ShaderBuffer;
 
 /// Each colour channel of a nebula whose definition does not set it (read from the executable, static).
 pub const DEFAULT_GLOW: f32 = 0.5;
@@ -150,15 +153,49 @@ pub struct StockNebulaLights {
     pub count: usize,
 }
 
-/// Each frame: step each nebula's phase, pick the lights in view, and switch the Refit look's own
-/// nebula light off under the Stock look.
+impl StockNebulaLights {
+    /// The shared buffer's contents (`NebulaLights` in `hulls.wesl`): the positions, the colours, then the
+    /// count in the first lane.
+    pub fn to_buffer(self) -> [[f32; 4]; BUFFER_VEC4S] {
+        let mut out = [[0.0; 4]; BUFFER_VEC4S];
+        for i in 0..MAX_LIGHTS {
+            out[i] = self.pos[i].to_array();
+            out[MAX_LIGHTS + i] = self.col[i].to_array();
+        }
+        out[2 * MAX_LIGHTS][0] = self.count as f32;
+        out
+    }
+}
+
+/// Lanes of four floats in the shared buffer.
+pub const BUFFER_VEC4S: usize = 2 * MAX_LIGHTS + 1;
+
+/// This frame's nebula lights, as last written into the hulls' shared buffer.
+#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+pub struct NebulaLights(pub StockNebulaLights);
+
+/// The one buffer every hull material binds for the nebula lights: a change rewrites this buffer
+/// (Bevy writes it in place, its size never changes), not the materials.
+pub fn new_buffer(buffers: &mut Assets<ShaderBuffer>, lights: &StockNebulaLights) -> Handle<ShaderBuffer> {
+    let mut buffer = ShaderBuffer::new(lights.to_buffer().to_vec(), RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD);
+    buffer.label = "nebula lights".into();
+    buffer.buffer_usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
+    buffers.add(buffer)
+}
+
+/// Each frame: step each nebula's phase, pick the lights in view, write them into the shared buffer
+/// when they changed, and switch the Refit look's own nebula light off under the Stock look.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn update(
     clock: Option<Res<crate::clock::AnimClock>>,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
     camera: Query<(&Frustum, &GlobalTransform), crate::map::MainCamera>,
     mut glows: Query<(&mut NebulaGlow, &GlobalTransform, Option<&mut Visibility>, Has<PointLight>)>,
+    mut current: ResMut<NebulaLights>,
     mut view: ResMut<crate::render::hulls::HullView>,
+    buffers: Option<ResMut<Assets<ShaderBuffer>>>,
+    materials: Option<ResMut<Assets<crate::render::hulls::HullMaterial>>>,
 ) {
     let stock = matches!((profile, effects), (Some(p), Some(e)) if e.implementation(*p, crate::render::profile::Effect::Hulls) == crate::render::profile::RenderProfile::Stock);
     let now = clock.as_deref().map_or(0.0, crate::clock::AnimClock::now);
@@ -188,8 +225,32 @@ pub(crate) fn update(
         lights.col[i] = col;
         lights.count = i + 1;
     }
-    if view.nebula_lights() != &lights {
-        view.set_nebula_lights(lights);
+    let Some(mut buffers) = buffers else {
+        // No renderer (a test app): only the choice is kept.
+        if current.0 != lights {
+            current.0 = lights;
+        }
+        return;
+    };
+    if buffers.get(&view.nebula_buffer).is_none() {
+        // The buffer is made once (normally by `HullPlugin::finish`); materials made before it take it now.
+        view.nebula_buffer = new_buffer(&mut buffers, &lights);
+        current.0 = lights;
+        if let Some(mut materials) = materials {
+            for (_, m) in materials.iter_mut() {
+                m.nebula = view.nebula_buffer.clone();
+            }
+        }
+        return;
+    }
+    if current.0 == lights {
+        return;
+    }
+    current.0 = lights;
+    if let Some(mut buffer) = buffers.get_mut(&view.nebula_buffer)
+        && let Some(data) = buffer.cast_slice_mut::<[f32; 4]>()
+    {
+        data.copy_from_slice(&lights.to_buffer());
     }
 }
 
@@ -274,6 +335,7 @@ mod tests {
         app.insert_resource(profile)
             .insert_resource(effects)
             .init_resource::<crate::render::hulls::HullView>()
+            .init_resource::<NebulaLights>()
             .add_systems(Update, update);
         let mut g = glow(&[("red_glow", 0.3), ("green_glow", 0.6), ("blue_glow", 0.1), ("glow_falloff_start", 25.0), ("glow_falloff_range", 15.0)]);
         g.radius = 40.0;
@@ -290,41 +352,81 @@ mod tests {
     #[test]
     fn the_stock_look_lights_hulls_with_the_nebula_and_turns_the_refit_light_off() {
         let (app, e) = scene(crate::render::profile::RenderProfile::Stock, true);
-        let lights = *app.world().resource::<crate::render::hulls::HullView>().nebula_lights();
+        let lights = app.world().resource::<NebulaLights>().0;
         assert_eq!(lights.count, 1);
         assert_eq!(lights.pos[0], Vec4::new(5.0, 0.0, -7.0, 25.0), "position and falloff start");
         assert_eq!(lights.col[0], Vec4::new(0.3, 0.6, 0.1, 15.0), "the glow colour as is, and the falloff range");
         assert_eq!(*app.world().get::<Visibility>(e).unwrap(), Visibility::Hidden, "Refit's light is off");
         // A nebula without Refit's light (no glow keys set) still lights in the Stock look.
         let (app, _) = scene(crate::render::profile::RenderProfile::Stock, false);
-        assert_eq!(app.world().resource::<crate::render::hulls::HullView>().nebula_lights().count, 1);
+        assert_eq!(app.world().resource::<NebulaLights>().0.count, 1);
     }
 
     #[test]
     fn the_refit_look_keeps_its_own_light_and_takes_none_of_these() {
         let (app, e) = scene(crate::render::profile::RenderProfile::Refit, true);
-        assert_eq!(app.world().resource::<crate::render::hulls::HullView>().nebula_lights().count, 0);
+        assert_eq!(app.world().resource::<NebulaLights>().0.count, 0);
         assert_eq!(*app.world().get::<Visibility>(e).unwrap(), Visibility::Inherited);
     }
 
-    /// A Stock hull material carries the light count and its lighting model; a Refit one takes none.
+    /// A Stock hull material carries its lighting model and binds the view's one shared light buffer.
     #[test]
-    fn stock_hull_materials_take_the_lights_and_their_model() {
+    fn stock_hull_materials_take_their_model_and_the_shared_buffer() {
         use crate::render::hulls::{hull_material, HullPart};
+        let mut buffers = Assets::<ShaderBuffer>::default();
         let mut view = crate::render::hulls::HullView::default();
-        let mut lights = StockNebulaLights::default();
-        lights.pos[0] = Vec4::new(1.0, 2.0, 3.0, 25.0);
-        lights.col[0] = Vec4::new(0.5, 0.5, 0.5, 15.0);
-        lights.count = 1;
-        view.set_nebula_lights(lights);
+        view.nebula_buffer = new_buffer(&mut buffers, &StockNebulaLights::default());
         let part = HullPart { stock: Some(crate::render::stock::hulls::StockLight { model: 1, diffuse: [1.0; 3], ..default() }), ..default() };
         let refit = hull_material(&StandardMaterial::default(), &part, &view);
-        assert_eq!(refit.params.nmod.x, 0.0, "the Refit look takes no nebula light");
+        assert_eq!(refit.params.nmod.x, 0.0, "the Refit look writes no lighting model");
         view.set_stock(true);
         let stock = hull_material(&StandardMaterial::default(), &part, &view);
-        assert_eq!(stock.params.nmod, Vec4::new(1.0, 1.0, 0.0, 0.0));
-        assert_eq!(stock.params.npos[0], lights.pos[0]);
-        assert_eq!(stock.params.ncol[0], lights.col[0]);
+        assert_eq!(stock.params.nmod.x, 1.0);
+        assert_eq!(stock.nebula, view.nebula_buffer, "every material binds the one buffer");
+    }
+
+    #[test]
+    fn the_buffer_holds_positions_colours_then_the_count() {
+        let mut l = StockNebulaLights::default();
+        l.pos[1] = Vec4::new(1.0, 2.0, 3.0, 25.0);
+        l.col[1] = Vec4::new(0.5, 0.25, 0.0, 15.0);
+        l.count = 2;
+        let b = l.to_buffer();
+        assert_eq!(b.len(), 2 * MAX_LIGHTS + 1);
+        assert_eq!(b[1], [1.0, 2.0, 3.0, 25.0]);
+        assert_eq!(b[MAX_LIGHTS + 1], [0.5, 0.25, 0.0, 15.0]);
+        assert_eq!(b[2 * MAX_LIGHTS], [2.0, 0.0, 0.0, 0.0]);
+    }
+
+    /// A pulsing nebula rewrites the one shared buffer each step, never the hull materials.
+    #[test]
+    fn a_pulse_rewrites_the_shared_buffer_and_no_material() {
+        use crate::render::hulls::HullMaterial;
+        let mut app = App::new();
+        let mut effects = crate::render::profile::ProfileEffects::default();
+        effects.register_stock(crate::render::profile::Effect::Hulls);
+        app.insert_resource(crate::render::profile::RenderProfile::Stock)
+            .insert_resource(effects)
+            .init_resource::<crate::render::hulls::HullView>()
+            .init_resource::<NebulaLights>()
+            .init_resource::<Assets<ShaderBuffer>>()
+            .init_resource::<Assets<HullMaterial>>()
+            .add_systems(Update, update);
+        let mut g = glow(&[("red_glow", 0.3), ("red_glow_range", 0.2), ("min_speed_change", 0.5)]);
+        g.radius = 40.0;
+        let e = app.world_mut().spawn((g, GlobalTransform::from_xyz(5.0, 0.0, -7.0))).id();
+        app.update();
+        let handle = app.world().resource::<crate::render::hulls::HullView>().nebula_buffer.clone();
+        assert!(app.world().resource::<Assets<ShaderBuffer>>().get(&handle).is_some(), "the buffer is made once");
+        for step in 0..3 {
+            app.world_mut().get_mut::<NebulaGlow>(e).unwrap().step();
+            app.update();
+            assert!(!app.world().is_resource_changed::<Assets<HullMaterial>>(), "step {step}: no material written");
+            assert_eq!(app.world().resource::<crate::render::hulls::HullView>().nebula_buffer, handle, "the same buffer");
+            let lights = app.world().resource::<NebulaLights>().0;
+            let data = app.world().resource::<Assets<ShaderBuffer>>().get(&handle).unwrap().cast_slice::<[f32; 4]>().unwrap().to_vec();
+            assert_eq!(data, lights.to_buffer().to_vec(), "step {step}: the buffer holds this frame's lights");
+        }
     }
 
     /// The shader carries the same rule as [`reaches`].

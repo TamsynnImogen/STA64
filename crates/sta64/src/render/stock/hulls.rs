@@ -5,7 +5,10 @@
 //! `bench/pairs/hull-*.ini`): a face group's lit colour is the texture times the team colour
 //! (team groups) times `material ambient x scene ambient + sum over the map's lights of
 //! material diffuse x light colour x N.L`, plus the material's specular colour times
-//! `(N.H)^power` per light, added after the texture; clipped at 1.
+//! `(N.H)^power` per light, added after the texture; clipped at 1. The summed light (ambient, map
+//! lights and nebula lights, `stock/nebula_light.rs`) is clamped to [0, 1] before the texture in every
+//! install (read from the executable, static: the engine's vertex lighting clamps each vertex's sum; the
+//! frames above have sums below 1, so they do not show it).
 //!
 //! On an Armada I install the ambient part is the SUM `material ambient + scene ambient`, and the
 //! summed light is clamped to [0, 1] before the texture (the engine's vertex lighting starts each
@@ -144,7 +147,7 @@ pub fn apply_material(p: &mut crate::render::hulls::HullParams, _m: &StandardMat
     // lighting them (interim, see TODO).
     p.cut.w = if l.model == 0 && !armada_one { 1.0 } else { 0.0 };
     // The lighting model also picks how a nebula's light reaches the group (`stock/nebula_light.rs`).
-    p.nmod.y = f32::from(l.model);
+    p.nmod.x = f32::from(l.model);
     // A bump-mapped mesh is the engine's GPU vertex path, not a look: the originals' Borg
     // faces show no relief (measured, `hull-borg` pairs), so the normal map is not applied.
     p.cut.y = 0.0;
@@ -209,6 +212,17 @@ mod tests {
         // Whitespace-insensitive: a Windows checkout turns the shader's LF into CRLF.
         let shader = include_str!("../hulls.wesl").split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(shader.contains("if k.cut.w > 0.5 { sum = k.mdif.rgb;"));
+    }
+
+    /// Every install's Stock look clamps the summed light to [0, 1] before the texture, not only Armada I's:
+    /// the clamp is no longer behind the Armada I switch.
+    #[test]
+    fn the_summed_light_is_clamped_before_the_texture_in_every_install() {
+        let shader = include_str!("../hulls.wesl").split_whitespace().collect::<Vec<_>>().join(" ");
+        let stock = &shader[shader.find("fn shade_stock(").unwrap()..];
+        let clamp = stock.find("sum = clamp(sum, vec3<f32>(0.0), vec3<f32>(1.0));").expect("the clamp");
+        assert!(!stock[..clamp].ends_with("if k.mamb.a > 1.5 { "), "not gated to Armada I");
+        assert!(clamp < stock.find("let ts = to_srgb(t.rgb);").unwrap(), "before the texture");
     }
 
     /// Armada I adds the scene ambient to the material's; Armada II and Fleet Operations multiply them.
