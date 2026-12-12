@@ -45,7 +45,7 @@ Names are case sensitive.
 | `cfgBiomatterGathered`, `cfgBiomatterSpent` | economy points of the biomatter race |
 | `cfgTradeProfit` | economy points |
 | `cfgWINNERS_BONUS` | game points of a winning seat |
-| `cfgTIMELINE_FREQ` | how often the Timeline takes a strength snapshot (see below) |
+| `cfgTIMELINE_FREQ` | game seconds between two Timeline strength snapshots (see below) |
 
 An entry that is missing, or is not a number, keeps the engine's own built-in value, so a mod
 that leaves one out still scores it. Seven further entries of the scoring header (crew, trade
@@ -144,27 +144,35 @@ barHeight  = 8
 
 ## The Timeline screen
 
-The graph fills `timeLineArea`, one vertical line per horizontal pixel. The snapshots taken over
-the match are spread across the width, and in each column every seat's share of that snapshot is
-stacked in the seat's colour so the column always fills the full height. A seat with no strength
-gets no pixel. Colonisation points get the `timelinePlanetIcon` picture and battle points the
-`timelineBattlesIcon` picture, both drawn 26 by 26 pixels; battle icons are at least ten pixels
-apart and no icon sits closer than a fixed minimum to the left edge. A layout without
-`timelinePlanetIcon` has no planet icons and no planet legend. The legend's three labels sit in
-`timeLineTextArea`, `timeLineBattlesArea` and `timeLinePlanetArea`, and the two icons in
-`timeLineBattlesIconArea` and `timeLinePlanetIconArea`. An invented layout that makes the graph
-shorter and drops the planet legend:
+The graph fills `timeLineArea`, one vertical line per horizontal pixel. Column `c` of a graph `w`
+wide shows snapshot `c` times the snapshot count divided by `w`, rounded down. A seat's strength is
+the summed raw build cost, over all four resources, of its live craft (ships and stations). In each
+column the seats are stacked from the top in seat order in their colours, each band as tall as its
+share of the total, rounded on its own; the last seat closes the column at the bottom. A snapshot
+with no strength draws nothing.
+
+Colonisation points get the `timelinePlanetIcon` picture and battle points the `timelineBattlesIcon`
+picture, both 26 by 26 pixels. A column takes at most one point per seat, the next one that is not
+later than the column's snapshot. The icon's left edge is 26 pixels left of the column (never closer
+than 13 pixels to the dialog's left edge), and it is centred on the seat's band in that column. A
+seat's battle icons are kept only when more than ten pixels apart; planet icons are not spaced.
+All planet icons are drawn first, then the battle icons on top. A layout without
+`timelinePlanetIcon` has no planet icons. The legend's three labels sit in `timeLineTextArea`,
+`timeLineBattlesArea` and `timeLinePlanetArea` (the planet label is drawn whenever its rectangle
+is not null), and the two icons in `timeLineBattlesIconArea` and `timeLinePlanetIconArea`. An invented
+layout that makes the graph shorter:
 
 ```ini
 timeLineArea = 20 30 400 60
 ```
 
-(and leave out `timelinePlanetIcon`). `cfgTIMELINE_FREQ` sets the snapshot rate; a missing or
-non-positive value keeps the engine's own.
+`cfgTIMELINE_FREQ` is the number of game seconds between two snapshots (the first is taken at
+once; absent: 2). When the count would pass 1219, every second snapshot is kept and the interval
+doubles, so the whole match stays on the graph.
 
 ## Not done yet
 
 Exchange purchases and sales, trade profit and the crew counts are not recorded, so their
-columns read zero or a dash; "spent" counts the cost of the jobs started. On the Timeline screen, what counts as strength (STA64 counts live ships and stations), the unit of `cfgTIMELINE_FREQ`, the height at which the icons sit and the stacking order are STA64's own for now. On the four
+columns read zero or a dash; "spent" counts the cost of the jobs started. On the Timeline screen, whether a craft under construction counts toward strength is STA64's own for now. On the four
 individual screens, the header and filter texts, the sort directions, what counts as one battle,
 the effectiveness rating and the placement of the overlay pictures are STA64's own for now.

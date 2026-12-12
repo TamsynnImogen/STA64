@@ -4,32 +4,37 @@
 //! Rules, in our own words (read from the executable, static, unless marked; the same reader in
 //! stock Armada II, Fleet Operations 3.x and 4.0 and Roots):
 //!
-//! - The graph fills `timeLineArea` with one vertical line per horizontal pixel. The recorded
-//!   strength snapshots are spread over the width, and in each column every player's share of the
-//!   snapshot's total is stacked in the player's colour so that the column fills the full height.
-//! - Colonisation points are drawn with `timelinePlanetIcon`, battle points with
-//!   `timelineBattlesIcon`, both a fixed 26 by 26 pixels; battle icons lie at least ten pixels
-//!   apart, and no icon lies closer to the left edge than a fixed minimum. Without the planet icon
-//!   key (all Fleet Operations data) neither the planet icons nor the planet legend are drawn.
+//! - The graph fills `timeLineArea` with one vertical line per horizontal pixel; column `c` of a graph
+//!   `w` wide shows snapshot `c * count / w`, rounded down. The seats are stacked from the top in seat
+//!   order, each band as tall as its share of the snapshot's total, rounded to the nearest pixel on its
+//!   own; the last seat in seat order (even with no strength) closes the column at the bottom. A
+//!   snapshot whose total is zero draws nothing. Each band is in the seat's colour.
+//! - Each column takes at most one colonisation point and one battle point per seat: the seat's next
+//!   one whose time is not later than the column's snapshot. An icon is drawn 26 by 26 pixels with its
+//!   left edge 26 pixels left of the column and its top half an icon above the middle of the seat's
+//!   band in that column; a left edge closer than 13 pixels to the dialog's left edge is moved to 13;
+//!   nothing limits the right. Battle icons of one seat are kept only when strictly more than ten
+//!   pixels right of that seat's previous battle icon; planet icons are not spaced. All planet icons
+//!   are drawn after the graph, then all battle icons on top.
 //! - The legend: three text labels (title, battles, planets) in `timeLineTextArea`,
-//!   `timeLineBattlesArea` and `timeLinePlanetArea`, and the two icons in `timeLineBattlesIconArea`
-//!   and `timeLinePlanetIconArea`.
+//!   `timeLineBattlesArea` and `timeLinePlanetArea` (a null rectangle shows nothing), and the two
+//!   icons in `timeLineBattlesIconArea` and `timeLinePlanetIconArea`. Without the planet icon key
+//!   (all Fleet Operations data) there are no planet icons and no planet legend icon; the label is
+//!   still drawn.
 //!
-//! INTERIM, and not read from the original (N): what "strength" is (STA64 counts live ships and
-//! stations), which snapshot a column shows (the nearest), where on the graph an icon sits
-//! vertically, whether the ten-pixel gap is measured between icon centres, the stacking order and
-//! the look of a column whose snapshot has no strength at all.
+//! INTERIM (N): the look of a column whose snapshot has no strength regarding events (STA64 takes none
+//! from it).
 
 use sta_odf::Odf;
 
 use super::{Rect, parse_path, parse_rect};
 
-/// Width and height of both timeline icons (read from the executable, static).
+/// The least left edge of an icon, in dialog coordinates (read from the executable, static).
+pub const MIN_ICON_LEFT: i32 = 13;
+/// An icon's width and height (read from the executable, static).
 pub const ICON_SIZE: i32 = 26;
-/// The least x of an icon's centre inside the graph (read from the executable, static; whether the
-/// engine's value is a centre or an edge is N: the icon stays inside the graph either way).
-pub const MIN_ICON_X: i32 = 13;
-/// The least distance between two battle icons (read from the executable, static).
+/// Battle icons of a seat are kept only when strictly more than this far apart (read from the
+/// executable, static).
 pub const BATTLE_SPACING: i32 = 10;
 
 /// The label keys of the legend (lookup names of the text-label section; read from the executable,
@@ -77,64 +82,72 @@ impl TimelineLayout {
     }
 }
 
-/// The snapshot column `x` of `width` shows when `count` snapshots are spread over the width: the
-/// first column shows the first snapshot, the last the last (INTERIM: nearest, N).
+/// The snapshot column `x` of a graph `width` wide shows when there are `count` snapshots.
 pub fn snapshot_of(x: i32, width: i32, count: usize) -> usize {
-    if count <= 1 || width <= 1 {
+    if count == 0 || width <= 0 {
         return 0;
     }
-    let (x, last, span) = (i64::from(x.clamp(0, width - 1)), (count - 1) as i64, i64::from(width - 1));
-    ((x * last * 2 + span) / (span * 2)) as usize
+    ((i64::from(x.max(0)) * count as i64 / i64::from(width)) as usize).min(count - 1)
 }
 
-/// The heights, in pixels, of the stacked shares of one column of `height` pixels, in the order of
-/// `strengths`. The boundaries are the rounded cumulative shares, so the heights always sum to
-/// `height` and a player with nothing gets nothing. All zero: no player owns a pixel and every
-/// height is zero (INTERIM, N).
-pub fn stack_column(height: i32, strengths: &[u32]) -> Vec<i32> {
-    let total: u64 = strengths.iter().map(|&s| u64::from(s)).sum();
-    let height = height.max(0);
+/// The bands `(top, bottom)` of the seats in one column `height` tall, in seat order, relative to the
+/// column's top. `None` when the total strength is zero (nothing is drawn).
+pub fn stack_column(height: i32, strengths: &[u64]) -> Option<Vec<(i32, i32)>> {
+    let total: u128 = strengths.iter().map(|&s| u128::from(s)).sum();
     if total == 0 {
-        return vec![0; strengths.len()];
+        return None;
     }
-    let (mut cumulative, mut previous) = (0u64, 0i32);
-    let last = strengths.iter().rposition(|&s| s > 0).unwrap_or(0);
-    strengths.iter().enumerate().map(|(i, &s)| {
-        cumulative += u64::from(s);
-        // Round half up in integers; the last contributor closes the column exactly.
-        let edge = if i == last { height } else { ((cumulative * height as u64 * 2 + total) / (total * 2)) as i32 };
-        let h = edge - previous;
-        previous = edge;
-        h
-    }).collect()
+    let height = height.max(0);
+    let (mut top, last) = (0i32, strengths.len() - 1);
+    Some(strengths.iter().enumerate().map(|(i, &s)| {
+        // Each band rounds half up on its own; the last seat closes the column.
+        let band = ((u128::from(s) * height as u128 * 2 + total) / (total * 2)) as i32;
+        let bottom = if i == last { height } else { (top + band).min(height) };
+        let out = (top, bottom);
+        top = bottom;
+        out
+    }).collect())
 }
 
-/// An icon's x inside the graph for an event at `tick` of a match spanning `from..=to`: spread over
-/// the width, then held to the minimum from the left edge and to the same distance from the right
-/// edge (INTERIM for the right edge, N).
-pub fn icon_x(tick: u64, from: u64, to: u64, width: i32) -> i32 {
-    let span = to.saturating_sub(from);
-    let x = if span == 0 { 0 } else {
-        (u128::from(tick.clamp(from, to) - from) * (width.max(1) as u128 - 1) / u128::from(span)) as i32
-    };
-    x.max(MIN_ICON_X).min((width - MIN_ICON_X).max(MIN_ICON_X))
+/// An icon to draw: whether it is a battle icon, and its box relative to the graph's corner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Icon {
+    pub battle: bool,
+    pub rect: Rect,
 }
 
-/// The battle icons drawn from battle points in time order: one that lies less than
-/// [`BATTLE_SPACING`] from the last drawn one is left out.
-pub fn spaced_battles(xs: &[i32]) -> Vec<i32> {
-    let mut kept: Vec<i32> = Vec::new();
-    for &x in xs {
-        if kept.last().is_none_or(|&last| x - last >= BATTLE_SPACING) {
-            kept.push(x);
+/// The icons of the graph in drawing order (all planet icons, then all battle icons). `ticks` holds
+/// each snapshot's time, `strengths` each snapshot's strength per seat; `colonies` and `battles` hold
+/// each seat's event times, oldest first.
+pub fn icons(area: Rect, ticks: &[u64], strengths: &[Vec<u64>], colonies: &[Vec<u64>], battles: &[Vec<u64>]) -> Vec<Icon> {
+    let seats = colonies.len().min(battles.len());
+    let (mut next_colony, mut next_battle) = (vec![0usize; seats], vec![0usize; seats]);
+    let mut last_battle: Vec<Option<i32>> = vec![None; seats];
+    let (mut planets, mut fights) = (Vec::new(), Vec::new());
+    let count = ticks.len().min(strengths.len());
+    for column in 0..area.w.max(0) {
+        if count == 0 { break; }
+        let snapshot = snapshot_of(column, area.w, count);
+        let Some(bands) = stack_column(area.h, &strengths[snapshot]) else { continue };
+        for seat in 0..seats.min(bands.len()) {
+            let (top, bottom) = bands[seat];
+            let at = |left: i32| Rect { x: left.max(MIN_ICON_LEFT) - area.x, y: top + (bottom - top) / 2 - ICON_SIZE / 2, w: ICON_SIZE, h: ICON_SIZE };
+            // Left edges are compared and clamped in dialog coordinates.
+            let left = area.x + column - ICON_SIZE;
+            let due = |events: &[u64], next: usize| events.get(next).is_some_and(|&t| t <= ticks[snapshot]);
+            if due(&colonies[seat], next_colony[seat]) {
+                next_colony[seat] += 1;
+                planets.push(Icon { battle: false, rect: at(left) });
+            }
+            if due(&battles[seat], next_battle[seat]) {
+                next_battle[seat] += 1;
+                if last_battle[seat].is_none_or(|last| left - last > BATTLE_SPACING) {
+                    last_battle[seat] = Some(left);
+                    fights.push(Icon { battle: true, rect: at(left) });
+                }
+            }
         }
     }
-    kept
-}
-
-/// Where an icon whose centre is at `x` is drawn: its left edge and top inside the graph, the
-/// battle icons along the bottom edge and the planet icons along the top (INTERIM rows, N).
-pub fn icon_rect(x: i32, battle: bool, area: Rect) -> Rect {
-    let y = if battle { (area.h - ICON_SIZE).max(0) } else { 0 };
-    Rect { x: x - ICON_SIZE / 2, y, w: ICON_SIZE, h: ICON_SIZE }
+    planets.extend(fights);
+    planets
 }

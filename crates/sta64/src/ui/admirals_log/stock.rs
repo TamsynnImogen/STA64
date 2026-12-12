@@ -24,7 +24,7 @@ mod individual;
 mod timeline;
 
 #[cfg(test)]
-pub(super) use timeline::{graph_pixels as timeline_graph_pixels, icon_points as timeline_icon_points};
+pub(super) use timeline::{graph_pixels as timeline_graph_pixels, icon_list as timeline_icon_list};
 
 use std::collections::HashMap;
 

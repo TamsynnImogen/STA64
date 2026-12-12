@@ -352,61 +352,87 @@ fn absent_planet_keys_mean_no_planet_icons_or_legend() {
 }
 
 #[test]
-fn stacked_shares_fill_the_column_exactly() {
+fn bands_round_on_their_own_and_the_last_seat_closes_the_column() {
+    // 1/3 of 100 rounds to 33 for each of the first two; the last seat takes the rest.
+    assert_eq!(timeline::stack_column(100, &[1, 1, 1]), Some(vec![(0, 33), (33, 66), (66, 100)]));
+    assert_eq!(timeline::stack_column(10, &[3, 1]), Some(vec![(0, 8), (8, 10)]), "7.5 rounds up");
+    // The last seat in order closes the column even with no strength.
+    assert_eq!(timeline::stack_column(10, &[1, 0]), Some(vec![(0, 10), (10, 10)]));
+    assert_eq!(timeline::stack_column(10, &[0, 1]), Some(vec![(0, 0), (0, 10)]));
+    assert_eq!(timeline::stack_column(10, &[1, 0, 0]), Some(vec![(0, 10), (10, 10), (10, 10)]), "the last seat closes at the bottom");
+}
+
+#[test]
+fn bands_fill_the_column_and_no_strength_draws_nothing() {
     for height in [1, 7, 100, 101] {
         for strengths in [vec![1, 1, 1], vec![5, 0, 3, 9], vec![1, 2], vec![0, 0, 7], vec![1_000_000, 1, 1]] {
-            let heights = timeline::stack_column(height, &strengths);
-            assert_eq!(heights.iter().sum::<i32>(), height, "{strengths:?} over {height}");
-            assert!(heights.iter().all(|&h| h >= 0));
-            for (h, s) in heights.iter().zip(&strengths) {
-                if *s == 0 { assert_eq!(*h, 0, "a player with no strength gets no pixel"); }
-            }
+            let bands = timeline::stack_column(height, &strengths).unwrap();
+            assert_eq!((bands[0].0, bands.last().unwrap().1), (0, height), "{strengths:?} over {height}");
+            assert!(bands.windows(2).all(|w| w[0].1 == w[1].0 && w[0].0 <= w[0].1));
         }
     }
+    assert_eq!(timeline::stack_column(50, &[0, 0]), None);
+    assert_eq!(timeline::stack_column(50, &[]), None);
 }
 
 #[test]
-fn stacked_shares_round_the_cumulative_edges() {
-    assert_eq!(timeline::stack_column(100, &[1, 1, 1]), [33, 34, 33]);
-    assert_eq!(timeline::stack_column(10, &[3, 1]), [8, 2], "7.5 rounds up");
-    assert_eq!(timeline::stack_column(10, &[1, 0, 0]), [10, 0, 0]);
-}
-
-#[test]
-fn a_column_without_any_strength_owns_no_pixel() {
-    assert_eq!(timeline::stack_column(50, &[0, 0]), [0, 0]);
-    assert!(timeline::stack_column(50, &[]).is_empty());
-}
-
-#[test]
-fn snapshots_spread_over_the_width() {
+fn a_column_shows_the_snapshot_at_its_share_of_the_width_rounded_down() {
     use timeline::snapshot_of;
-    assert_eq!((snapshot_of(0, 101, 3), snapshot_of(50, 101, 3), snapshot_of(100, 101, 3)), (0, 1, 2));
-    assert_eq!(snapshot_of(0, 101, 1), 0);
-    assert_eq!(snapshot_of(77, 101, 0), 0);
-    let mut seen: Vec<usize> = (0..11).map(|x| snapshot_of(x, 11, 4)).collect();
-    assert_eq!((seen[0], seen[10]), (0, 3), "first and last columns show first and last snapshot");
-    assert!(seen.windows(2).all(|w| w[0] <= w[1]), "time runs left to right");
-    seen.dedup();
-    assert_eq!(seen, [0, 1, 2, 3]);
+    // Three snapshots over 9 columns: three columns each.
+    assert_eq!((0..9).map(|c| snapshot_of(c, 9, 3)).collect::<Vec<_>>(), [0, 0, 0, 1, 1, 1, 2, 2, 2]);
+    // More snapshots than columns: some are never shown, and the last column does not show the last.
+    assert_eq!((0..3).map(|c| snapshot_of(c, 3, 10)).collect::<Vec<_>>(), [0, 3, 6]);
+    assert_eq!(snapshot_of(5, 10, 1), 0);
+    assert_eq!(snapshot_of(5, 10, 0), 0);
+}
+
+fn area() -> Rect {
+    Rect { x: 40, y: 20, w: 100, h: 60 }
 }
 
 #[test]
-fn icons_keep_the_minimum_edge_distance() {
-    use timeline::{icon_rect, icon_x};
-    assert_eq!(icon_x(0, 0, 1000, 300), timeline::MIN_ICON_X);
-    assert_eq!(icon_x(500, 0, 1000, 301), 150);
-    assert_eq!(icon_x(1000, 0, 1000, 300), 300 - timeline::MIN_ICON_X);
-    assert_eq!(icon_x(5, 5, 5, 300), timeline::MIN_ICON_X, "a match of no length");
-    let area = Rect { x: 0, y: 0, w: 300, h: 100 };
-    assert_eq!(icon_rect(timeline::MIN_ICON_X, true, area), Rect { x: 0, y: 74, w: 26, h: 26 });
-    assert_eq!(icon_rect(50, false, area).y, 0);
+fn an_icon_sits_left_of_its_column_on_the_middle_of_the_seats_band() {
+    // Two seats, one snapshot at time 10, even strength: bands 0..30 and 30..60.
+    let icons = timeline::icons(area(), &[10], &[vec![1, 1]], &[vec![], vec![5]], &[vec![], vec![]]);
+    // The seat's first event is due in column 0: left = 40 + 0 - 26 = 14.
+    assert_eq!(icons, [timeline::Icon { battle: false, rect: Rect { x: 14 - 40, y: 45 - 13, w: 26, h: 26 } }]);
 }
 
 #[test]
-fn battle_icons_lie_at_least_ten_pixels_apart() {
-    assert_eq!(timeline::spaced_battles(&[13, 20, 23, 24, 35, 36, 45]), [13, 23, 35, 45]);
-    assert!(timeline::spaced_battles(&[]).is_empty());
-    let kept = timeline::spaced_battles(&(13..200).collect::<Vec<_>>());
-    assert!(kept.windows(2).all(|w| w[1] - w[0] >= timeline::BATTLE_SPACING));
+fn a_left_edge_under_the_minimum_is_raised_in_dialog_coordinates() {
+    let icons = timeline::icons(area(), &[10], &[vec![1]], &[vec![1]], &[vec![]]);
+    // 40 - 26 = 14 is fine; with the graph at x = 20 the left edge is -6 and becomes 13.
+    assert_eq!(icons[0].rect.x, 14 - 40);
+    let near = Rect { x: 20, ..area() };
+    assert_eq!(timeline::icons(near, &[10], &[vec![1]], &[vec![1]], &[vec![]])[0].rect.x, 13 - 20);
+}
+
+#[test]
+fn a_column_takes_one_event_per_seat_and_only_when_the_snapshot_is_late_enough() {
+    // Snapshots at 10 and 20 over 100 columns; events at 15 and 16 are due from the second snapshot (column 50).
+    let icons = timeline::icons(area(), &[10, 20], &[vec![1], vec![1]], &[vec![15, 16]], &[vec![]]);
+    let columns: Vec<i32> = icons.iter().map(|i| i.rect.x + 40 + 26 - 40).collect();
+    assert_eq!(columns, [50, 51], "one per column");
+    // An event after every snapshot never shows.
+    assert!(timeline::icons(area(), &[10, 20], &[vec![1], vec![1]], &[vec![25]], &[vec![]]).is_empty());
+}
+
+#[test]
+fn battle_icons_of_a_seat_are_kept_only_when_more_than_ten_pixels_apart() {
+    // One snapshot; battles are all due at once, one per column from column 0.
+    let battles: Vec<u64> = vec![1; 30];
+    let icons = timeline::icons(area(), &[10], &[vec![1]], &[vec![]], &[battles]);
+    let lefts: Vec<i32> = icons.iter().map(|i| i.rect.x + 40).collect();
+    // The raw lefts are 14, 15, ...: 14, 25, 36 (strictly more than ten).
+    assert_eq!(lefts, [14, 25, 36]);
+    // Planet icons are not spaced.
+    let planets = timeline::icons(area(), &[10], &[vec![1]], &[vec![1; 30]], &[vec![]]);
+    assert_eq!(planets.len(), 30);
+}
+
+#[test]
+fn spacing_is_per_seat_and_battle_icons_are_drawn_on_top() {
+    let icons = timeline::icons(area(), &[10], &[vec![1, 1]], &[vec![1], vec![]], &[vec![1], vec![1]]);
+    // Two seats' battle icons at the same column both stay; the planet icon comes first.
+    assert_eq!(icons.iter().map(|i| i.battle).collect::<Vec<_>>(), [false, true, true]);
 }

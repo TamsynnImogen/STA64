@@ -418,41 +418,40 @@ fn the_table_screens_have_the_engine_column_counts() {
 #[test]
 fn the_graph_stacks_every_column_to_the_full_height_in_the_seat_colours() {
     let (red, blue) = ([255, 0, 0], [0, 0, 255]);
-    let pixels = stock::timeline_graph_pixels(3, 4, &[vec![1, 1], vec![3, 1]], &[red, blue]);
-    let at = |x: usize, y: usize| &pixels[(y * 3 + x) * 4..(y * 3 + x) * 4 + 4];
-    // Columns spread over two snapshots: even shares, even shares, three to one.
-    assert_eq!((at(0, 0), at(0, 1), at(0, 2), at(0, 3)), ([255, 0, 0, 255].as_slice(), [255, 0, 0, 255].as_slice(), [0, 0, 255, 255].as_slice(), [0, 0, 255, 255].as_slice()));
-    assert_eq!((at(2, 2), at(2, 3)), ([255, 0, 0, 255].as_slice(), [0, 0, 255, 255].as_slice()));
-    for x in 0..3 { for y in 0..4 { assert_eq!(at(x, y)[3], 255, "no gap in column {x}"); } }
+    // Four columns over two snapshots (two columns each): even shares, then three to one.
+    let pixels = stock::timeline_graph_pixels(4, 4, &[vec![1, 1], vec![3, 1]], &[red, blue]);
+    let at = |x: usize, y: usize| pixels[(y * 4 + x) * 4..(y * 4 + x) * 4 + 4].to_vec();
+    let (r, b) = (vec![255, 0, 0, 255], vec![0, 0, 255, 255]);
+    assert_eq!([at(0, 0), at(0, 1), at(0, 2), at(0, 3)], [r.clone(), r.clone(), b.clone(), b.clone()]);
+    assert_eq!([at(3, 0), at(3, 1), at(3, 2), at(3, 3)], [r.clone(), r.clone(), r.clone(), b.clone()]);
     // No snapshot, or no strength at all, draws nothing.
-    assert!(stock::timeline_graph_pixels(3, 4, &[], &[red]).iter().all(|&b| b == 0));
-    assert!(stock::timeline_graph_pixels(3, 4, &[vec![0, 0]], &[red, blue]).iter().all(|&b| b == 0));
+    assert!(stock::timeline_graph_pixels(3, 4, &[], &[red]).iter().all(|&v| v == 0));
+    assert!(stock::timeline_graph_pixels(3, 4, &[vec![0, 0]], &[red, blue]).iter().all(|&v| v == 0));
 }
 
 fn timeline_of(colonies: &[u64], battles: &[u64]) -> report::Timeline {
-    report::Timeline { seats: vec![PlayerId(0)], snapshots: vec![vec![1]], from: 0, to: 1000, colonies: colonies.to_vec(), battles: battles.to_vec() }
+    report::Timeline { seats: vec![PlayerId(0)], ticks: vec![1000], snapshots: vec![vec![1]], colonies: vec![colonies.to_vec()], battles: vec![battles.to_vec()] }
 }
 
 #[test]
-fn icons_follow_their_time_and_battle_icons_keep_their_distance() {
+fn without_the_planet_icon_key_there_are_no_planet_icons_but_the_planet_label_stays() {
     let layout = |planet: bool| sta_content::admirals_log::timeline::TimelineLayout {
-        area: sta_content::admirals_log::Rect { x: 0, y: 0, w: 1001, h: 100 },
+        area: sta_content::admirals_log::Rect { x: 40, y: 0, w: 100, h: 50 },
         planet_icon: planet.then(|| "art/p.bmp".to_owned()), battles_icon: Some("art/b.bmp".to_owned()), ..default()
     };
-    let t = timeline_of(&[500], &[0, 5, 100, 104, 300]);
-    // Battles at 13 (held to the edge), 13 (too close), 100, 104 (too close), 300; one planet at 500.
-    assert_eq!(stock::timeline_icon_points(&t, &layout(true)), [(500, false), (13, true), (100, true), (300, true)]);
-    // Without the planet key there are no planet icons.
-    assert_eq!(stock::timeline_icon_points(&t, &layout(false)), [(13, true), (100, true), (300, true)]);
+    let t = timeline_of(&[5], &[5]);
+    let kinds = |planet| stock::timeline_icon_list(&t, &layout(planet)).iter().map(|i| i.battle).collect::<Vec<_>>();
+    assert_eq!(kinds(true), [false, true]);
+    assert_eq!(kinds(false), [true]);
 }
 
 #[test]
-fn the_snapshot_frequency_is_the_cfg_entry_or_the_engine_value() {
+fn the_snapshot_interval_is_the_cfg_value_in_seconds_or_the_engine_default() {
     let ticks = |cfg: Option<&str>| {
         let db = fixture();
         let cfg = cfg.map(CfgH::parse);
         let mut report = Report::new(&WorldView { players: vec![seat(0, false)], ..default() }, &db, "t".into(), PlayerId(0), None, cfg.as_ref());
-        // Sample on a quiet world until a second snapshot appears.
+        assert_eq!(report.timeline().snapshots.len(), 1, "the first snapshot is taken at once");
         let mut tick = 0;
         while report.timeline().snapshots.len() < 2 {
             tick += 1;
@@ -461,15 +460,56 @@ fn the_snapshot_frequency_is_the_cfg_entry_or_the_engine_value() {
         }
         tick
     };
-    let minute = u64::from(sta_core::TICK_HZ) * 60;
-    assert_eq!(ticks(None), minute / 2, "the engine's own value");
-    assert_eq!(ticks(Some("float cfgTIMELINE_FREQ = 0.5;")), minute * 2);
-    assert_eq!(ticks(Some("float cfgTIMELINE_FREQ = 4;")), minute / 4);
-    assert_eq!(ticks(Some("float cfgTIMELINE_FREQ = 0;")), minute / 2, "a value that is no frequency keeps the engine's own");
+    let second = u64::from(sta_core::TICK_HZ);
+    assert_eq!(ticks(None), 2 * second, "the engine's own value");
+    assert_eq!(ticks(Some("float cfgTIMELINE_FREQ = 0.5;")), second / 2);
+    assert_eq!(ticks(Some("float cfgTIMELINE_FREQ = 4;")), 4 * second);
+    assert_eq!(ticks(Some("float cfgTIMELINE_FREQ = 0;")), 2 * second, "STA64's own guard for a value that is no interval");
 }
 
 #[test]
-fn the_report_records_snapshots_colonisation_and_battle_points() {
+fn past_the_snapshot_limit_every_second_snapshot_stays_and_the_interval_doubles() {
+    let db = fixture();
+    let players = vec![seat(0, false)];
+    let mut report = Report::new(&WorldView { players: players.clone(), ..default() }, &db, "t".into(), PlayerId(0), None, None);
+    let step = 2 * u64::from(sta_core::TICK_HZ);
+    let view = |tick| WorldView { tick, players: players.clone(), ..default() };
+    for n in 1..1219u64 { report.observe(&view((n - 1) * step), &view(n * step), &[], &db); }
+    let t = report.timeline();
+    assert_eq!((t.ticks.len(), t.ticks[0], t.ticks[1218]), (1219, 0, 1218 * step));
+    // The next snapshot would pass the limit: 610 are kept (the opening among them), then it is added.
+    report.observe(&view(1218 * step), &view(1220 * step), &[], &db);
+    let t = report.timeline();
+    assert_eq!(t.ticks.len(), 611);
+    assert_eq!((t.ticks[0], t.ticks[1], t.ticks[609], t.ticks[610]), (0, 2 * step, 1218 * step, 1220 * step));
+    // The interval is twice as long now.
+    report.observe(&view(1220 * step), &view(1221 * step), &[], &db);
+    assert_eq!(report.timeline().ticks.len(), 611, "no snapshot one old interval later");
+    report.observe(&view(1221 * step), &view(1224 * step), &[], &db);
+    assert_eq!(report.timeline().ticks.len(), 612);
+}
+
+#[test]
+fn strength_is_the_summed_raw_build_cost_of_live_craft_not_a_count() {
+    let db = fixture();
+    let def = db.key("fx_cruiser").unwrap();
+    let cost: f32 = db.unit(def).unwrap().build.cost.iter().take(4).map(|c| c.to_f32()).sum();
+    assert!(cost > 0.0, "the fixture's cruiser has a build cost");
+    let unit = |id, owner, progress| UnitView {
+        id: EntityId(id), def, owner: PlayerId(owner), pos: Vec3::ZERO, heading: (Fixed::ONE, Fixed::ZERO),
+        speed: Fixed::ZERO, hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
+        flags: UnitFlags::SELECTABLE, progress, crew: None, energy: None, autonomy: None,
+    };
+    let players = vec![seat(0, false), seat(1, false)];
+    // Two cruisers of seat 0, one of seat 1 and one of seat 1 still under construction.
+    let view = WorldView { players, units: vec![unit(1, 0, None), unit(2, 0, None), unit(3, 1, None), unit(4, 1, Some(Fixed::ZERO))], ..default() };
+    let report = Report::new(&view, &db, "t".into(), PlayerId(0), None, None);
+    assert_eq!(report.timeline().snapshots, [vec![2 * cost as u64, cost as u64]]);
+    assert!(report.rows(Tab::Timeline, PlayerId(0))[0].1.contains(&format!("{}", 2 * cost as u64)));
+}
+
+#[test]
+fn the_report_records_each_seats_colonisation_and_battle_points() {
     let db = fixture();
     let def = db.key("fx_cruiser").unwrap();
     let unit = |id, owner| UnitView {
@@ -477,18 +517,15 @@ fn the_report_records_snapshots_colonisation_and_battle_points() {
         speed: Fixed::ZERO, hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
         flags: UnitFlags::SELECTABLE, progress: None, crew: None, energy: None, autonomy: None,
     };
-    let players = vec![seat(0, false), seat(1, false)];
+    let players = vec![seat(0, false), seat(1, false), seat(2, false)];
     let before = WorldView { players: players.clone(), units: vec![unit(1, 0), unit(2, 1), unit(3, 1), unit(9, 255)], ..default() };
     let mut report = Report::new(&before, &db, "t".into(), PlayerId(0), None, None);
     let colony = sta_sim::colony::ColonyView { id: EntityId(9), population: Fixed::ONE, max_population: Fixed::ONE, colonizer: None };
     let after = WorldView { tick: 40, players, units: vec![unit(1, 0), unit(3, 1), unit(9, 0)], colonies: vec![colony], ..default() };
     report.observe(&before, &after, &[SimEvent::Destroyed { id: EntityId(2), by: Some(EntityId(1)), cause: Removal::Exploded }], &db);
-    report.refresh(&after, &db, true);
     let t = report.timeline();
-    assert_eq!((t.seats.as_slice(), t.from, t.to), ([PlayerId(0), PlayerId(1)].as_slice(), 0, 40));
-    // Ships and stations alive per seat: the start, then after the loss (the unit of a colony is no ship).
-    assert_eq!(t.snapshots, [vec![1, 2], vec![2, 1]]);
-    assert_eq!((t.colonies, t.battles), (vec![40], vec![40]));
+    assert_eq!(t.seats, [PlayerId(0), PlayerId(1), PlayerId(2)]);
+    assert_eq!((t.colonies, t.battles), (vec![vec![40], vec![], vec![]], vec![vec![40], vec![40], vec![]]), "the battle belongs to both sides");
 }
 
 #[test]
