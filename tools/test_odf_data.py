@@ -13,6 +13,27 @@ def write(path: Path, text: str):
 
 
 class Names(unittest.TestCase):
+    def test_reserved_device_names_and_trailing_dots(self):
+        for key in ["con", "prn", "aux.log", "nul", "com#", "lpt#", "com1", "lpt9", "item."]:
+            with self.subTest(key=key), self.assertRaises(o.DataError):
+                o.file_name(key)
+        for part in ["COM8", "Aux.ini", "nul", ".."]:
+            with self.assertRaises(o.DataError):
+                o.cfg_path(part, "good")
+            with self.assertRaises(o.DataError):
+                o.cfg_path("good", part)
+        self.assertEqual(o.file_name("control#"), "control@.toml")
+
+    def test_check_line_endings_reads_raw_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            keys, entries = Path(tmp) / "keys", Path(tmp) / "cfg"
+            keys.mkdir()
+            (entries / "sample").mkdir(parents=True)
+            for path in [keys / "a.toml", entries / "sample" / "b.toml"]:
+                path.write_bytes(b"# sample\r\n")
+            (keys / "good.toml").write_bytes(b"# sample\n")
+            self.assertEqual(len(list(o.check_line_endings(keys, entries))), 2)
+
     def test_digit_runs_collapse_and_file_names_are_portable(self):
         self.assertEqual(o.norm_key("weapon12Name"), "weapon#name")
         self.assertEqual(o.norm_key("STA64_fireArc2"), "sta64_firearc2")

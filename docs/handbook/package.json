@@ -4,7 +4,7 @@
   "type": "module",
   "version": "0.0.1",
   "scripts": {
-    "data": "python3 ../../tools/odf_data.py render",
+    "data": "node render-data.mjs",
     "predev": "npm run data",
     "dev": "astro dev",
     "prebuild": "npm run data",

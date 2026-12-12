@@ -90,8 +90,11 @@ game does not know the key), *unverified*.
 
 ## Line endings and encoding
 
-Every file here is UTF-8 with LF line ends, as git stores it. The tools read CRLF too, so a
-checkout that converts line ends still works. The generated `odf_keys.csv` uses CRLF (Python's
+Use UTF-8 with LF line endings. Git keeps the per-key and config TOMLs and Markdown
+fragments at LF even on Windows. Checks report stray carriage returns. Windows device
+names, including indexed port names, and trailing dots are reserved. Fragment checks
+compare local and fetched origin branches after filename conversion and case folding.
+Source archives without Git metadata can check only the files present. The generated `odf_keys.csv` uses CRLF (Python's
 `csv` default), which the handbook's CSV parser reads as well.
 
 ## ODF syntax notes
