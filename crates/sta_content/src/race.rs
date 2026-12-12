@@ -753,7 +753,7 @@ impl Races {
         self.trade_denied.iter().map(String::as_str)
     }
 
-    /// Stock Armada II races can opt out of the Collect Latinum game type.
+    /// Armada II and Fleet Operations races can opt out of the Collect Latinum game type.
     pub fn can_play_collect_latinum(&self, name: &str) -> bool {
         !self.collect_latinum_denied.iter().any(|race| race.eq_ignore_ascii_case(name))
     }

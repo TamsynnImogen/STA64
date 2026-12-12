@@ -449,7 +449,8 @@ pub(super) fn map_choices(ctx: &Ctx) -> (Vec<String>, Option<usize>) {
         .filter(|map| !ctx.browse.lobby_maps || crate::game::random_map::seed(&map.def.name).is_none())
         .map(|m| {
             let title = format!("{}  ({} players)", m.title(), m.slots());
-            if let Some(goal) = m.objective_label(ctx.strings) {
+            // The hooks filter races by game type but do not run the stock victory rules.
+            if !ctx.data.content.profile().has_fo_hook() && let Some(goal) = m.objective_label(ctx.strings) {
                 format!("{title}  ·  {goal}")
             } else {
                 title
