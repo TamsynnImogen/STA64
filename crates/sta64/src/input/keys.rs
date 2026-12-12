@@ -79,10 +79,13 @@ pub enum Action {
     MoveModeModifier,
     /// Show or leave the build page (stock `toggle_build`, B in every game).
     BuildMenu,
+    /// Recrew the selected stations. Only the Armada II family's command hotkey table gives it a command
+    /// (`ui::hud::stock::toggles`); `Input.map` binds it to R, on Roots to Q.
+    Recrew,
 }
 
 impl Action {
-    pub const ALL: [Action; 43] = [
+    pub const ALL: [Action; 44] = [
         Action::AddModifier,
         Action::GroupModifier,
         Action::CentreModifier,
@@ -126,6 +129,7 @@ impl Action {
         Action::Colonize,
         Action::Decommission,
         Action::BuildMenu,
+        Action::Recrew,
     ];
 
     pub fn name(self) -> String {
@@ -165,6 +169,7 @@ impl Action {
             Action::ToggleTactical => "toggle_tactical".into(),
             Action::MoveModeModifier => "move_mode_modifier".into(),
             Action::BuildMenu => "build_menu".into(),
+            Action::Recrew => "recrew".into(),
         }
     }
 
@@ -245,6 +250,7 @@ impl Default for KeyBindings {
         m.insert(Action::ToggleTactical, vec![KeyCode::CapsLock]);
         m.insert(Action::MoveModeModifier, vec![KeyCode::ControlLeft, KeyCode::ControlRight]);
         m.insert(Action::BuildMenu, vec![KeyCode::KeyB]);
+        m.insert(Action::Recrew, vec![KeyCode::KeyR]);
         for (n, k) in DIGITS.into_iter().enumerate() {
             m.insert(Action::Group(n as u8), vec![k]);
         }
@@ -282,6 +288,9 @@ impl KeyBindings {
             (OrdersMenu | StandDown | HeroTransport, profile, _) if profile != Sta1Classic => &[],
             (Formation(_), Sta1Classic, _) => &[],
             (PriorityRepair, Fo4 | FleetOps4, [KeyR]) => &[KeyX],
+            // Armada I's palette reads no command hotkey table, so the key gives it nothing.
+            (Recrew, Sta1Classic, _) => &[],
+            (Recrew, Fo4, [KeyR]) => &[KeyQ],
             (Guard, Sta1Classic, [KeyG]) => &[KeyU],
             (Search, Sta1Classic, [KeyK]) => &[KeyD],
             (Decommission, Sta1Classic, [Delete]) => &[KeyD],
@@ -307,7 +316,9 @@ impl KeyBindings {
         use KeyCode::*;
         for profile in PROFILES {
             let mut used = BTreeMap::new();
-            for action in Action::ALL {
+            // The originals bind recrew to a key other commands use as well (repair, and on Roots a letter free
+            // in the other games): the selection decides which command takes, so it shares its key with anything.
+            for action in Action::ALL.into_iter().filter(|&action| action != Recrew) {
                 let chord = match action {
                     Group(_) => 0, // Group digits can fire with held modifiers.
                     Capture | RevealFog | RevealShroud | GridToggle => 3,
@@ -474,6 +485,25 @@ mod tests {
         keys.press(KeyCode::AltLeft);
         keys.press(KeyCode::KeyG);
         assert!(!bindings.game_just_pressed(Action::Guard, Profile::Sta2Classic, &keys));
+    }
+
+    #[test]
+    fn the_recrew_key_follows_each_games_input_map_and_shares_its_key() {
+        let mut bindings = KeyBindings::default();
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyR);
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+            assert!(bindings.game_just_pressed(Action::Recrew, profile, &keys), "{profile:?}");
+            assert!(bindings.game_just_pressed(Action::Repair, profile, &keys), "{profile:?}: one key, two commands");
+        }
+        assert!(!bindings.game_just_pressed(Action::Recrew, Profile::Fo4, &keys));
+        assert!(!bindings.game_just_pressed(Action::Recrew, Profile::Sta1Classic, &keys), "no command hotkey table");
+        keys = ButtonInput::default();
+        keys.press(KeyCode::KeyQ);
+        assert!(bindings.game_just_pressed(Action::Recrew, Profile::Fo4, &keys));
+        bindings.rebind(Action::SelectType, KeyCode::KeyQ);
+        assert_eq!(bindings.conflict(), None, "the recrew key is shared, not owned");
+        assert_eq!(Action::from_name("recrew"), Some(Action::Recrew));
     }
 
     #[test]

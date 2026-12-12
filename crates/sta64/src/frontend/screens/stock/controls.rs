@@ -101,6 +101,7 @@ fn action_label(action: Action) -> String {
         Action::ToggleTactical => tr("Toggle cinematic view"),
         Action::MoveModeModifier => tr("Move-mode modifier"),
         Action::BuildMenu => tr("Build menu"),
+        Action::Recrew => tr("Recrew (Q on Roots)"),
     }
 }
 

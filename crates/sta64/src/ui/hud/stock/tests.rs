@@ -1446,7 +1446,7 @@ fn commands_follow_the_cells_their_data_names_before_the_special_weapons() {
     let feed = feed(&db);
     let record = |odf: &str, command: &str, cell: [usize; 2]| NativeCommand {
         odf: format!("{odf}.odf"), command: command.into(), button: format!("b_{odf}"), preferred: Some(cell), menu: None,
-        source: Vec::new(), source_any: false, source_not: Vec::new(), dest: Vec::new(), needs_target: true, param: None, display_trade: false, is_buy: false,
+        source: Vec::new(), source_any: false, source_not: Vec::new(), dest: Vec::new(), needs_target: true, param: None, display_trade: false, is_buy: false, is_toggle: false,
         tooltip: None, verbose: None, normal: None, hovered: None, pressed: None, disabled: None, active: None,
     };
     let position = |native: &NativeCommands, act: Act| buttons(&feed, Page::Top, native).iter().position(|b| b.act == act);
@@ -1494,7 +1494,7 @@ fn patrol_and_guard_show_where_the_command_data_places_them_and_arm_their_picks(
     let feed = feed(&db);
     let record = |odf: &str, command: &str| NativeCommand {
         odf: format!("{odf}.odf"), command: command.into(), button: format!("b_{odf}"), preferred: Some([3, 1]), menu: None,
-        source: Vec::new(), source_any: false, source_not: Vec::new(), dest: Vec::new(), needs_target: true, param: None, display_trade: false, is_buy: false,
+        source: Vec::new(), source_any: false, source_not: Vec::new(), dest: Vec::new(), needs_target: true, param: None, display_trade: false, is_buy: false, is_toggle: false,
         tooltip: None, verbose: None, normal: None, hovered: None, pressed: None, disabled: None, active: None,
     };
     let acts = |native: &NativeCommands| buttons(&feed, Page::Top, native).into_iter().map(|b| b.act).collect::<Vec<_>>();
