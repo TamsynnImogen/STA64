@@ -92,6 +92,23 @@ class Join(unittest.TestCase):
         self.assertEqual(rows["aKey"], ["aKey", "1", "1", "4", "0", "int", "p", "no", "", ""])
         self.assertEqual(rows["bKey"], ["bKey", "x", "1", "x", "0", "bool", "", "yes", "n", "A1;FO3;FO4;Roots"])
 
+    def test_only_confirmed_present_keys_get_the_ignored_marker(self):
+        support = dict(status="yes", note="", ignored=["A1", "A2", "FO3", "FO4", "Roots"], verified={})
+        for engine, expected in [("A2?", ["0", "?", "0"]),
+                                 ("A2;FO4?", ["0", "x", "4"]),
+                                 ("FO4", ["0", "0", "x"])]:
+            with self.subTest(engine=engine):
+                keys = {"sample": dict(key="sample", manual=dict(engine=engine, kind="", purpose=""), support=support)}
+                [row] = o.key_rows(keys, {})
+                self.assertEqual(row[1:4], expected)
+                self.assertEqual(row[-1], "A1;A2;FO3;FO4;Roots")
+                if row[3] == "0":
+                    self.assertNotIn("x: A1;A2;FO3;FO4;Roots", o.keys_md([row])[-1])
+
+        scan = {"sample": dict(key="sample", A1="0", A2="0", FO="4", kind="bool")}
+        [row] = o.key_rows({"sample": dict(key="sample", manual=None, support=support)}, scan)
+        self.assertEqual(row[1:4], ["0", "0", "x"])
+
 
 class CommittedData(unittest.TestCase):
     def test_the_committed_data_passes_the_check(self):

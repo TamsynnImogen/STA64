@@ -16,9 +16,9 @@ const id = `kt-${collection}`;
 // x no effect in that game (STA64 ignores it there on purpose).
 const mark = (v: string) => (v === '1' ? 'yes' : v === '4' ? '4.0' : v === '?' ? '?' : v === 'x' ? 'no effect' : '');
 const IGNORED_TITLE = 'No effect in the original game; STA64 ignores it there on purpose';
-// The Fleet Operations builds a key is ignored in when not all of them are (FO cell not x).
+// The Fleet Operations builds that ignore a key listed in the FO column.
 const foBuilds = (r: (typeof rows)[number]) =>
-  r.fo === 'x' ? [] : r.ignored.split(';').filter((g) => ['FO3', 'FO4', 'Roots'].includes(g));
+  r.fo === '0' || r.fo === 'x' ? [] : r.ignored.split(';').filter((g) => ['FO3', 'FO4', 'Roots'].includes(g));
 const foMark = (r: (typeof rows)[number]) => {
   const some = foBuilds(r);
   return some.length ? `${mark(r.fo)}${mark(r.fo) ? '; ' : ''}no effect in ${some.join(', ')}` : mark(r.fo);

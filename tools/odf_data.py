@@ -292,8 +292,8 @@ def key_rows(keys: dict = None, scan: dict = None) -> list:
     """One row per key (KEY_COLUMNS), joining the scan, the manual attribution and STA64's support.
 
     Game columns: `1` the key exists there (scan, or the manual's engine tags for A2 and FO), `4`
-    Fleet Operations 4.0 only, `?` the manual is unsure, `0` not known, `x` no effect in that game
-    and ignored by STA64 on purpose (FO: only when every Fleet Operations build ignores it)."""
+    Fleet Operations 4.0 only, `?` the manual is unsure, `0` not known, `x` a known key that has no
+    effect in that game and is ignored by STA64 (FO: only when every Fleet Operations build ignores it)."""
     keys = load_keys() if keys is None else keys
     scan = load_scan() if scan is None else scan
     rows = []
@@ -314,9 +314,10 @@ def key_rows(keys: dict = None, scan: dict = None) -> list:
         kind = mn["kind"] if mn and mn["kind"] else (sc["kind"] if sc else "")
         st, note, ignored = (sup["status"], sup["note"], set(sup["ignored"])) if sup else ("no", "", set())
         for g in ("A1", "A2"):
-            if g in ignored:
+            if flags[g] == "1" and g in ignored:
                 flags[g] = "x"
-        if set(FO_BUILDS) <= ignored:
+        fo_present = flags["FO"] == "1" or "FO4" in tags or (sc is not None and sc["FO"] == "4")
+        if fo_present and set(FO_BUILDS) <= ignored:
             flags["FO"] = "x"
         rows.append([name, flags["A1"], flags["A2"], flags["FO"], flags["EXT"], kind,
                      mn["purpose"] if mn else "", st, note, ignored_text(ignored)])
@@ -335,7 +336,7 @@ def keys_md(rows) -> list:
         "Every ODF key known from the game-data scan or the modding-manual inventory, one row per key.",
         "Digit runs are collapsed to `#` (`weapon#Name`, `buildItem#`). Game columns: `1` the key",
         "exists there, `4` Fleet Operations 4.0 only, `?` the source is unsure, `.` not known, `x` the key",
-        "has no effect in that game and STA64 ignores it there on purpose (FO: in every Fleet Operations",
+        "exists there but has no effect, and STA64 ignores it (FO: in every Fleet Operations",
         "build; a key ignored in some builds only names them in the note, e.g. `x: Roots`). *EXT* is the",
         "A2FOExtensions engine extension. *STA64* is graded from code review (the `[support]` table of",
         "the key's file in `docs/data/odf/`): `yes` read and applied, `partial` applied with limits,",
@@ -348,7 +349,7 @@ def keys_md(rows) -> list:
     ]
     for r in rows:
         f = [("." if x == "0" else x) for x in r[1:5]]
-        partial = r[9] and r[3] != "x" and any(g in r[9].split(";") for g in FO_BUILDS)
+        partial = r[9] and r[3] not in ("0", "x") and any(g in r[9].split(";") for g in FO_BUILDS)
         note = (f"x: {r[9]}. " if partial else "") + r[8]
         lines.append(f"| `{md_cell(r[0])}` | " + " | ".join(f)
                      + f" | {md_cell(r[5])} | {r[7]} | {md_cell(note.strip())} | {md_cell(r[6])} |")
