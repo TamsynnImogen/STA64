@@ -55,8 +55,8 @@ Fields that would be empty are left out. Key and entry names only, never values 
   `no` (or no `[support]` table) not read.
 - `ignored`: the profiles where the key has no effect in the original and STA64 takes nothing
   from it, from `A1`, `A2`, `FO3`, `FO4`, `Roots` (Armada I, stock Armada II, Fleet Operations 3.x,
-  Fleet Operations 4.0, Roots). This is not the same as "not implemented yet". In the key table
-  these games show `x`.
+  Fleet Operations 4.0, Roots). The key table shows `x` when the scan or manual confirms the key
+  exists in that game. The `ignored` field records the rule for every listed profile.
 - `verified`: per profile, how the rule was checked against the original. A profile that is not
   listed is not verified. Grades: `exe` read from the executable or its hooks (static), `data` read
   from data, `derived` carried over from another game by a scripted check, `bench` measured in the
