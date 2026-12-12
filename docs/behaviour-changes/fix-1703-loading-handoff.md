@@ -1,4 +1,4 @@
-# PR #TBD: Keep the stock camera across loading metadata updates
+# PR #1828: Keep the stock camera across loading metadata updates
 
 Evidence grade: measured in STA64 CI on Windows and macOS. Scheduling cause read from STA64.
 
