@@ -244,9 +244,10 @@ impl Sim {
             }
             let (ux, uz) = (lx / len, lz / len);
             let mut hit: Option<(Fixed, Vec3, Fixed, Solid)> = None;
+            let grow = ur + margin / Fixed::from_int(2);
             for o in mine() {
                 let (c, r) = o.circle();
-                let reach = r + ur + margin / Fixed::from_int(2);
+                let reach = r + grow;
                 // Compare boxes before squaring: distances here can be huge.
                 let (lo_x, hi_x) = (p.x.min(t.x) - reach, p.x.max(t.x) + reach);
                 let (lo_z, hi_z) = (p.z.min(t.z) - reach, p.z.max(t.z) + reach);
@@ -254,24 +255,36 @@ impl Sim {
                     continue;
                 }
                 let (cx, cz) = (c.x - p.x, c.z - p.z);
-                // A round solid not ahead of the craft (behind it or abeam, e.g.
-                // one it rests against while leaving) is not on the leg (a
-                // box is steered round as its bounding circle, which a craft
-                // inside it may still head into).
-                if matches!(o.solid, Solid::Sphere { .. }) && cx * ux + cz * uz <= Fixed::ZERO {
+                let s = (cx * ux + cz * uz).max(Fixed::ZERO).min(len);
+                // A box is tested as itself, grown by the craft's radius and
+                // half the margin (the same box the planner and separation
+                // use), never as its bounding circle: two long boxes with a
+                // wide gap may have overlapping circles (#1865).
+                if let Solid::Box { min, max } = o.solid {
+                    if leg_hits_box(p, t, (ux, uz), min, max, grow) {
+                        hit = hit.filter(|h| h.0 <= s).or(Some((s, c, r + ur + margin, o.solid)));
+                    }
                     continue;
                 }
-                let s = (cx * ux + cz * uz).max(Fixed::ZERO).min(len);
+                // A round solid not ahead of the craft (behind it or abeam, e.g.
+                // one it rests against while leaving) is not on the leg.
+                if cx * ux + cz * uz <= Fixed::ZERO {
+                    continue;
+                }
                 let (qx, qz) = (cx - ux * s, cz - uz * s);
                 if (qx * qx + qz * qz).sqrt() < reach && hit.is_none_or(|h| s < h.0) {
                     hit = Some((s, c, r + ur + margin, o.solid));
                 }
             }
             let Some((_, c, ring, solid)) = hit else { continue };
-            let preferred = detour(p, (ux, uz), c, ring, t.y, far);
+            let round = |dir: (Fixed, Fixed)| match solid {
+                Solid::Box { min, max } => box_detours(p, t, dir, min, max, grow + margin / Fixed::from_int(4), far),
+                Solid::Sphere { .. } => detours(p, dir, c, ring, t.y, far),
+            };
+            let preferred = round((ux, uz))[0];
             let target = if let Some(volume) = volume {
                 use crate::boundary::contact::{contact, legal_target};
-                let [a, b] = detours(p, (ux, uz), c, ring, t.y, far);
+                let [a, b] = round((ux, uz));
                 [a, b].into_iter().find(|&point| legal_target(&volume, p, point, ur, &solids))
                     .or_else(|| contact(&volume, p, t, &solid, ur, margin, &solids))
                     // No legal detour: fly the leg itself when it is legal, or
@@ -526,14 +539,66 @@ pub(crate) fn constrain_position(
     }
 }
 
-/// The point to fly to from `p` heading `dir` to get round the circle
-/// (`c`, `ring`): its tangent point on the side the centre is not, advanced
-/// round the circle by a fixed angle so it is never reached.
-fn detour(p: Vec3, dir: (Fixed, Fixed), c: Vec3, ring: Fixed, y: Fixed, far: Fixed) -> Vec3 {
-    detours(p, dir, c, ring, y, far)[0]
+/// Whether the leg `p` to `t` (unit direction `dir`) crosses the box grown
+/// by `grow` on every side. Touching does not count. A craft already closer
+/// to the box than `grow` (one resting against it after a push) is tested
+/// against the box grown only to its own distance: a leg away from the box or
+/// along its face is free, one through the box is still blocked. A craft
+/// inside the box itself is left to separation. Separating-axis test, division
+/// free so distant boxes cannot overflow.
+fn leg_hits_box(p: Vec3, t: Vec3, dir: (Fixed, Fixed), min: Vec3, max: Vec3, grow: Fixed) -> bool {
+    let distance = (min.x - p.x).max(p.x - max.x).max(min.z - p.z).max(p.z - max.z);
+    if distance <= Fixed::ZERO {
+        return false;
+    }
+    let grow = grow.min(distance);
+    let (lo_x, hi_x, lo_z, hi_z) = (min.x - grow, max.x + grow, min.z - grow, max.z + grow);
+    if p.x.max(t.x) <= lo_x || p.x.min(t.x) >= hi_x || p.z.max(t.z) <= lo_z || p.z.min(t.z) >= hi_z {
+        return false;
+    }
+    let cross = |x: Fixed, z: Fixed| dir.0 * (z - p.z) - dir.1 * (x - p.x);
+    let k = [cross(lo_x, lo_z), cross(lo_x, hi_z), cross(hi_x, lo_z), cross(hi_x, hi_z)];
+    !(k.iter().all(|&v| v >= Fixed::ZERO) || k.iter().all(|&v| v <= Fixed::ZERO))
 }
 
-/// Keep the old preferred side first; confinement alone may select the other.
+/// Aim points round a box for a leg `p` to `t`: the corner of the box grown
+/// by `grow` that gives the shorter way round on the side opposite the box
+/// centre first (the circle rule's side), then the best corner on the other
+/// side. Corners within `far` of the craft rank last, since a craft at rest
+/// counts them as reached.
+fn box_detours(p: Vec3, t: Vec3, dir: (Fixed, Fixed), min: Vec3, max: Vec3, grow: Fixed, far: Fixed) -> [Vec3; 2] {
+    let (lo_x, hi_x, lo_z, hi_z) = (min.x - grow, max.x + grow, min.z - grow, max.z + grow);
+    let two = Fixed::from_int(2);
+    let side_of = |x: Fixed, z: Fixed| dir.0 * (z - p.z) - dir.1 * (x - p.x);
+    let side = side_of((min.x + max.x) / two, (min.z + max.z) / two);
+    let corners = [(lo_x, lo_z), (lo_x, hi_z), (hi_x, lo_z), (hi_x, hi_z)];
+    // Manhattan length: exact enough to rank corners, no squares to overflow.
+    let way = |ax: Fixed, az: Fixed, bx: Fixed, bz: Fixed| (ax - bx).abs() + (az - bz).abs();
+    // Best corner on the given side of the leg.
+    let best = |positive: bool| {
+        corners
+            .iter()
+            .filter(|&&(x, z)| {
+                let k = side_of(x, z);
+                if positive { k >= Fixed::ZERO } else { k <= Fixed::ZERO }
+            })
+            .map(|&(x, z)| {
+                let reached = (x - p.x).abs() < far && (z - p.z).abs() < far;
+                ((reached, way(p.x, p.z, x, z) + way(x, z, t.x, t.z)), Vec3 { x, y: t.y, z })
+            })
+            .min_by_key(|(key, _)| *key)
+            .map(|(_, v)| v)
+    };
+    // As the circle rule: with the centre left of the leg, pass on its right.
+    let (first, second) = if side > Fixed::ZERO { (best(false), best(true)) } else { (best(true), best(false)) };
+    let fallback = Vec3 { x: corners[0].0, y: t.y, z: corners[0].1 };
+    let a = first.or(second).unwrap_or(fallback);
+    [a, second.or(first).unwrap_or(fallback)]
+}
+
+/// The tangent points round the circle (`c`, `ring`) from `p` heading `dir`,
+/// each advanced round the circle by a fixed angle so it is never reached. The
+/// old preferred side comes first; confinement alone may select the other.
 fn detours(p: Vec3, dir: (Fixed, Fixed), c: Vec3, ring: Fixed, y: Fixed, far: Fixed) -> [Vec3; 2] {
     let (vx, vz) = (p.x - c.x, p.z - c.z);
     let d = (vx * vx + vz * vz).sqrt();
