@@ -4,3 +4,9 @@ key = "creationLabel"
 engine = "A2"
 kind = "string"
 purpose = "Admiral's-log text key used when an object is commissioned"
+
+[support]
+status = "yes"
+note = "Race ODF key: the string-table key of the Ships screen's line for a ship that was built (creationLabel) or recycled (recycledLabel); absent: the engine's default key; read up to 32 characters. Classic looks only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

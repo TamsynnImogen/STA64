@@ -4,3 +4,9 @@ key = "shipClass"
 engine = "A2"
 kind = "enum"
 purpose = "Class word used for the Admiral's Log statistics"
+
+[support]
+status = "partial"
+note = "Read by the Ships screen's filter buttons: absent gives the smallest-craft word, a starbase is forced to the station word, an unknown word gives that default (the engine keeps the previous value; ODF layering is not traced). Classic looks only."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -6,7 +6,7 @@ kind = "string"
 purpose = "Bitmap used for horizontal overlay lines on log screens"
 
 [support]
-status = "parsed"
-note = "Read; drawn by the individual screens (LOG-B, not yet)."
+status = "partial"
+note = "Drawn at horzOverlayRect_0 and _1 on the four individual screens, tinted with the selected player's colour (placement under the lists is interim). Classic looks only."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

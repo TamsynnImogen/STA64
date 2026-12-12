@@ -143,3 +143,176 @@ fn the_layout_is_found_in_any_odf_folder_for_the_profiles_with_a_log() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+// The individual screens (LOG-B). Every number and name is invented.
+
+const SCREENS_LAYOUT: &str = r#"
+shipFilterButtonRect = 20 8 60 14
+filterButtonSpace = 3
+filterButton = "art\f.bmp"
+filterButtonH = "art\f_on.bmp"
+ship1Data = 110 40 200 99
+ship1Image = 12 777 70 777
+barHeight = 7
+topBarY = 33
+bottomY = 300
+individualBarThin = "art\bar.bmp"
+battleTitleHeaderRect = 10 5 80 10
+battleFleetsHeaderRect = 100 6 50 10
+battleAlliedHeaderRect = 160 7 50 10
+battleEnemyHeaderRect = 220 8 50 10
+battle1Data = 1 55 2 3
+battleTopY = 44
+classHeaderRect = 10 20 90 12
+stardateHeaderRect = 110 21 40 12
+builtHeaderRect = 160 22 40 12
+lostHeaderRect = 210 23 40 12
+classHeaderX = 4
+stardateHeaderX = 104
+builtHeaderX = 154
+lostHeaderX = 204
+sortButtonRect = 999 999 30 11
+sortButton = "art\s.bmp"
+ship1ClassData = 1 60 2 18
+buildTopY = 50
+tallyClassHeaderRect = 10 5 60 10
+tallyBuiltHeaderRect = 80 5 30 10
+tallyLostHeaderRect = 120 5 30 10
+tallyKillsHeaderRet = 160 5 30 10
+tallyDestroyedHeaderRect = 200 5 30 10
+tally1Data = 3 70 4 21
+tallyEffectivenessRect = 10 200 300 60
+shipsArrowUpRect = 330 40 16 16
+shipsArrowDownRect = 330 280 16 16
+shipsScrollAreaRect = 330 56 16 224
+SCROLL_UP_BUTTON_NORMAL = "art\up.bmp"
+SCROLL_UP_BUTTON_OVER = "art\up_o.bmp"
+SCROLL_UP_BUTTON_DOWN = "art\up_d.bmp"
+SCROLL_TAB_NORMAL = "art\tab.bmp"
+SCROLL_TAB_DOWN = "art\tab_d.bmp"
+SCROLL_TAB_WIDTH = 12
+SCROLL_TAB_HEIGHT = 20
+"#;
+
+fn screens() -> individual::IndividualLayout {
+    LogLayout::parse(&sta_odf::resolve("log.odf", &mut |_| Some(SCREENS_LAYOUT.to_owned())).unwrap()).individual
+}
+
+#[test]
+fn filter_buttons_step_right_by_width_and_gap_with_a_default_gap() {
+    let s = screens();
+    assert_eq!(individual::filter_button(s.ships.filter_first, s.ships.filter_space, 0), Rect { x: 20, y: 8, w: 60, h: 14 });
+    assert_eq!(individual::filter_button(s.ships.filter_first, s.ships.filter_space, 5).x, 20 + 5 * 63);
+    let empty = LogLayout::parse(&sta_odf::resolve("log.odf", &mut |_| Some(String::new())).unwrap()).individual;
+    assert_eq!(empty.ships.filter_space, individual::DEFAULT_FILTER_SPACE);
+}
+
+#[test]
+fn the_ship_class_word_rules() {
+    use individual::ShipClass::*;
+    // Absent word: the smallest craft; a starbase is the station word whatever the ODF says; an
+    // unknown word keeps the default.
+    assert_eq!(individual::ShipClass::of_craft(None, false), Scout);
+    assert_eq!(individual::ShipClass::of_craft(Some("cruiser"), true), Station);
+    assert_eq!(individual::ShipClass::of_craft(Some("Made_Up"), false), Scout);
+    assert_eq!(individual::ShipClass::of_craft(Some("FRIGATE"), false), Frigate);
+}
+
+#[test]
+fn each_filter_button_covers_one_or_two_words_and_the_last_takes_the_rest() {
+    use individual::{ShipClass::*, filter_shows};
+    let all = [Assault, Battleship, Cruiser, Destroyer, Frigate, Scout, Cargo, Colony, Construction, Mining, Repair, Special, Station];
+    for class in all {
+        assert!(filter_shows(0, class), "button 0 shows everything");
+        let covering: Vec<usize> = (1..individual::FILTER_BUTTONS).filter(|&b| filter_shows(b, class)).collect();
+        assert_eq!(covering.len(), 1, "{class:?} is in exactly one group button");
+    }
+    assert!(filter_shows(1, Assault) && filter_shows(1, Cruiser));
+    assert!(filter_shows(2, Battleship));
+    assert!(filter_shows(3, Destroyer) && filter_shows(3, Frigate));
+    assert!(filter_shows(4, Special));
+    assert!([Scout, Cargo, Colony, Construction, Mining, Repair, Station].into_iter().all(|c| filter_shows(5, c)));
+}
+
+#[test]
+fn entries_stack_by_the_larger_of_picture_and_text_then_divider_and_gap() {
+    let s = screens();
+    assert_eq!(s.bar_height, 7);
+    // Entry 0: 2 lines (32) over a 50 tall picture -> 50; entry 1: 4 lines (64) over a 10 tall picture -> 64.
+    let (placed, end) = individual::stack(s.ships.first_y, &[(2, 50), (4, 10)], 2, s.bar_height);
+    assert_eq!(placed[0], individual::Placed { y: 40, height: 50, divider_y: 90 });
+    assert_eq!(placed[1], individual::Placed { y: 90 + 2 + 7, height: 64, divider_y: 99 + 64 });
+    assert_eq!(end, 99 + 64 + 2 + 7);
+    // Only x and width of the picture rectangle and of the text rectangle are read.
+    assert_eq!((s.ships.text_x, s.ships.text_w, s.ships.image_x, s.ships.image_w), (110, 200, 12, 70));
+}
+
+#[test]
+fn the_clip_bounds_and_their_defaults() {
+    let s = screens();
+    assert_eq!((s.ships_top(), s.bottom_y, s.battles.top_y, s.build.top_y), (33, 300, 44, 50));
+    let empty = LogLayout::parse(&sta_odf::resolve("log.odf", &mut |_| Some("ship1Data = 0 80 10 10\n".to_owned())).unwrap()).individual;
+    assert_eq!(empty.ships_top(), 75, "just above the first data row");
+    assert_eq!((empty.bottom_y, empty.battles.top_y, empty.build.top_y, empty.bar_height), (500, 10, 10, 4));
+}
+
+#[test]
+fn scroll_range_and_slider_follow_the_area() {
+    let s = screens();
+    assert_eq!(individual::scroll_max(500, 33, 300), 200);
+    assert_eq!(individual::scroll_max(200, 33, 300), 0);
+    let area = s.ships.scroll.area;
+    assert_eq!(individual::scroll_tab(area, 12, 20, 0, 200), Rect { x: 330 + 2, y: 56, w: 12, h: 20 });
+    assert_eq!(individual::scroll_tab(area, 12, 20, 200, 200).y, 56 + 204);
+    assert_eq!(individual::scroll_tab(area, 12, 20, 100, 200).y, 56 + 102);
+    assert_eq!(individual::scroll_tab(area, 12, 20, 5, 0).y, 56, "no range: the slider rests at the top");
+    assert_eq!((s.scroll_art.tab_w, s.scroll_art.tab_h), (12, 20));
+    assert_eq!(s.scroll_art.up[1].as_deref(), Some("art/up_o.bmp"));
+    assert_eq!(s.scroll_art.down, [None, None, None]);
+}
+
+#[test]
+fn the_slider_pressed_art_key_is_read_by_nothing() {
+    // The parsed art holds the normal slider only; the pressed key has no field.
+    let s = screens();
+    assert_eq!(s.scroll_art.tab.as_deref(), Some("art/tab.bmp"));
+}
+
+#[test]
+fn sort_buttons_use_the_header_x_keys_and_only_the_size_of_their_rectangle() {
+    let s = screens();
+    assert_eq!(s.sort_button(0), Rect { x: 4, y: 20, w: 30, h: 11 });
+    assert_eq!(s.sort_button(3), Rect { x: 204, y: 20, w: 30, h: 11 });
+    assert_eq!((s.build.first_y, s.build.row_height), (60, 18), "only y and height of the class data rectangle");
+}
+
+#[test]
+fn battle_and_tally_columns_use_the_header_rectangles() {
+    let s = screens();
+    assert_eq!(s.battles.columns[2], Rect { x: 160, y: 7, w: 50, h: 10 });
+    assert_eq!(s.battles.first_y, 55);
+    assert_eq!(s.tally.columns[3], Rect { x: 160, y: 5, w: 30, h: 10 }, "the misspelled kills key");
+    assert_eq!((s.tally.first_y, s.tally.row_height), (70, 21));
+    assert_eq!(s.tally.effectiveness, Rect { x: 10, y: 200, w: 300, h: 60 });
+}
+
+#[test]
+fn build_rows_sort_by_each_key() {
+    use individual::{BuildRow, SortKey, sort_rows};
+    let row = |class: &str, stardate, built, lost| BuildRow { class: class.into(), stardate, built, lost };
+    let mut rows = vec![row("beta", 30, 2, 9), row("Alpha", 50, 5, 1), row("gamma", 10, 5, 4)];
+    let order = |rows: &[BuildRow]| rows.iter().map(|r| r.class.clone()).collect::<Vec<_>>();
+    sort_rows(&mut rows, SortKey::Class);
+    assert_eq!(order(&rows), ["Alpha", "beta", "gamma"]);
+    sort_rows(&mut rows, SortKey::Stardate);
+    assert_eq!(order(&rows), ["gamma", "beta", "Alpha"]);
+    sort_rows(&mut rows, SortKey::Built);
+    assert_eq!(order(&rows), ["Alpha", "gamma", "beta"], "most first, ties by class");
+    sort_rows(&mut rows, SortKey::Lost);
+    assert_eq!(order(&rows), ["beta", "gamma", "Alpha"]);
+}
+
+#[test]
+fn the_ship_picture_is_looked_up_by_the_base_odf_name() {
+    assert_eq!(individual::ship_image_path("Made_Up_Hull"), format!("{}/made_up_hull.bmp", individual::SHIP_IMAGE_DIR));
+}

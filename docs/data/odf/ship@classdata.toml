@@ -6,7 +6,7 @@ kind = "rect"
 purpose = "Build tab: area of the first class data row (N=1)"
 
 [support]
-status = "no"
-note = "Read by the Armada II family's log (Battles, Ships, Build or Tally screen); not drawn yet (LOG-B)."
+status = "yes"
+note = "Only index 1 is read: y of the first Build row and the row height. Classic looks only."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

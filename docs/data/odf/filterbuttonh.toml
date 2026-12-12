@@ -6,7 +6,7 @@ kind = "string"
 purpose = "Ships tab: filter button bitmap, pressed state"
 
 [support]
-status = "no"
-note = "Read by the Armada II family's log (Battles, Ships, Build or Tally screen); not drawn yet (LOG-B)."
+status = "yes"
+note = "Art of the active filter button on the Ships screen; classic looks only."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

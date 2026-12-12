@@ -20,6 +20,8 @@
 //! multiplayer debriefing is read by no engine. Which art a key names is install data, loaded at run
 //! time; nothing of it is kept here.
 
+pub mod individual;
+
 use std::collections::BTreeMap;
 
 use sta_odf::Odf;
@@ -139,6 +141,8 @@ pub struct LogLayout {
     /// Every `<race name>RaceIcon` / `<race name>RaceIconH` key, by lower-case key. A key whose
     /// prefix matches no race is never looked up.
     race_icons: BTreeMap<String, String>,
+    /// The four individual screens' own keys (LOG-B).
+    pub individual: individual::IndividualLayout,
 }
 
 /// The suffixes of the race icon keys (normal, selected player).
@@ -198,6 +202,7 @@ impl LogLayout {
             vertical_overlay_rects: std::array::from_fn(|i| rect(&format!("vertOverlayRect_{i}"))),
             horizontal_overlay_rects: std::array::from_fn(|i| rect(&format!("horzOverlayRect_{i}"))),
             race_icons,
+            individual: individual::IndividualLayout::parse(odf),
         }
     }
 
