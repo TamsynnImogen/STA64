@@ -1284,7 +1284,7 @@ mod tests {
             ("dock.odf", "#include \"frame.odf\"\nclassLabel = \"starbase\"\nbuildItem0 = \"zapper\"\nbuildItem1 = \"NULL\"\nbuildItem1Availability = 2\n\
                 buildItem2 = \"hauler\"\nbuildItem3 = \"phantom\"\nbuildItem4 = \"zapper\"\nbuildItem4Availability = -1\n\
                 buildItem4AvailabilityParent = 4\nbuildItem5 = \"hauler\"\nbuildItem5Availability = 8\nbuildItem5AvailabilityParent = 3\n"),
-            ("zapper.odf", "classLabel = \"craft\"\nrace = \"hivefolk\"\nrequiredAlliedRace = \"Starfarers\"\n"),
+            ("zapper.odf", "classLabel = \"craft\"\nrace = \"hivefolk\"\nrequiredAlliedRace = \"Starfarers\"\nbuildableByOwnerRaceOnly = 1\n"),
             ("hauler.odf", "classLabel = \"craft\"\nrace = \"hivefolk\"\n"),
             ("plain.odf", "classLabel = \"starbase\"\nbuildItem0 = \"zapper\"\n"),
         ];
@@ -1297,6 +1297,8 @@ mod tests {
             let reads = matches!(profile, Profile::Fo3 | Profile::Native);
             let slots = &def("dock").build.availability;
             assert!(def("plain").build.availability.is_empty(), "{profile:?}: no key set");
+            assert_eq!(def("zapper").buildable_by_owner_race_only, reads, "{profile:?}");
+            assert!(!def("hauler").buildable_by_owner_race_only);
             assert_eq!(def("zapper").required_allied_race.as_deref(), reads.then_some("starfarers"), "{profile:?}");
             let crashes = warnings.iter().filter(|w| w.file == "dock.odf" && w.message.contains("crashes")).count();
             if !reads {

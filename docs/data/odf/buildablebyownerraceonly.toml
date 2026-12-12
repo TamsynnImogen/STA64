@@ -4,3 +4,9 @@ key = "buildableByOwnerRaceOnly"
 engine = "FO"
 kind = "bool"
 purpose = "Restricts building to the owning faction and hides build buttons otherwise (removed in 3.2.6)"
+
+[support]
+status = "yes"
+note = "Fo3 and Native require the current owner's race to match the product's race. Applies to construction, the build button and its hotkey."
+ignored = ["A1", "A2", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

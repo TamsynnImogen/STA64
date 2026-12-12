@@ -6,7 +6,7 @@ kind = "string"
 purpose = "Faction name that must be allied before the unit can be built (removed in 3.2.6)"
 
 [support]
-status = "partial"
-note = "Read only where the Dominion War hook reads it (Fleet Operations 3.x profile, and Native content): passes when a player of that race is an ally with the alliance confirmed by both sides, the owner's own seat included; in a to-the-death match that player must be alive. STA64 applies it today only through the buildItem#Availability flags of a build button (and treats an eliminated ally as gone in every match type, interim). The original also uses it as a build gate (build start, palette hotkey, greyed button), which STA64 does not apply yet. The Armada engines and the Fleet Operations 4.0 and Roots hooks have no reader."
+status = "yes"
+note = "Fo3 and Native require a matching seat with a mutual alliance, including the owner. Eliminated allies count only in alternate objectives. Checked for construction orders, build buttons, hotkeys and slot visibility tests."
 ignored = ["A1", "A2", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

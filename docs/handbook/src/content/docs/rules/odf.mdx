@@ -10,6 +10,7 @@ sources:
   - crates/sta_content/src/odf.rs
   - crates/sta_content/src/unit.rs
   - crates/sta_content/src/build_availability.rs
+  - crates/sta_sim/src/tech.rs
   - crates/sta64/src/ui/hud/model.rs
   - crates/sta_content/src/resources.rs
   - crates/sta_content/src/explosion.rs
@@ -514,6 +515,15 @@ STA64 warns at load. The Armada I and native profiles do not read `physics`.
 
 ### Yards, build lists and recycling per game
 
+In Fo3 and Native, set `buildableByOwnerRaceOnly = 1` on a product to
+require the current owner to have the product's race. Capturing a yard
+does not change the race of its products. Set `requiredAlliedRace` on a
+product to require a mutually confirmed ally of that race. The owner
+counts too. In a to-the-death match, eliminated seats do not qualify.
+Both restrictions apply to construction orders, including AI orders.
+An unavailable product's button is locked and its hotkey is inactive.
+These checks are independent of the slot visibility flags below.
+
 ```ini
 // mymod_drydock.odf
 classLabel = "shipyard"
@@ -560,8 +570,7 @@ metalRecyclingFraction = 0.5
   flags test and whose visibility 0 and -1 follow; it defaults to the slot
   itself. `requiredAlliedRace` is satisfied by a player of that race with an
   alliance both sides have confirmed, the owner included, still alive in a
-  to-the-death match (STA64 also leaves out eliminated players in other match
-  types for now). In the example the tender's button shows until the second
+  to-the-death match. In the example the tender's button shows until the second
   tender's tech-tree requirements are met, and the second tender's button
   appears only then. A cycle of parents, -1 naming its own slot, a flag
   testing an empty slot or a parent that is not a slot crash the original;
