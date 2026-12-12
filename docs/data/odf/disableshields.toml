@@ -7,3 +7,4 @@ purpose = "Disables shields of units inside"
 
 [support]
 status = "yes"
+note = "In nebulae the Armada II family remembers the entry pools and restores them after leaving all disabling regions, subject to generator repair and shieldDelay. Native retains a fixed wait."

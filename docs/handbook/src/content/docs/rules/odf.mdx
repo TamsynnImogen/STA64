@@ -614,6 +614,16 @@ metalRecyclingFraction = 0.5
   building finishes. Only the Fleet Operations profiles (and native) read them,
   and only on `shipyard`, `starbase` and `research` classes.
 
+### Shield recovery after a nebula
+
+In Armada II and Fleet Operations, leaving the last region with
+`disableShields` starts a one-second wait. The shield generator must then be
+working and fully repaired before the craft's `shieldDelay` runs. Zero returns
+the entry strength immediately after that check. If the key is missing, STA64
+keeps its interim four-second total for a healthy generator. Native keeps the
+fixed wait and Armada I recharges from zero. The delay rule comes from static
+evidence, with runtime timing checks still pending.
+
 ## Reference
 
 Every ODF key known to the project, one row per key, with the games it exists

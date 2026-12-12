@@ -7,3 +7,5 @@ purpose = "Seconds before shield regeneration resumes after shields drop or are 
 
 [support]
 status = "yes"
+note = "After a shield-disabling nebula the Armada II family waits one second and for a fully repaired generator before this delay. Explicit zero skips only the final wait. Absent key retains the interim four-second total."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

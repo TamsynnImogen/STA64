@@ -47,6 +47,10 @@ pub(crate) fn content(crew_loss: bool) -> Arc<ContentDb> {
 
 /// As [`content`], under `profile` (none: the fake content's own).
 pub(crate) fn content_in(crew_loss: bool, profile: Option<Profile>) -> Arc<ContentDb> {
+    content_with_delay(crew_loss, profile, None)
+}
+
+pub(crate) fn content_with_delay(crew_loss: bool, profile: Option<Profile>, delay: Option<Fixed>) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
     let (cloakers, devices) = crate::specials::fixture::defs();
     let mut features = fake.features().clone();
@@ -59,6 +63,7 @@ pub(crate) fn content_in(crew_loss: bool, profile: Option<Profile>) -> Arc<Conte
     for mut u in fake.units().cloned().chain(cloakers) {
         if u.odf == "fx_cruiser" {
             u.system_hit_points = [Fixed::from_int(100); 5];
+            u.transport.shield_delay = delay;
         }
         b = b.unit(u);
     }
