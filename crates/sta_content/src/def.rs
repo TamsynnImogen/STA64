@@ -901,8 +901,8 @@ pub struct UnitDef {
     /// Bounding radius of the model times `ScaleSOD`, units (SIM-21); zero:
     /// not read, the unit takes no room.
     pub radius: Fixed,
-    /// The original engine's bounding sphere radius of the model at `ScaleSOD`, units
-    /// ([`crate::model_sphere`]): what the minimap sizes nebula and planet footprints by. Read only
+    /// The original engine's class sphere radius of the model at `ScaleSOD` (the largest radius of
+    /// its shield ellipsoid, `shieldPad` included), units ([`crate::model_sphere`]): what the minimap sizes nebula and planet footprints by. Read only
     /// for definitions with a `mapSprite` key; zero otherwise, or when the model has no points.
     /// View only: the sim and the content digest never read it (collision keeps [`Self::radius`]).
     pub sphere_radius: Fixed,
