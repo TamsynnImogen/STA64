@@ -1037,6 +1037,10 @@ pub struct UnitStatsDef {
     pub ship_type: Option<String>,
     /// `isHero`.
     pub is_hero: Option<bool>,
+    /// `possibleCraftNames`, as written: an empty name keeps its row (the companion keys
+    /// `possibleCaptainNames`, `possibleCraftRegistry` and `logoFileNames` are read by the same
+    /// row). The simulation draws a craft's name from the non-empty rows.
+    pub possible_craft_names: Vec<String>,
     /// `selfDestruct`: the fireball ODF used on destruction, lower case.
     pub self_destruct: Option<String>,
     /// `missileDetonator` (Armada II): an ODF name, lower case.

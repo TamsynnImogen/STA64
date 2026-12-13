@@ -18,6 +18,7 @@ fn identity_content(builder: bool, odf: &str) -> Arc<ContentDb> {
             }
             unit.raw =
                 Arc::new(sta_odf::resolve("fx_cruiser", &mut |_| Some(odf.to_owned())).unwrap());
+            unit.stats.possible_craft_names = sta_content::unit::unit_def("fx_cruiser", &unit.raw, None, &mut Vec::new()).stats.possible_craft_names;
         }
         out = out.unit(unit);
     }
@@ -226,6 +227,7 @@ fn construction_rig_caption_follows_the_active_job() {
 
     let mut rig = UnitDef::new("fx_cruiser", "constructionrig");
     rig.raw = Arc::new(sta_odf::resolve("fx_cruiser", &mut |_| Some(ODF.to_owned())).unwrap());
+    rig.stats.possible_craft_names = vec!["USS Étoile".into(), "USS Aura".into()];
     let mut yard = UnitDef::new("test_yard", "shipyard");
     yard.raw = Arc::new(sta_odf::resolve("test_yard", &mut |_| {
         Some("unitName = \"TEST_YARD_NAME\"".to_owned())

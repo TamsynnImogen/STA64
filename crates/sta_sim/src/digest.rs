@@ -6,7 +6,7 @@
 //!
 //! | section | state |
 //! |---|---|
-//! | `roster` | tick, content hash, seats and teams, AI-controlled seats (once any), who exists (id, kind, definition, owner), labels, perceived owners, eliminations, pending start-effect rows |
+//! | `roster` | tick, content hash, seats and teams, AI-controlled seats (once any), who exists (id, kind, definition, owner), labels, craft names (once any), perceived owners, eliminations, pending start-effect rows |
 //! | `movement` | position, heading, speed, turn rate, target and movement stats of every entity; queued waypoints and formations; map confinement; Armada I wormhole links; nebulae a mission moved or removed; Armada I asteroid belts |
 //! | `combat` | hull, shields, status flags, unit crew; weapon mounts, shots and attack orders; point defence; special energy and cloaks; craft autonomy levels; subsystem switches and damage |
 //! | `economy` | stock, nodes, freighters, personnel; yard queues, rig deploys and rallies; build progress |
@@ -65,7 +65,7 @@ fn _every_entity_field_has_a_section(e: &Entity) {
 /// not in the digest) here and in `Sim::digest`.
 fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
-        tick: _, clock: _, rng: _, units: _, labels: _, players: _, ai_seats: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _, a1_hero_flags: _,
+        tick: _, clock: _, rng: _, units: _, labels: _, craft_names: _, players: _, ai_seats: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _, a1_hero_flags: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, black_hole_drift: _, a1_maneuvers: _, a1_exploration: _, ship_upgrades: _, economy: _,
         production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _,
     } = s;
@@ -124,6 +124,9 @@ impl Sim {
         for (id, label) in self.labels.iter() {
             h.u64(id.0 as u64);
             h.str(label);
+        }
+        if !self.craft_names.is_empty() {
+            self.craft_names.hash_into(&mut h);
         }
         h.u64(self.perception.len() as u64);
         for (id, owner) in self.perception.iter() {
@@ -375,6 +378,9 @@ impl Sim {
                 }
                 for (id, label) in self.labels.iter() {
                     row(Some(id), "label", format!("{label:?}"));
+                }
+                for (id, name) in self.craft_names.iter() {
+                    row(Some(id), "craft name", format!("row {} repeat {}", name.row, name.repeat));
                 }
                 for (id, owner) in self.perception.iter() {
                     row(Some(id), "perceived owner", owner.0.to_string());

@@ -91,6 +91,8 @@ fn feed(db: &Arc<ContentDb>) -> HudFeed {
     )
     .unwrap();
     let mut view = (*source.step(&[]).view).clone();
+    // The simulation drew the first name of the class's list for the one craft.
+    view.craft_names = vec![(EntityId(1), sta_sim::craft_names::CraftName { row: 0, repeat: 0 })];
     view.players = vec![PlayerView { crew: None,
         id: PlayerId(1),
         team: TeamId(1),
@@ -691,6 +693,7 @@ fn info_bar_content(builder: bool) -> Arc<ContentDb> {
             unit.raw = Arc::new(sta_odf::resolve("unit", &mut |_| Some(
                 "unitName = \"Construction Ship\"\npossibleCraftNames = \"USS Test\"".into()
             )).unwrap());
+            unit.stats.possible_craft_names = vec!["USS Test".into()];
         }
         db = db.unit(unit);
     }

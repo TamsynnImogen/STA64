@@ -7,3 +7,5 @@ purpose = "Captain names aligned with possibleCraftNames"
 
 [support]
 status = "yes"
+note = "Extension key (A2FOExtensions): no shipped engine reads it (no such string in any Armada I, Armada II, Fleet Operations 3.x, 4.0 or Roots binary). STA64 keeps it as a feature: the HUD reads the entry in the same row as the name the simulation drew for the craft."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

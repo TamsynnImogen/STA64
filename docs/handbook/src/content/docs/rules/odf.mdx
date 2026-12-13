@@ -33,6 +33,8 @@ sources:
   - crates/sta_content/src/def.rs
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/avoid.rs
+  - crates/sta_sim/src/craft_names.rs
+  - crates/sta64/src/ui/hud/craft_names.rs
   - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_sim/src/context.rs
   - crates/sta_sim/src/economy/ships.rs
@@ -93,6 +95,30 @@ buildTime  = 120
 
 The folder an ODF sits in is only for your own tidiness: includes are found by
 file name across all ODF folders of the mounted mods.
+
+### Names for craft
+
+`possibleCraftNames` lists the names a class of craft can carry, one quoted entry
+per name. The game picks a name when it creates the craft, using the same random
+sequence as the rest of the match, so a saved game and a replay keep it. The
+names below are invented.
+
+```ini title="odf/mymod_cruiser.odf"
+possibleCraftNames = "Vesper" "Larkspur" "Meridian"
+```
+
+- A craft that is not a hero takes the first name no other living craft of its
+  class carries when the name it drew is already taken.
+- A hero (`isHero = 1`) keeps the name it drew even when it is taken.
+- When a name is carried by one living craft the next one gets `-A` after it,
+  then `-B`, and so on; after `-Z` the letters start again. The count is per
+  class and covers every player; it falls when a craft is destroyed.
+- An empty entry is not a name.
+- A craft whose class lists no names shows its `unitName`.
+
+`possibleCaptainNames` and `possibleCraftRegistry` are STA64 extension keys that
+no shipped engine reads: entry number N belongs to the name in the same entry
+number, whatever the repeat suffix.
 
 In the game profiles a unit always starts with full hull and shields.
 `curHealth` and `curShields` are labels of the original games' save files, not ODF keys any game reads, so

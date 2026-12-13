@@ -1,9 +1,11 @@
-//! Cosmetic craft-name selection. Never advances the simulation RNG or changes
-//! rules, entity state, save formats or command/view serialization.
+//! Craft names as the HUD shows them. The simulation draws a craft's name (`sta_sim::craft_names`:
+//! the draw, the first-unused rule, heroes and the repeat suffix); this module turns the row it
+//! drew into text and picks the companion rows (`possibleCaptainNames`, `possibleCraftRegistry`,
+//! `logoFileNames`, extension keys no shipped engine reads) that line up with it.
 
 use sta_content::UnitDef;
 use sta_content::strings::StringTable;
-use sta_sim::EntityId;
+use sta_sim::craft_names::CraftName;
 
 pub(crate) fn unit_name(def: &UnitDef) -> Option<&str> {
     def.raw
@@ -19,16 +21,23 @@ pub(crate) fn localized<'a>(def: &'a UnitDef, table: &'a StringTable, fallback: 
     unit_name(def).map_or(fallback, |name| table.get_or_key(name))
 }
 
-/// The craft name a unit's definition gives it from `possibleCraftNames` (the stable choice
-/// [`identity`] makes), or `None` when the definition authors none: then [`identity`] falls back
-/// to the type caption, which is not a craft name.
-pub(crate) fn pool_name(def: &UnitDef, id: EntityId) -> Option<String> {
-    let has_pool = rows(def.raw.raw("possibleCraftNames").unwrap_or_default()).iter().any(|name| !name.trim().is_empty());
-    has_pool.then(|| identity(def, id).name)
+/// The row and text of the craft name the simulation drew for a unit of `def`, with the repeat suffix,
+/// or `None` when it drew none (the definition authors no name, or the unit is not in the view's names).
+fn drawn(def: &UnitDef, assigned: Option<CraftName>) -> Option<(usize, String)> {
+    let assigned = assigned?;
+    let row = usize::from(assigned.row);
+    let base = def.stats.possible_craft_names.get(row)?.trim();
+    (!base.is_empty()).then(|| (row, assigned.display(base)))
 }
 
-pub(super) fn instance(def: &UnitDef, id: EntityId, table: &StringTable) -> String {
-    identity_in(def, id, table).name
+/// The craft name the simulation drew for a unit from its definition's `possibleCraftNames`, or `None`
+/// when it drew none: then [`identity`] falls back to the type caption, which is not a craft name.
+pub(crate) fn pool_name(def: &UnitDef, assigned: Option<CraftName>) -> Option<String> {
+    drawn(def, assigned).map(|(_, name)| name)
+}
+
+pub(super) fn instance(def: &UnitDef, assigned: Option<CraftName>, table: &StringTable) -> String {
+    identity_in(def, assigned, table).name
 }
 
 /// Whether the profile's engine reads `logoFileNames`: the Fleet Operations hooks do; neither the Armada I nor the
@@ -45,21 +54,13 @@ pub(crate) struct Identity {
     pub logo: Option<String>,
 }
 
-pub(crate) fn identity(def: &UnitDef, id: EntityId) -> Identity {
-    identity_in(def, id, &StringTable::default())
+pub(crate) fn identity(def: &UnitDef, assigned: Option<CraftName>) -> Identity {
+    identity_in(def, assigned, &StringTable::default())
 }
 
 /// [`identity`], with the type caption it falls back to read through the game's string table.
-pub(crate) fn identity_in(def: &UnitDef, id: EntityId, table: &StringTable) -> Identity {
-    // Keep source row indices even though blank craft names are not selectable.
-    let names = rows(def.raw.raw("possibleCraftNames").unwrap_or_default());
-    let selected = names
-        .iter()
-        .copied()
-        .enumerate()
-        .filter(|(_, name)| !name.trim().is_empty())
-        .collect::<Vec<_>>();
-    let Some((row, name)) = choose(def, id, &selected) else {
+pub(crate) fn identity_in(def: &UnitDef, assigned: Option<CraftName>, table: &StringTable) -> Identity {
+    let Some((row, name)) = drawn(def, assigned) else {
         return Identity {
             name: localized(def, table, &def.odf).to_owned(),
             captain: None,
@@ -68,31 +69,11 @@ pub(crate) fn identity_in(def: &UnitDef, id: EntityId, table: &StringTable) -> I
         };
     };
     Identity {
-        name: name.to_owned(),
+        name,
         captain: companion(def, "possibleCaptainNames", row),
         registry: companion(def, "possibleCraftRegistry", row),
         logo: companion(def, "logoFileNames", row),
     }
-}
-
-fn choose<'a>(def: &UnitDef, id: EntityId, names: &[(usize, &'a str)]) -> Option<(usize, &'a str)> {
-    if names.is_empty() {
-        return None;
-    }
-    // FNV-1a plus SplitMix64's finalizer: explicit wrapping integer operations
-    // give all clients the same pseudorandom choice for this entity identity.
-    // Do not use RandomState/DefaultHasher, platform usize, or gameplay RNG.
-    let mut key = def
-        .odf
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3)
-        })
-        ^ u64::from(id.0);
-    key = (key ^ (key >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    key = (key ^ (key >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    key ^= key >> 31;
-    Some(names[(key % names.len() as u64) as usize])
 }
 
 fn companion(def: &UnitDef, key: &str, row: usize) -> Option<String> {
@@ -143,15 +124,28 @@ mod tests {
 
     use super::*;
 
+    fn at(row: u16, repeat: u32) -> Option<CraftName> {
+        Some(CraftName { row, repeat })
+    }
+
     /// The craft name with no string table loaded (type captions as written).
-    fn instance(def: &UnitDef, id: EntityId) -> String {
-        super::instance(def, id, &StringTable::default())
+    fn instance(def: &UnitDef, assigned: Option<CraftName>) -> String {
+        super::instance(def, assigned, &StringTable::default())
+    }
+
+    /// `unit` with the typed name list the content layer reads from its `possibleCraftNames` key.
+    fn typed(mut unit: UnitDef) -> UnitDef {
+        unit.stats.possible_craft_names = rows(unit.raw.raw("possibleCraftNames").unwrap_or_default())
+            .into_iter()
+            .map(|name| name.trim().to_owned())
+            .collect();
+        unit
     }
 
     fn def(text: &str) -> UnitDef {
         let mut unit = UnitDef::new("fx_constructor", "constructionrig");
         unit.raw = Arc::new(sta_odf::resolve("unit", &mut |_| Some(text.to_owned())).unwrap());
-        unit
+        typed(unit)
     }
 
     #[test]
@@ -167,12 +161,10 @@ mod tests {
     #[test]
     fn fallback_uses_authored_type_then_odf() {
         let unit = def("unitName = \"Construction Ship\"\npossibleCraftNames = \"\"\n");
-        assert_eq!(instance(&unit, EntityId(42)), "Construction Ship");
+        assert_eq!(instance(&unit, None), "Construction Ship");
+        assert_eq!(instance(&unit, at(0, 0)), "Construction Ship", "a drawn row that is no name shows the caption");
         assert_eq!(unit_name(&unit), Some("Construction Ship"));
-        assert_eq!(
-            instance(&def("unitName = \"\""), EntityId(42)),
-            "fx_constructor"
-        );
+        assert_eq!(instance(&def("unitName = \"\""), None), "fx_constructor");
     }
 
     /// A type caption that is a string-table key shows as the installed language's text at every site
@@ -182,13 +174,27 @@ mod tests {
         let table = StringTable::parse("\"CAPTION_KEY\", \"Beispielschiff\"");
         let keyed = def("unitName = \"CAPTION_KEY\"\n");
         assert_eq!(localized(&keyed, &table, "fallback"), "Beispielschiff");
-        assert_eq!(identity_in(&keyed, EntityId(1), &table).name, "Beispielschiff");
-        assert_eq!(super::instance(&keyed, EntityId(1), &table), "Beispielschiff");
+        assert_eq!(identity_in(&keyed, None, &table).name, "Beispielschiff");
+        assert_eq!(super::instance(&keyed, None, &table), "Beispielschiff");
         let plain = def("unitName = \"Plain Caption\"\n");
         assert_eq!(localized(&plain, &table, "fallback"), "Plain Caption");
         assert_eq!(localized(&def(""), &table, "fallback"), "fallback");
         // Without a table the raw value shows, as before.
         assert_eq!(localized(&keyed, &StringTable::default(), "fallback"), "CAPTION_KEY");
+    }
+
+    /// The row the simulation drew picks the name; the repeat count the simulation gave it adds the suffix.
+    #[test]
+    fn the_drawn_row_and_repeat_make_the_shown_name() {
+        let unit = def("possibleCraftNames =\n \"USS First\" \"USS Second\"\n \"USS Third\"\nunitName = \"Construction Ship\"");
+        assert_eq!(instance(&unit, at(0, 0)), "USS First");
+        assert_eq!(instance(&unit, at(1, 0)), "USS Second");
+        assert_eq!(instance(&unit, at(2, 1)), "USS Third-A");
+        assert_eq!(instance(&unit, at(2, 27)), "USS Third-A", "the suffix wraps after Z");
+        assert_eq!(pool_name(&unit, at(1, 2)).as_deref(), Some("USS Second-B"));
+        assert_eq!(pool_name(&unit, None), None, "no draw, no craft name");
+        assert_eq!(instance(&unit, None), "Construction Ship");
+        assert_eq!(instance(&unit, at(9, 0)), "Construction Ship", "a row past the list is no name");
     }
 
     #[test]
@@ -203,13 +209,10 @@ mod tests {
             })
             .unwrap(),
         );
-        let names = list(unit.raw.raw("possibleCraftNames").unwrap());
-        assert_eq!(names, ["USS First", "USS Second", "USS Third"]);
-        let choices: std::collections::BTreeSet<_> =
-            (1..=64).map(|id| instance(&unit, EntityId(id))).collect();
-        assert_eq!(choices.len(), 3);
-        let a = instance(&unit, EntityId(1));
-        assert_eq!(instance(&unit.clone(), EntityId(1)), a);
+        let unit = typed(unit);
+        assert_eq!(unit.stats.possible_craft_names, ["USS First", "USS Second", "USS Third"]);
+        assert_eq!(instance(&unit, at(2, 0)), "USS Third");
+        let mut unit = unit;
         unit.raw = Arc::new(
             sta_odf::resolve("child", &mut |name| match name {
                 "child.odf" => {
@@ -220,7 +223,7 @@ mod tests {
             })
             .unwrap(),
         );
-        assert_eq!(instance(&unit, EntityId(1)), "USS Override");
+        assert_eq!(instance(&typed(unit), at(0, 0)), "USS Override");
     }
 
     #[test]
@@ -228,20 +231,11 @@ mod tests {
         let unit = def(
             "possibleCraftNames = \"Duplicate\" \"\" \"Duplicate\"\npossibleCaptainNames = \"First\" \"Blank row\" \"Third\"\npossibleCraftRegistry = \"NCC-1\" \"NCC-blank\" \"NCC-3\"",
         );
-        for id in 1..=64 {
-            let selected =
-                choose(&unit, EntityId(id), &[(0, "Duplicate"), (2, "Duplicate")]).unwrap();
-            let actual = identity(&unit, EntityId(id));
-            assert_eq!(actual.name, "Duplicate");
-            assert_eq!(
-                actual.captain.as_deref(),
-                Some(if selected.0 == 0 { "First" } else { "Third" })
-            );
-            assert_eq!(
-                actual.registry.as_deref(),
-                Some(if selected.0 == 0 { "NCC-1" } else { "NCC-3" })
-            );
-        }
+        let first = identity(&unit, at(0, 0));
+        let third = identity(&unit, at(2, 0));
+        assert_eq!((first.name.as_str(), first.captain.as_deref(), first.registry.as_deref()), ("Duplicate", Some("First"), Some("NCC-1")));
+        assert_eq!((third.name.as_str(), third.captain.as_deref(), third.registry.as_deref()), ("Duplicate", Some("Third"), Some("NCC-3")));
+        assert_eq!(identity(&unit, at(1, 0)).name, "fx_constructor", "the blank row is no name");
     }
 
     #[test]
@@ -249,48 +243,23 @@ mod tests {
         let unit = def(
             "possibleCraftNames = \"First\" \"Second\" \"Third\"\npossibleCaptainNames = \"Captain 1\" \"\"\npossibleCraftRegistry = \"Registry 1\"",
         );
-        for id in 1..=64 {
-            let selected = choose(
-                &unit,
-                EntityId(id),
-                &[(0, "First"), (1, "Second"), (2, "Third")],
-            )
-            .unwrap();
-            let actual = identity(&unit, EntityId(id));
-            assert_eq!(
-                actual.captain.as_deref(),
-                match selected.0 {
-                    0 => Some("Captain 1"),
-                    1 | 2 => None,
-                    _ => unreachable!(),
-                }
-            );
-            assert_eq!(
-                actual.registry.as_deref(),
-                (selected.0 == 0).then_some("Registry 1")
-            );
+        let first = identity(&unit, at(0, 0));
+        assert_eq!((first.captain.as_deref(), first.registry.as_deref()), (Some("Captain 1"), Some("Registry 1")));
+        for row in [1, 2] {
+            let other = identity(&unit, at(row, 0));
+            assert_eq!((other.captain, other.registry), (None, None), "row {row}");
         }
     }
 
     #[test]
-    fn existing_name_choices_are_pinned_and_companions_preserve_authored_text() {
+    fn companions_keep_their_text_and_follow_the_row_not_the_suffix() {
         let unit = def(
             "possibleCraftNames = \"First\" \"Second\" \"Third\"\npossibleCaptainNames = \"  Élise  \" \"Second captain\" \"Third captain\"\npossibleCraftRegistry = \"R-1\" \"R-2\" \"R-3\"",
         );
-        // Choices from STA64's pre-companion name selection for this ODF/id.
-        for (id, expected) in [
-            (1, "Second"),
-            (2, "Third"),
-            (17, "First"),
-            (42, "Third"),
-            (u32::MAX, "Third"),
-        ] {
-            assert_eq!(instance(&unit, EntityId(id)), expected);
-        }
-        assert_eq!(
-            identity(&unit, EntityId(17)).captain.as_deref(),
-            Some("  Élise  ")
-        );
+        let repeated = identity(&unit, at(0, 1));
+        assert_eq!(repeated.name, "First-A");
+        assert_eq!(repeated.captain.as_deref(), Some("  Élise  "));
+        assert_eq!(repeated.registry.as_deref(), Some("R-1"));
     }
 
     #[test]
@@ -301,22 +270,23 @@ mod tests {
             "parent.odf" => Some("possibleCraftNames = \"Ship\"\npossibleCaptainNames = \"Inherited Captain\"\npossibleCraftRegistry = \"Inherited Registry\"".to_owned()),
             _ => None,
         }).unwrap());
-        let actual = identity(&unit, EntityId(1));
+        let actual = identity(&typed(unit), at(0, 0));
         assert_eq!(actual.name, "Ship");
         assert_eq!(actual.captain, None);
         assert_eq!(actual.registry.as_deref(), Some("Inherited Registry"));
     }
 
     #[test]
-    fn fallback_name_has_no_companions_and_choice_is_stable() {
+    fn fallback_name_has_no_companions() {
         let unit = def(
             "unitName = \"Fallback\"\npossibleCraftNames = \"\"\npossibleCaptainNames = \"Captain\"\npossibleCraftRegistry = \"Registry\"",
         );
-        let first = identity(&unit, EntityId(17));
-        assert_eq!(first.name, "Fallback");
-        assert_eq!(first.captain, None);
-        assert_eq!(first.registry, None);
-        assert_eq!(identity(&unit, EntityId(17)).name, first.name);
+        for assigned in [None, at(0, 0)] {
+            let first = identity(&unit, assigned);
+            assert_eq!(first.name, "Fallback");
+            assert_eq!(first.captain, None);
+            assert_eq!(first.registry, None);
+        }
     }
 
     #[test]
@@ -343,20 +313,10 @@ mod tests {
                 "{} has a nonempty but unreadable pool",
                 unit.odf
             );
-            for id in [1, 2, 42, u32::MAX] {
-                assert!(
-                    names.contains(&instance(unit, EntityId(id)).as_str()),
-                    "{} entity {id}",
-                    unit.odf
-                );
-            }
-            if unit.odf == "fconst" {
-                eprintln!(
-                    "fconst: unitName={:?}, {} complete craft names; entity 1={}",
-                    unit_name(unit),
-                    names.len(),
-                    instance(unit, EntityId(1))
-                );
+            let typed: Vec<&str> = unit.stats.possible_craft_names.iter().map(String::as_str).filter(|n| !n.trim().is_empty()).collect();
+            assert_eq!(typed, names, "{}: the typed list is the raw list", unit.odf);
+            for (row, name) in unit.stats.possible_craft_names.iter().enumerate().filter(|(_, n)| !n.trim().is_empty()) {
+                assert_eq!(instance(unit, at(row as u16, 0)), *name, "{} row {row}", unit.odf);
             }
             checked += 1;
         }

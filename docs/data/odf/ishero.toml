@@ -7,3 +7,4 @@ purpose = "Marks a hero craft: no commission entry, longer death sequence"
 
 [support]
 status = "yes"
+note = "Hero craft keep their drawn possibleCraftNames name even when a live craft of the class carries it (the repeat suffix still applies)."

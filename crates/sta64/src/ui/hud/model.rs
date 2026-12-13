@@ -111,7 +111,7 @@ impl HudFeed {
         if let Some(n) = self.given_name(u) {
             return n.to_owned();
         }
-        self.def(u).map_or_else(|| format!("#{}", u.id.0), |d| craft_names::instance(d, u.id, &self.texts))
+        self.def(u).map_or_else(|| format!("#{}", u.id.0), |d| craft_names::instance(d, self.view.craft_name(u.id), &self.texts))
     }
 
     /// The mouseover strip's name: the unit's given name (script-set, else the map's) when it has
@@ -147,7 +147,7 @@ pub(super) fn frac(v: [Fixed; 2]) -> f32 {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Single {
     pub id: EntityId,
-    /// Stable choice from `possibleCraftNames`, then `unitName` or ODF stem.
+    /// The simulation's draw from `possibleCraftNames`, then `unitName` or ODF stem.
     pub name: String,
     /// Companion values from the same selected craft-name row, when present.
     pub captain: Option<String>,
@@ -216,7 +216,7 @@ pub fn info(feed: &HudFeed) -> Info {
             let (name, captain, registry) = def.map_or_else(
                 || (format!("#{}", u.id.0), None, None),
                 |d| {
-                    let identity = craft_names::identity_in(d, u.id, &feed.texts);
+                    let identity = craft_names::identity_in(d, feed.view.craft_name(u.id), &feed.texts);
                     (identity.name, identity.captain, identity.registry)
                 },
             );
@@ -1836,7 +1836,7 @@ mod tests {
         assert_eq!(f.unit_label(&u(&f, 1)), "Aurelia Test-7");
         assert_eq!(f.name(&u(&f, 2)), "Ångström Ω-2 \u{1F680}");
         // A blank map name leaves the ODF caption.
-        assert_eq!(f.name(&u(&f, 3)), f.def(&u(&f, 3)).map(|d| craft_names::identity(d, EntityId(3)).name).unwrap());
+        assert_eq!(f.name(&u(&f, 3)), f.def(&u(&f, 3)).map(|d| craft_names::identity(d, f.view.craft_name(EntityId(3))).name).unwrap());
         // A script-set name replaces the map's; an empty one does not hide it.
         Arc::make_mut(&mut f.view).attrs.names = vec![(EntityId(1), "Script Name".into()), (EntityId(2), "".into())];
         assert_eq!(one(&f), "Script Name");

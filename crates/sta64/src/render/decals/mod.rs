@@ -116,7 +116,7 @@ fn tint(raw: Option<&str>) -> Option<[u8; 4]> {
 
 fn sources_with_registry(
     instance: &ModelInstance,
-    id: sta_core::EntityId,
+    assigned: Option<sta_sim::craft_names::CraftName>,
     def: &sta_content::UnitDef,
     profile: sta_content::Profile,
     registry_override: Option<&str>,
@@ -124,7 +124,7 @@ fn sources_with_registry(
     materials: &mut Assets<StandardMaterial>,
 ) -> Vec<Source> {
     let mut result = Vec::new();
-    let identity = crate::ui::hud::model::craft_names::identity(def, id);
+    let identity = crate::ui::hud::model::craft_names::identity(def, assigned);
     let logo_file = identity.logo.as_ref().filter(|_| crate::ui::hud::model::craft_names::reads_logo_file_names(profile));
     for logo in &instance.policy.logos {
         let stem = format!("logoDecal{}", logo.index);
@@ -207,13 +207,13 @@ fn sources_with_registry(
 #[cfg(test)]
 fn sources(
     instance: &ModelInstance,
-    id: sta_core::EntityId,
+    assigned: Option<sta_sim::craft_names::CraftName>,
     def: &sta_content::UnitDef,
     profile: sta_content::Profile,
     loader: &mut super::textures::Loader,
     materials: &mut Assets<StandardMaterial>,
 ) -> Vec<Source> {
-    sources_with_registry(instance, id, def, profile, None, loader, materials)
+    sources_with_registry(instance, assigned, def, profile, None, loader, materials)
 }
 
 fn decal_material(texture: Handle<Image>) -> StandardMaterial {
@@ -447,7 +447,7 @@ fn update(
             };
             entry.insert(sources_with_registry(
                 instance,
-                sim.0,
+                link.curr().craft_name(sim.0),
                 def,
                 content.0.profile(),
                 registry_override,

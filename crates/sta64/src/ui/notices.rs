@@ -763,7 +763,7 @@ fn world_parts(feed: &crate::ui::hud::model::HudFeed, u: &UnitView) -> super::hu
     let key = |k: &str| def.and_then(|d| d.raw.str(k)).map(str::trim).filter(|v| !v.is_empty()).map(str::to_owned);
     super::hud::stock::tooltip_text::WorldTipParts {
         craft: true,
-        name: feed.given_name(u).map(str::to_owned).or_else(|| def.and_then(|d| craft_names::pool_name(d, u.id))),
+        name: feed.given_name(u).map(str::to_owned).or_else(|| def.and_then(|d| craft_names::pool_name(d, feed.view.craft_name(u.id)))),
         class_name: def.map_or_else(String::new, |d| craft_names::unit_name(d).unwrap_or(&d.class.0).to_owned()),
         tooltip: key("tooltip"),
         verbose: key("verboseTooltip"),
