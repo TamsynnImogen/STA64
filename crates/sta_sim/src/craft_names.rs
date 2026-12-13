@@ -19,7 +19,9 @@
 //! - A craft made by a replacement (weapon swap, rank promotion) is a new craft of a new class
 //!   here and draws anew; the original's class change draws anew too.
 //! - Names are drawn when the craft exists in the world (a unit under construction included),
-//!   at the end of the tick that created it, in ascending id order.
+//!   at the end of the tick that created it (a spawn outside a tick and map load at once), in
+//!   ascending id order. Ids follow creation order, so craft of one tick are named in the order
+//!   the engine's constructors would name them.
 //! - A script's own name for a craft is a separate presentation override (`WorldView::attrs`) and
 //!   does not release the drawn name's counter; the original frees it.
 
