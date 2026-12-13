@@ -98,6 +98,9 @@ impl ShellButton {
             Self::Main => Some(["middlemediumbut", "middlemediumbut_high", "middlemediumbuth", "middlemediumbut_dis"]),
             // Fleet Operations' footer/back and action buttons use the 152x22 pill art.
             Self::OptionsBack => Some(["button1", "button1_hoover", "button1_down", "button1_disabled"]),
+            // Fleet Operations' setup footer and option pills use these stems (read from data).
+            Self::SetupBack => Some(["previbuttnorm", "previbuttnorm_high", "previbutthilit", ""]),
+            Self::SetupAdvanced => Some(["optbuttnorm", "optbuttnorm_high", "optbutthilit", ""]),
             _ => None,
         }
     }
@@ -529,7 +532,11 @@ pub(crate) fn sync_backdrop(
     }
     if let (Some(parent), Some(layer), false) = (parent, layer, exists) {
         let (x, y, w, h) = if screen == Screen::MapSelect && boxes.contains(parent) {
-            let p = crate::frontend::screens::stock::layout::A2_MAP_PANEL;
+            let p = if art.overlay_mount {
+                crate::frontend::screens::stock::layout::FO_MAP_PANEL
+            } else {
+                crate::frontend::screens::stock::layout::A2_MAP_PANEL
+            };
             let design = crate::frontend::screens::stock::layout::DESIGN;
             (100.0 * p.x / design.x, 100.0 * p.y / design.y, 100.0 * p.w / design.x, 100.0 * p.h / design.y)
         } else {
