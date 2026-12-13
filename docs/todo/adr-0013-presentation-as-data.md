@@ -1,4 +1,4 @@
-# ADR 0013: presentation is data; Armada II Refit becomes a mod (PR #NNNN)
+# ADR 0013: presentation is data; Armada II Refit becomes a mod (PR #1930)
 
 ## Follow-ups
 
