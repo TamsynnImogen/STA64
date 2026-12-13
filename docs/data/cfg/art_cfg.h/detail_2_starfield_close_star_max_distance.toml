@@ -1,0 +1,5 @@
+file = "ART_CFG.h"
+entry = "DETAIL_2_STARFIELD_CLOSE_STAR_MAX_DISTANCE"
+status = "yes"
+note = "Outer radius of the layer's star shell about the map centre. Read per layer; the middle detail row stands in until a detail setting selects the row."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

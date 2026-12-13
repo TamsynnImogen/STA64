@@ -22,6 +22,8 @@ sources:
   - crates/sta_sim/src/context.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/profile.rs
+  - crates/sta64/src/render/space.rs
+  - crates/sta64/src/render/spin.rs
   - crates/sta_sim/src/spawn.rs
   - crates/sta_content/src/stock_special.rs
   - crates/sta64/src/ui/hud/stock/drift.rs
@@ -487,7 +489,18 @@ Operations profiles only keys of the form `bstar.<n>`, `mstar.<n>` and
 the key's own name), with `<n>` below the limit `ART_CFG.h` sets per layer
 (`cfgSTARFIELD_NUM_BSTAR` and its `M` and `C` siblings); `<key>.scale` scales
 an entry's stars. Any other key in that file draws nothing. Armada I reads no
-starfield ODF: its three layers take their counts from `ART_CFG.h`.
+starfield ODF: its three layers take their counts from `ART_CFG.h`, each drawn
+with its one `.0` sprite at full size.
+
+The three layers (`bstar`, `mstar`, `cstar`) each have their own size and
+distance rows in `ART_CFG.h`. The stars stand in a shell about the map centre,
+fixed in the world, so they shift against each other as the camera moves across
+the map. In the Armada II and Fleet Operations profiles the detail row of
+`ART_CFG.h` bounds the total: if the ODF's counts add up to more or fewer stars
+than the row's limits and scale allow, every entry is cut or raised by the same
+factor and rounded to the nearest whole star. A mod that wants exactly its
+numbers keeps the sum between the row's minimum and maximum. The Remaster look
+keeps its own sky and draws the ODF's counts as they are.
 
 ```ini
 // my_stars.odf: two background entries and one close one
@@ -501,6 +514,18 @@ An **asteroid field** makes between `minAsteroids` and `maxAsteroids` rocks;
 without the keys the engine's own defaults apply. `orbitingSpeed` is not a spin
 of the whole field: the original uses it as the strength of the pull between
 the rocks. STA64 does not model that yet, so for now the key moves nothing.
+
+A background planet, a black hole and an ion storm turn slowly about their own
+up axis at `Rotation` radians a second (negative turns the other way). Without
+the key a background planet turns at a small default rate, a black hole at a
+slightly faster one and an ion storm stands still. A wormhole and a utritium
+ball ignore the key.
+
+```ini
+// my_black_hole.odf
+classLabel = "blackhole_obj"
+Rotation = 0.05
+```
 
 A **wormhole** class with `expireOnClose = 1` deletes each of its gates once
 the gate's closing animation ends, as the mission call does for one gate

@@ -1209,7 +1209,7 @@ fn pause_spin(
     }
 }
 
-fn sky_follows_camera(camera: Query<&Transform, (MainCamera, Without<Sky>)>, mut sky: Query<&mut Transform, With<Sky>>) {
+fn sky_follows_camera(camera: Query<&Transform, (MainCamera, Without<Sky>)>, mut sky: Query<&mut Transform, (With<Sky>, Without<crate::render::space::WorldFixed>)>) {
     let Ok(cam) = camera.single() else { return };
     for mut t in &mut sky {
         t.translation = cam.translation;
@@ -1798,7 +1798,7 @@ fn rebuild(
             diffuse_tint: false,
         };
         // A resource rock's model turns on a pivot below the object, which `render::units::place` leaves alone.
-        let under = crate::render::spin::rock_pivot(ctx.commands, entity, &class, odf.f32("rotationSpeed"), crate::render::spin::object_key(o.entity_id, [o.transform[9], o.transform[10], o.transform[11]]));
+        let under = crate::render::spin::scenery_pivot(ctx.commands, entity, &class, odf, crate::render::spin::object_key(o.entity_id, [o.transform[9], o.transform[10], o.transform[11]]));
         let stats = model_scene::spawn(&mut ctx, &model, under);
         // An Armada I planet's nimbus (`planets.spr`), looked up by the planet's model name.
         if class == "planet_obj" {
@@ -1836,15 +1836,32 @@ fn rebuild(
     let art_cfg = sta_content::layered::cfg_h(&vfs.0, "ART_CFG.h");
     let star_def = db.key(&star_odf).and_then(|k| db.unit(k)).map(|d| &*d.raw);
     if let Some(entries) = crate::render::space::star_entries(content.profile(), star_def, art_cfg.as_ref()) {
-        let sizing = crate::render::space::StarSizing::from_cfg(art_cfg.as_ref());
-        let stars = commands.spawn((Sky, Transform::IDENTITY, Visibility::default())).id();
+        use crate::render::space as space;
+        let remaster = matches!(profile.as_deref(), Some(crate::render::profile::RenderProfile::Refit));
+        let stars = if remaster {
+            commands.spawn((Sky, Transform::IDENTITY, Visibility::default())).id()
+        } else {
+            // The engine's stars stand in a shell about the map centre and do not follow the camera.
+            let (lo, hi) = map_def.bounds;
+            let centre = Vec3::new((lo.x.to_f32() + hi.x.to_f32()) * 0.5, 0.0, -(lo.z.to_f32() + hi.z.to_f32()) * 0.5);
+            commands.spawn((Sky, space::WorldFixed, Transform::from_translation(centre), Visibility::default())).id()
+        };
         let mut loader = Loader {
             vfs: &vfs.0,
             cache: &mut cache,
             images: &mut images,
             formats,
         };
-        let n = crate::render::space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &sizing, sky::STARFIELD_RADIUS, stars);
+        let n = if remaster {
+            let sizing = space::StarSizing::from_cfg(art_cfg.as_ref());
+            space::starfield(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &sizing, sky::STARFIELD_RADIUS, stars)
+        } else {
+            let entries = space::stock_counts(content.profile(), entries, art_cfg.as_ref());
+            let layers = space::layer_sizings(art_cfg.as_ref(), space::STAR_DETAIL_LEVEL);
+            // Render-only random numbers, seeded off the match seed the clock carries (no sim state).
+            let seed = crate::clock::splitmix64(clock.seed() ^ 0x5741_3634);
+            space::starfield_shell(&mut commands, &mut meshes, &mut materials, &mut loader, &tables.0, &entries, &layers, seed, stars)
+        };
         star_note = format!("{} ({n} stars)", map.starfield_odf);
     }
 
@@ -2120,6 +2137,19 @@ mod a1_start_tests;
 
 #[cfg(test)]
 mod tests {
+    /// The camera's sky follows it; the star shell stays where the map put it (parallax).
+    #[test]
+    fn the_sky_follows_the_camera_but_the_star_shell_does_not() {
+        use bevy::prelude::*;
+        let mut world = World::new();
+        world.spawn((Camera3d::default(), Transform::from_xyz(700.0, 50.0, -20.0)));
+        let sky = world.spawn((super::Sky, Transform::IDENTITY)).id();
+        let shell = world.spawn((super::Sky, crate::render::space::WorldFixed, Transform::from_xyz(1.0, 2.0, 3.0))).id();
+        world.run_system_cached(super::sky_follows_camera).unwrap();
+        assert_eq!(world.get::<Transform>(sky).unwrap().translation, Vec3::new(700.0, 50.0, -20.0));
+        assert_eq!(world.get::<Transform>(shell).unwrap().translation, Vec3::new(1.0, 2.0, 3.0));
+    }
+
     #[test]
     fn an_ordinary_legacy_object_keeps_its_model_despite_the_native_switch() {
         for value in ["", "dont_load_SOD=0", "dont_load_SOD=1"] {

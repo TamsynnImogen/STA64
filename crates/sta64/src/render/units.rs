@@ -689,13 +689,13 @@ pub(crate) fn attach_models(
             let chunks = construction_chunk_count(def);
             model_scene::spawn_construction(&mut ctx, &model, e, chunks, 0.0, Some(&def.raw))
         } else {
-            // A resource rock's model turns on a pivot below the unit, which `place` leaves alone.
+            // A resource rock's or background object's model turns on a pivot below the unit, which `place` leaves alone.
             let under = if sim.is_some() && def.is_evolver() {
                 ctx.commands.spawn((
                     crate::render::build_visuals::EmbryoMesh, Transform::IDENTITY, Visibility::Inherited, ChildOf(e),
                 )).id()
             } else {
-                crate::render::spin::rock_pivot(ctx.commands, e, &def.class.0, def.raw.f32("rotationSpeed"), sim.map_or(0, |s| s.0.0 as u64))
+                crate::render::spin::scenery_pivot(ctx.commands, e, &def.class.0, &def.raw, sim.map_or(0, |s| s.0.0 as u64))
             };
             model_scene::spawn_with_odf(&mut ctx, &model, under, &def.raw)
         };

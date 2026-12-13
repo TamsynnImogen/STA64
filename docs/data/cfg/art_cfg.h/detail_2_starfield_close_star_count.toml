@@ -1,4 +1,5 @@
 file = "ART_CFG.h"
 entry = "DETAIL_2_STARFIELD_CLOSE_STAR_COUNT"
-status = "partial"
-note = "Armada II family starfield; layers and placement are not the original."
+status = "yes"
+note = "Armada I: the layer's star count. Armada II family: read but unused for counts (the starfield ODF's counts stand, cut by the detail row's limits)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }
