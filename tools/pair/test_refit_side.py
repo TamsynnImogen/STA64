@@ -4,6 +4,8 @@ import os
 import sys
 import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import refit_side as rs  # noqa: E402
@@ -171,7 +173,7 @@ class Guards(unittest.TestCase):
             inside = os.path.join(d, "x", "out")
             self.assertEqual(rs.checkout_containing(inside), os.path.realpath(d))
             pf = os.path.join(d, "bench", "pairs", "p.ini")
-            open(pf, "w").write("[Pair]\nGames=a2\nDuration=10\n")
+            Path(pf).write_text("[Pair]\nGames=a2\nDuration=10\n")
             self.assertEqual(rs.main(["--pair", pf, "--game", "a1", "--out", inside]), 2)
         with tempfile.TemporaryDirectory() as d:
             os.makedirs(os.path.join(d, ".git"))  # git but no bench/pairs
@@ -182,15 +184,102 @@ class Guards(unittest.TestCase):
             os.makedirs(os.path.join(d, ".git"))
             os.makedirs(os.path.join(d, "bench", "pairs"))
             pf = os.path.join(d, "bench", "pairs", "p.ini")
-            open(pf, "w").write("[Pair]\nGames=a2\nDuration=10\n")
+            Path(pf).write_text("[Pair]\nGames=a2\nDuration=10\n")
             self.assertEqual(rs.main(["--pair", pf, "--game", "a2", "--out", os.path.join(d, "o"), "--dry-run"]), 2)
             self.assertFalse(os.path.exists(os.path.join(d, "o")))
 
     def test_dry_run(self):
         with tempfile.TemporaryDirectory() as d:
             pf = os.path.join(d, "p.ini")
-            open(pf, "w").write(PAIR)
+            Path(pf).write_text(PAIR)
             self.assertEqual(rs.main(["--pair", pf, "--game", "roots", "--out", os.path.join(d, "o"), "--dry-run"]), 0)
+
+
+class Driver(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.out = self.root / "results"
+        (self.out / "frames").mkdir(parents=True)
+        self.r = rs.Runner(rs.load_pair(PAIR, "roots"), tmp.name, str(self.out), 60)
+        self.addCleanup(self.r.log.close)
+        self.r.sid = "probe"
+        self.r.exe = tmp.name
+        self.r.marks_path = str(self.root / "Scene.marks")
+        self.r.bench = Mock()
+        self.r.say = Mock()
+
+    def test_failed_scene_has_no_landing_time(self):
+        for text, code in [("unsupported transport", 1), ("no answer", 0), ("", 0)]:
+            self.r.bench.run.return_value = text, code, 0.2
+            with self.assertRaisesRegex(rs.PairError, "probe: drive scene transport"):
+                self.r.scene("transport x y")
+            self.assertEqual(self.r.sent, [])
+            self.assertEqual(self.r.answers, {})
+            self.assertEqual(self.r.latency, 1.0)
+
+    def test_failed_start_stops_only_the_new_session_even_with_an_id(self):
+        self.r.bench.run.side_effect = [
+            ("prior pair-roots", 0, 0.1),
+            ("session probe", 2, 0.1),
+            ("prior pair-roots\nprobe pair-roots", 0, 0.1),
+            ("", 0, 0.1),
+        ]
+        with self.assertRaisesRegex(rs.PairError, "start failed"):
+            self.r.go("synthetic input")
+        self.r.bench.run.assert_called_with(["session", "stop", "probe"], 300)
+
+    def test_failed_launch_keeps_logs_and_stops_its_session(self):
+        def run(args, timeout):
+            if args == rs.start_argv(self.r.p):
+                return "session probe", 0, 1
+            if args[:4] == ["drive", "--session", "probe", "launch"]:
+                return "missing map", 1, 0.1
+            return "", 0, 0.1
+
+        self.r.bench.run.side_effect = run
+        with patch.object(rs.subprocess, "run", return_value=Mock(returncode=0, stdout="", stderr="")), \
+             patch.object(self.r, "find_files", return_value=str(self.root)), \
+             patch.object(self.r, "wait_ready") as ready:
+            with self.assertRaisesRegex(rs.PairError, "launch.*missing map"):
+                self.r.go("synthetic input")
+            ready.assert_not_called()
+        self.assertEqual((self.out / "Scene.ini").read_text(), "synthetic input")
+        self.r.bench.run.assert_any_call(["session", "stop", "probe"], 300)
+        self.assertFalse((self.out / "refit.json").exists())
+
+    def test_failed_pointer_move_never_clicks(self):
+        self.r.bench.run.side_effect = [("< done", 0, 0.1), ("no pointer", 1, 0.1)]
+        with patch.object(rs.time, "sleep"), self.assertRaisesRegex(rs.PairError, "move.*no pointer"):
+            self.r.rclick("rclick ship")
+        self.assertEqual(self.r.bench.run.call_count, 2)
+        self.assertEqual(self.r.sent, ["camera on ship"])
+        self.assertFalse(self.r.ui_wall)
+
+    def test_failed_shot_cannot_reuse_a_previous_file(self):
+        shot = self.root / "old.png"
+        shot.write_bytes(b"previous")
+        self.r.bench.run.side_effect = [("< done", 0, 0.1), (str(shot), 1, 0.1)]
+        with self.assertRaisesRegex(rs.PairError, "shot pair-f2"):
+            self.r.frame(2, 8)
+        self.assertFalse((self.out / "frames/f2.png").exists())
+
+    def test_missing_or_empty_shot_is_not_a_frame(self):
+        (self.root / "empty.png").touch()
+        for answer in ["missing.png", "empty.png", "no image"]:
+            self.r.bench.run.side_effect = [("< done", 0, 0.1), (answer, 0, 0.1)]
+            with self.assertRaisesRegex(rs.PairError, "frame 2 at t=8"):
+                self.r.frame(2, 8)
+
+    def test_relative_shot_path_uses_refit_working_directory(self):
+        (self.root / "image one.png").write_bytes(b"synthetic")
+        (self.root / "Scene.objects.jsonl").write_text("{}\n")
+        done = ("< done", 0, 0.1)
+        self.r.bench.run.side_effect = [done, ("image one.png", 0, 0.1), done, done]
+        frame = self.r.frame(3, 8)
+        self.assertEqual((self.out / frame["file"]).read_bytes(), b"synthetic")
+        self.assertEqual(self.r.sent, ["pause", "objects", "resume"])
 
 
 if __name__ == "__main__":

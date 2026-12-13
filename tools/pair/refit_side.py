@@ -365,8 +365,8 @@ def start_argv(p):
     return a
 
 
-def launch_argv(p, sid):
-    return ["drive", "--session", sid, "launch"] + p.launch
+def drive_argv(sid, args):
+    return ["drive", "--session", sid] + args
 
 
 def events(p):
@@ -381,7 +381,7 @@ def print_plan(p, scene_ini, out):
     print(scene_ini)
     print("=== plan (%s) ===" % p.game)
     print("session start: ./a2test " + " ".join(shlex.quote(x) for x in start_argv(p)))
-    print("launch:        ./a2test " + " ".join(shlex.quote(x) for x in launch_argv(p, "<ID>")))
+    print("launch:        ./a2test " + " ".join(shlex.quote(x) for x in drive_argv("<ID>", ["launch"] + p.launch)))
     print("duration:      %g sim s after ready" % p.duration)
     print("timeline:")
     for t, _, kind, x in events(p):
@@ -459,14 +459,22 @@ class Runner:
             return 1.0
         return max(0.5, min(10.0, (t1 - t0) / (w1 - w0)))
 
+    def drive(self, args, limit):
+        """Only a successful drive operation can contribute a timing sample."""
+        out, rc, dt = self.bench.run(drive_argv(self.sid, args), min(limit, self.remaining()))
+        if rc or (args[0] == "scene" and out.strip().lower() in ("", "no answer")):
+            raise PairError("session %s: drive %s failed (rc=%d): %s" %
+                            (self.sid, " ".join(args), rc, out.strip()[-500:] or "no answer"))
+        return out, dt
+
     def scene(self, cmd):
-        out, rc, dt = self.bench.run(["drive", "--session", self.sid, "scene", cmd], min(90, self.remaining()))
+        out, dt = self.drive(["scene", cmd], 90)
         self.poll_marks()
         out = out.strip()
         self.latency = 0.5 * self.latency + 0.5 * (dt + 0.25)  # + the marks' 250 ms granularity
         self.sent.append(cmd)
         self.answers[len(self.sent) - 1] = out
-        self.say("scene %r (sim t=%s, %.1fs wall, rc=%d) -> %s" % (cmd, self.t_now(), dt, rc, out.replace("\n", " | ")))
+        self.say("scene %r (sim t=%s, %.1fs wall) -> %s" % (cmd, self.t_now(), dt, out.replace("\n", " | ")))
         return out
 
     def rclick(self, cmd):
@@ -478,13 +486,12 @@ class Runner:
         self.scene("camera on %s" % target)
         time.sleep(0.6)
         cx, cy = self.p.ui_center
-        drive = ["drive", "--session", self.sid]
-        self.bench.run(drive + ["move", str(cx + 4), str(cy)], min(30, self.remaining()))
+        self.drive(["move", str(cx + 4), str(cy)], 30)
         time.sleep(0.3)
-        self.bench.run(drive + ["move", str(cx), str(cy)], min(30, self.remaining()))
+        self.drive(["move", str(cx), str(cy)], 30)
         time.sleep(0.3)
         t0 = time.time()
-        out, rc, dt = self.bench.run(drive + ["click", str(cx), str(cy), "--button", "3"], min(30, self.remaining()))
+        out, dt = self.drive(["click", str(cx), str(cy), "--button", "3"], 30)
         # The press happened while `drive click` ran: take the middle (an
         # uncertainty of half its run, a few tenths of a second).
         wall = (t0 + time.time()) / 2
@@ -492,7 +499,7 @@ class Runner:
         self.answers[len(self.sent) - 1] = out.strip()
         self.ui_wall[len(self.sent) - 1] = wall
         self.poll_marks()
-        self.say("%s (sim t~%s, %.1fs wall, rc=%d) -> %s" % (cmd, self.t_now(), dt, rc, out.strip().replace("\n", " | ")))
+        self.say("%s (sim t~%s, %.1fs wall) -> %s" % (cmd, self.t_now(), dt, out.strip().replace("\n", " | ")))
 
     def find_files(self):
         sd = os.path.expanduser("~/.cache/a2test/sessions/%s/session.json" % self.sid)
@@ -570,12 +577,16 @@ class Runner:
     def go(self, scene_ini):
         p, out = self.p, self.out
         os.makedirs(os.path.join(out, "frames"), exist_ok=True)
-        existing = self.bench.run(["session", "list"], 60)[0]
+        existing, rc, _ = self.bench.run(["session", "list"], 60)
+        if rc:
+            raise PairError("cannot list sessions before start (rc=%d): %s" % (rc, existing[-500:]))
         self.say("session list before start:\n" + existing.strip())
         try:
             o, rc, _ = self.bench.run(start_argv(p), min(900, self.remaining()))
             self.log.write(o + "\n")
             m = re.search(r"^session (\S+)", o, re.M)
+            if rc:
+                raise PairError("session start failed (rc=%d): %s" % (rc, o[-500:]))
             if not m:
                 raise PairError("session start gave no session id (rc=%d): %s" % (rc, o[-500:]))
         except BaseException:
@@ -613,9 +624,9 @@ class Runner:
             except OSError:
                 pass
         self.marks_path = os.path.join(self.exe, "Scene.marks")
-        o, rc, _ = self.bench.run(launch_argv(p, self.sid), min(180, self.remaining()))
-        self.say("launch %s rc=%d: %s" % (p.launch, rc, o.strip()[-300:]))
         try:
+            o, _ = self.drive(["launch"] + p.launch, 180)
+            self.say("launch %s: %s" % (p.launch, o.strip()[-300:]))
             self.wait_ready()
             r0 = ready_t(self.marks)
             self.say("ready at sim t=%s" % r0)
@@ -642,19 +653,20 @@ class Runner:
     def frame(self, i, at):
         self.scene("pause")
         pause_idx = len(self.sent) - 1
-        o, rc, dt = self.bench.run(["drive", "--session", self.sid, "shot", "pair-f%d" % i], min(90, self.remaining()))
-        self.say("shot pair-f%d rc=%d -> %s" % (i, rc, o.strip().replace("\n", " | ")))
-        png = None
-        for line in reversed(o.strip().splitlines()):
-            if line.strip().endswith(".png") and os.path.exists(line.strip()):
-                png = line.strip()
+        o, _ = self.drive(["shot", "pair-f%d" % i], 90)
+        self.say("shot pair-f%d -> %s" % (i, o.strip().replace("\n", " | ")))
+        for line in reversed(o.splitlines()):
+            png = line.strip()
+            if not png.endswith(".png"):
+                continue
+            # a2test runs in the Refit checkout, not necessarily in our cwd.
+            png = os.path.join(self.refit, png)
+            if os.path.isfile(png) and os.path.getsize(png):
                 break
-        file = None
-        if png:
-            file = "frames/f%d.png" % i
-            shutil.copyfile(png, os.path.join(self.out, file))
         else:
-            self.notes.append("frame %d: no PNG path in shot output" % i)
+            raise PairError("frame %d at t=%g: shot returned no nonempty PNG: %s" % (i, at, o[-500:]))
+        file = "frames/f%d.png" % i
+        shutil.copyfile(png, os.path.join(self.out, file))
         self.scene("objects")
         objs = "objects-f%d.jsonl" % i
         if not self.copy("Scene.objects.jsonl", os.path.join(self.out, objs)):
@@ -766,7 +778,8 @@ def main(argv=None):
     ap.add_argument("--lock-wait", type=float, default=540.0, help="seconds to wait for the bench lock (then exit 75, BENCH-BUSY)")
     a = ap.parse_args(argv)
     try:
-        p = load_pair(open(a.pair, encoding="utf-8").read(), a.game)
+        with open(a.pair, encoding="utf-8") as f:
+            p = load_pair(f.read(), a.game)
         co = checkout_containing(a.out)
         if co:
             raise PairError("--out %s is inside the git checkout %s; frames of stock art must stay out of the repository" % (a.out, co))
