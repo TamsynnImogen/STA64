@@ -137,10 +137,17 @@ impl StarSizing {
 /// The starfield layers' key prefixes, in the engine's order (background, medium, close).
 pub const STAR_PREFIXES: [&str; 3] = ["bstar", "mstar", "cstar"];
 
-/// How many indices each prefix may use when `ART_CFG.h` does not say
-/// (`cfgSTARFIELD_NUM_<B|M|C>STAR`). Interim: the engine's built-in fallback was not
-/// measured; this is the value the A2-family configs set.
-const STAR_INDEX_LIMIT_FALLBACK: i64 = 20;
+/// How many indices a prefix may use when `ART_CFG.h` sets no `cfgSTARFIELD_NUM_<B|M|C>STAR`
+/// for any layer (STA64's own value, not measured: the engine's built-in fallback is not read).
+/// A layer without the entry takes the largest limit the file gives another layer first.
+const STAR_INDEX_LIMIT_FALLBACK: i64 = 32;
+
+/// The index limit of each layer, in [`STAR_PREFIXES`] order (see [`STAR_INDEX_LIMIT_FALLBACK`]).
+fn star_index_limits(cfg: Option<&sta_assets::cfg_h::CfgH>) -> [i64; 3] {
+    let own = STAR_PREFIXES.map(|p| cfg.and_then(|c| c.i64(&format!("cfgSTARFIELD_NUM_{}", p.to_ascii_uppercase()))));
+    let other = own.iter().flatten().copied().max().unwrap_or(STAR_INDEX_LIMIT_FALLBACK);
+    own.map(|l| l.unwrap_or(other))
+}
 
 /// The `ART_CFG.h` count keys of the Armada I layers, in [`STAR_PREFIXES`] order (the detail
 /// level 2 row, as [`StarSizing::from_cfg`] reads).
@@ -180,10 +187,7 @@ pub fn star_entries(
     }
     let odf = odf?;
     let mut entries = Vec::new();
-    for p in STAR_PREFIXES {
-        let limit = cfg
-            .and_then(|c| c.i64(&format!("cfgSTARFIELD_NUM_{}", p.to_ascii_uppercase())))
-            .unwrap_or(STAR_INDEX_LIMIT_FALLBACK);
+    for (p, limit) in STAR_PREFIXES.into_iter().zip(star_index_limits(cfg)) {
         for i in 0..limit.max(0) {
             let key = format!("{p}.{i}");
             let Some(n) = odf.i64(&key).filter(|n| *n > 0) else { continue };
@@ -204,18 +208,19 @@ pub const STAR_DETAIL_LEVEL: u8 = 2;
 /// Rule (read from the executable, static): each layer has its own `MAX_DISTANCE`,
 /// `DISTANCE_VARIATION`, `MAX_SIZE` and `SIZE_VARIATION` in the detail row; a star stands in the
 /// shell `[distance - variation, distance]` and is `size - rand * variation` across times its scale.
+///
+/// An entry the row lacks (a mod's `ART_CFG.h` without it) is taken from the same layer's entry
+/// in the nearest other detail row the file has, else from [`OWN_STAR_SIZING`].
 pub fn layer_sizings(cfg: Option<&sta_assets::cfg_h::CfgH>, level: u8) -> [StarSizing; 3] {
-    // Used only where `ART_CFG.h` has no row (a mod without one): the layers' usual spread.
-    const FALLBACK: [StarSizing; 3] = [
-        StarSizing { size: 75.0, size_variation: 35.0, distance: 20000.0, distance_variation: 10000.0 },
-        StarSizing { size: 400.0, size_variation: 60.0, distance: 20000.0, distance_variation: 6000.0 },
-        StarSizing { size: 1000.0, size_variation: 80.0, distance: 20000.0, distance_variation: 6000.0 },
-    ];
     let names = ["BACKGROUND", "MEDIUM", "CLOSE"];
     std::array::from_fn(|i| {
-        let d = FALLBACK[i];
+        let d = OWN_STAR_SIZING;
         let Some(c) = cfg else { return d };
-        let f = |k: &str, v: f32| c.f32(&format!("DETAIL_{level}_STARFIELD_{}_STAR_{k}", names[i])).unwrap_or(v);
+        let f = |k: &str, v: f32| {
+            let mut levels: Vec<u8> = (0..=STAR_DETAIL_ROWS).collect();
+            levels.sort_by_key(|l| (l.abs_diff(level), *l));
+            levels.into_iter().find_map(|l| c.f32(&format!("DETAIL_{l}_STARFIELD_{}_STAR_{k}", names[i]))).unwrap_or(v)
+        };
         StarSizing {
             size: f("MAX_SIZE", d.size),
             size_variation: f("SIZE_VARIATION", d.size_variation),
@@ -224,6 +229,13 @@ pub fn layer_sizings(cfg: Option<&sta_assets::cfg_h::CfgH>, level: u8) -> [StarS
         }
     })
 }
+
+/// The highest detail row [`layer_sizings`] looks in for an entry its own row lacks.
+const STAR_DETAIL_ROWS: u8 = 4;
+
+/// Star size and shell for a layer entry no detail row of `ART_CFG.h` gives: STA64's own round
+/// values (not measured, not the engine's), a thick shell well beyond a usual map.
+pub const OWN_STAR_SIZING: StarSizing = StarSizing { size: 100.0, size_variation: 50.0, distance: 15000.0, distance_variation: 5000.0 };
 
 /// The per-detail-level bound on the number of stars of an Armada II family starfield ODF.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -674,9 +686,9 @@ mod tests {
     fn counts_follow_the_detail_row_rule_with_rounding_per_entry() {
         let rule = |min, max, scale| StarCountRule { min, max, scale };
         // Total below MIN: all stay (MIN is capped by the total).
-        assert_eq!(rule(50.0, 105.0, 0.2).apply(&[20, 10]), [20, 10]);
+        assert_eq!(rule(30.0, 90.0, 0.3).apply(&[20, 10]), [20, 10]);
         // Scaled between MIN and MAX: 600 * 0.5 = 300.
-        assert_eq!(rule(105.0, 410.0, 0.5).apply(&[500, 100]), [250, 50]);
+        assert_eq!(rule(120.0, 480.0, 0.5).apply(&[500, 100]), [250, 50]);
         // Scale below MIN: MIN wins.
         assert_eq!(rule(100.0, 400.0, 0.1).apply(&[500, 100]), [83, 17]);
         // Above MAX: MAX wins.
@@ -726,6 +738,33 @@ mod tests {
         assert_ne!(l[0], l[1]);
         assert_ne!(l[1], l[2]);
         assert_eq!(layer_sizings(None, 2)[2].size, layer_sizings(None, 0)[2].size);
+    }
+
+    /// An entry the row lacks comes from the same layer's nearest other row, else STA64's own values.
+    #[test]
+    fn a_missing_row_entry_comes_from_the_nearest_row_else_our_own() {
+        let cfg = sta_assets::cfg_h::CfgH::parse(
+            "float DETAIL_0_STARFIELD_MEDIUM_STAR_MAX_SIZE = 11.0;
+float DETAIL_3_STARFIELD_MEDIUM_STAR_MAX_SIZE = 33.0;
+             float DETAIL_4_STARFIELD_CLOSE_STAR_MAX_DISTANCE = 4444.0;
+",
+        );
+        let l = layer_sizings(Some(&cfg), 2);
+        assert_eq!(l[1].size, 33.0, "row 3 is nearer row 2 than row 0");
+        assert_eq!(l[2].distance, 4444.0);
+        assert_eq!(l[0], OWN_STAR_SIZING);
+        assert_eq!(l[1].size_variation, OWN_STAR_SIZING.size_variation);
+        assert_eq!(layer_sizings(None, 2), [OWN_STAR_SIZING; 3]);
+    }
+
+    /// A layer without its index limit takes another layer's; none at all: STA64's own limit.
+    #[test]
+    fn a_missing_index_limit_comes_from_another_layer_else_our_own() {
+        let cfg = sta_assets::cfg_h::CfgH::parse("int cfgSTARFIELD_NUM_MSTAR = 7;
+int cfgSTARFIELD_NUM_CSTAR = 3;
+");
+        assert_eq!(star_index_limits(Some(&cfg)), [7, 7, 3]);
+        assert_eq!(star_index_limits(None), [STAR_INDEX_LIMIT_FALLBACK; 3]);
     }
 
     /// Stars stand in their layer's shell, each layer's own, about the shell's centre.
@@ -800,7 +839,7 @@ mod tests {
         sta_odf::resolve("sky.odf", &mut |_| Some(text.to_owned())).unwrap()
     }
 
-    const ODF_WITH_STRAYS: &str = "classLabel = \"starfield\"\nbstar.0 = 5\nbstar.25 = 9\nfoo.1 = 3\nbstar.x = 4\n\
+    const ODF_WITH_STRAYS: &str = "classLabel = \"starfield\"\nbstar.0 = 5\nbstar.40 = 9\nfoo.1 = 3\nbstar.x = 4\n\
         mstar.2 = 3\nmstar.2.scale = 0.5\ncstar.1 = 0\nnumber = 7\n";
 
     /// Armada II family: only `bstar|mstar|cstar.<N>` below the index limit are star entries.
@@ -811,9 +850,9 @@ mod tests {
             let entries = star_entries(profile, Some(&odf), None).unwrap();
             assert_eq!(entries, [("bstar.0".to_owned(), 5, 1.0), ("mstar.2".to_owned(), 3, 0.5)], "{profile:?}");
         }
-        let cfg = sta_assets::cfg_h::CfgH::parse("int cfgSTARFIELD_NUM_BSTAR = 30;\nint cfgSTARFIELD_NUM_MSTAR = 2;\n");
+        let cfg = sta_assets::cfg_h::CfgH::parse("int cfgSTARFIELD_NUM_BSTAR = 45;\nint cfgSTARFIELD_NUM_MSTAR = 2;\n");
         let entries = star_entries(sta_content::Profile::Sta2Classic, Some(&odf), Some(&cfg)).unwrap();
-        assert_eq!(entries, [("bstar.0".to_owned(), 5, 1.0), ("bstar.25".to_owned(), 9, 1.0)], "the limit comes from ART_CFG.h");
+        assert_eq!(entries, [("bstar.0".to_owned(), 5, 1.0), ("bstar.40".to_owned(), 9, 1.0)], "the limit comes from ART_CFG.h");
         assert_eq!(star_entries(sta_content::Profile::Sta2Classic, None, None), None);
     }
 
