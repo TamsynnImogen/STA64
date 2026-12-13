@@ -4,3 +4,9 @@ key = "atmosphereTint"
 engine = "A2"
 kind = "rgb"
 purpose = "Tint applied to planet atmosphere for this faction"
+
+[support]
+status = "partial"
+note = "Armada II family, Stock look: the tint of the race the planet's cities are drawn for is blended with white by the drawn population's share of the class's cap and lights the cloud shell, so it eases in as a colony grows and fades out before a new owner's tint comes in; a planet never owned stays white. The engine sets the tint into the shell's ambient and diffuse material colours, each at a fixed share; the Stock look multiplies the shell's light by the tint instead and does not model those shares, tinted or not (interim). Armada I never reads it."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

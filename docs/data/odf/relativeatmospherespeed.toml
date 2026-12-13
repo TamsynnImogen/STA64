@@ -4,3 +4,9 @@ key = "relativeAtmosphereSpeed"
 engine = "A2"
 kind = "float"
 purpose = "Spin speed of the atmosphere layer relative to the ground texture"
+
+[support]
+status = "partial"
+note = "Armada II family, Stock look: for a planet with ground and clouds the clouds turn on relative to the ground, in the ground's own sense, by this factor (spread a little per planet) times the ground's angle, so they run ahead of it; absent: the engine's own factor. A planet that does not turn has still clouds. The Refit look keeps its own cloud drift. Armada I never reads it."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

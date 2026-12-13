@@ -29,6 +29,7 @@ struct PlanetParams {
     surf_cloud: vec4<f32>,    // rgb: the clouds' colour; a: their opacity
     surf_drift: vec4<f32>,    // cos, sin of the drift; the shadow's strength; its reach
     surf_misc: vec4<f32>,     // x: the relief's strength; y: 1 with clouds
+    tint_shift: vec4<f32>,    // Stock: the cloud shell's light times (1 + rgb), the race tint less white
     rot0: vec4<f32>,          // the body's rotation: columns taking its own frame to the world (all zero: none)
     rot1: vec4<f32>,
     rot2: vec4<f32>,
@@ -361,7 +362,7 @@ fn stock(i: FragIn) -> vec4<f32> {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
     let n = normalize(i.world_position.xyz - p.centre.xyz);
-    let l = stock_light(n);
+    let l = stock_light(n) * (vec3<f32>(1.0) + p.tint_shift.rgb);
     let t = textureSample(tex, tex_sampler, i.uv);
     let shown = pow(max(t.rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)) * l;
     // shine.w is 1 in sight; a planet out of sight is dimmed by it (#1146).

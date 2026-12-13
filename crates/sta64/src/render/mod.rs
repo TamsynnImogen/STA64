@@ -28,6 +28,7 @@ pub mod nebula_lowres;
 pub mod overlays;
 pub mod particles;
 pub mod planet;
+pub mod planet_rules;
 pub mod post;
 pub mod profile;
 pub mod quality;

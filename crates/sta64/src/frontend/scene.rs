@@ -1330,10 +1330,10 @@ fn spawn_visuals(
         let body = commands
             .spawn((SceneEntity, PlanetBody, Transform::from_translation(to_bevy(p.at.to_array())).with_rotation(planet_rotation(&p, 0.0)), Visibility::default()))
             .id();
-        let (ground, atmo) = planet_textures(&p, vfs.as_deref());
+        let keys = planet_keys(&p, vfs.as_deref());
         let empty = sta_vfs::Vfs::default();
         let mut loader = Loader { vfs: vfs.as_deref().map_or(&empty, |m| &m.0), cache: &mut cache, images: &mut images, formats };
-        let missing = crate::render::planet::spawn(&mut commands, &mut meshes, &mut planets, &mut loader, &ground, &atmo, p.radius, body);
+        let missing = crate::render::planet::spawn(&mut commands, &mut meshes, &mut planets, &mut loader, &keys, p.radius, None, body);
         if !missing.is_empty() {
             debug!("menu scene: planet textures not found: {}", missing.join(", "));
         }
@@ -1348,22 +1348,14 @@ fn spawn_visuals(
     }
 }
 
-/// The ground and cloud textures of the planet's class: its ODF from the install when
-/// there is one, else stock's atmosphere alone (as Refit does when the ODF names none).
-fn planet_textures(p: &PlanetDef, vfs: Option<&Mounted>) -> (String, String) {
-    let mut ground = String::new();
-    let mut atmo = String::from("PA_ECFR0");
-    if let Some(v) = vfs.filter(|_| !p.class.is_empty()) {
-        let mut legacy = sta_content::legacy::Legacy::default();
-        let db = legacy.db(&v.0, [p.class.as_str()]);
-        if let Some(odf) = db.key(&p.class).and_then(|k| db.unit(k)).map(|d| d.raw.clone()) {
-            ground = odf.str("groundTextureName").unwrap_or("").to_owned();
-            if let Some(a) = odf.str("atmosphereTextureName").filter(|a| !a.is_empty()) {
-                atmo = a.to_owned();
-            }
-        }
-    }
-    (ground, atmo)
+/// The keys of the planet's class: its ODF from the install when there is one, else the engine's cloud texture alone
+/// (as Refit does when the ODF names none).
+fn planet_keys(p: &PlanetDef, vfs: Option<&Mounted>) -> crate::render::planet_rules::PlanetKeys {
+    use crate::render::planet_rules::PlanetKeys;
+    let Some(v) = vfs.filter(|_| !p.class.is_empty()) else { return PlanetKeys::clouds_only() };
+    let mut legacy = sta_content::legacy::Legacy::default();
+    let db = legacy.db(&v.0, [p.class.as_str()]);
+    db.key(&p.class).and_then(|k| db.unit(k)).map_or_else(PlanetKeys::clouds_only, |d| PlanetKeys::from_odf(&d.raw))
 }
 
 /// The planet's pole along its axis, and the ground turned about it by `turn` radians.

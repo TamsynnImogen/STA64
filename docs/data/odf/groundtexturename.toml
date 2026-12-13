@@ -7,3 +7,4 @@ purpose = "Texture name (no extension) for the ground layer"
 
 [support]
 status = "yes"
+note = "Absent or empty: the engine's own default ground texture, read from the install at run time. Not drawn where groundDistance gives no ground."

@@ -4,3 +4,9 @@ key = "turbulence"
 engine = "A2"
 kind = "bool"
 purpose = "Warps the atmosphere texture to look turbulent"
+
+[support]
+status = "partial"
+note = "Armada II family, Stock look: the cloud shell's texture coordinates wobble on game time while the planet is in view when the value is above zero; its size changes nothing (absent: on). Each texture coordinate moves by a small sine of its own mix of the vertex's polar angle, its longitude and the game time; the polar caps keep theirs. The Refit look keeps its own cloud drift. Armada I never reads it."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
