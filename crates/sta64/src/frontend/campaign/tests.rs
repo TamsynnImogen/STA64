@@ -1288,6 +1288,15 @@ fn roots_campaign_cards_are_clear_whole_picture_click_areas_with_the_name_centre
         *app.world_mut().get_mut::<crate::ui::theme::WidgetState>(card0).unwrap() = crate::ui::theme::WidgetState::Hovered;
         settle(&mut app);
         assert!(!hover_text(&mut app).is_empty(), "{name}: hovering card 0 shows its name in the centre");
+        // Previous Menu and Load Game stay inside the 4:3 picture frame at every aspect ratio.
+        for slot in [Slot::SpBack, Slot::SpLoad] {
+            let e = app.world_mut().query::<(Entity, &Placed)>().iter(app.world()).find(|(_, p)| p.0 == slot).unwrap().0;
+            let r = node_rect(&app, e);
+            assert!(
+                r.min.x >= pic.min.x - 0.5 && r.max.x <= pic.max.x + 0.5 && r.min.y >= pic.min.y - 0.5 && r.max.y <= pic.max.y + 0.5,
+                "{name}: {slot:?} {r:?} leaves 4:3 picture {pic:?}"
+            );
+        }
         // The open card still opens its mission list.
         press(&mut app, CampaignAct::Card(1));
         assert_eq!(screen(&app), Screen::Missions, "{name}");

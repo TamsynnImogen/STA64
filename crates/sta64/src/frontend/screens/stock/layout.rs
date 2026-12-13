@@ -103,7 +103,7 @@ pub fn contain_fit(box_size: Vec2, aspect: f32) -> [f32; 4] {
     [(1.0 - w) / 2.0, (1.0 - h) / 2.0, w, h]
 }
 
-pub(in crate::frontend::screens) fn art_box(avail: Vec2) -> Vec2 {
+pub(crate) fn art_box(avail: Vec2) -> Vec2 {
     DESIGN * (avail / DESIGN).min_element()
 }
 
