@@ -472,7 +472,15 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         if crate::stock_special::is_repulsion_wave(&def) {
             let name = crate::stock_special::REPULSION_WAVE_EXPLOSION;
             let wave = match resolve_for_profile(name, profile, loader) {
-                Ok(odf) => Some(odf),
+                Ok(odf) => {
+                    let class = odf.class_label().unwrap_or_default().trim();
+                    if !class.eq_ignore_ascii_case("shockwavecannon") {
+                        warnings.push(Warning::new(format!("{name}.odf"), format!(
+                            "Repulsion wave for {s} expects class shockwavecannon, found {class:?}. Using the resolved wave keys."
+                        )));
+                    }
+                    Some(odf)
+                }
                 Err(error) => {
                     warnings.push(Warning::new(format!("{s}.odf"), format!("Repulsion wave explosion {name}.odf unavailable, using the class defaults: {error}")));
                     None
@@ -956,6 +964,31 @@ mod tests {
                 assert_eq!(special.duration, sta_core::seconds_to_ticks(hold), "{profile:?} {with_wave}");
                 assert_eq!(warnings.is_empty(), with_wave, "{profile:?}: {warnings:?}");
             }
+        }
+    }
+
+    #[test]
+    fn repulsion_wave_warns_for_missing_or_wrong_class_without_changing_the_rule() {
+        let file = format!("{}.odf", crate::stock_special::REPULSION_WAVE_EXPLOSION);
+        let load = |header: &str| {
+            let (db, warnings) = load_with(Profile::Sta2Classic, &Overrides::default(), &["pulse".into()], &mut |name, _| {
+                if name.eq_ignore_ascii_case(&file) {
+                    return Some(format!("{header}\nrepulsionForce=23\nwaveArc=48\ndisableTime=7\n"));
+                }
+                match name {
+                    "pulse.odf" => Some("classLabel=cannon\nspecial=1\nordName=cone\n".into()),
+                    "cone.odf" => Some("classLabel=repulsionwave\n".into()),
+                    _ => None,
+                }
+            }).unwrap();
+            (db.weapon(db.key("pulse").unwrap()).unwrap().a2_special.unwrap(), warnings)
+        };
+        let (expected, warnings) = load("classLabel=ShockWaveCannon");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        for header in ["", "classLabel=fireballexplode"] {
+            let (resolved, warnings) = load(header);
+            assert_eq!(resolved, expected);
+            assert!(warnings.iter().any(|w| w.file == file && w.message.contains("expects class shockwavecannon")), "{warnings:?}");
         }
     }
 

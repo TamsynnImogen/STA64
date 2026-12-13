@@ -278,7 +278,9 @@ color = 1.0 0.6 0.2
   the ones that count. The ordnance's own `repulsionForce` and `waveArc` are
   read by the original games and never used, so STA64 ignores them too. To
   change the wave, override that explosion ODF in your mod. Stations are not
-  pushed.
+  pushed. STA64 warns when the explosion has no class or a different class
+  and continues to read the resolved keys. If the explosion file is missing,
+  STA64 warns and uses class defaults. These fallbacks are interim.
 - **Nebula creator** (`nebcreator` ordnance, Armada II family). The cloud grows
   to `maxSize` over `growTime` seconds, holds for `stableTime` and shrinks over
   `shrinkTime`. The casting ship's engines are off while the cloud grows.
