@@ -147,6 +147,14 @@ impl Ctx<'_> {
     pub(super) fn armada_ii(&self) -> bool {
         self.data.content.profile() == sta_content::Profile::Sta2Classic
     }
+
+    pub(super) fn fleet_ops(&self) -> bool {
+        self.stock_look()
+            && matches!(
+                self.data.content.profile(),
+                sta_content::Profile::Fo3 | sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4
+            )
+    }
 }
 
 /// What a screen is drawn from.

@@ -23,6 +23,7 @@ pub mod layout;
 mod main_menu;
 mod graphics;
 pub(super) mod a2_options;
+pub(super) mod fo_options;
 pub(crate) mod controls;
 pub use graphics::{GraphicsInfo, GraphicsPart};
 mod screens;

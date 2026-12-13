@@ -63,11 +63,11 @@ pub enum GraphicsPart {
 type Box_<'a> = RelatedSpawnerCommands<'a, ChildOf>;
 
 fn caption(t: &Theme, text: &str) -> impl Bundle {
-    (sprite_text(text, t.small_size, t.text_dim), SpriteTextStyle::role(FontRole::Small).wrap_to_parent(), Node { width: Val::Percent(100.0), min_width: Val::Px(0.0), ..default() })
+    (sprite_text(text, t.small_size, t.text_dim), SpriteTextStyle::role(FontRole::Small).wrap_to_parent().with_scalable(t.scalable_text), Node { width: Val::Percent(100.0), min_width: Val::Px(0.0), ..default() })
 }
 
 pub(super) fn value(t: &Theme, text: &str) -> impl Bundle {
-    (sprite_text(text, t.small_size, t.text), SpriteTextStyle::role(FontRole::Small).wrap_to_parent(), Node { width: Val::Percent(100.0), min_width: Val::Px(0.0), ..default() })
+    (sprite_text(text, t.small_size, t.text), SpriteTextStyle::role(FontRole::Small).wrap_to_parent().with_scalable(t.scalable_text), Node { width: Val::Percent(100.0), min_width: Val::Px(0.0), ..default() })
 }
 
 fn column(gap: f32) -> Node {
