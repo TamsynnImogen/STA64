@@ -50,11 +50,26 @@ fn rows(app: &mut App) -> usize {
 }
 
 #[test]
-fn selected_identity_is_cosmetic_to_content_digest() {
+fn selected_identity_captions_are_cosmetic_but_the_draw_bound_is_not() {
+    let hash = |odf| identity_content(false, odf).hash();
+    let two = hash("possibleCraftNames = \"North\" \"South\"\n");
+    let one = hash("possibleCraftNames = \"North\"\n");
+    let none = hash("");
+
+    // The simulation draws a name index. The HUD only labels that row.
     assert_eq!(
-        identity_content(false, ODF).hash(),
-        identity_content(false, "").hash()
+        hash(ODF),
+        two,
+        "different captions with the same draw bound"
     );
+    assert_eq!(
+        hash("possibleCaptainNames = \"Ash\"\npossibleCraftRegistry = \"R-7\"\n"),
+        none,
+        "captain and registry text alone do not create a draw"
+    );
+    assert_ne!(two, one, "the number of eligible rows changed");
+    assert_ne!(one, none, "even one row consumes a draw");
+    assert_ne!(hash(ODF), none, "removing the list removes the draw");
 }
 
 fn assert_rect(app: &App, node: &Node, x: f32, y: f32, w: f32, h: f32) {
