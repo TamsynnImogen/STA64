@@ -548,7 +548,11 @@ sta-bench pair move --game a2 --refit-out <earlier>/refit --install ...   # reus
   `camera on` the object, the bench's pointer to the middle of the view
   (`UiCenter=X,Y` when the object is drawn elsewhere) and the right button; it
   has no `cmd` mark, so it lands at the sim time the marks' `epoch` lines put
-  the button press at. A simulation that stops advancing for 45 s of wall time
+  the button press at. A failed launch, scene command, pointer action or
+  requested screenshot stops the run. Check the session ID, command and
+  exit status in `driver.log` and the copied scene log before retrying.
+  A missing or empty screenshot is a failed sample. Keep results in a
+  separate output folder for each run. A simulation that stops advancing for 45 s of wall time
   (a mission map's briefing pauses it) fails the run.
 - **The STA64 side** runs the same text in-process on the install's content
   (`--install`, `--mod`, or `--fake` for tests), each command on the tick
