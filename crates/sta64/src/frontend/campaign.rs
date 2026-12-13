@@ -562,12 +562,14 @@ fn spawn(commands: &mut Commands, screen: Screen, ctx: &Ctx, camera: Option<Enti
     if let Some(c) = camera {
         root.insert(UiTargetCamera(c));
     }
-    let b = ctx.b;
+    let fo_modal = screen == Screen::Missions && ctx.modal && ctx.theme.scalable_text;
+    let b = if fo_modal { crate::frontend::screens::stock::layout::art_box(ctx.b) } else { ctx.b };
+    let fitted = Ctx { b, ..*ctx };
     root.with_children(|p| {
         p.spawn((StockBoxNode, Node { width: Val::Px(b.x), height: Val::Px(b.y), ..default() })).with_children(|p| match screen {
-            Screen::Missions => missions(p, ctx),
-            Screen::Briefing => briefing(p, ctx),
-            Screen::Debrief => debrief(p, ctx),
+            Screen::Missions => missions(p, &fitted),
+            Screen::Briefing => briefing(p, &fitted),
+            Screen::Debrief => debrief(p, &fitted),
             _ => {}
         });
     });
@@ -594,8 +596,17 @@ fn para(t: &Theme, text: impl Into<String>, size: f32, colour: Color) -> impl Bu
     (Node { margin: UiRect::bottom(Val::Px(t.gap)), ..default() }, children![sprite_text_styled(text, size, colour, SpriteTextStyle::role(font_role(t, size)).wrap_to_parent().with_scalable(t.scalable_text))])
 }
 
+fn mission_region(ctx: &Ctx, slot: CSlot) -> Rect {
+    let r = if ctx.modal && ctx.theme.scalable_text {
+        layout::fo_modal_region(slot).unwrap_or_else(|| slot_region(ctx.modal, slot))
+    } else {
+        slot_region(ctx.modal, slot)
+    };
+    r.px(ctx.b)
+}
+
 fn act_button(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str, act: CampaignAct, on: bool) {
-    let r = slot_region(ctx.modal, slot).px(ctx.b);
+    let r = mission_region(ctx, slot);
     let skin = match slot {
         CSlot::ListPlay => ShellButton::SmallLeft,
         CSlot::ListBack => ShellButton::SmallRight,
@@ -603,21 +614,27 @@ fn act_button(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str, act: CampaignAct
         CSlot::BriefStart | CSlot::DebNext => ShellButton::Right,
         _ => ShellButton::Center,
     };
+    let mut t = ctx.theme.clone();
+    if ctx.modal && t.scalable_text && matches!(slot, CSlot::ListPlay | CSlot::ListBack | CSlot::ListConvert | CSlot::ListReplace) {
+        t.button_h = r.height();
+        t.text_size = (r.height() * 0.56).clamp(11.0, t.text_size);
+    }
     if on {
-        put(p, slot, r, (kit_button(ctx.theme, text, r.width()), skin, act));
+        put(p, slot, r, (kit_button(&t, text, r.width()), skin, act));
     } else {
-        put(p, slot, r, (disabled_button(ctx.theme, text, r.width()), skin));
+        put(p, slot, r, (disabled_button(&t, text, r.width()), skin));
     }
 }
 
 fn title(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str) {
     let t = ctx.theme;
+    let r = mission_region(ctx, slot);
     if ctx.modal && t.scalable_text && slot == CSlot::ListTitle {
         // MissionSelectBG.bmp bakes "Select Mission" at the top of the modal; hide the
         // fallback title when mounted art is active so the two do not collide.
-        put(p, slot, slot_region(ctx.modal, slot).px(ctx.b), (kit_text(t, t.caps(text, t.caps_titles), t.title_size, t.title), crate::frontend::shell_art::ShellFallbackFrame));
+        put(p, slot, r, (kit_text(t, t.caps(text, t.caps_titles), t.title_size, t.title), crate::frontend::shell_art::ShellFallbackFrame));
     } else {
-        put(p, slot, slot_region(ctx.modal, slot).px(ctx.b), kit_text(t, t.caps(text, t.caps_titles), t.title_size, t.title));
+        put(p, slot, r, kit_text(t, t.caps(text, t.caps_titles), t.title_size, t.title));
     }
 }
 
@@ -629,16 +646,9 @@ fn current<'a>(ctx: &'a Ctx) -> Option<(&'a Campaign, &'a CampaignMission)> {
 fn missions(p: &mut Box_, ctx: &Ctx) {
     let t = ctx.theme;
     if ctx.modal && t.scalable_text {
-        // Opaque modal frame behind the mission list, painted with MissionSelectBG.bmp over
-        // the full-screen Single Player backdrop (no 3D scene showing through).
-        let frame_rect = crate::frontend::screens::stock::layout::Region {
-            x: 212.0,
-            y: 24.0,
-            w: 376.0,
-            h: 552.0,
-            grade: crate::frontend::screens::stock::layout::Grade::Arranged,
-        }
-        .px(ctx.b);
+        // Opaque modal frame behind the mission list, matching MissionSelectBG.bmp's native
+        // 345:668 aspect ratio on the 4:3 box so the panel and baked title never stretch.
+        let frame_rect = layout::FO_MISSION_PANEL.px(ctx.b);
         let fill = Color::srgb(0.01, 0.02, 0.04);
         p.spawn((
             crate::frontend::shell_art::MissionSelectBackdrop(fill),
@@ -682,7 +692,7 @@ fn missions(p: &mut Box_, ctx: &Ctx) {
         .collect();
     let refs: Vec<&str> = rows.iter().map(String::as_str).collect();
     let pick = cs.mission.min(c.missions.len().saturating_sub(1));
-    let r = slot_region(ctx.modal, CSlot::ListRows).px(ctx.b);
+    let r = mission_region(ctx, CSlot::ListRows);
     p.spawn((
         CPlaced(CSlot::ListRows),
         Node { position_type: PositionType::Absolute, left: Val::Px(r.min.x), top: Val::Px(r.min.y), width: Val::Px(r.width()), height: Val::Px(r.height()), flex_direction: FlexDirection::Column, overflow: Overflow::scroll_y(), ..default() },
@@ -690,7 +700,7 @@ fn missions(p: &mut Box_, ctx: &Ctx) {
     ));
     let state = cs.state(&c.id, pick);
     let picked = c.missions.get(pick);
-    block(p, CSlot::ListDetails, slot_region(ctx.modal, CSlot::ListDetails).px(ctx.b), |d| {
+    block(p, CSlot::ListDetails, mission_region(ctx, CSlot::ListDetails), |d| {
         let Some(m) = picked else { return };
         d.spawn(para(t, mission_name(m), t.heading_size, t.title));
         match &state {
@@ -744,7 +754,7 @@ fn conversion_controls(p: &mut Box_, ctx: &Ctx) {
     let (t, cs) = (ctx.theme, ctx.campaigns);
     let state = ctx.convert;
     if let Some((text, colour)) = state.and_then(|s| conversion_status(cs, s, t)) {
-        block(p, CSlot::ListStatus, slot_region(ctx.modal, CSlot::ListStatus).px(ctx.b), |d| {
+        block(p, CSlot::ListStatus, mission_region(ctx, CSlot::ListStatus), |d| {
             d.spawn(para(t, text, t.small_size, colour));
         });
     }

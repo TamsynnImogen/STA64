@@ -97,6 +97,24 @@ pub fn slot_region(modal: bool, slot: CSlot) -> Region {
     modal.then(|| modal_region(slot)).flatten().unwrap_or_else(|| region(slot))
 }
 
+/// Fleet Operations Select Mission modal regions on the 4:3 800x600 design screen, matching the
+/// native 345:668 aspect ratio of the Select Mission modal artwork (`268.6x520` centred).
+pub const FO_MISSION_PANEL: Region = a(265.7, 40.0, 268.6, 520.0);
+
+pub fn fo_modal_region(slot: CSlot) -> Option<Region> {
+    Some(match slot {
+        CSlot::ListTitle => a(278.0, 52.0, 244.0, 28.0),
+        CSlot::ListRows => a(278.0, 96.0, 244.0, 224.0),
+        CSlot::ListDetails => a(278.0, 326.0, 244.0, 88.0),
+        CSlot::ListStatus => a(278.0, 418.0, 244.0, 22.0),
+        CSlot::ListConvert => a(278.0, 444.0, 244.0, 26.0),
+        CSlot::ListReplace => a(278.0, 474.0, 244.0, 26.0),
+        CSlot::ListPlay => a(278.0, 524.0, 114.0, 24.0),
+        CSlot::ListBack => a(408.0, 524.0, 114.0, 24.0),
+        _ => return None,
+    })
+}
+
 /// What the mission list's confirm button does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Confirm {

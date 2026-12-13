@@ -246,15 +246,23 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     if picture {
         super::main_menu::picture_hover_label(p, pic, ctx.theme.scalable_text);
     }
+    let footer_rect = |slot: Slot| {
+        if picture || ctx.fleet_ops() {
+            let local = position(ctx, pic.size(), slot);
+            Rect::from_corners(pic.min + local.min, pic.min + local.max)
+        } else {
+            position(ctx, b, slot)
+        }
+    };
     if ctx.admirals_log {
-        let log = position(ctx, b, Slot::SpLog);
+        let log = footer_rect(Slot::SpLog);
         let theme = at_height(ctx.theme, if art_sized(ctx) { log.height() } else { ctx.theme.button_h });
         put(p, Slot::SpLog, log, (kit_button(&theme, &tr("Admiral’s Log"), log.width()), crate::ui::admirals_log::OpenLog::Last));
     }
-    let load = position(ctx, b, Slot::SpLoad);
+    let load = footer_rect(Slot::SpLoad);
     let load_theme = at_height(ctx.theme, if art_sized(ctx) { load.height() } else { ctx.theme.button_h });
     put(p, Slot::SpLoad, load, (kit_button(&load_theme, &cap(ctx, "load_game", "Load game"), load.width()), crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load)));
-    let back = position(ctx, b, Slot::SpBack);
+    let back = footer_rect(Slot::SpBack);
     let back_theme = at_height(ctx.theme, if art_sized(ctx) { back.height() } else { ctx.theme.button_h });
     put(p, Slot::SpBack, back, (kit_button(&back_theme, &cap(ctx, "previous_menu", "Previous menu"), back.width()), Act::Goto(Screen::Main)));
 }
