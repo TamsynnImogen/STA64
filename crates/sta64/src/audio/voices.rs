@@ -384,7 +384,27 @@ fn run_voices(
         // The first of the ordered units speaks; if it has nothing to say, nobody does.
         let Some(&id) = o.units.iter().find(|&&id| mine(id)) else { continue };
         let who = Speaker { station: def_of(id).is_some_and(is_facility), has_shipyard: has_shipyard() };
-        let Some(line) = topic_for_order(profile, o.kind, who) else { continue };
+        // A tender assisting a friendly ship is giving service. A yard is
+        // irrelevant to that acknowledgement. The sim still judges beam eligibility.
+        let assisting = matches!(o.kind, OrderKind::RepairAt(target)
+        if profile.is_armada2()
+            && target != id
+            && def_of(id).is_some_and(|d| d.class.0 == "repairship")
+            && view.unit(target).is_some_and(|u| {
+                sta_sim::context::is_friend(view, me, u.owner)
+                    && u.hull[0] > sta_sim::Fixed::ZERO
+                    && !u.flags.contains(sta_sim::view::UnitFlags::DYING)
+                    && db.unit(u.def).is_some_and(|d| {
+                        sta_sim::world::EntityKind::of_def(d) == sta_sim::world::EntityKind::Craft
+                    })
+            }));
+        let line = if assisting {
+            Line::Topic(VoiceTopic::RepairTargetShip)
+        } else if let Some(line) = topic_for_order(profile, o.kind, who) {
+            line
+        } else {
+            continue;
+        };
         let dist_sq = o.to.zip(view.unit(id).map(|u| u.pos)).map(|(to, at)| {
             let (a, b) = (to.to_f32(), at.to_f32());
             (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
@@ -473,7 +493,22 @@ mod tests {
         // A shared helper unit of another race, as Roots' start loadouts open with.
         let mut pod = UnitDef::new("pod", "starbase");
         pod.race = "borg".into();
-        ContentDb::builder().profile(profile).unit(cruiser).unit(warbird).unit(mute).unit(base).unit(pod).build().unwrap()
+        let mut tender = UnitDef::new("tender", "repairship");
+        tender
+            .sounds
+            .voice
+            .set(VoiceTopic::RepairTargetShip, Some("HelpShip".into()));
+        tender.movement = cruiser.movement;
+        ContentDb::builder()
+            .profile(profile)
+            .unit(tender)
+            .unit(cruiser)
+            .unit(warbird)
+            .unit(mute)
+            .unit(base)
+            .unit(pod)
+            .build()
+            .unwrap()
     }
 
     const WORLD: &str = r#"{ units: [
@@ -551,6 +586,35 @@ mod tests {
     }
 
     const ALL_PROFILES: [Profile; 6] = [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+    #[test]
+    fn only_a_tender_assisting_a_friendly_ship_uses_its_target_voice() {
+        // Scripted units default to zero hull. Keep one wreck for the negative case.
+        let world = WORLD
+            .replace("def: \"mute\"", "def: \"tender\"")
+            .replace("rails:", "hull: 84, hull_now: 63, rails:")
+            .replacen("hull_now: 63", "hull_now: 0", 1);
+        for profile in Profile::ALL {
+            for (speaker, target, assist) in [
+                (3, 2, true),
+                (3, 1, false),  // zero hull
+                (3, 3, false),  // self
+                (3, 4, false),  // station
+                (3, 9, false),  // hostile
+                (3, 42, false), // missing
+                (2, 3, false),  // ordinary ship
+            ] {
+                let mut r = rig_as(&world, profile);
+                r.order(&[speaker], OrderKind::RepairAt(EntityId(target)));
+                let expected = if assist && profile.is_armada2() {
+                    "HelpShip"
+                } else {
+                    CANNOT_REPAIR
+                };
+                assert_eq!(r.frame(), [expected], "{profile:?} {speaker} -> {target}");
+            }
+        }
+    }
 
     #[test]
     fn order_topics_per_profile() {
