@@ -1,4 +1,4 @@
-# PR #0: Stock Armada I in-game pause menu and Options layouts
+# PR #1929: Stock Armada I in-game pause menu and Options layouts
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
