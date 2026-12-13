@@ -24,8 +24,16 @@
 //! game time, so the pulse does not run faster on a faster screen (the original's rate on a given
 //! machine is not measured). The shader lights each pixel where the engine lit each vertex. At most
 //! [`MAX_LIGHTS`] nebula lights (the nearest to the camera) light the hulls at once; the original has no
-//! such limit. `K` is drawn from the map object's id, not from the engine's random sequence. The
-//! puffs' tumble itself is not drawn yet.
+//! such limit. `K` and the axis weights are drawn from the map object's id, not from the engine's random
+//! sequence.
+//!
+//! The puffs' tumble (read from the executable, static; same routine as the phase step): each step of `d`
+//! composes the nebula's rotation with the angles `d x a1`, `d x a2`, `d x a0` about the three axes, `a0..a2`
+//! being the nebula's three axis weights, one draw in [0, 1) each. Roots passes weight 0, so its nebulae
+//! do not turn (the phase and the pulse still run). STA64's choices (INTERIM): the engine's random starting
+//! orientation is not applied (the map's own orientation is the start); the angle-to-axis order is
+//! x, y, z as `a1`, `a2`, `a0` without a trace of the engine's handedness. Only the stock billboards turn:
+//! the Remaster look's gas volume is one field per class and keeps its own look.
 //!
 //! The Refit look keeps its own nebula light (a Bevy point light calibrated by Refit, `map/mod.rs`);
 //! under the Stock look that light is switched off and this one is used.
@@ -64,6 +72,21 @@ const MAX_CYCLES_PER_FRAME: i64 = 30;
 /// Nebula lights the hull shader takes at once (STA64's limit, INTERIM, see the module).
 pub const MAX_LIGHTS: usize = 8;
 
+/// A seed for a nebula's axis draws from its map object id (a finalising mix, so that consecutive ids give unrelated draws).
+pub fn mix_seed(id: u64) -> u64 {
+    let mut z = id.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// The billboard entity a nebula's tumble turns, and the rotation it starts from (the map's).
+#[derive(Component, Clone, Copy, Debug)]
+pub struct TumbleTarget {
+    pub entity: Entity,
+    pub base: Quat,
+}
+
 /// One nebula's light: its keys and its phase.
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct NebulaGlow {
@@ -80,6 +103,10 @@ pub struct NebulaGlow {
     pub radius: f32,
     /// The tumble phase (radians before the divisor).
     pub phase: f64,
+    /// The axis weights `a0..a2` (all 0: no tumble).
+    pub axes: Vec3,
+    /// The rotation the steps have composed so far (identity at the start).
+    pub tumble: Quat,
     /// The last game cycle seen, if any.
     cycle: Option<i64>,
 }
@@ -99,14 +126,29 @@ impl NebulaGlow {
             k: K_BASE + K_SPREAD * draw.clamp(0.0, 1.0),
             radius,
             phase: 0.0,
+            axes: Vec3::ZERO,
+            tumble: Quat::IDENTITY,
             cycle: None,
         }
     }
 
-    /// One game cycle in which the nebula was drawn: the tumble step.
+    /// This nebula's axis weights (`draws` each in [0, 1), ignored when `turns` is false: Roots).
+    pub fn with_axes(mut self, draws: [f32; 3], turns: bool) -> NebulaGlow {
+        self.axes = if turns { Vec3::from(draws.map(|d| d.clamp(0.0, 1.0))) } else { Vec3::ZERO };
+        self
+    }
+
+    /// One game cycle in which the nebula was drawn: the tumble step. The phase grows by `d` and the
+    /// rotation is composed with the angles `d x a1`, `d x a2`, `d x a0`.
     pub fn step(&mut self) {
         let s = (f64::from(self.divisor) * self.phase).sin().abs();
-        self.phase += f64::from(self.min_step) + f64::from(self.step_range) * f64::from(self.k) * s;
+        let d = f64::from(self.min_step) + f64::from(self.step_range) * f64::from(self.k) * s;
+        self.phase += d;
+        if self.axes != Vec3::ZERO {
+            let d = d as f32;
+            let turn = Quat::from_euler(EulerRot::XYZ, d * self.axes.y, d * self.axes.z, d * self.axes.x);
+            self.tumble = (self.tumble * turn).normalize();
+        }
     }
 
     /// The light's colour at the current phase.
@@ -183,6 +225,9 @@ pub fn new_buffer(buffers: &mut Assets<ShaderBuffer>, lights: &StockNebulaLights
     buffers.add(buffer)
 }
 
+/// A nebula light's parts: glow, place, the Refit look's light visibility, whether it has one, the tumble target.
+type Glow = (&'static mut NebulaGlow, &'static GlobalTransform, Option<&'static mut Visibility>, Has<PointLight>, Option<&'static TumbleTarget>);
+
 /// Each frame: step each nebula's phase, pick the lights in view, write them into the shared buffer
 /// when they changed, and switch the Refit look's own nebula light off under the Stock look.
 #[allow(clippy::too_many_arguments)]
@@ -191,7 +236,8 @@ pub(crate) fn update(
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
     camera: Query<(&Frustum, &GlobalTransform), crate::map::MainCamera>,
-    mut glows: Query<(&mut NebulaGlow, &GlobalTransform, Option<&mut Visibility>, Has<PointLight>)>,
+    mut glows: Query<Glow>,
+    mut boards: Query<&mut Transform, Without<NebulaGlow>>,
     mut current: ResMut<NebulaLights>,
     mut view: ResMut<crate::render::hulls::HullView>,
     buffers: Option<ResMut<Assets<ShaderBuffer>>>,
@@ -203,10 +249,18 @@ pub(crate) fn update(
     let in_view = |c: Vec3, r: f32| cam.is_none_or(|(f, _)| f.intersects_sphere(&Sphere { center: Vec3A::from(c), radius: r }, false));
     let eye = cam.map_or(Vec3::ZERO, |(_, t)| t.translation());
     let mut lit: Vec<(f32, Vec4, Vec4)> = Vec::new();
-    for (mut g, t, vis, refit_light) in &mut glows {
+    for (mut g, t, vis, refit_light, target) in &mut glows {
         let at = t.translation();
         let drawn = in_view(at, g.radius);
         g.advance(now, drawn);
+        if let Some(target) = target
+            && let Ok(mut board) = boards.get_mut(target.entity)
+        {
+            let want = target.base * g.tumble;
+            if board.rotation != want {
+                board.rotation = want;
+            }
+        }
         if stock && drawn && g.reach() > 0.0 && in_view(at, g.reach()) {
             lit.push((at.distance_squared(eye), at.extend(g.falloff_start), g.colour().extend(g.falloff_range)));
         }
@@ -312,6 +366,76 @@ mod tests {
     fn k_comes_from_its_draw() {
         assert_eq!(NebulaGlow::from_keys(|_| None, 0.0, 1.0).k, K_BASE);
         assert!((NebulaGlow::from_keys(|_| None, 0.5, 1.0).k - (K_BASE + 0.5 * K_SPREAD)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn each_step_composes_the_rotation_by_its_axis_weights() {
+        // Invented weights: only the first axis weight is set, so only the z angle (a0) turns.
+        let mut g = glow(&[("min_speed_change", 0.1), ("speed_change_range", 0.0)]).with_axes([1.0, 0.0, 0.0], true);
+        g.step();
+        g.step();
+        let want = Quat::from_rotation_z(0.2);
+        assert!(g.tumble.angle_between(want) < 1e-5, "{:?}", g.tumble);
+        // Weights scale the angle: half weight, half the turn.
+        let mut h = glow(&[("min_speed_change", 0.1), ("speed_change_range", 0.0)]).with_axes([0.0, 0.5, 0.0], true);
+        h.step();
+        assert!(h.tumble.angle_between(Quat::from_rotation_x(0.05)) < 1e-5);
+    }
+
+    #[test]
+    fn a_nebula_without_axis_weights_does_not_turn_but_its_phase_runs() {
+        // Roots: the weights are drawn and not used.
+        let mut g = glow(&[("min_speed_change", 0.1)]).with_axes([0.9, 0.4, 0.7], false);
+        assert_eq!(g.axes, Vec3::ZERO);
+        g.step();
+        g.step();
+        assert_eq!(g.tumble, Quat::IDENTITY);
+        assert!(g.phase > 0.19, "the pulse's phase still steps: {}", g.phase);
+    }
+
+    #[test]
+    fn axis_weights_follow_their_draws_and_are_the_same_for_the_same_draws() {
+        let a = glow(&[]).with_axes([0.25, 0.5, 0.75], true);
+        let b = glow(&[]).with_axes([0.25, 0.5, 0.75], true);
+        assert_eq!(a.axes, Vec3::new(0.25, 0.5, 0.75));
+        assert_eq!(a, b, "same draws, same nebula");
+        assert_ne!(glow(&[]).with_axes([0.1, 0.5, 0.75], true).axes, a.axes);
+    }
+
+    #[test]
+    fn neighbouring_ids_give_unrelated_seeds_and_the_same_id_the_same_seed() {
+        assert_eq!(mix_seed(7), mix_seed(7));
+        let (a, b, c) = (mix_seed(7), mix_seed(8), mix_seed(9));
+        // Not an arithmetic run (consecutive ids must not give weights a constant apart).
+        assert_ne!(b.wrapping_sub(a), c.wrapping_sub(b));
+        assert_ne!(a >> 40, b >> 40);
+    }
+
+    #[test]
+    fn the_tumble_holds_while_out_of_view() {
+        let mut g = glow(&[("min_speed_change", 0.1)]).with_axes([1.0, 1.0, 1.0], true);
+        g.advance(1.0, true);
+        g.advance(2.0, false);
+        assert_eq!((g.phase, g.tumble), (0.0, Quat::IDENTITY), "out of view: no step, no turn");
+        g.advance(3.0, true);
+        assert_ne!(g.tumble, Quat::IDENTITY);
+    }
+
+    #[test]
+    fn the_update_turns_the_billboards_from_the_map_rotation() {
+        let mut app = App::new();
+        app.init_resource::<crate::render::hulls::HullView>().init_resource::<NebulaLights>().add_systems(Update, update);
+        let base = Quat::from_rotation_y(0.3);
+        let board = app.world_mut().spawn(Transform::from_rotation(base)).id();
+        let mut g = glow(&[("min_speed_change", 0.1)]).with_axes([1.0, 0.0, 0.0], true);
+        g.advance(1.0, true);
+        g.advance(1.5, true);
+        let turned = g.tumble;
+        assert_ne!(turned, Quat::IDENTITY);
+        app.world_mut().spawn((g, GlobalTransform::default(), Visibility::default(), TumbleTarget { entity: board, base }));
+        app.update();
+        let r = app.world().get::<Transform>(board).unwrap().rotation;
+        assert!(r.angle_between(base * turned) < 1e-6);
     }
 
     #[test]

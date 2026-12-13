@@ -7,5 +7,5 @@ purpose = "Divisor of the nebula's tumble phase in the step and light pulse sine
 
 [support]
 status = "partial"
-note = "Nebula tumble phase step (absent: the engine's default); drives the Stock look's nebula light pulse. The puffs' tumble itself is not drawn yet."
+note = "Nebula tumble phase step (absent: the engine's default): turns the stock billboard puffs by the nebula's axis weights (none in Roots) and drives the Stock look's nebula light pulse. Interim: the phase steps at a fixed rate of game time; the engine's random starting orientation is not applied; the Remaster look's gas volume does not turn."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

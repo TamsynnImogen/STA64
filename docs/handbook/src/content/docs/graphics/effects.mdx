@@ -63,6 +63,12 @@ defaults. A hull material with lighting model 1 takes the light much weaker
 `min_speed_change`, `speed_change_period_divisor` and `speed_change_range` keys
 set how fast the pulse runs.
 
+The same three keys set how fast a nebula's cloud puffs tumble in the Stock
+look: each nebula turns about its own mix of axes (a fixed draw per nebula, so
+two nebulae of one class turn differently), only while it is in view. Roots
+does not tumble its nebulae; the pulse still runs there. The Remaster look's
+gas volume does not tumble.
+
 ```ini title="mymod_nebula.odf"
 red_glow = 0.2
 green_glow = 0.4
