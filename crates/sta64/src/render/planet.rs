@@ -185,6 +185,17 @@ pub(crate) fn add_surface_systems() -> impl bevy::ecs::schedule::IntoScheduleCon
     (crate::render::surfaces::poll, apply_surfaces.run_if(refit_scenery)).chain()
 }
 
+/// The cities and the cloud tint of colonised planets. Each system checks its resources itself, right before it runs
+/// (`distributive_run_if`): a condition on the pair is checked once, before the first, and a mission load can drop the
+/// sim link between the two (other systems' commands flushed at the chain's sync point), which panicked at mission start.
+fn colony_systems() -> impl bevy::ecs::schedule::IntoScheduleConfigs<bevy::ecs::system::ScheduleSystem, ()> {
+    (update_cities, tint_atmospheres)
+        .chain()
+        .distributive_run_if(resource_exists::<crate::sim_link::SimLink>)
+        .distributive_run_if(resource_exists::<crate::viewer::Mounted>)
+        .distributive_run_if(resource_exists::<crate::clock::AnimClock>)
+}
+
 pub struct PlanetPlugin;
 
 impl Plugin for PlanetPlugin {
@@ -194,15 +205,8 @@ impl Plugin for PlanetPlugin {
             .init_resource::<crate::render::surfaces::Surfaces>()
             .init_resource::<CityRaces>()
             .add_systems(Update, (add_surface_systems(), place_glows))
-            .add_systems(Update, (turn_clouds, wobble_clouds).run_if(resource_exists::<crate::clock::AnimClock>))
-            .add_systems(
-                Update,
-                (update_cities, tint_atmospheres)
-                    .chain()
-                    .run_if(resource_exists::<crate::sim_link::SimLink>)
-                    .run_if(resource_exists::<crate::viewer::Mounted>)
-                    .run_if(resource_exists::<crate::clock::AnimClock>),
-            )
+            .add_systems(Update, (turn_clouds, wobble_clouds).distributive_run_if(resource_exists::<crate::clock::AnimClock>))
+            .add_systems(Update, colony_systems())
             .add_systems(PostUpdate, update.after(TransformSystems::Propagate));
     }
 }
@@ -1567,6 +1571,33 @@ mod tests {
         ));
         app.update();
         app
+    }
+
+    /// Mission start: the map load drops the menu scene's sim link while a frame runs. Commands flushed between
+    /// the two colony systems must skip the second one, not panic on its missing `Res<SimLink>`.
+    #[test]
+    fn colony_systems_skip_a_sim_link_dropped_between_them() {
+        use super::*;
+        let mut app = App::new();
+        app.add_plugins(bevy::asset::AssetPlugin::default())
+            .init_asset::<Image>()
+            .init_asset::<Mesh>()
+            .init_asset::<PlanetMaterial>()
+            .init_resource::<crate::render::textures::TextureCache>()
+            .insert_resource(test_races())
+            .insert_resource(crate::viewer::Mounted(city_mount("dropped-link")))
+            .insert_resource(crate::clock::AnimClock::new(crate::clock::ClockMode::Wall, 1))
+            .insert_resource(crate::sim_link::SimLink::new(Box::new(Held(std::sync::Arc::new(fx(2500)))), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(0)))
+            .add_systems(Update, colony_systems())
+            .add_systems(
+                Update,
+                (|mut commands: Commands| commands.remove_resource::<crate::sim_link::SimLink>())
+                    .after(update_cities)
+                    .before(tint_atmospheres),
+            );
+        app.update();
+        assert!(app.world().get_resource::<crate::sim_link::SimLink>().is_none());
+        app.update();
     }
 
     fn feed(app: &mut App, view: sta_sim::WorldView) {
