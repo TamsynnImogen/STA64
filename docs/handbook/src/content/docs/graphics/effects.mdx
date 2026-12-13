@@ -10,6 +10,8 @@ sources:
   - crates/sta64/src/render/fx/mod.rs
   - crates/sta64/src/render/nebula.rs
   - crates/sta64/src/render/stock/nebula_light.rs
+  - crates/sta64/src/render/planet.rs
+  - crates/sta64/src/render/planet_rules.rs
   - crates/sta64/src/render/profile.rs
 adr:
   - "0004 D12"
@@ -32,6 +34,7 @@ slot (D12).
 | Beams, bolts and tractor-style cones of special weapons | `ordnance/ordnance.ini`, one section per weapon | [Recipes](../recipes/#ordnance-recipes) |
 | Nebula gas, its core, ring and lightning | `nebulae/<odf>.ini` | [Recipes](../recipes/#nebula-recipes) |
 | Planet ground, clouds, gas giant bands, rock | `surfaces/<texture>.ini` | [Recipes](../recipes/#surface-recipes) |
+| A planet's layers, cloud turn and wobble, race tint | the planet class ODF's `groundDistance`, `groundTextureName`, `atmosphereTextureName`, `relativeAtmosphereSpeed`, `turbulence`; the race ODF's `atmosphereTint` | [Planet bodies](#planet-bodies) |
 | A nebula's light on nearby ships | the nebula ODF's `red_glow`, `green_glow`, `blue_glow`, their `*_glow_range` pulse, `glow_falloff_start`, `glow_falloff_range` | [Nebula light](#nebula-light) |
 | Colour of a weapon with no recipe | the weapon ODF's `lightColor` (three numbers, 0 to 1 or 0 to 255) | [ODF files](../../rules/odf/) |
 | Effect textures | replace the texture file with the same name | [Textures](../textures/) |
@@ -73,6 +76,37 @@ glow_falloff_range = 30.0
 ```
 
 The Remaster look keeps its own, brighter light from the same colour keys.
+
+## Planet bodies
+
+A planet of the planet class is built from its ODF, not from its model (the
+model only gives the radius). Under the Stock look:
+
+- `groundDistance` decides which layers exist. Above zero the planet has
+  clouds at its radius and ground a little inside them (the value is the gap).
+  From -1 up to zero it has ground only, and the value moves the ground out of
+  the radius by that much. Below -1 it is a cloud shell alone, which suits a
+  gas giant: set `atmosphereTextureName` and leave the ground out.
+- `groundTextureName` left out gives the engine's default ground. The install
+  provides its texture files.
+- `relativeAtmosphereSpeed` sets how fast the clouds turn against the ground.
+  Each planet draws its own factor a little around the value.
+- `turbulence` above zero makes the cloud texture wobble; zero keeps it still.
+  The size of the value changes nothing.
+- A race's `atmosphereTint` colours the clouds of the planets it owns, the more
+  the fuller the planet is of its class's population cap.
+
+```ini title="mymod_planet.odf"
+groundTextureName = "MY_GROUND"
+atmosphereTextureName = "MY_CLOUDS"
+groundDistance = 4.0
+relativeAtmosphereSpeed = 0.5
+turbulence = 0
+```
+
+The Remaster look keeps its own cloud drift and recipe surfaces; it follows
+`groundDistance` for the layers only. Armada I's planets are model objects and
+none of these keys apply there.
 
 ## Reference
 

@@ -1191,7 +1191,7 @@ fn pause_spin(
     added: Query<Entity, Added<crate::render::fog_objects::OutOfSight>>,
     mut removed: RemovedComponents<crate::render::fog_objects::OutOfSight>,
     children: Query<&Children>,
-    spinning: Query<(), Or<(With<Spin>, With<crate::render::spin::Turn>)>>,
+    spinning: Query<(), Or<(With<Spin>, With<crate::render::spin::Turn>, With<crate::render::planet::CloudSpin>, With<crate::render::planet::CloudWobble>)>>,
 ) {
     for gate in &added {
         for d in children.iter_descendants(gate) {
@@ -1669,13 +1669,14 @@ fn rebuild(
                 .map(|(lo, hi)| (Vec3::from(hi) - Vec3::from(lo)).max_element() * 0.5)
                 .unwrap_or(PLANET_FALLBACK_RADIUS)
                 * scale;
-            let ground = odf.str("groundTextureName").unwrap_or("").to_owned();
-            let atmo = odf.str("atmosphereTextureName").filter(|a| !a.is_empty()).unwrap_or("PA_ECFR0").to_owned();
+            let keys = crate::render::planet_rules::PlanetKeys::from_odf(odf);
             let planet_tf = to_bevy(&Matrix34 { m: o.transform });
             let gate = sight_gate(&mut commands, root, &mut fog_regions, None, o, radius, gates_start_hidden);
             let entity = commands.spawn((planet_tf, Visibility::default(), ChildOf(gate))).id();
             // The body turns about its own vertical axis on game time (#1047, visual only).
-            if let Some(rate) = crate::render::spin::planet_turn(crate::render::spin::object_key(o.entity_id, [o.transform[9], o.transform[10], o.transform[11]]), odf.f32("rotationSpeed")) {
+            let planet_key = crate::render::spin::object_key(o.entity_id, [o.transform[9], o.transform[10], o.transform[11]]);
+            let ground_turn = crate::render::spin::planet_turn(planet_key, odf.f32("rotationSpeed"));
+            if let Some(rate) = ground_turn {
                 commands.entity(entity).insert(crate::render::spin::Turn { base: planet_tf.rotation, axis: Vec3::Y, rate });
             }
             // The sim's planet at this place gives the body its cities (RND-12); the ghost entity that stands for
@@ -1692,7 +1693,7 @@ fn rebuild(
                 images: &mut images,
                 formats,
             };
-            missing.extend(crate::render::planet::spawn(&mut commands, &mut meshes, &mut planet_materials, &mut loader, &ground, &atmo, radius, entity));
+            missing.extend(crate::render::planet::spawn(&mut commands, &mut meshes, &mut planet_materials, &mut loader, &keys, radius, ground_turn.map(|rate| crate::render::planet::GroundTurn { rate, key: planet_key }), entity));
             planets += 1;
             drawn += 1;
             continue;

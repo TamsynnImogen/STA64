@@ -4,3 +4,9 @@ key = "groundDistance"
 engine = "A2"
 kind = "float"
 purpose = "Gap between ground and atmosphere layers; 0 hides atmosphere, below -1 hides ground"
+
+[support]
+status = "yes"
+note = "Armada II family, Stock look and Refit: above zero the cloud shell sits at the planet's bounding radius and the ground that far inside it; from -1 up to zero there is no shell and the ground sits at the radius pushed out by the value; below -1 only the shell is drawn. Absent: the engine's own distance. Armada I's planets are model objects and never read it."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

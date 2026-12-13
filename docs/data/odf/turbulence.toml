@@ -4,3 +4,9 @@ key = "turbulence"
 engine = "A2"
 kind = "bool"
 purpose = "Warps the atmosphere texture to look turbulent"
+
+[support]
+status = "partial"
+note = "Armada II family, Stock look: the cloud shell's texture coordinates wobble on game time while the planet is in view when the value is above zero; its size changes nothing (absent: on). The wobble's per-vertex arrangement is STA64's reading of the engine's frequencies and rates. The Refit look keeps its own cloud drift. Armada I never reads it."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

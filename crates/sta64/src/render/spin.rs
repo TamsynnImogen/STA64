@@ -68,7 +68,7 @@ pub fn object_key(id: i32, at: [f32; 3]) -> u64 {
 }
 
 /// A draw in [-1, 1] for `key` and `salt`.
-fn draw(key: u64, salt: u64) -> f32 {
+pub(crate) fn draw(key: u64, salt: u64) -> f32 {
     let bits = crate::clock::splitmix64(key ^ salt.wrapping_mul(0xd6e8_feb8_6659_fd93)) >> 40;
     bits as f32 / (1u64 << 23) as f32 - 1.0
 }
@@ -115,12 +115,17 @@ pub fn game_seconds(tick: u64, alpha: f32) -> f64 {
     (tick as f64 + alpha.clamp(0.0, 1.0) as f64) / TICK_HZ as f64
 }
 
-/// Turn every [`Turn`] to the match's game time. Without a sim (a viewer) the animation clock's own tick stands in.
-pub fn turn(clock: Res<AnimClock>, link: Option<Res<SimLink>>, mut q: Query<(&Turn, &mut Transform), Without<SpinPaused>>) {
-    let now = match link {
+/// The match's game time in seconds: the sim's tick plus the interpolation, or the animation clock without a sim.
+pub fn game_now(clock: &AnimClock, link: Option<&SimLink>) -> f64 {
+    match link {
         Some(l) => game_seconds(l.curr().tick, clock.alpha()),
         None => clock.now(),
-    };
+    }
+}
+
+/// Turn every [`Turn`] to the match's game time. Without a sim (a viewer) the animation clock's own tick stands in.
+pub fn turn(clock: Res<AnimClock>, link: Option<Res<SimLink>>, mut q: Query<(&Turn, &mut Transform), Without<SpinPaused>>) {
+    let now = game_now(&clock, link.as_deref());
     for (t, mut tf) in &mut q {
         let want = t.at(now);
         if tf.rotation != want {

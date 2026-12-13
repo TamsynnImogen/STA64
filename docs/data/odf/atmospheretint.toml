@@ -4,3 +4,9 @@ key = "atmosphereTint"
 engine = "A2"
 kind = "rgb"
 purpose = "Tint applied to planet atmosphere for this faction"
+
+[support]
+status = "partial"
+note = "Armada II family, Stock look: the owner race's tint is blended with white by the planet's population share of its class's cap and lights the cloud shell. Interim: the engine's fixed factors on the shell's material colours are not applied (their role is not established). Armada I never reads it."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

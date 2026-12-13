@@ -15,9 +15,11 @@
 //! 4% of the radius above the ground, x2 brighter looking toward the sun.
 
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
+use crate::render::planet_rules::{self, PlanetKeys};
 use crate::render::space;
 use crate::render::textures::Loader;
 use bevy::asset::{embedded_asset, AssetPath};
+use bevy::mesh::VertexAttributeValues;
 use bevy::prelude::*;
 use bevy::render::render_resource::{AsBindGroup, ShaderType};
 use bevy::shader::ShaderRef;
@@ -69,6 +71,8 @@ pub struct PlanetParams {
     pub surf_cloud: Vec4,
     pub surf_drift: Vec4,
     pub surf_misc: Vec4,
+    /// Stock: the cloud shell's light is times (1 + rgb): the race's atmosphere tint blended in less white (zero: none).
+    pub tint_shift: Vec4,
     /// The body's rotation, as the columns of the matrix that takes its own frame to the world (xyz; w unused). All
     /// zero (a body no `update` has reached) means no rotation: the shader checks.
     pub rot0: Vec4,
@@ -190,9 +194,10 @@ impl Plugin for PlanetPlugin {
             .init_resource::<crate::render::surfaces::Surfaces>()
             .init_resource::<CityRaces>()
             .add_systems(Update, (add_surface_systems(), place_glows))
+            .add_systems(Update, (turn_clouds, wobble_clouds).run_if(resource_exists::<crate::clock::AnimClock>))
             .add_systems(
                 Update,
-                update_cities
+                (update_cities, tint_atmospheres)
                     .run_if(resource_exists::<crate::sim_link::SimLink>)
                     .run_if(resource_exists::<crate::viewer::Mounted>)
                     .run_if(resource_exists::<crate::clock::AnimClock>),
@@ -234,18 +239,51 @@ fn base_params() -> PlanetParams {
     }
 }
 
-/// Spawn a planet body under `parent`. Returns the texture names that were not found.
+/// How a planet's ground turns, for its clouds to turn against it (Stock look; see [`CloudSpin`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GroundTurn {
+    /// The ground's signed rate in rad/s (`spin::planet_turn`).
+    pub rate: f32,
+    /// The planet's stable key, for the draw that spreads its cloud factor.
+    pub key: u64,
+}
+
+/// The cloud shell of a planet whose ground turns: under the Stock look it turns against the ground at a factor of
+/// the ground's angle (`relativeAtmosphereSpeed`, spread per planet), see `planet_rules::cloud_yaw`. The Refit look
+/// keeps its own cloud drift, so the shell stands still relative to the ground there.
+#[derive(Component, Debug, Clone, Copy, PartialEq)]
+pub struct CloudSpin {
+    pub factor: f32,
+    pub ground_rate: f32,
+}
+
+/// The cloud shell's texture coordinates as the mesh was built and each vertex's outward direction, which the Stock
+/// look's turbulence offsets each frame.
+#[derive(Component)]
+pub(crate) struct CloudWobble {
+    base: Vec<[f32; 2]>,
+    dirs: Vec<[f32; 3]>,
+    mesh: Handle<Mesh>,
+    /// The game time the mesh shows.
+    shown: Option<f32>,
+}
+
+/// Spawn a planet body of bounding radius `radius` under `parent`. Returns the texture names that were not found.
 #[allow(clippy::too_many_arguments)]
 pub fn spawn(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<PlanetMaterial>,
     loader: &mut Loader,
-    ground: &str,
-    atmosphere: &str,
+    keys: &PlanetKeys,
     radius: f32,
+    turn: Option<GroundTurn>,
     parent: Entity,
 ) -> Vec<String> {
+    let layers = keys.layers(radius);
+    let ground = if layers.ground.is_some() { keys.ground_texture.as_str() } else { "" };
+    let atmosphere = if layers.shell.is_some() { keys.atmosphere_texture.as_str() } else { "" };
+    let ground_r = layers.ground.unwrap_or(radius);
     let mut missing = Vec::new();
     let mut handles = Vec::new();
     let mut ground_mats = Vec::new();
@@ -283,7 +321,7 @@ pub fn spawn(
             handles.push(m.clone());
             ground_mats.push(m.clone());
             commands.spawn((
-                Mesh3d(meshes.add(space::sphere(2 * h, 2, 2, radius))),
+                Mesh3d(meshes.add(space::sphere(2 * h, 2, 2, ground_r))),
                 MeshMaterial3d(m),
                 Transform::IDENTITY,
                 ChildOf(parent),
@@ -296,7 +334,7 @@ pub fn spawn(
         if tex_missing {
             missing.push(atmosphere.to_owned());
         }
-        let shell_r = if ground.is_empty() { radius } else { radius * 1.01 };
+        let shell_r = layers.shell.unwrap_or(radius);
         let m = materials.add(PlanetMaterial {
             // mode.w: 1 when the shell's texture was not found (the Stock look then draws no shell).
             params: PlanetParams { mode: Vec4::new(1.0, 0.0, 1.0, if tex_missing { 1.0 } else { 0.0 }), ..params },
@@ -309,15 +347,29 @@ pub fn spawn(
         });
         handles.push(m.clone());
         shell_mat = Some(m.clone());
-        commands.spawn((
-            Mesh3d(meshes.add(space::sphere(0, 4, 4, shell_r))),
-            MeshMaterial3d(m),
-            Transform::IDENTITY,
-            ChildOf(parent),
-        ));
+        let mut shell_geometry = space::sphere(0, 4, 4, shell_r);
+        if planet_rules::wobble_on(keys.turbulence) {
+            // The wobble rewrites the coordinates each frame, so the mesh stays readable in the main world.
+            shell_geometry.asset_usage = bevy::asset::RenderAssetUsages::default();
+        }
+        let shell_mesh = meshes.add(shell_geometry);
+        let shell = commands.spawn((Mesh3d(shell_mesh.clone()), MeshMaterial3d(m), Transform::IDENTITY, ChildOf(parent))).id();
+        if !ground.is_empty()
+            && let Some(t) = turn
+        {
+            let factor = planet_rules::cloud_factor(keys.relative_atmosphere_speed, crate::render::spin::draw(t.key, 6));
+            commands.entity(shell).insert(CloudSpin { factor, ground_rate: t.rate });
+        }
+        if planet_rules::wobble_on(keys.turbulence)
+            && let Some(mesh) = meshes.get(&shell_mesh)
+            && let Some(VertexAttributeValues::Float32x2(base)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0).cloned()
+            && let Some(VertexAttributeValues::Float32x3(dirs)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).cloned()
+        {
+            commands.entity(shell).insert(CloudWobble { base, dirs, mesh: shell_mesh, shown: None });
+        }
         // The air past the limb: the shell pushed out to the top of the air, added.
         if !ground.is_empty() && HALO > 0.0 {
-            let top = radius * (1.0 + HALO_HEIGHT);
+            let top = ground_r * (1.0 + HALO_HEIGHT);
             let m = materials.add(PlanetMaterial {
                 params: PlanetParams {
                     mode: Vec4::new(2.0, 0.0, 2.0, 0.0),
@@ -366,7 +418,7 @@ pub fn spawn(
         ground_name: ground.to_owned(),
         atmo_name: atmosphere.to_owned(),
         applied: None,
-        radius,
+        radius: ground_r,
     });
     missing
 }
@@ -523,6 +575,93 @@ fn update(
     }
 }
 
+/// Stock look: each cloud shell turns against its ground by the factor of the ground's angle
+/// (`planet_rules::cloud_yaw`), on game time as the ground does. The Refit look keeps its own drift.
+fn turn_clouds(
+    clock: Res<crate::clock::AnimClock>,
+    link: Option<Res<crate::sim_link::SimLink>>,
+    profile: Option<Res<RenderProfile>>,
+    effects: Option<Res<ProfileEffects>>,
+    mut shells: Query<(&CloudSpin, &mut Transform), Without<crate::render::spin::SpinPaused>>,
+) {
+    let stock = stock_scenery(profile.as_deref(), effects.as_deref());
+    let now = crate::render::spin::game_now(&clock, link.as_deref());
+    for (spin, mut tf) in &mut shells {
+        // The shell is a child of the turning planet, so its own turn is the planet's angle subtracted from the yaw.
+        let ground = ((spin.ground_rate as f64 * now) % std::f64::consts::TAU) as f32;
+        let want = if stock { Quat::from_rotation_y(planet_rules::cloud_yaw(spin.factor, ground) - ground) } else { Quat::IDENTITY };
+        if tf.rotation != want {
+            tf.rotation = want;
+        }
+    }
+}
+
+/// Stock look: the shell's texture coordinates wobble on game time while it is in view (`planet_rules::wobble`).
+fn wobble_clouds(
+    clock: Res<crate::clock::AnimClock>,
+    link: Option<Res<crate::sim_link::SimLink>>,
+    profile: Option<Res<RenderProfile>>,
+    effects: Option<Res<ProfileEffects>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut shells: Query<(&mut CloudWobble, &ViewVisibility), Without<crate::render::spin::SpinPaused>>,
+) {
+    if !stock_scenery(profile.as_deref(), effects.as_deref()) {
+        return;
+    }
+    let now = crate::render::spin::game_now(&clock, link.as_deref()) as f32;
+    for (mut w, seen) in &mut shells {
+        if !seen.get() || w.shown == Some(now) {
+            continue;
+        }
+        let uv: Vec<[f32; 2]> = w
+            .base
+            .iter()
+            .zip(&w.dirs)
+            .map(|(&[u, v], &dir)| {
+                let [du, dv] = planet_rules::wobble(dir, now);
+                [u + du, v + dv]
+            })
+            .collect();
+        if let Some(mut mesh) = meshes.get_mut(&w.mesh) {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uv);
+            w.shown = Some(now);
+        }
+    }
+}
+
+/// Stock look: the owner's race tints the cloud shell by the planet's population share of its class's cap
+/// (`planet_rules::blend_tint`); the rest of the time, and under the Refit look, no tint.
+fn tint_atmospheres(
+    link: Res<crate::sim_link::SimLink>,
+    races: Res<CityRaces>,
+    profile: Option<Res<RenderProfile>>,
+    effects: Option<Res<ProfileEffects>>,
+    planets: Query<(&PlanetBody, &PlanetColony)>,
+    mut materials: ResMut<Assets<PlanetMaterial>>,
+) {
+    let stock = stock_scenery(profile.as_deref(), effects.as_deref());
+    let view = link.curr().clone();
+    for (body, colony) in &planets {
+        let Some(shell) = &body.shell else { continue };
+        let shift = if stock {
+            colony_state(&view, colony.0)
+                .and_then(|(race, pop)| {
+                    let tint = races.tint(&race?)?;
+                    let cap = view.colonies.iter().find(|c| c.id == colony.0).map_or(0.0, |c| c.max_population.to_f32());
+                    Some(planet_rules::blend_tint(tint, pop, cap))
+                })
+                .map_or(Vec4::ZERO, |t| Vec4::new(t[0] - 1.0, t[1] - 1.0, t[2] - 1.0, 0.0))
+        } else {
+            Vec4::ZERO
+        };
+        if materials.get(shell).is_some_and(|m| m.params.tint_shift != shift)
+            && let Some(mut m) = materials.get_mut(shell)
+        {
+            m.params.tint_shift = shift;
+        }
+    }
+}
+
 // ---- Cities (RND-12) ----
 //
 // Rule (evidence: read from the Armada II executable, static, and from the install's data; research notes live
@@ -560,6 +699,9 @@ pub struct CityRace {
 pub struct CityRaces {
     by_key: std::collections::BTreeMap<String, CityRace>,
     by_stem: std::collections::BTreeMap<String, CityRace>,
+    /// `atmosphereTint` of the races that set it, by the same keys.
+    tint_by_key: std::collections::BTreeMap<String, [f32; 3]>,
+    tint_by_stem: std::collections::BTreeMap<String, [f32; 3]>,
 }
 
 impl CityRaces {
@@ -571,10 +713,13 @@ impl CityRaces {
         profile: sta_content::Profile,
         load: &mut sta_content::odf::Loader<'_>,
     ) -> Self {
-        let mut by_key: std::collections::BTreeMap<String, (bool, Option<CityRace>)> = std::collections::BTreeMap::new();
+        type Entry = (bool, Option<CityRace>, Option<[f32; 3]>);
+        let mut by_key: std::collections::BTreeMap<String, Entry> = std::collections::BTreeMap::new();
         let mut by_stem = std::collections::BTreeMap::new();
+        let mut tint_by_stem = std::collections::BTreeMap::new();
         for race in races.iter() {
-            let city = sta_content::odf::resolve_exact_for_profile(&race.stem, profile, load).ok().and_then(|odf| {
+            let odf = sta_content::odf::resolve_exact_for_profile(&race.stem, profile, load).ok();
+            let city = odf.as_ref().and_then(|odf| {
                 let texture = odf.str("citytexturename").map(str::trim).unwrap_or("");
                 if texture.is_empty() {
                     return None;
@@ -582,19 +727,28 @@ impl CityRaces {
                 let count = odf.f32("numcities").filter(|c| c.is_finite() && *c > 0.0).unwrap_or(DEFAULT_CITY_COUNT);
                 Some(CityRace { texture: texture.to_owned(), count })
             });
+            let tint = odf.as_ref().and_then(planet_rules::parse_tint);
             let playable = race.slot.is_some_and(|slot| slot >= 0);
             if let Some(city) = &city {
                 by_stem.insert(race.stem.to_ascii_lowercase(), city.clone());
             }
+            if let Some(tint) = tint {
+                tint_by_stem.insert(race.stem.to_ascii_lowercase(), tint);
+            }
             let key = race.name.to_ascii_lowercase();
             match by_key.get(&key) {
-                Some((had_playable, _)) if *had_playable || !playable => {}
+                Some((had_playable, ..)) if *had_playable || !playable => {}
                 _ => {
-                    by_key.insert(key, (playable, city));
+                    by_key.insert(key, (playable, city, tint));
                 }
             }
         }
-        CityRaces { by_key: by_key.into_iter().filter_map(|(k, (_, c))| c.map(|c| (k, c))).collect(), by_stem }
+        CityRaces {
+            by_key: by_key.iter().filter_map(|(k, (_, c, _))| c.clone().map(|c| (k.clone(), c))).collect(),
+            by_stem,
+            tint_by_key: by_key.into_iter().filter_map(|(k, (_, _, t))| t.map(|t| (k, t))).collect(),
+            tint_by_stem,
+        }
     }
 
     pub fn load(vfs: &sta_vfs::Vfs, index: &sta_content::OdfIndex, races: &sta_content::Races) -> Self {
@@ -604,6 +758,12 @@ impl CityRaces {
     pub fn get(&self, race: &str) -> Option<&CityRace> {
         let n = race.trim().to_ascii_lowercase();
         self.by_stem.get(&n).or_else(|| self.by_key.get(&n))
+    }
+
+    /// The race's `atmosphereTint`, when it sets one.
+    pub fn tint(&self, race: &str) -> Option<[f32; 3]> {
+        let n = race.trim().to_ascii_lowercase();
+        self.tint_by_stem.get(&n).or_else(|| self.tint_by_key.get(&n)).copied()
     }
 }
 
@@ -1559,6 +1719,36 @@ mod tests {
         assert!((super::sim_dt(&mut last, 130) - 1.0).abs() < 1e-6);
         assert_eq!(super::sim_dt(&mut last, 5), 0.0, "a new map starts the counter again");
         assert!((super::sim_dt(&mut last, 35) - 1.0).abs() < 1e-6);
+    }
+
+    /// The Stock look turns the cloud shell against its ground: the planet's own yaw plus the shell's local yaw is
+    /// minus the factor times the ground's angle. The Refit look leaves the shell on the ground.
+    #[test]
+    fn stock_clouds_turn_against_the_ground_and_refit_keeps_its_own() {
+        use super::*;
+        for (profile, stock) in [(RenderProfile::Stock, true), (RenderProfile::Refit, false)] {
+            let mut app = App::new();
+            let mut effects = ProfileEffects::default();
+            effects.register_stock(Effect::Scenery);
+            app.insert_resource(effects)
+                .insert_resource(profile)
+                .insert_resource(crate::clock::AnimClock::new(crate::clock::ClockMode::Bench { step: 1.0 / sta_sim::TICK_HZ as f64 }, 1))
+                .add_systems(Update, turn_clouds);
+            let shell = app.world_mut().spawn((Transform::IDENTITY, CloudSpin { factor: 0.5, ground_rate: 0.4 })).id();
+            for _ in 0..sta_sim::TICK_HZ * 2 {
+                let mut clock = app.world_mut().resource_mut::<crate::clock::AnimClock>();
+                for _ in 0..clock.begin_frame(0.0) {
+                    clock.ticked();
+                }
+                clock.end_frame();
+                app.update();
+            }
+            // Two seconds of a ground at 0.4 rad/s: 0.8 rad.
+            let (axis, angle) = app.world().get::<Transform>(shell).unwrap().rotation.to_axis_angle();
+            let signed = if axis.y < 0.0 { -angle } else { angle };
+            let want = if stock { -1.5 * 0.8 } else { 0.0 };
+            assert!((signed - want).abs() < 1e-3, "{profile:?}: {signed} vs {want}");
+        }
     }
 
     /// The sphere meshes are front-facing from outside (counter-clockwise, Bevy's front), so a planet draws the near
