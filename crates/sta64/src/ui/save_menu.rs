@@ -55,12 +55,15 @@ use bevy::prelude::*;
 use crate::app::{AppState, GameSet};
 use crate::frontend::screens::stock::{Grade, Region, StockBox};
 use crate::frontend::screens::ScreenData;
+use crate::frontend::shell_art::{FO_LOAD_PICTURE, FO_SAVE_PICTURE, FO_WARNING_PICTURE, OverlayShellButton, ShellArt, ShellButton};
 use crate::game::flow::ActiveMatch;
 use crate::save::container::{self, Header};
 use crate::save::{Env, LoadMatch, MapCache, LoadOutcome, PendingLoad, SaveAvailability, SaveMatch, SaveOutcome};
 use crate::sim_link::SimLink;
 use crate::ui::i18n::{Strings, tr};
+use crate::ui::profile::UiProfile;
 use crate::ui::theme::{ButtonClicked, ListSelected, Theme, ThemePlugin, kit_button, kit_text, disabled_button};
+use crate::viewer::Mounted;
 
 /// Global z of the screens: over the in-game menu (960), under notices (1000).
 pub const SAVE_Z: i32 = 970;
@@ -205,6 +208,42 @@ pub const fn region(slot: SaveSlot) -> Region {
         SaveSlot::Yes => a(240.0, 352.0, 150.0, 36.0),
         SaveSlot::No => a(410.0, 352.0, 150.0, 36.0),
     }
+}
+
+/// Fleet Operations 4:3 art-aligned regions on the 800x600 design screen (2/3 of Roots' 1200x900
+/// Save/Load dialogs and `TYesNoForm` modal; evidence: read from executable, static + bench).
+pub const fn fo_region(slot: SaveSlot, save: bool) -> Region {
+    match slot {
+        SaveSlot::Panel => a(0.0, 0.0, 800.0, 600.0),
+        SaveSlot::Title => a(30.0, 22.0, 280.0, 28.0),
+        SaveSlot::List => if save { a(68.0, 66.0, 650.0, 340.0) } else { a(68.0, 66.0, 650.0, 410.0) },
+        SaveSlot::Detail => if save { a(68.0, 412.0, 650.0, 44.0) } else { a(68.0, 482.0, 650.0, 46.0) },
+        SaveSlot::Status => if save { a(68.0, 460.0, 650.0, 24.0) } else { a(68.0, 532.0, 650.0, 22.0) },
+        SaveSlot::NameLabel => a(78.0, 496.0, 68.0, 34.0),
+        SaveSlot::NameField => a(154.0, 496.0, 492.0, 34.0),
+        SaveSlot::Back => a(18.0, 572.0, 118.0, 22.0),
+        SaveSlot::Primary => a(341.0, 572.0, 118.0, 22.0),
+        SaveSlot::Delete => a(664.0, 572.0, 118.0, 22.0),
+        // 657x261 centred on 1200x900 -> 438x174 centred on 800x600.
+        SaveSlot::AskPanel => a(181.0, 213.0, 438.0, 174.0),
+        SaveSlot::AskTitle => a(195.0, 222.0, 410.0, 24.0),
+        SaveSlot::AskLine1 => a(200.0, 254.0, 400.0, 36.0),
+        SaveSlot::AskLine2 => a(200.0, 294.0, 400.0, 48.0),
+        SaveSlot::Yes => a(192.0, 353.0, 94.0, 20.0),
+        SaveSlot::No => a(511.0, 353.0, 94.0, 20.0),
+    }
+}
+
+fn fit_4x3(b: Vec2) -> Vec2 {
+    Vec2::new(b.x.min(b.y * (4.0 / 3.0)), b.y.min(b.x * (3.0 / 4.0)))
+}
+
+fn fo_button_theme(theme: &Theme, h_px: f32) -> Theme {
+    let mut t = theme.clone();
+    t.button_h = h_px;
+    t.text_size = (h_px * 0.56).clamp(11.0, theme.text_size);
+    t.pad = (h_px * 0.22).min(theme.pad);
+    t
 }
 
 /// The slots a screen shows (the question's, when one is asked, are on top of these).
@@ -374,12 +413,12 @@ fn rows_list(theme: &Theme, rows: &[(String, bool)], selected: Option<usize>, vi
 
 type Box_<'a> = bevy::ecs::relationship::RelatedSpawnerCommands<'a, ChildOf>;
 
-fn rect(slot: SaveSlot, b: Vec2) -> Rect {
-    region(slot).px(b)
+fn rect(slot: SaveSlot, b: Vec2, fleet_ops: bool, save: bool) -> Rect {
+    if fleet_ops { fo_region(slot, save).px(b) } else { region(slot).px(b) }
 }
 
-fn put(p: &mut Box_, slot: SaveSlot, b: Vec2, content: impl Bundle) {
-    let r = rect(slot, b);
+fn put(p: &mut Box_, slot: SaveSlot, b: Vec2, fleet_ops: bool, save: bool, content: impl Bundle) {
+    let r = rect(slot, b, fleet_ops, save);
     p.spawn((
         SavePlaced(slot),
         Node { position_type: PositionType::Absolute, left: Val::Px(r.min.x), top: Val::Px(r.min.y), width: Val::Px(r.width()), height: Val::Px(r.height()), align_items: AlignItems::Center, ..default() },
@@ -387,30 +426,46 @@ fn put(p: &mut Box_, slot: SaveSlot, b: Vec2, content: impl Bundle) {
     ));
 }
 
-fn panel(p: &mut Box_, theme: &Theme, slot: SaveSlot, b: Vec2) {
-    let r = rect(slot, b);
+fn panel(p: &mut Box_, theme: &Theme, slot: SaveSlot, b: Vec2, fleet_ops: bool, save: bool, backdrop: Option<Handle<Image>>) {
+    let r = rect(slot, b, fleet_ops, save);
+    if let Some(image) = backdrop {
+        p.spawn((
+            SavePlaced(slot),
+            Node { position_type: PositionType::Absolute, left: Val::Px(r.min.x), top: Val::Px(r.min.y), width: Val::Px(r.width()), height: Val::Px(r.height()), ..default() },
+            ImageNode { image, image_mode: bevy::ui::widget::NodeImageMode::Stretch, ..default() },
+        ));
+        return;
+    }
     p.spawn((
         SavePlaced(slot),
         Node { position_type: PositionType::Absolute, left: Val::Px(r.min.x), top: Val::Px(r.min.y), width: Val::Px(r.width()), height: Val::Px(r.height()), border: UiRect::all(Val::Px(2.0)), ..default() },
-        BackgroundColor(theme.panel),
+        BackgroundColor(if fleet_ops { Color::srgb(0.01, 0.02, 0.04) } else { theme.panel }),
         BorderColor::all(theme.accent2),
     ));
 }
 
-fn button(p: &mut Box_, theme: &Theme, slot: SaveSlot, b: Vec2, text: &str, act: SaveAct, on: bool) {
-    let w = rect(slot, b).width();
-    if on {
-        put(p, slot, b, (kit_button(theme, text, w), act));
+fn button(p: &mut Box_, theme: &Theme, slot: SaveSlot, b: Vec2, fleet_ops: bool, save: bool, text: &str, act: SaveAct, on: bool) {
+    let r = rect(slot, b, fleet_ops, save);
+    let w = r.width();
+    if fleet_ops {
+        let bt = fo_button_theme(theme, r.height());
+        if on {
+            put(p, slot, b, true, save, (kit_button(&bt, text, w), OverlayShellButton(ShellButton::OptionsBack), act));
+        } else {
+            put(p, slot, b, true, save, (disabled_button(&bt, text, w), OverlayShellButton(ShellButton::OptionsBack), act));
+        }
+    } else if on {
+        put(p, slot, b, false, save, (kit_button(theme, text, w), act));
     } else {
-        put(p, slot, b, (disabled_button(theme, text, w), act));
+        put(p, slot, b, false, save, (disabled_button(theme, text, w), act));
     }
 }
 
-fn wrapped(p: &mut Box_, theme: &Theme, slot: SaveSlot, b: Vec2, text: &str, colour: Color) {
+fn wrapped(p: &mut Box_, theme: &Theme, slot: SaveSlot, b: Vec2, fleet_ops: bool, save: bool, text: &str, colour: Color) {
     use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
     use crate::ui::theme::font_role;
     let size = theme.small_size;
-    put(p, slot, b, sprite_text_styled(text, size, colour, SpriteTextStyle { role: Some(font_role(theme, size)), wrap: Some(rect(slot, b).width()), ..default() }));
+    put(p, slot, b, fleet_ops, save, sprite_text_styled(text, size, colour, SpriteTextStyle { role: Some(font_role(theme, size)), wrap: Some(rect(slot, b, fleet_ops, save).width()), scalable: theme.scalable_text, ..default() }));
 }
 
 /// What the screen is made from, gathered so the drawing is a function of values.
@@ -420,22 +475,27 @@ struct Parts<'a> {
     /// Why Save is not allowed now, for the Save screen.
     blocked: Option<String>,
     pending: bool,
+    fleet_ops: bool,
+    backdrop: Option<Handle<Image>>,
+    warning_bg: Option<Handle<Image>>,
 }
 
 fn spawn_screen(commands: &mut Commands, s: &SaveScreen, parts: &Parts, b: Vec2) {
     let t = parts.theme;
+    let fo = parts.fleet_ops;
     let save = s.mode == SaveMode::Save;
+    let b = if fo { fit_4x3(b) } else { b };
     let origin = s.origin.unwrap_or(AppState::FrontEnd);
     commands
         .spawn((
             SaveRoot,
             GlobalZIndex(SAVE_Z),
             Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.55)),
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, if fo { 0.85 } else { 0.55 })),
         ))
         .with_children(|p| {
             p.spawn(Node { width: Val::Px(b.x), height: Val::Px(b.y), ..default() }).with_children(|p| {
-                panel(p, t, SaveSlot::Panel, b);
+                panel(p, t, SaveSlot::Panel, b, fo, save, parts.backdrop.clone());
                 let title = if !save {
                     caption(parts.strings, "load_game", "Load game")
                 } else if parts.blocked.is_some() {
@@ -443,40 +503,40 @@ fn spawn_screen(commands: &mut Commands, s: &SaveScreen, parts: &Parts, b: Vec2)
                 } else {
                     caption(parts.strings, "save_game", "Save game")
                 };
-                put(p, SaveSlot::Title, b, kit_text(t, t.caps(&title, t.caps_titles), t.title_size, t.title));
+                put(p, SaveSlot::Title, b, fo, save, kit_text(t, t.caps(&title, t.caps_titles), t.title_size, t.title));
                 let rows: Vec<(String, bool)> = s.entries.iter().map(|e| (row_text(e), e.loadable())).collect();
-                let visible = (rect(SaveSlot::List, b).height() / t.list_row_h).floor().max(1.0) as usize;
+                let visible = (rect(SaveSlot::List, b, fo, save).height() / t.list_row_h).floor().max(1.0) as usize;
                 if rows.is_empty() {
-                    put(p, SaveSlot::List, b, kit_text(t, tr("There are no saves yet."), t.text_size, t.text_dim));
+                    put(p, SaveSlot::List, b, fo, save, kit_text(t, tr("There are no saves yet."), t.text_size, t.text_dim));
                 } else {
-                    let r = rect(SaveSlot::List, b);
+                    let r = rect(SaveSlot::List, b, fo, save);
                     p.spawn((
                         SavePlaced(SaveSlot::List),
                         Node { position_type: PositionType::Absolute, left: Val::Px(r.min.x), top: Val::Px(r.min.y), width: Val::Px(r.width()), height: Val::Px(r.height()), ..default() },
                         children![rows_list(t, &rows, s.selected, visible)],
                     ));
                 }
-                wrapped(p, t, SaveSlot::Detail, b, &detail_text(s.selected.and_then(|i| s.entries.get(i)), parts.strings), t.text);
+                wrapped(p, t, SaveSlot::Detail, b, fo, save, &detail_text(s.selected.and_then(|i| s.entries.get(i)), parts.strings), t.text);
                 let status = match (&s.status, &parts.blocked, save) {
                     (Some(why), _, _) => why.clone(),
                     (None, Some(why), true) => format!("{}: {why}", caption(parts.strings, "save_game_disallowed", "Save not allowed")),
                     _ => String::new(),
                 };
-                wrapped(p, t, SaveSlot::Status, b, &status, t.accent);
+                wrapped(p, t, SaveSlot::Status, b, fo, save, &status, t.accent);
                 let chosen = s.selected.and_then(|i| s.entries.get(i));
                 let asking = s.ask.is_some();
                 let act_on = !s.loading && !parts.pending && !asking;
                 if save {
-                    put(p, SaveSlot::NameLabel, b, kit_text(t, tr("Name"), t.text_size, t.text));
-                    let r = rect(SaveSlot::NameField, b);
-                    put(p, SaveSlot::NameField, b, (crate::ui::theme::text_field(t, &s.name, &tr("Description"), r.width(), 60, crate::ui::theme::TextFilter::Any), SaveNameField));
-                    button(p, t, SaveSlot::Primary, b, &caption(parts.strings, "save_game", "Save game"), SaveAct::Primary, parts.blocked.is_none() && !asking);
+                    put(p, SaveSlot::NameLabel, b, fo, save, kit_text(t, tr("Name"), t.text_size, t.text));
+                    let r = rect(SaveSlot::NameField, b, fo, save);
+                    put(p, SaveSlot::NameField, b, fo, save, (crate::ui::theme::text_field(t, &s.name, &tr("Description"), r.width(), 60, crate::ui::theme::TextFilter::Any), SaveNameField));
+                    button(p, t, SaveSlot::Primary, b, fo, save, &caption(parts.strings, "save_game", "Save game"), SaveAct::Primary, parts.blocked.is_none() && !asking);
                 } else {
                     let can = chosen.is_some_and(Entry::loadable) && act_on && origin != AppState::Boot;
-                    button(p, t, SaveSlot::Primary, b, &caption(parts.strings, "load_game", "Load game"), SaveAct::Primary, can);
+                    button(p, t, SaveSlot::Primary, b, fo, save, &caption(parts.strings, "load_game", "Load game"), SaveAct::Primary, can);
                 }
-                button(p, t, SaveSlot::Delete, b, &tr("Delete game"), SaveAct::Delete, chosen.is_some_and(Entry::deletable) && !s.loading && !asking);
-                button(p, t, SaveSlot::Back, b, &caption(parts.strings, "previous_menu", "Previous menu"), SaveAct::Back, true);
+                button(p, t, SaveSlot::Delete, b, fo, save, &tr("Delete game"), SaveAct::Delete, chosen.is_some_and(Entry::deletable) && !s.loading && !asking);
+                button(p, t, SaveSlot::Back, b, fo, save, &caption(parts.strings, "previous_menu", "Previous menu"), SaveAct::Back, true);
                 if let Some(ask) = &s.ask {
                     // Nothing behind the question takes a click.
                     p.spawn((Node { position_type: PositionType::Absolute, left: Val::Px(0.0), top: Val::Px(0.0), width: Val::Px(b.x), height: Val::Px(b.y), ..default() }, BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.4))));
@@ -493,12 +553,13 @@ fn spawn_screen(commands: &mut Commands, s: &SaveScreen, parts: &Parts, b: Vec2)
                         // The same question and words as the game menu's Exit.
                         Ask::Leave { .. } => (caption(parts.strings, "load_game", "Load game"), format!("{} {}", tr("Leave this match?"), tr("The match in progress is lost."))),
                     };
-                    panel(p, t, SaveSlot::AskPanel, b);
-                    put(p, SaveSlot::AskTitle, b, kit_text(t, t.caps(&head, t.caps_titles), t.title_size, t.title));
-                    wrapped(p, t, SaveSlot::AskLine1, b, &named, t.text);
-                    wrapped(p, t, SaveSlot::AskLine2, b, &two, t.text);
-                    button(p, t, SaveSlot::Yes, b, &tr("Yes"), SaveAct::Yes, true);
-                    button(p, t, SaveSlot::No, b, &tr("No"), SaveAct::No, true);
+                    panel(p, t, SaveSlot::AskPanel, b, fo, save, parts.warning_bg.clone());
+                    let ask_head = if fo { tr("Warning") } else { head };
+                    put(p, SaveSlot::AskTitle, b, fo, save, kit_text(t, t.caps(&ask_head, t.caps_titles), t.title_size, t.title));
+                    wrapped(p, t, SaveSlot::AskLine1, b, fo, save, &named, t.text);
+                    wrapped(p, t, SaveSlot::AskLine2, b, fo, save, &two, t.text);
+                    button(p, t, SaveSlot::Yes, b, fo, save, &tr("Yes"), SaveAct::Yes, true);
+                    button(p, t, SaveSlot::No, b, fo, save, &tr("No"), SaveAct::No, true);
                 }
             });
         });
@@ -729,8 +790,10 @@ fn rebuild(
     stock_box: Res<StockBox>,
     strings: Option<Res<Strings>>,
     availability: Option<Res<SaveAvailability>>,
+    profile: Option<Res<UiProfile>>,
+    (mounted, mut art, mut images): (Option<Res<Mounted>>, Option<ResMut<ShellArt>>, Option<ResMut<Assets<Image>>>),
 ) {
-    if !(screen.is_changed() || theme.is_changed() || stock_box.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed()) || availability.as_ref().is_some_and(|a| a.is_changed())) {
+    if !(screen.is_changed() || theme.is_changed() || stock_box.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed()) || availability.as_ref().is_some_and(|a| a.is_changed()) || profile.as_ref().is_some_and(|p| p.is_changed())) {
         return;
     }
     for e in &roots {
@@ -740,7 +803,19 @@ fn rebuild(
         return;
     }
     let blocked = availability.as_deref().and_then(|a| a.0.as_ref()).map(ToString::to_string);
-    let parts = Parts { theme: &theme, strings: strings.as_deref(), blocked, pending: screen.loading };
+    let fleet_ops = profile.as_deref() == Some(&UiProfile::FleetOps);
+    let (backdrop, warning_bg) = if fleet_ops
+        && let (Some(mounted), Some(art), Some(images)) = (mounted.as_deref(), art.as_deref_mut(), images.as_deref_mut())
+    {
+        let stem = if screen.mode == SaveMode::Save { FO_SAVE_PICTURE } else { FO_LOAD_PICTURE };
+        (
+            art.overlay_backdrop(stem, &mounted.0, images),
+            art.overlay_backdrop(FO_WARNING_PICTURE, &mounted.0, images),
+        )
+    } else {
+        (None, None)
+    };
+    let parts = Parts { theme: &theme, strings: strings.as_deref(), blocked, pending: screen.loading, fleet_ops, backdrop, warning_bg };
     spawn_screen(&mut commands, &screen, &parts, stock_box.0);
 }
 
@@ -754,13 +829,14 @@ impl Plugin for SaveMenuPlugin {
         }
         app.init_resource::<SaveScreen>()
             .init_resource::<StockBox>()
+            .init_resource::<ShellArt>()
             .init_resource::<SaveAvailability>()
             .add_message::<OpenSaveScreen>()
             .add_message::<SaveMatch>()
             .add_message::<LoadMatch>()
             .add_message::<SaveOutcome>()
             .add_message::<LoadOutcome>()
-            .add_systems(Update, (track_pending, clicks, keys, open_requests, outcomes, close_on_leave, rebuild).chain().in_set(GameSet::Ui));
+            .add_systems(Update, (track_pending, clicks, keys, open_requests, outcomes, close_on_leave, rebuild, crate::frontend::shell_art::paint_overlay_buttons.after(crate::ui::theme::KitSet)).chain().in_set(GameSet::Ui));
     }
 }
 

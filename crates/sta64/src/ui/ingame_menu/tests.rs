@@ -637,3 +637,39 @@ fn armada_one_mission_pause_menu_opens_objectives_and_skirmish_or_other_profiles
     assert!(!menu(&app).open, "pause menu closes so ObjectivesView is not obscured");
     assert!(app.world().resource::<ObjectivesView>().visible);
 }
+
+#[test]
+fn fleet_ops_in_game_menu_and_warning_confirm_stay_inside_4x3_frame() {
+    use crate::ui::profile::UiProfile;
+    use crate::ui::sprite_font::SpriteTextStyle;
+
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, StatesPlugin));
+    configure_sets(&mut app);
+    app.insert_state(AppState::InGame)
+        .insert_resource(UiProfile::FleetOps)
+        .insert_resource(UiProfile::FleetOps.theme())
+        .insert_resource(StockBox(Vec2::new(1920.0, 1080.0)))
+        .add_plugins(InGameMenuPlugin);
+
+    let frame = fit_4x3(Vec2::new(1920.0, 1080.0));
+    assert!((frame.x - 1440.0).abs() < 0.01 && (frame.y - 1080.0).abs() < 0.01);
+
+    // Main page: Resume at bottom-left, column centred, all inside 4:3 frame.
+    *app.world_mut().resource_mut::<InGameMenu>() = InGameMenu { open: true, page: MenuPage::Main };
+    settle(&mut app, 2);
+    let resume = fo_region(MenuSlot::Resume).px(frame);
+    let options = fo_region(MenuSlot::Options).px(frame);
+    assert!(resume.min.x < options.min.x && resume.min.y > options.max.y, "Resume sits bottom-left");
+
+    // Warning confirm modal: centred 438x174, wrapped scalable text lines inside panel.
+    *app.world_mut().resource_mut::<InGameMenu>() = InGameMenu { open: true, page: MenuPage::ConfirmExit };
+    settle(&mut app, 2);
+    let panel = fo_region(MenuSlot::ConfirmPanel).px(frame);
+    for slot in [MenuSlot::ConfirmTitle, MenuSlot::ConfirmLine1, MenuSlot::ConfirmLine2, MenuSlot::Yes, MenuSlot::No] {
+        let r = fo_region(slot).px(frame);
+        assert!(r.min.x >= panel.min.x && r.min.y >= panel.min.y && r.max.x <= panel.max.x && r.max.y <= panel.max.y, "{slot:?} leaves confirm modal");
+    }
+    let wrapped_scalable = app.world_mut().query::<&SpriteTextStyle>().iter(app.world()).filter(|t| t.wrap.is_some() && t.scalable).count();
+    assert!(wrapped_scalable >= 2, "confirm prompt lines wrap with scalable TTF text");
+}

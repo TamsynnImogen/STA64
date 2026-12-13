@@ -30,6 +30,9 @@ const FO_SOUND_PICTURE: &str = "bitmaps/backgrounds/soundoptionsbackgroundscreen
 const FO_GAME_PICTURE: &str = "bitmaps/backgrounds/gameoptbg";
 const FO_MODS_PICTURE: &str = "bitmaps/backgrounds/modoptbg";
 const FO_MAP_EDITOR_PICTURE: &str = "bitmaps/backgrounds/mapeditbg";
+pub(crate) const FO_LOAD_PICTURE: &str = "bitmaps/backgrounds/loadgamebg";
+pub(crate) const FO_SAVE_PICTURE: &str = "bitmaps/backgrounds/savegamebg";
+pub(crate) const FO_WARNING_PICTURE: &str = "bitmaps/backgrounds/dlg2buttbg";
 // Sound requests the shared connection-screen bitmap (executable, static).
 const CONNECTION_PICTURE: &str = "bitmaps/multiconnect/multiplayerconnectionscreen";
 const LOBBY_PICTURE: &str = "bitmaps/multisetup/multiplaysetupbkg";
@@ -191,6 +194,49 @@ pub(crate) struct AdvancedBackdrop(pub Color);
 /// keep their own painters and a mount switch can restore the kit fallback.
 #[derive(Component)]
 pub(crate) struct ShellButtonImage;
+
+/// Shell button art applied to an overlay menu button (in-game menu, save/load, confirm modal)
+/// outside the frontend's [`ScreenRoot`] hierarchy.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OverlayShellButton(pub ShellButton);
+
+impl ShellArt {
+    /// Load and cache a backdrop picture from the mounted VFS for an overlay screen.
+    pub(crate) fn overlay_backdrop(
+        &mut self,
+        stem: &'static str,
+        vfs: &Vfs,
+        images: &mut Assets<Image>,
+    ) -> Option<Handle<Image>> {
+        self.backdrops
+            .entry(stem)
+            .or_insert_with(|| load_backdrop(vfs, stem, false, false, images))
+            .as_ref()
+            .map(|layer| layer.image.clone())
+    }
+
+    /// Load and cache button state images from the mounted VFS for an overlay screen.
+    pub(crate) fn overlay_button(
+        &mut self,
+        kind: ShellButton,
+        fleet_ops: bool,
+        vfs: &Vfs,
+        images: &mut Assets<Image>,
+    ) -> [Option<Handle<Image>>; 4] {
+        self.buttons
+            .entry(kind)
+            .or_insert_with(|| {
+                let fallback = kind.stems();
+                let preferred = fleet_ops.then(|| kind.fo_stems()).flatten();
+                std::array::from_fn(|i| {
+                    preferred
+                        .and_then(|stems| load_button(vfs, kind.directory(), stems[i], images))
+                        .or_else(|| load_button(vfs, kind.directory(), fallback[i], images))
+                })
+            })
+            .clone()
+    }
+}
 
 /// Graphics selectors whose stock ComboBox uses the medium shared button art.
 #[derive(Component)]
@@ -733,6 +779,59 @@ pub(crate) fn paint_buttons(
                     ImageNode { image: image.clone(), color, image_mode: NodeImageMode::Stretch, ..default() },
                 ));
             }
+        }
+    }
+}
+
+type OverlayButtonPaint = (
+    Entity,
+    &'static WidgetState,
+    &'static OverlayShellButton,
+    Option<&'static mut ImageNode>,
+    &'static mut BackgroundColor,
+);
+
+/// Paints overlay buttons (in-game menu, save/load, confirm modals) using mounted shell art.
+pub(crate) fn paint_overlay_buttons(
+    mut commands: Commands,
+    mounted: Option<Res<Mounted>>,
+    profile: Option<Res<UiProfile>>,
+    mut art: ResMut<ShellArt>,
+    mut images: Option<ResMut<Assets<Image>>>,
+    mut buttons: Query<OverlayButtonPaint, Without<GuiButton>>,
+) {
+    let (Some(mounted), Some(images)) = (mounted, images.as_deref_mut()) else { return };
+    let fleet_ops = profile.as_deref() == Some(&UiProfile::FleetOps);
+    if !fleet_ops {
+        return;
+    }
+    for (entity, state, OverlayShellButton(kind), current, mut bg) in &mut buttons {
+        let states = art.overlay_button(*kind, true, &mounted.0, images);
+        let index = match state {
+            WidgetState::Normal => 0,
+            WidgetState::Hovered => 1,
+            WidgetState::Pressed => 2,
+            WidgetState::Disabled => 3,
+        };
+        let Some(image) = states[index].as_ref().or(states[0].as_ref()) else { continue };
+        let color = if index == 3 && states[3].is_none() {
+            Color::srgb(0.45, 0.45, 0.45)
+        } else {
+            Color::WHITE
+        };
+        if bg.0 != Color::NONE {
+            bg.0 = Color::NONE;
+        }
+        if let Some(mut node) = current {
+            if node.image != *image || node.color != color {
+                node.image = image.clone();
+                node.color = color;
+            }
+        } else {
+            commands.entity(entity).insert((
+                ShellButtonImage,
+                ImageNode { image: image.clone(), color, image_mode: NodeImageMode::Stretch, ..default() },
+            ));
         }
     }
 }

@@ -393,7 +393,7 @@ pub fn add_loading(app: &mut App, cfg: &LaunchConfig) {
 
 /// `STA64_UI_SCREEN=<name>`: a front-end screen (UI-07) over the frame, on fake content;
 /// `crate::frontend::screens::frame` has the names.
-pub fn add_screen(app: &mut App, cfg: &LaunchConfig, screen: crate::frontend::screens::Screen) {
+pub fn add_screen(app: &mut App, cfg: &LaunchConfig, screen: crate::frontend::screens::frame::Target) {
     let target = app.world().resource::<Capture>().target.clone();
     crate::frontend::screens::frame::add_overlay(app, screen, target, cfg.frame_size.unwrap_or((640, 360)), cfg);
 }
