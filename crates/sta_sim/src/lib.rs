@@ -1446,7 +1446,10 @@ impl WorldSource for Sim {
 
     fn movement_plan(&self, id: EntityId) -> Option<(Option<Vec3>, &[Vec3])> {
         let target = self.units.get(id)?.target;
-        let legs = self.movement.course(id).map_or(&[][..], |course| course.waypoints.as_slice());
+        let legs = self
+            .movement
+            .course(id)
+            .map_or(&[][..], |course| course.waypoints.as_slice());
         Some((target, legs))
     }
 
