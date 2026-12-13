@@ -1,4 +1,4 @@
-# PR #0: Stock Armada I Main Menu, Single Player, and Select Mission layouts
+# PR #1928: Stock Armada I Main Menu, Single Player, and Select Mission layouts
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
