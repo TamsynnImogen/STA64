@@ -118,7 +118,7 @@ pub fn topic_for_order(profile: Profile, kind: OrderKind, who: Speaker) -> Optio
         OrderKind::Build | OrderKind::Mine | OrderKind::Acknowledge | OrderKind::Special => Line::Topic(VoiceTopic::Acknowledge),
         OrderKind::Transport if who.station => return None,
         OrderKind::Transport => Line::Topic(VoiceTopic::Transport),
-        OrderKind::Repair => return repair(),
+        OrderKind::Repair | OrderKind::RepairAt(_) => return repair(),
         // Roots disables the super-repair branch, so the order takes the plain repair path.
         OrderKind::PriorityRepair if profile == Profile::Fo4 => return repair(),
         OrderKind::PriorityRepair => Line::Topic(VoiceTopic::Acknowledge),
