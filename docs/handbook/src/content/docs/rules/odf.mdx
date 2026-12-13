@@ -104,6 +104,12 @@ per name. The game picks a name when it creates the craft, using the same random
 sequence as the rest of the match, so a saved game and a replay keep it. The
 names below are invented.
 
+The content digest checks the number of usable rows (including blank rows)
+and the hero reuse rule for pools with multiple choices. Changing only a
+caption preserves the draw sequence. Supported journals through format 35
+predate simulation name draws, so loading one leaves the random sequence
+untouched by names.
+
 ```ini title="odf/mymod_cruiser.odf"
 possibleCraftNames = "Vesper" "Larkspur" "Meridian"
 ```

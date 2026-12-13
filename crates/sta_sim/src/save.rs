@@ -622,7 +622,7 @@ pub fn load(bytes: &[u8], content: Arc<ContentDb>, map: Option<MapSource>) -> Re
         return Err(SaveError::MapChanged { path: header.map.path.clone(), saved: header.map.hash, given: map.hash });
     }
     let sections = container::parse_sections(&bytes[body_at..bytes.len() - 8])?;
-    let content = replay::queue_content(header.replay_format, &content).unwrap_or(content);
+    let content = replay::journal_content(header.replay_format, &content).unwrap_or(content);
     let sim = Sim::from_snapshot(sections.snapshot, Some(content)).map_err(SaveError::Snapshot)?;
     if sim.tick != header.tick {
         return Err(SaveError::Damaged("the header's tick is not the snapshot's".into()));

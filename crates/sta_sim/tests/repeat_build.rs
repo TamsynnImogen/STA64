@@ -47,6 +47,7 @@ fn fixture(
     });
     let mut ship = UnitDef::new("ship", "craft");
     ship.hull = Fixed::from_int(100);
+    ship.stats.possible_craft_names = vec!["Tide".into(), "Wave".into()];
     ship.build.ticks = BUILD_TICKS;
     ship.build.cost = vec![Fixed::from_int(COST)];
     let mut scout = ship.clone();
@@ -619,6 +620,8 @@ fn save_journal_and_replay_keep_their_original_queue_rules() {
                 .log_step(tick, &[], out.view.tick, out.view.digest, 1);
         }
         assert_eq!(built(&sim, "ship"), expected);
+        assert_eq!(sim.view().craft_names.len(), if version == 35 { 0 } else { expected });
+        assert_eq!(sim.view().craft_names, loaded.sim.view().craft_names);
         let played = Replay::decode(&loaded.replay.encode())
             .unwrap()
             .play(setup.content)

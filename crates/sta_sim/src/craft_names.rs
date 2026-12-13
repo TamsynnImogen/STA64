@@ -150,6 +150,9 @@ impl Sim {
         let from = self.craft_names.scanned;
         self.craft_names.scanned = next;
         let Some(db) = self.content.clone() else { return };
+        if db.rules().pre_name_journal() {
+            return;
+        }
         let fresh: Vec<(EntityId, ContentKey)> = self
             .units
             .iter()

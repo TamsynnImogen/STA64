@@ -886,7 +886,9 @@ impl ContentDb {
     fn legacy_feature_digest(&self, hash: u64) -> Option<(ContentDigest, u8)> {
         let rules = [
             "module:a2fonormalweapontech", WEAPON_DAMAGE_CONTROLS, "module:a2fostationrotation",
-            MODULE_TECHNOLOGY, NEBULA_SENSORS,
+            // The name rule entered the hash after format 39 shipped. Restore
+            // the old hash here. Only the journal version decides whether to draw.
+            MODULE_TECHNOLOGY, NEBULA_SENSORS, CRAFT_NAME_RULE,
         ];
         let station_margins = "station-placement-margins:";
         let removed = |mask: u8, index: usize| mask & (1 << index) != 0;
@@ -956,6 +958,14 @@ impl ContentDb {
     pub fn with_legacy_fo_queues(&self) -> Self {
         let mut legacy = self.clone();
         legacy.rules.legacy_fo_queues = true;
+        legacy
+    }
+
+    /// Restore the rules of journals that predate both repeat orders and name draws.
+    pub fn with_pre_repeat_rules(&self) -> Self {
+        let mut legacy = self.clone();
+        legacy.rules.pre_name_journal = true;
+        legacy.rules.legacy_fo_queues = matches!(self.profile, Profile::FleetOps4 | Profile::Fo4);
         legacy
     }
 
@@ -2347,6 +2357,7 @@ const A1_PLAY_ATTITUDE: &str = "content:a1-play-attitude";
 const A1_CLOAKED_SPECIAL: &str = "a1-cloaked-special:";
 const WEAPON_DAMAGE_CONTROLS: &str = "weapon-damage-controls:";
 const MODULE_TECHNOLOGY: &str = "module:a2fo-buildyard-technology";
+const CRAFT_NAME_RULE: &str = "craft-name-rule:";
 const NEBULA_SENSORS: &str = "content:nebula-sensor-holds";
 
 fn is_a1_attitude_rule(key: &str) -> bool {
@@ -2519,6 +2530,13 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                     let mut entry = Canon::new();
                     entry.list("locations", aim.all().map(vector));
                     out.push(DigestEntry::new(digest::key("mine-aim:", name), entry.finish()));
+                }
+                // The simulation draws a row, including blank rows, and checks
+                // occupancy by index. Captions themselves are presentation.
+                if era == ContentEra::Current && !u.stats.possible_craft_names.is_empty() {
+                    let rows = u.stats.possible_craft_names.len().min(usize::from(u16::MAX));
+                    let hero = rows > 1 && u.stats.is_hero == Some(true);
+                    out.push(DigestEntry::new(digest::key(CRAFT_NAME_RULE, name), format!("{rows}:{hero}")));
                 }
                 if (era >= ContentEra::PreStockDeath && db.profile.is_armada2()
                     || era >= ContentEra::PreMineShield && db.profile == Profile::Sta1Classic)
