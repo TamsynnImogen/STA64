@@ -121,3 +121,32 @@ fn charged_shields_do_not_warn_however_low_the_hull() {
     assert_eq!(warn(100), 0);
     assert_eq!(warn(10), 5, "shields at a tenth of their strength count as low");
 }
+
+#[test]
+fn the_latch_is_set_by_a_dangerous_nebula_and_kept_by_any_nebula() {
+    // A plain nebula on 1000 and a dangerous one on 1500, both radius 300: they overlap around 1250.
+    let mut s = sim_in(Profile::Sta2Classic, vec![neb("fx_still", v(1000, 1000), 300), neb("fx_danger", v(1500, 1000), 300)]);
+    let id = put(&mut s, "fx_cruiser", 1, v(900, 1000));
+    assert_eq!(entries(&run(&mut s, 5), id), 0, "a plain nebula sets no latch");
+    go(&mut s, id, 1250);
+    assert_eq!(entries(&run(&mut s, 5), id), 1, "crossing from a plain nebula into a dangerous one says it");
+    go(&mut s, id, 900);
+    run(&mut s, 5);
+    go(&mut s, id, 1700);
+    assert_eq!(entries(&run(&mut s, 5), id), 0, "still under nebula cover: the latch holds");
+    go(&mut s, id, 3000);
+    run(&mut s, 1);
+    go(&mut s, id, 1700);
+    assert_eq!(entries(&run(&mut s, 5), id), 1, "out of every nebula clears it");
+}
+
+#[test]
+fn the_damage_warning_is_said_on_the_tick_the_hit_destroys_the_craft() {
+    let mut s = sim_in(Profile::Sta2Classic, vec![neb("fx_burn", v(1000, 1000), 300)]);
+    let id = put(&mut s, "fx_cruiser", 1, v(1000, 1000));
+    // `fx_burn` deals 2 hull points a tick with the shields held at 0.
+    s.units.get_mut(id).unwrap().hull[0] = f(1.0);
+    let events = run(&mut s, 1);
+    assert!(s.unit(id).is_none_or(|u| u.hull[0] <= Fixed::ZERO), "destroyed");
+    assert_eq!(warnings(&events, id), 1);
+}

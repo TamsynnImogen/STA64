@@ -22,9 +22,10 @@
 //! - A [`SimEvent::NebulaEntered`] or [`SimEvent::NebulaWarning`] on one of the local player's
 //!   craft plays the computer's nebula line ([`ENTERING_DANGEROUS_NEBULA`],
 //!   [`NEBULA_DEATH_IMMINENT`]), Armada II family only (#1740). The simulation says the warning on
-//!   every tick its rule holds; [`super::EventGate`]'s `TriggerInterval` spaces it. **Interim:** the
-//!   original's voice call takes the craft; that it speaks for the local player's craft only is
-//!   not read from the executable (not measured).
+//!   every tick its rule holds; [`super::EventGate`]'s `TriggerInterval` spaces it. The original's
+//!   voice call plays an event that is not `Global` only when the craft's team is the local
+//!   player's (read from the executable, static), and neither stock event is `Global`; a craft
+//!   the warning's hit destroyed still counts as the player's.
 //! - A [`SimEvent::Hit`] on one of the local player's units by another player plays
 //!   [`VoiceNames::base_under_attack`] for a facility and [`VoiceNames::fleet_engaged`]
 //!   for a ship (both stock advisor events), as often as their `TriggerInterval` allows.
@@ -399,8 +400,10 @@ fn run_voices(
             speak(st, id, Line::Topic(if on { VoiceTopic::CloakEngage } else { VoiceTopic::CloakDisengage }), None);
         }
     }
+    // A craft the nebula's hit destroyed this tick is only in the previous view.
+    let owned = |id: EntityId| view.unit(id).or_else(|| link.prev().unit(id)).is_some_and(|u| u.owner == me);
     for (id, name) in nebula {
-        if mine(id) {
+        if owned(id) {
             speak(st, id, Line::Computer(name), None);
         }
     }

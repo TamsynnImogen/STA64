@@ -80,17 +80,21 @@
 //! renewed while it remains inside the field.
 //!
 //! **`nebulaType` and the warnings** (Armada II family: every profile but Armada I, which has no
-//! key and selects by name; read from the executable, static; not measured): a craft of a player
-//! entering a type 1 or 2 nebula gets the computer's entry voice ([`SimEvent::NebulaEntered`]),
-//! once per entry: the craft's latch is set while it is in any nebula and cleared the tick it is
-//! in none. **Interim:** the original sets the latch from a fog mask sampled around the craft; here
-//! it is the craft's own cell. A type 3 nebula ends the drones' damage over time on every craft in
-//! it, every tick. A craft below its `percentNebulaWarn` (default 0.3, per craft) gets the warning
-//! voice ([`SimEvent::NebulaWarning`]) on every tick that its crew fraction is under it (crew above
-//! 0) inside a nebula with `disableCrew`, and after a tick of the nebula's damage when its shield
-//! fraction and its hull fraction are both under it. **Interim:** what the original compares of
-//! the hit after the craft has taken it is not traced; here it is that the nebula dealt damage.
-//! Type 4, the AI's refuge, is read by the AI, not here (TODO.md).
+//! key and selects by name; read from the executable, static; not measured; Roots' engine runs
+//! the same routines): a craft of a player entering a type 1 or 2 nebula gets the computer's entry
+//! voice ([`SimEvent::NebulaEntered`]), once per entry. The craft's entry latch is set by a type 1
+//! or 2 kind covering it and stays set while any kind covers it; it clears the tick no kind does.
+//! So a craft that crosses from a nebula of another type straight into a type 1 or 2 one hears
+//! it, and one that crosses from a type 1 or 2 nebula into a neighbouring one of any type without
+//! leaving nebula cover does not. Membership is the craft's own cell, as for every other effect
+//! here. A type 3 nebula ends the drones' damage over time on every craft in it, every tick. A
+//! craft below its `percentNebulaWarn` (the engine's default when the class has none, per craft)
+//! gets the warning voice ([`SimEvent::NebulaWarning`]) on every tick that its crew fraction is
+//! under it (crew above 0) inside a nebula with `disableCrew`, and after each tick's hit of the
+//! nebula's damage that is not zero when its shield fraction and its hull fraction are both under
+//! it, also on the tick that hit destroys it. The client says both for the local player's own
+//! craft only: neither event is `Global` in the stock events table. Type 4, the AI's refuge, is
+//! read by the AI, not here (TODO.md).
 //!
 //! Not yet: `clearEffects`. A map without nebula effects takes
 //! the early return: no draws, no change to its digests.
@@ -463,16 +467,23 @@ impl Sim {
             return;
         }
         let latched = std::mem::take(&mut self.nav.nebula_latch);
+        let mut latch = Vec::new();
         for (id, keys) in &inside.rows {
             let kinds: Vec<&NebulaEffects> = keys.iter().filter_map(|k| effects(db, *k)).collect();
             if kinds.iter().any(|e| e.role() == NebulaKind::Hiding) {
                 self.specials.a2.end_timed_damage(*id);
             }
+            // Set by a dangerous kind, kept by any kind: rows are in id order, so `latch` is too.
+            let was = latched.binary_search(id).is_ok();
+            let danger = kinds.iter().any(|e| e.role() == NebulaKind::Danger);
+            if was || danger {
+                latch.push(*id);
+            }
             let Some(u) = self.units.get(*id).filter(|u| affected(u)) else { continue };
             if u.owner == NEUTRAL {
                 continue;
             }
-            if latched.binary_search(id).is_err() && kinds.iter().any(|e| e.role() == NebulaKind::Danger) {
+            if !was && danger {
                 self.events.push(SimEvent::NebulaEntered { id: *id });
             }
             let warn = db.unit(u.def).and_then(|d| d.stats.percent_nebula_warn).unwrap_or_else(default_warn);
@@ -481,7 +492,7 @@ impl Sim {
                 self.events.push(SimEvent::NebulaWarning { id: *id });
             }
         }
-        self.nav.nebula_latch = inside.rows.iter().map(|r| r.0).collect();
+        self.nav.nebula_latch = latch;
     }
 
     /// After shield recharge, before the weapons: regeneration, repair, held
@@ -564,7 +575,10 @@ impl Sim {
                 t.hull[0] = t.hull[0] - hull;
                 if t.hull[0] <= Fixed::ZERO {
                     killed.push((*id, None));
-                } else if warns && t.owner != NEUTRAL && d > Fixed::ZERO {
+                }
+                // The original tests the hit's own amount (not what got through), and also on the
+                // tick it destroys the craft. `d` is floored at 0 above, so not zero is above zero.
+                if warns && t.owner != NEUTRAL && d > Fixed::ZERO {
                     let warn = def.stats.percent_nebula_warn.unwrap_or_else(default_warn);
                     if fraction(t.shields.now[0], t.shields.caps()[0]) < warn && fraction(t.hull[0], t.hull[1]) < warn {
                         self.events.push(SimEvent::NebulaWarning { id: *id });
