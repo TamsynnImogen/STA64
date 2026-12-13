@@ -94,16 +94,17 @@ impl ShellButton {
         }
     }
 
-    /// Preferred Fleet Operations stems tried before [`Self::stems`] when mounted (static + data).
-    fn fo_stems(self) -> Option<[&'static str; 4]> {
+    /// Preferred Fleet Operations directory + stems tried before [`Self::stems`] when mounted (static + data).
+    fn fo_stems(self) -> Option<(&'static str, [&'static str; 4])> {
         match self {
             // Fleet Operations' main and options columns use the wider 241x30 pill art.
-            Self::Main => Some(["middlemediumbut", "middlemediumbut_high", "middlemediumbuth", "middlemediumbut_dis"]),
-            // Fleet Operations' footer/back and action buttons use the 152x22 pill art.
-            Self::OptionsBack => Some(["button1", "button1_hoover", "button1_down", "button1_disabled"]),
-            // Fleet Operations' setup footer and option pills use these stems (read from data).
-            Self::SetupBack => Some(["previbuttnorm", "previbuttnorm_high", "previbutthilit", ""]),
-            Self::SetupAdvanced => Some(["optbuttnorm", "optbuttnorm_high", "optbutthilit", ""]),
+            Self::Main => Some(("bitmaps/sharedbuttons", ["middlemediumbut", "middlemediumbut_high", "middlemediumbuth", "middlemediumbut_dis"])),
+            // Fleet Operations' footer/back, setup back, and map-select action buttons use the 152x22 pill art.
+            Self::OptionsBack | Self::SetupBack | Self::SmallLeft | Self::SmallRight => {
+                Some(("bitmaps/sharedbuttons", ["button1", "button1_hoover", "button1_down", "button1_disabled"]))
+            }
+            // Fleet Operations' setup advanced toggle uses optbuttnorm (read from data).
+            Self::SetupAdvanced => Some(("bitmaps/multisetup/buttons", ["optbuttnorm", "optbuttnorm_high", "optbutthilit", ""])),
             _ => None,
         }
     }
@@ -230,7 +231,7 @@ impl ShellArt {
                 let preferred = fleet_ops.then(|| kind.fo_stems()).flatten();
                 std::array::from_fn(|i| {
                     preferred
-                        .and_then(|stems| load_button(vfs, kind.directory(), stems[i], images))
+                        .and_then(|(dir, stems)| load_button(vfs, dir, stems[i], images))
                         .or_else(|| load_button(vfs, kind.directory(), fallback[i], images))
                 })
             })
@@ -525,8 +526,8 @@ pub(crate) fn load_art(
             let fallback = button.stems();
             let preferred = overlay_mount.then(|| button.fo_stems()).flatten();
             std::array::from_fn(|i| {
-                let first = preferred.and_then(|stems| {
-                    sources.clone().find_map(|(vfs, _)| load_button(vfs, button.directory(), stems[i], &mut images))
+                let first = preferred.and_then(|(dir, stems)| {
+                    sources.clone().find_map(|(vfs, _)| load_button(vfs, dir, stems[i], &mut images))
                 });
                 first.or_else(|| {
                     sources.clone().find_map(|(vfs, _)| load_button(vfs, button.directory(), fallback[i], &mut images))

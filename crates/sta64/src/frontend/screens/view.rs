@@ -183,7 +183,7 @@ pub struct Ctx<'a> {
 /// Spawn `screen`; `camera` is the UI camera when the host has one of its own.
 pub fn spawn(commands: &mut Commands, screen: Screen, ctx: &Ctx, camera: Option<Entity>) {
     if ctx.layout == super::stock::ScreenLayout::Stock
-        && (super::stock::covers(screen) || (screen == Screen::MapSelect && ctx.armada_ii() && !ctx.browse.lobby_maps))
+        && (super::stock::covers(screen) || (screen == Screen::MapSelect && (ctx.armada_ii() || ctx.fleet_ops()) && !ctx.browse.lobby_maps))
     {
         return super::stock::spawn(commands, screen, ctx, camera);
     }

@@ -269,9 +269,16 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
 
     let title = position(ctx, b, Slot::SetupTitle);
     let title_size = (t.title_size * 1.15).min(title.height() * 0.86);
-    put(p, Slot::SetupTitle, title, kit_text(t, t.caps(&cap(ctx, "game_setup", "Game setup"), t.caps_titles), title_size, t.title));
-    for (slot, text) in [(Slot::HeadControl, tr("Player")), (Slot::HeadSide, tr("Side")), (Slot::HeadTeam, tr("Team"))] {
-        put(p, slot, position(ctx, b, slot), label(t, &text));
+    if ctx.fleet_ops() {
+        put(p, Slot::SetupTitle, title, (kit_text(t, t.caps(&cap(ctx, "game_setup", "Game setup"), t.caps_titles), title_size, t.title), crate::frontend::shell_art::ShellFallbackFrame));
+        for (slot, text) in [(Slot::HeadControl, tr("Player")), (Slot::HeadSide, tr("Side")), (Slot::HeadTeam, tr("Team"))] {
+            put(p, slot, position(ctx, b, slot), (label(t, &text), crate::frontend::shell_art::ShellFallbackFrame));
+        }
+    } else {
+        put(p, Slot::SetupTitle, title, kit_text(t, t.caps(&cap(ctx, "game_setup", "Game setup"), t.caps_titles), title_size, t.title));
+        for (slot, text) in [(Slot::HeadControl, tr("Player")), (Slot::HeadSide, tr("Side")), (Slot::HeadTeam, tr("Team"))] {
+            put(p, slot, position(ctx, b, slot), label(t, &text));
+        }
     }
     for (i, seat) in draft.seats.iter().enumerate().take(layout::TABLE_ROWS) {
         let at = |slot: Slot| position(ctx, b, slot);
@@ -401,12 +408,18 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         static_label(p, scaled(177.0, 162.0, 205.0, 31.0), t, tr("Match settings"));
         static_label(p, scaled(415.0, 162.0, 205.0, 31.0), t, tr("Game speed"));
     } else if ctx.fleet_ops() {
-        // Two inner blue-bordered panes matching TAdvancedOptionsForm.
-        frame(p, scaled(118.0, 108.0, 250.0, 376.0), Color::srgba_u8(0, 0, 0, 210), t.accent2);
-        frame(p, scaled(408.0, 108.0, 260.0, 376.0), Color::srgba_u8(0, 0, 0, 210), t.accent2);
+        // Fallback inner blue-bordered panes when AdvoptBG.png is not mounted.
+        frame(p, scaled(118.0, 108.0, 250.0, 376.0), Color::srgba_u8(0, 0, 0, 210), t.accent2)
+            .insert(crate::frontend::shell_art::ShellFallbackFrame);
+        frame(p, scaled(408.0, 108.0, 260.0, 376.0), Color::srgba_u8(0, 0, 0, 210), t.accent2)
+            .insert(crate::frontend::shell_art::ShellFallbackFrame);
     }
     let title = position(ctx, b, Slot::AdvancedTitle);
-    put(p, Slot::AdvancedTitle, title, kit_text(t, t.caps(&tr("Advanced"), t.caps_titles), t.title_size, t.title));
+    if ctx.fleet_ops() {
+        put(p, Slot::AdvancedTitle, title, (kit_text(t, t.caps(&tr("Advanced"), t.caps_titles), t.title_size, t.title), crate::frontend::shell_art::ShellFallbackFrame));
+    } else {
+        put(p, Slot::AdvancedTitle, title, kit_text(t, t.caps(&tr("Advanced"), t.caps_titles), t.title_size, t.title));
+    }
     let (key, fallback) = match ctx.draft.options.starting_resources {
         StartingResources::Normal => ("sr_normal", "Resources: Normal"),
         StartingResources::Lots => ("sr_lots", "Resources: Lots"),
