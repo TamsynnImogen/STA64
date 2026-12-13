@@ -7,3 +7,4 @@ purpose = "Whether missile ordnance is reflected"
 
 [support]
 status = "yes"
+note = "On a deferred-payment FleetOps4 or Roots producer, an active missile reflector with zero reflectionRatio enables repeating the completed product. Other reflectors retain their usual effect. Static rule, runtime comparison pending (#1681)."

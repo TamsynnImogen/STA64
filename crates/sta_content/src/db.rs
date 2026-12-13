@@ -949,6 +949,13 @@ impl ContentDb {
         Some(legacy)
     }
 
+    /// The replay header selects queue semantics without changing authored content.
+    pub fn with_legacy_fo_queues(&self) -> Self {
+        let mut legacy = self.clone();
+        legacy.rules.legacy_fo_queues = true;
+        legacy
+    }
+
     /// Preserve the tactical scout rules of an older replay with the same content hash.
     pub fn with_legacy_a1_scouting(&self) -> Self {
         let mut legacy = self.clone();

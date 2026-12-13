@@ -28,6 +28,11 @@ use crate::economy::Economy;
 use crate::event::SimEvent;
 use crate::Sim;
 
+pub(crate) fn seat_race<'a>(attrs: &'a crate::attrs::Attrs, factions: &'a [(PlayerId, String)], player: PlayerId) -> Option<&'a str> {
+    attrs.player_race(player)
+        .or_else(|| factions.iter().find(|(p, _)| *p == player).map(|(_, r)| r.as_str()))
+}
+
 impl Sim {
     /// A unit's race: the script's, else its definition's.
     pub fn unit_race(&self, id: EntityId) -> Option<&str> {
@@ -40,9 +45,7 @@ impl Sim {
 
     /// A seat's race: the script's (Roots `Player.race`), else the setup's.
     pub fn seat_race(&self, player: PlayerId) -> Option<&str> {
-        self.attrs
-            .player_race(player)
-            .or_else(|| self.appearance_factions.iter().find(|(p, _)| *p == player).map(|(_, r)| r.as_str()))
+        seat_race(&self.attrs, &self.appearance_factions, player)
     }
 
     /// Re-derive what each seat's race changes. Called after a setup, a snapshot
