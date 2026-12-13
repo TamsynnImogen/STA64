@@ -1138,7 +1138,7 @@ fn the_shell_pictures_are_drawn_under_the_read_profile_and_as_an_interim_the_mod
     assert!(!crate::frontend::shell_art::drawn_under(None));
     for (tag, profile, drawn) in [("shell-gate-a2", "armada2", true), ("shell-gate-fo", "fleetops", true), ("shell-gate-a1", "armada1", false)] {
         let dir = authored_mount_for(tag, true, profile);
-        for (screen, want) in [(Screen::SinglePlayer, SINGLE_RGB), (Screen::Missions, LIST_RGB)] {
+        for (screen, want) in [(Screen::SinglePlayer, SINGLE_RGB), (Screen::Missions, if profile == "fleetops" { SINGLE_RGB } else { LIST_RGB })] {
             let mut cs = fixture(true, None);
             cs.campaign = Some("federation".into());
             let mut app = art_app(&dir, false, cs, (1920, 1080));
@@ -1241,8 +1241,11 @@ fn card_nodes(app: &mut App) -> Vec<(Slot, Rect, String, bool, Color, bool)> {
     cards
         .into_iter()
         .map(|(e, slot)| {
-            let label = app.world().get::<Children>(e).unwrap().iter().find(|c| app.world().get::<MainMenuLabel>(*c).is_some()).expect("a centred name");
-            let text = app.world().get::<crate::ui::sprite_font::SpriteText>(label).unwrap().text.clone();
+            let text = app.world().get::<Children>(e)
+                .and_then(|kids| kids.iter().find(|c| app.world().get::<MainMenuLabel>(*c).is_some()))
+                .and_then(|label| app.world().get::<crate::ui::sprite_font::SpriteText>(label))
+                .map(|t| t.text.clone())
+                .unwrap_or_default();
             let kit = app.world().get::<crate::ui::theme::UiButton>(e).is_some();
             let clear = app.world().get::<BackgroundColor>(e).map(|b| b.0).unwrap_or(Color::NONE);
             let n = app.world().get::<Node>(e).unwrap();
@@ -1254,23 +1257,37 @@ fn card_nodes(app: &mut App) -> Vec<(Slot, Rect, String, bool, Color, bool)> {
 
 #[test]
 fn roots_campaign_cards_are_clear_whole_picture_click_areas_with_the_name_centred_and_locked_ones_stay_off() {
+    use crate::frontend::screens::stock::{PictureCard, PictureCardHoverLabel, Placed, layout::contain_fit};
+    use crate::ui::sprite_font::SpriteText;
+
     let dir = authored_mount_for("roots-cards", true, "fleetops");
     for (name, w, h) in [("4:3", 1600u32, 1200u32), ("16:9", 1920, 1080), ("21:9", 3440, 1440)] {
         let mut app = art_app(&dir, false, fixture(false, None), (w, h));
         app.world_mut().resource_mut::<ScreenData>().content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap());
         go(&mut app, Screen::SinglePlayer);
         let b = fit_box(Vec2::new(w as f32, h as f32));
+        let [l, t, pw, ph] = contain_fit(b, 4.0 / 3.0);
+        let pic = Rect::new(l * b.x, t * b.y, (l + pw) * b.x, (t + ph) * b.y);
         let cards = card_nodes(&mut app);
         assert_eq!(cards.len(), 4, "{name}");
-        for (slot, rect, text, clickable, background, centred) in cards {
+        for (slot, rect, text, clickable, background, _centred) in cards {
             let Slot::Card(i) = slot else { unreachable!() };
-            let want = stock_region(slot).px(b);
-            assert!((rect.min - want.min).length() < 0.01 && (rect.max - want.max).length() < 0.01, "{name}: card {i} covers its whole tile");
+            let local = stock_region(slot).px(pic.size());
+            let want = Rect::from_corners(pic.min + local.min, pic.min + local.max);
+            assert!((rect.min - want.min).length() < 0.01 && (rect.max - want.max).length() < 0.01, "{name}: card {i} covers its 4:3 tile");
             assert_eq!(background, Color::NONE, "{name}: card {i} draws no button");
-            assert!(centred, "{name}: card {i} name centred");
+            assert!(text.is_empty(), "{name}: card {i} draws no text over its tile artwork");
             assert_eq!(clickable, i < 2, "{name}: card {i}: open cards click, locked ones stay off");
-            assert!(!text.is_empty(), "{name}: card {i}");
         }
+        // Hovering a card displays its campaign name in the centred hover label.
+        let hover_text = |app: &mut App| {
+            app.world_mut().query_filtered::<&SpriteText, With<PictureCardHoverLabel>>().single(app.world()).unwrap().text.clone()
+        };
+        assert!(hover_text(&mut app).is_empty(), "{name}: no hover caption initially");
+        let card0 = app.world_mut().query_filtered::<(Entity, &Placed), With<PictureCard>>().iter(app.world()).find(|(_, p)| p.0 == Slot::Card(0)).unwrap().0;
+        *app.world_mut().get_mut::<crate::ui::theme::WidgetState>(card0).unwrap() = crate::ui::theme::WidgetState::Hovered;
+        settle(&mut app);
+        assert!(!hover_text(&mut app).is_empty(), "{name}: hovering card 0 shows its name in the centre");
         // The open card still opens its mission list.
         press(&mut app, CampaignAct::Card(1));
         assert_eq!(screen(&app), Screen::Missions, "{name}");
@@ -1279,6 +1296,6 @@ fn roots_campaign_cards_are_clear_whole_picture_click_areas_with_the_name_centre
     let mut app = art_app(&dir, true, fixture(false, None), (1920, 1080));
     app.world_mut().resource_mut::<ScreenData>().content = Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap());
     go(&mut app, Screen::SinglePlayer);
-    assert!(app.world_mut().query::<&crate::frontend::screens::stock::PictureCard>().iter(app.world()).next().is_none());
+    assert!(app.world_mut().query::<&PictureCard>().iter(app.world()).next().is_none());
     std::fs::remove_dir_all(dir).unwrap();
 }

@@ -1,0 +1,10 @@
+# PR #1905: Fleet Operations shell proportional sans-serif font, main menu version, Single Player hover caption, and Select Mission backdrop
+
+Evidence grade: measured on the bench (Roots 5.0Z12 screenshots) and read from data (`info.ini`). Stock Armada II (`Sta2Classic`), Armada I, and the Native profile (`lcars`) are unchanged.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| Scalable shell font (`ui::sprite_font`) | Fo3, FleetOps4, Fo4 (`UiProfile::FleetOps`) | Rendered scalable shell text with Bevy's default monospace font | Loads the host OS proportional sans-serif regular and bold TTFs (Liberation Sans / Arial / Noto Sans / DejaVu Sans), using bold for buttons/headings and regular for body text and version labels | Matches Fleet Operations' proportional Arial/Tahoma shell typography |
+| Main menu version (`main_menu.rs`, `ScreenData`) | Fo4 (`UiProfile::FleetOps`) | Only read version from an active sub-mod manifest, so launching the base install directly showed no version below Exit | Falls back to `[mod] Version` from the mounted install's `info.ini` | Restores the version label below the Main Menu buttons |
+| Single Player campaign cards (`screens.rs`, `main_menu.rs`) | Fo4 (`UiProfile::FleetOps`) | Laid cards out in the wide `stock_box` and drew campaign names directly on top of each card image | Aligns the four campaign tiles to the 4:3 backdrop, keeps the artwork unobstructed, and shows the hovered campaign name centred between the four tiles | Matches the original Roots Single Player screen |
+| Select Mission modal (`shell_art.rs`, `campaign.rs`) | Fo3, FleetOps4, Fo4 (`UiProfile::FleetOps`) | Showed the live 3D menu scene behind the mission list and drew the campaign title over the modal's baked heading | Layers the opaque Select Mission modal over the full-screen Single Player backdrop (no 3D scene behind it), hides the duplicate fallback heading when mounted art is present, and uses scalable sans-serif text for mission details | Matches the original Roots Select Mission modal over Single Player |

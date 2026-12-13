@@ -136,6 +136,9 @@ pub struct ScreenData {
     /// What the mod select screen calls the plain install (its folder's name);
     /// `None` shows "Base game".
     pub base_name: Option<String>,
+    /// Version read from the mounted install's `info.ini` (`[mod] Version`), shown on the
+    /// Fleet Operations main menu when no sub-mod overrides it.
+    pub base_version: Option<String>,
 }
 
 impl ScreenData {
@@ -211,12 +214,23 @@ impl ScreenData {
         };
         ScreenData {
             base_name: Some("Fake Install".into()),
+            base_version: None,
             content: Arc::new(sta_content::fake::db()),
             races: Arc::new(sta_content::Races::default()),
             colours: TeamColours::default(),
             maps: vec![MapEntry::new(two), MapEntry::new(four)],
             mods: vec![m("fx_balance", "Balance Pack", "Rebalances every ship.", None), m("fx_ships", "Extra Ships", "Adds a cruiser.", Some("fx_balance"))],
         }
+    }
+
+    /// Version string from the mounted install's `info.ini` (`[mod] Version`).
+    pub fn version_in(vfs: &sta_vfs::Vfs) -> Option<String> {
+        let bytes = vfs.read("info.ini")?.ok()?;
+        sta_vfs::mods::Ini::parse(&String::from_utf8_lossy(&bytes))
+            .get("mod", "Version")
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
     }
 }
 

@@ -35,6 +35,7 @@ pub fn parse(name: &str) -> Option<Screen> {
     Some(match name {
         "main" => Screen::Main,
         "single" => Screen::SinglePlayer,
+        "missions" => Screen::Missions,
         "setup" => Screen::Setup,
         "advanced" => Screen::Advanced,
         "map" => Screen::MapSelect,
@@ -71,6 +72,7 @@ pub fn add_overlay(app: &mut App, what: Target, target: Handle<Image>, frame_siz
     let stock_box = super::stock::layout::fit_box(Vec2::new(frame_width as f32 / scale, frame_height as f32 / scale));
     app.insert_resource(UiScale(scale))
         .insert_resource(super::stock::StockBox(stock_box))
+        .insert_resource(FrameInstallRoot(cfg.install_root.clone(), cfg.active_mod.clone()))
         .add_systems(PreStartup, use_installed_preview_fixture)
         .add_systems(Startup, move |mut commands: Commands| {
             let cam = commands
@@ -131,7 +133,15 @@ pub fn add_overlay(app: &mut App, what: Target, target: Handle<Image>, frame_siz
     }
 }
 
-fn use_installed_preview_fixture(mut commands: Commands, mounted: Option<Res<crate::viewer::Mounted>>, mut data: Option<ResMut<ScreenData>>) {
+#[derive(Resource)]
+struct FrameInstallRoot(Option<std::path::PathBuf>, Option<String>);
+
+fn use_installed_preview_fixture(
+    mut commands: Commands,
+    mounted: Option<Res<crate::viewer::Mounted>>,
+    mut data: Option<ResMut<ScreenData>>,
+    install: Option<Res<FrameInstallRoot>>,
+) {
     let Some(mounted) = mounted else { return };
     let profile = crate::ui::profile::resolve_profile(Some(&mounted.0), Default::default(), &Default::default());
     commands.insert_resource(profile.theme());
@@ -154,6 +164,21 @@ fn use_installed_preview_fixture(mut commands: Commands, mounted: Option<Res<cra
         }
     }
     data.colours = crate::viewer::TeamColours::load(&mounted.0);
+    data.base_version = ScreenData::version_in(&mounted.0);
+    if matches!(std::env::var("STA64_UI_SCREEN").ok().as_deref(), Some("missions" | "single"))
+        && let Some(install) = install.as_deref()
+        && let Some((mut cs, _)) = crate::game::mission_host::load_campaigns_in(
+            &mounted.0,
+            install.0.as_deref(),
+            install.1.as_deref(),
+            |_| crate::frontend::campaign::ProgressStore::none(),
+        )
+    {
+        if let Some(first) = cs.book.campaigns.first() {
+            cs.campaign = Some(first.id.clone());
+        }
+        commands.insert_resource(cs);
+    }
     let Ok(stem) = std::env::var("STA64_UI_MAP") else { return };
     let Some(Ok(bytes)) = mounted.0.read(&format!("bzn/{stem}.bzn")) else { return };
     let Ok(source) = sta_bzn::parse(&bytes) else { return };
