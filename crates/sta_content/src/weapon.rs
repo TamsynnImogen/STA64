@@ -674,15 +674,22 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             _ => None,
         };
         d.federation = match effect {
-            Some(A2Effect::TranswarpGate) => Some(crate::def::FederationWeaponDef::Gate {
-                portal: stem(odf.str("wormholeID").unwrap_or_default()),
-                // Armada II and Fleet Operations take `drainRate` a second from the owner's special
-                // energy while the gate is open and close it when the pool is short (read from the
-                // executable, static). Armada I keeps its timed gate.
-                drain: if a1 { Fixed::ZERO } else {
-                    Fixed::from_f64(f64::from(odf.f32("drainRate").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1_000_000.0)))
-                },
-            }),
+            Some(A2Effect::TranswarpGate) => {
+                // Both stock games and the FO hooks count down lifetime without testing it.
+                // The gate closes on unpaid drain or manual switch-off (static, #1791).
+                // Keep the separate A1 compatibility override outside Sta1Classic.
+                let timed = a1 && profile != crate::Profile::Sta1Classic;
+                let mut launch = Reader { odf, file: &file, warnings };
+                if let Some(rule) = &mut d.a2_special {
+                    rule.duration = if timed { launch.ticks("lifetime") } else { sta_core::Tick::MAX };
+                }
+                Some(crate::def::FederationWeaponDef::Gate {
+                    portal: stem(odf.str("wormholeID").unwrap_or_default()),
+                    drain: if timed { Fixed::ZERO } else {
+                        Fixed::from_f64(f64::from(odf.f32("drainRate").filter(|v| v.is_finite()).unwrap_or(0.0).clamp(0.0, 1_000_000.0)))
+                    },
+                })
+            }
             Some(A2Effect::Stock(StockSpecial::TransientRift)) => ordnance
                 .and_then(|o| o.str("objectName"))
                 .map(|portal| crate::def::FederationWeaponDef::Gate { portal: stem(portal), drain: Fixed::ZERO }),
@@ -840,12 +847,6 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
     let mut data = A2SpecialDef { target, effect, duration, flight: 0, max_targets, hit_condition, projectile };
     if matches!(effect, A2Effect::SelfDestruct(_)) {
         data.duration = l.ticks("timer");
-    }
-    if effect == A2Effect::TranswarpGate {
-        // Armada II and Fleet Operations count the wormhole generator's `lifetime` down and never
-        // test it: the gate stays open until it is switched off or `drainRate` empties the special
-        // energy (read from the executable, static). Armada I is not traced and keeps the key.
-        data.duration = if a1 { l.ticks("lifetime") } else { sta_core::Tick::MAX };
     }
     if let Some(ord) = ordnance {
         let mut o = Reader { odf: ord, file, warnings };
@@ -1568,16 +1569,33 @@ mod look_tests {
     }
 
     #[test]
-    fn an_armada_two_gate_ignores_lifetime_and_drains_while_armada_one_keeps_its_timer() {
+    fn stock_gates_ignore_lifetime_and_drain_while_a1_compat_keeps_its_timer() {
         let launcher = "classLabel = \"wormholegen\"\nspecial = 1\nwormholeID = \"portal\"\nlifetime = 7\ndrainRate = 25\n";
-        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::Fo4] {
+        use crate::Profile::*;
+        for profile in [Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4] {
             let (weapon, rule) = special_for(profile, launcher, "classLabel = \"phaser\"\n");
             assert_eq!(rule.duration, sta_core::Tick::MAX, "{profile:?}");
             assert_eq!(weapon.federation, Some(crate::def::FederationWeaponDef::Gate { portal: "portal".into(), drain: Fixed::from_int(25) }));
         }
-        let (weapon, rule) = special_for(crate::Profile::Sta1Classic, launcher, "classLabel = \"phaser\"\n");
+        let odf = sta_odf::resolve("w", &mut |_| Some(launcher.to_owned())).unwrap();
+        let weapon = weapon_def_for_profile("w", &odf, None, Sta2Classic, true, &mut Vec::new()).0;
+        let rule = weapon.a2_special.unwrap();
         assert_eq!(rule.duration, sta_core::seconds_to_ticks(7.0));
         assert_eq!(weapon.federation, Some(crate::def::FederationWeaponDef::Gate { portal: "portal".into(), drain: Fixed::ZERO }));
+    }
+
+    #[test]
+    fn armada_one_gate_digest_tracks_the_rate_but_not_the_unused_timer() {
+        let digest = |keys: &str| {
+            let launcher = format!("classLabel = wormholegen\nwormholeID = portal\nspecial = 1\n{keys}");
+            let profile = crate::Profile::Sta1Classic;
+            let (weapon, rule) = special_for(profile, &launcher, "classLabel = phaser\n");
+            assert_eq!(rule.duration, sta_core::Tick::MAX);
+            crate::ContentDb::builder().profile(profile).features(profile.features()).weapon(weapon).build().unwrap().hash()
+        };
+        assert_eq!(digest(""), digest("lifetime = 2\ndrainRate = 0"));
+        assert_eq!(digest("drainRate = 13"), digest("lifetime = 9\ndrainRate = 13"));
+        assert_ne!(digest(""), digest("drainRate = 13"));
     }
 
     #[test]

@@ -41,6 +41,7 @@ sources:
   - crates/sta_sim/src/specials/stock.rs
   - crates/sta_sim/src/combat/damage.rs
   - crates/sta_sim/src/specials/a2.rs
+  - crates/sta_sim/src/specials/a2_federation.rs
   - crates/sta_sim/src/orders/missile_detonator.rs
   - crates/sta_sim/src/specials/a2_channel.rs
   - crates/sta_sim/src/specials/mod.rs
@@ -615,6 +616,12 @@ the gate's closing animation ends, as the mission call does for one gate
 (Armada II and Fleet Operations; Armada I does not read the key). A sensor
 array class with `isTranswarpGate = 1` is what the mission queries for the
 nearest transwarp gate and its exit find, in every game.
+
+In Armada I, Armada II and Fleet Operations a wormhole generator spends
+`drainRate` special energy per second while open. The gate closes when the
+owner cannot pay the next tick or switches it off. A zero rate keeps the
+gate open even after `lifetime` elapses. The separate A1 compatibility
+override outside Sta1Classic retains its timed gate.
 
 A gate pair sounds its `openSound` once when it starts to open and its
 `closeSound` once when it starts to close: only the gate whose own update

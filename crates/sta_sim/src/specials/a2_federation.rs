@@ -574,7 +574,7 @@ impl Sim {
         }
     }
 
-    /// An Armada II family gate costs its `drain` a second of special energy while it is open
+    /// An Armada I or Armada II family gate costs its `drain` a second of special energy while it is open
     /// and closes on the first tick the pool cannot pay it (read from the executable, static).
     fn pay_gate_drain(&mut self, db: &ContentDb, gate: Gate) -> bool {
         let drain = self.units.get(gate.source)
