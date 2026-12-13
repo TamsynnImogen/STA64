@@ -437,6 +437,12 @@ impl Races {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
             return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative }, warnings);
         }
+        // Both stock loaders initialise the count to zero before reading it
+        // (read from the executables, static). Keep implicit lists in other profiles.
+        let declared = match profile {
+            Profile::Sta1Classic | Profile::Sta2Classic => Some(declared.unwrap_or(0)),
+            _ => declared,
+        };
         // Walk authored keys rather than an arbitrary fixed cap or a potentially
         // enormous declared count. Inherited trailing keys are inactive when a
         // child lowers numberOfRaces.
@@ -1082,6 +1088,30 @@ mod tests {
     }
 
     #[test]
+    fn stock_race_lists_require_a_count_and_respect_inherited_bounds() {
+        let list = |profile, header: &str| {
+            let (races, warnings) = Races::load_with_profile(profile, &mut loader(&[
+                ("races", header),
+                ("base", "numberOfRaces=1\nrace0=sun\nrace1=rain"),
+                ("sun", "name=sun"),
+                ("rain", "name=rain"),
+            ]));
+            assert!(warnings.is_empty(), "{profile:?} {warnings:?}");
+            races.iter().map(|r| r.name.clone()).collect::<Vec<_>>()
+        };
+        for profile in Profile::ALL {
+            let implicit = list(profile, "race0=sun");
+            if matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic) {
+                assert!(implicit.is_empty(), "{profile:?}");
+            } else {
+                assert_eq!(implicit, ["sun"], "{profile:?}");
+            }
+            assert!(list(profile, "numberOfRaces=0\nrace0=sun").is_empty());
+            assert_eq!(list(profile, "#include \"base.odf\"\n"), ["sun"], "{profile:?}");
+        }
+    }
+
+    #[test]
     fn compat_start_defaults_are_per_field_and_keep_authored_zero() {
         let (races, warnings) = Races::load_internal(Profile::Fo4, true, Some([21, 31, 41]), &mut loader(&[
             ("races", "race0=child"),
@@ -1097,7 +1127,7 @@ mod tests {
     #[test]
     fn race_defaults_distinguish_absent_from_explicit_and_inherited_values() {
         const FILES: &[(&str, &str)] = &[
-            ("races", "race0=bare\nrace1=child\nrace2=blank"),
+            ("races", "numberOfRaces=3\nrace0=bare\nrace1=child\nrace2=blank"),
             ("bare", "name=bare"),
             ("base", "interfaceConfiguration=frame.cfg\ninterfaceSprites=art.spr\ncrewAccumulationRate=0"),
             ("child", "#include \"base.odf\"\nname=child"),
@@ -1248,7 +1278,7 @@ mod tests {
     #[test]
     fn a_mission_track_alone_is_not_a_multiplayer_track_in_the_armada_two_family() {
         let files: &[(&str, &str)] = &[
-            ("races", "race0=alpha\nrace1=beta"),
+            ("races", "numberOfRaces=2\nrace0=alpha\nrace1=beta"),
             ("alpha", "name=alpha\nsinglePlayerMusic=solo.wav\ntrack0=extra.wav"),
             ("beta", "name=beta\nsinglePlayerMusic=solo.wav\nmultiPlayerMusic=\"\""),
         ];
@@ -1311,7 +1341,7 @@ mod tests {
     #[test]
     fn the_track_list_follows_each_engine() {
         let files: &[(&str, &str)] = &[
-            ("races", "race0=both\nrace1=list\nrace2=gap"),
+            ("races", "numberOfRaces=3\nrace0=both\nrace1=list\nrace2=gap"),
             ("both", "name=qa\ninstantActionSlot=0\nsinglePlayerMusic=\"solo.wav\"\nmultiPlayerMusic=\"group.wav\"\ntrack0=\"t0.wav\"\ntrack1=\"t1.wav\""),
             ("list", "name=qb\ninstantActionSlot=1\ntrack0=\"t0.wav\"\ntrack1=\"\"\ntrack2=\"t2.wav\""),
             ("gap", "name=qc\ninstantActionSlot=2\ntrack1=\"t1.wav\""),
@@ -1582,7 +1612,7 @@ mod tests {
     #[test]
     fn seat_rules_are_read_and_the_borg_latinum_rule_is_derived_unless_authored() {
         let files: &[(&str, &str)] = &[
-            ("races", "race0=fed\nrace1=spec\nrace2=borg\nrace3=freeborg\nrace4=paid"),
+            ("races", "numberOfRaces=5\nrace0=fed\nrace1=spec\nrace2=borg\nrace3=freeborg\nrace4=paid"),
             ("fed", "name=federation"),
             ("spec", "name=species8472\nmaxOfficerMultiplier=0.24f"),
             ("borg", "name=borg"),
@@ -1614,7 +1644,7 @@ mod tests {
     #[test]
     fn uses_flags_free_a_resource_under_the_evolution_and_roots_hooks_only() {
         let files: &[(&str, &str)] = &[
-            ("races", "race0=plain
+            ("races", "numberOfRaces=3\nrace0=plain
 race1=frugal
 race2=spelled"),
             ("plain", "name=plain

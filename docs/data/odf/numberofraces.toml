@@ -1,9 +1,11 @@
 key = "numberOfRaces"
 
 [manual]
-engine = "A2"
+engine = "A1;A2"
 kind = "int"
 purpose = "Total number of factions available in game setup"
 
 [support]
 status = "yes"
+note = "The resolved count defaults to zero in stock Armada I and Armada II. Entries beyond the count are inactive. Other profiles retain implicit lists when no count is present."
+verified = { A1 = "exe", A2 = "exe" }

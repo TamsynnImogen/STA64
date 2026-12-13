@@ -106,7 +106,7 @@ fn only_definitions_with_keys_move_the_digest() {
 #[test]
 fn race_modifiers_are_typed_and_digested_only_when_authored() {
     let files: &[(&str, &str)] = &[
-        ("races", "race0=a\nrace1=b\nrace2=c"),
+        ("races", "numberOfRaces=3\nrace0=a\nrace1=b\nrace2=c"),
         ("a", "name=alpha\nminingRateModifier=1.5"),
         ("b", "name=beta\nminingRateModifier=.5f"),
         ("c", "name=gamma"),

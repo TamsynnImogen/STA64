@@ -49,6 +49,10 @@ in the same file (a child mod can do this with a self-include).
 
 ### Take a race out of the picker in a child mod
 
+In stock Armada I and Armada II, a list without an authored or inherited
+`numberOfRaces` loads no races. Set the count even for a one-race mod.
+Native and the hook profiles still accept an implicit list in STA64.
+
 Lower `numberOfRaces` in the list ODF of your child mod. Inherited trailing
 references past the count are not read. Or leave `instantActionSlot` out of the
 race: a race without a valid slot is not playable (it still exists for
