@@ -1444,6 +1444,12 @@ impl WorldSource for Sim {
         Sim::system_view(self)
     }
 
+    fn movement_plan(&self, id: EntityId) -> Option<(Option<Vec3>, &[Vec3])> {
+        let target = self.units.get(id)?.target;
+        let legs = self.movement.course(id).map_or(&[][..], |course| course.waypoints.as_slice());
+        Some((target, legs))
+    }
+
     fn impulse_caps(&self) -> Vec<(EntityId, Fixed)> {
         self.units.iter().filter(|unit| unit.kind == world::EntityKind::Craft)
             .map(|unit| (unit.id, unit.stats.max_speed)).collect()

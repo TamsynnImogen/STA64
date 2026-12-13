@@ -14,6 +14,9 @@
 //! Positions here are the sim's map space (left-handed); the renderer
 //! mirrors Z when it places things.
 
+#[path = "radar_trace.rs"]
+mod radar_trace;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -404,11 +407,21 @@ impl SimLink {
 
     /// Run one tick if the router has its commands; `None` on a stall.
     pub(crate) fn tick(&mut self) -> Option<Vec<SimEvent>> {
+        self.tick_traced(None)
+    }
+
+    fn tick_traced(&mut self, mut trace: Option<&mut radar_trace::Trace>) -> Option<Vec<SimEvent>> {
         let mut batch = self.router.get().take_ready(self.curr.tick + 1)?;
         self.in_flight.clear();
         let submitted = self.mcp.as_mut().map(|seat| seat.merge_orders(&mut batch)).unwrap_or_default();
         let before = self.curr.tick;
+        if let Some(trace) = trace.as_deref_mut() {
+            trace.commands(self, &batch);
+        }
         let out = self.source.get().step(&batch);
+        if let Some(trace) = trace {
+            trace.observe(&self.curr, &out.view, &out.events);
+        }
         if let Some(seat) = &mut self.mcp {
             seat.record_results(out.view.tick, submitted, &out.events);
         }
@@ -688,6 +701,7 @@ pub struct SimLinkPlugin;
 
 impl Plugin for SimLinkPlugin {
     fn build(&self, app: &mut App) {
+        radar_trace::install(app);
         app.add_message::<SimMsg>()
             .add_message::<OrderIssued>()
             .add_message::<SelectionChanged>()
@@ -710,6 +724,7 @@ impl Plugin for SimLinkPlugin {
 
 #[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
 fn step_sim(
+    mut trace: Option<ResMut<radar_trace::Trace>>,
     time: Res<Time<Real>>,
     mut clock: ResMut<AnimClock>,
     mut link: ResMut<SimLink>,
@@ -728,7 +743,7 @@ fn step_sim(
     let due = clock.begin_frame(time.delta_secs_f64());
     for _ in 0..due {
         // A stall (lockstep waiting for a peer) holds anim time at alpha 1.
-        let Some(mut events) = link.tick() else { break };
+        let Some(mut events) = link.tick_traced(trace.as_deref_mut()) else { break };
         clock.ticked();
         if let (Some(log), Some(content)) = (&mut admirals_log, &content)
             && log.has_current()
