@@ -42,6 +42,8 @@ pub(crate) const A2_SP_CARD3_OPEN: &str = "bitmaps/single/borg.bik";
 pub(crate) const A1_MAIN_PICTURE: &str = "bitmaps/main/mainbk";
 pub(crate) const A1_SINGLE_PICTURE: &str = "bitmaps/single/singlebk";
 pub(crate) const A1_MISSION_PANEL: &str = "bitmaps/sp/sppanel";
+pub(crate) const A1_LOAD_PICTURE: &str = "bitmaps/misc/loadbg";
+pub(crate) const A1_CONFIRM_PICTURE: &str = "bitmaps/misc/dbsmall2bg";
 pub(crate) const A1_SP_TITLE: &str = "bitmaps/sp/sptitle";
 pub(crate) const A1_MAIN_SINGLE_IDLE: &str = "animations/single01.bik";
 pub(crate) const A1_MAIN_SINGLE_HOVER: &str = "animations/single02.bik";
@@ -162,10 +164,34 @@ impl ShellButton {
             _ => None,
         }
     }
+
+    /// Stock Armada I directory + stems (executable, static).
+    fn a1_stems(self) -> Option<(&'static str, [&'static str; 4])> {
+        match self {
+            Self::Main | Self::Wide | Self::Center => {
+                Some(("bitmaps/multiset", ["nav2but1", "nav2but2", "nav2but3", "nav2but0"]))
+            }
+            Self::Left | Self::OptionsBack | Self::SetupBack | Self::SmallLeft => {
+                Some(("bitmaps/multiset", ["navback1", "navback2", "navback3", ""]))
+            }
+            Self::Right | Self::SmallRight => {
+                Some(("bitmaps/multiset", ["navmain1", "navmain2", "navmain3", ""]))
+            }
+            Self::OptionsToggle => {
+                Some(("bitmaps/multiset", ["nav3but1", "nav3but2", "nav3but3", "nav3but0"]))
+            }
+            Self::SetupLaunch => {
+                Some(("bitmaps/multiset", ["mpsstart1", "mpsstart2", "mpsstart3", "mpsstart0"]))
+            }
+            Self::SetupMap | Self::SetupAdvanced => {
+                Some(("bitmaps/multiset", ["mps128tg1", "mps128tg2", "mps128tg3", ""]))
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum ShellStyle {
+pub(crate) enum ShellStyle {
     #[default]
     Armada2,
     FleetOps,
@@ -183,6 +209,7 @@ fn backdrop_stems_for(screen: Screen, style: ShellStyle) -> &'static [&'static s
             Screen::Main => &[A1_MAIN_PICTURE],
             Screen::SinglePlayer => &[A1_SINGLE_PICTURE],
             Screen::Missions => &[A1_SINGLE_PICTURE, A1_MISSION_PANEL],
+            Screen::Settings | Screen::SettingsPage(_) | Screen::ModSelect => &[A1_LOAD_PICTURE],
             _ => &[],
         };
     }
@@ -341,7 +368,7 @@ impl ShellArt {
     pub(crate) fn overlay_button(
         &mut self,
         kind: ShellButton,
-        fleet_ops: bool,
+        style: ShellStyle,
         vfs: &Vfs,
         images: &mut Assets<Image>,
     ) -> [Option<Handle<Image>>; 4] {
@@ -349,7 +376,11 @@ impl ShellArt {
             .entry(kind)
             .or_insert_with(|| {
                 let fallback = kind.stems();
-                let preferred = fleet_ops.then(|| kind.fo_stems()).flatten();
+                let preferred = match style {
+                    ShellStyle::FleetOps => kind.fo_stems(),
+                    ShellStyle::Armada1 => kind.a1_stems(),
+                    ShellStyle::Armada2 => None,
+                };
                 std::array::from_fn(|i| {
                     preferred
                         .and_then(|(dir, stems)| load_button(vfs, dir, stems[i], images))
@@ -708,7 +739,11 @@ pub(crate) fn load_art(
     for &button in buttons.iter().chain(extra) {
         art.buttons.entry(button).or_insert_with(|| {
             let fallback = button.stems();
-            let preferred = overlay_mount.then(|| button.fo_stems()).flatten();
+            let preferred = match style {
+                ShellStyle::FleetOps => button.fo_stems(),
+                ShellStyle::Armada1 => button.a1_stems(),
+                ShellStyle::Armada2 => None,
+            };
             std::array::from_fn(|i| {
                 let first = preferred.and_then(|(dir, stems)| {
                     sources.clone().find_map(|(vfs, _)| load_button(vfs, dir, stems[i], &mut images))
@@ -1256,16 +1291,18 @@ pub(crate) fn paint_overlay_buttons(
     mut buttons: Query<OverlayButtonPaint, Without<GuiButton>>,
 ) {
     let (Some(mounted), Some(images)) = (mounted, images.as_deref_mut()) else { return };
-    let (stock, fleet_ops) = match profile.as_deref() {
-        Some(UiProfile::FleetOps) => (true, true),
-        Some(UiProfile::Armada2) => (true, false),
-        _ => (false, false),
+    let style = match profile.as_deref() {
+        Some(UiProfile::FleetOps) => ShellStyle::FleetOps,
+        Some(UiProfile::Armada2) => ShellStyle::Armada2,
+        Some(UiProfile::Armada1) => ShellStyle::Armada1,
+        _ => return,
     };
-    if !stock {
-        return;
+    if art.style != style {
+        art.buttons.clear();
+        art.style = style;
     }
     for (entity, state, OverlayShellButton(kind), current, mut bg) in &mut buttons {
-        let states = art.overlay_button(*kind, fleet_ops, &mounted.0, images);
+        let states = art.overlay_button(*kind, style, &mounted.0, images);
         let index = match state {
             WidgetState::Normal => 0,
             WidgetState::Hovered => 1,
