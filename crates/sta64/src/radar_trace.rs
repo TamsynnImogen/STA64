@@ -66,6 +66,7 @@ impl CameraState<'_, '_> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn clicks(
     mut trace: ResMut<Trace>,
     mut reader: MessageReader<RadarClick>,
@@ -136,17 +137,20 @@ impl Trace {
     }
 
     pub(super) fn observe(&mut self, before: &WorldView, after: &WorldView, events: &[SimEvent]) {
-        self.waiting.retain(|&id, &mut (player,seq,tick)| {
-            let status = if events.contains(&SimEvent::Rejected {player,seq}) {
+        self.waiting.retain(|&id, &mut (player, seq, tick)| {
+            let status = if events.contains(&SimEvent::Rejected { player, seq }) {
                 "rejected"
             } else {
-                match (before.unit(id),after.unit(id)) {
-                    (Some(old),Some(new)) if old.pos == new.pos => return true,
-                    (Some(_),Some(_)) => "first_displacement",
+                match (before.unit(id), after.unit(id)) {
+                    (Some(old), Some(new)) if old.pos == new.pos => return true,
+                    (Some(_), Some(_)) => "first_displacement",
                     _ => "missing",
                 }
             };
-            eprintln!("radar frame={} tick={} clock={} unit={id:?} command_tick={tick} seq={seq} {status}",self.frame,after.tick,after.clock);
+            eprintln!(
+                "radar frame={} tick={} clock={} unit={id:?} command_tick={tick} seq={seq} {status}",
+                self.frame, after.tick, after.clock
+            );
             false
         });
     }

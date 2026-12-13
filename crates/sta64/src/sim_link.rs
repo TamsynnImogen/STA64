@@ -743,7 +743,11 @@ fn step_sim(
     let due = clock.begin_frame(time.delta_secs_f64());
     for _ in 0..due {
         // A stall (lockstep waiting for a peer) holds anim time at alpha 1.
-        let Some(mut events) = link.tick_traced(trace.as_deref_mut()) else { break };
+        let result = match trace.as_deref_mut() {
+            Some(trace) => link.tick_traced(Some(trace)),
+            None => link.tick(),
+        };
+        let Some(mut events) = result else { break };
         clock.ticked();
         if let (Some(log), Some(content)) = (&mut admirals_log, &content)
             && log.has_current()
