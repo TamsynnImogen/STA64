@@ -1,4 +1,4 @@
-# PR #0000: Keep Fleet Operations Single Player footer and Select Mission modal at 4:3 aspect ratio
+# PR #1908: Keep Fleet Operations Single Player footer and Select Mission modal at 4:3 aspect ratio
 
 Evidence grade: verified visually on 16:9 and 21:9 widescreen windows against the 4:3 Single Player and 345:668 Select Mission artwork. Stock Armada II (`Sta2Classic`), Armada I, and the Native profile (`lcars`) are unchanged.
 
