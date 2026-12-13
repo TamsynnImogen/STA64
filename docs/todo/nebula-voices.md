@@ -1,0 +1,15 @@
+# Nebula entry and warning voices (#1740, read from the executable, static)
+
+## Needs your check
+
+- [?] Nebula voices (Armada II, Fleet Operations 3.x and 4.0, Roots): the computer's entry line in a type 1 and a type 2 nebula, once per entry, the low-crew line in a nebula that switches life support off, and the low-shields line after nebula damage; compare the wording per race with the stock events (bench checklist #1772).
+- [?] How often the low-crew and low-shields lines repeat in a long stay (the simulation says them on every tick the rule holds; the event's `TriggerInterval` spaces them), and that an ally's craft says nothing (bench checklist #1772).
+
+## Follow-ups
+
+- [ ] `nebulaType` 4, the refuge of a fleeing computer player in the Armada II family: the AI side belongs to the AI claim (#916; a note is on the issue). Armada I keeps its name rule.
+- [ ] Roots: one `percentNebulaWarn` value is an officer-cap sentinel (it adds the class's `maxExtraWeapons` to the team's officer cap); a separate economy rule. Until then Roots reads the value as a warning threshold only.
+- [ ] `nebulaType` 3 clears only the drones' damage over time (the one timed damage effect STA64 has); any other timed damage effect added later must be cleared by it too.
+- [ ] A save loaded inside a type 1 or 2 nebula says the entry line once more (the latch is not in the snapshot; the original saves it).
+- [ ] A phase-cloaked craft takes no nebula effects at all in the Armada II family, voices included (read from the executable, static); STA64's nebula pass does not exempt it yet.
+- [ ] A craft that changes owner while its latch is set (captured inside a dangerous nebula) keeps the latch as in the original; not tested.

@@ -1542,18 +1542,22 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // SIM-75: only for nebulae, so other units keep their digest.
     if let Some(n) = &u.nebula_effects {
         let flags = [n.disable_weapons, n.disable_shields, n.disable_crew, n.disable_sensors, n.disable_cloak, n.hide_contents];
-        c.raw("nebula_effects", &group(
-            Canon::new()
-                .raw("disable", &flags.map(|f| if f { "1" } else { "0" }).concat())
-                .fixed("damage", n.damage)
-                .fixed("damage_variance", n.damage_variance)
-                .list("crew_loss", [n.crew_loss.threshold, n.crew_loss.shield, n.crew_loss.hull].map(fixed_text))
-                .fixed("regen", n.regen)
-                .fixed("repair", n.repair)
-                .fixed("speed_coefficient", n.speed_coefficient)
-                .opt_fixed("speed_limit", n.speed_limit)
-                .opt_fixed("max_speed_fraction", n.max_speed_fraction),
-        ));
+        let mut canon = Canon::new();
+        canon
+            .raw("disable", &flags.map(|f| if f { "1" } else { "0" }).concat())
+            .fixed("damage", n.damage)
+            .fixed("damage_variance", n.damage_variance)
+            .list("crew_loss", [n.crew_loss.threshold, n.crew_loss.shield, n.crew_loss.hull].map(fixed_text))
+            .fixed("regen", n.regen)
+            .fixed("repair", n.repair)
+            .fixed("speed_coefficient", n.speed_coefficient)
+            .opt_fixed("speed_limit", n.speed_limit)
+            .opt_fixed("max_speed_fraction", n.max_speed_fraction);
+        // Only when set, so a nebula without the key keeps its digest.
+        if n.kind != 0 {
+            canon.int("nebula_type", n.kind);
+        }
+        c.raw("nebula_effects", &group(&mut canon));
     }
     if let Some(hole) = u.black_hole
         && (db.profile() != Profile::Sta2Classic || era >= ContentEra::PreMineFlight)

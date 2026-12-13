@@ -4,3 +4,9 @@ key = "nebulaType"
 engine = "A2"
 kind = "enum;int"
 purpose = "Nebula kind used for pathing and AI avoidance and for danger events"
+
+[support]
+status = "partial"
+note = "Armada II family: type 1 and 2 give the owner the computer's entry voice once per entry, type 3 ends the drones' damage over time on the craft inside it every tick. Type 4, the AI's refuge, is not read yet (TODO.md). Types 5 and 6 have no reader. The entry latch is set by a type 1 or 2 nebula and kept while any nebula covers the craft's cell."
+ignored = ["A1"]
+verified = { A2 = "exe" }

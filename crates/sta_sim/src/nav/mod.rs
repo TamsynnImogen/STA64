@@ -156,6 +156,10 @@ pub(crate) struct Cache {
     pub(crate) sight: crate::sensors::Memo,
     /// The nebula pass's index of the map's nebulae (as the sight memo, not path planning).
     pub(crate) nebula_fields: Option<Arc<crate::nebula::FieldMemo>>,
+    /// The craft whose Armada II family nebula entry latch is set, ascending: set by a type 1 or
+    /// 2 nebula, kept while any nebula covers the craft (`Sim::nebula_voices`). Only a voice
+    /// depends on it, so a load that starts it empty can say the entry voice once more.
+    pub(crate) nebula_latch: Vec<sta_core::EntityId>,
 }
 
 impl std::fmt::Debug for Cache {

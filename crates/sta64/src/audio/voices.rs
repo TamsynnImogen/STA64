@@ -19,6 +19,13 @@
 //!
 //! - A [`SimEvent::CloakStarted`] on one of the local player's craft says its `eventCloakEngage` or
 //!   `eventCloakDisengage` (#1739).
+//! - A [`SimEvent::NebulaEntered`] or [`SimEvent::NebulaWarning`] on one of the local player's
+//!   craft plays the computer's nebula line ([`ENTERING_DANGEROUS_NEBULA`],
+//!   [`NEBULA_DEATH_IMMINENT`]), Armada II family only (#1740). The simulation says the warning on
+//!   every tick its rule holds; [`super::EventGate`]'s `TriggerInterval` spaces it. The original's
+//!   voice call plays an event that is not `Global` only when the craft's team is the local
+//!   player's (read from the executable, static), and neither stock event is `Global`; a craft
+//!   the warning's hit destroyed still counts as the player's.
 //! - A [`SimEvent::Hit`] on one of the local player's units by another player plays
 //!   [`VoiceNames::base_under_attack`] for a facility and [`VoiceNames::fleet_engaged`]
 //!   for a ship (both stock advisor events), as often as their `TriggerInterval` allows.
@@ -72,6 +79,10 @@ const CANNOT_REPAIR: &str = "CannotRepair";
 const SHIP_DECOMMISSION: &str = "ShipDecommission";
 const STATION_DECOMMISSION: &str = "StationDecommission";
 const STATION_RECREWING: &str = "StationRecrewing";
+// The computer's nebula lines (a lookup name into the install's events table; read from the
+// executable, static): said on entering a dangerous nebula, and on low crew or shields in one.
+const ENTERING_DANGEROUS_NEBULA: &str = "EnteringDangerousNebula";
+const NEBULA_DEATH_IMMINENT: &str = "NebulaDeathImminent";
 
 /// What a unit says: one of its voice topics, or a fixed advisor line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,8 +342,11 @@ fn run_voices(
     // Fights first, so a select in the same frame already knows the unit was in combat.
     let mut hits = Vec::new();
     let mut cloaks = Vec::new();
+    let mut nebula = Vec::new();
     for SimMsg(ev) in sim.read() {
         match ev {
+            SimEvent::NebulaEntered { id } => nebula.push((*id, ENTERING_DANGEROUS_NEBULA)),
+            SimEvent::NebulaWarning { id } => nebula.push((*id, NEBULA_DEATH_IMMINENT)),
             SimEvent::Hit { target, by, .. } => hits.push((*target, *by)),
             SimEvent::CloakStarted { id, on, .. } => cloaks.push((*id, *on)),
             _ => {}
@@ -384,6 +398,13 @@ fn run_voices(
     for (id, on) in cloaks {
         if mine(id) {
             speak(st, id, Line::Topic(if on { VoiceTopic::CloakEngage } else { VoiceTopic::CloakDisengage }), None);
+        }
+    }
+    // A craft the nebula's hit destroyed this tick is only in the previous view.
+    let owned = |id: EntityId| view.unit(id).or_else(|| link.prev().unit(id)).is_some_and(|u| u.owner == me);
+    for (id, name) in nebula {
+        if owned(id) {
+            speak(st, id, Line::Computer(name), None);
         }
     }
     for (target, by) in hits {
@@ -786,6 +807,26 @@ mod tests {
             // The enemy and a craft without the key say nothing; the completion says nothing.
             assert_eq!(all, ["CruiserCloak", "CruiserUncloak"], "{profile:?}");
         }
+    }
+
+    #[test]
+    fn the_nebula_lines_are_said_for_the_local_players_craft_only() {
+        let mut r = rig(r#"{ units: [
+            { id: 1, def: "cruiser", owner: 0, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
+            { id: 3, def: "mute", owner: 0, rails: [{ at: 0, pos: { x: 20, y: 0, z: 0 } }] },
+            { id: 9, def: "warbird", owner: 1, rails: [{ at: 0, pos: { x: 500, y: 0, z: 0 } }] },
+          ], events: [
+            { at: 20, event: { NebulaEntered: { id: 1 } } },
+            { at: 21, event: { NebulaEntered: { id: 9 } } },
+            { at: 30, event: { NebulaWarning: { id: 3 } } },
+            { at: 40, event: { NebulaWarning: { id: 9 } } },
+          ] }"#);
+        let mut all = Vec::new();
+        for _ in 0..60 {
+            all.extend(r.frame());
+        }
+        // The enemy craft say nothing; a craft with no voice keys still has the computer's line.
+        assert_eq!(all, [ENTERING_DANGEROUS_NEBULA, NEBULA_DEATH_IMMINENT]);
     }
 
     #[test]
