@@ -178,6 +178,9 @@ fn the_numbers_are_read_at_their_offsets_and_refused_by_exact_match() {
         b[at..at + 2].copy_from_slice(&n.to_le_bytes());
         b
     };
+    // A changed but readable queue journal version still fails the checksum.
+    let prior = replay::PRE_REPEAT_FORMAT;
+    assert!(matches!(read_header(&put16(8, prior)), Err(SaveError::Damaged(_))));
     let mut seam = bytes.clone();
     seam[10..14].copy_from_slice(&(m + 1).to_le_bytes());
     for (file, want) in [
@@ -185,7 +188,7 @@ fn the_numbers_are_read_at_their_offsets_and_refused_by_exact_match() {
         (put16(4, 0), SaveError::ContainerVersion { found: 0, expected: c }),
         (put16(6, s - 1), SaveError::SnapshotFormat { found: s - 1, expected: s }),
         (put16(6, s + 1), SaveError::SnapshotFormat { found: s + 1, expected: s }),
-        (put16(8, r - 1), SaveError::ReplayFormat { found: r - 1, expected: r }),
+        (put16(8, prior - 1), SaveError::ReplayFormat { found: prior - 1, expected: r }),
         (put16(8, r + 1), SaveError::ReplayFormat { found: r + 1, expected: r }),
         (seam, SaveError::SeamRev { found: m + 1, expected: m }),
     ] {
@@ -213,10 +216,10 @@ fn a_header_that_no_longer_decodes_is_still_refused_by_its_version_number() {
 }
 
 #[test]
-fn the_previous_formats_are_not_accepted() {
+fn unsupported_snapshot_and_journal_formats_are_not_accepted() {
     let prev = forged(|h, _| h.snapshot_format = snapshot::FORMAT_VERSION - 1);
     assert!(matches!(loads(&prev), Err(SaveError::SnapshotFormat { .. })));
-    let prev = forged(|h, _| h.replay_format = replay::FORMAT_VERSION - 1);
+    let prev = forged(|h, _| h.replay_format = replay::PRE_REPEAT_FORMAT - 1);
     assert!(matches!(loads(&prev), Err(SaveError::ReplayFormat { .. })));
     // Older and newer say so.
     let newer = forged(|h, _| h.seam_rev = SEAM_REV + 1);

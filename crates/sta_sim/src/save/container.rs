@@ -17,8 +17,9 @@
 //!
 //! **What decides loadability sits at fixed offsets, as plain integers, and
 //! is checked first and by exact match** (container version, snapshot format,
-//! replay format, seam revision: nothing before them is decoded, no previous
-//! format is accepted, there is no migration, ADR 0010 V1). A file made by
+//! supported journal format, seam revision). Journal formats 35 and 36
+//! share a layout and select their original rules without migration (ADR
+//! 0010 V1). A file made by
 //! another build is therefore refused with the number it has and the number
 //! this build reads, never as "damaged", whatever changed inside the header
 //! or the sections since.
@@ -98,8 +99,7 @@ pub(super) fn parse_prefix(bytes: &[u8]) -> Result<Prefix, SaveError> {
     Ok(Prefix { container: u16_at(4), snapshot: u16_at(6), replay: u16_at(8), seam: u32_at(10), header_len: u32_at(14) })
 }
 
-/// Exact match of every number that decides loadability against this
-/// build's: the first difference is the refusal.
+/// Match each number against the supported versions, refusing the first mismatch.
 pub(super) fn check_prefix(p: &Prefix) -> Result<(), SaveError> {
     if p.container != CONTAINER_VERSION {
         return Err(SaveError::ContainerVersion { found: p.container, expected: CONTAINER_VERSION });
@@ -107,7 +107,7 @@ pub(super) fn check_prefix(p: &Prefix) -> Result<(), SaveError> {
     if p.snapshot != crate::snapshot::FORMAT_VERSION {
         return Err(SaveError::SnapshotFormat { found: p.snapshot, expected: crate::snapshot::FORMAT_VERSION });
     }
-    if p.replay != crate::replay::FORMAT_VERSION {
+    if !matches!(p.replay, crate::replay::PRE_REPEAT_FORMAT | crate::replay::FORMAT_VERSION) {
         return Err(SaveError::ReplayFormat { found: p.replay, expected: crate::replay::FORMAT_VERSION });
     }
     if p.seam != sta_core::SEAM_REV {
@@ -308,14 +308,16 @@ mod tests {
             check_prefix(&Prefix { container: good.container + 1, ..good }),
             Err(SaveError::ContainerVersion { found: good.container + 1, expected: good.container })
         );
-        // The previous formats are refused too: no migration.
+        // Format 35 has a reader. Earlier queue journals and old snapshots do not.
         assert_eq!(
             check_prefix(&Prefix { snapshot: good.snapshot - 1, ..good }),
             Err(SaveError::SnapshotFormat { found: good.snapshot - 1, expected: good.snapshot })
         );
+        let prior = crate::replay::PRE_REPEAT_FORMAT;
+        assert_eq!(check_prefix(&Prefix { replay: prior, ..good }), Ok(()));
         assert_eq!(
-            check_prefix(&Prefix { replay: good.replay - 1, ..good }),
-            Err(SaveError::ReplayFormat { found: good.replay - 1, expected: good.replay })
+            check_prefix(&Prefix { replay: prior - 1, ..good }),
+            Err(SaveError::ReplayFormat { found: prior - 1, expected: good.replay })
         );
         assert_eq!(check_prefix(&Prefix { seam: good.seam + 1, ..good }), Err(SaveError::SeamRev { found: good.seam + 1, expected: good.seam }));
     }

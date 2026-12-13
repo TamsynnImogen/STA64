@@ -112,7 +112,20 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// built with a stock cloaking device whose `stepSize` is zero engage its cloak: neither moves the
 /// content digest, so format 34 is refused, not replayed into a desync.
 /// Earlier parity formats still decode and retain their recorded digest checks.
-pub const FORMAT_VERSION: u16 = 35;
+/// Format 36 enables deferred repeat construction and checks the technology
+/// of waiting FO 4 jobs. Format 35 has the same layout and keeps its rules.
+pub const FORMAT_VERSION: u16 = 36;
+pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
+
+/// A pre-repeat journal carries its own queue policy, even when its content
+/// and the binary layout are identical to a new game's.
+pub(crate) fn queue_content(version: u16, db: &ContentDb) -> Option<Arc<ContentDb>> {
+    (version <= PRE_REPEAT_FORMAT
+        && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+        && !db.rules().legacy_fo_queues())
+        .then(|| Arc::new(db.with_legacy_fo_queues()))
+}
+
 const PRE_FAIR_MINING_FORMAT: u16 = 21;
 pub(crate) const PRE_A1_SCOUT_FORMAT: u16 = 20;
 const PRE_A1_DIPLOMACY_FORMAT: u16 = 19;
@@ -364,7 +377,13 @@ impl Replay {
     /// client that steps its own sim and logs with [`Replay::log_step`]).
     pub fn new(setup: &GameSetup) -> Replay {
         Replay {
-            recording_format: if setup.content.rules().legacy_a1_scouting() { PRE_A1_SCOUT_FORMAT } else { FORMAT_VERSION },
+            recording_format: if setup.content.rules().legacy_a1_scouting() {
+                PRE_A1_SCOUT_FORMAT
+            } else if setup.content.rules().legacy_fo_queues() {
+                PRE_REPEAT_FORMAT
+            } else {
+                FORMAT_VERSION
+            },
             seam_rev: SEAM_REV,
             content_hash: setup.content.hash(),
             lineage: setup.content.lineage().to_owned(),
@@ -430,7 +449,7 @@ impl Replay {
             return Err(ReplayError::BadMagic);
         }
         let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-        if !matches!(found, PRE_MISSION_REPLIES_FORMAT | PRE_MAP_OBJECTIVE_FORMAT | PRE_A1_DIPLOMACY_FORMAT | PRE_A1_SCOUT_FORMAT | PRE_FAIR_MINING_FORMAT | FORMAT_VERSION) {
+        if !matches!(found, PRE_MISSION_REPLIES_FORMAT | PRE_MAP_OBJECTIVE_FORMAT | PRE_A1_DIPLOMACY_FORMAT | PRE_A1_SCOUT_FORMAT | PRE_FAIR_MINING_FORMAT | PRE_REPEAT_FORMAT | FORMAT_VERSION) {
             return Err(ReplayError::FormatVersion { found });
         }
         // Revision is the first postcard field. Reject it before decoding a
@@ -494,7 +513,8 @@ impl Replay {
                 found: content.hash(),
             });
         };
-        let content = self.legacy_scout_content(&content).unwrap_or(content);
+        let content = self.legacy_scout_content(&content)
+            .or_else(|| queue_content(self.recording_format, &content)).unwrap_or(content);
         Ok(GameSetup {
             seed: self.seed,
             map: Arc::new(self.map.clone()),
@@ -563,7 +583,8 @@ impl Replay {
         {
             sim.content = Some(Arc::new(legacy));
         }
-        if let Some(legacy) = sim.content.as_deref().and_then(|db| self.legacy_scout_content(db)) {
+        if let Some(legacy) = sim.content.as_deref().and_then(|db| self.legacy_scout_content(db)
+            .or_else(|| queue_content(self.recording_format, db))) {
             sim.content = Some(legacy);
         }
         let legacy_hash = sim.content.as_deref().filter(|db| {

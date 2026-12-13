@@ -564,6 +564,19 @@ STA64 warns at load. The Armada I and native profiles do not read `physics`.
 
 ### Yards, build lists and recycling per game
 
+On FleetOps4 and Roots yards that charge when work starts, an active
+missile reflector with `reflectMissile = 1` and `reflectionRatio = 0`
+turns on repeat construction. Each completed product goes to the back of
+the queue unpaid. A queue that was full just before completion has no
+room for that copy. A yard that evolves or is used up cannot repeat.
+
+At the head of a deferred queue the yard rechecks technology and capacity.
+If either fails it drops that entry and tries the next one. If resources,
+crew or officers run short it waits without charging or skipping ahead.
+Switching off keeps queued jobs. Cancelling an unpaid entry returns nothing.
+Prepaid yards keep their existing rules. These rules come from static
+evidence. The A2FOExtensions continuous-production shortcut is separate.
+
 In Fo3 and Native, set `buildableByOwnerRaceOnly = 1` on a product to
 require the current owner to have the product's race. Capturing a yard
 does not change the race of its products. Set `requiredAlliedRace` on a

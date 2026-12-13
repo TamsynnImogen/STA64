@@ -22,7 +22,7 @@
 //!   header's setup and that map. A match whose map has no file is refused
 //!   at save ([`SaveError::NoMapFile`]).
 //! - Nothing is migrated (V1): a file made by another container version, by
-//!   a build with another snapshot, replay or seam number, on other content,
+//!   a build with an unsupported snapshot, replay or seam number, on other content,
 //!   on another map, with a controller this build cannot restore, or a
 //!   damaged or truncated file is refused with [`SaveError`], whose message
 //!   names the first mismatch and is the load list's reason.
@@ -499,7 +499,11 @@ pub fn save(
     let header = Header {
         build_id: info.build_id.clone(),
         snapshot_format: snapshot::FORMAT_VERSION,
-        replay_format: replay::FORMAT_VERSION,
+        replay_format: if replay.recording_format == replay::PRE_REPEAT_FORMAT {
+            replay::PRE_REPEAT_FORMAT
+        } else {
+            replay::FORMAT_VERSION
+        },
         seam_rev: SEAM_REV,
         content_hash: snap.content_hash,
         lineage: snap.provenance.lineage,
@@ -618,6 +622,7 @@ pub fn load(bytes: &[u8], content: Arc<ContentDb>, map: Option<MapSource>) -> Re
         return Err(SaveError::MapChanged { path: header.map.path.clone(), saved: header.map.hash, given: map.hash });
     }
     let sections = container::parse_sections(&bytes[body_at..bytes.len() - 8])?;
+    let content = replay::queue_content(header.replay_format, &content).unwrap_or(content);
     let sim = Sim::from_snapshot(sections.snapshot, Some(content)).map_err(SaveError::Snapshot)?;
     if sim.tick != header.tick {
         return Err(SaveError::Damaged("the header's tick is not the snapshot's".into()));
@@ -632,7 +637,7 @@ pub fn load(bytes: &[u8], content: Arc<ContentDb>, map: Option<MapSource>) -> Re
         recording_format: if sim.content.as_ref().is_some_and(|db| db.rules().legacy_a1_scouting()) {
             crate::replay::PRE_A1_SCOUT_FORMAT
         } else {
-            crate::replay::FORMAT_VERSION
+            header.replay_format
         },
         seam_rev: SEAM_REV,
         content_hash: header.content_hash,

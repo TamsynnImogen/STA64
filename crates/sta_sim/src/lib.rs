@@ -301,6 +301,16 @@ pub struct Sim {
 }
 
 impl Sim {
+    pub(crate) fn build_context(&self) -> tech::BuildContext<'_> {
+        tech::BuildContext {
+            diplomacy: relations::Diplomacy::new(&self.players, &self.relations),
+            attrs: &self.attrs,
+            factions: &self.appearance_factions,
+            victory: &self.victory,
+            ai_seats: &self.ai_seats,
+        }
+    }
+
     pub fn new(seed: u64) -> Self {
         Sim {
             tick: 0,
@@ -897,7 +907,18 @@ impl Sim {
             self.economy.step_crew(&self.units, db, &self.attrs, self.clock, &colony_crew);
             let from = self.events.len();
             self.production.update_research_poses(db, &mut self.units);
-            let completed = self.production.step(&mut self.units, db, &mut self.economy, &mut self.events, &mut self.confinement, self.bounds, |id| self.specials.stasis(id, self.clock) || self.dying.contains(id));
+            let tech = tech::BuildContext {
+                diplomacy: relations::Diplomacy::new(&self.players, &self.relations),
+                attrs: &self.attrs,
+                factions: &self.appearance_factions,
+                victory: &self.victory,
+                ai_seats: &self.ai_seats,
+            };
+            let completed = self.production.step(
+                &mut self.units, db, &mut self.economy, &mut self.events, &mut self.confinement, self.bounds, tech,
+                |id| self.specials.stasis(id, self.clock) || self.dying.contains(id),
+                |id| self.specials.repeat_build_active(db, id),
+            );
             for old in completed.replaced_pods {
                 self.retire(old);
             }

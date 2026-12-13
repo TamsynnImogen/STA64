@@ -223,6 +223,7 @@ pub struct Rules {
     a1_asteroid_pathing: A1AsteroidPathing,
     legacy_a1_movement: bool,
     legacy_a1_scouting: bool,
+    pub(crate) legacy_fo_queues: bool,
     legacy_a1_cloaked_specials: bool,
     /// The group-movement keys (CON-59), as the header authors them.
     group: GroupCfg,
@@ -1377,6 +1378,11 @@ impl Rules {
 
     pub fn legacy_a1_scouting(&self) -> bool {
         self.legacy_a1_scouting
+    }
+
+    /// Playback of games recorded before repeat construction was active.
+    pub fn legacy_fo_queues(&self) -> bool {
+        self.legacy_fo_queues
     }
 
     pub(crate) fn use_legacy_a1_scouting(&mut self) {

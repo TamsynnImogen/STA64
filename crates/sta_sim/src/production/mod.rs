@@ -673,7 +673,9 @@ impl Production {
         events: &mut Vec<SimEvent>,
         confinement: &mut crate::boundary::state::Confinement,
         bounds: Option<(sta_core::Vec3, sta_core::Vec3)>,
+        tech: crate::tech::BuildContext<'_>,
         paused: impl Fn(EntityId) -> bool,
+        repeat_active: impl Fn(EntityId) -> bool,
     ) -> Completions {
         let mut completed = Completions::default();
         if self.is_empty() {
@@ -723,6 +725,9 @@ impl Production {
             let evolves = builder.is_some_and(sta_content::UnitDef::is_evolver);
             let single_use = builder.is_some_and(|def| db.is_single_use_yard(def));
             let portal = builder.and_then(|d| db.launch_wormhole(d));
+            let deferred = matches!(db.profile(), sta_content::Profile::Fo4 | sta_content::Profile::FleetOps4)
+                && !db.rules().legacy_fo_queues()
+                && builder.is_some_and(|d| !db.unit_features(d).pay_on_queue);
             let q = self.queues.get_mut(yard).expect("listed");
             if let Some(head) = q.first_mut()
                 && head.started
@@ -730,6 +735,9 @@ impl Production {
                 head.done = head.done.saturating_add(1);
                 let delay = portal.map_or(0, sta_content::UnitDef::wormhole_open_ticks);
                 if head.done >= ticks_of(db, head.def).saturating_add(delay) {
+                    // Static hook evidence (#1681). Capacity includes the completing head.
+                    let repeat = deferred && !evolves && !single_use && repeat_active(yard)
+                        && builder.is_some_and(|d| q.len() < db.build_queue_limit(d) as usize);
                     let Item { def, owner, .. } = q.remove(0);
                     let product = db.unit(def);
                     if let Some(upgrade) = product.filter(|d| d.a1_officer_upgrade_gain.is_some()) {
@@ -789,6 +797,12 @@ impl Production {
                         events.push(SimEvent::Built { builder: yard, id });
                         events.push(SimEvent::Spawned { id });
                         newly_finished.push(id);
+                        if repeat && let Some(job) = self.last_job_id.checked_add(1) {
+                            self.last_job_id = job;
+                            self.queues.get_mut(yard).expect("listed").push(Item {
+                                id: BuildQueueId(job), def, owner, done: 0, started: false, paid: false,
+                            });
+                        }
                         if evolves || single_use {
                             completed.replaced_builders.push((yard, id));
                         }
@@ -797,6 +811,16 @@ impl Production {
                             continue;
                         }
                     }
+                }
+            }
+            // Repeat and manual entries are ordinary unpaid jobs. Discard failed tech
+            // before charging. A shortage instead holds the head and blocks the tail.
+            if deferred {
+                while let Some(h) = self.queues.get(yard).and_then(|q| q.first())
+                    && !h.started && !h.paid
+                    && !crate::tech::head_allowed(db, units, self, tech, yard, h.def)
+                {
+                    self.queues.get_mut(yard).expect("listed").remove(0);
                 }
             }
             // SIM-26: a waiting head starts only once its officers fit.
