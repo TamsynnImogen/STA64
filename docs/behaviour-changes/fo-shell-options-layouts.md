@@ -1,4 +1,4 @@
-# PR #0000: Fleet Operations 4:3 art-aligned Options and Mod Loader layouts
+# PR #1889: Fleet Operations 4:3 art-aligned Options and Mod Loader layouts
 
 Evidence grade: read from the executable, static (Fleet Operations hook VCL form resources across FO 3.x, FO 4 and Roots: identical normalized 4:3 coordinates across 800x600 and 1200x900) and measured on the bench (Roots 5.0Z12). Stock Armada II (`Sta2Classic`), Armada I, and the Native profile (`lcars`) are unchanged.
 
