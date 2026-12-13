@@ -1050,7 +1050,7 @@ mod tests {
     use std::collections::HashMap;
 
     fn loader(
-        files: &'static [(&'static str, &'static str)],
+        files: &[(&str, &str)],
     ) -> impl FnMut(&str, usize) -> Option<String> {
         let map: HashMap<String, String> = files
             .iter()
