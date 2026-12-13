@@ -29,6 +29,7 @@
 #![allow(dead_code)]
 
 mod avatar;
+mod yard_routing;
 pub(crate) use avatar::closed as avatar_choice_closed;
 mod cinematic;
 mod footprint;
@@ -118,6 +119,7 @@ pub struct HudState {
     /// The armed pick came from a command key: on the next frame it gives its order at once when the object under
     /// the cursor is one the command takes ([`stock::key_executes_at_once`]), else it waits for a click.
     key_pick: bool,
+    last_build_yard: Option<EntityId>,
     /// The points laid for an armed Patrol while the waypoint key is held ([`patrol_waypoints`]).
     waypoints: Vec<SimVec3>,
     /// Last selection drawn by either HUD layout. View updates alone do not close a menu.
@@ -657,7 +659,11 @@ fn press(
                 {
                     clicked_pd_slot = Some(*slot);
                 }
-                for order in model::press_commands(&stock::action_feed(stock.as_deref(), &feed, other), other) {
+                let sources = stock::action_feed(stock.as_deref(), &feed, other);
+                for mut order in model::press_commands(&sources, other) {
+                    if sources.selected == feed.selected {
+                        yard_routing::route(&feed, other, &queue.0, &mut state.last_build_yard, &mut order);
+                    }
                     issue_command(order, &mut queue, &mut issued, &mut targets);
                 }
             }
@@ -1983,6 +1989,39 @@ mod target_tests {
         // A special weapon keeps the attack pair (INTERIM).
         assert_eq!(armed_cursor_name(TargetMode::Special(0), true), action_cursor(A::Attack, false));
         assert_eq!(armed_cursor_name(TargetMode::Special(0), false), action_cursor(A::Attack, true));
+    }
+
+    #[test]
+    fn multi_yard_clicks_dispatch_one_order_each_through_the_build_palette() {
+        let mut feed = feed(&[3, 2, 1]);
+        let db = feed.content.as_deref().unwrap().clone();
+        let yard = db.key("fx_yard").unwrap();
+        for unit in &mut Arc::make_mut(&mut feed.view).units[..3] {
+            unit.def = yard;
+        }
+        let rules = db.rules().clone().with_a2fo_yard_routing(true);
+        let what = db.key("fx_cruiser").unwrap();
+        feed.content = Some(Arc::new(db.with_rules(rules)));
+        let mut app = click_app(feed, HudState::default(), 0.0);
+        app.add_message::<ButtonClicked>()
+            .add_message::<SelectionChanged>()
+            .init_resource::<Selection>();
+        let world = app.world_mut();
+        let build = world.spawn(GridCell(Act::Build {
+            builder: EntityId(3), what, odf: "fx_cruiser".into(), site: false,
+        })).id();
+        let cancel = world.spawn(GridCell(Act::Cancel(EntityId(3)))).id();
+        for _ in 0..5 {
+            world.write_message(ButtonClicked(build));
+        }
+        world.write_message(ButtonClicked(cancel));
+        world.run_system_once(press).unwrap();
+        let sent = &world.resource::<CommandQueue>().0;
+        assert_eq!(sent.len(), 6);
+        for (order, id) in sent.iter().zip([3, 2, 1, 3, 2]) {
+            assert_eq!(*order, CommandKind::Order(Order::Build { builder: EntityId(id), what, at: None }));
+        }
+        assert_eq!(sent[5], CommandKind::Order(Order::Stop { units: vec![EntityId(3)] }));
     }
 
     fn click_app(feed: HudFeed, state: HudState, x: f32) -> App {

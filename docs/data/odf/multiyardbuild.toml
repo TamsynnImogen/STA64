@@ -4,3 +4,7 @@ key = "MultiYardBuild"
 engine = "EXT"
 kind = "bool"
 purpose = "Opts the mod into distributing builds across several selected identical yards"
+
+[support]
+status = "yes"
+note = "An info.ini [mod] flag, read with the A2FOMultiYardBuild module. Routes each ordinary HUD build to one shortest queue among 2–30 owned identical shipyards. Ties rotate. The palette Cancel command targets the first longest queue."

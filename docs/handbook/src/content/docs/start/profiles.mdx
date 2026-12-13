@@ -66,6 +66,18 @@ The `[Features]` section applies to the whole mod; a `Feature_<name>` key in an
 ODF applies to that one definition and wins over the mod. Precedence: profile
 defaults, then mod, then ODF.
 
+### Share orders across shipyards
+
+In Armada II and Fleet Operations mods, select the `A2FOMultiYardBuild` module
+and set `MultiYardBuild = 1` in the `[mod]` section of `info.ini`. Both are required.
+A child mod can opt out with `MultiYardBuild = 0`.
+
+Select 2 to 30 completed shipyards of the same definition that you own. Each
+ordinary ship order goes to one of the shortest queues. Equal queues take turns
+in selection order. Cancel on the build palette addresses the first longest
+queue. Selecting a specific job still addresses that job. Placement, mixed
+selections and single yards retain their usual controls.
+
 ## Reference
 
 ### The lineages

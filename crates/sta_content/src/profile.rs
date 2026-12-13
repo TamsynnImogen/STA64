@@ -631,6 +631,26 @@ pub(crate) fn a2fo_module_selected(vfs: &Vfs, name: &str) -> bool {
             || find_ci(data, "modules").is_some_and(|modules| find_ci(&modules, &dll).is_some()))))
 }
 
+/// MultiYardBuild is an explicit mod opt-in, separate from multi-slot production.
+pub(crate) fn yard_routing(vfs: &Vfs) -> bool {
+    if !a2fo_module_selected(vfs, "A2FOMultiYardBuild") {
+        return false;
+    }
+    let mut enabled = false;
+    for layer in vfs.layers().iter().rev() {
+        let Some((_, bytes)) = read_layer_info(layer) else { continue };
+        let info = sta_vfs::mods::Ini::parse(&crate::strings::decode_text(&bytes));
+        if let Some(value) = info.get("mod", "MultiYardBuild") {
+            match value.trim() {
+                "1" => enabled = true,
+                "0" => enabled = false,
+                _ => return false,
+            }
+        }
+    }
+    enabled
+}
+
 fn a2fo_control_number(vfs: &Vfs, module: &str, section: &str, setting: &str) -> Option<f32> {
     if !Profile::detect(vfs).is_armada2() || !a2fo_module_selected(vfs, module) {
         return None;
@@ -1006,6 +1026,31 @@ mod tests {
         }
         assert!(f.bits().iter().all(|b| *b));
         assert!(!f.set("nope", true));
+    }
+
+    #[test]
+    fn yard_routing_requires_both_the_module_and_a_valid_mod_flag() {
+        let data = Tmp::new();
+        let selected = || yard_routing(&Vfs::mount_install(&data.0, Some("Child")).unwrap());
+        data.file("Data/info.ini", "[mod]\nName=Example\n");
+        data.file("Data/Mods/Parent/info.ini", "[mod]\nMultiYardBuild=1\n");
+        let child = |flag: &str, module: &str| {
+            data.file("Data/Mods/Child/info.ini", &format!("[mod]\nParentMod=Parent\n{flag}\n[modules]\n{module}\n"));
+        };
+        let active = "active7=A2FOMultiYardBuild.dll";
+        child("", "");
+        assert!(!selected());
+        child("", active);
+        assert!(selected());
+        for flag in ["0", "2", "yes", "1tail"] {
+            child(&format!("MultiYardBuild={flag}"), active);
+            assert!(!selected());
+        }
+        child("multiyardbuild=1", "reject0=A2FOMultiYardBuild\nrequired1=A2FOMultiYardBuild");
+        assert!(!selected());
+        data.file("Data/Mods/Parent/info.ini", "[mod]\nName=Parent\n");
+        child("", active);
+        assert!(!selected());
     }
 
     #[test]

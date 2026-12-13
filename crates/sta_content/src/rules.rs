@@ -169,6 +169,7 @@ pub struct Rules {
     normal_weapon_tech: bool,
     a2fo_muzzle_flashes: bool,
     a2fo_build_tooltips: bool,
+    a2fo_yard_routing: bool,
     a2fo_station_rotation: bool,
     a2fo_module_technology: bool,
     legacy_nebula_sensors: bool,
@@ -1178,6 +1179,16 @@ impl Rules {
 
     pub(crate) fn with_a2fo_build_tooltips(mut self, enabled: bool) -> Self {
         self.a2fo_build_tooltips = enabled;
+        self
+    }
+
+    /// Local HUD dispatch only. The selected yard is recorded in the ordinary order.
+    pub fn a2fo_yard_routing(&self) -> bool {
+        self.a2fo_yard_routing
+    }
+
+    pub fn with_a2fo_yard_routing(mut self, enabled: bool) -> Self {
+        self.a2fo_yard_routing = enabled;
         self
     }
 

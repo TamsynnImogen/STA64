@@ -287,6 +287,7 @@ impl ContentDb {
                 && crate::profile::a2fo_module_selected(vfs, "A2FOMuzzleFlashes"))
             .with_a2fo_build_tooltips(profile.is_armada2()
                 && crate::profile::a2fo_module_selected(vfs, "A2FOBuildTooltips"))
+            .with_a2fo_yard_routing(profile.is_armada2() && crate::profile::yard_routing(vfs))
             .with_a2fo_station_rotation(profile == Profile::Fo4 || (profile.is_armada2()
                 && crate::profile::a2fo_module_selected(vfs, "A2FOStationRotation")))
             .with_a2fo_module_technology(profile == Profile::FleetOps4

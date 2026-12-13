@@ -83,7 +83,7 @@ hard-coded.
 | Team-change weapons | A2X | `sta_sim/src/ownership.rs` (`team_change_weapons`) | done |
 | Resources (data-driven, including races' extra resources) | FO, A2X `resources` | `sta_content/src/resources.rs`, `sta_sim/src/economy`; `extra_resources` is read in `sta_content/src/db.rs` | partial. Mining beams and unload poses resume from saved phases. Stock Armada II freighters honour authored `resourcesCanHandle` in player and AI mining orders. |
 | Officer capacity per profile | FO, A1 | `Features::officer_capacity` (switch only); crew accounting in `sta_sim/src/attrs.rs`, `recrew.rs` | partial |
-| Multi-yard builds, build queues | A2X `multi_yard_build`, feature pack queue | `Features::multi_yard_builds` (switch only); `sta_sim/src/production` | partial |
+| Multi-yard builds, build queues | A2X `multi_yard_build`, feature pack queue | `ui/hud/yard_routing.rs` (A2FOMultiYardBuild), `sta_sim/src/production` | partial |
 | Construction rig: deploy → weld → reveal | FO | `Features::construction_rigs` (switch only) | partial |
 | Upgrade pods (to level 4), cocoon upgrade class | A2X feature pack | `sta_sim/src/ship_upgrades.rs`; `Features::upgrade_pods` is switch only | partial |
 | Hybrid research station / yard | A2X hybrid build/runtime | `Features::hybrid_yards` (switch only) | partial |
