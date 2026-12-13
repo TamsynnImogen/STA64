@@ -226,6 +226,7 @@ pub struct Rules {
     legacy_a1_movement: bool,
     legacy_a1_scouting: bool,
     pub(crate) legacy_fo_queues: bool,
+    pub(crate) pre_name_journal: bool,
     legacy_a1_cloaked_specials: bool,
     /// The group-movement keys (CON-59), as the header authors them.
     group: GroupCfg,
@@ -1405,6 +1406,11 @@ impl Rules {
     /// Playback of games recorded before repeat construction was active.
     pub fn legacy_fo_queues(&self) -> bool {
         self.legacy_fo_queues
+    }
+
+    /// Replay playback from before craft names consumed the simulation RNG.
+    pub fn pre_name_journal(&self) -> bool {
+        self.pre_name_journal
     }
 
     pub(crate) fn use_legacy_a1_scouting(&mut self) {

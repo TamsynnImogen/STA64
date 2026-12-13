@@ -241,3 +241,54 @@ fn a_snapshot_from_before_the_names_loads_with_none_and_draws_nothing_at_load() 
     assert!(loaded.craft_names.is_empty(), "the craft of an old save stay unnamed");
     assert_eq!(rng, sim.rng.clone().next_u64(), "loading drew nothing");
 }
+
+#[test]
+fn the_content_hash_tracks_draw_bounds_and_hero_reuse_but_not_captions() {
+    let hash = |names: &[&str], hero| {
+        ContentDb::builder().unit(class("trial", names, hero)).build().unwrap().hash()
+    };
+    assert_ne!(hash(&[], false), hash(&[""], false));
+    assert_ne!(hash(&["A"], false), hash(&["A", ""], false));
+    assert_ne!(hash(&["A", "B"], false), hash(&["A", "B"], true));
+    assert_eq!(hash(&["A", "B"], false), hash(&["", "C"], false));
+}
+
+#[test]
+fn the_same_old_content_hash_can_have_pre_draw_or_current_journal_rules() {
+    use crate::replay::{Replay, FORMAT_VERSION, PRE_REPEAT_FORMAT};
+
+    for profile in sta_content::Profile::ALL {
+        let content = |names: &[&str]| {
+            Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+                .unit(class("trial", names, false)).build().unwrap())
+        };
+        let named = content(&["A", "B"]);
+        // Before the digest included name rules, a class with names and one
+        // without had the same content hash. The journal distinguishes them.
+        let old = content(&[]);
+        let early_39 = Arc::new(named.with_legacy_feature_rules(old.hash()).unwrap());
+        for (version, recorded) in [(PRE_REPEAT_FORMAT, &old), (FORMAT_VERSION, &early_39)] {
+            let setup = GameSetup {
+                seed: 3, map: Arc::new(MapDef::empty()), content: recorded.clone(),
+                players: Vec::new(), options: GameOptions::default(),
+            };
+            let mut replay = Replay::new(&setup);
+            replay.recording_format = version;
+            let mut sim = Sim::from_setup(&setup);
+            let spawn = Command {
+                player: PlayerId::BENCH,
+                seq: 1,
+                kind: CommandKind::Edit(Edit::Spawn {
+                    odf: named.key("trial").unwrap(), player: PlayerId(0), pos: Vec3::ZERO, heading: AHEAD,
+                }),
+            };
+            let out = sim.step(std::slice::from_ref(&spawn));
+            assert_eq!(out.view.units.len(), 1);
+            replay.log_step(0, &[spawn], 1, out.view.digest, 1);
+            let journal = Replay::decode(&replay.encode()).unwrap();
+            let mut played = journal.play(named.clone()).unwrap();
+            assert_eq!(played.view().craft_names.len(), usize::from(version == FORMAT_VERSION));
+            assert_eq!(played.rng.next_u64(), sim.rng.next_u64(), "{profile:?} {version}");
+        }
+    }
+}

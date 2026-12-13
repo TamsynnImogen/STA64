@@ -130,13 +130,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 pub const FORMAT_VERSION: u16 = 39;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
-/// A pre-repeat journal carries its own queue policy, even when its content
-/// and the binary layout are identical to a new game's.
-pub(crate) fn queue_content(version: u16, db: &ContentDb) -> Option<Arc<ContentDb>> {
-    (version <= PRE_REPEAT_FORMAT
-        && matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
-        && !db.rules().legacy_fo_queues())
-        .then(|| Arc::new(db.with_legacy_fo_queues()))
+/// Supported pre-repeat journals also predate the name draw. Apply both
+/// before placing starting units, even when the content hash matches.
+pub(crate) fn journal_content(version: u16, db: &ContentDb) -> Option<Arc<ContentDb>> {
+    (version <= PRE_REPEAT_FORMAT && !db.rules().pre_name_journal())
+        .then(|| Arc::new(db.with_pre_repeat_rules()))
 }
 
 const PRE_FAIR_MINING_FORMAT: u16 = 21;
@@ -392,7 +390,7 @@ impl Replay {
         Replay {
             recording_format: if setup.content.rules().legacy_a1_scouting() {
                 PRE_A1_SCOUT_FORMAT
-            } else if setup.content.rules().legacy_fo_queues() {
+            } else if setup.content.rules().pre_name_journal() || setup.content.rules().legacy_fo_queues() {
                 PRE_REPEAT_FORMAT
             } else {
                 FORMAT_VERSION
@@ -526,8 +524,8 @@ impl Replay {
                 found: content.hash(),
             });
         };
-        let content = self.legacy_scout_content(&content)
-            .or_else(|| queue_content(self.recording_format, &content)).unwrap_or(content);
+        let content = self.legacy_scout_content(&content).unwrap_or(content);
+        let content = journal_content(self.recording_format, &content).unwrap_or(content);
         Ok(GameSetup {
             seed: self.seed,
             map: Arc::new(self.map.clone()),
@@ -596,8 +594,10 @@ impl Replay {
         {
             sim.content = Some(Arc::new(legacy));
         }
-        if let Some(legacy) = sim.content.as_deref().and_then(|db| self.legacy_scout_content(db)
-            .or_else(|| queue_content(self.recording_format, db))) {
+        if let Some(legacy) = sim.content.as_deref().and_then(|db| self.legacy_scout_content(db)) {
+            sim.content = Some(legacy);
+        }
+        if let Some(legacy) = sim.content.as_deref().and_then(|db| journal_content(self.recording_format, db)) {
             sim.content = Some(legacy);
         }
         let legacy_hash = sim.content.as_deref().filter(|db| {
