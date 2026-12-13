@@ -1,4 +1,4 @@
-# PR #0: Stars are drawn at the original size again
+# PR #1917: Stars are drawn at the original size again
 
 Evidence grade: read from the executable, static (stock Armada II; the Fleet Operations builds
 run the starfield routines unchanged).
