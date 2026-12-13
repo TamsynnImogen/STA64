@@ -167,7 +167,10 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// per resource on a node; earlier snapshots load with those pools full).
 /// Format 121 appends the craft names the simulation drew from each class's `possibleCraftNames`
 /// (a craft of an earlier snapshot loads without one).
-pub const FORMAT_VERSION: u16 = 121;
+/// Format 122 appends the Fleet Operations cloak's pending engage requests and recloak timers
+/// (a snapshot of an earlier format loads with none).
+pub const FORMAT_VERSION: u16 = 122;
+const PRE_FLEET_CLOAK_FORMAT: u16 = 121;
 const PRE_CRAFT_NAMES_FORMAT: u16 = 120;
 const PRE_NODE_POOLS_FORMAT: u16 = 119;
 const PRE_BORG_FLIGHT_FORMAT: u16 = 118;
@@ -322,7 +325,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | PRE_MISSILE_HEADING_Y_FORMAT | PRE_INFINITE_MOON_FORMAT | PRE_DILITHIUM_CAP_FORMAT | PRE_TACTICAL_TARGET_FORMAT | PRE_A1_MANEUVER_FORMAT | PRE_A1_BEAM_AIM_FORMAT | PRE_A1_BLACK_HOLE_PATHING_FORMAT | PRE_A1_CONTAINMENT_BREACH_FORMAT | PRE_A1_ALLIED_VICTORY_FORMAT | PRE_A1_AREA_CANNON_FORMAT | PRE_A1_SPECIAL_AREA_CANNON_FORMAT | PRE_A1_HERO_FLAGS_FORMAT | PRE_A1_MOVEMENT_FORMAT | PRE_A1_SCOUT_FORMAT | PRE_A1_FLIGHT_FORMAT | PRE_A1_SPECIAL_ATTACK_FORMAT | PRE_STATION_ROTATION_FORMAT | PRE_NATIVE_TURRET_FORMAT | PRE_MINING_KEYS_FORMAT | PRE_COMMANDO_DELAY_FORMAT | PRE_BORG_FLIGHT_FORMAT | PRE_NODE_POOLS_FORMAT | PRE_CRAFT_NAMES_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | PRE_MISSILE_HEADING_Y_FORMAT | PRE_INFINITE_MOON_FORMAT | PRE_DILITHIUM_CAP_FORMAT | PRE_TACTICAL_TARGET_FORMAT | PRE_A1_MANEUVER_FORMAT | PRE_A1_BEAM_AIM_FORMAT | PRE_A1_BLACK_HOLE_PATHING_FORMAT | PRE_A1_CONTAINMENT_BREACH_FORMAT | PRE_A1_ALLIED_VICTORY_FORMAT | PRE_A1_AREA_CANNON_FORMAT | PRE_A1_SPECIAL_AREA_CANNON_FORMAT | PRE_A1_HERO_FLAGS_FORMAT | PRE_A1_MOVEMENT_FORMAT | PRE_A1_SCOUT_FORMAT | PRE_A1_FLIGHT_FORMAT | PRE_A1_SPECIAL_ATTACK_FORMAT | PRE_STATION_ROTATION_FORMAT | PRE_NATIVE_TURRET_FORMAT | PRE_MINING_KEYS_FORMAT | PRE_COMMANDO_DELAY_FORMAT | PRE_BORG_FLIGHT_FORMAT | PRE_NODE_POOLS_FORMAT | PRE_CRAFT_NAMES_FORMAT | PRE_FLEET_CLOAK_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -840,6 +843,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&borg).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.pool_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.craft_names.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.specials.fleet_cloak_rows()).expect("snapshot serialises"));
         out
     }
 
@@ -1297,6 +1301,11 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        let (fleet_cloak_rows, rest): (crate::specials::FleetCloakRows, _) = if format > PRE_FLEET_CLOAK_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1550,6 +1559,7 @@ impl Sim {
         let mut specials = crate::specials::Specials::from_rec(b.specials)
             .filter(|s| s.a1.valid(clock, &units, content.as_deref(), s) && s.a2.valid(clock, &units, content.as_deref()))
             .ok_or_else(|| corrupt("specials"))?;
+        specials.restore_fleet_cloak(fleet_cloak_rows).ok_or_else(|| corrupt("Fleet Operations cloak rows"))?;
         specials.a1.restore_mines(stock_mine_rows, content.as_deref(), clock)
             .ok_or_else(|| corrupt("stock anti-matter mine flight rows"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))

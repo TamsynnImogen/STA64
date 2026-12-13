@@ -45,6 +45,7 @@ pub const AFTER_FORMAT_59: &[u8] = &[
     0,          // 119: Armada II engine Borg flight state
     0,          // 120: other resource pools of nodes
     0,          // 121: craft names
+    0, 0,       // 122: Fleet Operations cloak requests and recloak timers
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

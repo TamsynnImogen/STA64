@@ -614,7 +614,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             d.a2_special = a2_special(odf, ordnance, &own, ord_class.as_deref(), a1, &file, warnings);
             if fo_hook && d.base.special == Some(true) {
                 let mut launch = Reader { odf, file: &file, warnings };
-                d.a2_special = fleet_special(&mut launch, &own).or(d.a2_special);
+                d.a2_special = fleet_special(&mut launch, &own, profile).or(d.a2_special);
                 if d.ground_ordnance.is_some() && let Some(ord) = ordnance {
                     d.a2_special = Some(A2SpecialDef {
                         target: A2Target::Point,
@@ -714,7 +714,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     (d, arc)
 }
 
-fn fleet_special(r: &mut Reader, class: &str) -> Option<A2SpecialDef> {
+fn fleet_special(r: &mut Reader, class: &str, profile: crate::Profile) -> Option<A2SpecialDef> {
     use crate::def::{FleetSpecial, FleetSpecialKind as Kind};
     let default = |r: &mut Reader, key, value| r.num(key).map_or_else(|| Fixed::from_f64(value), Fixed::from_f64);
     let (kind, target, duration) = match class {
@@ -731,7 +731,13 @@ fn fleet_special(r: &mut Reader, class: &str) -> Option<A2SpecialDef> {
                 A2Target::Immediate, r.num("MarkTime").map_or(5 * sta_core::TICK_HZ as u64, sta_core::seconds_to_ticks))
         }
         "repairweapon" => (Kind::Repair, A2Target::Immediate, r.ticks("standbyTime")),
-        "cloakingdevicecontrol" => (Kind::CloakControl(fleet_cloak(r)), A2Target::Immediate, 0),
+        "cloakingdevicecontrol" => {
+            let mut control = fleet_cloak(r);
+            // The 3.x hook's control never reads `initialCloak`; Evolution's and Roots' do (read
+            // from the hook DLLs, static).
+            control.initial &= profile != crate::Profile::Fo3;
+            (Kind::CloakControl(control), A2Target::Immediate, 0)
+        }
         _ => return None,
     };
     // These two hook classes have no resource or crew use-cost readers

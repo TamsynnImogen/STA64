@@ -540,3 +540,183 @@ fn with_the_cloak_fire_switch_only_cloak_enabled_weapons_fire_from_a_cloak() {
 
 #[path = "cloak_presentation_tests.rs"]
 mod cloak_presentation_tests;
+
+const FLEET_PROFILES: [sta_content::Profile; 3] = [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4];
+
+fn rejected(ev: &[(u64, SimEvent)]) -> bool {
+    ev.iter().any(|(_, e)| matches!(e, SimEvent::Rejected { .. }))
+}
+
+#[test]
+fn a_fleet_operations_cloak_short_of_energy_stays_pending_and_engages_when_it_can_pay() {
+    for profile in FLEET_PROFILES {
+        // 40 energy against a cost of 50, 10 a second.
+        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker_poor", 2000);
+        let db = sim.content().unwrap().clone();
+        sim.specials.set_energy(&sim.units, &db, c, Fixed::from_int(40));
+        let ev = run(&mut sim, &[cloak(1, c, true)], 20);
+        assert!(!rejected(&ev), "{profile:?}: the request is kept, not refused");
+        assert_eq!(sim.specials.cloak_state(c), None, "{profile:?}: nothing to pay with yet");
+        assert!(sim.specials.energy_of(c).unwrap() < Fixed::from_int(50), "{profile:?}");
+        let ev = run(&mut sim, &[], 20);
+        assert!(!rejected(&ev), "{profile:?}");
+        assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Engaging(_))), "{profile:?}: engaged once the pool held the cost");
+        assert!(sim.specials.energy_of(c).unwrap() < Fixed::from_int(5), "{profile:?}: the cost was paid");
+        run(&mut sim, &[], 40);
+        assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}");
+    }
+}
+
+#[test]
+fn a_stock_cloak_short_of_energy_still_refuses_the_request() {
+    for profile in sta_content::Profile::ALL {
+        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker_frail", 2000);
+        run(&mut sim, &[cloak(1, c, true)], 30);
+        run(&mut sim, &[cloak(1, c, false)], 1);
+        run(&mut sim, &[], 40);
+        // Frail: 100 energy, cost 10, no regeneration, drains dry; the next request is refused.
+        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker_plain", 2000);
+        sim.specials.set_energy(&sim.units, &sim.content().unwrap().clone(), c, Fixed::from_int(10));
+        let ev = run(&mut sim, &[cloak(1, c, true)], 1);
+        assert!(rejected(&ev), "{profile:?}: stock devices drop a request they cannot pay");
+        assert_eq!(sim.specials.cloak_state(c), None, "{profile:?}");
+    }
+}
+
+#[test]
+fn a_fleet_operations_cloak_waits_its_shot_delay_after_a_decloak() {
+    for profile in FLEET_PROFILES {
+        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker_cool", 2000);
+        run(&mut sim, &[cloak(1, c, true)], 40);
+        assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}");
+        run(&mut sim, &[cloak(1, c, false)], 40);
+        assert_eq!(sim.specials.cloak_state(c), None, "{profile:?}: fully visible again");
+        let paid = sim.specials.energy_of(c).unwrap();
+        // 5 s of delay from the decloak order (150 ticks); 40 are gone.
+        let ev = run(&mut sim, &[cloak(1, c, true)], 1);
+        assert!(rejected(&ev), "{profile:?}: the request is dropped while the timer runs");
+        assert_eq!(sim.specials.cloak_state(c), None, "{profile:?}");
+        run(&mut sim, &[], 70);
+        let ev = run(&mut sim, &[cloak(1, c, true)], 1);
+        assert!(rejected(&ev), "{profile:?}: still running");
+        assert!(sim.specials.energy_of(c).unwrap() >= paid, "{profile:?}: nothing was paid for the dropped requests");
+        run(&mut sim, &[], 50);
+        let ev = run(&mut sim, &[cloak(1, c, true)], 1);
+        assert!(!rejected(&ev), "{profile:?}: the timer has run out");
+        assert!(matches!(sim.specials.cloak_state(c), Some(CloakState::Engaging(_))), "{profile:?}");
+    }
+}
+
+#[test]
+fn a_request_pending_when_the_shot_delay_starts_is_dropped() {
+    for profile in FLEET_PROFILES {
+        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker_cool", 2000);
+        run(&mut sim, &[cloak(1, c, true)], 40);
+        run(&mut sim, &[cloak(1, c, false)], 40);
+        sim.specials.set_energy(&sim.units, &sim.content().unwrap().clone(), c, Fixed::ZERO);
+        // Nothing pending is created while the timer runs; and later, with energy, nothing engages alone.
+        let ev = run(&mut sim, &[cloak(1, c, true)], 1);
+        assert!(rejected(&ev), "{profile:?}");
+        sim.specials.set_energy(&sim.units, &sim.content().unwrap().clone(), c, Fixed::from_int(600));
+        run(&mut sim, &[], 200);
+        assert_eq!(sim.specials.cloak_state(c), None, "{profile:?}");
+    }
+}
+
+#[test]
+fn a_fleet_operations_cloak_drains_only_while_fully_cloaked_and_by_default_not_at_all() {
+    for profile in FLEET_PROFILES {
+        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker_cool", 2000);
+        run(&mut sim, &[cloak(1, c, true)], 40);
+        let before = sim.specials.energy_of(c).unwrap();
+        run(&mut sim, &[], 100);
+        assert_eq!(sim.specials.energy_of(c), Some(before), "{profile:?}: no `energyDrainRate`, no drain");
+        let (mut sim, c, _, _) = scene_in(profile, "fx_cloaker_cool_drain", 2000);
+        run(&mut sim, &[cloak(1, c, true)], 29);
+        assert_eq!(sim.specials.energy_of(c), Some(Fixed::from_int(550)), "{profile:?}: engaging costs the cloak, not the drain");
+        run(&mut sim, &[], 101);
+        let got = sim.specials.energy_of(c).unwrap().to_f32();
+        assert!((got - 500.0).abs() < 0.5, "{profile:?}: {got}");
+    }
+}
+
+#[test]
+fn with_disable_weapons_off_a_fleet_operations_cloak_fires_everything_without_decloaking() {
+    for profile in FLEET_PROFILES {
+        for (odf, fires) in [("fx_cloaker_cool_open", true), ("fx_cloaker_cool", false)] {
+            let (mut sim, c, e, _) = scene_in(profile, odf, 3000);
+            run(&mut sim, &[cloak(1, c, true)], 40);
+            assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}");
+            sim.units.get_mut(e).unwrap().pos = v(300, 0);
+            let ev = run(&mut sim, &[], 3);
+            assert_eq!(!fired_by(&ev, c).is_empty(), fires, "{profile:?} {odf}: {ev:?}");
+            assert!(cloak_events(&ev).is_empty(), "{profile:?} {odf}: firing does not decloak");
+            assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?} {odf}");
+        }
+    }
+}
+
+#[test]
+fn a_pending_request_and_the_shot_delay_survive_a_snapshot() {
+    for profile in FLEET_PROFILES {
+        let (mut live, c, _, _) = scene_in(profile, "fx_cloaker_poor", 2000);
+        let db = live.content().unwrap().clone();
+        live.specials.set_energy(&live.units, &db, c, Fixed::from_int(40));
+        run(&mut live, &[cloak(1, c, true)], 10);
+        assert_eq!(live.specials.to_rec().pending, [c], "{profile:?}: waiting for energy");
+        let mut loaded = Sim::from_snapshot(&live.snapshot(), Some(Arc::clone(&db))).unwrap();
+        assert_eq!(loaded.digest(), live.digest(), "{profile:?}");
+        assert_eq!(loaded.specials.to_rec(), live.specials.to_rec(), "{profile:?}");
+        for tick in 0..120 {
+            let cmds = if tick == 70 { vec![cloak(1, c, false)] } else { vec![] };
+            let (a, b) = (live.step(&cmds), loaded.step(&cmds));
+            assert_eq!(a.view.digest, b.view.digest, "{profile:?} tick {tick}");
+        }
+        assert_eq!(loaded.snapshot(), live.snapshot(), "{profile:?}");
+        assert!(live.specials.to_rec().recloak.len() == 1 && live.specials.to_rec().pending.is_empty(), "{profile:?}: the timer runs, nothing waits");
+    }
+}
+
+#[test]
+fn a_red_crew_stretches_the_recloak_wait_only_under_the_crew_delay_switch() {
+    // The engine's shot-timer reset scales `shotDelay` by the crew factor; the hook decloak uses it.
+    let wait = |switch: bool, crew_fraction: i32| {
+        let fake = sta_content::fake::db();
+        let (units, weapons) = fixture::stock_defs();
+        let mut features = fake.features().clone();
+        features.crew_weapon_delay = switch;
+        let mut b = ContentDb::builder().profile(sta_content::Profile::FleetOps4).features(features);
+        for w in fake.weapons().cloned().chain(weapons) {
+            b = b.weapon(w);
+        }
+        for u in fake.units().cloned().chain(units) {
+            b = b.unit(u);
+        }
+        let (mut sim, c, _, _) = scene_with(world_with(Arc::new(b.build().unwrap())), "fx_cloaker_cool", 2000);
+        let u = sim.units.get_mut(c).unwrap();
+        let max = u.crew.map_or(Fixed::from_int(100), |c| c[1]).max(Fixed::ONE);
+        u.crew = Some([max * Fixed::from_int(crew_fraction) / Fixed::from_int(100), max]);
+        run(&mut sim, &[cloak(1, c, true)], 40);
+        run(&mut sim, &[cloak(1, c, false)], 1);
+        sim.specials.to_rec().recloak.first().map(|r| r.1)
+    };
+    // 5 s of `shotDelay`; the timer has run one tick since the decloak.
+    let plain = wait(true, 100).expect("a timer runs");
+    assert_eq!(wait(false, 10), Some(plain), "switch off: crew does not matter");
+    let red = wait(true, 10).expect("a timer runs");
+    assert!(red > plain * 8, "red crew: {red} ticks against {plain}");
+}
+
+#[test]
+fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
+    let (mut live, c, _, _) = scene_in(sta_content::Profile::Sta2Classic, "fx_cloaker_plain", 2000);
+    run(&mut live, &[cloak(1, c, true)], 40);
+    let mut bytes = live.snapshot();
+    // The format-122 section is last: no pending request and no timer, two empty lists.
+    assert_eq!(bytes[bytes.len() - 2..], [0, 0]);
+    bytes.truncate(bytes.len() - 2);
+    bytes[4..6].copy_from_slice(&121u16.to_le_bytes());
+    let loaded = Sim::from_snapshot(&bytes, live.content().cloned()).unwrap();
+    assert_eq!(loaded.digest(), live.digest());
+    assert_eq!(loaded.specials.to_rec(), live.specials.to_rec());
+}

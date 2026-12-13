@@ -1365,6 +1365,9 @@ impl WorldSource for Sim {
     /// caller's order cannot matter), then advances. Rejected commands come
     /// out as [`SimEvent::Rejected`], in batch order.
     fn step(&mut self, commands: &[command::Command]) -> TickOutput {
+        // Before the orders: a cloak order may start a recloak wait the crew factor scales.
+        let crew_delay = self.content.clone().map(|db| self.crew_weapon_delays(&db)).unwrap_or_default();
+        self.specials.set_crew_delay(crew_delay);
         let mut batch: Vec<&command::Command> = commands.iter().collect();
         batch.sort_by_key(|c| c.sort_key());
         let mut captured = Vec::new();
