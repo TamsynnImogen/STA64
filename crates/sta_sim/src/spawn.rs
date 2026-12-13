@@ -107,6 +107,7 @@ impl Sim {
         sim.init_defended_planets(s);
         sim.refresh_seat_rules();
         sim.refresh_ship_upgrades();
+        sim.assign_craft_names();
         (sim, warnings)
     }
 
@@ -167,6 +168,7 @@ impl Sim {
         let id = self.spawn_unqueued_def(key, owner, pos, heading)?;
         self.push_build_items(id);
         self.refresh_ship_upgrades();
+        self.assign_craft_names();
         Some(id)
     }
 
@@ -363,15 +365,17 @@ impl Sim {
         {
             self.fleet_ops4.rules.retained_footprints.push(bounds);
         }
-        if self.units.remove(id).is_none() {
+        let Some(removed) = self.units.remove(id) else {
             return false;
-        }
+        };
+        let removed_def = removed.def;
         self.weapons.forget_unit(id);
         self.a1_maneuvers.forget(id);
         self.automatic_specials.forget(id);
         self.ranks.remove(id);
         self.fleet_ops4.remove(id, self.clock);
         self.labels.remove(id);
+        self.craft_names.forget(id, removed_def);
         self.confinement.remove(id);
         self.perception.remove(id);
         self.autonomy.remove(id);

@@ -855,6 +855,7 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         system_spark_time: SYSTEMS.map(|s| signed(&mut r, &format!("{s}SparkTime"))),
         ship_type: name(&r, "shipType"),
         is_hero: r.flag("isHero"),
+        possible_craft_names: list("possibleCraftNames"),
         self_destruct: name(&r, "selfDestruct"),
         missile_detonator: name(&r, "missileDetonator"),
         default_green_alert: r.flag("defaultGreenAlert"),
@@ -1207,12 +1208,14 @@ maxRotationSpeed = 0.5
              alwaysUseSpecialWeapons = 1\ndamagedScan = 250\navoidanceClass = 3\ncollisionRadius = 12.5\ndistanceBelowGrid = 50\nshieldPad = -2\n\
              maxExtraWeapons = 2\ncanAttack = 0\ncanAttackPlanets = 1\ncanOnlyAttackPlanets = 0\nrecyclesInPlace = 1\n\
              shipIsBuiltByEvolution = 1\nshipIsBuiltByShips = 0\nhealthRate = 0.2\npercentNebulaWarn = 0.5\n\
-             dockingSpeedFactor = 0.25\ndecommissionValue = 40\naiName = \"Fed_Destroyer\"\n",
+             dockingSpeedFactor = 0.25\ndecommissionValue = 40\naiName = \"Fed_Destroyer\"\n\
+             possibleCraftNames = \"Alpha One\" \"\" \"Beta\"\n",
         );
         assert!(w.is_empty(), "{w:?}");
         let s = &d.stats;
         assert_eq!(s.intrinsic_value, Some(Fixed::from_f64(0.45f32 as f64)));
         assert_eq!(s.hull_target_hardpoints, ["hp01", "", "hp03"], "an empty name keeps its place");
+        assert_eq!(s.possible_craft_names, ["Alpha One", "", "Beta"], "a craft name keeps its row, so the companion keys line up");
         assert_eq!(s.critical_target_hardpoints, ["hp10", "hp11", "hp12"], "a continued list is one list");
         assert_eq!(s.system_target_hardpoints[0], ["e1", "e2"]);
         assert_eq!(s.system_target_hardpoints[4], ["s1"]);

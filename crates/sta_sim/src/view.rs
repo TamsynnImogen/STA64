@@ -88,6 +88,10 @@ pub struct WorldView {
     /// Mission-set names and races (SIM-54); empty when nothing was set.
     #[serde(default)]
     pub attrs: crate::attrs::AttrsView,
+    /// The names the simulation drew from each class's `possibleCraftNames`, ascending id: the
+    /// row of the name and its repeat count (the suffix). Absent for a unit with no list.
+    #[serde(default)]
+    pub craft_names: Vec<(EntityId, crate::craft_names::CraftName)>,
     /// Planets with a population row (SIM-30), ascending id; the owner is
     /// the planet's [`UnitView::owner`].
     #[serde(default)]
@@ -409,6 +413,11 @@ impl WorldView {
 
     pub fn unit(&self, id: EntityId) -> Option<&UnitView> {
         self.units.binary_search_by_key(&id, |u| u.id).ok().map(|i| &self.units[i])
+    }
+
+    /// The name the simulation drew for the craft from its class's `possibleCraftNames`.
+    pub fn craft_name(&self, id: EntityId) -> Option<crate::craft_names::CraftName> {
+        self.craft_names.binary_search_by_key(&id, |n| n.0).ok().map(|i| self.craft_names[i].1)
     }
 
     /// Whether the craft carries the special-forces flag (`Edit::SpecialForces`).

@@ -388,15 +388,17 @@ fn registry_images_and_text_follow_original_rows_with_explicit_orientation_contr
         def.raw = sta_odf::resolve("synthetic", &mut |_| Some(raw.clone()))
             .unwrap()
             .into();
+        def.stats.possible_craft_names = vec!["First".into(), String::new(), "Second".into()];
         let instance = ModelInstance::new(sta_core::ContentKey::NONE, model(), 1.0, &def);
-        for id in 1..=16 {
-            let identity = crate::ui::hud::model::craft_names::identity(&def, EntityId(id));
-            let first = identity.name == "First";
+        // The simulation drew row 0 or row 2, each also once repeated (a blank row 1 shows the caption).
+        for id in [(0, 0), (2, 0), (0, 1), (2, 1)].map(|(row, repeat)| Some(sta_sim::craft_names::CraftName { row, repeat })) {
+            let identity = crate::ui::hud::model::craft_names::identity(&def, id);
+            let first = identity.name.starts_with("First");
             seen[usize::from(!first)] = true;
-            let output = sources(&instance, EntityId(id), &def, sta_content::Profile::Fo3, &mut loader, &mut materials);
+            let output = sources(&instance, id, &def, sta_content::Profile::Fo3, &mut loader, &mut materials);
             // Neither the Armada I nor the stock Armada II engine reads `logoFileNames`: only the registry text is left.
             for classic in [sta_content::Profile::Sta1Classic, sta_content::Profile::Sta2Classic] {
-                let only_text = sources(&instance, EntityId(id), &def, classic, &mut loader, &mut materials);
+                let only_text = sources(&instance, id, &def, classic, &mut loader, &mut materials);
                 assert_eq!(only_text.len(), 1, "{classic:?} ignores logoFileNames");
             }
             assert_eq!(

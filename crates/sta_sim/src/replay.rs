@@ -123,7 +123,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// stop by `switchToAttack` and `needTarget`, and offers the tech-assimilation beam only below
 /// `maxExtraWeapons` (Armada II family): a craft's orders after a special differ, so formats 36
 /// and 37 are refused, not replayed into a desync.
-pub const FORMAT_VERSION: u16 = 38;
+/// Format 39 (#1767) draws each craft's name from its class's `possibleCraftNames` with the
+/// simulation's random sequence, as the originals do (a name in use gives way to the first unused
+/// one unless the craft is a hero; a repeat takes a letter suffix): the draw moves the random
+/// sequence of every game with named craft, so format 38 is refused, not replayed into a desync.
+pub const FORMAT_VERSION: u16 = 39;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// A pre-repeat journal carries its own queue policy, even when its content
@@ -1118,8 +1122,8 @@ mod tests {
         // the mining rules of format 30, the map-object rules of format 31 and the upgrade-pod and
         // repair-yard rules of format 32, the station-box steering of format 33 and the replacement
         // shield transfer of format 34, the cloak alert and Roots spawn of format 35 and the order-flow rules
-        // of format 38 (formats 36 and 37 before them) are refused.
-        for found in (25..=34u16).chain(36..=37) {
+        // of format 38 (formats 36 and 37 before them) and the craft-name draw of format 39 are refused.
+        for found in (25..=34u16).chain(36..=38) {
             bytes[4] = found as u8;
             assert_eq!(Replay::decode(&bytes).unwrap_err(), ReplayError::FormatVersion { found });
         }
