@@ -796,6 +796,7 @@ fn nebula_effects(r: &mut Reader) -> crate::NebulaEffects {
         speed_coefficient: real(r, "craft_speed_coefficient", 0.5).max(Fixed::ZERO),
         speed_limit: (limit >= Fixed::ZERO).then_some(limit),
         max_speed_fraction: (fraction > Fixed::ZERO).then_some(fraction),
+        kind: r.num("nebulaType").map_or(0, |v| v.trunc() as i32),
     }
 }
 
@@ -1112,12 +1113,13 @@ maxRotationSpeed = 0.5
         assert_eq!(n.crew_loss.hull, Fixed::from_f64(0.1f32 as f64));
         assert_eq!(n.speed_coefficient, Fixed::from_f64(0.5), "an absent coefficient halves the speed");
         assert_eq!((n.speed_limit, n.max_speed_fraction), (None, None));
+        assert_eq!((n.kind, n.role()), (0, crate::NebulaKind::Plain), "an absent nebulaType is 0");
 
         let (d, w) = unit(
             "classLabel = \"nebula_obj\"\ndisableWeapons = 1\ndisableShields = 1\ndisableCrew = 2\ndisableSensors = 1\n\
              disableCloak = 1\nhideContents = 1\ndamageValue = 12\ndamageVariance = -3\ndamageThreshold = 5\ndamageCrewModifier = 0.5\n\
              damageHullModifier = 0.25\nregenValue = 7.9\nrepairValue = 3\ncraft_speed_coefficient = 0.75\n\
-             craft_speed_limit = 40\ncraft_max_speed_fraction = 0.6\n",
+             craft_speed_limit = 40\ncraft_max_speed_fraction = 0.6\nnebulaType = 3\n",
         );
         assert!(w.is_empty(), "{w:?}");
         let n = d.nebula_effects.unwrap();
@@ -1130,6 +1132,11 @@ maxRotationSpeed = 0.5
         assert_eq!(n.speed_coefficient, Fixed::from_f64(0.75));
         assert_eq!(n.speed_limit, Some(Fixed::from_int(40)));
         assert_eq!(n.max_speed_fraction, Some(Fixed::from_f64(0.6f32 as f64)));
+        assert_eq!(n.role(), crate::NebulaKind::Hiding);
+        for (value, role) in [(1, crate::NebulaKind::Danger), (2, crate::NebulaKind::Danger), (4, crate::NebulaKind::Refuge), (5, crate::NebulaKind::Plain), (-1, crate::NebulaKind::Plain)] {
+            let (d, _) = unit(&format!("classLabel = \"nebula_obj\"\nnebulaType = {value}\n"));
+            assert_eq!(d.nebula_effects.unwrap().role(), role, "nebulaType {value}");
+        }
 
         let (d, _) = unit("classLabel = \"craft\"\n");
         assert!(d.nebula_effects.is_none());

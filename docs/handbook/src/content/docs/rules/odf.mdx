@@ -19,6 +19,8 @@ sources:
   - crates/sta_sim/src/economy/mod.rs
   - crates/sta_sim/src/economy/recycle.rs
   - crates/sta_sim/src/economy/freight_rules.rs
+  - crates/sta_sim/src/nebula.rs
+  - crates/sta64/src/audio/voices.rs
   - crates/sta_sim/src/context.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/profile.rs
@@ -256,6 +258,23 @@ color = 1.0 0.6 0.2
 - **Nebula damage.** Each tick a craft inside a nebula with `damageValue`
   takes `damageValue` plus `damageVariance` times a random number between -1
   and 1 (2 when `damageVariance` is absent), per second, in every game.
+- **Nebula type** (`nebulaType` on a nebula, Armada II family: `sta2classic`,
+  `fo3`, `fleetops4`, `fo4`; Armada I has no such key). `1` and `2` make the
+  computer warn the owner of a craft that enters the nebula, once for each
+  entry (leaving and coming back says it again). `3` ends the drone swarms'
+  damage over time on every craft inside it, as long as it stays in. `4` is
+  the refuge a fleeing computer player heads for; STA64 does not use it yet.
+  `5` and `6`, and any other value, do nothing. A craft with no owner, such as
+  a derelict, hears nothing.
+- **Nebula warnings** (`percentNebulaWarn` on a craft class, Armada II family;
+  default 0.3). While the craft is in a nebula with `disableCrew` and its crew
+  is under this fraction of the maximum (and above zero), the computer warns
+  its owner on every tick, and the sound event's own `TriggerInterval` spaces
+  the spoken line. After a tick of a nebula's damage, the same line plays while
+  both the craft's shields and its hull are under the fraction. For example,
+  `percentNebulaWarn = 0.5` on a class makes it warn at half crew rather than
+  at under a third. The lines are the install's own `events.dat` entries, so
+  a mod changes the words by changing those entries.
 - **Nebula flux** (`nebulaflux` ordnance, Armada II family). Its blast hits
   every craft and station in a square of `damage_range` either side of the
   point (not a circle), once for each kind of nebula the ship is in: a ship in

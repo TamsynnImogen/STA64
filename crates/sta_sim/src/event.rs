@@ -136,6 +136,13 @@ pub enum SimEvent {
     /// `offSound` then (read from the executable, static). `ticks` is the transition's length.
     /// [`SimEvent::CloakChanged`] keeps its meaning: the moment the cloak completes or drops.
     CloakStarted { id: EntityId, on: bool, weapon: ContentKey, ticks: Tick },
+    /// Armada II family: a craft of a player entered a dangerous nebula (`nebulaType` 1 or 2) and
+    /// the computer warns its owner, once per entry (#1740). Appended to preserve event tags.
+    NebulaEntered { id: EntityId },
+    /// Armada II family: a craft of a player in a nebula is below its `percentNebulaWarn` (crew in a
+    /// nebula that switches life support off, or shields and hull after the nebula's damage). Said
+    /// on every tick the rule holds; the client's event gate spaces the voice (#1740).
+    NebulaWarning { id: EntityId },
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

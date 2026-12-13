@@ -1145,6 +1145,35 @@ pub struct NebulaEffects {
     /// speed is capped at this fraction of impulse speed. The only one of the
     /// three that slows a craft in the Armada II family.
     pub max_speed_fraction: Option<Fixed>,
+    /// `nebulaType` (default 0; the Armada II family's engine reads it, Armada I selects by
+    /// name). See [`NebulaKind`] for what each value does.
+    pub kind: i32,
+}
+
+impl NebulaEffects {
+    /// What `nebulaType` makes the nebula do, beyond its other keys.
+    pub fn role(&self) -> NebulaKind {
+        match self.kind {
+            1 | 2 => NebulaKind::Danger,
+            3 => NebulaKind::Hiding,
+            4 => NebulaKind::Refuge,
+            _ => NebulaKind::Plain,
+        }
+    }
+}
+
+/// The roles of `nebulaType` values the Armada II family's engine reads (read from the executable,
+/// static). Values 5 and 6 have no reader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NebulaKind {
+    /// 0 and every value no code reads.
+    Plain,
+    /// 1 and 2: a craft entering it hears the computer's warning.
+    Danger,
+    /// 3: a craft inside loses its timed damage effects.
+    Hiding,
+    /// 4: a fleeing AI craft's refuge (read by the AI, not by the simulation).
+    Refuge,
 }
 
 impl UnitDef {

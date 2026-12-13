@@ -16,7 +16,7 @@ pub(crate) fn v(x: i32, z: i32) -> Vec3 {
     Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }
 }
 
-fn f(x: f64) -> Fixed {
+pub(crate) fn f(x: f64) -> Fixed {
     Fixed::from_f64(x)
 }
 
@@ -41,6 +41,10 @@ pub(crate) fn nebula(odf: &str, text: &str) -> UnitDef {
 /// - `fx_calm`: no slowing, `regenValue = 30`, `repairValue = 3`
 /// - `fx_still`, `fx_still2`: no slowing, shields off (nothing else)
 /// - `fx_quiet`: no slowing, weapons, life support and cloak off
+/// - `fx_danger`, `fx_danger2`, `fx_hide`: `nebulaType` 1, 2 and 3, nothing else
+/// - `fx_hurt`: 60 damage per second, no variance, shields left on
+/// - `fx_sap`: no slowing, life support off
+/// - `fx_nervous`: a cruiser with `percentNebulaWarn` 0.6
 pub(crate) fn content(crew_loss: bool) -> Arc<ContentDb> {
     content_in(crew_loss, None)
 }
@@ -60,8 +64,11 @@ pub(crate) fn content_with_delay(crew_loss: bool, profile: Option<Profile>, dela
     for w in fake.weapons().cloned().chain(devices) {
         b = b.weapon(w);
     }
-    for mut u in fake.units().cloned().chain(cloakers) {
-        if u.odf == "fx_cruiser" {
+    let mut nervous = fake.units().find(|u| u.odf == "fx_cruiser").cloned().unwrap();
+    nervous.odf = "fx_nervous".into();
+    nervous.stats.percent_nebula_warn = Some(Fixed::from_f64(0.6));
+    for mut u in fake.units().cloned().chain(cloakers).chain([nervous]) {
+        if u.odf == "fx_cruiser" || u.odf == "fx_nervous" {
             u.system_hit_points = [Fixed::from_int(100); 5];
             u.transport.shield_delay = delay;
         }
@@ -81,6 +88,11 @@ pub(crate) fn content_with_delay(crew_loss: bool, profile: Option<Profile>, dela
         ("fx_still", format!("{calm}disableShields = 1\n")),
         ("fx_still2", format!("{calm}disableShields = 1\n")),
         ("fx_quiet", format!("{calm}disableWeapons = 1\ndisableCrew = 1\ndisableCloak = 1\n")),
+        ("fx_hurt", format!("{calm}damageValue = 60\ndamageVariance = 0\n")),
+        ("fx_danger", format!("{calm}nebulaType = 1\n")),
+        ("fx_danger2", format!("{calm}nebulaType = 2\n")),
+        ("fx_hide", format!("{calm}nebulaType = 3\n")),
+        ("fx_sap", format!("{calm}disableCrew = 1\n")),
     ] {
         b = b.unit(nebula(odf, &text));
     }

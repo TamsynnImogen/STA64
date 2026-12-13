@@ -1387,3 +1387,38 @@ fn a_quantum_singularity_searches_from_a_random_start_inside_the_map_margin() {
         assert!(p.x >= fixed(100), "{p:?}");
     }
 }
+
+/// #1740: a `nebulaType` 3 nebula ends the drones' damage over time on the craft inside it, every
+/// tick; another type leaves it running. Armada I has no `nebulaType`.
+#[test]
+fn a_hiding_nebula_ends_the_drones_damage_over_time_on_a_craft_inside() {
+    use crate::nebula::tests::{neb, nebula};
+    use sta_content::stock_special::StockSpecial;
+    let drones = |profile, odf: &str| {
+        let mut drones = special("swarm", A2Effect::Stock(StockSpecial::Drones { damage: fixed(30) }), A2Target::Entity, false);
+        drones.a2_special.as_mut().unwrap().duration = 100;
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["swarm"])).unit(ship("target", &[]))
+            .unit(nebula("cloud_hide", "nebulaType = 3\n")).unit(nebula("cloud_plain", "nebulaType = 0\n"))
+            .weapon(drones).build().unwrap();
+        let mut map = MapDef::empty();
+        map.regions = vec![neb(odf, pos(300), 100)];
+        let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 3, content: Arc::new(db), map: Arc::new(map), options: GameOptions::default(), players: vec![seat(0), seat(1)],
+        });
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 40);
+        sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        let hits = |sim: &mut Sim, ticks| (0..ticks).flat_map(|_| sim.step(&[]).events)
+            .filter(|e| matches!(e, SimEvent::Hit { target: t, .. } if *t == target)).count();
+        let before = hits(&mut sim, 5);
+        assert!(before > 0, "the drones hit before the target is in the cloud");
+        assert!(sim.edit_position(target, pos(300)));
+        hits(&mut sim, 1);
+        (before, hits(&mut sim, 20))
+    };
+    assert_eq!(drones(Profile::Sta2Classic, "cloud_hide").1, 0, "ended inside a type 3 nebula");
+    assert!(drones(Profile::Sta2Classic, "cloud_plain").1 > 0, "type 0 leaves them running");
+    assert!(drones(Profile::Sta1Classic, "cloud_hide").1 > 0, "Armada I has no nebulaType");
+}

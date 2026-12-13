@@ -475,6 +475,15 @@ impl State {
         self.channels.retain(|c| c.source != id && c.target != id);
     }
 
+    /// Ends the drones' damage over time on `id` (`nebulaType` 3, #1740): the original's
+    /// `KillTimedDamageEffects` flags every timed damage effect on the craft as finished.
+    /// Returns whether one was ended.
+    pub(crate) fn end_timed_damage(&mut self, id: EntityId) -> bool {
+        let before = self.effects.len();
+        self.effects.retain(|e| e.target != id || !matches!(e.status, Status::Stock(stock::Status::Drones)));
+        self.effects.len() != before
+    }
+
     fn record_effect(&mut self, effect: Effect) {
         if let Some(e) = self.effects.iter_mut().find(|e| {
             e.target == effect.target && e.status == effect.status && e.weapon == effect.weapon

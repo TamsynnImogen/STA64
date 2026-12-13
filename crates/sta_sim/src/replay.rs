@@ -114,7 +114,10 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// Earlier parity formats still decode and retain their recorded digest checks.
 /// Format 36 enables deferred repeat construction and checks the technology
 /// of waiting FO 4 jobs. Format 35 has the same layout and keeps its rules.
-pub const FORMAT_VERSION: u16 = 36;
+/// Format 37 (#1740) has a `nebulaType` 3 nebula end the drones' damage over time on the craft
+/// inside it in the Armada II family, and carries `nebulaType` in the content digest of a nebula
+/// that sets it: format 36 is refused, not replayed into a desync.
+pub const FORMAT_VERSION: u16 = 37;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// A pre-repeat journal carries its own queue policy, even when its content
@@ -1108,8 +1111,9 @@ mod tests {
         // Recordings from before the FO hook keys (#1780), the FO hook rules applied under Fo3 and Fo4
         // the mining rules of format 30, the map-object rules of format 31 and the upgrade-pod and
         // repair-yard rules of format 32, the station-box steering of format 33 and the replacement
-        // shield transfer of format 34 and the cloak alert and Roots spawn of format 35 are refused.
-        for found in 25..=34u16 {
+        // shield transfer of format 34 and the cloak alert and Roots spawn of format 35 are refused,
+        // and so is format 36, before the `nebulaType` rules of format 37 (#1740).
+        for found in (25..=34u16).chain([36]) {
             bytes[4] = found as u8;
             assert_eq!(Replay::decode(&bytes).unwrap_err(), ReplayError::FormatVersion { found });
         }

@@ -861,6 +861,7 @@ impl Sim {
                 }
             }
             self.apply_uni_ordnance(&db, from);
+            self.nebula_voices(&db, &nebulae);
             if !nebulae.is_empty() {
                 killed.extend(self.nebula_damage(&db, &nebulae));
             }

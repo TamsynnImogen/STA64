@@ -6,5 +6,7 @@ kind = "float"
 purpose = "Health/crew fraction below which the nebula-death-imminent event fires"
 
 [support]
-status = "parsed"
-note = "Read into the unit's stats; no system uses it yet."
+status = "partial"
+note = "Armada II family, default 0.3 per craft: the computer's warning voice while the craft's crew fraction is under it in a nebula that switches life support off, and after a tick of nebula damage while its shield and hull fractions are both under it. Roots' use of one value as an officer-cap sentinel is a separate rule, not read yet (TODO.md)."
+ignored = ["A1"]
+verified = { A2 = "exe" }
