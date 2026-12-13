@@ -62,7 +62,7 @@ use crate::clock::AnimClock;
 use crate::diagnostics::Diagnostics;
 use crate::frontend::screens::Settings;
 use crate::frontend::screens::stock::{self, Grade, OptionsTab, Region, StockBox};
-use crate::frontend::shell_art::{FO_WARNING_PICTURE, OPTIONS_PICTURE, OverlayShellButton, ShellArt, ShellButton};
+use crate::frontend::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, FO_WARNING_PICTURE, OPTIONS_PICTURE, OverlayShellButton, ShellArt, ShellButton};
 use crate::game::flow::LeaveMatch;
 use crate::input::keys::{Action, KeyBindings};
 use crate::sim_link::SimLink;
@@ -278,6 +278,7 @@ fn caption(strings: Option<&Strings>, key: &str, fallback: &str) -> String {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OverlayStyle {
     Kit,
+    Armada1,
     Armada2,
     FleetOps,
 }
@@ -285,6 +286,37 @@ enum OverlayStyle {
 impl OverlayStyle {
     fn is_stock(self) -> bool {
         self != Self::Kit
+    }
+}
+
+/// Stock Armada I 4:3 art-aligned regions on the 800x600 design screen (`loadbg.bmp` 640x480
+/// and `dbsmall2bg.bmp` 359x132 = 448.75x165 at 1.25x; executable, static + arranged).
+const fn a1_region(slot: MenuSlot) -> Region {
+    match slot {
+        MenuSlot::Panel | MenuSlot::OptionsPanel | MenuSlot::DiagnosticsPanel => a(0.0, 0.0, 800.0, 600.0),
+        MenuSlot::Title | MenuSlot::OptionsTitle | MenuSlot::DiagnosticsTitle => a(20.0, 7.5, 760.0, 25.0),
+        MenuSlot::Options => a(280.0, 118.0, 240.0, 36.0),
+        MenuSlot::Load => a(280.0, 166.0, 240.0, 36.0),
+        MenuSlot::Save => a(280.0, 214.0, 240.0, 36.0),
+        MenuSlot::Diagnostics => a(280.0, 262.0, 240.0, 36.0),
+        MenuSlot::Objectives => a(280.0, 310.0, 240.0, 36.0),
+        MenuSlot::Exit => a(280.0, 358.0, 240.0, 36.0),
+        MenuSlot::Quit => a(280.0, 406.0, 240.0, 36.0),
+        MenuSlot::Resume | MenuSlot::OptionsBack | MenuSlot::DiagnosticsBack => a(16.0, 555.0, 175.0, 37.5),
+        MenuSlot::OptionsBody => a(60.0, 74.0, 660.0, 430.0),
+        MenuSlot::DiagnosticsSummary => a(60.0, 80.0, 660.0, 30.0),
+        MenuSlot::DiagnosticsWarning1 => a(60.0, 120.0, 660.0, 52.0),
+        MenuSlot::DiagnosticsWarning2 => a(60.0, 176.0, 660.0, 52.0),
+        MenuSlot::DiagnosticsWarning3 => a(60.0, 232.0, 660.0, 52.0),
+        MenuSlot::DiagnosticsWarning4 => a(60.0, 288.0, 660.0, 52.0),
+        MenuSlot::DiagnosticsReport => a(60.0, 354.0, 660.0, 140.0),
+        // dbsmall2bg.bmp (359x132 -> 448.75x165 centred on 800x600); Yes/No flank the bottom divider.
+        MenuSlot::ConfirmPanel => a(175.6, 217.5, 448.75, 165.0),
+        MenuSlot::ConfirmTitle => a(196.0, 224.0, 408.0, 22.0),
+        MenuSlot::ConfirmLine1 => a(202.0, 256.0, 396.0, 32.0),
+        MenuSlot::ConfirmLine2 => a(202.0, 290.0, 396.0, 42.0),
+        MenuSlot::Yes => a(202.0, 342.0, 140.0, 34.0),
+        MenuSlot::No => a(458.0, 342.0, 140.0, 34.0),
     }
 }
 
@@ -317,6 +349,7 @@ fn rect(slot: MenuSlot, b: Vec2, style: OverlayStyle) -> Rect {
     match style {
         OverlayStyle::FleetOps => fo_region(slot).px(b),
         OverlayStyle::Armada2 => a2_region(slot).px(b),
+        OverlayStyle::Armada1 => a1_region(slot).px(b),
         OverlayStyle::Kit => region(slot).px(b),
     }
 }
@@ -324,7 +357,9 @@ fn rect(slot: MenuSlot, b: Vec2, style: OverlayStyle) -> Rect {
 /// `content` in `slot`, centred vertically in it.
 fn put(p: &mut Box_, slot: MenuSlot, b: Vec2, style: OverlayStyle, content: impl Bundle) {
     let r = rect(slot, b, style);
-    let justify_content = if style == OverlayStyle::Armada2 && matches!(slot, MenuSlot::Title | MenuSlot::ConfirmTitle) {
+    let justify_content = if matches!(style, OverlayStyle::Armada1 | OverlayStyle::Armada2)
+        && matches!(slot, MenuSlot::Title | MenuSlot::OptionsTitle | MenuSlot::DiagnosticsTitle | MenuSlot::ConfirmTitle)
+    {
         JustifyContent::Center
     } else {
         JustifyContent::default()
@@ -366,12 +401,28 @@ fn button(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlaySt
             };
             put(p, slot, b, style, (kit_button(&bt, text, r.width()), OverlayShellButton(kind), act));
         }
+        OverlayStyle::Armada1 => {
+            let mut bt = fo_button_theme(theme, r.height());
+            bt.caps_buttons = false;
+            let kind = match slot {
+                MenuSlot::Resume | MenuSlot::OptionsBack | MenuSlot::DiagnosticsBack | MenuSlot::Yes => ShellButton::SmallLeft,
+                MenuSlot::No => ShellButton::SmallRight,
+                _ => ShellButton::Main,
+            };
+            put(p, slot, b, style, (kit_button(&bt, text, r.width()), OverlayShellButton(kind), act));
+        }
         OverlayStyle::Kit => put(p, slot, b, style, (kit_button(theme, text, r.width()), act)),
     }
 }
 
 fn title(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlayStyle, text: &str) {
-    put(p, slot, b, style, kit_text(theme, theme.caps(text, theme.caps_titles), theme.title_size, theme.title));
+    let colour = if style == OverlayStyle::Armada1 { Color::BLACK } else { theme.title };
+    let size = if style == OverlayStyle::Armada1 {
+        (rect(slot, b, style).height() * 0.72).clamp(11.0, theme.title_size)
+    } else {
+        theme.title_size
+    };
+    put(p, slot, b, style, kit_text(theme, theme.caps(text, theme.caps_titles), size, colour));
 }
 
 fn line(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlayStyle, text: &str) {
@@ -513,13 +564,13 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                     }
                 }
                 MenuPage::Options => {
-                    panel(p, t, MenuSlot::OptionsPanel, b, style, None);
+                    panel(p, t, MenuSlot::OptionsPanel, b, style, parts.options_bg.clone().filter(|_| style == OverlayStyle::Armada1));
                     title(p, t, MenuSlot::OptionsTitle, b, style, &caption(parts.strings, "options", "Options"));
                     stock::options_body(p, t, parts.settings, parts.controls, parts.tab, parts.graphics, rect(MenuSlot::OptionsBody, b, style), MenuPlaced(MenuSlot::OptionsBody));
                     button(p, t, MenuSlot::OptionsBack, b, style, &tr("Back"), MenuAct::Back);
                 }
                 MenuPage::Diagnostics => {
-                    panel(p, t, MenuSlot::DiagnosticsPanel, b, style, None);
+                    panel(p, t, MenuSlot::DiagnosticsPanel, b, style, parts.options_bg.clone().filter(|_| style == OverlayStyle::Armada1));
                     title(p, t, MenuSlot::DiagnosticsTitle, b, style, &tr("Diagnostics"));
                     let warnings = parts.diagnostics.map(Diagnostics::lines).unwrap_or_default();
                     let total = parts.diagnostics.map_or(0, Diagnostics::total);
@@ -612,14 +663,20 @@ fn rebuild(
     let style = match profile.as_deref() {
         Some(crate::ui::profile::UiProfile::FleetOps) => OverlayStyle::FleetOps,
         Some(crate::ui::profile::UiProfile::Armada2) => OverlayStyle::Armada2,
+        Some(crate::ui::profile::UiProfile::Armada1) => OverlayStyle::Armada1,
         _ => OverlayStyle::Kit,
     };
     let (options_bg, warning_bg) = if style.is_stock()
         && let (Some(mounted), Some(art), Some(images)) = (mounted.as_deref(), art.as_deref_mut(), images.as_deref_mut())
     {
+        let (opt_stem, warn_stem) = if style == OverlayStyle::Armada1 {
+            (A1_LOAD_PICTURE, A1_CONFIRM_PICTURE)
+        } else {
+            (OPTIONS_PICTURE, FO_WARNING_PICTURE)
+        };
         (
-            art.overlay_backdrop(OPTIONS_PICTURE, &mounted.0, images),
-            art.overlay_backdrop(FO_WARNING_PICTURE, &mounted.0, images),
+            art.overlay_backdrop(opt_stem, &mounted.0, images),
+            art.overlay_backdrop(warn_stem, &mounted.0, images),
         )
     } else {
         (None, None)

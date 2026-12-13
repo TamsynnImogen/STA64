@@ -55,7 +55,8 @@ pub fn spawn(commands: &mut Commands, screen: Screen, ctx: &Ctx, camera: Option<
         root.insert(UiTargetCamera(c));
     }
     let art_4x3 = (ctx.armada_ii() && matches!(screen, Screen::Setup | Screen::Advanced | Screen::Settings | Screen::SettingsPage(_) | Screen::MapSelect))
-        || (ctx.fleet_ops() && matches!(screen, Screen::Setup | Screen::Advanced | Screen::Settings | Screen::SettingsPage(_) | Screen::MapSelect));
+        || (ctx.fleet_ops() && matches!(screen, Screen::Setup | Screen::Advanced | Screen::Settings | Screen::SettingsPage(_) | Screen::MapSelect))
+        || (ctx.armada_i() && matches!(screen, Screen::Settings | Screen::SettingsPage(_)));
     let b = if art_4x3 { layout::art_box(ctx.stock_box) } else { ctx.stock_box };
     root.with_children(|p| {
         p.spawn((StockBoxNode, Node { width: Val::Px(b.x), height: Val::Px(b.y), ..default() })).with_children(|p| match screen {
@@ -675,6 +676,10 @@ fn settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
         }
         return;
     }
+    if ctx.armada_i() {
+        a1_settings(p, ctx, b, page);
+        return;
+    }
     let t = ctx.theme;
     let caption = |page: OptionsPage| {
         if ctx.armada_ii() {
@@ -732,6 +737,53 @@ fn settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
         Screen::Main
     };
     act_button(p, ctx, b, Slot::OptionsBack, &cap(ctx, "previous_menu", "Previous menu"), Act::Goto(back));
+}
+
+/// Stock Armada I Options hub and subpages on the 4:3 `loadbg.bmp` backdrop (executable, static + arranged).
+fn a1_settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
+    let t = ctx.theme;
+    let k = b / layout::DESIGN;
+    let r_px = |x: f32, y: f32, w: f32, h: f32| Rect::new(x * k.x, y * k.y, (x + w) * k.x, (y + h) * k.y);
+    let title = page.map_or_else(|| cap(ctx, "options", "Options"), |pg| pg.title());
+    let title_rect = r_px(20.0, 7.5, 760.0, 25.0);
+    let title_size = (title_rect.height() * 0.72).clamp(11.0, t.title_size);
+    put(p, Slot::OptionsTitle, title_rect, kit_text(t, t.caps(&title, t.caps_titles), title_size, Color::BLACK));
+
+    let back = if let Some(page) = page {
+        let body = r_px(60.0, 74.0, 660.0, 430.0);
+        let mut page_theme = t.clone();
+        page_theme.caps_buttons = false;
+        p.spawn((Placed(Slot::OptionsBody), options_node(&page_theme, body))).with_children(|p| {
+            options_page(p, &page_theme, ctx.settings, ctx.controls, ctx.graphics, body.width(), page);
+        });
+        Screen::Settings
+    } else {
+        let mut entries: Vec<(String, Act)> = [OptionsPage::Graphics, OptionsPage::Sound, OptionsPage::Game, OptionsPage::Controls]
+            .into_iter()
+            .map(|pg| (pg.title(), Act::Goto(Screen::SettingsPage(pg))))
+            .collect();
+        if ctx.stock_look() {
+            entries.push((cap(ctx, "mod_manager", "Mod manager"), Act::PickMod));
+        }
+        for (i, (label, act)) in entries.into_iter().enumerate() {
+            let r = r_px(280.0, 140.0 + i as f32 * 52.0, 240.0, 36.0);
+            let mut bt = at_height(t, r.height());
+            bt.caps_buttons = false;
+            bt.text_size = (r.height() * 0.54).clamp(11.0, t.text_size);
+            put(p, Slot::OptionsEntry(i), r, (kit_button(&bt, &label, r.width()), crate::frontend::shell_art::ShellButton::Main, act));
+        }
+        Screen::Main
+    };
+
+    let back_rect = r_px(16.0, 555.0, 165.0, 37.5);
+    let mut back_theme = at_height(t, back_rect.height());
+    back_theme.caps_buttons = false;
+    back_theme.text_size = (back_rect.height() * 0.46).clamp(10.0, t.text_size);
+    put(p, Slot::OptionsBack, back_rect, (
+        kit_button(&back_theme, &cap(ctx, "previous_menu", "Previous menu"), back_rect.width()),
+        crate::frontend::shell_art::ShellButton::OptionsBack,
+        Act::Goto(back),
+    ));
 }
 
 const SOUND_SLIDERS: [(&str, SettingKey); 4] = [
