@@ -217,13 +217,30 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     // with the locked text while the campaign before it is not complete.
     let cards = [("tutorials", "Tutorials"), ("federation_campaign", "Federation campaign"), ("klingon_campaign", "Klingon campaign"), ("borg_campaign", "Borg campaign")];
     let n = ctx.campaigns.map_or(cards.len(), |c| c.book.campaigns.len().max(1));
-    // Roots and stock Armada II: the picture's 4:3 tiles are the buttons; nothing is drawn on the
-    // artwork itself, and hovering a tile shows its campaign name in the centre.
+    // Roots, stock Armada II, and stock Armada I: the picture's 4:3 tiles are the buttons;
+    // nothing is drawn on the artwork itself, and hovering a tile shows its campaign name.
     let roots_picture = super::main_menu::on_picture(ctx);
     let a2_picture = super::main_menu::on_a2_picture(ctx);
-    let picture = roots_picture || a2_picture;
+    let a1_picture = super::main_menu::on_a1_picture(ctx);
+    let picture = roots_picture || a2_picture || a1_picture;
     let pic = super::main_menu::picture_rect(b);
-    if a2_picture {
+    if a1_picture {
+        // Title bitmap (128x16 at 256,12 in 640x480; executable, static).
+        let sx = pic.width() / 640.0;
+        let sy = pic.height() / 480.0;
+        p.spawn((
+            crate::frontend::shell_art::A2SingleOverlay(crate::frontend::shell_art::A1_SP_TITLE),
+            Pickable::IGNORE,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(pic.min.x + 256.0 * sx),
+                top: Val::Px(pic.min.y + 12.0 * sy),
+                width: Val::Px(128.0 * sx),
+                height: Val::Px(16.0 * sy),
+                ..default()
+            },
+        ));
+    } else if a2_picture {
         // Centre emblem panel (150x110 at 323,241) and faction emblem Bink slot (84x84 at 358,244; SingleDlgProc, static).
         let sx = pic.width() / 800.0;
         let sy = pic.height() / 600.0;
@@ -255,7 +272,19 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     }
     for i in 0..n {
         if picture {
-            let local = if a2_picture {
+            let local = if a1_picture {
+                // Five Armada I campaign regions in 640x480 (executable, static).
+                let (x, y, w, h) = match i {
+                    0 => (0.0, 30.0, 280.0, 190.0),
+                    1 => (360.0, 30.0, 280.0, 190.0),
+                    2 => (0.0, 250.0, 280.0, 190.0),
+                    3 => (360.0, 250.0, 280.0, 190.0),
+                    _ => (280.0, 130.0, 80.0, 220.0),
+                };
+                let sx = pic.width() / 640.0;
+                let sy = pic.height() / 480.0;
+                Rect::new(x * sx, y * sy, (x + w) * sx, (y + h) * sy)
+            } else if a2_picture {
                 layout::armada_ii_region(Slot::Card(i)).px(pic.size())
             } else {
                 crate::frontend::campaign::layout::card_region(i, n).px(pic.size())
@@ -266,9 +295,67 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
                 let (key, fallback) = cards[i.min(cards.len() - 1)];
                 (cap(ctx, key, fallback), None)
             });
+            if a1_picture {
+                use crate::frontend::shell_art::{
+                    A1_SP_BORG_HOVER, A1_SP_BORG_IDLE, A1_SP_FED_HOVER, A1_SP_FED_IDLE,
+                    A1_SP_KLING_HOVER, A1_SP_KLING_IDLE, A1_SP_OMEGA_HOVER, A1_SP_OMEGA_IDLE,
+                    A1_SP_ROM_HOVER, A1_SP_ROM_IDLE, A2HoverBik, A2SingleOverlay,
+                };
+                let (idle, hover) = match i {
+                    0 => (A1_SP_FED_IDLE, A1_SP_FED_HOVER),
+                    1 => (A1_SP_KLING_IDLE, A1_SP_KLING_HOVER),
+                    2 => (A1_SP_ROM_IDLE, A1_SP_ROM_HOVER),
+                    3 => (A1_SP_BORG_IDLE, A1_SP_BORG_HOVER),
+                    _ => (A1_SP_OMEGA_IDLE, A1_SP_OMEGA_HOVER),
+                };
+                if act.is_some() {
+                    p.spawn((
+                        A2SingleOverlay(idle),
+                        Pickable::IGNORE,
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(r.min.x),
+                            top: Val::Px(r.min.y),
+                            width: Val::Px(r.width()),
+                            height: Val::Px(r.height()),
+                            ..default()
+                        },
+                    ));
+                }
+                let bik = act.is_some().then_some(A2HoverBik { path: hover, emblem: None });
+                super::main_menu::picture_card_with_bik(p, Slot::Card(i), r, ctx.theme.caps(&text, ctx.theme.caps_buttons), act, bik);
+                continue;
+            }
             // Stock Armada II leaves the lower two quadrants blank in singleplay.bmp and draws
             // separate locked/unlocked campaign art into them (SingleDlgProc, static).
-            if a2_picture {
+            if a1_picture {
+        let sx = pic.width() / 640.0;
+        let sy = pic.height() / 480.0;
+        let label_r = Rect::new(pic.min.x + 160.0 * sx, pic.min.y + 444.0 * sy, pic.min.x + 480.0 * sx, pic.min.y + 472.0 * sy);
+        super::main_menu::picture_hover_label_in(p, label_r, 15.0 * sy, false);
+        // Stock Armada I graphical footer buttons (SPprev1/2/3 at 28,451 152x20; SPload1/2/3 at 507,452 104x20; static).
+        let prev_r = Rect::new(pic.min.x + 28.0 * sx, pic.min.y + 451.0 * sy, pic.min.x + 180.0 * sx, pic.min.y + 471.0 * sy);
+        p.spawn((
+            Placed(Slot::SpBack),
+            crate::frontend::screens::stock::PictureCard,
+            UiButton, WidgetState::Normal, BackgroundColor(Color::NONE),
+            crate::frontend::shell_art::A1SpriteButton(crate::frontend::shell_art::A1_BTN_SP_PREV),
+            Act::Goto(Screen::Main),
+            crate::ui::theme::Focusable,
+            Node { position_type: PositionType::Absolute, left: Val::Px(prev_r.min.x), top: Val::Px(prev_r.min.y), width: Val::Px(prev_r.width()), height: Val::Px(prev_r.height()), ..default() },
+        ));
+        let load_r = Rect::new(pic.min.x + 507.0 * sx, pic.min.y + 452.0 * sy, pic.min.x + 611.0 * sx, pic.min.y + 472.0 * sy);
+        p.spawn((
+            Placed(Slot::SpLoad),
+            crate::frontend::screens::stock::PictureCard,
+            UiButton, WidgetState::Normal, BackgroundColor(Color::NONE),
+            crate::frontend::shell_art::A1SpriteButton(crate::frontend::shell_art::A1_BTN_SP_LOAD),
+            crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load),
+            crate::ui::theme::Focusable,
+            Node { position_type: PositionType::Absolute, left: Val::Px(load_r.min.x), top: Val::Px(load_r.min.y), width: Val::Px(load_r.width()), height: Val::Px(load_r.height()), ..default() },
+        ));
+        return;
+    } else if a2_picture {
                 let art_stem = match (i, act.is_some()) {
                     (2, true) => Some(crate::frontend::shell_art::A2_SP_CARD2_OPEN),
                     (2, false) => Some(crate::frontend::shell_art::A2_SP_CARD2_LOCKED),
@@ -320,7 +407,34 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
             }
         }
     }
-    if a2_picture {
+    if a1_picture {
+        let sx = pic.width() / 640.0;
+        let sy = pic.height() / 480.0;
+        let label_r = Rect::new(pic.min.x + 160.0 * sx, pic.min.y + 444.0 * sy, pic.min.x + 480.0 * sx, pic.min.y + 472.0 * sy);
+        super::main_menu::picture_hover_label_in(p, label_r, 15.0 * sy, false);
+        // Stock Armada I graphical footer buttons (SPprev1/2/3 at 28,451 152x20; SPload1/2/3 at 507,452 104x20; static).
+        let prev_r = Rect::new(pic.min.x + 28.0 * sx, pic.min.y + 451.0 * sy, pic.min.x + 180.0 * sx, pic.min.y + 471.0 * sy);
+        p.spawn((
+            Placed(Slot::SpBack),
+            crate::frontend::screens::stock::PictureCard,
+            UiButton, WidgetState::Normal, BackgroundColor(Color::NONE),
+            crate::frontend::shell_art::A1SpriteButton(crate::frontend::shell_art::A1_BTN_SP_PREV),
+            Act::Goto(Screen::Main),
+            crate::ui::theme::Focusable,
+            Node { position_type: PositionType::Absolute, left: Val::Px(prev_r.min.x), top: Val::Px(prev_r.min.y), width: Val::Px(prev_r.width()), height: Val::Px(prev_r.height()), ..default() },
+        ));
+        let load_r = Rect::new(pic.min.x + 507.0 * sx, pic.min.y + 452.0 * sy, pic.min.x + 611.0 * sx, pic.min.y + 472.0 * sy);
+        p.spawn((
+            Placed(Slot::SpLoad),
+            crate::frontend::screens::stock::PictureCard,
+            UiButton, WidgetState::Normal, BackgroundColor(Color::NONE),
+            crate::frontend::shell_art::A1SpriteButton(crate::frontend::shell_art::A1_BTN_SP_LOAD),
+            crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load),
+            crate::ui::theme::Focusable,
+            Node { position_type: PositionType::Absolute, left: Val::Px(load_r.min.x), top: Val::Px(load_r.min.y), width: Val::Px(load_r.width()), height: Val::Px(load_r.height()), ..default() },
+        ));
+        return;
+    } else if a2_picture {
         // SingleDlgProc hover TextLabel at (200, 332, 400, 16) in 800x600 (executable, static).
         let sx = pic.width() / 800.0;
         let sy = pic.height() / 600.0;

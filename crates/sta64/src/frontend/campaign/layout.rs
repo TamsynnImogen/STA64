@@ -97,9 +97,27 @@ pub fn slot_region(modal: bool, slot: CSlot) -> Region {
     modal.then(|| modal_region(slot)).flatten().unwrap_or_else(|| region(slot))
 }
 
-/// Fleet Operations Select Mission modal regions on the 4:3 800x600 design screen, matching the
-/// native 345:668 aspect ratio of the Select Mission modal artwork (`268.6x520` centred).
+/// Fleet Operations / Armada II Select Mission modal regions on the 4:3 800x600 design screen, matching the
+/// native 230:445 (= 345:668) aspect ratio of the Select Mission modal artwork (`268.6x520` centred).
 pub const FO_MISSION_PANEL: Region = a(265.7, 40.0, 268.6, 520.0);
+
+/// Stock Armada I Select Mission modal frame (`192x405` on `640x480` = `240x506.25` centred on `800x600`;
+/// executable, static).
+pub const A1_MISSION_PANEL: Region = a(280.0, 46.875, 240.0, 506.25);
+
+pub fn a1_modal_region(slot: CSlot) -> Option<Region> {
+    Some(match slot {
+        CSlot::ListTitle => a(292.0, 54.0, 216.0, 26.0),
+        CSlot::ListRows => a(292.0, 92.0, 216.0, 198.0),
+        CSlot::ListDetails => a(292.0, 296.0, 216.0, 110.0),
+        CSlot::ListStatus => a(292.0, 410.0, 216.0, 22.0),
+        CSlot::ListConvert => a(292.0, 436.0, 216.0, 24.0),
+        CSlot::ListReplace => a(292.0, 464.0, 216.0, 24.0),
+        CSlot::ListPlay => a(288.0, 502.0, 104.0, 22.0),
+        CSlot::ListBack => a(408.0, 502.0, 104.0, 22.0),
+        _ => return None,
+    })
+}
 
 pub fn fo_modal_region(slot: CSlot) -> Option<Region> {
     Some(match slot {

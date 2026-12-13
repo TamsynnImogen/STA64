@@ -524,7 +524,8 @@ pub(crate) fn rebuild(
     for e in &roots {
         commands.entity(e).despawn();
     }
-    spawn(&mut commands, screen, &Ctx { theme: &theme, campaigns: &campaigns, convert: convert.as_deref(), wait, b: stock_box.0, admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_campaign), modal }, camera.map(|c| c.0));
+    let armada1 = profile.as_deref() == Some(&crate::ui::profile::UiProfile::Armada1);
+    spawn(&mut commands, screen, &Ctx { theme: &theme, campaigns: &campaigns, convert: convert.as_deref(), wait, b: stock_box.0, admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_campaign), modal, armada1 }, camera.map(|c| c.0));
 }
 
 // ---------------------------------------------------------------------------
@@ -544,6 +545,8 @@ pub struct Ctx<'a> {
     pub admirals_log: bool,
     /// Stock look: the mission list is the narrow modal and OK starts the mission directly.
     pub modal: bool,
+    /// Stock Armada I uses the 192x405 `sppanel` modal and `spok` buttons.
+    pub armada1: bool,
 }
 
 /// Whether the mission list is the stock modal: a stock-drawn profile under the stock layout.
@@ -597,7 +600,9 @@ fn para(t: &Theme, text: impl Into<String>, size: f32, colour: Color) -> impl Bu
 }
 
 fn mission_region(ctx: &Ctx, slot: CSlot) -> Rect {
-    let r = if ctx.modal {
+    let r = if ctx.modal && ctx.armada1 {
+        layout::a1_modal_region(slot).unwrap_or_else(|| slot_region(ctx.modal, slot))
+    } else if ctx.modal {
         layout::fo_modal_region(slot).unwrap_or_else(|| slot_region(ctx.modal, slot))
     } else {
         slot_region(ctx.modal, slot)
@@ -619,7 +624,20 @@ fn act_button(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str, act: CampaignAct
         t.button_h = r.height();
         t.text_size = (r.height() * 0.56).clamp(11.0, t.text_size);
     }
-    if on {
+    let a1_sprite = (ctx.modal && ctx.armada1).then(|| match slot {
+        CSlot::ListPlay | CSlot::ListBack => Some(crate::frontend::shell_art::A1_BTN_SP_OK),
+        CSlot::ListConvert | CSlot::ListReplace => Some(crate::frontend::shell_art::A1_BTN_SP_GAME),
+        _ => None,
+    }).flatten();
+    if let Some(stems) = a1_sprite {
+        t.caps_buttons = false;
+        t.kit_text_on = Color::srgb(0.92, 0.96, 1.0);
+        if on {
+            put(p, slot, r, (kit_button(&t, text, r.width()), crate::frontend::shell_art::A1SpriteButton(stems), act));
+        } else {
+            put(p, slot, r, (disabled_button(&t, text, r.width()), crate::frontend::shell_art::A1SpriteButton(stems)));
+        }
+    } else if on {
         put(p, slot, r, (kit_button(&t, text, r.width()), skin, act));
     } else {
         put(p, slot, r, (disabled_button(&t, text, r.width()), skin));
@@ -646,9 +664,9 @@ fn current<'a>(ctx: &'a Ctx) -> Option<(&'a Campaign, &'a CampaignMission)> {
 fn missions(p: &mut Box_, ctx: &Ctx) {
     let t = ctx.theme;
     if ctx.modal {
-        // Opaque modal frame behind the mission list, matching MissionSelectBG.bmp's native
-        // 230:445 (= 345:668) aspect ratio on the 4:3 box so the panel never stretches.
-        let frame_rect = layout::FO_MISSION_PANEL.px(ctx.b);
+        // Opaque modal frame behind the mission list, matching the mounted modal bitmap's native
+        // aspect ratio on the 4:3 box so the panel never stretches.
+        let frame_rect = if ctx.armada1 { layout::A1_MISSION_PANEL.px(ctx.b) } else { layout::FO_MISSION_PANEL.px(ctx.b) };
         let fill = Color::srgb(0.01, 0.02, 0.04);
         p.spawn((
             crate::frontend::shell_art::MissionSelectBackdrop(fill),
