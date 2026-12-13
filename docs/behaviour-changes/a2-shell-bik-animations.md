@@ -1,4 +1,4 @@
-# PR #0: Stock Armada II Main Menu and Single Player hover Bink animations
+# PR #1927: Stock Armada II Main Menu and Single Player hover Bink animations
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
