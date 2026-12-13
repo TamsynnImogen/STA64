@@ -390,7 +390,7 @@ fn registry_images_and_text_follow_original_rows_with_explicit_orientation_contr
             .into();
         def.stats.possible_craft_names = vec!["First".into(), String::new(), "Second".into()];
         let instance = ModelInstance::new(sta_core::ContentKey::NONE, model(), 1.0, &def);
-        // The simulation drew row 0 or row 2 (never the blank row 1), each also once repeated.
+        // The simulation drew row 0 or row 2, each also once repeated (a blank row 1 shows the caption).
         for id in [(0, 0), (2, 0), (0, 1), (2, 1)].map(|(row, repeat)| Some(sta_sim::craft_names::CraftName { row, repeat })) {
             let identity = crate::ui::hud::model::craft_names::identity(&def, id);
             let first = identity.name.starts_with("First");

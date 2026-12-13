@@ -10,11 +10,12 @@
 //! `n` (`'A' + (n - 1) mod 26`), and the count falls again when a craft is removed. The
 //! counter belongs to the class, not to a player: the same count covers every seat.
 //!
+//! A blank entry (`""`) is a row like any other: the engine's list reader keeps it, the draw is
+//! over every row and the first-unused search may land on it (read from the executable, static).
+//! A craft that drew one carries no name; the HUD shows its type caption.
+//!
 //! Choices the executable does not settle (grade: not measured, each a line in
 //! `docs/todo/craft-names.md`):
-//! - Blank rows of the list are no names. The draw is over the non-blank rows; the row index
-//!   stays the source row, so the companion keys (`possibleCaptainNames`,
-//!   `possibleCraftRegistry`, `logoFileNames`) line up with it.
 //! - A craft made by a replacement (weapon swap, rank promotion) is a new craft of a new class
 //!   here and draws anew; the original's class change draws anew too.
 //! - Names are drawn when the craft exists in the world (a unit under construction included),
@@ -64,11 +65,6 @@ pub(crate) struct CraftNames {
     scanned: u32,
 }
 
-/// The rows of `names` that are names, in order.
-fn usable(names: &[String]) -> Vec<u16> {
-    names.iter().enumerate().filter(|(_, n)| !n.trim().is_empty()).map(|(i, _)| i as u16).collect()
-}
-
 impl CraftNames {
     pub(crate) fn is_empty(&self) -> bool {
         self.rows.is_empty()
@@ -80,14 +76,15 @@ impl CraftNames {
 
     /// Draw a name for a new craft of `class` (the engine draws at creation).
     fn assign(&mut self, id: EntityId, class: ContentKey, names: &[String], hero: bool, rng: &mut Rng) {
-        let rows = usable(names);
-        if rows.is_empty() {
+        // Every row counts, a blank one included: the engine draws over the whole list.
+        let rows = names.len().min(usize::from(u16::MAX)) as u16;
+        if rows == 0 {
             return;
         }
-        let mut row = rows[(rng.next_u64() % rows.len() as u64) as usize];
+        let mut row = (rng.next_u64() % u64::from(rows)) as u16;
         let used = |uses: &std::collections::BTreeMap<(ContentKey, u16), u32>, row: u16| uses.get(&(class, row)).copied().unwrap_or(0);
         if !hero && used(&self.uses, row) != 0
-            && let Some(&free) = rows.iter().find(|&&r| used(&self.uses, r) == 0)
+            && let Some(free) = (0..rows).find(|&r| used(&self.uses, r) == 0)
         {
             row = free;
         }
@@ -122,7 +119,7 @@ impl CraftNames {
         let mut out = CraftNames { rows: Table::from_rows(rows)?, uses: Default::default(), scanned: next_id };
         for (id, name) in out.rows.iter() {
             let (class, names) = class_names(id)?;
-            if names.get(name.row as usize).is_none_or(|n| n.trim().is_empty()) {
+            if usize::from(name.row) >= names.len() {
                 return None;
             }
             *out.uses.entry((class, name.row)).or_default() += 1;

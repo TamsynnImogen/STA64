@@ -1039,7 +1039,7 @@ pub struct UnitStatsDef {
     pub is_hero: Option<bool>,
     /// `possibleCraftNames`, as written: an empty name keeps its row (the companion keys
     /// `possibleCaptainNames`, `possibleCraftRegistry` and `logoFileNames` are read by the same
-    /// row). The simulation draws a craft's name from the non-empty rows.
+    /// row). The simulation draws a craft's name over every row, a blank one included.
     pub possible_craft_names: Vec<String>,
     /// `selfDestruct`: the fireball ODF used on destruction, lower case.
     pub self_destruct: Option<String>,

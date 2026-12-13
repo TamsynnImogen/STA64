@@ -113,7 +113,9 @@ possibleCraftNames = "Vesper" "Larkspur" "Meridian"
 - When a name is carried by one living craft the next one gets `-A` after it,
   then `-B`, and so on; after `-Z` the letters start again. The count is per
   class and covers every player; it falls when a craft is destroyed.
-- An empty entry is not a name.
+- An empty entry (`""`) still counts as an entry: a craft can draw it, or be
+  given it as the first unused one, and then carries no name (its `unitName`
+  shows).
 - A craft whose class lists no names shows its `unitName`.
 
 `possibleCaptainNames` and `possibleCraftRegistry` are STA64 extension keys that

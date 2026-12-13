@@ -143,13 +143,20 @@ fn the_counter_counts_live_craft_of_the_class_across_every_seat() {
 }
 
 #[test]
-fn blank_rows_are_no_names_and_rows_stay_source_rows() {
+fn blank_rows_are_drawn_and_searched_like_any_other_row() {
     let db = db();
-    let rows: std::collections::BTreeSet<_> = (0..32).map(|seed| {
+    let rows: std::collections::BTreeSet<_> = (0..64).map(|seed| {
         let mut sim = sim_with(seed, &db);
         drawn(&mut sim, &db, "nm_gappy", 0).row
     }).collect();
-    assert_eq!(rows, [1, 3].into());
+    assert_eq!(rows, [0, 1, 2, 3].into(), "the draw is over every row, the blank ones included");
+    for seed in 0..16 {
+        let mut sim = sim_with(seed, &db);
+        let mut taken: Vec<_> = (0..4).map(|_| drawn(&mut sim, &db, "nm_gappy", 0)).collect();
+        assert!(taken.iter().all(|n| n.repeat == 0), "seed {seed}: four craft take the four rows");
+        taken.sort_by_key(|n| n.row);
+        assert_eq!(taken.iter().map(|n| n.row).collect::<Vec<_>>(), [0, 1, 2, 3], "seed {seed}");
+    }
 }
 
 #[test]
@@ -192,7 +199,7 @@ fn a_name_row_its_class_cannot_carry_is_refused() {
     let class = |_| Some((ContentKey(1), vec!["only".to_owned(), String::new()]));
     let rows = |row| vec![(EntityId(1), CraftName { row, repeat: 0 })];
     assert!(CraftNames::from_rows(rows(0), 2, class).is_some());
-    assert!(CraftNames::from_rows(rows(1), 2, class).is_none(), "a blank row is no name");
+    assert!(CraftNames::from_rows(rows(1), 2, class).is_some(), "a blank row is a row");
     assert!(CraftNames::from_rows(rows(2), 2, class).is_none(), "past the end of the list");
     assert!(CraftNames::from_rows(rows(0), 2, |_| None).is_none(), "no such unit or class");
 }

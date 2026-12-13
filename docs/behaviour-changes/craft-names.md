@@ -12,4 +12,5 @@ in detail).
 | repeated name | all | no suffix | a name carried by n live craft of the class gives the next one the suffix `-A`, `-B`, ... (n-th letter, wrapping after Z) | the engine's use counter and suffix |
 | name counter | all | none | one counter per class and name across every seat; it falls when a craft is removed | the engine's per-class counter, decremented by the destructor |
 | random sequence | all | not drawn for names | one draw per created craft of a class with names: every game's random sequence and digests move; replay format 39, snapshot format 121 | the draw is sim state |
+| blank entry in `possibleCraftNames` | all | the hash could not pick it | drawn and searched like any other entry; a craft that takes it carries no name and shows its type caption | the engine's list reader keeps empty entries and the draw is over the whole list |
 | craft with no `possibleCraftNames` | all | the type caption | the type caption, no draw | the engine draws only for a non-empty list |
