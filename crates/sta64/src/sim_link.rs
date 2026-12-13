@@ -575,6 +575,9 @@ pub enum OrderKind {
     Mine,
     /// Go to a yard for repair.
     Repair,
+    /// A repair order naming a target. A repair ship may be helping another
+    /// craft rather than requesting service at a yard.
+    RepairAt(EntityId),
     /// Priority repair (the super-repair order).
     PriorityRepair,
     /// Beam crew over (not the attack-then-beam transport, which is [`OrderKind::Attack`]).
@@ -603,7 +606,10 @@ impl OrderKind {
             Order::Special { .. } | Order::A1SpecialAttack { .. } => OrderKind::Special,
             Order::Cloak { .. } => OrderKind::Cloak,
             Order::Mine { .. } => OrderKind::Mine,
-            Order::Repair { .. } => OrderKind::Repair,
+            Order::Repair {
+                yard: Some(target), ..
+            } => OrderKind::RepairAt(*target),
+            Order::Repair { yard: None, .. } => OrderKind::Repair,
             Order::PriorityRepair { .. } => OrderKind::PriorityRepair,
             Order::Alert { level, .. } => OrderKind::Alert(*level),
             Order::Decommission { .. } => OrderKind::Decommission,
@@ -848,6 +854,26 @@ fn remap_replaced_selection(selection: &mut Selection, events: &[SimEvent], view
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_repair_ack_preserves_only_an_explicit_target() {
+        let repair = |yard| Order::Repair {
+            units: vec![EntityId(8)],
+            yard,
+        };
+        assert_eq!(OrderKind::of(&repair(None)), Some(OrderKind::Repair));
+        let target = EntityId(21);
+        assert_eq!(
+            OrderKind::of(&repair(Some(target))),
+            Some(OrderKind::RepairAt(target))
+        );
+        assert_eq!(OrderKind::destination(&repair(Some(target))), None);
+        let priority = Order::PriorityRepair {
+            units: vec![EntityId(8)],
+            yard: Some(target),
+        };
+        assert_eq!(OrderKind::of(&priority), Some(OrderKind::PriorityRepair));
+    }
 
     #[test]
     fn repeated_hits_in_one_frame_keep_their_own_ticks_shields() {
