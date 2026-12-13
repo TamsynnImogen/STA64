@@ -2186,6 +2186,68 @@ mod tests {
     }
 
     #[test]
+    fn multi_yard_build_routes_a_single_normal_order_and_leaves_other_selections_alone() {
+        use super::super::yard_routing::route;
+        use sta_sim::command::BuildQueueId;
+        use sta_sim::production::view::ProductionJobView;
+
+        let db = sta_content::fake::db();
+        let units = vec![
+            unit(&db, 1, "fx_yard", 1, 100.0, None),
+            unit(&db, 2, "fx_yard", 1, 100.0, None),
+            unit(&db, 3, "fx_yard", 1, 100.0, None),
+            unit(&db, 4, "fx_yard", 2, 100.0, None),
+            unit(&db, 5, "fx_yard", 1, 50.0, Some(0.5)),
+            unit(&db, 6, "fx_cruiser", 1, 100.0, None),
+        ];
+        let what = db.key("fx_cruiser").unwrap();
+        let original = db.hash();
+        let rules = db.rules().clone().with_a2fo_yard_routing(true);
+        let mut f = feed(db.clone().with_rules(rules), units, &[2, 3, 1]);
+        assert_eq!(f.content.as_ref().unwrap().hash(), original);
+        assert!(super::super::commands::shared(&f).build);
+        let build = &grid(&f, Page::Build)[0].act;
+        let cancel = Act::Cancel(EntityId(2));
+        let mut pending = Vec::new();
+        let mut last = None;
+        for expected in [2, 3, 1, 2, 3] {
+            let mut order = command(&f, build).unwrap();
+            route(&f, build, &pending, &mut last, &mut order);
+            let id = EntityId(expected);
+            assert_eq!(order, (CommandKind::Order(Order::Build { builder: id, what, at: None }), vec![id]));
+            pending.push(order.0);
+        }
+        let mut stop = command(&f, &cancel).unwrap();
+        route(&f, &cancel, &pending, &mut last, &mut stop);
+        assert_eq!(stop.1, vec![EntityId(2)], "first longest wins a tie");
+        assert_eq!(last, Some(EntityId(3)));
+        f.production.push(ProductionView {
+            builder: EntityId(1),
+            jobs: vec![ProductionJobView {
+                queue_id: Some(BuildQueueId(7)), def: what, progress: Fixed::ZERO, paid: false, started: false,
+            }],
+            site: None, portal: None, research: None, officer_upgrades: None,
+        });
+        route(&f, &cancel, &[], &mut last, &mut stop);
+        assert_eq!(stop, (CommandKind::Order(Order::Stop { units: vec![EntityId(1)] }), vec![EntityId(1)]));
+        let mut order = command(&f, build).unwrap();
+        route(&f, build, &[], &mut last, &mut order);
+        assert_eq!(order.1, vec![EntityId(2)], "skip the longer live queue");
+        let single = command(&f, build).unwrap();
+        for ids in [vec![2], vec![2, 2], vec![2, 4], vec![2, 5], vec![2, 6], vec![2, 9]] {
+            f.selected = ids.into_iter().map(EntityId).collect();
+            let mut order = single.clone();
+            route(&f, build, &[], &mut last, &mut order);
+            assert_eq!(order, single);
+        }
+        f.selected = vec![EntityId(2), EntityId(3)];
+        f.content = Some(Arc::new(db));
+        let mut order = single.clone();
+        route(&f, build, &[], &mut last, &mut order);
+        assert_eq!(order, single, "module off");
+    }
+
+    #[test]
     fn the_build_page_is_the_builders_list_without_a_tree() {
         let db = sta_content::fake::db();
         let f = feed(sta_content::fake::db(), vec![unit(&db, 2, "fx_yard", 1, 100.0, None)], &[2]);
