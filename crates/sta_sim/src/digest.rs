@@ -482,7 +482,13 @@ impl Sim {
                     row(None, "weapons, shots, point defence (hash)", block("weapons", &|h| self.weapons.hash_into(h)));
                 }
                 if !self.specials.is_empty() {
-                    row(None, "specials and cloaks (hash)", block("specials", &|h| self.specials.hash_into(h, self.hash_fleet_cloak())));
+                    row(
+                        None,
+                        "specials and cloaks (hash)",
+                        block("specials", &|h| {
+                            self.specials.hash_into(h, self.hash_fleet_cloak())
+                        }),
+                    );
                 }
                 if !self.automatic_specials.is_empty() {
                     row(None, "automatic special weapon schedule (hash)", block("automatic specials", &|h| self.automatic_specials.hash_into(h)));

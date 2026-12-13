@@ -751,7 +751,10 @@ mod tests {
         };
         let digest = 10_038_306_727_879_724_555;
         replay.log_step(0, &[spawn], 1, digest, 1);
-        let played = Replay::decode(&replay.encode()).unwrap().play(setup.content).unwrap();
+        let played = Replay::decode(&replay.encode())
+            .unwrap()
+            .play(setup.content)
+            .unwrap();
         assert!(!played.specials.is_empty());
         assert_eq!(played.digest(), digest);
     }

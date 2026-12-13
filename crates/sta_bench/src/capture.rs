@@ -448,7 +448,8 @@ impl Capture {
     /// index's. `None` when the capture has no snapshot.
     pub fn sim_from_snapshot(&self, content: Arc<ContentDb>) -> Result<Option<Sim>, CaptureError> {
         let Some(bytes) = &self.snapshot else { return Ok(None) };
-        let (sim, found) = Sim::from_snapshot_with_digest(bytes, Some(content)).map_err(CaptureError::Snapshot)?;
+        let (sim, found) =
+            Sim::from_snapshot_with_digest(bytes, Some(content)).map_err(CaptureError::Snapshot)?;
         let expected = self.digest()?;
         if found != expected {
             return Err(CaptureError::SnapshotDigest { expected, found });

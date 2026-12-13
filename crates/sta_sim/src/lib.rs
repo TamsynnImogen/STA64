@@ -1152,7 +1152,10 @@ impl Sim {
 
     // Every supported journal older than format 40 predates the name draw.
     fn hash_fleet_cloak(&self) -> bool {
-        !self.content.as_ref().is_some_and(|db| db.rules().pre_name_journal())
+        !self
+            .content
+            .as_ref()
+            .is_some_and(|db| db.rules().pre_name_journal())
     }
 
     fn digest_with_cloak_tables(&self, content_hash: u64, include_fleet_cloak: bool) -> u64 {
