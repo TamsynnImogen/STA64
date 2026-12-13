@@ -227,6 +227,7 @@ pub struct Rules {
     legacy_a1_scouting: bool,
     pub(crate) legacy_fo_queues: bool,
     pub(crate) pre_name_journal: bool,
+    pub(crate) legacy_mining_cargo: bool,
     legacy_a1_cloaked_specials: bool,
     /// The group-movement keys (CON-59), as the header authors them.
     group: GroupCfg,

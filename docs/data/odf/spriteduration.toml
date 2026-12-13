@@ -7,3 +7,5 @@ purpose = "Seconds per sprite animation cycle, repeated while the ordnance lives
 
 [support]
 status = "yes"
+note = "In Roots a mining beam with an explicit zero credits the mined resource directly. Missing or positive values retain normal cargo handling. Read from the executable, static."
+verified = { Roots = "exe" }

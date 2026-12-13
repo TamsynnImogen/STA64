@@ -19,7 +19,7 @@
 //! | `resource` (class `resourceweapon`) | `addDilithium`, `addLatinum`, `addMetal`, `addBiomatter`, `addCrew` (signed), `oneTimeMode`, `alwaysActivePlayer`, `alwaysActiveAI` |
 //! | `colonize` | ordnance class `ColonizerPod`: `partySize` (default 100), `orbitRange` (SIM-30) |
 //! | `base` (CON-54) | weapon: `hitChance` (+ rows), `stopToHitModifier`, `toHitStopModifier`, `impulseToHitModifier`, `toHitImpulseModifier`, `warpToHitModifier`, `toHitWarpModifier`, `slowToHitModifier`, `toHitSlowModifier`, `targetEnemyCraft`, `targetEnemyBuildings`, `targetAlliedCraft`, `targetAlliedBuildings`, `targetEnemyPlanets`, `targetEnemyPlanetsOnly`, `targetLocation`, `AItargetLocation`, `needTarget`, `beneficial`, `switchToAttack`, `cloakEnable`, `warpEnable`, `crewAffectsWeaponDelay`, `ignoreValidAsTarget`, `regularWeaponDelay`; ordnance: rows of `damageBase`, `damageVariance`, `damageThreshold`, `shieldCrewModifier`, `hullCrewModifier`, and `ignoreShield`, `forceInvalidateTarget`, `canAttackStations`, `specialValue`, `shieldDuration`, `omegaTurn`, `seekTime`, `lifeSpan` (torpedo classes only; seconds, the sim reads it under `ordnance_flight`), `shotAccel`, `detectRadius`, `travelTimeFraction` |
-//! | `look` | render only, not digested ([`ShotLook`]): ordnance `Sprite`, `spriteDuration`, `Radius`, `Length`, `lifeSpan` (every class), `travelTimeFraction` (beam classes, default 0.1), `flareSprite` / `flareRadiusMultiplier` (class `phaser`, defaults `pflare` / 1.4), `lightColor` with `lightFalloffStart` / `lightFalloffRange` (defaults 100 / 5) |
+//! | `look` | render data ([`ShotLook`]). Only the resolved Roots direct-credit rule enters the digest: ordnance `Sprite`, `spriteDuration`, `Radius`, `Length`, `lifeSpan` (every class), `travelTimeFraction` (beam classes, default 0.1), `flareSprite` / `flareRadiusMultiplier` (class `phaser`, defaults `pflare` / 1.4), `lightColor` with `lightFalloffStart` / `lightFalloffRange` (defaults 100 / 5) |
 //! | hardpoint arc | `restrictFireArc = 1` with `fireArc` as the half-width in radians (our reading) |
 //! | A1 specials | A1-provenance launch/ordnance classes and their class-specific keys, decoded in [`a1_special`]; launch `specialEnergyCost` precedes ordnance |
 
@@ -43,6 +43,14 @@ pub const TORPEDO_CLASSES: &[&str] = &["photontorpedo", "polerontorpedo", "shiel
 
 /// The ordnance class of a mining beam (freighters' and orbital stations').
 pub const MINING_BEAM_CLASS: &str = "minebm";
+
+/// Roots sends the yield straight to the bank only for an explicitly zero
+/// mining-beam sprite duration (static, #1786). Missing and invalid keys stay absent.
+pub(crate) fn direct_mining_credit(profile: crate::Profile, weapon: &WeaponDef) -> bool {
+    profile == crate::Profile::Fo4
+        && weapon.class.0 == MINING_BEAM_CLASS
+        && weapon.look.sprite_duration == Some(0.0)
+}
 
 /// Index into `unit.hardpoints` of the mining weapon a miner uses on a node of resource `slot`:
 /// weapon slot 1 for dilithium, slot 2 for any other resource, chosen by weapon index, not by
@@ -1101,6 +1109,29 @@ mod tests {
         assert_eq!((b.crew_affects_weapon_delay, b.ignore_valid_as_target), (Some(false), Some(true)));
         assert_eq!(b.regular_weapon_delay, Some(Fixed::from_f64(1.5)));
         assert_eq!(b.special, Some(true));
+    }
+
+    #[test]
+    fn direct_mining_reads_the_resolved_ordnance_not_the_launcher() {
+        let launcher = "classLabel = miningbeam\nspriteDuration = 0\n";
+        for (value, zero) in [
+            ("", false),
+            ("spriteDuration=0", true),
+            ("spriteDuration=0.002", false),
+            ("spriteDuration=-3", false),
+            ("spriteDuration=invalid", false),
+        ] {
+            for class in ["minebm", "phaser"] {
+                let (beam, _) = with_ordnance(launcher, &format!("classLabel={class}\n{value}\n"));
+                for profile in crate::Profile::ALL {
+                    assert_eq!(
+                        direct_mining_credit(profile, &beam),
+                        profile == crate::Profile::Fo4 && class == "minebm" && zero,
+                        "{profile:?} {class} {value}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

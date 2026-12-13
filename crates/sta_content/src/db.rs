@@ -888,7 +888,10 @@ impl ContentDb {
             "module:a2fonormalweapontech", WEAPON_DAMAGE_CONTROLS, "module:a2fostationrotation",
             // The name rule entered the hash after format 39 shipped. Restore
             // the old hash here. Only the journal version decides whether to draw.
-            MODULE_TECHNOLOGY, NEBULA_SENSORS, CRAFT_NAME_RULE,
+            MODULE_TECHNOLOGY,
+            NEBULA_SENSORS,
+            CRAFT_NAME_RULE,
+            DIRECT_MINING,
         ];
         let station_margins = "station-placement-margins:";
         let removed = |mask: u8, index: usize| mask & (1 << index) != 0;
@@ -906,6 +909,11 @@ impl ContentDb {
             }
         }
         None
+    }
+
+    /// Older journals and saves always filled the hold, even on a zero-duration Roots beam.
+    pub fn direct_mining_credit(&self, beam: &WeaponDef) -> bool {
+        !self.rules.legacy_mining_cargo && crate::weapon::direct_mining_credit(self.profile, beam)
     }
 
     pub fn matches_legacy_feature_hash(&self, hash: u64) -> bool {
@@ -933,6 +941,9 @@ impl ContentDb {
         }
         if removed & 16 != 0 {
             legacy.rules = legacy.rules.with_legacy_nebula_sensors();
+        }
+        if removed & 64 != 0 {
+            legacy.rules.legacy_mining_cargo = true;
         }
         legacy.digest = digest;
         Some(legacy)
@@ -2357,6 +2368,7 @@ const A1_PLAY_ATTITUDE: &str = "content:a1-play-attitude";
 const A1_CLOAKED_SPECIAL: &str = "a1-cloaked-special:";
 const WEAPON_DAMAGE_CONTROLS: &str = "weapon-damage-controls:";
 const MODULE_TECHNOLOGY: &str = "module:a2fo-buildyard-technology";
+const DIRECT_MINING: &str = "direct-mining:";
 const CRAFT_NAME_RULE: &str = "craft-name-rule:";
 const NEBULA_SENSORS: &str = "content:nebula-sensor-holds";
 
@@ -2618,6 +2630,9 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 }
             }
             Def::Weapon(w) => {
+                if era == ContentEra::Current && db.direct_mining_credit(w) {
+                    out.push(DigestEntry::new(digest::key(DIRECT_MINING, name), "1"));
+                }
                 if era == ContentEra::Current && db.a1_cloaked_special(w) {
                     out.push(DigestEntry::new(digest::key(A1_CLOAKED_SPECIAL, name), "1"));
                 }

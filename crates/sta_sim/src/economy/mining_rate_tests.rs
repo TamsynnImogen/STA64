@@ -21,12 +21,36 @@ fn fx(v: f64) -> Fixed {
 /// The fake database under `profile`, with a node `fx_rock` (dilithium its own resource) of
 /// `income`, the fake miner changed by `miner`, and the miner's race factor `race`.
 fn world(profile: Profile, income: Option<NodeIncome>, race: Option<Fixed>, miner: impl Fn(&mut UnitDef)) -> sta_content::ContentDb {
+    with_beams(profile, income, race, miner, &[])
+}
+
+fn with_beams(
+    profile: Profile,
+    income: Option<NodeIncome>,
+    race: Option<Fixed>,
+    miner: impl Fn(&mut UnitDef),
+    beams: &[Option<f32>],
+) -> sta_content::ContentDb {
     let base = sta_content::fake::db();
     let mut builder = sta_content::ContentDb::builder().profile(profile).features(base.features().clone());
     for unit in base.units() {
         let mut unit = unit.clone();
         if unit.odf == "fx_miner" {
             miner(&mut unit);
+            for (i, &duration) in beams.iter().enumerate() {
+                use sta_content::{DefRef, Hardpoint, WeaponDef, WeaponKind};
+                let name = format!("fx_extractor_{i}");
+                let mut beam = WeaponDef::new(&name, "minebm", WeaponKind::Beam);
+                beam.duration = 80;
+                beam.refire = 60;
+                beam.look.sprite_duration = duration;
+                builder = builder.weapon(beam);
+                unit.hardpoints.push(Hardpoint {
+                    weapon: DefRef::new(&name),
+                    node: "vent".into(),
+                    arc: None,
+                });
+            }
         }
         builder = builder.unit(unit);
     }
@@ -236,4 +260,140 @@ fn a_freighter_with_a_hold_for_both_takes_the_first_slot_the_node_still_has() {
     let miner_def = db.unit(sim.unit(miner).unwrap().def).unwrap();
     let node_def = sim.unit(node).unwrap().def;
     assert_eq!(sim.economy.preferred(&db, miner_def, node, node_def, None, |_| true), Some(sta_content::resources::BIOMATTER as u8));
+}
+
+#[test]
+fn roots_zero_sprite_duration_credits_the_selected_pool_once_and_survives_restore() {
+    use crate::command::{Command, CommandKind, Order};
+    for profile in A2_FAMILY {
+        let content = |second| {
+            with_beams(
+                profile,
+                Some(two_pools()),
+                None,
+                supply_hold,
+                &[Some(2.0), second],
+            )
+        };
+        let ordinary = content(None);
+        assert_eq!(ordinary.digest(), content(Some(0.001)).digest());
+        let direct = content(Some(0.0));
+        assert_eq!(
+            ordinary.digest() != direct.digest(),
+            profile == Profile::Fo4
+        );
+        let mut sim = game_with_content(direct);
+        let node = spawn(&mut sim, "fx_rock", NEUTRAL, v(0, 0));
+        let miner = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
+        let start_balance = sim.economy.stock_amount(PlayerId(0), 3);
+        let other = sim.economy.stock_amount(PlayerId(1), 3);
+        assert!(mine(&mut sim, 0, miner, node));
+        let balance = |s: &crate::Sim| s.economy.stock_amount(PlayerId(0), 3);
+        for _ in 0..15 {
+            sim.step(&[]);
+        }
+        let remaining = |s: &crate::Sim| s.economy.pools[&(node, 3)];
+        let after = remaining(&sim);
+        assert!(after < fx(50.0));
+        if profile != Profile::Fo4 {
+            assert_eq!(cargo(&sim, miner), fx(50.0) - after);
+            continue;
+        }
+        assert_eq!(cargo(&sim, miner), Fixed::ZERO);
+        let initial = balance(&sim);
+        assert_eq!(other, sim.economy.stock_amount(PlayerId(1), 3));
+        assert_eq!(initial - start_balance, fx(50.0) - after);
+        let mut copy = crate::Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        for s in [&mut sim, &mut copy] {
+            s.step(&[Command {
+                player: PlayerId(0),
+                seq: 2,
+                kind: CommandKind::Order(Order::Stop { units: vec![miner] }),
+            }]);
+            for _ in 0..12 {
+                s.step(&[]);
+            }
+            assert_eq!((remaining(s), balance(s)), (after, initial));
+            assert!(mine(s, 0, miner, node));
+            for _ in 0..(12 * TICK_HZ) {
+                s.step(&[]);
+                if let Some(m) = s.economy.miners.get(miner) {
+                    assert!(!matches!(m.phase, Phase::ToDock | Phase::Unloading));
+                }
+            }
+            assert_eq!(remaining(s), Fixed::ZERO);
+            assert_eq!(balance(s) - initial, after);
+            assert_eq!(cargo(s, miner), Fixed::ZERO);
+            assert!(s.economy.nodes.get(node).is_none());
+        }
+        assert_eq!(sim.digest(), copy.digest());
+    }
+}
+
+#[test]
+fn roots_direct_credit_requires_an_eligible_hold_and_ordinary_beams_still_fill_it() {
+    for duration in [None, Some(0.02)] {
+        let (mut sim, miner, node) = start(with_beams(
+            Profile::Fo4,
+            Some(two_pools()),
+            None,
+            supply_hold,
+            &[Some(0.0), duration],
+        ));
+        let before = sim.economy.stock_amount(PlayerId(0), 3);
+        for _ in 0..TICK_HZ {
+            sim.step(&[]);
+        }
+        assert!(cargo(&sim, miner) > Fixed::ZERO);
+        assert_eq!(cargo(&sim, miner), fx(50.0) - sim.economy.pools[&(node, 3)]);
+        assert_eq!(sim.economy.stock_amount(PlayerId(0), 3), before);
+    }
+    let db = with_beams(
+        Profile::Fo4,
+        Some(two_pools()),
+        None,
+        |unit| unit.holds = Some([Fixed::ZERO; 4]),
+        &[Some(0.0)],
+    );
+    let mut sim = game_with_content(db);
+    let node = spawn(&mut sim, "fx_rock", NEUTRAL, v(0, 0));
+    let miner = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
+    let before = sim.economy.stock_of(PlayerId(0));
+    assert!(!mine(&mut sim, 0, miner, node));
+    assert_eq!(sim.economy.stock_of(PlayerId(0)), before);
+}
+
+#[test]
+fn a_pre_credit_content_hash_restores_cargo_for_zero_duration_roots_beams() {
+    let content = |duration| {
+        with_beams(
+            Profile::Fo4,
+            Some(two_pools()),
+            None,
+            supply_hold,
+            &[duration],
+        )
+    };
+    let old_hash = content(None).hash();
+    let direct = content(Some(0.0));
+    assert_ne!(direct.hash(), old_hash);
+    let legacy = direct.with_legacy_feature_rules(old_hash).unwrap();
+    assert_eq!(legacy.hash(), old_hash);
+    let (mut sim, miner, node) = start(legacy);
+    let before = sim.economy.stock_amount(PlayerId(0), 3);
+    for _ in 0..TICK_HZ {
+        sim.step(&[]);
+    }
+    assert!(cargo(&sim, miner) > Fixed::ZERO);
+    assert_eq!(sim.economy.stock_amount(PlayerId(0), 3), before);
+    let mut resumed = crate::Sim::from_snapshot(&sim.snapshot(), Some(Arc::new(direct))).unwrap();
+    for _ in 0..TICK_HZ {
+        sim.step(&[]);
+        resumed.step(&[]);
+    }
+    assert_eq!(sim.digest(), resumed.digest());
+    assert_eq!(
+        cargo(&resumed, miner),
+        fx(50.0) - resumed.economy.pools[&(node, 3)]
+    );
 }
