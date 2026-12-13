@@ -17,12 +17,23 @@ use crate::viewer::Mounted;
 
 // The Fleet Ops main form and Armada II shell open these stems (static).
 pub(crate) const MAIN_PICTURE: &str = "bitmaps/main/mainbkgr";
+pub(crate) const A2_MAIN_SINGLE_BIK: &str = "bitmaps/main/singleplayer.bik";
+pub(crate) const A2_MAIN_INSTANT_BIK: &str = "bitmaps/main/instantaction.bik";
+pub(crate) const A2_MAIN_MULTI_BIK: &str = "bitmaps/main/multiplayer.bik";
 pub(crate) const A2_MAIN_OPTIONS: &str = "bitmaps/main/options";
 pub(crate) const A2_MAIN_EXIT: &str = "bitmaps/main/exit";
 pub(crate) const A2_MAIN_CREDITS: &str = "bitmaps/main/credits";
 pub(crate) const STOCK_A2_SINGLE_PLAYER_PICTURE: &str = "bitmaps/single/singleplay";
-// Stock Armada II SingleDlgProc draws a centre emblem panel and separate lower-row card art (static).
+// Stock Armada II SingleDlgProc draws a centre emblem panel, hover glow/emblem Binks, and separate lower-row card art (static).
 pub(crate) const A2_SP_CENTER: &str = "bitmaps/single/center";
+pub(crate) const A2_SP_CARD0_HOVER_BIK: &str = "bitmaps/single/tutorialglow.bik";
+pub(crate) const A2_SP_CARD1_HOVER_BIK: &str = "bitmaps/single/fedglow.bik";
+pub(crate) const A2_SP_CARD2_HOVER_BIK: &str = "bitmaps/single/klingonglow.bik";
+pub(crate) const A2_SP_CARD3_HOVER_BIK: &str = "bitmaps/single/borgglow.bik";
+pub(crate) const A2_SP_EMBLEM0_BIK: &str = "bitmaps/single/starfleetsymbol.bik";
+pub(crate) const A2_SP_EMBLEM1_BIK: &str = "bitmaps/single/fedsymbol.bik";
+pub(crate) const A2_SP_EMBLEM2_BIK: &str = "bitmaps/single/klingonsymbol.bik";
+pub(crate) const A2_SP_EMBLEM3_BIK: &str = "bitmaps/single/borgsymbol.bik";
 pub(crate) const A2_SP_CARD2_LOCKED: &str = "bitmaps/single/klingongray";
 pub(crate) const A2_SP_CARD3_LOCKED: &str = "bitmaps/single/borggray";
 pub(crate) const A2_SP_CARD2_OPEN: &str = "bitmaps/single/klingon.bik";
@@ -217,6 +228,29 @@ pub(crate) struct A2ClusterHot(pub &'static str);
 /// Stock Armada II Single Player overlay image (`center.bmp` or lower-row campaign art; static).
 #[derive(Component, Clone, Copy)]
 pub(crate) struct A2SingleOverlay(pub &'static str);
+
+/// Stock Armada II button that plays a looping Bink clip over its own rectangle when hovered or
+/// focused, and optionally a faction emblem Bink into [`A2SingleEmblemOverlay`] (static).
+#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct A2HoverBik {
+    pub path: &'static str,
+    pub emblem: Option<&'static str>,
+}
+
+/// Child overlay inside an [`A2HoverBik`] button that displays the active looping hover Bink.
+#[derive(Component)]
+pub(crate) struct A2HoverBikOverlay;
+
+/// Single Player centre emblem overlay (`84x84` at `358,244`; SingleDlgProc, static).
+#[derive(Component)]
+pub(crate) struct A2SingleEmblemOverlay;
+
+/// Tracks the active looping hover Bink(s) for stock Armada II shell buttons.
+#[derive(Resource, Default)]
+pub(crate) struct A2HoverBikState {
+    primary: Option<(Entity, &'static str, crate::media::MovieId, Handle<Image>)>,
+    emblem: Option<(&'static str, crate::media::MovieId, Handle<Image>)>,
+}
 
 /// Tracks the ImageNode supplied by this painter so existing widget images can
 /// keep their own painters and a mount switch can restore the kit fallback.
@@ -815,6 +849,153 @@ pub(crate) fn sync_a2_single_overlays(
     }
 }
 
+fn blank_panel_image(images: &mut Assets<Image>) -> Handle<Image> {
+    let mut image = Image::new(
+        Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        vec![0, 0, 0, 0],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    );
+    image.sampler = ImageSampler::linear();
+    images.add(image)
+}
+
+/// Play looping Bink animations for hovered/focused stock Armada II Main Menu and Single Player
+/// controls, plus the Single Player centre faction emblem, stopping them when focus leaves.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub(crate) fn sync_a2_hover_biks(
+    mut commands: Commands,
+    art: Res<ShellArt>,
+    focus: Res<crate::ui::theme::KitFocus>,
+    mut state: ResMut<A2HoverBikState>,
+    buttons: Query<(Entity, &WidgetState, &A2HoverBik, Option<&Children>)>,
+    mut overlays: Query<(Entity, &mut Visibility, Option<&mut ImageNode>), (With<A2HoverBikOverlay>, Without<A2SingleEmblemOverlay>)>,
+    mut emblems: Query<(Entity, &mut Visibility, Option<&mut ImageNode>), (With<A2SingleEmblemOverlay>, Without<A2HoverBikOverlay>)>,
+    (mut images, mut ids, mut play, mut stop): (
+        Option<ResMut<Assets<Image>>>,
+        Option<ResMut<crate::media::MovieIds>>,
+        Option<ResMut<Messages<crate::media::PlayMovie>>>,
+        Option<ResMut<Messages<crate::media::StopMovie>>>,
+    ),
+) {
+    let active = if art.enabled && !art.overlay_mount {
+        buttons.iter().find_map(|(entity, ws, bik, _)| {
+            let hot = (*ws != WidgetState::Disabled)
+                && (matches!(ws, WidgetState::Hovered | WidgetState::Pressed) || focus.0 == Some(entity));
+            hot.then_some((entity, *bik))
+        })
+    } else {
+        None
+    };
+
+    // Update primary button Bink playback.
+    let want_primary = active.map(|(e, b)| (e, b.path));
+    let same_primary = state.primary.as_ref().map(|(e, p, ..)| (*e, *p)) == want_primary;
+    if !same_primary {
+        if let Some((_, _, id, _)) = state.primary.take()
+            && let Some(stop) = stop.as_deref_mut()
+        {
+            stop.write(crate::media::StopMovie(Some(id)));
+        }
+        if let Some((entity, path)) = want_primary
+            && let (Some(images), Some(ids), Some(play)) = (images.as_deref_mut(), ids.as_deref_mut(), play.as_deref_mut())
+        {
+            let handle = blank_panel_image(images);
+            let id = ids.next();
+            play.write(crate::media::PlayMovie {
+                id,
+                name: path.to_owned(),
+                target: crate::media::MovieTarget::Panel(handle.clone()),
+                skippable: false,
+                plays: -1,
+            });
+            state.primary = Some((entity, path, id, handle));
+        }
+    }
+
+    // Show the active primary overlay and hide all others.
+    let active_overlay_child = state.primary.as_ref().and_then(|(btn, _, _, h)| {
+        let (_, _, _, children) = buttons.get(*btn).ok()?;
+        let child = children?.iter().find(|c| overlays.contains(*c))?;
+        Some((child, h.clone()))
+    });
+    for (ov_entity, mut vis, current) in &mut overlays {
+        if let Some((want_entity, ref handle)) = active_overlay_child
+            && ov_entity == want_entity
+        {
+            vis.set_if_neq(Visibility::Inherited);
+            match current {
+                Some(mut node) if node.image != *handle => node.image = handle.clone(),
+                None => {
+                    commands.entity(ov_entity).insert(backdrop_node(handle));
+                }
+                _ => {}
+            }
+        } else {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+    }
+
+    // Update Single Player centre emblem Bink playback.
+    let want_emblem = active.and_then(|(_, b)| b.emblem);
+    let same_emblem = state.emblem.as_ref().map(|(p, ..)| *p) == want_emblem;
+    if !same_emblem {
+        if let Some((_, id, _)) = state.emblem.take()
+            && let Some(stop) = stop.as_deref_mut()
+        {
+            stop.write(crate::media::StopMovie(Some(id)));
+        }
+        if let Some(path) = want_emblem
+            && let (Some(images), Some(ids), Some(play)) = (images.as_deref_mut(), ids.as_deref_mut(), play.as_deref_mut())
+        {
+            let handle = blank_panel_image(images);
+            let id = ids.next();
+            play.write(crate::media::PlayMovie {
+                id,
+                name: path.to_owned(),
+                target: crate::media::MovieTarget::Panel(handle.clone()),
+                skippable: false,
+                plays: -1,
+            });
+            state.emblem = Some((path, id, handle));
+        }
+    }
+
+    let emblem_handle = state.emblem.as_ref().map(|(_, _, h)| h.clone());
+    for (em_entity, mut vis, current) in &mut emblems {
+        if let Some(ref handle) = emblem_handle {
+            vis.set_if_neq(Visibility::Inherited);
+            match current {
+                Some(mut node) if node.image != *handle => node.image = handle.clone(),
+                None => {
+                    commands.entity(em_entity).insert(backdrop_node(handle));
+                }
+                _ => {}
+            }
+        } else {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+    }
+}
+
+/// Stop any active hover Bink animations when leaving the front end.
+pub(crate) fn stop_a2_hover_biks(
+    mut state: ResMut<A2HoverBikState>,
+    mut stop: Option<ResMut<Messages<crate::media::StopMovie>>>,
+) {
+    if let Some((_, _, id, _)) = state.primary.take()
+        && let Some(stop) = stop.as_deref_mut()
+    {
+        stop.write(crate::media::StopMovie(Some(id)));
+    }
+    if let Some((_, id, _)) = state.emblem.take()
+        && let Some(stop) = stop.as_deref_mut()
+    {
+        stop.write(crate::media::StopMovie(Some(id)));
+    }
+}
+
 fn native_panel(screen: Screen) -> bool {
     matches!(screen, Screen::Setup | Screen::Advanced | Screen::MapSelect | Screen::Settings | Screen::SettingsPage(_))
 }
@@ -1041,5 +1222,59 @@ mod tests {
             &[super::FO_MAP_EDITOR_PICTURE, super::MAP_PICKER_PICTURE]
         );
         assert!(super::ShellButton::Main.fo_stems().is_some());
+    }
+
+    #[test]
+    fn a2_hover_bik_starts_looping_primary_and_emblem_on_hover_and_stops_on_unhover() {
+        use bevy::prelude::*;
+        use crate::media::{MovieIds, MovieTarget, PlayMovie, StopMovie};
+        use crate::ui::theme::{KitFocus, WidgetState};
+        use super::{
+            A2HoverBik, A2HoverBikOverlay, A2HoverBikState, A2SingleEmblemOverlay, ShellArt,
+            sync_a2_hover_biks,
+        };
+
+        let mut app = App::new();
+        app.insert_resource(ShellArt { enabled: true, overlay_mount: false, ..default() })
+            .init_resource::<A2HoverBikState>()
+            .init_resource::<KitFocus>()
+            .init_resource::<Assets<Image>>()
+            .init_resource::<MovieIds>()
+            .add_message::<PlayMovie>()
+            .add_message::<StopMovie>()
+            .add_systems(Update, sync_a2_hover_biks);
+
+        let overlay = app.world_mut().spawn((A2HoverBikOverlay, Visibility::Hidden)).id();
+        let button = app.world_mut().spawn((
+            WidgetState::Normal,
+            A2HoverBik { path: "clip_a.bik", emblem: Some("emblem_a.bik") },
+        )).add_child(overlay).id();
+        let emblem = app.world_mut().spawn((A2SingleEmblemOverlay, Visibility::Hidden)).id();
+
+        app.update();
+        assert_eq!(*app.world().get::<Visibility>(overlay).unwrap(), Visibility::Hidden);
+        assert_eq!(*app.world().get::<Visibility>(emblem).unwrap(), Visibility::Hidden);
+        assert!(app.world().resource::<Messages<PlayMovie>>().is_empty());
+
+        // Hover starts both looping panel movies and shows both overlays.
+        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = WidgetState::Hovered;
+        app.update();
+        let played: Vec<_> = app.world_mut().resource_mut::<Messages<PlayMovie>>().drain().collect();
+        assert_eq!(played.len(), 2);
+        assert_eq!(played[0].name, "clip_a.bik");
+        assert_eq!(played[0].plays, -1);
+        assert!(matches!(played[0].target, MovieTarget::Panel(_)));
+        assert_eq!(played[1].name, "emblem_a.bik");
+        assert_eq!(played[1].plays, -1);
+        assert_eq!(*app.world().get::<Visibility>(overlay).unwrap(), Visibility::Inherited);
+        assert_eq!(*app.world().get::<Visibility>(emblem).unwrap(), Visibility::Inherited);
+
+        // Unhover stops both movies and hides both overlays.
+        *app.world_mut().get_mut::<WidgetState>(button).unwrap() = WidgetState::Normal;
+        app.update();
+        let stopped: Vec<_> = app.world_mut().resource_mut::<Messages<StopMovie>>().drain().collect();
+        assert_eq!(stopped.len(), 2);
+        assert_eq!(*app.world().get::<Visibility>(overlay).unwrap(), Visibility::Hidden);
+        assert_eq!(*app.world().get::<Visibility>(emblem).unwrap(), Visibility::Hidden);
     }
 }
