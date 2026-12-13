@@ -868,6 +868,7 @@ pub(crate) fn sync_advanced_backdrop(
     }
 }
 
+#[allow(clippy::type_complexity)]
 pub(crate) fn sync_mission_backdrop(
     mut commands: Commands,
     art: Res<ShellArt>,

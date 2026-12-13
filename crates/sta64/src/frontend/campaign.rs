@@ -624,11 +624,15 @@ fn act_button(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str, act: CampaignAct
         t.button_h = r.height();
         t.text_size = (r.height() * 0.56).clamp(11.0, t.text_size);
     }
-    let a1_sprite = (ctx.modal && ctx.armada1).then(|| match slot {
-        CSlot::ListPlay | CSlot::ListBack => Some(crate::frontend::shell_art::A1_BTN_SP_OK),
-        CSlot::ListConvert | CSlot::ListReplace => Some(crate::frontend::shell_art::A1_BTN_SP_GAME),
-        _ => None,
-    }).flatten();
+    let a1_sprite = if ctx.modal && ctx.armada1 {
+        match slot {
+            CSlot::ListPlay | CSlot::ListBack => Some(crate::frontend::shell_art::A1_BTN_SP_OK),
+            CSlot::ListConvert | CSlot::ListReplace => Some(crate::frontend::shell_art::A1_BTN_SP_GAME),
+            _ => None,
+        }
+    } else {
+        None
+    };
     if let Some(stems) = a1_sprite {
         t.caps_buttons = false;
         t.kit_text_on = Color::srgb(0.92, 0.96, 1.0);
