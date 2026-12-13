@@ -589,15 +589,20 @@ mod tests {
 
     #[test]
     fn only_a_tender_assisting_a_friendly_ship_uses_its_target_voice() {
-        let world = WORLD.replace("def: \"mute\"", "def: \"tender\"");
+        // Scripted units default to zero hull. Keep one wreck for the negative case.
+        let world = WORLD
+            .replace("def: \"mute\"", "def: \"tender\"")
+            .replace("rails:", "hull: 84, hull_now: 63, rails:")
+            .replacen("hull_now: 63", "hull_now: 0", 1);
         for profile in Profile::ALL {
             for (speaker, target, assist) in [
-                (3, 1, true),
+                (3, 2, true),
+                (3, 1, false),  // zero hull
                 (3, 3, false),  // self
                 (3, 4, false),  // station
                 (3, 9, false),  // hostile
                 (3, 42, false), // missing
-                (1, 2, false),  // ordinary ship
+                (2, 3, false),  // ordinary ship
             ] {
                 let mut r = rig_as(&world, profile);
                 r.order(&[speaker], OrderKind::RepairAt(EntityId(target)));
