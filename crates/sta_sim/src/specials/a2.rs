@@ -228,6 +228,14 @@ pub(super) fn target_ok(
         && (rule.effect.is_ram() || a1::in_range(caster.pos, target.pos, reach))
 }
 
+/// The tech-assimilation beam is offered only while the craft's extra weapons number fewer than
+/// its class's `maxExtraWeapons` (absent: zero, never; read from the executable, static).
+fn tech_beam_full(weapon: &WeaponDef, def: &UnitDef, extras: usize) -> bool {
+    matches!(weapon.a2_special, Some(A2SpecialDef { effect: A2Effect::Stock(StockSpecial::Beam {
+        effect: sta_content::stock_special::Beam::TechAssimilation { .. }, .. }), .. }))
+        && extras >= stock::extra_weapon_cap(def)
+}
+
 /// Whether the mounted Armada II special meets its current tech requirement.
 pub fn a2_special_researched(view: &WorldView, db: &ContentDb, unit: EntityId, slot: u8) -> bool {
     view.unit(unit).and_then(|u| db.unit(u.def))
@@ -262,6 +270,7 @@ pub fn a2_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
                     .binary_search(&(unit, slot))
                     .is_err()
                 && a2_special_researched(view, db, unit, slot)
+                && !tech_beam_full(w, def, view.a1_specials.assimilated_for(unit).count())
                 && u.energy.map_or(def.special_energy_max, |e| e[0]) >= w.energy_cost)
 }
 
@@ -683,6 +692,7 @@ impl Sim {
             && !cooldown.is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
             && (self.specials.assimilated(id).any(|key| key == weapon.key)
                 || a1::researched_in_world(db, &self.units, dip, caster, weapon))
+            && !tech_beam_full(weapon, def, self.specials.assimilated(id).count())
             && self.specials.energy_of(id).unwrap_or(def.special_energy_max) >= weapon.energy_cost
     }
 

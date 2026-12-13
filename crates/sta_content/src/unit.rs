@@ -504,6 +504,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     // A command-palette relay flag of the Armada II family; Armada I has no such key (read from the
     // executable, static).
     d.attack_modes_off = !armada_one && r.flag("combat") == Some(false);
+    // The same bit gates four attack orders, and there an absent key is off (read from the
+    // executable, static); the palette patterns above stay on for an absent key (not changed here).
+    d.combat_orders_refused = profile.is_armada2() && !armada_one && r.flag("combat") != Some(true);
     d.repair.dilithium_recycling = fraction(&mut r, "dilithiumRecyclingFraction");
     d.repair.metal_recycling = fraction(&mut r, "metalRecyclingFraction");
     let amount_keys = ["recycleDilithium", "recycleLatinum", "recycleMetal", "recycleBiomatter"];
@@ -1084,6 +1087,19 @@ maxRotationSpeed = 0.5
         }
         // Armada I is not compared yet and keeps ignoring the key.
         assert_eq!(read("freighter", "2", Sta1Classic), None);
+    }
+
+    #[test]
+    fn an_absent_combat_bit_refuses_the_attack_orders_in_the_armada_two_family_only() {
+        use crate::Profile::*;
+        let read = |text: &str, profile| unit_def_for_profile("ship", &odf(text), None, None, profile, false, &mut Vec::new()).combat_orders_refused;
+        for profile in crate::Profile::ALL {
+            let family = profile.is_armada2();
+            assert_eq!(read("classLabel = \"craft\"\n", profile), family, "{profile:?} absent");
+            assert_eq!(read("classLabel = \"craft\"\ncombat = 0\n", profile), family, "{profile:?} zero");
+            assert!(!read("classLabel = \"craft\"\ncombat = 1\n", profile), "{profile:?} set");
+        }
+        assert!(!read("classLabel = \"craft\"\n", Sta1Classic));
     }
 
     #[test]

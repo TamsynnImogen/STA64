@@ -7,6 +7,6 @@ purpose = "Commands-config relay: Shows and enables the Attack command"
 
 [support]
 status = "yes"
-note = "Armada II family command-palette relay: 0 turns the unit's attack modes off. No effect in Armada I, which has no such key."
+note = "Armada II family command-palette relay: 0 turns the unit's attack modes off. The type bit (absent counts as off) also makes the order check refuse attack, anchored attack, transport attack and search-and-destroy from the craft; auto-fire does not read it. No effect in Armada I, which has no such key."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

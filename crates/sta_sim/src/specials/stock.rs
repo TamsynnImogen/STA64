@@ -279,6 +279,14 @@ impl Specials {
     }
 }
 
+/// How many extra weapons (assimilated or granted) a craft class may carry: its `maxExtraWeapons`,
+/// zero when the key is absent. The add routine adds only below it, and the tech-assimilation beam
+/// is offered only below it (Armada II family; read from the executable, static; Armada I has no
+/// such key).
+pub(crate) fn extra_weapon_cap(def: &sta_content::UnitDef) -> usize {
+    def.stats.max_extra_weapons.unwrap_or(0).clamp(0, 32) as usize
+}
+
 impl Sim {
     pub(super) fn step_stock_beam(
         &mut self,
@@ -477,8 +485,7 @@ impl Sim {
         let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else {
             return false;
         };
-        let capacity = def.stats.max_extra_weapons.unwrap_or(0).clamp(0, 32) as usize;
-        if self.specials.assimilated(id).count() >= capacity
+        if self.specials.assimilated(id).count() >= extra_weapon_cap(def)
             || self.specials.assimilated(id).any(|key| key == weapon)
         {
             return false;

@@ -1,0 +1,249 @@
+//! The COMBAT type bit, `warpEnable`, `switchToAttack` and `needTarget` (see [`super::flow`]),
+//! on the approach scene's ships with invented specials.
+
+use std::sync::Arc;
+
+use sta_content::{
+    A2Effect, A2SpecialDef, A2Target, ContentDb, DefRef, Hardpoint, Profile, UnitDef, WeaponDef, WeaponKind,
+};
+use sta_core::{EntityId, Fixed, PlayerId, Vec3};
+
+use super::Job;
+use crate::command::{Command, CommandKind, Order, Target};
+use crate::movement::approach_tests;
+use crate::{Sim, WorldSource};
+
+const AHEAD: (Fixed, Fixed) = (Fixed::ZERO, Fixed::ONE);
+const ME: PlayerId = PlayerId(1);
+const THEM: PlayerId = PlayerId(2);
+
+fn v(x: i32, z: i32) -> Vec3 {
+    Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }
+}
+
+fn special(name: &str, effect: A2Effect, target: A2Target) -> WeaponDef {
+    let mut w = WeaponDef::new(name, name, WeaponKind::Beam);
+    w.base.special = Some(true);
+    w.range = Fixed::from_int(400);
+    w.energy_cost = Fixed::from_int(10);
+    w.refire = 4;
+    w.a2_special = Some(A2SpecialDef { effect, target, duration: 7, flight: 10, max_targets: 1, hit_condition: 0, projectile: false });
+    w
+}
+
+/// The approach scene plus `st_caster` (a pulse gun, then specials `zap` at an enemy, `heal` at an
+/// ally and `burst` on itself, slots 0 to 2), `st_mute` (the same without the COMBAT bit) and
+/// `st_plain` (a target). `zap` is changed by `edit`.
+fn db(profile: Profile, edit: impl Fn(&mut WeaponDef)) -> Arc<ContentDb> {
+    let base = approach_tests::db(profile, Some(1100));
+    let mut caster = base.units().find(|u| u.odf == "st_seer").unwrap().clone();
+    caster.odf = "st_caster".into();
+    caster.special_energy_max = Fixed::from_int(1000);
+    for name in ["zap", "heal", "burst"] {
+        caster.hardpoints.push(Hardpoint { weapon: DefRef::new(name), node: "hp02".into(), arc: None });
+    }
+    let mut mute: UnitDef = caster.clone();
+    mute.odf = "st_mute".into();
+    mute.combat_orders_refused = true;
+    let mut zap = special("zap", A2Effect::Myotron, A2Target::Entity);
+    edit(&mut zap);
+    let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
+    for w in base.weapons().cloned().chain([
+        zap,
+        special("heal", A2Effect::RestoreShields(Fixed::from_int(5)), A2Target::Entity),
+        special("burst", A2Effect::ContainmentBreach, A2Target::Immediate),
+    ]) {
+        b = b.weapon(w);
+    }
+    for u in base.units().cloned().chain([caster, mute]) {
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap().with_rules(base.rules().clone()))
+}
+
+struct Scene {
+    sim: Sim,
+    me: EntityId,
+    enemy: EntityId,
+    friend: EntityId,
+}
+
+fn scene(profile: Profile, caster: &str, edit: impl Fn(&mut WeaponDef)) -> Scene {
+    let mut sim = approach_tests::sim_with(db(profile, edit));
+    let db = Arc::clone(sim.content.as_ref().unwrap());
+    let spawn = |sim: &mut Sim, odf: &str, p, at| sim.spawn_def(db.key(odf).unwrap(), p, at, AHEAD).unwrap();
+    let me = spawn(&mut sim, caster, ME, v(0, 0));
+    let enemy = spawn(&mut sim, "st_target", THEM, v(0, 150));
+    let friend = spawn(&mut sim, "st_target", ME, v(150, 0));
+    Scene { sim, me, enemy, friend }
+}
+
+fn order(player: PlayerId, o: Order) -> Command {
+    Command { player, seq: 0, kind: CommandKind::Order(o) }
+}
+
+fn cast(s: &mut Scene, slot: u8, target: Target) {
+    s.sim.step(&[order(ME, Order::Special { units: vec![s.me], slot, target })]);
+}
+
+fn attacking(s: &Scene) -> Option<EntityId> {
+    s.sim.weapons.attack_of(s.me)
+}
+
+fn job(s: &Scene) -> Option<&Job> {
+    s.sim.scripted.job(s.me)
+}
+
+#[test]
+fn a_craft_without_the_combat_bit_refuses_the_four_attack_orders() {
+    for (caster, takes) in [("st_caster", true), ("st_mute", false)] {
+        let mut s = scene(Profile::Sta2Classic, caster, |_| {});
+        let (me, enemy) = (s.me, s.enemy);
+        s.sim.step(&[order(ME, Order::Attack { units: vec![me], target: enemy })]);
+        assert_eq!(attacking(&s) == Some(enemy), takes, "attack, {caster}");
+        s.sim.step(&[order(ME, Order::Stop { units: vec![me] })]);
+        s.sim.step(&[order(ME, Order::SearchAndDestroy { units: vec![me] })]);
+        assert_eq!(matches!(job(&s), Some(Job::SearchAndDestroy)), takes, "search and destroy, {caster}");
+        // Orders that are not those four stay open to it: a move, and an attack without a target.
+        s.sim.step(&[order(ME, Order::AttackAny { units: vec![me] })]);
+        assert!(matches!(job(&s), Some(Job::AttackAny)), "{caster}");
+    }
+}
+
+#[test]
+fn a_transport_attack_from_a_craft_without_the_combat_bit_is_refused() {
+    let mut s = scene(Profile::Sta2Classic, "st_mute", |_| {});
+    let c = order(ME, Order::Transport { units: vec![s.me], target: s.enemy, attack: true });
+    assert!(!s.sim.apply_command(&c));
+}
+
+#[test]
+fn a_switch_to_attack_special_at_an_enemy_becomes_an_attack_on_it() {
+    // The target is the farther of two enemies, so an idle craft's own pick is not the answer.
+    for (key, attacks) in [(None, true), (Some(false), false)] {
+        let mut s = scene(Profile::Sta2Classic, "st_caster", |w| {
+            w.base.switch_to_attack = key;
+            w.base.need_target = Some(false);
+        });
+        let db = Arc::clone(s.sim.content.as_ref().unwrap());
+        let far = s.sim.spawn_def(db.key("st_target").unwrap(), THEM, v(0, -300), AHEAD).unwrap();
+        cast(&mut s, 0, Target::Entity(far));
+        assert_eq!(attacking(&s) == Some(far), attacks, "switchToAttack {key:?}");
+    }
+}
+
+#[test]
+fn a_special_whose_ordnance_invalidates_the_target_attacks_without_one() {
+    let mut s = scene(Profile::Sta2Classic, "st_caster", |w| w.base.force_invalidate_target = Some(true));
+    let enemy = s.enemy;
+    cast(&mut s, 0, Target::Entity(enemy));
+    assert!(matches!(job(&s), Some(Job::AttackAny)));
+}
+
+#[test]
+fn a_special_on_a_friend_or_on_itself_attacks_without_a_target() {
+    for (slot, friend) in [(1u8, true), (2, false)] {
+        let mut s = scene(Profile::Sta2Classic, "st_caster", |_| {});
+        let target = if friend { Target::Entity(s.friend) } else { Target::None };
+        cast(&mut s, slot, target);
+        // (An idle craft may have taken an attack row on the enemy near it by itself.)
+        assert!(matches!(job(&s), Some(Job::AttackAny)), "slot {slot}");
+    }
+}
+
+#[test]
+fn with_the_key_off_need_target_stops_the_craft_and_without_it_the_order_stays() {
+    for (need_target, stops) in [(true, true), (false, false)] {
+        let mut s = scene(Profile::Sta2Classic, "st_caster", |w| {
+            w.base.switch_to_attack = Some(false);
+            w.base.need_target = Some(need_target);
+        });
+        let (me, enemy) = (s.me, s.enemy);
+        s.sim.step(&[order(ME, Order::Move { units: vec![me], to: v(900, 0), queue: false, mode: Default::default() })]);
+        assert!(s.sim.unit(me).unwrap().target.is_some());
+        cast(&mut s, 0, Target::Entity(enemy));
+        assert_eq!(s.sim.unit(me).unwrap().target.is_none(), stops, "needTarget {need_target}");
+        assert_eq!(attacking(&s), None);
+        assert!(job(&s).is_none());
+    }
+}
+
+#[test]
+fn armada_one_keeps_its_specials_as_they_were() {
+    let mut s = scene(Profile::Sta1Classic, "st_caster", |_| {});
+    let enemy = s.enemy;
+    cast(&mut s, 0, Target::Entity(enemy));
+    assert!(job(&s).is_none());
+}
+
+#[test]
+fn a_special_without_warp_enable_ends_a_warp_and_one_with_it_does_not() {
+    for (warp_enable, ends) in [(None, true), (Some(false), true), (Some(true), false)] {
+        let mut s = scene(Profile::Sta2Classic, "st_caster", |w| {
+            w.base.warp_enable = warp_enable;
+            w.base.switch_to_attack = Some(false);
+        });
+        let (me, enemy) = (s.me, s.enemy);
+        // A warp move; the special at the enemy comes once the craft is at warp.
+        s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: v(0, 6000), queue: false })]);
+        for _ in 0..60 {
+            s.sim.step(&[]);
+        }
+        assert!(s.sim.scripted.is_warp(me) || s.sim.approach_warp.contains(me), "warping first");
+        s.sim.unit_mut(enemy).unwrap().pos = s.sim.unit(me).unwrap().pos;
+        cast(&mut s, 0, Target::Entity(enemy));
+        let warping = s.sim.scripted.is_warp(me) || s.sim.approach_warp.contains(me);
+        assert_eq!(warping, !ends, "warpEnable {warp_enable:?}");
+    }
+}
+
+#[test]
+fn a_ram_keeps_its_run_after_the_follow_up() {
+    use sta_content::def::{FleetSpecial, FleetSpecialKind};
+    // A ram is the craft's own run at its target: no attack or stop follows it, whatever the keys say.
+    for (switch, need) in [(None, None), (Some(true), Some(true)), (Some(false), Some(true))] {
+        let mut s = scene(Profile::Fo4, "st_caster", |w| {
+            w.a2_special.as_mut().unwrap().effect = A2Effect::FleetOps(FleetSpecial {
+                kind: FleetSpecialKind::Ram { probability: Fixed::ONE }, cost: [Fixed::ZERO; 4], crew_cost: Fixed::ZERO,
+            });
+            w.base.switch_to_attack = switch;
+            w.base.need_target = need;
+        });
+        let enemy = s.enemy;
+        cast(&mut s, 0, Target::Entity(enemy));
+        assert!(s.sim.specials.has_fleet_ram(), "switchToAttack {switch:?}, needTarget {need:?}");
+        assert_eq!(attacking(&s), None);
+    }
+}
+
+#[test]
+fn a_cloak_with_the_key_off_stops_a_craft_in_an_attack_state_only() {
+    for attack_first in [true, false] {
+        let mut s = scene(Profile::Sta2Classic, "st_caster", |w| {
+            w.class = sta_content::ClassLabel("cloakingdevice".into());
+            w.a2_special = None;
+            w.base.special = None;
+            w.energy_cost = Fixed::ZERO;
+            w.effect_ticks = 3;
+            w.base.switch_to_attack = Some(false);
+            w.base.need_target = None;
+        });
+        let (me, enemy) = (s.me, s.enemy);
+        let first = if attack_first {
+            Order::Attack { units: vec![me], target: enemy }
+        } else {
+            Order::Move { units: vec![me], to: v(900, 0), queue: false, mode: Default::default() }
+        };
+        s.sim.step(&[order(ME, first)]);
+        // The device's mount is ready after its first refire.
+        for _ in 0..10 {
+            s.sim.step(&[]);
+        }
+        assert_eq!(attacking(&s) == Some(enemy), attack_first);
+        let took = s.sim.apply_command(&order(ME, Order::Special { units: vec![me], slot: 0, target: Target::None }));
+        assert!(took, "the cloak engages");
+        assert_eq!(attacking(&s), None, "attack first {attack_first}");
+        // Not in an attack state (a move): the order stays.
+        assert_eq!(s.sim.unit(me).unwrap().target.is_some(), !attack_first, "attack first {attack_first}");
+    }
+}

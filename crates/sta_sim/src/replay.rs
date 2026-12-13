@@ -117,7 +117,13 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// Format 37 (#1740) has a `nebulaType` 3 nebula end the drones' damage over time on the craft
 /// inside it in the Armada II family, and carries `nebulaType` in the content digest of a nebula
 /// that sets it: format 36 is refused, not replayed into a desync.
-pub const FORMAT_VERSION: u16 = 37;
+/// Format 38 (#1766, #1764, #1769) refuses attack, anchored attack, transport attack and
+/// search-and-destroy from a craft without the COMBAT type bit, ends a craft's warp when a special
+/// on a weapon without `warpEnable` is ordered, follows a commanded special with an attack or a
+/// stop by `switchToAttack` and `needTarget`, and offers the tech-assimilation beam only below
+/// `maxExtraWeapons` (Armada II family): a craft's orders after a special differ, so formats 36
+/// and 37 are refused, not replayed into a desync.
+pub const FORMAT_VERSION: u16 = 38;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// A pre-repeat journal carries its own queue policy, even when its content
@@ -1111,9 +1117,9 @@ mod tests {
         // Recordings from before the FO hook keys (#1780), the FO hook rules applied under Fo3 and Fo4
         // the mining rules of format 30, the map-object rules of format 31 and the upgrade-pod and
         // repair-yard rules of format 32, the station-box steering of format 33 and the replacement
-        // shield transfer of format 34 and the cloak alert and Roots spawn of format 35 are refused,
-        // and so is format 36, before the `nebulaType` rules of format 37 (#1740).
-        for found in (25..=34u16).chain([36]) {
+        // shield transfer of format 34, the cloak alert and Roots spawn of format 35 and the order-flow rules
+        // of format 38 (formats 36 and 37 before them) are refused.
+        for found in (25..=34u16).chain(36..=37) {
             bytes[4] = found as u8;
             assert_eq!(Replay::decode(&bytes).unwrap_err(), ReplayError::FormatVersion { found });
         }

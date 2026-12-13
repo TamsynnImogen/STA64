@@ -6,5 +6,6 @@ kind = "bool"
 purpose = "After firing, owner attacks target with its other weapons"
 
 [support]
-status = "parsed"
-note = "Read into the weapon's data; no system uses it yet."
+status = "yes"
+note = "Armada II family, after a commanded special fires (absent counts as on): an enemy target whose ordnance does not set forceInvalidateTarget becomes an attack order on it, any other special an attack order without a target. Off: needTarget on stops the craft, needTarget off leaves its order (a cloak stops a craft in an attack state). Armada I reads the key but its rule is not traced: specials there are unchanged."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -17,7 +17,7 @@
 //!
 //! **What decides loadability sits at fixed offsets, as plain integers, and
 //! is checked first and by exact match** (container version, snapshot format,
-//! supported journal format, seam revision). Journal formats 35 and 36
+//! supported journal format, seam revision). Journal formats 35 and 38
 //! share a layout and select their original rules without migration (ADR
 //! 0010 V1). A file made by
 //! another build is therefore refused with the number it has and the number

@@ -1422,3 +1422,40 @@ fn a_hiding_nebula_ends_the_drones_damage_over_time_on_a_craft_inside() {
     assert!(drones(Profile::Sta2Classic, "cloud_plain").1 > 0, "type 0 leaves them running");
     assert!(drones(Profile::Sta1Classic, "cloud_hide").1 > 0, "Armada I has no nebulaType");
 }
+
+#[test]
+fn the_tech_beam_is_offered_only_below_max_extra_weapons() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let beam = special("copy_beam", A2Effect::Stock(StockSpecial::Beam {
+        effect: Beam::TechAssimilation { time: 2 }, drain: Fixed::ZERO, reach: fixed(200),
+    }), A2Target::Entity, false);
+    let mut sample = special("sample", A2Effect::Damage, A2Target::Entity, false);
+    sample.assimilatable = Some("sample_pod".into());
+    let mut other = special("other", A2Effect::Damage, A2Target::Entity, false);
+    other.assimilatable = Some("other_pod".into());
+    // (cap, casts that fire in a row): cap 0 never, cap 1 once, cap 2 twice.
+    for (cap, fires) in [(None, 0), (Some(0), 0), (Some(1), 1), (Some(2), 2)] {
+        let mut cube = ship("carrier", &["copy_beam"]);
+        cube.stats.max_extra_weapons = cap;
+        let db = ContentDb::builder().profile(Profile::Sta2Classic)
+            .unit(cube).unit(ship("target", &["sample", "other"])).weapon(beam.clone()).weapon(sample.clone()).weapon(other.clone())
+            .build().unwrap();
+        let mut sim = setup(db);
+        let carrier = spawn(&mut sim, "carrier", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 50);
+        let mut fired = 0;
+        for _ in 0..4 {
+            let out = sim.step(&[cast(0, carrier, 0, Target::Entity(target))]);
+            fired += out.events.iter().filter(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == carrier)).count();
+            for _ in 0..400 { sim.step(&[]); }
+            let view = sim.view();
+            let ready = crate::specials::a2_special_ready(&view, sim.content.as_deref().unwrap(), carrier, 0);
+            let extras = view.a1_specials.assimilated.iter().filter(|(id, _)| *id == carrier).count();
+            assert!(extras <= cap.unwrap_or(0) as usize, "cap {cap:?}");
+            if extras >= cap.unwrap_or(0) as usize {
+                assert!(!ready, "cap {cap:?}: not offered at the cap");
+            }
+        }
+        assert_eq!(fired, fires, "cap {cap:?}");
+    }
+}
