@@ -253,8 +253,9 @@ pub(super) fn spawn(commands: &mut Commands, ctx: &Ctx, camera: Option<Entity>) 
                 },
             ))
             .with_children(|p| {
-                // Screen heading matching TModSettingsForm / ModoptBG.png.
+                // Screen heading fallback when ModoptBG.png (which bakes "Mods") is absent.
                 p.spawn((
+                    crate::frontend::shell_art::ShellFallbackFrame,
                     Node {
                         position_type: PositionType::Absolute,
                         left: Val::Px(TITLE_RECT[0] * scale.x),

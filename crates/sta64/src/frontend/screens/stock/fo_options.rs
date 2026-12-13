@@ -11,7 +11,7 @@ use super::a2_options::SoundPreview;
 use super::{controls, graphics};
 use crate::frontend::screens::view::{Ctx, SettingSlider, SettingToggle, WindowedMode};
 use crate::frontend::screens::{Act, OptionsPage, Screen, SettingKey};
-use crate::frontend::shell_art::{OptionsDropdown, OptionsSlider, ShellButton};
+use crate::frontend::shell_art::{OptionsSlider, ShellButton, ShellFallbackFrame};
 use crate::sim_link::Bus;
 use crate::ui::i18n::tr;
 use crate::ui::theme::{checkbox, kit_button, kit_text, label, slider_focusable};
@@ -71,7 +71,22 @@ fn scaled_button_theme(ctx: &Ctx, h_px: f32) -> crate::ui::theme::Theme {
 fn heading(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2, slot: Slot, title: &str) {
     let t = ctx.theme;
     let size = (34.0 * scale.y).clamp(16.0, 40.0);
-    at_slot(p, scale, slot, TITLE_RECT, kit_text(t, title, size, t.title));
+    // Dedicated Fleet Ops backdrop PNGs bake their top-left screen title into the art;
+    // ShellFallbackFrame hides this node when the backdrop is mounted and keeps it as fallback.
+    p.spawn((
+        Placed(slot),
+        ShellFallbackFrame,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(TITLE_RECT[0] * scale.x),
+            top: Val::Px(TITLE_RECT[1] * scale.y),
+            width: Val::Px(TITLE_RECT[2] * scale.x),
+            height: Val::Px(TITLE_RECT[3] * scale.y),
+            align_items: AlignItems::Center,
+            ..default()
+        },
+        children![kit_text(t, title, size, t.title)],
+    ));
 }
 
 fn back_button(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2, target: Screen) {
@@ -209,7 +224,7 @@ fn graphics_page(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2) {
             p,
             scale,
             [720.0, 153.0, 155.0, 30.0],
-            (graphics::GraphicsPart::Resolution, graphics::resolution(&compact, s, 155.0 * scale.x), OptionsDropdown),
+            (graphics::GraphicsPart::Resolution, graphics::resolution(&compact, s, 155.0 * scale.x)),
         );
     }
 
@@ -218,7 +233,7 @@ fn graphics_page(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2) {
         p,
         scale,
         [900.0, 153.0, 130.0, 30.0],
-        (graphics::GraphicsPart::AntiAliasing, graphics::anti_aliasing(&compact, s, 130.0 * scale.x), OptionsDropdown),
+        (graphics::GraphicsPart::AntiAliasing, graphics::anti_aliasing(&compact, s, 130.0 * scale.x)),
     );
 
     // Secondary row (DFM y = 201): STA64's HUD layout and 3D render scale selectors.
@@ -226,13 +241,13 @@ fn graphics_page(p: &mut Box_<'_>, ctx: &Ctx, scale: Vec2) {
         p,
         scale,
         [288.0, 206.0, 310.0, 28.0],
-        (graphics::GraphicsPart::HudLayout, graphics::hud_layout(&compact, s, 310.0 * scale.x), OptionsDropdown),
+        (graphics::GraphicsPart::HudLayout, graphics::hud_layout(&compact, s, 310.0 * scale.x)),
     );
     at(
         p,
         scale,
         [620.0, 206.0, 255.0, 28.0],
-        (graphics::GraphicsPart::RenderScale, graphics::render_scale(&compact, s, 255.0 * scale.x), OptionsDropdown),
+        (graphics::GraphicsPart::RenderScale, graphics::render_scale(&compact, s, 255.0 * scale.x)),
     );
 
     // Two checkbox columns matching TGraphicOptionsForm (left x=372, right x=660, y=324/360/396/432).

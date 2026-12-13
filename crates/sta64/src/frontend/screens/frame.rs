@@ -138,6 +138,21 @@ fn use_installed_preview_fixture(mut commands: Commands, mounted: Option<Res<cra
     commands.insert_resource(profile);
     commands.insert_resource(crate::ui::i18n::Strings::load(&mounted.0, "english"));
     let Some(data) = data.as_deref_mut() else { return };
+    let game = sta_content::Profile::detect(&mounted.0);
+    if data.content.profile() != game {
+        let mut b = sta_content::ContentDb::builder()
+            .profile(game)
+            .features(data.content.features().clone());
+        for w in data.content.weapons() {
+            b = b.weapon(w.clone());
+        }
+        for u in data.content.units() {
+            b = b.unit(u.clone());
+        }
+        if let Ok(db) = b.build() {
+            data.content = std::sync::Arc::new(db);
+        }
+    }
     data.colours = crate::viewer::TeamColours::load(&mounted.0);
     let Ok(stem) = std::env::var("STA64_UI_MAP") else { return };
     let Some(Ok(bytes)) = mounted.0.read(&format!("bzn/{stem}.bzn")) else { return };

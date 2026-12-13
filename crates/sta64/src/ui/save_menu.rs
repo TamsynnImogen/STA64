@@ -225,10 +225,12 @@ pub const fn fo_region(slot: SaveSlot, save: bool) -> Region {
         SaveSlot::Primary => a(341.0, 572.0, 118.0, 22.0),
         SaveSlot::Delete => a(664.0, 572.0, 118.0, 22.0),
         // 657x261 centred on 1200x900 -> 438x174 centred on 800x600.
+        // Body text starts at x=282 so it clears the baked warning-triangle icon on the left
+        // and wraps cleanly inside the modal without clipping.
         SaveSlot::AskPanel => a(181.0, 213.0, 438.0, 174.0),
         SaveSlot::AskTitle => a(195.0, 222.0, 410.0, 24.0),
-        SaveSlot::AskLine1 => a(200.0, 254.0, 400.0, 36.0),
-        SaveSlot::AskLine2 => a(200.0, 294.0, 400.0, 48.0),
+        SaveSlot::AskLine1 => a(282.0, 260.0, 315.0, 36.0),
+        SaveSlot::AskLine2 => a(282.0, 298.0, 315.0, 48.0),
         SaveSlot::Yes => a(192.0, 353.0, 94.0, 20.0),
         SaveSlot::No => a(511.0, 353.0, 94.0, 20.0),
     }
@@ -480,6 +482,7 @@ struct Parts<'a> {
     fleet_ops: bool,
     backdrop: Option<Handle<Image>>,
     warning_bg: Option<Handle<Image>>,
+    camera: Option<Entity>,
 }
 
 fn spawn_screen(commands: &mut Commands, s: &SaveScreen, parts: &Parts, b: Vec2) {
@@ -488,24 +491,28 @@ fn spawn_screen(commands: &mut Commands, s: &SaveScreen, parts: &Parts, b: Vec2)
     let save = s.mode == SaveMode::Save;
     let b = if fo { fit_4x3(b) } else { b };
     let origin = s.origin.unwrap_or(AppState::FrontEnd);
-    commands
-        .spawn((
-            SaveRoot,
-            GlobalZIndex(SAVE_Z),
-            Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, if fo { 0.85 } else { 0.55 })),
-        ))
-        .with_children(|p| {
+    let mut root = commands.spawn((
+        SaveRoot,
+        GlobalZIndex(SAVE_Z),
+        Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, if fo { 0.85 } else { 0.55 })),
+    ));
+    if let Some(cam) = parts.camera {
+        root.insert(UiTargetCamera(cam));
+    }
+    root.with_children(|p| {
             p.spawn(Node { width: Val::Px(b.x), height: Val::Px(b.y), ..default() }).with_children(|p| {
                 panel(p, t, SaveSlot::Panel, b, fo, save, parts.backdrop.clone());
-                let title = if !save {
-                    caption(parts.strings, "load_game", "Load game")
-                } else if parts.blocked.is_some() {
-                    caption(parts.strings, "no_save_game", "Save not allowed")
-                } else {
-                    caption(parts.strings, "save_game", "Save game")
-                };
-                put(p, SaveSlot::Title, b, fo, save, kit_text(t, t.caps(&title, t.caps_titles), t.title_size, t.title));
+                if !(fo && parts.backdrop.is_some()) {
+                    let title = if !save {
+                        caption(parts.strings, "load_game", "Load game")
+                    } else if parts.blocked.is_some() {
+                        caption(parts.strings, "no_save_game", "Save not allowed")
+                    } else {
+                        caption(parts.strings, "save_game", "Save game")
+                    };
+                    put(p, SaveSlot::Title, b, fo, save, kit_text(t, t.caps(&title, t.caps_titles), t.title_size, t.title));
+                }
                 let rows: Vec<(String, bool)> = s.entries.iter().map(|e| (row_text(e), e.loadable())).collect();
                 let visible = (rect(SaveSlot::List, b, fo, save).height() / t.list_row_h).floor().max(1.0) as usize;
                 if rows.is_empty() {
@@ -556,8 +563,10 @@ fn spawn_screen(commands: &mut Commands, s: &SaveScreen, parts: &Parts, b: Vec2)
                         Ask::Leave { .. } => (caption(parts.strings, "load_game", "Load game"), format!("{} {}", tr("Leave this match?"), tr("The match in progress is lost."))),
                     };
                     panel(p, t, SaveSlot::AskPanel, b, fo, save, parts.warning_bg.clone());
-                    let ask_head = if fo { tr("Warning") } else { head };
-                    put(p, SaveSlot::AskTitle, b, fo, save, kit_text(t, t.caps(&ask_head, t.caps_titles), t.title_size, t.title));
+                    if !(fo && parts.warning_bg.is_some()) {
+                        let ask_head = if fo { tr("Warning") } else { head };
+                        put(p, SaveSlot::AskTitle, b, fo, save, kit_text(t, t.caps(&ask_head, t.caps_titles), t.title_size, t.title));
+                    }
                     wrapped(p, t, SaveSlot::AskLine1, b, fo, save, &named, t.text);
                     wrapped(p, t, SaveSlot::AskLine2, b, fo, save, &two, t.text);
                     button(p, t, SaveSlot::Yes, b, fo, save, &tr("Yes"), SaveAct::Yes, true);
@@ -794,9 +803,9 @@ fn rebuild(
     strings: Option<Res<Strings>>,
     availability: Option<Res<SaveAvailability>>,
     profile: Option<Res<UiProfile>>,
-    (mounted, mut art, mut images): (Option<Res<Mounted>>, Option<ResMut<ShellArt>>, Option<ResMut<Assets<Image>>>),
+    (mounted, mut art, mut images, camera): (Option<Res<Mounted>>, Option<ResMut<ShellArt>>, Option<ResMut<Assets<Image>>>, Option<Res<crate::frontend::screens::ScreensCamera>>),
 ) {
-    if !(screen.is_changed() || theme.is_changed() || stock_box.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed()) || availability.as_ref().is_some_and(|a| a.is_changed()) || profile.as_ref().is_some_and(|p| p.is_changed())) {
+    if !(screen.is_changed() || theme.is_changed() || stock_box.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed()) || availability.as_ref().is_some_and(|a| a.is_changed()) || profile.as_ref().is_some_and(|p| p.is_changed()) || camera.as_ref().is_some_and(|c| c.is_changed())) {
         return;
     }
     for e in &roots {
@@ -818,7 +827,7 @@ fn rebuild(
     } else {
         (None, None)
     };
-    let parts = Parts { theme: &theme, strings: strings.as_deref(), blocked, pending: screen.loading, fleet_ops, backdrop, warning_bg };
+    let parts = Parts { theme: &theme, strings: strings.as_deref(), blocked, pending: screen.loading, fleet_ops, backdrop, warning_bg, camera: camera.map(|c| c.0) };
     spawn_screen(&mut commands, &screen, &parts, stock_box.0);
 }
 

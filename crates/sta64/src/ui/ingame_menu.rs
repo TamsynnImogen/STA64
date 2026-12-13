@@ -224,10 +224,12 @@ pub const fn fo_region(slot: MenuSlot) -> Region {
         MenuSlot::Quit => a(320.0, 344.0, 161.0, 22.0),
         MenuSlot::Resume => a(14.0, 566.0, 112.0, 20.0),
         // 657x261 centred on 1200x900 -> 438x174 centred on 800x600.
+        // Body text starts at x=282 so it clears the baked warning-triangle icon on the left
+        // and wraps cleanly inside the modal without clipping.
         MenuSlot::ConfirmPanel => a(181.0, 213.0, 438.0, 174.0),
         MenuSlot::ConfirmTitle => a(195.0, 222.0, 410.0, 24.0),
-        MenuSlot::ConfirmLine1 => a(200.0, 254.0, 400.0, 36.0),
-        MenuSlot::ConfirmLine2 => a(200.0, 294.0, 400.0, 48.0),
+        MenuSlot::ConfirmLine1 => a(282.0, 260.0, 315.0, 36.0),
+        MenuSlot::ConfirmLine2 => a(282.0, 298.0, 315.0, 48.0),
         MenuSlot::Yes => a(192.0, 353.0, 94.0, 20.0),
         MenuSlot::No => a(511.0, 353.0, 94.0, 20.0),
         _ => region(slot),
@@ -383,28 +385,33 @@ struct Parts<'a> {
     fleet_ops: bool,
     options_bg: Option<Handle<Image>>,
     warning_bg: Option<Handle<Image>>,
+    camera: Option<Entity>,
 }
 
 fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
     let t = parts.theme;
     let fo = parts.fleet_ops;
     let b = if fo { fit_4x3(b) } else { b };
-    commands
-        .spawn((
-            MenuRoot,
-            DespawnOnExit(AppState::InGame),
-            // Above the mission's message panel (920), titles (900) and fades (950); below notices (1000).
-            GlobalZIndex(MENU_Z),
-            // The whole window: dims the match and takes the pointer, so nothing under it is hit.
-            Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, if fo { 0.85 } else { 0.55 })),
-        ))
-        .with_children(|p| {
+    let mut root = commands.spawn((
+        MenuRoot,
+        DespawnOnExit(AppState::InGame),
+        // Above the mission's message panel (920), titles (900) and fades (950); below notices (1000).
+        GlobalZIndex(MENU_Z),
+        // The whole window: dims the match and takes the pointer, so nothing under it is hit.
+        Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, if fo { 0.85 } else { 0.55 })),
+    ));
+    if let Some(cam) = parts.camera {
+        root.insert(UiTargetCamera(cam));
+    }
+    root.with_children(|p| {
             p.spawn(Node { width: Val::Px(b.x), height: Val::Px(b.y), ..default() }).with_children(|p| match page {
                 MenuPage::Main => {
                     panel(p, t, MenuSlot::Panel, b, fo, parts.options_bg.clone());
-                    let heading = if fo { caption(parts.strings, "options", "Options") } else { tr("Game menu") };
-                    title(p, t, MenuSlot::Title, b, fo, &heading);
+                    if !(fo && parts.options_bg.is_some()) {
+                        let heading = if fo { caption(parts.strings, "options", "Options") } else { tr("Game menu") };
+                        title(p, t, MenuSlot::Title, b, fo, &heading);
+                    }
                     button(p, t, MenuSlot::Resume, b, fo, &caption(parts.strings, "return", "Return to game"), MenuAct::Resume);
                     // UI-56: Save and Load follow Resume; where V7 forbids a save the entry carries the
                     // caption of the key `no_save_game` and its screen gives the reason.
@@ -491,7 +498,9 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                             panel(p, t, MenuSlot::Panel, b, true, Some(bg));
                         }
                         panel(p, t, MenuSlot::ConfirmPanel, b, true, parts.warning_bg.clone());
-                        title(p, t, MenuSlot::ConfirmTitle, b, true, &tr("Warning"));
+                        if parts.warning_bg.is_none() {
+                            title(p, t, MenuSlot::ConfirmTitle, b, true, &tr("Warning"));
+                        }
                         wrapped_line(p, t, MenuSlot::ConfirmLine1, b, true, &tr(one));
                         wrapped_line(p, t, MenuSlot::ConfirmLine2, b, true, &tr(two));
                     } else {
@@ -526,10 +535,10 @@ fn rebuild(
     profile: Option<Res<crate::ui::profile::UiProfile>>,
     diagnostics: Option<Res<Diagnostics>>,
     (availability, net, admirals_log): (Option<Res<crate::save::SaveAvailability>>, Option<Res<NetworkedMatch>>, Option<Res<crate::ui::admirals_log::AdmiralsLog>>),
-    (mounted, mut art, mut images): (Option<Res<Mounted>>, Option<ResMut<ShellArt>>, Option<ResMut<Assets<Image>>>),
+    (mounted, mut art, mut images, camera): (Option<Res<Mounted>>, Option<ResMut<ShellArt>>, Option<ResMut<Assets<Image>>>, Option<Res<crate::frontend::screens::ScreensCamera>>),
 ) {
     let report_changed = menu.open && menu.page == MenuPage::Diagnostics && diagnostics.as_ref().is_some_and(|d| d.is_changed());
-    if !(menu.is_changed() || availability.as_ref().is_some_and(|a| a.is_changed()) || graphics.as_ref().is_some_and(|g| g.is_changed()) || theme.is_changed() || stock_box.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed()) || controls_render.is_changed() || profile.as_ref().is_some_and(|p| p.is_changed()) || report_changed) {
+    if !(menu.is_changed() || availability.as_ref().is_some_and(|a| a.is_changed()) || graphics.as_ref().is_some_and(|g| g.is_changed()) || theme.is_changed() || stock_box.is_changed() || strings.as_ref().is_some_and(|s| s.is_changed()) || controls_render.is_changed() || profile.as_ref().is_some_and(|p| p.is_changed()) || camera.as_ref().is_some_and(|c| c.is_changed()) || report_changed) {
         return;
     }
     for e in &roots {
@@ -550,7 +559,7 @@ fn rebuild(
     } else {
         (None, None)
     };
-    let parts = Parts { theme: &theme, settings: &settings, controls: &controls, graphics: graphics.as_deref(), strings: strings.as_deref(), tab: tab.0, mission: mission.is_some(), armada1, diagnostics: diagnostics.as_deref(), save_blocked: availability.as_deref().is_some_and(|a| a.0.is_some()), networked: net.is_some(), admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_current), fleet_ops, options_bg, warning_bg };
+    let parts = Parts { theme: &theme, settings: &settings, controls: &controls, graphics: graphics.as_deref(), strings: strings.as_deref(), tab: tab.0, mission: mission.is_some(), armada1, diagnostics: diagnostics.as_deref(), save_blocked: availability.as_deref().is_some_and(|a| a.0.is_some()), networked: net.is_some(), admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_current), fleet_ops, options_bg, warning_bg, camera: camera.map(|c| c.0) };
     spawn_menu(&mut commands, menu.page, &parts, stock_box.0);
 }
 
