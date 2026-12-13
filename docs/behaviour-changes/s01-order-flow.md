@@ -1,4 +1,4 @@
-# PR #0: Extra-weapon cap, the COMBAT flag, switchToAttack and warpEnable follow each game
+# PR #1900: Extra-weapon cap, the COMBAT flag, switchToAttack and warpEnable follow each game
 
 Evidence grade: read from the executable, static.
 
