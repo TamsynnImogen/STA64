@@ -228,6 +228,7 @@ pub struct Rules {
     pub(crate) legacy_fo_queues: bool,
     pub(crate) pre_name_journal: bool,
     pub(crate) legacy_mining_cargo: bool,
+    pub(crate) legacy_recycle_cost: bool,
     legacy_a1_cloaked_specials: bool,
     /// The group-movement keys (CON-59), as the header authors them.
     group: GroupCfg,
@@ -1462,6 +1463,12 @@ impl Rules {
     pub fn seat_race(&self, race: &str) -> SeatRaceRule {
         let race = race.trim();
         self.seat_races.iter().find(|(k, _)| k.eq_ignore_ascii_case(race)).map_or_else(SeatRaceRule::default, |(_, r)| *r)
+    }
+
+    pub(crate) fn has_unused_recycle_resource(&self) -> bool {
+        self.seat_races
+            .iter()
+            .any(|(_, r)| r.unused[0] || r.unused[2] || r.unused[3])
     }
 
     /// Set the seat race rules (tests and content built in code).

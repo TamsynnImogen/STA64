@@ -7,3 +7,4 @@ purpose = "Fraction of metal refunded on decommission when the craft defines no 
 
 [support]
 status = "yes"
+note = "In Fleet Operations 4 and Roots the fraction applies to the owner’s resolved metal cost. A resource disabled by the owner’s race contributes zero to the refund and yard score. Explicit hook amounts are separate."

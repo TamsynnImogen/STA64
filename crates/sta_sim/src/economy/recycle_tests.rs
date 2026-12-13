@@ -288,3 +288,148 @@ fn fo4_transport_order_blocked_by_shields_does_not_block_station_decommission() 
     assert!(!rejected(&w.order(vec![yard], None)));
     assert!(w.sim.recycles.job_of(yard).is_some());
 }
+
+#[test]
+fn fractional_refunds_exclude_disabled_resources_even_with_a_positive_balance() {
+    for profile in [Profile::FleetOps4, Profile::Fo4] {
+        for disabled in [true, false] {
+            for balance in [Fixed::ZERO, Fixed::from_int(47)] {
+                let d = db_profile(profile, |u| {
+                    if u.odf == "fx_cruiser" {
+                        u.repair.recycles_in_place = Some(true);
+                    }
+                });
+                // Restore reconstructs seat rules from the race in the content database.
+                let rule = sta_content::SeatRaceRule {
+                    unused: [false, false, disabled, false],
+                    ..Default::default()
+                };
+                let rules =
+                    sta_content::Rules::default().with_seat_races(vec![("fx".into(), rule)]);
+                let mut w = world(Arc::new(Arc::unwrap_or_clone(d).with_rules(rules)), 200);
+                w.sim
+                    .economy
+                    .set_stock(PlayerId(1), [balance; super::RESOURCES]);
+                let cost = w
+                    .sim
+                    .economy
+                    .scaled_cost(PlayerId(1), &[Fixed::from_int(300); super::RESOURCES]);
+                assert_eq!(
+                    cost[2],
+                    if disabled {
+                        Fixed::ZERO
+                    } else {
+                        Fixed::from_int(300)
+                    }
+                );
+                assert_eq!(w.stock(2), balance);
+                assert!(!rejected(&w.order(vec![w.ship], None)));
+                w.run(40);
+                let mut copy =
+                    Sim::from_snapshot(&w.sim.snapshot(), w.sim.content.clone()).unwrap();
+                for _ in 0..200 {
+                    w.sim.step(&[]);
+                    copy.step(&[]);
+                }
+                assert_eq!(w.sim.digest(), copy.digest());
+                assert!(w.sim.unit(w.ship).is_none());
+                assert!(near(w.stock(0) - balance, 480.0));
+                let delta = w.stock(2) - balance;
+                if disabled {
+                    assert_eq!(delta, Fixed::ZERO, "{profile:?} {balance:?}");
+                } else {
+                    assert!(near(delta, 240.0), "{profile:?} {balance:?}");
+                }
+            }
+        }
+    }
+}
+
+fn recycling_db(disabled: bool, explicit: bool) -> Arc<ContentDb> {
+    let d = db_profile(Profile::Fo4, |u| match u.odf.as_str() {
+        "fx_yard" => u.repair.metal_recycling = Some(Fixed::ZERO),
+        "fx_station" => {
+            u.repair.decommission_facility = Some(true);
+            u.repair.metal_recycling = Some(Fixed::ONE);
+        }
+        "fx_cruiser" if explicit => {
+            u.repair.recycles_in_place = Some(true);
+            u.repair.recycle_amounts =
+                Some([Fixed::ZERO, Fixed::ZERO, Fixed::from_int(17), Fixed::ZERO]);
+        }
+        _ => {}
+    });
+    let rule = sta_content::SeatRaceRule {
+        unused: [false, false, disabled, false],
+        ..Default::default()
+    };
+    let rules = sta_content::Rules::default().with_seat_races(vec![("fx".into(), rule)]);
+    Arc::new(Arc::unwrap_or_clone(d).with_rules(rules))
+}
+
+#[test]
+fn a_higher_metal_fraction_only_outweighs_distance_for_a_seat_that_pays_metal() {
+    for disabled in [false, true] {
+        let d = recycling_db(disabled, false);
+        let mut w = world(d.clone(), 600);
+        let far = w
+            .sim
+            .spawn_def(
+                d.key("fx_station").unwrap(),
+                PlayerId(1),
+                v(0, 1600),
+                (Fixed::ZERO, Fixed::ONE),
+            )
+            .unwrap();
+        assert!(!rejected(&w.order(vec![w.ship], None)));
+        assert_eq!(
+            w.sim.recycles.job_of(w.ship).unwrap().yard,
+            Some(if disabled { w.yard } else { far })
+        );
+    }
+}
+
+#[test]
+fn explicit_recycle_amount_is_independent_of_disabled_cost() {
+    let mut w = world(recycling_db(true, true), 600);
+    let before = w.stock(2);
+    assert!(!rejected(&w.order(vec![w.ship], None)));
+    w.run(240);
+    assert_eq!(w.stock(2) - before, Fixed::from_int(17));
+}
+
+#[test]
+fn restoring_an_earlier_fractional_refund_keeps_its_original_cost_basis() {
+    let d = recycling_db(true, false);
+    let entries = d
+        .digest()
+        .entries()
+        .iter()
+        .filter(|e| e.key != "content:scaled-recycle-cost")
+        .cloned()
+        .collect();
+    let hash = sta_content::ContentDigest::from_entries(entries).hash64();
+    assert_ne!(hash, d.hash());
+    let old = d.with_legacy_feature_rules(hash).unwrap();
+    let mut w = world(Arc::new(old), 600);
+    let before = w.stock(2);
+    let far = w
+        .sim
+        .spawn_def(
+            d.key("fx_station").unwrap(),
+            PlayerId(1),
+            v(0, 1600),
+            (Fixed::ZERO, Fixed::ONE),
+        )
+        .unwrap();
+    assert!(!rejected(&w.order(vec![w.ship], None)));
+    assert_eq!(w.sim.recycles.job_of(w.ship).unwrap().yard, Some(far));
+    w.run(35);
+    let mut resumed = Sim::from_snapshot(&w.sim.snapshot(), Some(d)).unwrap();
+    for _ in 0..1800 {
+        w.sim.step(&[]);
+        resumed.step(&[]);
+    }
+    assert_eq!(w.sim.digest(), resumed.digest());
+    assert_eq!(w.stock(2) - before, Fixed::from_int(300));
+}
