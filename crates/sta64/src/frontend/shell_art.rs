@@ -17,7 +17,16 @@ use crate::viewer::Mounted;
 
 // The Fleet Ops main form and Armada II shell open these stems (static).
 pub(crate) const MAIN_PICTURE: &str = "bitmaps/main/mainbkgr";
+pub(crate) const A2_MAIN_OPTIONS: &str = "bitmaps/main/options";
+pub(crate) const A2_MAIN_EXIT: &str = "bitmaps/main/exit";
+pub(crate) const A2_MAIN_CREDITS: &str = "bitmaps/main/credits";
 pub(crate) const STOCK_A2_SINGLE_PLAYER_PICTURE: &str = "bitmaps/single/singleplay";
+// Stock Armada II SingleDlgProc draws a centre emblem panel and separate lower-row card art (static).
+pub(crate) const A2_SP_CENTER: &str = "bitmaps/single/center";
+pub(crate) const A2_SP_CARD2_LOCKED: &str = "bitmaps/single/klingongray";
+pub(crate) const A2_SP_CARD3_LOCKED: &str = "bitmaps/single/borggray";
+pub(crate) const A2_SP_CARD2_OPEN: &str = "bitmaps/single/klingon.bik";
+pub(crate) const A2_SP_CARD3_OPEN: &str = "bitmaps/single/borg.bik";
 pub(crate) const STOCK_A2_MISSION_LIST_PICTURE: &str = "bitmaps/missionselect/missionselectbg";
 pub(crate) const SETUP_PICTURE: &str = "bitmaps/multisetup/instactionbkg";
 // Armada II's Advanced dialog loads a separate panel over Game Setup (executable, static).
@@ -114,8 +123,7 @@ fn backdrop_stems(screen: Screen, fleet_ops: bool) -> &'static [&'static str] {
     match screen {
         Screen::Main => &[MAIN_PICTURE],
         Screen::SinglePlayer => &[STOCK_A2_SINGLE_PLAYER_PICTURE],
-        Screen::Missions if fleet_ops => &[STOCK_A2_SINGLE_PLAYER_PICTURE, STOCK_A2_MISSION_LIST_PICTURE],
-        Screen::Missions => &[STOCK_A2_MISSION_LIST_PICTURE],
+        Screen::Missions => &[STOCK_A2_SINGLE_PLAYER_PICTURE, STOCK_A2_MISSION_LIST_PICTURE],
         Screen::Setup | Screen::Advanced => &[SETUP_PICTURE],
         Screen::MapSelect => &[MAP_PICKER_PICTURE],
         Screen::MapEditorPicker if fleet_ops => &[FO_MAP_EDITOR_PICTURE, MAP_PICKER_PICTURE],
@@ -163,6 +171,7 @@ pub(crate) struct ShellArtSource(pub Vfs);
 #[derive(Resource, Default)]
 pub(crate) struct ShellArt {
     backdrops: HashMap<&'static str, Option<BackdropImage>>,
+    extras: HashMap<&'static str, Option<Handle<Image>>>,
     dropdowns: HashMap<Col, DropdownSkin>,
     buttons: HashMap<ShellButton, [Option<Handle<Image>>; 4]>,
     slider: Option<[Option<Handle<Image>>; 2]>,
@@ -192,9 +201,21 @@ pub(crate) struct ShellFallbackFrame;
 #[derive(Component)]
 pub(crate) struct AdvancedBackdrop(pub Color);
 
-/// The Fleet Operations Select Mission modal frame, drawn over the Single Player backdrop.
+/// The Select Mission modal frame, drawn over the Single Player backdrop.
 #[derive(Component)]
 pub(crate) struct MissionSelectBackdrop(pub Color);
+
+/// Stock Armada II main-menu bottom-right cluster highlight overlay (`330x210`; static).
+#[derive(Component)]
+pub(crate) struct A2MainClusterOverlay;
+
+/// Which highlight stem to display on [`A2MainClusterOverlay`] when this button is hovered or focused.
+#[derive(Component, Clone, Copy)]
+pub(crate) struct A2ClusterHot(pub &'static str);
+
+/// Stock Armada II Single Player overlay image (`center.bmp` or lower-row campaign art; static).
+#[derive(Component, Clone, Copy)]
+pub(crate) struct A2SingleOverlay(pub &'static str);
 
 /// Tracks the ImageNode supplied by this painter so existing widget images can
 /// keep their own painters and a mount switch can restore the kit fallback.
@@ -274,9 +295,7 @@ fn decode(path: &str, ext: &str, data: &[u8]) -> Option<Rgba> {
 }
 
 fn read(vfs: &Vfs, stem: &str) -> Option<(Rgba, &'static str)> {
-    // The stock Armada II main-menu BMP shares the Fleet Ops PNG stem.
-    let extensions = if stem == MAIN_PICTURE { &["png"][..] } else { &EXTENSIONS };
-    let mut choices: Vec<_> = extensions.iter().filter_map(|&ext| {
+    let mut choices: Vec<_> = EXTENSIONS.iter().filter_map(|&ext| {
         let path = format!("{stem}.{ext}");
         let (layer, source) = vfs.resolve(&path)?;
         Some((layer, source, path, ext))
@@ -342,6 +361,24 @@ fn load_backdrop(vfs: &Vfs, stem: &str, overlay: bool, options_sound: bool, imag
         opacity,
         aspect,
     })
+}
+
+fn load_extra(vfs: &Vfs, stem_or_path: &str, images: &mut Assets<Image>) -> Option<Handle<Image>> {
+    if stem_or_path.ends_with(".bik") {
+        let bytes = vfs.read(stem_or_path)?.ok()?;
+        let mut movie = sta_media::Movie::open_bytes(bytes).ok()?;
+        let frame = movie.next_video_frame().ok()??;
+        let rgba = Rgba {
+            width: frame.width(),
+            height: frame.height(),
+            pixels: frame.to_rgba(),
+            has_alpha: false,
+        };
+        return Some(upload(rgba, images));
+    }
+    let (mut rgba, _) = read(vfs, stem_or_path)?;
+    apply_shell_key(&mut rgba);
+    Some(upload(rgba, images))
 }
 
 fn load_button(vfs: &Vfs, directory: &str, stem: &str, images: &mut Assets<Image>) -> Option<Handle<Image>> {
@@ -502,13 +539,23 @@ pub(crate) fn load_art(
     if screen == Screen::Advanced {
         art.backdrops.entry(ADVANCED_PICTURE).or_insert_with(|| backdrop(ADVANCED_PICTURE, false));
     }
-    if screen == Screen::Missions && overlay_mount {
+    if screen == Screen::Missions {
         art.backdrops.entry(STOCK_A2_MISSION_LIST_PICTURE).or_insert_with(|| backdrop(STOCK_A2_MISSION_LIST_PICTURE, false));
     }
     art.sound_page = screen == Screen::SettingsPage(OptionsPage::Sound)
         && data.content.profile() == sta_content::Profile::Sta2Classic;
     if art.sound_page {
         art.sound_backdrop.get_or_insert_with(|| backdrop(CONNECTION_PICTURE, true));
+    }
+    if screen == Screen::Main && !overlay_mount {
+        for stem in [A2_MAIN_OPTIONS, A2_MAIN_EXIT, A2_MAIN_CREDITS] {
+            art.extras.entry(stem).or_insert_with(|| load_extra(&mounted.0, stem, &mut images));
+        }
+    }
+    if screen == Screen::SinglePlayer && !overlay_mount {
+        for stem in [A2_SP_CENTER, A2_SP_CARD2_LOCKED, A2_SP_CARD3_LOCKED, A2_SP_CARD2_OPEN, A2_SP_CARD3_OPEN] {
+            art.extras.entry(stem).or_insert_with(|| load_extra(&mounted.0, stem, &mut images));
+        }
     }
     if screen == Screen::Setup {
         for col in [Col::Control, Col::Race, Col::Team] {
@@ -722,6 +769,51 @@ pub(crate) fn sync_mission_backdrop(
     }
 }
 
+pub(crate) fn sync_a2_main_cluster(
+    mut commands: Commands,
+    art: Res<ShellArt>,
+    focus: Res<crate::ui::theme::KitFocus>,
+    hot_buttons: Query<(Entity, &WidgetState, &A2ClusterHot)>,
+    mut overlays: Query<(Entity, &mut Visibility, Option<&mut ImageNode>), With<A2MainClusterOverlay>>,
+) {
+    let active_stem = hot_buttons.iter().find_map(|(entity, state, hot)| {
+        let active = matches!(state, WidgetState::Hovered | WidgetState::Pressed) || focus.0 == Some(entity);
+        active.then_some(hot.0)
+    });
+    let image = active_stem.and_then(|stem| art.extras.get(stem).and_then(Option::as_ref));
+    for (entity, mut vis, current) in &mut overlays {
+        if let Some(handle) = image {
+            vis.set_if_neq(Visibility::Inherited);
+            match current {
+                Some(mut node) if node.image != *handle => node.image = handle.clone(),
+                None => {
+                    commands.entity(entity).insert(backdrop_node(handle));
+                }
+                _ => {}
+            }
+        } else {
+            vis.set_if_neq(Visibility::Hidden);
+        }
+    }
+}
+
+pub(crate) fn sync_a2_single_overlays(
+    mut commands: Commands,
+    art: Res<ShellArt>,
+    mut overlays: Query<(Entity, &A2SingleOverlay, Option<&mut ImageNode>)>,
+) {
+    for (entity, A2SingleOverlay(stem), current) in &mut overlays {
+        let Some(handle) = art.extras.get(stem).and_then(Option::as_ref) else { continue };
+        match current {
+            Some(mut node) if node.image != *handle => node.image = handle.clone(),
+            None => {
+                commands.entity(entity).insert(backdrop_node(handle));
+            }
+            _ => {}
+        }
+    }
+}
+
 fn native_panel(screen: Screen) -> bool {
     matches!(screen, Screen::Setup | Screen::Advanced | Screen::MapSelect | Screen::Settings | Screen::SettingsPage(_))
 }
@@ -756,7 +848,11 @@ type ButtonPaint = (
     Option<&'static mut ImageNode>, &'static mut BackgroundColor, Has<ShellButtonImage>,
 );
 
-type ShellButtons = (Or<(With<UiButton>, With<ShellButton>)>, Without<GuiButton>);
+type ShellButtons = (
+    Or<(With<UiButton>, With<ShellButton>)>,
+    Without<GuiButton>,
+    Without<crate::frontend::screens::stock::PictureCard>,
+);
 
 /// Paint the existing native button entities, leaving labels and input states
 /// with the widget kit. Only buttons owned by a frontend screen take shell art.

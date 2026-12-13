@@ -862,7 +862,7 @@ fn backdrops(app: &mut App) -> Vec<(Screen, [u8; 3])> {
 fn campaign_select_and_the_mission_list_draw_the_shell_picture_under_a_stock_profile_and_the_widget_theme_under_the_other_and_the_briefing_never() {
     let dir = authored_mount("shell-art", true);
     for (name, w, h) in [("4:3", 1600, 1200), ("16:9", 1920, 1080), ("21:9", 3440, 1440)] {
-        for (screen, want) in [(Screen::SinglePlayer, SINGLE_RGB), (Screen::Missions, LIST_RGB)] {
+        for (screen, want) in [(Screen::SinglePlayer, SINGLE_RGB), (Screen::Missions, SINGLE_RGB)] {
             let mut cs = fixture(true, None);
             cs.campaign = Some("federation".into());
             let mut app = art_app(&dir, false, cs, (w, h));
@@ -878,16 +878,21 @@ fn campaign_select_and_the_mission_list_draw_the_shell_picture_under_a_stock_pro
             assert!(app.world().get::<ShellBackdrop>(first).is_some(), "{name} {screen:?}: under every control of the box ({b:?})");
             let node = app.world().get::<Node>(first).unwrap();
             let alpha = app.world().get::<ImageNode>(first).unwrap().color.alpha();
+            // Both SinglePlayer and Missions draw the full-screen 4:3 Single Player backdrop
+            // opaque behind the screen; Missions layers its opaque modal frame above it.
+            assert_eq!(alpha, 1.0, "{name} {screen:?}");
+            let b = app.world().get::<Node>(b).unwrap();
+            let (Val::Px(bw), Val::Px(bh)) = (b.width, b.height) else { panic!("box size") };
+            let (Val::Percent(pw), Val::Percent(ph)) = (node.width, node.height) else { panic!("fitted size") };
+            let _ = (bw, bh, pw, ph);
             if screen == Screen::Missions {
-                // A list window over the screen: a region of the box, blended as authored.
-                assert_eq!((node.width, node.height), (Val::Percent(47.0), Val::Percent(92.0)), "{name} {screen:?}");
-                assert!(alpha < 1.0);
+                let mut mq = app.world_mut().query_filtered::<&ImageNode, With<crate::frontend::shell_art::MissionSelectBackdrop>>();
+                let modal_img = mq.single(app.world()).expect("opaque MissionSelectBackdrop");
+                let px: [u8; 3] = app.world().resource::<Assets<Image>>().get(&modal_img.image).unwrap().data.as_ref().unwrap()[..3].try_into().unwrap();
+                assert_eq!(px, LIST_RGB, "{name} {screen:?}: modal panel carries MissionSelectBG");
+                assert_eq!(modal_img.color.alpha(), 1.0, "{name} {screen:?}: modal panel is opaque");
             } else {
-                // A backdrop: opaque, at its own 4:3 aspect inside the box, centred, black bars behind.
-                assert_eq!(alpha, 1.0, "{name} {screen:?}");
-                let b = app.world().get::<Node>(b).unwrap();
-                let (Val::Px(bw), Val::Px(bh)) = (b.width, b.height) else { panic!("box size") };
-                let (Val::Percent(w), Val::Percent(h)) = (node.width, node.height) else { panic!("fitted size") };
+                let (w, h) = (pw, ph);
                 assert!((w * bw / (h * bh) - 4.0 / 3.0).abs() < 0.01, "{name} {screen:?}: {w}% x {h}% of {bw}x{bh}");
                 assert!(w <= 100.0 && h <= 100.0 && (w - 100.0).abs() < 0.01 || (h - 100.0).abs() < 0.01, "{name} {screen:?}: touches two sides");
                 let bars = app.world_mut().query_filtered::<&BackgroundColor, With<crate::frontend::shell_art::ShellBackdropBars>>().iter(app.world()).map(|c| c.0).collect::<Vec<_>>();
@@ -1138,7 +1143,7 @@ fn the_shell_pictures_are_drawn_under_the_read_profile_and_as_an_interim_the_mod
     assert!(!crate::frontend::shell_art::drawn_under(None));
     for (tag, profile, drawn) in [("shell-gate-a2", "armada2", true), ("shell-gate-fo", "fleetops", true), ("shell-gate-a1", "armada1", false)] {
         let dir = authored_mount_for(tag, true, profile);
-        for (screen, want) in [(Screen::SinglePlayer, SINGLE_RGB), (Screen::Missions, if profile == "fleetops" { SINGLE_RGB } else { LIST_RGB })] {
+        for (screen, want) in [(Screen::SinglePlayer, SINGLE_RGB), (Screen::Missions, SINGLE_RGB)] {
             let mut cs = fixture(true, None);
             cs.campaign = Some("federation".into());
             let mut app = art_app(&dir, false, cs, (1920, 1080));
@@ -1168,7 +1173,7 @@ fn a_mount_without_the_pictures_keeps_the_widget_theme_and_a_screen_change_swaps
     go(&mut app, Screen::SinglePlayer);
     assert_eq!(backdrops(&mut app), vec![(Screen::SinglePlayer, SINGLE_RGB)]);
     go(&mut app, Screen::Missions);
-    assert_eq!(backdrops(&mut app), vec![(Screen::Missions, LIST_RGB)], "one picture, the new screen's");
+    assert_eq!(backdrops(&mut app), vec![(Screen::Missions, SINGLE_RGB)], "one picture, the new screen's");
     go(&mut app, Screen::Main);
     assert!(backdrops(&mut app).is_empty());
     std::fs::remove_dir_all(dir).unwrap();
@@ -1200,7 +1205,9 @@ fn the_conversion_line_and_buttons_stay_visible_and_usable_on_the_picture() {
             let w = app.world();
             w.get_resource::<crate::frontend::screens::ScreensConfig>().is_some_and(|c| stock_modal(w.get_resource::<crate::ui::profile::UiProfile>(), c.layout))
         };
-        let want = layout::slot_region(modal, CSlot::ListConvert).px(b);
+        let want_box = if modal { crate::frontend::screens::stock::layout::art_box(b) } else { b };
+        let want_reg = if modal { layout::fo_modal_region(CSlot::ListConvert).unwrap() } else { layout::slot_region(false, CSlot::ListConvert) };
+        let want = want_reg.px(want_box);
         assert!((r.min - want.min).length() < 0.01 && (r.max - want.max).length() < 0.01);
         press(&mut app, CampaignAct::Convert(ConvertMode::Prepare));
         assert_eq!(app.world().resource::<Asked>().convert, vec![RequestConversion { mode: ConvertMode::Prepare }]);
