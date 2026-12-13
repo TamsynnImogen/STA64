@@ -198,6 +198,7 @@ impl Plugin for PlanetPlugin {
             .add_systems(
                 Update,
                 (update_cities, tint_atmospheres)
+                    .chain()
                     .run_if(resource_exists::<crate::sim_link::SimLink>)
                     .run_if(resource_exists::<crate::viewer::Mounted>)
                     .run_if(resource_exists::<crate::clock::AnimClock>),
@@ -248,24 +249,25 @@ pub struct GroundTurn {
     pub key: u64,
 }
 
-/// The cloud shell of a planet whose ground turns: under the Stock look it turns against the ground at a factor of
-/// the ground's angle (`relativeAtmosphereSpeed`, spread per planet), see `planet_rules::cloud_yaw`. The Refit look
-/// keeps its own cloud drift, so the shell stands still relative to the ground there.
+/// The cloud shell of a planet whose ground turns: under the Stock look it turns on relative to the ground, in the
+/// ground's sense, by a factor of the ground's angle (`relativeAtmosphereSpeed`, spread per planet), see
+/// `planet_rules::cloud_yaw`. The Refit look keeps its own cloud drift, so the shell stands still relative to the
+/// ground there.
 #[derive(Component, Debug, Clone, Copy, PartialEq)]
 pub struct CloudSpin {
     pub factor: f32,
     pub ground_rate: f32,
 }
 
-/// The cloud shell's texture coordinates as the mesh was built and each vertex's outward direction, which the Stock
-/// look's turbulence offsets each frame.
+/// The cloud shell's texture coordinates as the mesh was built and each vertex's polar angle and longitude, which the
+/// Stock look's turbulence offsets each frame.
 #[derive(Component)]
 pub(crate) struct CloudWobble {
     base: Vec<[f32; 2]>,
-    dirs: Vec<[f32; 3]>,
+    angles: Vec<(f32, f32)>,
     mesh: Handle<Mesh>,
-    /// The game time the mesh shows.
-    shown: Option<f32>,
+    /// The game time the mesh shows (none: the coordinates it was built with).
+    shown: Option<f64>,
 }
 
 /// Spawn a planet body of bounding radius `radius` under `parent`. Returns the texture names that were not found.
@@ -365,7 +367,8 @@ pub fn spawn(
             && let Some(VertexAttributeValues::Float32x2(base)) = mesh.attribute(Mesh::ATTRIBUTE_UV_0).cloned()
             && let Some(VertexAttributeValues::Float32x3(dirs)) = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).cloned()
         {
-            commands.entity(shell).insert(CloudWobble { base, dirs, mesh: shell_mesh, shown: None });
+            let angles = dirs.iter().map(|&d| planet_rules::sphere_angles(d)).collect();
+            commands.entity(shell).insert(CloudWobble { base, angles, mesh: shell_mesh, shown: None });
         }
         // The air past the limb: the shell pushed out to the top of the air, added.
         if !ground.is_empty() && HALO > 0.0 {
@@ -575,7 +578,7 @@ fn update(
     }
 }
 
-/// Stock look: each cloud shell turns against its ground by the factor of the ground's angle
+/// Stock look: each cloud shell turns on relative to its ground by the factor of the ground's angle
 /// (`planet_rules::cloud_yaw`), on game time as the ground does. The Refit look keeps its own drift.
 fn turn_clouds(
     clock: Res<crate::clock::AnimClock>,
@@ -587,9 +590,8 @@ fn turn_clouds(
     let stock = stock_scenery(profile.as_deref(), effects.as_deref());
     let now = crate::render::spin::game_now(&clock, link.as_deref());
     for (spin, mut tf) in &mut shells {
-        // The shell is a child of the turning planet, so its own turn is the planet's angle subtracted from the yaw.
-        let ground = ((spin.ground_rate as f64 * now) % std::f64::consts::TAU) as f32;
-        let want = if stock { Quat::from_rotation_y(planet_rules::cloud_yaw(spin.factor, ground) - ground) } else { Quat::IDENTITY };
+        // The shell is a child of the turning planet, so its own rotation is the yaw relative to the ground.
+        let want = if stock { Quat::from_rotation_y(planet_rules::cloud_yaw(spin.factor, spin.ground_rate as f64 * now)) } else { Quat::IDENTITY };
         if tf.rotation != want {
             tf.rotation = want;
         }
@@ -606,9 +608,17 @@ fn wobble_clouds(
     mut shells: Query<(&mut CloudWobble, &ViewVisibility), Without<crate::render::spin::SpinPaused>>,
 ) {
     if !stock_scenery(profile.as_deref(), effects.as_deref()) {
+        // Another look took over: put back the coordinates the mesh was built with, once.
+        for (mut w, _) in &mut shells {
+            if w.shown.take().is_some()
+                && let Some(mut mesh) = meshes.get_mut(&w.mesh)
+            {
+                mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, w.base.clone());
+            }
+        }
         return;
     }
-    let now = crate::render::spin::game_now(&clock, link.as_deref()) as f32;
+    let now = crate::render::spin::game_now(&clock, link.as_deref());
     for (mut w, seen) in &mut shells {
         if !seen.get() || w.shown == Some(now) {
             continue;
@@ -616,9 +626,9 @@ fn wobble_clouds(
         let uv: Vec<[f32; 2]> = w
             .base
             .iter()
-            .zip(&w.dirs)
-            .map(|(&[u, v], &dir)| {
-                let [du, dv] = planet_rules::wobble(dir, now);
+            .zip(&w.angles)
+            .map(|(&[u, v], &(polar, lon))| {
+                let [du, dv] = planet_rules::wobble(polar, lon, now);
                 [u + du, v + dv]
             })
             .collect();
@@ -629,22 +639,24 @@ fn wobble_clouds(
     }
 }
 
-/// Stock look: the owner's race tints the cloud shell by the planet's population share of its class's cap
-/// (`planet_rules::blend_tint`); the rest of the time, and under the Refit look, no tint.
+/// Stock look: the drawn race tints the cloud shell by the drawn population's share of the class's cap
+/// (`planet_rules::blend_tint`), the race and population the cities are drawn at ([`Drawn`]; the engine reads the
+/// same two values for both, read from the executable, static). No drawn race (a planet never owned) and the Refit
+/// look: no tint. A planet without ground has no cities to ease the values: it takes the sim's at once (interim).
 fn tint_atmospheres(
     link: Res<crate::sim_link::SimLink>,
     races: Res<CityRaces>,
     profile: Option<Res<RenderProfile>>,
     effects: Option<Res<ProfileEffects>>,
-    planets: Query<(&PlanetBody, &PlanetColony)>,
+    planets: Query<(&PlanetBody, &PlanetColony, Option<&PlanetCities>)>,
     mut materials: ResMut<Assets<PlanetMaterial>>,
 ) {
     let stock = stock_scenery(profile.as_deref(), effects.as_deref());
     let view = link.curr().clone();
-    for (body, colony) in &planets {
+    for (body, colony, cities) in &planets {
         let Some(shell) = &body.shell else { continue };
         let shift = if stock {
-            colony_state(&view, colony.0)
+            atmosphere_state(cities, &view, colony.0)
                 .and_then(|(race, pop)| {
                     let tint = races.tint(&race?)?;
                     let cap = view.colonies.iter().find(|c| c.id == colony.0).map_or(0.0, |c| c.max_population.to_f32());
@@ -659,6 +671,16 @@ fn tint_atmospheres(
         {
             m.params.tint_shift = shift;
         }
+    }
+}
+
+/// The race and population a planet's clouds are tinted by: those its cities are drawn at, once seen; a planet
+/// without cities (no ground) takes the view's own.
+fn atmosphere_state(cities: Option<&PlanetCities>, view: &sta_sim::WorldView, id: sta_sim::EntityId) -> Option<(Option<String>, f32)> {
+    match cities {
+        Some(c) if c.seen => Some((c.drawn.race.clone(), c.drawn.pop)),
+        Some(_) => None,
+        None => colony_state(view, id),
     }
 }
 
@@ -1390,6 +1412,23 @@ mod tests {
 
     /// The selection logic: an owned, populated planet gives its owner's race and population; an uncolonized one has
     /// population 0; a neutral one no race; a planet the view does not hold nothing.
+    /// The clouds are tinted by the race and population the cities are drawn at, not the sim's: a planet just taken
+    /// by another race still shows the old race fading out.
+    #[test]
+    fn the_tint_follows_the_drawn_race_and_population() {
+        use sta_sim::{EntityId, PlayerId};
+        let v = view_with(PlayerId(1), Some(1000), Some("fx"));
+        let cities = |seen| super::PlanetCities {
+            layers: Vec::new(),
+            drawn: super::Drawn { race: Some("old".into()), pop: 300.0 },
+            seen,
+            painted: None,
+        };
+        assert_eq!(super::atmosphere_state(Some(&cities(true)), &v, EntityId(5)), Some((Some("old".into()), 300.0)));
+        assert_eq!(super::atmosphere_state(Some(&cities(false)), &v, EntityId(5)), None);
+        assert_eq!(super::atmosphere_state(None, &v, EntityId(5)), Some((Some("fx".into()), 1000.0)));
+    }
+
     #[test]
     fn colony_state_reads_owner_race_and_population() {
         use sta_sim::{EntityId, PlayerId};
@@ -1721,10 +1760,11 @@ mod tests {
         assert!((super::sim_dt(&mut last, 35) - 1.0).abs() < 1e-6);
     }
 
-    /// The Stock look turns the cloud shell against its ground: the planet's own yaw plus the shell's local yaw is
-    /// minus the factor times the ground's angle. The Refit look leaves the shell on the ground.
+    /// The Stock look turns the cloud shell on relative to its ground: the shell's local yaw (relative to the turning
+    /// planet) is the factor times the ground's angle, in the ground's sense. The Refit look leaves the shell on the
+    /// ground.
     #[test]
-    fn stock_clouds_turn_against_the_ground_and_refit_keeps_its_own() {
+    fn stock_clouds_run_ahead_of_the_ground_and_refit_keeps_its_own() {
         use super::*;
         for (profile, stock) in [(RenderProfile::Stock, true), (RenderProfile::Refit, false)] {
             let mut app = App::new();
@@ -1746,7 +1786,7 @@ mod tests {
             // Two seconds of a ground at 0.4 rad/s: 0.8 rad.
             let (axis, angle) = app.world().get::<Transform>(shell).unwrap().rotation.to_axis_angle();
             let signed = if axis.y < 0.0 { -angle } else { angle };
-            let want = if stock { -1.5 * 0.8 } else { 0.0 };
+            let want = if stock { 0.5 * 0.8 } else { 0.0 };
             assert!((signed - want).abs() < 1e-3, "{profile:?}: {signed} vs {want}");
         }
     }

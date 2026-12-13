@@ -7,10 +7,12 @@
 //! - `groundDistance` (`g`, the body's radius `R`): above zero, a cloud shell at `R` and the ground hemispheres
 //!   `g` below it; from -1 up to zero, no shell and the ground at `R - g`; below -1, the shell alone at `R`.
 //! - `groundTextureName` absent: the engine's own default ground ([`DEFAULT_GROUND_TEXTURE`]).
-//! - `relativeAtmosphereSpeed`: the clouds turn against the ground at that factor (spread per planet) times the
-//!   ground's own angle ([`cloud_factor`], [`cloud_yaw`]).
-//! - `turbulence`: only whether it is above zero matters; then the shell's texture coordinates wobble ([`wobble`]).
-//! - `atmosphereTint` (a race key): the race's tint blended in by the planet's population share ([`blend_tint`]).
+//! - `relativeAtmosphereSpeed`: relative to the ground, the clouds turn on in the ground's own sense by that factor
+//!   (spread per planet) times the ground's angle ([`cloud_factor`], [`cloud_yaw`]).
+//! - `turbulence`: only whether it is above zero matters; then the shell's texture coordinates wobble with the
+//!   vertex's polar angle and longitude and the planet's game time, away from the polar caps ([`wobble`]).
+//! - `atmosphereTint` (a race key): the drawn race's tint blended in by the drawn population's share of the class's
+//!   cap, the same drawn race and population the cities show ([`blend_tint`]).
 
 use bevy::prelude::*;
 use std::f32::consts::PI;
@@ -28,13 +30,15 @@ const DEFAULT_ATMOSPHERE_SPEED: f32 = 0.55;
 const ATMOSPHERE_SPEED_SPREAD: f32 = 0.4;
 /// `turbulence` when the key is absent: on (read from the executable, static).
 const DEFAULT_TURBULENCE: f32 = 1.0;
-/// Largest texture-coordinate offset of the wobble (read from the executable, static).
-pub const WOBBLE_AMPLITUDE: f32 = 0.02;
-/// The wobble's frequencies per axis pair and its time rates (read from the executable, static; how they combine
-/// per vertex is STA64's reading, interim).
-const WOBBLE_U: [f32; 2] = [1.5, 2.5];
-const WOBBLE_V: [f32; 2] = [3.25, 3.75];
-const WOBBLE_RATE: [f32; 2] = [0.6, 1.0];
+/// Largest texture-coordinate offset of the wobble, per coordinate (read from the executable, static).
+pub const WOBBLE_AMPLITUDE: f32 = 0.01;
+/// The wobble's multipliers of the polar angle, the longitude and the game time, for the u offset and the v offset
+/// (read from the executable, static). The longitude's are whole numbers, so the offset closes round the planet.
+const WOBBLE_U: [f32; 3] = [3.0, 7.0, 1.0];
+const WOBBLE_V: [f32; 3] = [1.5, 5.0, 0.6];
+/// The wobble leaves the polar caps alone: vertices nearer a pole than this polar angle (the band where the texture
+/// pinches toward the pole) keep their coordinates (read from the executable, static).
+const WOBBLE_CAP: f32 = PI * 0.25;
 
 /// What a planet class's ODF says of its body, defaults filled in.
 #[derive(Debug, Clone, PartialEq)]
@@ -98,10 +102,11 @@ pub fn cloud_factor(relative_atmosphere_speed: f32, r: f32) -> f32 {
     (1.0 + ATMOSPHERE_SPEED_SPREAD * r.clamp(-1.0, 1.0)) * relative_atmosphere_speed
 }
 
-/// The clouds' yaw about the planet's vertical axis, for a ground that has turned by `ground_angle`: against it, at
-/// `factor` times its angle. Only a body with ground has it.
-pub fn cloud_yaw(factor: f32, ground_angle: f32) -> f32 {
-    -factor * ground_angle
+/// The clouds' yaw about the planet's vertical axis relative to the ground, once the ground has turned by
+/// `ground_angle` (signed, in the ground's own sense): `factor` times that angle, in the same sense, so the clouds
+/// run ahead of the ground. Only a body with ground has it.
+pub fn cloud_yaw(factor: f32, ground_angle: f64) -> f32 {
+    ((factor as f64 * ground_angle) % std::f64::consts::TAU) as f32
 }
 
 /// Whether the shell's coordinates wobble: `turbulence` above zero, whatever its size.
@@ -109,14 +114,27 @@ pub fn wobble_on(turbulence: f32) -> bool {
     turbulence > 0.0
 }
 
-/// The offset added to the texture coordinates of a shell vertex whose outward unit direction is `dir`, at game time
-/// `seconds`. A function of the direction, so the quadrants' seams stay closed.
-pub fn wobble(dir: [f32; 3], seconds: f32) -> [f32; 2] {
+/// The offset added to the texture coordinates of a shell vertex at polar angle `polar` (from the planet's up pole,
+/// 0 to pi) and longitude `longitude` (radians, as `space::sphere` lays the quarters out), at game time `seconds`:
+/// each coordinate moves by the amplitude times the sine of its own mix of the two angles and the time. Nothing
+/// inside the polar caps.
+pub fn wobble(polar: f32, longitude: f32, seconds: f64) -> [f32; 2] {
+    // The cap's edge itself wobbles; allow for the rounding of a vertex placed on it.
+    if !(WOBBLE_CAP - 1e-4..=PI - WOBBLE_CAP + 1e-4).contains(&polar) {
+        return [0.0, 0.0];
+    }
+    let term = |k: [f32; 3]| {
+        let time = ((k[2] as f64 * seconds) % std::f64::consts::TAU) as f32;
+        WOBBLE_AMPLITUDE * (k[0] * polar + k[1] * longitude + time).sin()
+    };
+    [term(WOBBLE_U), term(WOBBLE_V)]
+}
+
+/// The polar angle and longitude of a `space::sphere` vertex from its outward unit direction in Bevy's frame (which
+/// mirrors the engine's z).
+pub fn sphere_angles(dir: [f32; 3]) -> (f32, f32) {
     let [x, y, z] = dir;
-    [
-        WOBBLE_AMPLITUDE * (PI * (WOBBLE_U[0] * x + WOBBLE_U[1] * y) + WOBBLE_RATE[0] * seconds).sin(),
-        WOBBLE_AMPLITUDE * (PI * (WOBBLE_V[0] * z + WOBBLE_V[1] * x) + WOBBLE_RATE[1] * seconds).sin(),
-    ]
+    (y.clamp(-1.0, 1.0).acos(), (-z).atan2(x).rem_euclid(2.0 * PI))
 }
 
 /// The race's tint blended in by the planet's population share (`population` over the class's cap): white for an
@@ -172,13 +190,17 @@ mod tests {
     }
 
     #[test]
-    fn the_clouds_turn_against_the_ground_at_the_factor() {
+    fn the_clouds_run_ahead_of_the_ground_at_the_factor() {
         assert!((cloud_factor(0.5, 0.0) - 0.5).abs() < 1e-6);
         assert!((cloud_factor(0.5, 1.0) - 0.7).abs() < 1e-6, "the draw spreads the factor");
         assert!((cloud_factor(0.5, -3.0) - 0.3).abs() < 1e-6, "the draw is clamped");
-        assert!((cloud_yaw(0.5, 2.0) + 1.0).abs() < 1e-6);
-        assert!((cloud_yaw(0.5, -2.0) - 1.0).abs() < 1e-6);
+        assert!((cloud_yaw(0.5, 2.0) - 1.0).abs() < 1e-6, "same sense as the ground");
+        assert!((cloud_yaw(0.5, -2.0) + 1.0).abs() < 1e-6, "a reversed ground takes its clouds round the other way");
         assert_eq!(cloud_yaw(0.0, 5.0).abs(), 0.0);
+        // No jump when the ground's angle passes a full turn: the factor scales the whole angle, not its remainder.
+        let tau = std::f64::consts::TAU;
+        let (before, after) = (cloud_yaw(0.25, tau - 1e-3), cloud_yaw(0.25, tau + 1e-3));
+        assert!((after - before - 0.5e-3).abs() < 1e-4, "{before} -> {after}");
     }
 
     #[test]
@@ -189,13 +211,42 @@ mod tests {
 
     #[test]
     fn the_wobble_moves_with_time_and_stays_within_its_amplitude() {
-        let dir = [0.6, 0.0, 0.8];
-        assert_ne!(wobble(dir, 0.0), wobble(dir, 2.0));
+        let (polar, lon) = (PI * 0.5, 1.0);
+        assert_ne!(wobble(polar, lon, 0.0), wobble(polar, lon, 2.0));
         for s in 0..50 {
-            let o = wobble([s as f32 / 50.0, 0.3, -0.5], s as f32 * 0.37);
+            let o = wobble(PI * 0.3 + s as f32 * 0.01, s as f32 * 0.13, s as f64 * 0.37);
             assert!(o.iter().all(|c| c.abs() <= WOBBLE_AMPLITUDE + 1e-6));
         }
-        assert_eq!(wobble(dir, 1.5), wobble(dir, 1.5), "the same place at the same time moves the same");
+        assert_eq!(wobble(polar, lon, 1.5), wobble(polar, lon, 1.5), "the same place at the same time moves the same");
+    }
+
+    /// Invented angles and time: each coordinate is the amplitude times the sine of its own mix of polar angle,
+    /// longitude and time.
+    #[test]
+    fn the_wobble_mixes_polar_angle_longitude_and_time_per_coordinate() {
+        let (polar, lon, t) = (1.2_f32, 0.4_f32, 3.0_f64);
+        let [du, dv] = wobble(polar, lon, t);
+        let want_u = WOBBLE_AMPLITUDE * (WOBBLE_U[0] * polar + WOBBLE_U[1] * lon + WOBBLE_U[2] * t as f32).sin();
+        let want_v = WOBBLE_AMPLITUDE * (WOBBLE_V[0] * polar + WOBBLE_V[1] * lon + WOBBLE_V[2] * t as f32).sin();
+        assert!((du - want_u).abs() < 1e-6 && (dv - want_v).abs() < 1e-6, "{du} {dv} vs {want_u} {want_v}");
+    }
+
+    #[test]
+    fn the_wobble_leaves_the_polar_caps_and_closes_round_the_planet() {
+        assert_eq!(wobble(0.3, 1.0, 2.0), [0.0, 0.0]);
+        assert_eq!(wobble(PI - 0.3, 1.0, 2.0), [0.0, 0.0]);
+        assert_ne!(wobble(WOBBLE_CAP, 1.0, 2.0), [0.0, 0.0], "the cap's edge wobbles");
+        let (a, b) = (wobble(1.3, 0.0, 4.0), wobble(1.3, 2.0 * PI, 4.0));
+        assert!(a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5), "the seam stays closed: {a:?} {b:?}");
+    }
+
+    #[test]
+    fn sphere_angles_undo_the_sphere_layout() {
+        for (polar, lon) in [(0.7_f32, 0.2_f32), (1.6, 2.5), (2.4, 5.0)] {
+            let dir = [lon.cos() * polar.sin(), polar.cos(), -(lon.sin() * polar.sin())];
+            let (p, l) = sphere_angles(dir);
+            assert!((p - polar).abs() < 1e-5 && (l - lon).abs() < 1e-5, "{polar} {lon} -> {p} {l}");
+        }
     }
 
     #[test]
