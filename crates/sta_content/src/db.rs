@@ -2724,6 +2724,39 @@ mod tests {
     use super::*;
     use crate::def::WeaponKind;
 
+    #[test]
+    fn legacy_mining_and_refund_rules_restore_independently() {
+        let mut beam = WeaponDef::new("collector", "minebm", WeaponKind::Beam);
+        beam.look.sprite_duration = Some(0.0);
+        let race = crate::SeatRaceRule {
+            unused: [false, false, true, false],
+            ..Default::default()
+        };
+        let db = ContentDb::builder()
+            .profile(Profile::Fo4)
+            .weapon(beam.clone())
+            .build()
+            .unwrap()
+            .with_rules(crate::Rules::default().with_seat_races(vec![("synthetic".into(), race)]));
+        assert!(db.direct_mining_credit(&beam));
+        assert!(db.scaled_recycle_cost());
+        for (credit, scaled) in [(false, true), (true, false), (false, false)] {
+            let entries = db
+                .digest()
+                .entries()
+                .iter()
+                .filter(|e| credit || !e.key.starts_with(DIRECT_MINING))
+                .filter(|e| scaled || e.key != RECYCLE_COST)
+                .cloned()
+                .collect();
+            let hash = ContentDigest::from_entries(entries).hash64();
+            let restored = db.with_legacy_feature_rules(hash).unwrap();
+            assert_eq!(restored.hash(), hash);
+            assert_eq!(restored.direct_mining_credit(&beam), credit);
+            assert_eq!(restored.scaled_recycle_cost(), scaled);
+        }
+    }
+
     /// Written out from the text the previous code (a read of `raw` in `unit_text`) produced.
     const EXPECTED_YARD_TEXT: &str = "class=\"shipyard\";race=\"\";starbase=0;planet_role=-;planet_crew_gain=0;planet_crew_modifier=-;planet_colonizable=0;planet_civilian_population_modifier=0;movement=[0,1,0,1,0,0,0,50,150,20,0,70];hull=100;shields=0;shield_rate=0;initial_hull=100;initial_shields=0;crew=0;crew_capacity=0;sensor=0;hardpoints=[];cost=[];build_ticks=0;officers=0;queue_limit=5;builds=[];flagged_slots=-;launch=-;special_energy=0;special_energy_rate=0;miner=0;max_dilithium=0;mining_rate=0;transfer_rate=0;resource=-;nebula_pathing=-;avoid_me=0;hidden=0;invalid_as_target=0;life=-;crew_gain=0;features=[];confinement=-;push_build_items=[\"alpha\",\"beta\",\"alpha\"]";
 
