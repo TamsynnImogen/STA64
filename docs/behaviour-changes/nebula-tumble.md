@@ -1,4 +1,4 @@
-# PR #0: Nebulae tumble and pulse as in each game
+# PR #1892: Nebulae tumble and pulse as in each game
 
 Evidence grade: read from the executable, static (stock Armada II; Fleet Operations 3.x and 4 run the same routine; Roots turns the weights off; Armada I has the same keys and defaults, its routine was read by shape only). Not measured on the bench.
 
