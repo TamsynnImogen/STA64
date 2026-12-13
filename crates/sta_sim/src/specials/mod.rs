@@ -134,6 +134,11 @@ pub struct CloakDef {
     /// Ticks after a decloak before the Fleet Operations cloak engages again: the weapon's
     /// `shotDelay` (read from the hook DLLs, static). 0 for the stock devices.
     pub recloak: Tick,
+    /// The recloak wait is scaled by the unit's crew reload factor, as a shot's reload is
+    /// (`crew_weapon_delay` and the device's `crewAffectsWeaponDelay`): the hook restarts the
+    /// device's shot timer through the engine's own reset (read from the hook DLLs and the
+    /// executable, static).
+    pub recloak_crew: bool,
 }
 
 /// The unit's specials in hardpoint order.
@@ -222,6 +227,7 @@ pub fn cloak_def(db: &ContentDb, u: &UnitDef) -> Option<CloakDef> {
         stock_class: matches!(w.class.0.as_str(), "cloakingdevice" | "phasecloakdevice"),
         fleet: w.fleet_cloak.is_some(),
         recloak: if w.fleet_cloak.is_some() { w.refire } else { 0 },
+        recloak_crew: db.weapon_features(w).crew_weapon_delay && w.base.crew_affects_weapon_delay != Some(false),
     })
 }
 
@@ -251,16 +257,26 @@ pub struct Specials {
     /// State changes of a cloak not yet said as [`SimEvent::CloakStarted`]; flushed by the step
     /// that follows (never carried over a tick boundary, so neither hashed nor saved).
     started: Vec<(EntityId, bool, CloakDef)>,
+    /// The crew reload factor of each slowed unit, ascending id (`Sim::crew_weapon_delays`). Set by
+    /// the sim at the start of each tick; not state of its own (neither hashed nor saved).
+    crew_delay: Vec<(EntityId, Fixed)>,
     pub(crate) a1: a1::State,
     pub(crate) a2: a2::State,
 }
+
+/// The Fleet Operations cloak's pending requests and recloak timers (snapshot format 122).
+pub(crate) type FleetCloakRows = (Vec<EntityId>, Vec<(EntityId, Tick)>);
 
 /// [`Specials`] as the snapshot stores it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SpecialsRec {
     pub energy: Vec<(EntityId, Fixed)>,
     pub cloak: Vec<(EntityId, CloakState)>,
+    /// Saved as a section of its own after the craft names (snapshot format 122), so the record's
+    /// layout stays that of the earlier formats.
+    #[serde(skip)]
     pub pending: Vec<EntityId>,
+    #[serde(skip)]
     pub recloak: Vec<(EntityId, Tick)>,
     pub muted: Vec<EntityId>,
     a1: a1::Record,
@@ -418,6 +434,7 @@ impl Specials {
             recloak: Table::from_rows(r.recloak)?,
             muted: Table::from_rows(r.muted.into_iter().map(|i| (i, ())).collect())?,
             started: Vec::new(),
+            crew_delay: Vec::new(),
             a1: a1::State::from_rec(r.a1)?,
             a2: r.a2,
         })
@@ -552,10 +569,44 @@ impl Specials {
         true
     }
 
-    /// Start the recloak timer of a Fleet Operations cloak that begins to decloak.
+    /// The Fleet Operations cloak's pending requests and recloak timers, as the snapshot's own
+    /// section stores them.
+    pub(crate) fn fleet_cloak_rows(&self) -> FleetCloakRows {
+        (self.pending.iter().map(|(i, _)| i).collect(), self.recloak.iter().map(|(i, n)| (i, *n)).collect())
+    }
+
+    /// Restore [`Specials::fleet_cloak_rows`]; `None` for rows out of order or a timer of zero.
+    pub(crate) fn restore_fleet_cloak(&mut self, (pending, recloak): FleetCloakRows) -> Option<()> {
+        if recloak.iter().any(|r| r.1 == 0) {
+            return None;
+        }
+        self.pending = Table::from_rows(pending.into_iter().map(|i| (i, ())).collect())?;
+        self.recloak = Table::from_rows(recloak)?;
+        Some(())
+    }
+
+    /// The crew reload factors for this tick (see [`Specials::crew_delay`]).
+    pub(crate) fn set_crew_delay(&mut self, mut rows: Vec<(EntityId, Fixed)>) {
+        rows.sort_by_key(|r| r.0);
+        rows.dedup_by_key(|r| r.0);
+        self.crew_delay = rows;
+    }
+
+    /// Start the recloak timer of a Fleet Operations cloak that begins to decloak: `shotDelay`
+    /// times the crew reload factor, as the engine's shot-timer reset computes it.
     fn start_recloak(&mut self, id: EntityId, def: CloakDef) {
+        let factor = match self.crew_delay.binary_search_by_key(&id, |r| r.0) {
+            Ok(i) if def.recloak_crew => self.crew_delay[i].1,
+            _ => Fixed::ONE,
+        };
+        let ticks = if factor == Fixed::ONE {
+            def.recloak
+        } else {
+            let t = Fixed::from_int(def.recloak.min(i32::MAX as u64) as i32) * factor;
+            ((t.to_bits() >> 32).max(0) as u64).max(1)
+        };
         if def.recloak > 0 {
-            self.recloak.insert(id, def.recloak);
+            self.recloak.insert(id, ticks);
         }
     }
 

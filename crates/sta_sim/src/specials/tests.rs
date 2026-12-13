@@ -676,3 +676,47 @@ fn a_pending_request_and_the_shot_delay_survive_a_snapshot() {
         assert!(live.specials.to_rec().recloak.len() == 1 && live.specials.to_rec().pending.is_empty(), "{profile:?}: the timer runs, nothing waits");
     }
 }
+
+#[test]
+fn a_red_crew_stretches_the_recloak_wait_only_under_the_crew_delay_switch() {
+    // The engine's shot-timer reset scales `shotDelay` by the crew factor; the hook decloak uses it.
+    let wait = |switch: bool, crew_fraction: i32| {
+        let fake = sta_content::fake::db();
+        let (units, weapons) = fixture::stock_defs();
+        let mut features = fake.features().clone();
+        features.crew_weapon_delay = switch;
+        let mut b = ContentDb::builder().profile(sta_content::Profile::FleetOps4).features(features);
+        for w in fake.weapons().cloned().chain(weapons) {
+            b = b.weapon(w);
+        }
+        for u in fake.units().cloned().chain(units) {
+            b = b.unit(u);
+        }
+        let (mut sim, c, _, _) = scene_with(world_with(Arc::new(b.build().unwrap())), "fx_cloaker_cool", 2000);
+        let u = sim.units.get_mut(c).unwrap();
+        let max = u.crew.map_or(Fixed::from_int(100), |c| c[1]).max(Fixed::ONE);
+        u.crew = Some([max * Fixed::from_int(crew_fraction) / Fixed::from_int(100), max]);
+        run(&mut sim, &[cloak(1, c, true)], 40);
+        run(&mut sim, &[cloak(1, c, false)], 1);
+        sim.specials.to_rec().recloak.first().map(|r| r.1)
+    };
+    // 5 s of `shotDelay`; the timer has run one tick since the decloak.
+    let plain = wait(true, 100).expect("a timer runs");
+    assert_eq!(wait(false, 10), Some(plain), "switch off: crew does not matter");
+    let red = wait(true, 10).expect("a timer runs");
+    assert!(red > plain * 8, "red crew: {red} ticks against {plain}");
+}
+
+#[test]
+fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
+    let (mut live, c, _, _) = scene_in(sta_content::Profile::Sta2Classic, "fx_cloaker_plain", 2000);
+    run(&mut live, &[cloak(1, c, true)], 40);
+    let mut bytes = live.snapshot();
+    // The format-122 section is last: no pending request and no timer, two empty lists.
+    assert_eq!(bytes[bytes.len() - 2..], [0, 0]);
+    bytes.truncate(bytes.len() - 2);
+    bytes[4..6].copy_from_slice(&121u16.to_le_bytes());
+    let loaded = Sim::from_snapshot(&bytes, live.content().cloned()).unwrap();
+    assert_eq!(loaded.digest(), live.digest());
+    assert_eq!(loaded.specials.to_rec(), live.specials.to_rec());
+}

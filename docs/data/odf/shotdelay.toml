@@ -7,4 +7,4 @@ purpose = "Reload time between shots"
 
 [support]
 status = "yes"
-note = "On the Fleet Operations cloak it is also the wait before the cloak may engage again after a decloak (requests in that time are dropped)."
+note = "On the Fleet Operations cloak it is also the wait before the cloak may engage again after a decloak (requests in that time are dropped), scaled by the crew reload factor as a shot's reload is."

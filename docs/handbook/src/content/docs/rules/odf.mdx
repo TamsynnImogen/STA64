@@ -535,7 +535,8 @@ In the Fleet Operations profiles (`fo3`, `fleetops4`, `fo4`) the
 - A request without enough special energy stays pending and engages as soon as
   the pool holds `specialEnergyCost`. The stock device classes drop it.
 - After a decloak the cloak cannot engage again until its `shotDelay` has run
-  out; requests in that time are dropped, not kept.
+  out; requests in that time are dropped, not kept. Where crew slows reloads
+  (`crewAffectsWeaponDelay`), a weakened crew stretches this wait the same way.
 - `energyDrainRate` defaults to no drain.
 - `disableWeapons = 0` lets every weapon fire from a full cloak, and firing does
   not decloak the ship.
