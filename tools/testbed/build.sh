@@ -5,7 +5,7 @@
 #
 # For every mod folder under <testbed repo>/mods: copy it into
 # <out>/root/Data/Mods/<mod>, compile maps-src/*.json5 into bzn/, run the load
-# check (testbed_check: Native profile, playable races, warnings), then pack
+# check (testbed_check: Native profile, playable races, no warnings or missing assets), then pack
 # <out>/dist/<mod>.sta and verify it. The packed archives are checked again
 # from an empty root, as testers will install them.
 # Child mods (STA64Testbed_<Group>) must resolve to exactly their group's
@@ -39,7 +39,7 @@ for m in "${mods[@]}"; do
     if compgen -G "$d/maps-src/*.json5" >/dev/null; then
         example testbed_map -- "$d"/maps-src/*.json5 --out "$t/bzn"
     fi
-    example testbed_check -- "$out/root" "$m" --profile native | tee "$out/check-$m.log"
+    example testbed_check -- "$out/root" "$m" --profile native --strict | tee "$out/check-$m.log"
     if [[ $m == STA64Testbed_* ]]; then
         want=$(python3 "$here/tools/testbed/gen_children.py" --on "$m")
         got=$(sed -n 's/^switches on ([0-9]*): //p' "$out/check-$m.log" | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//')
@@ -60,6 +60,6 @@ done
 
 echo "== packed archives from an empty root"
 for m in "${mods[@]}"; do
-    example testbed_check -- "$out/check" "$m" --profile native
+    example testbed_check -- "$out/check" "$m" --profile native --strict
 done
 echo "built: $out/dist"

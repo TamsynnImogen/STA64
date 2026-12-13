@@ -47,7 +47,8 @@ DESCRIPTIONS = {
 
 
 def feature_names():
-    text = open(PROFILE, encoding="utf-8").read()
+    with open(PROFILE, encoding="utf-8") as source:
+        text = source.read()
     m = re.search(r"pub const FEATURE_NAMES: \[&str; (\d+)\] = \[(.*?)\];", text, re.S)
     names = re.findall(r'"([a-z0-9_]+)"', m.group(2))
     assert len(names) == int(m.group(1)), "FEATURE_NAMES length mismatch"
