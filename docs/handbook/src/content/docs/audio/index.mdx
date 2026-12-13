@@ -110,6 +110,7 @@ nothing.
 | `eventStop` | stop | all |
 | `eventAttack` | attack orders (nothing else when absent) | all |
 | `eventAcknowledge` | build, mine, search and destroy, autonomy, colonize, special weapons | all |
+| `eventRepairTargetShip` | repair ship ordered to assist another friendly craft, even without a yard | Armada II and Fleet Operations |
 | `eventRepair` | repair, when the team has a shipyard (else a fixed line) | all |
 | `eventTransport` | transport, ships only | all |
 | `eventRedAlert`, `eventYellowAlert`, `eventGreenAlert` | alert changes; absent: a fixed advisor line (not under Fleet Operations 3.x) | all |
@@ -131,8 +132,8 @@ after-combat line follows the unit's own last hit.
 - Weapon hit sounds use shield-hit and hull-hit names chosen by the engine. The
   code's own notes say a weapon ODF key for them is not read yet; this was not
   rechecked.
-- Cloak, repair-ship and construction voice lines are not played yet;
-  `speakOnAttack`, `attackSpeech` and `constructionVoice` are not read.
+- Repair ships still lack a station-assistance line. Construction voice lines are also pending.
+- `speakOnAttack`, `attackSpeech` and `constructionVoice` are not read.
 - Positional sound is cut off beyond a maximum distance, and the number of
   voices started per sound and overall is capped, so very large battles do not
   play every shot.
