@@ -1,7 +1,13 @@
 # Nebula tumble (#1740 R2)
 
+## Needs your check
+
+- [?] Bench (#1772): a stock Armada II nebula in view for a minute: how far its puffs turn and how fast the light pulses against STA64's Stock look (step factor and turn order read from the executable, not measured).
+
 ## Follow-ups
 
 - [ ] Nebula tumble: the phase steps at a fixed rate of game time, not once per drawn frame (same item as the pulse rate in `docs/todo/nebula-light.md`).
 - [ ] Nebula tumble: whether the Remaster look's gas volume should tumble is not decided; it does not (#1740 R2).
 - [ ] Nebula tumble, Armada I: the random start orientation, the step factor's range and the turn's axis order are not traced in its executable; STA64 applies the Armada II rule (#1740 R2).
+- [ ] Nebula tumble: "in view" is STA64's frustum test of the nebula's sphere; the engine steps a nebula that was drawn last frame, after its own occlusion cull of nebulae, which is not reproduced (#1740 R2).
+- [ ] Nebula tumble, performance: a turning nebula changes its puffs' world transforms every step, so the puff fade's skip for unchanged frames (#1235) no longer applies while a stock nebula is in view; measure with the perf bench and cache per nebula if it shows (#1740 R2).
