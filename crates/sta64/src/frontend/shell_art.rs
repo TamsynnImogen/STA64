@@ -44,6 +44,8 @@ pub(crate) const A1_SINGLE_PICTURE: &str = "bitmaps/single/singlebk";
 pub(crate) const A1_MISSION_PANEL: &str = "bitmaps/sp/sppanel";
 pub(crate) const A1_LOAD_PICTURE: &str = "bitmaps/misc/loadbg";
 pub(crate) const A1_CONFIRM_PICTURE: &str = "bitmaps/misc/dbsmall2bg";
+pub(crate) const A1_DB_MS_PICTURE: &str = "bitmaps/misc/dbmsbg";
+pub(crate) const A1_SETUP_PICTURE: &str = "bitmaps/multiset/mpsbg";
 pub(crate) const A1_SP_TITLE: &str = "bitmaps/sp/sptitle";
 pub(crate) const A1_MAIN_SINGLE_IDLE: &str = "animations/single01.bik";
 pub(crate) const A1_MAIN_SINGLE_HOVER: &str = "animations/single02.bik";
@@ -209,7 +211,8 @@ fn backdrop_stems_for(screen: Screen, style: ShellStyle) -> &'static [&'static s
             Screen::Main => &[A1_MAIN_PICTURE],
             Screen::SinglePlayer => &[A1_SINGLE_PICTURE],
             Screen::Missions => &[A1_SINGLE_PICTURE, A1_MISSION_PANEL],
-            Screen::Settings | Screen::SettingsPage(_) | Screen::ModSelect => &[A1_LOAD_PICTURE],
+            Screen::Setup | Screen::Advanced | Screen::Lobby => &[A1_SETUP_PICTURE],
+            Screen::Settings | Screen::SettingsPage(_) | Screen::MapSelect | Screen::MapEditorPicker | Screen::ModSelect | Screen::Multiplayer | Screen::HostGame | Screen::JoinGame => &[A1_LOAD_PICTURE],
             _ => &[],
         };
     }
@@ -668,8 +671,9 @@ pub(crate) fn load_art(
             break;
         }
     }
-    if screen == Screen::Advanced && style != ShellStyle::Armada1 {
-        art.backdrops.entry(ADVANCED_PICTURE).or_insert_with(|| backdrop(ADVANCED_PICTURE, false));
+    if screen == Screen::Advanced {
+        let adv_stem = if style == ShellStyle::Armada1 { A1_DB_MS_PICTURE } else { ADVANCED_PICTURE };
+        art.backdrops.entry(adv_stem).or_insert_with(|| backdrop(adv_stem, false));
     }
     if screen == Screen::Missions {
         let modal_stem = if style == ShellStyle::Armada1 { A1_MISSION_PANEL } else { STOCK_A2_MISSION_LIST_PICTURE };
@@ -874,16 +878,21 @@ fn panel_node(layer: &BackdropImage) -> ImageNode {
     ImageNode { color: Color::WHITE.with_alpha(layer.opacity), ..backdrop_node(&layer.image) }
 }
 
+#[allow(clippy::type_complexity)]
 pub(crate) fn sync_advanced_backdrop(
     mut commands: Commands,
     art: Res<ShellArt>,
-    mut panels: Query<(Entity, &AdvancedBackdrop, &mut BackgroundColor, Option<&mut ImageNode>)>,
+    mut panels: Query<(Entity, &AdvancedBackdrop, &mut BackgroundColor, Option<&mut BorderColor>, Option<&mut ImageNode>)>,
 ) {
-    let layer = art.backdrops.get(ADVANCED_PICTURE).and_then(Option::as_ref);
-    for (entity, fallback, mut background, current) in &mut panels {
+    let adv_stem = if art.style == ShellStyle::Armada1 { A1_DB_MS_PICTURE } else { ADVANCED_PICTURE };
+    let layer = art.backdrops.get(adv_stem).and_then(Option::as_ref);
+    for (entity, fallback, mut background, border, current) in &mut panels {
         if let Some(layer) = layer {
             if background.0 != Color::NONE {
                 background.0 = Color::NONE;
+            }
+            if let Some(mut border) = border {
+                *border = BorderColor::all(Color::NONE);
             }
             match current {
                 Some(mut image) if image.image != layer.image => *image = panel_node(layer),

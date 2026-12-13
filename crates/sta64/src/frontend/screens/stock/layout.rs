@@ -28,6 +28,9 @@ pub(super) const ADVANCED_PANEL: Region = a(150.0, 75.0, 500.0, 450.0);
 pub(crate) const A2_MAP_PANEL: Region = a(196.5, 156.0, 407.0, 288.0);
 /// Fleet Operations Advanced Options modal (997x727 on 1200x900; 665x485 on 800x600; executable, static).
 pub(super) const FO_ADVANCED_PANEL: Region = e(67.5, 57.5, 665.0, 485.0);
+/// Stock Armada I Advanced Options modal (`dbmsbg.bmp`, 393x290 -> 491.25x362.5 centred on 800x600;
+/// executable, static).
+pub(super) const A1_ADVANCED_PANEL: Region = a(154.375, 118.75, 491.25, 362.5);
 /// Fleet Operations Map Select modal (990x514 on 1200x900; 660x343 on 800x600; executable, static).
 pub(crate) const FO_MAP_PANEL: Region = e(70.0, 128.5, 660.0, 343.0);
 
@@ -395,6 +398,52 @@ pub(super) fn fleet_ops_region(slot: Slot) -> Region {
         Slot::SpBack => m(24.0, 574.0, 112.0, 18.0),
         Slot::SpLog => m(344.0, 574.0, 112.0, 18.0),
         Slot::SpLoad => m(664.0, 574.0, 112.0, 18.0),
+        _ => region(slot),
+    }
+}
+
+/// Stock Armada I 4:3 shell regions in 800x600 coordinates (`mpsbg.bmp` 640x480, `dbmsbg.bmp`
+/// 393x290, and `loadbg.bmp` 640x480 scaled 1.25x; executable, static + arranged).
+pub(super) fn armada_i_region(slot: Slot) -> Region {
+    let seat_y = |i: usize| 70.0 + 23.75 * i as f32;
+    match slot {
+        Slot::SetupTitle => a(15.0, 7.5, 407.5, 25.0),
+        Slot::HeadControl => a(9.0, 40.0, 177.5, 20.0),
+        Slot::HeadSide => a(188.75, 40.0, 136.25, 20.0),
+        Slot::HeadTeam => a(327.5, 40.0, 68.75, 20.0),
+        Slot::SeatColour(i) => a(402.0, seat_y(i) + 4.0, 12.0, 12.0),
+        Slot::SeatControl(i) => a(9.0, seat_y(i), 177.5, 20.0),
+        Slot::SeatSide(i) => a(188.75, seat_y(i), 136.25, 20.0),
+        Slot::SeatTeam(i) => a(327.5, seat_y(i), 68.75, 20.0),
+        Slot::Palette(i) => a(57.5 + i as f32 * 36.0, 261.25, 31.0, 16.5),
+        Slot::RandomColour => a(24.0, 316.0, 180.0, 22.0),
+        Slot::MapInfo => a(481.25, 110.0, 160.0, 56.0),
+        Slot::Preview => a(481.25, 172.5, 160.0, 160.0),
+        Slot::SelectMap => a(481.25, 343.75, 160.0, 18.0),
+        Slot::PreviewVisibility => a(481.25, 372.5, 160.0, 18.0),
+        Slot::StartMarkers => a(481.25, 401.25, 160.0, 18.0),
+        Slot::Fog => a(481.25, 431.25, 160.0, 18.0),
+        Slot::RandomPlacement => a(481.25, 461.25, 160.0, 18.0),
+        Slot::Resources => a(657.5, 78.75, 134.0, 18.5),
+        Slot::DefaultSettings => a(657.5, 108.75, 134.0, 18.5),
+        Slot::SaveSettings => a(657.5, 138.75, 134.0, 18.5),
+        Slot::LoadSettings => a(657.5, 168.75, 134.0, 18.5),
+        Slot::Advanced => a(657.5, 198.75, 134.0, 18.5),
+        Slot::SetupBack => a(10.0, 558.75, 135.0, 35.0),
+        Slot::Launch => a(157.5, 558.75, 487.5, 35.0),
+        // dbmsbg.bmp (393x290 -> 491.25x362.5 centred on 800x600).
+        Slot::AdvancedTitle => a(174.0, 126.0, 440.0, 24.0),
+        Slot::AdvancedResources => a(182.0, 174.0, 200.0, 34.0),
+        Slot::AdvancedOfficers => a(182.0, 224.0, 200.0, 34.0),
+        Slot::AdvancedSpeed => a(402.0, 174.0, 200.0, 34.0),
+        Slot::AdvancedDirectorsCut => a(402.0, 224.0, 200.0, 34.0),
+        Slot::AdvancedClose => a(178.0, 428.0, 128.0, 32.0),
+        Slot::AdvancedCancel => a(324.0, 428.0, 128.0, 32.0),
+        Slot::AdvancedDefault => a(470.0, 428.0, 128.0, 32.0),
+        // Map Select over loadbg.bmp (640x480 -> 800x600).
+        Slot::MapPickerList => a(60.0, 74.0, 660.0, 430.0),
+        Slot::MapPickerAccept => a(619.0, 555.0, 165.0, 37.5),
+        Slot::MapPickerCancel => a(16.0, 555.0, 165.0, 37.5),
         _ => region(slot),
     }
 }

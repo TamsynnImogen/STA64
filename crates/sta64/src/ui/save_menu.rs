@@ -55,7 +55,7 @@ use bevy::prelude::*;
 use crate::app::{AppState, GameSet};
 use crate::frontend::screens::stock::{Grade, Region, StockBox};
 use crate::frontend::screens::ScreenData;
-use crate::frontend::shell_art::{A2_LOAD_SAVE_PICTURE, FO_LOAD_PICTURE, FO_SAVE_PICTURE, FO_WARNING_PICTURE, OverlayShellButton, ShellArt, ShellButton};
+use crate::frontend::shell_art::{A1_CONFIRM_PICTURE, A1_LOAD_PICTURE, A2_LOAD_SAVE_PICTURE, FO_LOAD_PICTURE, FO_SAVE_PICTURE, FO_WARNING_PICTURE, OverlayShellButton, ShellArt, ShellButton};
 use crate::game::flow::ActiveMatch;
 use crate::save::container::{self, Header};
 use crate::save::{Env, LoadMatch, MapCache, LoadOutcome, PendingLoad, SaveAvailability, SaveMatch, SaveOutcome};
@@ -418,6 +418,7 @@ type Box_<'a> = bevy::ecs::relationship::RelatedSpawnerCommands<'a, ChildOf>;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum OverlayStyle {
     Kit,
+    Armada1,
     Armada2,
     FleetOps,
 }
@@ -425,6 +426,30 @@ enum OverlayStyle {
 impl OverlayStyle {
     fn is_stock(self) -> bool {
         self != Self::Kit
+    }
+}
+
+/// Stock Armada I 4:3 regions on 800x600 (`loadbg.bmp` 640x480 and `dbsmall2bg.bmp` 359x132 =
+/// 448.75x165 at 1.25x; executable, static + arranged).
+const fn a1_region(slot: SaveSlot, save: bool) -> Region {
+    match slot {
+        SaveSlot::Panel => a(0.0, 0.0, 800.0, 600.0),
+        SaveSlot::Title => a(20.0, 7.5, 760.0, 25.0),
+        SaveSlot::List => if save { a(52.0, 72.0, 680.0, 286.0) } else { a(52.0, 72.0, 680.0, 356.0) },
+        SaveSlot::Detail => if save { a(52.0, 366.0, 680.0, 42.0) } else { a(52.0, 436.0, 680.0, 44.0) },
+        SaveSlot::Status => if save { a(52.0, 412.0, 680.0, 32.0) } else { a(52.0, 484.0, 680.0, 32.0) },
+        SaveSlot::NameLabel => a(52.0, 456.0, 96.0, 32.0),
+        SaveSlot::NameField => a(156.0, 456.0, 576.0, 32.0),
+        SaveSlot::Back => a(16.0, 555.0, 165.0, 37.5),
+        SaveSlot::Delete => a(300.0, 555.0, 200.0, 37.5),
+        SaveSlot::Primary => a(619.0, 555.0, 165.0, 37.5),
+        // dbsmall2bg.bmp (359x132 -> 448.75x165 centred on 800x600).
+        SaveSlot::AskPanel => a(175.6, 217.5, 448.75, 165.0),
+        SaveSlot::AskTitle => a(196.0, 224.0, 408.0, 22.0),
+        SaveSlot::AskLine1 => a(202.0, 256.0, 396.0, 32.0),
+        SaveSlot::AskLine2 => a(202.0, 290.0, 396.0, 42.0),
+        SaveSlot::Yes => a(202.0, 342.0, 140.0, 34.0),
+        SaveSlot::No => a(458.0, 342.0, 140.0, 34.0),
     }
 }
 
@@ -455,13 +480,14 @@ fn rect(slot: SaveSlot, b: Vec2, style: OverlayStyle, save: bool) -> Rect {
     match style {
         OverlayStyle::FleetOps => fo_region(slot, save).px(b),
         OverlayStyle::Armada2 => a2_region(slot, save).px(b),
+        OverlayStyle::Armada1 => a1_region(slot, save).px(b),
         OverlayStyle::Kit => region(slot).px(b),
     }
 }
 
 fn put(p: &mut Box_, slot: SaveSlot, b: Vec2, style: OverlayStyle, save: bool, content: impl Bundle) {
     let r = rect(slot, b, style, save);
-    let justify_content = if style == OverlayStyle::Armada2 && matches!(slot, SaveSlot::Title | SaveSlot::AskTitle) {
+    let justify_content = if matches!(style, OverlayStyle::Armada1 | OverlayStyle::Armada2) && matches!(slot, SaveSlot::Title | SaveSlot::AskTitle) {
         JustifyContent::Center
     } else {
         JustifyContent::default()
@@ -497,15 +523,19 @@ fn button(p: &mut Box_, theme: &Theme, slot: SaveSlot, b: Vec2, style: OverlaySt
     let w = r.width();
     let kind = match (style, slot) {
         (OverlayStyle::FleetOps, _) => Some(ShellButton::OptionsBack),
-        (OverlayStyle::Armada2, SaveSlot::Back) => Some(ShellButton::Left),
-        (OverlayStyle::Armada2, SaveSlot::Delete) => Some(ShellButton::Center),
-        (OverlayStyle::Armada2, SaveSlot::Primary) => Some(ShellButton::Right),
-        (OverlayStyle::Armada2, SaveSlot::Yes) => Some(ShellButton::SmallLeft),
-        (OverlayStyle::Armada2, SaveSlot::No) => Some(ShellButton::SmallRight),
+        (OverlayStyle::Armada2 | OverlayStyle::Armada1, SaveSlot::Back) => Some(ShellButton::Left),
+        (OverlayStyle::Armada2 | OverlayStyle::Armada1, SaveSlot::Delete) => Some(ShellButton::Center),
+        (OverlayStyle::Armada2 | OverlayStyle::Armada1, SaveSlot::Primary) => Some(ShellButton::Right),
+        (OverlayStyle::Armada2 | OverlayStyle::Armada1, SaveSlot::Yes) => Some(ShellButton::SmallLeft),
+        (OverlayStyle::Armada2 | OverlayStyle::Armada1, SaveSlot::No) => Some(ShellButton::SmallRight),
         _ => None,
     };
     if let Some(kind) = kind {
-        let bt = fo_button_theme(theme, r.height());
+        let mut bt = fo_button_theme(theme, r.height());
+        if style == OverlayStyle::Armada1 {
+            bt.caps_buttons = false;
+            bt.text_size = (r.height() * 0.46).clamp(10.0, theme.text_size);
+        }
         if on {
             put(p, slot, b, style, save, (kit_button(&bt, text, w), OverlayShellButton(kind), act));
         } else {
@@ -565,7 +595,13 @@ fn spawn_screen(commands: &mut Commands, s: &SaveScreen, parts: &Parts, b: Vec2)
                     } else {
                         caption(parts.strings, "save_game", "Save game")
                     };
-                    put(p, SaveSlot::Title, b, style, save, kit_text(t, t.caps(&title, t.caps_titles), t.title_size, t.title));
+                    let title_colour = if style == OverlayStyle::Armada1 { Color::BLACK } else { t.title };
+                    let title_size = if style == OverlayStyle::Armada1 {
+                        (rect(SaveSlot::Title, b, style, save).height() * 0.72).clamp(11.0, t.title_size)
+                    } else {
+                        t.title_size
+                    };
+                    put(p, SaveSlot::Title, b, style, save, kit_text(t, t.caps(&title, t.caps_titles), title_size, title_colour));
                 }
                 let rows: Vec<(String, bool)> = s.entries.iter().map(|e| (row_text(e), e.loadable())).collect();
                 let visible = (rect(SaveSlot::List, b, style, save).height() / t.list_row_h).floor().max(1.0) as usize;
@@ -619,7 +655,13 @@ fn spawn_screen(commands: &mut Commands, s: &SaveScreen, parts: &Parts, b: Vec2)
                     panel(p, t, SaveSlot::AskPanel, b, style, save, parts.warning_bg.clone());
                     if !(style == OverlayStyle::FleetOps && parts.warning_bg.is_some()) {
                         let ask_head = if style == OverlayStyle::FleetOps { tr("Warning") } else { head };
-                        put(p, SaveSlot::AskTitle, b, style, save, kit_text(t, t.caps(&ask_head, t.caps_titles), t.title_size, t.title));
+                        let ask_colour = if style == OverlayStyle::Armada1 { Color::BLACK } else { t.title };
+                        let ask_size = if style == OverlayStyle::Armada1 {
+                            (rect(SaveSlot::AskTitle, b, style, save).height() * 0.72).clamp(11.0, t.title_size)
+                        } else {
+                            t.title_size
+                        };
+                        put(p, SaveSlot::AskTitle, b, style, save, kit_text(t, t.caps(&ask_head, t.caps_titles), ask_size, ask_colour));
                     }
                     wrapped(p, t, SaveSlot::AskLine1, b, style, save, &named, t.text);
                     wrapped(p, t, SaveSlot::AskLine2, b, style, save, &two, t.text);
@@ -872,20 +914,22 @@ fn rebuild(
     let style = match profile.as_deref() {
         Some(UiProfile::FleetOps) => OverlayStyle::FleetOps,
         Some(UiProfile::Armada2) => OverlayStyle::Armada2,
+        Some(UiProfile::Armada1) => OverlayStyle::Armada1,
         _ => OverlayStyle::Kit,
     };
     let (backdrop, warning_bg) = if style.is_stock()
         && let (Some(mounted), Some(art), Some(images)) = (mounted.as_deref(), art.as_deref_mut(), images.as_deref_mut())
     {
-        let stem = match style {
-            OverlayStyle::Armada2 => A2_LOAD_SAVE_PICTURE,
-            OverlayStyle::FleetOps if screen.mode == SaveMode::Save => FO_SAVE_PICTURE,
-            OverlayStyle::FleetOps => FO_LOAD_PICTURE,
+        let (stem, warn_stem) = match style {
+            OverlayStyle::Armada1 => (A1_LOAD_PICTURE, A1_CONFIRM_PICTURE),
+            OverlayStyle::Armada2 => (A2_LOAD_SAVE_PICTURE, FO_WARNING_PICTURE),
+            OverlayStyle::FleetOps if screen.mode == SaveMode::Save => (FO_SAVE_PICTURE, FO_WARNING_PICTURE),
+            OverlayStyle::FleetOps => (FO_LOAD_PICTURE, FO_WARNING_PICTURE),
             OverlayStyle::Kit => unreachable!(),
         };
         (
             art.overlay_backdrop(stem, &mounted.0, images),
-            art.overlay_backdrop(FO_WARNING_PICTURE, &mounted.0, images),
+            art.overlay_backdrop(warn_stem, &mounted.0, images),
         )
     } else {
         (None, None)

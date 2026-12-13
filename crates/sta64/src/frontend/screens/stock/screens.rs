@@ -56,7 +56,7 @@ pub fn spawn(commands: &mut Commands, screen: Screen, ctx: &Ctx, camera: Option<
     }
     let art_4x3 = (ctx.armada_ii() && matches!(screen, Screen::Setup | Screen::Advanced | Screen::Settings | Screen::SettingsPage(_) | Screen::MapSelect))
         || (ctx.fleet_ops() && matches!(screen, Screen::Setup | Screen::Advanced | Screen::Settings | Screen::SettingsPage(_) | Screen::MapSelect))
-        || (ctx.armada_i() && matches!(screen, Screen::Settings | Screen::SettingsPage(_)));
+        || (ctx.armada_i() && matches!(screen, Screen::Setup | Screen::Advanced | Screen::MapSelect | Screen::Settings | Screen::SettingsPage(_)));
     let b = if art_4x3 { layout::art_box(ctx.stock_box) } else { ctx.stock_box };
     root.with_children(|p| {
         p.spawn((StockBoxNode, Node { width: Val::Px(b.x), height: Val::Px(b.y), ..default() })).with_children(|p| match screen {
@@ -101,13 +101,15 @@ fn position(ctx: &Ctx, b: Vec2, slot: Slot) -> Rect {
         layout::armada_ii_region(slot).px(b)
     } else if ctx.fleet_ops() {
         layout::fleet_ops_region(slot).px(b)
+    } else if ctx.armada_i() {
+        layout::armada_i_region(slot).px(b)
     } else {
         region(slot).px(b)
     }
 }
 
 fn art_sized(ctx: &Ctx) -> bool {
-    ctx.armada_ii() || ctx.fleet_ops()
+    ctx.armada_ii() || ctx.fleet_ops() || ctx.armada_i()
 }
 
 fn at_height(t: &crate::ui::theme::Theme, height: f32) -> crate::ui::theme::Theme {
@@ -122,20 +124,29 @@ fn at_height(t: &crate::ui::theme::Theme, height: f32) -> crate::ui::theme::Them
 /// Artwork-sized controls use the same rectangle for the widget and its hit box.
 fn act_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act: Act) {
     let r = position(ctx, b, slot);
-    let theme = at_height(ctx.theme, if art_sized(ctx) { r.height() } else { ctx.theme.button_h });
+    let mut theme = at_height(ctx.theme, if art_sized(ctx) { r.height() } else { ctx.theme.button_h });
+    if ctx.armada_i() {
+        theme.caps_buttons = false;
+    }
     put(p, slot, r, (kit_button(&theme, text, r.width()), act));
 }
 
 fn compact_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act: Act) {
     let r = position(ctx, b, slot);
     let mut theme = at_height(ctx.theme, if art_sized(ctx) { r.height() } else { ctx.theme.button_h });
+    if ctx.armada_i() {
+        theme.caps_buttons = false;
+    }
     theme.text_size = theme.micro_size;
     put(p, slot, r, (kit_button(&theme, text, r.width()), act));
 }
 
 fn off_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str) {
     let r = position(ctx, b, slot);
-    let theme = at_height(ctx.theme, if art_sized(ctx) { r.height() } else { ctx.theme.button_h });
+    let mut theme = at_height(ctx.theme, if art_sized(ctx) { r.height() } else { ctx.theme.button_h });
+    if ctx.armada_i() {
+        theme.caps_buttons = false;
+    }
     put(p, slot, r, disabled_button(&theme, text, r.width()));
 }
 
@@ -612,7 +623,13 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     if let Some(map) = ctx.data.maps.get(ctx.draft.map) {
         static_label(p, position(ctx, b, Slot::MapInfo), t, trf("Map: {0}  ({1} players)", &[&map.title(), &map.slots()]));
     }
-    let adv_panel = if ctx.fleet_ops() { layout::FO_ADVANCED_PANEL } else { layout::ADVANCED_PANEL };
+    let adv_panel = if ctx.fleet_ops() {
+        layout::FO_ADVANCED_PANEL
+    } else if ctx.armada_i() {
+        layout::A1_ADVANCED_PANEL
+    } else {
+        layout::ADVANCED_PANEL
+    };
     frame(p, adv_panel.px(b), t.panel, t.accent)
         .insert(crate::frontend::shell_art::AdvancedBackdrop(t.panel));
     if !art_sized(ctx) {
@@ -796,8 +813,15 @@ const SOUND_SLIDERS: [(&str, SettingKey); 4] = [
 const GAME_SLIDER: (&str, SettingKey) = ("Scroll speed", SettingKey::ScrollSpeed);
 
 fn map_picker(p: &mut Box_, ctx: &Ctx, b: Vec2) {
-    let rect = (if ctx.fleet_ops() { layout::FO_MAP_PANEL } else { layout::A2_MAP_PANEL }).px(b);
-    frame(p, rect, ctx.theme.panel, ctx.theme.accent2).insert(crate::frontend::shell_art::ShellFallbackFrame);
+    if ctx.armada_i() {
+        let k = b / layout::DESIGN;
+        let title_rect = Rect::new(20.0 * k.x, 7.5 * k.y, 780.0 * k.x, 32.5 * k.y);
+        let title_size = (title_rect.height() * 0.72).clamp(11.0, ctx.theme.title_size);
+        put(p, Slot::OptionsTitle, title_rect, kit_text(ctx.theme, ctx.theme.caps(&tr("Select Map"), ctx.theme.caps_titles), title_size, Color::BLACK));
+    } else {
+        let rect = (if ctx.fleet_ops() { layout::FO_MAP_PANEL } else { layout::A2_MAP_PANEL }).px(b);
+        frame(p, rect, ctx.theme.panel, ctx.theme.accent2).insert(crate::frontend::shell_art::ShellFallbackFrame);
+    }
     let r = position(ctx, b, Slot::MapPickerList);
     let mut theme = ctx.theme.clone();
     theme.list_row_h = (r.height() / 10.0).max(theme.small_size + 4.0);
