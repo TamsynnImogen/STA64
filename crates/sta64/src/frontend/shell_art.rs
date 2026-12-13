@@ -96,6 +96,8 @@ impl ShellButton {
         match self {
             // Fleet Operations' main and options columns use the wider 241x30 pill art.
             Self::Main => Some(["middlemediumbut", "middlemediumbut_high", "middlemediumbuth", "middlemediumbut_dis"]),
+            // Fleet Operations' footer/back and action buttons use the 152x22 pill art.
+            Self::OptionsBack => Some(["button1", "button1_hoover", "button1_down", "button1_disabled"]),
             _ => None,
         }
     }
@@ -465,7 +467,8 @@ pub(crate) fn load_art(
     let extra: &[ShellButton] = match screen {
         Screen::Setup => &ShellButton::SETUP,
         Screen::SettingsPage(OptionsPage::Graphics) => &[ShellButton::OptionsBack, ShellButton::OptionsToggle],
-        Screen::Settings | Screen::SettingsPage(_) => &[ShellButton::OptionsBack],
+        Screen::Settings => &[ShellButton::Main, ShellButton::OptionsBack],
+        Screen::SettingsPage(_) | Screen::ModSelect => &[ShellButton::OptionsBack],
         _ => &[],
     };
     for &button in buttons.iter().chain(extra) {

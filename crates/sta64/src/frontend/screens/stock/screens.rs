@@ -54,8 +54,9 @@ pub fn spawn(commands: &mut Commands, screen: Screen, ctx: &Ctx, camera: Option<
     if let Some(c) = camera {
         root.insert(UiTargetCamera(c));
     }
-    let a2 = ctx.armada_ii() && matches!(screen, Screen::Setup | Screen::Advanced | Screen::Settings | Screen::SettingsPage(_) | Screen::MapSelect);
-    let b = if a2 { layout::art_box(ctx.stock_box) } else { ctx.stock_box };
+    let art_4x3 = (ctx.armada_ii() && matches!(screen, Screen::Setup | Screen::Advanced | Screen::Settings | Screen::SettingsPage(_) | Screen::MapSelect))
+        || (ctx.fleet_ops() && matches!(screen, Screen::Settings | Screen::SettingsPage(_)));
+    let b = if art_4x3 { layout::art_box(ctx.stock_box) } else { ctx.stock_box };
     root.with_children(|p| {
         p.spawn((StockBoxNode, Node { width: Val::Px(b.x), height: Val::Px(b.y), ..default() })).with_children(|p| match screen {
             Screen::Main => super::main_menu::spawn(p, ctx, b),
@@ -423,6 +424,14 @@ pub fn preview_dots(ctx: &Ctx) -> Vec<(f32, f32)> {
 }
 
 fn settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
+    if ctx.fleet_ops() {
+        if let Some(page) = page {
+            super::fo_options::page(p, ctx, b, page);
+        } else {
+            super::fo_options::hub(p, ctx, b);
+        }
+        return;
+    }
     let t = ctx.theme;
     let caption = |page: OptionsPage| {
         if ctx.armada_ii() {

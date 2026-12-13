@@ -7,11 +7,14 @@ use bevy::prelude::*;
 use bevy::ui::UiTargetCamera;
 
 use super::Screen;
+use super::stock::{ScreenLayout, StockBoxNode, fo_options::{BACK_RECT, FO_DESIGN, TITLE_RECT}, layout};
 use super::view::{Act, Ctx, ModList, ScreenRoot, ScrollBox};
 use crate::app::AppState;
+use crate::frontend::shell_art::ShellButton;
 use crate::ui::i18n::{tr, trf};
 use crate::ui::theme::{
-    List, ListItem, RowMark, Theme, WidgetState, button, disabled_button, kit_panel, kit_text,
+    List, ListItem, RowMark, Theme, WidgetState, button, disabled_button, kit_button, kit_panel,
+    kit_text,
 };
 
 const ROW_H: f32 = 62.0;
@@ -230,6 +233,182 @@ pub(super) fn spawn(commands: &mut Commands, ctx: &Ctx, camera: Option<Entity>) 
     if let Some(camera) = camera {
         root.insert(UiTargetCamera(camera));
     }
+    if ctx.fleet_ops() && ctx.layout == ScreenLayout::Stock {
+        let b = layout::art_box(ctx.stock_box);
+        let scale = b / FO_DESIGN;
+        let btn_h = (BACK_RECT[3] * scale.y).max(16.0);
+        let mut btn_theme = theme.clone();
+        btn_theme.button_h = btn_h;
+        btn_theme.text_size = (btn_h * 0.62).clamp(11.0, theme.text_size);
+        btn_theme.pad = (btn_h * 0.25).min(theme.pad);
+        let title_size = (34.0 * scale.y).clamp(16.0, 40.0);
+        let selected_title = selected.map(|m| m.name.clone()).unwrap_or_else(|| base_name.clone());
+        root.with_children(|root| {
+            root.spawn((
+                StockBoxNode,
+                Node {
+                    width: Val::Px(b.x),
+                    height: Val::Px(b.y),
+                    ..default()
+                },
+            ))
+            .with_children(|p| {
+                // Screen heading matching TModSettingsForm / ModoptBG.png.
+                p.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(TITLE_RECT[0] * scale.x),
+                        top: Val::Px(TITLE_RECT[1] * scale.y),
+                        width: Val::Px(TITLE_RECT[2] * scale.x),
+                        height: Val::Px(TITLE_RECT[3] * scale.y),
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    children![text(&theme, tr("Mods"), theme.title, title_size)],
+                ));
+
+                // Top mod list grid (TModSettingsForm grdModSelect: 64, 96, 1070x430).
+                p.spawn((
+                    ScrollBox {
+                        selected: Some(picked),
+                        count,
+                        row_h: ROW_H,
+                    },
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(64.0 * scale.x),
+                        top: Val::Px(96.0 * scale.y),
+                        width: Val::Px(1070.0 * scale.x),
+                        height: Val::Px(430.0 * scale.y),
+                        overflow: Overflow::scroll_y(),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba_u8(0, 0, 0, 220)),
+                    ScrollPosition(Vec2::new(0.0, scroll)),
+                ))
+                .with_children(|box_| {
+                    let list_theme = theme.clone();
+                    box_.spawn((
+                        List {
+                            selected: Some(picked),
+                        },
+                        ModList,
+                        Node {
+                            width: Val::Percent(100.0),
+                            flex_direction: FlexDirection::Column,
+                            flex_shrink: 0.0,
+                            ..default()
+                        },
+                        Children::spawn(SpawnWith(move |list: &mut ChildSpawner| {
+                            for (index, value) in rows.iter().enumerate() {
+                                row(list, &list_theme, index, value, index == picked);
+                            }
+                        })),
+                    ));
+                });
+
+                // Bottom detail box: selected mod title, description and launch flags.
+                p.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(100.0 * scale.x),
+                        top: Val::Px(590.0 * scale.y),
+                        width: Val::Px(1000.0 * scale.x),
+                        height: Val::Px(165.0 * scale.y),
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(6.0 * scale.y),
+                        overflow: Overflow::clip(),
+                        ..default()
+                    },
+                ))
+                .with_children(|detail| {
+                    detail.spawn(text(&theme, selected_title, theme.title, (20.0 * scale.y).clamp(12.0, theme.heading_size)));
+                    detail.spawn(text(
+                        &theme,
+                        selected_note,
+                        if blocked { theme.warn } else { theme.text_dim },
+                        (15.0 * scale.y).clamp(11.0, theme.small_size),
+                    ));
+                    detail
+                        .spawn(Node {
+                            margin: UiRect::top(Val::Px(8.0 * scale.y)),
+                            column_gap: Val::Px(12.0 * scale.x),
+                            ..default()
+                        })
+                        .with_children(|flags| {
+                            flags.spawn((
+                                kit_button(
+                                    &btn_theme,
+                                    &if no_intro { tr("Skip intro: On") } else { tr("Skip intro: Off") },
+                                    160.0 * scale.x,
+                                ),
+                                ShellButton::OptionsBack,
+                                Act::ToggleModNoIntro,
+                            ));
+                            flags.spawn((
+                                kit_button(
+                                    &btn_theme,
+                                    &if no_ai { tr("Disable AI: On") } else { tr("Disable AI: Off") },
+                                    160.0 * scale.x,
+                                ),
+                                ShellButton::OptionsBack,
+                                Act::ToggleModNoAi,
+                            ));
+                        });
+                });
+
+                // Bottom-right action buttons (TModSettingsForm: y=770, x=600/770/940, 152x22).
+                let action_btn = |p: &mut ChildSpawnerCommands, x: f32, caption: &str, act: Option<Act>| {
+                    p.spawn((
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(x * scale.x),
+                            top: Val::Px(770.0 * scale.y),
+                            width: Val::Px(152.0 * scale.x),
+                            height: Val::Px(22.0 * scale.y),
+                            align_items: AlignItems::Center,
+                            ..default()
+                        },
+                    ))
+                    .with_children(|slot| {
+                        if let Some(act) = act {
+                            slot.spawn((kit_button(&btn_theme, caption, 152.0 * scale.x), ShellButton::OptionsBack, act));
+                        } else {
+                            slot.spawn((disabled_button(&btn_theme, caption, 152.0 * scale.x), ShellButton::OptionsBack));
+                        }
+                    });
+                };
+                action_btn(p, 600.0, &tr("Launch Mod"), (!blocked).then_some(Act::UseMod));
+                #[cfg(target_os = "linux")]
+                action_btn(p, 770.0, &tr("Create Shortcut"), (!blocked).then_some(Act::CreateModShortcut));
+                if super::mod_actions::WEBSITE_SUPPORTED && website {
+                    action_btn(p, 940.0, &tr("Visit Website"), Some(Act::VisitModWebsite));
+                } else {
+                    action_btn(p, 940.0, &tr("Visit Website"), None);
+                }
+
+                // Bottom-left Previous Menu (TModSettingsForm buttonBack: 21, 852, 152x22).
+                p.spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        left: Val::Px(BACK_RECT[0] * scale.x),
+                        top: Val::Px(BACK_RECT[1] * scale.y),
+                        width: Val::Px(BACK_RECT[2] * scale.x),
+                        height: Val::Px(BACK_RECT[3] * scale.y),
+                        align_items: AlignItems::Center,
+                        ..default()
+                    },
+                    children![(
+                        kit_button(&btn_theme, &tr("Previous Menu"), BACK_RECT[2] * scale.x),
+                        ShellButton::OptionsBack,
+                        Act::Goto(Screen::Settings),
+                    )],
+                ));
+            });
+        });
+        return;
+    }
+
     root.with_children(|root| {
         root.spawn((
             Node {

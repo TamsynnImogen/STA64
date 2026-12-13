@@ -124,6 +124,12 @@ pub(in crate::frontend::screens) struct SoundPreview {
     bus: Bus,
 }
 
+impl SoundPreview {
+    pub(super) const fn new(key: &'static str, bus: Bus) -> Self {
+        Self { key, bus }
+    }
+}
+
 pub(in crate::frontend::screens) fn play_sound_preview(
     mut clicks: MessageReader<ButtonClicked>,
     previews: Query<&SoundPreview>,

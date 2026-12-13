@@ -1,0 +1,10 @@
+# PR #1889: Fleet Operations 4:3 art-aligned Options and Mod Loader layouts
+
+Evidence grade: read from the executable, static (Fleet Operations hook VCL form resources across FO 3.x, FO 4 and Roots: identical normalized 4:3 coordinates across 800x600 and 1200x900) and measured on the bench (Roots 5.0Z12). Stock Armada II (`Sta2Classic`), Armada I, and the Native profile (`lcars`) are unchanged.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| Options hub layout (`Screen::Settings`) | Fo3, FleetOps4, Fo4 (`UiProfile::FleetOps`) | Generic arranged column inside the 800x600 box | 4:3 art-aligned layout: top-left heading, five centred column buttons with the wider pill art, and bottom-left Previous Menu with the footer pill art | Matches the Fleet Operations Options VCL form proportions and button art |
+| Graphics, Sound, Game and Controls options pages | Fo3, FleetOps4, Fo4 (`UiProfile::FleetOps`) | Generic stacked/arranged page body inside the 800x600 box | 4:3 art-aligned layouts matching the Graphics (top selector row, two checkbox columns, bottom detail/gamma sliders), Sound (centred vertical slider column clear of the right-hand artwork), Game (centred scroll sliders), and Controls (framed inside the options border) forms, each with top-left heading and bottom-left Previous Menu | Matches the originals' per-page backdrops and VCL control anchors |
+| Mod Loader layout (`Screen::ModSelect`) | Fo3, FleetOps4, Fo4 (`UiProfile::FleetOps`) | Wrapped in an LCARS `kit_panel` over the full window | 4:3 art-aligned layout over the dedicated Mod Loader backdrop: top-left heading, top mod list grid, bottom detail area with launch flags, bottom-right action pills, and bottom-left Previous Menu returning to Options | Matches the Fleet Operations Mod Loader VCL form and backdrop framing |
+| Graphics page captions & values typography | Fo3, FleetOps4, Fo4 (`UiProfile::FleetOps`) | Used bitmap sprite fonts directly | Uses the theme's scalable sans-serif path (`Theme::scalable_text`) | Consistent with Fleet Operations shell typography |
