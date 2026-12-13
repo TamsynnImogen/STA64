@@ -847,6 +847,23 @@ impl Sim {
         out
     }
 
+    /// Restore and compute the digest used at capture time. A snapshot
+    /// through 121 predates the two Fleet Operations cloak tables. Keep the
+    /// restored simulation on its normal rules for subsequent ticks.
+    pub fn from_snapshot_with_digest(
+        bytes: &[u8],
+        content: Option<Arc<ContentDb>>,
+    ) -> Result<(Self, u64), SnapshotError> {
+        let sim = Self::from_snapshot(bytes, content)?;
+        let (version, hash) = check_header(bytes)?;
+        let digest = if version <= PRE_FLEET_CLOAK_FORMAT {
+            sim.digest_with_cloak_tables(hash, false)
+        } else {
+            sim.digest()
+        };
+        Ok((sim, digest))
+    }
+
     /// Rebuild a sim from [`Sim::snapshot`]. `content` must be the database
     /// the snapshot was taken with (`None` for a sim that had none); its hash
     /// is checked.

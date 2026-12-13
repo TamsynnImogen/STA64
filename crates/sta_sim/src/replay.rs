@@ -717,6 +717,45 @@ mod tests {
     use crate::command::{CommandKind, Edit, Order};
     use sta_core::{EntityId, Fixed, Vec3};
 
+    #[test]
+    fn format_35_named_craft_with_special_energy_matches_the_original_digest() {
+        // Synthetic recording made with bb92b060. The energy row makes the
+        // specials block non-empty even though this unit has no cloak.
+        let text = "classLabel=craft\ncombat=1\nmaxSpecialEnergy=137\nmaxHealth=81\npossibleCraftNames = \"Trial One\" \"Trial Two\"\n";
+        let (db, _) = sta_content::odf::load_with(
+            sta_content::Profile::Fo4,
+            &sta_content::Overrides::default(),
+            &["fixture".into()],
+            &mut |name, layer| (layer == 0 && name == "fixture.odf").then(|| text.to_owned()),
+        )
+        .unwrap();
+        let setup = GameSetup {
+            seed: 57,
+            map: Arc::new(MapDef::empty()),
+            content: Arc::new(db),
+            players: Vec::new(),
+            options: Default::default(),
+        };
+        let mut replay = Replay::new(&setup);
+        replay.recording_format = PRE_REPEAT_FORMAT;
+        replay.content_hash = 0xa986_f62e_e7cd_cbed;
+        let spawn = Command {
+            player: PlayerId::BENCH,
+            seq: 1,
+            kind: CommandKind::Edit(Edit::Spawn {
+                odf: setup.content.key("fixture").unwrap(),
+                player: PlayerId(0),
+                pos: Vec3::ZERO,
+                heading: (Fixed::ZERO, Fixed::ONE),
+            }),
+        };
+        let digest = 10_038_306_727_879_724_555;
+        replay.log_step(0, &[spawn], 1, digest, 1);
+        let played = Replay::decode(&replay.encode()).unwrap().play(setup.content).unwrap();
+        assert!(!played.specials.is_empty());
+        assert_eq!(played.digest(), digest);
+    }
+
     fn setup() -> GameSetup {
         GameSetup {
             seed: 7,
@@ -1126,8 +1165,9 @@ mod tests {
         // the mining rules of format 30, the map-object rules of format 31 and the upgrade-pod and
         // repair-yard rules of format 32, the station-box steering of format 33 and the replacement
         // shield transfer of format 34, the cloak alert and Roots spawn of format 35 and the order-flow rules
-        // of format 38 (formats 36 and 37 before them) and the craft-name draw of format 39 are refused.
-        for found in (25..=34u16).chain(36..=38) {
+        // of format 38 (formats 36 and 37 before them), the name draws of format 39 and the Fleet
+        // Operations cloak change of format 40 are refused. Format 35 retains a dedicated reader.
+        for found in (25..=34u16).chain(36..=39) {
             bytes[4] = found as u8;
             assert_eq!(Replay::decode(&bytes).unwrap_err(), ReplayError::FormatVersion { found });
         }

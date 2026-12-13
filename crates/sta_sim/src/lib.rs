@@ -1147,6 +1147,15 @@ impl Sim {
     /// tests compare state against goldens recorded under an older content
     /// hash scheme (CON-35 changed every content hash, not the state).
     pub(crate) fn digest_with_content_hash(&self, content_hash: u64) -> u64 {
+        self.digest_with_cloak_tables(content_hash, self.hash_fleet_cloak())
+    }
+
+    // Every supported journal older than format 40 predates the name draw.
+    fn hash_fleet_cloak(&self) -> bool {
+        !self.content.as_ref().is_some_and(|db| db.rules().pre_name_journal())
+    }
+
+    fn digest_with_cloak_tables(&self, content_hash: u64, include_fleet_cloak: bool) -> u64 {
         let mut h = Fnv::new();
         h.u64(self.tick);
         h.u64(self.rng.0);
@@ -1215,7 +1224,7 @@ impl Sim {
             mode.hash_into(&mut h);
         }
         if !self.specials.is_empty() {
-            self.specials.hash_into(&mut h);
+            self.specials.hash_into(&mut h, include_fleet_cloak);
         }
         self.automatic_specials.hash_into(&mut h);
         self.confinement.hash_into(&mut h);
