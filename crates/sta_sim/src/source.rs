@@ -75,6 +75,12 @@ pub fn editable_placement(def: &sta_content::UnitDef) -> bool {
 
 /// Steps a world, one tick per call.
 pub trait WorldSource: Send {
+    /// Current destination and subsequent legs for a local movement diagnostic.
+    /// A remote or recorded view may not expose its movement plan.
+    fn movement_plan(&self, _id: crate::EntityId) -> Option<(Option<crate::Vec3>, &[crate::Vec3])> {
+        None
+    }
+
     fn supports_placement_edits(&self) -> bool {
         false
     }
