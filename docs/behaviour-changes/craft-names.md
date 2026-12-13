@@ -1,4 +1,4 @@
-# PR #NN: Ship names are drawn by the simulation as in the originals
+# PR #1904: Ship names are drawn by the simulation as in the originals
 
 Evidence grade for every row: read from the executable, static (the stock Armada II routine;
 the Fleet Operations builds and Roots run it unchanged; Armada I has the same shape, not traced
