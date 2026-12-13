@@ -1530,6 +1530,8 @@ fn rebuild(
             continue;
         }
         // The map region a nebula is (#1485), for the drawing to follow what a mission does to it.
+        let mut nebula_light: Option<Entity> = None;
+        let mut nebula_start: Option<Quat> = None;
         let region = if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj")) {
             crate::render::stock::nebula::match_region(&map_def.regions, &mut regions_taken, sta_content::RegionKind::Nebula, &o.odf, o.transform[9], o.transform[11])
         } else {
@@ -1560,7 +1562,16 @@ fn rebuild(
         // off at its end), which the Stock look switches off.
         if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj")) {
             let mut rng = Lcg(o.entity_id as u32 as u64 ^ 0x51a7_c3e9_0d24_86bf);
-            let stock_glow = crate::render::stock::nebula_light::NebulaGlow::from_keys(|k| odf.f32(k), rng.next(), crate::ui::radar_layers::nebula_radius(odf));
+            // The tumble's axis weights are drawn after K; Roots draws them and uses none (no tumble).
+            let k_draw = rng.next();
+            // Ids next to each other must not give weights next to each other: the generator is seeded from a mixed id.
+            let mut axis_rng = Lcg(crate::render::stock::nebula_light::mix_seed(o.entity_id as u32 as u64));
+            // The engine draws the start direction first, then the weights (render-side; STA64 need not repeat its sequence).
+            let start_draws = [axis_rng.next(), axis_rng.next(), axis_rng.next()];
+            nebula_start = Some(crate::render::stock::nebula_light::start_orientation(start_draws));
+            let axis_draws = [axis_rng.next(), axis_rng.next(), axis_rng.next()];
+            let stock_glow = crate::render::stock::nebula_light::NebulaGlow::from_keys(|k| odf.f32(k), k_draw, crate::ui::radar_layers::nebula_radius(odf))
+                .with_axes(axis_draws, content.profile() != sta_content::Profile::Fo4);
             let light = commands.spawn((
                 stock_glow,
                 Transform::from_xyz(o.transform[9], o.transform[10], -o.transform[11]),
@@ -1585,6 +1596,7 @@ fn rebuild(
             if let Some(r) = region {
                 commands.entity(light).insert(crate::render::stock::nebula::MapRegion(r));
             }
+            nebula_light = Some(light);
         }
         if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("asteroidfield")) {
             // minAsteroids..maxAsteroids rocks from the engine's table within
@@ -1727,6 +1739,12 @@ fn rebuild(
         if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj")) {
             let radius = crate::ui::radar_layers::nebula_radius(odf);
             commands.entity(entity).insert(crate::render::nebula::NebulaBoards { radius });
+            // The glow's phase turns these puffs from the nebula's random start orientation, which
+            // replaces the map's (`render::stock::nebula_light`).
+            if let (Some(light), Some(start)) = (nebula_light, nebula_start) {
+                commands.entity(light).insert(crate::render::stock::nebula_light::TumbleTarget { entity, base: start });
+                commands.entity(entity).insert(Transform { rotation: start, ..tf });
+            }
             if let Some(r) = region {
                 commands.entity(entity).insert(crate::render::stock::nebula::MapRegion(r));
             }
