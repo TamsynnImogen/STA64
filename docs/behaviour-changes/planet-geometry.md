@@ -1,4 +1,4 @@
-# PR #NN: Planet atmosphere, ground and tint follow each game's rule
+# PR #1898: Planet atmosphere, ground and tint follow each game's rule
 
 Evidence grade for every row: read from the executable, static (stock Armada II;
 the Fleet Operations builds and Roots run the same routines). Armada I's planets
