@@ -87,6 +87,69 @@ fn excess(frames: &[Vec<[u8; 3]>]) -> Vec<Vec<i32>> {
     frames.iter().map(|f| (0..W * H).map(|i| sum(&f[i]) - base[i]).collect()).collect()
 }
 
+/// One straight axis for the whole sequence. The hardpoint and the target need
+/// not have the same height. Two narrow bands inside the original test span
+/// estimate the slope without following individual pixels or a moving sprite.
+fn beam_rise(frames: &[Vec<i32>]) -> i32 {
+    let band = |frame: &[i32], x: usize| {
+        (H / 2 - 24..=H / 2 + 24)
+            .map(|y| {
+                let mut pixels = [0; 17];
+                pixels.copy_from_slice(&frame[y * W + x - 8..=y * W + x + 8]);
+                pixels.sort_unstable();
+                (pixels[8], y as i32)
+            })
+            .max()
+            .unwrap()
+    };
+    let (light, rise) = frames.iter().map(|frame| {
+        let (a, left) = band(frame, 250);
+        let (b, right) = band(frame, 340);
+        (a.min(b), right - left)
+    }).max_by_key(|&(light, _)| light).unwrap();
+    assert!(light > 0 && rise.abs() <= 10, "no consistent shallow firing axis");
+    rise
+}
+
+/// Express the light samples as offsets from the fitted line. Each value
+/// comes from exactly one pixel. No averaging across rows or filling gaps.
+fn along_axis(frame: &[i32], rise: i32) -> Vec<i32> {
+    let mut result = vec![0; W * H];
+    for x in 0..W {
+        let shift = ((x as i32 - 250) * rise + 45).div_euclid(90);
+        for y in 0..H {
+            let source = y as i32 + shift;
+            if (0..H as i32).contains(&source) {
+                result[y * W + x] = frame[source as usize * W + x];
+            }
+        }
+    }
+    result
+}
+
+#[test]
+fn one_axis_preserves_gaps_and_does_not_follow_a_bright_sprite() {
+    for rise in [-5, 0, 5] {
+        let mut frame = vec![0; W * H];
+        for x in 215..350 {
+            let y = H as i32 / 2 + ((x as i32 - 250) as f32 * rise as f32 / 90.0).round() as i32;
+            if x != 288 {
+                frame[y as usize * W + x] = 236;
+            }
+        }
+        let mut sprite = vec![0; W * H];
+        sprite[(H / 2 + 8) * W + 250] = 600;
+        let frames = [frame, sprite];
+        let measured = beam_rise(&frames);
+        assert_eq!(measured, rise);
+        let samples = along_axis(&frames[0], measured);
+        let centre = &samples[H / 2 * W..][215..350];
+        assert!(centre.iter().filter(|&&v| v == 236).count() >= 125);
+        assert_eq!(centre[288 - 215], 0);
+        assert_eq!(samples.iter().sum::<i32>(), 134 * 236);
+    }
+}
+
 /// The weapons of the scene's shooter and their `Radius`: `(class, radius)` of every hardpoint's shot
 /// that has a stock drawing.
 fn shooter_shots(install: &str, active_mod: Option<&str>) -> Vec<(String, f32)> {
@@ -117,7 +180,9 @@ fn real_stock_shots_are_lit_bands_and_sprites_of_the_data_size() {
     let again = frames("again", &install, active_mod.as_deref(), "stock").unwrap().1;
     assert!(stock == again, "frames differ between runs under the bench clock");
 
-    let ex = excess(&stock);
+    let raw = excess(&stock);
+    let rise = beam_rise(&raw);
+    let ex: Vec<_> = raw.iter().map(|frame| along_axis(frame, rise)).collect();
     let shots = shooter_shots(&install, active_mod.as_deref());
     let radius = |class: &str| shots.iter().find(|s| s.0 == class).map(|s| s.1);
     // Pixels a world unit covers at the scene camera's distance (the bench camera's default 45 degree view, the
@@ -147,6 +212,7 @@ fn real_stock_shots_are_lit_bands_and_sprites_of_the_data_size() {
     let peak = *profile.iter().max().unwrap();
     let y0 = profile.iter().position(|v| *v == peak).unwrap();
     eprintln!("beam frame: tick {}, line of fire at row {y0}, peak excess {peak}", TICKS[f]);
+    assert!((14..H - 14).contains(&y0), "beam outside the measurement area");
     assert!(peak > 150, "no beam is drawn along the line of fire (peak excess {peak})");
 
     // 1. Its width about the weapon's `Radius`: the rows around the line lit above a fifth of the peak.
@@ -154,10 +220,10 @@ fn real_stock_shots_are_lit_bands_and_sprites_of_the_data_size() {
         // The core is a pixel or two; the faint edges of the texture count at a twentieth of it.
         let lit = |y: usize| profile[y] * 20 >= peak;
         let (mut up, mut down) = (0, 0);
-        while lit(y0 - up - 1) {
+        while up < y0 && lit(y0 - up - 1) {
             up += 1;
         }
-        while lit(y0 + down + 1) {
+        while y0 + down + 1 < H && lit(y0 + down + 1) {
             down += 1;
         }
         let width = (up + down + 1) as f32;
@@ -196,7 +262,8 @@ fn real_stock_shots_are_lit_bands_and_sprites_of_the_data_size() {
             }
             let ext = |f: fn(&(usize, usize)) -> usize| (pts.iter().map(f).min().unwrap(), pts.iter().map(f).max().unwrap());
             let ((x0, x1), (ya, yb)) = (ext(|p| p.0), ext(|p| p.1));
-            let (up, down) = (y0 - ya, yb - y0);
+            // A compact sprite can lie entirely to one side of the beam.
+            let (up, down) = (y0 as i32 - ya as i32, yb as i32 - y0 as i32);
             found.push((g, pts.len(), x1 - x0 + 1, up, down));
         }
         eprintln!("sprite blobs (tick, lit px, width, rows above the line, below): {found:?}; 2 x Radius = {expect:.1} px");
