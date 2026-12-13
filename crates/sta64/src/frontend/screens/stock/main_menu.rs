@@ -64,6 +64,18 @@ fn at(p: &mut Box_<'_>, slot: Slot, b: Vec2, content: impl Bundle) {
 /// overlaid text is drawn on the tile itself, and hovering the tile shows `text` in the centre
 /// of the picture ([`PictureCardHoverLabel`]). `act` is `None` for a locked card, which stays off.
 pub(super) fn picture_card(p: &mut Box_<'_>, slot: Slot, r: Rect, text: String, act: Option<crate::frontend::campaign::CampaignAct>) {
+    picture_card_with_bik(p, slot, r, text, act, None);
+}
+
+/// Variant of [`picture_card`] that attaches an optional looping hover Bink (and centre emblem Bink).
+pub(super) fn picture_card_with_bik(
+    p: &mut Box_<'_>,
+    slot: Slot,
+    r: Rect,
+    text: String,
+    act: Option<crate::frontend::campaign::CampaignAct>,
+    hover_bik: Option<crate::frontend::shell_art::A2HoverBik>,
+) {
     let on = act.is_some();
     let mut entity = p.spawn((
         Placed(slot), MainMenuButton, PictureCard, PictureCardCaption(text), UiButton,
@@ -82,6 +94,21 @@ pub(super) fn picture_card(p: &mut Box_<'_>, slot: Slot, r: Rect, text: String, 
     ));
     if let Some(act) = act {
         entity.insert((act, Focusable));
+    }
+    if let Some(bik) = hover_bik {
+        entity.insert(bik).with_child((
+            crate::frontend::shell_art::A2HoverBikOverlay,
+            Pickable::IGNORE,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                ..default()
+            },
+        ));
     }
 }
 
@@ -172,7 +199,14 @@ fn a2_rect(pic: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
     Rect::new(pic.min.x + x * sx, pic.min.y + y * sy, pic.min.x + (x + w) * sx, pic.min.y + (y + h) * sy)
 }
 
-fn a2_main_hit(p: &mut Box_<'_>, slot: Slot, r: Rect, act: Option<Act>, cluster_hover: Option<&'static str>) {
+fn a2_main_hit(
+    p: &mut Box_<'_>,
+    slot: Slot,
+    r: Rect,
+    act: Option<Act>,
+    cluster_hover: Option<&'static str>,
+    hover_bik: Option<&'static str>,
+) {
     let state = if act.is_some() { WidgetState::Normal } else { WidgetState::Disabled };
     let mut entity = p.spawn((
         Placed(slot), MainMenuButton, PictureCard, UiButton, state, BackgroundColor(Color::NONE),
@@ -191,12 +225,30 @@ fn a2_main_hit(p: &mut Box_<'_>, slot: Slot, r: Rect, act: Option<Act>, cluster_
     if let Some(stem) = cluster_hover {
         entity.insert(crate::frontend::shell_art::A2ClusterHot(stem));
     }
+    if let Some(path) = hover_bik {
+        entity.insert(crate::frontend::shell_art::A2HoverBik { path, emblem: None }).with_child((
+            crate::frontend::shell_art::A2HoverBikOverlay,
+            Pickable::IGNORE,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(0.0),
+                top: Val::Px(0.0),
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                ..default()
+            },
+        ));
+    }
 }
 
 /// Stock Armada II main menu: transparent hit areas over the 4:3 main picture's baked quadrants
 /// and bottom-right cluster (MainMenuDlgProc; executable, static).
 fn spawn_a2_picture(p: &mut Box_<'_>, b: Vec2) {
-    use crate::frontend::shell_art::{A2_MAIN_CREDITS, A2_MAIN_EXIT, A2_MAIN_OPTIONS, A2MainClusterOverlay};
+    use crate::frontend::shell_art::{
+        A2_MAIN_CREDITS, A2_MAIN_EXIT, A2_MAIN_INSTANT_BIK, A2_MAIN_MULTI_BIK, A2_MAIN_OPTIONS,
+        A2_MAIN_SINGLE_BIK, A2MainClusterOverlay,
+    };
     let pic = picture_rect(b);
     // Bottom-right cluster highlight overlay (330x210 at 454,382; executable, static).
     let cluster = a2_rect(pic, 454.0, 382.0, 330.0, 210.0);
@@ -213,14 +265,14 @@ fn spawn_a2_picture(p: &mut Box_<'_>, b: Vec2) {
             ..default()
         },
     ));
-    // Three quadrant buttons (executable, static).
-    a2_main_hit(p, Slot::MainSinglePlayer, a2_rect(pic, 14.0, 31.0, 320.0, 168.0), Some(Act::Goto(Screen::SinglePlayer)), None);
-    a2_main_hit(p, Slot::MainInstantAction, a2_rect(pic, 480.0, 0.0, 320.0, 200.0), Some(Act::Goto(Screen::Setup)), None);
-    a2_main_hit(p, Slot::MainMultiplayer, a2_rect(pic, 50.0, 385.0, 220.0, 210.0), Some(Act::Goto(Screen::Multiplayer)), None);
+    // Three quadrant buttons with hover Bink animations (executable, static).
+    a2_main_hit(p, Slot::MainSinglePlayer, a2_rect(pic, 14.0, 31.0, 320.0, 168.0), Some(Act::Goto(Screen::SinglePlayer)), None, Some(A2_MAIN_SINGLE_BIK));
+    a2_main_hit(p, Slot::MainInstantAction, a2_rect(pic, 480.0, 0.0, 320.0, 200.0), Some(Act::Goto(Screen::Setup)), None, Some(A2_MAIN_INSTANT_BIK));
+    a2_main_hit(p, Slot::MainMultiplayer, a2_rect(pic, 50.0, 385.0, 220.0, 210.0), Some(Act::Goto(Screen::Multiplayer)), None, Some(A2_MAIN_MULTI_BIK));
     // Bottom-right cluster buttons (executable, static).
-    a2_main_hit(p, Slot::MainOptions, a2_rect(pic, 470.0, 400.0, 150.0, 68.0), Some(Act::Goto(Screen::Settings)), Some(A2_MAIN_OPTIONS));
-    a2_main_hit(p, Slot::MainExit, a2_rect(pic, 648.0, 400.0, 120.0, 68.0), Some(Act::Exit), Some(A2_MAIN_EXIT));
-    a2_main_hit(p, Slot::MainCredits, a2_rect(pic, 648.0, 502.0, 120.0, 74.0), None, Some(A2_MAIN_CREDITS));
+    a2_main_hit(p, Slot::MainOptions, a2_rect(pic, 470.0, 400.0, 150.0, 68.0), Some(Act::Goto(Screen::Settings)), Some(A2_MAIN_OPTIONS), None);
+    a2_main_hit(p, Slot::MainExit, a2_rect(pic, 648.0, 400.0, 120.0, 68.0), Some(Act::Exit), Some(A2_MAIN_EXIT), None);
+    a2_main_hit(p, Slot::MainCredits, a2_rect(pic, 648.0, 502.0, 120.0, 74.0), None, Some(A2_MAIN_CREDITS), None);
 }
 
 /// The fitted picture inside the box `b`, px.

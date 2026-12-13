@@ -224,7 +224,7 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     let picture = roots_picture || a2_picture;
     let pic = super::main_menu::picture_rect(b);
     if a2_picture {
-        // Centre emblem panel (150x110 at 323,241 in 800x600; SingleDlgProc, static).
+        // Centre emblem panel (150x110 at 323,241) and faction emblem Bink slot (84x84 at 358,244; SingleDlgProc, static).
         let sx = pic.width() / 800.0;
         let sy = pic.height() / 600.0;
         p.spawn((
@@ -236,6 +236,19 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
                 top: Val::Px(pic.min.y + 241.0 * sy),
                 width: Val::Px(150.0 * sx),
                 height: Val::Px(110.0 * sy),
+                ..default()
+            },
+        ));
+        p.spawn((
+            crate::frontend::shell_art::A2SingleEmblemOverlay,
+            Pickable::IGNORE,
+            Visibility::Hidden,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(pic.min.x + 358.0 * sx),
+                top: Val::Px(pic.min.y + 244.0 * sy),
+                width: Val::Px(84.0 * sx),
+                height: Val::Px(84.0 * sy),
                 ..default()
             },
         ));
@@ -278,7 +291,23 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
                     ));
                 }
             }
-            super::main_menu::picture_card(p, Slot::Card(i), r, ctx.theme.caps(&text, ctx.theme.caps_buttons), act);
+            let hover_bik = if a2_picture && act.is_some() {
+                use crate::frontend::shell_art::{
+                    A2_SP_CARD0_HOVER_BIK, A2_SP_CARD1_HOVER_BIK, A2_SP_CARD2_HOVER_BIK,
+                    A2_SP_CARD3_HOVER_BIK, A2_SP_EMBLEM0_BIK, A2_SP_EMBLEM1_BIK,
+                    A2_SP_EMBLEM2_BIK, A2_SP_EMBLEM3_BIK, A2HoverBik,
+                };
+                match i {
+                    0 => Some(A2HoverBik { path: A2_SP_CARD0_HOVER_BIK, emblem: Some(A2_SP_EMBLEM0_BIK) }),
+                    1 => Some(A2HoverBik { path: A2_SP_CARD1_HOVER_BIK, emblem: Some(A2_SP_EMBLEM1_BIK) }),
+                    2 => Some(A2HoverBik { path: A2_SP_CARD2_HOVER_BIK, emblem: Some(A2_SP_EMBLEM2_BIK) }),
+                    3 => Some(A2HoverBik { path: A2_SP_CARD3_HOVER_BIK, emblem: Some(A2_SP_EMBLEM3_BIK) }),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+            super::main_menu::picture_card_with_bik(p, Slot::Card(i), r, ctx.theme.caps(&text, ctx.theme.caps_buttons), act, hover_bik);
             continue;
         }
         let r = crate::frontend::campaign::layout::card_region(i, n).px(b);
