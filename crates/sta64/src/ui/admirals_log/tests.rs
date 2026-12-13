@@ -109,6 +109,15 @@ fn app_with(profile: Profile, prepare: impl FnOnce(&mut App)) -> App {
     app
 }
 
+#[test]
+fn local_log_and_text_export_keep_the_replay_map_name() {
+    let app = app_with(Profile::Sta2Classic, |_| {});
+    let log = app.world().resource::<AdmiralsLog>();
+    let report = log.current.as_ref().unwrap();
+    assert_eq!(report.title, sta_content::fake::two_bases().name);
+    assert_eq!(report.text().lines().nth(1), Some(report.title.as_str()));
+}
+
 fn click(app: &mut App, entity: Entity) {
     crate::ui::theme::click(app.world_mut(), entity);
     app.update();
