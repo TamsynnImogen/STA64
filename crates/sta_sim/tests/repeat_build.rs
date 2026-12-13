@@ -629,3 +629,160 @@ fn save_journal_and_replay_keep_their_original_queue_rules() {
         assert_eq!(played.view().digest, sim.view().digest);
     }
 }
+
+#[test]
+fn a_recloak_delay_spans_the_next_named_build_and_journal_resume() {
+    use sta_sim::save::{self, ClientState, InFlight, MapId, MapSource, SaveInfo};
+    use sta_sim::view::CloakPhase;
+    let mut setup = setup(Profile::Fo4, true, Fixed::ZERO, "");
+    let mut cloak = WeaponDef::new("veil", "cloakingdeviceimp", WeaponKind::Beam);
+    cloak.energy_cost = Fixed::from_int(13);
+    cloak.effect_ticks = 1;
+    cloak.refire = 30;
+    cloak.fleet_cloak = Some(sta_content::def::FleetCloak {
+        initial: false,
+        phase: false,
+        disable_shields: false,
+        shield_delay: 0,
+        disable_weapons: true,
+        drain: Fixed::ZERO,
+    });
+    let mut db = ContentDb::builder()
+        .profile(Profile::Fo4)
+        .features(Profile::Fo4.features())
+        .weapon(cloak);
+    for w in setup.content.weapons() {
+        db = db.weapon(w.clone());
+    }
+    for mut u in setup.content.units().cloned() {
+        if u.odf == "lab" {
+            u = UnitDef::new("lab", "craft");
+            u.hull = Fixed::from_int(70);
+            u.special_energy_max = Fixed::from_int(60);
+            u.hardpoints.push(Hardpoint {
+                weapon: DefRef::new("veil"),
+                node: "hp".into(),
+                arc: None,
+            });
+        }
+        db = db.unit(u);
+    }
+    setup.content = Arc::new(db.build().unwrap());
+    let info = SaveInfo {
+        map: Some(MapId {
+            path: "maps/fixture".into(),
+            hash: 13,
+        }),
+        local_seat: Some(OWNER),
+        ..Default::default()
+    };
+    for version in [35, sta_sim::replay::FORMAT_VERSION] {
+        let mut replay = Replay::new(&setup);
+        replay.recording_format = version;
+        let mut replay = Replay::decode(&replay.encode()).unwrap();
+        let mut sim = Sim::from_setup(&replay.setup(setup.content.clone()).unwrap());
+        let yard = id(&sim, "yard");
+        let scout = id(&sim, "lab");
+        let ship = key(&sim, "ship");
+        let cloak = |seq, on| {
+            order(
+                seq,
+                Order::Cloak {
+                    units: vec![scout],
+                    on,
+                },
+            )
+        };
+        let energy = |s: &Sim| s.view().unit(scout).unwrap().energy.unwrap()[0];
+        for frame in 0..10 {
+            let commands = match frame {
+                0 => vec![stock(2 * COST)],
+                1 => vec![toggle(yard), build(1, yard, ship), cloak(2, true)],
+                8 => vec![cloak(3, false)],
+                _ => vec![],
+            };
+            let tick = sim.view().tick;
+            let out = sim.step(&commands);
+            replay.log_step(tick, &commands, out.view.tick, out.view.digest, 1);
+            if frame == 5 {
+                assert_eq!(
+                    sim.view().cloak_of(scout).unwrap().phase,
+                    CloakPhase::Cloaked
+                );
+            }
+        }
+        assert_eq!(built(&sim, "ship"), 1);
+        assert_eq!(energy(&sim), Fixed::from_int(47));
+        assert!(sim.view().cloak_of(scout).is_none());
+        let bytes = save::save(
+            &sim,
+            &replay,
+            &info,
+            &[],
+            &InFlight::default(),
+            &ClientState::default(),
+        )
+        .unwrap();
+        let mut loaded = save::load(
+            &bytes,
+            setup.content.clone(),
+            Some(MapSource {
+                hash: 13,
+                map: setup.map.clone(),
+            }),
+        )
+        .unwrap();
+        assert_eq!(loaded.replay.recording_format, version);
+        for frame in 10..45 {
+            let commands = match frame {
+                11 => vec![cloak(4, true)],
+                41 => vec![cloak(5, true)],
+                _ => vec![],
+            };
+            let tick = sim.view().tick;
+            let out = sim.step(&commands);
+            let restored = loaded.sim.step(&commands);
+            assert_eq!(
+                out.view.digest, restored.view.digest,
+                "format {version} frame {frame}"
+            );
+            assert_eq!(out.view.craft_names, restored.view.craft_names);
+            assert_eq!(out.view.cloak_rows, restored.view.cloak_rows);
+            loaded
+                .replay
+                .log_step(tick, &commands, out.view.tick, out.view.digest, 1);
+            if frame == 20 {
+                assert!(sim.view().cloak_of(scout).is_none());
+                assert_eq!(energy(&sim), Fixed::from_int(47));
+            }
+        }
+        let expected = if version == 35 { 1 } else { 2 };
+        assert_eq!(built(&sim, "ship"), expected);
+        assert_eq!(
+            sim.view().craft_names.len(),
+            if version == 35 { 0 } else { 2 }
+        );
+        if version != 35 {
+            let names = &sim.view().craft_names;
+            assert_ne!(names[0].1.row, names[1].1.row);
+        }
+        assert_eq!(
+            sim.view().player(OWNER).unwrap().resources[0],
+            if version == 35 {
+                Fixed::from_int(COST)
+            } else {
+                Fixed::ZERO
+            }
+        );
+        assert_eq!(energy(&sim), Fixed::from_int(34));
+        assert_eq!(
+            sim.view().cloak_of(scout).unwrap().phase,
+            CloakPhase::Cloaked
+        );
+        let played = Replay::decode(&loaded.replay.encode())
+            .unwrap()
+            .play(setup.content.clone())
+            .unwrap();
+        assert_eq!(played.view().digest, sim.view().digest);
+    }
+}
