@@ -1,4 +1,4 @@
-# PR #0000: the Fleet Operations cloak class follows each game
+# PR #1907: the Fleet Operations cloak class follows each game
 
 Evidence grade: read from the hook DLLs, static (Fleet Operations 3.x, 4.0 and Roots).
 
