@@ -1,4 +1,4 @@
-# PR #0000: Fleet Operations shell proportional sans-serif font, main menu version, Single Player hover caption, and Select Mission backdrop
+# PR #1905: Fleet Operations shell proportional sans-serif font, main menu version, Single Player hover caption, and Select Mission backdrop
 
 Evidence grade: measured on the bench (Roots 5.0Z12 screenshots) and read from data (`info.ini`). Stock Armada II (`Sta2Classic`), Armada I, and the Native profile (`lcars`) are unchanged.
 
