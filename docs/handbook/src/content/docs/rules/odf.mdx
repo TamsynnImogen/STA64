@@ -425,6 +425,10 @@ Each profile reads the freighter and economy keys its original game reads:
   A2FOExtensions' `tritaniumCost` and `supplyCost` belong to extra resource
   pools STA64 does not have yet. Which races pay which cost is a race rule (see
   [Races](../races/)).
+- **Fractional recycling** (Fleet Operations 4 and Roots). A resource the
+  owner's race has disabled contributes nothing to a fractional refund,
+  even with a positive stock balance. Automatic yard selection uses the same
+  dilithium and metal costs. Explicit recycling amounts retain their own rules.
 - **Back to work** (Fleet Operations Roots). The Roots engine tests
   `explosionUnitsPerLatinum` for one marker value. A freighter that carries it
   goes back to mining when a human player stops it.

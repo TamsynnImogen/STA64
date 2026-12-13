@@ -149,6 +149,21 @@ impl Sim {
         (r.recycle_dilithium.unwrap_or(RACE_DEFAULT_FRACTION), r.recycle_metal.unwrap_or(RACE_DEFAULT_FRACTION))
     }
 
+    /// Use the same cost basis to compare facilities and pay fractions. Explicit
+    /// hook amounts have their own settlement rule and retain the old yard choice.
+    fn recycle_cost<'a>(
+        &self,
+        db: &ContentDb,
+        owner: PlayerId,
+        def: &'a sta_content::UnitDef,
+    ) -> std::borrow::Cow<'a, [Fixed]> {
+        if db.scaled_recycle_cost() && def.repair.recycle_amounts.is_none() {
+            self.economy.scaled_cost(owner, &def.build.cost).into()
+        } else {
+            def.build.cost.as_slice().into()
+        }
+    }
+
     /// A yard's fractions: its own keys, else its race's.
     fn yard_fractions(&self, db: &ContentDb, yard: EntityId) -> (Fixed, Fixed) {
         let race = self.unit_race(yard).unwrap_or("").to_owned();
@@ -191,7 +206,11 @@ impl Sim {
                 let chosen = match yard {
                     Some(y) if self.decommission_yard_ok(&db, y, owner) => Some(y),
                     _ => {
-                        let (dc, mc) = (def.build.cost.first().copied().unwrap_or(Fixed::ZERO), def.build.cost.get(2).copied().unwrap_or(Fixed::ZERO));
+                        let paid = self.recycle_cost(&db, owner, def);
+                        let (dc, mc) = (
+                            paid.first().copied().unwrap_or(Fixed::ZERO),
+                            paid.get(2).copied().unwrap_or(Fixed::ZERO),
+                        );
                         let pos = u.pos;
                         let mut best: Option<(Fixed, EntityId)> = None;
                         for y in self.units.iter() {
@@ -340,7 +359,8 @@ impl Sim {
             }
         };
         let bio = db.rules().cfg.biomatter_recycle_fraction.unwrap_or(Fixed::ZERO).max(Fixed::ZERO);
-        let cost = |i: usize| def.build.cost.get(i).copied().unwrap_or(Fixed::ZERO).max(Fixed::ZERO);
+        let paid = self.recycle_cost(db, owner, def);
+        let cost = |i: usize| paid.get(i).copied().unwrap_or(Fixed::ZERO).max(Fixed::ZERO);
         // FO/Roots amounts where any is set, in place of the fractions (inferred from the keys).
         let refund: Vec<(u8, Fixed)> = match def.repair.recycle_amounts {
             Some(a) => (0u8..4).map(|s| (s, a[usize::from(s)])).collect(),

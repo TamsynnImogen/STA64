@@ -7,6 +7,6 @@ purpose = "If false the faction ignores biomatter costs and hides them in toolti
 
 [support]
 status = "yes"
-note = "Race ODF flag, default 1. With 0 a team of the race pays none of this resource's build cost (the Evolution and Roots hooks' cost getters). Read under Fleet Operations 4 and Roots only; Armada I, stock Armada II and the 3.x hook have no such key. Promotion payouts are not affected; tooltips still show the cost."
+note = "Race ODF flag, default 1. With 0 a team of the race pays none of this resource's build cost (the Evolution and Roots hooks' cost getters). Read under Fleet Operations 4 and Roots only; Armada I, stock Armada II and the 3.x hook have no such key. Promotion payouts are not affected; tooltips still show the cost. A disabled resource also contributes zero to fractional decommission refunds. Explicit hook amounts still apply."
 ignored = ["A1", "A2", "FO3"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

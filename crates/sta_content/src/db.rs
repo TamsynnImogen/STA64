@@ -207,6 +207,12 @@ impl ContentDb {
             && weapon.a2_special.is_some() && weapon.base.cloak_enable == Some(true)
     }
 
+    /// Fractional decommissioning uses the seat's resolved costs on the two hooks
+    /// that support unused resources. Older recordings used the raw costs.
+    pub fn scaled_recycle_cost(&self) -> bool {
+        matches!(self.profile, Profile::FleetOps4 | Profile::Fo4) && !self.rules.legacy_recycle_cost
+    }
+
     pub fn with_rules(mut self, rules: crate::Rules) -> Self {
         let rules = if self.profile == Profile::Sta2Classic { rules } else { rules.without_cloverleaf_rule() };
         self.rules = if self.profile == Profile::Sta1Classic { rules } else { rules.without_a1_rules() };
@@ -883,7 +889,7 @@ impl ContentDb {
         Some(legacy)
     }
 
-    fn legacy_feature_digest(&self, hash: u64) -> Option<(ContentDigest, u8)> {
+    fn legacy_feature_digest(&self, hash: u64) -> Option<(ContentDigest, u16)> {
         let rules = [
             "module:a2fonormalweapontech", WEAPON_DAMAGE_CONTROLS, "module:a2fostationrotation",
             // The name rule entered the hash after format 39 shipped. Restore
@@ -892,9 +898,10 @@ impl ContentDb {
             NEBULA_SENSORS,
             CRAFT_NAME_RULE,
             DIRECT_MINING,
+            RECYCLE_COST,
         ];
         let station_margins = "station-placement-margins:";
-        let removed = |mask: u8, index: usize| mask & (1 << index) != 0;
+        let removed = |mask: u16, index: usize| mask & (1 << index) != 0;
         let available = rules.map(|prefix| self.digest.entries().iter().any(|entry| entry.key.starts_with(prefix)));
         for mask in 1..(1 << rules.len()) {
             if available.iter().enumerate().any(|(i, has)| removed(mask, i) && !has) {
@@ -944,6 +951,9 @@ impl ContentDb {
         }
         if removed & 64 != 0 {
             legacy.rules.legacy_mining_cargo = true;
+        }
+        if removed & 128 != 0 {
+            legacy.rules.legacy_recycle_cost = true;
         }
         legacy.digest = digest;
         Some(legacy)
@@ -2370,6 +2380,7 @@ const WEAPON_DAMAGE_CONTROLS: &str = "weapon-damage-controls:";
 const MODULE_TECHNOLOGY: &str = "module:a2fo-buildyard-technology";
 const DIRECT_MINING: &str = "direct-mining:";
 const CRAFT_NAME_RULE: &str = "craft-name-rule:";
+const RECYCLE_COST: &str = "content:scaled-recycle-cost";
 const NEBULA_SENSORS: &str = "content:nebula-sensor-holds";
 
 fn is_a1_attitude_rule(key: &str) -> bool {
@@ -2434,6 +2445,12 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
             let canonical = Canon::new().list("slots", bindings).list("definitions", definitions).finish();
             out.push(DigestEntry::new(MODULE_TECHNOLOGY, canonical));
         }
+    }
+    if era == ContentEra::Current
+        && db.scaled_recycle_cost()
+        && db.rules().has_unused_recycle_resource()
+    {
+        out.push(DigestEntry::new(RECYCLE_COST, "1"));
     }
     if era == ContentEra::Current && db.nebula_sensor_holds()
         && db.units().any(|unit| unit.nebula_effects.is_some_and(|effects| effects.disable_sensors))
