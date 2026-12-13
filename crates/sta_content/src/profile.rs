@@ -1052,6 +1052,27 @@ mod tests {
     }
 
     #[test]
+    fn muzzle_flashes_require_an_armada_ii_profile_and_an_active_module() {
+        let data = Tmp::new();
+        let load = |profile| {
+            let vfs = Vfs::mount_install(&data.0, None).unwrap();
+            crate::ContentDb::load_as(&vfs, profile, &crate::OdfIndex::default()).unwrap().0
+        };
+        data.file("Data/info.ini", "[modules]\nactive0=A2FOMuzzleFlashes.dll\n");
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert!(!load(profile).rules().a2fo_muzzle_flashes());
+        }
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert!(load(profile).rules().a2fo_muzzle_flashes());
+        }
+        let enabled = load(Profile::Fo4);
+        data.file("Data/info.ini", "[modules]\nactive0=A2FOMuzzleFlashes\nreject1=A2FOMuzzleFlashes\n");
+        let disabled = load(Profile::Fo4);
+        assert!(!disabled.rules().a2fo_muzzle_flashes());
+        assert_eq!(enabled.hash(), disabled.hash());
+    }
+
+    #[test]
     fn view_distance_reads_the_host_config_and_respects_module_selection() {
         let data = Tmp::new();
         data.file("Data/info.ini", "[mod]\nAssetVersion=20101\n[modules]\nactive0=A2FOViewDistance\n");

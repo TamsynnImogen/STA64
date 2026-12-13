@@ -246,18 +246,29 @@ pub fn duration_override<'a>(weapons: impl Iterator<Item = &'a WeaponDef>, sprit
 #[derive(Resource, Default)]
 pub struct ShotSprites {
     map: BTreeMap<String, ShotSprite>,
+    flashes: BTreeMap<ContentKey, sta_content::weapon::MuzzleFlash>,
     stamp: (usize, usize),
 }
 
 impl ShotSprites {
     pub fn build(table: &SpriteTable, db: &sta_content::ContentDb) -> ShotSprites {
         let mut map = BTreeMap::new();
+        // Resolve once per mount, including sprites referenced only by the extension.
+        let mut flashes = BTreeMap::new();
+        if db.rules().a2fo_muzzle_flashes() {
+            for weapon in db.weapons() {
+                if let Some(flash) = sta_content::weapon::MuzzleFlash::read(&weapon.raw) {
+                    flashes.insert(weapon.key, flash);
+                }
+            }
+        }
         // The shots' sprites, their muzzle flares', the impact flare's, the sparks' and the transporters' (Armada I's
         // fixed one, the Armada II family's default and each race's own).
         let names = db
             .weapons()
             .flat_map(|w| [w.look.sprite.as_deref(), w.look.flare.as_ref().map(|f| f.sprite.as_str())])
             .flatten()
+            .chain(flashes.values().map(|f| f.sprite.as_str()))
             .chain(std::iter::once(stock_flares::IMPACT_SPRITE))
             .chain(stock_flares::SPARK_FAMILY)
             .chain([super::stock_transport::SPRITE, sta_content::race::DEFAULT_TRANSPORT_SPRITE])
@@ -272,7 +283,12 @@ impl ShotSprites {
                 map.insert(key, s);
             }
         }
-        ShotSprites { map, stamp: (0, 0) }
+        flashes.retain(|_, flash| map.contains_key(&flash.sprite));
+        ShotSprites { map, flashes, stamp: (0, 0) }
+    }
+
+    pub(super) fn flash(&self, key: ContentKey) -> Option<&sta_content::weapon::MuzzleFlash> {
+        self.flashes.get(&key)
     }
 
     pub fn get(&self, name: &str) -> Option<&ShotSprite> {
@@ -1473,8 +1489,11 @@ impl Plugin for StockShotsPlugin {
         );
         app.add_systems(
             Update,
-            (refresh_sprites, draw_shots)
-                .chain()
+            refresh_sprites.before(super::weapons::spawn_fx).in_set(GameSet::Interpolate),
+        );
+        app.add_systems(
+            Update,
+            draw_shots
                 .after(update_shots)
                 .in_set(GameSet::Interpolate)
                 .distributive_run_if(resource_exists::<Assets<StockShotMaterial>>)

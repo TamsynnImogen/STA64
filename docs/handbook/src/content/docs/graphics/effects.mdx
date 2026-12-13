@@ -5,6 +5,7 @@ status: partial
 sidebar:
   order: 6
 sources:
+  - crates/sta_content/src/weapon/muzzle_flash.rs
   - crates/sta64/src/render/fx/recipe.rs
   - crates/sta64/src/render/fx/weapons.rs
   - crates/sta64/src/render/fx/mod.rs
@@ -49,6 +50,24 @@ lightColor = 1.0 0.4 0.1
 
 For a different look, write a recipe section named after the weapon's ODF.
 Examples are on the [Recipes](../recipes/#a-beam-a-bolt-and-a-cone) page.
+
+### Flash at a firing hardpoint
+
+With `A2FOMuzzleFlashes` selected in an Armada II or Fleet Operations installation,
+put these keys on the **weapon**. Register the sprite in the mounted sprite table.
+
+```ini
+muzzleFlashSprite = "sample_glint"
+muzzleFlashSize = 6
+muzzleFlashDuration = 0.4
+muzzleFlashColor = "0 0.25 1"
+```
+
+Size defaults to 8 world units and duration to 0.12 game seconds. Both must be
+positive, up to 10000 and 10 respectively. Colour defaults to white. Supply three
+numbers from 0 to 1. An empty sprite clears an inherited flash. An invalid setting,
+unknown sprite or missing firing node skips the extra effect. The ordinary projectile
+and beam flare keep their own settings. Remount after changing the module selection.
 
 ### Nebula light
 

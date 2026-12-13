@@ -167,6 +167,7 @@ impl A1AsteroidPathing {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rules {
     normal_weapon_tech: bool,
+    a2fo_muzzle_flashes: bool,
     a2fo_build_tooltips: bool,
     a2fo_station_rotation: bool,
     a2fo_module_technology: bool,
@@ -1157,6 +1158,16 @@ impl Rules {
 
     pub fn with_normal_weapon_tech(mut self, enabled: bool) -> Self {
         self.normal_weapon_tech = enabled;
+        self
+    }
+
+    /// Presentation only. Disabled unless the mounted mod selects the module.
+    pub fn a2fo_muzzle_flashes(&self) -> bool {
+        self.a2fo_muzzle_flashes
+    }
+
+    pub fn with_a2fo_muzzle_flashes(mut self, enabled: bool) -> Self {
+        self.a2fo_muzzle_flashes = enabled;
         self
     }
 

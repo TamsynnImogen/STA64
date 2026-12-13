@@ -23,6 +23,9 @@
 //! | hardpoint arc | `restrictFireArc = 1` with `fireArc` as the half-width in radians (our reading) |
 //! | A1 specials | A1-provenance launch/ordnance classes and their class-specific keys, decoded in [`a1_special`]; launch `specialEnergyCost` precedes ordnance |
 
+mod muzzle_flash;
+pub use muzzle_flash::MuzzleFlash;
+
 use sta_core::Fixed;
 use sta_odf::Odf;
 

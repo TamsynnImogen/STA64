@@ -4,3 +4,7 @@ key = "muzzleFlashColor"
 engine = "EXT"
 kind = "rgb"
 purpose = "Three 0-1 colour multipliers for the muzzle flash"
+
+[support]
+status = "partial"
+note = "A2FOExtensions, visual only. Three finite RGB multipliers in the inclusive range 0 to 1. Defaults to white. Invalid settings suppress the effect. Module selection is read at mount."
