@@ -1271,7 +1271,7 @@ mod tests {
         // No engine or hook composes a resource key from these words, so the keys stay unread and
         // the word names no resource (read from the executables and hooks, static).
         let files = [
-            ("races.odf", "race0 = \"test\"\n"),
+            ("races.odf", "numberOfRaces = 1\nrace0 = \"test\"\n"),
             ("test.odf", "name = \"test\"\nnormalTritan = 2\nnormalSupply = 4\nlotsTritan = 6\nlotsSupply = 9\n"),
             ("miner.odf", "classLabel = \"freighter\"\ntritanCost = 13\nsupplyCost = 3\nmaxTritan = 40\nmaxSupply = 7\n"),
             ("dock.odf", "classLabel = \"mining\"\nfreighterName = \"miner\"\nresourcesCanHandle = \"tritan\"\ntritanTransferRate = 30\n"),
