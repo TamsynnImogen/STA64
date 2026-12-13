@@ -331,6 +331,19 @@ fn stem(name: &str) -> String {
     crate::odf::stem(name)
 }
 
+fn starting_units(odf: &sta_odf::Odf, prefix: &str, stock_slots: bool) -> Vec<String> {
+    if stock_slots {
+        // Both stock executables query suffixes 1 through 9 (static, #1793).
+        // Ask for each slot so Armada I keeps its prefix-first lookup.
+        return (1..=9)
+            .filter_map(|slot| odf.raw(&format!("{prefix}{slot}")))
+            .map(stem)
+            .filter(|name| !name.is_empty())
+            .collect();
+    }
+    numbered(odf, prefix)
+}
+
 fn numbered(odf: &sta_odf::Odf, prefix: &str) -> Vec<String> {
     crate::odf::numbered(odf, prefix)
         .into_iter()
@@ -405,6 +418,7 @@ impl Races {
         let mut warnings = Vec::new();
         let root = loader("races.odf", 0);
         let authoritative = root.is_some() || profile != Profile::Native;
+        let stock_slots = profile == Profile::Sta1Classic || (profile == Profile::Sta2Classic && !a1_menu);
         let list = match crate::odf::resolve_for_profile("races", profile, &mut |name, version| {
             if version == 0 && stem(name) == "races" {
                 root.clone()
@@ -670,8 +684,8 @@ impl Races {
                                 .filter(|s| !s.is_empty())
                                 .collect()
                         },
-                        standard_units: numbered(&o, "standardunits"),
-                        minimal_units: numbered(&o, "minimalunits"),
+                        standard_units: starting_units(&o, "standardunits", stock_slots),
+                        minimal_units: starting_units(&o, "minimalunits", stock_slots),
                         stock: std::array::from_fn(|slot| stock("normal", slot)),
                         lots_stock: std::array::from_fn(|slot| stock("lots", slot)),
                         normal_crew,
@@ -1389,6 +1403,53 @@ mod tests {
         let missing = Races::from_defs(vec![def]).loadout(&db, "fx");
         assert!(missing.units.is_empty());
         assert_eq!(missing.source, "race federation");
+    }
+
+    #[test]
+    fn stock_start_slots_keep_gaps_and_duplicates_but_stop_after_nine() {
+        const FILES: &[(&str, &str)] = &[
+            ("races", "numberOfRaces=1\nrace0=sample"),
+            ("sample", "name=sample\nstandardUnits0=zero\nstandardUnits1=base\nstandardUnits4=yard\nstandardUnits9=base\nstandardUnits10=extra\nminimalUnits1=probe\nminimalUnits9=tug\nminimalUnits10=extra"),
+        ];
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(FILES));
+            let race = races.get("sample").unwrap();
+            assert_eq!(race.standard_units, ["base", "yard", "base"]);
+            assert_eq!(race.minimal_units, ["probe", "tug"]);
+        }
+        for profile in [Profile::Native, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Sta2Classic] {
+            let compat = profile == Profile::Sta2Classic;
+            let (races, _) = Races::load_with_policy(profile, compat, &mut loader(FILES));
+            let race = races.get("sample").unwrap();
+            assert_eq!(race.standard_units, ["base", "yard", "base", "extra"]);
+            assert_eq!(race.minimal_units, ["probe", "tug", "extra"]);
+        }
+    }
+
+    #[test]
+    fn stock_start_slots_keep_the_engines_lookup_policy_and_digest_only_the_resolved_force() {
+        const FILES: &[(&str, &str)] = &[
+            ("races", "numberOfRaces=1\nrace0=sample"),
+            ("sample", "name=sample\nstandardUnits10=first\nstandardUnits1=second"),
+        ];
+        let (a1, _) = Races::load_with_profile(Profile::Sta1Classic, &mut loader(FILES));
+        assert_eq!(a1.get("sample").unwrap().standard_units, ["first"]);
+        let (a2, _) = Races::load_with_profile(Profile::Sta2Classic, &mut loader(FILES));
+        assert_eq!(a2.get("sample").unwrap().standard_units, ["second"]);
+        let hash = |races: &Races| {
+            let (rules, _) = crate::Rules::load(&sta_vfs::Vfs::default(), races).unwrap();
+            crate::fake::db().with_rules(rules).hash()
+        };
+        let (without_extra, _) = Races::load_with_profile(Profile::Sta2Classic, &mut loader(&[
+            ("races", "numberOfRaces=1\nrace0=sample"),
+            ("sample", "name=sample\nstandardUnits1=second"),
+        ]));
+        let (with_ninth, _) = Races::load_with_profile(Profile::Sta2Classic, &mut loader(&[
+            ("races", "numberOfRaces=1\nrace0=sample"),
+            ("sample", "name=sample\nstandardUnits1=second\nstandardUnits9=other"),
+        ]));
+        assert_eq!(hash(&a2), hash(&without_extra));
+        assert_ne!(hash(&a2), hash(&with_ninth));
     }
 
     #[test]
