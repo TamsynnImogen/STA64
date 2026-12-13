@@ -228,10 +228,10 @@ impl Plugin for ActionCameraPlugin {
                 PostUpdate,
                 (
                     layer_overlays,
-                    (log_fights, gather.run_if(picture_wanted).run_if(not(a2::a2_active))).chain().run_if(resource_exists::<SimLink>),
+                    (log_fights, gather.run_if(picture_wanted).run_if(not(a2::a2_active))).chain().distributive_run_if(resource_exists::<SimLink>),
                     subject.run_if(not(a2::a2_active)),
                     // Armada II's window: the shot director, only while its picture can be seen.
-                    (a2::track, a2::shots, a2::choose).chain().run_if(a2::a2_active).run_if(picture_wanted).run_if(resource_exists::<SimLink>),
+                    (a2::track, a2::shots, a2::choose).chain().run_if(a2::a2_active).run_if(picture_wanted).distributive_run_if(resource_exists::<SimLink>),
                     a2::forget.run_if(a2::a2_active),
                     sync_cameras,
                 )

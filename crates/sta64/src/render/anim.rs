@@ -687,14 +687,14 @@ pub fn add_systems(app: &mut App) {
             .chain()
             .after(crate::render::fx::specials::ConstructionSet)
             .in_set(GameSet::Interpolate)
-            .run_if(resource_exists::<crate::sim_link::SimLink>),
+            .distributive_run_if(resource_exists::<crate::sim_link::SimLink>),
     )
     .add_systems(
         PostUpdate,
         (mark_dock_only, show_docked_nodes)
             .chain()
             .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate)
-            .run_if(resource_exists::<crate::sim_link::SimLink>),
+            .distributive_run_if(resource_exists::<crate::sim_link::SimLink>),
     );
 }
 

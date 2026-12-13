@@ -615,9 +615,9 @@ impl Plugin for FogPlugin {
             (load_patterns.run_if(resource_exists::<Assets<Image>>), clear_shroud, update_fog)
                 .chain()
                 .in_set(GameSet::Render)
-                .run_if(resource_exists::<SimLink>)
-                .run_if(resource_exists::<FogBounds>)
-                .run_if(resource_exists::<Assets<FogMaterial>>),
+                .distributive_run_if(resource_exists::<SimLink>)
+                .distributive_run_if(resource_exists::<FogBounds>)
+                .distributive_run_if(resource_exists::<Assets<FogMaterial>>),
         );
     }
 }

@@ -98,15 +98,15 @@ impl Plugin for BuildVisualsPlugin {
                 .after(crate::render::units::sync_units)
                 .before(crate::render::units::attach_models)
                 .in_set(GameSet::Interpolate)
-                .run_if(resource_exists::<SimLink>)
-                .run_if(resource_exists::<ContentRes>),
+                .distributive_run_if(resource_exists::<SimLink>)
+                .distributive_run_if(resource_exists::<ContentRes>),
         );
         app.add_systems(
             PostUpdate,
             (
                 sync_sparks.after(crate::render::construction::sync_reveal),
                 sync_embryo_meshes.before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),
-            ).run_if(resource_exists::<SimLink>),
+            ).distributive_run_if(resource_exists::<SimLink>),
         );
     }
 }

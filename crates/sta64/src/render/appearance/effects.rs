@@ -53,7 +53,7 @@ pub fn install(app: &mut App) {
             (spawn_effects, expire_effects)
                 .chain()
                 .after(TransformSystems::Propagate)
-                .run_if(resource_exists::<AnimClock>),
+                .distributive_run_if(resource_exists::<AnimClock>),
         )
         .add_systems(OnExit(AppState::InGame), clear_effects);
 }

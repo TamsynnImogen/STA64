@@ -197,7 +197,7 @@ pub(crate) fn add_view_systems(app: &mut App) {
                 .chain()
                 .before(place)
                 .in_set(GameSet::Interpolate)
-                .run_if(resource_exists::<SimLink>),
+                .distributive_run_if(resource_exists::<SimLink>),
         )
         .add_systems(Update, place.in_set(GameSet::Interpolate).run_if(resource_exists::<SimLink>))
         .add_systems(Update, hide_projected_sources.after(crate::render::appearance::AppearanceSet).run_if(resource_exists::<SimLink>));
@@ -1068,6 +1068,20 @@ mod view_tests {
         assert_eq!(map, live);
         assert_eq!(ents.len(), live.len(), "orphan or duplicate SimEntity entities");
         assert_eq!(ents.into_iter().collect::<BTreeSet<_>>(), live);
+    }
+
+    /// Mission start: the map load drops the old sim link while a frame runs. Commands flushed inside the unit
+    /// view chain must skip its later systems (they take `Res<SimLink>`), not panic on the missing resource.
+    #[test]
+    fn the_unit_view_chain_skips_a_sim_link_dropped_inside_it() {
+        let mut app = app_with(scripted("{ units: [{ id: 1, owner: 0, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }] }"), None);
+        app.add_systems(
+            Update,
+            (|mut commands: Commands| commands.remove_resource::<SimLink>()).after(sync_units).before(super::super::particles::update_latinum_sprays),
+        );
+        app.update();
+        assert!(app.world().get_resource::<SimLink>().is_none());
+        app.update();
     }
 
     /// A map's own team colours reach hulls and marks through `sync_units` while the resource is there, and
