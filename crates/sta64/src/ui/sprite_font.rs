@@ -1360,10 +1360,66 @@ fn spawn_mixed(
     commands.entity(e).insert(SpriteLaid { text: t.text.clone(), size: t.size, untinted, mixed: true });
 }
 
+/// Proportional sans-serif TTF handles loaded from the host OS for scalable shell text
+/// (Liberation Sans / Arial / Noto Sans / DejaVu Sans, regular and bold), falling back to
+/// Bevy's default font when no system TTF is available.
+#[derive(Resource, Default)]
+struct ScalableFonts {
+    loaded: bool,
+    regular: Option<Handle<Font>>,
+    bold: Option<Handle<Font>>,
+}
+
+fn load_system_ttf(paths: &[&str], fonts: &mut Assets<Font>) -> Option<Handle<Font>> {
+    for path in paths {
+        if let Ok(bytes) = std::fs::read(path) {
+            return Some(fonts.add(Font::from_bytes(bytes)));
+        }
+    }
+    None
+}
+
+fn load_scalable_fonts(mut cache: ResMut<ScalableFonts>, mut assets: Option<ResMut<Assets<Font>>>) {
+    if cache.loaded {
+        return;
+    }
+    let Some(assets) = assets.as_deref_mut() else { return };
+    cache.loaded = true;
+    const REGULAR_PATHS: &[&str] = &[
+        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/TTF/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+        "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "C:\\Windows\\Fonts\\arial.ttf",
+        "C:\\Windows\\Fonts\\tahoma.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/Library/Fonts/Arial.ttf",
+    ];
+    const BOLD_PATHS: &[&str] = &[
+        "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/TTF/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+        "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "C:\\Windows\\Fonts\\arialbd.ttf",
+        "C:\\Windows\\Fonts\\tahomabd.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/Library/Fonts/Arial Bold.ttf",
+    ];
+    cache.regular = load_system_ttf(REGULAR_PATHS, assets);
+    cache.bold = load_system_ttf(BOLD_PATHS, assets);
+}
+
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 fn resolve_text(
     mut commands: Commands,
     fonts: Res<SpriteFonts>,
+    scalable_fonts: Option<Res<ScalableFonts>>,
     words: Option<Res<GlyphWords>>,
     q: Query<(
         Entity,
@@ -1481,9 +1537,22 @@ fn resolve_text(
                 Align::Center => bevy::text::Justify::Center,
                 Align::Right => bevy::text::Justify::Right,
             };
+            let ttf_handle = if scalable.is_some() || style.scalable {
+                let want_bold = matches!(style.role, Some(FontRole::Medium | FontRole::Large));
+                scalable_fonts.as_deref().and_then(|sf| {
+                    if want_bold {
+                        sf.bold.clone().or_else(|| sf.regular.clone())
+                    } else {
+                        sf.regular.clone().or_else(|| sf.bold.clone())
+                    }
+                })
+            } else {
+                None
+            };
             let label = (
                 Text::new(shown),
                 TextFont {
+                    font: ttf_handle.map(bevy::text::FontSource::from).unwrap_or_default(),
                     font_size: bevy::text::FontSize::Px(t.size),
                     ..default()
                 },
@@ -1651,11 +1720,12 @@ pub struct SpriteFontPlugin;
 impl Plugin for SpriteFontPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SpriteFonts>()
+            .init_resource::<ScalableFonts>()
             .init_resource::<GlyphWords>()
             .add_systems(Update, fit_wrap)
             .add_systems(
                 PostUpdate,
-                (load_fonts, load_glyph_words, apply_stock_roles, resolve_text)
+                (load_fonts, load_scalable_fonts, load_glyph_words, apply_stock_roles, resolve_text)
                     .chain()
                     .before(bevy::ui::UiSystems::Prepare)
                     .before(bevy::camera::visibility::VisibilitySystems::VisibilityPropagate),

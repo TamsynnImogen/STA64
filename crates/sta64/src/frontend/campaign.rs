@@ -591,7 +591,7 @@ fn block(p: &mut Box_, slot: CSlot, r: Rect, fill: impl FnOnce(&mut Box_)) {
 }
 
 fn para(t: &Theme, text: impl Into<String>, size: f32, colour: Color) -> impl Bundle {
-    (Node { margin: UiRect::bottom(Val::Px(t.gap)), ..default() }, children![sprite_text_styled(text, size, colour, SpriteTextStyle::role(font_role(t, size)).wrap_to_parent())])
+    (Node { margin: UiRect::bottom(Val::Px(t.gap)), ..default() }, children![sprite_text_styled(text, size, colour, SpriteTextStyle::role(font_role(t, size)).wrap_to_parent().with_scalable(t.scalable_text))])
 }
 
 fn act_button(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str, act: CampaignAct, on: bool) {
@@ -612,7 +612,13 @@ fn act_button(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str, act: CampaignAct
 
 fn title(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str) {
     let t = ctx.theme;
-    put(p, slot, slot_region(ctx.modal, slot).px(ctx.b), kit_text(t, t.caps(text, t.caps_titles), t.title_size, t.title));
+    if ctx.modal && t.scalable_text && slot == CSlot::ListTitle {
+        // MissionSelectBG.bmp bakes "Select Mission" at the top of the modal; hide the
+        // fallback title when mounted art is active so the two do not collide.
+        put(p, slot, slot_region(ctx.modal, slot).px(ctx.b), (kit_text(t, t.caps(text, t.caps_titles), t.title_size, t.title), crate::frontend::shell_art::ShellFallbackFrame));
+    } else {
+        put(p, slot, slot_region(ctx.modal, slot).px(ctx.b), kit_text(t, t.caps(text, t.caps_titles), t.title_size, t.title));
+    }
 }
 
 fn current<'a>(ctx: &'a Ctx) -> Option<(&'a Campaign, &'a CampaignMission)> {
@@ -622,6 +628,34 @@ fn current<'a>(ctx: &'a Ctx) -> Option<(&'a Campaign, &'a CampaignMission)> {
 
 fn missions(p: &mut Box_, ctx: &Ctx) {
     let t = ctx.theme;
+    if ctx.modal && t.scalable_text {
+        // Opaque modal frame behind the mission list, painted with MissionSelectBG.bmp over
+        // the full-screen Single Player backdrop (no 3D scene showing through).
+        let frame_rect = crate::frontend::screens::stock::layout::Region {
+            x: 212.0,
+            y: 24.0,
+            w: 376.0,
+            h: 552.0,
+            grade: crate::frontend::screens::stock::layout::Grade::Arranged,
+        }
+        .px(ctx.b);
+        let fill = Color::srgb(0.01, 0.02, 0.04);
+        p.spawn((
+            crate::frontend::shell_art::MissionSelectBackdrop(fill),
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(frame_rect.min.x),
+                top: Val::Px(frame_rect.min.y),
+                width: Val::Px(frame_rect.width()),
+                height: Val::Px(frame_rect.height()),
+                border: UiRect::all(Val::Px(2.0)),
+                ..default()
+            },
+            BackgroundColor(fill),
+            BorderColor::all(t.accent2),
+            Pickable::IGNORE,
+        ));
+    }
     let cs = ctx.campaigns;
     let Some(c) = cs.campaign.as_deref().and_then(|id| cs.book.campaign(id)) else {
         title(p, ctx, CSlot::ListTitle, &tr("Missions"));

@@ -36,7 +36,7 @@ pub use layout::{Grade, Region, Slot};
 pub use screens::{Placed, SeatDrop, StockBoxNode, cap, options_body, preview_dots, race_ids, spawn};
 pub(crate) use main_menu::paint as paint_main_menu;
 #[cfg(test)]
-pub(crate) use main_menu::{MainMenuLabel, PictureCard};
+pub(crate) use main_menu::{MainMenuLabel, PictureCard, PictureCardHoverLabel};
 
 use super::{Col, Screen, ScreenData, SeatControl, SetupDraft};
 use crate::ui::theme::DropdownChanged;

@@ -114,6 +114,7 @@ fn backdrop_stems(screen: Screen, fleet_ops: bool) -> &'static [&'static str] {
     match screen {
         Screen::Main => &[MAIN_PICTURE],
         Screen::SinglePlayer => &[STOCK_A2_SINGLE_PLAYER_PICTURE],
+        Screen::Missions if fleet_ops => &[STOCK_A2_SINGLE_PLAYER_PICTURE, STOCK_A2_MISSION_LIST_PICTURE],
         Screen::Missions => &[STOCK_A2_MISSION_LIST_PICTURE],
         Screen::Setup | Screen::Advanced => &[SETUP_PICTURE],
         Screen::MapSelect => &[MAP_PICKER_PICTURE],
@@ -190,6 +191,10 @@ pub(crate) struct ShellFallbackFrame;
 /// The Advanced dialog's frame, with its fill used when the artwork is absent.
 #[derive(Component)]
 pub(crate) struct AdvancedBackdrop(pub Color);
+
+/// The Fleet Operations Select Mission modal frame, drawn over the Single Player backdrop.
+#[derive(Component)]
+pub(crate) struct MissionSelectBackdrop(pub Color);
 
 /// Tracks the ImageNode supplied by this painter so existing widget images can
 /// keep their own painters and a mount switch can restore the kit fallback.
@@ -497,6 +502,9 @@ pub(crate) fn load_art(
     if screen == Screen::Advanced {
         art.backdrops.entry(ADVANCED_PICTURE).or_insert_with(|| backdrop(ADVANCED_PICTURE, false));
     }
+    if screen == Screen::Missions && overlay_mount {
+        art.backdrops.entry(STOCK_A2_MISSION_LIST_PICTURE).or_insert_with(|| backdrop(STOCK_A2_MISSION_LIST_PICTURE, false));
+    }
     art.sound_page = screen == Screen::SettingsPage(OptionsPage::Sound)
         && data.content.profile() == sta_content::Profile::Sta2Classic;
     if art.sound_page {
@@ -588,8 +596,8 @@ pub(crate) fn sync_backdrop(
             (100.0 * p.x / design.x, 100.0 * p.y / design.y, 100.0 * p.w / design.x, 100.0 * p.h / design.y)
         } else {
             match screen {
-                // the narrow modal list, centred in the box
-                Screen::Missions => (26.5, 4.0, 47.0, 92.0),
+                // the narrow modal list, centred in the box (only when not backed by full-screen singleplay art)
+                Screen::Missions if resolved_stem != Some(STOCK_A2_SINGLE_PLAYER_PICTURE) => (26.5, 4.0, 47.0, 92.0),
                 Screen::MapSelect => (21.0, 13.0, 58.0, 74.0),
                 Screen::MapEditorPicker if resolved_stem != Some(FO_MAP_EDITOR_PICTURE) => (21.0, 13.0, 58.0, 74.0),
                 _ => (0.0, 0.0, 100.0, 100.0),
@@ -670,6 +678,36 @@ pub(crate) fn sync_advanced_backdrop(
                 Some(mut image) if image.image != layer.image => *image = panel_node(layer),
                 None => {
                     commands.entity(entity).insert(panel_node(layer));
+                }
+                _ => {}
+            }
+        } else {
+            if background.0 != fallback.0 {
+                background.0 = fallback.0;
+            }
+            if current.is_some() {
+                commands.entity(entity).remove::<ImageNode>();
+            }
+        }
+    }
+}
+
+pub(crate) fn sync_mission_backdrop(
+    mut commands: Commands,
+    art: Res<ShellArt>,
+    mut panels: Query<(Entity, &MissionSelectBackdrop, &mut BackgroundColor, Option<&mut ImageNode>)>,
+) {
+    let layer = art.backdrops.get(STOCK_A2_MISSION_LIST_PICTURE).and_then(Option::as_ref);
+    for (entity, fallback, mut background, current) in &mut panels {
+        if let Some(layer) = layer {
+            if background.0 != Color::NONE {
+                background.0 = Color::NONE;
+            }
+            let opaque = ImageNode { color: Color::WHITE, ..backdrop_node(&layer.image) };
+            match current {
+                Some(mut image) if image.image != layer.image => *image = opaque,
+                None => {
+                    commands.entity(entity).insert(opaque);
                 }
                 _ => {}
             }

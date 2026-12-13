@@ -217,19 +217,23 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     // with the locked text while the campaign before it is not complete.
     let cards = [("tutorials", "Tutorials"), ("federation_campaign", "Federation campaign"), ("klingon_campaign", "Klingon campaign"), ("borg_campaign", "Borg campaign")];
     let n = ctx.campaigns.map_or(cards.len(), |c| c.book.campaigns.len().max(1));
-    // Roots: the picture's tiles are the buttons; nothing is drawn but the name, centred.
+    // Roots: the picture's 4:3 tiles are the buttons; nothing is drawn on the artwork itself,
+    // and hovering a tile shows its campaign name centred between the four tiles.
     let picture = super::main_menu::on_picture(ctx);
+    let pic = super::main_menu::picture_rect(b);
     for i in 0..n {
-        let r = crate::frontend::campaign::layout::card_region(i, n).px(b);
         if picture {
+            let local = crate::frontend::campaign::layout::card_region(i, n).px(pic.size());
+            let r = Rect::from_corners(pic.min + local.min, pic.min + local.max);
             let named = crate::frontend::campaign::card(ctx.campaigns, i).map(|(t, open)| (t, open.then_some(crate::frontend::campaign::CampaignAct::Card(i))));
             let (text, act) = named.unwrap_or_else(|| {
                 let (key, fallback) = cards[i.min(cards.len() - 1)];
                 (cap(ctx, key, fallback), None)
             });
-            super::main_menu::picture_card(p, Slot::Card(i), r, ctx.theme.caps(&text, ctx.theme.caps_buttons), act, 0.034 * b.y, ctx.theme.scalable_text);
+            super::main_menu::picture_card(p, Slot::Card(i), r, ctx.theme.caps(&text, ctx.theme.caps_buttons), act);
             continue;
         }
+        let r = crate::frontend::campaign::layout::card_region(i, n).px(b);
         match crate::frontend::campaign::card(ctx.campaigns, i) {
             Some((text, true)) => put(p, Slot::Card(i), r, (kit_button(ctx.theme, &text, r.width()), crate::frontend::campaign::CampaignAct::Card(i))),
             Some((text, false)) => put(p, Slot::Card(i), r, disabled_button(ctx.theme, &text, r.width())),
@@ -238,6 +242,9 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
                 put(p, Slot::Card(i), r, disabled_button(ctx.theme, &cap(ctx, key, fallback), r.width()));
             }
         }
+    }
+    if picture {
+        super::main_menu::picture_hover_label(p, pic, ctx.theme.scalable_text);
     }
     if ctx.admirals_log {
         let log = position(ctx, b, Slot::SpLog);

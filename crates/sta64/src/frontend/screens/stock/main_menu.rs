@@ -28,6 +28,14 @@ pub(crate) struct MainMenuLabel;
 #[derive(Component, Debug, Clone, Copy)]
 pub(crate) struct PictureCard;
 
+/// The campaign name shown in the centre of the Single Player picture when this card is hovered.
+#[derive(Component, Debug, Clone)]
+pub(crate) struct PictureCardCaption(pub String);
+
+/// The centred hover caption between the four campaign cards on the Roots Single Player picture.
+#[derive(Component, Debug, Clone, Copy)]
+pub(crate) struct PictureCardHoverLabel;
+
 /// The mod's version number in the picture's corner.
 #[derive(Component, Debug, Clone, Copy)]
 pub(crate) struct MainMenuVersion;
@@ -52,14 +60,13 @@ fn at(p: &mut Box_<'_>, slot: Slot, b: Vec2, content: impl Bundle) {
     ));
 }
 
-/// One campaign card on the Roots picture: the whole tile `r` is the click area, no button is
-/// drawn, and the name is centred on it in the mod's medium sprite font (the sans-serif the
-/// main menu uses). `act` is `None` for a locked card, which shows its locked text and stays off.
-/// Interim: tile rectangles are the arranged stock card regions. Grade: arranged.
-pub(super) fn picture_card(p: &mut Box_<'_>, slot: Slot, r: Rect, text: String, act: Option<crate::frontend::campaign::CampaignAct>, size: f32, scalable: bool) {
+/// One campaign card on the Roots picture: the whole tile `r` is the click area, no button or
+/// overlaid text is drawn on the tile itself, and hovering the tile shows `text` in the centre
+/// of the picture ([`PictureCardHoverLabel`]). `act` is `None` for a locked card, which stays off.
+pub(super) fn picture_card(p: &mut Box_<'_>, slot: Slot, r: Rect, text: String, act: Option<crate::frontend::campaign::CampaignAct>) {
     let on = act.is_some();
     let mut entity = p.spawn((
-        Placed(slot), MainMenuButton, PictureCard, UiButton,
+        Placed(slot), MainMenuButton, PictureCard, PictureCardCaption(text), UiButton,
         if on { WidgetState::Normal } else { WidgetState::Disabled },
         BackgroundColor(Color::NONE),
         Node {
@@ -72,11 +79,29 @@ pub(super) fn picture_card(p: &mut Box_<'_>, slot: Slot, r: Rect, text: String, 
             justify_content: JustifyContent::Center,
             ..default()
         },
-        children![(MainMenuLabel, caption(text, size, if on { WHITE } else { DIM }, FontRole::Medium, scalable))],
     ));
     if let Some(act) = act {
         entity.insert((act, Focusable));
     }
+}
+
+/// Centred hover label between the four campaign cards on the Roots Single Player picture.
+pub(super) fn picture_hover_label(p: &mut Box_<'_>, pic: Rect, scalable: bool) {
+    let size = 0.030 * pic.height();
+    p.spawn((
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(pic.min.x + 0.25 * pic.width()),
+            top: Val::Px(pic.min.y + 0.45 * pic.height()),
+            width: Val::Px(0.50 * pic.width()),
+            height: Val::Px(0.10 * pic.height()),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        Pickable::IGNORE,
+        children![(PictureCardHoverLabel, caption(String::new(), size, WHITE, FontRole::Medium, scalable))],
+    ));
 }
 
 fn caption(text: impl Into<String>, size: f32, color: Color, role: FontRole, scalable: bool) -> impl Bundle {
@@ -114,7 +139,7 @@ const ROOTS_BUTTON_Y: [f32; 3] = [0.3875, 0.032, 0.0466];
 const ROOTS_VERSION_CENTRE_Y: f32 = 0.731;
 /// Label cap height, fraction of the picture height.
 /// Measured from a frame of the stock Roots main menu (evidence: measured).
-const ROOTS_LABEL_CAP: f32 = 0.021;
+const ROOTS_LABEL_CAP: f32 = 0.0175;
 /// Cap height over font size of the sprite faces. Arranged.
 const CAP_PER_EM: f32 = 0.7;
 
@@ -126,7 +151,7 @@ pub(super) fn on_picture(ctx: &Ctx) -> bool {
 }
 
 /// The fitted picture inside the box `b`, px.
-fn picture_rect(b: Vec2) -> Rect {
+pub(super) fn picture_rect(b: Vec2) -> Rect {
     let [left, top, width, height] = contain_fit(b, ROOTS_PICTURE_ASPECT);
     Rect::new(left * b.x, top * b.y, (left + width) * b.x, (top + height) * b.y)
 }
@@ -157,11 +182,13 @@ fn roots_order<T>(rows: &mut [T]) {
     rows.swap(3, 4);
 }
 
-/// The mod's version for the corner of the picture: the active mod's manifest version.
+/// The mod's version for the bottom of the panel: the active mod's manifest version,
+/// falling back to the mounted base install's `info.ini` version.
 fn version<'a>(ctx: &'a Ctx<'_>) -> Option<&'a str> {
     ctx.active_mod.0.as_deref()
         .and_then(|folder| ctx.data.mods.iter().find(|m| m.folder.eq_ignore_ascii_case(folder)))
         .and_then(|m| m.version.as_deref())
+        .or(ctx.data.base_version.as_deref())
         .map(str::trim)
         .filter(|v| !v.is_empty())
 }
@@ -244,7 +271,7 @@ pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
     }
 
     if picture && let Some(version) = version(ctx) {
-        let size = 20.0 * scale;
+        let size = 18.0 * scale;
         let panel = picture_panel(b);
         let centre = pic.min.y + ROOTS_VERSION_CENTRE_Y * pic.height();
         p.spawn((
@@ -258,23 +285,31 @@ pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
                 align_items: AlignItems::Center,
                 ..default()
             },
-            children![(MainMenuVersion, caption(version.to_owned(), size, DIM, FontRole::Small, ctx.theme.scalable_text))],
+            children![(MainMenuVersion, caption(version.to_owned(), size, Color::srgb(0.82, 0.85, 0.90), FontRole::Small, ctx.theme.scalable_text))],
         ));
     }
 }
 
-type PaintedButton = (Entity, &'static WidgetState, &'static Children, &'static mut BackgroundColor, Has<ImageNode>, Has<PictureCard>);
+type PaintedButton = (Entity, &'static WidgetState, Option<&'static Children>, &'static mut BackgroundColor, Has<ImageNode>, Has<PictureCard>, Option<&'static PictureCardCaption>);
 
-/// Restore the dark fallback if the mounted install has no usable button art.
+/// Restore the dark fallback if the mounted install has no usable button art, and keep the
+/// centred Single Player campaign hover caption in sync with whichever card is hovered.
 pub(crate) fn paint(
     focus: Res<KitFocus>,
     mut buttons: Query<PaintedButton, With<MainMenuButton>>,
-    mut labels: Query<&mut SpriteText, With<MainMenuLabel>>,
+    mut labels: Query<&mut SpriteText, (With<MainMenuLabel>, Without<PictureCardHoverLabel>)>,
+    mut hover_labels: Query<&mut SpriteText, With<PictureCardHoverLabel>>,
 ) {
-    for (entity, state, children, mut background, has_art, card) in &mut buttons {
+    let mut hovered_card: Option<(&str, bool)> = None;
+    for (entity, state, children, mut background, has_art, card, card_caption) in &mut buttons {
         let wanted = if has_art || card { Color::NONE } else { BUTTON_BACK };
         if background.0 != wanted {
             background.0 = wanted;
+        }
+        if card && let Some(cap) = card_caption
+            && (matches!(state, WidgetState::Hovered | WidgetState::Pressed) || focus.0 == Some(entity))
+        {
+            hovered_card = Some((cap.0.as_str(), *state != WidgetState::Disabled));
         }
         let ink = match state {
             WidgetState::Disabled => DIM,
@@ -283,12 +318,26 @@ pub(crate) fn paint(
             WidgetState::Normal if focus.0 == Some(entity) => GOLD,
             WidgetState::Normal => WHITE,
         };
-        for child in children.iter() {
-            if let Ok(mut label) = labels.get_mut(child)
-                && label.color != ink
-            {
-                label.color = ink;
+        if let Some(children) = children {
+            for child in children.iter() {
+                if let Ok(mut label) = labels.get_mut(child)
+                    && label.color != ink
+                {
+                    label.color = ink;
+                }
             }
+        }
+    }
+    for mut hover in &mut hover_labels {
+        let (want_text, want_color) = match hovered_card {
+            Some((text, open)) => (text, if open { WHITE } else { DIM }),
+            None => ("", WHITE),
+        };
+        if hover.text != want_text {
+            hover.text = want_text.to_owned();
+        }
+        if hover.color != want_color {
+            hover.color = want_color;
         }
     }
 }
