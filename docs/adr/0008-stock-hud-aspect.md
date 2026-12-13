@@ -137,6 +137,18 @@ the original engines ignore unknown keys there is not measured. The file is
 TOML, not the gui sheets' syntax, because no original engine reads it and it
 needs lists and tables.
 
+*Amendment proposed 2026-12-13 by [ADR 0013](0013-presentation-as-data.md)
+(P9), in effect when ADR 0013 is accepted: the layout file is a layout ODF of
+ADR 0013's family instead of `misc/gui_layout.toml`. Groups and rows become
+indexed keys, anchors and offsets values, and the file is named from the
+presentation ODF; a per-race layout is named by a per-race key instead of
+`misc/gui_<race>_layout.toml`. The semantics above (groups, anchors, flow,
+fallback to H2) are unchanged. The reason given for TOML no longer holds: an
+STA64-only ODF is read by no original engine either, and indexed keys carry
+the lists. The TOML example above shows the semantics only. H7 is unchanged:
+it is a window-fit setting, not a presentation choice, and its "Anchored"
+value uses a layout ODF that STA64 ships for a stock profile.*
+
 **H6. Order.**
 The sheet is chosen by H2 among all candidates, H4's included. If the window
 still differs from the chosen sheet's aspect and a layout file exists, its

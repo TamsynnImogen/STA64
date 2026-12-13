@@ -1,7 +1,7 @@
 # ADR 0004: Modding v1
 
 - **Status:** accepted
-- **Date:** 2026-11-11 (D5 and D10 amended 2026-11-12)
+- **Date:** 2026-11-11 (D5 and D10 amended 2026-11-12; D11 and D12 amendments proposed 2026-12-13 by ADR 0013)
 - **Deciders:** Tammy and Cedric (merged in #352)
 - **Relates to:** [MODDING-IDEAS.md](../MODDING-IDEAS.md) (background and evidence); WORKPLAN packages CON-33..36, CON-38..42, CON-44, CON-45, SIM-32, RND-28, LUA-09, TOOL-12
 
@@ -139,6 +139,12 @@ A file in an upper layer may include its own name from the layer below (already
 the rule for ODFs) and override only what it changes. This is extended to `.h`
 cfg files and `.tt` tech trees, with provenance. No TOML `[patch]` format.
 
+*Amendment proposed 2026-12-13 by [ADR 0013](0013-presentation-as-data.md),
+in effect when ADR 0013 is accepted: the same rule covers STA64's
+presentation ODF and layout ODFs (ADR 0013 P4, P9); a mod overrides one key
+of them by including the file's own name. Self-include is STA64's: an ODF an
+original engine reads does not use it (ADR 0013 P11).*
+
 ### Rendering and scripting
 
 **D12. Render recipes are overridable from mods.**
@@ -146,6 +152,15 @@ Ordnance recipes join nebula and surface recipes as files a mod can replace.
 Shader authoring is a developer-only option: a mod file can shadow an embedded
 `.wesl` shader by path, labelled unstable, with no versioned contract. A real
 shader slot is built when a second author asks for one.
+
+*Amendment proposed 2026-12-13 by [ADR 0013](0013-presentation-as-data.md),
+in effect when ADR 0013 is accepted: render recipes become presentation keys
+in ODFs, per object in the object's own ODF and as defaults in the
+presentation ODF (ADR 0013 P2 to P4). The surface, nebula and ordnance recipe
+files are retired and no longer read (P12). A shadowed shader is selected and
+parameterised from an ODF (P10). The shader-shadowing and shader-slot
+sentences stand. In "v1 is done when" below, "a recipe ini dropped in a mod
+folder" then reads "a presentation key in a mod's ODF".*
 
 **D13. Mission Lua is restricted.**
 Mission scripts run with an explicit standard-library set and memory and
