@@ -229,6 +229,8 @@ pub(crate) fn spawn_fx(
     content: Res<ContentRes>,
     live: Query<(Entity, &WeaponFx)>,
     stock: super::stock_shots::StockShots,
+    sprites: Res<super::stock_shots::ShotSprites>,
+    mut particles: ResMut<super::stock_flares::NodeParticles>,
     mut cannon_muzzles: Local<std::collections::BTreeMap<(EntityId, ContentKey, u8), Entity>>,
 ) {
     if link.is_added() {
@@ -241,7 +243,7 @@ pub(crate) fn spawn_fx(
         .read()
         .map(|s| SimEvent::Fired { shooter: s.shooter, weapon: s.weapon, hardpoint: 0, target: Target::Entity(s.node) })
         .collect();
-    for ev in msgs.read().map(|m| &m.0).chain(mined.iter()) {
+    for (ev, fired) in msgs.read().map(|m| (&m.0, true)).chain(mined.iter().map(|m| (m, false))) {
         match ev {
             SimEvent::CannonMuzzleReset { shooter, weapon, hardpoint } => {
                 cannon_muzzles.remove(&(*shooter, *weapon, *hardpoint));
@@ -283,6 +285,33 @@ pub(crate) fn spawn_fx(
                 } else {
                     None
                 };
+                // Mining visuals synthesise shots without a firing notification.
+                // A missing mount or sprite only suppresses the extra flash.
+                if fired && let Some(flash) = sprites.flash(*weapon) {
+                    use super::stock_flares::{Anchor, Flare, FlareKind};
+                    let anchor = if native_muzzle.is_some() {
+                        Some(Anchor::NativeMount(*hardpoint))
+                    } else {
+                        muzzle.or_else(|| {
+                            let unit = content.0.unit(link.curr().unit(*shooter)?.def)?;
+                            stock.muzzle_offset(*shooter, unit, *hardpoint)
+                        }).map(|(node, _)| Anchor::Node(Some(node)))
+                    };
+                    if let Some(anchor) = anchor {
+                        particles.spawn(&mut cmds, Flare {
+                            kind: FlareKind::Muzzle,
+                            object: *shooter,
+                            sprite: flash.sprite.clone(),
+                            half: flash.size,
+                            colour: Vec3::from_array(flash.color),
+                            born: clock.now() * TICK_HZ as f64,
+                            life: flash.duration * TICK_HZ as f32,
+                            anchor,
+                            at: from,
+                            shown: false,
+                        });
+                    }
+                }
                 if stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *shooter, *weapon, *hardpoint, target, muzzle) {
                     continue;
                 }

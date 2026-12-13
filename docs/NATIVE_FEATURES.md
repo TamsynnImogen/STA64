@@ -45,7 +45,7 @@ hard-coded.
 | Authored subsystem destruction and reconstruction visuals | A2X `texture_variants` | RND-33; actual subsystem HP, no new combat damage/repair law | wip: runtime verified; native visual acceptance pending |
 | Surface-projected damage decals, selected-name registry images and optional registry lettering | A2X `nebula_renderer` keys; projection redesign requested by Tammy | RND-33 `render::decals`; authored hardpoint volumes, shared identity row | wip: runtime verified; native visual acceptance pending |
 | Nebula renderer | A2X `nebula_renderer` | `sta64/src/render/nebula.rs`, `nebula.wesl` | done |
-| Muzzle flashes, animated hardpoints | A2X | `render/fx/stock_flares.rs`, `stock_shots.rs`, `render/anim.rs` | partial |
+| Weapon muzzle flashes at resolved nodes, animated hardpoints | A2X `A2FOMuzzleFlashes` | `render/fx/stock_flares.rs`, `stock_shots.rs`, `render/anim.rs` | partial |
 | Shell display | A2X `shell_display` | `render/fx/shield.rs`, `stock_shield_hits.rs`, `persistent_shields.rs` | done |
 | View distance | A2X `view_distance` | `render/lod_switch.rs`, `render/quality.rs` | partial |
 | Sprite/emitter interpretation | Refit `render3d` | `sta_assets/src/spr_anim.rs`, `render/sprites`, `render/particles.rs` | partial |

@@ -4,3 +4,7 @@ key = "muzzleFlashSprite"
 engine = "EXT"
 kind = "sprite"
 purpose = "Registered sprite id drawn at the firing hardpoint on each shot; empty disables"
+
+[support]
+status = "partial"
+note = "A2FOExtensions, visual only. Registered sprite identifier on a weapon. Empty suppresses inheritance. Requires A2FOMuzzleFlashes and a resolved firing node. Invalid settings suppress the effect. Module selection is read at mount."

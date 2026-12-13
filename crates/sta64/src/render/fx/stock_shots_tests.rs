@@ -353,6 +353,10 @@ fn content(rules: ShotCfg) -> ContentDb {
 
 /// [`content`], with `beam_damage_at_end` on and the phaser a beam with a life of thirty ticks when `at_end`.
 fn content_with(rules: ShotCfg, at_end: bool, flight: bool) -> ContentDb {
+    with_pulse(rules, at_end, flight, pulse())
+}
+
+fn with_pulse(rules: ShotCfg, at_end: bool, flight: bool, pulse: WeaponDef) -> ContentDb {
     let mut ship = UnitDef::new("t_ship", "cruiser");
     ship.hardpoints = vec![
         Hardpoint { weapon: DefRef::new("w_phaser"), node: "hp_phaser".into(), arc: None },
@@ -393,7 +397,7 @@ fn content_with(rules: ShotCfg, at_end: bool, flight: bool) -> ContentDb {
             w.look.flare = None;
             w
         })
-        .weapon(pulse())
+        .weapon(pulse)
         .weapon({
             // under `ordnance_flight` a torpedo needs a life of its own (`lifeSpan`, seconds)
             let mut w = torpedo();
@@ -2064,4 +2068,51 @@ fn cannon_shift_avoids_the_previous_node_even_when_target_direction_changes() {
     assert_eq!(selected(Vec3::X * 100.0, Some(b)), Some(a));
     assert_eq!(selected(-Vec3::X * 100.0, Some(a)), Some(c), "the new target can be on the other side");
     assert_eq!(choose_cannon_muzzle([(a, Vec3::X)].into_iter(), Vec3::X, Some(a)), Some((a, Vec3::X)));
+}
+
+#[test]
+fn authored_muzzle_flash_needs_module_sprite_and_node_but_the_shot_does_not() {
+    for (enabled, node, sprite, expected) in [
+        (true, true, "AlphaSpr", true),
+        (true, true, "no_such_sprite", false),
+        (true, false, "AlphaSpr", false),
+        (false, true, "AlphaSpr", false),
+    ] {
+        let mut w = pulse();
+        let text = format!(
+            r#"muzzleFlashSprite = "{sprite}"
+muzzleFlashSize = 6
+muzzleFlashDuration = 0.4
+muzzleFlashColor = "0 0.25 1"
+"#
+        );
+        w.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some(text.clone())).unwrap());
+        let db = with_pulse(ShotCfg::default(), false, false, w);
+        let rules = db.rules().clone().with_a2fo_muzzle_flashes(enabled);
+        let hash = db.hash();
+        let mut setup = Setup::new(ShotCfg::default()).fire(4, "w_pulse", 1);
+        setup.db = db.with_rules(rules);
+        assert_eq!(setup.db.hash(), hash);
+        let mut app = setup.app(Some(RenderProfile::Stock));
+        let offset = Vec3::new(0.0, 5.0, -18.0);
+        if node {
+            model(&mut app, 1, &[("hp_pulse", offset)]);
+        }
+        let flashes = seen(&mut app, 8, FlareKind::Muzzle);
+        assert_eq!(shots(&mut app).len(), 1);
+        assert_eq!(flashes.len(), usize::from(expected), "{enabled} {node} {sprite}");
+        if let Some(f) = flashes.first() {
+            assert_eq!(f.sprite, "alphaspr");
+            assert_eq!(f.half, 6.0);
+            assert_eq!(f.colour, Vec3::new(0.0, 0.25, 1.0));
+            assert_eq!(f.life, 0.4 * TICK_HZ as f32);
+            assert_eq!(f.at.y, offset.y);
+            assert!(f.shown);
+            assert!(matches!(f.anchor, stock_flares::Anchor::Node(Some(_))));
+            for _ in 0..16 {
+                app.update();
+            }
+            assert!(of_kind(&flares(&mut app), FlareKind::Muzzle).is_empty());
+        }
+    }
 }

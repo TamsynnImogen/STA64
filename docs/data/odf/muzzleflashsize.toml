@@ -4,3 +4,7 @@ key = "muzzleFlashSize"
 engine = "EXT"
 kind = "float"
 purpose = "Particle size of the muzzle flash in scene units, default 8"
+
+[support]
+status = "partial"
+note = "A2FOExtensions, visual only. Half size in world units, greater than zero and at most 10000. Defaults to 8. Invalid settings suppress the effect. Module selection is read at mount."

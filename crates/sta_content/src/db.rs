@@ -283,6 +283,8 @@ impl ContentDb {
         let rules = rules
             .with_normal_weapon_tech(matches!(profile, Profile::Fo4 | Profile::FleetOps4)
                 && crate::profile::a2fo_module_selected(vfs, "A2FONormalWeaponTech"))
+            .with_a2fo_muzzle_flashes(profile.is_armada2()
+                && crate::profile::a2fo_module_selected(vfs, "A2FOMuzzleFlashes"))
             .with_a2fo_build_tooltips(profile.is_armada2()
                 && crate::profile::a2fo_module_selected(vfs, "A2FOBuildTooltips"))
             .with_a2fo_station_rotation(profile == Profile::Fo4 || (profile.is_armada2()
