@@ -41,6 +41,7 @@ const FO_MODS_PICTURE: &str = "bitmaps/backgrounds/modoptbg";
 const FO_MAP_EDITOR_PICTURE: &str = "bitmaps/backgrounds/mapeditbg";
 pub(crate) const FO_LOAD_PICTURE: &str = "bitmaps/backgrounds/loadgamebg";
 pub(crate) const FO_SAVE_PICTURE: &str = "bitmaps/backgrounds/savegamebg";
+pub(crate) const A2_LOAD_SAVE_PICTURE: &str = "bitmaps/backgrounds/loadsavebg";
 pub(crate) const FO_WARNING_PICTURE: &str = "bitmaps/backgrounds/dlg2buttbg";
 // Sound requests the shared connection-screen bitmap (executable, static).
 const CONNECTION_PICTURE: &str = "bitmaps/multiconnect/multiplayerconnectionscreen";
@@ -936,12 +937,16 @@ pub(crate) fn paint_overlay_buttons(
     mut buttons: Query<OverlayButtonPaint, Without<GuiButton>>,
 ) {
     let (Some(mounted), Some(images)) = (mounted, images.as_deref_mut()) else { return };
-    let fleet_ops = profile.as_deref() == Some(&UiProfile::FleetOps);
-    if !fleet_ops {
+    let (stock, fleet_ops) = match profile.as_deref() {
+        Some(UiProfile::FleetOps) => (true, true),
+        Some(UiProfile::Armada2) => (true, false),
+        _ => (false, false),
+    };
+    if !stock {
         return;
     }
     for (entity, state, OverlayShellButton(kind), current, mut bg) in &mut buttons {
-        let states = art.overlay_button(*kind, true, &mounted.0, images);
+        let states = art.overlay_button(*kind, fleet_ops, &mounted.0, images);
         let index = match state {
             WidgetState::Normal => 0,
             WidgetState::Hovered => 1,

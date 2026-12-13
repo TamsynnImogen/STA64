@@ -275,13 +275,60 @@ fn caption(strings: Option<&Strings>, key: &str, fallback: &str) -> String {
     strings.and_then(|s| s.native_label(key)).filter(|t| !t.trim().is_empty()).map_or_else(|| tr(fallback), str::to_owned)
 }
 
-fn rect(slot: MenuSlot, b: Vec2, fleet_ops: bool) -> Rect {
-    if fleet_ops { fo_region(slot).px(b) } else { region(slot).px(b) }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OverlayStyle {
+    Kit,
+    Armada2,
+    FleetOps,
+}
+
+impl OverlayStyle {
+    fn is_stock(self) -> bool {
+        self != Self::Kit
+    }
+}
+
+/// Stock Armada II 4:3 art-aligned regions on the 800x600 design screen (`OptionsBG.bmp` 800x600
+/// and `Dlg2ButtBG.bmp` 380x190; evidence: read from data + arranged).
+const fn a2_region(slot: MenuSlot) -> Region {
+    match slot {
+        MenuSlot::Panel => a(0.0, 0.0, 800.0, 600.0),
+        MenuSlot::Title => a(143.0, 46.0, 514.0, 25.0),
+        MenuSlot::Options => a(240.0, 140.0, 320.0, 26.0),
+        MenuSlot::Load => a(240.0, 178.0, 320.0, 26.0),
+        MenuSlot::Save => a(240.0, 216.0, 320.0, 26.0),
+        MenuSlot::Diagnostics => a(240.0, 254.0, 320.0, 26.0),
+        MenuSlot::Objectives => a(240.0, 292.0, 320.0, 26.0),
+        MenuSlot::Exit => a(240.0, 330.0, 320.0, 26.0),
+        MenuSlot::Quit => a(240.0, 368.0, 320.0, 26.0),
+        MenuSlot::Resume => a(5.0, 568.0, 150.0, 22.0),
+        // Dlg2ButtBG.bmp (380x190) centred on 800x600; no baked heading or left icon.
+        MenuSlot::ConfirmPanel => a(210.0, 205.0, 380.0, 190.0),
+        MenuSlot::ConfirmTitle => a(226.0, 211.0, 348.0, 24.0),
+        MenuSlot::ConfirmLine1 => a(230.0, 252.0, 340.0, 36.0),
+        MenuSlot::ConfirmLine2 => a(230.0, 290.0, 340.0, 52.0),
+        MenuSlot::Yes => a(232.0, 364.0, 108.0, 22.0),
+        MenuSlot::No => a(460.0, 364.0, 108.0, 22.0),
+        _ => region(slot),
+    }
+}
+
+fn rect(slot: MenuSlot, b: Vec2, style: OverlayStyle) -> Rect {
+    match style {
+        OverlayStyle::FleetOps => fo_region(slot).px(b),
+        OverlayStyle::Armada2 => a2_region(slot).px(b),
+        OverlayStyle::Kit => region(slot).px(b),
+    }
 }
 
 /// `content` in `slot`, centred vertically in it.
-fn put(p: &mut Box_, slot: MenuSlot, b: Vec2, fleet_ops: bool, content: impl Bundle) {
-    let r = rect(slot, b, fleet_ops);
+fn put(p: &mut Box_, slot: MenuSlot, b: Vec2, style: OverlayStyle, content: impl Bundle) {
+    let r = rect(slot, b, style);
+    let justify_content = if style == OverlayStyle::Armada2 && matches!(slot, MenuSlot::Title | MenuSlot::ConfirmTitle) {
+        JustifyContent::Center
+    } else {
+        JustifyContent::default()
+    };
     p.spawn((
         MenuPlaced(slot),
         Node {
@@ -291,50 +338,62 @@ fn put(p: &mut Box_, slot: MenuSlot, b: Vec2, fleet_ops: bool, content: impl Bun
             width: Val::Px(r.width()),
             height: Val::Px(r.height()),
             align_items: AlignItems::Center,
+            justify_content,
             ..default()
         },
         children![content],
     ));
 }
 
-fn button(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, fleet_ops: bool, text: &str, act: MenuAct) {
-    let r = rect(slot, b, fleet_ops);
-    if fleet_ops {
-        let bt = fo_button_theme(theme, r.height());
-        let kind = match slot {
-            MenuSlot::Resume | MenuSlot::OptionsBack | MenuSlot::DiagnosticsBack | MenuSlot::Yes | MenuSlot::No => ShellButton::OptionsBack,
-            _ => ShellButton::Main,
-        };
-        put(p, slot, b, true, (kit_button(&bt, text, r.width()), OverlayShellButton(kind), act));
-    } else {
-        put(p, slot, b, false, (kit_button(theme, text, r.width()), act));
+fn button(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlayStyle, text: &str, act: MenuAct) {
+    let r = rect(slot, b, style);
+    match style {
+        OverlayStyle::FleetOps => {
+            let bt = fo_button_theme(theme, r.height());
+            let kind = match slot {
+                MenuSlot::Resume | MenuSlot::OptionsBack | MenuSlot::DiagnosticsBack | MenuSlot::Yes | MenuSlot::No => ShellButton::OptionsBack,
+                _ => ShellButton::Main,
+            };
+            put(p, slot, b, style, (kit_button(&bt, text, r.width()), OverlayShellButton(kind), act));
+        }
+        OverlayStyle::Armada2 => {
+            let bt = fo_button_theme(theme, r.height());
+            let kind = match slot {
+                MenuSlot::Resume | MenuSlot::OptionsBack | MenuSlot::DiagnosticsBack => ShellButton::OptionsBack,
+                MenuSlot::Yes => ShellButton::SmallLeft,
+                MenuSlot::No => ShellButton::SmallRight,
+                _ => ShellButton::Wide,
+            };
+            put(p, slot, b, style, (kit_button(&bt, text, r.width()), OverlayShellButton(kind), act));
+        }
+        OverlayStyle::Kit => put(p, slot, b, style, (kit_button(theme, text, r.width()), act)),
     }
 }
 
-fn title(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, fleet_ops: bool, text: &str) {
-    put(p, slot, b, fleet_ops, kit_text(theme, theme.caps(text, theme.caps_titles), theme.title_size, theme.title));
+fn title(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlayStyle, text: &str) {
+    put(p, slot, b, style, kit_text(theme, theme.caps(text, theme.caps_titles), theme.title_size, theme.title));
 }
 
-fn line(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, fleet_ops: bool, text: &str) {
-    put(p, slot, b, fleet_ops, kit_text(theme, text, theme.text_size, theme.text));
+fn line(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlayStyle, text: &str) {
+    put(p, slot, b, style, kit_text(theme, text, theme.text_size, theme.text));
 }
 
-fn wrapped_line(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, fleet_ops: bool, text: &str) {
+fn wrapped_line(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlayStyle, text: &str) {
     use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
     use crate::ui::theme::font_role;
 
     let size = theme.small_size;
-    put(p, slot, b, fleet_ops, sprite_text_styled(text, size, theme.text, SpriteTextStyle {
+    put(p, slot, b, style, sprite_text_styled(text, size, theme.text, SpriteTextStyle {
         role: Some(font_role(theme, size)),
-        wrap: Some(rect(slot, b, fleet_ops).width()),
+        wrap: Some(rect(slot, b, style).width()),
         scalable: theme.scalable_text,
         ..default()
     }));
 }
 
 /// The panel behind a page, drawn under its parts.
-fn panel(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, fleet_ops: bool, backdrop: Option<Handle<Image>>) {
-    let r = rect(slot, b, fleet_ops);
+fn panel(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, style: OverlayStyle, backdrop: Option<Handle<Image>>) {
+    let r = rect(slot, b, style);
     if let Some(image) = backdrop {
         p.spawn((
             MenuPlaced(slot),
@@ -361,7 +420,7 @@ fn panel(p: &mut Box_, theme: &Theme, slot: MenuSlot, b: Vec2, fleet_ops: bool, 
             border: UiRect::all(Val::Px(2.0)),
             ..default()
         },
-        BackgroundColor(if fleet_ops { Color::srgb(0.01, 0.02, 0.04) } else { theme.panel }),
+        BackgroundColor(if style == OverlayStyle::FleetOps { Color::srgb(0.01, 0.02, 0.04) } else { theme.panel }),
         BorderColor::all(theme.accent2),
     ));
 }
@@ -382,7 +441,7 @@ struct Parts<'a> {
     /// A networked match: Load is off (it would leave the session).
     networked: bool,
     admirals_log: bool,
-    fleet_ops: bool,
+    style: OverlayStyle,
     options_bg: Option<Handle<Image>>,
     warning_bg: Option<Handle<Image>>,
     camera: Option<Entity>,
@@ -390,8 +449,8 @@ struct Parts<'a> {
 
 fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
     let t = parts.theme;
-    let fo = parts.fleet_ops;
-    let b = if fo { fit_4x3(b) } else { b };
+    let style = parts.style;
+    let b = if style.is_stock() { fit_4x3(b) } else { b };
     let mut root = commands.spawn((
         MenuRoot,
         DespawnOnExit(AppState::InGame),
@@ -399,53 +458,54 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
         GlobalZIndex(MENU_Z),
         // The whole window: dims the match and takes the pointer, so nothing under it is hit.
         Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() },
-        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, if fo { 0.85 } else { 0.55 })),
+        BackgroundColor(Color::srgba(0.0, 0.0, 0.0, if style.is_stock() { 0.85 } else { 0.55 })),
     ));
     if let Some(cam) = parts.camera {
         root.insert(UiTargetCamera(cam));
     }
+    let row_skin = if style == OverlayStyle::Armada2 { ShellButton::Wide } else { ShellButton::Main };
     root.with_children(|p| {
             p.spawn(Node { width: Val::Px(b.x), height: Val::Px(b.y), ..default() }).with_children(|p| match page {
                 MenuPage::Main => {
-                    panel(p, t, MenuSlot::Panel, b, fo, parts.options_bg.clone());
-                    if !(fo && parts.options_bg.is_some()) {
-                        let heading = if fo { caption(parts.strings, "options", "Options") } else { tr("Game menu") };
-                        title(p, t, MenuSlot::Title, b, fo, &heading);
+                    panel(p, t, MenuSlot::Panel, b, style, parts.options_bg.clone());
+                    if !(style == OverlayStyle::FleetOps && parts.options_bg.is_some()) {
+                        let heading = if style.is_stock() { caption(parts.strings, "options", "Options") } else { tr("Game menu") };
+                        title(p, t, MenuSlot::Title, b, style, &heading);
                     }
-                    button(p, t, MenuSlot::Resume, b, fo, &caption(parts.strings, "return", "Return to game"), MenuAct::Resume);
+                    button(p, t, MenuSlot::Resume, b, style, &caption(parts.strings, "return", "Return to game"), MenuAct::Resume);
                     // UI-56: Save and Load follow Resume; where V7 forbids a save the entry carries the
                     // caption of the key `no_save_game` and its screen gives the reason.
                     let save = if parts.save_blocked { caption(parts.strings, "no_save_game", "Save not allowed") } else { caption(parts.strings, "save_game", "Save game") };
-                    button(p, t, MenuSlot::Save, b, fo, &save, MenuAct::Save);
+                    button(p, t, MenuSlot::Save, b, style, &save, MenuAct::Save);
                     let load = caption(parts.strings, "load_game", "Load game");
                     if parts.networked {
-                        let r = rect(MenuSlot::Load, b, fo);
-                        let bt = if fo { fo_button_theme(t, r.height()) } else { t.clone() };
-                        if fo {
-                            put(p, MenuSlot::Load, b, true, (crate::ui::theme::disabled_button(&bt, &load, r.width()), OverlayShellButton(ShellButton::Main)));
+                        let r = rect(MenuSlot::Load, b, style);
+                        let bt = if style.is_stock() { fo_button_theme(t, r.height()) } else { t.clone() };
+                        if style.is_stock() {
+                            put(p, MenuSlot::Load, b, style, (crate::ui::theme::disabled_button(&bt, &load, r.width()), OverlayShellButton(row_skin)));
                         } else {
-                            put(p, MenuSlot::Load, b, false, crate::ui::theme::disabled_button(t, &load, r.width()));
+                            put(p, MenuSlot::Load, b, style, crate::ui::theme::disabled_button(t, &load, r.width()));
                         }
                     } else {
-                        button(p, t, MenuSlot::Load, b, fo, &load, MenuAct::Load);
+                        button(p, t, MenuSlot::Load, b, style, &load, MenuAct::Load);
                     }
-                    button(p, t, MenuSlot::Options, b, fo, &caption(parts.strings, "options", "Options"), MenuAct::Options);
-                    button(p, t, MenuSlot::Diagnostics, b, fo, &tr("Diagnostics"), MenuAct::Diagnostics);
-                    button(p, t, MenuSlot::Exit, b, fo, &tr("Exit to main menu"), MenuAct::AskExit);
-                    button(p, t, MenuSlot::Quit, b, fo, &tr("Quit to desktop"), MenuAct::AskQuit);
+                    button(p, t, MenuSlot::Options, b, style, &caption(parts.strings, "options", "Options"), MenuAct::Options);
+                    button(p, t, MenuSlot::Diagnostics, b, style, &tr("Diagnostics"), MenuAct::Diagnostics);
+                    button(p, t, MenuSlot::Exit, b, style, &tr("Exit to main menu"), MenuAct::AskExit);
+                    button(p, t, MenuSlot::Quit, b, style, &tr("Quit to desktop"), MenuAct::AskQuit);
                     if parts.mission && parts.armada1 {
-                        button(p, t, MenuSlot::Objectives, b, fo, &tr("Objectives"), MenuAct::Objectives);
+                        button(p, t, MenuSlot::Objectives, b, style, &tr("Objectives"), MenuAct::Objectives);
                     } else if parts.admirals_log {
-                        let r = rect(MenuSlot::Objectives, b, fo);
-                        let bt = if fo { fo_button_theme(t, r.height()) } else { t.clone() };
-                        if fo {
-                            put(p, MenuSlot::Objectives, b, true, (
+                        let r = rect(MenuSlot::Objectives, b, style);
+                        let bt = if style.is_stock() { fo_button_theme(t, r.height()) } else { t.clone() };
+                        if style.is_stock() {
+                            put(p, MenuSlot::Objectives, b, style, (
                                 kit_button(&bt, &tr("View Admiral’s Log"), r.width()),
-                                OverlayShellButton(ShellButton::Main),
+                                OverlayShellButton(row_skin),
                                 crate::ui::admirals_log::OpenLog::Current,
                             ));
                         } else {
-                            put(p, MenuSlot::Objectives, b, false, (
+                            put(p, MenuSlot::Objectives, b, style, (
                                 kit_button(t, &tr("View Admiral’s Log"), r.width()),
                                 crate::ui::admirals_log::OpenLog::Current,
                             ));
@@ -453,14 +513,14 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                     }
                 }
                 MenuPage::Options => {
-                    panel(p, t, MenuSlot::OptionsPanel, b, fo, None);
-                    title(p, t, MenuSlot::OptionsTitle, b, fo, &caption(parts.strings, "options", "Options"));
-                    stock::options_body(p, t, parts.settings, parts.controls, parts.tab, parts.graphics, rect(MenuSlot::OptionsBody, b, fo), MenuPlaced(MenuSlot::OptionsBody));
-                    button(p, t, MenuSlot::OptionsBack, b, fo, &tr("Back"), MenuAct::Back);
+                    panel(p, t, MenuSlot::OptionsPanel, b, style, None);
+                    title(p, t, MenuSlot::OptionsTitle, b, style, &caption(parts.strings, "options", "Options"));
+                    stock::options_body(p, t, parts.settings, parts.controls, parts.tab, parts.graphics, rect(MenuSlot::OptionsBody, b, style), MenuPlaced(MenuSlot::OptionsBody));
+                    button(p, t, MenuSlot::OptionsBack, b, style, &tr("Back"), MenuAct::Back);
                 }
                 MenuPage::Diagnostics => {
-                    panel(p, t, MenuSlot::DiagnosticsPanel, b, fo, None);
-                    title(p, t, MenuSlot::DiagnosticsTitle, b, fo, &tr("Diagnostics"));
+                    panel(p, t, MenuSlot::DiagnosticsPanel, b, style, None);
+                    title(p, t, MenuSlot::DiagnosticsTitle, b, style, &tr("Diagnostics"));
                     let warnings = parts.diagnostics.map(Diagnostics::lines).unwrap_or_default();
                     let total = parts.diagnostics.map_or(0, Diagnostics::total);
                     let summary = if parts.diagnostics.is_none() {
@@ -470,7 +530,7 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                     } else {
                         format!("{} ({} of {total})", tr("Warning preview"), warnings.len())
                     };
-                    line(p, t, MenuSlot::DiagnosticsSummary, b, fo, &summary);
+                    line(p, t, MenuSlot::DiagnosticsSummary, b, style, &summary);
                     for (slot, warning) in [MenuSlot::DiagnosticsWarning1, MenuSlot::DiagnosticsWarning2, MenuSlot::DiagnosticsWarning3, MenuSlot::DiagnosticsWarning4]
                         .into_iter().zip(warnings.iter().rev().take(4))
                     {
@@ -478,12 +538,12 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                         let compact = warning.split_whitespace().collect::<Vec<_>>().join(" ");
                         let preview: String = compact.chars().take(110).collect();
                         let clipped = if compact.chars().count() > 110 { format!("{preview}…") } else { preview };
-                        wrapped_line(p, t, slot, b, fo, &clipped);
+                        wrapped_line(p, t, slot, b, style, &clipped);
                     }
                     let report = parts.diagnostics.and_then(Diagnostics::report_path)
                         .map_or_else(|| tr("Disk report path: unavailable"), |path| format!("{}: {}", tr("Disk report path"), path.display()));
-                    wrapped_line(p, t, MenuSlot::DiagnosticsReport, b, fo, &report);
-                    button(p, t, MenuSlot::DiagnosticsBack, b, fo, &tr("Back"), MenuAct::Back);
+                    wrapped_line(p, t, MenuSlot::DiagnosticsReport, b, style, &report);
+                    button(p, t, MenuSlot::DiagnosticsBack, b, style, &tr("Back"), MenuAct::Back);
                 }
                 MenuPage::ConfirmExit | MenuPage::ConfirmQuit => {
                     let quit = page == MenuPage::ConfirmQuit;
@@ -492,25 +552,26 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
                         (false, true) => ("Abort mission", "Abort the mission?", "It counts as lost; progress stays."),
                         (false, false) => ("Exit to main menu", "Leave this match?", "The match in progress is lost."),
                     };
-                    if fo {
+                    if style.is_stock() {
                         // Draw OptionsBG behind the modal when mounted, matching the original's layered confirm.
                         if let Some(bg) = parts.options_bg.clone() {
-                            panel(p, t, MenuSlot::Panel, b, true, Some(bg));
+                            panel(p, t, MenuSlot::Panel, b, style, Some(bg));
                         }
-                        panel(p, t, MenuSlot::ConfirmPanel, b, true, parts.warning_bg.clone());
-                        if parts.warning_bg.is_none() {
-                            title(p, t, MenuSlot::ConfirmTitle, b, true, &tr("Warning"));
+                        panel(p, t, MenuSlot::ConfirmPanel, b, style, parts.warning_bg.clone());
+                        if !(style == OverlayStyle::FleetOps && parts.warning_bg.is_some()) {
+                            let label = if style == OverlayStyle::FleetOps { tr("Warning") } else { tr(head) };
+                            title(p, t, MenuSlot::ConfirmTitle, b, style, &label);
                         }
-                        wrapped_line(p, t, MenuSlot::ConfirmLine1, b, true, &tr(one));
-                        wrapped_line(p, t, MenuSlot::ConfirmLine2, b, true, &tr(two));
+                        wrapped_line(p, t, MenuSlot::ConfirmLine1, b, style, &tr(one));
+                        wrapped_line(p, t, MenuSlot::ConfirmLine2, b, style, &tr(two));
                     } else {
-                        panel(p, t, MenuSlot::ConfirmPanel, b, false, None);
-                        title(p, t, MenuSlot::ConfirmTitle, b, false, &tr(head));
-                        line(p, t, MenuSlot::ConfirmLine1, b, false, &tr(one));
-                        line(p, t, MenuSlot::ConfirmLine2, b, false, &tr(two));
+                        panel(p, t, MenuSlot::ConfirmPanel, b, style, None);
+                        title(p, t, MenuSlot::ConfirmTitle, b, style, &tr(head));
+                        line(p, t, MenuSlot::ConfirmLine1, b, style, &tr(one));
+                        line(p, t, MenuSlot::ConfirmLine2, b, style, &tr(two));
                     }
-                    button(p, t, MenuSlot::Yes, b, fo, &tr("Yes"), MenuAct::Confirm);
-                    button(p, t, MenuSlot::No, b, fo, &tr("No"), MenuAct::Back);
+                    button(p, t, MenuSlot::Yes, b, style, &tr("Yes"), MenuAct::Confirm);
+                    button(p, t, MenuSlot::No, b, style, &tr("No"), MenuAct::Back);
                 }
             });
         });
@@ -548,8 +609,12 @@ fn rebuild(
         return;
     }
     let armada1 = profile.as_deref() == Some(&crate::ui::profile::UiProfile::Armada1);
-    let fleet_ops = profile.as_deref() == Some(&crate::ui::profile::UiProfile::FleetOps);
-    let (options_bg, warning_bg) = if fleet_ops
+    let style = match profile.as_deref() {
+        Some(crate::ui::profile::UiProfile::FleetOps) => OverlayStyle::FleetOps,
+        Some(crate::ui::profile::UiProfile::Armada2) => OverlayStyle::Armada2,
+        _ => OverlayStyle::Kit,
+    };
+    let (options_bg, warning_bg) = if style.is_stock()
         && let (Some(mounted), Some(art), Some(images)) = (mounted.as_deref(), art.as_deref_mut(), images.as_deref_mut())
     {
         (
@@ -559,7 +624,7 @@ fn rebuild(
     } else {
         (None, None)
     };
-    let parts = Parts { theme: &theme, settings: &settings, controls: &controls, graphics: graphics.as_deref(), strings: strings.as_deref(), tab: tab.0, mission: mission.is_some(), armada1, diagnostics: diagnostics.as_deref(), save_blocked: availability.as_deref().is_some_and(|a| a.0.is_some()), networked: net.is_some(), admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_current), fleet_ops, options_bg, warning_bg, camera: camera.map(|c| c.0) };
+    let parts = Parts { theme: &theme, settings: &settings, controls: &controls, graphics: graphics.as_deref(), strings: strings.as_deref(), tab: tab.0, mission: mission.is_some(), armada1, diagnostics: diagnostics.as_deref(), save_blocked: availability.as_deref().is_some_and(|a| a.0.is_some()), networked: net.is_some(), admirals_log: admirals_log.as_deref().is_some_and(crate::ui::admirals_log::AdmiralsLog::has_current), style, options_bg, warning_bg, camera: camera.map(|c| c.0) };
     spawn_menu(&mut commands, menu.page, &parts, stock_box.0);
 }
 
