@@ -1,4 +1,4 @@
-# PR #0000: Fleet Operations shell visual verification polish
+# PR #1903: Fleet Operations shell visual verification polish
 
 Evidence grade: verified visually via headless STA64 captures against the Roots 5.0Z12 bench reference across all front-end and in-mission menus (1200x900 and 1920x1080). Stock Armada II (`Sta2Classic`), Armada I, and the Native profile (`lcars`) are unchanged.
 
