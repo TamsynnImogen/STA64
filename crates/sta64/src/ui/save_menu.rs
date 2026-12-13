@@ -444,6 +444,7 @@ fn panel(p: &mut Box_, theme: &Theme, slot: SaveSlot, b: Vec2, fleet_ops: bool, 
     ));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn button(p: &mut Box_, theme: &Theme, slot: SaveSlot, b: Vec2, fleet_ops: bool, save: bool, text: &str, act: SaveAct, on: bool) {
     let r = rect(slot, b, fleet_ops, save);
     let w = r.width();
@@ -461,6 +462,7 @@ fn button(p: &mut Box_, theme: &Theme, slot: SaveSlot, b: Vec2, fleet_ops: bool,
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn wrapped(p: &mut Box_, theme: &Theme, slot: SaveSlot, b: Vec2, fleet_ops: bool, save: bool, text: &str, colour: Color) {
     use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
     use crate::ui::theme::font_role;
@@ -782,6 +784,7 @@ fn close_on_leave(state: Option<Res<State<AppState>>>, mut screen: ResMut<SaveSc
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 fn rebuild(
     mut commands: Commands,
     roots: Query<Entity, With<SaveRoot>>,

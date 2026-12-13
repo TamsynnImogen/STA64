@@ -509,6 +509,7 @@ fn spawn_menu(commands: &mut Commands, page: MenuPage, parts: &Parts, b: Vec2) {
 
 /// Draw the menu again when it, the theme or the box changed; take it down when closed.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::type_complexity)]
 fn rebuild(
     mut commands: Commands,
     roots: Query<Entity, With<MenuRoot>>,
