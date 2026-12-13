@@ -127,7 +127,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// simulation's random sequence, as the originals do (a name in use gives way to the first unused
 /// one unless the craft is a hero; a repeat takes a letter suffix): the draw moves the random
 /// sequence of every game with named craft, so format 38 is refused, not replayed into a desync.
-pub const FORMAT_VERSION: u16 = 39;
+/// Format 40 (#1739) keeps a Fleet Operations cloak's engage request pending while special energy
+/// is short and holds the cloak off for its `shotDelay` after a decloak: a cloak order that an
+/// earlier build refused or accepted now goes the other way, so format 39 is refused, not
+/// replayed into a desync.
+pub const FORMAT_VERSION: u16 = 40;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// A pre-repeat journal carries its own queue policy, even when its content

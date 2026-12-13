@@ -128,6 +128,12 @@ pub struct CloakDef {
     pub weapon: sta_core::ContentKey,
     /// A stock engine device (not the Fleet Operations hook's cloak).
     pub stock_class: bool,
+    /// The Fleet Operations hook's cloak: a request short of energy stays pending, and a decloak
+    /// starts the recloak timer.
+    pub fleet: bool,
+    /// Ticks after a decloak before the Fleet Operations cloak engages again: the weapon's
+    /// `shotDelay` (read from the hook DLLs, static). 0 for the stock devices.
+    pub recloak: Tick,
 }
 
 /// The unit's specials in hardpoint order.
@@ -214,6 +220,8 @@ pub fn cloak_def(db: &ContentDb, u: &UnitDef) -> Option<CloakDef> {
         phased: w.class.0 == "phasecloakdevice" || w.fleet_cloak.is_some_and(|c| c.phase),
         weapon: w.key,
         stock_class: matches!(w.class.0.as_str(), "cloakingdevice" | "phasecloakdevice"),
+        fleet: w.fleet_cloak.is_some(),
+        recloak: if w.fleet_cloak.is_some() { w.refire } else { 0 },
     })
 }
 
@@ -233,6 +241,11 @@ pub struct Specials {
     /// Special energy of units that have a pool.
     energy: Table<Fixed>,
     cloak: Table<CloakState>,
+    /// Fleet Operations cloaks asked to engage with too little special energy: the request stays
+    /// and engages once the pool holds the cost (the hooks keep the trigger; stock drops it).
+    pending: Table<()>,
+    /// Ticks left before a Fleet Operations cloak may engage again after a decloak.
+    recloak: Table<Tick>,
     /// Units whose `WEAPONS_OFF` this module set.
     muted: Table<()>,
     /// State changes of a cloak not yet said as [`SimEvent::CloakStarted`]; flushed by the step
@@ -247,6 +260,8 @@ pub struct Specials {
 pub struct SpecialsRec {
     pub energy: Vec<(EntityId, Fixed)>,
     pub cloak: Vec<(EntityId, CloakState)>,
+    pub pending: Vec<EntityId>,
+    pub recloak: Vec<(EntityId, Tick)>,
     pub muted: Vec<EntityId>,
     a1: a1::Record,
     a2: a2::State,
@@ -276,7 +291,7 @@ impl Specials {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.energy.is_empty() && self.cloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty()
+        self.energy.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty()
     }
 
     pub fn energy_of(&self, id: EntityId) -> Option<Fixed> {
@@ -365,6 +380,15 @@ impl Specials {
             h.u64(tag);
             h.u64(n);
         }
+        h.u64(self.pending.len() as u64);
+        for (id, _) in self.pending.iter() {
+            h.u64(id.0 as u64);
+        }
+        h.u64(self.recloak.len() as u64);
+        for (id, n) in self.recloak.iter() {
+            h.u64(id.0 as u64);
+            h.u64(*n);
+        }
         h.u64(self.muted.len() as u64);
         for (id, _) in self.muted.iter() {
             h.u64(id.0 as u64);
@@ -377,6 +401,8 @@ impl Specials {
         SpecialsRec {
             energy: self.energy.iter().map(|(i, e)| (i, *e)).collect(),
             cloak: self.cloak.iter().map(|(i, c)| (i, *c)).collect(),
+            pending: self.pending.iter().map(|(i, _)| i).collect(),
+            recloak: self.recloak.iter().map(|(i, n)| (i, *n)).collect(),
             muted: self.muted.iter().map(|(i, _)| i).collect(),
             a1: self.a1.to_rec(),
             a2: self.a2.clone(),
@@ -388,6 +414,8 @@ impl Specials {
         Some(Specials {
             energy: Table::from_rows(r.energy)?,
             cloak: Table::from_rows(r.cloak)?,
+            pending: Table::from_rows(r.pending.into_iter().map(|i| (i, ())).collect())?,
+            recloak: Table::from_rows(r.recloak)?,
             muted: Table::from_rows(r.muted.into_iter().map(|i| (i, ())).collect())?,
             started: Vec::new(),
             a1: a1::State::from_rec(r.a1)?,
@@ -467,18 +495,11 @@ impl Specials {
             if state.is_some() {
                 return false;
             }
-            match self.energy.get_mut(id) {
-                Some(e) if *e >= def.cost => *e = *e - def.cost,
-                Some(_) => return false,
-                None if def.cost > Fixed::ZERO => return false,
-                None => {}
+            // The Fleet Operations cloak drops a request while its recloak timer runs.
+            if self.recloak.get(id).is_some() {
+                return false;
             }
-            self.cloak.insert(id, CloakState::Engaging(def.ticks));
-            self.started.push((id, true, def));
-            if def.disable_weapons && !u.flags.contains(UnitFlags::WEAPONS_OFF) {
-                self.muted.insert(id, ());
-            }
-            true
+            self.try_engage(id, u.flags, def, def.fleet)
         } else {
             match state {
                 Some(CloakState::Engaging(_)) if on == Some(false) && decloak_aborts_engage(db.profile()) => {
@@ -486,12 +507,14 @@ impl Specials {
                     // once, so the full disengage time runs (read from a hook DLL, static).
                     self.cloak.insert(id, CloakState::Disengaging(def.ticks));
                     self.started.push((id, false, def));
+                    self.start_recloak(id, def);
                     true
                 }
                 Some(CloakState::Cloaked) => {
                     // The flag drops and the event comes with the next step.
                     self.cloak.insert(id, CloakState::Disengaging(def.ticks));
                     self.started.push((id, false, def));
+                    self.start_recloak(id, def);
                     true
                 }
                 _ => false,
@@ -501,6 +524,41 @@ impl Specials {
 }
 
 impl Specials {
+    /// Pay and start an engage. Too little energy: the Fleet Operations cloak (`keep`) keeps the
+    /// request pending, the stock devices refuse it (read from the hook DLLs and the executable,
+    /// static).
+    fn try_engage(&mut self, id: EntityId, flags: UnitFlags, def: CloakDef, keep: bool) -> bool {
+        let short = match self.energy.get(id) {
+            Some(e) => *e < def.cost,
+            None => def.cost > Fixed::ZERO,
+        };
+        if short {
+            // A unit without a pool never gets the energy.
+            let keep = keep && self.energy.get(id).is_some();
+            if keep {
+                self.pending.insert(id, ());
+            }
+            return keep;
+        }
+        self.pending.remove(id);
+        if let Some(e) = self.energy.get_mut(id) {
+            *e = *e - def.cost;
+        }
+        self.cloak.insert(id, CloakState::Engaging(def.ticks));
+        self.started.push((id, true, def));
+        if def.disable_weapons && !flags.contains(UnitFlags::WEAPONS_OFF) {
+            self.muted.insert(id, ());
+        }
+        true
+    }
+
+    /// Start the recloak timer of a Fleet Operations cloak that begins to decloak.
+    fn start_recloak(&mut self, id: EntityId, def: CloakDef) {
+        if def.recloak > 0 {
+            self.recloak.insert(id, def.recloak);
+        }
+    }
+
     /// One tick, before weapons: energy, cloak timers, drain, and the flags
     /// the other systems read. An order made this tick takes effect here.
     /// `enhanced`: cloaked craft inside an allied cloak aura, ascending
@@ -519,12 +577,25 @@ impl Specials {
             .map(|r| r.0)
             .chain(self.cloak.iter().map(|r| r.0))
             .chain(self.muted.iter().map(|r| r.0))
+            .chain(self.pending.iter().map(|r| r.0))
+            .chain(self.recloak.iter().map(|r| r.0))
             .filter(|id| !units.contains(*id))
             .collect();
         for id in gone {
             self.energy.remove(id);
             self.cloak.remove(id);
             self.muted.remove(id);
+            self.pending.remove(id);
+            self.recloak.remove(id);
+        }
+        // The recloak timers run down whatever the cloak does.
+        let timers: Vec<(EntityId, Tick)> = self.recloak.iter().map(|(i, n)| (i, *n)).collect();
+        for (id, n) in timers {
+            if n <= 1 {
+                self.recloak.remove(id);
+            } else {
+                self.recloak.insert(id, n - 1);
+            }
         }
         // Pools start full and refill.
         let ids: Vec<EntityId> = units.iter().map(|u| u.id).collect();
@@ -548,6 +619,21 @@ impl Specials {
                 None => {
                     self.energy.insert(id, e.max);
                 }
+            }
+        }
+        // A request kept for lack of energy engages once the pool holds the cost, and is dropped
+        // while the recloak timer runs.
+        let waiting: Vec<EntityId> = self.pending.iter().map(|r| r.0).collect();
+        for id in waiting {
+            let def = units.get(id).and_then(|u| self.effective_cloak(db, u));
+            let Some((def, flags)) = def.zip(units.get(id).map(|u| u.flags)) else {
+                self.pending.remove(id);
+                continue;
+            };
+            if self.cloak.get(id).is_some() || self.recloak.get(id).is_some() {
+                self.pending.remove(id);
+            } else {
+                self.try_engage(id, flags, def, true);
             }
         }
         let cloaking: Vec<(EntityId, CloakState)> =
@@ -575,6 +661,7 @@ impl Specials {
                     *e = Fixed::ZERO;
                     state = CloakState::Disengaging(def.ticks);
                     self.started.push((id, false, def));
+                    self.start_recloak(id, def);
                 }
             }
             match state {
@@ -692,6 +779,7 @@ impl Specials {
             ) {
                 self.cloak.insert(id, CloakState::Disengaging(def.ticks));
                 self.started.push((id, false, def));
+                self.start_recloak(id, def);
                 self.settle_visible(units, id, events);
             }
         }

@@ -500,7 +500,8 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
 - `effectTimer` is the time to engage and, again, to disengage. Left out, it
   takes the engines' own default, not zero.
 - `specialEnergyCost` is paid once, when the engage is accepted; without enough
-  special energy the order does nothing. Special energy does not refill while
+  special energy the order does nothing (the Fleet Operations cloak keeps it
+  waiting, see below). Special energy does not refill while
   the ship engages, is cloaked or disengages.
 - `energyDrainRate` drains special energy per second only while fully cloaked,
   and only on a `phasecloakdevice` or a `cloakingdeviceimp`. A plain
@@ -527,6 +528,23 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   disengaging. A decloak order from a mission script is ignored while engaging
   in `sta1classic`, `sta2classic` and `native`; in the Fleet Operations
   profiles it lets the engage finish and starts a full disengage at once.
+
+In the Fleet Operations profiles (`fo3`, `fleetops4`, `fo4`) the
+`cloakingdeviceimp` class has these rules of its own:
+
+- A request without enough special energy stays pending and engages as soon as
+  the pool holds `specialEnergyCost`. The stock device classes drop it.
+- After a decloak the cloak cannot engage again until its `shotDelay` has run
+  out; requests in that time are dropped, not kept.
+- `energyDrainRate` defaults to no drain.
+- `disableWeapons = 0` lets every weapon fire from a full cloak, and firing does
+  not decloak the ship.
+- `initialCloak = 1` engages the cloak (cost and `effectTimer` as for any
+  request) once its research is done; it waits for energy like any request.
+- The `cloakingdevicecontrol` class switches the ship's cloak between the
+  device's own settings and its own `disableShield`, `phaseCloak`,
+  `disableWeapons` and `energyDrainRate`. Its `initialCloak` is read in `fo4`
+  and `fleetops4`; the `fo3` hook does not read it.
 
 ```ini
 // mymod_cloak.odf: a phase cloak that drains while cloaked

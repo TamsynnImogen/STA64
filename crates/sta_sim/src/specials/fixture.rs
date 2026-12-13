@@ -89,11 +89,28 @@ pub fn defs() -> (Vec<UnitDef>, Vec<WeaponDef>) {
 #[cfg(test)]
 pub(crate) fn stock_defs() -> (Vec<UnitDef>, Vec<WeaponDef>) {
     let int = Fixed::from_int;
+    let hook = |mut w: WeaponDef, refire_seconds: f64| {
+        w.fleet_cloak = Some(sta_content::def::FleetCloak {
+            initial: false, phase: false, disable_shields: false, shield_delay: 0, disable_weapons: w.disable_weapons, drain: w.energy_drain,
+        });
+        w.refire = sta_core::seconds_to_ticks(refire_seconds);
+        w
+    };
     let weapons = vec![
+        // The hook's cloak as the ODF loader fills it: no drain unless the ODF says so, a recloak
+        // delay from `shotDelay`.
+        hook(device("fx_cloak_cool", 1.0, 0, 50, true, false), 5.0),
+        hook(device("fx_cloak_cool_open", 1.0, 0, 50, false, false), 5.0),
+        hook(device("fx_cloak_cool_drain", 1.0, 15, 50, true, false), 5.0),
         device_of("cloakingdevice", "fx_cloak_plain", 1.0, 0, 50, true, false),
         device_of("phasecloakdevice", "fx_cloak_phase", 1.0, 15, 50, true, false),
     ];
     let units = vec![
+        cloaker("fx_cloaker_cool", "fx_cloak_cool", (int(600), int(6))),
+        cloaker("fx_cloaker_cool_open", "fx_cloak_cool_open", (int(600), int(6))),
+        cloaker("fx_cloaker_cool_drain", "fx_cloak_cool_drain", (int(600), int(6))),
+        // Refills 10 a second; the tests lower the pool below the cost of 50.
+        cloaker("fx_cloaker_poor", "fx_cloak_cool", (int(100), int(10))),
         cloaker("fx_cloaker_plain", "fx_cloak_plain", (int(600), int(6))),
         cloaker("fx_cloaker_phase", "fx_cloak_phase", (int(600), int(6))),
     ];

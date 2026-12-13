@@ -167,7 +167,9 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// per resource on a node; earlier snapshots load with those pools full).
 /// Format 121 appends the craft names the simulation drew from each class's `possibleCraftNames`
 /// (a craft of an earlier snapshot loads without one).
-pub const FORMAT_VERSION: u16 = 121;
+/// Format 122 appends the Fleet Operations cloak's pending engage requests and recloak timers to
+/// the specials record.
+pub const FORMAT_VERSION: u16 = 122;
 const PRE_CRAFT_NAMES_FORMAT: u16 = 120;
 const PRE_NODE_POOLS_FORMAT: u16 = 119;
 const PRE_BORG_FLIGHT_FORMAT: u16 = 118;

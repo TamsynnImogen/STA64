@@ -7,5 +7,6 @@ purpose = "Cloak is enabled at creation once tech requirements are met"
 
 [support]
 status = "yes"
+note = "On the Fleet Operations cloak in every hook profile, and on the cloak control in fo4 and the Evolution profile; the 3.x control ignores it. The ship engages like a normal request (cost, effectTimer), once researched; short of energy the request waits."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
