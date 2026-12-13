@@ -928,7 +928,18 @@ impl Economy {
                         let rate = mining_rate(db, &cfg, node_def, db.rules().race_mining_rate_modifier(race));
                         let rate = trickle.map_or(rate, |(_, fraction)| rate * fraction);
                         let take = rate.min(capacity - m.cargo).min(if trickle.is_some() || is_infinite(db, node_def) { capacity } else { left });
-                        m.cargo = m.cargo + take;
+                        // Use the resource actually selected from the node's pools.
+                        if db.profile() == sta_content::Profile::Fo4
+                            && let Some(unit) = db.unit(def)
+                            && let Some(i) =
+                                sta_content::weapon::mining_hardpoint(db, unit, usize::from(m.res))
+                            && let Some(beam) = db.weapon(unit.hardpoints[i].weapon.key)
+                            && db.direct_mining_credit(beam)
+                        {
+                            self.credit_stock(Some(db), owner, m.res, take);
+                        } else {
+                            m.cargo = m.cargo + take;
+                        }
                         if !is_infinite(db, node_def) && trickle.is_none() {
                             // Taking a planet's node below its trickle amount leaves it at the amount.
                             let floor = planet_trickle(db, node_def).map_or(Fixed::ZERO, |(floor, _)| floor);

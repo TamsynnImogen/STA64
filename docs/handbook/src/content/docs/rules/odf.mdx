@@ -377,6 +377,10 @@ Each profile reads the freighter and economy keys its original game reads:
   `10` when the node has none) times its race's `miningRateModifier` (`1`
   when the race has none). A `miningRate` in the freighter's own ODF is read
   by no game; only native content uses it (else `15` a second).
+- **Direct credit** (Roots). An explicit `spriteDuration = 0` on the selected
+  mining beam's ordnance credits the owner directly. The freighter must still
+  be able to mine that resource. With a missing or positive duration, cargo
+  travels to the receiving station as usual.
 - **Orbital defaults** (stock Armada II). A `p_mining` station handling a
   resource defaults to `miningMultiplier = 1`. A planet resource node with
   income keys defaults to `miningRate = 10`. At a positive `trickleAmount`
