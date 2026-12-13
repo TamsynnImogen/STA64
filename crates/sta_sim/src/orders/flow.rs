@@ -12,6 +12,8 @@
 //!   attack order on it, any other special an attack order without a target. With the key
 //!   off, `needTarget` on stops the craft and `needTarget` off (absent) leaves its order,
 //!   except that a cloak stops a craft in an attack state.
+//!   Toggles (self-destruct, regeneration) and Fleet Operations rams take no follow-up: a
+//!   ram is the craft's own run at its target, which any later order ends in STA64.
 //!
 //! Not modelled: the special order replacing the craft's order while it waits to fire (it
 //! fires at once), a toggle-off or beam-cancel order is not told from a cast, and the
@@ -52,9 +54,12 @@ impl Sim {
         let (owner, hull) = (unit.owner, unit.hull[0]);
         let Some(def) = db.unit(unit.def) else { return };
         let Some((_, kind, w)) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)) else { return };
-        // A toggle or a point-defence switch is no cast that fires.
+        // A toggle or a point-defence switch is no cast that fires. A Fleet Operations ram is
+        // the craft's own run at its target, which any later order ends in STA64: no follow-up
+        // (the hook's ram process is not traced).
         let toggle = matches!(w.a2_special.map(|s| s.effect), Some(A2Effect::SelfDestruct(_) | A2Effect::Regeneration(_)));
-        if toggle || !matches!(kind, SpecialKind::Cloak | SpecialKind::A2(_)) || hull <= sta_core::Fixed::ZERO {
+        let ram = w.a2_special.is_some_and(|s| s.effect.is_ram());
+        if toggle || ram ||!matches!(kind, SpecialKind::Cloak | SpecialKind::A2(_)) || hull <= sta_core::Fixed::ZERO {
             return;
         }
         let order = |this: &mut Sim, order: Order| {

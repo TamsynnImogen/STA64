@@ -196,3 +196,54 @@ fn a_special_without_warp_enable_ends_a_warp_and_one_with_it_does_not() {
         assert_eq!(warping, !ends, "warpEnable {warp_enable:?}");
     }
 }
+
+#[test]
+fn a_ram_keeps_its_run_after_the_follow_up() {
+    use sta_content::def::{FleetSpecial, FleetSpecialKind};
+    // A ram is the craft's own run at its target: no attack or stop follows it, whatever the keys say.
+    for (switch, need) in [(None, None), (Some(true), Some(true)), (Some(false), Some(true))] {
+        let mut s = scene(Profile::Fo4, "st_caster", |w| {
+            w.a2_special.as_mut().unwrap().effect = A2Effect::FleetOps(FleetSpecial {
+                kind: FleetSpecialKind::Ram { probability: Fixed::ONE }, cost: [Fixed::ZERO; 4], crew_cost: Fixed::ZERO,
+            });
+            w.base.switch_to_attack = switch;
+            w.base.need_target = need;
+        });
+        let enemy = s.enemy;
+        cast(&mut s, 0, Target::Entity(enemy));
+        assert!(s.sim.specials.has_fleet_ram(), "switchToAttack {switch:?}, needTarget {need:?}");
+        assert_eq!(attacking(&s), None);
+    }
+}
+
+#[test]
+fn a_cloak_with_the_key_off_stops_a_craft_in_an_attack_state_only() {
+    for attack_first in [true, false] {
+        let mut s = scene(Profile::Sta2Classic, "st_caster", |w| {
+            w.class = sta_content::ClassLabel("cloakingdevice".into());
+            w.a2_special = None;
+            w.base.special = None;
+            w.energy_cost = Fixed::ZERO;
+            w.effect_ticks = 3;
+            w.base.switch_to_attack = Some(false);
+            w.base.need_target = None;
+        });
+        let (me, enemy) = (s.me, s.enemy);
+        let first = if attack_first {
+            Order::Attack { units: vec![me], target: enemy }
+        } else {
+            Order::Move { units: vec![me], to: v(900, 0), queue: false, mode: Default::default() }
+        };
+        s.sim.step(&[order(ME, first)]);
+        // The device's mount is ready after its first refire.
+        for _ in 0..10 {
+            s.sim.step(&[]);
+        }
+        assert_eq!(attacking(&s) == Some(enemy), attack_first);
+        let took = s.sim.apply_command(&order(ME, Order::Special { units: vec![me], slot: 0, target: Target::None }));
+        assert!(took, "the cloak engages");
+        assert_eq!(attacking(&s), None, "attack first {attack_first}");
+        // Not in an attack state (a move): the order stays.
+        assert_eq!(s.sim.unit(me).unwrap().target.is_some(), !attack_first, "attack first {attack_first}");
+    }
+}
