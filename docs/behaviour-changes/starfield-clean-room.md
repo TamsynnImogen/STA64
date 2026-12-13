@@ -1,4 +1,4 @@
-# PR #0: Starfield defaults and tests use STA64's own values
+# PR #1891: Starfield defaults and tests use STA64's own values
 
 Evidence grade: not measured (STA64's own round values, grade N).
 
