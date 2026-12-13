@@ -609,6 +609,12 @@ impl Sim {
             }
             Order::Attack { units, target } | Order::TacticalAttack { units, target } => {
                 let Some(db) = self.content.clone() else { return false };
+                // A craft without the COMBAT type bit refuses the order (Armada II family).
+                let combat = self.with_combat_bit(&db, units);
+                let units = &combat;
+                if units.is_empty() {
+                    return false;
+                }
                 let tactical = matches!(order, Order::TacticalAttack { .. })
                     && db.profile() == sta_content::Profile::Sta1Classic;
                 let mut ok = self.weapons.order_attack(&db, &self.units, c.player, units, *target);
@@ -673,7 +679,12 @@ impl Sim {
                     match self.order_a2_special(&db, c.player, id, *slot, *target)
                         .or_else(|| self.order_a1_special(&db, c.player, id, *slot, *target))
                     {
-                        Some(took) => accepted |= took,
+                        Some(took) => {
+                            accepted |= took;
+                            if took {
+                                self.after_commanded_special(&db, c, id, *slot, *target);
+                            }
+                        }
                         None if self.phase_cloak_researched(&db, c.player, id, Some(*slot)) => legacy.push(id),
                         None => {}
                     }
@@ -681,7 +692,14 @@ impl Sim {
                 if legacy.is_empty() {
                     return accepted;
                 }
-                let toggled = self.weapons.order_special(self.clock, &db, &self.units, &mut self.specials, &mut self.rng, &mut self.events, c.player, &legacy, *slot);
+                let mut toggled = false;
+                for &id in &legacy {
+                    let took = self.weapons.order_special(self.clock, &db, &self.units, &mut self.specials, &mut self.rng, &mut self.events, c.player, &[id], *slot);
+                    if took {
+                        self.after_commanded_special(&db, c, id, *slot, *target);
+                    }
+                    toggled |= took;
+                }
                 self.order_replacements(&db, c.player, &legacy, *slot, *target) || toggled || accepted
             }
             Order::A1SpecialAttack { caster, slot, target } => {
@@ -699,7 +717,18 @@ impl Sim {
             | Order::MoveWarp { .. }
             | Order::Guard { .. } => self.apply_scripted(c.player, order),
             Order::Colonize { units, planet } => self.apply_colonize(c.player, units, *planet),
-            Order::Transport { units, target, attack } => self.apply_transport(c.player, units, *target, *attack),
+            Order::Transport { units, target, attack } => {
+                // A transport attack is refused from a craft without the COMBAT type bit too.
+                let combat;
+                let units = match self.content.clone() {
+                    Some(db) if *attack => {
+                        combat = self.with_combat_bit(&db, units);
+                        &combat
+                    }
+                    _ => units,
+                };
+                !units.is_empty() && self.apply_transport(c.player, units, *target, *attack)
+            }
             Order::StopTransport { units } => self.apply_stop_transport(c.player, units),
             Order::Rally { builders, at } => {
                 let Some(db) = self.content.as_deref() else { return false };

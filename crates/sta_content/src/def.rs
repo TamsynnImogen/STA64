@@ -820,6 +820,11 @@ pub struct UnitDef {
     pub ferengi_role: Option<FerengiRole>,
     /// `combat = 0`: the craft offers no Armada II combat patterns.
     pub attack_modes_off: bool,
+    /// The `combat` type bit is off (absent counts as off) in an Armada II family profile: the
+    /// can-handle-new-command check refuses attack, anchored attack, transport attack and
+    /// search-and-destroy (read from the executable, static; Armada I has no such key). Read by
+    /// `sta_sim`'s order admission; the default (false) admits them.
+    pub combat_orders_refused: bool,
     /// The income keys of the resource node a planet names (`resource =`): mining
     /// rate, trickle, `isInfinite` and `amt<slot>` (CON-51). `None` when the node
     /// has none. Typed content only: the sim's use of it is SIM-72's.
@@ -1300,6 +1305,7 @@ impl UnitDef {
             trade_cargo_capacity: None,
             ferengi_role: None,
             attack_modes_off: false,
+            combat_orders_refused: false,
             node_income: None,
             race: String::new(),
             model: String::new(),

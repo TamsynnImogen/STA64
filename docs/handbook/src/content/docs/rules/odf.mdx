@@ -11,6 +11,7 @@ sources:
   - crates/sta_content/src/unit.rs
   - crates/sta_content/src/build_availability.rs
   - crates/sta_sim/src/tech.rs
+  - crates/sta_sim/src/orders/flow.rs
   - crates/sta64/src/ui/hud/model.rs
   - crates/sta_content/src/resources.rs
   - crates/sta_content/src/explosion.rs
@@ -391,6 +392,37 @@ Each profile reads the freighter and economy keys its original game reads:
 classLabel = "mining"
 dilithiumTransferRate = 20
 dilithiumConversionRate = 0.75
+```
+
+### What a special does to the caster's orders
+
+In the Armada II family and every Fleet Operations build, ordering a special
+weapon changes what the craft is doing, by keys of the weapon:
+
+- `warpEnable` (absent: off). A special on a weapon without it ends the
+  craft's warp, and with it the movement and attack orders that carried it.
+- `switchToAttack` (absent: on). Once the special has fired, an enemy target
+  whose ordnance does not set `forceInvalidateTarget` becomes an attack order
+  on it; any other special becomes an attack order without a target. With the
+  key off, `needTarget = 1` leaves the craft stopped and `needTarget = 0`
+  leaves its order alone (a cloak stops a craft that is in an attack state).
+- Armada I reads `switchToAttack` but its specials are not changed here.
+
+Two class keys cap or gate related orders: the `combat` type bit (absent: off)
+must be set for a craft to take attack, transport attack and search-and-destroy
+orders; auto-fire does not read it. `maxExtraWeapons` (absent: 0) is how many
+extra weapons a craft can carry, and the tech-assimilation beam is offered only
+while it carries fewer.
+
+```ini title="pulse_caster.odf"
+combat = 1
+maxExtraWeapons = 1
+```
+
+```ini title="pulse.odf (weapon)"
+switchToAttack = 0
+needTarget = 1
+warpEnable = 1
 ```
 
 ### A ship that attacks with one weapon

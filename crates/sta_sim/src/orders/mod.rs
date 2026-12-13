@@ -69,6 +69,9 @@
 //! State is in snapshots (format 21; the guard order, appended to the job rows, from format 33) and in the digest once any exists.
 
 pub(crate) mod a1_scout;
+mod flow;
+#[cfg(test)]
+mod flow_tests;
 pub(crate) mod a1_special_attack;
 pub(crate) mod missile_detonator;
 pub use a1_scout::A1Scout;
@@ -399,6 +402,11 @@ impl Sim {
             Order::Guard { ward, .. } => self.guard_takers(player, ids, *ward),
             // An unarmed craft drops an attack at a point as it drops one on a unit, and keeps
             // what it was doing.
+            Order::SearchAndDestroy { .. } => match self.content.clone() {
+                // Refused from a craft without the COMBAT type bit (Armada II family).
+                Some(db) => self.with_combat_bit(&db, &ids),
+                None => ids,
+            },
             Order::AttackPoint { .. } | Order::TacticalAttackPoint { .. } => match self.content.clone() {
                 Some(db) => ids.into_iter().filter(|&id| crate::combat::weapons::takes_attack_order(&db, &self.units, player, id)).collect(),
                 None => ids,

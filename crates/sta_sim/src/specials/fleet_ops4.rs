@@ -322,12 +322,15 @@ impl Sim {
                         let Some(key) = rule.extra_weapon.as_deref().and_then(|name| db.key(name)) else { continue };
                         if db.weapon(key).is_none() || db.unit(ship.def).is_none_or(|def| def.hardpoints.is_empty()) { continue; }
                         let status = A2Status::Fleet(Status::ExtraWeapon(key));
+                        let full = db.unit(ship.def).is_some_and(|def| self.specials.assimilated(target).count() >= super::stock::extra_weapon_cap(def));
                         if let Some(prior) = self.specials.a2.effects.iter_mut().find(|e| e.target == target && e.status == status) {
                             prior.until = if rule.extra_timer_reset { until } else { prior.until.saturating_add(ticks) };
                             prior.source = source;
                             prior.weapon = weapon;
                             continue;
                         }
+                        // The add routine adds only below the class's `maxExtraWeapons`.
+                        if full { continue; }
                         status
                     }
                     10 if rule.boarding_rate > Fixed::ZERO => {
