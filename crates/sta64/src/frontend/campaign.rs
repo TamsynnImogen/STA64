@@ -562,8 +562,8 @@ fn spawn(commands: &mut Commands, screen: Screen, ctx: &Ctx, camera: Option<Enti
     if let Some(c) = camera {
         root.insert(UiTargetCamera(c));
     }
-    let fo_modal = screen == Screen::Missions && ctx.modal && ctx.theme.scalable_text;
-    let b = if fo_modal { crate::frontend::screens::stock::layout::art_box(ctx.b) } else { ctx.b };
+    let art_modal = screen == Screen::Missions && ctx.modal;
+    let b = if art_modal { crate::frontend::screens::stock::layout::art_box(ctx.b) } else { ctx.b };
     let fitted = Ctx { b, ..*ctx };
     root.with_children(|p| {
         p.spawn((StockBoxNode, Node { width: Val::Px(b.x), height: Val::Px(b.y), ..default() })).with_children(|p| match screen {
@@ -597,7 +597,7 @@ fn para(t: &Theme, text: impl Into<String>, size: f32, colour: Color) -> impl Bu
 }
 
 fn mission_region(ctx: &Ctx, slot: CSlot) -> Rect {
-    let r = if ctx.modal && ctx.theme.scalable_text {
+    let r = if ctx.modal {
         layout::fo_modal_region(slot).unwrap_or_else(|| slot_region(ctx.modal, slot))
     } else {
         slot_region(ctx.modal, slot)
@@ -615,7 +615,7 @@ fn act_button(p: &mut Box_, ctx: &Ctx, slot: CSlot, text: &str, act: CampaignAct
         _ => ShellButton::Center,
     };
     let mut t = ctx.theme.clone();
-    if ctx.modal && t.scalable_text && matches!(slot, CSlot::ListPlay | CSlot::ListBack | CSlot::ListConvert | CSlot::ListReplace) {
+    if ctx.modal && matches!(slot, CSlot::ListPlay | CSlot::ListBack | CSlot::ListConvert | CSlot::ListReplace) {
         t.button_h = r.height();
         t.text_size = (r.height() * 0.56).clamp(11.0, t.text_size);
     }
@@ -645,9 +645,9 @@ fn current<'a>(ctx: &'a Ctx) -> Option<(&'a Campaign, &'a CampaignMission)> {
 
 fn missions(p: &mut Box_, ctx: &Ctx) {
     let t = ctx.theme;
-    if ctx.modal && t.scalable_text {
+    if ctx.modal {
         // Opaque modal frame behind the mission list, matching MissionSelectBG.bmp's native
-        // 345:668 aspect ratio on the 4:3 box so the panel and baked title never stretch.
+        // 230:445 (= 345:668) aspect ratio on the 4:3 box so the panel never stretches.
         let frame_rect = layout::FO_MISSION_PANEL.px(ctx.b);
         let fill = Color::srgb(0.01, 0.02, 0.04);
         p.spawn((
@@ -695,7 +695,7 @@ fn missions(p: &mut Box_, ctx: &Ctx) {
     let r = mission_region(ctx, CSlot::ListRows);
     p.spawn((
         CPlaced(CSlot::ListRows),
-        Node { position_type: PositionType::Absolute, left: Val::Px(r.min.x), top: Val::Px(r.min.y), width: Val::Px(r.width()), height: Val::Px(r.height()), flex_direction: FlexDirection::Column, overflow: Overflow::scroll_y(), ..default() },
+        Node { position_type: PositionType::Absolute, left: Val::Px(r.min.x), top: Val::Px(r.min.y), width: Val::Px(r.width()), height: Val::Px(r.height()), flex_direction: FlexDirection::Column, overflow: Overflow { x: OverflowAxis::Clip, y: OverflowAxis::Scroll }, ..default() },
         children![(list(t, &refs, (!refs.is_empty()).then_some(pick)), MissionList)],
     ));
     let state = cs.state(&c.id, pick);

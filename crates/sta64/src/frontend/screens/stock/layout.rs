@@ -335,6 +335,14 @@ pub(super) fn armada_ii_region(slot: Slot) -> Region {
         Slot::OptionsPageTitle => a(145.0, 46.0, 514.0, 25.0),
         Slot::OptionsBody => a(140.0, 112.0, 520.0, 406.0),
         Slot::OptionsBack => a(5.0, 568.0, 150.0, 22.0),
+        // Single Player campaign cards and footer from SingleDlgProc (executable, static).
+        Slot::Card(0) => e(28.0, 20.0, 320.0, 220.0),
+        Slot::Card(1) => e(431.0, 20.0, 320.0, 220.0),
+        Slot::Card(2) => e(28.0, 350.0, 320.0, 220.0),
+        Slot::Card(_) => e(431.0, 350.0, 320.0, 220.0),
+        Slot::SpBack => e(28.0, 570.0, 172.0, 22.0),
+        Slot::SpLog => a(314.0, 570.0, 172.0, 22.0),
+        Slot::SpLoad => e(600.0, 570.0, 172.0, 22.0),
         _ => region(slot),
     }
 }
@@ -524,5 +532,21 @@ mod tests {
         assert_eq!(preview_point((0.0, 0.0), (-10.0, -10.0), (10.0, 10.0)), (0.5, 0.5));
         assert_eq!(preview_point((99.0, -99.0), (-10.0, -10.0), (10.0, 10.0)), (1.0, 0.0));
         assert_eq!(preview_point((3.0, 3.0), (1.0, 1.0), (1.0, 1.0)), (0.5, 0.5));
+    }
+
+    #[test]
+    fn armada_ii_single_player_cards_and_footer_fit_the_4x3_canvas() {
+        let slots = [Slot::Card(0), Slot::Card(1), Slot::Card(2), Slot::Card(3), Slot::SpBack, Slot::SpLog, Slot::SpLoad];
+        for avail in [Vec2::new(800.0, 600.0), Vec2::new(1920.0, 1080.0), Vec2::new(2560.0, 1080.0)] {
+            let canvas = art_box(fit_box(avail));
+            for (i, &slot) in slots.iter().enumerate() {
+                let rect = armada_ii_region(slot).px(canvas);
+                assert!(rect.min.cmpge(Vec2::ZERO).all() && rect.max.cmple(canvas).all(), "{avail:?} {slot:?}: {rect:?}");
+                for &other in &slots[..i] {
+                    let other_rect = armada_ii_region(other).px(canvas);
+                    assert!(rect.intersect(other_rect).is_empty(), "{avail:?} {slot:?} overlaps {other:?}");
+                }
+            }
+        }
     }
 }

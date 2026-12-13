@@ -217,19 +217,67 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     // with the locked text while the campaign before it is not complete.
     let cards = [("tutorials", "Tutorials"), ("federation_campaign", "Federation campaign"), ("klingon_campaign", "Klingon campaign"), ("borg_campaign", "Borg campaign")];
     let n = ctx.campaigns.map_or(cards.len(), |c| c.book.campaigns.len().max(1));
-    // Roots: the picture's 4:3 tiles are the buttons; nothing is drawn on the artwork itself,
-    // and hovering a tile shows its campaign name centred between the four tiles.
-    let picture = super::main_menu::on_picture(ctx);
+    // Roots and stock Armada II: the picture's 4:3 tiles are the buttons; nothing is drawn on the
+    // artwork itself, and hovering a tile shows its campaign name in the centre.
+    let roots_picture = super::main_menu::on_picture(ctx);
+    let a2_picture = super::main_menu::on_a2_picture(ctx);
+    let picture = roots_picture || a2_picture;
     let pic = super::main_menu::picture_rect(b);
+    if a2_picture {
+        // Centre emblem panel (150x110 at 323,241 in 800x600; SingleDlgProc, static).
+        let sx = pic.width() / 800.0;
+        let sy = pic.height() / 600.0;
+        p.spawn((
+            crate::frontend::shell_art::A2SingleOverlay(crate::frontend::shell_art::A2_SP_CENTER),
+            Pickable::IGNORE,
+            Node {
+                position_type: PositionType::Absolute,
+                left: Val::Px(pic.min.x + 323.0 * sx),
+                top: Val::Px(pic.min.y + 241.0 * sy),
+                width: Val::Px(150.0 * sx),
+                height: Val::Px(110.0 * sy),
+                ..default()
+            },
+        ));
+    }
     for i in 0..n {
         if picture {
-            let local = crate::frontend::campaign::layout::card_region(i, n).px(pic.size());
+            let local = if a2_picture {
+                layout::armada_ii_region(Slot::Card(i)).px(pic.size())
+            } else {
+                crate::frontend::campaign::layout::card_region(i, n).px(pic.size())
+            };
             let r = Rect::from_corners(pic.min + local.min, pic.min + local.max);
             let named = crate::frontend::campaign::card(ctx.campaigns, i).map(|(t, open)| (t, open.then_some(crate::frontend::campaign::CampaignAct::Card(i))));
             let (text, act) = named.unwrap_or_else(|| {
                 let (key, fallback) = cards[i.min(cards.len() - 1)];
                 (cap(ctx, key, fallback), None)
             });
+            // Stock Armada II leaves the lower two quadrants blank in singleplay.bmp and draws
+            // separate locked/unlocked campaign art into them (SingleDlgProc, static).
+            if a2_picture {
+                let art_stem = match (i, act.is_some()) {
+                    (2, true) => Some(crate::frontend::shell_art::A2_SP_CARD2_OPEN),
+                    (2, false) => Some(crate::frontend::shell_art::A2_SP_CARD2_LOCKED),
+                    (3, true) => Some(crate::frontend::shell_art::A2_SP_CARD3_OPEN),
+                    (3, false) => Some(crate::frontend::shell_art::A2_SP_CARD3_LOCKED),
+                    _ => None,
+                };
+                if let Some(stem) = art_stem {
+                    p.spawn((
+                        crate::frontend::shell_art::A2SingleOverlay(stem),
+                        Pickable::IGNORE,
+                        Node {
+                            position_type: PositionType::Absolute,
+                            left: Val::Px(r.min.x),
+                            top: Val::Px(r.min.y),
+                            width: Val::Px(r.width()),
+                            height: Val::Px(r.height()),
+                            ..default()
+                        },
+                    ));
+                }
+            }
             super::main_menu::picture_card(p, Slot::Card(i), r, ctx.theme.caps(&text, ctx.theme.caps_buttons), act);
             continue;
         }
@@ -243,11 +291,17 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
             }
         }
     }
-    if picture {
+    if a2_picture {
+        // SingleDlgProc hover TextLabel at (200, 332, 400, 16) in 800x600 (executable, static).
+        let sx = pic.width() / 800.0;
+        let sy = pic.height() / 600.0;
+        let label_r = Rect::new(pic.min.x + 200.0 * sx, pic.min.y + 328.0 * sy, pic.min.x + 600.0 * sx, pic.min.y + 352.0 * sy);
+        super::main_menu::picture_hover_label_in(p, label_r, 16.0 * sy, ctx.theme.scalable_text);
+    } else if roots_picture {
         super::main_menu::picture_hover_label(p, pic, ctx.theme.scalable_text);
     }
     let footer_rect = |slot: Slot| {
-        if picture || ctx.fleet_ops() {
+        if picture || ctx.fleet_ops() || ctx.armada_ii() {
             let local = position(ctx, pic.size(), slot);
             Rect::from_corners(pic.min + local.min, pic.min + local.max)
         } else {

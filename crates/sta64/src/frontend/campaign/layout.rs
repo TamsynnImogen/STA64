@@ -104,8 +104,8 @@ pub const FO_MISSION_PANEL: Region = a(265.7, 40.0, 268.6, 520.0);
 pub fn fo_modal_region(slot: CSlot) -> Option<Region> {
     Some(match slot {
         CSlot::ListTitle => a(278.0, 52.0, 244.0, 28.0),
-        CSlot::ListRows => a(278.0, 96.0, 244.0, 224.0),
-        CSlot::ListDetails => a(278.0, 326.0, 244.0, 88.0),
+        CSlot::ListRows => a(278.0, 96.0, 244.0, 198.0),
+        CSlot::ListDetails => a(278.0, 298.0, 244.0, 116.0),
         CSlot::ListStatus => a(278.0, 418.0, 244.0, 22.0),
         CSlot::ListConvert => a(278.0, 444.0, 244.0, 26.0),
         CSlot::ListReplace => a(278.0, 474.0, 244.0, 26.0),

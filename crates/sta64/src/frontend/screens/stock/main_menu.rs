@@ -85,16 +85,26 @@ pub(super) fn picture_card(p: &mut Box_<'_>, slot: Slot, r: Rect, text: String, 
     }
 }
 
-/// Centred hover label between the four campaign cards on the Roots Single Player picture.
+/// Centred hover label between the four campaign cards on the Single Player picture.
 pub(super) fn picture_hover_label(p: &mut Box_<'_>, pic: Rect, scalable: bool) {
-    let size = 0.030 * pic.height();
+    let r = Rect::new(
+        pic.min.x + 0.25 * pic.width(),
+        pic.min.y + 0.45 * pic.height(),
+        pic.min.x + 0.75 * pic.width(),
+        pic.min.y + 0.55 * pic.height(),
+    );
+    picture_hover_label_in(p, r, 0.030 * pic.height(), scalable);
+}
+
+/// Hover label placed in a specific rectangle `r` (logical px) on the Single Player picture.
+pub(super) fn picture_hover_label_in(p: &mut Box_<'_>, r: Rect, size: f32, scalable: bool) {
     p.spawn((
         Node {
             position_type: PositionType::Absolute,
-            left: Val::Px(pic.min.x + 0.25 * pic.width()),
-            top: Val::Px(pic.min.y + 0.45 * pic.height()),
-            width: Val::Px(0.50 * pic.width()),
-            height: Val::Px(0.10 * pic.height()),
+            left: Val::Px(r.min.x),
+            top: Val::Px(r.min.y),
+            width: Val::Px(r.width()),
+            height: Val::Px(r.height()),
             align_items: AlignItems::Center,
             justify_content: JustifyContent::Center,
             ..default()
@@ -148,6 +158,69 @@ const CAP_PER_EM: f32 = 0.7;
 /// by the content profile and the stock look, not read from the picture. Grade: arranged.
 pub(super) fn on_picture(ctx: &Ctx) -> bool {
     ctx.stock_look() && ctx.data.content.profile() == sta_content::Profile::Fo4
+}
+
+/// Whether the front page and Single Player screen use stock Armada II's 4:3 picture layout
+/// (executable, static).
+pub(super) fn on_a2_picture(ctx: &Ctx) -> bool {
+    ctx.stock_look() && ctx.armada_ii()
+}
+
+fn a2_rect(pic: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
+    let sx = pic.width() / 800.0;
+    let sy = pic.height() / 600.0;
+    Rect::new(pic.min.x + x * sx, pic.min.y + y * sy, pic.min.x + (x + w) * sx, pic.min.y + (y + h) * sy)
+}
+
+fn a2_main_hit(p: &mut Box_<'_>, slot: Slot, r: Rect, act: Option<Act>, cluster_hover: Option<&'static str>) {
+    let state = if act.is_some() { WidgetState::Normal } else { WidgetState::Disabled };
+    let mut entity = p.spawn((
+        Placed(slot), MainMenuButton, PictureCard, UiButton, state, BackgroundColor(Color::NONE),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(r.min.x),
+            top: Val::Px(r.min.y),
+            width: Val::Px(r.width()),
+            height: Val::Px(r.height()),
+            ..default()
+        },
+    ));
+    if let Some(act) = act {
+        entity.insert((act, Focusable));
+    }
+    if let Some(stem) = cluster_hover {
+        entity.insert(crate::frontend::shell_art::A2ClusterHot(stem));
+    }
+}
+
+/// Stock Armada II main menu: transparent hit areas over the 4:3 main picture's baked quadrants
+/// and bottom-right cluster (MainMenuDlgProc; executable, static).
+fn spawn_a2_picture(p: &mut Box_<'_>, b: Vec2) {
+    use crate::frontend::shell_art::{A2_MAIN_CREDITS, A2_MAIN_EXIT, A2_MAIN_OPTIONS, A2MainClusterOverlay};
+    let pic = picture_rect(b);
+    // Bottom-right cluster highlight overlay (330x210 at 454,382; executable, static).
+    let cluster = a2_rect(pic, 454.0, 382.0, 330.0, 210.0);
+    p.spawn((
+        A2MainClusterOverlay,
+        Pickable::IGNORE,
+        Visibility::Hidden,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(cluster.min.x),
+            top: Val::Px(cluster.min.y),
+            width: Val::Px(cluster.width()),
+            height: Val::Px(cluster.height()),
+            ..default()
+        },
+    ));
+    // Three quadrant buttons (executable, static).
+    a2_main_hit(p, Slot::MainSinglePlayer, a2_rect(pic, 14.0, 31.0, 320.0, 168.0), Some(Act::Goto(Screen::SinglePlayer)), None);
+    a2_main_hit(p, Slot::MainInstantAction, a2_rect(pic, 480.0, 0.0, 320.0, 200.0), Some(Act::Goto(Screen::Setup)), None);
+    a2_main_hit(p, Slot::MainMultiplayer, a2_rect(pic, 50.0, 385.0, 220.0, 210.0), Some(Act::Goto(Screen::Multiplayer)), None);
+    // Bottom-right cluster buttons (executable, static).
+    a2_main_hit(p, Slot::MainOptions, a2_rect(pic, 470.0, 400.0, 150.0, 68.0), Some(Act::Goto(Screen::Settings)), Some(A2_MAIN_OPTIONS));
+    a2_main_hit(p, Slot::MainExit, a2_rect(pic, 648.0, 400.0, 120.0, 68.0), Some(Act::Exit), Some(A2_MAIN_EXIT));
+    a2_main_hit(p, Slot::MainCredits, a2_rect(pic, 648.0, 502.0, 120.0, 74.0), None, Some(A2_MAIN_CREDITS));
 }
 
 /// The fitted picture inside the box `b`, px.
@@ -225,6 +298,10 @@ fn label(ctx: &Ctx, text: String) -> String {
 
 /// Build only the front page. Other stock screens keep their existing widgets.
 pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
+    if on_a2_picture(ctx) {
+        spawn_a2_picture(p, b);
+        return;
+    }
     let scale = b.y / 1080.0;
     let picture = on_picture(ctx);
     if !picture {
@@ -383,5 +460,27 @@ mod tests {
         assert!((wide.width() - narrow.width()).abs() < 1.0 && (wide.height() - narrow.height()).abs() < 1.0);
         assert!(wide.min.x > narrow.min.x);
         assert!((wide.center().x - 960.0).abs() < 2.0, "the panel is centred in the box like the picture");
+    }
+
+    #[test]
+    fn a2_main_menu_hit_regions_fit_the_4x3_picture_without_overlap() {
+        let rects_design = [
+            (14.0, 31.0, 320.0, 168.0),
+            (480.0, 0.0, 320.0, 200.0),
+            (50.0, 385.0, 220.0, 210.0),
+            (470.0, 400.0, 150.0, 68.0),
+            (648.0, 400.0, 120.0, 68.0),
+            (648.0, 502.0, 120.0, 74.0),
+        ];
+        for window in [Vec2::new(800.0, 600.0), Vec2::new(1920.0, 1080.0), Vec2::new(2560.0, 1080.0)] {
+            let pic = picture_rect(fit_box(window));
+            let placed: Vec<Rect> = rects_design.iter().map(|&(x, y, w, h)| a2_rect(pic, x, y, w, h)).collect();
+            for (i, &r) in placed.iter().enumerate() {
+                assert!(r.min.x >= pic.min.x - 0.1 && r.max.x <= pic.max.x + 0.1 && r.min.y >= pic.min.y - 0.1 && r.max.y <= pic.max.y + 0.1, "{window:?} {i} {r:?}");
+                for (j, &other) in placed[..i].iter().enumerate() {
+                    assert!(r.intersect(other).is_empty(), "{window:?} {i} overlaps {j}");
+                }
+            }
+        }
     }
 }
