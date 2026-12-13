@@ -26,6 +26,10 @@ pub const MIN_ASPECT: f32 = 4.0 / 3.0;
 pub const MAX_ASPECT: f32 = 16.0 / 9.0;
 pub(super) const ADVANCED_PANEL: Region = a(150.0, 75.0, 500.0, 450.0);
 pub(crate) const A2_MAP_PANEL: Region = a(196.5, 156.0, 407.0, 288.0);
+/// Fleet Operations Advanced Options modal (997x727 on 1200x900; 665x485 on 800x600; executable, static).
+pub(super) const FO_ADVANCED_PANEL: Region = e(67.5, 57.5, 665.0, 485.0);
+/// Fleet Operations Map Select modal (990x514 on 1200x900; 660x343 on 800x600; executable, static).
+pub(crate) const FO_MAP_PANEL: Region = e(70.0, 128.5, 660.0, 343.0);
 
 /// How a region's numbers are known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -335,6 +339,58 @@ pub(super) fn armada_ii_region(slot: Slot) -> Region {
     }
 }
 
+/// Fleet Operations 4:3 shell regions in 800x600 normalized coordinates (exact 2/3 of Roots'
+/// 1200x900 canvas and 1:1 with FO 3.x / FO 4's 800x600 canvas; executable, static + measured).
+pub(super) fn fleet_ops_region(slot: Slot) -> Region {
+    let seat_y = |i: usize| 75.0 + 20.0 * i as f32;
+    match slot {
+        Slot::SetupTitle => m(32.0, 28.0, 240.0, 24.0),
+        Slot::HeadControl => m(48.0, 53.0, 108.0, 20.0),
+        Slot::HeadSide => m(162.0, 53.0, 96.0, 20.0),
+        Slot::HeadTeam => m(357.0, 53.0, 74.0, 20.0),
+        Slot::SeatColour(i) => m(28.0, seat_y(i) + 2.0, 14.0, 14.0),
+        Slot::SeatControl(i) => m(48.0, seat_y(i), 108.0, 17.0),
+        Slot::SeatSide(i) => m(162.0, seat_y(i), 96.0, 17.0),
+        Slot::SeatTeam(i) => m(357.0, seat_y(i), 74.0, 17.0),
+        Slot::RandomColour => m(72.0, 282.0, 108.0, 18.0),
+        Slot::Palette(i) => m(208.0 + i as f32 * 18.0, 283.0, 16.0, 16.0),
+        Slot::MapInfo => m(494.0, 58.0, 280.0, 22.0),
+        Slot::Preview => m(623.0, 134.0, 158.0, 158.0),
+        Slot::SelectMap => m(495.0, 138.0, 118.0, 20.0),
+        Slot::PreviewVisibility => m(495.0, 164.0, 118.0, 20.0),
+        Slot::StartMarkers => m(495.0, 190.0, 118.0, 20.0),
+        Slot::Fog => m(495.0, 216.0, 118.0, 20.0),
+        Slot::RandomPlacement => m(495.0, 242.0, 118.0, 20.0),
+        // Center-bottom setup controls sit between the fleet artwork (left) and chat panel (right).
+        Slot::Resources => m(392.0, 356.0, 172.0, 22.0),
+        Slot::DefaultSettings => m(392.0, 416.0, 172.0, 22.0),
+        Slot::SaveSettings => m(392.0, 444.0, 172.0, 22.0),
+        Slot::LoadSettings => m(392.0, 472.0, 172.0, 22.0),
+        Slot::Advanced => m(392.0, 528.0, 172.0, 22.0),
+        Slot::SetupBack => m(19.0, 578.0, 102.0, 18.0),
+        // Launch stands centred in the footer on Fleet Operations.
+        Slot::Launch => m(349.0, 578.0, 102.0, 18.0),
+        // TAdvancedOptionsForm (665x485 centred on 800x600).
+        Slot::AdvancedTitle => e(78.0, 62.0, 240.0, 24.0),
+        Slot::AdvancedResources => e(145.0, 128.0, 185.0, 28.0),
+        Slot::AdvancedOfficers => e(145.0, 170.0, 185.0, 28.0),
+        Slot::AdvancedSpeed => e(445.0, 128.0, 195.0, 28.0),
+        Slot::AdvancedDirectorsCut => e(145.0, 212.0, 185.0, 28.0),
+        Slot::AdvancedClose => e(86.0, 504.0, 102.0, 20.0),
+        Slot::AdvancedCancel => e(349.0, 504.0, 102.0, 20.0),
+        Slot::AdvancedDefault => e(612.0, 504.0, 102.0, 20.0),
+        // TMapSelectForm (660x343 centred on 800x600).
+        Slot::MapPickerList => e(90.0, 192.0, 430.0, 226.0),
+        Slot::MapPickerAccept => e(86.0, 432.0, 102.0, 20.0),
+        Slot::MapPickerCancel => e(250.0, 432.0, 102.0, 20.0),
+        // Single Player footer matches singleplay.png (Previous Menu left, Load Game right).
+        Slot::SpBack => m(24.0, 574.0, 112.0, 18.0),
+        Slot::SpLog => m(344.0, 574.0, 112.0, 18.0),
+        Slot::SpLoad => m(664.0, 574.0, 112.0, 18.0),
+        _ => region(slot),
+    }
+}
+
 fn fleet_row(y: f32) -> Region {
     let center = 557.0 * (2.0 / 3.0);
     e(center - 92.0, y * (2.0 / 3.0), 184.0, 24.0)
@@ -405,6 +461,37 @@ mod tests {
         let preview = r(Slot::Preview);
         assert!(r(Slot::SelectMap).max.x <= preview.min.x);
         assert_eq!(preview.width(), preview.height());
+    }
+
+    #[test]
+    fn fleet_ops_setup_advanced_and_map_picker_stay_inside_their_frames() {
+        let r = |s| fleet_ops_region(s).rect();
+        // Launch is centred in the footer and below the seat rows.
+        assert!((r(Slot::Launch).center().x - DESIGN.x * 0.5).abs() < 2.0);
+        assert!(r(Slot::SeatControl(7)).max.y < r(Slot::RandomColour).min.y);
+        assert!(r(Slot::SelectMap).max.x <= r(Slot::Preview).min.x);
+        assert!(r(Slot::Resources).min.y > r(Slot::Preview).max.y);
+        // Advanced controls fit inside FO_ADVANCED_PANEL.
+        let adv = FO_ADVANCED_PANEL.rect();
+        for slot in [
+            Slot::AdvancedTitle,
+            Slot::AdvancedResources,
+            Slot::AdvancedOfficers,
+            Slot::AdvancedSpeed,
+            Slot::AdvancedDirectorsCut,
+            Slot::AdvancedClose,
+            Slot::AdvancedCancel,
+            Slot::AdvancedDefault,
+        ] {
+            let b = r(slot);
+            assert!(b.min.x >= adv.min.x && b.max.x <= adv.max.x && b.min.y >= adv.min.y && b.max.y <= adv.max.y, "{slot:?}: {b:?} not in {adv:?}");
+        }
+        // Map picker controls fit inside FO_MAP_PANEL.
+        let mp = FO_MAP_PANEL.rect();
+        for slot in [Slot::MapPickerList, Slot::MapPickerAccept, Slot::MapPickerCancel] {
+            let b = r(slot);
+            assert!(b.min.x >= mp.min.x && b.max.x <= mp.max.x && b.min.y >= mp.min.y && b.max.y <= mp.max.y, "{slot:?}: {b:?} not in {mp:?}");
+        }
     }
 
     #[test]

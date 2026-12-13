@@ -55,7 +55,7 @@ pub fn spawn(commands: &mut Commands, screen: Screen, ctx: &Ctx, camera: Option<
         root.insert(UiTargetCamera(c));
     }
     let art_4x3 = (ctx.armada_ii() && matches!(screen, Screen::Setup | Screen::Advanced | Screen::Settings | Screen::SettingsPage(_) | Screen::MapSelect))
-        || (ctx.fleet_ops() && matches!(screen, Screen::Settings | Screen::SettingsPage(_)));
+        || (ctx.fleet_ops() && matches!(screen, Screen::Setup | Screen::Advanced | Screen::Settings | Screen::SettingsPage(_) | Screen::MapSelect));
     let b = if art_4x3 { layout::art_box(ctx.stock_box) } else { ctx.stock_box };
     root.with_children(|p| {
         p.spawn((StockBoxNode, Node { width: Val::Px(b.x), height: Val::Px(b.y), ..default() })).with_children(|p| match screen {
@@ -96,7 +96,17 @@ fn put(p: &mut Box_, slot: Slot, r: Rect, content: impl Bundle) {
 }
 
 fn position(ctx: &Ctx, b: Vec2, slot: Slot) -> Rect {
-    if ctx.armada_ii() { layout::armada_ii_region(slot).px(b) } else { region(slot).px(b) }
+    if ctx.armada_ii() {
+        layout::armada_ii_region(slot).px(b)
+    } else if ctx.fleet_ops() {
+        layout::fleet_ops_region(slot).px(b)
+    } else {
+        region(slot).px(b)
+    }
+}
+
+fn art_sized(ctx: &Ctx) -> bool {
+    ctx.armada_ii() || ctx.fleet_ops()
 }
 
 fn at_height(t: &crate::ui::theme::Theme, height: f32) -> crate::ui::theme::Theme {
@@ -111,20 +121,20 @@ fn at_height(t: &crate::ui::theme::Theme, height: f32) -> crate::ui::theme::Them
 /// Artwork-sized controls use the same rectangle for the widget and its hit box.
 fn act_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act: Act) {
     let r = position(ctx, b, slot);
-    let theme = at_height(ctx.theme, if ctx.armada_ii() { r.height() } else { ctx.theme.button_h });
+    let theme = at_height(ctx.theme, if art_sized(ctx) { r.height() } else { ctx.theme.button_h });
     put(p, slot, r, (kit_button(&theme, text, r.width()), act));
 }
 
 fn compact_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str, act: Act) {
     let r = position(ctx, b, slot);
-    let mut theme = at_height(ctx.theme, if ctx.armada_ii() { r.height() } else { ctx.theme.button_h });
+    let mut theme = at_height(ctx.theme, if art_sized(ctx) { r.height() } else { ctx.theme.button_h });
     theme.text_size = theme.micro_size;
     put(p, slot, r, (kit_button(&theme, text, r.width()), act));
 }
 
 fn off_button(p: &mut Box_, ctx: &Ctx, b: Vec2, slot: Slot, text: &str) {
     let r = position(ctx, b, slot);
-    let theme = at_height(ctx.theme, if ctx.armada_ii() { r.height() } else { ctx.theme.button_h });
+    let theme = at_height(ctx.theme, if art_sized(ctx) { r.height() } else { ctx.theme.button_h });
     put(p, slot, r, disabled_button(&theme, text, r.width()));
 }
 
@@ -156,7 +166,7 @@ fn setup_frames(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     let k = b / layout::DESIGN;
     let scaled = |x: f32, y: f32, w: f32, h: f32| Rect::new(x * k.x, y * k.y, (x + w) * k.x, (y + h) * k.y);
     let body = Color::srgba(0.02, 0.025, 0.055, 0.76);
-    if ctx.armada_ii() {
+    if art_sized(ctx) {
         for r in [scaled(9.0, 39.0, 454.0, 259.0), scaled(475.0, 42.0, 316.0, 248.0), scaled(585.0, 314.0, 205.0, 236.0)] {
             frame(p, r, body, ctx.theme.accent2).insert(crate::frontend::shell_art::ShellFallbackFrame);
         }
@@ -172,7 +182,7 @@ fn setup_frames(p: &mut Box_, ctx: &Ctx, b: Vec2) {
 
 fn map_preview(p: &mut Box_, ctx: &Ctx, b: Vec2, placed: bool) {
     let t = ctx.theme;
-    let pv = if ctx.armada_ii() { position(ctx, b, Slot::Preview) } else { layout::placed_rect(Slot::Preview, b) };
+    let pv = if art_sized(ctx) { position(ctx, b, Slot::Preview) } else { layout::placed_rect(Slot::Preview, b) };
     let mut preview = p.spawn((
         Node {
             position_type: PositionType::Absolute,
@@ -230,13 +240,16 @@ fn single_player(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         }
     }
     if ctx.admirals_log {
-        let log = region(Slot::SpLog).px(b);
-        put(p, Slot::SpLog, log, (kit_button(ctx.theme, &tr("Admiral’s Log"), log.width()), crate::ui::admirals_log::OpenLog::Last));
+        let log = position(ctx, b, Slot::SpLog);
+        let theme = at_height(ctx.theme, if art_sized(ctx) { log.height() } else { ctx.theme.button_h });
+        put(p, Slot::SpLog, log, (kit_button(&theme, &tr("Admiral’s Log"), log.width()), crate::ui::admirals_log::OpenLog::Last));
     }
-    let load = region(Slot::SpLoad).px(b);
-    put(p, Slot::SpLoad, load, (kit_button(ctx.theme, &cap(ctx, "load_game", "Load game"), load.width()), crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load)));
-    let back = region(Slot::SpBack).px(b);
-    put(p, Slot::SpBack, back, (kit_button(ctx.theme, &cap(ctx, "previous_menu", "Previous menu"), back.width()), Act::Goto(Screen::Main)));
+    let load = position(ctx, b, Slot::SpLoad);
+    let load_theme = at_height(ctx.theme, if art_sized(ctx) { load.height() } else { ctx.theme.button_h });
+    put(p, Slot::SpLoad, load, (kit_button(&load_theme, &cap(ctx, "load_game", "Load game"), load.width()), crate::ui::save_menu::OpenSaveButton(crate::ui::save_menu::SaveMode::Load)));
+    let back = position(ctx, b, Slot::SpBack);
+    let back_theme = at_height(ctx.theme, if art_sized(ctx) { back.height() } else { ctx.theme.button_h });
+    put(p, Slot::SpBack, back, (kit_button(&back_theme, &cap(ctx, "previous_menu", "Previous menu"), back.width()), Act::Goto(Screen::Main)));
 }
 
 fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
@@ -263,9 +276,9 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     for (i, seat) in draft.seats.iter().enumerate().take(layout::TABLE_ROWS) {
         let at = |slot: Slot| position(ctx, b, slot);
         let field = at(Slot::SeatControl(i));
-        let field_theme = at_height(t, if ctx.armada_ii() { field.height() } else { t.button_h });
+        let field_theme = at_height(t, if art_sized(ctx) { field.height() } else { t.button_h });
         if let Some(start) = starts.get(i) {
-            let chip = if ctx.armada_ii() { at(Slot::SeatColour(i)) } else { layout::placed_rect(Slot::SeatColour(i), b) };
+            let chip = if art_sized(ctx) { at(Slot::SeatColour(i)) } else { layout::placed_rect(Slot::SeatColour(i), b) };
             let colour = colours.owner_colour(PlayerId(start.slot)).unwrap_or(t.text_dim);
             put(p, Slot::SeatColour(i), chip, (
                 Node { width: Val::Px(chip.width()), height: Val::Px(chip.height()), border: UiRect::all(Val::Px(1.0)), ..default() },
@@ -289,9 +302,9 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
             put(p, Slot::SeatTeam(i), r, (dropdown(&field_theme, &team_refs, usize::from(seat.team), r.width()), SeatDrop { row: i, col: Col::Team }));
         }
     }
-    let random = if ctx.armada_ii() { position(ctx, b, Slot::RandomColour) } else { layout::setup_region(Slot::RandomColour, draft.seats.len()).px(b) };
+    let random = if art_sized(ctx) { position(ctx, b, Slot::RandomColour) } else { layout::setup_region(Slot::RandomColour, draft.seats.len()).px(b) };
     let random_label = cap(ctx, "random_color", "Random Color");
-    let mut compact = at_height(t, if ctx.armada_ii() { random.height() } else { t.button_h });
+    let mut compact = at_height(t, if art_sized(ctx) { random.height() } else { t.button_h });
     compact.text_size = compact.micro_size;
     if draft.colour_enabled() {
         put(p, Slot::RandomColour, random, (kit_button(&compact, &random_label, random.width()), Act::RandomTeamColour));
@@ -300,7 +313,7 @@ fn setup(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     }
     let selected = draft.active_swatch(ctx.data);
     for (i, colour) in ctx.data.colours.swatches().into_iter().enumerate() {
-        let r = if ctx.armada_ii() { position(ctx, b, Slot::Palette(i)) } else { layout::setup_rect(Slot::Palette(i), b, draft.seats.len()) };
+        let r = if art_sized(ctx) { position(ctx, b, Slot::Palette(i)) } else { layout::setup_rect(Slot::Palette(i), b, draft.seats.len()) };
         let edge = if selected == Some(i) { t.accent } else { t.accent2 };
         let mut chip = p.spawn((
             Name::new(trf("Player colour {0}", &[&(i + 1)])),
@@ -372,20 +385,25 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
     map_preview(p, ctx, b, false);
     let k = b / layout::DESIGN;
     let scaled = |x: f32, y: f32, w: f32, h: f32| Rect::new(x * k.x, y * k.y, (x + w) * k.x, (y + h) * k.y);
-    if !ctx.armada_ii() {
+    if !art_sized(ctx) {
         static_label(p, scaled(27.0, 8.0, 430.0, 40.0), t, tr("Game setup"));
         static_label(p, scaled(42.0, 75.0, 390.0, 35.0), t, tr("Players"));
     }
     if let Some(map) = ctx.data.maps.get(ctx.draft.map) {
         static_label(p, position(ctx, b, Slot::MapInfo), t, trf("Map: {0}  ({1} players)", &[&map.title(), &map.slots()]));
     }
-    frame(p, layout::ADVANCED_PANEL.px(b), t.panel, t.accent)
+    let adv_panel = if ctx.fleet_ops() { layout::FO_ADVANCED_PANEL } else { layout::ADVANCED_PANEL };
+    frame(p, adv_panel.px(b), t.panel, t.accent)
         .insert(crate::frontend::shell_art::AdvancedBackdrop(t.panel));
-    if !ctx.armada_ii() {
+    if !art_sized(ctx) {
         frame(p, scaled(168.0, 177.0, 225.0, 232.0), t.panel.with_alpha(0.55), t.accent2);
         frame(p, scaled(407.0, 177.0, 225.0, 232.0), t.panel.with_alpha(0.55), t.accent2);
         static_label(p, scaled(177.0, 162.0, 205.0, 31.0), t, tr("Match settings"));
         static_label(p, scaled(415.0, 162.0, 205.0, 31.0), t, tr("Game speed"));
+    } else if ctx.fleet_ops() {
+        // Two inner blue-bordered panes matching TAdvancedOptionsForm.
+        frame(p, scaled(118.0, 108.0, 250.0, 376.0), Color::srgba_u8(0, 0, 0, 210), t.accent2);
+        frame(p, scaled(408.0, 108.0, 260.0, 376.0), Color::srgba_u8(0, 0, 0, 210), t.accent2);
     }
     let title = position(ctx, b, Slot::AdvancedTitle);
     put(p, Slot::AdvancedTitle, title, kit_text(t, t.caps(&tr("Advanced"), t.caps_titles), t.title_size, t.title));
@@ -501,7 +519,7 @@ const SOUND_SLIDERS: [(&str, SettingKey); 4] = [
 const GAME_SLIDER: (&str, SettingKey) = ("Scroll speed", SettingKey::ScrollSpeed);
 
 fn map_picker(p: &mut Box_, ctx: &Ctx, b: Vec2) {
-    let rect = layout::A2_MAP_PANEL.px(b);
+    let rect = (if ctx.fleet_ops() { layout::FO_MAP_PANEL } else { layout::A2_MAP_PANEL }).px(b);
     frame(p, rect, ctx.theme.panel, ctx.theme.accent2).insert(crate::frontend::shell_art::ShellFallbackFrame);
     let r = position(ctx, b, Slot::MapPickerList);
     let mut theme = ctx.theme.clone();
