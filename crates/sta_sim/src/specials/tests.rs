@@ -716,6 +716,17 @@ fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
     assert_eq!(bytes[bytes.len() - 2..], [0, 0]);
     bytes.truncate(bytes.len() - 2);
     bytes[4..6].copy_from_slice(&121u16.to_le_bytes());
+    let (restored, recorded) =
+        Sim::from_snapshot_with_digest(&bytes, live.content().cloned()).unwrap();
+    assert_ne!(recorded, live.digest(), "format 121 omitted both lengths");
+    assert_eq!(
+        restored.digest(),
+        live.digest(),
+        "the old check does not change the live rules"
+    );
+    let (_, current) =
+        Sim::from_snapshot_with_digest(&live.snapshot(), live.content().cloned()).unwrap();
+    assert_eq!(current, live.digest());
     let loaded = Sim::from_snapshot(&bytes, live.content().cloned()).unwrap();
     assert_eq!(loaded.digest(), live.digest());
     assert_eq!(loaded.specials.to_rec(), live.specials.to_rec());

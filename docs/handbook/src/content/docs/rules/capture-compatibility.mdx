@@ -1,0 +1,27 @@
+---
+title: Checking an older capture
+description: How the format of a snapshot affects verification and when a replay needs the original build.
+status: partial
+sources:
+  - crates/sta_bench/src/capture.rs
+  - crates/sta_sim/src/snapshot.rs
+  - crates/sta_sim/src/replay.rs
+adr:
+  - "0004 D10"
+---
+
+A capture can contain two different records. The snapshot describes the
+world at one tick. The replay describes how to reach that tick. A build
+can support one of those formats without supporting the other.
+
+When checking a snapshot from format 121, STA64 compares the recorded digest
+without counting the two empty cloak tables introduced in format 122.
+It still checks the content and the rest of the simulation state. The
+restored game uses current rules when it continues.
+
+For example, a capture of a mod called `Harbour` can contain a format-121
+snapshot and a format-39 replay. The performance runner can verify the
+snapshot on matching content. To verify that replay, use the build that
+recorded it. The format-40 reader refuses format 39 because the rules for
+engaging a cloak changed. Renaming the file or changing its version header
+cannot reproduce those rules.

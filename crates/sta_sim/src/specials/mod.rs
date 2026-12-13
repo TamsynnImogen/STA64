@@ -379,7 +379,7 @@ impl Specials {
         Some(def)
     }
 
-    pub(crate) fn hash_into(&self, h: &mut Fnv) {
+    pub(crate) fn hash_into(&self, h: &mut Fnv, include_fleet_cloak: bool) {
         h.u64(self.energy.len() as u64);
         for (id, e) in self.energy.iter() {
             h.u64(id.0 as u64);
@@ -396,14 +396,17 @@ impl Specials {
             h.u64(tag);
             h.u64(n);
         }
-        h.u64(self.pending.len() as u64);
-        for (id, _) in self.pending.iter() {
-            h.u64(id.0 as u64);
-        }
-        h.u64(self.recloak.len() as u64);
-        for (id, n) in self.recloak.iter() {
-            h.u64(id.0 as u64);
-            h.u64(*n);
+        // Before snapshot 122 even the two empty lengths were absent.
+        if include_fleet_cloak || !self.pending.is_empty() || !self.recloak.is_empty() {
+            h.u64(self.pending.len() as u64);
+            for (id, _) in self.pending.iter() {
+                h.u64(id.0 as u64);
+            }
+            h.u64(self.recloak.len() as u64);
+            for (id, n) in self.recloak.iter() {
+                h.u64(id.0 as u64);
+                h.u64(*n);
+            }
         }
         h.u64(self.muted.len() as u64);
         for (id, _) in self.muted.iter() {

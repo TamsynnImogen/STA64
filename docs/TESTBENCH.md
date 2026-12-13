@@ -791,6 +791,16 @@ host and their orders are in the log), so a sim replayed to the capture tick
 and then stepped further has idle AI seats: it matches the player's game up to
 the capture tick only.
 
+### When the snapshot and replay have different support
+
+The performance runner verifies the snapshot against the recorded digest.
+Through snapshot 121 that digest omitted two empty Fleet Operations cloak
+tables. Starting with 122 it counts both. Snapshot verification uses the
+recorded format and leaves the running simulation on its normal rules.
+The replay check also requires a supported journal. For a format-39
+recording use the build that made it. Format 40 refuses those journals
+even when a snapshot in the same folder can be verified.
+
 ### From a capture to a regression test
 
 1. `sta-bench capture check <folder>` first. A capture that does not replay is
