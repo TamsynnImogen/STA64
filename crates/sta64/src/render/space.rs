@@ -300,7 +300,8 @@ pub struct ShellStar {
     pub entry: usize,
     /// Offset from the shell's centre, in the files' frame.
     pub offset: Vec3,
-    /// Half the quad's edge, world units.
+    /// Half the quad's edge, world units: the drawn size itself (the corners stand at plus and
+    /// minus the size, so the edge is twice the size).
     pub half: f32,
     /// Turn of the quad about its facing, radians.
     pub roll: f32,
@@ -311,7 +312,8 @@ pub struct ShellStar {
 /// Rule (read from the executable, static): each star is drawn by rejection sampling in the cube
 /// `[-D, D]^3` until its distance from the centre lies in `[D - DV, D]` (D and DV are its layer's
 /// distance and variation) and is `(MAX_SIZE - rand * SIZE_VARIATION) * scale` across, facing the
-/// centre with a random roll. The random numbers are STA64's own sequence from `seed` (render-only).
+/// centre with a random roll. Its quad has its corners at plus and minus that size, so the quad's
+/// edge is twice the size (`half` is the size). The random numbers are STA64's own sequence from `seed` (render-only).
 pub fn shell_stars(entries: &[(String, u32, f32)], layers: &[StarSizing; 3], seed: u64) -> Vec<ShellStar> {
     let mut rng = Lcg(seed);
     let mut out = Vec::new();
@@ -335,7 +337,7 @@ pub fn shell_stars(entries: &[(String, u32, f32)], layers: &[StarSizing; 3], see
             }
             let offset = offset.unwrap_or_else(|| last.normalize_or(Vec3::Z) * outer);
             let size = (l.size - rng.next() * l.size_variation).max(0.0) * scale;
-            out.push(ShellStar { entry, offset, half: size * 0.5, roll: rng.next() * 2.0 * PI });
+            out.push(ShellStar { entry, offset, half: size, roll: rng.next() * 2.0 * PI });
         }
     }
     out
@@ -782,7 +784,8 @@ int cfgSTARFIELD_NUM_CSTAR = 3;
             let d = s.offset.length();
             assert!(d <= l.distance && d >= l.distance - l.distance_variation, "entry {} at {d}", s.entry);
             let scale = entries[s.entry].2;
-            let (lo, hi) = ((l.size - l.size_variation) * scale * 0.5, l.size * scale * 0.5);
+            // The quad's corners stand at plus and minus the drawn size: its edge is twice the size.
+            let (lo, hi) = ((l.size - l.size_variation) * scale, l.size * scale);
             assert!((lo..=hi).contains(&s.half), "half {} not in {lo}..{hi}", s.half);
         }
         // Uniform over the shell, not a patch of the sky: every octant has stars.
@@ -793,6 +796,16 @@ int cfgSTARFIELD_NUM_CSTAR = 3;
         assert!(octants.iter().all(|c| *c > 10), "{octants:?}");
         assert_eq!(shell_stars(&entries, &layers, 9), stars, "the same seed gives the same sky");
         assert_ne!(shell_stars(&entries, &layers, 10), stars);
+    }
+
+    /// The quad's edge is twice the drawn size (corners at plus and minus the size): with no size
+    /// variation every star's half edge is exactly its layer's size times the entry's scale.
+    #[test]
+    fn a_star_quad_is_twice_as_wide_as_its_drawn_size() {
+        let layers = [StarSizing { size: 10.0, size_variation: 0.0, distance: 2000.0, distance_variation: 1000.0 }; 3];
+        let stars = shell_stars(&[("bstar.0".to_owned(), 20, 3.0)], &layers, 5);
+        assert_eq!(stars.len(), 20);
+        assert!(stars.iter().all(|s| (s.half * 2.0 - 60.0).abs() < 1e-3), "{:?}", stars[0]);
     }
 
     /// A layer without thickness, or with a distance below zero, still places every star (no endless draw).
