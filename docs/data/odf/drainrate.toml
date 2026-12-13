@@ -1,10 +1,11 @@
 key = "drainRate"
 
 [manual]
-engine = "A2"
+engine = "A1;A2;FO"
 kind = "float"
 purpose = "Hull points drained from the target per second"
 
 [support]
 status = "yes"
-note = "Since #1709 also the wormhole gate's running cost in Armada II and Fleet Operations: special energy a second while open; the gate closes when the pool cannot pay it."
+note = "For wormhole generators in Armada I, Armada II and Fleet Operations this is the open gate’s special energy cost per second. The gate closes when the pool cannot pay. The A1 compatibility override outside Sta1Classic keeps its timed gate."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

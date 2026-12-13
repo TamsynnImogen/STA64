@@ -248,6 +248,27 @@ fn an_armada_two_gate_stays_open_until_its_drain_empties_the_special_energy() {
 }
 
 #[test]
+fn armada_one_gate_continues_paying_after_snapshot_and_closes_on_shortfall() {
+    for rate in [0, 80] {
+        let mut sim = world_with_gate(Profile::Sta1Classic, fixed(rate), sta_core::Tick::MAX);
+        let source = spawn(&mut sim, "source", 0, 0);
+        sim.step(&[cast(0, source, 0, Target::Point(at(300)))]);
+        for _ in 0..TICK_HZ {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.specials.a2.federation.gate_pairs(sim.tick).count(), 2);
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        for world in [&mut sim, &mut restored] {
+            for _ in 0..2 * TICK_HZ {
+                world.step(&[]);
+            }
+            assert_eq!(world.specials.a2.federation.gate_pairs(world.tick).count(), if rate == 0 { 2 } else { 0 });
+        }
+        assert_eq!(sim.digest(), restored.digest());
+    }
+}
+
+#[test]
 fn restore_shields_caps_an_allied_target() {
     let mut sim = world(Profile::Sta2Classic);
     let source = spawn(&mut sim, "source", 0, 0);
