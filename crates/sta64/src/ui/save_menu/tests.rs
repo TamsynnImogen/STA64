@@ -634,3 +634,29 @@ fn the_installs_caption_keys_win_over_the_screens_own_text() {
     assert!(texts(&mut a).iter().any(|t| t.starts_with("Authored: failed: ")), "{:?}", texts(&mut a));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn fleet_ops_save_load_and_warning_confirm_stay_inside_4x3_frame() {
+    let frame = fit_4x3(Vec2::new(1920.0, 1080.0));
+    for save in [true, false] {
+        let panel = fo_region(SaveSlot::Panel, save).px(frame);
+        let mut slots = vec![SaveSlot::Title, SaveSlot::List, SaveSlot::Detail, SaveSlot::Status, SaveSlot::Back, SaveSlot::Primary, SaveSlot::Delete];
+        if save {
+            slots.extend([SaveSlot::NameLabel, SaveSlot::NameField]);
+        }
+        let rects: Vec<(SaveSlot, Rect)> = slots.into_iter().map(|s| (s, fo_region(s, save).px(frame))).collect();
+        for (slot, r) in &rects {
+            assert!(r.min.x >= panel.min.x && r.min.y >= panel.min.y && r.max.x <= panel.max.x + 0.01 && r.max.y <= panel.max.y + 0.01, "save={save} {slot:?} leaves panel");
+        }
+        for (i, (sa, ra)) in rects.iter().enumerate() {
+            for (sb, rb) in &rects[i + 1..] {
+                assert!(ra.intersect(*rb).is_empty(), "save={save} {sa:?} overlaps {sb:?}");
+            }
+        }
+    }
+    let ask_panel = fo_region(SaveSlot::AskPanel, true).px(frame);
+    for slot in [SaveSlot::AskTitle, SaveSlot::AskLine1, SaveSlot::AskLine2, SaveSlot::Yes, SaveSlot::No] {
+        let r = fo_region(slot, true).px(frame);
+        assert!(r.min.x >= ask_panel.min.x && r.min.y >= ask_panel.min.y && r.max.x <= ask_panel.max.x && r.max.y <= ask_panel.max.y, "{slot:?} leaves ask modal");
+    }
+}
