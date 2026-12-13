@@ -1,4 +1,4 @@
-# PR #0: Stock Armada II in-mission menu, confirmation modal, and Save/Load art
+# PR #1920: Stock Armada II in-mission menu, confirmation modal, and Save/Load art
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
