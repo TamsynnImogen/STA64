@@ -28,6 +28,9 @@ profiles) a finished game opens the Admiral's Log, whose Score, Military and Eco
 give every seat points. Armada I has no log. The weights come from config entries a mod can
 change.
 
+The report and its text export identify the match by map name. In a network game
+each seat reads the map name from its peer’s match record.
+
 ## Where the weights are set
 
 STA64 reads the rules header `RTS_CFG.h` with its includes, like the original: the scoring

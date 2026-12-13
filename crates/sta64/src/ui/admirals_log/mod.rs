@@ -101,6 +101,14 @@ impl AdmiralsLog {
     }
 }
 
+/// A network match records the setup on its peer, not on the local link.
+pub(crate) fn match_title(link: &SimLink, net: Option<&crate::game::net_match::NetGame>) -> String {
+    if let Some(replay) = link.replay() {
+        return replay.map.name.clone();
+    }
+    net.map_or_else(|| "Match".to_owned(), |game| game.with_peer(|p| p.replay().map.name.clone()))
+}
+
 fn start(
     mut log: ResMut<AdmiralsLog>,
     link: Option<Res<SimLink>>,
@@ -125,7 +133,7 @@ fn start(
         .map(|layout| stock::Classic { layout: std::sync::Arc::new(layout), profile });
     let cfg = mounted.and_then(|v| sta_content::layered::cfg_h(&v.0, RULES_CONFIG));
     let replay = link.replay();
-    let title = replay.map_or_else(|| "Match".to_owned(), |r| r.map.name.clone());
+    let title = match_title(&link, net.as_deref());
     let mut report = Report::new(link.real_curr(), &content.0, title, link.player(), replay, cfg.as_ref());
     if replay.is_none() && let Some(net) = net {
         // A networked link keeps no replay; the seats' races come from the match setup.
