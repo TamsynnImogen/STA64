@@ -76,6 +76,12 @@ campaigns and scripts).
 | per-race rules | `canTrade`, `miningRateModifier`, repair, boarding and crew keys, `allowGive` for each resource (spellings and defaults per Fleet Operations build: [Fleet Operations rules](../fleet-operations/)) |
 | `affectedByPsionicInsanity` | 1 (default) or 0: whether the psionic insanity weapon can take the race's units. It takes a unit only with at least one crew aboard; `canBeCommandeered` does not matter for it (that key gates the computer override and boarding). Armada II and Fleet Operations profiles; Armada I has no such weapon or key |
 
+Stock Armada I and Armada II query `standardUnits1` through `standardUnits9`
+and the same slots for `minimalUnits`. Gaps are allowed. In Armada I a longer
+key can still match an earlier slot by prefix. For example, `standardUnits10`
+before `standardUnits1` can supply slot 1. It never adds a tenth slot.
+Fleet Operations, Native and A1Compat keep their existing list handling.
+
 {/* TODO: generate the per-race rule keys from sta_content::race. */}
 
 How the playable set is chosen:
