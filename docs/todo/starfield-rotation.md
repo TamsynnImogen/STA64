@@ -11,3 +11,7 @@
 - [ ] Starfield: detail row 2 stands in for the player's detail setting (counts and sizes); the Stock look reads the row once when the map is built, so a look switch needs a map reload to change the sky.
 - [ ] Starfield: `STAR_INDEX_LIMIT_FALLBACK` (the index limit when `ART_CFG.h` has no `cfgSTARFIELD_NUM_*` entry) is still interim; the engine's own fallback is not read.
 - [ ] Starfield: the Remaster look keeps its own sky (lattice about the camera, sheet gain) and ignores the per-layer rows and the count rule.
+- [ ] Starfield: `layer_sizings` falls back to the stock rows written out as numbers when `ART_CFG.h` has no row; read the engine's own built-in defaults instead, or use STA64's own values (review of #1888).
+- [ ] Starfield, Armada I: every layer draws its `.0` sprite; the engine picks a random index below the layer's `STARFIELD_*_STAR_NUM_REPRESENTATIONS`, so a mod that raises it gets no variety yet (review of #1888).
+- [ ] Starfield: the far-clip row stays open but has no visible effect while the camera stays within the map (every star lies well inside the engine's star far plane); recheck when maps or camera limits allow views from far outside the shell (review of #1888).
+- [ ] `Rotation`: the review frames (stock Armada II maps) showed no background planet, only suns and gates of that class, so the spin is covered by unit tests only; check a background planet turning on a Fleet Operations or mod map (review of #1888).

@@ -307,21 +307,33 @@ pub fn shell_stars(entries: &[(String, u32, f32)], layers: &[StarSizing; 3], see
     let mut out = Vec::new();
     for (entry, (name, count, scale)) in entries.iter().enumerate() {
         let l = layers[layer_of(name)];
-        let (outer, inner) = (l.distance, (l.distance - l.distance_variation).max(0.0));
+        // A row a mod wrote with no thickness (variation 0) or a distance below zero would never
+        // accept a draw: such a shell is taken as its outer radius, and the draws are bounded.
+        let outer = if l.distance.is_finite() { l.distance.max(0.0) } else { 0.0 };
+        let inner = if l.distance_variation.is_finite() { (outer - l.distance_variation.max(0.0)).clamp(0.0, outer) } else { 0.0 };
         for _ in 0..*count {
-            let offset = loop {
+            let mut offset = None;
+            let mut last = Vec3::Z;
+            for _ in 0..SHELL_DRAWS {
                 let p = Vec3::new(rng.next() * 2.0 - 1.0, rng.next() * 2.0 - 1.0, rng.next() * 2.0 - 1.0) * outer;
                 let d = p.length();
                 if d <= outer && d >= inner {
-                    break p;
+                    offset = Some(p);
+                    break;
                 }
-            };
+                last = p;
+            }
+            let offset = offset.unwrap_or_else(|| last.normalize_or(Vec3::Z) * outer);
             let size = (l.size - rng.next() * l.size_variation).max(0.0) * scale;
             out.push(ShellStar { entry, offset, half: size * 0.5, roll: rng.next() * 2.0 * PI });
         }
     }
     out
 }
+
+/// Draws per star before a shell too thin to hit is given up on (STA64's own bound; a stock row
+/// accepts about every second draw).
+const SHELL_DRAWS: u32 = 4096;
 
 /// Marks the star shell entity: fixed in the world, so [`crate::map`]'s sky does not follow the camera.
 #[derive(Component)]
@@ -526,7 +538,6 @@ fn spawn_batches(
     }
     drawn_stars
 }
-
 
 /// Sphere share as one `GroundMesh` holds it: `count` quarter turns of longitude
 /// from quarter `start`, UVs for a texture holding `n` quarters. Per quarter q, at
@@ -744,6 +755,20 @@ mod tests {
         assert!(octants.iter().all(|c| *c > 10), "{octants:?}");
         assert_eq!(shell_stars(&entries, &layers, 9), stars, "the same seed gives the same sky");
         assert_ne!(shell_stars(&entries, &layers, 10), stars);
+    }
+
+    /// A layer without thickness, or with a distance below zero, still places every star (no endless draw).
+    #[test]
+    fn a_shell_without_thickness_still_places_its_stars() {
+        let thin = StarSizing { size: 10.0, size_variation: 0.0, distance: 3000.0, distance_variation: 0.0 };
+        let below = StarSizing { size: 10.0, size_variation: 0.0, distance: -50.0, distance_variation: 9.0 };
+        let entries = [("bstar.0".to_owned(), 40, 1.0), ("mstar.0".to_owned(), 40, 1.0)];
+        let stars = shell_stars(&entries, &[thin, below, thin], 4);
+        assert_eq!(stars.len(), 80);
+        for s in &stars[..40] {
+            assert!((s.offset.length() - 3000.0).abs() < 0.5, "{}", s.offset.length());
+        }
+        assert!(stars[40..].iter().all(|s| s.offset == Vec3::ZERO));
     }
 
     /// The shell is fixed in the world, so a camera that moves sees the near stars move against the far ones.
