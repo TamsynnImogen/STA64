@@ -4,8 +4,8 @@
 //!
 //! - **Sky faces**: a background named by prefix is six quads at +-100 about the
 //!   camera, face `i` showing `<prefix><i>` (or `<prefix>.<i+1>`), clamped, unlit.
-//! - **Starfield**: the map's starfield ODF lists star sprites (`bstar.0 = 750`) and
-//!   their scales (`mstar.2.scale = .40`). The Stock look draws them as the engine does
+//! - **Starfield**: the map's starfield ODF lists star sprites (`bstar.<N> = <count>`) and
+//!   their scales (`mstar.<N>.scale`). The Stock look draws them as the engine does
 //!   ([`starfield_shell`]: three layers, each with its own size and distance row, the count cut
 //!   by the detail row, a shell fixed in the world about the map centre). The Remaster look keeps
 //!   its own sky ([`starfield`]: a lattice on a sphere about the camera, sheets drawn larger).
@@ -97,14 +97,12 @@ pub fn sky_faces(
 }
 
 /// How big and how far the engine's stars are, from `ART_CFG.h`
-/// (`DETAIL_n_STARFIELD_BACKGROUND_STAR_*`, equal on every detail level of every
-/// shipped file): a star is `MAX_SIZE - rand * SIZE_VARIATION` world units across
-/// times its ODF `scale`, `MAX_DISTANCE - rand * DISTANCE_VARIATION` away.
+/// (`DETAIL_n_STARFIELD_BACKGROUND_STAR_{MAX_SIZE,SIZE_VARIATION,MAX_DISTANCE,DISTANCE_VARIATION}`;
+/// the shipped files agree across detail levels): a star is `MAX_SIZE - rand * SIZE_VARIATION`
+/// world units across times its ODF `scale`, `MAX_DISTANCE - rand * DISTANCE_VARIATION` away.
 ///
-/// That is how Fleet Operations' ODFs read: stock's point stars (`bstar.0.scale = .4`,
-/// 750 of them) come out about a pixel wide (75 * .4 = 30 units at 40000), and the
-/// tile sprites of Fleet Ops (`bstar.0 = 36`, `scale = 250`: a 1024 sheet of many
-/// small stars) about 25 degrees across, which is what lets 59 of them fill the sky.
+/// [`StarSizing::default`] is [`OWN_STAR_SIZING`], STA64's own (evidence grade N: not measured,
+/// chosen round values); it applies when no `ART_CFG.h` gives the keys, and for the Remaster sky.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StarSizing {
     pub size: f32,
@@ -115,7 +113,7 @@ pub struct StarSizing {
 
 impl Default for StarSizing {
     fn default() -> Self {
-        StarSizing { size: 75.0, size_variation: 35.0, distance: 40000.0, distance_variation: 10000.0 }
+        OWN_STAR_SIZING
     }
 }
 
@@ -234,8 +232,8 @@ pub fn layer_sizings(cfg: Option<&sta_assets::cfg_h::CfgH>, level: u8) -> [StarS
 const STAR_DETAIL_ROWS: u8 = 4;
 
 /// Star size and shell for a layer entry no detail row of `ART_CFG.h` gives: STA64's own round
-/// values (not measured, not the engine's), a thick shell well beyond a usual map.
-pub const OWN_STAR_SIZING: StarSizing = StarSizing { size: 100.0, size_variation: 50.0, distance: 15000.0, distance_variation: 5000.0 };
+/// values (not measured, not the engine's), a thick shell well beyond a usual map and inside every camera's far plane.
+pub const OWN_STAR_SIZING: StarSizing = StarSizing { size: 60.0, size_variation: 30.0, distance: 32000.0, distance_variation: 8000.0 };
 
 /// The per-detail-level bound on the number of stars of an Armada II family starfield ODF.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -385,13 +383,12 @@ pub fn starfield_shell(
 const TILE_TEXELS: f32 = 512.0;
 
 /// How much larger than the ODF's size a star sheet is drawn, in the Remaster look only (the
-/// Stock look draws the engine's size, so the same sheets show patchily there, as in the engine). The ODF sizes (Fleet Ops:
-/// `scale = 250`) make a 1024 sheet about 20 degrees across, which puts two or three
-/// of its texels on every pixel of a 1080p view at the 45 degree field: the 1 to 2
-/// texel stars shrink through the mip chain to nearly nothing, and what is left shows
-/// only where several sheets overlap, as patches. Doubled it is about 40 degrees,
-/// a texel to a pixel (Refit's menu sky, a 1024 tile over 38 degrees at 1080p, reads
-/// the same), and the stars stand in even density across the whole sky.
+/// Stock look draws the engine's size, so the same sheets show patchily there, as in the engine). At the ODF sizes of the
+/// mods that use sheets, a large sheet puts two or three of its texels on every pixel of a
+/// 1080p view at the 45 degree field: the 1 to 2 texel stars shrink through the mip chain
+/// to nearly nothing, and what is left shows only where several sheets overlap, as
+/// patches. Doubled, a texel falls on about a pixel, and the stars stand in even density
+/// across the whole sky. STA64's own choice (grade N).
 const TILE_GAIN: f32 = 2.0;
 
 /// The size factor for a star sprite `texels` wide: [`TILE_GAIN`] for a sheet, 1 for a star.
@@ -603,10 +600,10 @@ pub fn sphere(start: usize, count: usize, n: usize, radius: f32) -> Mesh {
 mod tests {
     use super::*;
 
-    /// Fleet Ops' `stars_default.odf`: 36 + 23 tile sprites at scale 250, 27 + 41 point
-    /// stars at 8 and 4 (127 stars; the mod's sprite table draws the first two groups).
+    /// An invented starfield ODF: 30 + 20 tile sprites at scale 400, 25 + 40 point stars
+    /// at scale 6 and 3 (115 stars).
     fn default_odf() -> Vec<(String, u32, f32)> {
-        [("bstar.0", 36, 250.0), ("bstar.9", 23, 250.0), ("bstar.6", 27, 8.0), ("bstar.7", 41, 4.0)]
+        [("bstar.0", 30, 400.0), ("bstar.1", 20, 400.0), ("bstar.2", 25, 6.0), ("bstar.3", 40, 3.0)]
             .map(|(n, c, s)| (n.to_owned(), c, s))
             .to_vec()
     }
@@ -643,29 +640,31 @@ mod tests {
     #[test]
     fn stars_cover_every_octant_and_the_odf_counts() {
         let q = star_quads(&default_odf(), &StarSizing::default(), 1);
-        assert_eq!(q.len(), 127);
+        assert_eq!(q.len(), 115);
         for entry in 0..4 {
             let mut octants = [0u32; 8];
             for s in q.iter().filter(|s| s.entry == entry) {
                 octants[usize::from(s.dir.x > 0.0) + 2 * usize::from(s.dir.y > 0.0) + 4 * usize::from(s.dir.z > 0.0)] += 1;
             }
-            let n = [36u32, 23, 27, 41][entry];
+            let n = [30u32, 20, 25, 40][entry];
             assert!(octants.iter().all(|c| *c >= n / 16), "entry {entry}: {octants:?}");
         }
     }
 
-    /// The tile sprites are about 25 degrees across and, laid evenly, leave little bare.
+    /// Tile sprites are large patches of sky and, laid evenly, leave little bare.
     #[test]
     fn tiles_follow_the_odf_scale_and_fill_the_sky() {
         let sizing = StarSizing::default();
         let q = star_quads(&default_odf(), &sizing, 7);
         let tiles: Vec<_> = q.iter().filter(|s| s.entry < 2).collect();
         for s in &tiles {
-            // size = (75 - rand*35) * 250 over a distance of 30000..40000.
-            let (lo, hi) = (40.0 * 250.0 * 0.5 / 40000.0, 75.0 * 250.0 * 0.5 / 30000.0);
+            // size = (size - rand*variation) * scale over a distance of (distance - rand*variation).
+            let (min_size, max_dist) = (sizing.size - sizing.size_variation, sizing.distance);
+            let (min_dist, max_size) = (sizing.distance - sizing.distance_variation, sizing.size);
+            let (lo, hi) = (min_size * 400.0 * 0.5 / max_dist, max_size * 400.0 * 0.5 / min_dist);
             assert!((lo..=hi).contains(&s.half_tan), "{}", s.half_tan);
         }
-        // Point stars follow their scale too: 4 and 8 times 40 to 75 units.
+        // Point stars follow their scale too (scale 3 here).
         let point = q.iter().find(|s| s.entry == 3).unwrap();
         assert!(point.half_tan < 0.01, "a star is a blob of a few pixels, not a patch");
         // Directions inside the inscribed circle of some tile (the squares cover about a third more).
@@ -831,7 +830,7 @@ int cfgSTARFIELD_NUM_CSTAR = 3;
             "float DETAIL_2_STARFIELD_BACKGROUND_STAR_MAX_SIZE = 90.0;\nfloat DETAIL_2_STARFIELD_BACKGROUND_STAR_MAX_DISTANCE = 50000.0;\n",
         );
         let s = StarSizing::from_cfg(Some(&c));
-        assert_eq!((s.size, s.distance, s.size_variation), (90.0, 50000.0, 35.0));
+        assert_eq!((s.size, s.distance, s.size_variation), (90.0, 50000.0, StarSizing::default().size_variation));
         assert_eq!(StarSizing::from_cfg(None), StarSizing::default());
     }
 
@@ -869,17 +868,28 @@ int cfgSTARFIELD_NUM_CSTAR = 3;
         assert_eq!(star_entries(sta_content::Profile::Sta1Classic, None, Some(&cfg)).unwrap().len(), 2);
     }
 
-    /// Install-gated: Fleet Ops 4.0's own `ART_CFG.h` and `stars_default.odf`.
+    /// Install-gated: the install's own `ART_CFG.h` and starfield ODF, read at run time;
+    /// only relations are checked, no value of the install is written down here.
     #[test]
-    fn fo4_files_give_the_expected_star_sizes() {
+    fn fo4_files_give_consistent_star_sizes() {
         let roots = sta_testkit::game_root("Star Trek Armada II Fleet Operations Roots");
         let Ok(vfs) = sta_vfs::Vfs::mount_install(&roots, Some("Fleet Ops 4.0")) else { return };
         let cfg = sta_content::layered::cfg_h(&vfs, "ART_CFG.h");
-        assert_eq!(StarSizing::from_cfg(cfg.as_ref()), StarSizing::default());
+        let sizing = StarSizing::from_cfg(cfg.as_ref());
+        let key = |k: &str| cfg.as_ref().and_then(|c| c.f32(&format!("DETAIL_2_STARFIELD_BACKGROUND_STAR_{k}")));
+        if let Some(v) = key("MAX_SIZE") {
+            assert_eq!(sizing.size, v, "sizes come from the install's own file");
+        }
+        assert!(sizing.size > 0.0 && sizing.distance > 0.0);
+        assert!(sizing.size_variation >= 0.0 && sizing.size_variation < sizing.size);
+        assert!(sizing.distance_variation >= 0.0 && sizing.distance_variation < sizing.distance);
         let odf = vfs.list("odf").into_iter().find(|p| p.to_ascii_lowercase().ends_with("stars_default.odf")).unwrap();
         let text = String::from_utf8_lossy(&vfs.read(&odf).unwrap().unwrap()).into_owned();
+        let parsed = star_odf(&text);
+        let entries = star_entries(sta_content::Profile::Fo4, Some(&parsed), cfg.as_ref()).unwrap();
         let sum: u32 = text.lines().filter(|l| !l.contains(".scale")).filter_map(|l| l.split('=').nth(1)?.trim().parse::<u32>().ok()).sum();
-        assert_eq!(sum, 127);
-        assert!(text.contains("bstar.0.scale = 250"));
+        assert!(!entries.is_empty());
+        assert_eq!(entries.iter().map(|e| e.1).sum::<u32>(), sum, "the reader and a plain scan of the file agree on the counts");
+        assert_eq!(star_quads(&entries, &sizing, 1).len() as u32, sum);
     }
 }
