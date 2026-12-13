@@ -1,0 +1,7 @@
+# PR #1928: Stock Armada I Main Menu, Single Player, and Select Mission layouts
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| Main Menu 4:3 picture layout (`UiProfile::Armada1`) | Sta1Classic | Rendered the generic vertical navigation column over the 3D menu scene | Renders the mounted 640x480 main-menu picture with the four animated quadrant clips (idle frame 0 + looping hover `.bik`), six graphical three-state buttons, and a top-centre Instant Action entry (executable, static) | Matches stock Armada I's four-quadrant main menu at all aspect ratios |
+| Single Player 4:3 picture layout (`UiProfile::Armada1`) | Sta1Classic | Rendered five stacked kit buttons over the 3D menu scene | Renders the mounted 640x480 Single Player backdrop, title graphic, five campaign regions with idle/hover `.bik` clips, hover-centred campaign caption, and graphical Previous Menu / Load Game footer buttons inside the 4:3 picture rect (executable, static) | Matches stock Armada I's five-campaign Single Player screen |
+| Select Mission modal (`UiProfile::Armada1`) | Sta1Classic | Rendered the full-screen kit mission list over the 3D menu scene | Layers an opaque modal frame matching the mounted 192:405 panel aspect ratio inside the 4:3 canvas over the Single Player backdrop, with graphical OK/Cancel buttons (executable, static) | Matches stock Armada I's narrow Select Mission modal over the Single Player screen |

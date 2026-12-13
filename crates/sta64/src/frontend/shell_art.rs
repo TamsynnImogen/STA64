@@ -38,6 +38,39 @@ pub(crate) const A2_SP_CARD2_LOCKED: &str = "bitmaps/single/klingongray";
 pub(crate) const A2_SP_CARD3_LOCKED: &str = "bitmaps/single/borggray";
 pub(crate) const A2_SP_CARD2_OPEN: &str = "bitmaps/single/klingon.bik";
 pub(crate) const A2_SP_CARD3_OPEN: &str = "bitmaps/single/borg.bik";
+// Stock Armada I shell pictures, graphical buttons, and quadrant/campaign Binks (executable, static).
+pub(crate) const A1_MAIN_PICTURE: &str = "bitmaps/main/mainbk";
+pub(crate) const A1_SINGLE_PICTURE: &str = "bitmaps/single/singlebk";
+pub(crate) const A1_MISSION_PANEL: &str = "bitmaps/sp/sppanel";
+pub(crate) const A1_SP_TITLE: &str = "bitmaps/sp/sptitle";
+pub(crate) const A1_MAIN_SINGLE_IDLE: &str = "animations/single01.bik";
+pub(crate) const A1_MAIN_SINGLE_HOVER: &str = "animations/single02.bik";
+pub(crate) const A1_MAIN_MULTI_IDLE: &str = "animations/multi01.bik";
+pub(crate) const A1_MAIN_MULTI_HOVER: &str = "animations/multi02.bik";
+pub(crate) const A1_MAIN_OPT_IDLE: &str = "animations/const01.bik";
+pub(crate) const A1_MAIN_OPT_HOVER: &str = "animations/const02.bik";
+pub(crate) const A1_MAIN_CRED_IDLE: &str = "animations/credit01.bik";
+pub(crate) const A1_MAIN_CRED_HOVER: &str = "animations/credit02.bik";
+pub(crate) const A1_SP_FED_IDLE: &str = "animations/fed01.bik";
+pub(crate) const A1_SP_FED_HOVER: &str = "animations/fed02.bik";
+pub(crate) const A1_SP_KLING_IDLE: &str = "animations/kling01.bik";
+pub(crate) const A1_SP_KLING_HOVER: &str = "animations/kling02.bik";
+pub(crate) const A1_SP_ROM_IDLE: &str = "animations/rom01.bik";
+pub(crate) const A1_SP_ROM_HOVER: &str = "animations/rom02.bik";
+pub(crate) const A1_SP_BORG_IDLE: &str = "animations/borg01.bik";
+pub(crate) const A1_SP_BORG_HOVER: &str = "animations/borg02.bik";
+pub(crate) const A1_SP_OMEGA_IDLE: &str = "animations/omega01.bik";
+pub(crate) const A1_SP_OMEGA_HOVER: &str = "animations/omega02.bik";
+pub(crate) const A1_BTN_SINGLE: [&str; 3] = ["bitmaps/ms/mssingl1", "bitmaps/ms/mssingl2", "bitmaps/ms/mssingl3"];
+pub(crate) const A1_BTN_MULTI: [&str; 3] = ["bitmaps/ms/msmulti1", "bitmaps/ms/msmulti2", "bitmaps/ms/msmulti3"];
+pub(crate) const A1_BTN_OPTIONS: [&str; 3] = ["bitmaps/ms/msoption1", "bitmaps/ms/msoption2", "bitmaps/ms/msoption3"];
+pub(crate) const A1_BTN_QUIT: [&str; 3] = ["bitmaps/ms/msquit1", "bitmaps/ms/msquit2", "bitmaps/ms/msquit3"];
+pub(crate) const A1_BTN_CREDITS: [&str; 3] = ["bitmaps/ms/mscredit1", "bitmaps/ms/mscredit2", "bitmaps/ms/mscredit3"];
+pub(crate) const A1_BTN_INTRO: [&str; 3] = ["bitmaps/ms/msintro1", "bitmaps/ms/msintro2", "bitmaps/ms/msintro3"];
+pub(crate) const A1_BTN_SP_PREV: [&str; 3] = ["bitmaps/sp/spprev1", "bitmaps/sp/spprev2", "bitmaps/sp/spprev3"];
+pub(crate) const A1_BTN_SP_LOAD: [&str; 3] = ["bitmaps/sp/spload1", "bitmaps/sp/spload2", "bitmaps/sp/spload3"];
+pub(crate) const A1_BTN_SP_OK: [&str; 3] = ["bitmaps/sp/spok1", "bitmaps/sp/spok2", "bitmaps/sp/spok3"];
+pub(crate) const A1_BTN_SP_GAME: [&str; 3] = ["bitmaps/sp/spgame1", "bitmaps/sp/spgame2", "bitmaps/sp/spgame3"];
 pub(crate) const STOCK_A2_MISSION_LIST_PICTURE: &str = "bitmaps/missionselect/missionselectbg";
 pub(crate) const SETUP_PICTURE: &str = "bitmaps/multisetup/instactionbkg";
 // Armada II's Advanced dialog loads a separate panel over Game Setup (executable, static).
@@ -131,7 +164,29 @@ impl ShellButton {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ShellStyle {
+    #[default]
+    Armada2,
+    FleetOps,
+    Armada1,
+}
+
+#[cfg(test)]
 fn backdrop_stems(screen: Screen, fleet_ops: bool) -> &'static [&'static str] {
+    backdrop_stems_for(screen, if fleet_ops { ShellStyle::FleetOps } else { ShellStyle::Armada2 })
+}
+
+fn backdrop_stems_for(screen: Screen, style: ShellStyle) -> &'static [&'static str] {
+    if style == ShellStyle::Armada1 {
+        return match screen {
+            Screen::Main => &[A1_MAIN_PICTURE],
+            Screen::SinglePlayer => &[A1_SINGLE_PICTURE],
+            Screen::Missions => &[A1_SINGLE_PICTURE, A1_MISSION_PANEL],
+            _ => &[],
+        };
+    }
+    let fleet_ops = style == ShellStyle::FleetOps;
     match screen {
         Screen::Main => &[MAIN_PICTURE],
         Screen::SinglePlayer => &[STOCK_A2_SINGLE_PLAYER_PICTURE],
@@ -161,7 +216,7 @@ struct BackdropImage {
 
 /// Pictures drawn as a panel over the screen (a dialog or a list window), not as its backdrop.
 fn is_panel_picture(stem: &str) -> bool {
-    matches!(stem, ADVANCED_PICTURE | MAP_PICKER_PICTURE | STOCK_A2_MISSION_LIST_PICTURE)
+    matches!(stem, ADVANCED_PICTURE | MAP_PICKER_PICTURE | STOCK_A2_MISSION_LIST_PICTURE | A1_MISSION_PANEL)
 }
 
 /// Backdrops are opaque, with no scene behind them; panel pictures blend as they are authored.
@@ -192,6 +247,7 @@ pub(crate) struct ShellArt {
     enabled: bool,
     using_override: bool,
     overlay_mount: bool,
+    style: ShellStyle,
 }
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,6 +300,10 @@ pub(crate) struct A2HoverBikOverlay;
 /// Single Player centre emblem overlay (`84x84` at `358,244`; SingleDlgProc, static).
 #[derive(Component)]
 pub(crate) struct A2SingleEmblemOverlay;
+
+/// Armada I graphical 3-state button (`[normal, hover, pressed]` bitmap stems; executable, static).
+#[derive(Component, Clone, Copy, Debug)]
+pub(crate) struct A1SpriteButton(pub [&'static str; 3]);
 
 /// Tracks the active looping hover Bink(s) for stock Armada II shell buttons.
 #[derive(Resource, Default)]
@@ -532,7 +592,7 @@ pub(crate) fn sync_options_sliders(
 }
 
 pub(crate) fn drawn_under(profile: Option<&UiProfile>) -> bool {
-    matches!(profile, Some(UiProfile::Armada2 | UiProfile::FleetOps))
+    matches!(profile, Some(UiProfile::Armada1 | UiProfile::Armada2 | UiProfile::FleetOps))
 }
 
 pub(crate) fn load_art(
@@ -554,8 +614,13 @@ pub(crate) fn load_art(
     };
     let screen = *screen.get();
     let override_art = override_art.filter(|_| native_panel(screen));
-    let overlay_mount = matches!(profile.as_deref(), Some(UiProfile::FleetOps));
-    if mounted.is_changed() || art.using_override != override_art.is_some() || art.overlay_mount != overlay_mount
+    let style = match profile.as_deref() {
+        Some(UiProfile::FleetOps) => ShellStyle::FleetOps,
+        Some(UiProfile::Armada1) => ShellStyle::Armada1,
+        _ => ShellStyle::Armada2,
+    };
+    let overlay_mount = style == ShellStyle::FleetOps;
+    if mounted.is_changed() || art.using_override != override_art.is_some() || art.style != style
         || override_art.as_ref().is_some_and(|source| source.is_changed())
     {
         *art = ShellArt::default();
@@ -563,32 +628,61 @@ pub(crate) fn load_art(
     art.enabled = true;
     art.using_override = override_art.is_some();
     art.overlay_mount = overlay_mount;
+    art.style = style;
     let sources = override_art.iter().map(|source| (&source.0, true)).chain([(&mounted.0, overlay_mount)]);
     let mut backdrop = |stem, options_sound| sources.clone().find_map(|(vfs, overlay)| load_backdrop(vfs, stem, overlay, options_sound, &mut images));
-    for &stem in backdrop_stems(screen, overlay_mount) {
+    for &stem in backdrop_stems_for(screen, style) {
         art.backdrops.entry(stem).or_insert_with(|| backdrop(stem, false));
         if art.backdrops.get(stem).is_some_and(Option::is_some) {
             break;
         }
     }
-    if screen == Screen::Advanced {
+    if screen == Screen::Advanced && style != ShellStyle::Armada1 {
         art.backdrops.entry(ADVANCED_PICTURE).or_insert_with(|| backdrop(ADVANCED_PICTURE, false));
     }
     if screen == Screen::Missions {
-        art.backdrops.entry(STOCK_A2_MISSION_LIST_PICTURE).or_insert_with(|| backdrop(STOCK_A2_MISSION_LIST_PICTURE, false));
+        let modal_stem = if style == ShellStyle::Armada1 { A1_MISSION_PANEL } else { STOCK_A2_MISSION_LIST_PICTURE };
+        art.backdrops.entry(modal_stem).or_insert_with(|| backdrop(modal_stem, false));
     }
     art.sound_page = screen == Screen::SettingsPage(OptionsPage::Sound)
         && data.content.profile() == sta_content::Profile::Sta2Classic;
     if art.sound_page {
         art.sound_backdrop.get_or_insert_with(|| backdrop(CONNECTION_PICTURE, true));
     }
-    if screen == Screen::Main && !overlay_mount {
+    if screen == Screen::Main && style == ShellStyle::Armada2 {
         for stem in [A2_MAIN_OPTIONS, A2_MAIN_EXIT, A2_MAIN_CREDITS] {
             art.extras.entry(stem).or_insert_with(|| load_extra(&mounted.0, stem, &mut images));
         }
     }
-    if screen == Screen::SinglePlayer && !overlay_mount {
+    if screen == Screen::SinglePlayer && style == ShellStyle::Armada2 {
         for stem in [A2_SP_CENTER, A2_SP_CARD2_LOCKED, A2_SP_CARD3_LOCKED, A2_SP_CARD2_OPEN, A2_SP_CARD3_OPEN] {
+            art.extras.entry(stem).or_insert_with(|| load_extra(&mounted.0, stem, &mut images));
+        }
+    }
+    if style == ShellStyle::Armada1 {
+        let stems: &[&str] = match screen {
+            Screen::Main => &[
+                A1_MAIN_SINGLE_IDLE, A1_MAIN_MULTI_IDLE, A1_MAIN_OPT_IDLE, A1_MAIN_CRED_IDLE,
+                A1_BTN_SINGLE[0], A1_BTN_SINGLE[1], A1_BTN_SINGLE[2],
+                A1_BTN_MULTI[0], A1_BTN_MULTI[1], A1_BTN_MULTI[2],
+                A1_BTN_OPTIONS[0], A1_BTN_OPTIONS[1], A1_BTN_OPTIONS[2],
+                A1_BTN_QUIT[0], A1_BTN_QUIT[1], A1_BTN_QUIT[2],
+                A1_BTN_CREDITS[0], A1_BTN_CREDITS[1], A1_BTN_CREDITS[2],
+                A1_BTN_INTRO[0], A1_BTN_INTRO[1], A1_BTN_INTRO[2],
+            ],
+            Screen::SinglePlayer => &[
+                A1_SP_TITLE,
+                A1_SP_FED_IDLE, A1_SP_KLING_IDLE, A1_SP_ROM_IDLE, A1_SP_BORG_IDLE, A1_SP_OMEGA_IDLE,
+                A1_BTN_SP_PREV[0], A1_BTN_SP_PREV[1], A1_BTN_SP_PREV[2],
+                A1_BTN_SP_LOAD[0], A1_BTN_SP_LOAD[1], A1_BTN_SP_LOAD[2],
+            ],
+            Screen::Missions => &[
+                A1_BTN_SP_OK[0], A1_BTN_SP_OK[1], A1_BTN_SP_OK[2],
+                A1_BTN_SP_GAME[0], A1_BTN_SP_GAME[1], A1_BTN_SP_GAME[2],
+            ],
+            _ => &[],
+        };
+        for &stem in stems {
             art.extras.entry(stem).or_insert_with(|| load_extra(&mounted.0, stem, &mut images));
         }
     }
@@ -640,7 +734,7 @@ pub(crate) fn sync_backdrop(
     mut frames: Query<&mut Visibility, With<ShellFallbackFrame>>,
 ) {
     let screen = *screen.get();
-    let resolved = backdrop_stems(screen, art.overlay_mount)
+    let resolved = backdrop_stems_for(screen, art.style)
         .iter()
         .find_map(|&stem| art.backdrops.get(stem).and_then(Option::as_ref).map(|img| (stem, img)));
     let layer = art.sound_page.then(|| art.sound_backdrop.as_ref().and_then(Option::as_ref)).flatten()
@@ -679,7 +773,7 @@ pub(crate) fn sync_backdrop(
         } else {
             match screen {
                 // the narrow modal list, centred in the box (only when not backed by full-screen singleplay art)
-                Screen::Missions if resolved_stem != Some(STOCK_A2_SINGLE_PLAYER_PICTURE) => (26.5, 4.0, 47.0, 92.0),
+                Screen::Missions if !matches!(resolved_stem, Some(STOCK_A2_SINGLE_PLAYER_PICTURE | A1_SINGLE_PICTURE)) => (26.5, 4.0, 47.0, 92.0),
                 Screen::MapSelect => (21.0, 13.0, 58.0, 74.0),
                 Screen::MapEditorPicker if resolved_stem != Some(FO_MAP_EDITOR_PICTURE) => (21.0, 13.0, 58.0, 74.0),
                 _ => (0.0, 0.0, 100.0, 100.0),
@@ -774,16 +868,21 @@ pub(crate) fn sync_advanced_backdrop(
     }
 }
 
+#[allow(clippy::type_complexity)]
 pub(crate) fn sync_mission_backdrop(
     mut commands: Commands,
     art: Res<ShellArt>,
-    mut panels: Query<(Entity, &MissionSelectBackdrop, &mut BackgroundColor, Option<&mut ImageNode>)>,
+    mut panels: Query<(Entity, &MissionSelectBackdrop, &mut BackgroundColor, Option<&mut BorderColor>, Option<&mut ImageNode>)>,
 ) {
-    let layer = art.backdrops.get(STOCK_A2_MISSION_LIST_PICTURE).and_then(Option::as_ref);
-    for (entity, fallback, mut background, current) in &mut panels {
+    let modal_stem = if art.style == ShellStyle::Armada1 { A1_MISSION_PANEL } else { STOCK_A2_MISSION_LIST_PICTURE };
+    let layer = art.backdrops.get(modal_stem).and_then(Option::as_ref);
+    for (entity, fallback, mut background, border, current) in &mut panels {
         if let Some(layer) = layer {
             if background.0 != Color::NONE {
                 background.0 = Color::NONE;
+            }
+            if let Some(mut border) = border {
+                *border = BorderColor::all(Color::NONE);
             }
             let opaque = ImageNode { color: Color::WHITE, ..backdrop_node(&layer.image) };
             match current {
@@ -996,6 +1095,44 @@ pub(crate) fn stop_a2_hover_biks(
     }
 }
 
+/// Paint Armada I graphical 3-state bitmap buttons (`*1`/`*2`/`*3.bmp`).
+pub(crate) fn paint_a1_sprite_buttons(
+    mut commands: Commands,
+    art: Res<ShellArt>,
+    mut buttons: Query<(Entity, &WidgetState, &A1SpriteButton, Option<&mut ImageNode>, &mut BackgroundColor)>,
+) {
+    if !art.enabled || art.style != ShellStyle::Armada1 {
+        return;
+    }
+    for (entity, state, A1SpriteButton(stems), current, mut bg) in &mut buttons {
+        let idx = match state {
+            WidgetState::Normal | WidgetState::Disabled => 0,
+            WidgetState::Hovered => 1,
+            WidgetState::Pressed => 2,
+        };
+        let Some(handle) = art.extras.get(stems[idx]).and_then(Option::as_ref).or_else(|| art.extras.get(stems[0]).and_then(Option::as_ref)) else {
+            continue;
+        };
+        // Armada I graphical buttons bake the nebula/frame background into the bitmap; keep
+        // Color::WHITE so disabled buttons do not turn into dark rectangles over the backdrop.
+        let color = Color::WHITE;
+        if bg.0 != Color::NONE {
+            bg.0 = Color::NONE;
+        }
+        if let Some(mut node) = current {
+            if node.image != *handle || node.color != color {
+                node.image = handle.clone();
+                node.color = color;
+            }
+        } else {
+            commands.entity(entity).insert((
+                ShellButtonImage,
+                ImageNode { image: handle.clone(), color, image_mode: NodeImageMode::Stretch, ..default() },
+            ));
+        }
+    }
+}
+
 fn native_panel(screen: Screen) -> bool {
     matches!(screen, Screen::Setup | Screen::Advanced | Screen::MapSelect | Screen::Settings | Screen::SettingsPage(_))
 }
@@ -1034,6 +1171,7 @@ type ShellButtons = (
     Or<(With<UiButton>, With<ShellButton>)>,
     Without<GuiButton>,
     Without<crate::frontend::screens::stock::PictureCard>,
+    Without<A1SpriteButton>,
 );
 
 /// Paint the existing native button entities, leaving labels and input states

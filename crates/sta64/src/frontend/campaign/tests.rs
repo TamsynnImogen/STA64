@@ -1138,7 +1138,7 @@ fn the_shell_pictures_are_drawn_under_the_read_profile_and_as_an_interim_the_mod
     use crate::ui::profile::UiProfile;
     assert!(crate::frontend::shell_art::drawn_under(Some(&UiProfile::Armada2)));
     assert!(crate::frontend::shell_art::drawn_under(Some(&UiProfile::FleetOps)), "the mod family: INTERIM");
-    assert!(!crate::frontend::shell_art::drawn_under(Some(&UiProfile::Armada1)));
+    assert!(crate::frontend::shell_art::drawn_under(Some(&UiProfile::Armada1)));
     assert!(!crate::frontend::shell_art::drawn_under(Some(&UiProfile::Lcars)));
     assert!(!crate::frontend::shell_art::drawn_under(None));
     for (tag, profile, drawn) in [("shell-gate-a2", "armada2", true), ("shell-gate-fo", "fleetops", true), ("shell-gate-a1", "armada1", false)] {
@@ -1235,7 +1235,7 @@ fn only_a_stock_drawn_profile_under_the_stock_layout_gets_the_modal_list() {
     assert!(stock_modal(Some(&UiProfile::Armada2), ScreenLayout::Stock));
     assert!(stock_modal(Some(&UiProfile::FleetOps), ScreenLayout::Stock));
     assert!(!stock_modal(Some(&UiProfile::Lcars), ScreenLayout::Stock));
-    assert!(!stock_modal(Some(&UiProfile::Armada1), ScreenLayout::Stock));
+    assert!(stock_modal(Some(&UiProfile::Armada1), ScreenLayout::Stock));
     assert!(!stock_modal(None, ScreenLayout::Stock));
     assert!(!stock_modal(Some(&UiProfile::Armada2), ScreenLayout::Plain));
 }

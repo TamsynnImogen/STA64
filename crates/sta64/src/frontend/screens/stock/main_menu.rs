@@ -193,6 +193,121 @@ pub(super) fn on_a2_picture(ctx: &Ctx) -> bool {
     ctx.stock_look() && ctx.armada_ii()
 }
 
+/// Whether the front page and Single Player screen use stock Armada I's 4:3 picture layout
+/// (executable, static).
+pub(super) fn on_a1_picture(ctx: &Ctx) -> bool {
+    ctx.armada_i()
+}
+
+fn a1_rect(pic: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
+    let sx = pic.width() / 640.0;
+    let sy = pic.height() / 480.0;
+    Rect::new(pic.min.x + x * sx, pic.min.y + y * sy, pic.min.x + (x + w) * sx, pic.min.y + (y + h) * sy)
+}
+
+fn a1_sprite_button(
+    p: &mut Box_<'_>,
+    slot: Slot,
+    r: Rect,
+    act: Option<Act>,
+    stems: [&'static str; 3],
+) {
+    let state = if act.is_some() { WidgetState::Normal } else { WidgetState::Disabled };
+    let mut entity = p.spawn((
+        Placed(slot), MainMenuButton, PictureCard, UiButton, state, BackgroundColor(Color::NONE),
+        crate::frontend::shell_art::A1SpriteButton(stems),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(r.min.x),
+            top: Val::Px(r.min.y),
+            width: Val::Px(r.width()),
+            height: Val::Px(r.height()),
+            ..default()
+        },
+    ));
+    if let Some(act) = act {
+        entity.insert((act, Focusable));
+    }
+}
+
+fn a1_quadrant_bik(
+    p: &mut Box_<'_>,
+    r: Rect,
+    act: Option<Act>,
+    idle_bik: &'static str,
+    hover_bik: &'static str,
+) {
+    // Idle frame 0 under the quadrant button.
+    p.spawn((
+        crate::frontend::shell_art::A2SingleOverlay(idle_bik),
+        Pickable::IGNORE,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(r.min.x),
+            top: Val::Px(r.min.y),
+            width: Val::Px(r.width()),
+            height: Val::Px(r.height()),
+            ..default()
+        },
+    ));
+    let state = if act.is_some() { WidgetState::Normal } else { WidgetState::Disabled };
+    let mut entity = p.spawn((
+        MainMenuButton, PictureCard, UiButton, state, BackgroundColor(Color::NONE),
+        crate::frontend::shell_art::A2HoverBik { path: hover_bik, emblem: None },
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(r.min.x),
+            top: Val::Px(r.min.y),
+            width: Val::Px(r.width()),
+            height: Val::Px(r.height()),
+            ..default()
+        },
+    ));
+    if let Some(act) = act {
+        entity.insert((act, Focusable));
+    }
+    entity.with_child((
+        crate::frontend::shell_art::A2HoverBikOverlay,
+        Pickable::IGNORE,
+        Visibility::Hidden,
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Px(0.0),
+            top: Val::Px(0.0),
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            ..default()
+        },
+    ));
+}
+
+/// Stock Armada I main menu (640x480 4:3 picture, 4 animated quadrant Binks, and 6 graphical
+/// 3-state buttons; executable, static). Instant Action sits in the open top-centre space.
+fn spawn_a1_picture(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
+    use crate::frontend::shell_art::{
+        A1_BTN_CREDITS, A1_BTN_INTRO, A1_BTN_MULTI, A1_BTN_OPTIONS, A1_BTN_QUIT, A1_BTN_SINGLE,
+        A1_MAIN_CRED_HOVER, A1_MAIN_CRED_IDLE, A1_MAIN_MULTI_HOVER, A1_MAIN_MULTI_IDLE,
+        A1_MAIN_OPT_HOVER, A1_MAIN_OPT_IDLE, A1_MAIN_SINGLE_HOVER, A1_MAIN_SINGLE_IDLE,
+    };
+    let pic = picture_rect(b);
+    // 4 quadrant idle/hover Binks (executable, static).
+    a1_quadrant_bik(p, a1_rect(pic, 0.0, 45.0, 226.0, 178.0), Some(Act::Goto(Screen::SinglePlayer)), A1_MAIN_SINGLE_IDLE, A1_MAIN_SINGLE_HOVER);
+    a1_quadrant_bik(p, a1_rect(pic, 353.0, 32.0, 226.0, 174.0), Some(Act::Goto(Screen::Multiplayer)), A1_MAIN_MULTI_IDLE, A1_MAIN_MULTI_HOVER);
+    a1_quadrant_bik(p, a1_rect(pic, 0.0, 285.0, 370.0, 160.0), Some(Act::Goto(Screen::Settings)), A1_MAIN_OPT_IDLE, A1_MAIN_OPT_HOVER);
+    a1_quadrant_bik(p, a1_rect(pic, 408.0, 217.0, 200.0, 199.0), None, A1_MAIN_CRED_IDLE, A1_MAIN_CRED_HOVER);
+    // 6 graphical 3-state buttons (executable, static).
+    a1_sprite_button(p, Slot::MainSinglePlayer, a1_rect(pic, 22.0, 10.0, 136.0, 16.0), Some(Act::Goto(Screen::SinglePlayer)), A1_BTN_SINGLE);
+    a1_sprite_button(p, Slot::MainMultiplayer, a1_rect(pic, 488.0, 10.0, 137.0, 16.0), Some(Act::Goto(Screen::Multiplayer)), A1_BTN_MULTI);
+    a1_sprite_button(p, Slot::MainOptions, a1_rect(pic, 22.0, 452.0, 100.0, 16.0), Some(Act::Goto(Screen::Settings)), A1_BTN_OPTIONS);
+    a1_sprite_button(p, Slot::MainExit, a1_rect(pic, 544.0, 415.0, 67.0, 16.0), Some(Act::Exit), A1_BTN_QUIT);
+    a1_sprite_button(p, Slot::MainCredits, a1_rect(pic, 513.0, 433.0, 84.0, 15.0), None, A1_BTN_CREDITS);
+    a1_sprite_button(p, Slot::MainMapEditor, a1_rect(pic, 439.0, 451.0, 140.0, 16.0), None, A1_BTN_INTRO);
+    // STA64 Skirmish / Instant Action entry in the open top-centre space.
+    let instant_r = a1_rect(pic, 240.0, 8.0, 160.0, 20.0);
+    let size = (instant_r.height() * 0.72).clamp(11.0, 18.0);
+    button(p, size, Slot::MainInstantAction, instant_r, label(ctx, cap(ctx, "instant_action", "Instant action")), Some(Act::Goto(Screen::Setup)), false);
+}
+
 fn a2_rect(pic: Rect, x: f32, y: f32, w: f32, h: f32) -> Rect {
     let sx = pic.width() / 800.0;
     let sy = pic.height() / 600.0;
@@ -350,6 +465,10 @@ fn label(ctx: &Ctx, text: String) -> String {
 
 /// Build only the front page. Other stock screens keep their existing widgets.
 pub(super) fn spawn(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
+    if on_a1_picture(ctx) {
+        spawn_a1_picture(p, ctx, b);
+        return;
+    }
     if on_a2_picture(ctx) {
         spawn_a2_picture(p, b);
         return;

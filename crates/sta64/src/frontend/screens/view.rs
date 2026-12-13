@@ -144,6 +144,10 @@ impl Ctx<'_> {
         !self.theme.caps_buttons
     }
 
+    pub(super) fn armada_i(&self) -> bool {
+        self.data.content.profile() == sta_content::Profile::Sta1Classic
+    }
+
     pub(super) fn armada_ii(&self) -> bool {
         self.data.content.profile() == sta_content::Profile::Sta2Classic
     }
