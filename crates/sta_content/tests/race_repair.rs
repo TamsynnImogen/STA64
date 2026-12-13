@@ -99,7 +99,7 @@ fn layered_race_repairs_inherit_and_override_without_losing_absence() {
 #[test]
 fn invalid_values_warn_and_valid_signed_values_survive() {
     let f = Fixture::new();
-    f.write("odf/races.odf", "race0 = racea.odf\n");
+    f.write("odf/races.odf", "numberOfRaces = 1\nrace0 = racea.odf\n");
     f.write("odf/racea.odf", "name = shared\nrepairStrength = banana\nrepairYellow = NaN\nrepairRed = 2147483648\ncrewYellowStatus = -2147483648\ncrewRedStatus = -2.25\n");
     let vfs = mount(&[&f]);
     let (loaded, warnings) = races(&vfs);
@@ -206,7 +206,7 @@ fn builder_canonicalizes_order_case_and_duplicate_stems_first_wins() {
 #[test]
 fn distinct_odf_stems_with_the_same_race_key_remain_distinct() {
     let f = Fixture::new();
-    f.write("odf/races.odf", "race0 = alpha.odf\nrace1 = beta.odf\n");
+    f.write("odf/races.odf", "numberOfRaces = 2\nrace0 = alpha.odf\nrace1 = beta.odf\n");
     f.write("odf/alpha.odf", "name = shared\nrepairStrength = 1\n");
     f.write("odf/beta.odf", "name = shared\nrepairStrength = 2\n");
     let (content, warnings) = db(&mount(&[&f]));
