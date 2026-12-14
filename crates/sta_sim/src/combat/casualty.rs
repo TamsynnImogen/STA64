@@ -208,6 +208,50 @@ pub(crate) fn facing_shares(firing: sta_core::Vec3, t: &Entity, hit: &sta_conten
     shares
 }
 
+/// Squared distance between two points in raw fixed-point bits, exact and overflow-free.
+fn distance_sq(a: sta_core::Vec3, b: sta_core::Vec3) -> u128 {
+    [(a.x, b.x), (a.y, b.y), (a.z, b.z)].into_iter()
+        .map(|(p, q)| { let d = p.to_bits().abs_diff(q.to_bits()) as u128; d * d })
+        .fold(0u128, u128::saturating_add)
+}
+
+/// `local` (scaled model space) on `unit` in world space.
+fn on_unit(unit: &Entity, local: sta_core::Vec3) -> sta_core::Vec3 {
+    let offset = crate::group::rotate_offset(local, unit.heading);
+    sta_core::Vec3 { x: unit.pos.x + offset.x, y: unit.pos.y + offset.y, z: unit.pos.z + offset.z }
+}
+
+/// The index of the node of `nodes` (scaled model space on `unit`) nearest `from` (world
+/// space); the first listed wins ties. `None`: no nodes.
+fn nearest_node(nodes: &[sta_core::Vec3], unit: &Entity, from: sta_core::Vec3) -> Option<usize> {
+    nodes.iter().enumerate().map(|(i, &local)| (distance_sq(on_unit(unit, local), from), i)).min().map(|(_, i)| i)
+}
+
+/// The firing node of a shot from mount `slot` of `def` (on `shooter`) at a target centred at
+/// `target`, world space: the mount's listed node nearest the target, the first listed winning
+/// ties; the shooter's centre when the mount has none (read from the executable, static).
+/// INTERIM: the original passes over a node out of range or arc first; every node counts here.
+pub(crate) fn firing_node(def: &UnitDef, slot: usize, shooter: &Entity, target: sta_core::Vec3) -> sta_core::Vec3 {
+    let nodes = def.hit_hardpoints.firing_nodes(slot, def.hardpoints.len());
+    nearest_node(nodes, shooter, target).map_or(shooter.pos, |i| on_unit(shooter, nodes[i]))
+}
+
+/// The aim node of a shot whose hit was rolled to `location` on `t`: the index of that
+/// location's listed node nearest `from` (the shooter's firing node, or with no shooter the
+/// target's centre), the first listed winning ties; `None` when the list is empty (the model
+/// root). Chosen once, when the shot is made (read from the executable, static).
+pub(crate) fn aim_node(def: &UnitDef, location: sta_content::target_hardpoints::AimLocation, t: &Entity, from: sta_core::Vec3) -> Option<u16> {
+    nearest_node(def.hit_hardpoints.aims(location), t, from).and_then(|i| u16::try_from(i).ok())
+}
+
+/// Where on `t` a shot aimed at `node` of `location` goes, as an offset from its centre in
+/// world axes (zero: the model root, or a node `t`'s model does not have).
+pub(crate) fn aim_offset(db: &ContentDb, location: sta_content::target_hardpoints::AimLocation, node: Option<u16>, t: &Entity) -> sta_core::Vec3 {
+    let local = node.zip(db.unit(t.def))
+        .and_then(|(node, def)| def.hit_hardpoints.aims(location).get(usize::from(node)).copied());
+    local.map_or(sta_core::Vec3::ZERO, |local| crate::group::rotate_offset(local, t.heading))
+}
+
 /// The Armada II family location roll when a shot is made (see the module notes): with
 /// the facing blend when `cfgFACING_WEIGHT` is above 0 and `firing` (the shooter's firing
 /// node, world space) is given.

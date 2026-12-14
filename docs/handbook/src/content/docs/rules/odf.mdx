@@ -506,8 +506,11 @@ does not have are dropped; an empty list aims at the model's centre.
   hits and `criticalTargetHardpoints` the list for hull hits. Armada I and
   stock Armada II read both keys but never use them: their crew, hull and
   critical hits aim at the centre.
-- In the Armada II family the location is rolled when the shot is fired, and
-  the hit lands there. With `cfgFACING_WEIGHT` above 0 in `RTS_CFG.h`, that
+- In the Armada II family the location is rolled when the shot is fired, the
+  shot flies to that location's node and the hit lands there. The shooter's
+  firing node is the node of the weapon's `weaponHardpoints#` list nearest the
+  target. A shot or beam that a reflector sends back rolls its location again
+  on the ship it now hits. With `cfgFACING_WEIGHT` above 0 in `RTS_CFG.h`, that
   share of the roll favours locations whose nodes are near the shooter
   (`cfgFACING_CONSTANT` sets how fast the pull falls off with distance). The
   system lists and, in Fleet Operations, the hull-hit list take part; the

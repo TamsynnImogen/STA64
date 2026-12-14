@@ -172,7 +172,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// class, not only the phase device: a cloak order an earlier build accepted is now refused
 /// until the research is built, and the content digest does not move, so formats 44 to 48 are
 /// refused, not replayed into a desync.
-pub const FORMAT_VERSION: u16 = 49;
+/// Format 50 (#1975) flies an Armada II family shot to the aim node of the location it rolled
+/// when it was made, fires a multi-node mount from its node nearest the target for the aim and
+/// the facing blend, and lets a reflected shot or beam roll its location on its new target: a
+/// match's outcome differs, so formats 44 to 49 are refused, not replayed into a desync.
+pub const FORMAT_VERSION: u16 = 50;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both

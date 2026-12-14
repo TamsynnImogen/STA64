@@ -22,6 +22,11 @@ impl Fixture {
         Self(path)
     }
 
+    fn with_file(self, name: &str, text: &str) -> Self {
+        std::fs::write(self.0.join("odf").join(name), text).unwrap();
+        self
+    }
+
     fn load(&self, profile: Profile) -> ContentDb {
         let mut vfs = Vfs::default();
         vfs.push_dir("layer0".into(), self.0.clone()).unwrap();
@@ -142,7 +147,25 @@ fn armada_two_family_hit_locations_keep_every_listed_node_the_model_has() {
         let hit = &unit(&db).hit_hardpoints;
         assert_eq!(hit.locations[5], [v([10.0, 0.0, 0.0])], "{profile:?}: crew hits at the hull key");
         assert_eq!(hit.locations[6], [v([0.0, 50.0, 0.0]), v([0.0, 5.0, 0.0])], "{profile:?}: hull hits at the critical key");
-        assert_eq!(hit.extra_origin, Some(Vec3::ZERO), "{profile:?}: `root` is the origin");
+        assert_eq!(hit.extra_origins, [Vec3::ZERO], "{profile:?}: `root` is the origin");
     }
     assert!(unit(&fixture.load(Profile::Sta1Classic)).hit_hardpoints.is_empty(), "Armada I keeps its own beam nodes");
+}
+
+#[test]
+fn every_armada_two_family_game_keeps_each_mount_s_whole_firing_list() {
+    let armed = format!("{ODF}weapon1 = \"w_gun\"\nweaponHardpoints1 = \"eng_far\" \"no_such_node\" \"crew_pt\"\n\
+        weapon2 = \"w_gun\"\nweaponHardpoints2 = \"hull_pt\"\n");
+    let fixture = Fixture::new(&armed)
+        .with_file("w_gun.odf", "wpnName = \"Gun\"\nclassLabel = \"cannon\"\nordName = \"o_shot\"\nrange = 500\n")
+        .with_file("o_shot.odf", "classLabel = \"photontorpedo\"\ndamageBase = 20\nshotSpeed = 300\n");
+    let first = vec![v([0.0, 0.0, -60.0]), v([10.0, 0.0, 0.0])];
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = fixture.load(profile);
+        let hit = &unit(&db).hit_hardpoints;
+        assert_eq!(hit.origins, [(0, first.clone()), (1, vec![v([0.0, 5.0, 0.0])])], "{profile:?}: every listed node the model has");
+        assert_eq!(hit.firing_nodes(0, 2), first.as_slice(), "{profile:?}");
+        let extra = if profile == Profile::Sta2Classic { first.clone() } else { vec![Vec3::ZERO] };
+        assert_eq!(hit.extra_origins, extra, "{profile:?}: the key's list, else the first slot's whole list");
+    }
 }

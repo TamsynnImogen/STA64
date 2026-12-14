@@ -381,6 +381,18 @@ pub(crate) struct Shot {
     /// The snapshot keeps it in a record of its own.
     #[serde(skip)]
     pub(super) location: Option<AimLocation>,
+    /// The node of `location`'s aim list the shot flies to, chosen when it was made
+    /// (`casualty::aim_node`); `None`: the model root. The snapshot keeps it in a record of its own.
+    #[serde(skip)]
+    pub(super) aim_node: Option<u16>,
+}
+
+impl Shot {
+    /// Where on `t` the shot flies to, as an offset from its centre in world axes: its aim
+    /// node for a shot that rolled its hit location when it was made, else the centre.
+    pub(super) fn aim_offset(&self, db: &ContentDb, t: &Entity) -> Vec3 {
+        self.location.map_or(Vec3::ZERO, |location| super::casualty::aim_offset(db, location, self.aim_node, t))
+    }
 }
 
 fn radians(degrees: Fixed) -> Fixed {
@@ -596,6 +608,26 @@ impl Weapons {
             self.shots.iter().filter_map(|s| s.location.map(|at| (s.id, at.index()))).collect(),
             self.beams.iter().enumerate().filter_map(|(i, b)| b.location.map(|at| (i, at.index()))).collect(),
         )
+    }
+
+    /// The aim nodes of the shots that carry one, by shot id, as the snapshot stores them (a
+    /// record of its own, after [`Weapons::hit_locations_rec`]).
+    pub(crate) fn aim_nodes_rec(&self) -> Vec<(u32, u16)> {
+        self.shots.iter().filter_map(|s| s.aim_node.map(|node| (s.id, node))).collect()
+    }
+
+    /// Puts back [`Weapons::aim_nodes_rec`] after the hit locations; `false` (a corrupt record)
+    /// when the ids do not ascend or a row names a shot that is not in flight or carries no
+    /// location. A node past the target's list aims at its centre.
+    pub(crate) fn restore_aim_nodes(&mut self, rows: Vec<(u32, u16)>) -> bool {
+        if rows.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+            return false;
+        }
+        for (id, node) in rows {
+            let Some(shot) = self.shots.iter_mut().find(|s| s.id == id && s.location.is_some()) else { return false };
+            shot.aim_node = Some(node);
+        }
+        true
     }
 
     /// Puts back [`Weapons::hit_locations_rec`]; `false` (a corrupt record) when a row names a
@@ -1012,6 +1044,10 @@ impl Weapons {
             if let Some(at) = s.location {
                 h.str("hit-location");
                 h.u64(u64::from(at.index()));
+                if let Some(node) = s.aim_node {
+                    h.str("aim-node");
+                    h.u64(u64::from(node));
+                }
             }
         }
         h.u64(self.next_shot as u64);
@@ -1142,7 +1178,8 @@ impl Weapons {
                         target = None;
                     }
                 }
-                match super::flight::fly(db, tick, &mut s, target) {
+                let aim = target.map_or(Vec3::ZERO, |t| s.aim_offset(db, t));
+                match super::flight::fly(db, tick, &mut s, target, aim) {
                     super::flight::Fate::Gone => {}
                     super::flight::Fate::Flying => flying.push(s),
                     super::flight::Fate::Hit(impact) => {
@@ -1169,7 +1206,10 @@ impl Weapons {
                 continue;
             }
             let Some(t) = alive(s.target) else { continue };
-            let (dir, d) = flat(s.pos, t.pos);
+            // An Armada II family shot flies to the aim node it chose when it was made.
+            let aim = s.aim_offset(db, t);
+            let goal = Vec3 { x: t.pos.x + aim.x, y: t.pos.y + aim.y, z: t.pos.z + aim.z };
+            let (dir, d) = flat(s.pos, goal);
             if d <= s.step {
                 let face = facing(t.heading, t.pos, s.pos);
                 let multiplier = if stock_upgrades && s.id > self.legacy_damage_through {
@@ -1187,7 +1227,7 @@ impl Weapons {
                     facing: face,
                     shield: Fixed::ZERO,
                     hull: s.damage * multiplier,
-                    at: t.pos,
+                    at: goal,
                 });
             } else {
                 s.pos.x = s.pos.x + dir.0 * s.step;
@@ -1522,18 +1562,20 @@ impl Weapons {
                     }
                     // Armada II family: a craft's shot at a craft or station rolls its hit location
                     // now and carries it to the hit (static executable; `casualty::roll_at_fire`).
-                    let aim = (stock_upgrades && features.crew_loss_on_hit
+                    // The firing node is the mount's listed node nearest the target, and the shot
+                    // aims at the rolled location's node nearest that (with no shooting craft,
+                    // nearest the target's centre).
+                    let rolled = (stock_upgrades && features.crew_loss_on_hit
                         && matches!(t.kind, EntityKind::Craft | EntityKind::Station))
                         .then(|| db.unit(t.def)).flatten()
                         .map(|victim| {
-                            let firing = matches!(u.kind, EntityKind::Craft | EntityKind::Station).then(|| {
-                                let local = def.hit_hardpoints.origin(i, def.hardpoints.len());
-                                let offset = crate::group::rotate_offset(local, u.heading);
-                                Vec3 { x: u.pos.x + offset.x, y: u.pos.y + offset.y, z: u.pos.z + offset.z }
-                            });
+                            let firing = matches!(u.kind, EntityKind::Craft | EntityKind::Station)
+                                .then(|| super::casualty::firing_node(def, i, u, t.pos));
                             let row = subsystems.get(t.id).unwrap_or_default();
-                            super::casualty::roll_at_fire(db, firing, t, victim, &row, rng)
+                            let at = super::casualty::roll_at_fire(db, firing, t, victim, &row, rng);
+                            (at, super::casualty::aim_node(victim, at, t, firing.unwrap_or(t.pos)))
                         });
+                    let aim = rolled.map(|(at, _)| at);
                     if let Some(at) = aim {
                         events.push(SimEvent::HitLocationRolled {
                             shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id, location: at.index(),
@@ -1567,6 +1609,7 @@ impl Weapons {
                             damage,
                             flight,
                             location: aim,
+                            aim_node: rolled.and_then(|(_, node)| node),
                         });
                     } else if lands_at_end(db.profile(), features, w) {
                         let (damage, a1_aim) = if armada1 {
@@ -1880,3 +1923,7 @@ impl crate::Sim {
 #[cfg(test)]
 #[path = "hit_location_rec_tests.rs"]
 mod hit_location_rec_tests;
+
+#[cfg(test)]
+#[path = "hit_aim_tests.rs"]
+mod hit_aim_tests;

@@ -648,7 +648,10 @@ impl StockShots<'_, '_> {
     pub(super) fn cannon_muzzle(
         &self, unit: EntityId, def: &sta_content::UnitDef, slot: u8, direction: Vec3, previous: Option<Entity>,
     ) -> Option<(Entity, Vec3)> {
-        let Some((_, nodes)) = def.mount_nodes.iter().find(|(index, _)| *index == u32::from(slot)) else {
+        // Only Evolution draws a cannon alternating over its slot's list for now (the other
+        // Fleet Operations builds have the same rule: a todo line of #1959).
+        let evolution = self.content.as_deref().is_some_and(|c| c.0.profile() == sta_content::Profile::FleetOps4);
+        let Some((_, nodes)) = def.mount_nodes.iter().find(|(index, _)| *index == u32::from(slot)).filter(|_| evolution) else {
             return self.muzzle_offset(unit, def, slot);
         };
         let candidates = nodes.iter().filter_map(|name| {

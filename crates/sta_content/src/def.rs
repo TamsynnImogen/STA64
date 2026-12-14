@@ -751,6 +751,8 @@ pub struct UnitDef {
     pub ammunition: crate::ammunition::Config,
     pub fleet_policy: FleetUnitPolicy,
     pub overlay_model: Option<String>,
+    /// Per mount (index into `hardpoints`) whose `weaponHardpoints#` list names more than one
+    /// node, the whole list (every profile; see `target_hardpoints::weapon_nodes`).
     pub mount_nodes: Vec<(u32, Vec<String>)>,
     pub fighter: Option<FighterDef>,
     pub yard_vanish: u8,

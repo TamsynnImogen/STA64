@@ -1107,12 +1107,18 @@ impl Sim {
         }
     }
 
-    pub(crate) fn reflect_special_hits(&mut self, db: &ContentDb, from: usize) {
+    /// Turns the hits in `events[from..]` that a reflector sends back onto their shooter. A
+    /// reflected hit drops the location its shot rolled on the reflector (`impact_rules`): the
+    /// original rolls a reflected shot's or beam's location anew on its new target when the
+    /// reflection makes it (read from the executable, static), which here is when it lands.
+    /// INTERIM: without the reflector's facing share (not determined).
+    pub(crate) fn reflect_special_hits(&mut self, db: &ContentDb, from: usize, impact_rules: &mut Vec<(usize, crate::combat::damage::ImpactRule)>) {
         if self.specials.a1.holds.is_empty() {
             return;
         }
         let dip = Diplomacy::new(&self.players, &self.relations);
-        for event in &mut self.events[from..] {
+        let mut retargeted = Vec::new();
+        for (index, event) in (from..).zip(&mut self.events[from..]) {
             let SimEvent::Hit {
                 target,
                 by,
@@ -1177,6 +1183,15 @@ impl Sim {
             (*target, *by) = (*by, *target);
             *face = facing(source.heading, source.pos, defender.pos);
             *at = source.pos;
+            retargeted.push(index);
+        }
+        for index in retargeted {
+            if let Ok(i) = impact_rules.binary_search_by_key(&index, |row| row.0) {
+                match impact_rules[i].1.retargeted() {
+                    Some(rule) => impact_rules[i].1 = rule,
+                    None => { impact_rules.remove(i); }
+                }
+            }
         }
     }
 }

@@ -25,7 +25,8 @@
 //! Entering a hiding nebula can break the lock. Ordinary cloak preserves it.
 //! Missing life is effectively unlimited in the originals.
 //! Launch uses the resolved muzzle and the target's lateral velocity. Homing
-//! uses the target's model origin. Pulse, plasma cannon and chain pulsar
+//! uses the target's model origin, or in the Armada II family the aim node the
+//! shot chose when it was made (`casualty::aim_node`). Pulse, plasma cannon and chain pulsar
 //! use other ordnance routines.
 //!
 //! The heading and the end tick are the shot's own state ([`Flight`]); the seek phase's end and
@@ -187,7 +188,9 @@ fn lead(at: Vec3, target: &Entity, speed: Fixed) -> Vec3 {
 
 /// One tick of a flown shot at tick `tick`: it turns, moves, and hits or is gone. `target` is the
 /// shot's target when it is a valid one (alive, not phased).
-pub(super) fn fly(db: &ContentDb, tick: u64, s: &mut Shot, target: Option<&Entity>) -> Fate {
+/// `aim`: where on the target the shot flies to, as an offset from its centre in world axes
+/// (zero: the centre; see `Shot::aim_offset`).
+pub(super) fn fly(db: &ContentDb, tick: u64, s: &mut Shot, target: Option<&Entity>, aim: Vec3) -> Fate {
     let Some(mut f) = s.flight else { return Fate::Gone };
     let Some(w) = db.weapon(s.weapon) else { return Fate::Gone };
     let Some(life) = life_ticks(db.profile(), db.weapon_features(w), w) else { return Fate::Gone };
@@ -197,11 +200,12 @@ pub(super) fn fly(db: &ContentDb, tick: u64, s: &mut Shot, target: Option<&Entit
     let age = tick.saturating_sub(f.ends.saturating_sub(life));
     let seek_ticks = ticks(w.base.seek_time.unwrap_or(DEFAULT_SEEK_TIME));
     if stock(db.profile()) {
-        return fly_stock(db, s, f, w, target, age < seek_ticks);
+        return fly_stock(db, s, f, w, target, aim, age < seek_ticks);
     }
-    let (dir, d) = target.map_or(((Fixed::ZERO, Fixed::ZERO), Fixed::ZERO), |t| flat(s.pos, t.pos));
-    if let Some(t) = target.filter(|_| d <= s.step) {
-        return Fate::Hit(t.pos);
+    let goal = target.map(|t| plus(t.pos, aim));
+    let (dir, d) = goal.map_or(((Fixed::ZERO, Fixed::ZERO), Fixed::ZERO), |goal| flat(s.pos, goal));
+    if let Some(goal) = goal.filter(|_| d <= s.step) {
+        return Fate::Hit(goal);
     }
     let in_reach = d <= w.range * Fixed::from_int(SEEK_RANGE_FACTOR);
     if target.is_some() && in_reach {
@@ -218,10 +222,15 @@ pub(super) fn fly(db: &ContentDb, tick: u64, s: &mut Shot, target: Option<&Entit
     Fate::Flying
 }
 
-fn fly_stock(db: &ContentDb, s: &mut Shot, mut flight: Flight, weapon: &WeaponDef, target: Option<&Entity>, seeking: bool) -> Fate {
+fn plus(a: Vec3, b: Vec3) -> Vec3 {
+    Vec3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z }
+}
+
+fn fly_stock(db: &ContentDb, s: &mut Shot, mut flight: Flight, weapon: &WeaponDef, target: Option<&Entity>, aim: Vec3, seeking: bool) -> Fate {
     let mut heading = Vec3 { x: flight.heading.0, y: flight.heading_y, z: flight.heading.1 };
     if let Some(t) = target {
-        let offset = difference(t.pos, s.pos);
+        let goal = plus(t.pos, aim);
+        let offset = difference(goal, s.pos);
         let distance = length(offset);
         if distance <= weapon.range * Fixed::from_int(SEEK_RANGE_FACTOR) {
             let aim = if distance > Fixed::ZERO { direction(offset, distance) } else { heading };
@@ -244,7 +253,7 @@ fn fly_stock(db: &ContentDb, s: &mut Shot, mut flight: Flight, weapon: &WeaponDe
                     return Fate::Hit(impact);
                 }
                 if distance < s.step {
-                    return Fate::Hit(t.pos);
+                    return Fate::Hit(goal);
                 }
             }
         }

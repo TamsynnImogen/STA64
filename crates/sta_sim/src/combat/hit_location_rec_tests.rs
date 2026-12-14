@@ -33,7 +33,7 @@ fn scene() -> (Sim, Arc<ContentDb>) {
     w.next_shot = 1;
     w.shots.push(Shot {
         id: 1, shooter: a, weapon: d.key("torp").unwrap(), target: b, pos: Vec3::ZERO, step: Fixed::ONE,
-        damage: Fixed::ONE, flight: None, location: Some(AimLocation::System(2)),
+        damage: Fixed::ONE, flight: None, location: Some(AimLocation::System(2)), aim_node: Some(1),
     });
     w.beams.push(Beam {
         shooter: a, weapon: d.key("gun").unwrap(), target: b, ends: 500, damage: Fixed::ONE, range: Fixed::from_int(1000),
@@ -84,4 +84,33 @@ fn a_corrupt_hit_location_record_is_refused() {
     assert!(!fresh().restore_hit_locations((Vec::new(), vec![(0, 9)])), "a beam location past the hull");
     assert!(!fresh().restore_hit_locations((vec![(1, 0), (1, 1)], Vec::new())), "shot rows out of order");
     assert!(!fresh().restore_hit_locations((Vec::new(), vec![(0, 0), (0, 1)])), "beam rows out of order");
+}
+
+#[test]
+fn the_aim_node_of_a_shot_in_flight_survives_a_snapshot_and_is_digested() {
+    let (sim, d) = scene();
+    assert_eq!(sim.weapons.aim_nodes_rec(), [(1, 1)]);
+    let restored = Sim::from_snapshot(&sim.snapshot(), Some(d)).unwrap();
+    assert_eq!(restored.weapons.shots[0].aim_node, Some(1));
+    let mut other = sim.weapons.clone();
+    other.shots[0].aim_node = Some(0);
+    let digest = |w: &Weapons| { let mut h = Fnv::new(); w.hash_into(&mut h); h.0 };
+    assert_ne!(digest(&other), digest(&sim.weapons), "the aim node is part of the digest");
+}
+
+#[test]
+fn a_corrupt_aim_node_record_is_refused() {
+    let (sim, _) = scene();
+    let fresh = || {
+        let mut w = sim.weapons.clone();
+        for s in &mut w.shots { s.aim_node = None; }
+        w
+    };
+    assert!(fresh().restore_aim_nodes(vec![(1, 3)]), "a valid record loads");
+    assert!(fresh().restore_aim_nodes(Vec::new()), "an empty record loads");
+    assert!(!fresh().restore_aim_nodes(vec![(9, 0)]), "a shot that is not in flight");
+    assert!(!fresh().restore_aim_nodes(vec![(1, 0), (1, 1)]), "rows out of order");
+    let mut unrolled = fresh();
+    unrolled.shots[0].location = None;
+    assert!(!unrolled.restore_aim_nodes(vec![(1, 0)]), "a shot that rolled no location");
 }

@@ -38,7 +38,9 @@ pub(in crate::ui::hud) fn draw(
         if hovered.is_some_and(|icon| usize::from(icon.mount) != slot || icon.weapon != hardpoint.weapon.key) { continue; }
         let Some(weapon) = db.weapon(hardpoint.weapon.key) else { continue; };
         let Some(arc) = weapon.custom_arc else { continue; };
-        let mount_nodes = def.mount_nodes.iter().find(|(index, _)| *index as usize == slot).map(|(_, names)| names.as_slice());
+        // Every node of a multi-node slot is drawn under Evolution only, as before every game kept the list.
+        let mount_nodes = def.mount_nodes.iter().find(|(index, _)| *index as usize == slot)
+            .filter(|_| db.profile() == sta_content::Profile::FleetOps4).map(|(_, names)| names.as_slice());
         let origins: Vec<_> = root.into_iter().flat_map(|entity| children.iter_descendants(entity))
             .filter_map(|entity| nodes.get(entity).ok()).filter_map(|(name, transform)| {
                 let matches = if let Some(names) = mount_nodes {

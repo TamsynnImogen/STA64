@@ -247,11 +247,8 @@ pub(crate) fn spawn_fx(
         .collect();
     let batch: Vec<&SimEvent> = msgs.read().map(|m| &m.0).collect();
     // The hit location each Armada II family shot rolled when it was made, which its drawing aims at.
-    let rolled: std::collections::BTreeMap<(EntityId, ContentKey, u8, EntityId), u8> = batch.iter().filter_map(|ev| match ev {
-        SimEvent::HitLocationRolled { shooter, weapon, hardpoint, target, location } => Some(((*shooter, *weapon, *hardpoint, *target), *location)),
-        _ => None,
-    }).collect();
-    for (ev, fired) in batch.into_iter().map(|ev| (ev, true)).chain(mined.iter().map(|m| (m, false))) {
+    let rolled = rolled_locations(&batch);
+    for (index, (ev, fired)) in batch.into_iter().map(|ev| (ev, true)).chain(mined.iter().map(|m| (m, false))).enumerate() {
         match ev {
             SimEvent::CannonMuzzleReset { shooter, weapon, hardpoint } => {
                 cannon_muzzles.remove(&(*shooter, *weapon, *hardpoint));
@@ -320,10 +317,7 @@ pub(crate) fn spawn_fx(
                         });
                     }
                 }
-                let location = match target {
-                    Target::Entity(id) => rolled.get(&(*shooter, *weapon, *hardpoint, *id)).copied(),
-                    _ => None,
-                };
+                let location = if fired { rolled.get(&index).copied() } else { None };
                 if stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *shooter, *weapon, *hardpoint, target, muzzle, location) {
                     continue;
                 }
@@ -559,6 +553,29 @@ fn apply_alpha(clock: Res<AnimClock>, mats: Option<ResMut<Assets<FxQuadMaterial>
     }
 }
 
+/// The hit location each `Fired` of `batch` rolled, by the `Fired`'s place in the batch. The
+/// simulation sends a shot's `HitLocationRolled` after its `Fired` and before the next `Fired`
+/// of that mount at that target, so two shots of one mount at one target in the same batch
+/// each keep their own location (a shot that missed rolls none).
+fn rolled_locations(batch: &[&SimEvent]) -> std::collections::BTreeMap<usize, u8> {
+    let mut last_fired = std::collections::BTreeMap::new();
+    let mut rolled = std::collections::BTreeMap::new();
+    for (index, ev) in batch.iter().enumerate() {
+        match ev {
+            SimEvent::Fired { shooter, weapon, hardpoint, target: Target::Entity(id) } => {
+                last_fired.insert((*shooter, *weapon, *hardpoint, *id), index);
+            }
+            SimEvent::HitLocationRolled { shooter, weapon, hardpoint, target, location } => {
+                if let Some(fired) = last_fired.remove(&(*shooter, *weapon, *hardpoint, *target)) {
+                    rolled.insert(fired, *location);
+                }
+            }
+            _ => {}
+        }
+    }
+    rolled
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -571,6 +588,19 @@ mod tests {
     use std::time::Duration;
 
     type Row = ((u32, u32, FxKind, Tick), [u32; 3], [u32; 3], u32);
+
+    #[test]
+    fn two_shots_of_one_mount_at_one_target_in_one_batch_keep_their_own_locations() {
+        let (shooter, target, weapon) = (EntityId(1), EntityId(2), ContentKey(7));
+        let fired = SimEvent::Fired { shooter, weapon, hardpoint: 0, target: Target::Entity(target) };
+        let rolled = |location| SimEvent::HitLocationRolled { shooter, weapon, hardpoint: 0, target, location };
+        let (first, second, missed) = (rolled(2), rolled(6), fired.clone());
+        let batch = [&fired, &first, &missed, &fired, &second];
+        let locations = rolled_locations(&batch);
+        assert_eq!(locations.get(&0), Some(&2), "the first shot keeps its own location");
+        assert_eq!(locations.get(&2), None, "a shot that missed rolled none");
+        assert_eq!(locations.get(&3), Some(&6));
+    }
 
     fn timeline(db: &sta_content::ContentDb) -> String {
         let beam = db.key("fx_beam").unwrap().0;

@@ -315,7 +315,8 @@ fn mine_lists(def: &UnitDef, profile: Profile) -> impl Iterator<Item = &[String]
     locations.map(move |location| crate::target_hardpoints::aim_names(&def.stats, profile, location))
 }
 
-/// An Armada II family unit's firing nodes and per-location aim nodes, scaled model offsets:
+/// An Armada II family unit's firing nodes (every listed node per mount) and per-location aim
+/// nodes, scaled model offsets:
 /// names the model lacks are dropped (the original drops them too, with a warning in stock and
 /// silently in the Fleet Operations hook; static executable), `root` is the origin.
 fn hit_hardpoints(def: &UnitDef, sod: &Sod, profile: Profile) -> crate::target_hardpoints::HitHardpoints {
@@ -328,10 +329,11 @@ fn hit_hardpoints(def: &UnitDef, sod: &Sod, profile: Profile) -> crate::target_h
     };
     let lists: Vec<&[String]> = mine_lists(def, profile).collect();
     crate::target_hardpoints::HitHardpoints {
-        origins: def.hardpoints.iter().enumerate()
-            .filter_map(|(mount, hp)| node_offset(&hp.node).map(|at| (mount, at)))
+        origins: (0..def.hardpoints.len())
+            .map(|mount| (mount, crate::target_hardpoints::weapon_nodes(def, profile, mount).into_iter().filter_map(node_offset).collect::<Vec<_>>()))
+            .filter(|(_, nodes)| !nodes.is_empty())
             .collect(),
-        extra_origin: crate::target_hardpoints::extra_weapon_nodes(def, profile).into_iter().find_map(node_offset),
+        extra_origins: crate::target_hardpoints::extra_weapon_nodes(def, profile).into_iter().filter_map(node_offset).collect(),
         locations: std::array::from_fn(|i| lists[i].iter().filter(|n| !n.is_empty()).filter_map(|n| node_offset(n)).collect()),
     }
 }
