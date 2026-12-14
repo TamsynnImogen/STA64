@@ -1,4 +1,4 @@
-# PR #NN: Special-weapon effect keys follow each game (sweep M2 leftovers)
+# PR #2003: Special-weapon effect keys follow each game (sweep M2 leftovers)
 
 Evidence grade for every row: read from the executable or its hooks, static. Not measured.
 

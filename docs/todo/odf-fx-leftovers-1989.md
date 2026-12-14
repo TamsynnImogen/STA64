@@ -1,4 +1,4 @@
-# Special-weapon effect keys from sweep slice M2 (#NN, part of #1989)
+# Special-weapon effect keys from sweep slice M2 (#2003, part of #1989)
 
 ## Needs your check
 
