@@ -58,10 +58,12 @@
 //! distance from the shooter's firing node to n cut to a whole number and `d_min`
 //! the smallest distance (not cut). A location's share is its nodes' weight over
 //! all; its weight becomes `cfgFACING_WEIGHT x share x 100 + (1 -
-//! cfgFACING_WEIGHT) x percentage`. A dead or switched-off system's facing part
-//! is split evenly over the live systems, the crew (when the unit has crew) and
-//! the hull. The hull takes what the others leave of 100: with no aim nodes at
-//! all the facing part goes to the hull.
+//! cfgFACING_WEIGHT) x percentage`. INTERIM (not traced): how the engine's
+//! redistribution moves a dead system's weight is not measured; here the
+//! percentages are rescaled first as without the blend, and a dead or
+//! switched-off system's facing part is split evenly over the live systems, the
+//! crew (when the unit has crew) and the hull. The hull takes what the others
+//! leave of 100: with no aim nodes at all the facing part goes to the hull.
 //!
 //! The model is on per weapon (`apply`) and per unit (`step`) by the same
 //! feature bit; per-definition overrides that disagree are not supported.
@@ -291,7 +293,8 @@ fn locate_with(t: &Entity, def: &UnitDef, row: &SubsystemRow, facing: Option<Fac
         });
         let part = |n: usize| mul(mul(facing.weight, facing.shares[n]), Fixed::from_int(100));
         let keep = Fixed::ONE - facing.weight;
-        // A dead system's facing part goes in equal parts to the live systems, the crew and the hull.
+        // INTERIM (not traced, see the module notes): a dead system's facing part goes in
+        // equal parts to the live systems, the crew and the hull.
         let sharers = Fixed::from_int(1 + usable.iter().filter(|&&u| u).count() as i32);
         let spread = (0..5).filter(|&n| !usable[n]).fold(Fixed::ZERO, |sum, n| sum + part(n)) / sharers;
         for n in 0..6 {

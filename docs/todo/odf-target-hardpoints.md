@@ -4,6 +4,7 @@
 
 - [?] Bench (#1772), stock Armada II: a fixed-geometry duel with many shots, the shooter beside one system's aim nodes: that system's share of hits rises by about the facing weight's share.
 - [?] Bench (#1772): a hit whose location was rolled at fire on a system that dies before the hit lands; STA64 sends it to the hull (INTERIM).
+- [?] Static: how the engine's redistribution moves a dead or switched-off system's weight when the facing blend is on, and whether it runs before or after the blend. STA64 rescales the percentages first and splits the dead system's facing part evenly over the live systems, the crew and the hull (INTERIM).
 
 ## Follow-ups
 
@@ -11,3 +12,5 @@
 - [ ] `extraWeaponHardpoints`: only the first name is used; the Fleet Operations hooks pass the whole list (dormant: shipped data names one node). Fleet Operations 3 without the key is not measured.
 - [ ] Projectiles fly to the target's centre in the simulation; the original flies them to the rolled location's node. Only the drawing aims at the node.
 - [ ] Other ordnance that rolls a location in the original (chain and plasma specials, reflected beams and missiles) still rolls at the hit, without a shooter's facing.
+- [ ] Tests: a snapshot taken with an Armada II family shot and a beam in flight that carry a rolled location restores both and steps to the same digest; `restore_hit_locations` refuses an unknown shot id, a beam index past the list, a location past the hull and rows out of order.
+- [ ] The renderer matches a rolled location to its drawn shot by shooter, weapon, mount and target; two shots of one mount at one target in the same frame's batch both draw to the later location (drawing only).
