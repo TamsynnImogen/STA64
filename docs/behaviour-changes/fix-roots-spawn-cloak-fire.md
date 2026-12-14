@@ -1,4 +1,4 @@
-# PR #0000: Roots: map and script spawns cloak by stepSize; fire from cloak by avoidance class
+# PR #1938: Roots: map and script spawns cloak by stepSize; fire from cloak by avoidance class
 
 Evidence grade: read from the Roots executable (`Data/ArmadaL.exe`), static; that the shipped
 map files store no cloak state for their objects is read from data. Only the `fo4` profile
