@@ -780,6 +780,9 @@ pub struct FleetUnitPolicy {
     pub no_footprint: bool,
     pub keep_footprint: bool,
     pub gift_allowed: Option<bool>,
+    /// `turnToFire = 0`: the craft does not turn to face its target while it stands and shoots
+    /// (the Fleet Operations hooks; default on, inherited; read from the hooks, static).
+    pub hold_heading: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1754,6 +1757,11 @@ pub struct WeaponDef {
     /// `activateOnTeamChange` (an FO mod key, default 0): the weapon's special
     /// is engaged for its new owner after a completed team change (SIM-29).
     pub activate_on_team_change: bool,
+    /// `toggle`: a repeated special order without a new target switches the active weapon off
+    /// (every game; read from the executables and hooks, static). Off when the chain never sets
+    /// it; some classes default it on or force it on (see `sta_content::weapon`). STA64's
+    /// point defence is the special that reads it (`sta_sim::combat::pd`).
+    pub toggle: bool,
     /// The ordnance's crew-loss keys (SIM-39); `None` when it has none of them.
     pub crew_loss: Option<OrdnanceCrewLoss>,
     /// `damageVariance` of the ordnance (SIM-39): each hit does `damageBase`
@@ -2331,6 +2339,7 @@ impl WeaponDef {
             shield_impact: None,
             preserve_status: false,
             activate_on_team_change: false,
+            toggle: false,
             crew_loss: None,
             damage_variance: Fixed::ZERO,
             features: None,

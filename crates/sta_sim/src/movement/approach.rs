@@ -709,7 +709,12 @@ impl Sim {
                 let (ux, uz) = if centre == Fixed::ZERO { (Fixed::ZERO, Fixed::ZERO) } else { (dx / centre, dz / centre) };
                 Some(Vec3 { x: t.pos.x + ux * off, y: t.pos.y, z: t.pos.z + uz * off })
             } else {
-                plan.face = Some(t.pos);
+                // `turnToFire = 0` (the Fleet Operations hooks only; the loader reads it under those
+                // profiles alone): the craft holds its heading while it stands and shoots (read from
+                // the hooks, static).
+                if !def.fleet_policy.hold_heading {
+                    plan.face = Some(t.pos);
+                }
                 None
             };
             let (vi, vw, combat) = (u.stats.max_speed, u.stats.warp_speed, u.stats.combat_speed);

@@ -46,7 +46,7 @@
     fx_torpedo_ord: { classLabel: "photontorpedo", damageBase: 60, shotSpeed: 400, shotGeometry: "fx_torpedo_glow" },
 
     fx_pd: {
-      classLabel: "pointdefenselaser", wpnName: "Point defence", ordName: "fx_pd_ord",
+      classLabel: "pointdefenselaser", wpnName: "Point defence", ordName: "fx_pd_ord", toggle: 1,
       range: 250, shotDelay: 0.3333333,
       STA64_duration: 0.1, // seconds active; point-defence ordnance has no lifespan
     },

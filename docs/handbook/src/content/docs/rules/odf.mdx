@@ -14,6 +14,7 @@ sources:
   - crates/sta_content/src/build_availability.rs
   - crates/sta_sim/src/tech.rs
   - crates/sta_sim/src/orders/flow.rs
+  - crates/sta_sim/src/combat/pd.rs
   - crates/sta64/src/ui/hud/model.rs
   - crates/sta_content/src/resources.rs
   - crates/sta_content/src/explosion.rs
@@ -461,6 +462,20 @@ weapon changes what the craft is doing, by keys of the weapon:
   key off, `needTarget = 1` leaves the craft stopped and `needTarget = 0`
   leaves its order alone (a cloak stops a craft that is in an attack state).
 - Armada I reads `switchToAttack` but its specials are not changed here.
+
+`toggle` (absent: off) decides whether ordering an active special again, with
+no new target, switches it off (every game). The wormhole generator class
+starts with it on, and the cloak, cloak detection, reflection, regeneration,
+speed boost, area-effect, hologram and toggled-beam classes always have it on,
+whatever the file says. In STA64 point defence is the special that reads it:
+with `toggle = 0` a second order leaves point defence on, and it goes off only
+when its special energy runs out.
+
+```ini title="myshield_pd.odf (weapon)"
+classLabel = "ordnancedefenseweapon"
+special = 1
+toggle = 1
+```
 
 Two class keys cap or gate related orders: the `combat` type bit (absent: off)
 must be set for a craft to take attack, transport attack and search-and-destroy

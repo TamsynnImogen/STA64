@@ -6,6 +6,6 @@ kind = "bool"
 purpose = "Whether a repeated special order switches an active weapon off (Armada I, Armada II family, Fleet Operations); in the Fleet Operations hooks it also toggles a cannon. Some weapon classes force it regardless of the ODF"
 
 [support]
-status = "no"
-note = "Effective in every game. STA64 does not read the key: it always treats point defence as a toggle, which matches shipped data but not a point-defence weapon with the key off (see the TODO file)."
+status = "partial"
+note = "Read in every profile: off unless the chain sets it, on by default for wormhole generators, forced on for the cloak, cloak-detection, reflection, regeneration, speed-boost, area-effect, hologram and toggled-beam classes. Applied to point defence: a repeated order switches it off only when the key is set. Other specials keep STA64's own switch rules (see the TODO file)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

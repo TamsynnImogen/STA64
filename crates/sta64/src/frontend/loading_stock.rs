@@ -155,10 +155,11 @@ impl BarCfg {
     }
 }
 
-/// One tip: the string key (or literal text) and its sprite.
+/// One tip: the string key (or literal text) and its sprite. Each is looked up on its own: a tip
+/// with a sprite but no text shows the sprite alone (read from the hook, static).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TipCfg {
-    pub text_key: String,
+    pub text_key: Option<String>,
     pub sprite: Option<String>,
 }
 
@@ -182,8 +183,8 @@ impl Default for TipLayout {
 pub struct LoadScreenCfg {
     pub bar: BarCfg,
     pub tip_layout: TipLayout,
-    /// One slot per declared tip (`numberOfTips`); a tip the ODF gives no string for is a gap,
-    /// which the pick can still land on (exe, static: `Random(numberOfTips)`).
+    /// One slot per declared tip (`numberOfTips`); a tip the ODF gives neither a string nor a
+    /// sprite for is a gap, which the pick can still land on (exe, static: `Random(numberOfTips)`).
     pub tips: Vec<Option<TipCfg>>,
 }
 
@@ -235,9 +236,9 @@ impl LoadScreenCfg {
         let count = odf.i64(KEY_TIP_COUNT).unwrap_or(0).clamp(0, 4096) as usize;
         let tips = (0..count)
             .map(|n| {
-                let text_key = odf.str(&format!("{TIP_PREFIX}{n}")).filter(|s| !s.trim().is_empty())?.to_owned();
+                let text_key = odf.str(&format!("{TIP_PREFIX}{n}")).filter(|s| !s.trim().is_empty()).map(str::to_owned);
                 let sprite = odf.str(&format!("{TIP_PREFIX}{n}{TIP_SPRITE_SUFFIX}")).filter(|s| !s.trim().is_empty()).map(str::to_owned);
-                Some(TipCfg { text_key, sprite })
+                (text_key.is_some() || sprite.is_some()).then_some(TipCfg { text_key, sprite })
             })
             .collect();
         LoadScreenCfg { bar, tip_layout, tips }
@@ -272,8 +273,9 @@ pub fn pick_tip(count: usize, seed: u64) -> Option<usize> {
 
 /// The words of a tip: the game's string for the key where the table has one, else the key
 /// itself as written (exe, static: the original shows the raw value when no string matches).
-pub fn tip_text(strings: Option<&Strings>, key: &str) -> String {
-    strings.map_or(key, |s| s.game_text(key)).to_owned()
+/// A tip without a text key has no words.
+pub fn tip_text(strings: Option<&Strings>, key: Option<&str>) -> String {
+    key.map_or_else(String::new, |key| strings.map_or(key, |s| s.game_text(key)).to_owned())
 }
 
 /// One piece of the logo model, flattened to screen axes: its vertices and its texture.
@@ -423,8 +425,15 @@ pub(crate) mod tests {
         assert!(!cfg.bar.vertical && !cfg.bar.invert);
         assert_eq!(cfg.tip_layout, TipLayout { text_pos: [0.3, 0.2], text_width: 0.5, sprite_pos: [0.1, 0.15], sprite_size: 0.06 });
         // tip2 has no string: a gap; tip1 has no sprite: text only.
-        let keys: Vec<_> = cfg.tips.iter().map(|t| t.as_ref().map(|t| (t.text_key.as_str(), t.sprite.as_deref()))).collect();
-        assert_eq!(keys, [Some(("INVENTED_A", Some("invented_sprite_a"))), Some(("INVENTED_B", None)), None, Some(("plain words", Some("invented_sprite_c")))]);
+        let keys: Vec<_> = cfg.tips.iter().map(|t| t.as_ref().map(|t| (t.text_key.as_deref(), t.sprite.as_deref()))).collect();
+        assert_eq!(keys, [Some((Some("INVENTED_A"), Some("invented_sprite_a"))), Some((Some("INVENTED_B"), None)), None, Some((Some("plain words"), Some("invented_sprite_c")))]);
+    }
+
+    #[test]
+    fn a_tip_with_a_sprite_but_no_text_keeps_its_sprite() {
+        let cfg = LoadScreenCfg::parse(&odf("[LoadScreen]\nnumberOfTips = 2\ntip0Sprite = \"invented_sprite\"\n"));
+        assert_eq!(cfg.tips, [Some(TipCfg { text_key: None, sprite: Some("invented_sprite".into()) }), None]);
+        assert_eq!(tip_text(None, None), "");
     }
 
     #[test]
@@ -534,9 +543,9 @@ pub(crate) mod tests {
     #[test]
     fn tip_text_is_the_string_or_the_key_as_written() {
         let strings = Strings::from_game("english", "\"INVENTED_A\", \"Invented words\"");
-        assert_eq!(tip_text(Some(&strings), "INVENTED_A"), "Invented words");
-        assert_eq!(tip_text(Some(&strings), "INVENTED_MISSING"), "INVENTED_MISSING");
-        assert_eq!(tip_text(None, "INVENTED_A"), "INVENTED_A");
+        assert_eq!(tip_text(Some(&strings), Some("INVENTED_A")), "Invented words");
+        assert_eq!(tip_text(Some(&strings), Some("INVENTED_MISSING")), "INVENTED_MISSING");
+        assert_eq!(tip_text(None, Some("INVENTED_A")), "INVENTED_A");
     }
 
     #[test]
@@ -608,7 +617,7 @@ pub(crate) mod tests {
         let cfg = LoadScreenCfg::load(&vfs).unwrap();
         assert_eq!(cfg.bar.rect[2], 0.25, "the mod's file replaces the base file");
         assert_eq!(cfg.tips.len(), 1);
-        assert_eq!(cfg.tips[0].as_ref().unwrap().text_key, "MOD_TIP");
+        assert_eq!(cfg.tips[0].as_ref().unwrap().text_key.as_deref(), Some("MOD_TIP"));
         assert_eq!(hold_secs(&vfs), Some(1.0));
         let plan = StockPlan::build(&vfs, true, FO, 3).unwrap();
         assert_eq!(plan.tip, Some(0));

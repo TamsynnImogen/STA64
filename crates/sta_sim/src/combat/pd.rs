@@ -41,13 +41,15 @@
 //! - A unit whose weapons are muted (`WEAPONS_OFF`) neither drains nor fires,
 //!   and a PD weapon that is on stays on and its timer stands still. Not
 //!   measured; chosen so a mute is not an energy sink.
-//! - The toggle is `Order::Special` on the weapon's slot
+//! - The switch is `Order::Special` on the weapon's slot
 //!   ([`crate::specials::point_defence_slot`]); every change, including the
-//!   auto-off, raises `SimEvent::PointDefenceChanged`. The original's PD weapon is a
-//!   `toggle = 1` special (read from the data of Classic and FO 4.0), the
-//!   executable handles a toggle request by flipping the switch (read from the
-//!   executable, static), and PD stood off until switched on in the stock A2
-//!   and Roots + Classic bench runs (measured).
+//!   auto-off, raises `SimEvent::PointDefenceChanged`. An order switches the
+//!   weapon on; it switches it off only when the weapon's `toggle` is set
+//!   (`WeaponDef::toggle`, off unless the ODF chain sets it; every game, read
+//!   from the executables, static). Shipped point defence sets it in every game
+//!   but the Roots base game, whose point defence stays on until its energy runs
+//!   out. PD stood off until switched on in the stock A2 and Roots + Classic
+//!   bench runs (measured).
 //! - Snapshot: the rows stay `Vec<u64>`. Rows of units with energy-model
 //!   state start with `u64::MAX` and carry `[ready, on, timer bits]` per
 //!   hardpoint; other rows are unchanged, so old snapshots load.
@@ -191,6 +193,11 @@ impl Pd {
             self.ready.insert(id, vec![Mount::default(); def.hardpoints.len()]);
         }
         let on = self.ready.get(id).is_some_and(|r| r[i].on);
+        // A weapon without `toggle` is not switched off by a repeated order: the order activates it
+        // again, which changes nothing while it is on (every game; read from the executables, static).
+        if on && !w.toggle {
+            return false;
+        }
         if !on && !crate::specials::point_defence_has_energy(db, w, specials.energy_of(id)) {
             return false;
         }

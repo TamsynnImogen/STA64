@@ -738,7 +738,7 @@ fn show_screen(
     }
     let tip = plan.as_ref().and_then(|p| {
         let tip = p.current_tip()?;
-        Some((loading_stock::tip_text(strings.as_deref(), &tip.text_key), tip.sprite.clone()))
+        Some((loading_stock::tip_text(strings.as_deref(), tip.text_key.as_deref()), tip.sprite.clone()))
     });
 
     let mut cam = commands.spawn((

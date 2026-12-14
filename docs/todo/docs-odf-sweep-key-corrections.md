@@ -9,7 +9,7 @@
 - [x] `buildItem#Provided` and `buildItem#Availability`: STA64 uses them as an availability hint in the Armada I and II profiles, which do not read them (dormant). Must-stop: gate on the Fleet Operations hooks; then implement the original grant on research-station completion (done; follow-ups in `docs/todo/odf-r3-tech-level.md`).
 - [x] `#TypeAllowed`: zero or absent must mean no limit, a negative value blocks the type (dormant).
 - [ ] `requiredDilithium`, `requiredLatinum`, `requiredMetal`, `requiredBiomatter`: Fleet Operations 3.x checks them after the cost check and spends nothing (missing, dormant); the later hooks never gate on them.
-- [ ] `toggle`: STA64 does not read it and always treats point defence as a toggle; read the key (some weapon classes force it) and check the Roots base point defence on the bench.
+- [x] `toggle`: STA64 does not read it and always treats point defence as a toggle; read the key (some weapon classes force it) and check the Roots base point defence on the bench (read and applied to point defence; the bench check and the other specials are in `docs/todo/odf-r6-toggle-turntofire.md`).
 - [x] `techFile#`: the original uses the tech-level tree in skirmish and network games and ignores the map's tree there; STA64 has no tech-level choice (the rule is in; the set-up control is a follow-up in `docs/todo/odf-r3-tech-level.md`).
 - [x] `label`: script-created objects of a class with a label must get that label (built objects: `docs/todo/odf-r3-tech-level.md`).
 - [ ] `superUnits#`: the Armada I super start mode is missing.

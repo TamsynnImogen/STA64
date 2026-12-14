@@ -22,6 +22,7 @@ sources:
   - crates/sta_content/src/modules.rs
   - crates/sta64/src/ui/hud/avatar.rs
   - crates/sta_sim/src/spawn.rs
+  - crates/sta_sim/src/movement/approach.rs
   - crates/sta64/src/ui/hud/model.rs
   - crates/sta64/src/ui/hud/stock/mod.rs
   - crates/sta64/src/render/fx/stock_shield_hits.rs
@@ -59,6 +60,7 @@ apply in all three Fleet Operations profiles and in none of the classic ones
 | Replacement admission past the tech tree and fleet cap | replacement weapon: `replacementIgnoreFleetCap` (3.x), `ignoreTechtree` (4.0, Roots), `warpIn` | 3.x: `replacementIgnoreFleetCap` or `warpIn` admits a result without the fleet-cap test; the 3.x hook has no `ignoreTechtree`. 4.0 and Roots: `ignoreTechtree` or `warpIn` admits it without the tech test, which includes the capacity requirements; they do not read `replacementIgnoreFleetCap`. Write the key of the build you target |
 | Repair permissions | unit ODF: `canShipyardRepair`, `canRepairshipRepair`; repair ship ODF: `repairsShields` | `canShipyardRepair = 0` refuses yard repair orders, `canRepairshipRepair = 0` keeps repair ships from beaming the craft, `repairsShields = 1` lets a repair ship restore shields too. A cloaked repair ship repairs nothing. All three; Armada I and stock Armada II ignore all three keys |
 | Replacement crew requirement | replacement weapon: `requiredCrew` | 3.x: the team's crew pool must hold that many; none is spent. 4.0 ignores it. Roots uses it differently (not yet in STA64) |
+| Turning to fire | unit ODF: `turnToFire` | absent or `1`: a craft standing in range turns to face its target. `0`: it keeps its heading while it shoots. All three; Armada I and II do not read it (the craft always turns) |
 | Reload without effects | weapon ODF: `ignoreShotDelayEffects` | the reload skips the random spread, the team modifier and the hyper factor, and keeps the crew factor. 4.0 and Roots only |
 | Craft expiry | unit ODF: `autoExpireTime` | the craft expires after that many seconds; a negative value expires it on the first tick. All three; Armada I and II do not read it |
 

@@ -71,6 +71,38 @@ const POINT_DEFENCE: &[&str] = &["ordnancedefenseweapon", "pointdefenselaser"];
 const STOCK_CLOAK_CLASSES: &[&str] = &["cloakingdevice", "phasecloakdevice"];
 /// Every cloaking device class, the Fleet Operations hook's included.
 const CLOAK_CLASSES: &[&str] = &["cloakingdevice", "phasecloakdevice", "cloakingdeviceimp"];
+/// How a weapon class takes `toggle`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToggleClass {
+    /// The ODF chain's value; off when no definition sets it (the root class is zeroed).
+    Read,
+    /// The ODF chain's value; on when no definition sets it (the class's own template).
+    ReadDefaultOn,
+    /// On whatever the ODF says: the class sets it after the read.
+    ForcedOn,
+}
+
+impl ToggleClass {
+    /// The Armada II family's classes (read from the executables, static). Armada I forces it on
+    /// several classes too; that list is not resolved, so INTERIM it takes this one.
+    fn of(class: &str) -> ToggleClass {
+        match class {
+            "wormholegen" => ToggleClass::ReadDefaultOn,
+            "cloakingdevice" | "phasecloakdevice" | "detectcloak" | "rangedobjectaffector" | "reflectweapon"
+            | "regeneration" | "speed_boost" | "toggleweapon" | "hologen_weapon" => ToggleClass::ForcedOn,
+            _ => ToggleClass::Read,
+        }
+    }
+
+    fn resolve(self, authored: Option<bool>) -> bool {
+        match self {
+            ToggleClass::Read => authored.unwrap_or(false),
+            ToggleClass::ReadDefaultOn => authored.unwrap_or(true),
+            ToggleClass::ForcedOn => true,
+        }
+    }
+}
+
 /// Seconds to engage and to disengage a cloak whose ODF sets no `effectTimer`: the engines'
 /// parameter default for the cloak classes (read from the executable, static).
 const CLOAK_EFFECT_TIMER_DEFAULT: f64 = 10.0;
@@ -494,6 +526,8 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         }
     }
     d.activate_on_team_change = r.flag("activateOnTeamChange").unwrap_or(false);
+    // Every game reads `toggle` into the weapon class (read from the executables, static).
+    d.toggle = ToggleClass::of(&own).resolve(r.flag("toggle"));
     d.base = weapon_base(&mut r);
     // Client-only sound keys. `offSound` every engine. `speakOnAttack` (root on) and `attackSpeech` (root: not
     // `beneficial`) choose the special-weapon order's voice, and a self-destruct is never voiced on its order;
@@ -1288,6 +1322,25 @@ mod tests {
         assert!(w.ordnance_defence && w.kind == WeaponKind::PointDefence);
         let w = parse("[WeaponClass]\nclassLabel = \"pointdefenselaser\"\n");
         assert!(!w.ordnance_defence);
+    }
+
+    #[test]
+    fn toggle_is_read_off_by_default_on_for_wormhole_generators_and_forced_on_some_classes() {
+        use crate::Profile::*;
+        let read = |profile, text: &str| {
+            let odf = sta_odf::resolve("w", &mut |_| Some(format!("[WeaponClass]\n{text}"))).unwrap();
+            weapon_def_for_profile("w", &odf, None, profile, false, &mut Vec::new()).0.toggle
+        };
+        for profile in [Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4, Native] {
+            assert!(!read(profile, "classLabel = \"pointdefenselaser\"\n"), "{profile:?}: root off");
+            assert!(read(profile, "classLabel = \"ordnancedefenseweapon\"\ntoggle = 1\n"), "{profile:?}");
+            assert!(!read(profile, "classLabel = \"ordnancedefenseweapon\"\ntoggle = 0\n"), "{profile:?}");
+            assert!(read(profile, "classLabel = \"wormholegen\"\n"), "{profile:?}: class default on");
+            assert!(!read(profile, "classLabel = \"wormholegen\"\ntoggle = 0\n"), "{profile:?}");
+            for class in ["cloakingdevice", "phasecloakdevice", "detectcloak", "rangedobjectaffector", "reflectweapon", "regeneration", "speed_boost", "toggleweapon", "hologen_weapon"] {
+                assert!(read(profile, &format!("classLabel = \"{class}\"\ntoggle = 0\n")), "{profile:?} {class}: forced on");
+            }
+        }
     }
 
     #[test]

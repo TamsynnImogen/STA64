@@ -188,7 +188,10 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// station sites only through the station grid unless `canWeBuildInHere` or `addToPathPlanner = 0`
 /// lets building inside: a match's outcome differs, so formats 44 to 51 are refused, not replayed into a
 /// desync.
-pub const FORMAT_VERSION: u16 = 52;
+/// Format 53 (#1974, sweep slice R6): a repeated order leaves point defence without `toggle` on,
+/// and a Fleet Operations craft with `turnToFire = 0` holds its heading while it stands and
+/// shoots: a match's outcome differs, so formats 44 to 52 are refused, not replayed into a desync.
+pub const FORMAT_VERSION: u16 = 53;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both

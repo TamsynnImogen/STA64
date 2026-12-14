@@ -7,5 +7,6 @@ purpose = "Loading screen: image shown with tip number X, counting from 0"
 
 [support]
 status = "yes"
+note = "Looked up apart from the tip's text: a tip with a sprite and no text shows the sprite."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

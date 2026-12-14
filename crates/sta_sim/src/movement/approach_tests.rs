@@ -364,3 +364,35 @@ fn cloverleaf_switches_to_a_contained_circle_only_toward_the_map_edge() {
     ship.pos.x = n(60);
     assert_eq!(aim(&ship, bounds), aim(&ship, None), "the farther side still has room for lobes");
 }
+
+/// R6 `turnToFire`: a craft whose class sets it off holds its heading while it stands and shoots
+/// (the Fleet Operations hooks; read from the hooks, static). The loader reads the key under those
+/// profiles only, so the flag stays off elsewhere.
+#[test]
+fn a_craft_without_turn_to_fire_holds_its_heading_in_range() {
+    let heading_after = |hold: bool| {
+        let base = db(Profile::Fo4, Some(1100));
+        let mut builder = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features());
+        for mut unit in base.units().cloned() {
+            unit.fleet_policy.hold_heading = hold && unit.odf == "st_seer";
+            builder = builder.unit(unit);
+        }
+        for weapon in base.weapons().cloned() {
+            builder = builder.weapon(weapon);
+        }
+        let mut sim = sim(builder.build().expect("consistent"));
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let s = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let t = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(300, 0), AHEAD).unwrap();
+        let order = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![s], target: t }) };
+        WorldSource::step(&mut sim, &[order]);
+        for _ in 0..90 {
+            WorldSource::step(&mut sim, &[]);
+        }
+        let u = sim.unit(s).unwrap();
+        assert_eq!(u.speed, Fixed::ZERO, "stands in range");
+        u.heading
+    };
+    assert_eq!(heading_after(true), AHEAD, "holds its heading");
+    assert!(heading_after(false).0 > Fixed::from_f64(0.9), "turns to the target: {:?}", heading_after(false));
+}
