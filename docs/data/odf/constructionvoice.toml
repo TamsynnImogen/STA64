@@ -6,6 +6,7 @@ kind = "enum"
 purpose = "Selects the hardcoded construction begin/complete/cancel event set"
 
 [support]
-status = "no"
+status = "yes"
+note = "Under the Fleet Operations hooks, the built item's value 1 to 4 picks the ship, facility, research or upgrade start and end lines, 5 silences them, others keep the producer's lines. The cancel line is not said yet."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

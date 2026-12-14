@@ -19,6 +19,7 @@ use crate::world::{Entities, Entity, EntityKind, Fnv};
 mod channel;
 #[path = "a2_federation.rs"]
 mod federation;
+pub use federation::galaxy_separation_product;
 #[path = "stock.rs"]
 mod stock;
 #[path = "fleet_ops4.rs"]

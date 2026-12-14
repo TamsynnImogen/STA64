@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Distance beyond which a sound is inaudible"
 
 [support]
-status = "parsed"
-note = "Read into the audio settings; not applied to playback yet."
+status = "yes"
+note = "Positional sounds fade no further beyond this distance; also the ambient loops' base maximum."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

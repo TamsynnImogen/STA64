@@ -11,15 +11,15 @@
 //!   static; the key from data). Whether a long clip is cut at the next shot or at the end of the
 //!   beam is not established: each shot starts its own clip (INTERIM, see TODO.md).
 //! - `CloakStarted`: the cloaking device's `fireSound` on an engage, its `offSound` when a disengage starts.
-//! - `Hit`: [`SfxNames::shield_hit`] when shields took damage, else [`SfxNames::hull_hit`],
-//!   at the impact point. (`WeaponDef` has no `hitSound` yet; until CON-03 maps it these
-//!   are the stock `xhit_*` files.)
+//! - `Hit`: a special weapon's ordnance `hitSound` when it names one ([`hit_sound`]), else
+//!   [`SfxNames::shield_hit`] when shields took damage, else [`SfxNames::hull_hit`], at the impact point.
 //! - `Destroyed`: the unit's `sounds.explode` (a self-destruct's `selfDestruct` explosion sound instead), at its last
 //!   known position, and the `explSound` of the shockwave ring it, a ground impact or an authored impact makes, once
 //!   after `shockwaveDelay` (`ring_sound`; under every look).
 //! - A craft's warp row turning to entering or leaving: the stock warp sounds (`warp_sfx`).
-//! - `Built`: [`SfxNames::built_ship`] / [`SfxNames::built_facility`] (stock advisor events)
-//!   at the new unit, for the local player's own builds only.
+//! - `Built`, Armada I and Native only: [`SfxNames::built_ship`] / [`SfxNames::built_facility`] (stock advisor
+//!   events) at the new unit, for the local player's own builds only. The Armada II family says its build lines
+//!   through `super::voices` (`construction_line`).
 //!
 //! Only things the local player can see make sound. Distance attenuation and panning
 //! are the backend's (it knows the listener, see `sync_listener`); this module adds
@@ -168,6 +168,13 @@ fn ring_sound(db: &sta_content::ContentDb, explosion: &sta_content::ExplosionDef
     (radius > explosion.minimum().to_f32()).then(|| (explosion.delay().to_f32(), name.to_owned()))
 }
 
+/// The sound a special weapon's hit plays at what it hits: its ordnance's `hitSound`. Only the special ordnance classes
+/// play it, from their own hit; the plain ordnance hit never does (read from the executables, static, every engine).
+fn hit_sound(weapon: &sta_content::WeaponDef) -> Option<&str> {
+    let special = weapon.a1_special.is_some() || weapon.a2_special.is_some() || weapon.base.special == Some(true);
+    weapon.sounds.hit.as_deref().filter(|_| special)
+}
+
 /// The sound a unit's destruction plays: its fireball's `explSound`. A self-destruct spawns the unit's `selfDestruct`
 /// explosion object instead when it names one, and that object's `explSound` is the sound, none when it has none (every
 /// explosion class plays its own once on its first simulate; read from the executable, static).
@@ -269,8 +276,9 @@ fn run_sfx(
                 if st.seen.get(target).is_none_or(|s| sees(*target, s.2)) {
                     let authored = db.weapon(*weapon).and_then(|w| {
                         if *shield > Fixed::ZERO { w.shield_impact.as_deref() } else { w.hull_impact.as_deref() }
-                    }).and_then(|impact| db.explosions().explosion(impact)).and_then(|definition| definition.sound.as_ref());
-                    want.push((authored.unwrap_or(name).clone(), *at));
+                    }).and_then(|impact| db.explosions().explosion(impact)).and_then(|definition| definition.sound.as_deref());
+                    let special = db.weapon(*weapon).and_then(hit_sound);
+                    want.push((special.or(authored).unwrap_or(name).to_owned(), *at));
                     if let Some(gun) = db.weapon(*weapon)
                         && let Some(impact) = if *shield > Fixed::ZERO { gun.shield_impact.as_deref() } else { gun.hull_impact.as_deref() }
                         && let Some((delay, ring)) = db.explosions().explosion(impact).and_then(|x| ring_sound(db, x, gun.look.radius.unwrap_or(8.0).max(1.0)))
@@ -307,7 +315,7 @@ fn run_sfx(
                     want.push((name.to_owned(), pos));
                 }
             }
-            SimEvent::Built { .. } if cutscene => {}
+            SimEvent::Built { .. } if cutscene || db.profile().is_armada2() => {}
             SimEvent::Built { id, .. } => {
                 // The built object's own kind decides (never the builder's: a rig builds stations,
                 // a yard builds ships); a def that cannot be looked up says nothing.
@@ -628,6 +636,48 @@ mod tests {
         assert_eq!(run(&mut app, &log, 30), vec![("fx_open".to_owned(), Bus::Sfx, at), ("fx_close".to_owned(), Bus::Sfx, at)]);
         let (mut app, log) = scene_in(gate("openSound = \"fx_open\"\n"), tl, Some(PlayerId(0)));
         assert_eq!(run(&mut app, &log, 30), vec![("fx_open".to_owned(), Bus::Sfx, at)], "closing is silent without the key");
+    }
+
+    /// The fake content under `profile`, `tweak` applied to every weapon.
+    fn fake_as(profile: sta_content::Profile, tweak: impl Fn(&mut sta_content::WeaponDef)) -> sta_content::ContentDb {
+        let db = sta_content::fake::db();
+        let mut b = sta_content::ContentDb::builder().profile(profile).features(db.features().clone());
+        for w in db.weapons() {
+            let mut w = w.clone();
+            tweak(&mut w);
+            b = b.weapon(w);
+        }
+        for u in db.units() {
+            b = b.unit(u.clone());
+        }
+        b.build().unwrap()
+    }
+
+    #[test]
+    fn a_special_weapons_hit_plays_its_ordnance_hit_sound_and_a_plain_one_does_not() {
+        for profile in sta_content::Profile::ALL {
+            // Both shots name a hit sound; only the torpedo is a special weapon.
+            let db = fake_as(profile, |w| {
+                w.sounds.hit = Some(format!("{}_hit.wav", w.odf));
+                w.base.special = Some(w.odf == "fx_torpedo");
+            });
+            let (mut app, log) = scene_in(db, FIRING, Some(PlayerId(0)));
+            let names: Vec<String> = run(&mut app, &log, 30).into_iter().map(|p| p.0).filter(|n| n.contains("hit")).collect();
+            assert_eq!(names, ["xhit_pulse1.wav", "fx_torpedo_hit.wav"], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn the_armada_two_family_says_its_build_lines_as_voices_not_here() {
+        let tl = r#"{ units: [{ id: 1, def: "fx_yard", owner: 0, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
+                              { id: 5, def: "fx_cruiser", owner: 0, rails: [{ at: 2, pos: { x: 0, y: 0, z: 50 } }] }],
+                      events: [{ at: 2, event: { Built: { builder: 1, id: 5 } } }] }"#;
+        for profile in sta_content::Profile::ALL {
+            let (mut app, log) = scene_in(fake_as(profile, |_| {}), tl, Some(PlayerId(0)));
+            let positional: Vec<_> = run(&mut app, &log, 16).into_iter().filter(|p| p.1 == Bus::Sfx).map(|p| p.0).collect();
+            let expected: &[&str] = if profile.is_armada2() { &[] } else { &["ShipConstructionComplete"] };
+            assert_eq!(positional, expected, "{profile:?}");
+        }
     }
 
     #[test]

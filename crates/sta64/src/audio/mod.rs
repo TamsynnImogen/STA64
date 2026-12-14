@@ -12,6 +12,7 @@
 // The API is for AUD-02..05 and tests; the binary does not use all of it yet.
 #![allow(dead_code, unused_imports)]
 
+mod ambient;
 mod event_gate;
 mod mixer;
 mod music;
@@ -29,7 +30,7 @@ use bevy::prelude::*;
 use bevy::time::Real;
 
 pub use event_gate::{Admit, EventGate, EventInfo};
-pub use mixer::{AudioBackend, KiraAudio, MixBus, Mixer, Sound, StreamFault, Volumes};
+pub use mixer::{AudioBackend, DistanceModel, KiraAudio, MixBus, Mixer, Sound, StreamFault, Volumes};
 pub use resilient::{Policy, Resilient};
 pub use music::{Context as MusicContext, MusicConfig, MusicPlugin};
 pub use null::{Call, CallLog, NullAudio};
@@ -57,6 +58,11 @@ pub trait SoundResolver: Send + Sync {
     /// The events table entry named exactly `name`; `None` for a name the table does not have
     /// (or a resolver without tables).
     fn event(&self, _name: &str) -> Option<EventInfo> {
+        None
+    }
+
+    /// The install's `audio.odf`; `None` when it has none (or the resolver reads no install).
+    fn audio_params(&self) -> Option<sta_assets::audio::AudioParams> {
         None
     }
 }
@@ -116,12 +122,14 @@ pub struct BankResolver {
     /// Voices are client-side, so a fixed seed and no sync with the sim are fine.
     rng: u64,
     warned: HashSet<String>,
+    params: Option<sta_assets::audio::AudioParams>,
 }
 
 impl BankResolver {
     pub fn new(vfs: sta_vfs::Vfs) -> Self {
         let bank = sta_assets::audio::SoundBank::load(&vfs);
-        Self { vfs, bank, race: None, rng: 0x9E37_79B9_7F4A_7C15, warned: HashSet::new() }
+        let params = sta_assets::audio::AudioParams::find(&vfs);
+        Self { vfs, bank, race: None, rng: 0x9E37_79B9_7F4A_7C15, warned: HashSet::new(), params }
     }
 
     /// The UI sound names this install's `RTS_CFG.h` gives, limited to files it has (AUD-05/06).
@@ -149,6 +157,10 @@ impl SoundResolver for BankResolver {
 
     fn race(&self) -> Option<String> {
         self.race.clone()
+    }
+
+    fn audio_params(&self) -> Option<sta_assets::audio::AudioParams> {
+        self.params
     }
 
     fn event(&self, name: &str) -> Option<EventInfo> {
@@ -226,7 +238,7 @@ impl Plugin for AudioPlugin {
         }
         let tones = std::env::args().any(|a| a == "--audio-test");
         app.world_mut().get_resource_or_insert_with(|| AudioTestTones(tones));
-        app.add_plugins((MusicPlugin, UiSoundPlugin, SfxPlugin, VoicePlugin))
+        app.add_plugins((MusicPlugin, UiSoundPlugin, SfxPlugin, VoicePlugin, ambient::AmbientPlugin))
             .add_message::<PlaySound>()
             .add_message::<StopSounds>()
             .add_message::<PlayScriptSound>()
@@ -240,7 +252,7 @@ impl Plugin for AudioPlugin {
             .insert_resource(Resolver(Box::new(StubResolver::default())))
             .add_message::<crate::frontend::screens::ModChosen>()
             .add_systems(Update, remount_sound.in_set(GameSet::Audio).before(play_sounds))
-            .add_systems(Update, (sync_volumes, sync_listener, play_sounds, play_script_sounds, stop_sounds, stop_script_sounds, fade_script_sounds, audio_test_key).chain().in_set(GameSet::Audio));
+            .add_systems(Update, (sync_volumes, sync_distance_model, sync_listener, play_sounds, play_script_sounds, stop_sounds, stop_script_sounds, fade_script_sounds, audio_test_key).chain().in_set(GameSet::Audio));
         // Manual check: `sta64 --audio-test` plays a tone on each bus at startup, F9 repeats it.
         if tones {
             app.add_systems(Startup, test_tones);
@@ -307,6 +319,18 @@ fn sync_volumes(volumes: Res<Volumes>, mute: Option<Res<SoundMute>>, mut mixer: 
         }
     }
     *sent = Some(volumes);
+}
+
+/// The install's `audio.odf` 3D settings, to the backend when they change (a remount can bring others). Without one
+/// the backend keeps STA64's own fade. `distanceFactor` and `dopplerFactor` act on Doppler shift only, which STA64 does
+/// not model (INTERIM).
+fn sync_distance_model(resolver: Res<Resolver>, mut mixer: NonSendMut<Mixer>, mut sent: Local<Option<DistanceModel>>) {
+    // A backend starts with STA64's own fade (`None`).
+    let model = resolver.0.audio_params().map(|p| DistanceModel::from_params(&p));
+    if *sent != model {
+        mixer.backend.set_distance_model(model);
+        *sent = model;
+    }
 }
 
 fn sync_listener(cam: Query<&GlobalTransform, crate::map::MainCamera>, mut mixer: NonSendMut<Mixer>) {

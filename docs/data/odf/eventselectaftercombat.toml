@@ -6,7 +6,7 @@ kind = "event"
 purpose = "Select event after being hit by an enemy: only when no enemy is in the unit's situation, and reset by cloaking (firing does not count)"
 
 [support]
-status = "partial"
-note = "Fleet Operations: said on select after the unit was hit. STA64 also starts the timer when the unit fires, does not reset it on cloaking and does not track enemies around the unit."
+status = "yes"
+note = "Fleet Operations: said on select within 60 seconds after an enemy last hit the unit, with no enemy in its combat situation; firing does not count and cloaking forgets the hit, as in the original."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

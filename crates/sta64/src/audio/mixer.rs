@@ -112,6 +112,13 @@ pub trait AudioBackend {
     fn stop_bus(&mut self, bus: Bus);
     /// Listener position and its right-hand direction.
     fn set_listener(&mut self, pos: [f32; 3], right: [f32; 3]);
+    /// How positional sounds fade with distance from now on; `None`: STA64's own fade (no `audio.odf`).
+    fn set_distance_model(&mut self, _model: Option<DistanceModel>) {}
+    /// Starts `sound` looping on `bus`, silent until [`AudioBackend::mix_tag`] sets its level; stopped by
+    /// [`AudioBackend::stop_tag`]. The default plays nothing.
+    fn play_loop(&mut self, _tag: u32, _sound: &Sound, _bus: Bus) {}
+    /// Sets the gain (linear, 0 to 1) and the pan (-1 left to 1 right) of the loop played with `tag`.
+    fn mix_tag(&mut self, _tag: u32, _gain: f32, _pan: f32) {}
     /// Move up to `max` queued stream errors into `out` (never blocks, never logs) and return
     /// how many more the device dropped unreported since the last call. Devices without an
     /// error channel report nothing. [`Resilient`](super::resilient::Resilient) polls this.
@@ -131,8 +138,48 @@ impl Mixer {
     }
 }
 
-/// Distance at which positional sounds are 20 dB down and fully panned.
+/// Distance at which positional sounds are fully panned and, without an `audio.odf`, 20 dB down.
 const FALLOFF: f32 = 2000.0;
+
+/// How a positional sound fades with distance: `audio.odf`'s `minimumDistance3D`, `maximumDistance3D` and
+/// `rolloffFactor`, as the engines hand them to their 3D sound system (read from the executables and hooks, static).
+/// The fade is the inverse-distance rule both systems use: full volume within the minimum distance, then
+/// `min / (min + rolloff x (d - min))`, no further fade beyond the maximum distance (inferred from those systems'
+/// documented models; not measured on the running original).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DistanceModel {
+    pub min: f32,
+    pub max: f32,
+    pub rolloff: f32,
+}
+
+impl DistanceModel {
+    /// From `audio.odf`.
+    pub fn from_params(p: &sta_assets::audio::AudioParams) -> Self {
+        Self { min: p.minimum_distance_3d, max: p.maximum_distance_3d, rolloff: p.rolloff_factor }
+    }
+
+    /// The linear gain at `dist` map units.
+    pub fn gain(&self, dist: f32) -> f32 {
+        let min = self.min.max(1e-3);
+        let d = dist.max(0.0).clamp(min, self.max.max(min));
+        min / (min + self.rolloff.max(0.0) * (d - min))
+    }
+}
+
+/// The gain and pan of a sound at `p` heard from `listener` (position, right vector).
+pub fn place(model: Option<&DistanceModel>, listener: ([f32; 3], [f32; 3]), p: [f32; 3]) -> (f32, f32) {
+    let (lp, r) = listener;
+    let d = [p[0] - lp[0], p[1] - lp[1], p[2] - lp[2]];
+    let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let far = (dist / FALLOFF).min(1.0);
+    let side = if dist > 1e-3 { (d[0] * r[0] + d[1] * r[1] + d[2] * r[2]) / dist } else { 0.0 };
+    let gain = match model {
+        Some(m) => m.gain(dist),
+        None => 10f32.powf(-far),
+    };
+    (gain, (side * far).clamp(-1.0, 1.0))
+}
 
 /// Real output through `kira`: one sub-track per bus, all routed to the main (master) track.
 pub struct KiraAudio {
@@ -141,6 +188,7 @@ pub struct KiraAudio {
     /// What plays, with the tag of a stream a script may stop by itself (its message id).
     playing: Vec<(Bus, Option<u32>, StaticSoundHandle)>,
     listener: ([f32; 3], [f32; 3]),
+    distance: Option<DistanceModel>,
     /// `num_stream_errors_discarded` at the last poll.
     discarded_seen: u64,
     /// Last time the device's audio callback reported in (see `poll_errors`).
@@ -156,23 +204,26 @@ impl KiraAudio {
         for bus in [Bus::Music, Bus::Sfx, Bus::Voice, Bus::Ui] {
             tracks.insert(bus, manager.add_sub_track(TrackBuilder::new()).map_err(|e| e.to_string())?);
         }
-        Ok(Self { manager, tracks, playing: Vec::new(), listener: ([0.0; 3], [1.0, 0.0, 0.0]), discarded_seen: 0, last_beat: std::time::Instant::now(), stalled_reported: false })
+        Ok(Self { manager, tracks, playing: Vec::new(), listener: ([0.0; 3], [1.0, 0.0, 0.0]), distance: None, discarded_seen: 0, last_beat: std::time::Instant::now(), stalled_reported: false })
     }
 }
 
 impl KiraAudio {
     /// Starts `sound` on `bus`, kept for the bus cuts and, with a `tag`, for [`AudioBackend::stop_tag`].
     fn start(&mut self, sound: &Sound, bus: Bus, at: Option<[f32; 3]>, tag: Option<u32>) {
+        self.start_with(sound, bus, at, tag, false);
+    }
+
+    fn start_with(&mut self, sound: &Sound, bus: Bus, at: Option<[f32; 3]>, tag: Option<u32>, looped: bool) {
         let frames: Arc<[Frame]> = sound.frames.iter().map(|f| Frame::new(f[0], f[1])).collect();
         let mut settings = StaticSoundSettings::new();
         if let Some(p) = at {
             // Pan by the listener's right vector and fade with distance.
-            let (lp, r) = self.listener;
-            let d = [p[0] - lp[0], p[1] - lp[1], p[2] - lp[2]];
-            let dist = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-            let far = (dist / FALLOFF).min(1.0);
-            let side = if dist > 1e-3 { (d[0] * r[0] + d[1] * r[1] + d[2] * r[2]) / dist } else { 0.0 };
-            settings = settings.panning(Panning((side * far).clamp(-1.0, 1.0))).volume(Decibels(-20.0 * far));
+            let (gain, pan) = place(self.distance.as_ref(), self.listener, p);
+            settings = settings.panning(Panning(pan)).volume(db(gain));
+        }
+        if looped {
+            settings = settings.loop_region(..).volume(Decibels::SILENCE);
         }
         let data = StaticSoundData { sample_rate: sound.sample_rate, frames, settings, slice: None };
         self.playing.retain(|(_, _, h)| h.state() != PlaybackState::Stopped);
@@ -264,6 +315,24 @@ impl AudioBackend for KiraAudio {
 
     fn set_listener(&mut self, pos: [f32; 3], right: [f32; 3]) {
         self.listener = (pos, right);
+    }
+
+    fn set_distance_model(&mut self, model: Option<DistanceModel>) {
+        self.distance = model;
+    }
+
+    fn play_loop(&mut self, tag: u32, sound: &Sound, bus: Bus) {
+        self.start_with(sound, bus, None, Some(tag), true);
+    }
+
+    fn mix_tag(&mut self, tag: u32, gain: f32, pan: f32) {
+        let tween = Tween { duration: std::time::Duration::from_millis(50), ..Tween::default() };
+        for (_, t, h) in &mut self.playing {
+            if *t == Some(tag) {
+                h.set_volume(db(gain), tween);
+                h.set_panning(Panning(pan.clamp(-1.0, 1.0)), tween);
+            }
+        }
     }
 
     /// cpal's error callback pushes into a 64-slot ring that kira's own thread forwards into
@@ -367,5 +436,25 @@ impl kira::sound::Sound for StreamSound {
 
     fn finished(&self) -> bool {
         self.stream.is_cancelled() || (self.stream.is_drained() && self.at >= self.len && self.frac >= 1.0)
+    }
+}
+
+#[cfg(test)]
+mod distance_tests {
+    use super::*;
+
+    #[test]
+    fn the_audio_odf_model_fades_by_inverse_distance_between_its_limits() {
+        let m = DistanceModel { min: 50.0, max: 3000.0, rolloff: 0.15 };
+        assert_eq!(m.gain(0.0), 1.0);
+        assert_eq!(m.gain(50.0), 1.0);
+        assert!((m.gain(1000.0) - 50.0 / (50.0 + 0.15 * 950.0)).abs() < 1e-6);
+        // No further fade beyond the maximum distance.
+        assert_eq!(m.gain(9000.0), m.gain(3000.0));
+        // Without a model, STA64's own fade: 20 dB down at the fall-off distance.
+        let listener = ([0.0; 3], [1.0, 0.0, 0.0]);
+        let (gain, pan) = place(None, listener, [FALLOFF, 0.0, 0.0]);
+        assert!((gain - 0.1).abs() < 1e-6 && (pan - 1.0).abs() < 1e-6, "{gain} {pan}");
+        assert!((place(Some(&m), listener, [1000.0, 0.0, 0.0]).0 - m.gain(1000.0)).abs() < 1e-6);
     }
 }

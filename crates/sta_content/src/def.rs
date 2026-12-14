@@ -630,7 +630,39 @@ pub struct SoundRefs {
     /// The unit voice event of each topic.
     pub voice: VoiceEvents,
     pub explode: Option<String>,
+    /// `ambientSound`: a looping sound the object carries (every engine).
     pub ambient: Option<String>,
+    /// `ambientMinimumFactor` and `ambientMaximumFactor`: the ambient sound's minimum and maximum
+    /// distance are `audio.odf`'s `minimumDistance3D` and `maximumDistance3D` times these. `None`:
+    /// the engine default 1.0; Armada I reads neither (read from the executables, static).
+    pub ambient_factors: [Option<Fixed>; 2],
+    /// `constructionVoice` (Fleet Operations hooks only; absent: 0): which fixed advisor lines the
+    /// start and end of this item's construction say (the client maps the value).
+    pub construction_voice: Option<i64>,
+}
+
+/// What a weapon and its ordnance play and say. Client only: not digested.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WeaponSounds {
+    /// The ordnance's `hitSound`: the special ordnance classes play it at what they hit (every
+    /// engine; the plain ordnance hit does not; read from the executables, static).
+    pub hit: Option<String>,
+    /// `offSound`: played at the owner when the weapon stops (a cloak's disengage).
+    pub off: Option<String>,
+    /// `eventFire`: the captain line a separating weapon says when it separates (Armada II family).
+    pub event_fire: Option<String>,
+    /// `speakOnAttack` (Armada II family; default on, never on a self-destruct): off silences the
+    /// special-weapon order.
+    pub speak_on_attack: bool,
+    /// `attackSpeech` (Armada II family; default: not `beneficial`): a special-weapon order says the
+    /// attack line when set, the acknowledge line when not.
+    pub attack_speech: bool,
+}
+
+impl Default for WeaponSounds {
+    fn default() -> Self {
+        Self { hit: None, off: None, event_fire: None, speak_on_attack: true, attack_speech: true }
+    }
 }
 
 /// Effect names a unit uses; the client resolves them (RND-09..11).
@@ -1737,6 +1769,8 @@ pub struct WeaponDef {
     /// The weapon and ordnance base keys both stock games read (CON-54).
     /// Typed only: the sim rules that apply them are SIM-73.
     pub base: WeaponBaseDef,
+    /// Sounds and order voice keys. Client only: not digested.
+    pub sounds: WeaponSounds,
     pub raw: Arc<sta_odf::Odf>,
 }
 
@@ -2297,6 +2331,7 @@ impl WeaponDef {
             colonize: None,
             colonize_beam: None,
             base: WeaponBaseDef::default(),
+            sounds: WeaponSounds::default(),
             raw: Arc::new(raw),
         }
     }

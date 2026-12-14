@@ -14,6 +14,7 @@
 //! | `shot_speed` | ordnance `shotSpeed`, projectiles only |
 //! | `duration` | ordnance `lifespan` seconds, beams and mining beams (class `minebm`) only; `STA64_duration` seconds on the weapon ODF overrides it (point defence has no lifespan) |
 //! | `fire_sound`, `fx` | `fireSound`; ordnance `shotGeometry` (else `sprite`) |
+//! | `sounds` (client only) | ordnance `hitSound`; `offSound`; not Armada I: `eventFire`, `speakOnAttack` (default on, off for `selfdestruct`), `attackSpeech` (default not `beneficial`) |
 //! | specials | `effectTimer`, `energyDrainRate`, `specialEnergyCost`, `disableWeapons` (default on), `decloakOnHit` |
 //! | shot timing | `initialShotDelayModifier` (signed; absent stays `None`), `ignoreShotDelayEffects`; `ordnance_defence` is the weapon's own class `ordnancedefenseweapon` |
 //! | `resource` (class `resourceweapon`) | `addDilithium`, `addLatinum`, `addMetal`, `addBiomatter`, `addCrew` (signed), `oneTimeMode`, `alwaysActivePlayer`, `alwaysActiveAI` |
@@ -480,6 +481,16 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     }
     d.activate_on_team_change = r.flag("activateOnTeamChange").unwrap_or(false);
     d.base = weapon_base(&mut r);
+    // Client-only sound keys. `offSound` every engine. `speakOnAttack` (root on) and `attackSpeech` (root: not
+    // `beneficial`) choose the special-weapon order's voice, and a self-destruct is never voiced on its order;
+    // `eventFire` names a separating weapon's line. Armada I reads none of these three (read from the
+    // executables, static).
+    d.sounds.off = r.text("offSound");
+    if !a1 {
+        d.sounds.speak_on_attack = own != "selfdestruct" && r.flag("speakOnAttack").unwrap_or(true);
+        d.sounds.attack_speech = r.flag("attackSpeech").unwrap_or(d.base.beneficial != Some(true));
+        d.sounds.event_fire = r.text("eventFire");
+    }
     if a1 {
         // Armada II family keys with no string in Armada I (read from the executable, static).
         d.base.warp_enable = None;
@@ -524,6 +535,8 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
 
     if let Some(ord) = ordnance {
         let mut o = Reader { odf: ord, file: &file, warnings };
+        // The ordnance's `hitSound` (every engine; the special ordnance classes play it).
+        d.sounds.hit = o.text("hitSound");
         let impact = |reader: &mut Reader, key| reader.text(key).map(|name| stem(&name))
             .filter(|name| !name.is_empty() && name != "null");
         if fo_hook {
@@ -1074,6 +1087,38 @@ mod tests {
         let mut warnings = Vec::new();
         let def = weapon_def("w", &w, Some(&o), &mut warnings).0;
         (def, warnings)
+    }
+
+    fn sounds_in(profile: crate::Profile, weapon: &str, ordnance: &str) -> crate::def::WeaponSounds {
+        let w = sta_odf::resolve("w", &mut |_| Some(weapon.to_owned())).unwrap();
+        let o = sta_odf::resolve("o", &mut |_| Some(ordnance.to_owned())).unwrap();
+        weapon_def_for_profile("w", &w, Some(&o), profile, false, &mut Vec::new()).0.sounds
+    }
+
+    #[test]
+    fn the_sound_keys_are_read_from_the_weapon_and_its_ordnance() {
+        let gun = "classLabel = \"launcher\"\nordName = \"o\"\noffSound = \"off.wav\"\neventFire = \"Fire\"\n";
+        let ord = "classLabel = \"myotron\"\nhitSound = \"hit.wav\"\n";
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let s = sounds_in(profile, gun, ord);
+            assert_eq!((s.hit.as_deref(), s.off.as_deref(), s.event_fire.as_deref()), (Some("hit.wav"), Some("off.wav"), Some("Fire")), "{profile:?}");
+        }
+        // Armada I reads the hit and off sounds but not `eventFire`.
+        let s = sounds_in(crate::Profile::Sta1Classic, gun, ord);
+        assert_eq!((s.hit.as_deref(), s.off.as_deref(), s.event_fire.as_deref()), (Some("hit.wav"), Some("off.wav"), None));
+    }
+
+    #[test]
+    fn the_special_order_voice_keys_default_by_beneficial_and_self_destruct() {
+        let ord = "classLabel = \"myotron\"\n";
+        let a2 = crate::Profile::Sta2Classic;
+        let read = |s: crate::def::WeaponSounds| (s.speak_on_attack, s.attack_speech);
+        assert_eq!(read(sounds_in(a2, "classLabel = \"launcher\"\nordName = \"o\"\n", ord)), (true, true));
+        assert_eq!(read(sounds_in(a2, "classLabel = \"launcher\"\nordName = \"o\"\nbeneficial = 1\n", ord)), (true, false));
+        assert_eq!(read(sounds_in(a2, "classLabel = \"launcher\"\nordName = \"o\"\nbeneficial = 1\nattackSpeech = 1\nspeakOnAttack = 0\n", ord)), (false, true));
+        assert_eq!(read(sounds_in(a2, "classLabel = \"selfdestruct\"\nspeakOnAttack = 1\n", ord)), (false, true));
+        // Armada I reads neither: the defaults stand whatever the file says.
+        assert_eq!(read(sounds_in(crate::Profile::Sta1Classic, "classLabel = \"launcher\"\nordName = \"o\"\nspeakOnAttack = 0\nattackSpeech = 0\n", ord)), (true, true));
     }
 
     #[test]

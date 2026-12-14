@@ -110,6 +110,7 @@ pub struct Resilient {
     streams: Vec<(PcmStream, Bus)>,
     volumes: [Option<f32>; 5],
     listener: Option<([f32; 3], [f32; 3])>,
+    distance: Option<super::mixer::DistanceModel>,
     music: Option<(Sound, f64)>,
     faults: Vec<StreamFault>,
     /// Lines this wrapper has logged (tests count them).
@@ -151,6 +152,7 @@ impl Resilient {
             streams: Vec::new(),
             volumes: [None; 5],
             listener: None,
+            distance: None,
             music: None,
             faults: Vec::new(),
             lines_logged,
@@ -193,6 +195,7 @@ impl Resilient {
                 self.inner.set_bus_volume(b, v);
             }
         }
+        self.inner.set_distance_model(self.distance);
         if let Some((p, r)) = self.listener {
             self.inner.set_listener(p, r);
         }
@@ -359,6 +362,19 @@ impl AudioBackend for Resilient {
             self.music_restored = false;
         }
         self.inner.stop_bus(bus);
+    }
+
+    fn set_distance_model(&mut self, model: Option<super::mixer::DistanceModel>) {
+        self.distance = model;
+        self.inner.set_distance_model(model);
+    }
+
+    fn play_loop(&mut self, tag: u32, sound: &Sound, bus: Bus) {
+        self.inner.play_loop(tag, sound, bus);
+    }
+
+    fn mix_tag(&mut self, tag: u32, gain: f32, pan: f32) {
+        self.inner.mix_tag(tag, gain, pan);
     }
 
     fn set_listener(&mut self, pos: [f32; 3], right: [f32; 3]) {

@@ -6,7 +6,7 @@ kind = "event"
 purpose = "Event for a long-distance move order"
 
 [support]
-status = "parsed"
-note = "Fleet Operations combat variant; enemies around a unit are not tracked yet, so it is never chosen."
+status = "partial"
+note = "Fleet Operations combat variant, chosen from the enemies and powers the player sees within the unit's sensor or weapon range; the original's two-second reassessment and full target test are not modelled."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
