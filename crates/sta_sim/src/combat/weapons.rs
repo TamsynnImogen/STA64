@@ -353,10 +353,27 @@ fn cannon_cycle_uses_indexed_reloads_and_resets_after_ready_idle_time() {
 
 pub(crate) type CannonProgressRec = Vec<((EntityId, u8), CannonProgress)>;
 
+/// The numbered `shotDelay#` cycle of a Fleet Operations cannon. The Evolution and Roots hooks replace
+/// the engine's shot-delay getter with the cycle; the 3.x hook keeps the stock getter, so its cannons fire
+/// at the first numbered delay (read from the hooks, static). Native keeps the cycle.
 fn fleet_ops_cycle<'a>(db: &ContentDb, weapon: &'a sta_content::WeaponDef) -> Option<&'a sta_content::def::CannonCycleDef> {
+    use sta_content::Profile;
     weapon.cannon_cycle.as_ref().filter(|cycle| {
-        db.profile() == sta_content::Profile::FleetOps4 && cycle.repeat_at < cycle.delays.len()
+        matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4 | Profile::Native) && cycle.repeat_at < cycle.delays.len()
     })
+}
+
+#[cfg(test)]
+#[test]
+fn cannon_cycle_runs_where_the_hook_replaces_the_shot_delay() {
+    use sta_content::Profile;
+    let mut gun = sta_content::WeaponDef::new("gun", "cannonimp", WeaponKind::Projectile);
+    gun.cannon_cycle = Some(sta_content::def::CannonCycleDef { delays: vec![3, 6], repeat_at: 0, ready_idle_reset: 0 });
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let db = ContentDb::builder().profile(profile).weapon(gun.clone()).build().unwrap();
+        let weapon = db.weapons().next().unwrap();
+        assert_eq!(fleet_ops_cycle(&db, weapon).is_some(), matches!(profile, Profile::FleetOps4 | Profile::Fo4 | Profile::Native), "{profile:?}");
+    }
 }
 
 /// [`Weapons::hit_locations_rec`]: `(shot id, location)` and `(beam index, location)` rows.
@@ -1556,7 +1573,7 @@ impl Weapons {
                     } else {
                         (interference > Fixed::ZERO && t.stats.max_speed > Fixed::ZERO).then_some(Fixed::ONE)
                     };
-                    if chance.is_some_and(|chance| draw(rng) > chance - interference) {
+                    if super::hit_roll::misses(db, w, chance, interference, || draw(rng)) {
                         // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
                         continue;
                     }

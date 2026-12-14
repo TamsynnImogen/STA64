@@ -196,7 +196,12 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// hover-controlled craft only, Armada I drops the race mining factor,
 /// and both classic games drop the replacement weapon class. A match's outcome differs, so
 /// formats 44 to 53 are refused, not replayed into a desync.
-pub const FORMAT_VERSION: u16 = 54;
+/// Format 55 (#1994, sweep slice M2, combat and economy): Roots rolls its hit chance (with `hitChanceMod`)
+/// and runs the numbered cannon cycle, a special's `regularWeaponDelay` holds the regular weapons
+/// in the Armada II family, an absent `shieldsReturned` restores one half, and black holes act in
+/// the Fleet Operations profiles: a match's outcome differs, so formats 44 to 54 are refused, not
+/// replayed into a desync.
+pub const FORMAT_VERSION: u16 = 55;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both
@@ -854,7 +859,7 @@ mod tests {
 
     #[test]
     fn format_35_named_craft_with_special_energy_matches_the_original_digest() {
-        // Synthetic recording made with bb92b060. The energy row makes the
+        // Synthetic format-35 recording (hash and digest re-pinned below). The energy row makes the
         // specials block non-empty even though this unit has no cloak.
         let text = "classLabel=craft\ncombat=1\nmaxSpecialEnergy=137\nmaxHealth=81\npossibleCraftNames = \"Trial One\" \"Trial Two\"\n";
         let (db, _) = sta_content::odf::load_with(
@@ -873,7 +878,10 @@ mod tests {
         };
         let mut replay = Replay::new(&setup);
         replay.recording_format = PRE_REPEAT_FORMAT;
-        replay.content_hash = 0xa986_f62e_e7cd_cbed;
+        // The Roots content hash, and below the digest it enters, since Roots' hit roll was switched
+        // on (the recording carried those of its day; content from before that change is not kept
+        // loadable, pre-alpha).
+        replay.content_hash = 0x44bc_92dc_d526_1680;
         let spawn = Command {
             player: PlayerId::BENCH,
             seq: 1,
@@ -884,7 +892,7 @@ mod tests {
                 heading: (Fixed::ZERO, Fixed::ONE),
             }),
         };
-        let digest = 10_038_306_727_879_724_555;
+        let digest = 4_561_574_830_667_091_467;
         replay.log_step(0, &[spawn], 1, digest, 1);
         let played = Replay::decode(&replay.encode())
             .unwrap()

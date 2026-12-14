@@ -57,7 +57,7 @@ impl BlackHoleDrift {
         if rows.is_empty() {
             return Some(Self::default());
         }
-        let db = db.filter(|db| matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic))?;
+        let db = db.filter(|db| runs_black_holes(db.profile()))?;
         if rows.iter().any(|(id, velocity)| {
             *velocity == Vec3::ZERO || units.get(*id).is_none_or(|unit| {
                 let mut speed = unit.stats.max_speed;
@@ -148,9 +148,15 @@ impl GravityWells {
     }
 }
 
+/// The games whose engines run black holes: Armada I and every Armada II engine (read from the
+/// executables, static). Native has none.
+fn runs_black_holes(profile: Profile) -> bool {
+    profile == Profile::Sta1Classic || profile.is_armada2()
+}
+
 impl Sim {
     pub(crate) fn step_black_holes(&mut self) -> Vec<PlayerId> {
-        let Some(db) = self.content.clone().filter(|db| matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic)) else {
+        let Some(db) = self.content.clone().filter(|db| runs_black_holes(db.profile())) else {
             return Vec::new();
         };
         let wells: Vec<_> = self.black_holes(&db).map(|(_, at, hole)| (at, hole)).collect();
@@ -278,7 +284,7 @@ impl Sim {
 
     /// Route around the wider safety margin around the event horizon.
     pub(crate) fn black_hole_navigation(&self) -> impl Iterator<Item = crate::avoid::Obstacle> + '_ {
-        self.content.as_deref().filter(|db| matches!(db.profile(), Profile::Sta1Classic | Profile::Sta2Classic))
+        self.content.as_deref().filter(|db| runs_black_holes(db.profile()))
             .into_iter().flat_map(|db| {
                 let safety = if db.profile() == Profile::Sta1Classic {
                     db.rules().a1_black_hole_pathing().safety

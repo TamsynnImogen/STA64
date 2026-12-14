@@ -2256,6 +2256,13 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             }
         }
     }
+    if era == ContentEra::Current && features.weapon_hit_roll && w.base.hit_chance_mode != 0 {
+        c.int("hit_chance_mode", i128::from(w.base.hit_chance_mode));
+    }
+    // `regularWeaponDelay` holds the regular weapons after a special (`sta_sim::specials::a2`; not Armada I).
+    if era == ContentEra::Current && db.profile != Profile::Sta1Classic && w.base.regular_weapon_delay.is_some_and(|d| d > Fixed::ZERO) {
+        c.opt_fixed("regular_weapon_delay", w.base.regular_weapon_delay);
+    }
     if features.weapon_hit_roll {
         let t = &w.base.to_hit;
         if let Some(l) = &w.base.hit_chance {

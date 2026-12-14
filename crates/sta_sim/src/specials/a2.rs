@@ -1093,6 +1093,34 @@ impl Sim {
                 Err(i) => self.specials.a2.cooling.insert(i, row),
             }
         }
+        self.hold_regular_weapons(db, caster, def, w);
+    }
+
+    /// `regularWeaponDelay`: when a special fires, the reload of every weapon of the craft that is not
+    /// itself `special` grows by the special's value, whether a player or the computer fired it (Armada
+    /// II family, read from the executable, static). Armada I's call is not settled and stays off.
+    /// Point defence keeps its own cycle here.
+    fn hold_regular_weapons(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef) {
+        if db.profile() == sta_content::Profile::Sta1Classic {
+            return;
+        }
+        let hold = w.base.regular_weapon_delay.map_or(0, crate::combat::boarding::ticks);
+        if hold == 0 {
+            return;
+        }
+        let regular: Vec<usize> = def.hardpoints.iter().enumerate()
+            .filter(|(_, hp)| db.weapon(hp.weapon.key).is_some_and(|weapon| {
+                weapon.base.special != Some(true) && weapon.kind != sta_content::WeaponKind::PointDefence
+            }))
+            .map(|(index, _)| index)
+            .collect();
+        if regular.is_empty() {
+            return;
+        }
+        self.weapons.init_mounts(self.clock, db, caster.id, def, &mut self.rng);
+        for index in regular {
+            self.weapons.delay_mount(self.clock, caster.id, def.hardpoints.len(), index, hold);
+        }
     }
 
     pub(crate) fn step_a2_specials(&mut self, db: &ContentDb) -> Vec<PlayerId> {

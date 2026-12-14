@@ -534,6 +534,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     // Every game reads `toggle` into the weapon class (read from the executables, static).
     d.toggle = ToggleClass::of(&own).resolve(r.flag("toggle"));
     d.base = weapon_base(&mut r);
+    // `hitChanceMod`: Roots' weapon constructor reads it (absent 0) in place of a stock key, and its
+    // rewritten hit roll uses it; no other game has the key (read from the executables, static).
+    if profile == crate::Profile::Fo4 {
+        d.base.hit_chance_mode = r.num("hitChanceMod").filter(|v| v.is_finite()).map_or(0, |v| v.clamp(i32::MIN as f64, i32::MAX as f64) as i32);
+    }
     // Client-only sound keys. `offSound` every engine. `speakOnAttack` (root on) and `attackSpeech` (root: not
     // `beneficial`) choose the special-weapon order's voice, and a self-destruct is never voiced on its order;
     // `eventFire` names a separating weapon's line. Armada I reads none of these three (read from the
@@ -1071,13 +1076,19 @@ fn a1_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
             }
             A1SpecialKind::EngineOverload | A1SpecialKind::ShieldDisruptor => s.duration_ticks = ticks(&mut o, "specialValue"),
             A1SpecialKind::Gemini => s.duration_ticks = ticks(&mut o, "effectTimer"),
-            A1SpecialKind::EngineeringTeam => s.shields_returned = o.fixed("shieldsReturned"),
+            A1SpecialKind::EngineeringTeam => {
+                s.shields_returned = o.num("shieldsReturned").map_or(Fixed::from_f64(SHIELDS_RETURNED_DEFAULT), Fixed::from_f64);
+            }
             A1SpecialKind::Stasis => { s.duration_ticks = ticks(&mut o, "lifeSpan"); s.radius = o.fixed("Radius"); }
             A1SpecialKind::Reflector | A1SpecialKind::DetectCloak | A1SpecialKind::PointDefense => {}
         }
     }
     Some(s)
 }
+
+/// `shieldsReturned` when the repair team's ordnance does not set it: every game's class
+/// constructor stores one half (read from the executables, static).
+const SHIELDS_RETURNED_DEFAULT: f64 = 0.5;
 
 #[cfg(test)]
 mod tests {
@@ -1345,6 +1356,16 @@ mod tests {
             for class in ["cloakingdevice", "phasecloakdevice", "detectcloak", "rangedobjectaffector", "reflectweapon", "regeneration", "speed_boost", "toggleweapon", "hologen_weapon"] {
                 assert!(read(profile, &format!("classLabel = \"{class}\"\ntoggle = 0\n")), "{profile:?} {class}: forced on");
             }
+        }
+    }
+
+    #[test]
+    fn hit_chance_mode_is_read_only_by_roots() {
+        use crate::Profile::*;
+        let gun = sta_odf::resolve("gun", &mut |_| Some("[WeaponClass]\nclassLabel = \"phaser\"\nhitChanceMod = 2\n".to_owned())).unwrap();
+        for profile in crate::Profile::ALL {
+            let mode = weapon_def_for_profile("gun", &gun, None, profile, false, &mut Vec::new()).0.base.hit_chance_mode;
+            assert_eq!(mode, if profile == Fo4 { 2 } else { 0 }, "{profile:?}");
         }
     }
 

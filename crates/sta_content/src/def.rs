@@ -2093,6 +2093,10 @@ pub struct WeaponBaseDef {
     pub ignore_valid_as_target: Option<bool>,
     /// `regularWeaponDelay`, seconds.
     pub regular_weapon_delay: Option<Fixed>,
+    /// Roots `hitChanceMod`: how the hit roll treats this weapon (0 when absent; read only in the
+    /// Roots profile). 1 or 2: a target that cannot move is rolled as a stopped one instead of always
+    /// hit; 2 and above: the sensor scrambler does not lower the chance.
+    pub hit_chance_mode: i32,
     /// Ordnance `ignoreShield`.
     pub ignore_shield: Option<bool>,
     /// Ordnance `forceInvalidateTarget` (Armada II).

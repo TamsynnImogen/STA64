@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Distance within which units with dead engines are pulled in"
 
 [support]
-status = "partial"
-note = "Black hole object, read by the same constructor in every game, with a nonzero default. STA64 reads it only in the Armada I and stock Armada II profiles; the Fleet Operations profiles ignore it."
+status = "yes"
+note = "Black hole object, read by the same constructor in every game, with a nonzero default. STA64 reads it in all five game profiles."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
