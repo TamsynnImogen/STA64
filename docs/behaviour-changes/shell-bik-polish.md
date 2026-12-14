@@ -1,4 +1,4 @@
-# PR #0: Shell Bink hover polish (no black flash + feathered Armada I inset edges)
+# PR #1932: Shell Bink hover polish (no black flash + feathered Armada I inset edges)
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
