@@ -188,9 +188,15 @@ pub struct BandAsset {
 #[derive(Resource, Default)]
 pub struct ShieldsDownModels(pub HashMap<String, ShieldsDownAssets>);
 
-/// The assets an effect draws: its craft's own model when loaded, else the default.
-pub fn assets_for<'a>(default: &'a ShieldsDownAssets, models: Option<&'a ShieldsDownModels>, model: Option<&str>) -> &'a ShieldsDownAssets {
-    models.and_then(|m| m.0.get(model?)).unwrap_or(default)
+/// The assets an effect draws: its craft's own model when loaded, else the default when that loaded; `None` when
+/// neither did. A mount may lack the default model and still hold the crafts' own models (Fleet Operations 4).
+pub fn assets_for<'a>(default: Option<&'a ShieldsDownAssets>, models: Option<&'a ShieldsDownModels>, model: Option<&str>) -> Option<&'a ShieldsDownAssets> {
+    models.and_then(|m| m.0.get(model?)).or(default)
+}
+
+/// Whether any shields-down model loaded: the default or a craft's own.
+pub fn has_assets(default: Option<Res<ShieldsDownAssets>>, models: Option<Res<ShieldsDownModels>>) -> bool {
+    default.is_some() || models.is_some()
 }
 
 /// One craft's shields-down effect. Tests key on the unit.
@@ -304,8 +310,7 @@ pub(super) fn place(
         if *vis != want {
             *vis = want;
         }
-        let Some(default) = assets.as_deref() else { continue };
-        let r_db = assets_for(default, models.as_deref(), s.model.as_deref()).r_db;
+        let Some(r_db) = assets_for(assets.as_deref(), models.as_deref(), s.model.as_deref()).map(|a| a.r_db) else { continue };
         let (centre, rot, axes) = body.shield_frame();
         // Roots scales the shield drawing by the craft's `shieldScale`; the shields-down model is taken to share that
         // draw (INTERIM: the scale is read for the shield-hit draw, static; its use for this model is not traced).
@@ -318,12 +323,17 @@ pub(super) fn place(
 /// Give each effect its bands.
 pub(super) fn attach_visuals(
     mut cmds: Commands,
-    assets: Res<ShieldsDownAssets>,
+    assets: Option<Res<ShieldsDownAssets>>,
     models: Option<Res<ShieldsDownModels>>,
     q: Query<(Entity, &ShieldsDown), Without<BandsAttached>>,
 ) {
     for (e, s) in &q {
-        for (i, b) in assets_for(&assets, models.as_deref(), s.model.as_deref()).bands.iter().enumerate() {
+        // Nothing loaded for this craft: no bands, and nothing to attach later (the load runs once per mount).
+        let Some(assets) = assets_for(assets.as_deref(), models.as_deref(), s.model.as_deref()) else {
+            cmds.entity(e).insert(BandsAttached);
+            continue;
+        };
+        for (i, b) in assets.bands.iter().enumerate() {
             cmds.spawn((BandPart(i), Mesh3d(b.mesh.clone()), MeshMaterial3d(b.material.clone()), Transform::IDENTITY, bevy::camera::visibility::NoFrustumCulling, ChildOf(e)));
         }
         cmds.entity(e).insert(BandsAttached);
@@ -334,7 +344,7 @@ pub(super) fn attach_visuals(
 pub(super) fn animate(
     clock: Res<AnimClock>,
     tables: Option<Res<SpriteTables>>,
-    assets: Res<ShieldsDownAssets>,
+    assets: Option<Res<ShieldsDownAssets>>,
     models: Option<Res<ShieldsDownModels>>,
     effects: Query<&ShieldsDown>,
     mut parts: Query<(&BandPart, &ChildOf, &mut Transform)>,
@@ -343,13 +353,13 @@ pub(super) fn animate(
     let t = clock.now() as f32;
     for (p, parent, mut tf) in &mut parts {
         let model = effects.get(parent.parent()).ok().and_then(|s| s.model.as_deref());
-        if let Some(b) = assets_for(&assets, models.as_deref(), model).bands.get(p.0) {
+        if let Some(b) = assets_for(assets.as_deref(), models.as_deref(), model).and_then(|a| a.bands.get(p.0)) {
             *tf = band_transform(&b.parent, &b.local, b.keys.as_ref(), t);
         }
     }
     let Some(tables) = tables else { return };
     let own = models.iter().flat_map(|m| m.0.values());
-    for b in std::iter::once(assets.as_ref()).chain(own).flat_map(|a| &a.bands) {
+    for b in assets.as_deref().into_iter().chain(own).flat_map(|a| &a.bands) {
         let rect = flipbook_rect(&tables.0, b.flipbook.as_ref().map(|(a, o)| (a.as_str(), *o)), t);
         if mats.get(&b.material).is_some_and(|m| m.params.rect != rect)
             && let Some(mut m) = mats.get_mut(&b.material)
@@ -411,17 +421,17 @@ pub(super) fn load_assets(
         cmds.insert_resource(ShieldsDownModels(own));
     }
     let Some((_, model)) = super::mining_beam::load_named_model(&vfs.0, MODEL, "shields-down model") else {
-        warn!("stock shields down: the model {MODEL} is not in the mounted files; nothing is drawn");
+        warn!("stock shields down: the model {MODEL} is not in the mounted files; only crafts with their own model draw one");
         return;
     };
     let Some(geo) = band_geometry(&model) else {
-        warn!("stock shields down: the model {MODEL} has no geometry; nothing is drawn");
+        warn!("stock shields down: the model {MODEL} has no geometry; only crafts with their own model draw one");
         return;
     };
     let mut tex = |name: &str| loader.loader().colour(name, false);
     match build_assets(geo, &mut tex, &mut meshes, &mut mats) {
         Some(a) => cmds.insert_resource(a),
-        None => warn!("stock shields down: a texture of {MODEL} is not in the mounted files; nothing is drawn"),
+        None => warn!("stock shields down: a texture of {MODEL} is not in the mounted files; only crafts with their own model draw one"),
     }
 }
 
@@ -446,8 +456,8 @@ impl Plugin for StockShieldsDownPlugin {
                         .run_if(resource_exists::<Assets<Mesh>>)
                         .run_if(resource_exists::<Assets<Image>>)
                         .run_if(resource_exists::<Assets<StockShotMaterial>>),
-                    attach_visuals.run_if(resource_exists::<ShieldsDownAssets>),
-                    animate.run_if(resource_exists::<ShieldsDownAssets>).run_if(resource_exists::<Assets<StockShotMaterial>>),
+                    attach_visuals.run_if(has_assets),
+                    animate.run_if(has_assets).run_if(resource_exists::<Assets<StockShotMaterial>>),
                 )
                     .chain(),
             )
