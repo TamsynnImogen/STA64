@@ -1,0 +1,113 @@
+---
+title: Flight control and craft separation
+description: Physics files and how craft separate.
+status: works
+sources:
+  - crates/sta_sim/src/kinematics/attitude.rs
+  - crates/sta_sim/src/context.rs
+  - crates/sta_sim/src/kinematics/borg.rs
+  - crates/sta_sim/src/kinematics.rs
+  - crates/sta_sim/src/avoid.rs
+adr:
+  - "0004 D1"
+  - "0004 D11"
+---
+
+import StatusBadge from '../../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+Part of [ODF files](../). The key table is on that page.
+
+## Craft separation
+
+In Armada II and the Fleet Operations profiles, craft separate by default.
+Set `avoidMe = 0` on either craft to let the two pass through each other
+without a separation push. The craft still has to avoid solid obstacles.
+Armada I and Native keep their existing separation rules.
+
+## Flight control of a physics file
+
+Under the Armada II and Fleet Operations profiles a craft's `physicsFile`
+counts only when it sets a positive `combatSpeed`. Without one the craft never
+moves, whatever its `impulseSpeed`, as in the original engine.
+
+The physics file's `physics` key picks the flight control by the start of its
+value, in any case: `smooth`, `borg` or `hover`. An absent or unknown value
+means hover, not smooth.
+
+```ini title="mymod_rotor_phys.odf"
+physics = "borg"
+combatSpeed = 55
+impulseSpeed = 70
+braccelControlStiffness = 2
+frontBackInertia = 4
+tooSlowToTurn = 6
+maxRotationSpeed = 0.6
+rotationAcceleration = 3
+rotationStiffness = 1.5
+combatPhysicsFile = "mymod_rotor_fight.odf"
+```
+
+A Borg craft reads `braccelControlStiffness`, `frontBackInertia` and
+`tooSlowToTurn` from the physics file, and a second set of them from its
+`combatPhysicsFile` where that file sets them (other keys come from the
+physics file). The spin keys, `maxRotationSpeed`, `rotationAcceleration` and
+`rotationStiffness`, come from the combat file first in every mode. Set every
+key: the original leaves an absent one undefined, and STA64 then warns and uses
+a fixed value of its own.
+
+A Borg craft steers by velocity: it flies straight at its point at
+`impulseSpeed`, in any direction, and turns only so that the side of it
+nearest the travel direction leads. `braccelControlStiffness` sets how fast its
+speed follows; `frontBackInertia` limits its thrust when it is pushed hard.
+Near its point (within `tooCloseToTurn`) it holds onto it and keeps its facing
+while slower than `tooSlowToTurn`. It may enter warp once its facing is close
+to the one it wants, at any speed.
+
+STA64 does not have the hover control yet: hover craft fly the smooth model and
+STA64 warns at load. The Armada I and native profiles do not read `physics`.
+
+A smooth craft slows into its last point from `forwardControlDistance` out:
+inside that distance (a decimal number of world units; zero turns it off) the
+remaining distance counts as its square over the setting, so the approach eases
+in. Under the Fleet Operations profiles `backwardAccel` multiplies the forward
+acceleration whenever the craft asks for no speed: the whole run to a point at
+rest, speeding up as well as braking, turning to face a target, and stopping.
+Following a moving point keeps the forward acceleration. `backwardAccel = 0`
+means no acceleration then: such a craft neither starts a short move nor
+stops. Stock Armada II reads the key and never uses it; Armada I does not read
+either key.
+
+```ini
+// mymod_cruiser_phys.odf
+forwardAccel = 0.4
+backwardAccel = 5
+forwardControlDistance = 60.5
+```
+
+A smooth craft pitches and banks. While it steers toward a point, its nose
+turns up or down toward the point's height and the craft flies along its
+nose, so the pitch is what changes its height. `pitchOmega` sets the pitch
+rate limit (half of `combatSpeed` times the value, in radians per second) and
+`pitchAlpha` the pitch acceleration as a share of that limit per second; above
+impulse speed `pitchOmegaFractionAtRest` and `pitchAlphaFractionAtRest` scale
+them as the turn fractions scale the turn. With nothing to steer to, a craft
+whose `pitchDefaultSpeed` is above zero returns its nose to `pitchDefault`
+(degrees, nose up positive) at a quarter of that value times the limits; at
+zero or below it keeps the pitch it has. `rollCoupling` banks the craft into
+its turns: the bank in radians is the value over 20 times the turn rate in
+radians per second, fading to none at 45 degrees of pitch. The bank moves
+nothing. Set every pitch key: a file without `pitchOmega` gets no pitch servo
+in STA64, and its craft change height on a straight line to their point
+instead (the original leaves the value undefined). Borg craft and Armada I do
+not read these keys.
+
+```ini
+// mymod_cruiser_phys.odf
+pitchOmega = 0.5
+pitchAlpha = 1
+pitchDefault = 0
+pitchDefaultSpeed = 1
+rollCoupling = 2
+```

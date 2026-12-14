@@ -1,0 +1,227 @@
+---
+title: Weapons, shields and hits
+description: Turrets, shields, explosions, hit placement and firing rules.
+status: works
+sources:
+  - crates/sta_content/src/target_hardpoints.rs
+  - crates/sta_sim/src/combat/casualty.rs
+  - crates/sta_sim/src/combat/pd.rs
+  - crates/sta64/src/ui/hud/model.rs
+  - crates/sta_content/src/explosion.rs
+  - crates/sta64/src/render/fx/stock_explosions.rs
+  - crates/sta_sim/src/nebula.rs
+  - crates/sta64/src/audio/voices.rs
+  - crates/sta_content/src/weapon.rs
+  - crates/sta_sim/src/combat/hit_roll.rs
+  - crates/sta64/src/render/fx/stock_flares.rs
+  - crates/sta64/src/render/fx/override_visual.rs
+  - crates/sta_sim/src/combat/weapons.rs
+  - crates/sta_sim/src/combat/damage.rs
+  - crates/sta_sim/src/orders/missile_detonator.rs
+  - crates/sta64/src/render/turrets.rs
+  - crates/sta64/src/render/fx/stock_shots.rs
+  - crates/sta64/src/render/fx/impacts.rs
+adr:
+  - "0004 D1"
+  - "0004 D11"
+---
+
+import StatusBadge from '../../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+Part of [ODF files](../). The key table is on that page.
+
+## Hull-mounted turrets
+
+With the `turrets` [feature](../../native-features/), a unit can link a separate
+turret definition for each mount. Indices 0 through 64 can be sparse.
+
+```ini title="watchship.odf"
+turret0 = "deck_mount"
+turretHardpoint0 = "hp_bow_mount"
+turret3 = "deck_mount"
+turretHardpoint3 = "hp_stern_mount"
+```
+
+```ini title="deck_mount.odf"
+classLabel = "turret"
+weapon1 = "deck_cannon"
+turretYawMin = -160
+turretYawMax = 160
+turretPitchMin = -8
+turretPitchMax = 50
+turretYawRate = 90
+turretPitchRate = 60
+turretRestYaw = 0
+turretRestPitch = 0
+turretReturnToRest = 1
+```
+
+Use degrees for angles and degrees per second for traverse rates. Zero aim
+points along the hull's forward axis. Each mount acquires a target and fires
+within its own limits and the weapon's hull-relative fire arc. Reload and
+traverse are independent per mount. Mounted weapons share the parent unit's
+subsystems and damage state.
+
+To animate the mount, author a glTF node with the `turretHardpointN` name for
+yaw, a child named `<node>_pitch` for elevation, and a descendant named
+`<node>_muzzle` for the shot effect. Align the pivots with the hull axes at
+zero aim. The hull-local aim rules are the same for headless matches and
+matches with custom art.
+
+## Directional shields and armour
+
+With the `directional_shields` [feature](../../native-features/),
+`directionalShields = 1` sets up independent fore, aft, port and starboard
+capacities. A hit consumes its facing before it damages the hull. Missing or
+zero capacity entries share the remainder of `maxShields`. Omit `maxShields`
+when all four entries are positive to derive the total from them.
+
+```ini title="watchship.odf"
+maxShields = 240
+directionalShields = 1
+forwardShieldStrength = 90
+aftShieldStrength = 30
+portShieldStrength = 60
+starboardShieldStrength = 60
+```
+
+Set `STA64_shieldsAsArmour = 1` on the same unit for non-regenerating plates
+and hull impact effects. Conventional quad shields use the unit's normal
+`shieldRate`. This contract covers quad mode. Units without an authored quad
+layout retain the profile's usual shield behaviour.
+
+## Explosions and shockwaves
+
+A unit's `fireball` names an explosion ODF; its `shockwave` names the ring that
+follows. A ship, station or other craft whose ODF (with its `#include`s) leaves
+`fireball` out dies with the game's own default explosion, as in every original
+game; set `fireball = "null"` for none. A key the explosion or shockwave ODF
+(with its `#include`s) leaves out
+takes the engine's own default, as in every original game: `length`, `dbName`,
+`shockwaveDelay` and `shockwaveMinimum` on the explosion, and `rays`, `color`,
+`texture`, `rate`, `radiusFactor` and `fadeFactor` on the shockwave. A ring
+without `rate` or `radiusFactor` still grows and ends, and a self-destruct
+shockwave without them still deals its `damageBase`. Each tick a damaging
+shockwave adds `damageVariance` times a random number between -1 and 1 to its
+`damageBase`, as in every original game. Set `length` when your
+fireball's sprites play longer than the default: the fireball ends at its
+`length` and cuts sprites still playing.
+
+For Armada I, Armada II and Fleet Operations, a unit with a self-destruct
+weapon that omits `selfDestruct` uses the same default explosion for the
+blast and the Stock effect. Set `selfDestruct` to another explosion to
+override it. An explicit `"null"` suppresses the default, including when
+inherited. The Stock effect falls back to the ordinary death effect if the
+self-destruct explosion cannot be resolved. Native keeps its explicit choices.
+
+Every explosion object, a shockwave ring included, plays its `explSound` once,
+as a 3D sound at the explosion, when it is made: for a unit's death, a weapon
+impact, a self-destruct or a ring. The legacy profiles look up only the
+first 15 characters, including the extension. Keep the full filename within
+that limit. Native uses the whole name. A missing file is silent. An omitted
+key inherits the parent class's value.
+
+Artillery ordnance (`classLabel = "artillery"`) fired at a location makes its
+`objectName` explosion where it lands, with `blastRadius`, in Armada I, Armada
+II and every Fleet Operations build alike.
+
+```ini title="my_boom.odf"
+classLabel = "fireballexplode"
+dbName = "my_cluster"
+length = 2.5
+shockwave = "my_ring"
+```
+
+```ini title="my_ring.odf"
+classLabel = "shockwavexplode"
+texture = "my_ring_tex"
+color = 1.0 0.6 0.2
+```
+
+## A ship that attacks with one weapon
+
+`missileDetonator` names one of the craft's own weapons. An attack order on a
+unit then uses that weapon: the craft closes to its range and fires it, and
+the attack cursor is offered on enemies even when the craft has no regular
+weapon. Once the weapon has fired, the attack order ends. Armada II and every
+Fleet Operations build read the key; Armada I has no such key and ignores it.
+
+```ini title="rammer.odf"
+weapon1 = "rammerCharge"
+weaponHardpoints1 = "hp01"
+missileDetonator = "rammerCharge"
+```
+
+## Where hits land on a ship
+
+Each hit is rolled to a location: one of the five systems, the crew or the
+hull. A shot rolled to a system ends at the node of that system's list
+(`enginesTargetHardpoints`, `weaponsTargetHardpoints`,
+`shieldGeneratorTargetHardpoints`, `lifeSupportTargetHardpoints`,
+`sensorsTargetHardpoints`) nearest the shooter's firing node. Names the model
+does not have are dropped; an empty list aims at the model's centre.
+
+- In the Fleet Operations profiles `hullTargetHardpoints` is the list for crew
+  hits and `criticalTargetHardpoints` the list for hull hits. Armada I and
+  stock Armada II read both keys but never use them: their crew, hull and
+  critical hits aim at the centre.
+- In the Armada II family the location is rolled when the shot is fired, the
+  shot flies to that location's node and the hit lands there. The shooter's
+  firing node is the node of the weapon's `weaponHardpoints#` list nearest the
+  target. A shot or beam that a reflector sends back rolls its location again
+  on the ship it now hits. With `cfgFACING_WEIGHT` above 0 in `RTS_CFG.h`, that
+  share of the roll favours locations whose nodes are near the shooter
+  (`cfgFACING_CONSTANT` sets how fast the pull falls off with distance). The
+  system lists and, in Fleet Operations, the hull-hit list take part; the
+  crew-hit list never does. A ship with no aim nodes at all gives that share
+  to the hull. Armada I has no such pull.
+
+```ini title="mymod_cruiser.odf"
+enginesTargetHardpoints = "hp_nacelle_l" "hp_nacelle_r"
+sensorsTargetHardpoints = "hp_dish"
+criticalTargetHardpoints = "hp_core"
+```
+
+## Beam length of a sustained crew drain
+
+The crew-draining toggled beam checks its own length
+every tick, from the caster to the target. A beam longer than the ordnance's
+`attackRange` is destroyed, in every game. Keep `attackRange` at or above the
+weapon's `range`, or the beam ends as soon as the target is farther away than
+`attackRange`; without the key it is zero and the beam ends at once.
+
+## Shield recovery after a nebula
+
+In Armada II and Fleet Operations, leaving the last region with
+`disableShields` starts a one-second wait. The shield generator must then be
+working and fully repaired before the craft's `shieldDelay` runs. Zero returns
+the entry strength immediately after that check. If the key is missing, STA64
+keeps its interim four-second total for a healthy generator. Native keeps the
+fixed wait and Armada I recharges from zero. The delay rule comes from static
+evidence, with runtime timing checks still pending.
+
+## Weapon delays, hit chance and impact explosions
+
+A special weapon's `regularWeaponDelay` (seconds) holds the craft's other,
+non-special weapons for that long each time the special fires, in the Armada II
+family. In Roots a weapon's `hitChanceMod` changes its hit roll: 1 or 2 also roll
+against a target that cannot move (as a stopped one), and 2 or more ignore
+sensor interference; in Roots a chance of one or more always hits.
+
+Impact explosions (`explosionHit`, `explosionShieldHit`) come only from beam
+hits and photon or Uni torpedo hits. The shield one is shown while the target
+still has shields after the hit, so the hit that empties them shows the hull
+one; there is no fallback from one to the other. Both are `Radius` times
+`explosionSizeFactor` (default 1) in size. A beam whose ordnance has no
+`explosionHit` instead draws its usual impact particle on a bare hull, with
+`explosionSprite` as its sprite, `explosionSizeFactor` times its usual size, for
+`explosionDuration` seconds (default 1); without `explosionSprite` the usual
+sprite stays. A beam with an `explosionHit` draws no particle. A `unibeam` is built on the phaser
+class: it is drawn as a phaser and shows its `flareSprite` muzzle flare like one.
+
+In normal play the client uses the struck facing at the end of the hit's
+simulation tick, even if a single render frame spans several ticks. Hits
+within the same tick still share one final shield reading. Direct bench
+events without a tick reading use the latest view. These are interim limits.

@@ -266,6 +266,7 @@ stop; changing a decision is a PR to that file approved by Tammy and Cedric.
 - A change that affects what modders can do or how (file formats, keys, loading, the Lua API, HUD or menu config, ADR 0004 decisions) updates the matching page under `docs/handbook/src/content/docs/` in the same PR.
 - Pages list the code they document in `sources:` frontmatter: `grep -rn "<path you changed>" docs/handbook/src/content/docs`.
 - A new modding surface gets a page, or a stub with a TODO line.
+- ODF rule explanations live in topic pages, `docs/handbook/src/content/docs/rules/odf/<topic>.mdx` (units, combat, specials, economy, map-objects, flight), each with its own `sources:`. `rules/odf.mdx` holds only the intro and the generated key table: do not add per-key paragraphs or `sources:` lines there. Per-key facts (support, limits, ignored profiles) go in `docs/data/odf/<key>.toml`; prose that spans several keys goes in the topic page it belongs to, or in a new topic page.
 - Data-driven reference tables are edited at their data source (for example the key files in `docs/data/odf/`, which `tools/odf_data.py` renders into the ODF key table at build time), not in the page.
 - Clean-room rules apply to the handbook: no stock names, values, counts or lookup names; examples use invented names.
 

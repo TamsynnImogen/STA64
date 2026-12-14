@@ -1,0 +1,217 @@
+---
+title: Map objects and space
+description: Nebulae, starfields, asteroid fields, wormholes and station clearance.
+status: works
+sources:
+  - crates/sta_sim/src/nebula.rs
+  - crates/sta64/src/render/space.rs
+  - crates/sta64/src/render/spin.rs
+  - crates/sta_content/src/lifecycle.rs
+  - crates/sta_sim/src/avoid.rs
+  - crates/sta64/src/render/asteroid_field.rs
+  - crates/sta_sim/src/wormholes.rs
+  - crates/sta_sim/src/start_effects.rs
+  - crates/sta_mission/src/api/transwarp.rs
+adr:
+  - "0004 D1"
+  - "0004 D11"
+---
+
+import StatusBadge from '../../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+Part of [ODF files](../). The key table is on that page.
+
+## Nebulae and other map objects
+
+- **Nebula damage.** Each tick a craft inside a nebula with `damageValue`
+  takes `damageValue` plus `damageVariance` times a random number between -1
+  and 1 (2 when `damageVariance` is absent), per second, in every game.
+- **Nebula type** (`nebulaType` on a nebula, Armada II family: `sta2classic`,
+  `fo3`, `fleetops4`, `fo4`; Armada I has no such key). `1` and `2` make the
+  computer warn the owner of a craft that enters the nebula, once for each
+  entry: leaving every nebula and coming back says it again, while moving on
+  into a neighbouring nebula of any type without leaving nebula cover does
+  not. A craft that comes from a nebula of another type straight into a type
+  `1` or `2` one is warned. `3` ends the drone swarms'
+  damage over time on every craft inside it, as long as it stays in. `4` is
+  the refuge a fleeing computer player heads for; STA64 does not use it yet.
+  `5` and `6`, and any other value, do nothing. A craft with no owner, such as
+  a derelict, hears nothing.
+- **Nebula warnings** (`percentNebulaWarn` on a craft class, Armada II family;
+  the engine's built-in default when the class has none). While the craft is in a nebula with `disableCrew` and its crew
+  is under this fraction of the maximum (and above zero), the computer warns
+  its owner on every tick, and the sound event's own `TriggerInterval` spaces
+  the spoken line. After each tick of a nebula's damage, the same line plays
+  while both the craft's shields and its hull are under the fraction, also on
+  the tick that damage destroys the craft. For example,
+  `percentNebulaWarn = 0.5` on a class makes it warn at half crew. Only the
+  craft's owner hears these lines. The lines are the install's own `events.dat` entries, so
+  a mod changes the words by changing those entries.
+- **Nebula flux** (`nebulaflux` ordnance, Armada II family). Its blast hits
+  every craft and station in a square of `damage_range` either side of the
+  point (not a circle), once for each kind of nebula the ship is in: a ship in
+  two different kinds of nebula takes `damage` twice, one outside any nebula
+  takes nothing.
+- **Latinum objects in Roots.** Under the Roots profile an object of class
+  `latinum` (a latinum nebula or a debris field) with `lifeTimer` above 0 is
+  removed that many seconds after it appears. The other games give the class
+  no countdown.
+
+## Station clearance in Armada II
+
+Every game but Armada I tests a station site in three layers:
+
+- **Map edge.** The station's model box, widened by `westBuffer`,
+  `southBuffer`, `eastBuffer` and `northBuffer` on their sides and by
+  `footPrintBuffer` on all four, must lie strictly inside the map shrunk by
+  `RTS_CFG.h`'s `MAP_EDGE_BUFFER`. Without that entry there is no margin.
+- **Station grid.** The same widened box must not overlap another station's
+  box widened by that station's own `footPrintBuffer`. Only stations with a
+  `footPrintBuffer` above 0 count here, and `addToPlanner = 0` leaves a
+  station out.
+- **Other objects.** The box with side buffers but without `footPrintBuffer`
+  must not overlap another object. Starbases (`is_starbase = 1`) are passed
+  over here: they keep others away through the grid only.
+
+A nebula blocks the station grid only, and only when its ODF leaves
+`addToPathPlanner` at 1 and `canWeBuildInHere` at 0. It then blocks a square
+around its centre, its `effectRadius` times a fixed engine factor, padded by
+another `effectRadius`; a station's widened box may not overlap it. The square
+is wider than the nebula looks. With `canWeBuildInHere = 1` or `addToPathPlanner = 0`
+stations may be built inside it. Armada I does not read `canWeBuildInHere`; there
+the nebula's bounding square blocks building, which is STA64's own rule.
+
+`footPrintBuffer` defaults to 0, except on a starbase, which has a larger engine default.
+The side buffers default to 0, except `southBuffer` under the Roots profile,
+whose engine default is a small positive number. Route planning uses the box
+with side buffers. Ships can still close to the physical hull, for example
+when towing a flag to a starbase. Setting `addToPlanner = 0` also removes
+the obstacle from route planning.
+
+The box stays aligned with the map in stock Armada II and Fleet Operations,
+whatever direction the station faces. Roots and the A2FOExtensions rotation
+option turn the box and its side buffers with the station; `footPrintBuffer`
+still widens every side. Orbital stations and models without a usable box
+keep their radius-based bounds.
+
+`downBuffer` and `upBuffer` only matter on the deepest map-depth setting of
+the original's skirmish setup. STA64 has no map-depth option and always plays
+the default depth, so both keys have no effect, as in the original at that
+depth: an object above or below a site still blocks it.
+
+## Starfields, asteroid fields and wormholes
+
+A map's **starfield ODF** lists its star sprites. Under the Armada II and Fleet
+Operations profiles only keys of the form `bstar.<n>`, `mstar.<n>` and
+`cstar.<n>` count as entries (the value is the number of stars, the sprite is
+the key's own name), with `<n>` below the limit `ART_CFG.h` sets per layer
+(`cfgSTARFIELD_NUM_BSTAR` and its `M` and `C` siblings); `<key>.scale` scales
+an entry's stars. Any other key in that file draws nothing. Armada I reads no
+starfield ODF: its three layers take their counts from `ART_CFG.h`, each drawn
+with its one `.0` sprite at full size.
+
+The three layers (`bstar`, `mstar`, `cstar`) each have their own size and
+distance rows in `ART_CFG.h`. The stars stand in a shell about the map centre,
+fixed in the world, so they shift against each other as the camera moves across
+the map. In the Armada II and Fleet Operations profiles the detail row of
+`ART_CFG.h` bounds the total: if the ODF's counts add up to more or fewer stars
+than the row's limits and scale allow, every entry is cut or raised by the same
+factor and rounded to the nearest whole star. A mod that wants exactly its
+numbers keeps the sum between the row's minimum and maximum. The Remaster look
+keeps its own sky and draws the ODF's counts as they are.
+
+```ini
+// my_stars.odf: two background entries and one close one
+bstar.0 = 400
+bstar.0.scale = 0.5
+bstar.3 = 80
+cstar.0 = 6
+```
+
+An **asteroid field** makes between `minAsteroids` and `maxAsteroids` rocks;
+without the keys the engine's own defaults apply. The rocks drift as a spring
+system, as in every original game. Two rocks closer than a spacing push each
+other apart, and further apart they pull together. The spacing is
+`repelIfWithin` (default 0.5) times `fieldRadius`. `orbitingSpeed`
+(default 5) sets how strong those forces are, and each rock starts moving at
+twice that speed. It is not a spin of the whole field. The rocks stay inside
+the field, and their total motion neither dies out nor grows. Each rock also
+tumbles about its own three axes at rates scaled by `rotationSpeed`
+(default 0.2). The rocks move only while the field is in sight.
+
+```ini
+classLabel = "asteroidfield"
+fieldRadius = 300
+repelIfWithin = 0.4   // rocks rest about 120 apart
+orbitingSpeed = 1.5   // gentle drift
+rotationSpeed = 0.1   // slow tumble
+```
+
+A **mine array** (`classLabel = "minearray"`, Armada II and Fleet Operations
+profiles) waits where it was built. When an enemy craft or station comes
+within `detectRange` of its edge, the mine chases it. Its acceleration is
+`acceleration` divided by the distance left, plus `accelCont`, less `drag`
+times its own speed, so it gets faster as it closes in. On reaching the target
+it is gone, and its `selfDestruct` explosion goes off on the target over
+`destructRadius`. With nothing in range it flies back to where it was built at
+`returnSpeed`, slowing down within `slowdownDist` of that spot. Without
+`destructRadius` the radius is 1, as in the original. Armada I has no mine
+arrays, and no other class reads these keys.
+
+```ini
+classLabel = "minearray"
+selfDestruct = "my_mine_blast"
+detectRange = 250
+acceleration = 3000   // pull at one unit away; less further out
+accelCont = 20
+drag = 0.8
+destructRadius = 150
+returnSpeed = 40
+slowdownDist = 60
+```
+
+A background planet and a black hole turn slowly about their own up axis at
+`Rotation` radians a second (negative turns the other way). Without the key a
+background planet turns at a small default rate, a black hole at a slightly
+faster one. An ion storm, a wormhole and a utritium ball ignore the key: no
+game applies it to them.
+
+An ion storm grows when it appears: a counter starts at 1 and rises by 1 every
+simulation step while it is below `scalingCount` (default 2), and the model is
+drawn at the counter times `scalingStepSize` (default 1). The storm then holds
+for its `lifeTimer`, shrinks back the same way and goes; it harms craft until it
+starts to shrink. A fractional `scalingCount` ends at the next whole count. The
+utritium ball reads `scalingCount` but nothing uses it.
+
+A computer override's ordnance (class `override`) draws its `particleArt` model
+on a target hardpoint of the firer for `ownerSystemDuration` seconds, then
+nowhere for `timeBetweenSystems`, then on a target hardpoint of the target for
+`targetSystemDuration`. Each defaults to 0, which skips that phase.
+
+```ini
+// my_black_hole.odf
+classLabel = "blackhole_obj"
+Rotation = 0.05
+```
+
+A **wormhole** class with `expireOnClose = 1` deletes each of its gates once
+the gate's closing animation ends, as the mission call does for one gate
+(Armada II and Fleet Operations; Armada I does not read the key). A sensor
+array class with `isTranswarpGate = 1` is what the mission queries for the
+nearest transwarp gate and its exit find, in every game. While such an array
+holds its transwarp gate open, a right-click on the array sends the selected
+movers into the gate, as a right-click on the gate itself does, whoever owns
+the array.
+
+In Armada I, Armada II and Fleet Operations a wormhole generator spends
+`drainRate` special energy per second while open. The gate closes when the
+owner cannot pay the next tick or switches it off. A zero rate keeps the
+gate open even after `lifetime` elapses. The separate A1 compatibility
+override outside Sta1Classic retains its timed gate.
+
+A gate pair sounds its `openSound` once when it starts to open and its
+`closeSound` once when it starts to close: only the gate whose own update
+switched the pair makes the sound, not both ends (which end that is can differ
+from the original for now).

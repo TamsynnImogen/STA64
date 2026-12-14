@@ -1,0 +1,195 @@
+---
+title: Resources, yards and freighters
+description: Resource keys, freighters, yards, build lists and recycling per game.
+status: works
+sources:
+  - crates/sta_content/src/build_availability.rs
+  - crates/sta_content/src/resources.rs
+  - crates/sta_content/src/freight.rs
+  - crates/sta_sim/src/economy/mod.rs
+  - crates/sta_sim/src/economy/recycle.rs
+  - crates/sta_sim/src/economy/freight_rules.rs
+  - crates/sta_sim/src/production/site.rs
+  - crates/sta_sim/src/economy/ships.rs
+adr:
+  - "0004 D1"
+  - "0004 D11"
+---
+
+import StatusBadge from '../../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+Part of [ODF files](../). The key table is on that page.
+
+## Freighters and resource keys per game
+
+Each profile reads the freighter and economy keys its original game reads:
+
+- **Hold.** Armada I reads `maxScrap` and ignores `maxDilithium`. Omit
+  `maxScrap` to use the engine default. Set it to zero for an empty hold
+  that cannot take a mining order. The Armada II family reads `maxDilithium` and the
+  per-resource `max<Resource>` keys and has no `maxScrap`. In the Armada II
+  family a hold of `0`, or no key at all (after `#include`), means the
+  freighter cannot carry that resource: it is not offered the node and a
+  Mine order on a node that gives nothing else is refused.
+- **Mining rate** (Armada II family). A freighter mines at the resource node's
+  `miningRate` (the node ODF its moon, planet or nebula names in `resource`;
+  `10` when the node has none) times its race's `miningRateModifier` (`1`
+  when the race has none). A `miningRate` in the freighter's own ODF is read
+  by no game; only native content uses it (else `15` a second).
+- **Direct credit** (Roots). An explicit `spriteDuration = 0` on the selected
+  mining beam's ordnance credits the owner directly. The freighter must still
+  be able to mine that resource. With a missing or positive duration, cargo
+  travels to the receiving station as usual.
+- **Orbital defaults** (stock Armada II). A `p_mining` station handling a
+  resource defaults to `miningMultiplier = 1`. A planet resource node with
+  income keys defaults to `miningRate = 10`. At a positive `trickleAmount`
+  threshold, omitting `trickleMiningRateFraction` gives a base rate of 2 per
+  second before multipliers when the regular rate is positive. An explicit
+  fraction of zero stops the yield at the threshold.
+- **Several resources on one node** (Armada II family). Every `amt<Resource>`
+  above zero in a node ODF is a pool of its own. A freighter keeps mining the
+  resource it carries while the node still has it, else takes the first
+  resource in the order dilithium, latinum, metal, biomatter that the node
+  still has and the freighter can carry. So one moon can feed a dilithium
+  freighter and a supply freighter, each from its own pool. The original
+  engine makes this choice by the freighter's `resourcesCanHandle`; STA64
+  asks for a hold above zero as well, so give a freighter a hold for every
+  resource its `resourcesCanHandle` names.
+- **Latinum cargo** (Armada II family freighters). While a freighter carries
+  latinum its speed is capped at
+  `1 + (speedFractionCarryingLatinum - 1) x load / capacity` of its speed.
+  The cap bounds warp too, so a laden freighter below `1` cannot warp.
+  When it is destroyed with latinum aboard, it explodes with its
+  `selfDestruct` explosion over a radius of `load x explosionUnitsPerLatinum`.
+  Set the fraction to `1` and the explosion factor to `0` to turn both off.
+- **Latinum spray** (Armada II family freighters). Set `latinum_spray_emitter`
+  to a sprite table emitter and `latinum_spray_hardpoint` to a node on the
+  freighter. Both must resolve. The spray firing clock advances in proportion to
+  the fraction of the latinum hold filled. Other cargo gives no spray.
+- **Conversion** (Armada II family mining stations and starbases).
+  `<resource>ConversionRate` above zero banks each unloaded amount of that
+  resource as `amount x rate` biomatter. Without the key, or at `0`, the station
+  banks the resource unchanged.
+- **Destroyed-unit cost** (Fleet Operations builds). When a unit takes lethal
+  damage, its owner loses `destroyed<Resource>Cost` of each resource and
+  `destroyedCrewCost` crew. A negative value refunds. A pool never goes below
+  zero.
+- **Costs and paybacks per game.** Armada I reads only `dilithiumCost` of the
+  four build costs. The `recycle<Resource>` amounts are Fleet Operations hook
+  keys: Armada I and stock Armada II ignore them. Resource keys are always
+  composed from the stock names `dilithium`, `latinum`, `metal` and
+  `biomatter`; the short spellings some Fleet Operations files carry
+  (`tritanCost`, `maxTritan`, `amtTritan`, `supplyCost`, `recycleSupply`, a
+  `"tritan"` word in `resourcesCanHandle`) are read by no game and are ignored.
+  A2FOExtensions' `tritaniumCost` and `supplyCost` belong to extra resource
+  pools STA64 does not have yet. Which races pay which cost is a race rule (see
+  [Races](../../races/)).
+- **Fractional recycling** (Fleet Operations 4 and Roots). A resource the
+  owner's race has disabled contributes nothing to a fractional refund,
+  even with a positive stock balance. Automatic yard selection uses the same
+  dilithium and metal costs. Explicit recycling amounts retain their own rules.
+- **Back to work** (Fleet Operations Roots). The Roots engine tests
+  `explosionUnitsPerLatinum` for one marker value. A freighter that carries it
+  goes back to mining when a human player stops it.
+
+```ini title="mymod_refinery.odf"
+classLabel = "mining"
+dilithiumTransferRate = 20
+dilithiumConversionRate = 0.75
+```
+
+## Yards, build lists and recycling per game
+
+On FleetOps4 and Roots yards that charge when work starts, an active
+missile reflector with `reflectMissile = 1` and `reflectionRatio = 0`
+turns on repeat construction. Each completed product goes to the back of
+the queue unpaid. A queue that was full just before completion has no
+room for that copy. A yard that evolves or is used up cannot repeat.
+
+At the head of a deferred queue the yard rechecks technology and capacity.
+If either fails it drops that entry and tries the next one. If resources,
+crew or officers run short it waits without charging or skipping ahead.
+Switching off keeps queued jobs. Cancelling an unpaid entry returns nothing.
+Prepaid yards keep their existing rules. These rules come from static
+evidence. The A2FOExtensions continuous-production shortcut is separate.
+
+In Fo3 and Native, set `buildableByOwnerRaceOnly = 1` on a product to
+require the current owner to have the product's race. Capturing a yard
+does not change the race of its products. Set `requiredAlliedRace` on a
+product to require a mutually confirmed ally of that race. The owner
+counts too. In a to-the-death match, eliminated seats do not qualify.
+Both restrictions apply to construction orders, including AI orders.
+An unavailable product's button is locked and its hotkey is inactive.
+These checks are independent of the slot visibility flags below.
+
+```ini
+// mymod_drydock.odf
+classLabel = "shipyard"
+buildItem0 = "mymod_cutter"
+buildItem1 = "mymod_tender"
+buildItem2 = "mymod_tender_mk2"
+buildItem1Availability = -1
+buildItem1AvailabilityParent = 2
+buildItem2Availability = 8
+pushBuildItem0 = "mymod_tender"
+metalRecyclingFraction = 0.5
+```
+
+- **Decommissioning.** In the Armada II family (stock and Fleet Operations) a
+  `shipyard` takes decommissioned ships unless it sets
+  `decommissionFacility = 0`; a `starbase` never does, whatever it sets. Other
+  station classes take them only with `decommissionFacility = 1`. Armada I has
+  no decommission yards. The native profile reads the key as written (off when
+  absent).
+- **Recycling fractions.** `dilithiumRecyclingFraction` and
+  `metalRecyclingFraction` set what a yard pays back; absent or negative, the
+  yard's race fraction applies.
+- **Build lists.** Each game's engine reads a fixed number of `buildItem#`
+  entries, counted from `buildItem0`: Armada I fewer than stock Armada II, the
+  Fleet Operations hooks many more. Entries past that number are ignored in that
+  profile; the native profile reads them all.
+- **Hiding build buttons (Fleet Operations 3.x).** `buildItem#Availability`
+  hides a slot's button from the owning player. A hidden button is gone, not
+  greyed; its cell stays empty, the other buttons keep their places, and its
+  palette hotkey does nothing. Only the button is filtered: the AI and orders
+  given another way can still build the item. The value is 0 (shown, the
+  default), -1 (shown exactly when the parent slot is hidden) or a sum of
+  flags that must all hold, tested on the parent slot's item for the player
+  who owns the building (on a captured building, the new owner):
+
+  | flag | holds when |
+  |---|---|
+  | 1 / 2 | the owner's race differs from / is the item's race |
+  | 4 / 8 | the item's tech-tree requirements are not / are met (fleet cap left out) |
+  | 16 / 32 | the item's `fleetCapFile` is full / has room for one more |
+  | 64 / 128 | the item's `requiredAlliedRace` is not / is satisfied |
+
+  `buildItem#AvailabilityParent` names the slot (0, 1, 2, ...) whose item the
+  flags test and whose visibility 0 and -1 follow; it defaults to the slot
+  itself. `requiredAlliedRace` is satisfied by a player of that race with an
+  alliance both sides have confirmed, the owner included, still alive in a
+  to-the-death match. In the example the tender's button shows until the second
+  tender's tech-tree requirements are met, and the second tender's button
+  appears only then. A cycle of parents, -1 naming its own slot, a flag
+  testing an empty slot or a reference to a missing slot can crash the
+  original. STA64 warns at load and hides that button. A nonzero mask
+  with only bits above the low eight set leaves the button visible and
+  ignores the parent index, even if it is out of range. Only the Fleet Operations 3.x
+  profile and native content read the two keys. Fleet Operations 4.0 and
+  Roots data may still set them; those engines ignore them, and so does STA64
+  there.
+- **Pushed items.** `pushBuildItem0` to `pushBuildItem9` queue units when the
+  building finishes. Only the Fleet Operations profiles (and native) read them,
+  and only on `shipyard`, `starbase` and `research` classes.
+- **Granted research.** On a `research` station, `buildItem#Provided` grants
+  the research of slot `#` when the station's construction finishes, before
+  its pushed items: `1` for every owner, `2` only for a computer owner; other
+  values grant nothing. STA64 puts a finished pod of the item in the station's
+  first free slot; an item that is not one of the station's pods is not
+  granted. Only the Fleet Operations profiles (and native) read the key; it no
+  longer makes an unlisted item buildable.
+- **Class label.** `label` names every object of the class that is made
+  without a label of its own: a map object without one, or a script's spawn.
+  Scripts find it by that name. All profiles.

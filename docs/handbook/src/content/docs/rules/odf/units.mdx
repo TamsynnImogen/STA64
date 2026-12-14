@@ -1,0 +1,110 @@
+---
+title: Units, overrides and craft names
+description: Base definitions, one-value overrides and craft names.
+status: works
+sources:
+  - crates/sta_odf/src/lib.rs
+  - crates/sta_odf/src/cst.rs
+  - docs/ODF_FMT.md
+  - crates/sta_content/src/odf.rs
+  - crates/sta_content/src/unit.rs
+  - crates/sta_content/src/build_availability.rs
+  - crates/sta_sim/src/tech.rs
+  - crates/sta_content/src/profile.rs
+  - crates/sta_sim/src/spawn.rs
+  - crates/sta_sim/src/production/research.rs
+  - crates/sta_mission/src/api/spawn.rs
+  - crates/sta_content/src/def.rs
+  - crates/sta_sim/src/craft_names.rs
+  - crates/sta64/src/ui/hud/craft_names.rs
+adr:
+  - "0004 D1"
+  - "0004 D11"
+---
+
+import StatusBadge from '../../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+Part of [ODF files](../). The key table is on that page.
+
+## A new unit from a base definition
+
+`#include` pulls in another ODF by file name. Your own keys override anything
+you include, so a new unit can start from an existing one and change only what
+differs. The names below are invented for the example.
+
+```ini title="mymod_cruiser_mk2.odf"
+#include "mymod_cruiser.odf"
+
+unitName   = "Mk II Cruiser"
+maxHealth  = 4500        // the base cruiser has less
+buildTime  = 120
+```
+
+The folder an ODF sits in is only for your own tidiness: includes are found by
+file name across all ODF folders of the mounted mods.
+
+## Names for craft
+
+`possibleCraftNames` lists the names a class of craft can carry, one quoted entry
+per name. The game picks a name when it creates the craft, using the same random
+sequence as the rest of the match, so a saved game and a replay keep it. The
+names below are invented.
+
+The content digest checks the number of usable rows (including blank rows)
+and the hero reuse rule for pools with multiple choices. Changing only a
+caption preserves the draw sequence. Supported journals through format 35
+predate simulation name draws, so loading one leaves the random sequence
+untouched by names.
+
+```ini title="odf/mymod_cruiser.odf"
+possibleCraftNames = "Vesper" "Larkspur" "Meridian"
+```
+
+- A craft that is not a hero takes the first name no other living craft of its
+  class carries when the name it drew is already taken.
+- A hero (`isHero = 1`) keeps the name it drew even when it is taken.
+- When a name is carried by one living craft the next one gets `-A` after it,
+  then `-B`, and so on; after `-Z` the letters start again. The count is per
+  class and covers every player; it falls when a craft is destroyed.
+- An empty entry (`""`) still counts as an entry: a craft can draw it, or be
+  given it as the first unused one, and then carries no name (its `unitName`
+  shows).
+- A craft whose class lists no names shows its `unitName`.
+
+`possibleCaptainNames` and `possibleCraftRegistry` are STA64 extension keys that
+no shipped engine reads: entry number N belongs to the name in the same entry
+number, whatever the repeat suffix.
+
+In the game profiles a unit always starts with full hull and shields.
+`curHealth` and `curShields` are labels of the original games' save files, not ODF keys any game reads, so
+the game profiles ignore them; only the native profile reads them as starting
+values. Armada I has a single health pool: its profile reads no shield strength
+keys.
+
+## Changing one value of a file from the layer below
+
+A mod sits on top of its parent mod, and that sits on top of the base game.
+A file may include **its own name** to mean "the same file one layer down". Write
+only the keys you change:
+
+```ini title="mymod/odf/mymod_cruiser.odf"
+#include "mymod_cruiser.odf"
+
+buildTime = 90
+```
+
+Each such include takes the next version down. If no version is left the include
+is dropped. This is how conflicts between mods are solved: by inheritance, not by
+a separate patch format (decision D11 in ADR 0004).
+
+:::tip
+Keep the file tidy with the formatter described in `docs/ODF_FMT.md`. It only
+changes whitespace unless you ask it to group the keys.
+:::
+
+:::caution
+Mods you adapt for STA64 should still load on their original engine. Add only
+keys the original engines ignore, or leave them out (D3).
+:::

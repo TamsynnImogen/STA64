@@ -1,7 +1,7 @@
 # STA64 Modder's Handbook
 
 Astro + Starlight site (Pagefind search built in), hosted on GitHub Pages.
-Rough draft: structure and one exemplar page (`rules/odf.mdx`).
+Rough draft: structure and one exemplar page (`rules/odf.mdx` and its topic pages in `rules/odf/`).
 
 ```sh
 cd docs/handbook
