@@ -6,4 +6,7 @@ kind = "float"
 purpose = "Hull hitpoints regenerated per second; 0 blocks repair"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Hull points per second for yard and repair-ship service. The original also regenerates every living, non-derelict craft passively with this rate (default a fifth of the shield rate, no combat gate); STA64 does not. Armada I has no such key. Executable (static)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

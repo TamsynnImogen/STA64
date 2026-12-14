@@ -7,3 +7,5 @@ purpose = "Crew lost when weapons are destroyed (template spells weaponscrewloss
 
 [support]
 status = "yes"
+note = "Percent of current crew lost (plus one) when the subsystem dies. Executable (static); Fleet Operations derived."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

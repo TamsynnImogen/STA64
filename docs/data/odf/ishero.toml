@@ -6,5 +6,6 @@ kind = "bool"
 purpose = "Marks a hero craft: no commission entry, longer death sequence"
 
 [support]
-status = "yes"
-note = "Hero craft keep their drawn possibleCraftNames name even when a live craft of the class carries it (the repeat suffix still applies)."
+status = "partial"
+note = "Applied in the dying phase and in craft naming. The original also marks heroes on the info bar and AI special-weapon choices prefer or avoid them; not modelled. Executable (static). Hero craft keep their drawn possibleCraftNames name even when a live craft of the class carries it (the repeat suffix still applies)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

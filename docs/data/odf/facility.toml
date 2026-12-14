@@ -9,4 +9,4 @@ purpose = "Commands-config relay: Shows the Recrew command (needs HAS_CREW)"
 status = "yes"
 note = "Armada II family: opens the orders menu, command source and target; with has_crew = 1 the ship or station recrews; off when absent. Armada I does not read it."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

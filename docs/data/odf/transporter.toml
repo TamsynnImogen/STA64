@@ -9,4 +9,4 @@ purpose = "Commands-config relay: Transporter command availability (description 
 status = "yes"
 note = "Armada II family: whether the player's palette offers the transport command; off when an original ODF leaves it out. Orders that arrive otherwise are taken without it. Armada I does not read it."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

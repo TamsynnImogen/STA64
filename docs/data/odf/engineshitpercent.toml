@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Percent chance a hit lands on this subsystem; all sum to 100"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Weight in the hit-location roll. Original scaling details (timed-off systems keep their weight, whole-number truncation, integer roll) differ from STA64. Executable (static); Fleet Operations derived."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

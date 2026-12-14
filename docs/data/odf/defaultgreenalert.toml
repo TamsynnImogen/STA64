@@ -7,3 +7,5 @@ purpose = "New craft start at green alert instead of inheriting builder settings
 
 [support]
 status = "yes"
+note = "Craft start at green alert in every profile. Evolution and Roots hooks apply the same rule and then optional extension overrides. Executable and hook (static); Fleet Operations 3.x derived."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

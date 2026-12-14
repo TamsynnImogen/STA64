@@ -6,4 +6,6 @@ kind = "string"
 purpose = "Physics ODF governing movement, repulsion and collision"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Read in every profile; the file counts only for classes with a combat speed. The optional alternative physics file chosen by a game-setup option is not modelled. Executable (static); Fleet Operations derived."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -7,3 +7,5 @@ purpose = "Maximum hull hitpoints (description absent in the guide)"
 
 [support]
 status = "yes"
+note = "Same rule in every profile; read from the executable (static). The Fleet Operations builds leave the stock routine unchanged (derived)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Crew per second restored by the recrew command"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Station recrew rate. STA64 holds recrew for a while after a hit in Armada I too; the Armada I routine shows no such hold (moderate confidence, bench check open). Executable and hook (static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

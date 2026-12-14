@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Depth below the map plane when moved below the combat area"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Depth below the combat floor for objects with moveBelowCombatArea, applied for wormhole gates (and the Roots AI grouping tag). Armada I also sinks moons and the black hole this way; not applied. Executable (static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

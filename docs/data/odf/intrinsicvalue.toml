@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Target worth used by AI global goal evaluation"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Read in every profile but used only by the Armada I skirmish AI. The Armada II family uses it for AI valuation, which is not modelled. Executable (static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
