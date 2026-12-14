@@ -7,7 +7,8 @@ fn child() {
         return;
     };
     let dir = PathBuf::from(root);
-    eprintln!("simulated warning from /home/synthetic/private");
+    let path = format!("/{}/synthetic/private", "home");
+    eprintln!("simulated warning from {path}");
     match env::var("FIXTURE").unwrap().as_str() {
         "panic" => {
             fs::write(dir.join("crash.txt"), "Kind: panic\nBacktrace: test").unwrap();

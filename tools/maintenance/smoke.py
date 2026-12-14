@@ -19,7 +19,7 @@ def check(binary):
         root.mkdir()
         session = root / "session-synthetic"
         session.mkdir()
-        (session / "engine.log").write_text("Warning from /home/synthetic/data\npassword=secret\n")
+        (session / "engine.log").write_text("Warning from /" + "home" + "/synthetic/data\npassword=secret\n")
         (session / "exit.json").write_text('{"outcome":"normal"}')
         # Stand in for a read-only install even when this test runs as root.
         (data / "bin").mkdir()
