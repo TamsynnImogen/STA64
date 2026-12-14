@@ -77,9 +77,10 @@ used by converted missions and are not specified here.
 
 A name the host does not bind falls back to a permissive stub: the call does
 nothing and returns a stand-in, so a script still loads. The lookup is counted
-as unsupported (`stub global <name>`, or `stub field entity.<name>` for an
-unbound member of an entity, player or other bound object), so the mission
-tools list it.
+as unsupported (`stub global <name>`, or `stub field <owner>.<name>`, such as
+`stub field entity.<name>`, for an unbound member of an entity, player or other
+bound object), so the mission tools list it. A mission lost after such a use is
+reported as blocked rather than lost, since the script did not run as written.
 
 `cloak()` is a normal engage: it pays the device's cost and takes its
 `effectTimer`. `immediateCloak()` puts the device straight into the fully
