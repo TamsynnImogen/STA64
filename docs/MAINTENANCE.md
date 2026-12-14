@@ -170,9 +170,19 @@ are excluded. Store locally verified mod IDs and public keys in
 maintenance/publishers.json, for example `{"example":"BASE64_RAW_PUBLIC_KEY"}`.
 The same pinned identity must sign the feed and the .sta, independently of
 normal game trust. Update and rollback keep the same mod ID, dependency rules,
-load constraints, profile and kind. Each candidate must satisfy installed
-parents, children and engine constraints. Coordinated dependency migrations
-require manual review. Automatic updates are opt-in and use the same checks as
+load constraints, profile and mount kind (including whether the kind was
+explicit). The helper also checks the effective archive's info.ini parent,
+standalone flag, map inheritance, settings directory and asset version. Each
+candidate must satisfy installed parents, children and engine constraints.
+Missing or ambiguous providers and dependency migrations require manual review.
+
+Manual update, update-all, ignore and rollback actions apply to the exact
+offers shown. If another session changes an archive, publisher, release or
+backup, review the new listing before trying again. Library operations use
+an exclusive lock across helpers. Retry a busy operation when it finishes.
+An unavailable catalogue does not prevent a verified local rollback.
+
+Automatic updates are opt-in and use the same checks as
 manual updates. Backups and pending hashes live in maintenance/library/.
 If recovery is needed, stop the game, verify the archived backup against the
 pinned identity and restore the matching version before opening an older save.

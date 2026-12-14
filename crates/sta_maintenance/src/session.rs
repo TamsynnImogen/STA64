@@ -214,16 +214,11 @@ pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
             update::background(&updates, &settings);
         }
         if settings.mod_check {
-            let (base, folder, options) = (root.to_owned(), dir.clone(), settings.clone());
+            let (base, folder) = (root.to_owned(), dir.clone());
             thread::spawn(move || {
                 for _ in 0..120 {
                     if folder.join("private.json").exists() {
-                        let _ = crate::mods::action(
-                            &base,
-                            &folder,
-                            &options,
-                            &json!({"action":"auto"}),
-                        );
+                        let _ = crate::mods::action(&base, &folder, &json!({"action":"auto"}));
                         break;
                     }
                     thread::sleep(Duration::from_secs(1));
