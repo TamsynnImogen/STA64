@@ -221,7 +221,14 @@ impl Preview {
     pub fn export(&self, dir: &Path) -> Result<PathBuf> {
         fs::create_dir_all(dir)?;
         let path = dir.join(format!("STA64_Report_{}_{}.zip", now(), &nonce()[..12]));
-        let file = File::create_new(&path)?;
+        let mut options = File::options();
+        options.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&path)?;
         let write = || -> Result<()> {
             let mut zip = ZipWriter::new(file);
             let opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);

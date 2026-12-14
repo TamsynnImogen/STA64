@@ -312,11 +312,14 @@ pub fn apply(root: &Path, dir: &Path) -> Result<()> {
             .find(|p| fs::read(p).is_ok_and(|b| change["after"] == update::digest(&b)))
             .ok_or("Missing staged package")?;
         let bytes = fs::read(&staged)?;
-        guard(
-            &verified(&path, id, &key)?,
-            &verified(&staged, id, &key)?,
-            &installed,
-        )?;
+        let candidate = verified(&staged, id, &key)?;
+        if let ModVersion::Semver(v) = &candidate.version
+            && settings.ignore.contains(&format!("{id}@{v}"))
+            && staged.ends_with("download")
+        {
+            continue;
+        }
+        guard(&verified(&path, id, &key)?, &candidate, &installed)?;
         let tmp = cache.join(nonce());
         update::write_new(&tmp, &bytes)?;
         let backup = cache.join(nonce());
@@ -385,6 +388,11 @@ mod tests {
         apply(&root, &dir).unwrap();
         assert_eq!(fs::read(&path).unwrap(), before);
         s.pins.clear();
+        s.ignore.push("demo@1.1.0".into());
+        s.store(&root).unwrap();
+        apply(&root, &dir).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), before);
+        s.ignore.clear();
         s.store(&root).unwrap();
         apply(&root, &dir).unwrap();
         assert_eq!(fs::read(&path).unwrap(), after);

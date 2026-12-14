@@ -162,7 +162,13 @@ pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
         let _ = fs::remove_file(dir.join("pending"));
     }
     let dir = root.join(format!("session-{:012}-{}", now(), nonce()));
-    fs::create_dir(&dir)?;
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&dir)?;
     let _guard = lock(&dir.join("lock"))?;
     File::create_new(dir.join("pending"))?;
     let start = Instant::now();

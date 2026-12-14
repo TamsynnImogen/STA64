@@ -132,8 +132,11 @@ impl Dialog<'_> {
                 Ok(json!({}))
             }
             "/settings" => {
-                settings = serde_json::from_value(data)?;
-                settings.store(self.root)?;
+                // The mod page may have changed pins since this preferences form opened.
+                let mut edited: Settings = serde_json::from_value(data)?;
+                edited.pins = settings.pins;
+                edited.ignore = settings.ignore;
+                edited.store(self.root)?;
                 Ok(json!({}))
             }
             "/quiet" => {
@@ -229,6 +232,15 @@ mod tests {
             path: None,
             issue: None,
         };
+        let stale = dialog.handle("/init", Value::Null).unwrap()["settings"].clone();
+        Settings {
+            pins: vec!["fixture".into()],
+            ..Settings::default()
+        }
+        .store(&base.0)
+        .unwrap();
+        dialog.handle("/settings", stale).unwrap();
+        assert_eq!(Settings::load(&base.0).pins, ["fixture"]);
         let data =
             json!({"title":"Synthetic","category":"Crash","description":"Please retain this text"});
         dialog.handle("/preview", data.clone()).unwrap();
