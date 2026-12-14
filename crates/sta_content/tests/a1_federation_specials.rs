@@ -249,3 +249,14 @@ fn nanite_drift_keys_are_read_from_the_ordnance() {
         }, "{profile:?}");
     }
 }
+
+#[test]
+fn repair_team_restores_half_the_shields_when_the_key_is_absent() {
+    let launch = "classLabel = \"cannon\"\nordName = \"shot\"\nspecial = 1\n";
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let absent = load(profile, launch, Some("classLabel = \"fedrepairteam\"\n"));
+        assert_eq!(payload(&absent).shields_returned, Fixed::from_f64(0.5), "{profile:?}");
+        let set = load(profile, launch, Some("classLabel = \"fedrepairteam\"\nshieldsReturned = 0.25\n"));
+        assert_eq!(payload(&set).shields_returned, Fixed::from_f64(0.25), "{profile:?}");
+    }
+}

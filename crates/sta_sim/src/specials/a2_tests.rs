@@ -1611,4 +1611,38 @@ fn the_chant_speed_factor_reaches_only_hover_craft_in_the_armada_two_family() {
         assert!(top(profile, FlightControl::Hover) > fixed(150), "{profile:?}");
     }
     assert!(top(Profile::Native, FlightControl::Smooth) > fixed(150));
+
+#[test]
+fn regular_weapon_delay_holds_the_other_weapons_after_a_special_fires() {
+    // Six ticks: 0.2 s at 30 Hz.
+    let hold = Fixed::from_f64(0.2);
+    for (profile, with_key, held) in [
+        (Profile::Sta2Classic, true, true),
+        (Profile::Fo4, true, true),
+        (Profile::Sta2Classic, false, false),
+        // Armada I's call is not settled: no hold.
+        (Profile::Sta1Classic, true, false),
+    ] {
+        let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+        gun.range = fixed(200);
+        gun.refire = 1;
+        let mut zap = special("zap", A2Effect::Damage, A2Target::Entity, false);
+        zap.base.regular_weapon_delay = with_key.then_some(hold);
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["gun", "zap"]))
+            .unit(ship("target", &[]))
+            .weapon(gun).weapon(zap).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 100);
+        let gun_fired = |events: &[SimEvent]| events.iter().any(|e| matches!(e,
+            SimEvent::Fired { shooter, hardpoint: 0, .. } if *shooter == caster));
+        let first = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        assert!(first.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, hardpoint: 1, .. } if *shooter == caster)),
+            "{profile:?}: the special fires");
+        // The gun reloads in one tick: without a hold it fires on each of the next ticks.
+        let shots: Vec<bool> = (1..=8).map(|_| gun_fired(&sim.step(&[]).events)).collect();
+        assert_eq!(shots[..5].iter().any(|s| *s), !held, "{profile:?} key {with_key}: {shots:?}");
+        assert!(shots[6..].iter().any(|s| *s), "{profile:?} key {with_key}: fires again after the hold, {shots:?}");
+    }
 }

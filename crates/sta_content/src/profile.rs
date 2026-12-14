@@ -255,10 +255,11 @@ impl Profile {
                     // The hook patches the smooth controller's braking to a stop (read from
                     // the hook, static).
                     brake_accel: true,
-                    // The hit roll and the dying phase: the hook keeps the stock routines,
-                    // the Roots executable rewrites them (read from the executable, static),
-                    // so only FO 4 off Roots has them; Roots' variants are not implemented.
-                    weapon_hit_roll: !roots,
+                    // The hit roll: the hook keeps the stock routine and the Roots executable
+                    // rewrites it around `hitChanceMod` (read from the executable, static);
+                    // `sta_sim::combat::hit_roll` has both. The dying phase: Roots' executable
+                    // rewrites its timer, not implemented, so only FO 4 off Roots has it.
+                    weapon_hit_roll: true,
                     dying_phase: !roots,
                     // `weapon_cloak_fire` stays off: the hook replaces the cloak test of
                     // regular fire (read from the hook, static); its rule is not implemented.
@@ -1180,6 +1181,7 @@ mod tests {
                 "target_score",
                 "idle_assist",
                 "assist_high_autonomy_only",
+                "weapon_hit_roll",
                 "weapon_target_damage",
                 "weapon_target_masks",
                 "transport_attack_by_weld",
@@ -1195,9 +1197,9 @@ mod tests {
         );
         let roots = Profile::Fo4.features();
         assert!(!roots.pay_on_queue);
-        // Roots' executable rewrites the hit roll and the death timer (not implemented); the
-        // hook replaces the cloak test of regular fire (not implemented).
-        assert!(!roots.weapon_hit_roll && !roots.dying_phase && !roots.weapon_cloak_fire);
+        // Roots' executable rewrites the hit roll (its variant is in the sim) and the death timer
+        // (not implemented); the hook replaces the cloak test of regular fire (not implemented).
+        assert!(roots.weapon_hit_roll && !roots.dying_phase && !roots.weapon_cloak_fire);
         let clean = Profile::FleetOps4.features();
         assert!(clean.pd_energy && !clean.pd_debt_timer);
         // FO 4 off Roots runs the stock executable under the hook: the stock hit roll and dying

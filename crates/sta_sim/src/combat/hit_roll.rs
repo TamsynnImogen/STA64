@@ -16,9 +16,15 @@
 //! speed as a fraction of their top speed, capped at 1. A shooter or target
 //! with no top speed contributes neither of its two terms. A target that
 //! cannot move is always hit (our reading of the original's "always hit"
-//! test, which checks two flags we have not identified). Not reproduced: the
-//! original subtracts a sensor-scrambler amount when the target carries that
-//! effect; the sim has no such effect yet.
+//! test, which checks two flags we have not identified). A sensor-interference
+//! aura on the target lowers the chance by its fraction.
+//!
+//! **Roots** (`hitChanceMod` on the weapon, absent 0): Roots' executable keeps
+//! this roll with three changes. With mode 1 or 2 a craft or station that
+//! cannot move is rolled as a stopped target; with mode 2 or more the sensor
+//! interference does not apply; and a chance of one or more hits without a
+//! draw. Not reproduced: with a mode below 2 the original also adds the
+//! shooter's weapon-enhancer amount when it is negative.
 //!
 //! **Damage.** A hit does the ordnance's `damageBase` row for the target's
 //! ODF when it has one, else the plain value.
@@ -79,10 +85,23 @@ fn speed_fraction(u: &Entity) -> Option<Fixed> {
     (top > Fixed::ZERO).then(|| (u.speed.abs() / top).min(Fixed::ONE))
 }
 
+/// Roots' `hitChanceMod` of `weapon`, or `None` outside the Roots profile.
+fn roots_mode(db: &ContentDb, weapon: &WeaponDef) -> Option<i32> {
+    (db.profile() == sta_content::Profile::Fo4).then_some(weapon.base.hit_chance_mode)
+}
+
 /// The chance, before the draw, that `weapon` fired by `shooter` hits `target`.
 /// `None`: the target is always hit and no draw is made.
 pub fn hit_chance(db: &ContentDb, weapon: &WeaponDef, shooter: &Entity, target: &Entity) -> Option<Fixed> {
-    let t = speed_fraction(target)?;
+    // Roots: with `hitChanceMod` 1 or 2 a craft or station that cannot move is rolled, as a
+    // stopped target, instead of always hit (read from the executable, static).
+    let rolls_still = roots_mode(db, weapon).is_some_and(|mode| mode == 1 || mode == 2)
+        && matches!(target.kind, EntityKind::Craft | EntityKind::Station);
+    let t = match speed_fraction(target) {
+        Some(t) => t,
+        None if rolls_still => Fixed::ZERO,
+        None => return None,
+    };
     let base = &weapon.base;
     let target_odf = db.unit(target.def).map_or("", |d| d.odf.as_str());
     let mut chance = base.hit_chance.as_ref().map_or(Fixed::ONE, |l| row(l, target_odf).unwrap_or(l.base));
@@ -96,10 +115,21 @@ pub fn hit_chance(db: &ContentDb, weapon: &WeaponDef, shooter: &Entity, target: 
 
 /// Does the shot hit? Draws once from `draw` only when the target can be missed.
 pub fn will_hit(db: &ContentDb, weapon: &WeaponDef, shooter: &Entity, target: &Entity, draw: impl FnOnce() -> Fixed) -> bool {
-    match hit_chance(db, weapon, shooter, target) {
-        None => true,
-        Some(chance) => draw() <= chance,
+    !misses(db, weapon, hit_chance(db, weapon, shooter, target), Fixed::ZERO, draw)
+}
+
+/// Does a shot with `chance` (`None`: always hits) miss, when the target's sensors are scrambled by
+/// `scrambled`? The scrambler lowers the chance. Roots: a weapon with `hitChanceMod` 2 or more ignores
+/// the scrambler, and a chance of one or more hits without a draw (read from the executable,
+/// static). Elsewhere the draw is made whenever the target can be missed.
+pub(super) fn misses(db: &ContentDb, weapon: &WeaponDef, chance: Option<Fixed>, scrambled: Fixed, draw: impl FnOnce() -> Fixed) -> bool {
+    let Some(chance) = chance else { return false };
+    let mode = roots_mode(db, weapon);
+    let chance = if mode.is_some_and(|mode| mode >= 2) { chance } else { chance - scrambled };
+    if mode.is_some() && chance >= Fixed::ONE {
+        return false;
     }
+    draw() > chance
 }
 
 /// What a hit of `weapon` does to `target` before shields: its `damageBase`

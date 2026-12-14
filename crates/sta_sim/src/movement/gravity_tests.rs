@@ -321,13 +321,34 @@ fn armada_one_black_hole_uses_the_authored_safety_radius_for_powered_ships() {
 }
 
 fn a2_black_hole_fixture(hole: bool) -> Arc<ContentDb> {
+    black_hole_fixture(Profile::Sta2Classic, hole)
+}
+
+fn black_hole_fixture(profile: Profile, hole: bool) -> Arc<ContentDb> {
     let mut craft = UnitDef::new("craft", "craft");
     craft.hull = n(100);
     craft.movement = MoveStats::from_f32(60.0, 1.0, 1.0, 1.0, 1.0);
     let mut well = UnitDef::new("well", "blackhole_obj");
     well.black_hole = hole.then_some(sta_content::def::BlackHoleDef { radius: n(100), event_radius: n(10), force: n(50) });
-    Arc::new(ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features())
+    Arc::new(ContentDb::builder().profile(profile).features(profile.features())
         .unit(craft).unit(well).build().unwrap())
+}
+
+#[test]
+fn fleet_operations_black_holes_capture_like_armada_two() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = black_hole_fixture(profile, true);
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 5, map: Arc::new(sta_content::MapDef::empty()), content: db.clone(),
+            players: vec![PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "st".into(), control: Control::Idle }],
+            options: GameOptions::default(),
+        });
+        let heading = (Fixed::ZERO, Fixed::ONE);
+        sim.spawn_def(db.key("well").unwrap(), PlayerId::BENCH, Vec3::ZERO, heading).unwrap();
+        let captured = sim.spawn_def(db.key("craft").unwrap(), PlayerId(1), at(0, 400, 10), heading).unwrap();
+        assert_eq!(sim.step_black_holes(), vec![PlayerId(1)], "{profile:?}");
+        assert!(sim.unit(captured).is_none(), "{profile:?}");
+    }
 }
 
 #[test]

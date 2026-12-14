@@ -305,9 +305,8 @@ fn in_profile(profile: sta_content::Profile, weapon: impl Fn(&mut WeaponDef)) ->
     b.build().unwrap()
 }
 
-/// The Fleet Operations engines keep the stock target rows and target masks (Roots included),
-/// and FO 3 and FO 4 off Roots the stock hit roll; Roots rewrites the roll, which is not
-/// implemented, so its shots all land.
+/// The Fleet Operations engines keep the stock target rows, target masks and hit roll (Roots
+/// with its own changes, below).
 #[test]
 fn the_fleet_operations_profiles_keep_the_stock_rows_masks_and_hit_roll() {
     use sta_content::Profile;
@@ -318,10 +317,73 @@ fn the_fleet_operations_profiles_keep_the_stock_rows_masks_and_hit_roll() {
         assert_eq!(no_craft.0, 0, "{profile:?}: the mask holds fire");
         let (fired, hits, ..) = fight(in_profile(profile, |w| w.base.hit_chance = Some(table(0.0, &[]))), "fx_frigate", TICKS);
         assert!(fired > 3, "{profile:?}: {fired} shots");
-        if profile == Profile::Fo4 {
-            assert!(hits > 0, "Roots: no stock roll");
-        } else {
-            assert_eq!(hits, 0, "{profile:?}: a zero chance never hits");
-        }
+        assert_eq!(hits, 0, "{profile:?}: a zero chance never hits");
+    }
+}
+
+/// Roots' `hitChanceMod` 1 or 2 rolls a target that cannot move as a stopped one; any other mode
+/// keeps it always hit, and no other game reads the mode.
+#[test]
+fn roots_hit_chance_mode_rolls_a_target_that_cannot_move() {
+    use sta_content::Profile;
+    let zero = |mode: i32| move |w: &mut WeaponDef| {
+        w.base.hit_chance = Some(table(0.0, &[]));
+        w.base.hit_chance_mode = mode;
+    };
+    for mode in [0, 3] {
+        let (fired, hits, ..) = fight(in_profile(Profile::Fo4, zero(mode)), "fx_station", TICKS);
+        assert!(fired > 3 && hits > 3, "mode {mode}: {fired} shots, {hits} hits");
+    }
+    for mode in [1, 2] {
+        let (fired, hits, ..) = fight(in_profile(Profile::Fo4, zero(mode)), "fx_station", TICKS);
+        assert!(fired > 3, "mode {mode}: {fired} shots");
+        assert_eq!(hits, 0, "mode {mode}: rolled at a zero chance");
+        let stop = move |w: &mut WeaponDef| {
+            zero(mode)(w);
+            w.base.to_hit.to_hit_stop = Some(Fixed::from_int(2));
+        };
+        let (fired, hits, ..) = fight(in_profile(Profile::Fo4, stop), "fx_station", TICKS);
+        assert!(fired > 3 && fired - hits <= 2, "mode {mode}: counted as stopped, {fired} shots, {hits} hits");
+    }
+    let (_, hits, ..) = fight(in_profile(Profile::FleetOps4, zero(1)), "fx_station", TICKS);
+    assert!(hits > 3, "FO 4 off Roots has no mode");
+}
+
+/// The sensor scrambler lowers the chance except under Roots' mode 2 and up; Roots makes no draw at a
+/// chance of one or more.
+#[test]
+fn roots_modes_two_and_up_ignore_the_scrambler_and_a_sure_hit_draws_nothing() {
+    use sta_content::Profile;
+    let weapon = |profile, mode| {
+        let mut w = WeaponDef::new("gun", "phaser", sta_content::WeaponKind::Beam);
+        w.base.hit_chance_mode = mode;
+        ContentDb::builder().profile(profile).weapon(w).build().unwrap()
+    };
+    let half = Fixed::from_f64(0.5);
+    let sure = Some(Fixed::ONE);
+    let draws = std::cell::Cell::new(0);
+    let draw = |at: Fixed| { draws.set(draws.get() + 1); at };
+    // A scrambler of one half against a sure chance and a draw of 0.75.
+    let at = Fixed::from_f64(0.75);
+    for (profile, mode, misses, drawn) in [
+        (Profile::Sta2Classic, 2, true, 1),
+        (Profile::Fo4, 0, true, 1),
+        (Profile::Fo4, 1, true, 1),
+        (Profile::Fo4, 2, false, 0),
+        (Profile::Fo4, 5, false, 0),
+    ] {
+        draws.set(0);
+        let db = weapon(profile, mode);
+        let w = db.weapons().next().unwrap();
+        assert_eq!(crate::combat::hit_roll::misses(&db, w, sure, half, || draw(at)), misses, "{profile:?} mode {mode}");
+        assert_eq!(draws.get(), drawn, "{profile:?} mode {mode}: draws");
+    }
+    // Stock Armada II draws even at a sure chance; Roots does not.
+    for (profile, drawn) in [(Profile::Sta2Classic, 1), (Profile::Fo4, 0)] {
+        draws.set(0);
+        let db = weapon(profile, 0);
+        let w = db.weapons().next().unwrap();
+        assert!(!crate::combat::hit_roll::misses(&db, w, sure, Fixed::ZERO, || draw(at)), "{profile:?}");
+        assert_eq!(draws.get(), drawn, "{profile:?}: draws");
     }
 }

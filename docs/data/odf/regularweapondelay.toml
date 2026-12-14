@@ -6,5 +6,6 @@ kind = "float"
 purpose = "Delay imposed on regular weapons after this one fires"
 
 [support]
-status = "parsed"
-note = "Read into the weapon's data; no system uses it yet."
+status = "partial"
+note = "When a special fires, every weapon of the craft that is not itself special waits that many more seconds before its next shot, in every Armada II family game, whoever fired it. STA64 applies it there; point defence keeps its own cycle. Armada I reads the key too, but whether it holds the weapons is not settled; STA64 does not apply it there."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

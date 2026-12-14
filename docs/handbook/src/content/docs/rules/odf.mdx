@@ -28,6 +28,7 @@ sources:
   - crates/sta_sim/src/context.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/profile.rs
+  - crates/sta_sim/src/combat/hit_roll.rs
   - crates/sta64/src/render/space.rs
   - crates/sta64/src/render/spin.rs
   - crates/sta64/src/render/fx/stock_flares.rs
@@ -994,8 +995,15 @@ keys such as `perceivedNeutral` or `giveIsAllowed`, the cloak, special and
 ordnance-effect classes, `explosionHit`, `showRange` and the like) work in all
 three Fleet Operations profiles, since every hook build reads them. Where one
 build lacks a key the note says so. The numbered `shotDelay0`, `shotDelay1`, …
-cannon cycle runs under Fleet Operations 4.0 only for now; Armada I and stock
-Armada II read only the plain `shotDelay`.
+cannon cycle runs under Fleet Operations 4.0 and Roots, whose hooks replace the
+shot delay with it; Fleet Operations 3.x fires at `shotDelay0` as a fixed delay.
+Armada I and stock Armada II read only the plain `shotDelay`.
+
+A special weapon's `regularWeaponDelay` (seconds) holds the craft's other,
+non-special weapons for that long each time the special fires, in the Armada II
+family. In Roots a weapon's `hitChanceMod` changes its hit roll: 1 or 2 also roll
+against a target that cannot move (as a stopped one), and 2 or more ignore
+sensor interference; in Roots a chance of one or more always hits.
 
 Impact explosions (`explosionHit`, `explosionShieldHit`) come only from beam
 hits and photon or Uni torpedo hits. The shield one is shown while the target

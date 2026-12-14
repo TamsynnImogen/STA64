@@ -727,7 +727,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         });
         d.nebula_effects = Some(nebula_effects(&mut r));
     }
-    if matches!(profile, crate::Profile::Sta1Classic | crate::Profile::Sta2Classic) && d.class.0 == "blackhole_obj" {
+    // Black holes: every game reads the same class keys and runs the same pull, horizon and warp
+    // routines; the 3.x, Evolution and Roots engines carry them unchanged (read from the executables,
+    // static). Native has no black hole.
+    if (profile == crate::Profile::Sta1Classic || profile.is_armada2()) && d.class.0 == "blackhole_obj" {
         d.black_hole = Some(crate::def::BlackHoleDef {
             radius: Fixed::from_f64(r.num("GravityRadius").unwrap_or(50.0).clamp(0.0, 32_000.0)),
             event_radius: Fixed::from_f64(r.num("EventRadius").unwrap_or(10.0).clamp(0.0, 32_000.0)),
@@ -956,6 +959,21 @@ mod tests {
         let mut w = Vec::new();
         let d = unit_def("u", &odf(text), None, &mut w);
         (d, w)
+    }
+
+    /// Every game's engine runs black holes with the same keys, the Fleet Operations engines included;
+    /// Native has none. Invented values.
+    #[test]
+    fn black_holes_and_their_pull_are_read_by_every_game() {
+        for profile in crate::Profile::ALL {
+            let hole = unit_def_for_profile("u", &odf("classLabel = \"blackhole_obj\"\nGravityForce = 75\n"), None, None, profile, false, &mut Vec::new())
+                .black_hole;
+            assert_eq!(hole.map(|h| h.force), (profile != crate::Profile::Native).then(|| Fixed::from_int(75)), "{profile:?}");
+            if profile != crate::Profile::Native {
+                let bare = unit_def_for_profile("u", &odf("classLabel = \"blackhole_obj\"\n"), None, None, profile, false, &mut Vec::new());
+                assert_eq!(bare.black_hole.map(|h| h.force), Some(Fixed::from_int(50)), "{profile:?}");
+            }
+        }
     }
 
     /// R5: the ion storm reads its growth keys (defaults 2 and 1, every profile); the utritium ball, which reads
