@@ -12,6 +12,7 @@ pub mod override_visual;
 pub mod persistent_shields;
 pub mod quad;
 pub mod recipe;
+pub mod repair_sparks;
 pub mod shield;
 pub mod specials;
 pub mod stock_explosions;
