@@ -7,3 +7,6 @@ purpose = "Extension arc centre offset in yaw, degrees"
 
 [support]
 status = "yes"
+note = "A2FOExtensions key. Custom weapon firing-arc shape. No original engine, hook or DLL has a string for it (read from the executables and hooks, static). STA64 offers custom arcs as an extension feature, but reads the key in every profile and applies it unless the header switch `firearc` is set off (on by default), so it also acts in stock profiles: must-stop on #1763 (dormant, no shipped data sets it)."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

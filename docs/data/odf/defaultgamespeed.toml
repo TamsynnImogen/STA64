@@ -7,4 +7,6 @@ purpose = "Default game speed (1-6) for new profiles"
 
 [support]
 status = "parsed"
-note = "Read from the mod manifest into a typed value; nothing applies it yet."
+note = "A2FOExtensions key. Mod info file entry. No original engine, hook or DLL has a string for it (read from the executables and hooks, static). STA64 parses it into the mod record and nothing applies it."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

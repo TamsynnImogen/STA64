@@ -7,3 +7,6 @@ purpose = "Captain text rectangle; also anchor for other added rows"
 
 [support]
 status = "yes"
+note = "Selected-panel rectangle of the text row that prints planet population in the Armada II family (read from the executable, static; Fleet Operations and Roots derived, routine unchanged). Armada I has no such key. STA64 also puts the captain row and the rig job text there as an extension, so content differs from the original; where the original draws the rig job is not traced."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -7,3 +7,6 @@ purpose = "Maximum shield capacity of the starboard facing (0 or omitted = autom
 
 [support]
 status = "yes"
+note = "A2FOExtensions key. Four-facing (quad) shield strengths. No original engine, hook or DLL has a string for it (read from the executables and hooks, static). STA64 offers it as an extension and gates it: in the Armada II family only when the mod selects both the directional-shields and damage-controls modules, in Native by feature. Not a must-stop."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
