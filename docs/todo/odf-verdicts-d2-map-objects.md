@@ -15,3 +15,4 @@
 - [ ] `weldingBeamSprite`, `weldingBeamWidth`: matching for rigs; drone-type specials read them in the original and STA64 does not (read from the executable, static).
 - [ ] `orbitTime`: absent, STA64 uses no orbit time; the original has a built-in one (read from the executable, static).
 - [ ] `dilithiumTransferRate`: STA64's Armada I default for an absent key differs from the original's (read from the executable, static).
+- [ ] Map-object blasts: trace whether a blast hit applies the `damageBase` variance and whether the drone rule matches the original; review of #1940 checked only what the re-audit states.
