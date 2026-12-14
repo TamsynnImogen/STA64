@@ -1323,7 +1323,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _, combat_orders_refused: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, weapon_for_ships: _, can_have_orbital_station: _, fleet_cap: _, required_allied_race: _, buildable_by_owner_race_only: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, a1_attack_paths: _, station_mining: _, node_income: _, race: _,
         model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, shield_facings: _, shields_as_armour: _, initial_hull: _, initial_shields: _,
-        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, radius: _, sphere_radius: _,
+        crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, hit_hardpoints: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, radius: _, sphere_radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _, mining_resources: _,
         max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, holds: _, mining_rate: _, transfer_rate: _, freight_transfer: _, freight_conversion: _, latinum_freighter: _, destroyed_cost: _, resource: _, features: _,
         confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, skip_craft_separation: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _, a1_infinite_moon: _, a1_scout: _,
@@ -2559,6 +2559,16 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                         }));
                         out.push(DigestEntry::new(digest::key("a1-beam-hardpoints:", name), entry.finish()));
                     }
+                }
+                if era == ContentEra::Current && db.profile.is_armada2() && !u.hit_hardpoints.is_empty() {
+                    let hit = &u.hit_hardpoints;
+                    let mut entry = Canon::new();
+                    entry.list("origins", hit.origins.iter().map(|&(mount, at)| format!("[{mount},{}]", vector(at))));
+                    entry.list("extra", hit.extra_origin.map(vector));
+                    entry.list("locations", hit.locations.iter().map(|points| {
+                        format!("[{}]", points.iter().copied().map(vector).collect::<Vec<_>>().join(","))
+                    }));
+                    out.push(DigestEntry::new(digest::key("hit-hardpoints:", name), entry.finish()));
                 }
                 if era >= ContentEra::PreStockCombat && db.profile.is_armada2() && let Some(aim) = u.mine_aim {
                     let mut entry = Canon::new();

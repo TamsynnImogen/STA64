@@ -128,3 +128,21 @@ fn extra_weapon_hardpoints_is_parsed_as_a_name_list() {
     let fixture = Fixture::new(ODF);
     assert_eq!(unit(&fixture.load(Profile::Fo4)).stats.extra_weapon_hardpoints, ["root"]);
 }
+
+#[test]
+fn armada_two_family_hit_locations_keep_every_listed_node_the_model_has() {
+    let fixture = Fixture::new(ODF);
+    let db = fixture.load(Profile::Sta2Classic);
+    let hit = &unit(&db).hit_hardpoints;
+    assert_eq!(hit.locations[0], [v([0.0, 0.0, -60.0]), v([0.0, 0.0, -30.0])], "in list order");
+    assert!(hit.locations[1].is_empty(), "a list of only missing names aims at the root");
+    assert!(hit.locations[5].is_empty() && hit.locations[6].is_empty(), "no effect in stock Armada II");
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = fixture.load(profile);
+        let hit = &unit(&db).hit_hardpoints;
+        assert_eq!(hit.locations[5], [v([10.0, 0.0, 0.0])], "{profile:?}: crew hits at the hull key");
+        assert_eq!(hit.locations[6], [v([0.0, 50.0, 0.0]), v([0.0, 5.0, 0.0])], "{profile:?}: hull hits at the critical key");
+        assert_eq!(hit.extra_origin, Some(Vec3::ZERO), "{profile:?}: `root` is the origin");
+    }
+    assert!(unit(&fixture.load(Profile::Sta1Classic)).hit_hardpoints.is_empty(), "Armada I keeps its own beam nodes");
+}

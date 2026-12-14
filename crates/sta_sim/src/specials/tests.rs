@@ -717,9 +717,10 @@ fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
     let (mut live, c, _, _) = scene_in(sta_content::Profile::Sta2Classic, "fx_cloaker_plain", 2000);
     run(&mut live, &[cloak(1, c, true)], 40);
     let mut bytes = live.snapshot();
-    // The format-122 section is last: no pending request and no timer, two empty lists.
-    assert_eq!(bytes[bytes.len() - 2..], [0, 0]);
-    bytes.truncate(bytes.len() - 2);
+    // The format-123 hit locations are last (two empty lists), the format-122 section before
+    // them: no pending request and no timer, two empty lists.
+    assert_eq!(bytes[bytes.len() - 4..], [0, 0, 0, 0]);
+    bytes.truncate(bytes.len() - 4);
     bytes[4..6].copy_from_slice(&121u16.to_le_bytes());
     let (restored, recorded) =
         Sim::from_snapshot_with_digest(&bytes, live.content().cloned()).unwrap();

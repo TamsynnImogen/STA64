@@ -54,6 +54,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, FireArc, WeaponDef, WeaponKind};
+use sta_content::target_hardpoints::AimLocation;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, TeamId, Vec3};
 
 use super::{damage::Subsystems, pd::{Pd, PdRec}};
@@ -63,7 +64,7 @@ use crate::specials::{self, Specials};
 use crate::event::{SimEvent, Target};
 use crate::ship_upgrades::{Effect, ShipUpgrades};
 use crate::view::UnitFlags;
-use crate::world::{Entities, Entity, Fnv, Table};
+use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
 /// Ordnance classes whose damage a weapon-enhancer aura multiplies: every other class keeps
 /// its damage, while the range factor applies to every weapon. Read from the executable, static.
@@ -358,6 +359,9 @@ fn fleet_ops_cycle<'a>(db: &ContentDb, weapon: &'a sta_content::WeaponDef) -> Op
     })
 }
 
+/// [`Weapons::hit_locations_rec`]: `(shot id, location)` and `(beam index, location)` rows.
+pub(crate) type HitLocationsRec = (Vec<(u32, u8)>, Vec<(usize, u8)>);
+
 /// A projectile in flight.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Shot {
@@ -373,6 +377,10 @@ pub(crate) struct Shot {
     /// target every tick. Not part of this record: the snapshot keeps it in a record of its own.
     #[serde(skip)]
     pub(super) flight: Option<super::flight::Flight>,
+    /// The hit location an Armada II family shot rolled when it was made (`casualty::roll_at_fire`).
+    /// The snapshot keeps it in a record of its own.
+    #[serde(skip)]
+    pub(super) location: Option<AimLocation>,
 }
 
 fn radians(degrees: Fixed) -> Fixed {
@@ -422,6 +430,9 @@ pub(crate) struct Beam {
     /// The extra snapshot record preserves geometry without changing the legacy row.
     #[serde(skip)]
     pub(super) a1_aim: Option<super::a1_beam::BeamAim>,
+    /// As [`Shot::location`].
+    #[serde(skip)]
+    pub(super) location: Option<AimLocation>,
 }
 
 impl Beam {
@@ -574,7 +585,34 @@ impl Weapons {
             damage: weapon.damage,
             range: weapon.range,
             a1_aim: None,
+            location: None,
         });
+    }
+
+    /// The hit locations rolled at fire, as the snapshot stores them (a record of its own):
+    /// the shots' by shot id, the beams' by their place in fire order.
+    pub(crate) fn hit_locations_rec(&self) -> HitLocationsRec {
+        (
+            self.shots.iter().filter_map(|s| s.location.map(|at| (s.id, at.index()))).collect(),
+            self.beams.iter().enumerate().filter_map(|(i, b)| b.location.map(|at| (i, at.index()))).collect(),
+        )
+    }
+
+    /// Puts back [`Weapons::hit_locations_rec`]; `false` (a corrupt record) when a row names a
+    /// shot or beam that is not there, a location past the hull, or rows are out of order.
+    pub(crate) fn restore_hit_locations(&mut self, (shots, beams): HitLocationsRec) -> bool {
+        if shots.windows(2).any(|pair| pair[0].0 >= pair[1].0) || beams.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+            return false;
+        }
+        for (id, at) in shots {
+            let (Some(shot), Some(at)) = (self.shots.iter_mut().find(|s| s.id == id), AimLocation::from_index(at)) else { return false };
+            shot.location = Some(at);
+        }
+        for (i, at) in beams {
+            let (Some(beam), Some(at)) = (self.beams.get_mut(i), AimLocation::from_index(at)) else { return false };
+            beam.location = Some(at);
+        }
+        true
     }
 
     /// Puts back the beams a snapshot held; `false` (a corrupt record) when one names a
@@ -970,6 +1008,11 @@ impl Weapons {
                     h.fixed(f.heading_y);
                 }
             }
+            // Only a shot that carries a location, so other games' digests are unchanged.
+            if let Some(at) = s.location {
+                h.str("hit-location");
+                h.u64(u64::from(at.index()));
+            }
         }
         h.u64(self.next_shot as u64);
         if self.legacy_damage_through != 0 {
@@ -997,6 +1040,11 @@ impl Weapons {
                     h.str("armada-one-beam-aim");
                     h.u64(i as u64);
                     aim.hash_into(h);
+                }
+                if let Some(at) = beam.location {
+                    h.str("hit-location");
+                    h.u64(i as u64);
+                    h.u64(u64::from(at.index()));
                 }
             }
         }
@@ -1104,8 +1152,8 @@ impl Weapons {
                         } else {
                             Fixed::ONE
                         };
-                        if multiplier != Fixed::ONE {
-                            impact_rules.push((events.len(), ImpactRule::Variance(multiplier)));
+                        if let Some(rule) = ImpactRule::for_hit(multiplier, s.location) {
+                            impact_rules.push((events.len(), rule));
                         }
                         events.push(SimEvent::Hit {
                             target: s.target,
@@ -1129,8 +1177,8 @@ impl Weapons {
                 } else {
                     Fixed::ONE
                 };
-                if multiplier != Fixed::ONE {
-                    impact_rules.push((events.len(), ImpactRule::Variance(multiplier)));
+                if let Some(rule) = ImpactRule::for_hit(multiplier, s.location) {
+                    impact_rules.push((events.len(), rule));
                 }
                 events.push(SimEvent::Hit {
                     target: s.target,
@@ -1183,6 +1231,9 @@ impl Weapons {
                 impact_rules.push((events.len(), ImpactRule::A1Beam(location)));
                 b.damage * upgrades.multiplier(s.owner, Effect::WeaponDamage)
             } else {
+                if let Some(rule) = ImpactRule::for_hit(Fixed::ONE, b.location) {
+                    impact_rules.push((events.len(), rule));
+                }
                 b.damage
             };
             events.push(SimEvent::Hit {
@@ -1465,6 +1516,25 @@ impl Weapons {
                         // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
                         continue;
                     }
+                    // Armada II family: a craft's shot at a craft or station rolls its hit location
+                    // now and carries it to the hit (static executable; `casualty::roll_at_fire`).
+                    let aim = (stock_upgrades && features.crew_loss_on_hit
+                        && matches!(t.kind, EntityKind::Craft | EntityKind::Station))
+                        .then(|| db.unit(t.def)).flatten()
+                        .map(|victim| {
+                            let firing = matches!(u.kind, EntityKind::Craft | EntityKind::Station).then(|| {
+                                let local = def.hit_hardpoints.origin(i, def.hardpoints.len());
+                                let offset = crate::group::rotate_offset(local, u.heading);
+                                Vec3 { x: u.pos.x + offset.x, y: u.pos.y + offset.y, z: u.pos.z + offset.z }
+                            });
+                            let row = subsystems.get(t.id).unwrap_or_default();
+                            super::casualty::roll_at_fire(db, firing, t, victim, &row, rng)
+                        });
+                    if let Some(at) = aim {
+                        events.push(SimEvent::HitLocationRolled {
+                            shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id, location: at.index(),
+                        });
+                    }
                     let base_damage = if features.weapon_target_damage { super::hit_roll::damage_for(db, w, t) } else { w.damage };
                     let team_damage = if stock_upgrades && w.kind == WeaponKind::Projectile {
                         Fixed::ONE
@@ -1492,9 +1562,10 @@ impl Weapons {
                             step,
                             damage,
                             flight,
+                            location: aim,
                         });
                     } else if lands_at_end(db.profile(), features, w) {
-                        let (damage, aim) = if armada1 {
+                        let (damage, a1_aim) = if armada1 {
                             let victim_def = db.unit(t.def);
                             let rolled = victim_def.filter(|def| features.crew_loss_on_hit && super::damage::a1_health(t, def, db));
                             let (damage, location) = if let Some(victim_def) = rolled {
@@ -1515,12 +1586,14 @@ impl Weapons {
                             ends: tick.saturating_add(w.duration),
                             damage,
                             range: w.range,
-                            a1_aim: aim,
+                            a1_aim,
+                            location: aim,
                         });
                     } else {
                         let face = facing(t.heading, t.pos, u.pos);
-                        if stock_upgrades && team_damage != Fixed::ONE {
-                            impact_rules.push((events.len(), ImpactRule::Variance(team_damage)));
+                        let multiplier = if stock_upgrades { team_damage } else { Fixed::ONE };
+                        if let Some(rule) = ImpactRule::for_hit(multiplier, aim) {
+                            impact_rules.push((events.len(), rule));
                         }
                         events.push(SimEvent::Hit {
                             target: t.id,
@@ -1799,3 +1872,7 @@ impl crate::Sim {
             .collect()
     }
 }
+
+#[cfg(test)]
+#[path = "hit_location_rec_tests.rs"]
+mod hit_location_rec_tests;

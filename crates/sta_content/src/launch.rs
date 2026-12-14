@@ -233,11 +233,15 @@ pub fn attach<'a>(
         // Armada I reads `hullTargetHardpoints` and `criticalTargetHardpoints` and never uses
         // them (executable, static): only the system lists aim its beams.
         let beam_target = profile == Profile::Sta1Classic && u.stats.system_target_hardpoints.iter().any(|points| !points.is_empty());
+        // Armada II family: every armed unit's firing nodes and every unit's aim lists, for the
+        // hit location rolled when a shot is made (see `crate::target_hardpoints`).
+        let hit_target = profile.is_armada2() && (!u.hardpoints.is_empty() || mine_target);
         u.mine_aim = None;
+        u.hit_hardpoints = Default::default();
         u.torpedo_origins.clear();
         u.a1_beam_hardpoints = Default::default();
         if u.build.list.is_empty() && u.free_unit.is_none() && u.research_slots.is_empty() && !u.receives_freight()
-            && !has_generator && !mine_target && !has_torpedo && !has_phaser && !beam_target
+            && !has_generator && !mine_target && !has_torpedo && !has_phaser && !beam_target && !hit_target
         {
             continue;
         }
@@ -286,6 +290,9 @@ pub fn attach<'a>(
                 systems: std::array::from_fn(|i| group(&u.stats.system_target_hardpoints[i])),
             };
         }
+        if hit_target && let Some(sod) = sod.as_ref() {
+            u.hit_hardpoints = hit_hardpoints(u, sod, profile);
+        }
         if mine_target && let Some(sod) = sod {
             u.mine_aim = mine_aim(u, sod, profile);
         }
@@ -306,6 +313,27 @@ pub fn attach<'a>(
 fn mine_lists(def: &UnitDef, profile: Profile) -> impl Iterator<Item = &[String]> {
     let locations = (0..5).map(AimLocation::System).chain([AimLocation::Crew, AimLocation::Hull]);
     locations.map(move |location| crate::target_hardpoints::aim_names(&def.stats, profile, location))
+}
+
+/// An Armada II family unit's firing nodes and per-location aim nodes, scaled model offsets:
+/// names the model lacks are dropped (the original drops them too, with a warning in stock and
+/// silently in the Fleet Operations hook; static executable), `root` is the origin.
+fn hit_hardpoints(def: &UnitDef, sod: &Sod, profile: Profile) -> crate::target_hardpoints::HitHardpoints {
+    let node_offset = |name: &str| {
+        if name.eq_ignore_ascii_case("root") {
+            return Some(Vec3::ZERO);
+        }
+        let local = Vec3::from_f32(sod.model_transform(sod.find(name)?).translation());
+        Some(crate::repair_geometry::scale_position(local, def.scale))
+    };
+    let lists: Vec<&[String]> = mine_lists(def, profile).collect();
+    crate::target_hardpoints::HitHardpoints {
+        origins: def.hardpoints.iter().enumerate()
+            .filter_map(|(mount, hp)| node_offset(&hp.node).map(|at| (mount, at)))
+            .collect(),
+        extra_origin: crate::target_hardpoints::extra_weapon_nodes(def, profile).into_iter().find_map(node_offset),
+        locations: std::array::from_fn(|i| lists[i].iter().filter(|n| !n.is_empty()).filter_map(|n| node_offset(n)).collect()),
+    }
 }
 
 /// Where an Armada II family mine steers, per hit location: the node of the location's list

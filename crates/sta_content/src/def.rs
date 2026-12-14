@@ -890,6 +890,9 @@ pub struct UnitDef {
     /// Where an Armada II family mine steers on this unit, per hit location, in scaled model
     /// space ([`crate::target_hardpoints::LocationAims`]). `None`: every location aims at the origin.
     pub mine_aim: Option<crate::target_hardpoints::LocationAims>,
+    /// Armada II family: the resolved firing and aim nodes a shot's hit location is rolled
+    /// and aimed with ([`crate::target_hardpoints::HitHardpoints`]). Empty in other profiles.
+    pub hit_hardpoints: crate::target_hardpoints::HitHardpoints,
     /// Scaled model offsets for stock torpedo launch, by weapon mount index.
     pub torpedo_origins: Vec<(usize, sta_core::Vec3)>,
     pub a1_beam_hardpoints: A1BeamHardpoints,
@@ -1354,6 +1357,7 @@ impl UnitDef {
             turret_mounts: Vec::new(),
             native_muzzles: Vec::new(),
             mine_aim: None,
+            hit_hardpoints: Default::default(),
             torpedo_origins: Vec::new(),
             a1_beam_hardpoints: A1BeamHardpoints::default(),
             shield_geometry: None,

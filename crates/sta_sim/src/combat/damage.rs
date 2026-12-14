@@ -159,13 +159,32 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
 pub(crate) enum ImpactRule {
     Variance(Fixed),
     A1Beam(super::casualty::A1Location),
+    /// An Armada II family shot's hit location, rolled when it was made, with its variance
+    /// multiplier.
+    Aimed(Fixed, sta_content::target_hardpoints::AimLocation),
 }
 
 impl ImpactRule {
     pub(super) fn variance_multiplier(self) -> Fixed {
         match self {
-            Self::Variance(multiplier) => multiplier,
+            Self::Variance(multiplier) | Self::Aimed(multiplier, _) => multiplier,
             Self::A1Beam(_) => Fixed::ONE,
+        }
+    }
+
+    /// The rule for a hit with variance `multiplier` and the location `aim` rolled at fire;
+    /// `None` when neither changes anything.
+    pub(super) fn for_hit(multiplier: Fixed, aim: Option<sta_content::target_hardpoints::AimLocation>) -> Option<Self> {
+        match aim {
+            Some(location) => Some(Self::Aimed(multiplier, location)),
+            None => (multiplier != Fixed::ONE).then_some(Self::Variance(multiplier)),
+        }
+    }
+
+    fn location(self) -> Option<sta_content::target_hardpoints::AimLocation> {
+        match self {
+            Self::Aimed(_, location) => Some(location),
+            _ => None,
         }
     }
 }
@@ -271,7 +290,7 @@ pub(crate) fn apply(
                 (None, Some((def, w))) => {
                     let saved = t.shields.now[pool];
                     if bypass { t.shields.now[pool] = Fixed::ZERO; }
-                    let (s, h, d) = super::casualty::hit(t, def, w, db, ctx, pool, damage, multiplier, channels);
+                    let (s, h, d) = super::casualty::hit(t, def, w, db, ctx, pool, damage, multiplier, channels, rule.and_then(ImpactRule::location));
                     if bypass { t.shields.now[pool] = saved; }
                     (shield, down) = (s, d);
                     h

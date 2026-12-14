@@ -243,7 +243,13 @@ pub(crate) fn spawn_fx(
         .read()
         .map(|s| SimEvent::Fired { shooter: s.shooter, weapon: s.weapon, hardpoint: 0, target: Target::Entity(s.node) })
         .collect();
-    for (ev, fired) in msgs.read().map(|m| (&m.0, true)).chain(mined.iter().map(|m| (m, false))) {
+    let batch: Vec<&SimEvent> = msgs.read().map(|m| &m.0).collect();
+    // The hit location each Armada II family shot rolled when it was made, which its drawing aims at.
+    let rolled: std::collections::BTreeMap<(EntityId, ContentKey, u8, EntityId), u8> = batch.iter().filter_map(|ev| match ev {
+        SimEvent::HitLocationRolled { shooter, weapon, hardpoint, target, location } => Some(((*shooter, *weapon, *hardpoint, *target), *location)),
+        _ => None,
+    }).collect();
+    for (ev, fired) in batch.into_iter().map(|ev| (ev, true)).chain(mined.iter().map(|m| (m, false))) {
         match ev {
             SimEvent::CannonMuzzleReset { shooter, weapon, hardpoint } => {
                 cannon_muzzles.remove(&(*shooter, *weapon, *hardpoint));
@@ -312,7 +318,11 @@ pub(crate) fn spawn_fx(
                         });
                     }
                 }
-                if stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *shooter, *weapon, *hardpoint, target, muzzle) {
+                let location = match target {
+                    Target::Entity(id) => rolled.get(&(*shooter, *weapon, *hardpoint, *id)).copied(),
+                    _ => None,
+                };
+                if stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *shooter, *weapon, *hardpoint, target, muzzle, location) {
                     continue;
                 }
                 let from = from + muzzle.map_or(Vec3::ZERO, |(_, offset)| offset);
@@ -380,7 +390,7 @@ pub(crate) fn spawn_fx(
                     && let Some(def) = content.0.weapon(*weapon).filter(|d| super::a1::beam_per_hit(d))
                 {
                     let hardpoint = stock.nearest_hardpoint(&link, *by, def, *target, alpha);
-                    stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *by, *weapon, hardpoint, &Target::Entity(*target), None);
+                    stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *by, *weapon, hardpoint, &Target::Entity(*target), None, None);
                 }
                 // The earliest matching shot in flight has arrived.
                 let hit = live

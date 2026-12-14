@@ -143,6 +143,10 @@ pub enum SimEvent {
     /// nebula that switches life support off, or shields and hull after the nebula's damage). Said
     /// on every tick the rule holds; the client's event gate spaces the voice (#1740).
     NebulaWarning { id: EntityId },
+    /// Right after a [`SimEvent::Fired`] at a unit: the hit location the shot rolled when it
+    /// was made (Armada II family; `sta_content::target_hardpoints::AimLocation::index`),
+    /// which its hit lands on and its drawing aims at. Appended to preserve event tags.
+    HitLocationRolled { shooter: EntityId, weapon: ContentKey, hardpoint: u8, target: EntityId, location: u8 },
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

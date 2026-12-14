@@ -44,15 +44,26 @@
 //! system with no `*HitPoints` is not a target. The roll is a uniform value in
 //! 0 to 99.99 (the engine's resolution is not measured).
 //!
-//! Known deviations (TODO): the engine rolls the location when the ordnance is
-//! made and aims the shot at that location's `*TargetHardpoints` node (S); the
-//! sim rolls when the hit lands, and the shot's aim is not tied to it. With
-//! `cfgFACING_WEIGHT` above 0 the engine also takes that share of the location
-//! weight from the distances of the shooter's firing node to each system's
-//! nodes (and, in the Fleet Operations profiles, the `criticalTargetHardpoints`
-//! nodes for the hull; never the crew list) (S). The sim has no hardpoint
-//! positions of the target, so the blend is omitted: the weights are the ODF
-//! percentages alone. The keys are read and digested (`CfgRules`).
+//! When the location is rolled (S): when the ordnance is made, not when it lands
+//! ([`roll_at_fire`]). A craft's shot at a craft or station carries the location
+//! to its hit, and the shot is aimed at that location's `*TargetHardpoints`
+//! node (`sta_content::target_hardpoints`). Ordnance with no shooting craft
+//! (and every hit that carries no location) rolls when it lands.
+//!
+//! Facing blend (S, [`facing_shares`]): with `cfgFACING_WEIGHT` above 0 and a
+//! shooting craft, each aim node n of the five system lists (and, in the Fleet
+//! Operations profiles, of the hull location's list, `criticalTargetHardpoints`;
+//! never the crew location's list, an engine bug every Armada II family game
+//! keeps) weighs `1 / (cfgFACING_CONSTANT + d_n - d_min)`, where `d_n` is the
+//! distance from the shooter's firing node to n cut to a whole number and `d_min`
+//! the smallest distance (not cut). A location's share is its nodes' weight over
+//! all; its weight becomes `cfgFACING_WEIGHT x share x 100 + (1 -
+//! cfgFACING_WEIGHT) x percentage`. INTERIM (not traced): how the engine's
+//! redistribution moves a dead system's weight is not measured; here the
+//! percentages are rescaled first as without the blend, and a dead or
+//! switched-off system's facing part is split evenly over the live systems, the
+//! crew (when the unit has crew) and the hull. The hull takes what the others
+//! leave of 100: with no aim nodes at all the facing part goes to the hull.
 //!
 //! The model is on per weapon (`apply`) and per unit (`step`) by the same
 //! feature bit; per-definition overrides that disagree are not supported.
@@ -155,22 +166,94 @@ pub(crate) fn varied(damage: Fixed, variance: Fixed, rng: &mut Rng) -> Fixed {
 
 /// Where the part of a hit that reached the hull goes.
 fn locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> Spot {
-    locate_with(t, def, row, || rng.next_u64())
+    locate_with(t, def, row, None, || rng.next_u64())
 }
 
-/// The location roll of [`locate`] on a given draw, for ordnance that rolls where it aims
-/// (an Armada II family mine; see `sta_content::target_hardpoints`).
-pub(crate) fn aim_location(t: &Entity, def: &UnitDef, row: &SubsystemRow, draw: u64) -> sta_content::target_hardpoints::AimLocation {
+/// The facing part of a location roll: `cfgFACING_WEIGHT` and each location's share in
+/// [`AimLocation::index`] order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Facing {
+    pub weight: Fixed,
+    pub shares: [Fixed; 7],
+}
+
+/// Each location's facing share for a shot from `firing` (world space) at `t`, whose aim
+/// nodes are `hit` (scaled model space). All zero when the unit has no aim nodes.
+pub(crate) fn facing_shares(firing: sta_core::Vec3, t: &Entity, hit: &sta_content::target_hardpoints::HitHardpoints, constant: Fixed) -> [Fixed; 7] {
+    use super::ordnance_motion::{difference, length};
+    // The crew location's list never takes part: the engine adds it only when it is empty
+    // (an inverted test, static executable; kept by every Armada II family game).
+    const BLENDED: [usize; 6] = [0, 1, 2, 3, 4, 6];
+    let mut nodes = Vec::new();
+    for k in BLENDED {
+        for &local in &hit.locations[k] {
+            let offset = crate::group::rotate_offset(local, t.heading);
+            let at = sta_core::Vec3 { x: t.pos.x + offset.x, y: t.pos.y + offset.y, z: t.pos.z + offset.z };
+            nodes.push((k, length(difference(at, firing))));
+        }
+    }
+    let mut shares = [Fixed::ZERO; 7];
+    let Some(nearest) = nodes.iter().map(|&(_, d)| d).min() else { return shares };
+    // A falloff the data makes zero or negative would divide by zero; the smallest step stands in.
+    let weights: Vec<(usize, Fixed)> = nodes.iter().map(|&(k, d)| {
+        let whole = Fixed::from_int((d.to_bits() >> 32).min(i64::from(i32::MAX)) as i32);
+        (k, Fixed::ONE / (constant + whole - nearest).max(Fixed::from_bits(1 << 16)))
+    }).collect();
+    let total = weights.iter().fold(Fixed::ZERO, |sum, &(_, w)| sum + w);
+    if total > Fixed::ZERO {
+        for (k, w) in weights {
+            shares[k] = shares[k] + w / total;
+        }
+    }
+    shares
+}
+
+/// The Armada II family location roll when a shot is made (see the module notes): with
+/// the facing blend when `cfgFACING_WEIGHT` is above 0 and `firing` (the shooter's firing
+/// node, world space) is given.
+pub(crate) fn roll_at_fire(db: &ContentDb, firing: Option<sta_core::Vec3>, t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> sta_content::target_hardpoints::AimLocation {
+    let cfg = &db.rules().cfg;
+    let weight = cfg.facing_weight.unwrap_or(Fixed::ZERO);
+    let facing = firing.filter(|_| weight > Fixed::ZERO).map(|firing| Facing {
+        weight: weight.min(Fixed::ONE),
+        shares: facing_shares(firing, t, &def.hit_hardpoints, Fixed::from_int(cfg.facing_constant.unwrap_or(0).clamp(-1_000_000, 1_000_000) as i32)),
+    });
+    spot_location(locate_with(t, def, row, facing, || rng.next_u64()))
+}
+
+/// The location roll on a given draw, with or without the facing blend (tests).
+#[cfg(test)]
+pub(super) fn roll_with(t: &Entity, def: &UnitDef, row: &SubsystemRow, facing: Option<Facing>, draw: u64) -> sta_content::target_hardpoints::AimLocation {
+    spot_location(locate_with(t, def, row, facing, || draw))
+}
+
+fn spot_location(spot: Spot) -> sta_content::target_hardpoints::AimLocation {
     use sta_content::target_hardpoints::AimLocation;
-    match locate_with(t, def, row, || draw) {
+    match spot {
         Spot::System(n) => AimLocation::System(n),
         Spot::Crew => AimLocation::Crew,
         Spot::Hull => AimLocation::Hull,
     }
 }
 
-/// [`locate`], drawing only when a location other than the hull can be rolled.
-fn locate_with(t: &Entity, def: &UnitDef, row: &SubsystemRow, draw: impl FnOnce() -> u64) -> Spot {
+fn location_spot(location: sta_content::target_hardpoints::AimLocation) -> Spot {
+    use sta_content::target_hardpoints::AimLocation;
+    match location {
+        AimLocation::System(n) => Spot::System(n.min(4)),
+        AimLocation::Crew => Spot::Crew,
+        AimLocation::Hull => Spot::Hull,
+    }
+}
+
+/// The location roll of [`locate`] on a given draw, for ordnance that rolls where it aims
+/// (an Armada II family mine; see `sta_content::target_hardpoints`).
+pub(crate) fn aim_location(t: &Entity, def: &UnitDef, row: &SubsystemRow, draw: u64) -> sta_content::target_hardpoints::AimLocation {
+    spot_location(locate_with(t, def, row, None, || draw))
+}
+
+/// [`locate`], drawing only when a location other than the hull can be rolled; with
+/// `facing`, the facing blend.
+fn locate_with(t: &Entity, def: &UnitDef, row: &SubsystemRow, facing: Option<Facing>, draw: impl FnOnce() -> u64) -> Spot {
     let k = &def.casualty;
     let has_crew = t.crew.is_some_and(|[_, max]| max > Fixed::ZERO) && !row.derelict;
     let mut w = [Fixed::ZERO; 6];
@@ -193,7 +276,7 @@ fn locate_with(t: &Entity, def: &UnitDef, row: &SubsystemRow, draw: impl FnOnce(
     }
     let hull = k.hull_hit_percent.unwrap_or_else(|| (Fixed::from_int(100) - total).max(Fixed::ZERO));
     let live = total - freed + hull;
-    if total - freed <= Fixed::ZERO {
+    if total - freed <= Fixed::ZERO && facing.is_none() {
         return Spot::Hull;
     }
     // Always scaled so the live weights and the hull make 100 (the roll is over 0..100).
@@ -201,6 +284,24 @@ fn locate_with(t: &Entity, def: &UnitDef, row: &SubsystemRow, draw: impl FnOnce(
         let factor = Fixed::from_int(100) / live;
         for x in &mut w {
             *x = mul(*x, factor);
+        }
+    }
+    if let Some(facing) = facing {
+        let usable: [bool; 6] = std::array::from_fn(|n| match n {
+            5 => has_crew,
+            _ => def.system_hit_points[n] > Fixed::ZERO && !system_dead(def, row, n) && !system_off(t, row, n),
+        });
+        let part = |n: usize| mul(mul(facing.weight, facing.shares[n]), Fixed::from_int(100));
+        let keep = Fixed::ONE - facing.weight;
+        // INTERIM (not traced, see the module notes): a dead system's facing part goes in
+        // equal parts to the live systems, the crew and the hull.
+        let sharers = Fixed::from_int(1 + usable.iter().filter(|&&u| u).count() as i32);
+        let spread = (0..5).filter(|&n| !usable[n]).fold(Fixed::ZERO, |sum, n| sum + part(n)) / sharers;
+        for n in 0..6 {
+            w[n] = if usable[n] { mul(keep, w[n]) + part(n) + spread } else { Fixed::ZERO };
+        }
+        if w.iter().all(|&x| x == Fixed::ZERO) {
+            return Spot::Hull;
         }
     }
     let r = Fixed::from_bits((((draw() % 10_000) as i64) << 32) / 100);
@@ -398,12 +499,13 @@ pub(crate) fn clear_derelict(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx) {
 
 /// One hit under the casualty model; returns the shield and hull damage it
 /// really did and whether it emptied the pool.
+/// `location`: the location rolled when the shot was made ([`roll_at_fire`]); `None` rolls now.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn hit(t: &mut Entity, def: &UnitDef, w: &WeaponDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, damage: Fixed, variance_multiplier: Fixed, channels: Option<super::damage::DamageChannels>) -> (Fixed, Fixed, bool) {
+pub(super) fn hit(t: &mut Entity, def: &UnitDef, w: &WeaponDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, damage: Fixed, variance_multiplier: Fixed, channels: Option<super::damage::DamageChannels>, location: Option<sta_content::target_hardpoints::AimLocation>) -> (Fixed, Fixed, bool) {
     // SIM-73 `weapon_target_damage`: the target's own variance row.
     let variance = if db.weapon_features(w).weapon_target_damage { super::hit_roll::variance_for(db, w, t) } else { w.damage_variance };
     let d = varied(damage, variance * variance_multiplier, ctx.rng);
-    resolve_after_variance(t, def, db, ctx, pool, d, w.crew_loss.unwrap_or_default(), channels)
+    resolve_after_variance(t, def, db, ctx, pool, d, w.crew_loss.unwrap_or_default(), channels, location.map(location_spot))
 }
 
 /// Armada I allocates the shield-protected part to its one health pool and
@@ -486,11 +588,11 @@ fn drain_life_support(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, now: Fixed, 
 /// [`hit`] after the variance draw: `d` damage with the crew law `lc`. Nebula
 /// damage (SIM-75) enters here with the nebula's own crew-law keys.
 pub(crate) fn after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, d: Fixed, lc: sta_content::OrdnanceCrewLoss) -> (Fixed, Fixed, bool) {
-    resolve_after_variance(t, def, db, ctx, pool, d, lc, None)
+    resolve_after_variance(t, def, db, ctx, pool, d, lc, None, None)
 }
 
 #[allow(clippy::too_many_arguments, reason = "weapons and hazards share casualty resolution but supply distinct impact rules")]
-fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, d: Fixed, lc: sta_content::OrdnanceCrewLoss, channels: Option<super::damage::DamageChannels>) -> (Fixed, Fixed, bool) {
+fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, d: Fixed, lc: sta_content::OrdnanceCrewLoss, channels: Option<super::damage::DamageChannels>, carried: Option<Spot>) -> (Fixed, Fixed, bool) {
     let d = channels.map_or(d, |rule| rule.incoming(d));
     let k = &def.casualty;
     let protection = k.shield_protection.or(db.rules().cfg.shield_damage_protection).unwrap_or(Fixed::ONE).max(Fixed::ZERO).min(Fixed::ONE);
@@ -523,13 +625,21 @@ fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &m
     if h > Fixed::ZERO {
         let row = ctx.subsystems.get(t.id).unwrap_or_default();
         let crew = t.crew.map_or(Fixed::ZERO, |c| c[0]);
-        match locate(t, def, &row, ctx.rng) {
+        let spot = match carried {
+            Some(spot) => spot,
+            None => locate(t, def, &row, ctx.rng),
+        };
+        match spot {
             Spot::Hull => hull = h,
             Spot::Crew => {
                 kill_crew(t, ctx, percent_of(mul(lc.hull, crew), h) + h.min(Fixed::ONE));
             }
             Spot::System(ENGINES) if db.profile() == sta_content::Profile::Sta2Classic
                 && super::damage::protects_engines(t, ctx.switches) => {}
+            // INTERIM: a location rolled at fire whose system died before the hit landed. What
+            // the original does then is not traced (not measured); the hit goes to the hull, and
+            // the system's death costs no crew twice.
+            Spot::System(n) if carried.is_some() && system_dead(def, &row, n) => hull = h,
             Spot::System(n) => {
                 let hp = def.system_hit_points[n];
                 let now = Fixed::from_bits(row.damage[n]) + h;

@@ -801,10 +801,10 @@ pub struct CfgRules {
     pub hard_ai_speed_handicap: Option<Fixed>,
     /// `cfgFACING_WEIGHT` (float; 0.2 in every Armada II family header): the
     /// share of a hit's system-location weight that comes from the distance of
-    /// the hit point to each system's hardpoints (SIM-39). Read and digested;
-    /// the sim does not apply it (no hardpoint positions in the sim).
+    /// the shooter's firing node to each system's aim hardpoints (SIM-39; the
+    /// blend is in `sta_sim`'s casualty roll, made when a shot is fired).
     pub facing_weight: Option<Fixed>,
-    /// `cfgFACING_CONSTANT` (int; 3): the distance falloff of that blend. As above.
+    /// `cfgFACING_CONSTANT` (int; 3): the distance falloff of that blend.
     pub facing_constant: Option<i64>,
     /// `DECONSTRUCT_PERCENT_TIME` (float; A2 0.67, Roots 0.3): a recycle takes this share of
     /// the unit's build time (SIM-45, read from the executable, static).
