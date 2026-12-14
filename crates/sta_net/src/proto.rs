@@ -142,7 +142,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 99 carries quarter-turn station placement and snapshot format 115.
 /// 100 integrates seeded mining service and the newer simulation rules.
 /// 101 ends Armada I attacks when a weapon hit leaves the target derelict.
-pub const PROTOCOL_VERSION: u16 = 101;
+/// 102 appends `Edit::ImmediateCloak`, tag 63, a mission's immediate cloak.
+pub const PROTOCOL_VERSION: u16 = 102;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -2334,7 +2335,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 101);
+        assert_eq!(PROTOCOL_VERSION, 102);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2344,7 +2345,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x3997_41cc_b07c_daee;
+    const GOLDEN: u64 = 0xb647_26a0_5c98_aa42;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

@@ -171,7 +171,7 @@ python3 tools/mmm_inventory.py docs/MMM_API.md docs/MMM_API.md   # status only
 
 | Name | Kind | STA64 |
 |---|---|---|
-| `explode` | function | not bound |
+| `explode` | function | bound |
 | `alert` | property | not bound |
 | `crew` | property | bound |
 | `impulseSpeed` | property | not bound |
@@ -363,7 +363,7 @@ python3 tools/mmm_inventory.py docs/MMM_API.md docs/MMM_API.md   # status only
 | `cloak` | function | bound |
 | `decloak` | function | bound |
 | `giveOrder` | function | bound |
-| `immediateCloak` | function | not bound |
+| `immediateCloak` | function | bound |
 | `missionGotoPath` | function | not bound |
 | `missionPatrolPath` | function | not bound |
 | `pointAt` | function | not bound |
@@ -371,7 +371,7 @@ python3 tools/mmm_inventory.py docs/MMM_API.md docs/MMM_API.md   # status only
 | `accel` | property | not bound |
 | `aiControlled` | property | not bound |
 | `alpha` | property | not bound |
-| `canCloak` | property | not bound |
+| `canCloak` | property | bound |
 | `class` | property | bound |
 | `cloaked` | property | bound |
 | `destroyed` | property | bound |

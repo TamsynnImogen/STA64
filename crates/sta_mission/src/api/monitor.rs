@@ -32,7 +32,7 @@ use sta_sim::SimEvent;
 use super::entity::handle;
 use super::entity_ref::EntityRef;
 use super::player::player_of;
-use super::{dist, point_of, pos_f64, stub, Shared};
+use super::{dist, point_of, pos_f64, Shared};
 
 /// A failing monitor callback is disabled after this many errors.
 const MAX_ERRORS: u32 = 5;
@@ -158,7 +158,7 @@ impl UserData for Monitor {
             m.1.borrow_mut().monitors.retain(|h| h.monitor != m.0);
             Ok(())
         });
-        m.add_meta_method(MetaMethod::Index, |lua, _, _: Value| stub(lua));
+        m.add_meta_method(MetaMethod::Index, |lua, _, key: Value| super::stub_member(lua, "monitor", key));
     }
 }
 
@@ -207,7 +207,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     }
     let mt = lua.create_table()?;
     mt.set("__call", make)?;
-    mt.set("__index", lua.create_function(|lua, (_t, _k): (Value, Value)| stub(lua))?)?;
+    mt.set("__index", lua.create_function(|lua, (_t, key): (Value, Value)| super::stub_member(lua, "Monitor", key))?)?;
     class.set_metatable(Some(mt))?;
     lua.globals().raw_set("Monitor", class)?;
     super::condition_monitor::install(lua)?;

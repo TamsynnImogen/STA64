@@ -423,6 +423,15 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
             }
         }
         EntityAction::Cloak(on) => c.order(id, |units| Order::Cloak { units, on }),
+        // The MMM binding calls the engine routine directly: no craft, dying or special-forces
+        // check, and nothing without a cloaking device (read from the executable, static).
+        EntityAction::ImmediateCloak => {
+            let has = c.alive(id).and_then(|u| Some((c.content.as_deref()?, u.def)))
+                .and_then(|(db, def)| db.unit(def).map(|d| (db, d)))
+                .is_some_and(|(db, d)| sta_sim::specials::cloak_def(db, d).is_some());
+            has && edit(c, Edit::ImmediateCloak(id))
+        }
+        EntityAction::Explode => c.alive(id).is_some() && edit(c, Edit::Kill(id)),
         EntityAction::Hull(to) => {
             if !to.is_finite() {
                 c.unsupported("entity.hull: non-finite value");

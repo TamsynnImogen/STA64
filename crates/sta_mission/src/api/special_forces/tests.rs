@@ -106,6 +106,7 @@ fn a_script_order_on_an_unflagged_craft_does_nothing_and_is_counted_on_both_game
         "A2.Colonize(a, s)",
         "A2.Cloak(a)",
         "A2.Decloak(a)",
+        "A2.ImmediateCloak(a)",
         "A1.Goto(a, 'P', 0)",
         "A1.Goto(a, b, 0)",
         "A1.Stop(a, 0)",
@@ -121,7 +122,7 @@ fn a_script_order_on_an_unflagged_craft_does_nothing_and_is_counted_on_both_game
         rt.eval::<()>(call).unwrap_or_else(|e| panic!("{call}: {e}"));
     }
     assert!(rt.take_commands().is_empty(), "nothing was queued");
-    for name in ["Goto", "Stop", "Attack", "AI_Attack", "Mine", "Patrol", "SearchAndDestroy", "Scout", "Colonize", "Cloak", "Decloak"] {
+    for name in ["Goto", "Stop", "Attack", "AI_Attack", "Mine", "Patrol", "SearchAndDestroy", "Scout", "Colonize", "Cloak", "Decloak", "ImmediateCloak"] {
         assert!(gated(&rt, name) > 0, "{name} is counted");
     }
     // Nothing is missing from the seam: a gated call is not an unsupported one.

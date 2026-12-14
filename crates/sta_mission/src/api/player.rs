@@ -6,7 +6,7 @@ use sta_sim::command::{Edit, TeamOp};
 use sta_sim::view::Relation;
 use sta_sim::TICK_HZ;
 
-use super::{stub, Ctx, Objective, ObjectiveState, PlayerNumbering, Shared};
+use super::{Ctx, Objective, ObjectiveState, PlayerNumbering, Shared};
 
 /// A seat. Reads see the latest view.
 pub(crate) struct Player {
@@ -52,7 +52,10 @@ fn resources(lua: &Lua, p: &Player) -> mlua::Result<mlua::Table> {
                 Some((_, i)) => {
                     Ok(Value::Number(view.and_then(|p| p.resources.get(*i as usize)).map_or(0.0, |v| v.to_f32() as f64)))
                 }
-                None => stub(lua),
+                None => {
+                    drop(c);
+                    super::stub_member(lua, "resources", Value::String(lua.create_string(&k)?))
+                }
             }
         })?,
     )?;
@@ -179,7 +182,7 @@ impl UserData for Player {
         });
         m.add_meta_method(MetaMethod::Eq, |_, p, o: UserDataRef<Player>| Ok(p.id == o.id));
         m.add_meta_method(MetaMethod::ToString, |_, p, ()| Ok(format!("Player#{}", p.id.0)));
-        m.add_meta_method(MetaMethod::Index, |lua, _, _: Value| stub(lua));
+        m.add_meta_method(MetaMethod::Index, |lua, _, key: Value| super::stub_member(lua, "player", key));
     }
 }
 
@@ -229,7 +232,7 @@ impl UserData for ObjectiveHandle {
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
         m.add_method("complete", |_, o, _: MultiValue| { let _ = o.with(|o| o.state = ObjectiveState::Complete); Ok(()) });
         m.add_method("fail", |_, o, _: MultiValue| { let _ = o.with(|o| o.state = ObjectiveState::Failed); Ok(()) });
-        m.add_meta_method(MetaMethod::Index, |lua, _, _: Value| stub(lua));
+        m.add_meta_method(MetaMethod::Index, |lua, _, key: Value| super::stub_member(lua, "objective", key));
     }
 }
 
@@ -277,7 +280,7 @@ impl UserData for ObjectiveList {
             Value::Integer(i) => objective_at(lua, &l.0, i),
             Value::Number(n) if n.is_finite() && n.fract() == 0.0 => objective_at(lua, &l.0, n as i64),
             Value::Number(_) => Ok(Value::Nil),
-            _ => stub(lua),
+            key => super::stub_member(lua, "objectives", key),
         });
     }
 }
@@ -312,7 +315,7 @@ impl UserData for Objectives {
                 _ => Err(mlua::Error::runtime("Objectives.load expects a file name")),
             }
         });
-        m.add_meta_method(MetaMethod::Index, |lua, _, _: Value| stub(lua));
+        m.add_meta_method(MetaMethod::Index, |lua, _, key: Value| super::stub_member(lua, "Objectives", key));
     }
 }
 
@@ -359,7 +362,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
                 "gameSpeed" => Value::Number(1.0),
                 _ => {
                     drop(b);
-                    stub(lua)?
+                    super::stub_member(lua, "Game", Value::String(lua.create_string(&k)?))?
                 }
             })
         })?,

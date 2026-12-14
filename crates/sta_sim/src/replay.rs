@@ -131,7 +131,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// is short and holds the cloak off for its `shotDelay` after a decloak: a cloak order that an
 /// earlier build refused or accepted now goes the other way, so format 39 is refused, not
 /// replayed into a desync.
-pub const FORMAT_VERSION: u16 = 40;
+/// Format 41 logs `Edit::ImmediateCloak` (an appended edit tag, which an older build cannot read):
+/// a mission's immediate cloak puts the device straight into the fully cloaked state with no cost
+/// or timer, where earlier builds ran a normal engage (Armada I) or did nothing (Fleet Operations
+/// entity scripts), so format 40 is refused, not replayed into a desync.
+pub const FORMAT_VERSION: u16 = 41;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both
@@ -1169,8 +1173,9 @@ mod tests {
         // repair-yard rules of format 32, the station-box steering of format 33 and the replacement
         // shield transfer of format 34, the cloak alert and Roots spawn of format 35 and the order-flow rules
         // of format 38 (formats 36 and 37 before them), the name draws of format 39 and the Fleet
-        // Operations cloak change of format 40 are refused. Format 35 retains a dedicated reader.
-        for found in (25..=34u16).chain(36..=39) {
+        // Operations cloak change of format 40 and the immediate cloak of format 41 are refused.
+        // Format 35 retains a dedicated reader.
+        for found in (25..=34u16).chain(36..=40) {
             bytes[4] = found as u8;
             assert_eq!(Replay::decode(&bytes).unwrap_err(), ReplayError::FormatVersion { found });
         }
