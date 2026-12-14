@@ -91,7 +91,7 @@ not read is reported by `check-pack` (D7) and must be zero before release.
 | STA64 `tools/testbed/build.sh` | build | copies each mod, compiles `maps-src/*.json5` to BZN, runs the load check, packs, signs (`STA64_TESTBED_KEY`), verifies, re-checks the packed bundle from an empty root |
 | STA64 `tools/testbed/gen_children.py` | switch groups | writes the group child mods from the table above; `--check` fails on an ungrouped switch; `--on <Group>` lists a group's switches (the build compares) |
 | STA64 `sta_content` example `testbed_map` | maps | JSON5 spec → Armada II binary BZN, read back to verify |
-| STA64 `sta_content` example `testbed_check` | load check | profile, switches, strict checks on loose and packed mods, including warnings, missing models, button art or sounds, playable races and start loadouts |
+| STA64 `sta_content` example `testbed_check` | load check | profile, switches, strict checks on loose and packed mods, including warnings, missing models, button art or sounds, playable races and start loadouts. The Native Testbed check also decodes both impact and both alert cues from the mounted layers. Check audible playback separately |
 | testbed `tools/gen_odfs.py` | content | races, 23 roles × 2 factions, weapons, physics, tech tree |
 | testbed `tools/gen_maps.py` | maps | one map spec per group plus Empty and Sandbox |
 | testbed `tools/import_sr2.py`, `tools/import_ec.sh` | assets | models + SODs + CREDITS rows |
