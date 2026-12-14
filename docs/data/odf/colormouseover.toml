@@ -7,5 +7,5 @@ purpose = "Colour of buttons under the cursor"
 
 [support]
 status = "yes"
-note = "Applied to the panel group buttons' face in the Armada II look as the factor of the hover state (art times the colour, in display values)."
-verified = { A2 = "bench" }
+note = "Applied to the panel group buttons' face in the Armada II look as the factor of the hover state (art times the colour, in display values). As colorActive: one global set from the shared button definition. Executable (static); Fleet Operations derived."
+verified = { A1 = "exe", A2 = "bench", FO3 = "derived", FO4 = "derived", Roots = "derived" }

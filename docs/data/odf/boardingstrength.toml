@@ -7,3 +7,5 @@ purpose = "Strength multiplier of the faction's crew when boarding or defending"
 
 [support]
 status = "yes"
+note = "Race multiplier read in every game that has the key: the boarding party's strength is the party race's value times the carrier's party strength, the defender's is its race value times a fixed engine factor. Executable (static); Fleet Operations derived."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

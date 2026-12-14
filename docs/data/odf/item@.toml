@@ -7,3 +7,6 @@ purpose = "Third-level map editor entries: objects that can be placed on the map
 
 [support]
 status = "yes"
+note = "Third-level entries of the map editor menu files (placeable objects, empty entries skipped, a fixed upper index). Armada I has no such key. Executable (static); Roots read directly, others derived."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

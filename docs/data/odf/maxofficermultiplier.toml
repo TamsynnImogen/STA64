@@ -7,6 +7,6 @@ purpose = "Multiplier on the player's officer capacity"
 
 [support]
 status = "yes"
-note = "Ignored by stock Armada I. The Armada II compatibility extension retains the key."
+note = "Multiplier on the team officer limit of the current race, truncated to a whole number; vacancies use the same value. Armada I has no such key and STA64 does not read it there. Executable (static); Fleet Operations derived."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

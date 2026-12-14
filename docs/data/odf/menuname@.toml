@@ -7,3 +7,6 @@ purpose = "Top-level map editor menu entries: child config files, only in editme
 
 [support]
 status = "yes"
+note = "Top-level entries of the map editor menu file, in a fixed number of slots, empty entries skipped. Armada I keeps a fixed table of menu files instead. Executable (static); Roots read directly, others derived."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

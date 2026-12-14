@@ -6,4 +6,6 @@ kind = "string"
 purpose = "Identifier of the faction used by code and scripts; relays the race key"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Race identifier. The original's race lookup is case-sensitive and a race without a name keeps a placeholder; STA64 lower-cases and skips a nameless race (dormant for shipped data). The Fleet Operations hooks also read it from the mod description file for the mod list. Executable and hook (static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

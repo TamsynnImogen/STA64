@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Repair delay multiplier while in yellow crew status"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Repair time factor when crew is at or below the yellow threshold; same use and same STA64 limit as repairRed. Executable (static); Fleet Operations derived."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

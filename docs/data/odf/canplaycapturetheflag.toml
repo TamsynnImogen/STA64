@@ -7,6 +7,6 @@ purpose = "Whether the faction is allowed in capture-the-flag multiplayer mode"
 
 [support]
 status = "yes"
-note = "Filters race selection for the corresponding multiplayer map type in Armada II and Fleet Operations. Ignored by stock Armada I. The Armada II compatibility extension retains the key."
+note = "Race eligibility gate of the capture-the-flag game type, checked in game setup. Armada I has no such key and STA64 does not read it there. Executable (static); Fleet Operations derived (the same routine). Multiplayer objective types are kept in the Fleet Operations profiles so the gate applies there too."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

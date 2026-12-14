@@ -7,3 +7,6 @@ purpose = "Mod description shown in the mod options screen"
 
 [support]
 status = "yes"
+note = "Mod list text of the Fleet Operations hooks; no reader in the Armada I or stock Armada II engines. Hook (static)."
+ignored = ["A1", "A2"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

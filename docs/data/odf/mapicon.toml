@@ -7,3 +7,4 @@ purpose = "Minimap icon of constant size; hidden by fog until first explored"
 
 [support]
 status = "yes"
+note = "Read by the object class reader in every game. The consumer was not re-traced."

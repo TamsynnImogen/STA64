@@ -6,4 +6,6 @@ kind = "int"
 purpose = "Special-weapon button position and order; 0 or negative hides the button"
 
 [support]
-status = "yes"
+status = "partial"
+note = "A2 family: a special weapon gets a palette button only when its slot is above zero, at that position. STA64 still shows a button for slot zero or absent (only the passive marker is hidden), and the Roots engagement-range skip for one special slot value is not applied. Armada I: rail place 1 to 5, below 1 goes to the Orders page. Executable (static); Fleet Operations derived (their hooks add palette slots, not traced)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }
