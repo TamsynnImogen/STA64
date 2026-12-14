@@ -485,7 +485,7 @@ fn update_view(
     content: Option<Res<crate::sim_link::ContentRes>>,
     standard: Res<Assets<StandardMaterial>>,
     mut view: ResMut<HullView>,
-    sources: Query<(&HullSource, &HullPart)>,
+    sources: Query<(&HullSource, &HullPart, Option<&fade::FadedHull>)>,
     mut materials: ResMut<Assets<HullMaterial>>,
     switches: Option<Res<crate::render::quality::PerfSwitches>>,
 ) {
@@ -525,13 +525,16 @@ fn update_view(
     let switched = now.stock != view.stock || now.armada_one != view.armada_one;
     *view = now;
     if switched {
-        // The profile changed: every hull material is made again in the other look.
+        // The profile changed: every hull material is made again in the other look, a faded part's
+        // shared material (which it goes back to at full opacity) as well as the unit's copy it draws.
         let mut updated = std::collections::HashSet::new();
-        for (source, part) in &sources {
-            if !updated.insert(source.hull.id()) {
+        let shown = sources.iter().map(|(source, part, _)| (source, part, &source.hull));
+        let shared = sources.iter().filter_map(|(source, part, faded)| Some((source, part, faded?.shared())));
+        for (source, part, hull) in shown.chain(shared) {
+            if !updated.insert(hull.id()) {
                 continue;
             }
-            if let (Some(std), Some(mut m)) = (standard.get(&source.source), materials.get_mut(&source.hull)) {
+            if let (Some(std), Some(mut m)) = (standard.get(&source.source), materials.get_mut(hull)) {
                 let (shadow, spec, emissive) = (m.shadow.clone(), m.spec_map.clone(), m.emissive_map.clone());
                 let (emission_a, emission_b) = (m.params.emission_a, m.params.emission_b);
                 *m = hull_material(std, part, &view);

@@ -98,11 +98,32 @@ impl HullFades {
     }
 }
 
-/// A part drawing its unit's faded copy of `shared`.
+/// A part drawing `unit`'s faded copy of `shared`.
 #[derive(Component, Debug)]
 pub(crate) struct FadedHull {
+    unit: Entity,
     shared: Handle<HullMaterial>,
     copy: Handle<HullMaterial>,
+}
+
+impl FadedHull {
+    /// The shared material the part goes back to at full opacity.
+    pub(crate) fn shared(&self) -> &Handle<HullMaterial> {
+        &self.shared
+    }
+}
+
+/// Put a faded part back on its shared material.
+fn restore(cmds: &mut Commands, part: Entity, source: &mut HullSource, shown: Option<Mut<MeshMaterial3d<HullMaterial>>>, faded: &FadedHull) {
+    if source.hull == faded.copy {
+        source.hull = faded.shared.clone();
+    }
+    if let Some(mut shown) = shown
+        && shown.0 == faded.copy
+    {
+        shown.0 = faded.shared.clone();
+    }
+    cmds.entity(part).try_remove::<FadedHull>();
 }
 
 type Part = (&'static mut HullSource, Option<&'static mut MeshMaterial3d<HullMaterial>>, Option<&'static FadedHull>);
@@ -118,6 +139,8 @@ pub(crate) fn apply(
     buffers: Option<ResMut<Assets<ShaderBuffer>>>,
     roots: Query<(Entity, Ref<UnitFade>)>,
     children: Query<&Children>,
+    parents: Query<&ChildOf>,
+    faded_parts: Query<(Entity, &FadedHull)>,
     mut parts: Query<Part>,
 ) {
     let (Some(mut view), Some(mut fades), Some(mut materials)) = (view, fades, materials) else { return };
@@ -133,6 +156,16 @@ pub(crate) fn apply(
         }
         dirty = true;
     }
+    // A faded part no longer under its unit (detached, or the unit gone) goes back to its shared
+    // material, so its copy does not keep a slot another unit may take.
+    for (d, faded) in &faded_parts {
+        if parents.iter_ancestors(d).any(|a| a == faded.unit) {
+            continue;
+        }
+        if let Ok((mut source, shown, _)) = parts.get_mut(d) {
+            restore(&mut cmds, d, &mut source, shown, faded);
+        }
+    }
     // Units gone: their slots and copies go too.
     let gone: Vec<Entity> = fades.slots.keys().copied().filter(|u| !roots.contains(*u)).collect();
     for u in gone {
@@ -146,15 +179,7 @@ pub(crate) fn apply(
             }
             for d in children.iter_descendants(root) {
                 let Ok((mut source, shown, Some(faded))) = parts.get_mut(d) else { continue };
-                if source.hull == faded.copy {
-                    source.hull = faded.shared.clone();
-                }
-                if let Some(mut shown) = shown
-                    && shown.0 == faded.copy
-                {
-                    shown.0 = faded.shared.clone();
-                }
-                cmds.entity(d).try_remove::<FadedHull>();
+                restore(&mut cmds, d, &mut source, shown, faded);
             }
             dirty |= fades.release(root);
             continue;
@@ -197,7 +222,7 @@ pub(crate) fn apply(
             };
             shown.0 = copy.clone();
             source.hull = copy.clone();
-            cmds.entity(d).try_insert(FadedHull { shared, copy });
+            cmds.entity(d).try_insert(FadedHull { unit: root, shared, copy });
         }
     }
     if dirty
@@ -227,7 +252,7 @@ mod tests {
             .init_resource::<HullLighting>()
             .init_resource::<HullFades>()
             .add_message::<AssetEvent<StandardMaterial>>()
-            .add_systems(Update, (super::super::apply.in_set(HullApply), apply_fade.after(HullApply), apply).chain());
+            .add_systems(Update, (super::super::update_view, super::super::apply.in_set(HullApply), apply_fade.after(HullApply), apply).chain());
         app
     }
 
@@ -350,6 +375,82 @@ mod tests {
         set(&mut app, building, UnitFade { cloak: 0.2, build: 0.5 });
         app.update();
         assert!((opacity(&app, &drawn(&app, p).unwrap()) - 0.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_look_switch_while_cloaked_reaches_the_material_the_part_returns_to() {
+        let mut app = app();
+        let mat = hull_std(&mut app);
+        let cloaker = unit(&mut app, CLOAKED);
+        let p = part(&mut app, cloaker, &mat);
+        app.update();
+        app.update();
+        assert_eq!(drawn(&app, p).unwrap().params.mamb.w, 0.0, "Refit's look");
+        // The Stock look takes over while the unit is cloaked.
+        let mut effects = crate::render::profile::ProfileEffects::default();
+        effects.register_stock(crate::render::profile::Effect::Hulls);
+        app.insert_resource(effects).insert_resource(crate::render::profile::RenderProfile::Stock);
+        app.update();
+        let m = drawn(&app, p).unwrap();
+        assert!(m.params.mamb.w > 0.5, "the copy is in the Stock look");
+        assert_eq!(m.alpha_mode(), AlphaMode::Blend, "and still faded");
+        set(&mut app, cloaker, OPAQUE);
+        app.update();
+        let m = drawn(&app, p).unwrap();
+        assert_eq!(m.alpha_mode(), AlphaMode::Opaque);
+        assert!(m.params.mamb.w > 0.5, "the shared material it returns to is in the Stock look too");
+    }
+
+    #[test]
+    fn toggling_hull_lighting_while_cloaked_hands_the_fade_over_both_ways() {
+        let mut app = app();
+        let mat = hull_std(&mut app);
+        let cloaker = unit(&mut app, CLOAKED);
+        let p = part(&mut app, cloaker, &mat);
+        app.update();
+        app.update();
+        let copy = app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0.clone();
+        // H: Bevy's PBR, a blended copy of the standard material at the same opacity; the shared one untouched.
+        app.world_mut().resource_mut::<HullLighting>().on = false;
+        app.update();
+        assert!(app.world().get::<MeshMaterial3d<HullMaterial>>(p).is_none());
+        let std = app.world().get::<MeshMaterial3d<StandardMaterial>>(p).unwrap().0.clone();
+        assert_ne!(std, mat, "a copy, not the shared standard material");
+        let stds = app.world().resource::<Assets<StandardMaterial>>();
+        let s = stds.get(&std).unwrap();
+        assert_eq!((s.alpha_mode, s.base_color.alpha()), (AlphaMode::Blend, 0.2));
+        assert_eq!(stds.get(&mat).unwrap().alpha_mode, AlphaMode::Opaque);
+        // H again: back on the unit's hull copy, still faded.
+        app.world_mut().resource_mut::<HullLighting>().on = true;
+        app.update();
+        assert_eq!(app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0, copy);
+        let m = drawn(&app, p).unwrap();
+        assert_eq!(m.alpha_mode(), AlphaMode::Blend);
+        assert!((opacity(&app, &m) - 0.2).abs() < 1e-6);
+        // Decloaked with the lighting off: both go back to the shared materials.
+        app.world_mut().resource_mut::<HullLighting>().on = false;
+        app.update();
+        set(&mut app, cloaker, OPAQUE);
+        app.update();
+        assert_eq!(app.world().get::<MeshMaterial3d<StandardMaterial>>(p).unwrap().0, mat);
+        app.world_mut().resource_mut::<HullLighting>().on = true;
+        app.update();
+        assert_eq!(drawn(&app, p).unwrap().alpha_mode(), AlphaMode::Opaque);
+    }
+
+    #[test]
+    fn a_faded_part_that_leaves_its_unit_returns_to_the_shared_material() {
+        let mut app = app();
+        let mat = hull_std(&mut app);
+        let cloaker = unit(&mut app, CLOAKED);
+        let p = part(&mut app, cloaker, &mat);
+        app.update();
+        app.update();
+        assert_eq!(drawn(&app, p).unwrap().alpha_mode(), AlphaMode::Blend);
+        app.world_mut().entity_mut(p).remove::<ChildOf>();
+        app.update();
+        assert_eq!(drawn(&app, p).unwrap().alpha_mode(), AlphaMode::Opaque);
+        assert!(app.world().get::<FadedHull>(p).is_none());
     }
 
     #[test]
