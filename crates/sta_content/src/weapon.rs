@@ -347,6 +347,19 @@ fn shot_look(o: &mut Reader, class: &str, profile: crate::Profile) -> ShotLook {
             between: look_num(o, "timeBetweenSystems").unwrap_or(0.0),
             target: look_num(o, "targetSystemDuration").unwrap_or(0.0),
         }),
+        commando_fall: (class == "klingoncommandoteam").then(|| {
+            let mut signed = |key: &str| o.num(key).filter(|v| v.is_finite()).map_or(0.0, |v| v as f32);
+            crate::def::CommandoFall {
+                stay: signed("stayDuration"),
+                fall: signed("fallDuration"),
+                fall_rate: signed("fallRate"),
+                rotation_rate: signed("rotationRate"),
+            }
+        }),
+        roll_rate: (class == "nanitesordnance").then(|| {
+            o.num("rollRate").filter(|v| v.is_finite()).map_or(ShotLook::DEFAULT_ROLL_RATE, |v| v as f32)
+        }),
+        shield_geometry: o.text("shieldGeometryName"),
         sprite: o.text("sprite"),
         geometry: o.text("shotGeometry"),
         sprite_duration: look_num(o, "spriteDuration"),
@@ -1538,6 +1551,49 @@ mod look_tests {
         let w = sta_odf::resolve("w", &mut |_| Some("classLabel = \"cannon\"\nordName = \"o\"\n".to_owned())).unwrap();
         let o = sta_odf::resolve("o", &mut |_| Some(format!("classLabel = \"{class}\"\n{body}"))).unwrap();
         weapon_def("w", &w, Some(&o), &mut Vec::new()).0.look
+    }
+
+    /// Sweep M3: the commando fall keys are the team's, signed; an unset key is 0. Other classes read none.
+    #[test]
+    fn a_commando_team_reads_its_fall_keys() {
+        let l = look("klingoncommandoteam", "stayDuration = 4\nfallDuration = 3\nfallRate = 12\nrotationRate = -0.5\n");
+        assert_eq!(l.commando_fall, Some(crate::def::CommandoFall { stay: 4.0, fall: 3.0, fall_rate: 12.0, rotation_rate: -0.5 }));
+        assert_eq!(look("klingoncommandoteam", "").commando_fall, Some(crate::def::CommandoFall::default()));
+        assert_eq!(look("photontorpedo", "stayDuration = 4\n").commando_fall, None);
+    }
+
+    /// Sweep M3: the team stays, falls with its pitch stepped once per update, then is gone.
+    #[test]
+    fn a_commando_team_stays_then_falls_then_is_gone() {
+        use crate::def::{CommandoFall, CommandoPhase};
+        let f = CommandoFall { stay: 2.0, fall: 3.0, fall_rate: 10.0, rotation_rate: 0.25 };
+        assert_eq!(f.phase(1.9, 10.0), CommandoPhase::Stay);
+        assert_eq!(f.phase(3.0, 10.0), CommandoPhase::Fall { drop: 10.0, pitch: -2.5 });
+        // The pitch steps per update whatever the rate (no frame-time factor): twice the updates, twice the turn.
+        assert_eq!(f.phase(3.0, 20.0), CommandoPhase::Fall { drop: 10.0, pitch: -5.0 });
+        assert_eq!(f.phase(5.0, 10.0), CommandoPhase::Done);
+        assert_eq!(CommandoFall::default().phase(0.0, 10.0), CommandoPhase::Done);
+    }
+
+    /// Sweep M3: a nanite shot reads `rollRate` (1 when unset) and its roll speeds up over the flight.
+    #[test]
+    fn a_nanite_shot_rolls_faster_as_it_flies() {
+        assert_eq!(look("nanitesordnance", "rollRate = 12\n").roll_rate, Some(12.0));
+        assert_eq!(look("nanitesordnance", "").roll_rate, Some(ShotLook::DEFAULT_ROLL_RATE));
+        assert_eq!(look("photontorpedo", "rollRate = 12\n").roll_rate, None);
+        let l = look("nanitesordnance", "rollRate = 2\n");
+        let roll = |t: f32| l.roll(t, 10.0).unwrap();
+        // The first update turns by rate x dt; the turn of each second is larger than the last.
+        assert!((roll(0.1) - 0.2).abs() < 1e-5, "{}", roll(0.1));
+        assert!(roll(2.0) - roll(1.0) > 1.5 * (roll(1.0) - roll(0.0)));
+        assert_eq!(look("photontorpedo", "").roll(1.0, 10.0), None);
+    }
+
+    /// Sweep M3: `shieldGeometryName` is kept as written for every ordnance class.
+    #[test]
+    fn every_ordnance_keeps_its_shield_geometry_name() {
+        assert_eq!(look("photontorpedo", "shieldGeometryName = \"MyShield\"\n").shield_geometry.as_deref(), Some("MyShield"));
+        assert_eq!(look("phaser", "").shield_geometry, None);
     }
 
     #[test]
