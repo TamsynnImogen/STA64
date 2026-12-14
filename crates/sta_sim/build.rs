@@ -1,5 +1,5 @@
 //! Takes the sim fingerprint (`SIM_FINGERPRINT` in `src/lib.rs`): a digest of the source files the
-//! simulation's rules are written in, `src/**` of `sta_core`, `sta_content` and this crate. Until
+//! simulation's rules are written in, the `.rs` files under `src/` of `sta_core`, `sta_content` and this crate. Until
 //! the first alpha the replay and snapshot format numbers are frozen (`replay::FORMAT_VERSION`,
 //! `snapshot::FORMAT_VERSION`); a file in that format carries the fingerprint of the build that
 //! wrote it, and a build with another fingerprint refuses it. Any edit under those directories is a
@@ -18,13 +18,18 @@ use std::path::{Path, PathBuf};
 /// see (a flag read from a profile, a default).
 const CRATES: [&str; 3] = ["../sta_core", "../sta_content", "."];
 
+/// The `.rs` files under `dir`. Only Rust sources count: a file the compiler never reads (an
+/// editor's swap or backup file, a merge's `.orig`, macOS's `.DS_Store`, a README) would otherwise
+/// give the same commit another fingerprint on one machine or platform.
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(rd) = fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
         if p.is_dir() {
             walk(&p, out);
-        } else {
+        } else if p.extension().is_some_and(|x| x == "rs")
+            && !p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.'))
+        {
             out.push(p);
         }
     }
