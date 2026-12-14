@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Mine seeking: additive term in the chase-speed update"
 
 [support]
-status = "no"
-note = "An additive term in the mine's seeking-speed update (not a replacement for acceleration), read by the Armada II engine's seeking-mine class, not by craft; Armada I has no reader. Not read by STA64 yet (#2004)."
+status = "yes"
+note = "Armada II family mine array (`minearray`): a constant added to the chase acceleration (`acceleration / distance + accelCont - speed x drag`), default 25 (read from the executable, static). Armada I has no mine array."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

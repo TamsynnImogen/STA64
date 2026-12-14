@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Asteroid field: strength of the forces between the rocks"
 
 [support]
-status = "no"
-note = "Until #1725 STA64 turned the whole asteroid field at this value read as degrees per second. The original takes it as the strength of the forces between the rocks (and their starting speed), not as a field spin; that force model is not implemented yet, so the key moves nothing for now (interim, #2004)."
+status = "yes"
+note = "Asteroid field: the strength of the spring forces between its rocks (`(s / d^2 - 1 / s) x orbitingSpeed^2`, s the spacing from repelIfWithin) and twice each rock's starting speed, default 5; not a field spin (read from the executable, static; Armada I has the same routine by its warning text). Visual: the rocks move only while the field is in sight. Until #1725 STA64 turned the whole field at this value read as degrees per second."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

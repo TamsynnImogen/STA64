@@ -66,6 +66,7 @@ mod avoid;
 mod nav;
 mod nebula;
 mod belts;
+mod mine_array;
 mod regions;
 pub use regions::RegionState;
 mod watchdog;
@@ -304,6 +305,8 @@ pub struct Sim {
     wormhole_transit: wormholes::transit::Transits,
     /// Armada I asteroid fields that move along a belt path (#1482); saved, and in the digest once any is.
     belts: belts::Belts,
+    /// Armada II family mine arrays (`mine_array`); saved, and in the digest once any exists.
+    mine_arrays: mine_array::MineArrays,
 }
 
 impl Sim {
@@ -390,6 +393,7 @@ impl Sim {
             region_states: Default::default(),
             wormhole_transit: Default::default(),
             belts: Default::default(),
+            mine_arrays: Default::default(),
         }
     }
 
@@ -814,6 +818,7 @@ impl Sim {
             plans.sort_by_key(|p| p.0);
         }
         self.step_kinematics(&plans, &speed_caps, &obstacles);
+        self.step_mine_arrays();
         self.drift_dying();
         self.restore_targets(held);
         self.restore_targets(routed);
@@ -1308,6 +1313,8 @@ impl Sim {
         }
         // #1482: Armada I asteroid belts (nothing is hashed on a map without one).
         self.belts.hash_into(&mut h, &self.regions);
+        // #2004: Armada II family mine arrays (nothing is hashed without one).
+        self.mine_arrays.hash_into(&mut h);
         h.0
     }
 }

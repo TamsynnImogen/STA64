@@ -784,6 +784,29 @@ pub struct LatinumFreighter {
     pub stop_resumes_mining: bool,
 }
 
+/// The seeking-mine keys of an Armada II family `minearray` craft (read from the executable,
+/// static). A mine array waits at the place it was made, chases the first enemy craft that comes
+/// within `detect_range` of the craft's edge, blows up on it with its `selfDestruct` explosion over
+/// `destruct_radius`, and goes back home when nothing is in range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MineArray {
+    /// `detectRange`: how far past a craft's edge the mine sees it.
+    pub detect_range: Fixed,
+    /// `acceleration`: the chase acceleration at one unit from the target, falling off with the
+    /// distance (`acceleration / distance`).
+    pub acceleration: Fixed,
+    /// `accelCont`: a constant added to the chase acceleration.
+    pub accel_cont: Fixed,
+    /// `drag`: taken from the chase acceleration per unit of the mine's speed.
+    pub drag: Fixed,
+    /// `destructRadius`: the radius of the explosion.
+    pub destruct_radius: Fixed,
+    /// `returnSpeed`: the speed on the way home.
+    pub return_speed: Fixed,
+    /// `slowdownDist`: within this distance of home the return speed falls off linearly.
+    pub slowdown_dist: Fixed,
+}
+
 /// What a Fleet Operations unit costs its owner when it is destroyed (read from the hooks, static).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DestroyedCost {
@@ -1066,6 +1089,8 @@ pub struct UnitDef {
     pub freight_conversion: Option<[Fixed; crate::resources::SLOTS]>,
     /// Armada II family freighters: the latinum cargo rules.
     pub latinum_freighter: Option<LatinumFreighter>,
+    /// Armada II family `minearray` craft: the seeking-mine keys.
+    pub mine_array: Option<MineArray>,
     /// Fleet Operations: what the owner pays when the unit is destroyed (`destroyed<slot>Cost`,
     /// `destroyedCrewCost`; negative values refund). `None` when every value is zero.
     pub destroyed_cost: Option<DestroyedCost>,
@@ -1514,6 +1539,7 @@ impl UnitDef {
             freight_transfer: None,
             freight_conversion: None,
             latinum_freighter: None,
+            mine_array: None,
             destroyed_cost: None,
             resource: None,
             a1_infinite_moon: false,

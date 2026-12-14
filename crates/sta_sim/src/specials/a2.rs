@@ -333,6 +333,12 @@ pub fn a2_special_target_ok(
 }
 
 impl State {
+    /// Self-destruct shockwaves still growing.
+    #[cfg(test)]
+    pub(crate) fn growing_blasts(&self) -> usize {
+        self.blasts.len()
+    }
+
     pub(super) fn assimilated(&self, id: EntityId) -> impl Iterator<Item = ContentKey> + '_ {
         self.effects.iter().filter_map(move |e| match e.status {
             Status::Stock(stock::Status::Assimilated(key)) | Status::Fleet(fleet_ops4::Status::ExtraWeapon(key))
@@ -411,8 +417,10 @@ impl State {
                         if blast.def == ContentKey::NONE {
                             db.weapon(blast.weapon).and_then(|w| w.ground_ordnance.as_ref()?.blast).is_some()
                         } else {
+                            // A latinum freighter's or a mine array's blast has no weapon.
                             db.unit(blast.def).and_then(|def| def.self_destruct_blast).is_some()
-                                && by_key(blast.weapon).is_some_and(|w| matches!(w.effect, A2Effect::SelfDestruct(_)))
+                                && (blast.weapon == ContentKey::NONE
+                                    || by_key(blast.weapon).is_some_and(|w| matches!(w.effect, A2Effect::SelfDestruct(_))))
                         }
                     })
             })
@@ -1548,6 +1556,18 @@ impl Sim {
             radius,
             reached: Fixed::ZERO,
         });
+        true
+    }
+
+    /// An Armada II family mine array that reaches its target: its self-destruct explosion over
+    /// `radius` (`destructRadius`) at the target's centre (read from the executable, static).
+    /// `false`: no blast (no self-destruct explosion rule, or no radius).
+    pub(crate) fn queue_mine_blast(&mut self, db: &ContentDb, mine: EntityId, at: Vec3, radius: Fixed) -> bool {
+        let Some(def) = self.units.get(mine).map(|m| m.def) else { return false };
+        if radius <= Fixed::ZERO || db.unit(def).and_then(|d| d.self_destruct_blast).is_none() {
+            return false;
+        }
+        self.specials.a2.blasts.push(Blast { source: mine, def, weapon: ContentKey::NONE, at, radius, reached: Fixed::ZERO });
         true
     }
 

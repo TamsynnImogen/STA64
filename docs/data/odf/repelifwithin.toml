@@ -1,5 +1,6 @@
 key = "repelIfWithin"
 
 [support]
-status = "no"
-note = "Asteroid field: spacing, as a fraction of the field radius, at which rocks push each other apart (visual) (read by every game; STA64 does not apply it yet)."
+status = "yes"
+note = "Asteroid field: times fieldRadius, the spacing at which two rocks neither push nor pull (closer they push apart, further they pull together), default 0.5 (read from the executable, static; every game). Visual."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

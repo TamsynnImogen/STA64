@@ -137,6 +137,33 @@ fn a_freighter_dying_with_latinum_explodes_over_its_load() {
     assert_eq!(blast_hits(0.0, LATINUM), 0);
 }
 
+/// A save taken while a latinum freighter's blast is still growing loads: that blast has no
+/// weapon, only the freighter's own self-destruct explosion rule.
+#[test]
+fn a_save_during_a_latinum_blast_loads() {
+    let mut sim = game_with_content(db(Profile::Sta2Classic, |u| {
+        if u.odf == "fx_miner" {
+            u.latinum_freighter = Some(latinum(1.0, 2.0));
+            u.self_destruct_blast = Some(SelfDestructBlast {
+                damage: Fixed::from_int(100),
+                radius_factor: Fixed::ONE,
+                rate: Fixed::from_int(400),
+                variance: Fixed::ZERO,
+            });
+        }
+    }));
+    let miner = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
+    spawn(&mut sim, "fx_miner", PlayerId(1), v(40, 0));
+    load(&mut sim, miner, LATINUM, 50);
+    let kill = Command { player: PlayerId::BENCH, seq: 9, kind: CommandKind::Edit(Edit::Kill(miner)) };
+    sim.step(std::slice::from_ref(&kill));
+    assert!(sim.specials.a2.growing_blasts() > 0, "the blast is still growing");
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    for _ in 0..30 {
+        assert_eq!(sim.step(&[]).view.digest, restored.step(&[]).view.digest);
+    }
+}
+
 #[test]
 fn a_station_conversion_rate_banks_biomatter() {
     let run = |rate: Option<f64>| {
