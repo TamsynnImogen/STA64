@@ -1,4 +1,4 @@
-# PR #NNNN: Bench sessions run a private audio server; the original-game side mutes and shares the bench lock
+# PR #2013: Bench sessions run a private audio server; the original-game side mutes and shares the bench lock
 
 Evidence grade: measured (on this machine, without launching a game: Refit's
 `privaudio_selftest.py`).
