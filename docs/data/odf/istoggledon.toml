@@ -7,5 +7,6 @@ purpose = "Visual only: makes the special button look toggled on"
 
 [support]
 status = "no"
-note = "Read by both Fleet Operations hooks in the replacement-weapon and linked-weapon class loaders; no consumer traced, so its effect (the modding guide's \"visual only\") is not confirmed. Not read by any engine. Bench question in the checklist issue."
+note = "Hook-only key: no engine reads it. Both Fleet Operations hooks read it in the replacement-weapon and linked-weapon loaders and copy it into the weapon's toggle state, so the weapon starts toggled on; what the hook classes do further with that state is not traced (the modding guide's \"visual only\" is not confirmed). STA64 does not read it. Bench question in the checklist issue."
+ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

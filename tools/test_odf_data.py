@@ -131,6 +131,28 @@ class Join(unittest.TestCase):
         self.assertEqual(row[1:4], ["0", "0", "x"])
 
 
+class TemplateSpellings(unittest.TestCase):
+    def test_race_icon_spellings_join_their_template(self):
+        keys = {"<factionname>raceicon": dict(key="<factionname>RaceIcon", manual=None,
+                                              support=dict(status="partial", note="", ignored=[], verified={})),
+                "<factionname>raceiconh": dict(key="<factionname>RaceIconH", manual=None, support=None)}
+        scan = {"xraceicon": dict(key="xRaceIcon", A1="0", A2="1", FO="0", kind="string"),
+                "yraceicon": dict(key="yRaceIcon", A1="0", A2="0", FO="1", kind="string"),
+                "xraceiconh": dict(key="xRaceIconH", A1="0", A2="1", FO="0", kind="string"),
+                "otherkey": dict(key="otherKey", A1="1", A2="0", FO="0", kind="int")}
+        rows = {r[0]: r for r in o.key_rows(keys, scan)}
+        self.assertEqual(sorted(rows), ["<factionname>RaceIcon", "<factionname>RaceIconH", "otherKey"])
+        self.assertEqual(rows["<factionname>RaceIcon"][1:4], ["0", "1", "1"])
+        self.assertEqual(rows["<factionname>RaceIconH"][1:4], ["0", "1", "0"])
+        self.assertEqual(rows["<factionname>RaceIcon"][7], "partial")
+
+    def test_a_spelling_with_its_own_file_or_no_template_keeps_its_row(self):
+        keys = {"xraceicon": dict(key="xRaceIcon", manual=None, support=None)}
+        scan = {"xraceicon": dict(key="xRaceIcon", A1="1", A2="0", FO="0", kind="string"),
+                "yraceicon": dict(key="yRaceIcon", A1="1", A2="0", FO="0", kind="string")}
+        self.assertEqual(sorted(r[0] for r in o.key_rows(keys, scan)), ["xRaceIcon", "yRaceIcon"])
+
+
 class CommittedData(unittest.TestCase):
     def test_the_committed_data_passes_the_check(self):
         self.assertEqual(o.check(), [])
