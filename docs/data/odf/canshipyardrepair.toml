@@ -7,3 +7,6 @@ purpose = "Whether a shipyard can repair the craft"
 
 [support]
 status = "yes"
+note = "Fleet Operations hooks: 0 refuses repair orders to a yard. Armada I and stock Armada II have no reader and ignore it."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

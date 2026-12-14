@@ -1032,7 +1032,7 @@ impl SkirmishController {
             .chain(map.regions.iter().enumerate().filter_map(|(i, region)| {
                 let removed = view.region_rows.binary_search_by_key(&(i as u32), |(id, _)| *id)
                     .is_ok_and(|row| view.region_rows[row].1.removed);
-                if removed { None } else { site::region_bounds(region).map(site::Obstacle::from) }
+                if removed { None } else { site::region_obstacle(db, region) }
             }))
             .chain(view.retained_footprints.iter().copied().map(site::Obstacle::from))
             .collect();

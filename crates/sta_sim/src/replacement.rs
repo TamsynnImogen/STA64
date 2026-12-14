@@ -8,6 +8,25 @@ use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 use crate::{Sim, SimEvent, command::{Order, Target}, specials::{SpecialKind, specials_indexed}, view::UnitFlags};
 use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
+/// Which of a slot's admission tests a replacement skips: `(tech, capacity)`.
+///
+/// Each game reads its own bypass key (read from the hooks, static). The 3.x hook reads
+/// `replacementIgnoreFleetCap` and, with it or `warpIn`, admits the slot without its fleet-cap
+/// test; it has no `ignoreTechTree`. The 4.x and Roots hooks read `ignoreTechTree` and no
+/// fleet-cap key; with it or `warpIn` they admit the slot without their single tech test, which
+/// includes the capacity requirements. Native keeps both keys, each for its own test.
+fn admission_bypass(profile: sta_content::Profile, options: &sta_content::lifecycle::ReplaceOptions) -> (bool, bool) {
+    use sta_content::Profile;
+    match profile {
+        Profile::Fo3 => (options.warp_in, options.ignore_fleet_cap || options.warp_in),
+        Profile::FleetOps4 | Profile::Fo4 => {
+            let admitted = options.ignore_tech_tree || options.warp_in;
+            (admitted, admitted)
+        }
+        _ => (options.ignore_tech_tree || options.warp_in, options.ignore_fleet_cap),
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Mount {
     ready: Tick,
@@ -243,7 +262,7 @@ impl Sim {
             };
             return key.filter(|&key| db.unit(key).is_some())
                 .filter(|&key| crate::tech::replacement_allowed(db, self,
-                    id, key, true, options.ignore_fleet_cap, options.keep_owner, false).1)
+                    id, key, true, admission_bypass(db.profile(), options).1, options.keep_owner, false).1)
                 .map(|key| (key, [Fixed::ZERO; 3])).into_iter().collect();
         }
         let owner = self.units.get(id).expect("replacement source exists").owner;
@@ -263,10 +282,9 @@ impl Sim {
             if options.ignore_same_class && key == source {
                 continue;
             }
+            let (skip_tech, skip_cap) = admission_bypass(db.profile(), options);
             let (available, capacity) = crate::tech::replacement_allowed(
-                db, self, id, key,
-                options.ignore_tech_tree || options.warp_in, options.ignore_fleet_cap, options.keep_owner,
-                rule.mode == 1,
+                db, self, id, key, skip_tech, skip_cap, options.keep_owner, rule.mode == 1,
             );
             // The DLL's mode 1 explicitly reverses the ordinary tech test.
             if !capacity || (rule.mode == 1) == available {
@@ -361,10 +379,10 @@ impl Sim {
             // Each result joins the census before the next one is admitted.
             // Retain this mode's tech test (including mode 1's reversal), so
             // an XML alternative must still satisfy tech and cap together.
+            let (skip_tech, skip_cap) = admission_bypass(db.profile(), options);
             let (available, capacity) = crate::tech::replacement_allowed(
-                db, self, id, key,
-                matches!(rule.mode, 3 | 4) || options.ignore_tech_tree || options.warp_in,
-                options.ignore_fleet_cap, options.keep_owner, rule.mode == 1,
+                db, self, id, key, matches!(rule.mode, 3 | 4) || skip_tech, skip_cap,
+                options.keep_owner, rule.mode == 1,
             );
             if !capacity || (rule.mode == 1) == available {
                 continue;
@@ -527,6 +545,12 @@ mod tests {
     }
 
     fn capped_fixture_with_tree(odf: &str, source_in_cap: bool, tree_text: &str) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
+        capped_fixture_in(None, odf, source_in_cap, tree_text)
+    }
+
+    fn capped_fixture_in(
+        profile: Option<sta_content::Profile>, odf: &str, source_in_cap: bool, tree_text: &str,
+    ) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
         let mut base = UnitDef::new("replace_base", "craft");
         base.hull = Fixed::from_int(100);
         base.hardpoints.push(Hardpoint { weapon: DefRef::new("replace_test"), node: "hp01".into(), arc: None });
@@ -546,7 +570,11 @@ mod tests {
         let tree_name = if tree_text.trim_start().starts_with('<') { "replace.xml" } else { "replace.tt" };
         let (tree, warnings) = TechTree::parse(tree_name, tree_text);
         assert!(warnings.is_empty());
-        let db = Arc::new(ContentDb::builder().unit(base).unit(result).weapon(weapon).tech_tree(tree).build().unwrap());
+        let mut builder = ContentDb::builder();
+        if let Some(profile) = profile {
+            builder = builder.profile(profile).features(profile.features());
+        }
+        let db = Arc::new(builder.unit(base).unit(result).weapon(weapon).tech_tree(tree).build().unwrap());
         let old = db.key("replace_base").unwrap();
         let new = db.key("replace_result").unwrap();
         let sim = Sim::from_setup(&GameSetup {
@@ -613,6 +641,48 @@ mod tests {
         sim.step(&[use_weapon(source, Target::None)]);
         assert!(sim.units.contains(source));
         assert!(!sim.units.iter().any(|u| u.def == new), "the cap flag does not bypass tech");
+    }
+
+    /// Whether one replacement fires when the result's capacity list is already full.
+    fn fires_over_full_cap(profile: sta_content::Profile, odf: &str) -> bool {
+        let (mut sim, _, old, new) = capped_fixture_in(Some(profile), odf, true, "replace_base 0\nreplace_result 0\n");
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.step(&[use_weapon(source, Target::None)]);
+        sim.units.iter().any(|u| u.def == new)
+    }
+
+    #[test]
+    fn each_hook_reads_only_its_own_admission_bypass_key() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        let keep = "replacementKeepOwner = 1\n";
+        for (profile, key, fires) in [
+            (Fo3, "replacementIgnoreFleetCap = 1\n", true),
+            (Fo3, "ignoreTechTree = 1\n", false),
+            (FleetOps4, "replacementIgnoreFleetCap = 1\n", false),
+            (Fo4, "replacementIgnoreFleetCap = 1\n", false),
+            // The 4.x tech test includes the capacity requirements, so its bypass skips both.
+            (FleetOps4, "ignoreTechTree = 1\n", true),
+            (Fo4, "ignoreTechTree = 1\n", true),
+            (Fo3, "warpIn = 1\n", true),
+            (FleetOps4, "warpIn = 1\n", true),
+            (Fo3, "", false),
+            (FleetOps4, "", false),
+        ] {
+            assert_eq!(fires_over_full_cap(profile, &format!("{keep}{key}")), fires, "{profile:?} {key:?}");
+        }
+    }
+
+    #[test]
+    fn three_x_hook_has_no_ignore_tech_tree() {
+        use sta_content::Profile::{FleetOps4, Fo3};
+        for (profile, fires) in [(Fo3, false), (FleetOps4, true)] {
+            let (mut sim, _, old, new) = capped_fixture_in(
+                Some(profile), "ignoreTechTree = 1\n", false, "replace_base 0\nreplace_result 1 missing_prerequisite\n",
+            );
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.step(&[use_weapon(source, Target::None)]);
+            assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?}");
+        }
     }
 
     #[test]

@@ -23,9 +23,11 @@
 //!   only a ship already inside its beam's range and repairs it without moving (the beam ends if
 //!   the ship leaves the range); stock leaves medium alone. Not measured.
 //!
-//! - *Shields (D; effect inferred from the key's name, not measured).* A repair ship with
-//!   `repairsShields = 1` (FO/Roots) also restores shields, at a yard's shield rate times its
-//!   `repairRate`, and counts low shields as damage.
+//! - *Shields (S).* A repair ship with `repairsShields = 1` (the three FO hooks; Armada I and
+//!   stock Armada II do not read the key) also restores shields, at a yard's shield rate times
+//!   its `repairRate`, and counts low shields as damage.
+//! - *Permissions (S, FO hooks).* A cloaked repair ship beams nothing; a target whose class has
+//!   `canRepairshipRepair = 0` is never beamed, by order or on its own.
 //!
 //! Not done (SIM-41's later slices): `alliedRepairUpgrade`, the `fedrepairteam`
 //! / `esconverter` auto-fire gates, the beam's own effect on screen. Not measured: rate and range
@@ -74,11 +76,13 @@ impl Sim {
     fn beam_target_ok(&self, db: &ContentDb, ship: EntityId, target: EntityId) -> bool {
         let (Some(s), Some(t)) = (self.units.get(ship), self.units.get(target)) else { return false };
         ship != target
-            // Clean Fleet Operations 4 and Roots reject a cloaked repair ship
-            // in both the repair eligibility and target search callbacks (S).
-            && !(matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
-                && s.flags.contains(UnitFlags::CLOAKED))
+            // The three FO hooks reject a cloaked repair ship in both the repair eligibility and
+            // the target search callbacks (S).
+            && !(db.profile().has_fo_hook() && s.flags.contains(UnitFlags::CLOAKED))
             && t.kind == EntityKind::Craft
+            // FO hooks: a target class with `canRepairshipRepair = 0` is never beamed (S; the
+            // loader reads the key only where a game does).
+            && db.unit(t.def).is_none_or(|d| d.repair.can_repairship_repair != Some(false))
             && alive(t)
             && crate::relations::Diplomacy::new(&self.players, &self.relations).confirmed_ally(s.owner, t.owner)
             && self.beam_needed(db, target, self.beam_shields(db, ship))

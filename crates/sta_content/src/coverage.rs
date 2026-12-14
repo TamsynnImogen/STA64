@@ -95,7 +95,7 @@ pub const READ_ODF_KEYS: &[&str] = &[
     "tooltip", "basename", "race", "fireball", "officercost", "curshields", "maxshields",
     "shieldrate", "eventacknowledge", "eventselect", "buildtime", "rangescan", "crewcost", "range",
     "muzzleflashsprite", "muzzleflashsize", "muzzleflashduration", "muzzleflashcolor",
-    "lifespan", "shotspeed", "damagebase", "sprite", "firesound", "explsound", "invincible", "shotgeometry",
+    "lifespan", "shotspeed", "damagebase", "sprite", "firesound", "explsound", "shotgeometry",
     "restrictfirearc", "coloractive", "colordisabled", "colormouseover", "colornormal",
     "colorpressed", "buttonname", "commandname", "combatspeed", "forwardcontroldistance",
     "pathleaddistance", "tooclosetoturn", "turnalphafractionatrest", "turncontrolangle",

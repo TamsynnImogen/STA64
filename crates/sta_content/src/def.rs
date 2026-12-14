@@ -288,7 +288,11 @@ pub struct RepairDef {
     /// Exact signed decimal `repairSide`; malformed or out-of-range values
     /// warn and stay absent. This is metadata, not a native side policy.
     pub repair_side: Option<i32>,
+    /// `canShipyardRepair` (FO hooks): `Some(false)` refuses yard repair orders.
     pub can_shipyard_repair: Option<bool>,
+    /// `canRepairshipRepair` (FO hooks): `Some(false)` keeps repair ships from beaming this
+    /// unit. `None` when absent.
+    pub can_repairship_repair: Option<bool>,
     /// `repairRate` of a repair ship (SIM-41): its beam repairs at this many times a yard's
     /// rates (systems and hull; stock 0.25). `None` when absent.
     pub repair_rate: Option<Fixed>,
@@ -1183,6 +1187,9 @@ pub struct NebulaPathing {
     pub cost: Option<i64>,
     /// `addToPathPlanner` (default 1): 0 leaves the nebula out of planning.
     pub planned: bool,
+    /// `canWeBuildInHere` (default 0, Armada II family): 1 registers the nebula in the
+    /// planners without blocking the station-placement grid.
+    pub build_inside: bool,
 }
 
 /// What a `nebula_obj` does to the craft inside it (SIM-75), from its ODF.

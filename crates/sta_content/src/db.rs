@@ -1395,7 +1395,13 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         .fixed("transfer_rate", u.transfer_rate)
         .raw("resource", &u.resource.map_or_else(|| "-".into(), |r| r.to_string()))
         .raw("nebula_pathing", &u.nebula_pathing.map_or_else(|| "-".into(), |n| {
-            group(Canon::new().raw("cost", &n.cost.map_or_else(|| "-".into(), |c| c.to_string())).flag("planned", n.planned))
+            let mut g = Canon::new();
+            g.raw("cost", &n.cost.map_or_else(|| "-".into(), |c| c.to_string())).flag("planned", n.planned);
+            // Only when set, so content without the key keeps its digest.
+            if n.build_inside {
+                g.flag("build_inside", true);
+            }
+            group(&mut g)
         }))
         .flag("avoid_me", u.avoid_me)
         .flag("hidden", u.hidden)
@@ -1624,6 +1630,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         || repair.metal_recycling.is_some()
         || repair.repair_rate.is_some()
         || repair.repairs_shields.is_some()
+        || repair.can_repairship_repair.is_some()
         || repair.recycle_amounts.is_some()
         || repair.recycle_time.is_some()
     {
@@ -1654,6 +1661,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         }
         if let Some(on) = repair.repairs_shields {
             g.raw("repairs_shields", &u8::from(on).to_string());
+        }
+        if let Some(on) = repair.can_repairship_repair {
+            g.raw("can_repairship_repair", &flag(on));
         }
         if let Some(a) = repair.recycle_amounts {
             g.list("recycle_amounts", a.map(crate::digest::fixed_text));
