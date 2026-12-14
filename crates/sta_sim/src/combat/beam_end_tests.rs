@@ -518,7 +518,7 @@ fn a_beam_row_with_an_unknown_weapon_is_corrupt_and_one_with_a_removed_unit_is_n
     back.step(&[]);
     assert_eq!(back.weapons.beams_in_flight(), 0, "and is dropped on the next step");
 
-    let row = |weapon| Beam { shooter: g.shooter, weapon, target: g.target, ends: 9, damage: Fixed::ONE, range: Fixed::ONE, a1_aim: None };
+    let row = |weapon| Beam { shooter: g.shooter, weapon, target: g.target, ends: 9, damage: Fixed::ONE, range: Fixed::ONE, a1_aim: None, location: None };
     let mut weapons = Weapons::default();
     assert!(weapons.set_beams(Some(&g.db), vec![row(g.db.key("fx_beam").unwrap())]));
     assert!(!weapons.set_beams(Some(&g.db), vec![row(sta_core::ContentKey(60_000))]), "a weapon the content does not have");

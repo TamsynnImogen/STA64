@@ -25,9 +25,17 @@
 //!   key absent FO 3.x's hook takes no valid list, and what it then does is not measured; the
 //!   stock fallback stands in.
 //!
-//! INTERIM for Fo4 (Roots): Roots runs its own patched engine executable; the Roots rules
-//! above come from its hook on the stock routines, and the Roots engine's own hardpoint
-//! routines are not yet compared.
+//! - **When the location is rolled (Armada II family).** When the shot is made, not when it
+//!   lands: the location and the aim node are chosen at fire and the hit is applied there.
+//! - **Facing blend (Armada II family).** With `cfgFACING_WEIGHT` above 0 and a shooting
+//!   craft, that share of each location's weight comes from how near the shooter's firing node
+//!   is to the location's aim nodes (`cfgFACING_CONSTANT` the falloff); the rest from the
+//!   `*HitPercent` keys. Only the five system lists and the hull location's list take part;
+//!   the crew location's list never does (an engine bug every Armada II family game keeps).
+//!   Armada I has no blend. The roll itself is in the simulation (`casualty` in `sta_sim`).
+//!
+//! Roots runs its own patched engine executable; every routine on this path is unchanged in
+//! it (compared byte for byte, static), so its rules are the hook's on the stock routines.
 
 use sta_core::Vec3;
 
@@ -43,6 +51,62 @@ pub enum AimLocation {
     System(usize),
     Crew,
     Hull,
+}
+
+impl AimLocation {
+    /// The location's index in [`LocationAims::all`] order (five systems, crew, hull).
+    pub fn index(self) -> u8 {
+        match self {
+            Self::System(n) => n.min(4) as u8,
+            Self::Crew => 5,
+            Self::Hull => 6,
+        }
+    }
+
+    /// The location of [`AimLocation::index`]; `None` past the hull.
+    pub fn from_index(index: u8) -> Option<Self> {
+        match index {
+            0..=4 => Some(Self::System(usize::from(index))),
+            5 => Some(Self::Crew),
+            6 => Some(Self::Hull),
+            _ => None,
+        }
+    }
+}
+
+/// An Armada II family unit's resolved nodes for hit locations, in scaled model space: the
+/// firing node of each weapon mount and, per hit location, the aim nodes of its list (names
+/// the model lacks dropped, `root` the origin). Filled when the content is loaded.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HitHardpoints {
+    /// Per authored weapon mount, its firing node; a mount whose node the model lacks is left
+    /// out (it fires from the unit's centre).
+    pub origins: Vec<(usize, Vec3)>,
+    /// The firing node of a weapon the unit gains in play ([`extra_weapon_nodes`], first
+    /// name the model has).
+    pub extra_origin: Option<Vec3>,
+    /// Per location in [`LocationAims::all`] order, the aim nodes in list order.
+    pub locations: [Vec<Vec3>; 7],
+}
+
+impl HitHardpoints {
+    /// The firing node of mount `slot` (a slot past `authored` is a weapon gained in play);
+    /// the origin when it has none.
+    pub fn origin(&self, slot: usize, authored: usize) -> Vec3 {
+        if slot >= authored {
+            return self.extra_origin.unwrap_or(Vec3::ZERO);
+        }
+        self.origins.binary_search_by_key(&slot, |&(mount, _)| mount).map_or(Vec3::ZERO, |i| self.origins[i].1)
+    }
+
+    /// The aim nodes of `location` (empty: the model root).
+    pub fn aims(&self, location: AimLocation) -> &[Vec3] {
+        &self.locations[usize::from(location.index())]
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.origins.is_empty() && self.extra_origin.is_none() && self.locations.iter().all(Vec::is_empty)
+    }
 }
 
 /// Whether `hullTargetHardpoints` and `criticalTargetHardpoints` aim anything in `profile`.
@@ -113,8 +177,9 @@ impl LocationAims {
 /// The location a hit lands on by the unit's `*HitPercent` weights alone, for `roll` in 0 to
 /// 100: the engine's roll order (engines, life support, weapons, shield generator, sensors,
 /// crew, else hull), a system with no hit points and crew on a unit without crew weighing
-/// nothing, the rest scaled to 100. INTERIM for the renderer, which has no rolled location of
-/// the sim's hit to draw a beam to (the original rolls when the shot is made and aims there).
+/// nothing, the rest scaled to 100. The renderer's fallback for a shot the simulation rolled
+/// no location for (a profile or target without the casualty model): Armada II family shots
+/// at craft carry the simulation's roll, made when the shot is fired.
 pub fn location_by_weights(def: &UnitDef, roll: f64) -> AimLocation {
     const ROLL_ORDER: [usize; 5] = [0, 3, 1, 2, 4];
     let k = &def.casualty;

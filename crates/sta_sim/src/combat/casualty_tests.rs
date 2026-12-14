@@ -578,3 +578,147 @@ fn armada_one_scripted_hits_bypass_health_and_use_critical_and_system_rules() {
     assert_eq!(live.events, back.events);
     assert!(live.events.iter().any(|e| matches!(e, SimEvent::Dying { id: victim, .. } | SimEvent::Destroyed { id: victim, .. } if *victim == id)));
 }
+
+// Hit locations rolled when the shot is made, and the facing blend
+// (`sta_content::target_hardpoints`; read from the executable, static).
+
+use sta_content::target_hardpoints::{AimLocation, HitHardpoints};
+
+/// A hit that carries the location rolled when its shot was made.
+fn aimed_hit(sim: &mut Sim, db: &ContentDb, target: EntityId, damage: f64, at: AimLocation) {
+    let mut events = vec![SimEvent::Hit { target, by: EntityId(999), weapon: ContentKey(0), facing: 0, shield: Fixed::ZERO, hull: fx(damage), at: Vec3::ZERO }];
+    let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies };
+    let rules = [(0, super::damage::ImpactRule::Aimed(Fixed::ONE, at))];
+    super::damage::apply(&mut sim.units, db, &mut events, 0, &mut ctx, &mut sim.zero_shield_holds, sim.tick, &sim.specials, &rules);
+}
+
+#[test]
+fn a_hit_lands_on_the_location_its_shot_rolled_when_it_was_made() {
+    // Every weight on the hull: only the carried location can put the hit on the weapons.
+    let c = Cfg { protection: Some(1.0), hp: 60.0, loss: None, hull_hit: Some(100.0), ..Cfg::default() };
+    let d = db(&c);
+    let (mut s, id) = sim(&d, 1);
+    s.units.get_mut(id).unwrap().shields.now = [Fixed::ZERO; 4];
+    aimed_hit(&mut s, &d, id, 25.0, AimLocation::System(1));
+    assert_eq!(hull(&s, id), 100_000.0);
+    assert_eq!(s.subsystem_state(id, crate::command::Subsystem::Weapons).unwrap().1, Fixed::from_int(25));
+}
+
+#[test]
+fn a_carried_location_whose_system_died_on_the_way_goes_to_the_hull() {
+    let mut c = Cfg { protection: Some(1.0), crew: 115.0, hp: 60.0, loss: None, ..Cfg::default() };
+    c.hit_percent[1] = 100.0;
+    c.crew_loss[1] = 2.0;
+    let d = db(&c);
+    let (mut s, id) = sim(&d, 1);
+    s.units.get_mut(id).unwrap().shields.now = [Fixed::ZERO; 4];
+    hit(&mut s, &d, id, 60.0);
+    let crew_after_death = crew(&s, id);
+    aimed_hit(&mut s, &d, id, 10.0, AimLocation::System(1));
+    near(100_000.0 - hull(&s, id), 10.0, 0.001);
+    assert_eq!(crew(&s, id), crew_after_death, "the system's death costs crew once");
+}
+
+fn v3(x: f64, y: f64, z: f64) -> Vec3 {
+    Vec3 { x: fx(x), y: fx(y), z: fx(z) }
+}
+
+/// A target at the origin facing +z with an engines node 10 ahead and a weapons node 10 behind.
+fn blend_target() -> (crate::world::Entity, UnitDef) {
+    let c = Cfg { hp: 60.0, hit_percent: [10.0, 10.0, 0.0, 0.0, 0.0], ..Cfg::default() };
+    let d = db(&c);
+    let (s, id) = sim(&d, 1);
+    let mut def = d.unit(d.key("ship").unwrap()).unwrap().clone();
+    def.hit_hardpoints = HitHardpoints { locations: Default::default(), ..Default::default() };
+    def.hit_hardpoints.locations[0] = vec![v3(0.0, 0.0, 10.0)];
+    def.hit_hardpoints.locations[1] = vec![v3(0.0, 0.0, -10.0)];
+    (s.units.get(id).unwrap().clone(), def)
+}
+
+#[test]
+fn facing_shares_follow_the_distance_from_the_firing_node() {
+    let (t, mut def) = blend_target();
+    // Distances 10 and 30, falloff 3: weights 1/3 and 1/23, shares 23/26 and 3/26.
+    let shares = super::casualty::facing_shares(v3(0.0, 0.0, 20.0), &t, &def.hit_hardpoints, Fixed::from_int(3));
+    near(num(shares[0]), 23.0 / 26.0, 1e-6);
+    near(num(shares[1]), 3.0 / 26.0, 1e-6);
+    // The crew location's list never takes part; the hull location's list does.
+    def.hit_hardpoints.locations[5] = vec![v3(0.0, 0.0, 19.0)];
+    def.hit_hardpoints.locations[6] = vec![v3(0.0, 0.0, 10.0)];
+    let shares = super::casualty::facing_shares(v3(0.0, 0.0, 20.0), &t, &def.hit_hardpoints, Fixed::from_int(3));
+    assert_eq!(shares[5], Fixed::ZERO);
+    near(num(shares[6]), num(shares[0]), 1e-6);
+}
+
+#[test]
+fn the_facing_blend_moves_weight_towards_the_systems_near_the_shooter() {
+    let (t, def) = blend_target();
+    let row = Default::default();
+    let shares = super::casualty::facing_shares(v3(0.0, 0.0, 20.0), &t, &def.hit_hardpoints, Fixed::from_int(3));
+    let facing = Some(super::casualty::Facing { weight: fx(0.2), shares });
+    // Engines 0.8 x 10 + 20 x 23/26 = 25.69, weapons (rolled after the empty life support)
+    // 8 + 20 x 3/26 = 10.31; the hull takes the rest.
+    let roll = |facing, r: u64| super::casualty::roll_with(&t, &def, &row, facing, r);
+    assert_eq!(roll(facing, 2500), AimLocation::System(0));
+    assert_eq!(roll(facing, 2600), AimLocation::System(1));
+    assert_eq!(roll(facing, 3700), AimLocation::Hull);
+    // Without the blend the percentages alone: engines to 10, weapons to 20.
+    assert_eq!(roll(None, 2500), AimLocation::Hull);
+    assert_eq!(roll(None, 1500), AimLocation::System(1));
+}
+
+#[test]
+fn without_aim_nodes_the_facing_part_goes_to_the_hull() {
+    let (t, mut def) = blend_target();
+    def.hit_hardpoints = HitHardpoints::default();
+    let row = Default::default();
+    let shares = super::casualty::facing_shares(v3(0.0, 0.0, 20.0), &t, &def.hit_hardpoints, Fixed::from_int(3));
+    let facing = Some(super::casualty::Facing { weight: fx(0.2), shares });
+    // Engines and weapons 8 each: 0 to 16, the hull from there.
+    assert_eq!(super::casualty::roll_with(&t, &def, &row, facing, 1700), AimLocation::Hull);
+    assert_eq!(super::casualty::roll_with(&t, &def, &row, None, 1700), AimLocation::System(1));
+}
+
+#[test]
+fn an_armada_two_shot_rolls_its_hit_location_when_it_fires() {
+    use sta_content::def::Hardpoint;
+    use sta_content::DefRef;
+    let mut features = Profile::Sta2Classic.features();
+    features.crew_loss_on_hit = true;
+    let mut u = UnitDef::new("ship", "craft");
+    u.hull = Fixed::from_int(100_000);
+    u.crew = Fixed::from_int(100);
+    u.maximum_crew = Some(Fixed::from_int(100));
+    u.system_hit_points = [Fixed::from_int(1000); 5];
+    u.casualty.system_hit_percent[1] = Fixed::from_int(100);
+    u.hardpoints = vec![Hardpoint { weapon: DefRef::new("gun"), node: "root".into(), arc: None }];
+    u.sensor = Fixed::from_int(2000);
+    u.radius = Fixed::from_int(12);
+    let mut w = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+    w.damage = Fixed::from_int(5);
+    w.range = Fixed::from_int(1000);
+    w.refire = 30;
+    let mut rules = Rules::default();
+    rules.cfg.shield_damage_protection = Some(Fixed::ONE);
+    let d = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic).features(features).unit(u).weapon(w).build().unwrap().with_rules(rules));
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+    let mut s = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: Arc::clone(&d), players: vec![seat(0), seat(1)], options: GameOptions::default() });
+    let ship = d.key("ship").unwrap();
+    let a = s.spawn_def(ship, PlayerId(0), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let b = s.spawn_def(ship, PlayerId(1), v3(0.0, 0.0, 200.0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let order = crate::command::Command { player: PlayerId(0), seq: 0, kind: crate::command::CommandKind::Order(crate::command::Order::Attack { units: vec![a], target: b }) };
+    let mut rolled = None;
+    for tick in 0..200 {
+        let cmds = if tick == 0 { vec![order.clone()] } else { Vec::new() };
+        for e in s.step(&cmds).events {
+            if let SimEvent::HitLocationRolled { shooter, target, location, .. } = e && shooter == a && target == b {
+                rolled.get_or_insert(location);
+            }
+        }
+        if rolled.is_some() && s.subsystem_state(b, crate::command::Subsystem::Weapons).is_some_and(|(_, d)| d > Fixed::ZERO) {
+            break;
+        }
+    }
+    assert_eq!(rolled, Some(AimLocation::System(1).index()), "the shot rolls the weapons, the only system with weight");
+    assert!(s.subsystem_state(b, crate::command::Subsystem::Weapons).unwrap().1 > Fixed::ZERO, "and its hit lands there");
+}

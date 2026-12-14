@@ -6,7 +6,7 @@ kind = "string"
 purpose = "Model hardpoints where hits on the hull land (Fleet Operations)"
 
 [support]
-status = "partial"
-note = "Fleet Operations and native profiles: aim list for hull hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there. Not yet: its share of the facing roll."
+status = "yes"
+note = "Fleet Operations and native profiles: aim list for hull hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there. Its nodes take part in the facing blend for the hull location."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

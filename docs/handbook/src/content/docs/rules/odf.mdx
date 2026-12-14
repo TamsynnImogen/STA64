@@ -9,6 +9,8 @@ sources:
   - docs/data/odf/
   - crates/sta_content/src/odf.rs
   - crates/sta_content/src/unit.rs
+  - crates/sta_content/src/target_hardpoints.rs
+  - crates/sta_sim/src/combat/casualty.rs
   - crates/sta_content/src/build_availability.rs
   - crates/sta_sim/src/tech.rs
   - crates/sta_sim/src/orders/flow.rs
@@ -483,6 +485,33 @@ Fleet Operations build read the key; Armada I has no such key and ignores it.
 weapon1 = "rammerCharge"
 weaponHardpoints1 = "hp01"
 missileDetonator = "rammerCharge"
+```
+
+### Where hits land on a ship
+
+Each hit is rolled to a location: one of the five systems, the crew or the
+hull. A shot rolled to a system ends at the node of that system's list
+(`enginesTargetHardpoints`, `weaponsTargetHardpoints`,
+`shieldGeneratorTargetHardpoints`, `lifeSupportTargetHardpoints`,
+`sensorsTargetHardpoints`) nearest the shooter's firing node. Names the model
+does not have are dropped; an empty list aims at the model's centre.
+
+- In the Fleet Operations profiles `hullTargetHardpoints` is the list for crew
+  hits and `criticalTargetHardpoints` the list for hull hits. Armada I and
+  stock Armada II read both keys but never use them: their crew, hull and
+  critical hits aim at the centre.
+- In the Armada II family the location is rolled when the shot is fired, and
+  the hit lands there. With `cfgFACING_WEIGHT` above 0 in `RTS_CFG.h`, that
+  share of the roll favours locations whose nodes are near the shooter
+  (`cfgFACING_CONSTANT` sets how fast the pull falls off with distance). The
+  system lists and, in Fleet Operations, the hull-hit list take part; the
+  crew-hit list never does. A ship with no aim nodes at all gives that share
+  to the hull. Armada I has no such pull.
+
+```ini title="mymod_cruiser.odf"
+enginesTargetHardpoints = "hp_nacelle_l" "hp_nacelle_r"
+sensorsTargetHardpoints = "hp_dish"
+criticalTargetHardpoints = "hp_core"
 ```
 
 ### Beam length of a sustained crew drain

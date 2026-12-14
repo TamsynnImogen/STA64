@@ -6,7 +6,7 @@ kind = "string;array"
 purpose = "Model hardpoints where hits on the crew land (Fleet Operations)"
 
 [support]
-status = "partial"
-note = "Fleet Operations and native profiles: aim list for crew hits. No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there."
+status = "yes"
+note = "Fleet Operations and native profiles: aim list for crew hits (the location is rolled when the shot is made; this list never takes part in the facing blend, as in every Fleet Operations game). No effect in Armada I or stock Armada II (read but never used by their executables): ignored on purpose there."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

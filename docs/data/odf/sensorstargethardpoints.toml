@@ -6,5 +6,6 @@ kind = "string;array"
 purpose = "Model hardpoints where fire aimed at the sensors lands"
 
 [support]
-status = "partial"
-note = "Aim list for hits on that system in every profile: Armada I beams, Armada II family mines and the drawn beam end. Not yet: the Armada II family facing share of the location roll, and rolling the location when the shot is made (the drawn beam end rolls its own)."
+status = "yes"
+note = "Aim list for hits on that system in every profile: a shot whose hit is rolled to the system ends at the listed node nearest the shooter's firing node (names the model lacks dropped, an empty list the model root). Armada II family: the location is rolled when the shot is made and carried to its hit, with the facing blend of cfgFACING_WEIGHT and cfgFACING_CONSTANT (the system's nodes near the shooter weigh more). Armada I: no blend."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

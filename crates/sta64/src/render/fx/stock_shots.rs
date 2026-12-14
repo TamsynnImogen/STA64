@@ -698,6 +698,7 @@ impl StockShots<'_, '_> {
         hardpoint: u8,
         target: &Target,
         cannon_muzzle: Option<(Entity, Vec3)>,
+        location: Option<u8>,
     ) -> bool {
         let (Some(tables), Some(content)) = (self.tables.as_deref(), self.content.as_deref()) else { return false };
         let Some(spec) = stock_spec(self.look(), def, &tables.0) else { return false };
@@ -740,10 +741,13 @@ impl StockShots<'_, '_> {
                 .or_else(|| link.prev().unit(*id))
                 .and_then(|u| content.0.unit(u.def))
                 .and_then(|d| {
-                    use sta_content::target_hardpoints::{aim_names, location_by_weights};
-                    // The shot hash stands in for the sim's location roll (0 to 100).
-                    let roll = f64::from(seed) / 10.24 * 100.0;
-                    let names = aim_names(&d.stats, content.0.profile(), location_by_weights(d, roll));
+                    use sta_content::target_hardpoints::{aim_names, location_by_weights, AimLocation};
+                    // The location the sim rolled when the shot was made; without one (no casualty
+                    // model for this shot) the shot hash stands in for a roll (0 to 100).
+                    let at = location.and_then(AimLocation::from_index).unwrap_or_else(|| {
+                        location_by_weights(d, f64::from(seed) / 10.24 * 100.0)
+                    });
+                    let names = aim_names(&d.stats, content.0.profile(), at);
                     names.iter().filter(|n| !n.is_empty())
                         .filter_map(|name| {
                             let node = self.find_node(*id, name)?;

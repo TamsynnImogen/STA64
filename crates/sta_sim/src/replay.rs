@@ -144,7 +144,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// only through the grid, and Fleet Operations use the stock box: a build order an earlier build
 /// refused or accepted now goes the other way, so format 42 is refused, not replayed into a
 /// desync.
-pub const FORMAT_VERSION: u16 = 43;
+/// Format 44 rolls an Armada II family shot's hit location when the shot is made, with the
+/// facing blend of `cfgFACING_WEIGHT`, and carries it to the hit: the random sequence and the
+/// damaged systems of every Armada II family battle differ, so format 43 is refused, not
+/// replayed into a desync.
+pub const FORMAT_VERSION: u16 = 44;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both
