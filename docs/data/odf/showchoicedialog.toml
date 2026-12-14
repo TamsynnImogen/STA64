@@ -3,7 +3,9 @@ key = "showChoiceDialog"
 [manual]
 engine = "FO"
 kind = "bool"
-purpose = "Shows the command-info-bar dialog, used for avatar selection"
+purpose = "Opens the command info bar with up to five of the unit's special buttons; size and place come from the interface config"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Fleet Operations hooks only. STA64 acts on it in the Armada I and II profiles too (a gate on the Fleet Operations hooks is a build change; see the TODO file)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

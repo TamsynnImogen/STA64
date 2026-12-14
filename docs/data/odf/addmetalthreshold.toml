@@ -3,4 +3,10 @@ key = "addMetalThreshold"
 [manual]
 engine = "FO"
 kind = "float"
-purpose = "Cap on metal obtainable through addMetal; zero disables the cap"
+purpose = "Loaded by the Fleet Operations hooks next to the add-metal weapon key and never used: no effect (the documented cap does not exist)"
+
+[support]
+status = "no"
+note = "Read by the Fleet Operations hooks and then unused; the resource weapon passes no cap. Not read by STA64, which matches."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

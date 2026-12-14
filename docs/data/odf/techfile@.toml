@@ -4,3 +4,8 @@ key = "techFile#"
 engine = "A2"
 kind = "string;array"
 purpose = "Techtree file listed at slot X in the game setup dropdown"
+
+[support]
+status = "no"
+note = "The original loads the tech level's tree for every skirmish and network game and ignores the map's tree there; the map's own tree is used in single-player missions only. STA64 always uses the map's tree and has no tech-level choice (see the TODO file)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

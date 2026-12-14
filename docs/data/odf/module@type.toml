@@ -1,9 +1,10 @@
 key = "module#Type"
 
 [manual]
-engine = "A2"
+engine = "FO"
 kind = "string"
-purpose = "Single-character module type installed when chosen"
+purpose = "Module type letter; only the first character is used"
 
 [support]
 status = "yes"
+ignored = ["A1", "A2"]

@@ -3,4 +3,10 @@ key = "curSpecialEnergy"
 [manual]
 engine = "FO4"
 kind = "int"
-purpose = "Special energy the object spawns with; may be negative or above the maximum"
+purpose = "Special energy the object starts with (unconfirmed: the Fleet Operations 4.0 hooks read it but no consumer was found)"
+
+[support]
+status = "no"
+note = "Read by the Fleet Operations 4.0 and Roots hooks; nothing consumes the value as far as traced. Not a key in the other games (a save-game label there)."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

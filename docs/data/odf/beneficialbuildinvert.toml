@@ -4,3 +4,9 @@ key = "beneficialBuildInvert"
 engine = "FO4"
 kind = "bool"
 purpose = "Inverts beneficialBuild rules so they forbid building instead of allowing it"
+
+[support]
+status = "no"
+note = "Read by the Fleet Operations 4.0 and Roots hooks only; the placement rule is not implemented."
+ignored = ["A1", "A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

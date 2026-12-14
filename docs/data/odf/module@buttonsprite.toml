@@ -1,9 +1,10 @@
 key = "module#ButtonSprite"
 
 [manual]
-engine = "A2"
+engine = "FO"
 kind = "string"
 purpose = "GUI icon name used for the module button"
 
 [support]
 status = "yes"
+ignored = ["A1", "A2"]

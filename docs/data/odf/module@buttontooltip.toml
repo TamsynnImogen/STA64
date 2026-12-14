@@ -1,9 +1,11 @@
 key = "module#ButtonTooltip"
 
 [manual]
-engine = "A2"
+engine = "FO"
 kind = "string"
 purpose = "Tooltip shown for the module button"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Read in the Fleet Operations hooks' module yard only. Shown as raw text: a string-table reference is not yet localised (Fleet Operations 3.x, the 4.0 mod on Roots)."
+ignored = ["A1", "A2"]

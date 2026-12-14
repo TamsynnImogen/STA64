@@ -2,5 +2,11 @@ key = "requiredDilithium"
 
 [manual]
 engine = "FO"
-kind = "float"
-purpose = "Dilithium that must be available to use it; checked, not spent"
+kind = "float;int"
+purpose = "Resource the player must have available for a replace weapon: Fleet Operations 3.x checks it after the cost check and spends nothing, shown in the tooltip; the later hooks load it (an integer there, a float in 3.x) and use it for the tooltip only"
+
+[support]
+status = "no"
+note = "Not read by STA64: the 3.x availability check is missing (dormant, no shipped data sets it). The later hooks never gate on it, so it is ignored there."
+ignored = ["A1", "A2", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

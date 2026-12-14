@@ -3,4 +3,10 @@ key = "boardingTeam"
 [manual]
 engine = "FO"
 kind = "string"
-purpose = "Listed under FO commands with no function"
+purpose = "Not an ODF key: a Delphi class name in the Fleet Operations hooks"
+
+[support]
+status = "no"
+note = "Not an ODF key in any game."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

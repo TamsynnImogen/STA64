@@ -3,10 +3,10 @@ key = "SPECIES_MINE"
 [manual]
 engine = "A2"
 kind = "bool"
-purpose = "Commands-config relay: species mine flag; command files use it to keep mines from being decommissioned"
+purpose = "Commands-config relay: object flag that command files use to exclude mines from decommissioning (stock Armada II, Fleet Operations 4.0 and the Roots base; not used by 3.x and the 4.0 sub-mod on Roots)"
 
 [support]
 status = "yes"
 note = "Armada II family command palette flag (command source, used as an exclusion); off when absent. Armada I does not read it."
 ignored = ["A1"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -9,4 +9,4 @@ purpose = "Select event during a hard fight"
 status = "parsed"
 note = "Fleet Operations combat variant; the enemy powers around a unit are not tracked yet, so it is never chosen."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

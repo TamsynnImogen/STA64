@@ -4,3 +4,9 @@ key = "selectHighlight"
 engine = "FO"
 kind = "bool"
 purpose = "Selection highlight flag (description absent in the guide)"
+
+[support]
+status = "no"
+note = "Read by the Fleet Operations hooks only. Not read by STA64."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

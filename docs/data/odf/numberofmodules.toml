@@ -1,9 +1,10 @@
 key = "numberOfModules"
 
 [manual]
-engine = "A2"
+engine = "FO"
 kind = "int"
 purpose = "Total number of module choices displayed"
 
 [support]
 status = "yes"
+ignored = ["A1", "A2"]

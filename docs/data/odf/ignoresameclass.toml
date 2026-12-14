@@ -2,3 +2,6 @@ key = "ignoresameclass"
 
 [support]
 status = "yes"
+note = "Read by the Fleet Operations hooks' replace weapon: a candidate of the same class as the owner's current class is skipped."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

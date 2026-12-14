@@ -3,4 +3,10 @@ key = "ord_light"
 [manual]
 engine = "A2?"
 kind = "string"
-purpose = "Probably only a script/label reference, not a real command"
+purpose = "Not an ODF key: the name of a light node in model data"
+
+[support]
+status = "no"
+note = "Not an ODF key in any game."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
