@@ -209,9 +209,9 @@ class Safety(unittest.TestCase):
     def test_refit_default(self):
         with patch.dict(os.environ, {"REFIT_ROOT": "/x/refit"}):
             self.assertEqual(rs.default_refit(), "/x/refit")
-        with patch.dict(os.environ, {}, clear=True):
-            os.environ["HOME"] = "/home/someone"
-            self.assertEqual(rs.default_refit(), "/home/someone/Projects/armada2-refit")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            os.environ["HOME"] = tmp
+            self.assertEqual(rs.default_refit(), os.path.join(tmp, "Projects", "armada2-refit"))
 
     def test_refit_without_private_audio_refused(self):
         with tempfile.TemporaryDirectory() as d:
