@@ -1,4 +1,4 @@
-# PR #0: Bench scenes refuse unresolved content and grant resources by default
+# PR #2011: Bench scenes refuse unresolved content and grant resources by default
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
