@@ -70,7 +70,11 @@ fn a1_build_slot_flags_are_discovered_through_prefix_aliases() {
         let raw = sta_odf::resolve_layered_with_policy("yard", policy, &mut |_, _| Some(
             "buildItem1=ship\nbuildItem1availabilityExtra=1\n".into()
         )).unwrap();
-        assert_eq!(sta_content::BuildDef::flagged_slots_of(&raw),
+        assert_eq!(sta_content::BuildDef::flagged_slots_of(&raw, sta_content::Profile::Native),
             (policy == sta_odf::LookupPolicy::PrefixFirst).then(|| vec!["ship".to_owned()]));
+        // Armada I and stock Armada II read no such key (read from the executables, static).
+        for profile in [sta_content::Profile::Sta1Classic, sta_content::Profile::Sta2Classic] {
+            assert_eq!(sta_content::BuildDef::flagged_slots_of(&raw, profile), None, "{profile:?}");
+        }
     }
 }

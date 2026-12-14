@@ -179,6 +179,23 @@ pub fn push_build_items(odf: &sta_odf::Odf) -> impl Iterator<Item = String> + '_
     })
 }
 
+/// `buildItem#Provided` slots the hooks probe: 0 to 57 (read from the hooks, static).
+const PROVIDED_SLOTS: u32 = 58;
+
+/// `buildItem#Provided` grants, in slot order: value 1 or 2 on a slot whose `buildItem#` names
+/// an item. Other values and empty or `null` slots grant nothing.
+pub fn provided_research(odf: &sta_odf::Odf) -> impl Iterator<Item = crate::def::ProvidedResearch> + '_ {
+    (0..PROVIDED_SLOTS).filter_map(|index| {
+        let ai_only = match odf.i64(&format!("buildItem{index}Provided"))? {
+            1 => false,
+            2 => true,
+            _ => return None,
+        };
+        let name = odf.str(&format!("buildItem{index}"))?.trim();
+        (!name.is_empty() && !name.eq_ignore_ascii_case("null")).then(|| crate::def::ProvidedResearch { item: stem(name), ai_only })
+    })
+}
+
 /// `hidden = 1`.
 pub fn hidden(odf: &sta_odf::Odf) -> bool {
     flag(odf, "hidden")

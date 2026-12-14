@@ -40,7 +40,7 @@ fn build_map(
     let bytes = mount.0.read(&format!("bzn/{}.bzn", launch.map)).unwrap().unwrap();
     let map = sta_bzn::parse(&bytes).unwrap();
     let (index, _) = sta_content::OdfIndex::build(&mount.0);
-    let content = crate::map::with_map_tech_tree(screen.content.clone(), &mount.0, &map.tech_tree_file, &launch.map, false);
+    let content = crate::map::with_match_tech_tree(screen.content.clone(), &mount.0, &index, crate::map::MatchTree::Map(&map.tech_tree_file), &launch.map);
     let side = crate::map::build_mission_sim(&map, &launch.map, &content, &index, &mount.0, &screen.races, &launch);
     let handle = side.mission.unwrap().unwrap().handle;
     let link = SimLink::new(Box::new(side.sim), Box::new(LocalRouter::new()), launch.player())

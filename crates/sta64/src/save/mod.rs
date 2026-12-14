@@ -225,7 +225,7 @@ impl Env<'_> {
         {
             return Some("the installed campaign list changed".into());
         }
-        let facts = cache.entry((header.kind, header.map.path.clone())).or_insert_with(|| map_facts(self, screen, header).map(Arc::new));
+        let facts = cache.entry((header.kind, header.map.path.clone(), header.options.tech_level)).or_insert_with(|| map_facts(self, screen, header).map(Arc::new));
         match facts {
             Ok(f) => header_check(f, header).err(),
             Err(why) => Some(why.clone()),
@@ -502,9 +502,9 @@ pub(crate) struct MapFacts {
     content: Arc<sta_content::ContentDb>,
 }
 
-/// Per list: the map files already read, by the path a header names (an error is the reason the map
-/// cannot be used).
-pub(crate) type MapCache = std::collections::HashMap<(GameKind, String), Result<Arc<MapFacts>, String>>;
+/// Per list: the map files already read, by the path a header names and the tech level whose
+/// tree the content carries (an error is the reason the map cannot be used).
+pub(crate) type MapCache = std::collections::HashMap<(GameKind, String, u32), Result<Arc<MapFacts>, String>>;
 
 /// The map a header names: present in the registry and readable by the exact path, with its hash and
 /// the content it runs on. The one place both a load and the list read a map.
@@ -519,13 +519,13 @@ fn map_facts(env: &Env<'_>, screen: &ScreenData, header: &container::Header) -> 
         let (index, _) = sta_content::OdfIndex::build(&mount.0);
         let bzn = crate::game::random_map::generate(&mount.0, &index, &screen.content, seed)?;
         let bytes = sta_bzn::write::write(&bzn).map_err(|error| error.to_string())?;
-        let content = match_content(env, screen, &bytes, name);
+        let content = match_content(env, screen, header, &bytes, name);
         let map = sta_content::MapDef::convert_bzn_named_in(&bzn, name, &content, &mount.0, &index).map;
         return Ok(MapFacts { map: Arc::new(map), hash: file_hash(&bytes), content });
     }
     let name = header.map.path.rsplit(['/', '\\']).next().unwrap_or(&header.map.path).rsplit_once('.').map_or("", |(stem, _)| stem);
     let bytes = env.read_map(&header.map.path).ok_or_else(missing)?;
-    let content = match_content(env, screen, &bytes, name);
+    let content = match_content(env, screen, header, &bytes, name);
     let map = if header.kind == GameKind::Mission {
         let mount = env.mounted.as_deref().ok_or_else(missing)?;
         let bzn = sta_bzn::parse(&bytes).map_err(|err| format!("the mission map could not be read: {err}"))?;
@@ -550,11 +550,20 @@ fn header_check(facts: &MapFacts, header: &container::Header) -> Result<(), Stri
     }
 }
 
-/// The content the match will run on: the mount's, with the tech tree the map names (as the build
-/// does). Without a mount (tests) the front end's content stands.
-fn match_content(env: &Env<'_>, screen: &ScreenData, map_bytes: &[u8], name: &str) -> Arc<sta_content::ContentDb> {
+/// The content the match will run on: the mount's, with the tech tree the build gave it (a
+/// mission's: the tree its map names; any other game's: the tree of its tech level). Without a
+/// mount (tests) the front end's content stands.
+fn match_content(env: &Env<'_>, screen: &ScreenData, header: &container::Header, map_bytes: &[u8], name: &str) -> Arc<sta_content::ContentDb> {
     match (env.map_files.is_none(), env.mounted.as_deref(), sta_bzn::parse(map_bytes)) {
-        (true, Some(mount), Ok(map)) => crate::map::with_map_tech_tree(screen.content.clone(), &mount.0, &map.tech_tree_file, name, false),
+        (true, Some(mount), Ok(map)) => {
+            let (index, _) = sta_content::OdfIndex::build(&mount.0);
+            let tree = if header.kind == GameKind::Mission {
+                crate::map::MatchTree::Map(&map.tech_tree_file)
+            } else {
+                crate::map::MatchTree::TechLevel(header.options.tech_level)
+            };
+            crate::map::with_match_tech_tree(screen.content.clone(), &mount.0, &index, tree, name)
+        }
         _ => screen.content.clone(),
     }
 }

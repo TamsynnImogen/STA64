@@ -780,6 +780,37 @@ fn a_unit_replaced_by_remove_and_add_keeps_its_map_label() {
     assert_eq!(other, None);
 }
 
+/// A script's spawn of a class with a `label` carries that label; the finder finds it by it
+/// (read from the executables, static; invented names).
+#[test]
+fn a_spawn_without_a_label_takes_its_class_label() {
+    let base = fake::db();
+    let mut b = ContentDb::builder().features(base.features().clone());
+    for unit in base.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_cruiser" {
+            unit.stats.label = Some("FixtureHero".into());
+        }
+        b = b.unit(unit);
+    }
+    for weapon in base.weapons() {
+        b = b.weapon(weapon.clone());
+    }
+    let db = Arc::new(b.build().unwrap());
+    let seat = |n| PlayerSetup { id: PlayerId(n), team: TeamId(n), race: "fx".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 17, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat(0), seat(1)], options: GameOptions::default(),
+    });
+    let mut rt = runtime(&sim, db, "hero = Entity.add('fx_cruiser', 0, Vector(1000, 0, 0))\nother = Entity.add('fx_frigate', 0, Vector(0, 0, 0))");
+    assert_eq!(rt.eval::<Option<String>>("return hero.label").unwrap().as_deref(), Some("FixtureHero"), "pending");
+    let out = sim.step(&rt.take_commands());
+    rt.think(&out.view, &out.events, &mut Vec::new());
+    let hero: u32 = rt.eval("return hero.id").unwrap();
+    let found: Option<u32> = rt.eval("local f = EntityFinder():findOne({ label = 'FixtureHero' }) return f and f.id").unwrap();
+    assert_eq!(found, Some(hero));
+    assert_eq!(rt.eval::<Option<String>>("return other.label").unwrap(), None, "a class without a label gives none");
+}
+
 #[test]
 fn the_finder_sees_a_spawn_at_once_and_no_longer_sees_a_removed_unit() {
     let (mut sim, db) = setup();

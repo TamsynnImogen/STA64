@@ -145,7 +145,7 @@ fn build_match(mut commands: Commands, active: Res<ActiveMatch>, mut browser: Re
     browser.dirty = false;
     let Some(nm) = net.take() else { return };
     let map = own.0.clone().unwrap_or_else(|| (*nm.setup.map).clone());
-    match build_side(&nm, map, &data.races) {
+    match build_side(&nm, map, nm.setup.content.clone(), &data.races) {
         Ok(side) => {
             let local = side.seats.local.clone();
             let (link, game) = link(nm, &side.setup, side.sim, &data.races, side.controllers, &net.options()).expect("the peer");

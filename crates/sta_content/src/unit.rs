@@ -583,7 +583,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
             d.build.list.push(DefRef::new(item));
         }
     }
-    d.build.flagged_slots = crate::BuildDef::flagged_slots_of(odf);
+    d.build.flagged_slots = crate::BuildDef::flagged_slots_of(odf, profile);
     d.build.availability = crate::build_availability::read(odf, profile, &file, r.warnings);
     // Only the Dominion War hook reads these keys. The Armada engines and the Evolution and
     // Roots hooks ignore both (read from the executables and hooks, static). Native keeps them.
@@ -717,6 +717,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     if !reads_push_build_items(profile, &d.class.0) {
         d.stats.push_build_items.clear();
     }
+    if !reads_provided_research(profile, &d.class.0) {
+        d.stats.provided_research.clear();
+    }
     // `defaultSpecialWeaponAutonomy`: only the Evolution and Roots hooks read it; Armada I,
     // stock Armada II and the 3.x hook do not (read from the executable, static).
     if matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4) {
@@ -774,6 +777,13 @@ fn decommission_facility(profile: crate::Profile, class: &str, authored: Option<
 fn reads_push_build_items(profile: crate::Profile, class: &str) -> bool {
     matches!(profile, crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Fo4 | crate::Profile::Native)
         && matches!(class, "shipyard" | "starbase" | "research")
+}
+
+/// `buildItem#Provided`: only the Fleet Operations hooks read it, for the research station class
+/// alone (read from the hooks, static); Armada I and stock Armada II have no such key. Native
+/// follows the hooks.
+fn reads_provided_research(profile: crate::Profile, class: &str) -> bool {
+    (profile.has_fo_hook() || profile == crate::Profile::Native) && class == "research"
 }
 
 /// SIM-75: the effect keys of a `nebula_obj` (names and defaults read from the
@@ -880,6 +890,8 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         recycles_in_place: r.flag("recyclesInPlace"),
         add_to_planner: r.flag("addToPlanner"),
         push_build_items: crate::lifecycle::push_build_items(odf).collect(),
+        provided_research: crate::lifecycle::provided_research(odf).collect(),
+        label: odf.str("label").map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned),
         built_by_evolution: r.flag("shipIsBuiltByEvolution"),
         built_by_ships: r.flag("shipIsBuiltByShips"),
         health_rate: signed(&mut r, "healthRate"),
@@ -1478,6 +1490,37 @@ maxRotationSpeed = 0.5
         }
         for profile in [Sta1Classic, Sta2Classic] {
             assert!(read_in(profile, &with("shipyard")).stats.push_build_items.is_empty(), "{profile:?} has no such key");
+        }
+    }
+
+    /// `buildItem#Provided`: research stations only, under a Fleet Operations hook (and Native);
+    /// 1 grants to every owner, 2 to computer owners, other values nothing (invented names).
+    #[test]
+    fn provided_research_only_on_research_stations_where_a_hook_reads_it() {
+        use crate::Profile::*;
+        let with = |class: &str| format!("classLabel = \"{class}\"\nbuildItem0 = \"pod_a\"\nbuildItem0Provided = 2\n\
+            buildItem1 = \"pod_b\"\nbuildItem1Provided = 1\nbuildItem2 = \"pod_c\"\nbuildItem2Provided = 3\n\
+            buildItem3 = \"pod_d\"\nbuildItem3Provided = 0\nbuildItem4Provided = 1\n");
+        let want = vec![
+            crate::ProvidedResearch { item: "pod_a".into(), ai_only: true },
+            crate::ProvidedResearch { item: "pod_b".into(), ai_only: false },
+        ];
+        for profile in [Fo3, FleetOps4, Fo4, Native] {
+            assert_eq!(read_in(profile, &with("research")).stats.provided_research, want, "{profile:?}");
+            assert!(read_in(profile, &with("shipyard")).stats.provided_research.is_empty(), "{profile:?}: research class only");
+        }
+        for profile in [Sta1Classic, Sta2Classic] {
+            assert!(read_in(profile, &with("research")).stats.provided_research.is_empty(), "{profile:?} has no such key");
+        }
+    }
+
+    /// `label` is read in every profile; an empty value is none (invented names).
+    #[test]
+    fn class_label_is_read_in_every_profile() {
+        for profile in crate::Profile::ALL {
+            let def = read_in(profile, "classLabel = \"craft\"\nlabel = \"HeroOne\"\n");
+            assert_eq!(def.stats.label.as_deref(), Some("HeroOne"), "{profile:?}");
+            assert_eq!(read_in(profile, "classLabel = \"craft\"\nlabel = \"\"\n").stats.label, None, "{profile:?}");
         }
     }
 }

@@ -96,7 +96,9 @@ impl Sim {
             if let Some(state) = o.initial {
                 sim.apply_initial_state(id, state);
             }
-            if let Some(label) = &o.label {
+            // A map object's own label, else its class `label` (every object of the class the
+            // same; read from the executables, static, Armada I and II).
+            if let Some(label) = o.label.as_ref().or(s.content.unit(key).and_then(|def| def.stats.label.as_ref())) {
                 sim.labels.insert(id, label.clone());
             }
             placed.push(Some(id));
@@ -733,6 +735,23 @@ mod tests {
 
     fn cmd(player: PlayerId, seq: u32, kind: CommandKind) -> Command {
         Command { player, seq, kind }
+    }
+
+    /// A map object without a label takes its class `label`; one with a label keeps its own
+    /// (read from the executables, static; invented names).
+    #[test]
+    fn a_map_object_without_a_label_takes_its_class_label() {
+        let mut hero = sta_content::UnitDef::new("fixture_hero", "craft");
+        hero.hull = Fixed::from_int(100);
+        hero.stats.label = Some("FixtureHero".into());
+        let content = Arc::new(ContentDb::builder().unit(hero).build().unwrap());
+        let mut map = MapDef::empty();
+        map.objects.push(object("fixture_hero", Some(0), v(0, 0, 0)));
+        map.objects.push(MapObject { label: Some("Own".into()), ..object("fixture_hero", Some(0), v(500, 0, 0)) });
+        let sim = Sim::from_setup(&GameSetup { content, ..setup(map) });
+        let mut labels: Vec<_> = sim.labels.iter().map(|(_, l)| l.as_str()).collect();
+        labels.sort_unstable();
+        assert_eq!(labels, ["FixtureHero", "Own"]);
     }
 
     fn spawn(seq: u32, db: &ContentDb, odf: &str, player: u8, pos: Vec3) -> Command {

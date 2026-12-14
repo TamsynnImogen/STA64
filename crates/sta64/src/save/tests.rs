@@ -268,7 +268,9 @@ fn a_stock_random_map_reloads_after_the_picker_changes_seed() {
     let name = setup.map.name.clone();
     assert!(name.starts_with("sta64_random_v3_"), "{name}");
     assert!(!setup.map.objects.is_empty() && !setup.map.regions.is_empty());
-    setup.content = crate::map::with_map_tech_tree(setup.content, &mount, "tech1.tt", &name, false);
+    let (index, _) = sta_content::OdfIndex::build(&mount);
+    let tree = crate::map::MatchTree::TechLevel(setup.options.tech_level);
+    setup.content = crate::map::with_match_tech_tree(setup.content, &mount, &index, tree, &name);
 
     let dir = temp_dir("random-map");
     let mut a = app(&dir, false);

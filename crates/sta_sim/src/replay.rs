@@ -158,7 +158,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// Format 46 (sweep slice R5) lets an ion storm grow, hold for its `lifeTimer` and shrink, harming craft only
 /// until it shrinks: the storm lives longer than an earlier build let it, so format 45 is refused, not replayed into
 /// a desync.
-pub const FORMAT_VERSION: u16 = 46;
+/// Format 47 adds the tech level to `GameOptions` (an instant-action or network game plays with
+/// the tree the tech-level ODF names for it, not the map's), grants a finished Fleet Operations
+/// research station's `buildItem#Provided` research, and gives a map object without a label its
+/// class `label`: format 46 is refused.
+pub const FORMAT_VERSION: u16 = 47;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both

@@ -83,6 +83,12 @@ pub struct GameOptions {
     /// games and older recordings have no multiplayer diplomacy mode.
     #[serde(default)]
     pub armada_one_diplomacy: Option<ArmadaOneDiplomacy>,
+    /// The tech level an instant-action or network game is set up with: its tech tree is the
+    /// one the tech-level ODF names for the level (`sta_content::tech_level`), in place of the
+    /// map's; a campaign mission keeps the map's. Every profile (read from the executables,
+    /// static). The sim reads the tree from its content, so this only records the choice.
+    #[serde(default)]
+    pub tech_level: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -97,7 +103,8 @@ fn on() -> bool {
 
 impl Default for GameOptions {
     fn default() -> Self {
-        GameOptions { starting_resources: Default::default(), officer_limit: 0, directors_cut: false, allow_warp: true, armada_one_diplomacy: None }
+        GameOptions { starting_resources: Default::default(), officer_limit: 0, directors_cut: false, allow_warp: true, armada_one_diplomacy: None,
+            tech_level: sta_content::tech_level::DEFAULT_TECH_LEVEL }
     }
 }
 

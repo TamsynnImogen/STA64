@@ -50,6 +50,43 @@ fn free_slot(db: &ContentDb, station: &UnitDef, slots: &[Option<ContentKey>], pr
 }
 
 impl Production {
+    /// `buildItem#Provided`: when the construction of a research station finishes, the research
+    /// of each granted slot's item is complete at once, before its push-build items: value 1 for
+    /// every owner, value 2 only for a computer-controlled one (`ai_seats`). The hooks create the
+    /// item's pod; here it is a finished pod in the station's first slot that takes it (read
+    /// from the hooks, static; the slot choice is STA64's, as for a built pod). An item that is no
+    /// research pod of the station, or finds no free slot, is not granted.
+    pub(super) fn grant_provided_research(
+        &mut self,
+        db: &ContentDb,
+        units: &mut Entities,
+        events: &mut Vec<crate::event::SimEvent>,
+        confinement: &mut crate::boundary::state::Confinement,
+        station: EntityId,
+        ai_seats: &[PlayerId],
+    ) {
+        let Some(s) = units.get(station) else { return };
+        let Some(def) = db.unit(s.def) else { return };
+        let owner = s.owner;
+        let ai = ai_seats.contains(&owner);
+        for grant in def.stats.provided_research.iter().filter(|grant| ai || !grant.ai_only) {
+            let Some(product) = db.key(&grant.item).and_then(|key| db.unit(key)) else { continue };
+            if !external_pod(def, product) {
+                continue;
+            }
+            let Some(slot) = self.completed_slot(db, units, station, def, product).filter(|slot| slot.replacing.is_none()) else {
+                continue;
+            };
+            let Some((pos, heading, _)) = units.get(station).and_then(|s| pose(s, def, slot.slot)) else { continue };
+            let mut pod = Entity::from_def(product, db.features(), owner, pos, heading);
+            pod.stats.max_speed = Fixed::ZERO;
+            let id = units.spawn(pod);
+            self.research.insert(id, Attachment { station, slot: slot.slot });
+            confinement.initialize(units.get_mut(id).expect("spawned"));
+            events.push(crate::event::SimEvent::Spawned { id });
+        }
+    }
+
     fn research_slots(
         &self,
         units: &Entities,
