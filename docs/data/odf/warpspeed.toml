@@ -7,3 +7,5 @@ purpose = "Craft speed at warp; must exceed impulse speed to allow warp"
 
 [support]
 status = "yes"
+note = "Warp cruise speed; a value of zero or below means the craft never warps. Armada I: cruise speed of plain moves."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

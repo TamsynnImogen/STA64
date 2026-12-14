@@ -6,4 +6,7 @@ kind = "int"
 purpose = "Smooth physics: squares the damping curve when turning (values over 1 count as 1)"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Smooth physics (Armada II family): a bool the original parses as true, false, else integer value non-zero, so a fractional value reads as false. STA64 treats any non-zero number as true. Armada I has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

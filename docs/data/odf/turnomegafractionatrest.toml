@@ -7,4 +7,6 @@ purpose = "Smooth physics: turn rate while at rest as fraction"
 
 [support]
 status = "yes"
-note = "Smooth physics: scales the turn rate by f + (1 - f) x speed / impulseSpeed above impulse speed (at warp); no effect at or below impulse speed, at rest included. The native model keeps its own reading."
+note = "Smooth physics: scales the turn rate by f + (1 - f) x speed / impulseSpeed above impulse speed (at warp); no effect at or below impulse speed, at rest included. Armada I has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

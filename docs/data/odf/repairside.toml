@@ -7,3 +7,5 @@ purpose = "Which side of the shipyard (centre, left, right, aft variants, below)
 
 [support]
 status = "yes"
+note = "Shipyard side ships approach for repair; inherited from the parent class. Armada I reads it too."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

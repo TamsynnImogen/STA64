@@ -6,4 +6,6 @@ kind = "string"
 purpose = "Model hardpoint units spawn from when built"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Model hardpoint a built unit launches from; inherited from the parent class. Fleet Operations 3.x re-reads it in its producer constructor. Roots forces the producer's ship class to a fixed value when it is set (meaning not established); STA64 does not model that."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "derived" }
