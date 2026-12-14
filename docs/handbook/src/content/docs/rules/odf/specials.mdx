@@ -1,0 +1,237 @@
+---
+title: Special weapons and abilities
+description: Special weapons, cloaking devices and their effect on orders.
+status: works
+sources:
+  - crates/sta_sim/src/kinematics/attitude.rs
+  - crates/sta_sim/src/orders/flow.rs
+  - crates/sta_content/src/stock_special.rs
+  - crates/sta64/src/ui/hud/stock/drift.rs
+  - crates/sta_sim/src/kinematics/borg.rs
+  - crates/sta_sim/src/specials/stock.rs
+  - crates/sta_sim/src/specials/a2.rs
+  - crates/sta_sim/src/specials/a2_federation.rs
+  - crates/sta_sim/src/specials/a2_channel.rs
+  - crates/sta_sim/src/specials/mod.rs
+  - crates/sta_content/src/mine_array.rs
+  - crates/sta_sim/src/mine_array.rs
+adr:
+  - "0004 D1"
+  - "0004 D11"
+---
+
+import StatusBadge from '../../../../components/StatusBadge.astro';
+
+<StatusBadge status="works" />
+
+Part of [ODF files](../). The key table is on that page.
+
+## Special weapons that move ships
+
+- **Repulsion wave** (`repulsionwave` ordnance). When it fires, the wave builds
+  a fixed explosion ODF of class `shockwavecannon`: that file's `waveArc` (the
+  arc in front of the caster, in degrees), `repulsionForce` (how fast a hit
+  craft is pushed away) and `disableTime` (seconds its engines stay off) are
+  the ones that count. The ordnance's own `repulsionForce` and `waveArc` are
+  read by the original games and never used, so STA64 ignores them too. To
+  change the wave, override that explosion ODF in your mod. Stations are not
+  pushed. STA64 warns when the explosion has no class or a different class
+  and continues to read the resolved keys. If the explosion file is missing,
+  STA64 warns and uses class defaults. These fallbacks are interim.
+- **Nebula creator** (`nebcreator` ordnance, Armada II family). The cloud grows
+  to `maxSize` over `growTime` seconds, holds for `stableTime` and shrinks over
+  `shrinkTime`. The casting ship's engines are off while the cloud grows.
+- **Quantum singularity** (`quantumeffect` weapon, Armada II family). The gate
+  opens on the first free spot of a ring search round the caster: the first
+  ring is `minRadius` plus a random part of half `deltaRadius`, each next one
+  `deltaRadius` further out while the radius stays below `maxRadius`, and each
+  ring is tried at `numSections` even steps of a full turn from a random start
+  angle (a fraction counts; below 1, one try per ring). A spot must lie at
+  least 100 inside the map. Set all four keys: the original games leave them
+  unset when absent, STA64 reads 0.
+
+## What a special does to the caster's orders
+
+In the Armada II family and every Fleet Operations build, ordering a special
+weapon changes what the craft is doing, by keys of the weapon:
+
+- `warpEnable` (absent: off). A special on a weapon without it ends the
+  craft's warp, and with it the movement and attack orders that carried it.
+- `switchToAttack` (absent: on). Once the special has fired, an enemy target
+  whose ordnance does not set `forceInvalidateTarget` becomes an attack order
+  on it; any other special becomes an attack order without a target. With the
+  key off, `needTarget = 1` leaves the craft stopped and `needTarget = 0`
+  leaves its order alone (a cloak stops a craft that is in an attack state).
+- Armada I reads `switchToAttack` but its specials are not changed here.
+
+`toggle` (absent: off) decides whether ordering an active special again, with
+no new target, switches it off (every game). The wormhole generator class
+starts with it on, and the cloak, cloak detection, reflection, regeneration,
+speed boost, area-effect, hologram and toggled-beam classes always have it on,
+whatever the file says. In STA64 point defence is the special that reads it:
+with `toggle = 0` a second order leaves point defence on, and it goes off only
+when its special energy runs out.
+
+```ini title="myshield_pd.odf (weapon)"
+classLabel = "ordnancedefenseweapon"
+special = 1
+toggle = 1
+```
+
+Two class keys cap or gate related orders: the `combat` type bit (absent: off)
+must be set for a craft to take attack, transport attack and search-and-destroy
+orders; auto-fire does not read it. `maxExtraWeapons` (absent: 0) is how many
+extra weapons a craft can carry, and the tech-assimilation beam is offered only
+while it carries fewer.
+
+```ini title="pulse_caster.odf"
+combat = 1
+maxExtraWeapons = 1
+```
+
+```ini title="pulse.odf (weapon)"
+switchToAttack = 0
+needTarget = 1
+warpEnable = 1
+```
+
+## Cloaking devices
+
+A cloak is a weapon whose class is `cloakingdevice`, `phasecloakdevice` or the
+Fleet Operations `cloakingdeviceimp`. In every profile:
+
+- `effectTimer` is the time to engage and, again, to disengage. Left out, it
+  takes the engines' own default, not zero.
+- The device must be researched before the ship can engage it: a cloak order
+  (the button, a hotkey or a mission script's `cloak()`) does nothing until the
+  tech tree's requirements for the device's weapon are built. A device the
+  game's tech tree does not list is never researched, so its ship cannot
+  engage it: list every cloaking device a ship of your mod carries. Without
+  any tech tree loaded nothing is gated. This holds for every device class. A
+  mission's immediate cloak skips the check.
+- `specialEnergyCost` is paid once, when the engage is accepted; without enough
+  special energy the order does nothing (the Fleet Operations cloak keeps it
+  waiting, see below). Special energy does not refill while
+  the ship engages, is cloaked or disengages.
+- `energyDrainRate` drains special energy per second only while fully cloaked,
+  and only on a `phasecloakdevice` or a `cloakingdeviceimp`. A plain
+  `cloakingdevice` ignores it. When the energy runs out, the ship decloaks.
+- `disableWeapons` is read by `cloakingdeviceimp` only. The two stock device
+  classes ignore it (in the stock engines it is a nebula key) and hold the
+  ship's weapons from the engage to the end of the disengage. For now this
+  holds `cloakEnable` specials too, except in `sta1classic`; the original
+  games let those fire from a full cloak.
+- Firing never decloaks a ship.
+- The state change says itself once, when the engage is accepted and when a
+  disengage starts: the ship's `eventCloakEngage` / `eventCloakDisengage` voice
+  (the local player's ships) and the device's `fireSound` (engage) or `offSound`
+  (disengage). A human player's ship at red alert that engages a stock device
+  goes to yellow alert in `sta2classic`, `fo3` and `fleetops4`; `sta1classic`
+  and `fo4` leave the alert alone, and so does `cloakingdeviceimp`.
+- Look, under the stock look: the hull's opacity runs linearly over
+  `effectTimer` from full to the cloaked opacity and back (one fixed value per
+  game, `transparency` is not read; Roots' is higher). `sta1classic` instead
+  shows one opacity shared by every ship in transition, not tied to
+  `effectTimer`. The shimmer, the cloaked texture and the enhanced-cloak light
+  are not drawn yet. A mission's immediate cloak shows the cloaked opacity at
+  once, with no ramp.
+- The cloak button is ignored while any cloak is still engaging or
+  disengaging. A decloak order from a mission script is ignored while engaging
+  in `sta1classic`, `sta2classic` and `native`; in the Fleet Operations
+  profiles it lets the engage finish and starts a full disengage at once.
+
+In the Fleet Operations profiles (`fo3`, `fleetops4`, `fo4`) the
+`cloakingdeviceimp` class has these rules of its own:
+
+- A request without enough special energy stays pending and engages as soon as
+  the pool holds `specialEnergyCost`. The stock device classes drop it.
+- After a decloak the cloak cannot engage again until its `shotDelay` has run
+  out; requests in that time are dropped, not kept. Where crew slows reloads
+  (`crewAffectsWeaponDelay`), a weakened crew stretches this wait the same way.
+- `energyDrainRate` defaults to no drain.
+- `disableWeapons = 0` lets every weapon fire from a full cloak, and firing does
+  not decloak the ship.
+- `initialCloak = 1` engages the cloak (cost and `effectTimer` as for any
+  request) once its research is done; it waits for energy like any request.
+- The `cloakingdevicecontrol` class switches the ship's cloak between the
+  device's own settings and its own `disableShield`, `phaseCloak`,
+  `disableWeapons` and `energyDrainRate`. Its `initialCloak` is read in `fo4`
+  and `fleetops4`; the `fo3` hook does not read it.
+
+```ini
+// mymod_cloak.odf: a phase cloak that drains while cloaked
+classLabel = "phasecloakdevice"
+effectTimer = 2
+specialEnergyCost = 80
+energyDrainRate = 5
+```
+
+`transparency`, `stepSize` and `unsafeCloakDistance` change nothing in Armada I,
+Armada II or Fleet Operations 3.x and 4.0. Roots gives the last two a meaning
+of its own. In `fo4`, `stepSize = 0` on a stock `cloakingdevice` or
+`phasecloakdevice` makes a ship engage its cloak (a normal engage, cost and
+`effectTimer` included) as soon as it exists: built by a yard, placed on the
+map, spawned by a mission script or given as a starting unit alike;
+`unsafeCloakDistance` is not implemented yet.
+
+The Roots engine also gives one value of a unit's `avoidanceClass` a meaning of
+its own: in `fo4` a unit of that class fires its regular weapons while fully
+cloaked, stays cloaked and is not decloaked by an attack order. Its special
+weapons still need `cloakEnable` to fire from the cloak, and it holds its fire
+while the cloak engages or disengages, as any ship does. The other profiles
+read `avoidanceClass` for obstacle avoidance only.
+
+## Fleet Operations special abilities
+
+The `ramweapon` and `cloakingdevicecontrol` classes ignore resource and
+crew use costs. The detector, repair, sleeper agent and sabotage classes
+still read those costs. Special energy, cloak drain and unit construction
+costs follow their own rules.
+
+## Nanites: the scrambled HUD
+
+A `nanitesordnance` hit on a computer player stops its orders for
+`AIeffectTime` seconds. A hit on a human player scrambles that player's own
+HUD for the ordnance's `specialValue` seconds; nobody else's screen changes,
+and a second hit does nothing while one is running. In the Armada II family
+(`sta2classic`, `fo3`, `fleetops4`, `fo4`) the HUD panels drift:
+
+- `movementSpeed` (whole pixels per step): each panel's speed per axis is
+  drawn between minus and plus half of it. Use an even number: an odd one
+  leaves more panels standing still. On the first draw every panel moves up
+  or stays put, as in the original.
+- `minTime`, `maxTime` (seconds): how long a panel keeps a direction before it
+  draws a new one.
+- `startReturnTime` (seconds): this long before the end, the panels glide
+  back to their places.
+
+Panels bounce off the window edges and off each other, and their buttons keep
+working. Under `sta1classic` the command buttons trade places instead; the
+four keys are read there but do nothing yet.
+
+```ini
+// my_nanites.odf (invented values)
+classLabel = "nanitesordnance"
+specialValue = 12
+AIeffectTime = 8
+movementSpeed = 6
+minTime = 1
+maxTime = 3
+startReturnTime = 1.5
+```
+
+## A freighter that mines ships
+
+In the Armada II, Fleet Operations and native profiles a freighter can "mine" enemy
+ships: `weaponIndexForShips` names one of its weapons, counted from zero in
+`weapon1`, `weapon2`, ... order. A Mine order (or a right-click) on an enemy
+craft or station then attacks it with that weapon, and the mining cursor shows
+over enemies. Without the key, or with `-1`, a freighter mines resources only.
+Armada I has not been compared yet and ignores the key.
+
+```ini title="mymod_harvester.odf"
+classLabel = "freighter"
+weapon1 = "mymod_miningbeam"
+weapon2 = "mymod_drainbeam"
+weaponIndexForShips = 1
+```
