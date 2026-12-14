@@ -1,6 +1,6 @@
 key = "toocloseforwarp"
 
 [support]
-status = "yes"
-note = "Armada I physics key of the warp-entry test; Armada I only, not checked in the other games. STA64 reads it from the Armada I physics files with the engine's own default when absent."
+status = "partial"
+note = "Armada I physics key of the warp-entry test; no Armada II family engine or hook has a reader (string check). STA64 reads it from the Armada I physics files with the engine's own default, but also from unit ODFs in every profile (gap)."
 verified = { A1 = "exe" }

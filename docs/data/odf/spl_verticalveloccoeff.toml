@@ -1,0 +1,7 @@
+key = "spl_verticalVelocCoeff"
+
+[support]
+status = "no"
+note = "Armada I: gain of the hovercraft altitude/pitch servo (Armada I loads it; whether its consumer runs in play is not traced)."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

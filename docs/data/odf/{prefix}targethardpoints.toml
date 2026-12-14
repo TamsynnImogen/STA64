@@ -4,3 +4,7 @@ key = "<prefix>TargetHardpoints"
 engine = "A2"
 kind = "list"
 purpose = "Hardpoints a system's damage hits, per system (sensors, engines, weapons, life support, shield generator); hull and critical forms are fixed names that only the Fleet Operations hooks wire"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

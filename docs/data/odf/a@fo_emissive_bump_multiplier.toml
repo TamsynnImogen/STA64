@@ -4,3 +4,8 @@ key = "A2FO_EMISSIVE_BUMP_MULTIPLIER"
 engine = "EXT"
 kind = "float;0-8"
 purpose = "Scales emissive RGB in the combined bump/emissive shader"
+
+[support]
+status = "no"
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

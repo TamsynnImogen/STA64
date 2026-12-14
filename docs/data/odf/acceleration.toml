@@ -4,3 +4,8 @@ key = "acceleration"
 engine = "A2"
 kind = "int"
 purpose = "Acceleration up to the maximum chase speed"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

@@ -4,3 +4,7 @@ key = "menuNameX"
 engine = "EXT?"
 kind = "string;array"
 purpose = "Edit-menu category name (existing vocabulary, recursion extended)"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

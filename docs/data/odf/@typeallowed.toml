@@ -9,3 +9,4 @@ purpose = "Number of modules of this type letter that may be selected; zero or a
 status = "yes"
 note = "Read in the Fleet Operations hooks' module yard only: zero or absent sets no limit, a negative value blocks the type."
 ignored = ["A1", "A2"]
+verified = { FO3 = "exe", FO4 = "exe", Roots = "exe" }

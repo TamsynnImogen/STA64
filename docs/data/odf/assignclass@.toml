@@ -4,3 +4,8 @@ key = "assignClass#"
 engine = "A2"
 kind = "string;array"
 purpose = "Craft classes that receive assimilated special weapons as extra weapons"
+
+[support]
+status = "no"
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

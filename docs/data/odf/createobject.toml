@@ -4,3 +4,8 @@ key = "createObject"
 engine = "FO"
 kind = "string"
 purpose = "ODF of an object spawned when the explosion occurs"
+
+[support]
+status = "no"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

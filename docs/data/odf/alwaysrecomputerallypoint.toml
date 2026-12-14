@@ -4,3 +4,8 @@ key = "alwaysRecomputeRallyPoint"
 engine = "A2"
 kind = "bool"
 purpose = "Rally point is recomputed relative to the shipyard's current position, tracking its movement"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

@@ -7,3 +7,4 @@ purpose = "Pod is researched by a yard"
 
 [support]
 status = "yes"
+verified = { FO4 = "exe" }

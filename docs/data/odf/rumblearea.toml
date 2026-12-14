@@ -4,3 +4,8 @@ key = "rumbleArea"
 engine = "FO"
 kind = "float"
 purpose = "Radius around the exploded object within which the shake is felt"
+
+[support]
+status = "no"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

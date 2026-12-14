@@ -4,3 +4,8 @@ key = "beneficialBuildForce"
 engine = "FO"
 kind = "bool"
 purpose = "Craft can only be placed near beneficialBuild objects (AI cannot build it)"
+
+[support]
+status = "no"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

@@ -1,0 +1,7 @@
+key = "hitChanceMod"
+
+[support]
+status = "no"
+note = "Roots: selects how a weapon's hit roll works (read by Roots only; STA64 does not apply it yet)."
+ignored = ["A1", "A2", "FO3", "FO4"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

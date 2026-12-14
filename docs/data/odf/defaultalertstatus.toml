@@ -4,3 +4,8 @@ key = "defaultAlertStatus"
 engine = "FO4"
 kind = "enum"
 purpose = "Per-craft default alert status override (0-3), -1 inherits from producer"
+
+[support]
+status = "no"
+ignored = ["A1", "A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe" }

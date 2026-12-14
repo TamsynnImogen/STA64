@@ -4,3 +4,8 @@ key = "returnSpeed"
 engine = "A2"
 kind = "int"
 purpose = "Speed when returning to its build location"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

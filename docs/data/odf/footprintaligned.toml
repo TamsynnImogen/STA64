@@ -4,3 +4,8 @@ key = "footprintAligned"
 engine = "FO;FO4"
 kind = "bool"
 purpose = "Station snaps to the grid when placed by a construction rig"
+
+[support]
+status = "no"
+ignored = ["A1", "A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe" }

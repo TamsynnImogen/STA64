@@ -4,3 +4,8 @@ key = "slowDownDist"
 engine = "A2"
 kind = "int"
 purpose = "Distance from home at which it starts decelerating"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

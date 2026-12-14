@@ -4,3 +4,8 @@ key = "swarmX#AvoidHost"
 engine = "EXT"
 kind = "bool"
 purpose = "Avoid the host bounding sphere"
+
+[support]
+status = "no"
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

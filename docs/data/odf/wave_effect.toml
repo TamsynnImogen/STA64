@@ -4,3 +4,8 @@ key = "wave_Effect"
 engine = "A2"
 kind = "string"
 purpose = "Explosion ODF used for the wave visual (24 character limit); must exist or crash"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

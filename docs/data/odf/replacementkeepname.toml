@@ -7,3 +7,4 @@ purpose = "Replacement vessel keeps the original's name"
 
 [support]
 status = "yes"
+verified = { FO3 = "exe", FO4 = "exe", Roots = "exe" }

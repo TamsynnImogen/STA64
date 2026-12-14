@@ -4,3 +4,8 @@ key = "transferExtraWeapons"
 engine = "FO"
 kind = "bool"
 purpose = "If false, extra weapons added by a replacement are not carried to the next replacement"
+
+[support]
+status = "no"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

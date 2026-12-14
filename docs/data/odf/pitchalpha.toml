@@ -4,3 +4,8 @@ key = "pitchAlpha"
 engine = "A2"
 kind = "float"
 purpose = "Smooth physics: pitch acceleration and deceleration"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

@@ -4,3 +4,8 @@ key = "moduleXButtonTooltip"
 engine = "FO"
 kind = "string"
 purpose = "Duplicate of module#ButtonTooltip: the hooks read Module<N>ButtonTooltip; no stock engine reads it"
+
+[support]
+status = "yes"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

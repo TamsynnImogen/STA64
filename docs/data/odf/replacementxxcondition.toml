@@ -4,3 +4,7 @@ key = "replacementXXcondition"
 engine = "FO"
 kind = "string"
 purpose = "Class that triggers replacement number XX on rank-up"
+
+[support]
+status = "yes"
+verified = { FO3 = "exe", FO4 = "exe", Roots = "exe" }

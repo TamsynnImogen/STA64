@@ -4,3 +4,8 @@ key = "spinRate"
 engine = "A2"
 kind = "vector"
 purpose = "Spin applied to affected craft per axis"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

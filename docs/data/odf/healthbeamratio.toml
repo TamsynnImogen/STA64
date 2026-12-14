@@ -4,3 +4,8 @@ key = "healthBeamRatio"
 engine = "FO4"
 kind = "float"
 purpose = "Hull fraction that must remain before boarding may start (shields must be zero)"
+
+[support]
+status = "no"
+ignored = ["A1", "A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe" }

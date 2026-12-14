@@ -4,3 +4,8 @@ key = "accelCont"
 engine = "A2"
 kind = "float"
 purpose = "Initial acceleration value; takes over if higher than acceleration"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

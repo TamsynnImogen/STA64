@@ -4,3 +4,7 @@ key = "MODULE"
 engine = "EXT"
 kind = "string"
 purpose = "Declares a symbolic module gate in a tech tree instead of a real ODF"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

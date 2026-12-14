@@ -4,3 +4,8 @@ key = "GUI_SD_DIRSHIELD_AFT_TOOLTIP"
 engine = "EXT"
 kind = "string"
 purpose = "Short tooltip for the aft shield facing"
+
+[support]
+status = "no"
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

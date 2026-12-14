@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Strength of the pull on units with dead engines"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Black hole pull strength, read by all five games; STA64 applies it in the Armada I and stock Armada II profiles only (gap for the Fleet Operations profiles)."
+verified = { A1 = "exe", A2 = "exe" }

@@ -2,4 +2,4 @@ key = "mobile"
 
 [support]
 status = "partial"
-note = "Read as a command-button source flag; when absent it is derived from the object's class."
+note = "STA64-only command source name; no original game reads an ODF key or flag bit of this name"

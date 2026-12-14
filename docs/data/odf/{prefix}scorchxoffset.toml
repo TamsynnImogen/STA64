@@ -4,3 +4,7 @@ key = "<prefix>ScorchXOffset"
 engine = "EXT"
 kind = "vector"
 purpose = "Local XYZ offset of damage decal"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

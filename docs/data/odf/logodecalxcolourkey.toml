@@ -4,3 +4,7 @@ key = "logoDecalXColourKey"
 engine = "EXT"
 kind = "rgb"
 purpose = "0..255 colour turned transparent for loose logo files"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

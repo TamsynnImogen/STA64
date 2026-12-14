@@ -8,3 +8,4 @@ purpose = "Lifetime of the muzzle flash in seconds, default 0.12"
 [support]
 status = "partial"
 note = "A2FOExtensions, visual only. Lifetime in game seconds, greater than zero and at most 10. Defaults to 0.12. Invalid settings suppress the effect. Module selection is read at mount."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

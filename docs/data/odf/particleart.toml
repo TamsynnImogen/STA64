@@ -8,3 +8,4 @@ purpose = "Model shown after impact while the target is affected"
 [support]
 status = "partial"
 note = "Read for the computer override's visual (see targetSystemDuration), drawn under every look; the other classes the key may belong to are not checked."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

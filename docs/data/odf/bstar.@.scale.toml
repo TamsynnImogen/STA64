@@ -9,4 +9,4 @@ purpose = "Scale of stars of type X in the background layer"
 status = "partial"
 note = "Armada II family: the scale of the star entry of the same index. Armada I does not read it."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
