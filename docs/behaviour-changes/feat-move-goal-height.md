@@ -1,4 +1,4 @@
-# PR #0000: Move orders take a goal height: Shift and mouse in Armada II, Tab waypoints queue
+# PR #2014: Move orders take a goal height: Shift and mouse in Armada II, Tab waypoints queue
 
 Evidence grade: read from the executable, static (Armada II and the Fleet Operations hook); not measured.
 
