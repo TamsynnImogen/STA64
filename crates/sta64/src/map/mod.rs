@@ -2784,7 +2784,7 @@ mod tests {
                 }
                 started = sim.step(&[]).events.iter().any(|e| matches!(e, sta_sim::SimEvent::BuildStarted { .. }));
             }
-            println!("{}: reach {:?}, deploys {} -> {started}", b.odf, sta_sim::production::deploy_reach(&b.movement).to_f32(), what.odf);
+            println!("{}: reach {:?}, deploys {} -> {started}", b.odf, sta_sim::production::deploy_reach(&b.movement, sta_sim::kinematics::Model::for_content(&db)).to_f32(), what.odf);
             assert!(started, "{}: never deployed {}", b.odf, what.odf);
             tried += 1;
         }

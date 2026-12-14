@@ -110,21 +110,22 @@ pub fn planet_turn(key: u64, rotation_speed: Option<f32>) -> Option<f32> {
 ///
 /// Rule (read from the executable, static; all five games): a background planet turns about its own
 /// up axis at `Rotation` rad/s (no key: [`BACKGROUND_DEFAULT_RATE`]), a black hole likewise (no key:
-/// [`BLACKHOLE_DEFAULT_RATE`]), an ion storm at `Rotation` (no key: still). A wormhole and a
-/// utritium ball store the key and never read it, so it moves nothing there; every other class
-/// has no such turn. The sense of a positive value in the engine's frame: not measured.
+/// [`BLACKHOLE_DEFAULT_RATE`]; its per-tick update spins it, the separate rotation routine is never
+/// called). An ion storm, a wormhole and a utritium ball store the key and nothing applies it (the
+/// ion storm's only reader is never called in the Armada II family; Armada I has no reader), so it
+/// moves nothing there; every other class has no such turn. The sense of a positive value in the
+/// engine's frame: not measured.
 pub fn background_rate(class: &str, rotation: Option<f32>) -> Option<f32> {
     let rate = match class.to_ascii_lowercase().as_str() {
         "background_obj" => rotation.unwrap_or(BACKGROUND_DEFAULT_RATE),
         "blackhole_obj" => rotation.unwrap_or(BLACKHOLE_DEFAULT_RATE),
-        "ionstorm_obj" => rotation?,
         _ => return None,
     };
     (rate != 0.0).then_some(rate)
 }
 
 /// The entity an object's model is spawned under: [`rock_pivot`] for a resource rock; for a
-/// background planet, black hole or ion storm a pivot child of `parent` turning about the
+/// background planet or black hole a pivot child of `parent` turning about the
 /// vertical axis by [`background_rate`]; else `parent` itself. The world is mirrored in Z, which
 /// reverses the sense of a turn about the vertical axis.
 pub fn scenery_pivot(commands: &mut Commands, parent: Entity, class: &str, odf: &sta_odf::Odf, key: u64) -> Entity {
@@ -374,8 +375,20 @@ mod tests {
         assert_eq!(background_rate("background_obj", Some(0.0)), None);
         assert_eq!(background_rate("blackhole_obj", None), Some(BLACKHOLE_DEFAULT_RATE));
         assert_eq!(background_rate("blackhole_obj", Some(0.3)), Some(0.3));
-        assert_eq!(background_rate("ionstorm_obj", None), None, "an ion storm has no default");
-        assert_eq!(background_rate("ionstorm_obj", Some(0.04)), Some(0.04));
+    }
+
+    /// No game applies an ion storm's `Rotation`: it stands still with the key too.
+    #[test]
+    fn an_ion_storm_never_spins() {
+        assert_eq!(background_rate("ionstorm_obj", None), None);
+        assert_eq!(background_rate("ionstorm_obj", Some(0.04)), None);
+        let mut world = World::new();
+        let parent = world.spawn_empty().id();
+        let storm = odf("classLabel = \"ionstorm_obj\"\nRotation = 0.04\n");
+        let under = scenery_pivot(&mut world.commands(), parent, "ionstorm_obj", &storm, 1);
+        world.flush();
+        assert_eq!(under, parent);
+        assert_eq!(world.query::<&Turn>().iter(&world).count(), 0);
     }
 
     #[test]
@@ -407,7 +420,7 @@ mod tests {
         let storm = odf("classLabel = \"ionstorm_obj\"\n");
         let under = scenery_pivot(&mut world.commands(), parent, "ionstorm_obj", &storm, 1);
         world.flush();
-        assert_eq!(under, parent, "an ion storm without the key stands still");
+        assert_eq!(under, parent, "an ion storm stands still");
         // A scrap rock keeps its own rule.
         let rock = odf("classLabel = \"scrap\"\nrotationSpeed = 0.3\n");
         let under = scenery_pivot(&mut world.commands(), parent, "scrap", &rock, 5);

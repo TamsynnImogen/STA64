@@ -677,7 +677,8 @@ impl Sim {
         let default_cost = cell_cost(rules.default_cost, &rules).max(1);
         let off_map = cell_cost(rules.off_map_cost, &rules);
         let resolution = ceil_units(rules.resolution).max(1);
-        let flows = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content).flows_through_waypoints();
+        let model = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content);
+        let flows = model.flows_through_waypoints();
         let armada_one = crate::group::a1::is_a1_profile(self.content.as_deref());
         let movers: Vec<EntityId> = match followers {
             Some(ids) => ids.to_vec(),
@@ -728,7 +729,7 @@ impl Sim {
             ) else {
                 continue;
             };
-            let reach = crate::production::deploy_reach(&u.stats);
+            let reach = crate::production::deploy_reach(&u.stats, model);
             let queued = flows
                 && self
                     .movement

@@ -556,12 +556,15 @@ impl Sim {
         let mut killed = Vec::new();
         for (id, keys) in &inside.rows {
             for e in keys.iter().filter_map(|k| effects(db, *k)) {
-                if e.damage <= Fixed::ZERO {
+                // Any non-zero value deals damage, a negative one too (read from the executable,
+                // static); each draw is floored at zero here (with no variance
+                // [`varied`](crate::combat::casualty::varied) returns the value as it is).
+                if e.damage == Fixed::ZERO {
                     continue;
                 }
                 let Some(t) = self.units.get_mut(*id).filter(|t| affected(t)) else { break };
                 let Some(def) = db.unit(t.def) else { break };
-                let d = crate::combat::casualty::varied(e.damage, e.damage_variance, &mut self.rng) * dt();
+                let d = crate::combat::casualty::varied(e.damage, e.damage_variance, &mut self.rng).max(Fixed::ZERO) * dt();
                 let wanted = if db.unit_features(def).crew_loss_on_hit {
                     let mut ctx = crate::combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
                     crate::combat::casualty::after_variance(t, def, db, &mut ctx, 0, d, e.crew_loss).1
@@ -577,7 +580,7 @@ impl Sim {
                     killed.push((*id, None));
                 }
                 // The original tests the hit's own amount (not what got through), and also on the
-                // tick it destroys the craft. `d` is floored at 0 above, so not zero is above zero.
+                // tick it destroys the craft. `d` is floored at 0 by the draw, so not zero is above zero.
                 if warns && t.owner != NEUTRAL && d > Fixed::ZERO {
                     let warn = def.stats.percent_nebula_warn.unwrap_or_else(default_warn);
                     if fraction(t.shields.now[0], t.shields.caps()[0]) < warn && fraction(t.hull[0], t.hull[1]) < warn {

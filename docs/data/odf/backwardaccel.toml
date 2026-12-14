@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Smooth physics: deceleration as fraction of forward acceleration"
 
 [support]
-status = "partial"
-note = "Fleet Operations: the braking acceleration of smooth physics, used for the whole final approach in the original; STA64 brakes with it only once the target is reached (a difference). Armada II loads it and never uses it; Armada I has no reader. A value of zero is read as absent."
-ignored = ["A2"]
+status = "yes"
+note = "Fleet Operations (3.x, 4.0, Roots): the smooth controller's acceleration, as a multiple of the forward one, whenever the speed asked for is zero: the whole approach to a point at rest (speeding up too), facing a target, stopping. Following a moving chase point keeps the forward acceleration. An explicit zero is a value (no acceleration then, so such a craft never starts a short move nor stops); a negative value is ignored. Absent: the forward acceleration (STA64's stand-in for a value the original leaves undefined). Armada II loads it and never uses it; Armada I has no reader."
+ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

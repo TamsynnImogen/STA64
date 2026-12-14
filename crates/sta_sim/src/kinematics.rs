@@ -29,11 +29,15 @@
 //!   `1.3 K forwardAccel` per second; stock Armada II reads `backwardAccel`
 //!   but never uses it. The turn rate limit is `0.5 K turnOmega` radians per
 //!   second, the turn acceleration `turnAlpha` times that.
-//! - *Braking to a stop* (`brake_accel` feature, the Fleet Operations family):
-//!   when the speed a unit asks for this tick is zero (no target, arrived,
-//!   turning to face, or past its last point), it brakes at
-//!   `backwardAccel` times its forward acceleration. Slowing to a lower speed
-//!   that is not zero keeps the forward acceleration.
+//! - *Zero request* (`brake_accel` feature, the Fleet Operations family):
+//!   whenever the speed a unit asks for this tick is zero (no target, arrived,
+//!   turning to face, or the whole approach to its last point, speeding up as
+//!   well as braking), it accelerates at `backwardAccel` times its forward
+//!   acceleration; an explicit `backwardAccel = 0` means no acceleration at
+//!   all then. Following a moving chase point keeps the forward acceleration.
+//!   The hooks also replace the asked-for speed of a moving chase point: the
+//!   length of the nose and chase velocity multiplied component by component
+//!   (never negative) instead of their dot product.
 //! - *Above impulse.* With `s` the unit's speed over its impulse speed, the
 //!   turn rate limit is scaled by `f + (1 - f) max(1, s)` for
 //!   `f = turnOmegaFractionAtRest`, the turn acceleration likewise by
@@ -52,7 +56,8 @@
 //!   full cruise speed (no slowing to turn) and turns as it goes. Inside the
 //!   cone, speed is set by distance: reach the chase point at the chase
 //!   point's own speed, braking to rest only for the last point. Inside
-//!   `forwardControlDistance` the distance is damped to `d * d / distance`.
+//!   `forwardControlDistance` (a float; zero or less: off) the signed
+//!   distance `d` is reshaped to `d * |d| / distance`, then floored at zero.
 //! - *Too close to turn.* Within `tooCloseToTurn` of the final point, or
 //!   when the chase point lies inside the full-speed turning circle, the unit
 //!   stops steering and only controls its speed along the nose: it does not
@@ -68,7 +73,9 @@
 //! The game runs this at 10 Hz and re-aims the damped heading once a tick;
 //! we re-aim every one of our ticks, so the damped tail of a turn settles a
 //! little faster than the game's. Heights move as in the native model (the
-//! game pitches; we have no pitch).
+//! game pitches; we have no pitch, so `pitchOmegaFractionAtRest` and
+//! `pitchAlphaFractionAtRest`, which scale the pitch limits above impulse
+//! speed only, are not read).
 //!
 //! **Borg** (Armada II's "borg" control, [`borg`]). Not a profile model: under
 //! [`Model::Smooth`], a unit whose physics file names the Borg control flies
@@ -1052,8 +1059,8 @@ mod smooth {
     /// A unit's rate limits this tick.
     pub(super) struct Limits {
         pub(super) accel: Fixed,
-        /// The acceleration of a brake to a stop: `accel`, or `backwardAccel` times it under
-        /// `brake_accel` (the loader keeps the key only there).
+        /// The acceleration when the speed asked for is zero: `accel`, or `backwardAccel` times
+        /// it under `brake_accel` (the loader keeps the key only there; zero stays zero).
         pub(super) brake: Fixed,
         pub(super) omega: Fixed,
         pub(super) alpha: Fixed,
@@ -1082,10 +1089,25 @@ mod smooth {
         let accel = accel_scale() * k * st.forward_accel;
         Limits {
             accel,
-            brake: if st.backward_accel > Fixed::ZERO { accel * st.backward_accel } else { accel },
+            brake: st.backward_accel.map_or(accel, |f| accel * f),
             omega: omega_full * scale(st.turn_at_rest),
             alpha: st.turn_alpha * omega_full * scale(st.turn_alpha_at_rest),
             omega_full,
+        }
+    }
+
+    /// The speed a unit asks for to keep pace with a chase point moving at `chase_speed` along
+    /// the unit direction `to`, seen from the nose `h`. Stock: the chase velocity along the
+    /// nose, `chase_speed (h . to)`, floored at zero. Under `brake_accel` (the Fleet Operations
+    /// hooks replace the routine): the length of the component-wise product of nose and chase
+    /// velocity, `chase_speed sqrt((h.x to.x)^2 + (h.z to.z)^2)`, never negative and not zero
+    /// while the chase point moves off both axes of the nose (read from the hook, static).
+    pub(super) fn requested_speed(brake_accel: bool, h: (Fixed, Fixed), to: (Fixed, Fixed), chase_speed: Fixed) -> Fixed {
+        if brake_accel {
+            let (x, z) = (h.0 * to.0, h.1 * to.1);
+            chase_speed * (x * x + z * z).sqrt()
+        } else {
+            (chase_speed * (h.0 * to.0 + h.1 * to.1)).max(Fixed::ZERO)
         }
     }
 
@@ -1198,13 +1220,13 @@ mod smooth {
                 d = d * d.abs() / fcd;
             }
             let d = d.max(Fixed::ZERO);
-            let ve = (chase_speed * dot).max(Fixed::ZERO);
+            let ve = requested_speed(st.brake_accel, h, (tx, tz), chase_speed);
             if ve > Fixed::ZERO {
                 pc_through(d, u.speed, ve, lim.accel, st.max_speed, dt)
             } else {
-                // Nothing ahead to cover: the speed asked for is zero, a brake to a stop.
-                let a = if d == Fixed::ZERO { lim.brake } else { lim.accel };
-                pc(d, u.speed, a, st.max_speed, dt)
+                // Nothing ahead to cover: the speed asked for is zero. The whole approach runs at
+                // the zero-request acceleration, which is the forward one unless `brake_accel`.
+                pc(d, u.speed, lim.brake, st.max_speed, dt)
             }
         } else {
             let want = st.max_speed * (chase_dist / slow_radius()).min(Fixed::ONE);

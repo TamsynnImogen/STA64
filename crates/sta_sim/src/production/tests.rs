@@ -805,14 +805,21 @@ fn records_round_trip() {
 
 #[test]
 fn deploy_reach_follows_the_rigs_turning_circle() {
-    let reach = |speed, omega| deploy_reach(&MoveStats::from_f32(speed, 1.0, omega, 1.0, 0.2));
-    // Orbit = 0.1 * 200 / (2 * (0.2 + 0.8 * 0.1)) = 35.7; plus a quarter and the arrival distance.
-    let r = reach(200.0, 2.0).to_f32();
+    use crate::kinematics::Model;
+    let reach = |speed, omega, model| deploy_reach(&MoveStats::from_f32(speed, 1.0, omega, 1.0, 0.2), model);
+    // Native: orbit = 0.1 * 200 / (2 * (0.2 + 0.8 * 0.1)) = 35.7; plus a quarter and the arrival distance.
+    let r = reach(200.0, 2.0, Model::Native).to_f32();
     assert!((r - (35.7 * 1.25 + 4.0)).abs() < 0.5, "{r}");
+    // The smooth and Armada I models keep the full turn rate below impulse speed (the at-rest
+    // fraction acts only above it): orbit = 0.1 * 200 / 2 = 10.
+    for model in [Model::Smooth, Model::A1] {
+        let r = reach(200.0, 2.0, model).to_f32();
+        assert!((r - (10.0 * 1.25 + 4.0)).abs() < 0.1, "{model:?} {r}");
+    }
     // A nimble rig has to nearly arrive; a sluggish one deploys from further out.
-    assert!(reach(100.0, 20.0) < reach(100.0, 2.0));
+    assert!(reach(100.0, 20.0, Model::Native) < reach(100.0, 2.0, Model::Native));
     // No turn rate: only the arrival distance, never a panic.
-    assert_eq!(reach(100.0, 0.0), crate::arrive_distance());
+    assert_eq!(reach(100.0, 0.0, Model::Smooth), crate::arrive_distance());
 }
 
 /// A rig whose turning circle is wider than the old fixed reach of 30 cannot
@@ -927,7 +934,8 @@ fn rig_parks_beside_its_site_and_neither_is_pushed() {
     let d = gap(&sim, rig);
     // Welding now holds at the deployment boundary instead of coasting closer
     // after BuildStarted. Its outer limit is the rig's authored deploy reach.
-    let reach = deploy_reach(&sim.unit(rig).unwrap().stats).to_f32() as f64;
+    let model = crate::kinematics::Model::for_content(sim.content.as_deref().unwrap());
+    let reach = deploy_reach(&sim.unit(rig).unwrap().stats, model).to_f32() as f64;
     assert!(d >= 150.0 + 45.0 && d <= ring + reach + 1.0, "rig {d} from the site");
     let rig_at = sim.unit(rig).unwrap().pos;
     run(&mut sim, 2400, &mut log);

@@ -7,6 +7,6 @@ purpose = "Smooth physics: pitch rate while at rest as fraction"
 
 [support]
 status = "no"
-note = "Has effect in Armada II and Fleet Operations: scales the pitch rate above impulse speed only, as turnOmegaFractionAtRest does the turn rate. Not read yet (no pitch)."
+note = "Has effect in Armada II and Fleet Operations: scales the pitch rate above impulse speed only (warp, or coasting down from it), with the same at-rest factor as the turn keys; at or below impulse speed it changes nothing. Not read: STA64 has no pitch model (see the TODO file)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

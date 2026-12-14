@@ -3,7 +3,7 @@
 ## Follow-ups
 
 - [x] Fleet Operations 4.0 `drainHullRate` and `drainShieldRate` (live in its weapons) and `drainCrewRate`: the original takes the rate as the total over the effect; STA64 applies it per second for the whole duration. Must-stop for the combat build PR.
-- [ ] Ion storm `Rotation`: the engine never applies it; STA64 still spins an ion storm in every profile (`render/spin.rs`). Stop the spin; handbook note to follow.
+- [x] Ion storm `Rotation`: the engine never applies it; STA64 still spins an ion storm in every profile (`render/spin.rs`). Stop the spin; handbook note to follow. Done in odf/i3-flight-model.
 - [ ] `collisionRadius`: the AI exclusion of such warships applies in every profile; only the Roots engine has that gate (a low-byte test of the float). Must-stop: gate it to Roots.
 - [x] `showChoiceDialog`: acted on in the Armada I and II profiles, which do not read it. Must-stop: gate on the Fleet Operations hooks (gated, `docs/todo/odf-r3-tech-level.md`).
 - [x] `buildItem#Provided` and `buildItem#Availability`: STA64 uses them as an availability hint in the Armada I and II profiles, which do not read them (dormant). Must-stop: gate on the Fleet Operations hooks; then implement the original grant on research-station completion (done; follow-ups in `docs/todo/odf-r3-tech-level.md`).
@@ -14,7 +14,7 @@
 - [x] `label`: script-created objects of a class with a label must get that label (built objects: `docs/todo/odf-r3-tech-level.md`).
 - [ ] `superUnits#`: the Armada I super start mode is missing.
 - [ ] `module#ButtonTooltip`: string-table references are shown as raw text.
-- [ ] `forwardControlDistance`, `directorRadiusScale`, `nebulaID`, `backwardAccel`: Armada I has no reader for these; STA64 has no profile gate for it yet, so the key files do not list Armada I as ignored.
+- [ ] `directorRadiusScale`, `nebulaID`: Armada I has no reader for these; STA64 has no profile gate for it yet, so the key files do not list Armada I as ignored. (`forwardControlDistance` and `backwardAccel` list it since odf/i3-flight-model: Armada I flies a model that reads neither.)
 - [ ] `eventSelectAfterCombat`: the after-combat timer starts on firing too, is not reset by cloaking, and enemies around the unit are not tracked.
 - [ ] `systemicon_default` and `curSpecialEnergy` need a bench check: the first as a fallback name in the hooks' interface config, the second for a consumer.
 - [ ] `renderIgnoreCameraDistance` and `replacementUseLabelAsClass`: read by the hooks, no consumer found by a static search that is not complete; find one or confirm no effect, then mark the reading profiles ignored.

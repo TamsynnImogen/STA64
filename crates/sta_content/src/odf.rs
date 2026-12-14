@@ -655,8 +655,9 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         // `backwardAccel` has no effect where the unit's `brake_accel` is off (stock Armada II
         // reads it and never uses it: read from the executable, static).
         if !unit_features.brake_accel {
-            def.movement.backward_accel = sta_core::Fixed::ZERO;
+            def.movement.backward_accel = None;
         }
+        def.movement.brake_accel = unit_features.brake_accel;
         def.features = Some(unit_features);
         // References to ODFs that are not definitions are dropped and listed,
         // so the database always builds.
@@ -1117,6 +1118,8 @@ mod tests {
             ("ship_phys", "impulseSpeed = 50\ncombatSpeed = 40\nforwardAccel = 0.5\nbackwardAccel = 6\n"),
             ("plain", "classLabel = \"craft\"\nphysicsFile = \"plain_phys\"\n"),
             ("plain_phys", "impulseSpeed = 50\ncombatSpeed = 40\nforwardAccel = 0.5\n"),
+            ("stopless", "classLabel = \"craft\"\nphysicsFile = \"stopless_phys\"\n"),
+            ("stopless_phys", "impulseSpeed = 50\ncombatSpeed = 40\nforwardAccel = 0.5\nbackwardAccel = 0\n"),
         ];
         let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
         let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
@@ -1124,9 +1127,12 @@ mod tests {
             let (db, _) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
             let on = profile.features().brake_accel;
             assert_eq!(on, matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4), "{profile:?}");
-            let got = db.unit(db.key("ship").unwrap()).unwrap().movement.backward_accel;
-            assert_eq!(got, if on { Fixed::from_int(6) } else { Fixed::ZERO }, "{profile:?}");
-            assert_eq!(db.unit(db.key("plain").unwrap()).unwrap().movement.backward_accel, Fixed::ZERO, "{profile:?}");
+            let got = db.unit(db.key("ship").unwrap()).unwrap().movement;
+            assert_eq!(got.backward_accel, on.then(|| Fixed::from_int(6)), "{profile:?}");
+            assert_eq!(got.brake_accel, on, "{profile:?}");
+            assert_eq!(db.unit(db.key("plain").unwrap()).unwrap().movement.backward_accel, None, "{profile:?}");
+            // An explicit zero is a value where the hooks read it, not an absent key.
+            assert_eq!(db.unit(db.key("stopless").unwrap()).unwrap().movement.backward_accel, on.then_some(Fixed::ZERO), "{profile:?}");
         }
     }
 
@@ -1449,7 +1455,8 @@ mod tests {
         assert_eq!((c.class.0.as_str(), c.race.as_str(), c.model.as_str()), ("craft", "unitedfederation", "fed_cruiser"));
         assert!(near(c.scale, 1.5) && near(c.hull, 4000.0) && near(c.shields.max, 2000.0) && near(c.crew, 250.0) && near(c.sensor, 900.0));
         assert!(near(c.shields.recharge, 3.0 / sta_core::TICK_HZ as f64));
-        assert_eq!(c.movement, crate::MoveStats::from_f32(140.0, 2.0, 1.2, 0.8, 0.3));
+        // `brake_accel` mirrors the unit's feature (on for the fixture's profile).
+        assert_eq!(c.movement, crate::MoveStats { brake_accel: db.profile().features().brake_accel, ..crate::MoveStats::from_f32(140.0, 2.0, 1.2, 0.8, 0.3) });
         assert_eq!(c.build.ticks, sta_core::seconds_to_ticks(30.0));
         assert!(near(c.build.officers, 4.0));
         assert_eq!(c.build.cost.iter().map(|f| f.to_f32()).collect::<Vec<_>>(), vec![600.0, 100.0, 0.0, 5.0]);

@@ -80,18 +80,24 @@ mod transfer;
 #[deprecated(note = "Use ContentDb::build_queue_limit for the producer's resolved capacity")]
 pub const QUEUE_MAX: usize = 5;
 
-/// How close a rig must come to deploy, from its own movement data. A craft
-/// that is not facing its target slows to [`MIN_ALIGN`](crate::MIN_ALIGN) of
-/// cruise and turns at the rate that speed allows, so one that keeps missing
-/// a point settles into an orbit of radius `speed / omega` at that speed.
-/// Reach is that orbit plus a quarter as a margin and the kinematics' own
-/// arrival distance: a nimble rig must nearly arrive, a sluggish one deploys
-/// from further out, and none can circle its site for ever. Pure movement data
-/// (`impulseSpeed`, `turnOmega`, `turnOmegaFractionAtRest`), so it holds for
-/// any game or mod.
-pub fn deploy_reach(stats: &crate::MoveStats) -> Fixed {
+/// How close a rig must come to deploy, from its own movement data and the movement `model`
+/// it flies by. A craft that is not facing its target slows to
+/// [`MIN_ALIGN`](crate::MIN_ALIGN) of cruise and turns at the rate that speed allows, so one
+/// that keeps missing a point settles into an orbit of radius `speed / omega` at that speed.
+/// Reach is that orbit plus a quarter as a margin and the kinematics' own arrival distance: a
+/// nimble rig must nearly arrive, a sluggish one deploys from further out, and none can circle
+/// its site for ever. The turn rate at that speed follows the model's own rule: the native
+/// model blends `turnOmegaFractionAtRest` toward the full rate with speed (STA64's own); the
+/// Armada II engine's smooth model and Armada I's keep the full rate at or below impulse speed
+/// (the smooth rule `f + (1 - f) max(1, s)`: read from the executable, static). The orbit and
+/// its margin are STA64's heuristic (the originals have no deploy reach). Pure movement data
+/// (`impulseSpeed`, `turnOmega`, `turnOmegaFractionAtRest`), so it holds for any game or mod.
+pub fn deploy_reach(stats: &crate::MoveStats, model: crate::kinematics::Model) -> Fixed {
     let a = Fixed::from_f64(crate::MIN_ALIGN);
-    let omega = stats.turn_omega * (stats.turn_at_rest + (Fixed::ONE - stats.turn_at_rest) * a);
+    let omega = match model {
+        crate::kinematics::Model::Native => stats.turn_omega * (stats.turn_at_rest + (Fixed::ONE - stats.turn_at_rest) * a),
+        crate::kinematics::Model::Smooth | crate::kinematics::Model::A1 => stats.turn_omega,
+    };
     let orbit = if omega > Fixed::ZERO {
         stats.max_speed * a / omega
     } else {
@@ -871,9 +877,10 @@ impl Production {
             let (dx, dz) = (d.at.x - r.pos.x, d.at.z - r.pos.z);
             // The smooth model (SIM-15) stops a craft anywhere within
             // `tooCloseToTurn` of its point, so a rig there must be in reach.
-            let reach = match crate::kinematics::Model::for_content(db) {
-                crate::kinematics::Model::Smooth | crate::kinematics::Model::A1 => deploy_reach(&r.stats).max(r.stats.too_close_to_turn + crate::arrive_distance()),
-                crate::kinematics::Model::Native => deploy_reach(&r.stats),
+            let model = crate::kinematics::Model::for_content(db);
+            let reach = match model {
+                crate::kinematics::Model::Smooth | crate::kinematics::Model::A1 => deploy_reach(&r.stats, model).max(r.stats.too_close_to_turn + crate::arrive_distance()),
+                crate::kinematics::Model::Native => deploy_reach(&r.stats, model),
             };
             // The rig stops beside the structure's footprint (SIM-21).
             let reach = if evolves {

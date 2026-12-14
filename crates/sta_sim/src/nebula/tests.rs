@@ -89,6 +89,7 @@ pub(crate) fn content_with_delay(crew_loss: bool, profile: Option<Profile>, dela
         ("fx_still2", format!("{calm}disableShields = 1\n")),
         ("fx_quiet", format!("{calm}disableWeapons = 1\ndisableCrew = 1\ndisableCloak = 1\n")),
         ("fx_hurt", format!("{calm}damageValue = 60\ndamageVariance = 0\n")),
+        ("fx_mend", format!("{calm}damageValue = -60\ndamageVariance = 0\n")),
         ("fx_danger", format!("{calm}nebulaType = 1\n")),
         ("fx_danger2", format!("{calm}nebulaType = 2\n")),
         ("fx_hide", format!("{calm}nebulaType = 3\n")),
@@ -197,6 +198,22 @@ fn each_tick_s_damage_varies_by_damage_variance() {
     // (60 + 30 x U[-1, 1]) / 30 per tick: between 1 and 3, not always the same.
     assert!(hits.iter().all(|h| *h >= f(0.99) && *h <= f(3.01)), "{hits:?}");
     assert!(hits.iter().any(|h| *h < f(1.9)) && hits.iter().any(|h| *h > f(2.1)), "the draw varies: {hits:?}");
+}
+
+/// A negative `damageValue` with no variance deals nothing: each draw is floored at zero, so it
+/// neither harms nor restores hull or shields. Invented values.
+#[test]
+fn a_negative_damage_without_variance_does_nothing() {
+    let at = v(1000, 1000);
+    let mut s = sim(vec![neb("fx_mend", at, 300)]);
+    let id = put(&mut s, "fx_cruiser", 1, at);
+    let cap = s.unit(id).unwrap().shields.caps()[0];
+    let u = s.units.get_mut(id).unwrap();
+    u.hull[0] = Fixed::from_int(500);
+    u.shields.now[0] = cap;
+    run(&mut s, 30);
+    assert_eq!(hull(&s, id), Fixed::from_int(500));
+    assert_eq!(s.unit(id).unwrap().shields.now[0], cap, "no shield above its cap");
 }
 
 #[test]
