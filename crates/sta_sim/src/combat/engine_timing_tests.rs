@@ -683,3 +683,43 @@ fn active_point_defence_view_uses_special_slots_and_survives_restore() {
     assert!(log.step(&[]).view.point_defence_on(station, 1));
     assert!(!log.step(&[]).view.point_defence_on(station, 1));
 }
+
+#[test]
+fn point_defence_without_toggle_stays_on_when_ordered_again() {
+    // R6: the order switches a weapon off only when its `toggle` is set (every game; read from the
+    // executables, static). Shipped point defence sets it, the Roots base game's does not.
+    let db = content(
+        |f| f.pd_energy = true,
+        |units, weapons| {
+            for w in weapons.iter_mut().filter(|w| w.odf == "fx_pd") {
+                w.energy_cost = Fixed::from_int(40);
+                w.toggle = false;
+            }
+            for u in units.iter_mut().filter(|u| u.odf == "fx_station") {
+                u.special_energy_max = Fixed::from_int(500);
+                u.special_energy_rate = Fixed::from_int(10);
+            }
+        },
+    );
+    let (mut sim, _, st) = pd_scene(db, 0);
+    let changes = |sim: &mut Sim, cmds: &[Command]| -> Vec<bool> {
+        sim.step(cmds)
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                SimEvent::PointDefenceChanged { id, on } if *id == st => Some(*on),
+                _ => None,
+            })
+            .collect()
+    };
+    sim.step(&[]);
+    assert_eq!(changes(&mut sim, &[toggle_pd(st)]), [true]);
+    assert_eq!(changes(&mut sim, &[toggle_pd(st)]), Vec::<bool>::new(), "a repeated order leaves it on");
+    assert!(sim.weapons.pd_on(st, 1));
+    // It still switches itself off when the pool runs dry.
+    let mut off = vec![];
+    for _ in 0..700 {
+        off.extend(changes(&mut sim, &[]));
+    }
+    assert_eq!(off, [false]);
+}

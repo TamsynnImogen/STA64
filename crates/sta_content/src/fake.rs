@@ -66,6 +66,8 @@ pub fn db() -> ContentDb {
     pd.damage = n(5);
     pd.refire = 10;
     pd.duration = 3;
+    // Shipped point defence sets `toggle` (read from data).
+    pd.toggle = true;
 
     let mut cruiser = UnitDef::new("fx_cruiser", "craft");
     cruiser.race = "fx".into();

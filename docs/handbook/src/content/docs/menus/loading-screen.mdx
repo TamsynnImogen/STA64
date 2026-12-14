@@ -36,7 +36,9 @@ unchanged, even if a mod mounts a copy.
 The ODF is found like any other: a mod's copy replaces the one below it as a whole,
 and may include its own name to override single keys (ADR 0004 D11). Which tip
 shows is chosen at random each load. A tip whose string key is not in the string
-table shows the key text as written, so a tip may also be plain words.
+table shows the key text as written, so a tip may also be plain words. The text
+and the sprite are looked up apart: a tip with only a sprite shows the sprite,
+and a tip with neither shows nothing.
 
 For an offline match with a deployment briefing, the picture, tip and bar stay up
 through the load and the configured delay. The deployment briefing follows the hold.

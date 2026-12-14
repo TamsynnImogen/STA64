@@ -310,6 +310,8 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
             // `createFootprint = 1`, its own value is never read (read from the hooks, static).
             keep_footprint: odf.raw("destroyFootprint").is_some() && create_footprint != Some(true),
             gift_allowed: r.flag("giveIsAllowed"),
+            // Craft class only; default on, the parent's value inherited (read from the hooks, static).
+            hold_heading: r.flag("turnToFire") == Some(false),
         };
         d.overlay_model = r.text("overlaySod").filter(|model| !model.is_empty() && !model.eq_ignore_ascii_case("null"));
         let level = odf.i64("XPLevel").and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
@@ -1052,6 +1054,19 @@ maxRotationSpeed = 0.5
         // The Armada I compatibility feature reads none of them either, under any profile.
         let compat = unit_def_for_profile("base", &station, None, None, crate::Profile::Sta2Classic, true, &mut Vec::new());
         assert_eq!((compat.facility, compat.has_crew), (None, None));
+    }
+
+    #[test]
+    fn turn_to_fire_is_read_by_the_fleet_operations_hooks_only() {
+        use crate::Profile::*;
+        let off = odf("classLabel = \"craft\"\nturnToFire = 0\n");
+        let on = odf("classLabel = \"craft\"\nturnToFire = 1\n");
+        let bare = odf("classLabel = \"craft\"\n");
+        for profile in crate::Profile::ALL {
+            let hold = |o: &sta_odf::Odf| unit_def_for_profile("ship", o, None, None, profile, false, &mut Vec::new()).fleet_policy.hold_heading;
+            assert_eq!(hold(&off), matches!(profile, Fo3 | FleetOps4 | Fo4), "{profile:?}");
+            assert!(!hold(&on) && !hold(&bare), "{profile:?}");
+        }
     }
 
     #[test]
