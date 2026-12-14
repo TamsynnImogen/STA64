@@ -6,4 +6,6 @@ kind = "bool"
 purpose = "If false the craft will not pursue or turn to engage enemies"
 
 [support]
-status = "yes"
+status = "partial"
+note = "The original uses it for idle and AI self-engagement only. STA64 also hides the attack button for craft with it off; whether the original accepts the order is a bench question. Executable (static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

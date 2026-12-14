@@ -7,4 +7,5 @@ purpose = "Makes the object untargetable, unselectable and invisible outside the
 
 [support]
 status = "yes"
-note = "The map loader uses hidden on background light markers. Key coverage alone does not imply support on every class."
+note = "The map loader uses hidden on background light markers. Same rule in every profile; read from the executable (static). The Fleet Operations builds leave the stock routine unchanged (derived)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

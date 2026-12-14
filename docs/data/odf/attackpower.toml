@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Strength rating the AI uses to compare craft and pick attack priorities"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Target-score input. STA64 uses the stock rule (divided by shields) in every profile; the Fleet Operations hooks divide by hull plus shields. Armada I consumers are AI tallies, not traced. Executable and hook (static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

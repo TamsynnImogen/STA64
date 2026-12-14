@@ -9,4 +9,4 @@ purpose = "Commands-config relay: Lets miners harvest the object via hotkey if i
 status = "yes"
 note = "Armada II family command target flag (dest): a command key over such an object gives the order at once; off when absent. Armada I does not read it."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

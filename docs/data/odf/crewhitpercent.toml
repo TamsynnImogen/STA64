@@ -6,4 +6,7 @@ kind = "float"
 purpose = "Percent chance a hit kills crew directly; all sum to 100"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Weight of the crew in the hit-location roll (Armada II family). Weights are scaled and truncated to whole numbers and the roll is an integer; STA64 differs in those details. Armada I has no such key. Executable (static)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
