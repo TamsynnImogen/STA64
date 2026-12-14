@@ -1611,6 +1611,7 @@ fn the_chant_speed_factor_reaches_only_hover_craft_in_the_armada_two_family() {
         assert!(top(profile, FlightControl::Hover) > fixed(150), "{profile:?}");
     }
     assert!(top(Profile::Native, FlightControl::Smooth) > fixed(150));
+}
 
 #[test]
 fn regular_weapon_delay_holds_the_other_weapons_after_a_special_fires() {
