@@ -666,7 +666,7 @@ impl Sim {
             Order::Cloak { units, on } => {
                 let Some(db) = self.content.clone() else { return false };
                 let eligible: Vec<_> = units.iter().copied().filter(|&id| {
-                    !*on || self.phase_cloak_researched(&db, c.player, id, None)
+                    !*on || self.cloak_researched(&db, c.player, id, None)
                 }).collect();
                 self.specials.order_cloak(&db, &self.units, c.player, &eligible, *on)
             }
@@ -692,7 +692,7 @@ impl Sim {
                                 self.after_commanded_special(&db, c, id, *slot, *target);
                             }
                         }
-                        None if self.phase_cloak_researched(&db, c.player, id, Some(*slot)) => legacy.push(id),
+                        None if self.cloak_researched(&db, c.player, id, Some(*slot)) => legacy.push(id),
                         None => {}
                     }
                 }

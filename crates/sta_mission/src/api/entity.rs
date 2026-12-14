@@ -265,8 +265,11 @@ impl UserData for Entity {
                 key => key.id().and_then(|id| e.ctx.borrow().labels.get(&id).cloned()),
             })
         });
+        // MMM `cloaked` (read-only): the engine's "is cloaked" test, true in every cloak state:
+        // engaging, fully cloaked and decloaking (read from the Roots MMM loader, static). The
+        // sim's view carries a cloak row for exactly those states.
         f.add_field_method_get("cloaked", |_, e| {
-            Ok(e.with(|_, u| u.is_some_and(|u| u.flags.contains(UnitFlags::CLOAKED))))
+            Ok(e.with(|c, u| u.is_some_and(|u| u.flags.contains(UnitFlags::CLOAKED) || c.view.cloak_of(u.id).is_some())))
         });
         // MMM `canCloak` (read-only): the engine's own ability check, called directly: the unit
         // carries a cloaking device, the device is researched and the special energy covers its

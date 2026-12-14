@@ -10,6 +10,8 @@ use std::sync::Arc;
 mod energy_edits;
 #[path = "immediate_cloak_tests.rs"]
 mod immediate_cloak_tests;
+#[path = "cloak_research_tests.rs"]
+mod cloak_research_tests;
 
 fn v(x: i32, z: i32) -> Vec3 {
     Vec3 {

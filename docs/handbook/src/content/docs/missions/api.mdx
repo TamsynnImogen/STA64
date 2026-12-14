@@ -7,6 +7,7 @@ sidebar:
 sources:
   - crates/sta_mission/src/api/mod.rs
   - crates/sta_mission/src/api/entity.rs
+  - crates/sta_mission/src/api/a2/objects.rs
   - crates/sta_mission/src/runtime.rs
   - crates/sta_mission/src/sandbox.rs
   - docs/MMM_API.md
@@ -87,7 +88,15 @@ reported as blocked rather than lost, since the script did not run as written.
 cloaked state, with no cost, no timer and no engage sound or voice, and does
 nothing on a unit without a cloaking device. `explode()` destroys the unit at
 once with its explosion. `canCloak` is true when the unit carries a cloaking
-device that is researched and its special energy covers the cost.
+device that is researched and its special energy covers the cost. `cloaked` is
+true in every cloak state: while the device engages, while the unit is fully
+cloaked and while it decloaks. The client shows an immediate cloak at the
+cloaked opacity at once, with no transition.
+
+The Armada I and II script calls `Cloak`, `Decloak` and `ImmediateCloak` do
+nothing when the handle names no live craft or station, as in the original
+games. `Cloak` is an engage like the player's own order, so it waits for the
+device's research.
 
 ### Player numbering
 

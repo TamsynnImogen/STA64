@@ -1459,6 +1459,15 @@ fn immediate_cloak_on_no_object_does_nothing() {
     assert!(commands.is_empty(), "{commands:?}");
 }
 
+#[test]
+fn cloak_and_decloak_on_no_object_do_nothing() {
+    // The engine's three cloak wrappers share the look-up and return (read from the executable,
+    // static).
+    let s = scene();
+    let (_, commands) = run(&s, "A1.Cloak(999999); A1.Decloak(999999)");
+    assert!(commands.is_empty(), "{commands:?}");
+}
+
 /// LUA-17: a held call keeps its place: later orders and the end of a cineractive wait
 /// behind it, and all are replayed in call order after the receipt.
 #[test]

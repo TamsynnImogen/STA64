@@ -348,6 +348,40 @@ fn immediate_cloak_and_explode_become_script_edits_on_a_spawned_ship() {
 }
 
 #[test]
+fn cloaked_reads_true_while_engaging_cloaked_and_decloaking() {
+    // The engine's "is cloaked" test is true in every cloak state, not only once fully cloaked
+    // (read from the Roots MMM loader, static).
+    use sta_sim::view::CloakPhase;
+    let content = Arc::new(sta_sim::specials::fixture::db());
+    let mut g = game_in("SPAWNED = Entity.add('fx_cloaker', 1, Vector(0, 0, 800))", false, content);
+    let first = g.rt.take_commands();
+    let out = g.sim.step(&first);
+    g.rt.think(&out.view, &out.events, &mut Vec::new());
+    let id = EntityId(g.rt.eval::<u32>("return SPAWNED.id").unwrap());
+    assert!(!g.rt.eval::<bool>("return SPAWNED.cloaked").unwrap());
+    let step = |g: &mut Game, script: &str| {
+        g.rt.eval::<()>(script).unwrap();
+        let cmds = g.rt.take_commands();
+        let out = g.sim.step(&cmds);
+        g.rt.think(&out.view, &out.events, &mut Vec::new());
+        (out.view.cloak_of(id).map(|r| r.phase), g.rt.eval::<bool>("return SPAWNED.cloaked").unwrap())
+    };
+    assert_eq!(step(&mut g, "SPAWNED:cloak()"), (Some(CloakPhase::Engaging), true));
+    let mut last = (None, false);
+    for _ in 0..60 {
+        last = step(&mut g, "");
+    }
+    assert_eq!(last, (Some(CloakPhase::Cloaked), true));
+    assert!(step(&mut g, "SPAWNED:decloak()").1, "true once the decloak is ordered");
+    assert_eq!(step(&mut g, "").0, Some(CloakPhase::Disengaging), "the decloak runs");
+    assert!(g.rt.eval::<bool>("return SPAWNED.cloaked").unwrap(), "true while decloaking");
+    for _ in 0..60 {
+        last = step(&mut g, "");
+    }
+    assert_eq!(last, (None, false));
+}
+
+#[test]
 fn an_unbound_entity_method_is_reported_as_unsupported() {
     let mut g = game("local hero = EntityFinder():findOne('hero'); hero:noSuchMethod(); hero:noSuchMethod()");
     assert!(g.rt.take_commands().is_empty());
@@ -1107,7 +1141,9 @@ fn a_call_on_an_object_that_is_already_gone_blocks_no_win() {
 fn only_the_removal_of_a_gone_object_is_skipped_every_other_call_naming_it_still_taints() {
     // The allow list is closed (`GONE_OBJECT_OK`): an edit, a call this code does not know, or an attack naming the
     // gone object holds back a team-wide count, by default.
-    for call in ["pcall(A2.Cloak, 4)", "A2.NoteGap('SomeCallNobodyKnows', 4)", "A2.NoteGap('SetCurrentHealth', 4, 1)", "A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')"] {
+    // (The cloak calls return silently on a gone object, as the engine's do, so they no longer
+    // serve as the raising edit here.)
+    for call in ["pcall(A2.SetRealTeam, 4, 1)", "A2.NoteGap('SomeCallNobodyKnows', 4)", "A2.NoteGap('SetCurrentHealth', 4, 1)", "A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')"] {
         let after = format!("{call}\n{COUNT_WIN}");
         assert!(matches!(end_state_after_removal("", &after), MissionEndState::HeldWin(_)), "{call}");
     }
