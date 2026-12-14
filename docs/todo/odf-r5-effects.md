@@ -10,11 +10,12 @@ Static verdicts of the R5 sweep slice written into the key files; the FO beam im
 
 ## Follow-ups
 
+- [ ] Ion storms placed on a map (not raised by a weapon) do not grow yet; the original's storm object grows whoever made it (inferred from its constructor and step).
 - [ ] Ion storm growth steps at STA64's simulation rate; the original's step rate is a bench question (#1772). The first step's size and whether the storm harms while growing are INTERIM.
 - [ ] Computer override visual: the hardpoint pick is STA64's hash, not the original's random stream; whether the model stays on the target after the ordnance expires is a bench question (#1772); the visual ends with the takeover.
 - [ ] `explosionSprite`: the hooks' default sprite name is not resolved; STA64 keeps the engine's fixed impact sprite when the key is absent.
-- [ ] `weldingAnimSpeed` (all profiles): the stock build sparks (`weldingSpriteName`, `weldingSpeed`, `weldingRadius`, `weldingAnimSpeed`) are not drawn; STA64's own sparks stand in. Deferred from this PR.
-- [ ] `cycleColorRed`, `cycleColorGreen`, `cycleColorBlue` (Armada II family): the weapon enhancer's wave light is not drawn; the first colour seen in a session stays (bug-compatible). Roots' combined light for a craft with both the enhancer and the sensor scrambler light, under its config switch and colour entries, is not drawn either. Deferred from this PR.
-- [ ] `battleOrdnance`, `frigateOrdnance`, `formationBehind`, `formationRadius` (Armada II family): the bio pulse formation (supporters on a circle behind the main unit, cached per weapon and group size) and its two ordnance shots are not implemented. Deferred from this PR.
-- [ ] `ShieldSpecial1` to `ShieldSpecial4` (Fleet Operations hooks): the special shield types are not drawn, so their models are not read. Deferred from this PR.
-- [ ] `detectRange`: no mine array class in STA64. Deferred from this PR.
+- [ ] `weldingAnimSpeed` (all profiles): the stock build sparks (`weldingSpriteName`, `weldingSpeed`, `weldingRadius`, `weldingAnimSpeed`) are not drawn; STA64's own sparks stand in. Deferred from this PR (#1953).
+- [ ] `cycleColorRed`, `cycleColorGreen`, `cycleColorBlue` (Armada II family): the weapon enhancer's wave light is not drawn; the first colour seen in a session stays (bug-compatible). Roots' combined light for a craft with both the enhancer and the sensor scrambler light, under its config switch and colour entries, is not drawn either. Deferred from this PR (#1954).
+- [ ] `battleOrdnance`, `frigateOrdnance`, `formationBehind`, `formationRadius` (Armada II family): the bio pulse formation (supporters on a circle behind the main unit, cached per weapon and group size) and its two ordnance shots are not implemented. Deferred from this PR (#1955).
+- [ ] `ShieldSpecial1` to `ShieldSpecial4` (Fleet Operations hooks): the special shield types are not drawn, so their models are not read. Deferred from this PR (#1956).
+- [ ] `detectRange`: no mine array class in STA64. Deferred from this PR (#1956).

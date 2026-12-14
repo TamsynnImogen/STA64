@@ -1,4 +1,4 @@
-# PR #0000: Effect keys from sweep slice R5 follow each game
+# PR #1952: Effect keys from sweep slice R5 follow each game
 
 Evidence grade for every row: read from the executables and the Fleet Operations hooks, static (not measured).
 
