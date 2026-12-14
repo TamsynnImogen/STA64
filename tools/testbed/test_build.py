@@ -48,3 +48,35 @@ esac
                     self.assertEqual(result.returncode, int(stage != "none"), result.stderr)
                     self.assertEqual("missing sound: synthetic" in result.stdout, stage != "none")
                     self.assertEqual((out / "dist/Trial.sta").is_file(), stage != "root")
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("zip"), "bundle.sh needs bash and zip")
+class BundleChecks(unittest.TestCase):
+    def test_requires_and_hashes_the_desktop_pair(self):
+        import hashlib
+        import zipfile
+
+        for suffix in ("", ".exe"):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                (root / "build/check/Data/Mods/STA64Testbed").mkdir(parents=True)
+                (root / "CREDITS.md").write_text("Fixture", encoding="utf-8")
+                engine = root / ("sta64" + suffix)
+                engine.write_bytes(b"game")
+                helper = root / ("sta64-maintenance" + suffix)
+                args = ["bash", Path(__file__).with_name("bundle.sh"), root, engine, "fixture"]
+                result = subprocess.run(args, capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(helper.name, result.stderr)
+                helper.write_bytes(b"helper")
+                subprocess.run(args, check=True, capture_output=True)
+                archive, = (root / "dist").glob("*.zip")
+                with zipfile.ZipFile(archive) as bundle:
+                    checks = bundle.read(archive.stem + "/SHA256SUMS").decode()
+                    for path in (engine, helper):
+                        name = archive.stem + "/" + path.name
+                        data = bundle.read(name)
+                        self.assertEqual(data, path.read_bytes())
+                        self.assertIn(hashlib.sha256(data).hexdigest() + "  ./" + path.name, checks)
+                        if not suffix:
+                            self.assertTrue((bundle.getinfo(name).external_attr >> 16) & 0o111)
