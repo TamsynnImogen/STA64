@@ -2,6 +2,5 @@ key = "displayname"
 
 [support]
 status = "yes"
-note = "Armada I reads the race display name from this key; no Armada II family engine or hook reads it (string check). STA64 shows it in the Armada I menus (and in the Armada I menu compat mode)."
-ignored = ["A2", "FO3", "FO4", "Roots"]
+note = "Armada I reads the race display name from this key; no Armada II family engine or hook reads it (string check). STA64 shows it in the Armada I menus, and in every Armada II family profile when a mod requires the A1Compat module, so those profiles are not listed as ignored."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
