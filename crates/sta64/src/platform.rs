@@ -5,6 +5,11 @@ use std::path::PathBuf;
 
 #[cfg(not(target_os = "android"))]
 pub fn default_install_root() -> Option<PathBuf> {
+    if std::env::var_os("STA64_SESSION").is_some()
+        && let Some(root) = std::env::var_os("STA64_CONTENT_ROOT")
+    {
+        return Some(root.into());
+    }
     std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(PathBuf::from))

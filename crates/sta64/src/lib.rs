@@ -23,6 +23,8 @@ mod audio;
 mod capture;
 mod save;
 mod crash_report;
+#[cfg(any(windows, target_os = "linux"))]
+mod maintenance;
 mod diagnostics;
 mod footage;
 mod frontend;
@@ -103,6 +105,8 @@ pub fn run(mut cfg: LaunchConfig) {
         print!("{}", app::USAGE);
         return;
     }
+    #[cfg(any(windows, target_os = "linux"))]
+    let _session = maintenance::launch(&cfg);
     crash_report::install();
     for a in &cfg.unknown {
         eprintln!("ignoring unknown argument {a:?}");
@@ -276,6 +280,8 @@ pub fn run(mut cfg: LaunchConfig) {
     }
     // Sets, the sim link and the lanes' plugins for the mode.
     plugins::add_plugins(&mut app, &cfg);
+    #[cfg(any(windows, target_os = "linux"))]
+    maintenance::add(&mut app, &cfg);
     mcp::enable(&mut app, &cfg);
     bench::perf::framelog::add(&mut app);
     if let Some(opts) = &cfg.mission_render {

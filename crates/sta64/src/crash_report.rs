@@ -82,6 +82,8 @@ fn report(kind: &str, message: &str, location: Option<&str>, backtrace: Option<&
     if let Some(backtrace) = backtrace {
         body.push_str(&format!("\nBacktrace:\n{backtrace}\n"));
     }
+    #[cfg(any(windows, target_os = "linux"))]
+    crate::maintenance::crash(&body);
     let filename = format!(
         "{kind}-{stamp}-{:03}-{}.txt",
         now.subsec_millis(),
