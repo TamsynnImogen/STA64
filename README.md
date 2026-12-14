@@ -88,6 +88,12 @@ headers).
 
 ## Reporting an error
 
+Windows and Linux packages include **Report a Bug** and **Maintenance settings**.
+Review the preview before saving an offline ZIP or sharing selected excerpts.
+For source builds, build both `sta64` and `sta_maintenance` in the same profile
+to enable supervision. See [desktop maintenance](docs/MAINTENANCE.md) for
+privacy, signing, optional service configuration and recovery.
+
 Open **Esc → Diagnostics** during a match to see recent warnings and the path
 to the full session log. Missing ODF references identify the originating
 definition, the command, and the file the game could not load. You can

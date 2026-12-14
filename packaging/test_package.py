@@ -18,7 +18,7 @@ GUIDES = {
 }
 COMMON = GUIDES | {
     "README.md", "LICENSE-MIT", "LICENSE-APACHE", "THIRD-PARTY-NOTICES.txt",
-    "tools/sta64_mcp.py", "docs/MCP.md", "docs/FO_PROFILE_DETECTION.md",
+    "docs/MAINTENANCE.md", "tools/sta64_mcp.py", "docs/MCP.md", "docs/FO_PROFILE_DETECTION.md",
 }
 REVISION = "a" * 40
 
@@ -34,7 +34,7 @@ class DesktopPackageTest(unittest.TestCase):
         for script in ("package.sh", "write_archive.py"):
             shutil.copyfile(Path(__file__).with_name(script), scripts / script)
         for path in COMMON | {
-            "assets/icons/STA64.png", "packaging/linux/sta64.desktop", "binary",
+            "assets/icons/STA64.png", "packaging/linux/sta64.desktop", "binary", "sta64-maintenance", "sta64-maintenance.exe",
             "docs/alpha-testing/private.md", "assets/local.odf", "research/notes.md",
         }:
             file = self.root / path
@@ -61,6 +61,7 @@ class DesktopPackageTest(unittest.TestCase):
                 expected = {root + name: name.encode() for name in COMMON}
                 expected[root + "BUILD-COMMIT"] = (REVISION + "\n").encode()
                 if platform == "linux":
+                    expected[root + "sta64-maintenance"] = b"sta64-maintenance"
                     expected[root + "sta64"] = b"binary"
                     expected[root + "sta64.desktop"] = b"packaging/linux/sta64.desktop"
                     expected[root + "sta64.png"] = b"assets/icons/STA64.png"
@@ -68,6 +69,7 @@ class DesktopPackageTest(unittest.TestCase):
                         self.assertTrue(archive.getmember(root + "sta64").mode & 0o111)
                         files = {m.name: archive.extractfile(m).read() for m in archive if m.isfile()}
                 else:
+                    expected[root + "sta64-maintenance.exe"] = b"sta64-maintenance.exe"
                     expected[root + "sta64.exe"] = b"binary"
                     with ZipFile(path) as archive:
                         files = {m.filename: archive.read(m) for m in archive.infolist() if not m.is_dir()}

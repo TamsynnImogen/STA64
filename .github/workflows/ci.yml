@@ -78,6 +78,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup show active-toolchain
+      - run: python3 -m unittest discover -s tools/maintenance
       - run: python3 tools/test_third_party_notices.py
       - run: python3 tools/third_party_notices.py --check
 
@@ -135,7 +136,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Linux deps
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
       # Why not a `[profile.ci]` without LTO: a new profile name rebuilds and
       # caches every dependency a second time (the cache is at about 9.8 of
       # 10 GB), and LTO only touches the linked binary, not the test build.

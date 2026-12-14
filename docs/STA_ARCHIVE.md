@@ -196,6 +196,11 @@ before = []
   writes the matching `[dependencies]`.
 - Unknown keys are kept and ignored, so a later STA64 can add fields.
 
+The proposed [desktop maintenance](MAINTENANCE.md) helper reads an optional
+top-level `[update]` table from these preserved entries. See the
+[author example](handbook/src/content/docs/start/archives.mdx). The table
+grants no mount, execution or publisher authority. The engine still ignores it.
+
 ## Mounting and load order
 
 Every mod, archive or folder, is one layer of the [VFS](../crates/sta_vfs/src/lib.rs),
