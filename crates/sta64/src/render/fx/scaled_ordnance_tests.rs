@@ -116,7 +116,7 @@ fn a_black_hole_is_its_model_at_its_place_growing_with_the_clock_until_the_sim_d
         }
     }
     assert!(sizes.len() > 20, "drawn while listed ({} frames)", sizes.len());
-    assert!(sizes.first().is_some_and(|s| *s < 4.0) && sizes.iter().any(|s| *s == 10.0), "{sizes:?}");
+    assert!(sizes.first().is_some_and(|s| *s < 4.0) && sizes.contains(&10.0), "{sizes:?}");
     assert!(sizes.windows(2).take(15).all(|w| w[1] >= w[0]), "it grows: {sizes:?}");
     assert_eq!(app.world_mut().query::<&ScaledOrdnance>().iter(app.world()).count(), 0, "gone with its row");
 }
