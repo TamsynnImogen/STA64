@@ -145,7 +145,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 102 appends `Edit::ImmediateCloak`, tag 63, a mission's immediate cloak.
 /// 103 adds the match's tech level to `GameOptions`, which the lobby state and the start message
 /// carry (each peer plays with the tree its own install names for the level).
-pub const PROTOCOL_VERSION: u16 = 103;
+/// 104 binds Ready to the selected level and its resolved rules, including the tech tree.
+pub const PROTOCOL_VERSION: u16 = 104;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -516,6 +517,8 @@ pub struct LobbySeat {
 /// The host's lobby, sent whenever it changes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LobbyState {
+    /// Resolved match rules after applying the host's level (ADR 0004 D10).
+    pub rules: RulesDigest,
     pub map: MapRef,
     pub options: GameOptions,
     pub seats: Vec<LobbySeat>,
@@ -528,7 +531,8 @@ pub struct LobbyState {
 pub struct SeatChoice {
     pub team: TeamId,
     pub race: String,
-    pub ready: bool,
+    /// None withdraws readiness. Acknowledgements refer to a specific selection.
+    pub ready: Option<(u32, RulesDigest)>,
 }
 
 /// Turn timing, fixed at start except where [`Action`] changes it.
@@ -2087,6 +2091,7 @@ mod tests {
                 ],
             }),
             Message::Lobby(LobbyState {
+                rules: RulesDigest([9; 32]),
                 map: MapRef {
                     name: "m".into(),
                     digest: 1,
@@ -2101,7 +2106,7 @@ mod tests {
             Message::SeatChoice(SeatChoice {
                 team: TeamId(2),
                 race: "Borg".into(),
-                ready: false,
+                ready: Some((3, RulesDigest([9; 32]))),
             }),
             Message::Start(start()),
             Message::Turn(turn_msg()),
@@ -2338,7 +2343,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 103);
+        assert_eq!(PROTOCOL_VERSION, 104);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2348,7 +2353,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x4277_3bf4_09e6_06a4;
+    const GOLDEN: u64 = 0xed08_ccc0_4854_69c3;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -2932,7 +2937,16 @@ mod tests {
         let lobby = |allow_warp: bool| {
             let mut options = GameOptions::default();
             options.allow_warp = allow_warp;
-            Message::Lobby(LobbyState { map: MapRef { name: "m".into(), digest: 1 }, options, seats: Vec::new(), closed: false })
+            Message::Lobby(LobbyState {
+                rules: RulesDigest([0; 32]),
+                map: MapRef {
+                    name: "m".into(),
+                    digest: 1,
+                },
+                options,
+                seats: Vec::new(),
+                closed: false,
+            })
         };
         for allow in [true, false] {
             let Message::Lobby(l) = wire(&lobby(allow)) else { panic!("a lobby") };

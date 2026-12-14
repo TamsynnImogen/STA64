@@ -43,6 +43,7 @@ pub enum Act {
     VisitModWebsite,
     Cycle(usize, Col),
     CycleResources,
+    CycleTechLevel,
     CycleFog,
     ToggleRandomPlacement,
     TogglePreview,
@@ -386,6 +387,9 @@ pub(super) fn officer_caption(ctx: &Ctx) -> Option<String> {
 fn advanced(ctx: &Ctx) -> impl Bundle {
     let t = ctx.theme.clone();
     let draft = ctx.draft.clone();
+    let profile = ctx.data.content.profile();
+    let tech = (super::super::tech_level::count(profile) > 1)
+        .then(|| super::super::tech_level::caption(profile, draft.options.tech_level, ctx.strings));
     let speed = trf("Game speed: {0}", &[&draft.speed.label()]);
     let resources = match draft.options.starting_resources {
         StartingResources::Normal => ("sr_normal", "Resources: Normal"),
@@ -398,6 +402,9 @@ fn advanced(ctx: &Ctx) -> impl Bundle {
     let warp = warp_caption(ctx);
     content(ctx.theme, move |p| {
         p.spawn((button(&t, &resources, 360.0), Act::CycleResources));
+        if let Some(caption) = &tech {
+            p.spawn((button(&t, caption, 360.0), Act::CycleTechLevel));
+        }
         if let Some(caption) = &officer {
             p.spawn((button(&t, caption, 360.0), Act::CycleOfficerLimit));
         } else {

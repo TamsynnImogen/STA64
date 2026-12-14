@@ -558,6 +558,10 @@ pub(crate) fn on_buttons(
                 }
             }
             Act::CycleResources => draft.cycle_resources(),
+            Act::CycleTechLevel => {
+                let levels = super::tech_level::count(data.content.profile());
+                draft.options.tech_level = (draft.options.tech_level + 1) % levels;
+            }
             Act::CycleOfficerLimit => draft.cycle_officer_limit(&data),
             Act::ToggleDirectorsCut if data.content.profile() == sta_content::Profile::Sta1Classic => {
                 draft.options.directors_cut = !draft.options.directors_cut;

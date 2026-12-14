@@ -659,6 +659,22 @@ fn advanced(p: &mut Box_, ctx: &Ctx, b: Vec2) {
         Some(caption) => act_button(p, ctx, b, Slot::AdvancedOfficers, &caption, Act::CycleOfficerLimit),
         None => off_button(p, ctx, b, Slot::AdvancedOfficers, &tr("Officer limit unavailable")),
     }
+    let profile = ctx.data.content.profile();
+    if crate::frontend::tech_level::count(profile) > 1 {
+        let caption = crate::frontend::tech_level::caption(
+            profile,
+            ctx.draft.options.tech_level,
+            ctx.strings,
+        );
+        act_button(
+            p,
+            ctx,
+            b,
+            Slot::AdvancedTechLevel,
+            &caption,
+            Act::CycleTechLevel,
+        );
+    }
     act_button(p, ctx, b, Slot::AdvancedSpeed, &trf("Game speed: {0}", &[&ctx.draft.speed.label()]), Act::CycleMatchSpeed);
     if let Some(caption) = super::super::view::directors_caption(ctx) {
         act_button(p, ctx, b, Slot::AdvancedDirectorsCut, &caption, Act::ToggleDirectorsCut);

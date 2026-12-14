@@ -157,6 +157,7 @@ pub enum Slot {
     Launch,
     AdvancedTitle,
     AdvancedResources,
+    AdvancedTechLevel,
     AdvancedOfficers,
     AdvancedSpeed,
     AdvancedDirectorsCut,
@@ -279,6 +280,7 @@ pub fn region(slot: Slot) -> Region {
         Slot::Launch => e(616.0, 568.0, 172.0, 32.0),
         Slot::AdvancedTitle => a(173.0, 98.0, 454.0, 40.0),
         Slot::AdvancedResources => a(173.0, 196.0, 215.0, 40.0),
+        Slot::AdvancedTechLevel => a(173.0, 304.0, 454.0, 40.0),
         Slot::AdvancedOfficers => a(173.0, 250.0, 215.0, 40.0),
         Slot::AdvancedSpeed => a(412.0, 196.0, 215.0, 40.0),
         Slot::AdvancedDirectorsCut => a(412.0, 250.0, 215.0, 40.0),
@@ -328,6 +330,7 @@ pub(super) fn armada_ii_region(slot: Slot) -> Region {
         Slot::Launch => a(616.0, 575.0, 172.0, 22.0),
         Slot::AdvancedTitle => a(190.0, 97.0, 420.0, 26.0),
         Slot::AdvancedResources => a(175.0, 147.0, 203.0, 34.0),
+        Slot::AdvancedTechLevel => a(175.0, 263.0, 450.0, 34.0),
         Slot::AdvancedOfficers => a(175.0, 205.0, 203.0, 34.0),
         Slot::AdvancedSpeed => a(422.0, 147.0, 203.0, 34.0),
         Slot::AdvancedDirectorsCut => a(422.0, 205.0, 203.0, 34.0),
@@ -384,6 +387,7 @@ pub(super) fn fleet_ops_region(slot: Slot) -> Region {
         // TAdvancedOptionsForm (665x485 centred on 800x600).
         Slot::AdvancedTitle => e(78.0, 62.0, 240.0, 24.0),
         Slot::AdvancedResources => e(145.0, 128.0, 185.0, 28.0),
+        Slot::AdvancedTechLevel => e(145.0, 254.0, 495.0, 28.0),
         Slot::AdvancedOfficers => e(145.0, 170.0, 185.0, 28.0),
         Slot::AdvancedSpeed => e(445.0, 128.0, 195.0, 28.0),
         Slot::AdvancedDirectorsCut => e(145.0, 212.0, 185.0, 28.0),
@@ -434,6 +438,7 @@ pub(super) fn armada_i_region(slot: Slot) -> Region {
         // dbmsbg.bmp (393x290 -> 491.25x362.5 centred on 800x600).
         Slot::AdvancedTitle => a(174.0, 126.0, 440.0, 24.0),
         Slot::AdvancedResources => a(182.0, 174.0, 200.0, 34.0),
+        Slot::AdvancedTechLevel => a(182.0, 274.0, 420.0, 34.0),
         Slot::AdvancedOfficers => a(182.0, 224.0, 200.0, 34.0),
         Slot::AdvancedSpeed => a(402.0, 174.0, 200.0, 34.0),
         Slot::AdvancedDirectorsCut => a(402.0, 224.0, 200.0, 34.0),
@@ -533,6 +538,7 @@ mod tests {
         for slot in [
             Slot::AdvancedTitle,
             Slot::AdvancedResources,
+            Slot::AdvancedTechLevel,
             Slot::AdvancedOfficers,
             Slot::AdvancedSpeed,
             Slot::AdvancedDirectorsCut,

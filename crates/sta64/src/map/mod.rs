@@ -1326,17 +1326,24 @@ fn rebuild(
     // A network or instant-action game (and a command-line skirmish) plays with the tree of its
     // tech level; a campaign mission and a map opened without a match with the tree the map
     // names (`techTreeFilename`). A tree the install lacks leaves the default one, with a log line.
-    let tree = match (&net_match, instant.as_deref()) {
-        (Some(nm), _) => MatchTree::TechLevel(nm.start.options.tech_level),
-        (None, Some(active)) => MatchTree::TechLevel(active.setup.options.tech_level),
-        (None, None) if mission_launch.is_none() && scene_launch.is_none() && skirmish_cfg.is_some() =>
-            MatchTree::TechLevel(sta_content::tech_level::DEFAULT_TECH_LEVEL),
-        (None, None) => MatchTree::Map(&map.tech_tree_file),
+    let content = if let Some(nm) = &net_match {
+        // Use the exact database acknowledged at Ready, even if the mount changed.
+        nm.setup.content.clone()
+    } else if let Some(side) = &prepared_side {
+        side.setup.content.clone()
+    } else {
+        let tree = match instant.as_deref() {
+            Some(active) => MatchTree::TechLevel(active.setup.options.tech_level),
+            None if mission_launch.is_none()
+                && scene_launch.is_none()
+                && skirmish_cfg.is_some() =>
+            {
+                MatchTree::TechLevel(sta_content::tech_level::DEFAULT_TECH_LEVEL)
+            }
+            None => MatchTree::Map(&map.tech_tree_file),
+        };
+        with_match_tech_tree(content, &vfs.0, &index, tree, &name)
     };
-    let content = prepared_side.as_ref().map_or_else(
-        || with_match_tech_tree(content, &vfs.0, &index, tree, &name),
-        |side| side.setup.content.clone(),
-    );
     let side = match net_match.take() {
         Some(nm) => {
             let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);

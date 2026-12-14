@@ -302,7 +302,19 @@ fn options_layout_in_every_window_and_scale() {
 
 #[test]
 fn advanced_layout_in_every_window_and_scale() {
-    check_layout(Screen::Advanced, &[Slot::AdvancedTitle, Slot::AdvancedResources, Slot::AdvancedOfficers, Slot::AdvancedSpeed, Slot::AdvancedDefault, Slot::AdvancedClose, Slot::AdvancedCancel]);
+    check_layout(
+        Screen::Advanced,
+        &[
+            Slot::AdvancedTitle,
+            Slot::AdvancedResources,
+            Slot::AdvancedTechLevel,
+            Slot::AdvancedOfficers,
+            Slot::AdvancedSpeed,
+            Slot::AdvancedDefault,
+            Slot::AdvancedClose,
+            Slot::AdvancedCancel,
+        ],
+    );
 }
 
 #[test]
@@ -351,6 +363,24 @@ fn advanced_officer_choice_uses_authored_rule_and_default_resets_it() {
     assert_eq!(app.world().resource::<SetupDraft>().options.officer_limit, 1);
     press(&mut app, Act::DefaultOptions);
     assert_eq!(app.world().resource::<SetupDraft>().options.officer_limit, 0);
+}
+
+#[test]
+fn both_advanced_layouts_cycle_cancel_and_commit_the_tech_level() {
+    for layout in [ScreenLayout::Stock, ScreenLayout::Plain] {
+        let mut app = app();
+        app.world_mut().resource_mut::<ScreensConfig>().layout = layout;
+        go(&mut app, Screen::Setup);
+        press(&mut app, Act::Goto(Screen::Advanced));
+        press(&mut app, Act::CycleTechLevel);
+        assert_eq!(app.world().resource::<SetupDraft>().options.tech_level, 1);
+        press(&mut app, Act::CloseAdvanced(false));
+        assert_eq!(app.world().resource::<SetupDraft>().options.tech_level, 0);
+        press(&mut app, Act::Goto(Screen::Advanced));
+        press(&mut app, Act::CycleTechLevel);
+        press(&mut app, Act::CloseAdvanced(true));
+        assert_eq!(app.world().resource::<SetupDraft>().options.tech_level, 1);
+    }
 }
 
 #[test]

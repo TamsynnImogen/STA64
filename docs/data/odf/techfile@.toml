@@ -7,5 +7,5 @@ purpose = "Techtree file listed at slot X in the game setup dropdown"
 
 [support]
 status = "partial"
-note = "Every game but a campaign mission plays with the tree this key names for the match's tech level, in place of the map's tree; a campaign mission keeps the map's. No entry: the engine's default tree, or in the Evolution and Roots profiles the RTS_CFG.h default tree key when set. The set-up screens have no tech-level control yet: every game plays level 0, the original's default (see the TODO file)."
+note = "Every game but a campaign mission plays with the tree this key names for the match's tech level, in place of the map's tree; a campaign mission keeps the map's. No entry: the engine's default tree, or in the Evolution and Roots profiles the RTS_CFG.h default tree key when set. Instant Action and the host lobby select the level. Evolution stays at level 0 pending verification of lookup precedence."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

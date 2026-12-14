@@ -48,6 +48,7 @@ fn save_at(path: &Path, draft: &SetupDraft, data: &ScreenData) -> Result<(), Str
         draft.preview_visible,
         draft.start_markers.key()
     );
+    text.push_str(&format!("tech_level={}\n", draft.options.tech_level));
     for (i, seat) in draft.seats.iter().enumerate() {
         let control = match seat.control {
             SeatControl::Human => "human",
@@ -170,6 +171,9 @@ fn load_at(path: &Path, data: &ScreenData) -> Result<SetupDraft, String> {
         "fast" => MatchSpeed::Fast,
         _ => return Err("Invalid Instant Action speed".into()),
     };
+    if let Some(level) = fields.get("tech_level") {
+        draft.options.tech_level = number(level, "tech_level")?;
+    }
     draft.options.starting_resources = match get("resources")? {
         "normal" => StartingResources::Normal,
         "lots" => StartingResources::Lots,
@@ -196,6 +200,9 @@ fn load_at(path: &Path, data: &ScreenData) -> Result<SetupDraft, String> {
 }
 
 fn validate(draft: &SetupDraft, data: &ScreenData) -> Result<(), String> {
+    if draft.options.tech_level >= crate::frontend::tech_level::count(data.content.profile()) {
+        return Err("Saved tech level is unavailable in the mounted content".into());
+    }
     let map = data
         .maps
         .get(draft.map)
@@ -348,6 +355,7 @@ mod tests {
         draft.seats[2].team = 0;
         draft.speed = MatchSpeed::Fast;
         draft.options.starting_resources = StartingResources::Lots;
+        draft.options.tech_level = 3;
         draft.colour = Some(0);
         draft.fog = SetupFog::ShroudOnly;
         draft.random_placement = true;
@@ -368,6 +376,22 @@ mod tests {
         assert!(loaded.random_placement);
         assert!(!loaded.preview_visible);
         assert_eq!(loaded.start_markers, SetupStartMarkers::None);
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn old_presets_default_to_zero_and_invalid_levels_are_refused() {
+        let data = ScreenData::fake();
+        let file = path("levels");
+        save_at(&file, &SetupDraft::new(&data), &data).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let old = text.replace("tech_level=0\n", "");
+        std::fs::write(&file, &old).unwrap();
+        assert_eq!(load_at(&file, &data).unwrap().options.tech_level, 0);
+        for invalid in ["99", "-1", "bad"] {
+            std::fs::write(&file, format!("{old}tech_level={invalid}\n")).unwrap();
+            assert!(load_at(&file, &data).is_err());
+        }
         std::fs::remove_file(file).unwrap();
     }
 
