@@ -111,7 +111,7 @@ fn loads(bytes: &[u8]) -> Result<Loaded, SaveError> {
 /// Recomputes the header checksum and the file checksum after an edit.
 fn reseal(mut b: Vec<u8>) -> Vec<u8> {
     if b.len() >= PREFIX + 8 {
-        let hl = u32::from_le_bytes([b[14], b[15], b[16], b[17]]) as usize;
+        let hl = u32::from_le_bytes([b[PREFIX - 4], b[PREFIX - 3], b[PREFIX - 2], b[PREFIX - 1]]) as usize;
         if hl <= MAX_HEADER && PREFIX + hl + 8 <= b.len() {
             let sum = container::checksum(&b[..PREFIX + hl]);
             b[PREFIX + hl..PREFIX + hl + 8].copy_from_slice(&sum.to_le_bytes());
@@ -202,6 +202,32 @@ fn the_numbers_are_read_at_their_offsets_and_refused_by_exact_match() {
         assert!(msg.contains("not migrated"), "{msg}");
         assert!(msg.contains("Open it with the build that saved it"), "{msg}");
     }
+}
+
+#[test]
+fn another_development_builds_save_loads_only_when_forced() {
+    use crate::fingerprint::{forge_other_build, with_other_build_allowed};
+    let found = crate::SIM_FINGERPRINT ^ 0x5a5a_5a5a_5a5a_5a5a;
+    // What another build writes: its fingerprint in the prefix and at the end of the snapshot.
+    let other = forged(|h, p| {
+        h.sim_fingerprint = found;
+        p.snapshot = forge_other_build(&p.snapshot);
+    });
+    let want = SaveError::OtherBuild { found, expected: crate::SIM_FINGERPRINT };
+    with_other_build_allowed(false, || {
+        assert_eq!(read_header(&other).err(), Some(want.clone()));
+        assert_eq!(loads(&other).err(), Some(want));
+    });
+    with_other_build_allowed(true, || {
+        assert_eq!(read_header(&other).unwrap().sim_fingerprint, found);
+        let forced = loads(&other).expect("a forced save loads");
+        let plain = loads(&a_save()).unwrap();
+        assert_eq!((forced.sim.digest(), forced.sim.snapshot()), (plain.sim.digest(), plain.sim.snapshot()));
+        // Only the fingerprint is waived: another format number is still refused.
+        let mut renumbered = other.clone();
+        renumbered[6..8].copy_from_slice(&(snapshot::FORMAT_VERSION + 1).to_le_bytes());
+        assert!(matches!(read_header(&renumbered), Err(SaveError::SnapshotFormat { .. })));
+    });
 }
 
 #[test]

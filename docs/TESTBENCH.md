@@ -830,10 +830,20 @@ sim has changed since, the digest drifts and `check` says FAIL (exit 1) with the
 first differing tick. When it cannot be replayed at all (other content or mod:
 content hash differs; a replay or snapshot format the build no longer reads;
 until the first alpha, a capture made by another development build, which any
-edit to the `sta_core`, `sta_content` or `sta_sim` sources makes, refused by its
-sim fingerprint) it says ERROR and exits 3, which is not a desync. In the last case `capture.json`
-and `capture.md` are still plain text for a person to read, though
-`Capture::load` refuses the folder.
+edit to the `sta_core`, `sta_content` or `sta_sim` sources other than their
+tests makes, refused by its sim fingerprint) it says ERROR and exits 3, which
+is not a desync. In the last case `capture.json` and `capture.md` are still
+plain text for a person to read, though `Capture::load` refuses the folder; to
+replay it anyway on a nearby build, add `--allow-other-build` (any `sta-bench`
+command, and `sta64`; `STA64_ALLOW_OTHER_BUILD=1` for tooling). The load then
+warns with both fingerprints, and a FAIL may be the rules that changed between
+the builds rather than the bug. The file must still be in this build's format.
+
+Test code does not count: `tests.rs`, `*_tests.rs`, files in a `tests/` folder,
+`#![cfg(test)]` files, files of modules declared `#[cfg(test)] mod name;` and
+inline `#[cfg(test)] mod … { … }` blocks are left out of the fingerprint
+(`crates/sta_sim/build/fingerprint.rs`), so editing a test keeps every capture
+loadable. Other `#[cfg(test)]` items (a field, a statement) still count.
 
 `--mod` defaults to the capture's recorded mod; `--install` alone keeps it.
 Skirmish captures store the selected `tech_level` in `capture.json`. Replay

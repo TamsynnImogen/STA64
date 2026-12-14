@@ -78,10 +78,15 @@ Tammy's review):* until the first alpha the snapshot and replay format
 numbers no longer move per change (parallel pull requests formed rebase
 chains over them). A save, snapshot or replay made by a development build
 instead carries that build's sim fingerprint, a digest of the simulation
-crates' sources (`sta_sim::SIM_FINGERPRINT`), and a build with another
-fingerprint refuses it before loading, from the save's prefix for the load
-list, with the message that a different development build made it. At the
-first alpha the numbers move per change again.
+crates' sources without their test code (`sta_sim::SIM_FINGERPRINT`), and a
+build with another fingerprint refuses it before loading, from the save's
+prefix for the load list, with the message that a different development build
+made it. A developer may force such a file open to debug it (the tools'
+`--allow-other-build` flag or `STA64_ALLOW_OTHER_BUILD=1`; the in-game load
+list refuses by default): only the fingerprint check is waived, the file must
+still be in this build's format and parse with it, and the load logs both
+fingerprints and warns that the game may diverge. At the first alpha the
+numbers move per change again.
 
 **V2. A save is its own container with its own version number.**
 A fixed header, readable for the load list without parsing the rest: magic,

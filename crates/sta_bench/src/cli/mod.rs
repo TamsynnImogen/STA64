@@ -14,6 +14,7 @@
 //! sta-bench capture list | check <folder|latest> [--install <root> [--mod <name>]] [--fake]
 //! sta-bench golden --install <root> [--mod <name>] [map...] [--ticks N] [--seed S] [--json <file|->] [--record <file>] [--against <file>]
 //! sta-bench desync <a.star> <b.star> [--install <root> [--mod <name>]] [--fake] [--json <file|->]
+//! sta-bench <command> ... --allow-other-build   (any command: load another development build's files)
 //! ```
 //!
 //! The logic is a library so `sta64`'s own tests can drive it with the binary
@@ -113,6 +114,9 @@ Common options:
   --sta64 <path>                   sta64 binary (default: $STA64_BIN, next to sta-bench, then PATH)
   --session <id>                   session for drive and stop (default: $STA64_BENCH_SESSION)
   --timeout <secs>                 per command or process (default 60)
+  --allow-other-build              debugging: load replays, snapshots and saves another development build made
+                                   (sim fingerprint differs), with a warning naming both; they may diverge.
+                                   The file must still be in this build's format. Also STA64_ALLOW_OTHER_BUILD=1
 ";
 
 #[derive(Default)]
@@ -241,7 +245,8 @@ fn report_root(o: &Opts) -> PathBuf {
 
 /// Run the command line; returns the process exit code (0 ok, 1 a check or
 /// diff failed, 2 usage).
-pub fn main(args: Vec<String>) -> i32 {
+pub fn main(mut args: Vec<String>) -> i32 {
+    sta_sim::fingerprint::allow_other_build_from(take_allow_other_build(&mut args));
     let Some((cmd, rest)) = args.split_first() else {
         eprint!("{USAGE}");
         return 2;
@@ -283,6 +288,13 @@ pub fn main(args: Vec<String>) -> i32 {
             1
         }
     }
+}
+
+/// Takes `--allow-other-build` out of `args`, wherever it stands; whether it was there.
+fn take_allow_other_build(args: &mut Vec<String>) -> bool {
+    let before = args.len();
+    args.retain(|a| a != sta_sim::fingerprint::ALLOW_FLAG);
+    args.len() != before
 }
 
 pub(crate) enum Fail {
@@ -446,4 +458,15 @@ fn check(o: &Opts) -> Outcome {
 /// A step the CLI adds to a case (line 0: not from the scenario file).
 pub(crate) fn step(status: Status, text: &str, detail: impl Into<String>) -> StepOutcome {
     StepOutcome { line: 0, text: text.to_owned(), status, detail: detail.into() }
+}
+
+#[cfg(test)]
+mod allow_other_build_tests {
+    #[test]
+    fn the_flag_is_taken_out_wherever_it_stands() {
+        let mut args: Vec<String> = ["capture", "check", "--allow-other-build", "latest"].map(String::from).to_vec();
+        assert!(super::take_allow_other_build(&mut args));
+        assert_eq!(args, ["capture", "check", "latest"]);
+        assert!(!super::take_allow_other_build(&mut args), "absent: the files of other builds stay refused");
+    }
 }

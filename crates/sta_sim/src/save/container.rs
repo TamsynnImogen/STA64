@@ -118,7 +118,7 @@ pub(super) fn check_prefix(p: &Prefix) -> Result<(), SaveError> {
     if p.seam != sta_core::SEAM_REV {
         return Err(SaveError::SeamRev { found: p.seam, expected: sta_core::SEAM_REV });
     }
-    if p.sim != crate::SIM_FINGERPRINT {
+    if p.sim != crate::SIM_FINGERPRINT && !crate::fingerprint::waive(p.sim, "save") {
         return Err(SaveError::OtherBuild { found: p.sim, expected: crate::SIM_FINGERPRINT });
     }
     Ok(())

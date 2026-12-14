@@ -1195,3 +1195,14 @@ fn lobby_layout_in_every_window_and_scale() {
     want.push(MSlot::Kick(1));
     check_layout(Screen::Lobby, &want, 1);
 }
+
+#[test]
+fn a_local_build_is_named_by_its_sim_fingerprint_in_the_handshake() {
+    let local = super::build_id(None);
+    assert_eq!(local, format!("dev-{:016x}", sta_sim::SIM_FINGERPRINT));
+    assert_eq!(super::build_id(Some("abc123")), "abc123");
+    let id = |build: String| sta_net::proto::EngineId { name: "sta64".into(), version: "0".into(), build };
+    assert!(id(local.clone()).matches(&id(local)));
+    let other = format!("dev-{:016x}", !sta_sim::SIM_FINGERPRINT);
+    assert!(!id(super::build_id(None)).matches(&id(other)), "local builds with other sim sources do not play together");
+}

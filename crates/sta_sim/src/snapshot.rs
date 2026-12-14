@@ -361,7 +361,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64, &[u8]), SnapshotError> {
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
     let bytes = if found == DEV_FORMAT {
-        match crate::fingerprint::strip(bytes, HEADER) {
+        match crate::fingerprint::strip(bytes, HEADER, "snapshot") {
             Ok(body) => body,
             Err(crate::fingerprint::Trailer::Missing) => {
                 return Err(SnapshotError::Corrupt("no build fingerprint at the end".into()));
@@ -2489,6 +2489,31 @@ mod tests {
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
+    }
+
+    #[test]
+    fn another_builds_development_snapshot_loads_only_when_forced() {
+        use crate::fingerprint::{forge_other_build, with_other_build_allowed};
+        let sim = busy_sim();
+        let bytes = sim.snapshot();
+        let other = forge_other_build(&bytes);
+        let found = crate::SIM_FINGERPRINT ^ 0x5a5a_5a5a_5a5a_5a5a;
+        with_other_build_allowed(false, || {
+            assert_eq!(Sim::from_snapshot(&other, sim.content.clone()).err(), Some(SnapshotError::OtherBuild { found }));
+            assert_eq!(snapshot_info(&other).err(), Some(SnapshotError::OtherBuild { found }));
+        });
+
+        // Forced: it loads as this build's would, and only the fingerprint check is waived.
+        with_other_build_allowed(true, || {
+            let back = Sim::from_snapshot(&other, sim.content.clone()).expect("a forced snapshot loads");
+            assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes.clone()));
+            assert!(snapshot_info(&other).is_ok());
+            let body = &other[..other.len() - crate::fingerprint::LEN];
+            assert!(matches!(Sim::from_snapshot(body, sim.content.clone()), Err(SnapshotError::Corrupt(_))));
+            let mut garbled = other.clone();
+            garbled[HEADER..body.len()].fill(0xff);
+            assert!(Sim::from_snapshot(&garbled, sim.content.clone()).is_err(), "a body this format does not parse is still refused");
+        });
     }
 }
 
