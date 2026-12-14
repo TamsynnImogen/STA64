@@ -16,7 +16,7 @@ use sta_sim::{Sim, SimEvent, WorldSource};
 use super::marks::{self, Mark};
 use super::{RunConfig, json, to_f64};
 use crate::parse::command::{CargoAmount, CloakMode, Resource, Switch, TechWho};
-use crate::parse::scene::{MapObjects, Start};
+use crate::parse::scene::{MapObjects, Resources, Start};
 use crate::parse::{BenchCommand, SceneFile, Target, TimeSpec, TimedCommand};
 
 /// Recorded commands of a `Start=replay:` file still to be fed to the sim.
@@ -38,6 +38,10 @@ struct Rec {
 
 /// Digest recorded every this many ticks, and at the end.
 const REC_EVERY: Tick = 30;
+
+/// `Resources=grant`: this much of each resource slot, per seated team. More
+/// than any unit costs, less than a stock cap.
+const GRANT: u32 = 100_000;
 
 pub struct Bench {
     pub cfg: Arc<RunConfig>,
@@ -308,6 +312,20 @@ impl Bench {
             self.log
                 .push("! scene objects on a replay start change its digests".into());
         }
+        // Refuse the whole scene before anything is placed: a craft with no
+        // weapons or no texture would otherwise be taken for a bug of the engine.
+        let mut refused = Vec::new();
+        for o in &scene.objects {
+            if self.cfg.key_of(&o.odf).is_none() {
+                let why = super::validate::why_absent(&self.cfg, &o.odf).map(|w| format!(" ({w})")).unwrap_or_default();
+                refused.push(format!("[Object.{}] Odf={}: not in the content database{why}", o.name, o.odf));
+            }
+        }
+        refused.extend(super::validate::check_scene(&self.cfg, scene));
+        if !refused.is_empty() {
+            return Err(refused.join("\n"));
+        }
+        self.grant_resources(scene);
         let mut attacks = Vec::new();
         for o in &scene.objects {
             let key = self.cfg.key_of(&o.odf).ok_or_else(|| {
@@ -359,6 +377,30 @@ impl Bench {
         }
         self.views[0] = self.sim.view();
         Ok(())
+    }
+
+    /// `Resources=`: bench edits on tick 0 that give every seated team its
+    /// stock. `none` and `map` add nothing, so a scene that says so keeps its
+    /// digests.
+    fn grant_resources(&mut self, scene: &SceneFile) {
+        let per_slot = match scene.resources() {
+            Resources::Grant => [GRANT; 4],
+            Resources::Amounts(a) => a,
+            Resources::Map | Resources::None => return,
+        };
+        if scene.scene.start.is_some() {
+            self.log.push("! resources on a snapshot or replay start change its digests".into());
+        }
+        let teams: BTreeSet<i32> = scene.objects.iter().map(|o| o.team).filter(|&t| t > 0).collect();
+        for team in teams {
+            let owner = owner_of(team);
+            for (slot, amount) in per_slot.into_iter().enumerate() {
+                self.edit(
+                    Edit::Cargo(owner, slot as u8, Fixed::from_int(i32::try_from(amount).unwrap_or(i32::MAX))),
+                    format!("resources team {team} slot {slot} {amount}"),
+                );
+            }
+        }
     }
 
     // ---- time -----------------------------------------------------------

@@ -80,6 +80,69 @@ pub struct SceneSection {
     /// STA64: `Allies=1,2`: these players share the first one's team (each
     /// `Team=N` is otherwise a team of its own).
     pub allies: Vec<u8>,
+    /// STA64: `Resources=grant|map|none|<d,l,m,b>`: what each seated team starts
+    /// with. `None`: the key was absent ([`SceneFile::resources`] gives the default).
+    pub resources: Option<Resources>,
+    /// STA64: `AllowMissing=`: references that may stay unresolved for every
+    /// object of the scene (an object's own key adds to it).
+    pub allow_missing: AllowMissing,
+}
+
+/// `Resources=`: the stock every seated team of the scene starts with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Resources {
+    /// Enough of every resource to build anything.
+    Grant,
+    /// What the map and rules give: the bench adds nothing.
+    Map,
+    /// Nothing is added: a bare scene starts with zero.
+    None,
+    /// `<d,l,m,b>`: this much of each of the four resource slots.
+    Amounts([u32; 4]),
+}
+
+/// `AllowMissing=`: kinds of unresolved reference a scene object may keep
+/// (for tests *of* broken content). Without it the scene is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AllowMissing {
+    /// A weapon the unit names that is not a defined weapon.
+    pub weapons: bool,
+    /// An ordnance (`ordName`) a weapon names that has no ODF.
+    pub ordnance: bool,
+    /// A texture the unit's model names that the install lacks.
+    pub textures: bool,
+    /// The unit's model file itself.
+    pub models: bool,
+}
+
+impl AllowMissing {
+    pub const ALL: AllowMissing = AllowMissing { weapons: true, ordnance: true, textures: true, models: true };
+
+    /// `weapons,textures`, `all` or `none`, in any order.
+    pub fn parse(v: &str) -> Result<Self, String> {
+        let mut a = Self::default();
+        for t in v.split(',').map(|t| t.trim().to_ascii_lowercase()).filter(|t| !t.is_empty()) {
+            match t.as_str() {
+                "weapons" => a.weapons = true,
+                "ordnance" => a.ordnance = true,
+                "textures" => a.textures = true,
+                "models" => a.models = true,
+                "all" => a = Self::ALL,
+                "none" => {}
+                _ => return Err(format!("expected weapons, ordnance, textures, models, all or none, not `{t}`")),
+            }
+        }
+        Ok(a)
+    }
+
+    pub fn union(self, o: Self) -> Self {
+        Self {
+            weapons: self.weapons || o.weapons,
+            ordnance: self.ordnance || o.ordnance,
+            textures: self.textures || o.textures,
+            models: self.models || o.models,
+        }
+    }
 }
 
 impl Default for SceneSection {
@@ -101,6 +164,8 @@ impl Default for SceneSection {
             profile: None,
             start: None,
             allies: Vec::new(),
+            resources: None,
+            allow_missing: AllowMissing::default(),
         }
     }
 }
@@ -216,6 +281,8 @@ pub struct SceneObject {
     pub population: Option<Population>,
     /// `Colonist`, default 1: the team that holds a planet with `Population=`.
     pub colonist: i32,
+    /// `AllowMissing`: unresolved references this object may keep.
+    pub allow_missing: AllowMissing,
     /// The line of the section header.
     pub line: usize,
 }
@@ -281,6 +348,13 @@ impl SceneFile {
             } else {
                 MapObjects::Strip
             })
+    }
+
+    /// `Resources`, with the default applied: `grant`, except on a `Start=`
+    /// (a snapshot or replay keeps the stock it was saved with, and a grant
+    /// would move its digests).
+    pub fn resources(&self) -> Resources {
+        self.scene.resources.unwrap_or(if self.scene.start.is_some() { Resources::None } else { Resources::Grant })
     }
 
     pub fn object(&self, name: &str) -> Option<&SceneObject> {
@@ -558,6 +632,21 @@ fn scene_section(e: &mut Entries, w: &mut Vec<ParseWarning>) -> Result<SceneSect
                 .collect::<Result<Vec<u8>, String>>()
         })?
         .unwrap_or_default();
+    s.resources = e.get("Resources", w, |v| match v.to_ascii_lowercase().as_str() {
+        "grant" => Ok(Resources::Grant),
+        "map" => Ok(Resources::Map),
+        "none" => Ok(Resources::None),
+        list => {
+            let n = list
+                .split(',')
+                .map(|t| t.trim().parse::<u32>().map_err(|e| e.to_string()))
+                .collect::<Result<Vec<u32>, String>>()?;
+            <[u32; 4]>::try_from(n)
+                .map(Resources::Amounts)
+                .map_err(|_| "expected grant, map, none or four amounts d,l,m,b".into())
+        }
+    })?;
+    s.allow_missing = e.get("AllowMissing", w, AllowMissing::parse)?.unwrap_or_default();
     s.start = e.get("Start", w, |v| match v.split_once(':') {
         Some((kind, file)) if !file.is_empty() && kind.eq_ignore_ascii_case("snapshot") => {
             Ok(Start::Snapshot(file.to_owned()))
@@ -643,6 +732,7 @@ fn object_section(
         transport: e.string("Transport", w),
         population: e.get("Population", w, population)?,
         colonist: team(e, w, "Colonist", 1)?,
+        allow_missing: e.get("AllowMissing", w, AllowMissing::parse)?.unwrap_or_default(),
         line,
     })
 }
@@ -669,6 +759,27 @@ mod tests {
         assert_eq!(f.scene, SceneSection::default());
         assert_eq!(f.marks, MarksSection::default());
         assert!(f.scene.enable);
+    }
+
+    #[test]
+    fn resources_and_allow_missing_keys() {
+        let f = parse("[Object.a]\nOdf=x\n");
+        assert_eq!(f.resources(), Resources::Grant);
+        let f = parse("[Scene]\nResources=None\n");
+        assert_eq!(f.resources(), Resources::None);
+        assert_eq!(parse("[Scene]\nResources=map\n").resources(), Resources::Map);
+        assert_eq!(parse("[Scene]\nResources=1, 2,3,4\n").resources(), Resources::Amounts([1, 2, 3, 4]));
+        // A snapshot or replay start keeps its own stock unless the file says otherwise.
+        assert_eq!(parse("[Scene]\nStart=snapshot:a.snap\n").resources(), Resources::None);
+        assert_eq!(parse("[Scene]\nStart=snapshot:a.snap\nResources=grant\n").resources(), Resources::Grant);
+        assert!(SceneFile::parse("[Scene]\nResources=lots\n").is_err());
+        assert!(SceneFile::parse("[Scene]\nResources=1,2,3\n").is_err());
+        let f = parse("[Scene]\nAllowMissing=weapons, Textures\n[Object.a]\nOdf=x\nAllowMissing=all\n[Object.b]\nOdf=y\n");
+        let w = AllowMissing { weapons: true, textures: true, ..Default::default() };
+        assert_eq!(f.scene.allow_missing, w);
+        assert_eq!(f.objects[0].allow_missing, AllowMissing::ALL);
+        assert_eq!(f.objects[1].allow_missing, AllowMissing::default());
+        assert!(SceneFile::parse("[Scene]\nAllowMissing=sprockets\n").is_err());
     }
 
     #[test]

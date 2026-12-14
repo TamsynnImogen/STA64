@@ -478,7 +478,7 @@ fn build_scene_sim(map: MapDef, content: Arc<ContentDb>, races: &sta_content::Ra
         .collect();
     let setup = GameSetup { seed: launch.scene.scene.seed.unwrap_or(1), map: Arc::new(map), content: content.clone(), players, options: GameOptions::default() };
     let (sim, warnings) = Sim::from_setup_with_warnings(&setup);
-    let run_cfg = Arc::new(sta_bench::run::RunConfig { content: content.clone(), aliases: Default::default(), maps: Default::default(), scene_dir: Default::default(), scenario_dir: Default::default(), data_dir: Default::default() });
+    let run_cfg = Arc::new(sta_bench::run::RunConfig { content: content.clone(), aliases: Default::default(), maps: Default::default(), scene_dir: Default::default(), scenario_dir: Default::default(), data_dir: Default::default(), content_warnings: Vec::new(), model_check: None });
     let mut bench = sta_bench::run::Bench::from_sim(run_cfg, &launch.scene, sim)?;
     // Flushes the immortal/engines/weapons edits and the `Attack=` orders the scene's
     // objects queued (tick 0 -> 1); the match then runs at the wall clock as usual.

@@ -19,6 +19,7 @@ mod nav;
 pub mod marks;
 mod report;
 pub mod shots;
+pub mod validate;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -68,6 +69,12 @@ pub struct RunConfig {
     /// Where `Start=snapshot:` and `Start=replay:` files live, and where
     /// `Save snapshot as` writes. Relative file names resolve here.
     pub data_dir: PathBuf,
+    /// What the content loader warned about, kept so a scene can refuse the
+    /// objects it concerns ([`validate`]). Empty for built-in content.
+    pub content_warnings: Vec<sta_content::Warning>,
+    /// The model and textures a unit's model needs that the mounted install
+    /// lacks. `None` (built-in content): not checked.
+    pub model_check: Option<validate::ModelCheck>,
 }
 
 impl RunConfig {
@@ -100,6 +107,8 @@ impl RunConfig {
             scene_dir: bench.join("scenes"),
             scenario_dir: bench.join("scenarios"),
             data_dir: fresh_data_dir(),
+            content_warnings: Vec::new(),
+            model_check: None,
         }
     }
 
@@ -549,6 +558,8 @@ fn run_step(
                 maps: cfg.maps.clone(),
                 scene_dir: cfg.scene_dir.clone(),
                 scenario_dir: cfg.scenario_dir.clone(),
+                content_warnings: cfg.content_warnings.clone(),
+                model_check: cfg.model_check.clone(),
             });
             let other = match run_file(
                 &nested,
@@ -672,6 +683,8 @@ pub(crate) fn with_profile(cfg: &Arc<RunConfig>, profile: sta_content::Profile) 
         scene_dir: cfg.scene_dir.clone(),
         scenario_dir: cfg.scenario_dir.clone(),
         data_dir: cfg.data_dir.clone(),
+        content_warnings: cfg.content_warnings.clone(),
+        model_check: cfg.model_check.clone(),
     })
 }
 
