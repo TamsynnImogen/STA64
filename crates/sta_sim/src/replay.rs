@@ -148,7 +148,14 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// facing blend of `cfgFACING_WEIGHT`, and carries it to the hit: the random sequence and the
 /// damaged systems of every Armada II family battle differ, so format 43 is refused, not
 /// replayed into a desync.
-pub const FORMAT_VERSION: u16 = 44;
+/// Format 45 (#883) runs the Fleet Operations special-weapon effect keys per game: a Uni drain
+/// spreads its rate over its time and each hit drains on its own, a Uni boarding hit sends one
+/// party that acts when its time runs out, an extra-weapon re-hit keeps the longer time, Roots
+/// applies every effect once at `affectedSystems = 99`, `oneTimeMode` resource weapons grant
+/// once, `requiredCrew` checks the 3.x crew pool, and `ignoreShotDelayEffects`, `autoExpireTime`
+/// and resource weapons take effect only where the original reads them: a match's outcome
+/// differs, so earlier formats are refused, not replayed into a desync.
+pub const FORMAT_VERSION: u16 = 45;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both

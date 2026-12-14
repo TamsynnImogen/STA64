@@ -3,7 +3,10 @@ key = "autoExpireTime"
 [manual]
 engine = "FO"
 kind = "float"
-purpose = "Seconds after which the craft vanishes; 0 disables"
+purpose = "Seconds after which the craft expires; 0 disables, a negative value expires it on the first tick"
 
 [support]
-status = "yes"
+status = "partial"
+note = "An expired craft pays no destroyed cost. STA64 expires hidden helpers by it; other craft classes not yet."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

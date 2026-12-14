@@ -3,7 +3,10 @@ key = "oneTimeMode"
 [manual]
 engine = "FO?"
 kind = "bool"
-purpose = "One-shot mode flag"
+purpose = "Resource weapon grants its amounts once as a lump instead of per second"
 
 [support]
-status = "yes"
+status = "partial"
+note = "An always-active weapon grants once in its life, at its first tick; a grant the pool cannot afford is lost. A toggled weapon grants the lump on every tick while its energy lasts in the original: not implemented."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

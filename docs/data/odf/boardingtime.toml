@@ -3,7 +3,10 @@ key = "boardingTime"
 [manual]
 engine = "FO"
 kind = "float;multirow"
-purpose = "Seconds over which the target is boarded"
+purpose = "Seconds until the boarding party acts on the target"
 
 [support]
 status = "yes"
+note = "The party acts once, when the time runs out (inferred from the engine's timer class, not traced further)."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

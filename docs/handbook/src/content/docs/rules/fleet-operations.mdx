@@ -8,6 +8,11 @@ sources:
   - crates/sta_content/src/odf.rs
   - crates/sta_content/src/db.rs
   - crates/sta_sim/src/fleet_ops4.rs
+  - crates/sta_sim/src/specials/fleet_ops4.rs
+  - crates/sta_sim/src/economy/passive.rs
+  - crates/sta_sim/src/replacement.rs
+  - crates/sta_content/src/weapon.rs
+  - crates/sta_content/src/lifecycle.rs
   - crates/sta_sim/src/repair/service.rs
   - crates/sta_sim/src/repair/yard.rs
   - crates/sta_sim/src/ship_upgrades.rs
@@ -44,6 +49,11 @@ apply in all three Fleet Operations profiles and in none of the classic ones
 | Cease-fire | weapon ODF: `overrideCeaseFire` | weapons hold fire during a cease-fire unless `overrideCeaseFire = 1`. All three |
 | Research pods dying with their station | unit ODF: `destroyMeWithResearchStation` | all three |
 | Shield impact model | unit ODF: `ShieldHit`, `ShieldHitCritical` | a hit uses the craft's own model, the critical one when its shields are low. All three; the default model when a craft names none differs per build |
+| Uni ordnance hit effects | `unitorpedo` / `unibeam` ordnance: `affectedSystems`, `disable…Percent` / `…Time`, `drain…Percent` / `…Time` / `…Rate`, `extraWeapon…`, `boarding…` | each of `affectedSystems` rolls picks one effect by the summed chances (not clamped) and adds its time. A `drain…Rate` is the total over the drain's time, not per second; each hit runs its own drain. A negative special-energy rate recharges past the maximum while energy is above zero. Boarding sends one party of `boardingRate` crew (a whole number) that acts once, when `boardingTime` runs out (inferred from the engine, not yet confirmed in a game). All three; Roots alone applies every effect with a non-zero chance once when `affectedSystems = 99`. A re-hit of the extra weapon keeps the longer time with `extraWeaponTimerReset = 1` (4.0, Roots; 3.x always) |
+| Resource weapons | `classLabel = "resourceweapon"`: `add…`, `alwaysActivePlayer`, `alwaysActiveAI`, `oneTimeMode` | an always-active weapon adds its amounts per second, all or nothing; with `oneTimeMode` it adds them once, at its first tick. All three; Armada I and II have no such class |
+| Replacement crew requirement | replacement weapon: `requiredCrew` | 3.x: the team's crew pool must hold that many; none is spent. 4.0 ignores it. Roots uses it differently (not yet in STA64) |
+| Reload without effects | weapon ODF: `ignoreShotDelayEffects` | the reload skips the random spread, the team modifier and the hyper factor, and keeps the crew factor. 4.0 and Roots only |
+| Craft expiry | unit ODF: `autoExpireTime` | the craft expires after that many seconds; a negative value expires it on the first tick. All three; Armada I and II do not read it |
 
 An example race file for the 3.x build that lets its players give everything
 but crew:
@@ -58,4 +68,18 @@ The same race under 4.0 or Roots would only need `allowGiveCrew = 0`.
 Not yet per build: the gift ratios (`giveToOtherRace…Ratio`) are not read in
 any profile; an AI-owned ally yard whose class names an `alliedRepairUpgrade`
 admits allies without the upgrade in the original, which STA64 does not do yet;
-the shield-impact tint and size are not yet set per build.
+the shield-impact tint and size are not yet set per build; button (toggled)
+resource weapons, their special-energy cost, `alwaysDeductValues`,
+`forceAudioVisual` and the 3.x `showOnlyIfHasTech` are not read yet.
+
+A drain written for STA64 and the originals alike, with invented names:
+
+```ini title="odf/myion.odf"
+classLabel = "unitorpedo"
+affectedSystems = 1
+drainSpecialEnergyPercent = 1
+drainSpecialEnergyTime = 2
+drainSpecialEnergyRate = 40
+```
+
+This hit takes 40 special energy in total, 20 per second for 2 seconds.

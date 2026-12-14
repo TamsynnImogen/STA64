@@ -3,10 +3,10 @@ key = "extraWeaponTimerReset"
 [manual]
 engine = "FO4"
 kind = "bool"
-purpose = "Re-casting resets existing extra-weapon expiry timers instead of adding time"
+purpose = "On a re-hit, 1 keeps the longer of the remaining and the new time; 0 adds the new time"
 
 [support]
 status = "yes"
-note = "Read by the Evolution and Roots hooks; the 3.x hook has no such key and keeps the default."
+note = "Read by the Evolution and Roots hooks. The 3.x hook has no such key: a re-hit always keeps the longer time."
 ignored = ["A1", "A2", "FO3"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

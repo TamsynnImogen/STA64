@@ -10,11 +10,22 @@ use crate::{Sim, SimEvent, command::{Subsystem, Target}, relations::Diplomacy, v
 const DISABLE: [Subsystem; 5] = [Subsystem::Weapons, Subsystem::Engines, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors];
 const DRAIN: [u32; 4] = [7, 8, 9, 10];
 
+/// Roots only: an `affectedSystems` of this value applies every effect whose percent is not
+/// zero once, with its time, instead of rolling that many times; the Evolution and 3.x hooks
+/// roll (read from the hooks, static).
+const ROOTS_EVERY_EFFECT: u16 = 99;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Status {
-    Drain(u8),
+    /// One hit's drain of system `DRAIN[index]`: the engine's timed drain takes `drain*Rate` as
+    /// the total over the effect's time and drains `per_second` = rate / time (read from the
+    /// executable, static). Each hit runs its own drain, so overlapping drains add up.
+    Drain { index: u8, per_second: Fixed },
     ExtraWeapon(ContentKey),
-    Boarding(PlayerId),
+    /// One boarding party of `size` crew for `team`: it acts once, when the effect's time runs
+    /// out (the hooks build the engine's boarding party, a timed effect; acting at expiry is
+    /// inferred from its timer base class, not traced further).
+    Boarding { team: PlayerId, size: Fixed },
     Spy(PlayerId),
     Repair,
     CloakControl,
@@ -23,9 +34,14 @@ pub(super) enum Status {
     Reveal,
     ExtraCooldown,
     Ramming(EntityId),
+    /// A `resourceweapon` with `oneTimeMode` on hardpoint `.0` that has made its one grant.
+    ResourceGranted(u8),
 }
 
 pub(super) fn valid(db: Option<&ContentDb>, weapon: ContentKey, status: Status) -> bool {
+    if let Status::ResourceGranted(_) = status {
+        return db.and_then(|db| db.weapon(weapon)).and_then(|w| w.resource.as_ref()).is_some_and(|r| r.one_time);
+    }
     let Some(db) = db.filter(|db| db.profile().has_fo_hook()) else { return false };
     let Some(w) = db.weapon(weapon) else { return false };
     if let Status::Spy(owner) = status {
@@ -46,10 +62,11 @@ pub(super) fn valid(db: Option<&ContentDb>, weapon: ContentKey, status: Status) 
     if matches!(status, Status::Ramming(_)) { return w.a2_special.is_some_and(|rule| rule.effect.is_ram()); }
     let Some(rule) = w.uni_ordnance.as_deref() else { return false };
     match status {
-        Status::Drain(index) => rule.drain_rates.get(usize::from(index)).is_some_and(|&rate| rate > Fixed::ZERO),
+        Status::Drain { index, per_second } => per_second != Fixed::ZERO
+            && rule.drain_rates.get(usize::from(index)).is_some_and(|&rate| rate != Fixed::ZERO),
         Status::ExtraWeapon(key) => rule.extra_weapon.as_deref().and_then(|name| db.key(name)) == Some(key)
             && db.weapon(key).is_some(),
-        Status::Boarding(owner) => owner.is_player() && rule.boarding_rate > Fixed::ZERO,
+        Status::Boarding { team, size } => team.is_player() && size > Fixed::ZERO && rule.boarding_rate > Fixed::ZERO,
         _ => false,
     }
 }
@@ -85,6 +102,17 @@ impl super::Specials {
 
     pub(crate) fn cancel_fleet_ram(&mut self, target: EntityId) {
         self.a2.effects.retain(|e| e.target != target || !matches!(e.status, A2Status::Fleet(Status::Ramming(_))));
+    }
+
+    /// Whether the `oneTimeMode` resource weapon on `unit`'s hardpoint `slot` has made its grant.
+    pub(crate) fn resource_granted(&self, unit: EntityId, weapon: ContentKey, slot: u8) -> bool {
+        self.a2.effects.iter().any(|e| e.target == unit && e.weapon == weapon
+            && e.status == A2Status::Fleet(Status::ResourceGranted(slot)))
+    }
+
+    pub(crate) fn mark_resource_granted(&mut self, unit: EntityId, weapon: ContentKey, slot: u8) {
+        self.a2.record_effect(Effect { target: unit, source: unit, weapon, until: Tick::MAX,
+            status: A2Status::Fleet(Status::ResourceGranted(slot)) });
     }
 
     pub(crate) fn has_fleet_ram(&self) -> bool {
@@ -285,28 +313,36 @@ impl Sim {
             _ => None,
         }).collect();
         for (source, target, weapon) in hits {
-            let Some(ship) = self.units.get(target).filter(|u| {
+            let Some(ship_def) = self.units.get(target).filter(|u| {
                 matches!(u.kind, EntityKind::Craft | EntityKind::Station) && u.hull[0] > Fixed::ZERO
                     && !u.flags.contains(UnitFlags::DYING) && !self.specials.phased(db, u)
                     && !self.specials.stasis(target, self.clock) && !self.specials.a2_invulnerable(target, self.clock)
-            }) else { continue };
-            let Some(name) = db.name(ship.def) else { continue };
+            }).map(|u| u.def) else { continue };
+            let Some(name) = db.name(ship_def) else { continue };
             let w = db.weapon(weapon).expect("filtered ordnance hit");
             if w.fleet_cloak_reveal > 0 {
                 self.specials.a2.record_effect(Effect { source, target, weapon, status: A2Status::Fleet(Status::Reveal),
                     until: self.clock.saturating_add(w.fleet_cloak_reveal) });
             }
             let Some(rule) = w.uni_ordnance.as_deref() else { continue };
-            let chances = rule.effects.each_ref().map(|(chance, _)| for_target(chance, name).max(Fixed::ZERO));
+            let chances = rule.effects.each_ref().map(|(chance, _)| for_target(chance, name));
             let mut counts = [0u16; 11];
-            for _ in 0..rule.rolls {
-                let roll = Fixed::from_bits((self.rng.next_u64() >> 32) as i64);
-                let mut chance = Fixed::ZERO;
-                for (index, &weight) in chances.iter().enumerate().filter(|(_, weight)| **weight > Fixed::ZERO) {
-                    chance = chance + weight.min(Fixed::ONE);
-                    if roll <= chance {
-                        counts[index] += 1;
-                        break;
+            if rule.rolls == ROOTS_EVERY_EFFECT && db.profile() == sta_content::Profile::Fo4 {
+                for (count, chance) in counts.iter_mut().zip(chances) {
+                    *count = u16::from(chance != Fixed::ZERO);
+                }
+            } else {
+                for _ in 0..rule.rolls {
+                    let roll = Fixed::from_bits((self.rng.next_u64() >> 32) as i64);
+                    // Percents are summed as authored, not clamped to one; an effect at or
+                    // below zero is skipped (read from the hooks, static).
+                    let mut chance = Fixed::ZERO;
+                    for (index, &weight) in chances.iter().enumerate().filter(|(_, weight)| **weight > Fixed::ZERO) {
+                        chance = chance + weight;
+                        if roll <= chance {
+                            counts[index] += 1;
+                            break;
+                        }
                     }
                 }
             }
@@ -317,14 +353,26 @@ impl Sim {
                 let until = self.clock.saturating_add(ticks);
                 let status = match index {
                     0..=4 => A2Status::Disable(DISABLE[index]),
-                    5..=8 if rule.drain_rates[index - 5] > Fixed::ZERO => A2Status::Fleet(Status::Drain((index - 5) as u8)),
+                    5..=8 => {
+                        let rate = rule.drain_rates[index - 5];
+                        if rate == Fixed::ZERO { continue; }
+                        // Pushed, not merged: each hit's drain runs on its own. A live effect
+                        // is stepped from the tick after the hit, so it ends a tick later to run
+                        // for its whole time.
+                        let per_second = rate / Fixed::from_f64(seconds);
+                        self.specials.a2.effects.push(Effect { source, target, weapon, until: until.saturating_add(1),
+                            status: A2Status::Fleet(Status::Drain { index: (index - 5) as u8, per_second }) });
+                        continue;
+                    }
                     9 => {
                         let Some(key) = rule.extra_weapon.as_deref().and_then(|name| db.key(name)) else { continue };
-                        if db.weapon(key).is_none() || db.unit(ship.def).is_none_or(|def| def.hardpoints.is_empty()) { continue; }
+                        if db.weapon(key).is_none() || db.unit(ship_def).is_none_or(|def| def.hardpoints.is_empty()) { continue; }
                         let status = A2Status::Fleet(Status::ExtraWeapon(key));
-                        let full = db.unit(ship.def).is_some_and(|def| self.specials.assimilated(target).count() >= super::stock::extra_weapon_cap(def));
+                        let full = db.unit(ship_def).is_some_and(|def| self.specials.assimilated(target).count() >= super::stock::extra_weapon_cap(def));
                         if let Some(prior) = self.specials.a2.effects.iter_mut().find(|e| e.target == target && e.status == status) {
-                            prior.until = if rule.extra_timer_reset { until } else { prior.until.saturating_add(ticks) };
+                            // Reset keeps the longer of the remaining and the new time; otherwise the
+                            // new time is added (read from the hooks, static).
+                            prior.until = if rule.extra_timer_reset { prior.until.max(until) } else { prior.until.saturating_add(ticks) };
                             prior.source = source;
                             prior.weapon = weapon;
                             continue;
@@ -334,8 +382,21 @@ impl Sim {
                         status
                     }
                     10 if rule.boarding_rate > Fixed::ZERO => {
-                        let Some(owner) = self.units.get(source).map(|u| u.owner).filter(|p| p.is_player()) else { continue };
-                        A2Status::Fleet(Status::Boarding(owner))
+                        let Some(attacker) = self.units.get(source).filter(|u| u.owner.is_player()) else { continue };
+                        let (team, craft, crew) = (attacker.owner, attacker.kind == EntityKind::Craft,
+                            attacker.crew.map_or(Fixed::ZERO, |c| c[0]).max(Fixed::ZERO));
+                        let mut size = rule.boarding_rate;
+                        // With `boardingCrewSubtract` an attacking ship sends crew it actually
+                        // has: the party is the crew removed from it (read from the hooks, static).
+                        if rule.boarding_subtract && craft {
+                            size = size.min(crew);
+                            self.a2_lose_crew(source, size);
+                        }
+                        if size <= Fixed::ZERO { continue; }
+                        // Pushed, not merged: parallel parties board separately.
+                        self.specials.a2.effects.push(Effect { source, target, weapon, until,
+                            status: A2Status::Fleet(Status::Boarding { team, size }) });
+                        continue;
                     }
                     _ => continue,
                 };
@@ -348,31 +409,23 @@ impl Sim {
         if let Status::Ramming(target) = status {
             return self.step_ram(db, effect, target);
         }
-        let rule = db.weapon(effect.weapon)?.uni_ordnance.as_deref()?;
-        let per_second = Fixed::from_int(TICK_HZ as i32);
         match status {
-            Status::Drain(index) => {
-                let index = usize::from(index);
-                self.apply_drain(effect, DRAIN[index], rule.drain_rates[index] / per_second)
-            }
-            Status::Boarding(owner) => {
-                let source = self.units.get(effect.source)?;
-                let race = self.unit_race(effect.source).unwrap_or_default().to_owned();
-                let strength = crate::combat::boarding::race_strength(db, &race)
-                    * db.unit(source.def).map_or(Fixed::ONE, |def| def.transport.boarding_party_strength);
-                let mut size = rule.boarding_rate / per_second;
-                if rule.boarding_subtract {
-                    size = size.min(source.crew.map_or(Fixed::ZERO, |c| c[0]));
-                    self.a2_lose_crew(effect.source, size);
-                }
-                if size > Fixed::ZERO {
-                    self.resolve_party(db, crate::combat::boarding::Party { arrive: self.clock, seq: 0, target: effect.target,
-                        size, strength, race, team: owner, source: effect.source });
-                }
-                None
+            Status::Drain { index, per_second } => {
+                self.apply_drain(effect, DRAIN[usize::from(index)], per_second / Fixed::from_int(TICK_HZ as i32))
             }
             _ => None,
         }
+    }
+
+    /// A Uni ordnance boarding party whose time ran out boards its target once.
+    pub(super) fn fleet_party_boards(&mut self, db: &ContentDb, effect: Effect, team: PlayerId, size: Fixed) {
+        // The attacking craft's race, else its team's (read from the hooks, static).
+        let race = self.unit_race(effect.source).or_else(|| self.seat_race(team)).unwrap_or_default().to_owned();
+        let strength = crate::combat::boarding::race_strength(db, &race)
+            * self.units.get(effect.source).and_then(|source| db.unit(source.def))
+                .map_or(Fixed::ONE, |def| def.transport.boarding_party_strength);
+        self.resolve_party(db, crate::combat::boarding::Party { arrive: self.clock, seq: 0, target: effect.target,
+            size, strength, race, team, source: effect.source });
     }
 
     fn step_ram(&mut self, db: &ContentDb, effect: Effect, target: EntityId) -> Option<PlayerId> {
@@ -411,34 +464,212 @@ mod tests {
     use std::sync::Arc;
     use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 
-    #[test]
-    fn uni_hit_rolls_extend_the_disable_and_survive_a_save() {
-        let profile = Profile::FleetOps4;
+    const HZ: Tick = TICK_HZ as Tick;
+
+    fn table(base: f64) -> Lookup {
+        Lookup { base: Fixed::from_f64(base), ..Default::default() }
+    }
+
+    /// A rule with `(effect index, percent, seconds)` rows, every other effect off.
+    fn rule(rolls: u16, rows: &[(usize, f64, f64)]) -> UniOrdnanceDef {
+        UniOrdnanceDef { damage_mode: 1, rolls,
+            effects: std::array::from_fn(|i| rows.iter().find(|row| row.0 == i)
+                .map_or_else(Default::default, |&(_, percent, seconds)| (table(percent), table(seconds)))),
+            drain_rates: [Fixed::ZERO; 4], extra_weapon: None,
+            extra_timer_reset: true, boarding_rate: Fixed::ZERO, boarding_subtract: false }
+    }
+
+    /// Player 0's ship (the attacker) and player 1's (the target), both of class `fixture_scout`
+    /// with 100 special energy (no recharge) and 100 crew, and the ray's key.
+    fn uni_sim(profile: Profile, uni: UniOrdnanceDef) -> (Sim, Arc<ContentDb>, EntityId, EntityId, ContentKey) {
         let mut weapon = WeaponDef::new("fixture_ray", "unibeam", WeaponKind::Beam);
-        weapon.uni_ordnance = Some(Box::new(UniOrdnanceDef { damage_mode: 1, rolls: 2,
-            effects: std::array::from_fn(|i| if i == 1 {
-                (Lookup { base: Fixed::ONE, ..Default::default() }, Lookup { base: Fixed::from_int(2), ..Default::default() })
-            } else { Default::default() }), drain_rates: [Fixed::ZERO; 4], extra_weapon: None,
-            extra_timer_reset: true, boarding_rate: Fixed::ZERO, boarding_subtract: false }));
+        weapon.uni_ordnance = Some(Box::new(uni));
+        let mut extra = WeaponDef::new("fixture_extra", "phaser", WeaponKind::Beam);
+        extra.damage = Fixed::ONE;
         let mut ship = UnitDef::new("fixture_scout", "craft");
         ship.hull = Fixed::from_int(100);
+        ship.crew = Fixed::from_int(100);
+        ship.special_energy_max = Fixed::from_int(100);
+        ship.stats.max_extra_weapons = Some(1);
         ship.hardpoints.push(Hardpoint { weapon: DefRef::new("fixture_ray"), node: String::new(), arc: None });
-        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).weapon(weapon).unit(ship).build().unwrap());
+        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+            .weapon(weapon).weapon(extra).unit(ship).build().unwrap());
         let seat = |n| PlayerSetup { id: PlayerId(n), team: TeamId(n), race: "fixture".into(), control: Control::Human };
         let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: Arc::clone(&db),
             players: vec![seat(0), seat(1)], options: GameOptions::default() });
         let key = db.key("fixture_scout").unwrap();
         let source = sim.spawn_def(key, PlayerId(0), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
         let target = sim.spawn_def(key, PlayerId(1), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let def = db.unit(key).unwrap();
+        sim.specials.ensure_pool(source, def);
+        sim.specials.ensure_pool(target, def);
+        let ray = db.key("fixture_ray").unwrap();
+        (sim, db, source, target, ray)
+    }
+
+    fn hit(sim: &mut Sim, db: &ContentDb, source: EntityId, target: EntityId, weapon: ContentKey) {
         let from = sim.events.len();
-        sim.events.push(SimEvent::Hit { target, by: source, weapon: db.key("fixture_ray").unwrap(), at: Vec3::ZERO,
-            facing: 0, shield: Fixed::ZERO, hull: Fixed::ZERO });
-        sim.apply_uni_ordnance(&db, from);
-        let end = 4 * Tick::from(TICK_HZ);
+        sim.events.push(SimEvent::Hit { target, by: source, weapon, at: Vec3::ZERO, facing: 0, shield: Fixed::ZERO, hull: Fixed::ZERO });
+        sim.apply_uni_ordnance(db, from);
+    }
+
+    /// Steps the special effects alone, `ticks` times.
+    fn run(sim: &mut Sim, db: &ContentDb, ticks: Tick) {
+        for _ in 0..ticks {
+            sim.clock += 1;
+            sim.tick += 1;
+            sim.step_a2_specials(db);
+        }
+    }
+
+    fn statuses(sim: &Sim, target: EntityId) -> Vec<Status> {
+        sim.specials.a2.effects.iter().filter(|e| e.target == target)
+            .filter_map(|e| match e.status { A2Status::Fleet(status) => Some(status), _ => None }).collect()
+    }
+
+    fn energy(sim: &Sim, id: EntityId) -> Fixed {
+        sim.specials.energy_of(id).unwrap()
+    }
+
+    fn near(a: Fixed, b: Fixed) -> bool {
+        (a - b).abs() <= Fixed::from_f64(0.01)
+    }
+
+    #[test]
+    fn uni_hit_rolls_extend_the_disable_and_survive_a_save() {
+        let (mut sim, db, source, target, ray) = uni_sim(Profile::FleetOps4, rule(2, &[(1, 1.0, 2.0)]));
+        hit(&mut sim, &db, source, target, ray);
+        let end = 4 * HZ;
         assert!(sim.specials.a2_held(target, Subsystem::Engines, end - 1));
         assert!(!sim.specials.a2_held(target, Subsystem::Engines, end));
         let resumed = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
         assert_eq!(sim.digest(), resumed.digest());
         assert!(resumed.specials.a2_held(target, Subsystem::Engines, end - 1));
+    }
+
+    #[test]
+    fn a_drain_rate_is_the_total_over_the_effects_time() {
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let mut uni = rule(1, &[(7, 1.0, 2.0)]);
+            uni.drain_rates[2] = Fixed::from_int(40);
+            let (mut sim, db, source, target, ray) = uni_sim(profile, uni);
+            hit(&mut sim, &db, source, target, ray);
+            run(&mut sim, &db, 3 * HZ);
+            assert!(near(energy(&sim, target), Fixed::from_int(60)), "{profile:?}: 40 in total over 2 s, not 80: {:?}", energy(&sim, target));
+        }
+    }
+
+    #[test]
+    fn a_multi_second_hull_drain_takes_its_rate_once_in_total() {
+        let mut uni = rule(1, &[(8, 1.0, 5.0)]);
+        uni.drain_rates[3] = Fixed::from_int(10);
+        let (mut sim, db, source, target, ray) = uni_sim(Profile::FleetOps4, uni);
+        hit(&mut sim, &db, source, target, ray);
+        run(&mut sim, &db, 6 * HZ);
+        let hull = sim.units.get(target).unwrap().hull[0];
+        assert!(near(hull, Fixed::from_int(90)), "10 over 5 s, not 10 a second: {hull:?}");
+    }
+
+    #[test]
+    fn each_hit_runs_its_own_drain() {
+        let mut uni = rule(1, &[(7, 1.0, 2.0)]);
+        uni.drain_rates[2] = Fixed::from_int(40);
+        let (mut sim, db, source, target, ray) = uni_sim(Profile::Fo4, uni);
+        hit(&mut sim, &db, source, target, ray);
+        run(&mut sim, &db, HZ / 2);
+        hit(&mut sim, &db, source, target, ray);
+        assert_eq!(statuses(&sim, target).len(), 2, "two concurrent drains");
+        let before = energy(&sim, target);
+        run(&mut sim, &db, 1);
+        assert!(near(before - energy(&sim, target), Fixed::from_int(40) / Fixed::from_int(HZ as i32)), "twice 20 per second in the overlap");
+        run(&mut sim, &db, 3 * HZ);
+        assert!(near(energy(&sim, target), Fixed::from_int(20)), "both totals: {:?}", energy(&sim, target));
+        let resumed = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        assert_eq!(sim.digest(), resumed.digest());
+    }
+
+    #[test]
+    fn a_negative_special_energy_drain_recharges_only_while_energy_is_left() {
+        let mut uni = rule(1, &[(7, 1.0, 1.0)]);
+        uni.drain_rates[2] = Fixed::from_int(-30);
+        let (mut sim, db, source, target, ray) = uni_sim(Profile::FleetOps4, uni);
+        hit(&mut sim, &db, source, target, ray);
+        run(&mut sim, &db, 2 * HZ);
+        assert!(near(energy(&sim, target), Fixed::from_int(130)), "no cap at the maximum: {:?}", energy(&sim, target));
+        *sim.specials.energy_mut(target).unwrap() = Fixed::ZERO;
+        hit(&mut sim, &db, source, target, ray);
+        run(&mut sim, &db, 2 * HZ);
+        assert_eq!(energy(&sim, target), Fixed::ZERO, "nothing at zero");
+    }
+
+    #[test]
+    fn boarding_sends_one_party_that_acts_when_its_time_runs_out() {
+        let mut uni = rule(1, &[(10, 1.0, 0.1)]);
+        uni.boarding_rate = Fixed::from_int(50);
+        let (mut sim, db, source, target, ray) = uni_sim(Profile::FleetOps4, uni);
+        let crew = |sim: &Sim| sim.units.get(target).unwrap().crew.unwrap()[0];
+        hit(&mut sim, &db, source, target, ray);
+        hit(&mut sim, &db, source, target, ray);
+        assert_eq!(statuses(&sim, target), vec![Status::Boarding { team: PlayerId(0), size: Fixed::from_int(50) }; 2],
+            "two hits make two parties");
+        run(&mut sim, &db, 2);
+        assert_eq!(crew(&sim), Fixed::from_int(100), "nothing before the time runs out");
+        run(&mut sim, &db, 1);
+        let after = crew(&sim);
+        assert!(after < Fixed::from_int(100), "both parties act at expiry");
+        assert!(statuses(&sim, target).is_empty());
+        run(&mut sim, &db, HZ);
+        assert_eq!(crew(&sim), after, "and only once");
+        assert_eq!(sim.units.get(source).unwrap().crew.unwrap()[0], Fixed::from_int(100), "no subtract: the attacker keeps its crew");
+    }
+
+    #[test]
+    fn boarding_with_subtract_sends_crew_the_attacker_has() {
+        let mut uni = rule(1, &[(10, 1.0, 1.0)]);
+        uni.boarding_rate = Fixed::from_int(150);
+        uni.boarding_subtract = true;
+        let (mut sim, db, source, target, ray) = uni_sim(Profile::Fo4, uni);
+        hit(&mut sim, &db, source, target, ray);
+        assert_eq!(statuses(&sim, target), vec![Status::Boarding { team: PlayerId(0), size: Fixed::from_int(100) }]);
+        assert_eq!(sim.units.get(source).unwrap().crew.unwrap()[0], Fixed::ZERO);
+    }
+
+    #[test]
+    fn an_extra_weapon_re_hit_with_reset_keeps_the_longer_time() {
+        for (profile, reset, expected) in [(Profile::Fo3, true, 30), (Profile::FleetOps4, true, 30), (Profile::Fo4, false, 35)] {
+            let mut uni = rule(1, &[(9, 1.0, 30.0)]);
+            uni.extra_weapon = Some("fixture_extra".into());
+            uni.extra_timer_reset = reset;
+            let (mut sim, db, source, target, ray) = uni_sim(profile, uni.clone());
+            hit(&mut sim, &db, source, target, ray);
+            let mut short = uni;
+            short.effects[9].1 = table(5.0);
+            let mut weapon = db.weapon(ray).unwrap().clone();
+            weapon.uni_ordnance = Some(Box::new(short));
+            let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).weapon(weapon)
+                .weapon(db.weapon(db.key("fixture_extra").unwrap()).unwrap().clone())
+                .unit(db.unit(db.key("fixture_scout").unwrap()).unwrap().clone()).build().unwrap());
+            hit(&mut sim, &db, source, target, ray);
+            let until: Vec<_> = sim.specials.a2.effects.iter()
+                .filter(|e| matches!(e.status, A2Status::Fleet(Status::ExtraWeapon(_)))).map(|e| e.until).collect();
+            assert_eq!(until, vec![expected * HZ], "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn roots_applies_every_effect_once_at_ninety_nine() {
+        let rows = [(0, 0.2, 1.0), (1, 0.3, 1.0), (4, 0.5, 1.0)];
+        let (mut sim, db, source, target, ray) = uni_sim(Profile::Fo4, rule(ROOTS_EVERY_EFFECT, &rows));
+        hit(&mut sim, &db, source, target, ray);
+        for system in [Subsystem::Weapons, Subsystem::Engines, Subsystem::Sensors] {
+            assert!(sim.specials.a2_held(target, system, HZ - 1), "{system:?}");
+            assert!(!sim.specials.a2_held(target, system, HZ), "{system:?}: once, not summed");
+        }
+        assert!(!sim.specials.a2_held(target, Subsystem::Shields, 0));
+        // Evolution rolls 99 times: the times add up to 99 s across the three.
+        let (mut sim, db, source, target, ray) = uni_sim(Profile::FleetOps4, rule(ROOTS_EVERY_EFFECT, &rows));
+        hit(&mut sim, &db, source, target, ray);
+        let total: Tick = sim.specials.a2.effects.iter().filter(|e| e.target == target).map(|e| e.until).sum();
+        assert_eq!(total, 99 * HZ);
     }
 }

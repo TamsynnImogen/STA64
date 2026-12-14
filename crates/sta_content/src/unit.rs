@@ -268,7 +268,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         // (read from the executable, static); the sim runs it under Fo4 only.
         crate::lifecycle::life_timer_ticks(odf)
     } else {
-        crate::lifecycle::life_ticks(odf)
+        crate::lifecycle::life_ticks(odf, profile.has_fo_hook() || profile == crate::Profile::Native)
     };
     d.a1_scout = odf.bool("scout") == Some(true);
     d.confinement = crate::confinement::from_odf(odf, &file, warnings);
@@ -330,7 +330,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     if d.class.0 == "trading_station" {
         // Armada II's executable defaults: 15 units/s and ten percent profit.
         let transfer_rate = r.num("cargoTransferRate").unwrap_or(15.0).max(0.0);
-        let profit_share = r.num("percentTradeProfit").unwrap_or(10.0).clamp(0.0, 100.0) / 100.0;
+        // Armada I has no trading station and reads no `percentTradeProfit` (read from the
+        // executable, static): its default stays.
+        let profit = if profile == crate::Profile::Sta1Classic { None } else { r.num("percentTradeProfit") };
+        let profit_share = profit.unwrap_or(10.0).clamp(0.0, 100.0) / 100.0;
         let mut goods = Vec::new();
         for index in 1.. {
             let key_name = format!("cargoKey{index}");
@@ -902,6 +905,19 @@ mod tests {
     }
 
     #[test]
+    fn trade_profit_and_auto_expiry_follow_each_game() {
+        let station = odf("classLabel = \"trading_station\"\npercentTradeProfit = 40\nautoExpireTime = 5\n");
+        for profile in crate::Profile::ALL {
+            let d = unit_def_for_profile("p", &station, None, None, profile, false, &mut Vec::new());
+            let share = d.trade_station.unwrap().profit_share;
+            let a1 = profile == crate::Profile::Sta1Classic;
+            assert_eq!(share, Fixed::from_f64(if a1 { 0.1 } else { 0.4 }), "{profile:?}");
+            let fo = profile.has_fo_hook() || profile == crate::Profile::Native;
+            assert_eq!(d.life, fo.then(|| sta_core::seconds_to_ticks(5.0)), "{profile:?}");
+        }
+    }
+
+    #[test]
     fn armada_one_uses_ship_physics_keys_before_the_referenced_file() {
         let ship = odf("classLabel = \"craft\"
 physicsFile = \"physics.odf\"
@@ -936,7 +952,8 @@ maxRotationSpeed = 0.5
         let debris = odf("classLabel = \"latinum\"\nautoExpireTime = 1\nlifeTimer = 2\n");
         let read = |profile| unit_def_for_profile("debris", &debris, None, None, profile, false, &mut Vec::new()).life;
         assert_eq!(read(crate::Profile::Fo4), Some(60), "Roots counts lifeTimer down");
-        assert_eq!(read(crate::Profile::Sta2Classic), Some(30), "elsewhere the start-helper rule, autoExpireTime first");
+        assert_eq!(read(crate::Profile::FleetOps4), Some(30), "elsewhere the start-helper rule, autoExpireTime first");
+        assert_eq!(read(crate::Profile::Sta2Classic), Some(60), "stock Armada II reads no autoExpireTime");
     }
 
     #[test]

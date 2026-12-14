@@ -1916,6 +1916,9 @@ fn replace_text(r: &crate::lifecycle::ReplaceDef) -> String {
             .list("cost", options.cost.map(fixed_text))
             .fixed("crew_cost", options.crew_cost)
             .fixed("warp_speed", options.warp_speed);
+        if options.required_crew != 0 {
+            c.int("required_crew", options.required_crew);
+        }
     }
     group(&mut c)
 }

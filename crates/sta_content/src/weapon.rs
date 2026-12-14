@@ -145,6 +145,10 @@ fn damage_controls(r: &mut Reader) -> Option<Box<crate::def::WeaponDamageControl
     })
 }
 
+/// The 3.x hook reads the boarding-subtract flag under this spelling; the Evolution and Roots
+/// hooks read `boardingCrewSubtract` (read from the hooks, static).
+const FO3_BOARDING_SUBTRACT: &str = "boardingCrewSubstract";
+
 fn uni_ordnance(r: &mut Reader, profile: crate::Profile) -> Option<Box<crate::def::UniOrdnanceDef>> {
     let damage_mode = r.odf.i64("damageMode").and_then(|mode| i32::try_from(mode).ok()).unwrap_or(0);
     let rolls = r.odf.i64("affectedSystems").unwrap_or(0).clamp(0, i64::from(u16::MAX)) as u16;
@@ -159,11 +163,14 @@ fn uni_ordnance(r: &mut Reader, profile: crate::Profile) -> Option<Box<crate::de
         effects,
         drain_rates: ["drainCrewRate", "drainShieldRate", "drainSpecialEnergyRate", "drainHullRate"].map(|key| r.fixed(key)),
         extra_weapon: r.text("extraWeapon").map(|name| stem(&name)).filter(|name| !name.is_empty() && name != "null"),
-        // The 3.x hook has no string for these two keys (read from the hook, static): its fixed
-        // behaviour is not traced, so Fo3 keeps the Evolution defaults.
+        // The 3.x hook reads no `extraWeaponTimerReset`: a re-hit always keeps the longer of the
+        // remaining and the new time, as the key's default does (read from the hook, static).
         extra_timer_reset: profile == crate::Profile::Fo3 || r.flag("extraWeaponTimerReset").unwrap_or(true),
-        boarding_rate: r.fixed("boardingRate"),
-        boarding_subtract: profile != crate::Profile::Fo3 && r.flag("boardingCrewSubtract").unwrap_or(false),
+        // An int: one party of that many crew (read from the hooks, static).
+        boarding_rate: Fixed::from_int(r.num("boardingRate").filter(|v| v.is_finite())
+            .map_or(0, |v| v.trunc().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32)),
+        boarding_subtract: r.flag(if profile == crate::Profile::Fo3 { FO3_BOARDING_SUBTRACT } else { "boardingCrewSubtract" })
+            .unwrap_or(false),
     }))
 }
 
@@ -421,7 +428,10 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     if matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4 | crate::Profile::Native) {
         d.initial_shot_delay_modifier = r.num("initialShotDelayModifier").map(Fixed::from_f64);
     }
-    d.ignore_shot_delay_effects = r.flag("ignoreShotDelayEffects").unwrap_or(false);
+    // `ignoreShotDelayEffects`: only the Evolution and Roots hooks read it; Armada I, stock
+    // Armada II and the 3.x hook have no such key (read from the executables and hooks, static).
+    d.ignore_shot_delay_effects = matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4 | crate::Profile::Native)
+        && r.flag("ignoreShotDelayEffects").unwrap_or(false);
     d.ordnance_defence = own == "ordnancedefenseweapon";
     if kind == WeaponKind::Projectile {
         d.ordnance_name = r.text("ordName").map(|name| name.trim().to_ascii_lowercase());
@@ -479,7 +489,9 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         d.a1_area_cannon = Some(A1AreaCannon { max_targets, relation });
     }
 
-    if own == "resourceweapon" {
+    // The resource weapon class exists in the Fleet Operations hooks only; Armada I and stock
+    // Armada II have no such class (read from the executables and hooks, static).
+    if own == "resourceweapon" && (fo_hook || profile == crate::Profile::Native) {
         let mut add = [Fixed::ZERO; crate::resources::SLOTS];
         for (slot, key) in crate::resources::KEYS.iter().enumerate() {
             // Signed: the Roots Tal Shiar weapons take (`addDilithium = -100`).
@@ -1247,20 +1259,37 @@ mod tests {
     }
 
     #[test]
-    fn the_three_x_hook_has_no_uni_ordnance_timer_reset_or_crew_subtract_keys() {
+    fn the_three_x_hook_reads_the_crew_subtract_flag_under_its_own_spelling() {
         use crate::Profile::*;
         let resolve = |name: &str, text: &'static str| sta_odf::resolve(name, &mut |_| Some(text.to_owned())).unwrap();
         let gun = resolve("gun", "[WeaponClass]\nclassLabel = \"cannon\"\nordName = \"jolt\"\n");
-        let jolt = resolve("jolt", "[OrdnanceClass]\nclassLabel = \"unitorpedo\"\naffectedSystems = 1\nboardingRate = 4\n\
+        let jolt = resolve("jolt", "[OrdnanceClass]\nclassLabel = \"unitorpedo\"\naffectedSystems = 1\nboardingRate = 4.9\n\
             extraWeaponTimerReset = 0\nboardingCrewSubtract = 1\n");
-        let read = |profile| weapon_def_for_profile("gun", &gun, Some(&jolt), profile, false, &mut Vec::new()).0.uni_ordnance
+        let misspelt = resolve("jolt", "[OrdnanceClass]\nclassLabel = \"unitorpedo\"\naffectedSystems = 1\nboardingRate = 4\n\
+            boardingCrewSubstract = 1\n");
+        let read = |profile, ord| weapon_def_for_profile("gun", &gun, Some(ord), profile, false, &mut Vec::new()).0.uni_ordnance
             .map(|u| (u.boarding_rate, u.extra_timer_reset, u.boarding_subtract));
         for profile in [FleetOps4, Fo4] {
-            assert_eq!(read(profile), Some((Fixed::from_int(4), false, true)), "{profile:?}");
+            assert_eq!(read(profile, &jolt), Some((Fixed::from_int(4), false, true)), "{profile:?}: an int party size");
+            assert_eq!(read(profile, &misspelt), Some((Fixed::from_int(4), true, false)), "{profile:?}");
         }
-        assert_eq!(read(Fo3), Some((Fixed::from_int(4), true, false)), "Fo3 keeps the defaults");
+        assert_eq!(read(Fo3, &jolt), Some((Fixed::from_int(4), true, false)), "Fo3 has no reset key and reads the other spelling");
+        assert_eq!(read(Fo3, &misspelt), Some((Fixed::from_int(4), true, true)));
         for profile in [Sta1Classic, Sta2Classic, Native] {
-            assert_eq!(read(profile), None, "{profile:?}");
+            assert_eq!(read(profile, &jolt), None, "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn shot_delay_effects_and_resource_weapons_follow_each_game() {
+        use crate::Profile::*;
+        let resolve = |text: &'static str| sta_odf::resolve("w", &mut |_| Some(text.to_owned())).unwrap();
+        let gun = resolve("[WeaponClass]\nclassLabel = \"cannon\"\nignoreShotDelayEffects = 1\n");
+        let supply = resolve("classLabel = \"resourceweapon\"\naddMetal = 2\nalwaysActivePlayer = 1\n");
+        for profile in crate::Profile::ALL {
+            let read = |odf| weapon_def_for_profile("w", odf, None, profile, false, &mut Vec::new()).0;
+            assert_eq!(read(&gun).ignore_shot_delay_effects, matches!(profile, FleetOps4 | Fo4 | Native), "{profile:?}");
+            assert_eq!(read(&supply).resource.is_some(), profile.has_fo_hook() || profile == Native, "{profile:?}");
         }
     }
 

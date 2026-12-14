@@ -1454,12 +1454,15 @@ impl Weapons {
                     } else {
                         Fixed::ONE
                     };
-                    let upgrade = upgrades.multiplier(u.owner, Effect::WeaponReload);
+                    // `ignoreShotDelayEffects` (Evolution and Roots) drops the team modifier and
+                    // the hyper factor on every weapon class and keeps the crew factor (read from
+                    // the hooks, static).
+                    let upgrade = if w.ignore_shot_delay_effects { Fixed::ONE } else { upgrades.multiplier(u.owner, Effect::WeaponReload) };
                     let timing = db.weapon_features(w).weapon_shot_timing;
                     let cannon = fleet_ops_cycle(db, w);
                     let mut reload = if let Some(cycle) = cannon {
                         let jitter = !w.ignore_shot_delay_effects;
-                        let factor = if jitter { crew * upgrade } else { crew };
+                        let factor = crew * upgrade;
                         let progress = self.cannon_cycles.entry((u.id, i as u8)).or_default();
                         if w.fleet_policy.shift_hardpoint && progress.reset_at.is_some_and(|reset| tick >= reset) {
                             events.push(SimEvent::CannonMuzzleReset {
@@ -1475,6 +1478,7 @@ impl Weapons {
                         if upgrade == Fixed::ONE { crew_adjusted } else { scaled(crew_adjusted, upgrade).max(1) }
                     };
                     if let Some(sta_content::A2Effect::DeathChant { fire, .. }) = chant
+                        && !w.ignore_shot_delay_effects
                         && fire > Fixed::ZERO && fire != Fixed::ONE
                     {
                         reload = scaled(reload, Fixed::ONE / fire).max(1);

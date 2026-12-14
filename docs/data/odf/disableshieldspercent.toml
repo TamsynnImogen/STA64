@@ -7,3 +7,6 @@ purpose = "Chance the hit disables the target shields subsystem"
 
 [support]
 status = "yes"
+note = "Uni ordnance only: summed as authored with the other effect chances, not clamped."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
