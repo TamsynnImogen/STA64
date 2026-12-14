@@ -276,9 +276,10 @@ impl crate::Sim {
         if self.script_unit(id).is_none() {
             return false;
         }
+        let invincible = self.units.get(id).is_some_and(|u| crate::combat::damage::invincible(self.content.as_deref(), u));
         let u = self.units.get_mut(id).expect("live");
         let to = to.max(Fixed::from_bits(1)).min(Fixed::from_int(CAP as i32));
-        if !(u.flags.contains(crate::view::UnitFlags::IMMORTAL) && to < u.hull[0]) {
+        if !((invincible || u.flags.contains(crate::view::UnitFlags::IMMORTAL)) && to < u.hull[0]) {
             u.hull[0] = to;
         }
         true

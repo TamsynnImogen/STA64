@@ -6,6 +6,7 @@ kind = "bool"
 purpose = "If false, extra weapons added by a replacement are not carried to the next replacement"
 
 [support]
-status = "no"
+status = "partial"
+note = "Fleet Operations hooks and Native, default on: the running extra-weapon effects of the replaced object are recreated on each new one; 0 drops them. The copies keep the time they had left (not traced in the original)."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

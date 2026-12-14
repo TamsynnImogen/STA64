@@ -89,7 +89,10 @@ pub(super) fn through_wormhole(builder: &UnitDef, pos: Vec3, heading: (Fixed, Fi
 
 /// Armada II's default rally uses the construction matrix's horizontal forward
 /// axis and the station's bounding sphere (read from the executable, static).
-/// If the point would cross an edge, reverse that axis and try the same offset.
+/// If the point would leave the terrain's x (or z) range, that axis component is
+/// negated and the point taken again, with no clamp: a reversed point that is
+/// still outside stays there (read from the executable, static; every Armada II
+/// engine and the Roots executable run the same routine).
 pub(super) fn default_rally(
     builder: &UnitDef,
     pos: Vec3,
@@ -111,7 +114,7 @@ pub(super) fn default_rally(
     let reflect = |at: Fixed, delta: Fixed, low: Fixed, high: Fixed| {
         let ahead = at + delta;
         if ahead < low || ahead > high {
-            (at - delta).clamp(low, high)
+            at - delta
         } else {
             ahead
         }
@@ -217,5 +220,17 @@ mod tests {
         let bounds = Some((low, high));
         assert_eq!(default_rally(&d, pos, (n(1), n(0)), bounds), Some(Vec3 { x: n(150), ..pos }));
         assert_eq!(default_rally(&d, pos, (n(0), n(1)), bounds), Some(Vec3 { z: n(300), ..pos }));
+    }
+
+    #[test]
+    fn a_reversed_default_rally_is_not_clamped_to_the_map() {
+        let mut d = yard();
+        d.radius = n(200);
+        let pos = Vec3 { x: n(450), y: n(0), z: n(0) };
+        let bounds = Some((Vec3 { x: n(-500), y: n(-100), z: n(-500) }, Vec3 { x: n(500), y: n(100), z: n(500) }));
+        // Ahead (x = 1050) leaves the map; the reversed point (x = -150) is inside.
+        assert_eq!(default_rally(&d, pos, (n(1), n(0)), bounds), Some(Vec3 { x: n(-150), ..pos }));
+        // Ahead (z = 600) and reversed (z = -600) both leave it: the reversed point stays outside.
+        assert_eq!(default_rally(&d, pos, (n(0), n(1)), bounds), Some(Vec3 { z: n(-600), ..pos }));
     }
 }

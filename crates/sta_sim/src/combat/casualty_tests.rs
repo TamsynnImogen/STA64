@@ -37,6 +37,7 @@ struct Cfg {
     ls_loss: f64,
     loss: Option<OrdnanceCrewLoss>,
     variance: f64,
+    invincible: bool,
 }
 
 impl Default for Cfg {
@@ -57,6 +58,7 @@ impl Default for Cfg {
             ls_loss: 0.0,
             loss: Some(PHASER),
             variance: 0.0,
+            invincible: false,
         }
     }
 }
@@ -82,6 +84,7 @@ fn db(c: &Cfg) -> Arc<ContentDb> {
     u.casualty.hull_hit_percent = c.hull_hit.map(fx);
     u.casualty.system_crew_loss = c.crew_loss.map(fx);
     u.casualty.life_support_loss = fx(c.ls_loss);
+    u.fleet_policy.invincible = c.invincible;
     b = b.unit(u);
     let mut w = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
     w.crew_loss = c.loss;
@@ -737,4 +740,32 @@ fn an_armada_two_shot_rolls_its_hit_location_when_it_fires() {
     }
     assert_eq!(rolled, Some(AimLocation::System(1).index()), "the shot rolls the weapons, the only system with weight");
     assert!(s.subsystem_state(b, crate::command::Subsystem::Weapons).unwrap().1 > Fixed::ZERO, "and its hit lands there");
+}
+
+#[test]
+fn an_invincible_class_takes_no_damage_and_ignores_hull_decreases() {
+    use crate::command::Edit;
+
+    let cfg = Cfg { profile: Profile::Fo4, crew_hit: 100.0, hit_percent: [100.0; 5], hp: 10.0, ..Cfg::default() };
+    let shields = |sim: &Sim, id| sim.units.get(id).unwrap().shields.now;
+    // Without the flag the same hits take shields, hull and crew.
+    let plain = db(&cfg);
+    let (mut game, id) = sim(&plain, 4);
+    let before = shields(&game, id);
+    hit(&mut game, &plain, id, 150_000.0);
+    assert!(hull(&game, id) < 100_000.0 && shields(&game, id) != before);
+
+    let flagged = db(&Cfg { invincible: true, ..cfg });
+    let (mut sim, id) = sim(&flagged, 4);
+    let before = shields(&sim, id);
+    for _ in 0..3 {
+        hit(&mut sim, &flagged, id, 150_000.0);
+    }
+    assert_eq!((hull(&sim, id), crew(&sim, id), shields(&sim, id)), (100_000.0, 250.0, before), "no allocation at all");
+    assert!(sim.subsystem_state(id, crate::command::Subsystem::Engines).unwrap().0, "no system damage");
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Damage(id, fx(500_000.0))));
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, fx(10.0))));
+    assert_eq!(hull(&sim, id), 100_000.0, "a decrease is dropped");
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, fx(100_000.0))));
+    assert!(sim.units.contains(id), "it stays in play and targetable");
 }
