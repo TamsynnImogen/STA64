@@ -153,6 +153,8 @@ impl Sim {
             if solid {
                 // Stock construction clearance is reserved by the planner, not a
                 // larger collision hull. Tows must still approach the starbase.
+                // The planner holds the footprint without `footprintBuffer`: that
+                // padding only blocks the station grid (read from the executable, static).
                 let bounds = if planning || db.rules().a2fo_station_rotation() {
                     crate::production::site::oriented_station_bounds(db, e.def, e.pos, e.heading)
                 } else {

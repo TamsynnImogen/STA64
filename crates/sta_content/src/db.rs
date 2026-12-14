@@ -2517,7 +2517,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                     }
                 }
                 if era == ContentEra::Current && db.rules.a2fo_station_rotation() {
-                    let margins = u.station_placement_margins();
+                    let margins = u.station_placement_margins(db.profile);
                     if margins != [Fixed::ZERO; 4] {
                         out.push(DigestEntry::new(digest::key("station-placement-margins:", name),
                             Canon::new().list("margins", margins.map(fixed_text)).finish()));
@@ -2527,13 +2527,18 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 // old clear-radius rule, even when no buffer keys are present.
                 // Keep the stock entry under A2FOExtensions too. Removing the
                 // rotation module must recover the stock digest for replay.
-                if era == ContentEra::Current && db.profile == Profile::Sta2Classic
+                if era == ContentEra::Current
+                    && matches!(db.profile, Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4)
                     && u.repair_bounds.is_some()
                     && matches!(u.class.0.as_str(), "starbase" | "shipyard" | "buildyard" | "research"
                         | "mining" | "p_mining" | "sensor" | "trading_station")
                 {
                     out.push(DigestEntry::new(digest::key("stock-station-box:", name),
-                        Canon::new().list("margins", u.stock_placement_margins().map(fixed_text)).finish()));
+                        Canon::new().list("margins", u.station_placement_margins(db.profile).map(fixed_text)).finish()));
+                }
+                // The site clearance from the map edge and other stations' clearance.
+                if era == ContentEra::Current && db.profile.is_armada2() && u.footprint_buffer() != Fixed::ZERO {
+                    out.push(DigestEntry::new(digest::key("station-footprint-buffer:", name), fixed_text(u.footprint_buffer())));
                 }
                 let vector = |v: sta_core::Vec3| format!("[{},{},{}]", fixed_text(v.x), fixed_text(v.y), fixed_text(v.z));
                 if era >= ContentEra::PreA1BeamHardpoints && db.profile == Profile::Sta1Classic && !u.a1_attack_paths.is_empty() {

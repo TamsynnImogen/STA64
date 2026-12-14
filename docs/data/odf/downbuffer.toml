@@ -7,5 +7,6 @@ purpose = "Placement clearance buffer below the object"
 
 [support]
 status = "no"
-note = "Has effect (placement clearance); not read yet. Roots raises its engine default."
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }
+note = "Armada II family: a vertical placement margin that applies only on the deepest map-depth setup option; Fleet Operations and Roots hide that option. STA64 has no map-depth option and always plays the default depth, where the key has no effect. Roots also reads 0 as a shield-hit effect switch (not implemented)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -1185,22 +1185,33 @@ pub enum NebulaKind {
     Refuge,
 }
 
+/// The Armada II family engines' `footprintBuffer` for an `is_starbase` class
+/// whose ODF chain does not set it; other classes default to 0 (read from the
+/// executable, static).
+pub const STARBASE_FOOTPRINT_BUFFER: f64 = 100.0;
+
+/// Roots' engine default for an absent `southBuffer`; the other side buffers
+/// and every other game default to 0 (read from the executable, static).
+pub const ROOTS_SOUTH_BUFFER: f64 = 0.1;
+
 impl UnitDef {
-    /// Armada II's directional class margins, in west, south, east, north order.
-    pub fn station_placement_margins(&self) -> [Fixed; 4] {
+    /// Armada II's directional class margins, in west, south, east, north order:
+    /// each widens the model box on its model-local side. Absent keys are 0,
+    /// except `southBuffer` under Roots (see [`ROOTS_SOUTH_BUFFER`]).
+    pub fn station_placement_margins(&self, profile: crate::Profile) -> [Fixed; 4] {
         ["westBuffer", "southBuffer", "eastBuffer", "northBuffer"].map(|key| {
-            self.raw.f32(key).filter(|v| v.is_finite()).map_or(Fixed::ZERO, |v| Fixed::from_f64(v as f64))
+            let default = if key == "southBuffer" && profile == crate::Profile::Fo4 { ROOTS_SOUTH_BUFFER } else { 0.0 };
+            Fixed::from_f64(self.raw.f32(key).filter(|v| v.is_finite()).map_or(default, f64::from))
         })
     }
 
-    /// Stock Armada II adds the common clearance to every side of the
-    /// fixed model box. Keep extension rotation independent of this rule.
-    pub fn stock_placement_margins(&self) -> [Fixed; 4] {
-        let buffer = self.raw.f32("footprintBuffer").filter(|v| v.is_finite())
-            .map_or(Fixed::ZERO, |v| Fixed::from_f64(v as f64));
-        self.station_placement_margins().map(|side| {
-            Fixed::from_bits(side.to_bits().saturating_add(buffer.to_bits()))
-        })
+    /// `footprintBuffer`: the clearance a station keeps from the map edge and
+    /// from other stations' clearance. It does not widen the test against
+    /// other objects. Absent, it is [`STARBASE_FOOTPRINT_BUFFER`] for an
+    /// `is_starbase` class and 0 otherwise.
+    pub fn footprint_buffer(&self) -> Fixed {
+        let default = if self.is_starbase { STARBASE_FOOTPRINT_BUFFER } else { 0.0 };
+        Fixed::from_f64(self.raw.f32("footprintBuffer").filter(|v| v.is_finite()).map_or(default, f64::from))
     }
 
     /// Armada II's yard model animates on dock/undock unless the ODF opts out.
