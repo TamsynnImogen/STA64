@@ -2,3 +2,5 @@ key = "displayname"
 
 [support]
 status = "yes"
+note = "Armada I reads the race display name from this key; the Armada II family does not use it (not checked per engine). STA64 shows it in the Armada I menus."
+verified = { A1 = "exe" }

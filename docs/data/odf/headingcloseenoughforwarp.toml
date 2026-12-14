@@ -2,3 +2,5 @@ key = "headingcloseenoughforwarp"
 
 [support]
 status = "yes"
+note = "Armada I physics key of the warp-entry test; Armada I only, not checked in the other games. STA64 reads it from the Armada I physics files with the engine's own default when absent."
+verified = { A1 = "exe" }

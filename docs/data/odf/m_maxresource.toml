@@ -7,3 +7,5 @@ purpose = "Maximum cargo the cargo ship carries"
 
 [support]
 status = "yes"
+note = "Cargo ship class capacity; the Armada II constructor sets the default and the Fleet Operations engines keep it unchanged. STA64 reads it in every profile."
+verified = { FO3 = "derived", FO4 = "derived", Roots = "derived", A2 = "exe" }

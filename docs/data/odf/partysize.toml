@@ -7,3 +7,5 @@ purpose = "Colonists landed on the planet per pod hit"
 
 [support]
 status = "yes"
+note = "Colonizer pod: colonists landed per hit; commando team: its own copy of the same key. Both routines are unchanged in the Fleet Operations engines; Armada I has two readers."
+verified = { FO3 = "derived", FO4 = "derived", Roots = "derived", A1 = "exe", A2 = "exe" }

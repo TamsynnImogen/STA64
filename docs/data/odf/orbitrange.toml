@@ -7,3 +7,5 @@ purpose = "Height above the planet centre at which the colony ship orbits while 
 
 [support]
 status = "yes"
+note = "Colonizer pod class key: the range at which the pod works on the planet. The pod routines are unchanged in the Fleet Operations engines. Not checked in Armada I."
+verified = { FO3 = "derived", FO4 = "derived", Roots = "derived", A2 = "exe" }
