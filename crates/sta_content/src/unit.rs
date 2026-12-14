@@ -49,6 +49,10 @@ pub fn movement(phys: Option<&Odf>, file: &str, warnings: &mut Vec<Warning>) -> 
 pub(crate) fn a2_movement(phys: Option<&Odf>, combat: Option<&Odf>, file: &str, warnings: &mut Vec<Warning>) -> MoveStats {
     let Some(ph) = phys else { return MoveStats::STATIC };
     let mut m = movement(Some(ph), file, warnings);
+    // `tooCloseForWarp` and `headingCloseEnoughForWarp` are ignored on purpose: the Armada II
+    // engine and the Fleet Operations hooks have no reader for either (read from the executable
+    // and hooks, static), so a plain move never warps here. Armada I and Native keep them.
+    (m.too_close_for_warp, m.heading_close_for_warp) = (Fixed::ZERO, Fixed::ZERO);
     if m.max_speed <= Fixed::ZERO {
         return m;
     }
@@ -1394,6 +1398,18 @@ maxRotationSpeed = 0.5
         // A heading band without a distance asks for nothing.
         let band = movement(Some(&odf("impulseSpeed = 20\nheadingCloseEnoughForWarp = 30\n")), "p.odf", &mut Vec::new());
         assert_eq!(band.heading_close_for_warp, Fixed::ZERO);
+    }
+
+    /// Sweep M2: the Armada II family reads neither warp-on-move key, so its physics reader drops them; the Native
+    /// reader keeps them.
+    #[test]
+    fn the_armada_two_family_ignores_the_armada_one_warp_keys() {
+        let ph = odf("physics = \"smooth\"\ncombatSpeed = 10\nimpulseSpeed = 20\nwarpSpeed = 100\ntooCloseForWarp = 10\nheadingCloseEnoughForWarp = 30\n");
+        let m = a2_movement(Some(&ph), None, "p.odf", &mut Vec::new());
+        assert!(m.max_speed > Fixed::ZERO && m.warp_speed > m.max_speed);
+        assert_eq!((m.too_close_for_warp, m.heading_close_for_warp), (Fixed::ZERO, Fixed::ZERO));
+        let native = movement(Some(&ph), "p.odf", &mut Vec::new());
+        assert_eq!((native.too_close_for_warp, native.heading_close_for_warp), (Fixed::from_int(10), Fixed::from_int(30)));
     }
 
     /// The smooth-physics keys of a stock-shaped physics ODF (values and the

@@ -19,12 +19,14 @@ const TYPE_BITS: [&str; 29] = [
     "show_movement_autonomy", "can_repair", "recycler", "can_guard", "can_sandd", "can_explore", "species_mine",
 ];
 
-/// STA64's own source name for native commands: the unit can be ordered to move.
+/// STA64's own source name for native commands: the unit can be ordered to move. Native content only: the Armada II
+/// family has no such flag and reads no `mobile` key, so there the name is dropped like any other unknown name and is
+/// ignored on purpose (read from the executable, static).
 const MOBILE: &str = "mobile";
 
-/// A name a source or dest list keeps (see [`TYPE_BITS`]).
-fn known(name: &str) -> bool {
-    name == MOBILE || TYPE_BITS.contains(&name)
+/// A name a source or dest list keeps (see [`TYPE_BITS`]; [`MOBILE`] outside the Armada II family only).
+fn known(feed: &HudFeed, name: &str) -> bool {
+    TYPE_BITS.contains(&name) || name == MOBILE && !feed.content.as_deref().is_some_and(|db| db.profile().is_armada2())
 }
 
 /// Whether `unit` carries the flag `key` (a lower-case name of [`TYPE_BITS`] or [`MOBILE`]).
@@ -84,8 +86,8 @@ pub(super) fn source_allowed(feed: &HudFeed, record: &NativeCommand, unit: &Unit
         return false;
     }
     let flag = |key: &&String| has_flag(feed, unit, key);
-    let source: Vec<&String> = record.source.iter().filter(|key| known(key)).collect();
-    let source_not: Vec<&String> = record.source_not.iter().filter(|key| known(key)).collect();
+    let source: Vec<&String> = record.source.iter().filter(|key| known(feed, key)).collect();
+    let source_not: Vec<&String> = record.source_not.iter().filter(|key| known(feed, key)).collect();
     if source_not.is_empty() && no_flags(feed, unit) {
         return false;
     }
@@ -101,7 +103,7 @@ pub(super) fn source_allowed(feed: &HudFeed, record: &NativeCommand, unit: &Unit
 /// `record`, the Armada II family's rule: it carries a flag the command's `dest` names, or both are empty (read
 /// from the executable, static).
 pub(super) fn dest_allowed(feed: &HudFeed, record: &NativeCommand, target: Option<&UnitView>) -> bool {
-    let dest: Vec<&String> = record.dest.iter().filter(|key| known(key)).collect();
+    let dest: Vec<&String> = record.dest.iter().filter(|key| known(feed, key)).collect();
     let Some(target) = target else { return dest.iter().any(|key| key.as_str() == "spatial_object") };
     if dest.is_empty() {
         return no_flags(feed, target);

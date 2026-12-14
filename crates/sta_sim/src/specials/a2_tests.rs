@@ -1557,3 +1557,58 @@ fn the_tech_beam_is_offered_only_below_max_extra_weapons() {
         assert_eq!(fired, fires, "cap {cap:?}");
     }
 }
+
+/// Sweep M2 review: unlike the chant's factor, the speed boost's `speedModifier` is not a hover-control rule. Its class
+/// sets the craft's impulse whatever its control class, so a smooth craft goes faster in every profile.
+#[test]
+fn the_speed_boost_factor_reaches_smooth_and_hover_craft_in_every_profile() {
+    use sta_content::stock_special::StockSpecial;
+    use sta_content::FlightControl;
+    let top = |profile: Profile, control: FlightControl| {
+        let boost = special("boost", A2Effect::Stock(StockSpecial::SpeedBoost { multiplier: fixed(2) }), A2Target::Immediate, false);
+        let mut craft = ship("racer", &["boost"]);
+        craft.movement.control = control;
+        let db = ContentDb::builder().profile(profile).features(profile.features()).unit(craft).weapon(boost).build().unwrap();
+        let mut sim = setup(db);
+        let racer = spawn(&mut sim, "racer", 0, 0);
+        sim.step(&[cast(0, racer, 0, Target::None)]);
+        let go = Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Move { units: vec![racer], to: pos(100_000), queue: false, mode: None }) };
+        sim.step(&[go]);
+        (0..200).map(|_| sim.step(&[]).view.unit(racer).unwrap().speed).max().unwrap()
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert!(top(profile, FlightControl::Smooth) > fixed(150), "{profile:?}");
+        assert!(top(profile, FlightControl::Hover) > fixed(150), "{profile:?}");
+    }
+    assert!(top(Profile::Native, FlightControl::Smooth) > fixed(150));
+}
+
+/// Sweep M2: in the Armada II family only the hover control reads the chant's speed factor, so a smooth craft under
+/// the chant keeps its impulse; a hover craft there and any craft under Native go faster.
+#[test]
+fn the_chant_speed_factor_reaches_only_hover_craft_in_the_armada_two_family() {
+    use sta_content::FlightControl;
+    let top = |profile: Profile, control: FlightControl| {
+        let mut chant = special("chant", A2Effect::DeathChant { fire: Fixed::ONE, repair: Fixed::ONE, damage: Fixed::ONE, speed: fixed(2) }, A2Target::Entity, false);
+        chant.a2_special.as_mut().unwrap().duration = 10_000;
+        let mut craft = ship("racer", &[]);
+        craft.movement.control = control;
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["chant"])).unit(craft).weapon(chant).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let racer = spawn(&mut sim, "racer", 0, 50);
+        for _ in 0..4 {
+            sim.step(&[cast(0, caster, 0, Target::Entity(racer))]);
+        }
+        assert!(sim.specials.a2_chant(sim.content().unwrap(), racer, sim.tick).is_some(), "{profile:?}: the chant holds");
+        let go = Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Move { units: vec![racer], to: pos(100_000), queue: false, mode: None }) };
+        sim.step(&[go]);
+        (0..200).map(|_| sim.step(&[]).view.unit(racer).unwrap().speed).max().unwrap()
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert!(top(profile, FlightControl::Smooth) <= fixed(101), "{profile:?}");
+        assert!(top(profile, FlightControl::Hover) > fixed(150), "{profile:?}");
+    }
+    assert!(top(Profile::Native, FlightControl::Smooth) > fixed(150));
+}
