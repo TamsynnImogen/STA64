@@ -7,5 +7,5 @@ purpose = "Close-pursuit speed threshold compared with the craft's speed"
 
 [support]
 status = "yes"
-note = "Armada I: applied (Borg and hover physics). Armada II and Fleet Operations: applied by the Borg control."
-verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }
+note = "Armada I: facing is frozen below it at any time. Armada II family: applies only in close pursuit (Borg control); absent reads as 1 with a warning (the original leaves it undefined)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "derived" }

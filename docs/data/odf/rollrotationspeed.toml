@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Hover physics: how fast the craft rolls"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Armada I: applied in the steered-craft play block (roll natural frequency; STA64 uses its own first-order turn lag that matches the steady rate but not the bank transient (marked as ours)). Armada II family: the original reads it for its hover parameter set only; STA64 does not model hover craft (no shipped unit uses it)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

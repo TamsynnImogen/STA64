@@ -6,5 +6,6 @@ kind = "float"
 purpose = "Hover physics: reverse speed as fraction of combat speed"
 
 [support]
-status = "yes"
-verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }
+status = "partial"
+note = "Armada I: applied in the steered-craft play block (reverse throttle limit). Armada II family: the original reads it for its hover parameter set only; STA64 does not model hover craft (no shipped unit uses it)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "derived" }

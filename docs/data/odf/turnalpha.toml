@@ -7,3 +7,6 @@ purpose = "Smooth physics: turn acceleration (no description given)"
 
 [support]
 status = "yes"
+note = "Smooth physics (Armada II family): angular acceleration is the turn rate times the value. Armada I has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Hover physics: servo pitch angle correction coefficient"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Armada I: read by the hover loader and used by the steered-craft play block in STA64; whether the original planar-play servo uses it was not traced (A1 not graded). Armada II family: the original reads it for its hover parameter set only; STA64 does not model hover craft (no shipped unit uses it)."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

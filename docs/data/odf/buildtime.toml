@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Seconds needed to construct the object"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Build duration, read in every profile (Armada I reader traced). Armada II family: AI teams scale it by the setup slider and a difficulty handicap, and facility and evolve classes by the game-setup modifier; STA64 models none of those (AI handicap #916). Fleet Operations also reads it as the recycle duration; Roots lets a speed enhancer shorten it."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -7,3 +7,5 @@ purpose = "If true the beam may latch onto the special omega-particle object"
 
 [support]
 status = "yes"
+note = "Tractor beam: any non-zero value (not only 1) makes the beam hold only the omega-molecule object; unset, it never holds it. Armada I: reader found, consumer not traced (A1 not graded). STA64 tests == 1 (differs only for other non-zero values, dormant)."
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

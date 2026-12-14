@@ -7,3 +7,5 @@ purpose = "Nonzero makes the pod an invisible root-built upgrade that merges its
 
 [support]
 status = "yes"
+note = "Marks a research pod as a station upgrade pod; default off. Armada I reads it too."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

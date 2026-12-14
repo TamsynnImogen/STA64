@@ -2,3 +2,7 @@ key = "sp_pitchveloccoeff"
 
 [support]
 status = "yes"
+note = "Armada I only: pitch velocity coefficient: read by the hover loader; whether the original planar-play servo uses it was not traced (A1 not graded). Not read by the Armada II family."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+

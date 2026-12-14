@@ -7,3 +7,6 @@ purpose = "Commands-config relay: Shows the Research menu, replacing Build"
 
 [support]
 status = "yes"
+note = "Command flag for the research command (bit in the class's command table), default off. Armada I has it only as a class label, not as a key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Hover physics: maximum pitch angle in degrees"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Armada I: applied in the steered-craft play block (pitch limit, inert in planar play). Armada II family: the original reads it for its hover parameter set only; STA64 does not model hover craft (no shipped unit uses it)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

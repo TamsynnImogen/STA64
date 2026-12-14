@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Hover physics: inertia of sideways motion causing skid"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Armada I: applied only in Director's Cut flight (attitude block); the play file's lateral skid lag is not modelled, so plain moves differ slightly. Armada II family: the original reads it for its hover parameter set only; STA64 does not model hover craft (no shipped unit uses it)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

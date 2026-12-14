@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Hover physics: radius the craft can turn in"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Armada I: applied in the steered-craft play block (sets the steady turn rate (impulse speed over radius); the stop radius is STA64's own). Armada II family: the original reads it for its hover parameter set only; STA64 does not model hover craft (no shipped unit uses it)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
