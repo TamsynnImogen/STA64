@@ -13,7 +13,8 @@
 //! rendered bounds differ from its SOD (turned or scaled against what the sim
 //! uses) and on a GUI sprite whose texture is missing. `--profile` fails when
 //! another profile is detected; `--strict` also fails on any warning, missing
-//! button picture or missing model.
+//! button picture, model or sound. For the Native alpha Testbed, also decode
+//! the four combat cues requested directly by the client.
 
 use std::path::Path;
 
@@ -28,6 +29,30 @@ const COMMAND_SPRITES: [&str; 19] = [
     "b_move", "b_attack", "b_stop", "b_build", "b_rally", "b_form", "b_recrew", "b_back", "b_harvest", "b_colonize",
     "b_transport", "b_capture", "b_repair", "b_strade", "b_etrade", "b_decom", "b_cancel", "b_research", "b_evolve",
 ];
+
+// These are requested by the client itself (audio/voices.rs and audio/sfx.rs).
+// Preserve event lookup for alerts and the direct filenames for impact sounds.
+fn missing_combat_cues(vfs: &Vfs, bank: &mut sta_assets::audio::SoundBank) -> Vec<&'static str> {
+    if !vfs
+        .layers()
+        .iter()
+        .any(|layer| layer.name().eq_ignore_ascii_case("STA64Testbed"))
+    {
+        return Vec::new();
+    }
+    [
+        "BaseUnderAttack",
+        "EnemyEngaged",
+        "xhit_pulse1.wav",
+        "xhit_pulse2.wav",
+    ]
+    .into_iter()
+    .filter(|name| {
+        bank.audio(vfs, name, None, 0)
+            .is_none_or(|audio| audio.frames.is_empty())
+    })
+    .collect()
+}
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -168,7 +193,7 @@ fn main() {
     // Every sound an ODF names (weapon fire, unit select/acknowledge/attack/ambient,
     // explosion: its `fireball` ODF's `explSound`, read since #1224)
     // must resolve to a file or an event, as the client's sound bank finds them.
-    let bank = sta_assets::audio::SoundBank::load(&vfs);
+    let mut bank = sta_assets::audio::SoundBank::load(&vfs);
     let mut sounds: Vec<(String, String, Option<String>)> = Vec::new();
     for w in db.weapons() {
         if let Some(s) = &w.fire_sound {
@@ -190,6 +215,13 @@ fn main() {
     }
     println!("sounds: {} references, {silent} missing", sounds.len());
     missing += silent;
+    if det.profile == Profile::Native {
+        let cues = missing_combat_cues(&vfs, &mut bank);
+        for name in &cues {
+            println!("missing, empty or invalid combat sound: {name}");
+        }
+        missing += cues.len();
+    }
 
     // Every map's sky: a prefix needs its six faces (`<prefix>0..5`), a `.sod` its model.
     let mut maps: Vec<String> = vfs.list("bzn").into_iter().filter(|p| p.to_ascii_lowercase().ends_with(".bzn")).collect();
@@ -231,4 +263,41 @@ fn main() {
         std::process::exit(1);
     }
     println!("OK");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sta_assets::audio::SoundBank;
+    use std::fs;
+
+    #[test]
+    fn a_child_inherits_the_testbed_cues_and_a_broken_override_fails() {
+        let root = std::env::temp_dir().join(format!("sta64-cue-check-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let mods = root.join("Data/Mods");
+        let base = mods.join("STA64Testbed");
+        let child = mods.join("Trial");
+        for layer in [&base, &child] {
+            fs::create_dir_all(layer.join("sounds/effects")).unwrap();
+        }
+        fs::write(base.join("info.ini"), "[Mod]\nStandalone=1\n").unwrap();
+        fs::write(child.join("info.ini"), "[Mod]\nParentMod=STA64Testbed\n").unwrap();
+        // Two unsigned mono samples at 8 kHz.
+        let wav = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x02\0\0\0\x40\xc0";
+        for name in ["BaseUnderAttack", "xhit_pulse1", "xhit_pulse2"] {
+            fs::write(base.join(format!("sounds/effects/{name}.wav")), wav).unwrap();
+        }
+        let check = |active| {
+            let vfs = Vfs::mount_install(&root, active).unwrap();
+            missing_combat_cues(&vfs, &mut SoundBank::load(&vfs))
+        };
+        assert!(check(None).is_empty());
+        assert_eq!(check(Some("Trial")), ["EnemyEngaged"]);
+        fs::write(base.join("sounds/effects/EnemyEngaged.wav"), wav).unwrap();
+        assert!(check(Some("Trial")).is_empty());
+        fs::write(child.join("sounds/effects/xhit_pulse1.wav"), b"invalid").unwrap();
+        assert_eq!(check(Some("Trial")), ["xhit_pulse1.wav"]);
+        fs::remove_dir_all(root).unwrap();
+    }
 }
