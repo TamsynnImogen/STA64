@@ -2,7 +2,9 @@
 
 ## Follow-ups
 
-- [ ] Tech level: the instant-action set-up screen, the stock set-up screens and the network lobby have no tech-level control; every game plays level 0, the original's default (stock Armada II constructor, executable, static; Armada I not read). Add the control from the lobby's fixed tech-level list (Armada I seven entries, the Armada II family six; labels from the string table), plus a preset key (#1961).
+- [ ] Tech level: the instant-action set-up screen, the stock set-up screens and the network lobby have no tech-level control; every game plays level 0, the original's default (the set-up constructor clears it in Armada I and stock Armada II, and the Fleet Operations hooks leave it; executable, static). Add the control from the lobby's fixed tech-level list (`sta_content::tech_level::tech_levels`; labels from the string table), plus a preset key (#1961).
+- [ ] Tech level, Armada I: choosing the super start-unit mode in the lobby also sets a fixed tech level (executable, static); the tech-level control and the start-unit mode (#1961) must keep that pairing.
+- [ ] Tech level, FleetOps4: the Evolution install carries two tech-level ODFs with different level lists; check that the mount resolves the one the Evolution build opens before the control offers levels above 0 (#1961).
 - [ ] Tech level: whether the original's list hides levels whose tech-level ODF has no entry is not established (bench, #1772); STA64 falls back to the default tree for such a level.
 - [ ] Tech level: what the Evolution and Roots map-options tech-tree list does (does it override the tech level's file?) is not established (bench, #1772).
 - [ ] Tech level: the lobby's rules digest is taken before the tech level's tree is loaded, so two peers whose installs name different trees for the level only find out by desync. Cover the level's tree in the digest the lobby compares (#1961).

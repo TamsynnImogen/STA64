@@ -28,7 +28,8 @@ pub fn tech_levels(profile: Profile) -> u32 {
 }
 
 /// The tech level a new game starts with: the first entry of the list (the setup's constructor
-/// clears the field; read from the executable, static, Armada II; Armada I not read).
+/// clears the field and the Fleet Operations hooks leave it; read from the executables, static,
+/// Armada I and II).
 pub const DEFAULT_TECH_LEVEL: u32 = 0;
 
 /// The tree file the tech-level ODF names for `level` (`techFile<level>`), or the profile's
