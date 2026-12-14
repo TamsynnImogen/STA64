@@ -6,4 +6,6 @@ kind = "int"
 purpose = "Index of the weapon# slot used for the colonizing action"
 
 [support]
-status = "yes"
+status = "partial"
+note = "The colony ship class reads the zero-based weapon slot of its colonizing action; no slot when absent. The Fleet Operations engines keep the same reader unchanged (routine compared with stock), but STA64 applies the key under Sta2Classic only."
+verified = { FO3 = "derived", FO4 = "derived", Roots = "derived", A2 = "exe" }

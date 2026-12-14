@@ -2,3 +2,6 @@ key = "infinite"
 
 [support]
 status = "yes"
+note = "Armada I's resource moon class reads it: when set, the moon's stock is not reduced. No string in the Armada II family engines or hooks. STA64 reads it under Sta1Classic only."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

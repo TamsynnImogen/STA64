@@ -4,3 +4,9 @@ key = "periodScan"
 engine = "A2"
 kind = "float"
 purpose = "Interval between shroud and fog reveals at the probe position"
+
+[support]
+status = "no"
+note = "The probe class stores the value in its constructor and nothing ever reads it; no effect in any game. STA64 does not read it."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

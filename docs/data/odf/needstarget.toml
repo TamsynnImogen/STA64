@@ -2,3 +2,6 @@ key = "needstarget"
 
 [support]
 status = "yes"
+note = "Command ODF key read by the palette's command-info reader, which every Armada II family engine runs unchanged. Armada I has no command ODFs. STA64 reads command ODFs in every profile; the Armada I install has none, so nothing is read there unless a mod ships them."
+ignored = ["A1"]
+verified = { FO3 = "derived", FO4 = "derived", Roots = "derived", A1 = "exe", A2 = "exe" }
