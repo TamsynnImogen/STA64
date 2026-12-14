@@ -96,6 +96,14 @@ not read is reported by `check-pack` (D7) and must be zero before release.
 | testbed `tools/gen_maps.py` | maps | one map spec per group plus Empty and Sandbox |
 | testbed `tools/import_sr2.py`, `tools/import_ec.sh` | assets | models + SODs + CREDITS rows |
 
+Run `tools/testbed/play_scenarios.sh <testbed repo> [extracted bundle root]`
+after staging. Each of the six scripted missions must win under its group
+and Sandbox. Free play must stay active through tick 18,000. A failed start,
+script or plan error, unsupported call, blocked ending or missing result
+fails the check. The driver continues through all thirteen runs to show
+which selections need attention. Running the example without `--expect`
+still emits the normal timeline for investigation.
+
 ## Schedule
 
 | By | Package | Result |
