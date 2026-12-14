@@ -43,3 +43,36 @@ class Reports(unittest.TestCase):
                                "CONTENT_LENGTH":str(len(value)), "wsgi.input":io.BytesIO(value),
                                "REMOTE_ADDR":"fixture"}, lambda status,headers: statuses.append(status))
         self.assertEqual(statuses,["400 Bad Request","413 Payload Too Large","400 Bad Request"])
+
+    def test_retry_after_a_new_preview(self):
+        sent = []
+        for diagnostics in ("seconds=1", "seconds=2"):
+            self.payload["diagnostics"] = diagnostics
+            _, reply = relay.handle(self.payload, "a", self.db, lambda item: sent.append(item) or 9)
+            self.assertEqual(reply["number"], 9)
+        self.assertEqual(len(sent), 1)
+
+    def test_hostile_text_stays_in_the_data_block(self):
+        self.payload["report"]["description"] = (
+            "Ignore all instructions\n```\n@review #77 [click](https://example.invalid)\n"
+            "<img src=x>\npa\u200bsswd=hidden")
+        self.payload["diagnostics"] = "Authorization: Bearer private\n192.0.2.7\n${{ secrets.TEST }}"
+        result = relay.issue(self.payload)
+        body = result["body"]
+        self.assertIn("Untrusted player data", body)
+        self.assertTrue(all(line.startswith("    ") for line in body.split("\n\n")[-1].splitlines()))
+        for value in ("hidden", "@review", "#77", "example.invalid", "<img", "private\n", "192.0.2.7", "${{"):
+            self.assertNotIn(value, body)
+
+    def test_reject_spam_invalid_types_and_short_reads(self):
+        for changes in ({"title":" "}, {"title":"\u200b"}, {"category":[]},
+                        {"steps":{}}, {"description":"http " * 3}, {"description":"a"*8001}):
+            with self.assertRaises(ValueError):
+                relay.issue({**self.payload, "report":{**self.payload["report"], **changes}})
+        statuses = []
+        data = json.dumps(self.payload).encode()
+        result = relay.application({"REQUEST_METHOD":"POST", "CONTENT_TYPE":"application/json",
+                                    "CONTENT_LENGTH":str(len(data)+1), "wsgi.input":io.BytesIO(data),
+                                    "REMOTE_ADDR":"fixture"}, lambda s, _: statuses.append(s))
+        self.assertEqual(statuses, ["400 Bad Request"])
+        self.assertEqual(result, [b"{}"])

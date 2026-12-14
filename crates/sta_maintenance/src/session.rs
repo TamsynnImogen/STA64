@@ -57,7 +57,7 @@ fn prompt(mode: &Mode, kind: &str) -> bool {
     }
 }
 
-fn lock(path: &Path) -> Result<File> {
+pub fn lock(path: &Path) -> Result<File> {
     let f = File::options()
         .create(true)
         .truncate(false)
@@ -70,24 +70,19 @@ fn lock(path: &Path) -> Result<File> {
 // A still-running sibling session (including a child orphaned by its
 // supervisor) must never be reported or aged out.
 fn recover(root: &Path, retain: usize) -> Vec<PathBuf> {
-    let mut dirs: Vec<_> = fs::read_dir(root)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| {
-            e.file_type().is_ok_and(|t| t.is_dir())
-                && e.file_name().to_string_lossy().starts_with("session-")
-        })
-        .map(|e| e.path())
-        .collect();
-    dirs.sort_unstable();
+    let dirs = draft::sessions(root);
+    let days = Settings::load(root).draft_days;
     let mut count = 0;
     let mut interrupted = vec![];
-    for dir in dirs.into_iter().rev() {
+    for dir in dirs {
         let (Ok(_guard), Ok(_child)) = (lock(&dir.join("lock")), lock(&dir.join("child"))) else {
             continue;
         };
-        if dir.join("pending").exists() {
+        let Ok(_dialog) = lock(&dir.join("dialog.lock")) else {
+            continue;
+        };
+        let unfinished = !draft::load(&dir, days).is_null();
+        if dir.join("pending").exists() || unfinished {
             if !dir.join("exit.json").exists() {
                 let _ = save(
                     &dir.join("exit.json"),
@@ -100,13 +95,16 @@ fn recover(root: &Path, retain: usize) -> Vec<PathBuf> {
             if count > retain && dir.join("exit.json").is_file() {
                 // Only supervisor-owned files. Never remove exports or unknown files.
                 for name in [
+                    "dialog.lock",
                     "engine.log",
+                    "log-truncated",
                     "crash.txt",
                     "session.json",
                     "exit.json",
                     "context.json",
                     "private.json",
                     "ready",
+                    "ready.tmp",
                     "restart",
                     "lock",
                     "child",
@@ -118,6 +116,15 @@ fn recover(root: &Path, retain: usize) -> Vec<PathBuf> {
         }
     }
     interrupted
+}
+fn offer(root: &Path, dir: &Path) -> bool {
+    match web::show(root, dir, "report") {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("STA64 report pending. {e}");
+            false
+        }
+    }
 }
 fn collect(mut pipe: impl Read, path: PathBuf) {
     let mut buf = [0; 8192];
@@ -133,8 +140,9 @@ fn collect(mut pipe: impl Read, path: PathBuf) {
             continue;
         }
         tail.extend_from_slice(&buf[..n]);
-        if tail.len() > 65536 {
-            tail.drain(..tail.len() - 65536);
+        if tail.len() > 262144 {
+            tail.drain(..tail.len() - 262144);
+            let _ = File::create_new(path.with_file_name("log-truncated"));
         }
         if last.elapsed() > Duration::from_secs(2) {
             let _ = fs::write(&path, report::clean(&String::from_utf8_lossy(&tail)));
@@ -145,6 +153,7 @@ fn collect(mut pipe: impl Read, path: PathBuf) {
 }
 pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
     let settings = Settings::load(root);
+    let updates = update::installation(root)?;
     let quiet = automated();
     let mode = if quiet { Mode::Manual } else { settings.mode() };
     let shared = File::options()
@@ -154,21 +163,36 @@ pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
         .truncate(false)
         .open(root.join("games.lock"))?;
     shared.lock_shared()?;
-    let old = recover(root, settings.retain.into());
+    let old = if quiet {
+        Vec::new()
+    } else {
+        recover(root, settings.retain.into())
+    };
     for dir in old {
-        if prompt(&mode, "interrupted session") && web::show(root, &dir, "report").is_err() {
+        let Ok(_claim) = lock(&dir.join("lock")) else {
+            continue;
+        };
+        let exit = read(&dir.join("exit.json"));
+        if !dir.join("pending").exists() && draft::load(&dir, settings.draft_days).is_null() {
+            continue;
+        }
+        if prompt(
+            &mode,
+            exit["outcome"].as_str().unwrap_or("interrupted session"),
+        ) && !offer(root, &dir)
+        {
             continue;
         }
         let _ = fs::remove_file(dir.join("pending"));
     }
     let dir = root.join(format!("session-{:012}-{}", now(), nonce()));
-    let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt;
-        builder.mode(0o700);
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
     }
-    builder.create(&dir)?;
+    #[cfg(not(unix))]
+    fs::create_dir(&dir)?;
     let _guard = lock(&dir.join("lock"))?;
     File::create_new(dir.join("pending"))?;
     let start = Instant::now();
@@ -179,13 +203,16 @@ pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
     let mut child = Command::new(sibling("sta64")?)
         .args(&args)
         .env("STA64_SESSION", &dir)
+        .env("STA64_UPDATE_DIR", &updates)
         .stderr(Stdio::piped())
         .spawn()?;
     let path = dir.join("engine.log");
     let pipe = child.stderr.take().unwrap();
     let log = thread::spawn(move || collect(pipe, path));
     if !quiet {
-        update::background(root, &settings);
+        if env::var_os("STA64_TRIAL").is_none() {
+            update::background(&updates, &settings);
+        }
         if settings.mod_check {
             let (base, folder, options) = (root.to_owned(), dir.clone(), settings.clone());
             thread::spawn(move || {
@@ -216,7 +243,18 @@ pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
             }
             thread::sleep(Duration::from_millis(100));
         }
-        update::confirm(root, &trial)?;
+        let marker = read(&dir.join("ready"));
+        let confirmed = env::var("STA64_EXPECTED_VERSION")
+            .map_or(true, |expected| expected == version())
+            && marker["version"] == version()
+            && marker["commit"] == json!(option_env!("STA64_GIT_COMMIT"))
+            && child.try_wait()?.is_none()
+            && update::confirm(&updates, &trial, Settings::load(root).keep).is_ok();
+        if !confirmed {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Trial startup or client build identity check failed".into());
+        }
     }
     let status = child.wait()?;
     // A descendant can inherit stderr. Don't block forever waiting for EOF.
@@ -226,7 +264,7 @@ pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
         }
         thread::sleep(Duration::from_millis(10));
     }
-    if status.success() && root.join("next.json").is_file() && !Settings::load(root).pin {
+    if status.success() && update::queued(&updates) && !Settings::load(root).pin {
         let _ = File::create_new(dir.join("restart"));
     }
     let kind = classify(status, &dir);
@@ -234,10 +272,7 @@ pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
         &dir.join("exit.json"),
         json!({"outcome":kind,"exit_code":status.code(),"status":status.to_string(),"seconds":start.elapsed().as_secs()}),
     )?;
-    if !prompt(&Settings::load(root).mode(), kind)
-        || quiet
-        || web::show(root, &dir, "report").is_ok()
-    {
+    if !prompt(&Settings::load(root).mode(), kind) || quiet || offer(root, &dir) {
         let _ = fs::remove_file(dir.join("pending"));
     }
     if !quiet && status.success() {
@@ -250,7 +285,9 @@ pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
         } else {
             return Ok(0);
         }
-        return update::after_exit(root, &args);
+        if !Settings::load(root).pin {
+            return update::after_exit(&updates, &args);
+        }
     }
     Ok(status.code().unwrap_or(1))
 }
@@ -258,6 +295,23 @@ pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_draft_survives_log_rotation_and_an_open_reporter_has_exclusive_use() {
+        let base = Fixture::new();
+        let dir = base.0.join("session-old");
+        fs::create_dir(&dir).unwrap();
+        save(&dir.join("exit.json"), json!({"outcome":"normal"})).unwrap();
+        draft::store(&dir, &json!({"description":"Keep this"}), 7).unwrap();
+        let active = lock(&dir.join("dialog.lock")).unwrap();
+        assert!(recover(&base.0, 0).is_empty());
+        assert!(lock(&dir.join("dialog.lock")).is_err());
+        drop(active);
+        assert_eq!(recover(&base.0, 0), vec![dir.clone()]);
+        assert_eq!(read(&dir.join("exit.json"))["outcome"], "normal");
+        draft::discard(&dir).unwrap();
+        assert!(recover(&base.0, 0).is_empty());
+        assert!(!dir.join("exit.json").exists());
+    }
     #[test]
     fn abandoned_is_distinct_from_live_and_finished() {
         let base = Fixture::new();

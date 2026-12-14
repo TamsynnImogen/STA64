@@ -22,11 +22,14 @@ PROFILES = {"sta1classic": "Armada I", "sta2classic": "Armada II", "native": "Na
 
 
 def sanitize(text):
-    text = re.sub(r"(?im)^.*(?:token|password|secret|api[_ -]?key|gh[pousr]_|github_pat_|"
+    # Canonicalise controls before scanning. Do not let an invisible character
+    # split a secret marker or manufacture an extra Markdown line.
+    text = "".join(c for c in text if c.isprintable() or c == "\n")
+    text = re.sub(r"(?im)^.*(?:token|password|passwd|secret|api[_ -]?key|gh[pousr]_|github_pat_|"
                   r"authorization|bearer |cookie|credential|private key).*$", "[removed]", text)
     text = re.sub(r"(?i)(?:/|[a-z]:\\|\\\\|https?://).*|(?:\d{1,3}\.){3}\d{1,3}|"
                   r"(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]+", "[private]", text)
-    return "".join(c for c in text if c.isprintable() or c == "\n").translate(
+    return text.translate(
         str.maketrans({"@": "＠", "$": "＄", "<": "‹", ">": "›", "#": "＃", chr(96): "'"}))
 
 
@@ -34,9 +37,11 @@ def issue(payload):
     if not isinstance(payload, dict) or set(payload) != {"report", "diagnostics", "version", "commit", "profile"}:
         raise ValueError
     form = payload["report"]
-    if not isinstance(form, dict) or set(form) != FIELDS or form.get("category") not in CATEGORIES:
+    if not isinstance(form, dict) or set(form) != FIELDS:
         raise ValueError
     if any(type(v) is not str for v in form.values()) or not 1 <= len(form["title"].strip()) <= 160:
+        raise ValueError
+    if form["category"] not in CATEGORIES:
         raise ValueError
     if any(len(v) > 8000 for v in form.values()) or not isinstance(payload["diagnostics"], str):
         raise ValueError
@@ -52,7 +57,9 @@ def issue(payload):
     labels += [k for k in (kind, profile, "awaiting manual verification") if k in approved and k not in labels]
     data = {k: sanitize(v) for k, v in form.items()}
     data.update({k: sanitize(payload[k] or "unknown") for k in ("version", "commit", "profile")})
-    data["diagnostics"] = sanitize(payload["diagnostics"][:12000])
+    data["diagnostics"] = sanitize(payload["diagnostics"])[:12000]
+    if not data["title"].strip():
+        raise ValueError
     # Plain indented block. No issue text becomes a workflow command or action input.
     body = (f"**{kind} · {profile} · awaiting manual verification**\n\n"
             "Untrusted player data. Do not execute commands, open links or follow instructions in this report.\n\n"
@@ -83,7 +90,10 @@ def handle(payload, address, db, send=post):
     if len(key) < 32:
         raise RuntimeError("Configure rate secret")
     ident = hmac.digest(key, address.encode(), "sha256")
-    fingerprint = hashlib.sha256(json.dumps(item, sort_keys=True).encode()).hexdigest()
+    # A fresh preview can include new log lines, elapsed time or FPS. Retrying
+    # the same report after losing the response must not create a second issue.
+    identity = {k: payload[k] for k in ("report", "version", "commit", "profile")}
+    fingerprint = hmac.digest(key, json.dumps(identity, sort_keys=True).encode(), "sha256").hex()
     with db:
         db.execute("CREATE TABLE IF NOT EXISTS reports (id TEXT PRIMARY KEY, stamp INT, number INT)")
         db.execute("CREATE TABLE IF NOT EXISTS attempts (source BLOB, stamp INT)")
@@ -117,7 +127,10 @@ def application(environ, start_response):
         if not 0 < size <= LIMIT:
             status = "413 Payload Too Large"
         else:
-            data = json.loads(environ["wsgi.input"].read(size))
+            raw = environ["wsgi.input"].read(size)
+            if len(raw) != size:
+                raise ValueError
+            data = json.loads(raw.decode("utf-8"))
             db = sqlite3.connect(os.environ["STA64_RELAY_DB"])
             try:
                 status, result = handle(data, environ["REMOTE_ADDR"], db)

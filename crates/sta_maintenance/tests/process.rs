@@ -67,7 +67,7 @@ fn supervisor_observes_real_children_without_a_renderer_or_browser() {
             .unwrap()
             .flatten()
             .map(|e| e.path())
-            .find(|p| p.is_dir())
+            .find(|p| p.join("session.json").is_file())
             .unwrap();
         let exit: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join("exit.json")).unwrap()).unwrap();

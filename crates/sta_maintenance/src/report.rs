@@ -80,6 +80,7 @@ pub struct Form {
     frequency: String,
     contact: String,
     logs: bool,
+    extended: bool,
     hardware: bool,
     os: bool,
     config: bool,
@@ -191,10 +192,28 @@ impl Preview {
                 && let Ok(s) = fs::read_to_string(dir.join(source))
                 && !s.is_empty()
             {
-                files.insert(
-                    name.into(),
-                    clean(&s.chars().take(65536).collect::<String>()),
-                );
+                let log = source == "engine.log";
+                let bound = if log && f.extended { 262144 } else { 65536 };
+                let mut start = s.len().saturating_sub(bound);
+                while !s.is_char_boundary(start) {
+                    start += 1;
+                }
+                let mut text = clean(if log {
+                    &s[start..]
+                } else {
+                    &s[..s.floor_char_boundary(bound.min(s.len()))]
+                });
+                if start > 0 || log && dir.join("log-truncated").exists() {
+                    text.insert_str(
+                        0,
+                        if log {
+                            "[Truncated: earlier log entries omitted]\n"
+                        } else {
+                            "[Truncated: end of crash report omitted]\n"
+                        },
+                    );
+                }
+                files.insert(name.into(), text);
             }
         }
         let picture = f.screenshot.map(|s| STANDARD.decode(s)).transpose()?;
@@ -206,9 +225,30 @@ impl Preview {
         let excerpt = files
             .iter()
             .filter(|(k, _)| !k.starts_with("report."))
-            .map(|(k, v)| format!("{k}\n{}\n", v.chars().take(2000).collect::<String>()))
+            .map(|(k, v)| {
+                let mut chars = v.chars();
+                let snippet = chars.by_ref().take(2000).collect::<String>();
+                let end = if chars.next().is_some() {
+                    "\n[Truncated excerpt]"
+                } else {
+                    ""
+                };
+                format!("{k}\n{snippet}{end}\n")
+            })
             .collect::<String>();
-        let remote = json!({"report":fields,"diagnostics":excerpt,"version":session["version"],"commit":session["commit"],"profile":session["profile"]["lineage"]});
+        // The relay caps the entire excerpt, independently of local selection.
+        let excerpt = if excerpt.chars().count() > 12000 {
+            format!(
+                "{}\n[Truncated excerpt]",
+                excerpt.chars().take(11970).collect::<String>()
+            )
+        } else {
+            excerpt
+        };
+        let mut remote = json!({"report":fields,"diagnostics":excerpt,"version":session["version"],"commit":session["commit"],"profile":session["profile"]["lineage"]});
+        for key in ["version", "commit", "profile"] {
+            scrub(&mut remote[key]);
+        }
         Ok(Self {
             files,
             picture,
@@ -218,6 +258,10 @@ impl Preview {
         })
     }
 
+    pub fn save_local(&self, root: &Path, dir: &Path) -> Result<PathBuf> {
+        self.export(&folder(root, dir))
+            .or_else(|_| self.export(&root.parent().unwrap_or(root).join("logs")))
+    }
     pub fn export(&self, dir: &Path) -> Result<PathBuf> {
         fs::create_dir_all(dir)?;
         let path = dir.join(format!("STA64_Report_{}_{}.zip", now(), &nonce()[..12]));
@@ -265,8 +309,9 @@ pub fn folder(root: &Path, dir: &Path) -> PathBuf {
             .join(update::digest(id.as_bytes()))
             .join("logs");
     }
-    sibling("sta64")
-        .ok()
+    env::var_os("STA64_BOOTSTRAP")
+        .map(PathBuf::from)
+        .or_else(|| sibling("sta64").ok())
         .and_then(|p| p.parent().map(|dir| dir.join("logs")))
         .unwrap_or_else(|| root.join("logs"))
 }
@@ -274,6 +319,78 @@ pub fn folder(root: &Path, dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn log_limits_and_public_preview_are_explicit() {
+        let base = Fixture::new();
+        let dir = &base.0;
+        fs::write(
+            dir.join("engine.log"),
+            format!("first\n{}\nlast", "z".repeat(70_000)),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("context.json"),
+            r#"{"profile":{"lineage":"/private/mount"}}"#,
+        )
+        .unwrap();
+        let preview = |extended| {
+            Preview::make(
+                dir,
+                Form {
+                    title: "Log test".into(),
+                    category: "Crash".into(),
+                    logs: true,
+                    profile: true,
+                    extended,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let p = preview(false);
+        assert!(p.files["logs/sta64.log"].starts_with("[Truncated"));
+        assert!(p.files["logs/sta64.log"].ends_with("last"));
+        assert!(!p.remote.to_string().contains("/private/mount"));
+        assert!(
+            p.remote["diagnostics"]
+                .as_str()
+                .unwrap()
+                .contains("[Truncated excerpt]")
+        );
+        assert!(preview(true).files["logs/sta64.log"].starts_with("first"));
+        File::create(dir.join("log-truncated")).unwrap();
+        assert!(preview(true).files["logs/sta64.log"].starts_with("[Truncated"));
+    }
+    #[test]
+    fn export_locations_follow_the_active_mod() {
+        let base = Fixture::new();
+        let folder_path = base.0.join("Data/Mods/Example");
+        fs::create_dir_all(&folder_path).unwrap();
+        fs::write(
+            folder_path.join("info.ini"),
+            "[Mod]\nName=Example\nStandalone=1",
+        )
+        .unwrap();
+        save(
+            &base.0.join("private.json"),
+            json!({"install":base.0,"active":"Example"}),
+        )
+        .unwrap();
+        assert_eq!(folder(&base.0, &base.0), folder_path.join("logs"));
+        let bytes = sta_vfs::sta_write::pack(
+            vec![("file".into(), sta_vfs::sta_write::Content::Data(vec![1]))],
+            sta_vfs::sta_write::Compression::None,
+        )
+        .unwrap();
+        fs::write(folder_path.join("Example.sta"), bytes).unwrap();
+        assert_eq!(
+            folder(&base.0, &base.0),
+            base.0
+                .join("mods")
+                .join(update::digest(b"Example"))
+                .join("logs")
+        );
+    }
     #[test]
     fn offline_zip_contains_only_reviewed_information() {
         let base = Fixture::new();

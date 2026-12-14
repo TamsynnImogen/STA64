@@ -6,7 +6,8 @@
 <section id="report" hidden>
 <h1>Feedback &amp; diagnostics</h1>
 <p id="outcome"></p><button id="quiet">Stop asking after normal exits</button>
-<form id="form">
+<p id="draftInfo"></p><button id="discard">Discard local draft</button>
+<form id="form" autocomplete="off">
 <div class="grid"><label>Category<select name="category"></select></label><label>Reproduction frequency<input name="frequency" maxlength="80"></label></div>
 <label>Report title<input required maxlength="160" name="title"></label>
 <label>Description<textarea name="description" rows="4"></textarea></label>
@@ -28,7 +29,7 @@
 <button id="refresh">Check for updates</button><button id="all">Update all compatible mods</button><div id="catalogue"></div></section>
 <section id="settings" hidden><h1>Maintenance settings</h1><form id="prefs">
 <h2>Reporting</h2><label>When to ask<select name="mode"><option value="">Build default</option><option value="always">Always ask</option><option value="unexpected">Unexpected termination only</option><option value="manual">Manual only</option></select></label>
-<div id="defaults"></div><label>Completed sessions to retain (0–30)<input name="retain" type="number" min="0" max="30" required></label>
+<div id="defaults"></div><label>Keep local drafts for days (0 disables)<input name="draft_days" type="number" min="0" max="30" required></label><label>Completed sessions to retain (0–30)<input name="retain" type="number" min="0" max="30" required></label>
 <button type="button" id="reports">Open report folder</button>
 <h2>Engine updates</h2><label>Channel<select name="channel"><option>stable</option><option>beta</option><option>alpha</option><option>nightly</option></select></label><div id="auto"></div>
 <label>Previous versions to keep<input name="keep" type="number" min="1" max="5" required></label>

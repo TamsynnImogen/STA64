@@ -42,9 +42,11 @@ Native STA64 and awaiting manual verification. Never accept labels from players.
 The relay limits links, validates fields, removes common secrets, escapes mentions
 and renders data as an indented block. The title and text still need human
 moderation. Limits are eight attempts per keyed address and 120 total per hour.
-It stores address HMACs for one hour and completed report hashes and issue
-numbers for seven days, pruned on traffic. Identical retries return the existing
-issue. A timeout after sending leaves a pending fingerprint (409). Operators
+It stores address HMACs for one hour and keyed report fingerprints and issue
+numbers for seven days, pruned on traffic. Retries with the same fields, build
+and profile return the existing issue even if a new preview has different logs or
+elapsed time. Changing the report text creates a new submission. Keep the rate
+secret stable while reconciling pending reports. Rotation changes fingerprints. A timeout after sending leaves a pending fingerprint (409). Operators
 must reconcile pending rows against GitHub, filling the number or clearing the
 row only after verifying no issue was created. Clear stale pending rows as part
 of regular service maintenance. The relay does not store submitted text. GitHub
