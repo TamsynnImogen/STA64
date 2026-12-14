@@ -7,3 +7,6 @@ purpose = "Fixed colour of special-energy icon and value"
 
 [support]
 status = "yes"
+note = "A2FOExtensions key. HUD sheet key for extra icon tiers or the registry row. Not read by Armada I, Armada II, Fleet Operations 3.x, Fleet Operations 4.0 or Roots (read from the executables and hooks, static). STA64 offers it as an A2FOExtensions extension in every profile; stock data does not set it, so it acts only when a mod sets the key in the HUD sheet."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

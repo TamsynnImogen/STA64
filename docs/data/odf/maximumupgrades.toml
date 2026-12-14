@@ -7,3 +7,6 @@ purpose = "A1 starbase upgrade count, handled by A1 compat"
 
 [support]
 status = "yes"
+note = "Armada I starbase upgrade count; STA64 applies it for Armada I only. The Armada II family has no string for it (read from the executables and hooks, static)."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

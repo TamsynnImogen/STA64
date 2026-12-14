@@ -6,4 +6,7 @@ kind = "int"
 purpose = "Cheat grant amount of crew"
 
 [support]
-status = "yes"
+status = "partial"
+note = "A2FOExtensions key. Header entry: start amount of a race that sets none, only under an Armada I compatibility mod. No original engine, hook or DLL has a string for it (read from the executables and hooks, static). STA64 applies it only when that compatibility mode is on (never in Sta1Classic)."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

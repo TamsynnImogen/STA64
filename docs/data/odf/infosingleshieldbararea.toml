@@ -7,3 +7,5 @@ purpose = "Existing shield bar rect; A2FO adds hover region on it"
 
 [support]
 status = "yes"
+note = "Selected-panel rectangle of the shield bar; every game reads it (read from the executables, static). Fleet Operations and Roots swap the bar object but keep the rectangle read (derived)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
