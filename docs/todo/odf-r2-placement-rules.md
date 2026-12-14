@@ -2,7 +2,6 @@
 
 Open lines are tracked in #1969.
 
-- [ ] [AI] The skirmish AI's site search still treats every nebula as its bounding square; it should call the shared `site::region_obstacle` so its sites match the sim's nebula rule (#916).
 - [ ] [A2 FO Roots] The HUD's object-footprint overlay still draws a nebula's bounding square, not the grid square it blocks under the Armada II family.
 - [ ] [FO] Latinum nebula classes are not map regions; whether they block building (`canWeBuildInHere`, `addToPathPlanner`) is not tested.
 - [ ] [FO3] The 3.x replacement admission has no tech test; STA64 still applies a tree's tech test where a Fo3 tech tree exists. Mode 1's reversed tech test under 3.x is not traced.
