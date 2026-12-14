@@ -377,7 +377,7 @@ struct LegacyGameOptions {
 }
 
 #[derive(Serialize, Deserialize)]
-struct LegacyReplay<M> {
+struct LegacyReplay<M, O = LegacyGameOptions> {
     seam_rev: u32,
     content_hash: u64,
     lineage: String,
@@ -386,21 +386,52 @@ struct LegacyReplay<M> {
     seed: u64,
     map: M,
     players: Vec<SeatRec>,
-    options: LegacyGameOptions,
+    options: O,
     starts: StartRec,
     commands: Vec<Logged>,
     digests: Vec<(Tick, u64)>,
     end_tick: Tick,
 }
 
-impl<M: Into<MapDef>> From<LegacyReplay<M>> for Replay {
-    fn from(old: LegacyReplay<M>) -> Self {
+impl From<LegacyGameOptions> for GameOptions {
+    fn from(old: LegacyGameOptions) -> Self {
+        let LegacyGameOptions {
+            starting_resources,
+            officer_limit,
+            directors_cut,
+            allow_warp,
+        } = old;
+        Self {
+            starting_resources,
+            officer_limit,
+            directors_cut,
+            allow_warp,
+            ..Self::default()
+        }
+    }
+}
+
+// Postcard has no field boundaries. In formats 20, 21 and 35 the start tag
+// immediately follows diplomacy. Reading a defaulted level would consume that tag.
+#[derive(Serialize, Deserialize)]
+struct PreLevelOptions(LegacyGameOptions, Option<crate::setup::ArmadaOneDiplomacy>);
+
+impl From<PreLevelOptions> for GameOptions {
+    fn from(old: PreLevelOptions) -> Self {
+        Self {
+            armada_one_diplomacy: old.1,
+            ..old.0.into()
+        }
+    }
+}
+
+impl<M: Into<MapDef>, O: Into<GameOptions>> From<LegacyReplay<M, O>> for Replay {
+    fn from(old: LegacyReplay<M, O>) -> Self {
         let LegacyReplay { seam_rev, content_hash, lineage, packs, peers, seed, map, players, options, starts, commands, digests, end_tick } = old;
-        let LegacyGameOptions { starting_resources, officer_limit, directors_cut, allow_warp } = options;
         Self {
             recording_format: PRE_A1_SCOUT_FORMAT,
             seam_rev, content_hash, lineage, packs, peers, seed, players, starts, commands, digests, end_tick,
-            options: GameOptions { starting_resources, officer_limit, directors_cut, allow_warp, ..GameOptions::default() },
+            options: options.into(),
             map: map.into(),
         }
     }
@@ -495,7 +526,41 @@ impl Replay {
         out.extend_from_slice(&MAGIC);
         let version = self.recording_format.clamp(PRE_A1_SCOUT_FORMAT, FORMAT_VERSION);
         out.extend_from_slice(&version.to_le_bytes());
-        out.extend(postcard::to_allocvec(self).expect("replay serialises"));
+        let body = if matches!(
+            version,
+            PRE_A1_SCOUT_FORMAT | PRE_FAIR_MINING_FORMAT | PRE_REPEAT_FORMAT
+        ) {
+            // Preserve the recording's layout on a continued journal without
+            // cloning the embedded map, command history or digest list.
+            let o = &self.options;
+            let options = PreLevelOptions(
+                LegacyGameOptions {
+                    starting_resources: o.starting_resources,
+                    officer_limit: o.officer_limit,
+                    directors_cut: o.directors_cut,
+                    allow_warp: o.allow_warp,
+                },
+                o.armada_one_diplomacy,
+            );
+            postcard::to_allocvec(&(
+                self.seam_rev,
+                self.content_hash,
+                &self.lineage,
+                &self.packs,
+                &self.peers,
+                self.seed,
+                &self.map,
+                &self.players,
+                options,
+                self.starts,
+                &self.commands,
+                &self.digests,
+                self.end_tick,
+            ))
+        } else {
+            postcard::to_allocvec(self)
+        };
+        out.extend(body.expect("replay serialises"));
         out
     }
 
@@ -516,8 +581,13 @@ impl Replay {
             return Err(ReplayError::SeamRev { found: seam });
         }
         let corrupt = |e: postcard::Error| ReplayError::Corrupt(e.to_string());
-        let (mut r, remaining) = if found >= PRE_A1_SCOUT_FORMAT {
+        let (mut r, remaining) = if found == FORMAT_VERSION {
             postcard::take_from_bytes::<Replay>(&bytes[6..]).map_err(corrupt)?
+        } else if found >= PRE_A1_SCOUT_FORMAT {
+            let (old, rest) =
+                postcard::take_from_bytes::<LegacyReplay<MapDef, PreLevelOptions>>(&bytes[6..])
+                    .map_err(corrupt)?;
+            (old.into(), rest)
         } else if found == PRE_A1_DIPLOMACY_FORMAT {
             let (old, rest) = postcard::take_from_bytes::<LegacyReplay<MapDef>>(&bytes[6..]).map_err(corrupt)?;
             (old.into(), rest)
@@ -1022,6 +1092,47 @@ mod tests {
     }
 
     #[test]
+    fn pre_level_recordings_keep_the_start_tag_and_diplomacy() {
+        let mut r = record(10).0;
+        r.options.armada_one_diplomacy = Some(crate::setup::ArmadaOneDiplomacy::Teams);
+        r.options.allow_warp = false;
+        r.starts = StartRec::Races { loadouts: 573 };
+        // The five positional options written before the tech level was added.
+        // Build the bytes independently of today's Replay and GameOptions encoders.
+        let opts = (
+            r.options.starting_resources,
+            r.options.officer_limit,
+            r.options.directors_cut,
+            r.options.allow_warp,
+            r.options.armada_one_diplomacy,
+        );
+        let body = postcard::to_allocvec(&(
+            r.seam_rev,
+            r.content_hash,
+            &r.lineage,
+            &r.packs,
+            &r.peers,
+            r.seed,
+            &r.map,
+            &r.players,
+            opts,
+            r.starts,
+            &r.commands,
+            &r.digests,
+            r.end_tick,
+        ))
+        .unwrap();
+        for version in [35u16, 21, 20] {
+            r.recording_format = version;
+            let bytes = [MAGIC.as_slice(), &version.to_le_bytes(), &body].concat();
+            let decoded = Replay::decode(&bytes).unwrap();
+            assert_eq!(decoded, r);
+            assert_eq!(decoded.encode(), bytes);
+            assert!(Replay::decode(&bytes[..bytes.len() - 1]).is_err());
+        }
+    }
+
+    #[test]
     fn the_previous_replay_keeps_its_map_objective_and_default_diplomacy() {
         let mut record = Recorder::with_interval(&setup(), 1);
         record.step(&[]);
@@ -1214,7 +1325,7 @@ mod tests {
         // and fire from cloak of format 42, the station sites of format 43, the shot-time hit location of format 44,
         // the special-weapon effect keys of format 45 and the ion storm growth of format 46 are refused. Format 35
         // retains a dedicated reader.
-        for found in (25..=34u16).chain(36..=45) {
+        for found in (22..=34u16).chain(36..FORMAT_VERSION) {
             bytes[4] = found as u8;
             assert_eq!(Replay::decode(&bytes).unwrap_err(), ReplayError::FormatVersion { found });
         }
