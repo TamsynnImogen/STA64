@@ -528,6 +528,7 @@ fn fleet_ops_pd_keeps_misses_and_ignores_beneficial_and_unlisted_shots() {
         damage: Fixed::ONE,
         flight: None,
         location: None,
+        aim_node: None,
     }).collect();
     let mut pd = Pd::default();
     pd.ready.insert(id, vec![Mount { on: true, ..Default::default() }]);

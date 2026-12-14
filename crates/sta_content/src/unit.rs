@@ -557,7 +557,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         }
         let nodes = odf.raw(&format!("weaponHardPoints{n}")).map(words).unwrap_or_default();
         let node = nodes.first().cloned().unwrap_or_else(|| "root".to_owned());
-        if profile == crate::Profile::FleetOps4 && nodes.len() > 1 {
+        // Every game keeps a slot's whole list: each shot leaves from its node nearest the
+        // target (read from the executable, static; `target_hardpoints::weapon_nodes`).
+        if nodes.len() > 1 {
             d.mount_nodes.push((n, nodes));
         }
         // `STA64_fireArc<N>`: this slot's own half-width (radians), where stock ODFs

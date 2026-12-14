@@ -7,5 +7,5 @@ purpose = "Model hardpoint(s) from which the matching weapon fires, numbered in 
 
 [support]
 status = "partial"
-note = "The original resolves the whole name list, drops unknown names and fires each shot from the listed node nearest the target that passes range, arc and planet tests; none usable means no shot. STA64 uses the first name only (absent becomes the model root); only the Fleet Operations 4.0 profile keeps the list, for the render."
+note = "The original resolves the whole name list, drops unknown names and fires each shot from the listed node nearest the target that passes range, arc and planet tests; none usable means no shot. STA64 keeps the whole list in every profile: the Armada II family takes the listed node nearest the target as the firing node for a shot's aim and hit-location facing blend (without the range, arc and planet tests); the launch point and the drawn muzzle still use the first name (absent becomes the model root), except Fleet Operations 4.0 cannons, which draw from the list."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

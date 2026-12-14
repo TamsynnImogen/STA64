@@ -181,6 +181,16 @@ impl ImpactRule {
         }
     }
 
+    /// The rule for the same hit turned onto another target (a reflected shot or beam): the
+    /// location rolled on the first target goes, the variance stays, so the hit rolls its
+    /// location on the new target when it lands.
+    pub(crate) fn retargeted(self) -> Option<Self> {
+        match self {
+            Self::Aimed(multiplier, _) => (multiplier != Fixed::ONE).then_some(Self::Variance(multiplier)),
+            other => Some(other),
+        }
+    }
+
     fn location(self) -> Option<sta_content::target_hardpoints::AimLocation> {
         match self {
             Self::Aimed(_, location) => Some(location),

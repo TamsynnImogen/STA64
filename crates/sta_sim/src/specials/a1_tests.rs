@@ -575,3 +575,27 @@ fn a_special_ordered_during_a_script_pause_takes_effect_after_it() {
     let out = sim.step(&[script(false)]);
     assert!(spawned(&out.events), "the copy comes on the first step after the pause");
 }
+
+#[test]
+fn a_reflected_hit_drops_the_location_its_shot_rolled_on_the_reflector() {
+    use crate::combat::damage::ImpactRule;
+    use sta_content::target_hardpoints::AimLocation;
+    let mut sim = world(None, &[K::Reflector]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let enemy = spawn(&mut sim, "missile_ship", 2, 150);
+    sim.step(&[special(caster, 0, Target::None)]);
+    let db = Arc::clone(sim.content().unwrap());
+    let torpedo = db.key("torpedo").unwrap();
+    let from = sim.events.len();
+    for _ in 0..2 {
+        sim.events.push(SimEvent::Hit { target: caster, by: enemy, weapon: torpedo, facing: 0, shield: Fixed::ZERO, hull: Fixed::from_int(40), at: pos(0) });
+    }
+    let mut rules = vec![
+        (from, ImpactRule::Aimed(Fixed::ONE, AimLocation::System(1))),
+        (from + 1, ImpactRule::Aimed(Fixed::from_int(2), AimLocation::System(2))),
+    ];
+    sim.reflect_special_hits(&db, from, &mut rules);
+    assert!(sim.events[from..].iter().all(|e| matches!(e, SimEvent::Hit { target, .. } if *target == enemy)), "both go back");
+    assert_eq!(rules.len(), 1, "a rule that only carried the location goes");
+    assert!(matches!(rules[0], (i, ImpactRule::Variance(m)) if i == from + 1 && m == Fixed::from_int(2)), "the variance stays");
+}

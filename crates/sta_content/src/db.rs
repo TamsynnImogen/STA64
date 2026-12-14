@@ -2581,8 +2581,10 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
                 if era == ContentEra::Current && db.profile.is_armada2() && !u.hit_hardpoints.is_empty() {
                     let hit = &u.hit_hardpoints;
                     let mut entry = Canon::new();
-                    entry.list("origins", hit.origins.iter().map(|&(mount, at)| format!("[{mount},{}]", vector(at))));
-                    entry.list("extra", hit.extra_origin.map(vector));
+                    entry.list("origins", hit.origins.iter().map(|(mount, nodes)| {
+                        format!("[{mount},{}]", nodes.iter().copied().map(vector).collect::<Vec<_>>().join(","))
+                    }));
+                    entry.list("extra", hit.extra_origins.iter().copied().map(vector));
                     entry.list("locations", hit.locations.iter().map(|points| {
                         format!("[{}]", points.iter().copied().map(vector).collect::<Vec<_>>().join(","))
                     }));
