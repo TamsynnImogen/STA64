@@ -7,3 +7,5 @@ purpose = "Weapon targets a ground position rather than the object itself"
 
 [support]
 status = "yes"
+note = "Weapon fires at a ground point; the target masks pass at once."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

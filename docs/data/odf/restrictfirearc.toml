@@ -6,4 +6,6 @@ kind = "bool"
 purpose = "Enables the fireArc limit on this weapon"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Armada II family: strict 3D angle test against fireArc (half-angle in radians; absent fireArc is a fixed default). Armada I has no fireArc key and uses a fixed horizontal wedge. STA64 limits the arc only when fireArc is present, so Armada I weapons with the flag fire all round. Roots adds a rear-arc flag whose key is not identified."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

@@ -7,3 +7,5 @@ purpose = "Fraction of the target current crew that is killed"
 
 [support]
 status = "yes"
+note = "Psychonic blast: once per blast the rest of the crew dies if the target is already nearly empty, then that fraction of the current crew is killed. STA64 clamps the fraction; the original does not (above one it kills everyone either way). The Armada I consumer was not traced."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

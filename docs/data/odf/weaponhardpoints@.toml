@@ -6,4 +6,6 @@ kind = "string;array"
 purpose = "Model hardpoint(s) from which the matching weapon fires, numbered in order"
 
 [support]
-status = "yes"
+status = "partial"
+note = "The original resolves the whole name list, drops unknown names and fires each shot from the listed node nearest the target that passes range, arc and planet tests; none usable means no shot. STA64 uses the first name only (absent becomes the model root); only the Fleet Operations 4.0 profile keeps the list, for the render."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

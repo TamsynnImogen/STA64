@@ -6,4 +6,6 @@ kind = "float;pair-array"
 purpose = "Hit probability 0..1 with optional per-ordnance overrides"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Base hit probability with per-target rows. STA64 rolls it in the Armada II family and Fleet Operations 3.x and 4.0 profiles; the Armada I roll (binary stopped state) and the Roots roll (rewritten) are not implemented."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

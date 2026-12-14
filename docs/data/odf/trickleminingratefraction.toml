@@ -6,6 +6,7 @@ kind = "float"
 purpose = "Mining rate multiplier once the trickle threshold is reached"
 
 [support]
-status = "yes"
-note = "Stock Armada II planet nodes with a positive trickle threshold and mining rate default to 2 divided by the mining rate. Explicit zero is retained."
-verified = { A2 = "exe" }
+status = "partial"
+note = "Trickle yield is this fraction of the mining rate and ignores the hold's free space; absent means a fixed absolute rate. STA64 requires both trickle keys, applies planets only and limits by hold space (dormant differences). Armada I has no node files. Stock Armada II planet nodes with a positive trickle threshold and mining rate default to 2 divided by the mining rate. Explicit zero is retained."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
