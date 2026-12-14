@@ -4,3 +4,9 @@ key = "canRepairshipRepair"
 engine = "FO"
 kind = "bool"
 purpose = "Whether repair ships may repair this craft"
+
+[support]
+status = "yes"
+note = "Fleet Operations hooks: 0 on the target's class keeps repair ships from beaming it, by order or on their own. Armada I and stock Armada II have no reader and ignore it."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

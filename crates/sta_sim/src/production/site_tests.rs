@@ -181,3 +181,37 @@ fn objects_above_or_below_the_footprint_still_block() {
     let high = Obstacle::from(Bounds::centered(Vec3 { y: Fixed::from_int(1_000), ..v(0, 0) }, Fixed::from_int(10), Fixed::from_int(10)));
     assert_eq!(check_candidate(None, candidate(&db, db.key("yard").unwrap(), v(0, 0), site::FORWARD), [high]), Err(SiteError::Blocked));
 }
+
+/// Whether a bare yard (box half side 50, no buffer) may stand `d` east of the centre of a
+/// nebula of radius 100 with these `addToPathPlanner` and `canWeBuildInHere` values.
+fn beside_nebula(profile: Profile, planned: bool, build_inside: bool, d: i32) -> Result<(), SiteError> {
+    let base = stations(profile, &[("bare", &yard(0))]);
+    let mut nebula = sta_content::UnitDef::new("neb", "nebula_obj");
+    nebula.nebula_pathing = Some(sta_content::NebulaPathing { cost: None, planned, build_inside });
+    let mut builder = ContentDb::builder().profile(profile).unit(nebula);
+    for unit in base.units() {
+        builder = builder.unit(unit.clone());
+    }
+    let db = builder.build().unwrap();
+    let region = sta_content::Region {
+        kind: sta_content::RegionKind::Nebula,
+        odf: "neb".into(),
+        shape: sta_content::RegionShape::Sphere { centre: v(0, 0), radius: Fixed::from_int(100) },
+    };
+    check_candidate(None, candidate(&db, db.key("bare").unwrap(), v(d, 0), site::FORWARD), site::region_obstacle(&db, &region))
+}
+
+#[test]
+fn a_nebula_blocks_the_station_grid_only_when_it_lets_no_one_build_inside() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        // Half side 1.5 × 100 padded by 100: the box (half side 50) must stay 250 off the centre.
+        assert_eq!(beside_nebula(profile, true, false, 299), Err(SiteError::Blocked), "{profile:?}");
+        assert_eq!(beside_nebula(profile, true, false, 300), Ok(()), "{profile:?}");
+        assert_eq!(beside_nebula(profile, true, true, 0), Ok(()), "{profile:?}: built inside");
+        assert_eq!(beside_nebula(profile, false, false, 0), Ok(()), "{profile:?}: not registered");
+    }
+    // Armada I keeps STA64's rule: the nebula's bounding square blocks like an object.
+    assert_eq!(beside_nebula(Profile::Sta1Classic, true, true, 0), Err(SiteError::Blocked));
+    assert_eq!(beside_nebula(Profile::Sta1Classic, false, false, 0), Err(SiteError::Blocked));
+    assert_eq!(beside_nebula(Profile::Sta1Classic, true, false, 300), Ok(()));
+}

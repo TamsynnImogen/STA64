@@ -119,7 +119,7 @@ pub fn ghost_site_with_context(
         site::candidate(db, what, at, heading),
         others
             .chain(reserved)
-            .chain(regions.iter().filter_map(site::region_bounds).map(site::Obstacle::from))
+            .chain(regions.iter().filter_map(|region| site::region_obstacle(db, region)))
             .chain(view.retained_footprints.iter().copied().map(site::Obstacle::from)),
     );
     GhostSite {

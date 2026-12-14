@@ -554,7 +554,7 @@ impl Production {
                     obstacles
                         .chain(reserved)
                         .chain(cocoons)
-                        .chain(regions.iter().filter_map(site::region_bounds).map(site::Obstacle::from))
+                        .chain(regions.iter().filter_map(|region| site::region_obstacle(db, region)))
                         .chain(retained.iter().copied().map(site::Obstacle::from)),
                 )
                 .is_err()

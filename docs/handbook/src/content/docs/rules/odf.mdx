@@ -657,6 +657,14 @@ Every game but Armada I tests a station site in three layers:
   must not overlap another object. Starbases (`is_starbase = 1`) are passed
   over here: they keep others away through the grid only.
 
+A nebula blocks the station grid only, and only when its ODF leaves
+`addToPathPlanner` at 1 and `canWeBuildInHere` at 0. It then blocks a square
+around its centre, its `effectRadius` times a fixed engine factor, padded by
+another `effectRadius`; a station's widened box may not overlap it. The square
+is wider than the nebula looks. With `canWeBuildInHere = 1` or `addToPathPlanner = 0`
+stations may be built inside it. Armada I does not read `canWeBuildInHere`; there
+the nebula's bounding square blocks building, which is STA64's own rule.
+
 `footPrintBuffer` defaults to 0, except on a starbase, which has a larger engine default.
 The side buffers default to 0, except `southBuffer` under the Roots profile,
 whose engine default is a small positive number. Route planning uses the box

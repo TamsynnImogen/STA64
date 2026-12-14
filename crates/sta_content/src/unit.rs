@@ -487,8 +487,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
             None
         }
     });
-    d.repair.can_shipyard_repair = r.flag("canShipyardRepair");
-    d.repair.repairs_shields = r.flag("repairsShields");
+    // The three FO hooks read the repair-permission keys; Armada I and stock Armada II have no
+    // reader for them (static), so they are ignored there.
+    if profile.has_fo_hook() || profile == crate::Profile::Native {
+        d.repair.can_shipyard_repair = r.flag("canShipyardRepair");
+        d.repair.can_repairship_repair = r.flag("canRepairshipRepair");
+        d.repair.repairs_shields = r.flag("repairsShields");
+    }
     if class.eq_ignore_ascii_case("shipyard") {
         d.repair.allied_upgrade = r.text("alliedRepairUpgrade").map(|name| crate::odf::stem(&name))
             .filter(|name| !name.is_empty() && name != "null");
@@ -710,6 +715,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         d.nebula_pathing = Some(crate::NebulaPathing {
             cost: r.num("pathing_cost").map(|v| v.round() as i64),
             planned: r.num("addToPathPlanner").is_none_or(|v| v != 0.0),
+            // Every Armada II engine reads it; Armada I has no reader (static).
+            build_inside: profile != crate::Profile::Sta1Classic
+                && r.num("canWeBuildInHere").is_some_and(|v| v != 0.0),
         });
         d.nebula_effects = Some(nebula_effects(&mut r));
     }
@@ -1497,6 +1505,33 @@ maxRotationSpeed = 0.5
 
     fn read_in(profile: crate::Profile, text: &str) -> UnitDef {
         unit_def_for_profile("u", &odf(text), None, None, profile, false, &mut Vec::new())
+    }
+
+    #[test]
+    fn can_we_build_in_here_is_read_by_the_armada_two_engines_only() {
+        use crate::Profile::*;
+        let inside = |profile, text: &str| read_in(profile, &format!("classLabel = \"nebula_obj\"\n{text}"))
+            .nebula_pathing.unwrap().build_inside;
+        for profile in [Sta2Classic, Fo3, FleetOps4, Fo4, Native] {
+            assert!(inside(profile, "canWeBuildInHere = 1\n"), "{profile:?}");
+            assert!(!inside(profile, "canWeBuildInHere = 0\n"), "{profile:?}");
+            assert!(!inside(profile, ""), "{profile:?}");
+        }
+        assert!(!inside(Sta1Classic, "canWeBuildInHere = 1\n"));
+    }
+
+    #[test]
+    fn repair_permission_keys_are_read_only_by_the_fo_hooks() {
+        use crate::Profile::*;
+        let text = "classLabel = \"repairship\"\ncanShipyardRepair = 0\ncanRepairshipRepair = 0\nrepairsShields = 1\n";
+        for profile in [Sta1Classic, Sta2Classic] {
+            let r = read_in(profile, text).repair;
+            assert_eq!((r.can_shipyard_repair, r.can_repairship_repair, r.repairs_shields), (None, None, None), "{profile:?}");
+        }
+        for profile in [Fo3, FleetOps4, Fo4, Native] {
+            let r = read_in(profile, text).repair;
+            assert_eq!((r.can_shipyard_repair, r.can_repairship_repair, r.repairs_shields), (Some(false), Some(false), Some(true)), "{profile:?}");
+        }
     }
 
     #[test]

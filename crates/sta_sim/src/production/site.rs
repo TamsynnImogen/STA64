@@ -274,6 +274,32 @@ pub fn region_bounds(region: &sta_content::Region) -> Option<Bounds> {
     }
 }
 
+/// Half side of the square a nebula registers in the planners, in `effectRadius` (read from
+/// the executable, static; every Armada II engine).
+const NEBULA_SQUARE_HALF_SIDE: Fixed = Fixed::from_bits(3 << 31);
+
+/// `region` as an obstacle to a new site, or `None` when it blocks none.
+///
+/// The Armada II family (read from the executable, static): a nebula blocks building only
+/// through the station grid, and only when its class registers it in the planners
+/// (`addToPathPlanner`, default 1) without `canWeBuildInHere`. It then blocks a square of half
+/// side 1.5 × `effectRadius` padded by another `effectRadius`. The object layer passes over
+/// nebulae. Armada I (not measured) and Native keep STA64's rule: the region's bounding square
+/// blocks like an object.
+pub fn region_obstacle(db: &ContentDb, region: &sta_content::Region) -> Option<Obstacle> {
+    let bounds = region_bounds(region)?;
+    if region.kind != sta_content::RegionKind::Nebula || !db.profile().is_armada2() {
+        return Some(bounds.into());
+    }
+    let sta_content::RegionShape::Sphere { centre, radius } = region.shape else { return Some(bounds.into()) };
+    let pathing = db.key(&region.odf).and_then(|key| db.unit(key)).and_then(|def| def.nebula_pathing);
+    if pathing.is_some_and(|p| !p.planned || p.build_inside) {
+        return None;
+    }
+    let half = radius * NEBULA_SQUARE_HALF_SIDE + radius;
+    Some(Obstacle { body: None, grid: Some(Bounds::centered(centre, half, half)) })
+}
+
 /// A straight deployment leg intersects a station's navigation body. A rig
 /// touching a station may leave it on a leg pointing away from the station.
 pub fn station_blocks_approach(from: Vec3, to: Vec3, station: Vec3, station_radius: Fixed, builder_radius: Fixed) -> bool {

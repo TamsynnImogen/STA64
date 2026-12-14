@@ -93,11 +93,11 @@ fn rejected(ev: &[SimEvent]) -> bool {
 }
 
 #[test]
-fn fleet_ops_cloak_blocks_manual_automatic_and_ongoing_repairs() {
+fn every_fo_hook_cloak_blocks_manual_automatic_and_ongoing_repairs() {
     use crate::view::UnitFlags;
     use sta_content::Profile;
 
-    for profile in [Profile::FleetOps4, Profile::Fo4] {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let mut w = world_on(Some(profile), 150);
         let (rship, ship) = (w.rship, w.ship);
         let cloak = |w: &mut W, on| {
@@ -119,6 +119,38 @@ fn fleet_ops_cloak_blocks_manual_automatic_and_ongoing_repairs() {
         assert!(w.sim.repairs().beam_of(rship).is_none());
         assert_eq!(w.hull(ship), before);
     }
+}
+
+#[test]
+fn a_target_class_with_can_repairship_repair_off_is_never_beamed() {
+    let d = {
+        let base = db_on(None);
+        let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
+        for wpn in base.weapons() {
+            b = b.weapon(wpn.clone());
+        }
+        for u in base.units() {
+            let mut u = u.clone();
+            if u.odf == "fx_cruiser" {
+                u.repair.can_repairship_repair = Some(false);
+            }
+            b = b.unit(u);
+        }
+        Arc::new(b.build().unwrap())
+    };
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&d), players: vec![seat(1)], options: GameOptions::default() });
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let rship = sim.spawn_def(d.key("fx_rship").unwrap(), PlayerId(1), v(0, 0), ahead).unwrap();
+    let ship = sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 150), ahead).unwrap();
+    sim.units.get_mut(ship).unwrap().hull[0] = Fixed::from_int(600);
+    let c = Command { player: PlayerId(1), seq: 9, kind: CommandKind::Order(Order::Repair { units: vec![rship], yard: Some(ship) }) };
+    assert!(rejected(&sim.step(&[c]).events), "by order");
+    sim.autonomy.set_for_test(rship, [2, 0]);
+    for _ in 0..4 * TICK_HZ + 1 {
+        sim.step(&[]);
+    }
+    assert!(sim.repairs().beam_of(rship).is_none(), "on its own");
 }
 
 #[test]

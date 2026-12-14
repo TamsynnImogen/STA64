@@ -6,4 +6,7 @@ kind = "event"
 purpose = "Event triggered when the replacement activates (needs a craft involved)"
 
 [support]
-status = "yes"
+status = "parsed"
+note = "Read by the replace weapon loader; the voice line the hooks play on the new or the old craft is not implemented."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

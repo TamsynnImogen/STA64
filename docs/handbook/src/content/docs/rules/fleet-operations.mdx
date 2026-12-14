@@ -14,6 +14,7 @@ sources:
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/lifecycle.rs
   - crates/sta_sim/src/repair/service.rs
+  - crates/sta_sim/src/repair/ship.rs
   - crates/sta_sim/src/repair/yard.rs
   - crates/sta_sim/src/ship_upgrades.rs
   - crates/sta_sim/src/context.rs
@@ -55,6 +56,8 @@ apply in all three Fleet Operations profiles and in none of the classic ones
 | Shield impact model | unit ODF: `ShieldHit`, `ShieldHitCritical` | a hit uses the craft's own model, the critical one when its shields are low. All three; the default model when a craft names none differs per build |
 | Uni ordnance hit effects | `unitorpedo` / `unibeam` ordnance: `affectedSystems`, `disable…Percent` / `…Time`, `drain…Percent` / `…Time` / `…Rate`, `extraWeapon…`, `boarding…` | each of `affectedSystems` rolls picks one effect by the summed chances (not clamped) and adds its time. A `drain…Rate` is the total over the drain's time, not per second; each hit runs its own drain. A negative special-energy rate recharges past the maximum while energy is above zero. Boarding sends one party of `boardingRate` crew (a whole number) that acts once, when `boardingTime` runs out (inferred from the engine, not yet confirmed in a game). All three; Roots alone applies every effect with a non-zero chance once when `affectedSystems = 99`. A re-hit of the extra weapon keeps the longer time with `extraWeaponTimerReset = 1` (4.0, Roots; 3.x always) |
 | Resource weapons | `classLabel = "resourceweapon"`: `add…`, `alwaysActivePlayer`, `alwaysActiveAI`, `oneTimeMode` | an always-active weapon adds its amounts per second, all or nothing; with `oneTimeMode` it adds them once, at its first tick. All three; Armada I and II have no such class |
+| Replacement admission past the tech tree and fleet cap | replacement weapon: `replacementIgnoreFleetCap` (3.x), `ignoreTechtree` (4.0, Roots), `warpIn` | 3.x: `replacementIgnoreFleetCap` or `warpIn` admits a result without the fleet-cap test; the 3.x hook has no `ignoreTechtree`. 4.0 and Roots: `ignoreTechtree` or `warpIn` admits it without the tech test, which includes the capacity requirements; they do not read `replacementIgnoreFleetCap`. Write the key of the build you target |
+| Repair permissions | unit ODF: `canShipyardRepair`, `canRepairshipRepair`; repair ship ODF: `repairsShields` | `canShipyardRepair = 0` refuses yard repair orders, `canRepairshipRepair = 0` keeps repair ships from beaming the craft, `repairsShields = 1` lets a repair ship restore shields too. A cloaked repair ship repairs nothing. All three; Armada I and stock Armada II ignore all three keys |
 | Replacement crew requirement | replacement weapon: `requiredCrew` | 3.x: the team's crew pool must hold that many; none is spent. 4.0 ignores it. Roots uses it differently (not yet in STA64) |
 | Reload without effects | weapon ODF: `ignoreShotDelayEffects` | the reload skips the random spread, the team modifier and the hyper factor, and keeps the crew factor. 4.0 and Roots only |
 | Craft expiry | unit ODF: `autoExpireTime` | the craft expires after that many seconds; a negative value expires it on the first tick. All three; Armada I and II do not read it |
