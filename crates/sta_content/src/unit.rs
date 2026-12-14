@@ -749,6 +749,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     }
     d.transfer_rate = r.fixed("dilithiumTransferRate");
     crate::freight::read_unit(&mut d, odf, &mut r, profile);
+    d.mine_array = crate::mine_array::read(&d.class.0, &mut r, profile);
     d.resource = r.text("resource").map(|t| resource_id(&t));
     // A mining station's free unit (`freighterName`; the engine's default "Unknown" is none).
     d.free_unit = r

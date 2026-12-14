@@ -60,6 +60,8 @@ sources:
   - crates/sta64/src/render/turrets.rs
   - crates/sta64/src/render/space.rs
   - crates/sta64/src/render/asteroid_field.rs
+  - crates/sta_content/src/mine_array.rs
+  - crates/sta_sim/src/mine_array.rs
   - crates/sta_sim/src/wormholes.rs
   - crates/sta_sim/src/nebula.rs
   - crates/sta_sim/src/start_effects.rs
@@ -730,9 +732,46 @@ cstar.0 = 6
 ```
 
 An **asteroid field** makes between `minAsteroids` and `maxAsteroids` rocks;
-without the keys the engine's own defaults apply. `orbitingSpeed` is not a spin
-of the whole field: the original uses it as the strength of the pull between
-the rocks. STA64 does not model that yet, so for now the key moves nothing.
+without the keys the engine's own defaults apply. The rocks drift as a spring
+system, as in every original game. Two rocks closer than a spacing push each
+other apart, and further apart they pull together. The spacing is
+`repelIfWithin` (default 0.5) times `fieldRadius`. `orbitingSpeed`
+(default 5) sets how strong those forces are, and each rock starts moving at
+twice that speed. It is not a spin of the whole field. The rocks stay inside
+the field, and their total motion neither dies out nor grows. Each rock also
+tumbles about its own three axes at rates scaled by `rotationSpeed`
+(default 0.2). The rocks move only while the field is in sight.
+
+```ini
+classLabel = "asteroidfield"
+fieldRadius = 300
+repelIfWithin = 0.4   // rocks rest about 120 apart
+orbitingSpeed = 1.5   // gentle drift
+rotationSpeed = 0.1   // slow tumble
+```
+
+A **mine array** (`classLabel = "minearray"`, Armada II and Fleet Operations
+profiles) waits where it was built. When an enemy craft or station comes
+within `detectRange` of its edge, the mine chases it. Its acceleration is
+`acceleration` divided by the distance left, plus `accelCont`, less `drag`
+times its own speed, so it gets faster as it closes in. On reaching the target
+it is gone, and its `selfDestruct` explosion goes off on the target over
+`destructRadius`. With nothing in range it flies back to where it was built at
+`returnSpeed`, slowing down within `slowdownDist` of that spot. Without
+`destructRadius` the radius is 1, as in the original. Armada I has no mine
+arrays, and no other class reads these keys.
+
+```ini
+classLabel = "minearray"
+selfDestruct = "my_mine_blast"
+detectRange = 250
+acceleration = 3000   // pull at one unit away; less further out
+accelCont = 20
+drag = 0.8
+destructRadius = 150
+returnSpeed = 40
+slowdownDist = 60
+```
 
 A background planet and a black hole turn slowly about their own up axis at
 `Rotation` radians a second (negative turns the other way). Without the key a

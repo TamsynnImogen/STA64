@@ -29,6 +29,7 @@ pub mod explosion;
 pub mod fake;
 pub mod features;
 pub(crate) mod freight;
+pub(crate) mod mine_array;
 pub mod fire_arcs;
 pub mod formation;
 pub mod gui_cfg;
@@ -68,7 +69,7 @@ pub use confinement::{ConfinementInitial, ConfinementOverrides, ConfinementRules
 pub use a1_physics::{A1AttitudeDynamics, A1Borg, A1Dynamics};
 pub use db::{ContentBuilder, ContentDb, DEFAULT_TECH_TREE};
 pub use def::{ROOTS_SOUTH_BUFFER, STARBASE_FOOTPRINT_BUFFER};
-pub use def::{A1BaseOfficers, A1SpecialDef, A1SpecialKind, ProvidedResearch, A2Effect, A2SpecialDef, A2Target, BorgFlight, BorgLinear, BuildDef, CasualtyDef, ClassLabel, ColonizePodDef, DefRef, DestroyedCost, FederationWeaponDef, FireArc, FlightControl, FxRefs, Hardpoint, LatinumFreighter, LaunchPoint, Lookup, MoveStats, NebulaEffects, NebulaKind, NebulaPathing, OrdnanceCrewLoss, OverridePhase, OverrideVisual, PitchServo, RepairDef, ResourceWeaponDef, SelfDestructBlast, ShieldDef, SmoothAttitude, ShotFlare, ShotLight, ShotLook, ShotScale, SoundRefs, TargetMaskDef, ToHitDef, TradeGood, TradeStationDef, TransportDef, UnitDef, UnitStatsDef, VoiceEvents, VoiceTopic, WeaponBaseDef, WeaponDef, WeaponKind, WeaponSounds, WormholeTransitDef};
+pub use def::{A1BaseOfficers, A1SpecialDef, A1SpecialKind, ProvidedResearch, A2Effect, A2SpecialDef, A2Target, BorgFlight, BorgLinear, BuildDef, CasualtyDef, ClassLabel, ColonizePodDef, DefRef, DestroyedCost, FederationWeaponDef, FireArc, FlightControl, FxRefs, Hardpoint, LatinumFreighter, LaunchPoint, MineArray, Lookup, MoveStats, NebulaEffects, NebulaKind, NebulaPathing, OrdnanceCrewLoss, OverridePhase, OverrideVisual, PitchServo, RepairDef, ResourceWeaponDef, SelfDestructBlast, ShieldDef, SmoothAttitude, ShotFlare, ShotLight, ShotLook, ShotScale, SoundRefs, TargetMaskDef, ToHitDef, TradeGood, TradeStationDef, TransportDef, UnitDef, UnitStatsDef, VoiceEvents, VoiceTopic, WeaponBaseDef, WeaponDef, WeaponKind, WeaponSounds, WormholeTransitDef};
 pub use explosion::{ChunkCfg, ExplosionDef, ExplosionTable, RingShape, ShockwaveDef};
 pub use features::{Features, Profile};
 pub use formation::{BuiltIn, Formation, Formations, Slot as FormationSlot};

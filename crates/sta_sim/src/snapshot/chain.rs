@@ -25,7 +25,7 @@ pub(super) const REPAIRS: usize = 25;
 pub(super) const RECYCLES: usize = 26;
 pub(super) const NEBULA_SHIELDS: usize = 27;
 /// Number of segments [`split`] returns, including the header.
-pub(super) const LEN: usize = 92;
+pub(super) const LEN: usize = 93;
 pub(super) const GROUPS: usize = 41;
 pub(super) const IDLE_SEATS: usize = 45;
 pub(super) const REGION_STATES: usize = 46;
@@ -74,6 +74,7 @@ pub(crate) const BORG_FLIGHT: usize = 85;
 pub(crate) const NODE_POOLS: usize = 86;
 pub(crate) const CRAFT_NAMES: usize = 87;
 pub(crate) const ATTITUDES: usize = 91;
+pub(crate) const MINE_ARRAYS: usize = 92;
 
 fn cut<T: serde::de::DeserializeOwned>(rest: &mut &[u8], out: &mut Vec<Vec<u8>>) {
     let (_, tail): (T, _) = postcard::take_from_bytes(rest).expect("record parses");
@@ -176,6 +177,7 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<crate::combat::weapons::HitLocationsRec>(&mut rest, &mut out);
     cut::<Vec<(u32, u16)>>(&mut rest, &mut out);
     cut::<Vec<(EntityId, crate::kinematics::attitude::Attitude)>>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, crate::mine_array::Mine)>>(&mut rest, &mut out);
     assert!(rest.is_empty(), "the chain covers the whole snapshot");
     assert_eq!(out.len(), LEN);
     out

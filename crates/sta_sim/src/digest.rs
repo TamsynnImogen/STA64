@@ -7,7 +7,7 @@
 //! | section | state |
 //! |---|---|
 //! | `roster` | tick, content hash, seats and teams, AI-controlled seats (once any), who exists (id, kind, definition, owner), labels, craft names (once any), perceived owners, eliminations, pending start-effect rows |
-//! | `movement` | position, heading, speed, turn rate, target and movement stats of every entity; queued waypoints and formations; map confinement; Armada I wormhole links; nebulae a mission moved or removed; Armada I asteroid belts |
+//! | `movement` | position, heading, speed, turn rate, target and movement stats of every entity; queued waypoints and formations; map confinement; Armada I wormhole links; nebulae a mission moved or removed; Armada I asteroid belts; Armada II family mine arrays |
 //! | `combat` | hull, shields, status flags, unit crew; weapon mounts, shots and attack orders; point defence; special energy and cloaks; craft autonomy levels; subsystem switches and damage |
 //! | `economy` | stock, nodes, freighters, personnel; yard queues, rig deploys and rallies; build progress |
 //! | `rng` | the sim generator |
@@ -67,7 +67,7 @@ fn _every_sim_field_is_decided(s: &Sim) {
     let Sim {
         tick: _, clock: _, rng: _, units: _, labels: _, craft_names: _, players: _, ai_seats: _, idle_seats: _, content: _, directors_cut: _, match_warp_off: _, starts: _, regions: _, a1_hero_flags: _,
         bounds: _, confinement: _, perception: _, events: _, weapons: _, movement: _, black_hole_drift: _, a1_maneuvers: _, a1_exploration: _, ship_upgrades: _, economy: _,
-        production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _,
+        production: _, victory: _, collect_latinum: _, match_flags: _, planet_majority: _, defended_planets: _, assault: _, disabled_map_lights: _, specials: _, automatic_specials: _, autonomy: _, attack_modes: _, ferengi: _, start_effects: _, replacements: _, ranks: _, fleet_ops4: _, nav: _, subsystems: _, zero_shield_holds: _, attrs: _, scripted: _, switches: _, relations: _, team_changes: _, appearance_factions: _, approach_warp: _, engagement: _, watchdog: _, colonies: _, transports: _, recrew: _, repairs: _, recycles: _, nebula_shields: _, alerts: _, mission_switches: _, script_paused: _, held_orders: _, groups: _, dying: _, wormhole_links: _, region_states: _, wormhole_transit: _, belts: _, mine_arrays: _,
     } = s;
 }
 
@@ -220,6 +220,8 @@ impl Sim {
         self.wormhole_transit.hash_into(&mut h);
         // #1482: Armada I asteroid belts (nothing is hashed on a map without one).
         self.belts.hash_into(&mut h, &self.regions);
+        // #2004: Armada II family mine arrays (nothing is hashed without one).
+        self.mine_arrays.hash_into(&mut h);
         self.a1_exploration.hash_into(&mut h);
         h.0
     }
@@ -430,6 +432,9 @@ impl Sim {
                 }
                 if !self.belts.is_empty() {
                     row(None, "asteroid belts (hash)", block("asteroid belts", &|h| self.belts.hash_into(h, &self.regions)));
+                }
+                if !self.mine_arrays.is_empty() {
+                    row(None, "mine arrays (hash)", block("mine arrays", &|h| self.mine_arrays.hash_into(h)));
                 }
                 if !self.wormhole_transit.is_empty() {
                     row(None, "wormhole transit (hash)", block("wormhole transit", &|h| self.wormhole_transit.hash_into(h)));

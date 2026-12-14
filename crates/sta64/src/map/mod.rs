@@ -729,13 +729,46 @@ pub(crate) struct AsteroidField;
 #[derive(Component, Default)]
 pub struct MapLightSource(pub bool);
 
-/// Constant rotation about a local axis (asteroid fields orbit, rocks tumble).
+/// An asteroid field's rocks and the entities that draw them (`render::asteroid_field`).
 #[derive(Component)]
-struct Spin {
-    axis: Vec3,
-    /// Radians per second.
-    speed: f32,
+pub(crate) struct RockMotion {
+    layout: crate::render::asteroid_field::RockField,
+    rocks: Vec<Entity>,
+    /// The sim tick the rocks were last stepped to.
+    tick: Option<sta_sim::Tick>,
 }
+
+/// At most this many ticks of rock motion are caught up in one frame; a field that was out of
+/// sight or behind a load resumes from where it stood (the engine moves rocks only on screen).
+const ROCK_CATCH_UP: u64 = 4;
+
+/// A rock's place in its field, from the engine's axes into the world's (mirrored in Z).
+fn rock_transform(rock: &crate::render::asteroid_field::Rock) -> Transform {
+    let q = rock.rot;
+    Transform::from_xyz(rock.pos.x, rock.pos.y, -rock.pos.z).with_rotation(Quat::from_xyzw(-q.x, -q.y, q.z, q.w))
+}
+
+/// Steps each asteroid field in sight one sim tick at a time and places its rocks.
+fn move_rocks(clock: Res<AnimClock>, mut fields: Query<(&mut RockMotion, &InheritedVisibility), Without<crate::render::spin::SpinPaused>>, mut rocks: Query<&mut Transform>) {
+    let now = clock.tick();
+    for (mut motion, visible) in &mut fields {
+        let last = *motion.tick.get_or_insert(now);
+        motion.tick = Some(now);
+        if !visible.get() || now <= last {
+            continue;
+        }
+        for _ in 0..(now - last).min(ROCK_CATCH_UP) {
+            motion.layout.step(1.0 / sta_sim::TICK_HZ as f32);
+        }
+        let motion = &*motion;
+        for (entity, rock) in motion.rocks.iter().zip(&motion.layout.rocks) {
+            if let Ok(mut t) = rocks.get_mut(*entity) {
+                *t = rock_transform(rock);
+            }
+        }
+    }
+}
+
 
 
 /// The rock models an asteroid field draws from (the engine's fixed table).
@@ -856,7 +889,7 @@ impl Plugin for MapPlugin {
                         .run_if(crate::input::camera_tactical::overview_active),
                     radar_camera,
                     pause_spin,
-                    spin,
+                    move_rocks.after(pause_spin),
                     crate::render::spin::turn,
                     (sky::apply_script_background, sky_follows_camera).chain(),
                     hud,
@@ -1190,12 +1223,6 @@ impl CameraLimits {
     }
 }
 
-fn spin(clock: Res<AnimClock>, mut q: Query<(&Spin, &mut Transform), Without<crate::render::spin::SpinPaused>>) {
-    for (s, mut t) in &mut q {
-        t.rotate_local(Quat::from_axis_angle(s.axis, s.speed * clock.frame_dt()));
-    }
-}
-
 /// A planet or asteroid field the local player's side has seen before and does not have in sight stands still
 /// (rule: read from the executable, static; #1146): everything under its gate that spins or turns gets
 /// [`SpinPaused`](crate::render::spin::SpinPaused) while the gate carries [`OutOfSight`](crate::render::fog_objects::OutOfSight).
@@ -1205,7 +1232,7 @@ fn pause_spin(
     added: Query<Entity, Added<crate::render::fog_objects::OutOfSight>>,
     mut removed: RemovedComponents<crate::render::fog_objects::OutOfSight>,
     children: Query<&Children>,
-    spinning: Query<(), Or<(With<Spin>, With<crate::render::spin::Turn>, With<crate::render::planet::CloudSpin>, With<crate::render::planet::CloudWobble>)>>,
+    spinning: Query<(), Or<(With<crate::render::spin::Turn>, With<crate::render::planet::CloudSpin>, With<crate::render::planet::CloudWobble>, With<RockMotion>)>>,
 ) {
     for gate in &added {
         for d in children.iter_descendants(gate) {
@@ -1628,16 +1655,12 @@ fn rebuild(
             nebula_light = Some(light);
         }
         if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("asteroidfield")) {
-            // minAsteroids..maxAsteroids rocks from the engine's table within
-            // fieldRadius, scaled by ScaleSOD; each rock tumbles at rotationSpeed (rad/s).
-            // orbitingSpeed moves nothing yet (render::asteroid_field::field_spin).
-            // Placement is our approximation of the engine's.
+            // minAsteroids..maxAsteroids rocks from the engine's table within fieldRadius, scaled by
+            // ScaleSOD, moving as the field's spring system (render::asteroid_field).
             let mut rng = Lcg(o.entity_id as u32 as u64 ^ 0x9e37_79b9_7f4a_7c15);
             let count = crate::render::asteroid_field::asteroid_count(odf, rng.next());
             let radius = crate::ui::radar_layers::field_radius(odf);
             let scale = odf.f32("ScaleSOD").or_else(|| odf.f32("scaleSOD")).filter(|s| *s > 0.0).unwrap_or(1.0);
-            let orbit = crate::render::asteroid_field::field_spin(odf);
-            let tumble = odf.f32("rotationSpeed").unwrap_or(0.0);
             let gate = sight_gate(&mut commands, root, &mut fog_regions, Some(sta_content::RegionKind::AsteroidField), o, radius, gates_start_hidden);
             // An Armada I field bound to a belt moves with the sim (#1482).
             let belt = crate::render::stock::nebula::match_region(&map_def.regions, &mut regions_taken, sta_content::RegionKind::AsteroidField, &o.odf, o.transform[9], o.transform[11])
@@ -1648,27 +1671,30 @@ fn rebuild(
                     Visibility::default(),
                     ChildOf(gate),
                     AsteroidField,
-                    Spin { axis: Vec3::Y, speed: orbit },
                 ))
                 .id();
             if let Some(region) = belt {
                 commands.entity(field).insert(crate::render::belts::BeltField(region));
             }
-            for _ in 0..count {
-                let name = ROCKS[(rng.next() * ROCKS.len() as f32) as usize % ROCKS.len()];
-                let Some((path, model)) = catalogue.model(&vfs.0, name) else { continue };
-                let (a, r) = (rng.next() * std::f32::consts::TAU, radius * rng.next().sqrt());
-                let at = Vec3::new(a.cos() * r, (rng.next() - 0.5) * radius * 0.3, a.sin() * r);
-                let axis = Vec3::new(rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5).normalize_or(Vec3::Y);
-                let turn = Quat::from_axis_angle(axis, rng.next() * std::f32::consts::TAU);
-                let rock = commands
-                    .spawn((
-                        Transform::from_translation(at).with_rotation(turn),
-                        Visibility::default(),
-                        ChildOf(field),
-                        Spin { axis, speed: tumble },
-                    ))
-                    .id();
+            // Each rock's reach from its model's origin: the bounding sphere's centre distance plus its radius.
+            let picks: Vec<_> = (0..count)
+                .filter_map(|_| {
+                    let name = ROCKS[(rng.next() * ROCKS.len() as f32) as usize % ROCKS.len()];
+                    let (path, model) = catalogue.model(&vfs.0, name)?;
+                    let reach = model.bounds().map_or(0.0, |(lo, hi)| {
+                        let (lo, hi) = (Vec3::from(lo), Vec3::from(hi));
+                        ((lo + hi) * 0.5).length() + (hi - lo).length() * 0.5
+                    });
+                    Some((path, model, reach * scale))
+                })
+                .collect();
+            let radii: Vec<f32> = picks.iter().map(|p| p.2).collect();
+            let keys = crate::render::asteroid_field::FieldKeys::of(odf, radius);
+            let layout = crate::render::asteroid_field::RockField::new(keys, &radii, || rng.next());
+            let mut entities = Vec::with_capacity(picks.len());
+            for ((path, model, _), state) in picks.into_iter().zip(&layout.rocks) {
+                let rock = commands.spawn((rock_transform(state), Visibility::default(), ChildOf(field))).id();
+                entities.push(rock);
                 let mut ctx = SpawnCtx {
                     commands: &mut commands,
                     meshes: &mut meshes,
@@ -1693,6 +1719,7 @@ fn rebuild(
                 tris += model_scene::spawn(&mut ctx, &model, rock).triangles;
                 rocks += 1;
             }
+            commands.entity(field).insert(RockMotion { layout, rocks: entities, tick: None });
             drawn += 1;
             continue;
         }
@@ -2858,9 +2885,12 @@ mod sight_gate_tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_systems(Update, pause_spin);
         let gate = app.world_mut().spawn((Transform::IDENTITY, Visibility::Inherited)).id();
-        let field = app.world_mut().spawn((Spin { axis: Vec3::Y, speed: 1.0 }, Transform::IDENTITY, ChildOf(gate))).id();
-        let rock = app.world_mut().spawn((Spin { axis: Vec3::X, speed: 2.0 }, Transform::IDENTITY, ChildOf(field))).id();
-        let other = app.world_mut().spawn((Spin { axis: Vec3::Y, speed: 1.0 }, Transform::IDENTITY)).id();
+        let keys = crate::render::asteroid_field::FieldKeys { radius: 100.0, orbiting_speed: 1.0, spacing: 50.0, rotation_speed: 0.2 };
+        let rocks = || RockMotion { layout: crate::render::asteroid_field::RockField::new(keys, &[], || 0.5), rocks: Vec::new(), tick: None };
+        let turn = || crate::render::spin::Turn { base: Quat::IDENTITY, axis: Vec3::Y, rate: 1.0 };
+        let field = app.world_mut().spawn((rocks(), Transform::IDENTITY, ChildOf(gate))).id();
+        let rock = app.world_mut().spawn((turn(), Transform::IDENTITY, ChildOf(field))).id();
+        let other = app.world_mut().spawn((turn(), Transform::IDENTITY)).id();
         app.update();
         assert!(app.world().get::<SpinPaused>(rock).is_none());
         app.world_mut().entity_mut(gate).insert(OutOfSight);
