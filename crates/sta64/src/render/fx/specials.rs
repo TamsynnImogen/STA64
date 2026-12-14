@@ -250,13 +250,15 @@ impl Plugin for SpecialsFxPlugin {
             // After the hull look is given to new parts, so a part converted this frame is faded on its hull
             // material and not left on a blended copy the hull look rejects. Outside `Interpolate`: the hull
             // look runs after `appearance::sync`, which runs after `Interpolate`, so a fade inside it would close
-            // an ordering cycle and the schedule would not build.
+            // an ordering cycle and the schedule would not build. Before the placement ghost's tint, which takes
+            // its material copies from this frame's fade.
             .add_systems(
                 Update,
                 (apply_fade, crate::render::hulls::fade::apply)
                     .chain()
                     .after(ConstructionSet)
                     .after(crate::render::hulls::HullApply)
+                    .before(crate::ui::hud::ghost::tint_ghost)
                     .distributive_run_if(resource_exists::<SimLink>),
             );
     }
