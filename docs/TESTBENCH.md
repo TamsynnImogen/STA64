@@ -645,8 +645,11 @@ sta-bench pair move --game a2 --refit-out <earlier>/refit --install ...   # reus
   a checkout: the frames are the game's art.
 - **The bench lock.** The driver holds the bench lock shared for its whole run,
   as `tools/agent-cargo --bench` does (AGENTS.md, "Builds"): it tells heavy
-  builds that an original game runs, and Refit's own game slots limit how many
-  run at once. The lock is `--lock`, else `$STA64_BENCH_LOCK`, else
+  builds that an original game runs. A shared lock does not limit how many games
+  run, so the driver runs `./a2test` with `A2_SLOTS=1` (unless set): paired runs
+  start their games one at a time, as the machine's budget counts a bench run as
+  one heavy job. Other Refit sessions follow the slot count of their own
+  environment or `armada2-refit.conf`. The lock is `--lock`, else `$STA64_BENCH_LOCK`, else
   `.claude/locks/bench.lock` of the main checkout; under
   `tools/agent-cargo --bench` (which sets `STA64_BENCH_LOCK=1`) the parent
   already holds it and the driver takes none. It waits up to 540 s for a lock

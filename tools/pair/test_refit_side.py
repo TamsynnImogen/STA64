@@ -229,6 +229,10 @@ class Safety(unittest.TestCase):
                 runner.assert_not_called()
             self.assertFalse(os.path.exists(lock))
 
+    def test_one_game_slot_unless_set(self):
+        self.assertEqual(rs.a2test_env({})["A2_SLOTS"], "1")
+        self.assertEqual(rs.a2test_env({"A2_SLOTS": "2"})["A2_SLOTS"], "2")
+
     def test_inherited_lock_is_not_taken_again(self):
         with patch.dict(os.environ, {"STA64_BENCH_LOCK": "1"}):
             self.assertIsNone(rs.default_lock())

@@ -350,6 +350,16 @@ def t_at_wall(marks, epochs, wall):
 
 # ---------------------------------------------------------------- the bench
 
+def a2test_env(base=None):
+    """The environment `./a2test` runs in: Refit's game slots at one (`A2_SLOTS=1`,
+    unless the caller set it) so paired runs start their games one at a time. The
+    shared bench lock alone lets several original games run beside a heavy build;
+    the machine's budget counts a bench run as one heavy job (AGENTS.md, "Builds")."""
+    env = dict(os.environ if base is None else base)
+    env.setdefault("A2_SLOTS", "1")
+    return env
+
+
 class Bench:
     def __init__(self, refit, log):
         self.refit = refit
@@ -358,7 +368,8 @@ class Bench:
 
     def run(self, args, timeout):
         t0 = time.time()
-        r = subprocess.run([self.a2test] + args, cwd=self.refit, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run([self.a2test] + args, cwd=self.refit, capture_output=True, text=True, timeout=timeout,
+                           env=a2test_env())
         return (r.stdout or "") + (r.stderr or ""), r.returncode, time.time() - t0
 
 
