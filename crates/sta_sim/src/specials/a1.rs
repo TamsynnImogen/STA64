@@ -95,6 +95,10 @@ pub struct SpecialView {
     /// Active transwarp gate exits, indexed by the station that opened them.
     #[serde(default)]
     pub transwarp_exits: Vec<(EntityId, EntityId)>,
+    /// The near end of each active transwarp gate, indexed by the station that opened it: the wormhole a
+    /// right-click on a transwarp gate sensor array sends craft into (`context::context_order`).
+    #[serde(default)]
+    pub transwarp_entries: Vec<(EntityId, EntityId)>,
     /// What the Armada I specials hold on each unit, for drawing (view only: derived from the holds, not saved or
     /// digested), by unit then kind.
     #[serde(default)]
@@ -557,6 +561,7 @@ impl State {
             romulan_spies: Vec::new(),
             cloak_weapon_holds: Vec::new(),
             transwarp_exits: Vec::new(),
+            transwarp_entries: Vec::new(),
             statuses: self
                 .holds
                 .iter()

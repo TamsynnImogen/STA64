@@ -6,6 +6,7 @@ kind = "string"
 purpose = "Overrides unit name in the single-select unit display"
 
 [support]
-status = "no"
+status = "partial"
+note = "Fleet Operations 4 (Evolution, Roots): when the class sets it, the tooltip of the single selection's hull picture shows it, looked up in the string table, instead of the unit's name. Which tooltip of that display the original feeds is not traced yet."
 ignored = ["A1", "A2", "FO3"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

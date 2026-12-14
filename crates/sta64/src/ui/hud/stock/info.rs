@@ -769,6 +769,19 @@ fn panel_text_colour(layout: &StockLayout, own: &str, keys: &[&str]) -> Option<C
     std::iter::once(own).chain(keys.iter().copied()).find_map(|key| layout.colour(key))
 }
 
+/// The short text of the single selection's hull display tooltip (the ship's systems picture): the unit's name, or
+/// under the Fleet Operations 4 hooks (FleetOps4, Fo4) the class's `hullTooltip`, looked up in the string table, when
+/// it sets one (read from the hooks, static; the other engines have no such key). INTERIM: which tooltip of the
+/// display the hook's routine feeds is not traced; STA64 takes the hull picture's.
+pub(super) fn hull_tip(profile: sta_content::Profile, def: Option<&sta_content::UnitDef>, texts: &sta_content::strings::StringTable, name: &str) -> String {
+    let key = def
+        .filter(|_| matches!(profile, sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4))
+        .and_then(|d| d.raw.str("hullTooltip"))
+        .map(str::trim)
+        .filter(|k| !k.is_empty());
+    key.map_or_else(|| name.to_owned(), |k| texts.get_or_key(k).to_owned())
+}
+
 fn single_name_with_rank(name: &str, def: Option<&sta_content::UnitDef>) -> String {
     match def.and_then(|d| d.rank.as_ref()).and_then(|r| rank_label(r.level)) {
         Some(label) => format!("{name} ({label})"),
@@ -794,10 +807,11 @@ fn spawn_single(
     }
     let is_node = def.is_some_and(|d| super::super::status::node_slot(d).is_some());
     let details = def.and_then(|d| d.raw.str("verboseTooltip"));
+    let tip = hull_tip(profile, def, &feed.texts, &single.name);
     let display = chosen_rect(layout, origin, builder, "infoBuildSystemsDisplay", "infoSingleSystemsDisplay");
     let backdrop = display.zip(def).and_then(|(rect, def)| system_background(commands, root, rect, &def.model));
     if let Some(backdrop) = backdrop {
-        commands.entity(backdrop).insert(portrait::bind(single.id, &single.name, details));
+        commands.entity(backdrop).insert(portrait::bind(single.id, &tip, details));
     }
     let icon_size = chosen_rect(layout, origin, builder, "infoBuildSystemsIcon", "infoSingleSystemsIcon");
     if let (Some(backdrop), Some(display), Some(icon_size), Some(unit), Some(db)) =
@@ -890,7 +904,7 @@ fn spawn_single(
     if let Some(r) = wireframe_rect(layout, origin, builder)
         && let Some(def) = def
     {
-        wireframe_layers_of(commands, root, r, &def.model, Some(single.id), backdrop, Some((&single.name, details)));
+        wireframe_layers_of(commands, root, r, &def.model, Some(single.id), backdrop, Some((&tip, details)));
     }
     let hull_rect = chosen_rect(
         layout,
@@ -1271,6 +1285,23 @@ mod tests {
         view::{PlayerView, WorldView},
     };
     use std::sync::Arc;
+
+    #[test]
+    fn the_hull_tooltip_key_names_the_hull_display_only_under_the_fleet_operations_4_hooks() {
+        use sta_content::Profile;
+        let mut def = sta_content::UnitDef::new("fx_cruiser", "craft");
+        def.raw = Arc::new(sta_odf::resolve("fx_cruiser.odf", &mut |_| Some("hullTooltip = \"MADE_UP_HULL\"\n".to_owned())).unwrap());
+        let plain = sta_content::UnitDef::new("fx_plain", "craft");
+        let texts = sta_content::strings::StringTable::parse("\"MADE_UP_HULL\", \"Made-up hull\"");
+        for profile in [Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(hull_tip(profile, Some(&def), &texts, "Name"), "Made-up hull", "{profile:?}");
+            assert_eq!(hull_tip(profile, Some(&def), &Default::default(), "Name"), "MADE_UP_HULL", "{profile:?}: a key the table lacks shows as written");
+            assert_eq!(hull_tip(profile, Some(&plain), &texts, "Name"), "Name", "{profile:?}: unset");
+        }
+        for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3] {
+            assert_eq!(hull_tip(profile, Some(&def), &texts, "Name"), "Name", "{profile:?}: no such key");
+        }
+    }
 
     #[test]
     fn native_resource_keys_and_pickable_readout_area() {

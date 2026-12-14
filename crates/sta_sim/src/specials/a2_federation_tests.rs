@@ -65,6 +65,10 @@ fn world(profile: Profile) -> Sim {
 }
 
 fn world_with_gate(profile: Profile, drain: Fixed, duration: sta_core::Tick) -> Sim {
+    world_with_source(profile, drain, duration, |_| {})
+}
+
+fn world_with_source(profile: Profile, drain: Fixed, duration: sta_core::Tick, edit: impl Fn(&mut UnitDef)) -> Sim {
     let mut gate = special("gate", A2Effect::TranswarpGate, A2Target::Point);
     gate.a2_special.as_mut().unwrap().duration = duration;
     gate.federation = Some(FederationWeaponDef::Gate {
@@ -93,6 +97,7 @@ fn world_with_gate(profile: Profile, drain: Fixed, duration: sta_core::Tick) -> 
         "source",
         &["gate", "restore", "holo", "tractor", "destruct"],
     );
+    edit(&mut source);
     source.self_destruct_blast = Some(SelfDestructBlast {
         damage: fixed(40),
         radius_factor: Fixed::ONE,
@@ -162,6 +167,42 @@ fn cast(owner: u8, unit: EntityId, slot: u8, target: Target) -> Command {
             target,
         }),
     }
+}
+
+#[test]
+fn a_right_click_on_a_transwarp_gate_array_sends_craft_into_its_open_gate() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo4] {
+        let mut sim = world_with_source(profile, Fixed::ZERO, 60, |d| {
+            d.class.0 = "sensor".into();
+            d.is_transwarp_gate = true;
+        });
+        let array = spawn(&mut sim, "source", 0, 0);
+        let craft = spawn(&mut sim, "target", 1, -400);
+        let db = sim.content.clone().unwrap();
+        // Closed: an enemy array is no gate, so the armed craft attack it.
+        let closed = crate::context::context_order(Some(&db), &sim.view(), PlayerId(1), &[craft], array);
+        assert!(!matches!(closed, Some(Order::Move { .. })), "{profile:?}: {closed:?}");
+        sim.step(&[cast(0, array, 0, Target::Point(at(300)))]);
+        let (entry, _) = sim.specials.a2.federation.gate_pairs(sim.tick).next().expect("the gate opened");
+        let view = sim.view();
+        assert_eq!(view.a1_specials.transwarp_entries, [(array, entry)]);
+        // Open: the click on the array is the move onto the gate's near end, whoever owns the array.
+        let to = view.unit(entry).unwrap().pos;
+        assert_eq!(
+            crate::context::context_order(Some(&db), &view, PlayerId(1), &[craft], array),
+            Some(Order::Move { units: vec![craft], to, queue: false, mode: None }),
+            "{profile:?}"
+        );
+    }
+    // The same array without the flag stays an array.
+    let mut sim = world_with_source(Profile::Sta2Classic, Fixed::ZERO, 60, |d| d.class.0 = "sensor".into());
+    let array = spawn(&mut sim, "source", 0, 0);
+    let craft = spawn(&mut sim, "target", 1, -400);
+    let db = sim.content.clone().unwrap();
+    sim.step(&[cast(0, array, 0, Target::Point(at(300)))]);
+    assert!(sim.specials.a2.federation.gate_pairs(sim.tick).next().is_some());
+    let order = crate::context::context_order(Some(&db), &sim.view(), PlayerId(1), &[craft], array);
+    assert!(!matches!(order, Some(Order::Move { .. })), "{order:?}");
 }
 
 #[test]

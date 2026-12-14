@@ -153,9 +153,10 @@ impl Federation {
             .flat_map(|g| [(g.ends[0], g.ends[1]), (g.ends[1], g.ends[0])])
     }
 
-    pub(super) fn gate_sources(&self, tick: Tick) -> impl Iterator<Item = (EntityId, u8, EntityId)> + '_ {
+    /// The live gates as `(source, slot, [entry, exit])`.
+    pub(super) fn gate_sources(&self, tick: Tick) -> impl Iterator<Item = (EntityId, u8, [EntityId; 2])> + '_ {
         self.gates.iter().filter(move |gate| gate.until > tick)
-            .map(|gate| (gate.source, gate.slot, gate.ends[1]))
+            .map(|gate| (gate.source, gate.slot, gate.ends))
     }
 
     pub(crate) fn projections(&self) -> Vec<(EntityId, ContentKey, PlayerId)> {

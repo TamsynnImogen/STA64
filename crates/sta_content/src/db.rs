@@ -65,6 +65,8 @@ pub struct ContentDb {
     /// The officer text keys the race ODFs author, by race key (presentation only: never in the digest).
     race_officer_text: Arc<[(String, crate::RaceOfficerText)]>,
     race_log_labels: Arc<[(String, crate::RaceLogLabels)]>,
+    /// `insufficientOfficersEvent` by race key and ODF stem (presentation only: never in the digest).
+    race_officer_events: Arc<[(String, String)]>,
     gift_denied: Arc<[(String, u8)]>,
     /// Explosion definitions the units name and the `ART_CFG.h` chunk settings (#1153).
     /// Presentation only: never in the digest.
@@ -138,6 +140,18 @@ impl ContentDb {
     /// This database with these race Admiral's Log label keys, as the race ODFs would give them.
     pub fn with_race_log_labels(mut self, labels: Vec<(String, crate::RaceLogLabels)>) -> Self {
         self.race_log_labels = Arc::from(labels);
+        self
+    }
+
+    /// The event a race's ODF names in `insufficientOfficersEvent`, by race key or ODF stem in any case; `None` when
+    /// the race names none (or the profile's engine has no such key).
+    pub fn race_officer_event(&self, race: &str) -> Option<&str> {
+        self.race_officer_events.iter().find(|(key, _)| key.eq_ignore_ascii_case(race.trim())).map(|(_, event)| event.as_str())
+    }
+
+    /// This database with these race `insufficientOfficersEvent` names, as the race ODFs would give them.
+    pub fn with_race_officer_events(mut self, events: Vec<(String, String)>) -> Self {
+        self.race_officer_events = Arc::from(events);
         self
     }
 
@@ -276,6 +290,7 @@ impl ContentDb {
         let (races, race_warnings) = crate::Races::load(vfs, index);
         db.race_officer_text = Arc::from(races.officer_texts());
         db.race_log_labels = Arc::from(races.log_label_table());
+        db.race_officer_events = Arc::from(races.officer_event_table());
         if profile.has_fo_hook() {
             db.xp_denied = Arc::from(races.xp_denied_races());
             db.gift_denied = Arc::from(races.gift_denied());
@@ -1271,6 +1286,7 @@ impl ContentBuilder {
             xp_denied: Arc::default(),
             race_officer_text: Arc::default(),
             race_log_labels: Arc::default(),
+            race_officer_events: Arc::default(),
             gift_denied: Arc::default(),
             digest: ContentDigest::default(),
         };

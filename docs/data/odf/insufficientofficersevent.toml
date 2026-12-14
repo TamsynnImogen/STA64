@@ -6,7 +6,7 @@ kind = "event"
 purpose = "Event played when the producer's race lacks officers to build an object; the producer team's race decides"
 
 [support]
-status = "no"
-note = "Read by the Armada II family; Armada I uses a fixed event and ignores the key. Not read by STA64, which has no build-refusal voice."
+status = "partial"
+note = "Armada II family: while a queued build waits because its officer cost does not fit the team's free officers (and its dilithium is there, which is tested first), the local player's producer says the event the team's race names, as often as the event's trigger interval allows; absent or unknown names are silent. Armada I uses a fixed event and ignores the key. Not yet: the dilithium line said instead when dilithium is short, the Armada I fixed event, and the further refusal site of the Fleet Operations 4 hooks."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

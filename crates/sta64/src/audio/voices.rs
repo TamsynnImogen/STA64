@@ -369,6 +369,43 @@ struct VoiceState {
     same_topic: SameTopic,
     /// When each own unit last took part in a fight (hit or was hit), for the after-combat line.
     last_combat: HashMap<EntityId, f64>,
+    /// The local player's race as [`sync_race`] last found it: the team race whose event a producer says.
+    race: Option<String>,
+    /// The simulation tick the waiting build heads were last looked at.
+    heads_tick: Option<sta_sim::Tick>,
+}
+
+/// Whether a waiting build of `item` says its team race's `insufficientOfficersEvent` (Armada II family; read from the
+/// executable and the Fleet Operations hooks, static): the build start tests the dilithium first (a shortfall there
+/// is the dilithium line, which STA64 does not say yet), then a positive `officerCost` against the team's free
+/// officers. A view limit of 0 is a seat without an officer limit.
+pub fn officer_shortage(db: &sta_content::ContentDb, player: &sta_sim::view::PlayerView, item: sta_core::ContentKey) -> bool {
+    use sta_content::resources::DILITHIUM;
+    let Some(def) = db.unit(item) else { return false };
+    let cost = def.build.officers;
+    let [census, limit] = player.officers;
+    let dilithium = def.build.cost.get(DILITHIUM).copied().unwrap_or_default();
+    db.profile().is_armada2()
+        && cost > sta_sim::Fixed::ZERO
+        && limit > sta_sim::Fixed::ZERO
+        && player.resources.get(DILITHIUM).is_some_and(|&have| have >= dilithium)
+        && sta_sim::Fixed::from_bits(census.to_bits().saturating_add(cost.to_bits())) > limit
+}
+
+/// Whether one of `me`'s producers holds a queued build head that waits for officers ([`officer_shortage`]): not
+/// started, not paid on queue.
+pub fn head_waits_for_officers(
+    db: &sta_content::ContentDb,
+    view: &sta_sim::WorldView,
+    production: &[sta_sim::production::view::ProductionView],
+    me: PlayerId,
+) -> bool {
+    let Some(player) = view.player(me) else { return false };
+    production
+        .iter()
+        .filter(|p| view.unit(p.builder).is_some_and(|u| u.owner == me))
+        .filter_map(|p| p.jobs.first())
+        .any(|job| job.queue_id.is_some() && !job.started && !job.paid && officer_shortage(db, player, job.def))
 }
 
 /// Adds the select / order / alert voices and the race hook.
@@ -395,6 +432,7 @@ fn sync_race(
     local: Option<Res<LocalPlayer>>,
     chosen: Option<Res<crate::game::LocalRace>>,
     mut resolver: ResMut<Resolver>,
+    mut st: ResMut<VoiceState>,
     mut sent: Local<Option<Option<String>>>,
 ) {
     let (Some(link), Some(content), Some(me)) = (link, content, local.and_then(|l| l.0)) else { return };
@@ -408,6 +446,7 @@ fn sync_race(
     });
     if race.is_some() && sent.as_ref() != Some(&race) {
         resolver.0.set_race(race.as_deref());
+        st.race.clone_from(&race);
         *sent = Some(race);
     }
 }
@@ -532,20 +571,31 @@ fn run_voices(
         let who = Speaker { station: def_of(id).is_some_and(is_facility), has_shipyard: has_shipyard(), special };
         // A tender assisting a friendly ship is giving service. A yard is
         // irrelevant to that acknowledgement. The sim still judges beam eligibility.
-        let assisting = matches!(o.kind, OrderKind::RepairAt(target)
-        if profile.is_armada2()
-            && target != id
-            && def_of(id).is_some_and(|d| d.class.0 == "repairship")
-            && view.unit(target).is_some_and(|u| {
-                sta_sim::context::is_friend(view, me, u.owner)
-                    && u.hull[0] > sta_sim::Fixed::ZERO
-                    && !u.flags.contains(sta_sim::view::UnitFlags::DYING)
-                    && db.unit(u.def).is_some_and(|d| {
-                        sta_sim::world::EntityKind::of_def(d) == sta_sim::world::EntityKind::Craft
-                    })
-            }));
-        let line = if assisting {
-            Line::Topic(VoiceTopic::RepairTargetShip)
+        // A tender's repair-other order says `eventRepairTargetShip`, or `eventRepairTargetStation` when the target
+        // is a station (the class's station flag; read from the executable, static). A station it could dock at for
+        // its own repairs is the yard repair instead.
+        let assisting = match o.kind {
+            OrderKind::RepairAt(target)
+                if profile.is_armada2()
+                    && target != id
+                    && def_of(id).is_some_and(|d| d.class.0 == "repairship") =>
+            {
+                view.unit(target).filter(|u| {
+                    sta_sim::context::is_friend(view, me, u.owner)
+                        && u.hull[0] > sta_sim::Fixed::ZERO
+                        && !u.flags.contains(sta_sim::view::UnitFlags::DYING)
+                }).and_then(|u| db.unit(u.def)).and_then(|d| match sta_sim::world::EntityKind::of_def(d) {
+                    sta_sim::world::EntityKind::Craft => Some(VoiceTopic::RepairTargetShip),
+                    sta_sim::world::EntityKind::Station if !sta_sim::context::repair_yard_for(db, view, me, target) => {
+                        Some(VoiceTopic::RepairTargetStation)
+                    }
+                    _ => None,
+                })
+            }
+            _ => None,
+        };
+        let line = if let Some(topic) = assisting {
+            Line::Topic(topic)
         } else if let Some(line) = topic_for_order(profile, o.kind, who) {
             line
         } else {
@@ -598,6 +648,18 @@ fn run_voices(
         });
         if let Some(name) = line.filter(|n| known(n)) {
             out.write(PlaySound { name, at: None, bus: Bus::Voice });
+        }
+    }
+    // A build head that waits for officers: the producer's team race's `insufficientOfficersEvent`, on every tick the
+    // head waits (the build start is tried again each tick; `super::EventGate`'s `TriggerInterval` spaces the line).
+    // The local player's own producers only; an absent or unknown event is silent.
+    if profile.is_armada2() && st.heads_tick != Some(view.tick) {
+        st.heads_tick = Some(view.tick);
+        let event = st.race.as_deref().and_then(|race| db.race_officer_event(race)).filter(|n| known(n));
+        if let Some(event) = event
+            && head_waits_for_officers(db, view, link.production(), me)
+        {
+            out.write(PlaySound { name: event.to_owned(), at: None, bus: Bus::Voice });
         }
     }
     for (target, by) in hits {
@@ -678,6 +740,7 @@ mod tests {
             .sounds
             .voice
             .set(VoiceTopic::RepairTargetShip, Some("HelpShip".into()));
+        tender.sounds.voice.set(VoiceTopic::RepairTargetStation, Some("HelpStation".into()));
         tender.movement = cruiser.movement;
         tweak(&mut cruiser);
         let mut sep = sta_content::WeaponDef::new("sep", "separatingweapon", sta_content::WeaponKind::Beam);
@@ -795,7 +858,7 @@ mod tests {
     const ALL_PROFILES: [Profile; 6] = [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
 
     #[test]
-    fn only_a_tender_assisting_a_friendly_ship_uses_its_target_voice() {
+    fn only_a_tender_assisting_a_friendly_unit_uses_its_target_voice() {
         // Scripted units default to zero hull. Keep one wreck for the negative case.
         let world = WORLD
             .replace("def: \"mute\"", "def: \"tender\"")
@@ -803,23 +866,89 @@ mod tests {
             .replacen("hull_now: 63", "hull_now: 0", 1);
         for profile in Profile::ALL {
             for (speaker, target, assist) in [
-                (3, 2, true),
-                (3, 1, false),  // zero hull
-                (3, 3, false),  // self
-                (3, 4, false),  // station
-                (3, 9, false),  // hostile
-                (3, 42, false), // missing
-                (2, 3, false),  // ordinary ship
+                (3, 2, Some("HelpShip")),
+                (3, 4, Some("HelpStation")), // a station (no repair yard): the station line
+                (3, 1, None),  // zero hull
+                (3, 3, None),  // self
+                (3, 9, None),  // hostile
+                (3, 42, None), // missing
+                (2, 3, None),  // ordinary ship
             ] {
                 let mut r = rig_as(&world, profile);
                 r.order(&[speaker], OrderKind::RepairAt(EntityId(target)));
-                let expected = if assist && profile.is_armada2() {
-                    "HelpShip"
-                } else {
-                    CANNOT_REPAIR
+                let expected = match assist {
+                    Some(line) if profile.is_armada2() => line,
+                    _ => CANNOT_REPAIR,
                 };
                 assert_eq!(r.frame(), [expected], "{profile:?} {speaker} -> {target}");
             }
+            // A repair yard the tender may dock at is its own repair (`eventRepair`, which it does not author), not
+            // the station line.
+            let mut r = rig_as(&world.replace("def: \"base\"", "def: \"yard\""), profile);
+            r.order(&[3], OrderKind::RepairAt(EntityId(4)));
+            assert_eq!(r.frame(), Vec::<String>::new(), "{profile:?}: tender -> own yard");
+        }
+    }
+
+    #[test]
+    fn a_build_head_waiting_for_officers_is_found_after_the_dilithium_test() {
+        use sta_sim::production::view::{ProductionJobView, ProductionView};
+        use sta_sim::view::PlayerView;
+        let fx = |n: i32| sta_sim::Fixed::from_int(n);
+        for profile in ALL_PROFILES {
+            let db = db_with(profile, |d| {
+                d.build.officers = fx(5);
+                d.build.cost = vec![fx(100), fx(0), fx(50), fx(0)];
+            });
+            let item = db.key("cruiser").unwrap();
+            let yard = |owner: u8| {
+                let mut u = sta_sim::world::Entity::new(
+                    sta_sim::world::EntityKind::Station,
+                    db.key("yard").unwrap(),
+                    PlayerId(owner),
+                    sta_sim::Vec3::ZERO,
+                    (fx(0), fx(1)),
+                    sta_content::MoveStats::default(),
+                )
+                .view();
+                u.id = EntityId(7);
+                u
+            };
+            let view = |owner: u8, resources: [i32; 4], officers: [i32; 2]| sta_sim::WorldView {
+                units: vec![yard(owner)],
+                players: vec![PlayerView {
+                    id: PlayerId(0),
+                    team: sta_sim::TeamId(0),
+                    resources: resources.map(fx).to_vec(),
+                    officers: officers.map(fx),
+                    eliminated: false,
+                    relations: Vec::new(),
+                    crew: None,
+                }],
+                ..Default::default()
+            };
+            let head = |started: bool, paid: bool| vec![ProductionView {
+                builder: EntityId(7),
+                jobs: vec![ProductionJobView { queue_id: Some(sta_sim::command::BuildQueueId(1)), def: item, progress: fx(0), paid, started }],
+                site: None,
+                portal: None,
+                research: None,
+                officer_upgrades: None,
+            }];
+            let waits = |v: &sta_sim::WorldView, p: &[ProductionView]| head_waits_for_officers(&db, v, p, PlayerId(0));
+            let a2 = profile.is_armada2();
+            // 3 + 5 officers over a limit of 7, dilithium enough (metal short does not matter: it is tested later).
+            assert_eq!(waits(&view(0, [100, 0, 0, 0], [3, 7]), &head(false, false)), a2, "{profile:?}");
+            // Exactly at the limit: no shortage.
+            assert!(!waits(&view(0, [100, 0, 0, 0], [2, 7]), &head(false, false)), "{profile:?}");
+            // Dilithium short: the dilithium test comes first.
+            assert!(!waits(&view(0, [99, 0, 50, 0], [3, 7]), &head(false, false)), "{profile:?}");
+            // No officer limit on the seat.
+            assert!(!waits(&view(0, [100, 0, 0, 0], [3, 0]), &head(false, false)), "{profile:?}");
+            // A started or prepaid head, or another player's yard.
+            assert!(!waits(&view(0, [100, 0, 0, 0], [3, 7]), &head(true, true)), "{profile:?}");
+            assert!(!waits(&view(0, [100, 0, 0, 0], [3, 7]), &head(false, true)), "{profile:?}");
+            assert!(!waits(&view(1, [100, 0, 0, 0], [3, 7]), &head(false, false)), "{profile:?}");
         }
     }
 
