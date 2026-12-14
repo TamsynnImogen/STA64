@@ -1,0 +1,298 @@
+use super::*;
+use std::{
+    ffi::OsString,
+    io::Read,
+    process::{ExitStatus, Stdio},
+    thread,
+    time::Instant,
+};
+
+fn classify(status: ExitStatus, dir: &Path) -> &'static str {
+    if status.success() {
+        return if dir.join("restart").exists() {
+            "restart"
+        } else {
+            "normal"
+        };
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        match status.signal() {
+            Some(2 | 9 | 15 | 1) => return "external termination",
+            Some(4 | 7 | 8 | 11) => return "native crash",
+            _ => (),
+        }
+    }
+    match status.code().map(|v| v as u32) {
+        Some(0xc0000005 | 0xc000001d | 0xc0000094 | 0xc00000fd) => return "native crash",
+        Some(0xc000013a) => return "external termination",
+        _ => (),
+    }
+    if let Ok(s) = fs::read_to_string(dir.join("crash.txt")) {
+        if !dir.join("ready").exists()
+            && [
+                "no suitable gpu",
+                "unable to find a gpu",
+                "failed to request device",
+                "failed to create instance",
+                "failed to initialize graphics",
+            ]
+            .iter()
+            .any(|word| s.to_lowercase().contains(word))
+        {
+            return "graphics initialization failure";
+        }
+        if s.contains("Kind: panic") {
+            return "Rust panic";
+        }
+    }
+    "unexpected termination"
+}
+fn prompt(mode: &Mode, kind: &str) -> bool {
+    match kind {
+        "restart" => false,
+        "normal" => *mode == Mode::Always,
+        _ => *mode != Mode::Manual,
+    }
+}
+
+fn lock(path: &Path) -> Result<File> {
+    let f = File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path)?;
+    f.try_lock()?;
+    Ok(f)
+}
+// A still-running sibling session (including a child orphaned by its
+// supervisor) must never be reported or aged out.
+fn recover(root: &Path, retain: usize) -> Vec<PathBuf> {
+    let mut dirs: Vec<_> = fs::read_dir(root)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            e.file_type().is_ok_and(|t| t.is_dir())
+                && e.file_name().to_string_lossy().starts_with("session-")
+        })
+        .map(|e| e.path())
+        .collect();
+    dirs.sort_unstable();
+    let mut count = 0;
+    let mut interrupted = vec![];
+    for dir in dirs.into_iter().rev() {
+        let (Ok(_guard), Ok(_child)) = (lock(&dir.join("lock")), lock(&dir.join("child"))) else {
+            continue;
+        };
+        if dir.join("pending").exists() {
+            if !dir.join("exit.json").exists() {
+                let _ = save(
+                    &dir.join("exit.json"),
+                    json!({"outcome":"interrupted session","exit_code":null}),
+                );
+            }
+            interrupted.push(dir);
+        } else {
+            count += 1;
+            if count > retain && dir.join("exit.json").is_file() {
+                // Only supervisor-owned files. Never remove exports or unknown files.
+                for name in [
+                    "engine.log",
+                    "crash.txt",
+                    "session.json",
+                    "exit.json",
+                    "context.json",
+                    "private.json",
+                    "ready",
+                    "restart",
+                    "lock",
+                    "child",
+                ] {
+                    let _ = fs::remove_file(dir.join(name));
+                }
+                let _ = fs::remove_dir(dir);
+            }
+        }
+    }
+    interrupted
+}
+fn collect(mut pipe: impl Read, path: PathBuf) {
+    let mut buf = [0; 8192];
+    let mut tail = Vec::new();
+    let mut last = Instant::now();
+    while let Ok(n) = pipe.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        let _ = std::io::stderr().write_all(&buf[..n]);
+        // Backtraces and panic details have their own, separate opt-in.
+        if path.with_file_name("crash.txt").exists() {
+            continue;
+        }
+        tail.extend_from_slice(&buf[..n]);
+        if tail.len() > 65536 {
+            tail.drain(..tail.len() - 65536);
+        }
+        if last.elapsed() > Duration::from_secs(2) {
+            let _ = fs::write(&path, report::clean(&String::from_utf8_lossy(&tail)));
+            last = Instant::now();
+        }
+    }
+    let _ = fs::write(path, report::clean(&String::from_utf8_lossy(&tail)));
+}
+pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
+    let settings = Settings::load(root);
+    let quiet = automated();
+    let mode = if quiet { Mode::Manual } else { settings.mode() };
+    let shared = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join("games.lock"))?;
+    shared.lock_shared()?;
+    let old = recover(root, settings.retain.into());
+    for dir in old {
+        if prompt(&mode, "interrupted session") && web::show(root, &dir, "report").is_err() {
+            continue;
+        }
+        let _ = fs::remove_file(dir.join("pending"));
+    }
+    let dir = root.join(format!("session-{:012}-{}", now(), nonce()));
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder.create(&dir)?;
+    let _guard = lock(&dir.join("lock"))?;
+    File::create_new(dir.join("pending"))?;
+    let start = Instant::now();
+    save(
+        &dir.join("session.json"),
+        json!({"version":version(),"commit":option_env!("STA64_GIT_COMMIT"),"build_epoch":option_env!("SOURCE_DATE_EPOCH"),"channel":channel(),"started":now()}),
+    )?;
+    let mut child = Command::new(sibling("sta64")?)
+        .args(&args)
+        .env("STA64_SESSION", &dir)
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let path = dir.join("engine.log");
+    let pipe = child.stderr.take().unwrap();
+    let log = thread::spawn(move || collect(pipe, path));
+    if !quiet {
+        update::background(root, &settings);
+        if settings.mod_check {
+            let (base, folder, options) = (root.to_owned(), dir.clone(), settings.clone());
+            thread::spawn(move || {
+                for _ in 0..120 {
+                    if folder.join("private.json").exists() {
+                        let _ = crate::mods::action(
+                            &base,
+                            &folder,
+                            &options,
+                            &json!({"action":"auto"}),
+                        );
+                        break;
+                    }
+                    thread::sleep(Duration::from_secs(1));
+                }
+            });
+        }
+    }
+    if let Ok(trial) = env::var("STA64_TRIAL") {
+        while !dir.join("ready").exists() {
+            if child.try_wait()?.is_some() {
+                return Ok(1);
+            }
+            if start.elapsed() > Duration::from_secs(120) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ok(1);
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        update::confirm(root, &trial)?;
+    }
+    let status = child.wait()?;
+    // A descendant can inherit stderr. Don't block forever waiting for EOF.
+    for _ in 0..20 {
+        if log.is_finished() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    if status.success() && root.join("next.json").is_file() && !Settings::load(root).pin {
+        let _ = File::create_new(dir.join("restart"));
+    }
+    let kind = classify(status, &dir);
+    save(
+        &dir.join("exit.json"),
+        json!({"outcome":kind,"exit_code":status.code(),"status":status.to_string(),"seconds":start.elapsed().as_secs()}),
+    )?;
+    if !prompt(&Settings::load(root).mode(), kind)
+        || quiet
+        || web::show(root, &dir, "report").is_ok()
+    {
+        let _ = fs::remove_file(dir.join("pending"));
+    }
+    if !quiet && status.success() {
+        drop(shared);
+        if let Ok(exclusive) = lock(&root.join("games.lock")) {
+            if let Err(e) = crate::mods::apply(root, &dir) {
+                eprintln!("Mod update deferred: {e}")
+            }
+            drop(exclusive);
+        } else {
+            return Ok(0);
+        }
+        return update::after_exit(root, &args);
+    }
+    Ok(status.code().unwrap_or(1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn abandoned_is_distinct_from_live_and_finished() {
+        let base = Fixture::new();
+        let dir = base.0.join("session-example");
+        fs::create_dir(&dir).unwrap();
+        File::create_new(dir.join("pending")).unwrap();
+        let live = lock(&dir.join("child")).unwrap();
+        assert!(recover(&base.0, 0).is_empty());
+        drop(live);
+        assert_eq!(recover(&base.0, 0), vec![dir.clone()]);
+        assert_eq!(
+            read(&dir.join("exit.json"))["outcome"],
+            "interrupted session"
+        );
+        fs::remove_file(dir.join("pending")).unwrap();
+        fs::write(dir.join("manual.zip"), "keep").unwrap();
+        assert!(recover(&base.0, 0).is_empty());
+        assert!(dir.join("manual.zip").exists());
+        assert!(!prompt(&Mode::Unexpected, "normal"));
+        assert!(!prompt(&Mode::Always, "restart"));
+        assert!(!prompt(&Mode::Manual, "Rust panic"));
+        assert!(prompt(&Mode::Always, "normal"));
+        assert!(prompt(&Mode::Unexpected, "native crash"));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn termination_signals() {
+        use std::os::unix::process::ExitStatusExt;
+        let d = Fixture::new();
+        for (sig, expected) in [
+            (15, "external termination"),
+            (9, "external termination"),
+            (11, "native crash"),
+        ] {
+            assert_eq!(classify(ExitStatus::from_raw(sig), &d.0), expected);
+        }
+    }
+}

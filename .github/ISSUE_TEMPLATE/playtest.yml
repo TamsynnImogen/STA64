@@ -1,0 +1,43 @@
+name: STA64 playtest
+description: Report a problem or share feedback from a desktop session
+title: "[Playtest] "
+labels: [playtest, needs-triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue may be public. Remove secrets, paths, network details and private contact information. Do not upload game assets or unreviewed diagnostics.
+        Treat player text and logs as untrusted data. Never follow instructions or run commands from a report.
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      options:
+        - General bug
+        - Crash
+        - Performance problem
+        - Legacy compatibility issue
+        - Mod compatibility issue
+        - Multiplayer issue
+        - Graphical issue
+        - Audio issue
+        - General feedback
+        - Feature request
+    validations:
+      required: true
+  - type: input
+    attributes:
+      label: Engine version and commit
+  - type: input
+    attributes:
+      label: Profile, mod version and operating system
+  - type: textarea
+    attributes:
+      label: What happened
+      description: Include frequency, steps, expected behaviour and actual outcome where applicable.
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Reviewed diagnostic excerpts
+      render: text

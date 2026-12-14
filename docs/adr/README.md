@@ -20,6 +20,7 @@ stated in AGENTS.md, "Decisions: ADRs and experiments".
 | [0011](0011-group-movement.md) | Group movement: formations per base game, pace by the slowest member, one route per group, G1 to G14 | accepted | 2026-11-27 |
 | [0012](0012-vendored-patched-lua.md) | A vendored, patched Lua for reproducible mission scripts, L1 to L3 | proposed | 2026-11-27 |
 | [0013](0013-presentation-as-data.md) | Presentation is data (style keys, a presentation ODF, layout ODFs, no player look setting); Armada II Refit is a separate mod, P1 to P12; proposes amendments to 0004 D11, D12 and 0008 H5 | proposed | 2026-12-13 |
+| [0014](0014-desktop-maintenance.md) | Desktop maintenance and optional update metadata | proposed | 2026-12-14 |
 
 ADR 0007 was merged as `0001-ui-text-and-icons.md` by mistake (PR #663) and
 renumbered on 2026-11-14; its text is unchanged.
