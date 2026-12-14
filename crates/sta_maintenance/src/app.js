@@ -58,7 +58,14 @@ let modOffers = {};
 async function mods(action, id) {
   const list = el("catalogue");
   list.textContent = "Reading mod catalogue…";
-  const result = await api("mods",{action,id,offers:modOffers});
+  let result;
+  try {
+    result = await api("mods",{action,id,offers:modOffers});
+  } catch (error) {
+    modOffers = {};
+    list.textContent = error.message;
+    return;
+  }
   modOffers = Object.fromEntries(result.filter(row => row.id).map(row => [row.id,row.offers]));
   list.replaceChildren();
   for (const row of result) {

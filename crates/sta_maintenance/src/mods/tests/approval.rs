@@ -77,6 +77,11 @@ impl Library {
 fn reject_changed_offer_even_when_version_matches() {
     let lib = Library::new();
     lib.catalogue(&"a".repeat(64));
+    let pinned = lib.click("pin", &Value::Null);
+    assert!(pinned["offers"]["update"].is_null());
+    lib.click("pin", &Value::Null);
+    let stale = lib.click("all", &pinned);
+    assert!(stale["detail"].as_str().unwrap().contains("Offer changed"));
     let shown = lib.click("list", &Value::Null);
     assert!(shown["actions"]["update"].is_string(), "{shown}");
     lib.catalogue(&"b".repeat(64));

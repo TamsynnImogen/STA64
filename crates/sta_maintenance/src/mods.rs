@@ -254,9 +254,12 @@ fn row(
             Err(e) => detail += &format!("\nRollback unavailable: {e}"),
         }
     }
+    if action == "rollback" && offers["rollback"].is_null() {
+        detail += "\nThe displayed backup is no longer available.";
+    }
     // Local recovery must also work offline, with an unreadable catalogue,
     // or if the installed version no longer advertises updates.
-    let release = || -> Result<Option<update::Release>> {
+    let release = || -> Result<Option<(update::Release, Manifest)>> {
         let (url, channel) = route(old)?;
         let feed = cache.join("feed.json");
         if action == "check"
@@ -275,17 +278,14 @@ fn row(
         if !feed.is_file() {
             return Ok(None);
         }
-        Ok(update::choose(
+        let Some(r) = update::choose(
             update::decode(&fs::read(&feed)?, &key)?,
             id,
             &channel,
             current,
-        ))
-    };
-    if let Some(r) = release().unwrap_or_else(|e| {
-        detail += &format!("\nUpdate unavailable: {e}");
-        None
-    }) {
+        ) else {
+            return Ok(None);
+        };
         let mut candidate = old.clone();
         candidate.version = ModVersion::Semver(Version::parse(&r.version)?);
         candidate.engine = r.engine.as_deref().map(VersionReq::parse).transpose()?;
@@ -294,52 +294,60 @@ fn row(
             .iter()
             .map(|(k, v)| VersionReq::parse(v).map(|r| (k.clone(), r)))
             .collect::<std::result::Result<_, _>>()?;
+        Ok(Some((r, candidate)))
+    };
+    if let Some((r, candidate)) = release().unwrap_or_else(|e| {
+        detail += &format!("\nUpdate unavailable: {e}");
+        None
+    }) {
         let ok = guard(old, &candidate, installed).is_ok();
         detail += &format!(
             "\nAvailable v{} · {} bytes · compatible: {ok}\n{}",
             r.version, r.size, r.notes
         );
-        offers["update"] = json!(offer(&current_archive, &key, &r)?);
-        let matches_display = displayed["update"] == offers["update"];
-        if matches!(action, "update" | "ignore" | "all") && !matches_display {
-            detail += "\nOffer changed. Review the new version before updating.";
-        }
         let tag = format!("{id}@{}", r.version);
-        if action == "ignore" && matches_display && !s.ignore.contains(&tag) {
-            s.ignore.push(tag.clone());
-            s.store(root)?;
-        }
         if !pinned && ok && !s.ignore.contains(&tag) {
-            actions["update"] = json!("Update selected mod");
-            actions["ignore"] = json!("Ignore this version");
-            if matches!(action, "update" | "all") && matches_display
-                || action == "auto"
-                    && (s.mod_download || s.mod_install)
-                    && !cache.join("pending.json").exists()
-            {
-                update::space(&cache, r.size * 3 + path.metadata()?.len())?;
-                let staged = cache.join("download");
-                let bytes = update::get(&r.url, r.size)?;
-                update::checked(&bytes, &r)?;
-                let temp = cache.join(nonce());
-                update::write_new(&temp, &bytes)?;
-                let validate = || -> Result<()> {
-                    let new = verified(&temp, id, &key)?;
-                    replacement(&current_archive, &new, installed)?;
-                    if new.manifest.version != candidate.version
-                        || new.manifest.engine != candidate.engine
-                    {
-                        return Err("Package contradicts signed feed".into());
+            let token = offer(&current_archive, &key, &r)?;
+            let matches_display = displayed["update"] == token;
+            if matches!(action, "update" | "ignore" | "all") && !matches_display {
+                detail += "\nOffer changed. Review the new version before updating.";
+            }
+            if action == "ignore" && matches_display {
+                s.ignore.push(tag);
+                s.store(root)?;
+            } else {
+                offers["update"] = json!(token);
+                actions["update"] = json!("Update selected mod");
+                actions["ignore"] = json!("Ignore this version");
+                if matches!(action, "update" | "all") && matches_display
+                    || action == "auto"
+                        && (s.mod_download || s.mod_install)
+                        && !cache.join("pending.json").exists()
+                {
+                    update::space(&cache, r.size * 3 + path.metadata()?.len())?;
+                    let staged = cache.join("download");
+                    let bytes = update::get(&r.url, r.size)?;
+                    update::checked(&bytes, &r)?;
+                    let temp = cache.join(nonce());
+                    update::write_new(&temp, &bytes)?;
+                    let validate = || -> Result<()> {
+                        let new = verified(&temp, id, &key)?;
+                        replacement(&current_archive, &new, installed)?;
+                        if new.manifest.version != candidate.version
+                            || new.manifest.engine != candidate.engine
+                        {
+                            return Err("Package contradicts signed feed".into());
+                        }
+                        fs::rename(&temp, &staged)?;
+                        Ok(())
+                    };
+                    if let Err(error) = validate() {
+                        let _ = fs::remove_file(&temp);
+                        return Err(error);
                     }
-                    fs::rename(&temp, &staged)?;
-                    Ok(())
-                };
-                if let Err(error) = validate() {
-                    let _ = fs::remove_file(&temp);
-                    return Err(error);
-                }
-                if action != "auto" || s.mod_install {
-                    queue(&cache, &path, &staged)?
+                    if action != "auto" || s.mod_install {
+                        queue(&cache, &path, &staged)?
+                    }
                 }
             }
         }
