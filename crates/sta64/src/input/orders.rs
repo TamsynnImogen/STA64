@@ -1,5 +1,6 @@
-//! Orders: right click moves the selection (Shift queues), or attacks an enemy
-//! under the cursor; S (or Space) stops; F1..F3 set the formation. Commands go to [`CommandQueue`]; [`OrderIssued`] says what was
+//! Orders: right click moves the selection to the order point ([`super::where_point`]; Tab held lays a path of
+//! queued moves, Shift queues only where Shift does not lift the point), or attacks an enemy under the cursor;
+//! S (or Space) stops; F1..F3 set the formation. Commands go to [`CommandQueue`]; [`OrderIssued`] says what was
 //! asked, for voice acks.
 
 use std::collections::BTreeMap;
@@ -11,6 +12,7 @@ use sta_sim::{EntityId, Vec3 as SimVec3};
 use super::Pointer;
 use super::keys::{Action, KeyBindings};
 use super::select::{AimState, Targetable, own_selection, pickable, unit_under_where};
+use super::where_point::{WaypointPath, WherePoint, WhereRule};
 use crate::sim_link::{CommandQueue, ContentRes, OrderIssued, OrderKind, Selection, SimLink};
 
 /// Where each ship was last ordered to go, until it arrives or is stopped,
@@ -51,12 +53,20 @@ pub fn order(
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
     mut issued: MessageWriter<OrderIssued>,
+    (where_point, mut path): (Res<WherePoint>, ResMut<WaypointPath>),
 ) {
+    if bindings.just_pressed(Action::EnterWaypoint, &keys) {
+        path.laid = false;
+    }
     // Only own units take orders; an inspected enemy is left alone.
     let own = own_selection(&selection, &link);
     if own.is_empty() {
+        path.points.clear();
         return;
     }
+    let db = content.as_deref().map(|c| &*c.0);
+    let rule = WhereRule::of(db);
+    let laying = bindings.pressed(Action::EnterWaypoint, &keys);
     let profile = content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
     if bindings.game_just_pressed(Action::Stop, profile, &keys) {
         for id in &own {
@@ -74,6 +84,22 @@ pub fn order(
     if let Some(kind) = form {
         queue.0.push(CommandKind::Order(Order::Formation { units: own.clone(), kind }));
         issued.write(OrderIssued { units: own.clone(), kind: OrderKind::Formation, to: None });
+    }
+    let ground = Ground {
+        content: db,
+        view: link.curr(),
+        me: link.player(),
+        own: &own,
+        queue_mod: rule.queue_held(&bindings, &keys),
+        mode_flip: bindings.pressed(Action::MoveModeModifier, &keys),
+        warp: world_warp(&keys, db) && crate::sim_link::warp_allowed(link.curr(), db),
+    };
+    // The waypoint key let go: the path goes out, one move per point.
+    if !laying && !path.points.is_empty() {
+        let points = std::mem::take(&mut path.points);
+        let mut acks = Vec::new();
+        send_path(&ground, &points, &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
+        issued.write_batch(acks);
     }
     let right_click = drag.map_or_else(|| buttons.just_pressed(MouseButton::Right), |drag| drag.click(&buttons));
     if !right_click || !crate::ui::hud::map_input_free(pointer, hud) {
@@ -98,30 +124,42 @@ pub fn order(
         }
         return;
     }
-    let ground = Ground {
-        content: content.as_deref().map(|c| &*c.0),
-        view,
-        me,
-        own: &own,
-        queue_mod: bindings.pressed(Action::AddModifier, &keys),
-        mode_flip: bindings.pressed(Action::MoveModeModifier, &keys),
-        warp: world_warp(&keys, content.as_deref().map(|c| &*c.0)) && crate::sim_link::warp_allowed(view, content.as_deref().map(|c| &*c.0)),
-    };
+    let Some(to) = where_point.point else { return };
+    // The waypoint key held: the point joins the path, with its own height.
+    if laying {
+        if !super::context::rally_builders(db, view, me, &own) {
+            path.points.push((SimVec3::from_f32(to.to_array()), ground.warp));
+            path.laid = true;
+        }
+        return;
+    }
     let mut acks = Vec::new();
-    ground_order(&ground, GroundAt::Ray(ray), &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
+    ground_order(&ground, to, &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
     issued.write_batch(acks);
 }
 
-/// Where a ground order is aimed: the ray under the main view's pointer, or a point of the map
-/// (the minimap's click, sim x and z).
+/// The moves of a path laid with the waypoint key: one per point, in the order laid, each at its own point and
+/// height. The first replaces the selection's orders unless the queue modifier queues it; every later one is
+/// queued after the one before (the originals queue the path when the key is let go: read from the Armada II
+/// executable, static; that the first leg replaces the current orders is STA64's reading, not measured). One
+/// acknowledgement for the path.
+pub(crate) fn send_path(g: &Ground, points: &[(SimVec3, bool)], out: &mut OrderOut) {
+    let mut acks = Vec::new();
+    for (i, &(to, warp)) in points.iter().enumerate() {
+        let leg = Ground { queue_mod: g.queue_mod || i > 0, warp, ..*g };
+        ground_order(&leg, Vec3::from(to.to_f32()), &mut OrderOut { queue: out.queue, targets: out.targets, issued: &mut acks });
+    }
+    out.issued.extend(acks.into_iter().next());
+}
+
+/// Where a ground order is aimed from the main view: the ray under the pointer.
 #[derive(Clone, Copy)]
 pub(crate) enum GroundAt {
     Ray(Ray3d),
-    Map(Vec2),
 }
 
 impl GroundAt {
-    /// The sim-space point on the plane at height `y` (the selection's mean height).
+    /// The sim-space point where the ray meets the plane at height `y`.
     pub(crate) fn on_plane(self, y: f32) -> Option<Vec3> {
         match self {
             GroundAt::Ray(ray) => {
@@ -136,12 +174,12 @@ impl GroundAt {
                 let hit = ray.origin + dir * t;
                 Some(Vec3::new(hit.x, y, -hit.z))
             }
-            GroundAt::Map(p) => Some(Vec3::new(p.x, y, p.y)),
         }
     }
 }
 
 /// What a ground order is decided from.
+#[derive(Clone, Copy)]
 pub(crate) struct Ground<'a> {
     pub content: Option<&'a sta_content::ContentDb>,
     pub view: &'a sta_sim::WorldView,
@@ -203,31 +241,25 @@ pub(crate) struct OrderOut<'a> {
     pub issued: &'a mut Vec<OrderIssued>,
 }
 
-/// The order a right-click on the ground gives: ONE move order for the whole selection to the point (a warp
+/// The order a right-click on the ground gives: ONE move order for the whole selection to the point `to` (sim
+/// space: the main view's order point with its height, or the minimap's point at its height; a warp
 /// move when `warp`), which the sim's group record turns into slots (`sta_sim::group`; the client sends no
 /// offsets of its own), and nothing for a selection of stationary builders: a rally point is set only by the
 /// armed Rally command, never by a plain right-click (rule stated by a player, not measured;
 /// Armada I and the Fleet Operations family follow it until shown otherwise). The one path of the
 /// main view's click and of the minimap's, so the queue modifier, the formation and the
 /// acknowledgement are alike.
-pub(crate) fn ground_order(g: &Ground, at: GroundAt, out: &mut OrderOut) {
+pub(crate) fn ground_order(g: &Ground, to: Vec3, out: &mut OrderOut) {
     let Ground { content, view, me, own, queue_mod: shift, mode_flip, warp } = *g;
     if super::context::rally_builders(content, view, me, own) {
         return;
     }
-    // Positions in the sim's space; the order point is on the plane at the
-    // selection's mean height.
-    let picked: Vec<(EntityId, Vec3)> =
-        own.iter().filter_map(|&id| view.unit(id)
-            .filter(|u| !u.flags.contains(sta_sim::view::UnitFlags::BUILDING))
-            .map(|u| (id, Vec3::from(u.pos.to_f32())))).collect();
-    if picked.is_empty() {
+    let units: Vec<EntityId> =
+        own.iter().copied().filter(|&id| view.unit(id).is_some_and(|u| !u.flags.contains(sta_sim::view::UnitFlags::BUILDING))).collect();
+    if units.is_empty() {
         return;
     }
-    let centre_y = picked.iter().map(|(_, p)| p.y).sum::<f32>() / picked.len() as f32;
-    let Some(target) = at.on_plane(centre_y) else { return };
-    let to = SimVec3::from_f32(target.to_array());
-    let units: Vec<EntityId> = picked.iter().map(|p| p.0).collect();
+    let to = SimVec3::from_f32(to.to_array());
     let warp = warp && movers_can_warp(content, view, &units);
     // INTERIM: the waypoint line of each ship ends at the order point; the view does not yet carry the slot the
     // group gave each member.
@@ -298,6 +330,7 @@ pub fn radar_order(
     mut queue: ResMut<CommandQueue>,
     mut targets: ResMut<OrderTargets>,
     mut issued: MessageWriter<OrderIssued>,
+    where_point: Res<WherePoint>,
 ) {
     // The clicks are read (and so dropped) even in a cutscene: one made during it is not kept
     // for the first frames after it.
@@ -313,18 +346,21 @@ pub fn radar_order(
     if own.is_empty() {
         return;
     }
+    let db = content.as_deref().map(|c| &*c.0);
+    let rule = WhereRule::of(db);
     let ground = Ground {
-        content: content.as_deref().map(|c| &*c.0),
+        content: db,
         view: link.curr(),
         me: link.player(),
         own: &own,
-        queue_mod: bindings.pressed(Action::AddModifier, &keys),
+        queue_mod: rule.queue_held(&bindings, &keys),
         mode_flip: bindings.pressed(Action::MoveModeModifier, &keys),
-        warp: !minimap_plain(&keys, content.as_deref().map(|c| &*c.0)) && crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0)),
+        warp: !minimap_plain(&keys, db) && crate::sim_link::warp_allowed(link.curr(), db),
     };
+    let y = rule.minimap_height(where_point.y, ground.warp);
     let mut acks = Vec::new();
     for at in clicks {
-        ground_order(&ground, GroundAt::Map(at), &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
+        ground_order(&ground, Vec3::new(at.x, y, at.y), &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
     }
     issued.write_batch(acks);
 }
@@ -394,9 +430,11 @@ mod tests {
             .init_resource::<OrderTargets>()
             .init_resource::<KeyBindings>()
             .init_resource::<Aim>()
+            .init_resource::<WherePoint>()
+            .init_resource::<WaypointPath>()
             .insert_resource(Selection(vec![a]))
             .insert_resource(SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0)))
-            .add_systems(Update, order);
+            .add_systems(Update, (super::super::where_point::track, order).chain());
         for (id, x) in [(a, 0.0), (b, 500.0), (e, -500.0)] {
             app.world_mut().spawn((SimEntity(id), SelectRadius(50.0), GlobalTransform::from(Transform::from_xyz(x, 0.0, 0.0))));
         }
@@ -433,9 +471,11 @@ mod tests {
         assert_eq!((msgs.len(), msgs[0].kind, &msgs[0].units), (1, OrderKind::Move, &vec![a]));
     }
 
+    /// "Shift queues orders (legacy)" on: Shift queues the move, as STA64 did before.
     #[test]
-    fn shift_right_click_queues_the_move() {
+    fn shift_right_click_queues_the_move_with_the_legacy_choice() {
         let (mut app, [a, ..]) = app();
+        app.world_mut().resource_mut::<KeyBindings>().shift_queues = true;
         aim_at(&mut app, 200.0, -300.0);
         let (cmds, msgs) = click(&mut app, true);
         let to = SimVec3::from_f32([200.0, 0.0, 300.0]);
@@ -653,6 +693,7 @@ mod tests {
     #[test]
     fn a_queued_move_of_several_is_one_queued_order_and_leaves_the_lines_alone() {
         let (mut app, [a, b, _]) = app();
+        app.world_mut().resource_mut::<KeyBindings>().shift_queues = true;
         app.insert_resource(Selection(vec![a, b]));
         aim_at(&mut app, 200.0, -300.0);
         let (cmds, _) = click(&mut app, true);
@@ -666,11 +707,15 @@ mod tests {
     use crate::ui::radar::{RadarClick, RadarMap, RadarState, click_at};
     use bevy::picking::pointer::PointerButton;
 
+    /// The minimap's tests run with "Shift queues orders (legacy)" on: the queue modifier's rule is
+    /// pinned by the main view's tests and `where_point`'s.
     fn radar_app() -> (App, [EntityId; 3]) {
         let (mut app, ids) = app();
+        app.world_mut().resource_mut::<KeyBindings>().shift_queues = true;
+        // After the order point is placed, as in the input plugin (the minimap's warp move takes its height).
         app.add_message::<RadarClick>()
             .init_resource::<crate::ui::presentation::CineractiveState>()
-            .add_systems(Update, radar_order);
+            .add_systems(Update, radar_order.after(super::super::where_point::track));
         (app, ids)
     }
 
@@ -688,6 +733,12 @@ mod tests {
 
     const SEC: PointerButton = PointerButton::Secondary;
 
+    /// The height of a minimap order other than a warp move: midway between the content's combat floor and
+    /// ceiling (`where_point::WhereRule::minimap_height`).
+    fn middle(app: &App) -> f32 {
+        WhereRule::of(app.world().get_resource::<ContentRes>().map(|c| &*c.0)).middle()
+    }
+
     #[test]
     fn a_minimap_right_click_gives_a_warp_move_to_the_map_point() {
         let (mut app, [a, ..]) = radar_app();
@@ -703,14 +754,16 @@ mod tests {
     #[test]
     fn alt_gives_a_plain_move_and_the_queue_modifier_a_queued_warp_move() {
         let (mut app, [a, ..]) = radar_app();
+        // The warp move at the order point's height (0 here), the plain move midway between floor and ceiling.
         let to = SimVec3::from_f32([2000.0, 0.0, 700.0]);
+        let plain = SimVec3::from_f32([2000.0, middle(&app), 700.0]);
         let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::AltRight]);
-        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to, queue: false, mode: None })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to: plain, queue: false, mode: None })]);
         let (cmds, msgs) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::ShiftLeft]);
         assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a], to, queue: true })]);
         assert_eq!((msgs.len(), msgs[0].kind), (1, OrderKind::Move));
         let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::ShiftLeft, KeyCode::AltLeft]);
-        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to, queue: true, mode: None })]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a], to: plain, queue: true, mode: None })]);
     }
 
     /// The world's warp modifier is the minimap's Alt, inverted, and only on Armada II content:
@@ -821,8 +874,9 @@ mod tests {
             app.insert_resource(SimLink::new(Box::new(Frozen(std::sync::Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
             // The minimap's click.
             let to = SimVec3::from_f32([2000.0, 0.0, 700.0]);
+            let plain = SimVec3::from_f32([2000.0, middle(&app), 700.0]);
             let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[]);
-            let want = if offered { Order::MoveWarp { units: vec![a], to, queue: false } } else { Order::Move { units: vec![a], to, queue: false, mode: None } };
+            let want = if offered { Order::MoveWarp { units: vec![a], to, queue: false } } else { Order::Move { units: vec![a], to: plain, queue: false, mode: None } };
             assert_eq!(cmds, [CommandKind::Order(want)], "minimap: content {content:?} mission {mission} match option off {match_off}");
             // The main view's Alt click on open ground.
             app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::AltLeft);
@@ -856,8 +910,9 @@ mod tests {
             view.attrs.match_warp_off = !warp_on;
             app.insert_resource(SimLink::new(Box::new(Frozen(std::sync::Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
             let to = SimVec3::from_f32([2000.0, 0.0, 700.0]);
+            let plain = SimVec3::from_f32([2000.0, middle(&app), 700.0]);
             let (cmds, _) = radar_click(&mut app, Vec2::new(2000.0, 700.0), SEC, true, &[KeyCode::ShiftLeft]);
-            let want = if warp_on { Order::MoveWarp { units: vec![a], to, queue: true } } else { Order::Move { units: vec![a], to, queue: true, mode: None } };
+            let want = if warp_on { Order::MoveWarp { units: vec![a], to, queue: true } } else { Order::Move { units: vec![a], to: plain, queue: true, mode: None } };
             assert_eq!(cmds, [CommandKind::Order(want)], "warp on: {warp_on}");
         }
     }
@@ -913,10 +968,13 @@ mod tests {
             .init_resource::<OrderTargets>()
             .init_resource::<KeyBindings>()
             .init_resource::<crate::ui::presentation::CineractiveState>()
+            .init_resource::<WherePoint>()
             .insert_resource(ContentRes(std::sync::Arc::new(able_to_warp(&db))))
             .insert_resource(Selection(vec![a]))
             .insert_resource(SimLink::new(Box::new(read), Box::new(LocalRouter::new()), PlayerId(0)))
             .add_systems(Update, radar_order);
+        // "Shift queues orders (legacy)": the queue modifier queues the minimap's warp moves.
+        app.world_mut().resource_mut::<KeyBindings>().shift_queues = true;
         let at = |x: f32, z: f32| Vec2::new(5000.0 + x, 5000.0 + z);
         // The first leg by a plain click (Alt), then two queued minimap clicks.
         let mut cmds = Vec::new();
@@ -961,7 +1019,8 @@ mod tests {
         assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: false })]);
         assert_eq!((msgs.len(), &msgs[0].units), (1, &vec![a, b]));
         let (cmds, _) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[KeyCode::AltLeft]);
-        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: Some(sta_sim::command::MoveMode::Formation) })]);
+        let plain = SimVec3::from_f32([1000.0, middle(&app), 1000.0]);
+        assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to: plain, queue: false, mode: Some(sta_sim::command::MoveMode::Formation) })]);
         let (cmds, _) = radar_click(&mut app, Vec2::new(1000.0, 1000.0), SEC, true, &[KeyCode::ShiftLeft]);
         assert_eq!(cmds, [CommandKind::Order(Order::MoveWarp { units: vec![a, b], to, queue: true })]);
     }
@@ -984,7 +1043,7 @@ mod tests {
         let view = sim.view();
         let ground = Ground { content: Some(&*db), view: &view, me: PlayerId(0), own: &ids, queue_mod: false, mode_flip: false, warp: false };
         let (mut queue, mut targets, mut acks) = (CommandQueue::default(), OrderTargets::default(), Vec::new());
-        ground_order(&ground, GroundAt::Map(Vec2::new(5000.0, 7000.0)), &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
+        ground_order(&ground, Vec3::new(5000.0, 0.0, 7000.0), &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
         assert_eq!(queue.0.len(), 1, "one order for the selection");
         let cmds: Vec<Command> = queue.0.into_iter().enumerate().map(|(i, kind)| Command { player: PlayerId(0), seq: i as u32, kind }).collect();
         WorldSource::step(&mut sim, &cmds);
@@ -1063,6 +1122,7 @@ mod tests {
             .init_resource::<CommandQueue>()
             .init_resource::<OrderTargets>()
             .init_resource::<KeyBindings>()
+            .init_resource::<WherePoint>()
             .insert_resource(ContentRes(db))
             .insert_resource(Selection(vec![yard]))
             .insert_resource(SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0)))
@@ -1071,24 +1131,86 @@ mod tests {
         assert!(cmds.is_empty(), "{cmds:?}");
     }
 
-    /// The main view's order is the shared function with a ray: a plain move, the point on the
-    /// plane at the selection's height, render z flipped into sim z (the tests above of the main
-    /// view pin the rest); and the same point as a map point gives the same move.
+    /// The shared ground order goes to the point it is given, height included (the main view's order point or
+    /// the minimap's), not to the selection's height.
     #[test]
-    fn the_main_view_and_the_minimap_share_the_ground_order() {
+    fn the_ground_order_goes_to_the_point_with_its_height() {
         let (app, [a, ..]) = app();
         let view = app.world().resource::<SimLink>().curr().clone();
         let own = [a];
         let ground = Ground { content: None, view: &view, me: PlayerId(0), own: &own, queue_mod: false, mode_flip: false, warp: false };
-        let mut orders = Vec::new();
-        for at in [GroundAt::Ray(Ray3d::new(Vec3::new(200.0, 1000.0, -300.0), Dir3::NEG_Y)), GroundAt::Map(Vec2::new(200.0, 300.0))] {
-            let (mut queue, mut targets, mut acks) = (CommandQueue::default(), OrderTargets::default(), Vec::new());
-            ground_order(&ground, at, &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
-            assert_eq!(acks.len(), 1);
-            orders.push(queue.0);
-        }
-        assert_eq!(orders[0], orders[1]);
-        assert_eq!(orders[0], [CommandKind::Order(Order::Move { units: vec![a], to: SimVec3::from_f32([200.0, 0.0, 300.0]), queue: false, mode: None })]);
+        let (mut queue, mut targets, mut acks) = (CommandQueue::default(), OrderTargets::default(), Vec::new());
+        ground_order(&ground, Vec3::new(200.0, 25.0, 300.0), &mut OrderOut { queue: &mut queue, targets: &mut targets, issued: &mut acks });
+        assert_eq!(acks.len(), 1);
+        assert_eq!(queue.0, [CommandKind::Order(Order::Move { units: vec![a], to: SimVec3::from_f32([200.0, 25.0, 300.0]), queue: false, mode: None })]);
+    }
+
+    /// Armada II's Shift (and STA64's own content's): held without a button, the order point stays put and its
+    /// height follows the pointer; the right-click gives an unqueued move to the lifted point; letting Shift go
+    /// keeps the height (where mode 3) until the selection changes.
+    #[test]
+    fn shift_lifts_the_order_point_and_the_click_moves_there_unqueued() {
+        let (mut app, [a, b, _]) = app();
+        let cam = app.world_mut().spawn((Camera3d::default(), GlobalTransform::from(Transform::from_xyz(0.0, 100.0, 0.0).looking_to(Vec3::NEG_Z, Vec3::Y)))).id();
+        // The point at sim (0, 0, 500): the ray straight down onto it.
+        aim_at(&mut app, 0.0, -500.0);
+        run(&mut app);
+        assert_eq!(app.world().resource::<WherePoint>().point, Some(Vec3::new(0.0, 0.0, 500.0)));
+        // Shift held; the pointer now on a ray from the camera that meets the vertical plane z = -500 at y = 40.
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ShiftLeft);
+        let ray = Ray3d::new(Vec3::new(30.0, 100.0, 0.0), Dir3::new(Vec3::new(0.0, -60.0, -500.0)).unwrap());
+        app.world_mut().resource_mut::<Aim>().0 = Some(AimState { cursor: Vec2::ZERO, ray, clip_from_world: Mat4::IDENTITY, size: Vec2::new(800.0, 600.0) });
+        let (cmds, _) = click(&mut app, false);
+        let p = app.world().resource::<WherePoint>().point.unwrap();
+        assert!((p.y - 40.0).abs() < 1e-3 && p.x == 0.0 && p.z == 500.0, "x and z stay, the height follows: {p:?}");
+        let [CommandKind::Order(Order::Move { to, queue: false, .. })] = cmds.as_slice() else { panic!("{cmds:?}") };
+        assert!((to.y.to_f32() - 40.0).abs() < 1e-2, "{to:?}");
+        // Shift let go: the height is kept; a new selection resets it to the selection's (destination) height.
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::ShiftLeft);
+        app.world_mut().resource_mut::<ButtonInput<MouseButton>>().release(MouseButton::Right);
+        aim_at(&mut app, 0.0, -500.0);
+        run(&mut app);
+        assert!((app.world().resource::<WherePoint>().y - 40.0).abs() < 1e-3);
+        app.world_mut().resource_mut::<OrderTargets>().0.clear();
+        app.insert_resource(Selection(vec![b]));
+        run(&mut app);
+        assert_eq!(app.world().resource::<WherePoint>().y, 0.0);
+        let _ = (a, cam);
+    }
+
+    /// Tab held: each right-click lays a point with its own height and gives no order; letting Tab go sends one
+    /// move per point, the first replacing the orders and the rest queued, and one acknowledgement.
+    #[test]
+    fn tab_waypoints_queue_one_move_per_point_with_its_height() {
+        let (mut app, [a, ..]) = app();
+        // The selection is taken in (its kept height reset) before any point is laid.
+        run(&mut app);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
+        let lay = |app: &mut App, x: f32, z: f32, y: f32| {
+            app.world_mut().resource_mut::<WherePoint>().y = y;
+            aim_at(app, x, -z);
+            let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            buttons.release(MouseButton::Right);
+            buttons.clear();
+            let (cmds, _) = click(app, false);
+            assert!(cmds.is_empty(), "laying gives no order: {cmds:?}");
+            app.world_mut().resource_mut::<ButtonInput<KeyCode>>().clear();
+        };
+        lay(&mut app, 100.0, 200.0, 15.0);
+        lay(&mut app, 300.0, 400.0, -5.0);
+        assert!(app.world().resource::<WaypointPath>().laid);
+        app.world_mut().resource_mut::<ButtonInput<KeyCode>>().release(KeyCode::Tab);
+        let mut buttons = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+        buttons.release(MouseButton::Right);
+        buttons.clear();
+        let (cmds, msgs) = run(&mut app);
+        let p = |x: f32, y: f32, z: f32| SimVec3::from_f32([x, y, z]);
+        assert_eq!(cmds, [
+            CommandKind::Order(Order::Move { units: vec![a], to: p(100.0, 15.0, 200.0), queue: false, mode: None }),
+            CommandKind::Order(Order::Move { units: vec![a], to: p(300.0, -5.0, 400.0), queue: true, mode: None }),
+        ]);
+        assert_eq!(msgs.len(), 1);
+        assert!(app.world().resource::<WaypointPath>().points.is_empty());
     }
 
     /// The click's map point comes from the pointer in the square's own coordinates, so it does
@@ -1141,10 +1263,12 @@ mod tests {
                 .build()
                 .unwrap()
                 .with_formations(sta_content::fake::formations());
+            // Armada I: every point order on the plane midway between its combat floor and ceiling.
+            let y = WhereRule::of(Some(&db)).fixed.unwrap_or(0.0);
             app.insert_resource(ContentRes(std::sync::Arc::new(db)));
             app.insert_resource(Selection(vec![a, b]));
             aim_at(&mut app, 200.0, -300.0);
-            let to = SimVec3::from_f32([200.0, 0.0, 300.0]);
+            let to = SimVec3::from_f32([200.0, y, 300.0]);
 
             let (cmds, _) = click(&mut app, false);
             assert_eq!(cmds, [CommandKind::Order(Order::Move { units: vec![a, b], to, queue: false, mode: Some(default_mode) })], "{profile:?}");

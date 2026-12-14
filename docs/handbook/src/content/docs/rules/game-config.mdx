@@ -12,6 +12,7 @@ sources:
   - crates/sta_content/src/db.rs
   - crates/sta_content/examples/check_pack.rs
   - crates/sta64/src/render/space.rs
+  - crates/sta64/src/input/where_point.rs
 adr:
   - "0004 D9"
   - "0004 D10"
@@ -88,6 +89,7 @@ even when a compatibility mod uses them.
 | Planets | `cfgPOP_SPARSE`, `cfgPOP_LIGHT`, `cfgPOP_MEDIUM`, `cfgPOP_HEAVY`, `cfgPLANET_CIVILIAN_RATE_MODIFIER` |
 | Armada I combat space | `ANCHOR_PURSUIT_POINT_ANGLE`, `ANCHOR_RADIUS`, `SHIP_COMBAT_FLOOR`, `SHIP_COMBAT_CEILING` |
 | Shots (render only, not in the digest) | `BEAM_MISS_LIFETIME`, `NORMAL_WEAPON_TEAM_COLOR` |
+| Order point (client input only, not in the digest; see [Order point and goal height](../order-point/)) | `cfgTACTICAL_WHERE_MODE`, `DISABLE_HEIGHT_CHANGE`, `SHIP_COMBAT_FLOOR`, `SHIP_COMBAT_CEILING`, `GRID_FX_MAX_SIZE` |
 
 {/* TODO: generate this table from rules::TYPED_CFG_KEYS (the list above was copied by hand). */}
 

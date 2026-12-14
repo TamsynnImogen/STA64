@@ -1,0 +1,78 @@
+---
+title: Order point and goal height
+description: Where a move, warp move, patrol or rally point goes in the 3D view, how players raise or lower it, how waypoints queue moves, and which config entries change it per game.
+status: partial
+sources:
+  - crates/sta64/src/input/where_point.rs
+  - crates/sta64/src/input/orders.rs
+  - crates/sta64/src/input/keys.rs
+  - crates/sta64/src/ui/hud/mod.rs
+  - crates/sta64/src/frontend/screens/stock/controls.rs
+  - crates/sta_content/src/rules.rs
+  - docs/data/cfg/
+adr:
+  - "0004 D9"
+---
+
+import StatusBadge from '../../../components/StatusBadge.astro';
+
+<StatusBadge status="partial" />
+
+A right-click on open space sends the selection to the **order point**: the
+point under the cursor on a horizontal plane. In the Armada II family the
+player can lift or lower that point before giving the order, so a move can
+end above or below the plane. Moves, warp moves, patrols and rally points all
+go to the order point, and the order carries its height. A group order sends
+the formation's leader to the point and places the other craft at their
+formation slots, including each slot's own height.
+
+## Controls
+
+| Input | What it does |
+|---|---|
+| Shift held, no mouse button | The point stays where it is and moving the mouse up or down lifts or lowers it. Its height is where the cursor meets an upright plane through the point that faces the camera, kept between the combat floor and ceiling |
+| Shift let go | The height stays until the selection changes. Then it starts again at the selection's average destination height (where mode 3) |
+| Right-click | Gives the order at the point. Shift does not queue it |
+| Tab held, right-clicks | Each click lays a waypoint at the current point and height and gives no order yet |
+| Tab let go | Sends one move per waypoint in the order laid. The first move replaces the selection's orders and the rest queue behind it. If no waypoint was laid, Tab switches the strategic icon mode as before |
+| Shift-click on a unit | Adds it to the selection, as before |
+
+**Shift queues orders (legacy)** is a player setting on the Controls page of
+the options, off by default. When it is on, Shift queues moves as STA64 did
+before this change, and the height gesture moves to its own key, the
+`height_modifier` action (default: the backquote key, rebindable). The setting
+is saved as `shift_queues_orders = true | false` in the settings file. The
+waypoint key is the rebindable `enter_waypoint` action, on Tab by default.
+
+While the cursor would give a move, warp move, patrol or rally order, with a
+selection and nothing under the cursor, a white square marks the point. A
+vertical post links it to the zero plane: green when the point is above the
+plane, red at or below it. The unit under the cursor gets the same post.
+
+## Per game
+
+| Profile | Gesture | Plane while not lifted | Square | Posts |
+|---|---|---|---|---|
+| `sta2classic`, `native` | yes | from `cfgTACTICAL_WHERE_MODE` | yes | yes |
+| `fo3`, `fleetops4`, `fo4` | unless `DISABLE_HEIGHT_CHANGE = 1` | from `cfgTACTICAL_WHERE_MODE` | yes | unless `DISABLE_HEIGHT_CHANGE = 1` |
+| `sta1classic` | no | midway between `SHIP_COMBAT_FLOOR` and `SHIP_COMBAT_CEILING` | no | no |
+
+Where the gesture is off, Shift still queues moves.
+
+## Config entries (`RTS_CFG.h`)
+
+These entries change only how the client places the order point. They are
+not in the rules digest, so players with different values can still play
+together.
+
+| Entry | Effect |
+|---|---|
+| `cfgTACTICAL_WHERE_MODE` | Height of the plane while the point is not lifted. `1`: the camera's look-at height. `2`: the selection's current average height. `3` (the default when absent): a height kept until the selection changes, then the selection's average destination height. Any other value: the zero plane |
+| `DISABLE_HEIGHT_CHANGE` | Read in the Fleet Operations profiles only. `1` turns off the gesture and the posts. The default is `0` |
+| `SHIP_COMBAT_FLOOR`, `SHIP_COMBAT_CEILING` | The lowest and highest height of a lifted point. Their midpoint is the height of minimap orders other than a warp move, and the Armada I plane |
+| `GRID_FX_MAX_SIZE` | Size of the square: a quarter of the value on each side of the point |
+
+On the minimap, a warp move takes the order point's current height, and every
+other minimap order goes to the midpoint of the combat floor and ceiling.
+
+{/* TODO: the match's map-depth option, which swaps in other floor and ceiling entries, is not modelled; see docs/todo/feat-move-goal-height.md. */}

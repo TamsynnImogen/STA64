@@ -21,6 +21,8 @@ pub struct ControlsDraft {
     pub(crate) page: usize,
     pub(crate) error: Option<String>,
     active: bool,
+    /// "Shift queues orders (legacy)" ([`KeyBindings::shift_queues`]), applied with the keys.
+    pub(crate) shift_queues: bool,
 }
 
 /// Changed only when the Controls page needs a new widget tree. Typing into a
@@ -44,10 +46,12 @@ impl ControlsDraft {
         self.page = 0;
         self.error = None;
         self.active = true;
+        self.shift_queues = bindings.shift_queues;
     }
 
     fn validate(&mut self, bindings: &KeyBindings) -> Option<KeyBindings> {
         let mut candidate = bindings.clone();
+        candidate.shift_queues = self.shift_queues;
         for (&action, value) in Action::ALL.iter().zip(&self.text) {
             if !value.split(',').any(|key| !key.trim().is_empty()) {
                 self.error = Some(format!("{}: no key given", action.name()));
@@ -102,6 +106,8 @@ fn action_label(action: Action) -> String {
         Action::MoveModeModifier => tr("Move-mode modifier"),
         Action::BuildMenu => tr("Build menu"),
         Action::Recrew => tr("Recrew (Q on Roots)"),
+        Action::EnterWaypoint => tr("Lay waypoints (hold)"),
+        Action::HeightModifier => tr("Order height (when Shift queues orders)"),
     }
 }
 
@@ -115,6 +121,8 @@ pub enum ControlsAct {
     Apply,
     Revert,
     Reset,
+    /// Turn "Shift queues orders (legacy)" on or off in the draft.
+    ShiftQueues,
 }
 
 /// Read the actual field component before a page switch or Apply. The widget's
@@ -172,7 +180,13 @@ pub fn update(
                 }
             }
             ControlsAct::Revert => draft.reload(&bindings),
-            ControlsAct::Reset => draft.reload(&KeyBindings::default()),
+            ControlsAct::Reset => {
+                // The keys only: the Shift choice is not a key.
+                let shift_queues = draft.shift_queues;
+                draft.reload(&KeyBindings::default());
+                draft.shift_queues = shift_queues;
+            }
+            ControlsAct::ShiftQueues => draft.shift_queues = !draft.shift_queues,
         }
         render.0 += 1;
     }
@@ -226,6 +240,8 @@ pub fn body(
             &[&(page + 1), &Action::ALL.len().div_ceil(PAGE_SIZE)],
         ),
     ));
+    let shift = if draft.shift_queues { tr("Shift queues orders (legacy): on") } else { tr("Shift queues orders (legacy): off") };
+    p.spawn((kit_button(theme, &shift, width * 0.6), ControlsAct::ShiftQueues));
     if let Some(error) = &draft.error {
         p.spawn(label(theme, &trf("Invalid binding: {0}", &[error])));
     }
@@ -292,5 +308,19 @@ mod tests {
         draft.reload(&bindings);
         assert_eq!(draft.page, 0);
         assert_eq!(bindings.keys(Action::RevealShroud), [KeyCode::KeyV]);
+    }
+
+    #[test]
+    fn the_shift_choice_is_applied_with_the_keys_and_kept_by_reset() {
+        let mut bindings = KeyBindings::default();
+        let mut draft = ControlsDraft::default();
+        draft.reload(&bindings);
+        assert!(!draft.shift_queues);
+        draft.shift_queues = true;
+        bindings = draft.validate(&bindings).unwrap();
+        assert!(bindings.shift_queues);
+        assert!(KeyBindings::from_text(&bindings.to_text()).shift_queues);
+        draft.reload(&bindings);
+        assert!(draft.shift_queues);
     }
 }

@@ -43,8 +43,8 @@ pub(crate) struct Situation<'a> {
     /// The order the right-click gives on the unit under the pointer, from the group vote.
     pub hover: Option<&'a Order>,
     /// The right-click on open space or on a unit without an order would move someone: some selected
-    /// unit is not a builder that is busy building (the sim's `BUILDING` flag), and the pointer's ray
-    /// meets the map plane.
+    /// unit is not a builder that is busy building (the sim's `BUILDING` flag), and the pointer has an
+    /// order point (`input::where_point`).
     pub moves: bool,
     /// The click on open ground would be a warp move (`orders::world_warp`: Alt held, on Armada II
     /// content, and warp on offer: `sim_link::warp_allowed`; with the queue modifier it is a queued warp move).
@@ -120,13 +120,6 @@ pub(crate) fn decide(s: &Situation) -> &'static str {
     }
 }
 
-/// Does the ray meet the horizontal plane at height `y` in front of its origin (as `orders::order`
-/// needs to place a move)?
-fn plane_hit(ray: Ray3d, y: f32) -> bool {
-    let dir = *ray.direction;
-    dir.y.abs() >= 1e-4 && (y - ray.origin.y) / dir.y > 0.0
-}
-
 /// The cursor shows the order a right-click would give: the crosshair for an attack, the move
 /// target for a move, and so on (see [`decide`]).
 #[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
@@ -145,7 +138,7 @@ pub fn cursor(
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     radar: Query<&bevy::ui::RelativeCursorPosition, With<crate::ui::radar::RadarSquare>>,
     radar_state: Option<Res<crate::ui::radar::RadarState>>,
-    keys: Option<Res<ButtonInput<KeyCode>>>,
+    (keys, where_point): (Option<Res<ButtonInput<KeyCode>>>, Res<super::where_point::WherePoint>),
 ) {
     // Over a cutscene no order is on offer (selection and orders are gated the same way), so the
     // cursor stays the arrow: the selection is kept, inert, and the cursor reads it again afterwards.
@@ -157,18 +150,17 @@ pub fn cursor(
     // Stationary builders take no order from a right-click (a rally is set only by the armed Rally
     // command): nothing is moved, so the cursor is the one of a click that gives nothing.
     let passive = rally_builders(content.as_deref().map(|c| &*c.0), link.curr(), link.player(), &own);
-    // The move `orders::order` would give: units that are not busy building, a point on their mean-height plane.
-    let heights: Vec<f32> = own.iter().filter(|_| !passive).filter_map(|&id| link.curr().unit(id)).filter(|u| !u.flags.contains(sta_sim::view::UnitFlags::BUILDING)).map(|u| u.pos.to_f32()[1]).collect();
+    // The move `orders::order` would give: units that are not busy building, to the order point.
     let movers: Vec<sta_sim::EntityId> = own.iter().copied().filter(|_| !passive).filter(|&id| link.curr().unit(id).is_some_and(|u| !u.flags.contains(sta_sim::view::UnitFlags::BUILDING))).collect();
     let can_warp = super::orders::movers_can_warp(content.as_deref().map(|c| &*c.0), link.curr(), &movers);
-    let moves = !heights.is_empty() && aim.0.is_some_and(|a| plane_hit(a.ray, heights.iter().sum::<f32>() / heights.len() as f32));
+    let moves = !movers.is_empty() && where_point.point.is_some();
     // The minimap's right-click needs no ray, only a point inside the map.
     let minimap = radar.iter().find(|r| r.cursor_over).zip(radar_state.as_deref().and_then(|s| s.map.map(|m| (s, m)))).and_then(|(r, (s, m))| {
         let at = crate::ui::radar::click_at(s, m, r.normalized?, bevy::picking::pointer::PointerButton::Secondary);
         Some(MinimapPointer {
             inside_map: at.inside_map,
             plain: keys.as_deref().is_some_and(|k| super::orders::minimap_plain(k, content.as_deref().map(|c| &*c.0))) || !can_warp || !crate::sim_link::warp_allowed(link.curr(), content.as_deref().map(|c| &*c.0)),
-            movers: !heights.is_empty(),
+            movers: !movers.is_empty(),
         })
     });
     // The armed pick (the HUD's system) writes over this when it is on.
@@ -283,10 +275,12 @@ mod tests {
             .init_resource::<OrderTargets>()
             .init_resource::<KeyBindings>()
             .init_resource::<Aim>()
+            .init_resource::<crate::input::where_point::WherePoint>()
+            .init_resource::<crate::input::where_point::WaypointPath>()
             .insert_resource(ContentRes(db))
             .insert_resource(Selection(vec![ids[select]]))
             .insert_resource(SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), PlayerId(0)))
-            .add_systems(Update, order);
+            .add_systems(Update, (crate::input::where_point::track, order).chain());
         for id in ids {
             let x = app.world().resource::<SimLink>().curr().unit(id).map_or(0.0, |u| u.pos.to_f32()[0]);
             app.world_mut().spawn((SimEntity(id), SelectRadius(50.0), GlobalTransform::from(Transform::from_xyz(x, 0.0, 0.0))));
@@ -383,13 +377,6 @@ mod tests {
         assert_eq!(decide(&Situation { over_hud: true, armed: Some((TargetMode::Attack, true)), ..situation(None) }), crate::ui::cursor::DEFAULT);
     }
 
-    #[test]
-    fn plane_hit_needs_a_ray_that_reaches_the_plane() {
-        assert!(plane_hit(Ray3d::new(Vec3::new(0.0, 1000.0, 0.0), Dir3::NEG_Y), 0.0));
-        assert!(!plane_hit(Ray3d::new(Vec3::new(0.0, 1000.0, 0.0), Dir3::Y), 0.0));
-        assert!(!plane_hit(Ray3d::new(Vec3::new(0.0, 1000.0, 0.0), Dir3::X), 0.0));
-    }
-
     /// The kind of the first command of a click, as a cursor key it must agree with.
     fn kind_cursor(cmds: &[CommandKind]) -> Option<&'static str> {
         match cmds.first()? {
@@ -453,9 +440,11 @@ mod tests {
             assert_eq!(kind_cursor(&cmds).unwrap_or("c_select"), cursor_name, "select {select} at {x}: {cmds:?}");
             assert_eq!(cmds.is_empty(), cursor_name == "c_select", "select {select} at {x}: {cmds:?}");
         }
-        // The queue modifier keeps the warp cursor and gives a queued warp move (STA64's own rule, #1173).
+        // With "Shift queues orders (legacy)" on, the queue modifier keeps the warp cursor and gives a queued warp
+        // move (STA64's own rule, #1173).
         let (mut app2, _) = app_as(1, A2);
         app2.init_resource::<crate::ui::cursor::WantedCursor>();
+        app2.world_mut().resource_mut::<KeyBindings>().shift_queues = true;
         for k in [KeyCode::AltLeft, KeyCode::ShiftLeft] {
             app2.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(k);
         }
@@ -495,6 +484,7 @@ mod tests {
             }
             app4.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::AltLeft);
             if queue {
+                app4.world_mut().resource_mut::<KeyBindings>().shift_queues = true;
                 app4.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::ShiftLeft);
             }
             let cmds = right_click_at(&mut app4, 20000.0);
@@ -590,6 +580,8 @@ mod tests {
         view.visibility[0].1.push(ids[4]);
         view.visibility[0].1.sort();
         app.insert_resource(SimLink::new(Box::new(ViewSource(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
+        // The move goes to the order point, placed from the aim first.
+        app.world_mut().run_system_once(crate::input::where_point::track).unwrap();
         app.world_mut().run_system_once(cursor).unwrap();
         // A seen moon is the target: a warship has no vote on it, so the click is a move.
         assert_eq!(app.world().resource::<crate::ui::cursor::WantedCursor>().0, "c_move");

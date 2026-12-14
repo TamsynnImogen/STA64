@@ -82,10 +82,17 @@ pub enum Action {
     /// Recrew the selected stations. Only the Armada II family's command hotkey table gives it a command
     /// (`ui::hud::stock::toggles`); `Input.map` binds it to R, on Roots to Q.
     Recrew,
+    /// Held: right-clicks lay the points of a move path instead of moving; letting go sends the path, one order
+    /// per point, each after the one before (the originals' `enter_waypoint`, on Tab). Tab also cycles the strategic icons when no point was laid while it was held.
+    EnterWaypoint,
+    /// Held without a mouse button: the order point stays put and moving the mouse up or down raises or lowers
+    /// it. Only while "Shift queues orders (legacy)" is on ([`KeyBindings::shift_queues`]); otherwise Shift
+    /// ([`Action::AddModifier`]) lifts the point, as in Armada II. STA64's own binding: the backquote key.
+    HeightModifier,
 }
 
 impl Action {
-    pub const ALL: [Action; 44] = [
+    pub const ALL: [Action; 46] = [
         Action::AddModifier,
         Action::GroupModifier,
         Action::CentreModifier,
@@ -130,6 +137,8 @@ impl Action {
         Action::Decommission,
         Action::BuildMenu,
         Action::Recrew,
+        Action::EnterWaypoint,
+        Action::HeightModifier,
     ];
 
     pub fn name(self) -> String {
@@ -170,6 +179,8 @@ impl Action {
             Action::MoveModeModifier => "move_mode_modifier".into(),
             Action::BuildMenu => "build_menu".into(),
             Action::Recrew => "recrew".into(),
+            Action::EnterWaypoint => "enter_waypoint".into(),
+            Action::HeightModifier => "height_modifier".into(),
         }
     }
 
@@ -187,7 +198,16 @@ impl Action {
 
 /// Action to keys. An action fires on any of its keys.
 #[derive(Resource, Debug, Clone, PartialEq)]
-pub struct KeyBindings(BTreeMap<Action, Vec<KeyCode>>);
+pub struct KeyBindings {
+    keys: BTreeMap<Action, Vec<KeyCode>>,
+    /// "Shift queues orders (legacy)": the add modifier (Shift) queues a move, as STA64 did before, and the
+    /// order point's height gesture moves to [`Action::HeightModifier`]. Off by default: in Armada II Shift lifts
+    /// the order point and moves are queued with [`Action::EnterWaypoint`] (read from the executable, static).
+    pub shift_queues: bool,
+}
+
+/// The settings line of [`KeyBindings::shift_queues`].
+pub const SHIFT_QUEUES_SETTING: &str = "shift_queues_orders";
 
 pub(crate) fn plain_modifiers(keys: &ButtonInput<KeyCode>) -> bool {
     !keys.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight, KeyCode::ControlLeft, KeyCode::ControlRight,
@@ -210,8 +230,9 @@ const PROFILES: [Profile; 6] = [
     Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4,
 ];
 
-const MODIFIERS: [Action; 5] = [
+const MODIFIERS: [Action; 7] = [
     Action::AddModifier, Action::GroupModifier, Action::CentreModifier, Action::RevealModifier, Action::MoveModeModifier,
+    Action::EnterWaypoint, Action::HeightModifier,
 ];
 
 fn needs_shift(action: Action, profile: Profile) -> bool {
@@ -258,22 +279,30 @@ impl Default for KeyBindings {
         m.insert(Action::MoveModeModifier, vec![KeyCode::ControlLeft, KeyCode::ControlRight]);
         m.insert(Action::BuildMenu, vec![KeyCode::KeyB]);
         m.insert(Action::Recrew, vec![KeyCode::KeyR]);
+        m.insert(Action::EnterWaypoint, vec![KeyCode::Tab]);
+        m.insert(Action::HeightModifier, vec![KeyCode::Backquote]);
         for (n, k) in DIGITS.into_iter().enumerate() {
             m.insert(Action::Group(n as u8), vec![k]);
         }
-        KeyBindings(m)
+        KeyBindings { keys: m, shift_queues: false }
     }
 }
 
 #[allow(dead_code)] // rebind: the options screen (UI-20) calls it
 impl KeyBindings {
     pub fn keys(&self, a: Action) -> &[KeyCode] {
-        self.0.get(&a).map_or(&[], |v| v.as_slice())
+        self.keys.get(&a).map_or(&[], |v| v.as_slice())
     }
 
     /// Replace all keys of `a` with `key`.
     pub fn rebind(&mut self, a: Action, key: KeyCode) {
-        self.0.insert(a, vec![key]);
+        self.keys.insert(a, vec![key]);
+    }
+
+    /// The action whose key, held without a mouse button, lifts the order point: Shift (the add modifier), as
+    /// in Armada II, or the height modifier while Shift queues orders.
+    pub fn height_action(&self) -> Action {
+        if self.shift_queues { Action::HeightModifier } else { Action::AddModifier }
     }
 
     pub fn pressed(&self, a: Action, keys: &ButtonInput<KeyCode>) -> bool {
@@ -337,7 +366,10 @@ impl KeyBindings {
                         RevealFog | RevealShroud | GridToggle => self.keys(RevealModifier),
                         _ => &[],
                     };
-                    let reserved = matches!(key, ArrowUp | ArrowDown | ArrowLeft | ArrowRight | Home | Tab | KeyH | F7 | F8 | F9 | F10 | F11)
+                    // Tab is the strategic icons' key; the waypoint key shares it (the icons cycle only when no
+                    // point was laid while it was held).
+                    let reserved = matches!(key, ArrowUp | ArrowDown | ArrowLeft | ArrowRight | Home | KeyH | F7 | F8 | F9 | F10 | F11)
+                        || key == Tab && action != EnterWaypoint
                         || profile == Profile::Sta1Classic && matches!(key, F1 | F2 | F3 | F4 | F5)
                         || key == KeyV && modifier.iter().any(|key| matches!(key, ControlLeft | ControlRight))
                         || key == KeyO && modifier.iter().any(|key| matches!(key, AltLeft | AltRight));
@@ -369,7 +401,7 @@ impl KeyBindings {
             let reset = if self.keys(action) != defaults.keys(action) { action } else {
                 other.expect("default bindings have no conflicts")
             };
-            self.0.insert(reset, defaults.keys(reset).to_vec());
+            self.keys.insert(reset, defaults.keys(reset).to_vec());
             warnings.push(format!("{message}. Restored the default for {}", reset.name()));
         }
         warnings
@@ -378,10 +410,11 @@ impl KeyBindings {
     /// `action = Key, Key` lines.
     pub fn to_text(&self) -> String {
         let mut s = String::new();
-        for (a, ks) in &self.0 {
+        for (a, ks) in &self.keys {
             let ks: Vec<String> = ks.iter().map(|k| format!("{k:?}")).collect();
             s += &format!("{} = {}\n", a.name(), ks.join(", "));
         }
+        s += &format!("{SHIFT_QUEUES_SETTING} = {}\n", self.shift_queues);
         s
     }
 
@@ -389,10 +422,14 @@ impl KeyBindings {
     pub fn from_text(text: &str) -> KeyBindings {
         let mut b = KeyBindings::default();
         for line in text.lines() {
-            if let Some((name, keys)) = line.split_once('=')
-                && let Some(a) = Action::from_name(name.trim())
-            {
-                let _ = b.bind_from_text(a, keys);
+            if let Some((name, keys)) = line.split_once('=') {
+                if let Some(a) = Action::from_name(name.trim()) {
+                    let _ = b.bind_from_text(a, keys);
+                } else if name.trim() == SHIFT_QUEUES_SETTING
+                    && let Some(on) = parse_flag(keys)
+                {
+                    b.shift_queues = on;
+                }
             }
         }
         b
@@ -412,7 +449,7 @@ impl KeyBindings {
             }
         }
         if !ok.is_empty() {
-            self.0.insert(a, ok);
+            self.keys.insert(a, ok);
         }
         if !bad.is_empty() {
             Err(format!("{}: unknown key(s) '{}'", a.name(), bad.join(", ")))
@@ -421,6 +458,15 @@ impl KeyBindings {
         } else {
             Ok(())
         }
+    }
+}
+
+/// A settings flag: `true`/`on`/`yes`/`1` or `false`/`off`/`no`/`0`, any case.
+pub fn parse_flag(v: &str) -> Option<bool> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "true" | "1" | "yes" | "on" => Some(true),
+        "false" | "0" | "no" | "off" => Some(false),
+        _ => None,
     }
 }
 
