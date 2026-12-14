@@ -130,6 +130,9 @@ pub struct LaunchConfig {
     /// Where to write the private MCP connection descriptor.
     pub mcp_endpoint: Option<PathBuf>,
     pub help: bool,
+    /// `--allow-other-build`: load replays, snapshots and saves another development build made (a
+    /// debugging aid; `STA64_ALLOW_OTHER_BUILD=1` does the same). Off, they are refused.
+    pub allow_other_build: bool,
     /// Bench scene file (`--scene <ini>`).
     pub scene: Option<PathBuf>,
     pub headless: bool,
@@ -239,6 +242,10 @@ Test bench (docs/TESTBENCH.md):
   --lcars-ui               use the LCARS interface instead of the game/mod stock profile
   --ui-gallery             show every UI widget (LCARS kit)
 
+  --allow-other-build      debugging: load replays, snapshots and saves another development build made (other sim
+                           fingerprint) with a warning naming both; the game may diverge. They must still be in this
+                           build's format. STA64_ALLOW_OTHER_BUILD=1 does the same; without either they are refused
+
   --help                   this text
 ";
 
@@ -325,6 +332,7 @@ impl LaunchConfig {
                 "--scene" => cfg.scene = value(&mut args).map(PathBuf::from),
                 "--headless" => cfg.headless = true,
                 "--sim-only" => cfg.sim_only = true,
+                "--allow-other-build" => cfg.allow_other_build = true,
                 "--clock" => match value(&mut args).as_deref() {
                     Some("wall") => cfg.clock = Some(ClockMode::Wall),
                     Some("bench") => cfg.clock = Some(ClockMode::Bench { step: BENCH_STEP }),
@@ -568,6 +576,10 @@ mod tests {
         assert_eq!(c.clock_mode(), ClockMode::Bench { step: BENCH_STEP });
         assert!(c.unsupported().is_empty());
         assert_eq!(parse("--control socket").unsupported(), ["--control socket"]);
+        assert!(!c.allow_other_build, "other builds' files are refused by default");
+        let c = parse("--scene s.ini --allow-other-build --sim-only");
+        assert!(c.allow_other_build && c.unknown.is_empty() && c.sim_only);
+        assert!(USAGE.contains("--allow-other-build") && USAGE.contains("STA64_ALLOW_OTHER_BUILD"));
 
         let c = parse("--scene s.ini --headless");
         assert_eq!(c.mode(), Mode::Bench { headless: true, sim_only: false });

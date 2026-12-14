@@ -121,10 +121,11 @@ pub use sta_core::{ContentKey, EntityId, Fixed, PlayerId, SEAM_REV, TICK_HZ, Tea
 pub use sta_content::MoveStats;
 
 /// The identity of this build's simulation rules: a digest of the sources of `sta_core`,
-/// `sta_content` and `sta_sim` (taken by `build.rs`, the same on every platform for the same
-/// sources). Until the first alpha the replay and snapshot format numbers are frozen, and a file in
-/// that format carries the fingerprint of the build that wrote it: a build with another fingerprint
-/// refuses it as made by a different development build. It is not part of [`Sim::digest`].
+/// `sta_content` and `sta_sim` without their test code (taken by `build.rs`, the same on every
+/// platform for the same sources). Until the first alpha the replay and snapshot format numbers are
+/// frozen, and a file in that format carries the fingerprint of the build that wrote it: a build with
+/// another fingerprint refuses it as made by a different development build, unless a developer
+/// forces it ([`fingerprint::allow_other_build`]). It is not part of [`Sim::digest`].
 pub const SIM_FINGERPRINT: u64 = include!(concat!(env!("OUT_DIR"), "/sim_fingerprint.rs"));
 
 pub use event::{MinerPhase, Removal, SimEvent};

@@ -173,9 +173,15 @@ impl SessionCfg {
 
 /// This build, as the handshake compares it: peers must run the same name, version and
 /// build (NET.md 4.4). The commit comes from `STA64_GIT_COMMIT` at build time; without it
-/// every build calls itself `dev`, so two such builds are taken to match.
+/// a local build calls itself `dev-` and its sim fingerprint (`sta_sim::SIM_FINGERPRINT`), so two
+/// local builds match only when their simulation sources are the same.
 pub fn engine_id() -> EngineId {
-    EngineId { name: "sta64".into(), version: env!("CARGO_PKG_VERSION").into(), build: option_env!("STA64_GIT_COMMIT").unwrap_or("dev").into() }
+    EngineId { name: "sta64".into(), version: env!("CARGO_PKG_VERSION").into(), build: build_id(option_env!("STA64_GIT_COMMIT")) }
+}
+
+/// The handshake's build: the commit, or for a local build `dev-<sim fingerprint>`.
+fn build_id(commit: Option<&str>) -> String {
+    commit.map_or_else(|| format!("dev-{:016x}", sta_sim::SIM_FINGERPRINT), str::to_owned)
 }
 
 /// A player name as the wire takes it: trimmed, no control characters, at most

@@ -111,6 +111,12 @@ pub fn run(mut cfg: LaunchConfig) {
     for a in &cfg.unknown {
         eprintln!("ignoring unknown argument {a:?}");
     }
+    if sta_sim::fingerprint::allow_other_build_from(cfg.allow_other_build) {
+        eprintln!(
+            "debugging: replays, snapshots and saves another development build made load (sim fingerprint of this build {:016x}); they may diverge",
+            sta_sim::SIM_FINGERPRINT
+        );
+    }
     for flag in cfg.unsupported() {
         eprintln!("unsupported: {flag}");
     }

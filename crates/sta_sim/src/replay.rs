@@ -644,7 +644,7 @@ impl Replay {
         // A development-format file ends with the fingerprint of the build that recorded it:
         // another build's rules would not replay it, whatever its body says.
         let bytes = if found == DEV_FORMAT {
-            match crate::fingerprint::strip(bytes, 6) {
+            match crate::fingerprint::strip(bytes, 6, "replay") {
                 Ok(body) => body,
                 Err(crate::fingerprint::Trailer::Missing) => {
                     return Err(ReplayError::Corrupt("no build fingerprint at the end".into()));
@@ -1386,6 +1386,32 @@ mod tests {
         // No trailer (cut, or written without one) is damage, not another build.
         assert!(matches!(Replay::decode(body), Err(ReplayError::Corrupt(_))));
         assert!(matches!(Replay::decode(&bytes[..bytes.len() - 1]), Err(ReplayError::Corrupt(_))));
+    }
+
+    #[test]
+    fn another_builds_development_replay_loads_only_when_forced() {
+        use crate::fingerprint::{forge_other_build, with_other_build_allowed};
+        let (replay, digest) = record(10);
+        let bytes = replay.encode();
+        let other = forge_other_build(&bytes);
+        let found = SIM_FINGERPRINT ^ 0x5a5a_5a5a_5a5a_5a5a;
+        // Unforced (the default): refused.
+        with_other_build_allowed(false, || assert_eq!(Replay::decode(&other).unwrap_err(), ReplayError::OtherBuild { found }));
+
+        // Forced: only the fingerprint check is waived; the file is read with this build's format.
+        let back = with_other_build_allowed(true, || Replay::decode(&other)).expect("a forced replay loads");
+        assert_eq!(back.encode(), bytes);
+        assert_eq!(back.play(std::sync::Arc::new(sta_content::fake::db())).unwrap().digest(), digest);
+        with_other_build_allowed(true, || {
+            let body = &other[..other.len() - crate::fingerprint::LEN];
+            assert!(matches!(Replay::decode(body), Err(ReplayError::Corrupt(_))), "no trailer is still damage");
+            let mut garbled = other.clone();
+            garbled[6..body.len()].fill(0xff);
+            assert!(Replay::decode(&garbled).is_err(), "a body this format does not parse is still refused");
+            let mut renumbered = other.clone();
+            renumbered[4..6].copy_from_slice(&(DEV_FORMAT + 1).to_le_bytes());
+            assert_eq!(Replay::decode(&renumbered).unwrap_err(), ReplayError::FormatVersion { found: DEV_FORMAT + 1 });
+        });
     }
 
     #[test]

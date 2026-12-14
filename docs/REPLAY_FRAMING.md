@@ -1,6 +1,6 @@
 # Replay file framing
 
-Status: implemented. `Replay::decode` consumes exactly one body and refuses trailing bytes. The format numbers have moved on since the text below was written (`FORMAT_VERSION` in `crates/sta_sim/src/replay.rs` and `snapshot.rs` are the current ones); "format 4" and "format 15" below name the versions that introduced the lineage and pack records. Until the first alpha both numbers are frozen at a development format (`DEV_FORMAT`): a file in it ends with the writing build's `SIM_FINGERPRINT` (`crates/sta_sim/src/fingerprint.rs`), and a build with another fingerprint refuses it.
+Status: implemented. `Replay::decode` consumes exactly one body and refuses trailing bytes. The format numbers have moved on since the text below was written (`FORMAT_VERSION` in `crates/sta_sim/src/replay.rs` and `snapshot.rs` are the current ones); "format 4" and "format 15" below name the versions that introduced the lineage and pack records. Until the first alpha both numbers are frozen at a development format (`DEV_FORMAT`): a file in it ends with the writing build's `SIM_FINGERPRINT` (`crates/sta_sim/src/fingerprint.rs`), and a build with another fingerprint refuses it unless forced for debugging (`--allow-other-build`, `STA64_ALLOW_OTHER_BUILD=1`).
 
 Pre-code contract for the narrow SIM-22 prerequisite tracked by #305.
 The larger [map-confinement integration](MAP_CONFINEMENT_INTEGRATION.md)

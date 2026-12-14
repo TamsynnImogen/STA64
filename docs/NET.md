@@ -218,7 +218,10 @@ Lockstep only works between builds whose sims are identical. `Hello.engine`
 (`name`, `version`, `build`) must match the host's byte for byte, and two
 builds of unknown identity (empty `build`) never match (`EngineId::matches`):
 nothing says two uncommitted builds share a sim. The client fills `build`
-with its commit and a dirty flag. That is stricter than necessary (a UI-only
+with its commit and a dirty flag; a local build without a commit fills it with
+`dev-` and its sim fingerprint (`sta_sim::SIM_FINGERPRINT`, a digest of the
+sim sources without their tests), so two local builds play together only when
+their sims are built from the same sources. That is stricter than necessary (a UI-only
 change also refuses), which is the safe side for v1 (open question 2). Equal
 builds imply equal `SEAM_REV` and an equal rules digest scheme, so neither is
 checked separately.
