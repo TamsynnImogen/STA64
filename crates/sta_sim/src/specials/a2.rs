@@ -1117,6 +1117,9 @@ impl Sim {
                 if let Status::Boarding { size, team } = effect.status {
                     self.commando_boards(db, effect.target, effect.source, size, team);
                 }
+                if let Status::Fleet(fleet_ops4::Status::Boarding { team, size }) = effect.status {
+                    self.fleet_party_boards(db, effect, team, size);
+                }
                 continue;
             }
             match effect.status {
@@ -1367,10 +1370,23 @@ impl Sim {
     }
 
     fn apply_drain(&mut self, effect: Effect, system: u32, amount: Fixed) -> Option<PlayerId> {
-        if self.specials.stasis(effect.target, self.clock) || amount <= Fixed::ZERO {
+        if self.specials.stasis(effect.target, self.clock) || amount == Fixed::ZERO {
             return None;
         }
         let id = effect.target;
+        // The engine's special-energy drain takes `min(amount, energy)` while energy is above
+        // zero, so a negative amount recharges past the maximum, and nothing happens at zero
+        // (read from the executable, static).
+        if system == 9 {
+            if let Some(energy) = self.specials.energy_mut(id).filter(|energy| **energy > Fixed::ZERO) {
+                *energy = *energy - amount.min(*energy);
+            }
+            return None;
+        }
+        // A negative amount on the other systems is not traced: dropped (interim).
+        if amount < Fixed::ZERO {
+            return None;
+        }
         match system {
             7 => self.a2_lose_crew(id, amount),
             8 => {
@@ -1380,7 +1396,7 @@ impl Sim {
                     *shield = (*shield - amount).max(Fixed::ZERO);
                 }
             }
-            1 | 9 => {
+            1 => {
                 if let Some(energy) = self.specials.energy_mut(id) {
                     *energy = (*energy - amount).max(Fixed::ZERO);
                 }

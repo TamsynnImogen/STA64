@@ -7,3 +7,6 @@ purpose = "Weapon is always active while held by an AI player"
 
 [support]
 status = "yes"
+note = "Resource weapon only."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

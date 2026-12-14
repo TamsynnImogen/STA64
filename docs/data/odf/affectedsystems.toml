@@ -3,9 +3,10 @@ key = "affectedSystems"
 [manual]
 engine = "FO"
 kind = "int"
-purpose = "Cap on how many different effects one hit may apply to the target at once"
+purpose = "Number of effect rolls per hit; in Roots 99 applies every effect with a non-zero chance once"
 
 [support]
 status = "yes"
+note = "Fleet Operations 3.x and 4.0 roll 99 times for 99."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

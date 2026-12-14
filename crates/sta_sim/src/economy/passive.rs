@@ -21,10 +21,11 @@
 //! - Any carrier counts, hidden `pod` research items included (`borR_connections*`
 //!   add metal per second); a station still being built, or dying, produces nothing.
 //!
-//! Not yet: `oneTimeMode` weapons (lump sums such as `all_supply_routes_bio`
-//! `addBiomatter = 250`) ride on hidden `pod` items; SIM-28 spawns start
-//! helpers and their replacements, but no pod activation moment exists yet to grant them at; they are skipped,
-//! never run as a rate. Button-activated resource weapons are skipped too.
+//! - `oneTimeMode` on an always-active weapon is a lump sum: the full amounts once in the
+//!   weapon's life, at its first tick ([`crate::Sim::grant_one_time_resources`]).
+//!
+//! Not yet: button-activated resource weapons (a toggle in the hooks) and the
+//! `specialEnergyCost` charge are skipped.
 
 use sta_content::{ContentDb, ResourceWeaponDef};
 use sta_core::{Fixed, PlayerId, TICK_HZ};
@@ -48,32 +49,33 @@ fn gain(rate: Fixed, tick: u64) -> Fixed {
     Fixed::from_bits((at(t + 1) - at(t)) as i64)
 }
 
-/// Whether `w` works for `owner` without being triggered.
-fn active(w: &ResourceWeaponDef, ai: bool) -> bool {
-    !w.one_time && if ai { w.always_ai } else { w.always_player }
+/// Whether `w` works for its owner without being triggered.
+fn always(w: &ResourceWeaponDef, ai: bool) -> bool {
+    if ai { w.always_ai } else { w.always_player }
+}
+
+/// Whether `u` can carry a working resource weapon: built, alive and seated.
+fn carries(u: &crate::world::Entity, players: &[(PlayerId, sta_core::TeamId)]) -> bool {
+    u.kind != EntityKind::Projectile
+        && !u.flags.contains(UnitFlags::DYING)
+        && u.progress.is_none_or(|p| p >= Fixed::ONE)
+        && players.iter().any(|(p, _)| *p == u.owner)
 }
 
 impl Economy {
     /// One tick of every passive resource weapon, ascending entity id.
     pub(crate) fn step_passive(&mut self, units: &Entities, db: &ContentDb, players: &[(PlayerId, sta_core::TeamId)], ai_seats: &[PlayerId], tick: u64) {
         for u in units.iter() {
-            if u.kind == EntityKind::Projectile
-                || u.flags.contains(UnitFlags::DYING)
-                || u.progress.is_some_and(|p| p < Fixed::ONE)
-                || !players.iter().any(|(p, _)| *p == u.owner)
-            {
+            if !carries(u, players) {
                 continue;
             }
             let Some(def) = db.unit(u.def) else { continue };
             let ai = ai_seats.contains(&u.owner);
             for hp in &def.hardpoints {
                 let Some(r) = db.weapon(hp.weapon.key).and_then(|w| w.resource.as_ref()) else { continue };
-                if !active(r, ai) {
+                if r.one_time || !always(r, ai) {
                     continue;
                 }
-                // One application is all or nothing: a weapon that converts
-                // (positive and negative adders) does not pay out what it
-                // cannot afford. (Our choice; not measured on the original.)
                 let mut g = [Fixed::ZERO; RESOURCES];
                 for (slot, add) in r.add.iter().enumerate() {
                     if *add != Fixed::ZERO {
@@ -81,27 +83,57 @@ impl Economy {
                     }
                 }
                 let crew_gain = if r.crew != Fixed::ZERO { gain(r.crew, tick) } else { Fixed::ZERO };
-                let have = self.stock_of(u.owner);
-                let held = |slot: usize| have.get(slot).copied().unwrap_or(Fixed::ZERO);
-                let crew_have = self.crew_of(u.owner);
-                if (0..RESOURCES).any(|s| g[s] < Fixed::ZERO && held(s) + g[s] < Fixed::ZERO)
-                    || (crew_gain < Fixed::ZERO && crew_have.is_some_and(|c| c + crew_gain < Fixed::ZERO))
-                {
-                    continue;
-                }
-                for (slot, add) in g.iter().enumerate() {
-                    if *add != Fixed::ZERO {
-                        let s = &mut self.slot(u.owner)[slot];
-                        *s = Fixed::from_bits(s.to_bits().saturating_add(add.to_bits())).max(Fixed::ZERO);
-                    }
-                }
-                if crew_gain != Fixed::ZERO
-                    && let Some(c) = crew_have
-                {
-                    let limit = self.officer_base(u.owner);
-                    self.set_personnel(u.owner, Some(Fixed::from_bits(c.to_bits().saturating_add(crew_gain.to_bits()))), limit);
+                self.grant(u.owner, &g, crew_gain);
+            }
+        }
+    }
+
+    /// One application, all or nothing: every slot must allow its amount (a negative one only
+    /// while the pool stays at or above zero) or nothing is paid (read from the hooks, static).
+    fn grant(&mut self, owner: PlayerId, g: &[Fixed; RESOURCES], crew_gain: Fixed) {
+        let have = self.stock_of(owner);
+        let held = |slot: usize| have.get(slot).copied().unwrap_or(Fixed::ZERO);
+        let crew_have = self.crew_of(owner);
+        if (0..RESOURCES).any(|s| g[s] < Fixed::ZERO && held(s) + g[s] < Fixed::ZERO)
+            || (crew_gain < Fixed::ZERO && crew_have.is_some_and(|c| c + crew_gain < Fixed::ZERO))
+        {
+            return;
+        }
+        for (slot, add) in g.iter().enumerate() {
+            if *add != Fixed::ZERO {
+                let s = &mut self.slot(owner)[slot];
+                *s = Fixed::from_bits(s.to_bits().saturating_add(add.to_bits())).max(Fixed::ZERO);
+            }
+        }
+        if crew_gain != Fixed::ZERO
+            && let Some(c) = crew_have
+        {
+            let limit = self.officer_base(owner);
+            self.set_personnel(owner, Some(Fixed::from_bits(c.to_bits().saturating_add(crew_gain.to_bits()))), limit);
+        }
+    }
+}
+
+impl crate::Sim {
+    /// `oneTimeMode` on an always-active resource weapon: the hooks mark the weapon used and
+    /// grant the full amounts once in its life, at its first tick; a grant the pool cannot afford
+    /// is lost, not retried (read from the hooks, static).
+    pub(crate) fn grant_one_time_resources(&mut self, db: &ContentDb) {
+        let mut grants = Vec::new();
+        for u in self.units.iter().filter(|u| carries(u, &self.players)) {
+            let Some(def) = db.unit(u.def) else { continue };
+            let ai = self.ai_seats.contains(&u.owner);
+            for (slot, hp) in def.hardpoints.iter().enumerate().take(usize::from(u8::MAX) + 1) {
+                let Some(w) = db.weapon(hp.weapon.key) else { continue };
+                let Some(r) = w.resource.as_ref().filter(|r| r.one_time && always(r, ai)) else { continue };
+                if !self.specials.resource_granted(u.id, w.key, slot as u8) {
+                    grants.push((u.id, u.owner, w.key, slot as u8, r.add, r.crew));
                 }
             }
+        }
+        for (id, owner, weapon, slot, add, crew) in grants {
+            self.specials.mark_resource_granted(id, weapon, slot);
+            self.economy.grant(owner, &add, crew);
         }
     }
 }
@@ -286,12 +318,34 @@ mod tests {
     }
 
     #[test]
-    fn one_time_and_button_weapons_are_not_run_as_a_rate() {
-        let mut sim = game(db(&[("bor_20priority", ONE_TIME), ("bor_recycle_dilithium", BUTTON)]));
+    fn a_one_time_weapon_grants_its_lump_once_and_a_button_weapon_nothing() {
+        let db = db(&[("bor_20priority", ONE_TIME), ("bor_recycle_dilithium", BUTTON)]);
+        let mut sim = game(Arc::clone(&db));
         spawn(&mut sim, "fx_bor_20priority", 0);
         spawn(&mut sim, "fx_bor_recycle_dilithium", 0);
         run(&mut sim, 5 * SECOND);
+        let lump = [Fixed::ZERO, Fixed::ZERO, Fixed::from_int(20), Fixed::ZERO];
+        assert_eq!(stock(&sim, 0), lump, "the full amount once, not a rate");
+        let mut copy = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        assert_eq!(copy.digest(), sim.digest());
+        run(&mut copy, 5 * SECOND);
+        assert_eq!(stock(&copy, 0), lump, "a restored weapon has made its grant");
+        spawn(&mut copy, "fx_bor_20priority", 0);
+        assert_eq!(stock(&copy, 0)[2], Fixed::from_int(40), "each carrier grants once");
+    }
+
+    #[test]
+    fn a_one_time_grant_the_pool_cannot_afford_is_lost() {
+        let take = "addmetal = 30\naddbiomatter = -50\nalwaysactiveplayer = 1\nonetimemode = 1\nclasslabel = \"resourceweapon\"\n";
+        let mut sim = game(db(&[("take", take)]));
+        spawn(&mut sim, "fx_take", 0);
+        run(&mut sim, SECOND);
         assert_eq!(stock(&sim, 0), [Fixed::ZERO; RESOURCES]);
+        let c = Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Cargo(PlayerId(0), 3, Fixed::from_int(500))) };
+        sim.step(&[c]);
+        run(&mut sim, SECOND);
+        assert_eq!(stock(&sim, 0)[2], Fixed::ZERO, "the weapon is used up");
+        assert_eq!(stock(&sim, 0)[3], Fixed::from_int(500));
     }
 
     #[test]

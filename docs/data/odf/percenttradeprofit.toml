@@ -7,4 +7,6 @@ purpose = "Percentage modifier on the profit per cargo unit delivered"
 
 [support]
 status = "yes"
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }
+note = "Trading stations, Armada II family; Armada I has no trading station."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

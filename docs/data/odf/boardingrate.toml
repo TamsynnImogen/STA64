@@ -3,9 +3,10 @@ key = "boardingRate"
 [manual]
 engine = "FO"
 kind = "int"
-purpose = "Crew boarding the target per second while boarding time lasts"
+purpose = "Crew in the one boarding party a hit sends; it acts when the boarding time runs out"
 
 [support]
 status = "yes"
+note = "An int: a fraction is dropped. Each hit sends its own party."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

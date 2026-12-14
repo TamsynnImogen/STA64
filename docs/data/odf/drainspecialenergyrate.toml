@@ -3,7 +3,10 @@ key = "drainSpecialEnergyRate"
 [manual]
 engine = "FO"
 kind = "float"
-purpose = "Special energy drained per second during the effect; negative recharges"
+purpose = "Special energy drained in total over the drain time (the engine spreads it per second); negative recharges"
 
 [support]
 status = "yes"
+note = "Each hit runs its own drain, so overlapping drains add up. A negative value recharges past the maximum while energy is above zero and does nothing at zero."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

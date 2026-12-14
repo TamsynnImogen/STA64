@@ -325,6 +325,15 @@ impl Sim {
                 return false;
             }
         }
+        // `requiredCrew`: the 3.x hook needs the team's crew pool to hold that many and spends
+        // none; the Evolution hook reads it and never uses it (read from the hooks, static). The
+        // Roots rule differs and is not implemented (interim).
+        if db.profile() == sta_content::Profile::Fo3 && options.required_crew > 0
+            && let Some(crew) = self.economy.crew_of(source.owner)
+            && crew < Fixed::from_int(options.required_crew.min(i64::from(i32::MAX)) as i32)
+        {
+            return false;
+        }
         let energy_capacity = crate::specials::energy_def(def).map_or(Fixed::ZERO, |pool| pool.max);
         let current_energy = self.specials.energy_of(id).unwrap_or(energy_capacity);
         let energy = if manual { current_energy - weapon.energy_cost } else { current_energy };
@@ -475,6 +484,10 @@ mod tests {
     const HEADING: (Fixed, Fixed) = (Fixed::ONE, Fixed::ZERO);
 
     fn fixture(odf: &str) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
+        fixture_in(None, odf)
+    }
+
+    fn fixture_in(profile: Option<sta_content::Profile>, odf: &str) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
         let mut base = UnitDef::new("replace_base", "craft");
         base.hull = Fixed::from_int(100);
         base.special_energy_max = Fixed::from_int(100);
@@ -490,7 +503,11 @@ mod tests {
         weapon.energy_cost = Fixed::from_int(20);
         weapon.refire = 60;
         weapon.base.need_target = raw.bool("needTarget");
-        let db = Arc::new(ContentDb::builder().unit(base).unit(result).weapon(weapon).build().unwrap());
+        let mut builder = ContentDb::builder();
+        if let Some(profile) = profile {
+            builder = builder.profile(profile).features(profile.features());
+        }
+        let db = Arc::new(builder.unit(base).unit(result).weapon(weapon).build().unwrap());
         let old = db.key("replace_base").unwrap();
         let new = db.key("replace_result").unwrap();
         let sim = Sim::from_setup(&GameSetup {
@@ -541,6 +558,20 @@ mod tests {
             options: GameOptions::default(),
         });
         (sim, db, old, new)
+    }
+
+    #[test]
+    fn required_crew_is_a_crew_check_in_the_three_x_hook_only() {
+        use sta_content::Profile::{FleetOps4, Fo3};
+        for (profile, crew, fires) in [(Fo3, 4, false), (Fo3, 5, true), (FleetOps4, 4, true)] {
+            let (mut sim, _, old, new) = fixture_in(Some(profile), "replacementKeepOwner = 1\nrequiredCrew = 5\n");
+            sim.economy.set_personnel(OWNER, Some(Fixed::from_int(crew)), None);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.step(&[]);
+            sim.step(&[use_weapon(source, Target::None)]);
+            assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} with {crew} crew");
+            assert_eq!(sim.economy.crew_of(OWNER), Some(Fixed::from_int(crew)), "{profile:?}: no crew is spent");
+        }
     }
 
     #[test]

@@ -1,0 +1,20 @@
+# FO special-weapon effect keys per game (#0)
+
+## Needs your check
+
+- [?] Uni boarding (#1772): bench a Uni torpedo with `boardingPercent = 1`, a short `boardingTime` and a `boardingRate` on an enemy ship in Fleet Operations 4.0: one party should act once when the time runs out, not a stream. STA64's "once at expiry" is inferred from the engine's timer class.
+- [?] Roots `requiredCrew` (#1772): what the player sees when the source's production queue is busy (does the replacement wait, and for how long?).
+- [?] Resource weapons (#1772): does an always-active resource weapon on a station under construction grant? STA64 waits for it to be built.
+
+## Follow-ups
+
+- [ ] Button (toggled) `resourceweapon`s: a press toggles the weapon; while active it grants per second (or the lump every tick with `oneTimeMode`) and charges `specialEnergyCost`, turning off when energy would go negative. Not implemented; the weapons are skipped.
+- [ ] `specialEnergyCost` on always-active resource weapons: charged per second (or once with `oneTimeMode`), no grant without the energy. Dormant in shipped data; not implemented.
+- [ ] Roots `requiredCrew`: a flag rule (the replacement holds while the source's production queue is busy). Not implemented; waits for the bench question above.
+- [ ] `alwaysDeductValues` and `forceAudioVisual` on `cannonimp` (all FO): a fire cycle that fires nothing charges costs and resets the cooldown, or plays the fire sound and owner animation. Not implemented.
+- [ ] `showOnlyIfHasTech` (3.x only): hide a special-weapon button while its technology is unavailable. Not implemented.
+- [ ] `destroyed*Cost`: the hooks scale the charge by the unit cost modifier and the AI difficulty factor; STA64 charges the plain amount.
+- [ ] Negative `drainCrewRate`, `drainShieldRate`, `drainHullRate`: what the engine does with them is not traced; STA64 drops them.
+- [ ] Uni boarding race: the hooks take the attacker craft's race at the hit; STA64 takes it at expiry and falls back to the team's race when the attacker is gone.
+- [ ] `autoExpireTime` applies to every craft class in the hooks; STA64 expires hidden helpers only.
+- [ ] AI special-weapon autonomy: the engine sets autonomy 2 for AI units in Fleet Operations profiles when the setup has automatic special weapons; STA64 does so only in stock Armada II.

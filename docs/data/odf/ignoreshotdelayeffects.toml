@@ -3,7 +3,10 @@ key = "ignoreShotDelayEffects"
 [manual]
 engine = "FO4"
 kind = "bool"
-purpose = "Weapon ignores effects that alter its shot delay"
+purpose = "Weapon reload ignores the random spread, the team modifier and the hyper factor; the crew factor stays"
 
 [support]
 status = "yes"
+note = "Read by the Evolution and Roots hooks only, on every weapon class."
+ignored = ["A1", "A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

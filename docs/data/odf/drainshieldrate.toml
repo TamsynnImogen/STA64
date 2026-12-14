@@ -3,10 +3,10 @@ key = "drainShieldRate"
 [manual]
 engine = "FO"
 kind = "float"
-purpose = "Shield points drained in total over the effect's duration (not per second); negative adds or repairs"
+purpose = "Shield points drained in total over the drain time (the engine spreads it per second)"
 
 [support]
 status = "partial"
-note = "STA64 applies the rate per second for the whole duration; the original takes it as the total over the effect, so a long effect drains too much. A fix is a build change; see the TODO file."
+note = "Each hit runs its own drain, so overlapping drains add up. A negative value is not applied: what the engine does with it is not traced."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

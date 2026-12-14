@@ -259,10 +259,11 @@ mod tests {
         gun.range = n(450);
         gun.damage = n(10);
         gun.refire = 500;
-        gun.ignore_shot_delay_effects = true;
         gun.initial_shot_delay_modifier = Some(Fixed::ZERO);
         gun.shot_speed = n(300);
         let mut features = Profile::Sta2Classic.features();
+        // No reload jitter, so the refire tick is exact.
+        features.weapon_shot_timing = false;
         features.weapon_hit_roll = false;
         features.crew_loss_on_hit = false;
         gun.features = Some(features);

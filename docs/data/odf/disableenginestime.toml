@@ -7,3 +7,6 @@ purpose = "Seconds the target engines subsystem stays disabled"
 
 [support]
 status = "yes"
+note = "Uni ordnance only: each roll that picks the effect adds its time."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

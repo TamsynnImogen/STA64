@@ -84,6 +84,9 @@ pub struct ReplaceOptions {
     pub crew_cost: Fixed,
     pub event: Option<String>,
     pub warp_speed: Fixed,
+    /// `requiredCrew` (an int, 0 when absent). Each hook reads it; what it does differs per game
+    /// (see `sta_sim::replacement`).
+    pub required_crew: i64,
 }
 
 impl ReplaceDef {
@@ -156,6 +159,7 @@ pub fn replace_def(odf: &sta_odf::Odf) -> Option<ReplaceDef> {
     options.crew_cost = Fixed::from_int(odf.i64("CrewCost").unwrap_or(0) as i32);
     options.event = odf.str("replacementEvent").map(str::to_owned);
     options.warp_speed = Fixed::from_f64(odf.f32("warpInSpeed").filter(|v| v.is_finite()).unwrap_or(400.0) as f64);
+    options.required_crew = odf.i64("requiredCrew").unwrap_or(0);
     Some(ReplaceDef {
         instant,
         delay,
@@ -184,9 +188,17 @@ pub fn invalid_as_target(odf: &sta_odf::Odf) -> bool {
     flag(odf, "invalidAsTarget")
 }
 
-/// Lifetime in ticks: `autoExpireTime`, else `lifeTimer`; `None` when absent or not positive.
-pub fn life_ticks(odf: &sta_odf::Odf) -> Option<Tick> {
-    let secs = ["autoExpireTime", "lifeTimer"].iter().filter_map(|k| odf.f32(k).filter(|v| v.is_finite() && *v > 0.0)).next()?;
+/// Lifetime in ticks: `autoExpireTime` where `auto_expire` (the Fleet Operations hooks read it,
+/// Armada I and stock Armada II do not: read from the executables and hooks, static), else
+/// `lifeTimer`; `None` when absent or zero.
+///
+/// The hooks count a non-zero `autoExpireTime` down from the first tick and expire the craft at
+/// zero or below, so a negative one expires it on the first tick (read from the hooks, static).
+pub fn life_ticks(odf: &sta_odf::Odf, auto_expire: bool) -> Option<Tick> {
+    if auto_expire && let Some(secs) = odf.f32("autoExpireTime").filter(|v| v.is_finite() && *v != 0.0) {
+        return Some(sta_core::seconds_to_ticks(f64::from(secs.max(0.0))).max(1));
+    }
+    let secs = odf.f32("lifeTimer").filter(|v| v.is_finite() && *v > 0.0)?;
     Some(sta_core::seconds_to_ticks(secs as f64).max(1))
 }
 
@@ -241,7 +253,7 @@ mod tests {
             find_open_spot: true, warp_in: true, transfer_stats: false,
             select_mode: 2, concurrent_children: 3, cycle: 15,
             cost: [10, 20, 30, 40].map(Fixed::from_int), crew_cost: Fixed::from_int(5),
-            event: Some("swap".into()), warp_speed: Fixed::from_int(500),
+            event: Some("swap".into()), warp_speed: Fixed::from_int(500), required_crew: 0,
         });
         let defaults = replace_def(&odf("classLabel = \"replaceweapon\"\n")).unwrap();
         assert!(defaults.entries.is_empty());
@@ -251,12 +263,15 @@ mod tests {
 
     #[test]
     fn lifetime_prefers_auto_expire_and_ignores_zero() {
-        assert_eq!(life_ticks(&odf("autoExpireTime = 0.5\nlifeTimer = 9\n")), Some(15));
-        assert_eq!(life_ticks(&odf("lifeTimer = 1\n")), Some(30));
-        assert_eq!(life_ticks(&odf("lifeTimer = 0\n")), None);
-        assert_eq!(life_ticks(&odf("autoExpireTime = 0\nlifeTimer = 1\n")), Some(30));
+        assert_eq!(life_ticks(&odf("autoExpireTime = 0.5\nlifeTimer = 9\n"), true), Some(15));
+        assert_eq!(life_ticks(&odf("autoExpireTime = 0.5\nlifeTimer = 9\n"), false), Some(270), "Armada I and II read no autoExpireTime");
+        assert_eq!(life_ticks(&odf("autoExpireTime = 0.5\n"), false), None);
+        assert_eq!(life_ticks(&odf("autoExpireTime = -1\nlifeTimer = 9\n"), true), Some(1), "negative: the first tick");
+        assert_eq!(life_ticks(&odf("lifeTimer = 1\n"), true), Some(30));
+        assert_eq!(life_ticks(&odf("lifeTimer = 0\n"), true), None);
+        assert_eq!(life_ticks(&odf("autoExpireTime = 0\nlifeTimer = 1\n"), true), Some(30));
         assert_eq!(life_timer_ticks(&odf("autoExpireTime = 0.5\nlifeTimer = 9\n")), Some(270), "lifeTimer alone");
         assert_eq!(life_timer_ticks(&odf("autoExpireTime = 0.5\n")), None);
-        assert_eq!(life_ticks(&odf("maxHealth = 1\n")), None);
+        assert_eq!(life_ticks(&odf("maxHealth = 1\n"), true), None);
     }
 }

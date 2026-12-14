@@ -7,6 +7,6 @@ purpose = "Play the fire sound and owner animation even when a fire cycle fires 
 
 [support]
 status = "no"
-note = "Not implemented yet: Fleet Operations plays the fire sound and owner animation on a fire cycle that fires nothing (decided in the combat code). No effect in Armada I and II."
+note = "Not implemented yet: Fleet Operations plays the fire sound and owner animation on a cannonimp fire cycle that fires nothing."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
