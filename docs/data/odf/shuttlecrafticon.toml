@@ -7,6 +7,6 @@ purpose = "Sprite or atlas name used as icon for the shuttle craft row in displa
 
 [support]
 status = "yes"
-note = "A2FOExtensions key. Ammunition and resupply extension (HUD icon). No original engine, hook or DLL has a string for it (read from the executables and hooks, static). STA64 reads it in every profile with no module or switch gating, so it acts in stock profiles (including Armada I): must-stop on #1763 (dormant, no shipped data sets it)."
+note = "A2FOExtensions key. Ammunition and resupply extension (HUD icon). Not read by Armada I, Armada II, Fleet Operations 3.x, Fleet Operations 4.0 or Roots (read from the executables and hooks, static). STA64 offers it as an A2FOExtensions extension in every profile; stock data does not set it, so it acts only when a mod sets the key."
 ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

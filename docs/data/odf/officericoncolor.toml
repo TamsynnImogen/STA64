@@ -7,6 +7,6 @@ purpose = "Fixed colour of officer icon and value"
 
 [support]
 status = "yes"
-note = "Only the Roots executable reads it (officer icon status colour, own tier routine; read from the executable, static). STA64 applies it in every profile as the extension surface, from the HUD sheet; other games have no string for it. Acting outside Roots is the extension's, not the original's: listed on #1763."
+note = "Only the Roots executable reads it (officer icon status colour, own tier routine; read from the executable, static). Other games have no string for it. STA64 offers it as an A2FOExtensions extension in every profile, from the HUD sheet; stock data does not set it, so outside Roots it acts only when a mod sets the key."
 ignored = ["A1", "A2", "FO3", "FO4"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

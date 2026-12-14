@@ -7,6 +7,6 @@ purpose = "Upgrade station pod list entry for command tier # (pod upgradeLevel =
 
 [support]
 status = "yes"
-note = "A2FOExtensions key. Upgrade-pod list entry per command tier. No original engine, hook or DLL has a string for it (read from the executables and hooks, static). STA64 reads it in every profile with no gating (it takes effect only on stations that author pod tiers): must-stop on #1763 (dormant)."
+note = "A2FOExtensions key. Upgrade-pod list entry per command tier. Not read by Armada I, Armada II, Fleet Operations 3.x, Fleet Operations 4.0 or Roots (read from the executables and hooks, static). STA64 offers it as an A2FOExtensions extension in every profile; stock data does not set it, so it acts only when a mod sets the key."
 ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

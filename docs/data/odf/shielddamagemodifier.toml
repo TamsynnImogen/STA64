@@ -7,6 +7,6 @@ purpose = "Multiplier on damage dealt to shields, with optional per-target-ODF o
 
 [support]
 status = "yes"
-note = "A2FOExtensions key. Per-weapon damage controls against hull or shields. No original engine, hook or DLL has a string for it (read from the executables and hooks, static). STA64 offers it as an extension and gates it: in the Armada II family only when the mod selects the damage-controls module (an installed extension core selects every module), in Native by feature; Armada I never reads it. Not a must-stop."
+note = "A2FOExtensions key. Per-weapon damage controls against hull or shields. Not read by Armada I, Armada II, Fleet Operations 3.x, Fleet Operations 4.0 or Roots (read from the executables and hooks, static). STA64 offers it as an A2FOExtensions extension in every profile; stock data does not set it, so it acts only when a mod sets the key."
 ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
