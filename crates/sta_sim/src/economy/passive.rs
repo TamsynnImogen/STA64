@@ -319,10 +319,10 @@ mod tests {
 
     #[test]
     fn a_one_time_weapon_grants_its_lump_once_and_a_button_weapon_nothing() {
-        let db = db(&[("bor_20priority", ONE_TIME), ("bor_recycle_dilithium", BUTTON)]);
+        let db = db(&[("lump_grant", ONE_TIME), ("toggle_convert", BUTTON)]);
         let mut sim = game(Arc::clone(&db));
-        spawn(&mut sim, "fx_bor_20priority", 0);
-        spawn(&mut sim, "fx_bor_recycle_dilithium", 0);
+        spawn(&mut sim, "fx_lump_grant", 0);
+        spawn(&mut sim, "fx_toggle_convert", 0);
         run(&mut sim, 5 * SECOND);
         let lump = [Fixed::ZERO, Fixed::ZERO, Fixed::from_int(20), Fixed::ZERO];
         assert_eq!(stock(&sim, 0), lump, "the full amount once, not a rate");
@@ -330,7 +330,7 @@ mod tests {
         assert_eq!(copy.digest(), sim.digest());
         run(&mut copy, 5 * SECOND);
         assert_eq!(stock(&copy, 0), lump, "a restored weapon has made its grant");
-        spawn(&mut copy, "fx_bor_20priority", 0);
+        spawn(&mut copy, "fx_lump_grant", 0);
         assert_eq!(stock(&copy, 0)[2], Fixed::from_int(40), "each carrier grants once");
     }
 

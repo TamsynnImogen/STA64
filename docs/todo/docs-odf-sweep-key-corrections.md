@@ -2,7 +2,7 @@
 
 ## Follow-ups
 
-- [ ] Fleet Operations 4.0 `drainHullRate` and `drainShieldRate` (live in its weapons) and `drainCrewRate`: the original takes the rate as the total over the effect; STA64 applies it per second for the whole duration. Must-stop for the combat build PR.
+- [x] Fleet Operations 4.0 `drainHullRate` and `drainShieldRate` (live in its weapons) and `drainCrewRate`: the original takes the rate as the total over the effect; STA64 applies it per second for the whole duration. Must-stop for the combat build PR.
 - [ ] Ion storm `Rotation`: the engine never applies it; STA64 still spins an ion storm in every profile (`render/spin.rs`). Stop the spin; handbook note to follow.
 - [ ] `collisionRadius`: the AI exclusion of such warships applies in every profile; only the Roots engine has that gate (a low-byte test of the float). Must-stop: gate it to Roots.
 - [ ] `showChoiceDialog`: acted on in the Armada I and II profiles, which do not read it. Must-stop: gate on the Fleet Operations hooks.

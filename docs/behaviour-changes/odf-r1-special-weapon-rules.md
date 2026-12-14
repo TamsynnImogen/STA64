@@ -15,7 +15,7 @@ otherwise. FO = Fleet Operations 3.x, 4.0 and Roots.
 | `affectedSystems = 99` | Fo4 (Roots) | 99 rolls | every effect with a non-zero chance once, with its time | a Roots-only patch in its hook; 3.x and 4.0 still roll 99 times |
 | Uni effect chances above one | FO | clamped to one | summed as authored (no observable change: a roll is below one) | the hooks sum them unclamped |
 | `ignoreShotDelayEffects` | A1, A2, Fo3 | removed the reload jitter | no effect | only the Evolution and Roots hooks read it |
-| `ignoreShotDelayEffects` | FleetOps4, Fo4 | non-cannon weapons still took the reload upgrade and the death-chant factor | every weapon skips the team modifier and the hyper factor; crew factor kept | the hooks' shot-delay and hyper routines |
+| `ignoreShotDelayEffects` | FleetOps4, Fo4 | non-cannon weapons still took the reload upgrade and the fire-rate factor of a timed special | every weapon skips the team modifier and the hyper factor; crew factor kept | the hooks' shot-delay and hyper routines |
 | `resourceweapon` | A1, A2 | read and run | no effect | no such class in Armada I or stock Armada II |
 | `oneTimeMode` on an always-active resource weapon | FO | skipped | the full amounts once in the weapon's life, at its first tick; a grant the pool cannot afford is lost | the hooks mark the weapon used and grant with a factor of one |
 | `autoExpireTime` | A1, A2 | expired the unit | no effect (`lifeTimer` still applies) | only the Fleet Operations hooks read it |
