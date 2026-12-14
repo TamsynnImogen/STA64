@@ -8,3 +8,4 @@ Verdicts are from the static re-audit (executables and hooks, read as static str
 - [ ] `infoSingleCaptainTextArea`: stock shows planet population there; STA64 shows the captain row and the rig job. Where the original draws the rig job text was not traced (bench question).
 - [ ] `DefaultGameSpeed`, `SettingsDirectory`: parsed into the mod record, nothing applies them; ignored in every profile.
 - [ ] The string census (C0) settles any cell still open; re-check the `ignored` cells of this slice against it.
+- [ ] `upgradePodMaximumTier`: STA64 applies a fixed default cap when the key is absent; check that no stock upgrade pod in any target game goes above that cap, else the default changes stock play.
