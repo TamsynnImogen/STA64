@@ -65,7 +65,8 @@ A `<part>Style` key picks the technique for one part (`shieldHitStyle`,
 means the mounted profile's original rule; any other value names a technique
 (`"shell"`, `"volume"`, `"lit"`), never a mod. Parameters of a technique are
 keys named `<part><Param>` in the ODF format's camelCase. Every new key gets a
-key file in `docs/data/odf/` with its default. Unknown keys and style values
+key file in `docs/data/odf/`: a style key's default is `"stock"`; a parameter
+has no default in code (P7), and its file says so. Unknown keys and style values
 are reported by `check-pack` (D7) and ignored. No simulation system reads a
 presentation key; presentation is outside the D10 digest, and peers with
 different presentation play together.
@@ -91,8 +92,9 @@ For each key the first source that sets it wins:
 2. the presentation ODF, resolved the same way with its includes;
 3. a value derived from the object's existing keys, where the style defines
    one (colour from the light colour key, size from the radius key);
-4. the stock rule of the mounted profile for a style key; the style's
-   generic default (P7) for a parameter.
+4. for a style key, the stock rule of the mounted profile. A parameter has
+   no fourth source: if no data sets it, `check-pack` reports it and that
+   part draws stock (P7).
 
 No player setting sits in this chain.
 
@@ -107,24 +109,38 @@ parameter is a scale on it (`shotWidthScale` times `radius`). A style may read
 a key that has no effect in the original engines (`shotColor`) only where that
 key's file in `docs/data/odf/` says so.
 
-**P7. STA64 ships styles with generic defaults and one preset.**
-Every non-stock style has a default for each parameter, taken from today's
-global Refit constants and tied to no stock object. STA64 also ships one
-generic preset ODF (working name `sta64_preset.odf`) that sets a style for
-every part and carries no stock names. A mod opts in with one line in its
-presentation ODF, or picks parts with a few lines:
+**P7. Style parameters live in data; STA64 ships versioned, frozen presets.**
+The engine holds no tuned values for non-stock styles: no parameter default
+in code. Every parameter a non-stock style uses must come from data (P5); a
+part whose style lacks one is reported by `check-pack` and draws stock. A mod
+therefore never depends on a value it cannot read in a file.
+
+STA64 ships generic preset ODFs that set a style for every part and spell out
+every parameter of every style they choose, with values taken from today's
+global Refit constants, tied to no stock object and carrying no stock names.
+The spelled-out values double as documentation of each style. A preset's name
+carries a version (working name `sta64_preset_v1.odf`). Once a release ships
+it, a preset is frozen: retuning ships as a new version beside the old one,
+and a mod keeps its picture until its author switches. Presets are STA64's
+own generic data, so a mod may also copy one into its own folder and drop the
+include. A mod opts in with one line in its presentation ODF, or picks parts
+with a few lines:
 
 ```
 // odf/system/sta64_presentation.odf, in a mod
-#include "sta64_preset.odf"
+#include "sta64_preset_v1.odf"
 selectionStyle = "stock"      // one part back to the original rule
 shieldHitMist = 0.5           // one parameter changed
 ```
 
 STA64's Native content and its test content draw stock unless their own
-presentation ODF includes the preset. A mod has one `ParentMod`, so opting in
-cannot mean "be a child of Refit"; the preset is how any mod, on any parent,
+presentation ODF includes a preset. A mod has one `ParentMod`, so opting in
+cannot mean "be a child of Refit"; a preset is how any mod, on any parent,
 opts in.
+
+*Amended before acceptance (2026-12-14, Cedric): parameter defaults moved
+from code into the versioned presets, so that no mod depends on constants in
+STA64's code.*
 
 **P8. Armada II Refit is a separate mod.**
 Refit's per-object tuning, its LCARS HUD and menu layouts and its menu scene
@@ -141,8 +157,8 @@ nebulaStyle = "volume"
 nebulaCoverage = 0.5
 ```
 
-STA64 keeps the mechanism, the styles and their generic defaults, and ships
-no presentation data for stock objects.
+STA64 keeps the mechanism, the styles and the generic presets, and ships no
+presentation data for stock objects.
 
 **P9. HUD and menus are layout ODFs.**
 One ODF per panel or screen: rectangles `x y w h`, anchors, lists as indexed
@@ -198,6 +214,8 @@ the switches; they are deleted with the last switch.
 
 - An author states each part's presentation in the files they already
   write, with one include to start from; no player toggle overrides them.
+- Every value a mod's picture depends on is in a file it can read: a preset
+  lists all parameters of its styles, and a released preset never changes.
 - One precedence rule for every part. A shared key such as a weapon's colour
   means the same thing in every style.
 - STA64 carries no per-object tuning of stock objects and no stock lookup
@@ -212,9 +230,12 @@ the switches; they are deleted with the last switch.
   today's picture exactly.
 - Native content and STA64's tests no longer get the Refit picture by
   default; they draw stock unless they include the preset.
-- Without the Refit mod, stock objects get the generic defaults under the
-  preset, or stock; per-object nebula, planet and weapon tuning comes only
+- Without the Refit mod, stock objects get a preset's generic values, or
+  stock; per-object nebula, planet and weapon tuning comes only
   from a mod.
+- Presets are long, since they spell out every parameter, and STA64 keeps
+  every released preset version; a style that gains a parameter needs a new
+  preset version to use it.
 - Layouts are verbose: a full HUD is some dozens of small ODFs. Base panel
   ODFs, indexed lists, a theme ODF and a `check-pack` tree dump keep it
   manageable.
@@ -233,8 +254,9 @@ order against the alpha is decided when they are planned.
 
 ## Open questions
 
-1. **Preset name and shape.** One preset file, or one that includes a part
-   per area so a mod can opt into one area with one line.
+1. **Preset name and shape.** One preset file per version, or one per area
+   (scenery, weapons, impacts, …) that a whole-set preset of the same version
+   includes, so a mod can opt into one area with one line.
 2. **The original engines and unknown ODF keys** (P11): one check per
    lineage before the handbook promises it.
 3. **Native HUD and menus.** What Native content draws with no `hudRoot` or
