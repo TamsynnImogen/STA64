@@ -1,4 +1,4 @@
-# PR #NN: FO build and replacement keys from sweep slice M2 follow each game
+# PR #1996: FO build and replacement keys from sweep slice M2 follow each game
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
