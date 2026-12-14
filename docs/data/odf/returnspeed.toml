@@ -7,5 +7,6 @@ purpose = "Speed when returning to its build location"
 
 [support]
 status = "no"
+note = "The mine's return speed, read by the Armada II engine's seeking-mine class, not by craft; Armada I has no reader. Not read by STA64 yet (#2004)."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

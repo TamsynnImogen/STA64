@@ -264,7 +264,7 @@ mod tests {
             planar.step(&[]);
         }
         let view = live.view();
-        let [pitch, bank] = view.appearance.a1_attitude(ship).unwrap();
+        let [pitch, bank] = view.appearance.attitude(ship).unwrap();
         assert!(pitch > Fixed::from_f64(0.02), "{pitch:?}");
         assert!(bank > Fixed::from_f64(0.02), "{bank:?}");
         assert!(view.unit(ship).unwrap().pos.y > Fixed::ZERO);

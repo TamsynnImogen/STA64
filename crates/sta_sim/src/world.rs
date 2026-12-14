@@ -226,6 +226,8 @@ pub struct Entity {
     pub(crate) a1_flight: Option<crate::kinematics::a1::flight::Flight>,
     /// The Armada II engine's Borg control state ([`crate::kinematics::borg`]).
     pub(crate) borg: Option<crate::kinematics::borg::State>,
+    /// The smooth control's pitch and bank ([`crate::kinematics::attitude`]).
+    pub(crate) attitude: Option<crate::kinematics::attitude::Attitude>,
     /// Where it is moving to.
     pub target: Option<Vec3>,
     /// Copied from the definition at spawn, so movement never looks it up.
@@ -272,6 +274,7 @@ impl Entity {
             omega: Fixed::ZERO,
             a1_flight: None,
             borg: None,
+            attitude: None,
             target: None,
             stats,
             hull: [Fixed::ZERO; 2],
@@ -388,6 +391,9 @@ impl Entity {
         }
         if let Some(borg) = self.borg {
             borg.hash_into(h);
+        }
+        if let Some(attitude) = self.attitude {
+            attitude.hash_into(h);
         }
         match self.target {
             Some(t) => {

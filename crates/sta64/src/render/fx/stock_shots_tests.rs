@@ -210,7 +210,7 @@ fn body(centre: Vec3) -> Body {
 
 #[test]
 fn an_armada_one_beam_intersects_the_pitched_shield_surface() {
-    let rotation = crate::render::units::a1_flight_rotation([0.0, 1.0], [0.6, 0.4]);
+    let rotation = crate::render::units::flight_rotation([0.0, 1.0], [0.6, 0.4]);
     let forward = rotation * Vec3::NEG_Z;
     assert!(forward.y > 0.5);
     let hull = Body { shields_up: true, a1_rotation: Some(rotation), ..body(Vec3::ZERO) };

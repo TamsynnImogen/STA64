@@ -24,7 +24,7 @@
 use sta_core::{Fixed, TICK_HZ};
 use sta_odf::Odf;
 
-use crate::def::{BorgFlight, BorgLinear, ClassLabel, DefRef, FlightControl, Hardpoint, MoveStats, ShieldDef, UnitDef};
+use crate::def::{BorgFlight, BorgLinear, ClassLabel, DefRef, FlightControl, Hardpoint, MoveStats, PitchServo, ShieldDef, SmoothAttitude, UnitDef};
 use crate::odf::{numbered, stem, words, Reader};
 use crate::Warning;
 
@@ -62,6 +62,9 @@ pub(crate) fn a2_movement(phys: Option<&Odf>, combat: Option<&Odf>, file: &str, 
         return MoveStats::STATIC;
     }
     m.control = FlightControl::of_value(ph.str("physics"));
+    if m.control != FlightControl::Borg {
+        m.attitude = smooth_attitude(|key| Reader { odf: ph, file, warnings: &mut *warnings }.num(key));
+    }
     match m.control {
         FlightControl::Smooth => {}
         FlightControl::Borg => m.borg = Some(borg_flight(ph, combat, file, warnings)),
@@ -72,6 +75,34 @@ pub(crate) fn a2_movement(phys: Option<&Odf>, combat: Option<&Odf>, file: &str, 
         })),
     }
     m
+}
+
+/// The smooth control's pitch and roll keys (Armada II engine; Armada I and Native have no
+/// reader). `None` when the file sets none of them. Under the original a key the file leaves
+/// out is undefined; every shipped smooth file sets them all. STA64's values for an absent key
+/// (interim): no `pitchOmega` means no pitch servo (heights move by STA64's straight line), an
+/// absent `pitchAlpha` is 1, the two at-rest fractions 1 (no change), `pitchDefault` 0,
+/// `pitchDefaultSpeed` 0 (hold the pitch) and `rollCoupling` 0 (no bank). Negative rates and
+/// accelerations count as zero; `pitchDefaultSpeed` keeps its sign (zero or less holds).
+pub(crate) fn smooth_attitude(mut num: impl FnMut(&str) -> Option<f64>) -> Option<SmoothAttitude> {
+    let omega = num("pitchOmega");
+    let roll = num("rollCoupling");
+    let rest = ["pitchAlpha", "pitchDefault", "pitchDefaultSpeed", "pitchOmegaFractionAtRest", "pitchAlphaFractionAtRest"]
+        .map(&mut num);
+    if omega.is_none() && roll.is_none() && rest.iter().all(Option::is_none) {
+        return None;
+    }
+    let f = Fixed::from_f64;
+    let [alpha, default, default_speed, omega_at_rest, alpha_at_rest] = rest;
+    let pitch = omega.map(|omega| PitchServo {
+        omega: f(omega.max(0.0)),
+        alpha: f(alpha.unwrap_or(1.0).max(0.0)),
+        omega_at_rest: f(omega_at_rest.unwrap_or(1.0)),
+        alpha_at_rest: f(alpha_at_rest.unwrap_or(1.0)),
+        default: f(default.unwrap_or(0.0)),
+        default_speed: f(default_speed.unwrap_or(0.0)),
+    });
+    Some(SmoothAttitude { pitch, roll_coupling: f(roll.unwrap_or(0.0)) })
 }
 
 /// Values for Borg keys absent from both files. The original leaves such a
@@ -1425,6 +1456,29 @@ maxRotationSpeed = 0.5
         // A heading band without a distance asks for nothing.
         let band = movement(Some(&odf("impulseSpeed = 20\nheadingCloseEnoughForWarp = 30\n")), "p.odf", &mut Vec::new());
         assert_eq!(band.heading_close_for_warp, Fixed::ZERO);
+    }
+
+    /// Sweep M2 flight: the Armada II engine's smooth control reads the pitch and roll keys; the
+    /// Borg control, the Native reader and a file without any of them carry none.
+    #[test]
+    fn the_smooth_control_reads_the_pitch_and_roll_keys() {
+        let keys = "combatSpeed = 10\nimpulseSpeed = 20\npitchOmega = 2\npitchAlpha = 0.5\npitchDefault = -10\npitchDefaultSpeed = 1\npitchOmegaFractionAtRest = 0.25\nrollCoupling = 3\n";
+        let ph = odf(&format!("physics = \"smooth\"\n{keys}"));
+        let a = a2_movement(Some(&ph), None, "p.odf", &mut Vec::new()).attitude.expect("attitude keys");
+        let p = a.pitch.expect("pitch servo");
+        let f = Fixed::from_f64;
+        assert_eq!((p.omega, p.alpha, p.default, p.default_speed), (f(2.0), f(0.5), f(-10.0), f(1.0)));
+        assert_eq!((p.omega_at_rest, p.alpha_at_rest), (f(0.25), Fixed::ONE));
+        assert_eq!(a.roll_coupling, f(3.0));
+        // Roll alone: no pitch servo.
+        let roll = odf("physics = \"smooth\"\ncombatSpeed = 10\nimpulseSpeed = 20\nrollCoupling = 1\n");
+        let a = a2_movement(Some(&roll), None, "p.odf", &mut Vec::new()).attitude.unwrap();
+        assert_eq!((a.pitch, a.roll_coupling), (None, Fixed::ONE));
+        let plain = odf("physics = \"smooth\"\ncombatSpeed = 10\nimpulseSpeed = 20\n");
+        assert_eq!(a2_movement(Some(&plain), None, "p.odf", &mut Vec::new()).attitude, None);
+        let borg = odf(&format!("physics = \"borg\"\n{keys}"));
+        assert_eq!(a2_movement(Some(&borg), None, "p.odf", &mut Vec::new()).attitude, None);
+        assert_eq!(movement(Some(&ph), "p.odf", &mut Vec::new()).attitude, None);
     }
 
     /// Sweep M2: the Armada II family reads neither warp-on-move key, so its physics reader drops them; the Native

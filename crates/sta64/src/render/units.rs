@@ -805,15 +805,15 @@ pub(super) fn research_rotation(axes: [sta_sim::Vec3; 3]) -> Quat {
     Transform::IDENTITY.looking_to(z, y).rotation
 }
 
-pub(super) fn a1_flight_rotation(heading: [f32; 2], [pitch, bank]: [f32; 2]) -> Quat {
+pub(super) fn flight_rotation(heading: [f32; 2], [pitch, bank]: [f32; 2]) -> Quat {
     let (sin, cos) = pitch.sin_cos();
     Transform::IDENTITY.looking_to(Vec3::new(heading[0] * cos, sin, -heading[1] * cos), Vec3::Y).rotation
         * Quat::from_rotation_z(bank)
 }
 
-pub(super) fn interpolated_a1_attitude(link: &SimLink, id: EntityId, alpha: f32) -> Option<[f32; 2]> {
-    let old = link.prev().appearance.a1_attitude(id);
-    let new = link.curr().appearance.a1_attitude(id);
+pub(super) fn interpolated_attitude(link: &SimLink, id: EntityId, alpha: f32) -> Option<[f32; 2]> {
+    let old = link.prev().appearance.attitude(id);
+    let new = link.curr().appearance.attitude(id);
     if old.is_none() && new.is_none() {
         return None;
     }
@@ -840,8 +840,8 @@ pub(crate) fn place(link: Res<SimLink>, clock: Res<AnimClock>, editing: Option<R
         let pitch = pose.map_or(0.0, |p| p.0);
         tf.rotation = pod_axes.get(&u.0).copied().map_or_else(
             || {
-                if pose.is_none() && let Some(attitude) = interpolated_a1_attitude(&link, u.0, alpha) {
-                    return a1_flight_rotation(h, attitude);
+                if pose.is_none() && let Some(attitude) = interpolated_attitude(&link, u.0, alpha) {
+                    return flight_rotation(h, attitude);
                 }
                 let level = (1.0 - pitch * pitch).max(0.0).sqrt();
                 Transform::IDENTITY.looking_to(Vec3::new(h[0] * level, pitch, -h[1] * level), Vec3::Y).rotation

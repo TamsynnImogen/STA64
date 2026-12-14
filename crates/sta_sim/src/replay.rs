@@ -206,7 +206,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// `transferExtraWeapons` carries extra-weapon effects to a replacement, and a reversed default
 /// rally point is no longer clamped into the map: a match's outcome differs, so formats 44 to 55
 /// are refused, not replayed into a desync.
-pub const FORMAT_VERSION: u16 = 56;
+/// Format 57 (sweep slice M2, flight keys): an Armada II family smooth craft whose physics file sets
+/// `pitchOmega` changes its height by its pitch servo, flying along its pitched nose, and banks
+/// into its turns by `rollCoupling` (a bank that is simulation state): a match's outcome differs,
+/// so formats 44 to 56 are refused, not replayed into a desync.
+pub const FORMAT_VERSION: u16 = 57;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both
@@ -1361,7 +1365,7 @@ mod tests {
         // Operations cloak change of format 40, the immediate cloak of format 41, the Roots spawn cloak
         // and fire from cloak of format 42, the station sites of format 43, the shot-time hit location of format 44,
         // the special-weapon effect keys of format 45, the ion storm growth of format 46 and the
-        // build and repair keys of format 52 are refused. Format 35
+        // build and repair keys of format 52 and format 56, from before the pitch servo, are refused. Format 35
         // retains a dedicated reader.
         for found in (22..=34u16).chain(36..FORMAT_VERSION) {
             bytes[4] = found as u8;

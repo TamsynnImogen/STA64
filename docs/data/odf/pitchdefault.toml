@@ -6,6 +6,7 @@ kind = "float"
 purpose = "Smooth physics: resting pitch in degrees when idle"
 
 [support]
-status = "no"
+status = "partial"
+note = "Smooth control: the pitch in degrees (nose up positive) an idle craft returns to when pitchDefaultSpeed is above zero. Limits as for pitchOmega."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

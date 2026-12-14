@@ -176,7 +176,10 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// format that holds a Uni drain or boarding effect does not load (pre-alpha: no conversion).
 /// Format 125 appends the aim node each Armada II family shot in flight chose when it was made
 /// (a shot of an earlier snapshot flies to its target's centre).
-pub const FORMAT_VERSION: u16 = 125;
+/// Format 126 appends the smooth control's pitch, pitch rate and bank of each craft that has one
+/// (a craft of an earlier snapshot loads level).
+pub const FORMAT_VERSION: u16 = 126;
+const PRE_ATTITUDE_FORMAT: u16 = 125;
 const PRE_AIM_NODE_FORMAT: u16 = 124;
 const PRE_UNI_EFFECTS_FORMAT: u16 = 123;
 const PRE_HIT_LOCATION_FORMAT: u16 = 122;
@@ -335,7 +338,7 @@ fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | PRE_MISSILE_HEADING_Y_FORMAT | PRE_INFINITE_MOON_FORMAT | PRE_DILITHIUM_CAP_FORMAT | PRE_TACTICAL_TARGET_FORMAT | PRE_A1_MANEUVER_FORMAT | PRE_A1_BEAM_AIM_FORMAT | PRE_A1_BLACK_HOLE_PATHING_FORMAT | PRE_A1_CONTAINMENT_BREACH_FORMAT | PRE_A1_ALLIED_VICTORY_FORMAT | PRE_A1_AREA_CANNON_FORMAT | PRE_A1_SPECIAL_AREA_CANNON_FORMAT | PRE_A1_HERO_FLAGS_FORMAT | PRE_A1_MOVEMENT_FORMAT | PRE_A1_SCOUT_FORMAT | PRE_A1_FLIGHT_FORMAT | PRE_A1_SPECIAL_ATTACK_FORMAT | PRE_STATION_ROTATION_FORMAT | PRE_NATIVE_TURRET_FORMAT | PRE_MINING_KEYS_FORMAT | PRE_COMMANDO_DELAY_FORMAT | PRE_BORG_FLIGHT_FORMAT | PRE_NODE_POOLS_FORMAT | PRE_CRAFT_NAMES_FORMAT | PRE_FLEET_CLOAK_FORMAT | PRE_HIT_LOCATION_FORMAT | PRE_UNI_EFFECTS_FORMAT | PRE_AIM_NODE_FORMAT | FORMAT_VERSION) {
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | PRE_MISSILE_HEADING_Y_FORMAT | PRE_INFINITE_MOON_FORMAT | PRE_DILITHIUM_CAP_FORMAT | PRE_TACTICAL_TARGET_FORMAT | PRE_A1_MANEUVER_FORMAT | PRE_A1_BEAM_AIM_FORMAT | PRE_A1_BLACK_HOLE_PATHING_FORMAT | PRE_A1_CONTAINMENT_BREACH_FORMAT | PRE_A1_ALLIED_VICTORY_FORMAT | PRE_A1_AREA_CANNON_FORMAT | PRE_A1_SPECIAL_AREA_CANNON_FORMAT | PRE_A1_HERO_FLAGS_FORMAT | PRE_A1_MOVEMENT_FORMAT | PRE_A1_SCOUT_FORMAT | PRE_A1_FLIGHT_FORMAT | PRE_A1_SPECIAL_ATTACK_FORMAT | PRE_STATION_ROTATION_FORMAT | PRE_NATIVE_TURRET_FORMAT | PRE_MINING_KEYS_FORMAT | PRE_COMMANDO_DELAY_FORMAT | PRE_BORG_FLIGHT_FORMAT | PRE_NODE_POOLS_FORMAT | PRE_CRAFT_NAMES_FORMAT | PRE_FLEET_CLOAK_FORMAT | PRE_HIT_LOCATION_FORMAT | PRE_UNI_EFFECTS_FORMAT | PRE_AIM_NODE_FORMAT | PRE_ATTITUDE_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
@@ -667,6 +670,7 @@ impl EntityRec {
             omega: self.omega,
             a1_flight: None,
             borg: None,
+            attitude: None,
             target: self.target,
             stats: MoveStats {
                 max_speed: s.max_speed,
@@ -690,6 +694,7 @@ impl EntityRec {
                 brake_accel: false,
                 control: sta_content::FlightControl::Smooth,
                 borg: None,
+                attitude: None,
             },
             hull: self.hull,
             crew: None,
@@ -857,6 +862,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.specials.fleet_cloak_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.weapons.hit_locations_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.weapons.aim_nodes_rec()).expect("snapshot serialises"));
+        let attitudes: Vec<_> = self.units.iter().filter_map(|unit| unit.attitude.map(|a| (unit.id, a))).collect();
+        out.extend(postcard::to_allocvec(&attitudes).expect("snapshot serialises"));
         out
     }
 
@@ -1346,6 +1353,11 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        let (attitudes, rest): (Vec<(EntityId, crate::kinematics::attitude::Attitude)>, _) = if format > PRE_ATTITUDE_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1407,6 +1419,19 @@ impl Sim {
             }
             unit.borg = Some(state);
         }
+        if attitudes.windows(2).any(|pair| pair[0].0 >= pair[1].0) {
+            return Err(corrupt("unordered smooth attitude rows"));
+        }
+        for (id, a) in attitudes {
+            let unit = units.get_mut(id).ok_or_else(|| corrupt("unknown smooth attitude craft"))?;
+            let smooth = content.as_deref().filter(|db| db.profile().is_armada2())
+                .and_then(|db| db.unit(unit.def))
+                .is_some_and(|def| def.movement.control != sta_content::FlightControl::Borg && def.movement.attitude.is_some());
+            if !smooth || !a.valid() || a == Default::default() {
+                return Err(corrupt("invalid smooth attitude row"));
+            }
+            unit.attitude = Some(a);
+        }
         if !crate::a1_hero_flags::valid(&a1_hero_flags, &units, content.as_deref()) {
             return Err(corrupt("Armada I mission flag rows"));
         }
@@ -1429,6 +1454,7 @@ impl Sim {
                     unit.stats.brake_accel = def.movement.brake_accel;
                     unit.stats.control = def.movement.control;
                     unit.stats.borg = def.movement.borg;
+                    unit.stats.attitude = def.movement.attitude;
                 }
             }
         }
