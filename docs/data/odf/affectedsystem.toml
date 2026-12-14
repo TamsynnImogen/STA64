@@ -6,4 +6,7 @@ kind = "enum;int"
 purpose = "Which pool the effect hits: hull or special energy"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Micro-organism class: 0 hurts the hull, 1 drains special energy, any other value takes the parent's choice (special energy). No such key in Armada I (string check; its micro-organism uses the special-energy drain keys). STA64 also maps further values to crew and shield drains that no shipped file uses (dormant)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

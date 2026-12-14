@@ -6,4 +6,6 @@ kind = "int"
 purpose = "Maximum number of simultaneous targets"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Read by the area cannon and area missile launchers in every game; candidates are taken while the hit count is below it, with a nonzero default when absent. STA64 uses that default for the Armada I area cannon but treats absent as unlimited for the Armada II family launchers (except the containment breach)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -7,3 +7,6 @@ purpose = "Effect applied in range: fire while cloaked, damage boost, or sensor 
 
 [support]
 status = "yes"
+note = "Ranged affector class: 0 cloak enhancer, 1 weapon enhancer, 2 sensor scrambler, any other value no effect. No such key in Armada I (string check)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

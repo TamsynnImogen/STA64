@@ -7,3 +7,5 @@ purpose = "Maximum number of targets the chain hits"
 
 [support]
 status = "yes"
+note = "Chain pulsar class in every game, with a nonzero default when absent; STA64 reads absent as zero (dormant)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

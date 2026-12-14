@@ -6,4 +6,7 @@ kind = "float"
 purpose = "How long the effect lasts"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Read only by the flux wave (float, zero when absent) and the drones class (whole number, nonzero default). No effect on the borg bore in any game, and Armada I has no such key (string check). The Fleet Operations hooks read it for the sleeper agent. STA64 also uses it as the borg bore flight time when the life span is absent (dormant) and reads absent drones duration as zero."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

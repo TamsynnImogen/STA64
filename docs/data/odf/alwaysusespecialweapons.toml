@@ -7,4 +7,5 @@ purpose = "AI special weapon use flag"
 
 [support]
 status = "yes"
-verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }
+note = "Craft class flag in every game; the Roots AI fire routine change is elsewhere."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "derived" }

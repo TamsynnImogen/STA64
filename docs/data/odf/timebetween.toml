@@ -7,3 +7,6 @@ purpose = "Seconds between successive wave explosions"
 
 [support]
 status = "yes"
+note = "Ranged affector class, nonzero default. STA64 stores it unused; the consumer in the original was not traced, so no rule is graded. No such key in Armada I (string check)."
+ignored = ["A1"]
+verified = { A1 = "exe" }

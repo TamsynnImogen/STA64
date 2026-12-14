@@ -7,3 +7,6 @@ purpose = "Seconds needed to assimilate a special weapon"
 
 [support]
 status = "yes"
+note = "Tech assimilation beam class, nonzero default when absent. STA64 reads absent as zero (dormant). No such key in Armada I (string check)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

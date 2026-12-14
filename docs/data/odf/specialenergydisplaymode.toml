@@ -9,4 +9,4 @@ purpose = "Special-energy display mode"
 status = "yes"
 note = "Fleet Operations profiles: the info bar's special-energy text (percentage; now / max; or ready / empty / seconds until full). No effect in Armada I or stock Armada II (no reader in their executables): ignored on purpose there."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -7,3 +7,5 @@ purpose = "Crew sent per boarding event, removed from the owner crew"
 
 [support]
 status = "yes"
+note = "Holding beam class, zero when absent, in every game. The Roots holding beam hit routine differs in one boarding argument; what that changes is a bench question, so the Roots grade covers the reader only."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

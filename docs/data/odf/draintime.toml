@@ -7,3 +7,6 @@ purpose = "Seconds over which the total drain is delivered; must exceed zero"
 
 [support]
 status = "yes"
+note = "Micro-organism class only, zero when absent. No such key in Armada I (string check; it uses the special-energy drain keys)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

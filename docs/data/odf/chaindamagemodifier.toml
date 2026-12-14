@@ -7,3 +7,5 @@ purpose = "Extra damage added per successive target hit in the chain"
 
 [support]
 status = "yes"
+note = "Chain pulsar class, zero when absent, in every game."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

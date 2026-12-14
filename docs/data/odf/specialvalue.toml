@@ -7,3 +7,4 @@ purpose = "Class-specific ordnance parameter, usually an effect duration in seco
 
 [support]
 status = "yes"
+note = "Read by the ordnance class in every game's executable (float, zero when absent). The per-class meaning was not re-traced, so no rule is graded."

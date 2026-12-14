@@ -7,3 +7,6 @@ purpose = "Index of the owner's weapon slot that this ordnance disables"
 
 [support]
 status = "yes"
+note = "Plasma cannon class, zero when absent. No such key in Armada I (string check)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

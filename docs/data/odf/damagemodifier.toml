@@ -7,3 +7,5 @@ purpose = "Multiplier on damage dealt by affected objects"
 
 [support]
 status = "yes"
+note = "Death chant and plasma overdrive classes (read case-insensitively; the class default is zero) in every game. STA64 treats absent as neutral (dormant; every shipped file sets them)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
