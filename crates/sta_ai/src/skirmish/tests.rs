@@ -482,6 +482,7 @@ fn fleet_ops_rig_chooses_a_clear_approach_to_a_legal_site() {
         odf: odf.into(), owner: Some(0), pos: Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO },
         heading: (Fixed::ZERO, Fixed::ONE), label: None, initial: None,
     };
+    map.regions.retain(|region| region.kind != sta_content::RegionKind::Nebula);
     map.objects = vec![place("fx_rig", -350), place("fx_station", 0)];
     let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
     cfg.home = Vec3::ZERO;
@@ -515,6 +516,7 @@ fn fleet_ops_rig_avoids_the_rotated_footprint_of_an_existing_station() {
     let place = |odf: &str, pos, heading| sta_content::MapObject {
         odf: odf.into(), owner: Some(0), pos, heading, label: None, initial: None,
     };
+    map.regions.retain(|region| region.kind != sta_content::RegionKind::Nebula);
     map.objects = vec![
         place("fx_rig", Vec3::from_f32([50.0, 0.0, 0.0]), (Fixed::ZERO, Fixed::ONE)),
         place("fx_blocker", Vec3::from_f32([550.0, 0.0, 170.0]), (-Fixed::ONE, Fixed::ZERO)),
@@ -538,6 +540,37 @@ fn fleet_ops_rig_avoids_the_rotated_footprint_of_an_existing_station() {
     assert!(sim.production_view().iter().any(|row| {
         row.builder == builder && row.site.as_ref().is_some_and(|site| site.pos == at)
     }));
+}
+
+#[test]
+fn fleet_ops_rig_site_search_skips_the_padded_nebula_square_the_sim_refuses() {
+    let mut product = sta_content::UnitDef::new("fx_yard", "shipyard");
+    product.hull = Fixed::from_int(100);
+    let mut rig = sta_content::UnitDef::new("fx_rig", "constructionrig");
+    rig.hull = Fixed::from_int(100);
+    rig.movement = sta_content::MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
+    rig.build.list = vec![DefRef::new("fx_yard")];
+    let db = ContentDb::builder().profile(sta_content::Profile::Fo4).unit(rig).unit(product).build().unwrap();
+    let mut setup = setup(7, db);
+    let map = Arc::make_mut(&mut setup.map);
+    // The fake map's nebula sits 1800 to 4200 along z; its padded station-grid square starts at 0.
+    map.objects = vec![sta_content::MapObject {
+        odf: "fx_rig".into(), owner: Some(0), pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE),
+        label: None, initial: None,
+    }];
+    let mut cfg = SkirmishConfig::from_setup(&setup, P0).unwrap();
+    cfg.home = Vec3::ZERO;
+    let ai = SkirmishController::new(cfg);
+    let mut sim = Sim::from_setup(&setup);
+    let view = sim.view();
+    let builder = view.units.iter().find(|u| u.def == setup.content.key("fx_rig").unwrap()).unwrap().id;
+    let what = setup.content.key("fx_yard").unwrap();
+    let (index, at) = ai.construction_site(&view, builder, what).unwrap();
+    assert!(index > 0, "the first ring site lies inside the padded nebula square");
+    let result = sim.step(&[Command { player: P0, seq: 1, kind: CommandKind::Order(Order::Build {
+        builder, what, at: Some(at),
+    }) }]);
+    assert!(!result.events.iter().any(|event| matches!(event, SimEvent::Rejected { .. })));
 }
 
 #[test]
