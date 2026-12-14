@@ -7,7 +7,7 @@
 //!   between them, where `d` is their distance, `s` the spacing (`repelIfWithin` times
 //!   `fieldRadius`) and `w` the field's `orbitingSpeed`: closer than `s` they push apart, further
 //!   they pull together. Every rock weighs one.
-//! - a rock starts at twice `w`, in a random direction at most about 78 degrees off square to the
+//! - a rock starts at twice `w`, in a random direction within about 12 degrees of square to the
 //!   line from the field's centre; the field's total momentum is taken out.
 //! - each step the rocks are put back about their common centre and inside `fieldRadius` less the
 //!   largest rock, and their speeds are scaled so the total energy stays what it was at the start

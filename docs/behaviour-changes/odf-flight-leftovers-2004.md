@@ -1,4 +1,4 @@
-# PR #2009: mine arrays and asteroid rocks move as in the original
+# PR #2009: Mine array and asteroid-orbit keys follow each game (sweep M2 leftovers)
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the Fleet
 Operations engines and Roots carry the same routines; Armada I's asteroid routine is the same by
