@@ -40,6 +40,7 @@ pub enum MpAct {
     ToggleReady,
     PickMap,
     CycleResources,
+    CycleTechLevel,
     CycleOfficers,
     ToggleDirectorsCut,
     ToggleDiplomacy,
@@ -438,6 +439,19 @@ fn map_window(p: &mut Box_, ctx: &Ctx, s: &Session, view: &LobbyView) {
         StartingResources::Lots => ("sr_lots", "Resources: Lots"),
     };
     act_button(p, ctx, MSlot::Resources, &cap(ctx, key, fallback), MpAct::CycleResources, host && open);
+    let profile = ctx.data.content.profile();
+    if crate::frontend::tech_level::count(profile) > 1 {
+        let caption =
+            crate::frontend::tech_level::caption(profile, view.options.tech_level, ctx.strings);
+        act_button(
+            p,
+            ctx,
+            MSlot::TechLevel,
+            &caption,
+            MpAct::CycleTechLevel,
+            host && open,
+        );
+    }
     let officer = ctx.data.content.rules().officer_limits.get(view.options.officer_limit as usize).map(|choice| {
         let caption = ctx
             .strings

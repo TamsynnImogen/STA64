@@ -117,6 +117,8 @@ impl MapInfo {
 pub struct SessionCfg {
     pub engine: EngineId,
     pub content: Arc<ContentDb>,
+    /// The same mount and lookup index used by the game. Absent in synthetic rooms.
+    mount: Option<(sta_vfs::Vfs, Arc<sta_content::OdfIndex>)>,
     /// The player's name.
     pub name: String,
     /// The install's content lineage, informational (D10).
@@ -133,6 +135,7 @@ impl SessionCfg {
         SessionCfg {
             engine: engine_id(),
             content: data.content.clone(),
+            mount: None,
             name: clean_name(name, ""),
             // The content's own lineage, which a snapshot's provenance is checked against (NET-04).
             lineage: data.content.lineage().to_owned(),
@@ -148,6 +151,19 @@ impl SessionCfg {
                 }).collect(),
             seed: None,
         }
+    }
+
+    fn for_level(&self, level: u32) -> Arc<ContentDb> {
+        let Some((vfs, index)) = &self.mount else {
+            return self.content.clone();
+        };
+        crate::map::with_match_tech_tree(
+            self.content.clone(),
+            vfs,
+            index,
+            crate::map::MatchTree::TechLevel(level),
+            "lobby",
+        )
     }
 
     fn map_named(&self, name: &str) -> Option<usize> {
@@ -527,6 +543,8 @@ pub type LaunchBlock = Option<String>;
 /// transport, call [`Session::update`] every frame, act through the methods.
 pub struct Session {
     cfg: SessionCfg,
+    // Keep the join identity separate. The selected rules can change while the room is open.
+    selected: Arc<ContentDb>,
     host: bool,
     transport: Option<NetTransport>,
     control: NetControl,
@@ -567,6 +585,7 @@ impl Session {
         let control = transport.control();
         let (me, code) = (control.seat(), control.room_code());
         let mut s = Session {
+            selected: cfg.for_level(sta_content::tech_level::DEFAULT_TECH_LEVEL),
             cfg,
             host,
             transport: Some(transport),
@@ -813,6 +832,13 @@ impl Session {
         if self.host || !matches!(self.phase, Phase::Open) {
             return Some("Not in a room.".into());
         }
+        if self
+            .lobby
+            .as_ref()
+            .is_some_and(|l| l.rules != self.selected.digest().digest())
+        {
+            return Some("Your technology tree differs from the host's.".into());
+        }
         if v.map_index.is_none() {
             return Some(format!("You do not have the map {}.", v.map));
         }
@@ -892,7 +918,13 @@ impl Session {
 
     /// Host: the choices that affect the match simulation.
     pub fn set_options(&mut self, options: GameOptions) {
-        if self.host && options != self.options {
+        if self.host
+            && options != self.options
+            && options.tech_level < super::tech_level::count(self.cfg.content.profile())
+        {
+            if options.tech_level != self.options.tech_level {
+                self.selected = self.cfg.for_level(options.tech_level);
+            }
             self.options = options;
             self.reset_ready();
             self.broadcast_lobby();
@@ -1023,7 +1055,7 @@ impl Session {
             return;
         }
         // A change of side or team takes the ready mark back: what was agreed to has changed.
-        let c = SeatChoice { team: TeamId(team), race: race.to_owned(), ready: false };
+        let c = SeatChoice { team: TeamId(team), race: race.to_owned(), ready: None };
         self.send(Destination::Seat(PlayerId(0)), &Message::SeatChoice(c.clone()));
         self.my_choice = Some(c);
     }
@@ -1035,6 +1067,7 @@ impl Session {
         }
         let mine = self.guest_view().seats.into_iter().find(|s| s.me);
         let (race, team) = mine.map_or_else(|| (self.races().first().cloned().unwrap_or_default(), 0), |s| (s.race, s.team));
+        let ready = self.lobby.as_ref().filter(|_| ready).map(|l| (l.options.tech_level, self.selected.digest().digest()));
         self.send(Destination::Seat(PlayerId(0)), &Message::SeatChoice(SeatChoice { team: TeamId(team), race, ready }));
     }
 
@@ -1267,7 +1300,8 @@ impl Session {
         let before = (g.race.clone(), g.team, g.ready);
         g.race = race;
         g.team = team;
-        g.ready = c.ready;
+        // A Ready for the old level can cross the host's change in flight.
+        g.ready = c.ready == Some((self.options.tech_level, self.selected.digest().digest()));
         if before != (g.race.clone(), g.team, g.ready) {
             self.broadcast_lobby();
         }
@@ -1288,6 +1322,7 @@ impl Session {
         let eff = self.effective();
         let view = self.host_view();
         LobbyState {
+            rules: self.selected.digest().digest(),
             map: self.map_ref(),
             options: self.options.clone(),
             closed: self.closed,
@@ -1376,7 +1411,7 @@ impl Session {
             seats,
             host: self.me,
             turn: TurnConfig::default(),
-            rules: self.cfg.content.digest().digest(),
+            rules: self.selected.digest().digest(),
         };
         if Message::Start(start.clone()).validate().is_err() {
             return Err("The game setup is not valid.".into());
@@ -1403,7 +1438,7 @@ impl Session {
         let setup = GameSetup {
             seed: start.seed,
             map: info.def.clone(),
-            content: self.cfg.content.clone(),
+            content: self.selected.clone(),
             players: start.player_setups(self.me),
             options: start.options.clone(),
         };
@@ -1432,6 +1467,14 @@ impl Session {
             }
             Message::RulesRequest if from == PlayerId(0) => self.send_rules(),
             Message::Lobby(l) if from == PlayerId(0) && self.welcomed => {
+                let level = l.options.tech_level;
+                if level >= super::tech_level::count(self.cfg.content.profile()) {
+                    self.control.leave();
+                    return self.end(Ended::Protocol("unsupported technology level".into()));
+                }
+                if self.lobby.as_ref().map_or(0, |old| old.options.tech_level) != level {
+                    self.selected = self.cfg.for_level(level);
+                }
                 self.lobby = Some(l);
                 self.changed = true;
             }
@@ -1473,7 +1516,12 @@ impl Session {
             me.control.leave();
             me.end(Ended::Protocol(why.into()));
         };
-        if s.rules != self.cfg.content.digest().digest() {
+        if s.rules != self.selected.digest().digest()
+            || self
+                .lobby
+                .as_ref()
+                .is_none_or(|l| l.options.tech_level != s.options.tech_level || l.rules != s.rules)
+        {
             return fail(self, "the game's rules are not the ones you joined with");
         }
         let Some(index) = self.cfg.map_named(&s.map.name).filter(|&i| self.cfg.maps[i].digest == s.map.digest) else {
@@ -1697,6 +1745,8 @@ pub fn on_buttons(
     mut mp: ResMut<Multiplayer>,
     fields: Res<MpFields>,
     data: Res<ScreenData>,
+    mounted: Option<Res<crate::viewer::Mounted>>,
+    mut catalogue: Option<ResMut<crate::map::Catalogue>>,
     mut settings: ResMut<Settings>,
     mut next: ResMut<NextState<Screen>>,
     mut browse: ResMut<Browse>,
@@ -1722,7 +1772,18 @@ pub fn on_buttons(
                 if settings.relay != fields.relay.trim() {
                     settings.relay = fields.relay.trim().to_owned();
                 }
-                let cfg = SessionCfg::from_data(&data, &name);
+                let mut cfg = SessionCfg::from_data(&data, &name);
+                if let Some(vfs) = &mounted {
+                    let index = match catalogue.as_mut().map(|c| c.content(&vfs.0)) {
+                        Some(Ok(content)) => content.index.clone(),
+                        Some(Err(e)) => {
+                            mp.notice = Some(e);
+                            continue;
+                        }
+                        None => Arc::new(sta_content::OdfIndex::build(&vfs.0).0),
+                    };
+                    cfg.mount = Some((vfs.0.clone(), index));
+                }
                 if join {
                     match RoomCode::parse(&fields.code) {
                         Some(code) => mp.start_join(addr, code, fields.password.clone(), cfg),
@@ -1775,6 +1836,14 @@ pub fn on_buttons(
                         sta_content::StartingResources::Normal => sta_content::StartingResources::Lots,
                         sta_content::StartingResources::Lots => sta_content::StartingResources::Normal,
                     };
+                    s.set_options(o);
+                }
+            }
+            MpAct::CycleTechLevel => {
+                if let Some(s) = mp.session.as_mut() {
+                    let mut o = s.view().options;
+                    o.tech_level =
+                        (o.tech_level + 1) % super::tech_level::count(data.content.profile());
                     s.set_options(o);
                 }
             }

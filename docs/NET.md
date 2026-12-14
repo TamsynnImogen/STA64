@@ -158,7 +158,7 @@ Every message is one frame:
 ```
 offset size  field
 0      4     magic "S64N"
-4      2     protocol version, u16 little-endian (PROTOCOL_VERSION = 5)
+4      2     protocol version, u16 little-endian (PROTOCOL_VERSION = 104)
 6      4     body length, u32 little-endian, <= MAX_FRAME_BYTES - 10
 10     n     body: one `Message` in postcard
 ```
@@ -282,9 +282,13 @@ joiner                         host
 ## 6. Lobby, start and play
 
 - **Lobby.** The host broadcasts `Lobby` whenever it changes (map, options,
-  seats with each peer's lineage and packs, ready flags, closed). A joiner
-  sends `SeatChoice` (team, race, ready). The lobby UI is UI-11; this is only
-  what it sends.
+  seats with each peer's lineage and packs, ready flags, closed). From protocol
+  104 the lobby also carries the digest of the rules with the selected tech
+  tree applied. The join check still covers the base mount. A joiner resolves
+  the level locally before Ready and sends `SeatChoice` with team, race and
+  either no acknowledgement or the level and resolved digest. Changing level
+  clears readiness. The host ignores stale acknowledgements and both peers
+  use the agreed content for `Start`.
 - **Map.** Maps are not sent. `MapRef` is the map's name and `map_digest`, a
   64-bit FNV-1a over its parsed `MapDef` in postcard. A peer without the map,
   or with a different one, is not ready (map download is out of scope).

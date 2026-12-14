@@ -350,7 +350,11 @@ const M: u64 = 60;
 fn a_saved_match_loads_and_continues_to_the_same_digests_as_one_that_never_stopped() {
     let dir = temp_dir("roundtrip");
     let data = armed();
-    let seats = || setup(&data, [Control::Human, Control::Idle]);
+    let seats = || {
+        let mut game = setup(&data, [Control::Human, Control::Idle]);
+        game.options.tech_level = 2;
+        game
+    };
 
     // The match that never stops.
     let mut reference = app(&dir, true);
@@ -380,6 +384,7 @@ fn a_saved_match_loads_and_continues_to_the_same_digests_as_one_that_never_stopp
     // The file reads back without the match, and says what it is.
     let header = container::read_header(&container::store::read_file(path).unwrap()).unwrap();
     assert_eq!((header.tick, header.description.as_str()), (N, "round trip"));
+    assert_eq!(header.options.tech_level, 2);
     let listed = container::store::list(&dir, None).unwrap();
     assert_eq!(listed.len(), 1);
 
@@ -403,6 +408,7 @@ fn a_saved_match_loads_and_continues_to_the_same_digests_as_one_that_never_stopp
     assert!(matches!(loaded.as_slice(), [LoadOutcome::Loaded { tick, left_out, .. }] if *tick == N && left_out.is_empty()), "{loaded:?}");
     assert_eq!(state(&app), AppState::InGame);
     assert_eq!(app.world().resource::<SimLink>().real_curr().tick, N);
+    assert_eq!(app.world().resource::<ActiveMatch>().setup.options.tech_level, 2);
     assert_eq!(app.world().resource::<ActiveMatch>().speed, MatchSpeed::Fast, "the game speed is the saved one");
     assert!(app.world().resource::<Selection>().0.is_empty(), "the selection starts empty");
     let orbit = app.world_mut().query::<&Orbit>().single(app.world()).unwrap();

@@ -790,6 +790,11 @@ and `capture.md` are still plain text for a person to read, though
 `Capture::load` refuses the folder.
 
 `--mod` defaults to the capture's recorded mod; `--install` alone keeps it.
+Skirmish captures store the selected `tech_level` in `capture.json`. Replay
+and snapshot checks resolve the tree for that level before comparing the
+content hash. Plain starts and older indexes without this field use the map's
+tree. A missing entry uses the same default as the game.
+
 Computer players are not recorded or recreated (D3: controllers run on the
 host and their orders are in the log), so a sim replayed to the capture tick
 and then stepped further has idle AI seats: it matches the player's game up to

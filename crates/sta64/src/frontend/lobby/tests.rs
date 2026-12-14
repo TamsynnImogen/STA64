@@ -516,6 +516,81 @@ fn a_guest_leaving_frees_the_seat_and_chat_reaches_everyone() {
 }
 
 #[test]
+fn ready_and_start_require_the_selected_tree_even_when_the_base_mount_matches() {
+    let dir = std::env::temp_dir().join(format!("sta64-lobby-tree-{}", std::process::id()));
+    let mounted = |name: &str, extra: &str| {
+        let root = dir.join(name);
+        for (path, text) in [
+            (
+                "Data/odf/techlvl.odf",
+                "techFile1 = \"shared.tt\"\ntechFile2 = \"local.tt\"\n",
+            ),
+            ("Data/techtree/shared.tt", "fx_cruiser.odf 1 fx_yard.odf\n"),
+            ("Data/techtree/local.tt", extra),
+        ] {
+            let file = root.join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+        let mut c = cfg(name);
+        let vfs = sta_vfs::Vfs::mount_install(&root, None).unwrap();
+        let index = sta_content::OdfIndex::build(&vfs).0;
+        c.mount = Some((vfs, Arc::new(index)));
+        c
+    };
+    let r = relay();
+    let h = mounted("host", "fx_cruiser.odf 0\n");
+    let g = mounted("guest", "fx_cruiser.odf 1 fx_station.odf\n");
+    let base = h.content.digest().digest();
+    let mut host = connect_host(&r.local_addr().to_string(), "", h, &opts()).unwrap();
+    let mut guest = join_on(&r, host.code(), "", g).unwrap();
+    pump(&mut [&mut host, &mut guest], "seated", |s| {
+        s[1].lobby.is_some()
+    });
+    let mut options = host.view().options;
+    options.tech_level = 2;
+    host.set_options(options.clone());
+    pump(&mut [&mut host, &mut guest], "different trees", |s| {
+        s[1].view().options.tech_level == 2
+    });
+    assert!(guest.ready_block().unwrap().contains("technology tree"));
+    assert!(host.launch_block().is_some());
+    options.tech_level = 1;
+    host.set_options(options);
+    pump(&mut [&mut host, &mut guest], "shared tree", |s| {
+        s[1].view().options.tech_level == 1
+    });
+    let rules = host.selected.digest().digest();
+    assert_ne!(rules, base);
+    for stale in [(2, rules), (1, base)] {
+        host.on_choice(
+            guest.me(),
+            SeatChoice {
+                race: find(&guest, 1).race,
+                team: TeamId(1),
+                ready: Some(stale),
+            },
+        );
+        assert!(host.launch_block().is_some());
+    }
+    guest.set_ready(true);
+    pump(&mut [&mut host, &mut guest], "ready", |s| {
+        s[0].launch_block().is_none()
+    });
+    host.launch().unwrap();
+    pump(&mut [&mut host, &mut guest], "started", |s| {
+        s[1].phase == Phase::Launched
+    });
+    for game in [host.take_match().unwrap(), guest.take_match().unwrap()] {
+        assert_eq!(game.start.rules, rules);
+        assert_eq!(game.setup.content.digest().digest(), rules);
+        assert_eq!(game.setup.options.tech_level, 1);
+        game.into_peer().unwrap();
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn a_guest_without_the_hosts_map_cannot_ready() {
     let r = relay();
     let mut host = host_on(&r, "", "Picard");
@@ -734,6 +809,12 @@ fn two_apps_host_join_choose_launch_and_play_in_step() {
     assert!(act_entity(&mut g, MpAct::ToggleReady).is_some(), "the joiner's Launch is Ready");
     assert!(act_entity(&mut g, MpAct::Launch).is_none());
 
+    assert!(act_entity(&mut g, MpAct::CycleTechLevel).is_none());
+    press(&mut h, MpAct::CycleTechLevel);
+    pump_apps(&mut [&mut h, &mut g], "host's tech level", |a| {
+        session_of(a[1]).view().options.tech_level == 1
+    });
+
     // The joiner picks a side and a team from its dropdowns; the host's screen follows.
     let side = drop_of(&mut g, 1, DropCol::Side);
     pick(&mut g, side, 1);
@@ -762,6 +843,7 @@ fn two_apps_host_join_choose_launch_and_play_in_step() {
     pump_apps(&mut [&mut h, &mut g], "both apps have a match", |a| a[0].world().resource::<NetLaunch>().0.is_some() && a[1].world().resource::<NetLaunch>().0.is_some());
     let (mh, mg) = (h.world_mut().resource_mut::<NetLaunch>().0.take().unwrap(), g.world_mut().resource_mut::<NetLaunch>().0.take().unwrap());
     assert_same_game(&[&mh, &mg]);
+    assert_eq!(mh.start.options.tech_level, 1);
     assert_eq!(mh.start.seats[1].race, "kli");
     assert_eq!(mh.start.seats[1].name, "Riker");
     let db = data().content.clone();
