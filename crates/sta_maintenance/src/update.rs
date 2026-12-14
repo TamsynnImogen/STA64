@@ -11,6 +11,52 @@ use std::{
 };
 use zip::ZipArchive;
 
+// Only diagnostics, preferences and managed mods are shared. Never infer
+// authority over the old unscoped version pointer from a new installation.
+pub fn installation(root: &Path) -> Result<PathBuf> {
+    let bootstrap = env::var_os("STA64_BOOTSTRAP")
+        .map(PathBuf::from)
+        .unwrap_or(env::current_exe()?);
+    let dir = scope(root, &bootstrap.canonicalize()?);
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+fn scope(root: &Path, bootstrap: &Path) -> PathBuf {
+    root.join("installations")
+        .join(digest(bootstrap.as_os_str().as_encoded_bytes()))
+}
+fn writer(root: &Path) -> Result<File> {
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(root.join("update.lock"))?;
+    file.try_lock()
+        .map_err(|_| "Another update is in progress")?;
+    Ok(file)
+}
+fn queue(root: &Path, target: &str) -> Result<()> {
+    save(
+        &root.join("next.json"),
+        json!({"id":target,"from":history(root)[0],"queued":now()}),
+    )
+}
+fn pending(root: &Path) -> Option<String> {
+    let info = read(&root.join("next.json"));
+    let id = info["id"].as_str()?;
+    let time = info["queued"].as_u64()?;
+    let history = history(root);
+    (info["from"] == history[0]
+        && id != history[0]
+        && (valid_hash(id) || id == "base" && history.iter().any(|v| v == "base"))
+        && now().checked_sub(time)? <= 7 * 86400)
+        .then(|| id.to_owned())
+}
+pub fn queued(root: &Path) -> bool {
+    pending(root).is_some()
+}
+
 const MAX: u64 = 512 * 1024 * 1024;
 pub fn agent(seconds: u64, redirect: bool) -> ureq::Agent {
     use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
@@ -119,7 +165,7 @@ pub fn space(dir: &Path, required: u64) -> Result<()> {
         .filter(|d| real.starts_with(d.mount_point()))
         .max_by_key(|d| d.mount_point().as_os_str().len())
         .ok_or("Cannot check free space")?;
-    if disk.available_space() < required + 16 * 1024 * 1024 {
+    if disk.available_space() < required.saturating_add(16 * 1024 * 1024) {
         return Err("Insufficient space for staging and backup".into());
     }
     Ok(())
@@ -187,11 +233,28 @@ fn stage(root: &Path, r: &Release, feed: &[u8], bytes: &[u8]) -> Result<()> {
     checked(bytes, r)?;
     let dir = root.join(&r.sha256);
     if dir.exists() {
-        return verify(&dir, &r.sha256, key()?);
+        return verify(&dir, &r.sha256, key()?).map(drop);
     }
-    let tmp = root.join(nonce());
+    let pair = binaries(bytes)?;
+    // Only a writer can stage. Reclaim known partial files left by a killed writer.
+    let tmp = root.join(".staging");
+    if tmp.is_symlink() {
+        return Err("Invalid staging directory".into());
+    }
+    if tmp.exists() {
+        for name in names()
+            .into_iter()
+            .chain(["package.zip".into(), "catalogue.json".into()])
+        {
+            let path = tmp.join(name);
+            if path.is_file() {
+                fs::remove_file(path)?;
+            }
+        }
+        fs::remove_dir(&tmp)?;
+    }
     fs::create_dir(&tmp)?;
-    for (name, data) in binaries(bytes)? {
+    for (name, data) in pair {
         let path = tmp.join(name);
         write_new(&path, &data)?;
         #[cfg(unix)]
@@ -205,7 +268,7 @@ fn stage(root: &Path, r: &Release, feed: &[u8], bytes: &[u8]) -> Result<()> {
     fs::rename(tmp, dir)?;
     Ok(())
 }
-fn verify(dir: &Path, id: &str, public: &str) -> Result<()> {
+fn verify(dir: &Path, id: &str, public: &str) -> Result<String> {
     if !valid_hash(id) || dir.is_symlink() {
         return Err("Invalid version directory".into());
     }
@@ -221,7 +284,7 @@ fn verify(dir: &Path, id: &str, public: &str) -> Result<()> {
             return Err("Installed binary changed".into());
         }
     }
-    Ok(())
+    Ok(entry.version)
 }
 fn notify(
     root: &Path,
@@ -296,7 +359,7 @@ fn download(root: &Path, s: &Settings, install: bool, offer: &Value) -> Result<V
     }
     verify(&root.join(&r.sha256), &r.sha256, key()?)?;
     if install {
-        save(&root.join("next.json"), &r.sha256)?;
+        queue(root, &r.sha256)?;
     }
     notify(
         root,
@@ -315,11 +378,12 @@ fn download(root: &Path, s: &Settings, install: bool, offer: &Value) -> Result<V
     )
 }
 pub fn action(root: &Path, s: &Settings, data: &Value) -> Result<Value> {
+    let _lock = writer(root)?;
     let result = match data["action"].as_str() {
         Some("check") => check(root, s),
         Some("install") => download(root, s, true, &data["offer"]),
         Some("restore") if !s.pin && history(root).len() > 1 => {
-            save(&root.join("next.json"), &history(root)[1])?;
+            queue(root, &history(root)[1])?;
             notify(
                 root,
                 "preparing",
@@ -360,6 +424,7 @@ pub fn background(root: &Path, s: &Settings) {
             && result["available"] == true
             && (s.download || s.install)
             && !s.pin
+            && let Ok(_lock) = writer(&root)
             && let Err(e) = download(&root, &s, s.install, &result["offer"])
         {
             let _ = notify(&root, "failed", "· Update failed", &e.to_string(), None);
@@ -394,21 +459,27 @@ fn select(root: &Path, id: &str, keep: u8) -> Result<()> {
     Ok(())
 }
 fn launch(root: &Path, id: &str, args: &[OsString], trial: bool) -> Result<i32> {
+    let mut expected = None;
     let path = if id == "base" {
         PathBuf::from(env::var_os("STA64_BOOTSTRAP").ok_or("Missing base")?)
     } else {
         let dir = root.join(id);
-        verify(&dir, id, key()?)?;
+        expected = Some(verify(&dir, id, key()?)?);
         dir.join(&names()[1])
     };
     let mut cmd = Command::new(path);
     cmd.arg("managed").args(args).env_remove("STA64_TRIAL");
     if trial {
-        cmd.env("STA64_TRIAL", id);
+        cmd.env("STA64_TRIAL", id)
+            .env_remove("STA64_EXPECTED_VERSION");
+        if let Some(v) = expected {
+            cmd.env("STA64_EXPECTED_VERSION", v);
+        }
     }
     Ok(cmd.status()?.code().unwrap_or(1))
 }
-pub fn boot(root: &Path, args: Vec<OsString>) -> Result<i32> {
+pub fn boot(shared: &Path, args: Vec<OsString>) -> Result<i32> {
+    let root = &installation(shared)?;
     let id = history(root).remove(0);
     if id != "base" {
         let dir = root.join(&id);
@@ -428,32 +499,46 @@ pub fn boot(root: &Path, args: Vec<OsString>) -> Result<i32> {
             "Active package failed verification. Using bundled engine.",
             None,
         )?;
-        select(root, "base", Settings::load(root).keep)?;
+        if let Ok(_lock) = writer(root)
+            && history(root)[0] == id
+        {
+            select(root, "base", Settings::load(shared).keep)?;
+        }
     }
-    crate::session::supervise(root, args)
+    crate::session::supervise(shared, args)
 }
 // A trial never publishes its pointer before the client has rendered frames.
 // If power is lost earlier the bootstrap still selects the old pair.
-pub fn confirm(root: &Path, id: &str) -> Result<()> {
+pub fn confirm(root: &Path, id: &str, keep: u8) -> Result<()> {
+    let _lock = writer(root)?;
     if id != "base" && !valid_hash(id) {
         return Err("Invalid trial".into());
     }
-    select(root, id, Settings::load(root).keep)?;
+    select(root, id, keep)?;
     notify(root, "installed", "· Installed", "Startup confirmed", None)?;
     Ok(())
 }
 pub fn after_exit(root: &Path, args: &[OsString]) -> Result<i32> {
     let next = root.join("next.json");
-    let Some(id) = read(&next).as_str().map(str::to_owned) else {
+    if !next.is_file() {
+        return Ok(0);
+    }
+    let Ok(guard) = writer(root) else {
         return Ok(0);
     };
-    if Settings::load(root).pin {
-        return Ok(0);
-    }
+    let candidate = pending(root);
     fs::remove_file(next)?;
-    if history(root)[0] == id {
+    let Some(id) = candidate else {
+        notify(
+            root,
+            "failed",
+            "· Update expired",
+            "Stale update discarded. Check again.",
+            None,
+        )?;
         return Ok(0);
-    }
+    };
+    drop(guard);
     let trial = launch(root, &id, args, true);
     if history(root)[0] == id {
         return trial;
@@ -513,7 +598,40 @@ mod tests {
         assert_eq!(decode(feed, key).unwrap()[0].version, "1.2.0-alpha.2");
     }
     #[test]
+    fn independent_bootstraps_locks_and_stale_requests() {
+        let f = Fixture::new();
+        let a = scope(&f.0, Path::new("stable"));
+        let b = scope(&f.0, Path::new("alpha"));
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        let _guard = writer(&a).unwrap();
+        assert!(writer(&a).is_err());
+        assert!(writer(&b).is_ok());
+        let target = digest(b"pair");
+        queue(&a, &target).unwrap();
+        assert!(queued(&a) && !queued(&b));
+        save(
+            &a.join("next.json"),
+            json!({"id":target,"from":"base","queued":now()-8*86400}),
+        )
+        .unwrap();
+        assert!(!queued(&a));
+        queue(&a, &target).unwrap();
+        select(&a, &digest(b"other"), 1).unwrap();
+        assert!(!queued(&a));
+        assert_eq!(history(&b), vec!["base"]);
+        assert!(space(&a, u64::MAX).is_err());
+    }
+    #[test]
     fn channels_and_targets() {
+        for (tag, first) in [("", 0), ("-beta.1", 1), ("-alpha.2", 2), ("-nightly.3", 3)] {
+            for (i, c) in ["stable", "beta", "alpha", "nightly"].iter().enumerate() {
+                assert_eq!(
+                    admits(c, &Version::parse(&format!("1.0.0{tag}")).unwrap()),
+                    i >= first
+                );
+            }
+        }
         let entries = [
             "1.0.0",
             "1.1.0-beta.2",
@@ -552,11 +670,13 @@ mod tests {
         assert!(decode(b"{}", &public).is_err());
         let bytes = package(&names()[0]);
         assert!(stage(root, &r, &feed, &bytes[1..]).is_err());
+        fs::create_dir(root.join(".staging")).unwrap();
+        fs::write(root.join(".staging/package.zip"), "interrupted").unwrap();
         stage(root, &r, &feed, &bytes).unwrap();
         let dir = root.join(&r.sha256);
         verify(&dir, &r.sha256, &public).unwrap();
         assert_eq!(history(root), vec!["base"]);
-        confirm(root, &r.sha256).unwrap();
+        confirm(root, &r.sha256, 1).unwrap();
         assert_eq!(history(root)[1], "base");
         fs::write(dir.join(&names()[0]), "corrupt").unwrap();
         assert!(verify(&dir, &r.sha256, &public).is_err());

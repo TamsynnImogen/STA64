@@ -50,18 +50,34 @@ def check(binary):
                 else:
                     raise AssertionError("missing capability accepted")
                 assert api("init")["exit"] == "normal"
+                text = {"title":"Recovery", "description":"Keep this", "github":True, "contact":"omit"}
+                api("leave", text)
+                assert api("init")["draft"] == {"title":"Recovery","description":"Keep this"}
+                api("discard")
+                assert api("init")["draft"] is None
                 assert "error" in api("approve")
                 view = api("preview",{"category":"General feedback","title":"Offline","logs":True,"zip":True})
                 assert "secret" not in str(view) and "synthetic/data" not in str(view)
                 path = Path(api("approve")["path"])
                 assert path.parent == data / "logs"
                 assert api("approve")["path"] == str(path)
+                assert api("init")["draft"] is None
                 with zipfile.ZipFile(path) as z:
                     assert {k:z.read(k).decode() for k in z.namelist()} == view["local"]
                 api("quiet")
                 assert api("init")["settings"]["mode"] == "unexpected"
                 api("close")
                 assert client.wait(5) == 0
+                # No browser and no network needed for preview or export.
+                env["PATH"] = ""
+                cli = [helper,"export",session.name,"--logs"]
+                preview = subprocess.check_output(cli, env=env, text=True)
+                assert "Warning from [private]" in preview and "synthetic/data" not in preview
+                assert len(list((data/"logs").glob("*.zip"))) == 1
+                saved = Path(subprocess.check_output(cli + ["--save"], env=env, text=True).strip())
+                assert saved != path and saved.is_file()
+                failure = subprocess.run([helper,"report"], env=env, text=True, capture_output=True, timeout=5)
+                assert failure.returncode and "sessions and export" in failure.stderr
             finally:
                 if client.poll() is None:
                     client.terminate()

@@ -1,4 +1,5 @@
 //! Desktop supervisor. Nothing in this process initializes a renderer.
+mod draft;
 mod mods;
 mod report;
 mod session;
@@ -80,6 +81,7 @@ struct Settings {
     zip: bool,
     offer: bool,
     retain: u8,
+    draft_days: u8,
     check: bool,
     download: bool,
     install: bool,
@@ -103,6 +105,7 @@ impl Default for Settings {
             zip: channel() == "alpha",
             offer: true,
             retain: 5,
+            draft_days: 7,
             check: true,
             download: false,
             install: false,
@@ -143,6 +146,7 @@ impl Settings {
     fn store(&self, root: &Path) -> Result<()> {
         if !["stable", "beta", "alpha", "nightly"].contains(&self.channel.as_str())
             || self.retain > 30
+            || self.draft_days > 30
             || !(1..=5).contains(&self.keep)
             || !(1..=5).contains(&self.mod_keep)
         {
@@ -167,13 +171,56 @@ fn automated() -> bool {
             && env::var_os("WAYLAND_DISPLAY").is_none()
 }
 
+fn local_root() -> Option<PathBuf> {
+    let get = |key: &str| {
+        env::var_os(key)
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+    };
+    get("STA64_DATA_DIR")
+        .or_else(|| {
+            get("XDG_DATA_HOME")
+                .or_else(|| {
+                    if cfg!(windows) {
+                        get("LOCALAPPDATA")
+                    } else {
+                        None
+                    }
+                })
+                .or_else(|| {
+                    get("HOME").or_else(|| get("USERPROFILE")).map(|p| {
+                        p.join(if cfg!(windows) {
+                            "AppData/Local"
+                        } else {
+                            ".local/share"
+                        })
+                    })
+                })
+                .map(|p| p.join("sta64"))
+        })
+        .map(|p| p.join("maintenance"))
+}
 fn run() -> Result<i32> {
     let mut args = env::args_os().skip(1);
     let action = args
         .next()
         .ok_or("Launch sta64 or select Report a Bug in the game")?;
-    let root =
-        PathBuf::from(env::var_os("STA64_MAINTENANCE").ok_or("Missing STA64 data directory")?);
+    if action == "--version" {
+        println!("{}", version());
+        return Ok(0);
+    }
+    let root = env::var_os("STA64_MAINTENANCE")
+        .map(PathBuf::from)
+        .or_else(local_root)
+        .ok_or("Missing STA64 data directory")?;
+    if let Some(command @ ("sessions" | "resume" | "export")) = action.to_str() {
+        draft::cli(
+            command,
+            &root,
+            args.map(|v| v.to_string_lossy().into_owned()).collect(),
+        )?;
+        return Ok(0);
+    }
     fs::create_dir_all(&root)?;
     if action == "run" {
         return update::boot(&root, args.collect());

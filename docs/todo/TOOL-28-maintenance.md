@@ -10,4 +10,4 @@
 
 - [ ] Provision the private HTTPS feed, verify the signing and revocation procedure and test actual release binaries. Keep installation opt-in.
 - [ ] Review relay abuse handling, privacy and retention before provisioning the GitHub App and enabling submissions. Exercise retries in a test repository.
-- [ ] Verify updated archives in saved and multiplayer games before broadening supported dependency changes. Check startup and update behaviour for multiple concurrent installations.
+- [ ] Repeat the synthetic save and peer refusal checks with a reviewed publisher archive and two live peers. Exercise simultaneous upgrades on Windows. Keep the managed library and dependency restrictions until reviewed.

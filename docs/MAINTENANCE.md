@@ -8,8 +8,37 @@ The main menu and pause menu offer **Report a Bug**. Options opens
 **Maintenance settings**. Open the version indicator for release details or
 **Mod updates** in the mod manager. The helper opens the default browser.
 The local form needs loopback access and JavaScript but no internet connection.
-On Linux install xdg-utils and the system OpenSSL runtime. Closing the tab
-discards unsaved text. Do not refresh the page.
+On Linux install xdg-utils and the system OpenSSL runtime. Refreshing the tab
+reconnects to the same helper within a five-second grace period. While editing,
+the helper saves an unencrypted local text draft after a short pause, again on
+preview and on ordinary tab close. A sudden interruption can lose the last
+keystrokes. Contact, attachments, diagnostic choices and consent are excluded.
+Avoid typing secrets. The draft is private to the user account in the session's
+draft.json. Discard clears it. A successful approved action clears it too.
+After a failed submission, retry or explicitly save locally. Reopening a draft
+always requires fresh preview and approval. Retention defaults to seven days
+since the last edit, checked on subsequent use. Set it to zero to disable and
+clear saved drafts, or choose up to 30 days. A recovered normal exit still
+respects the exit prompt preference.
+
+### Without a browser
+
+From the package directory run the following commands, replacing SESSION with
+the full session name from the first command. Use .\sta64-maintenance.exe on
+Windows. The helper uses the same user data location as the game.
+
+~~~sh
+./sta64-maintenance sessions
+./sta64-maintenance resume SESSION
+./sta64-maintenance export SESSION --logs --profile
+./sta64-maintenance export SESSION --logs --profile --save
+~~~
+
+Resume reopens the local form. Export prints a diagnostic preview unless
+--save is present, then prints the new ZIP path. Export excludes draft text,
+never submits anything and works offline. The optional --extended selects the
+longer log instead of --logs. Add --crash for exit details and crash output.
+A live session may change between preview and export.
 
 Alpha, beta and development builds ask for feedback on exit. Stable defaults to
 unexpected exits only. Choose Manual only to disable prompts. Build default
@@ -25,7 +54,8 @@ offers a local save and retains the description.
 A ZIP contains report.md and report.json, build and session timing in session.json,
 and only selected, available details. These can include system.json, mods.json,
 engine_config.json, logs/sta64.log, crash/crash_info.txt and one selected PNG
-(up to 4 MiB). The log tail is bounded to 64 KiB. The public issue preview uses
+(up to 4 MiB). The standard log tail is 64 KiB. Select logs and extend to 256 KiB
+when a failure follows a noisy loading sequence. The helper marks truncation. The public issue preview uses
 shorter text excerpts. No ZIP or image upload is implemented. **Read the preview**.
 Filtering of paths, account names, network addresses and credential-like lines
 is best effort. Contact is deliberately shared as entered. Screenshots can
@@ -104,16 +134,23 @@ Keep saves and multiplayer peers on the same versions until tested.
    The pair is staged in a fresh directory under user data, verified against the
    signed SHA-256 and exact inventory. No archive-supplied paths are extracted.
    The bootstrap rechecks the signed pair at launch. User content stays in the
-   original installation. A trial gets 120 seconds to reach three client update
-   frames. Only then is versions.json replaced. A failed trial relaunches the
+   original installation. A trial gets 120 seconds to identify the GPU and run
+   three client updates. Front-end launches must also have loaded screen data,
+   settings and the main menu. The engine reports its version and commit to
+   its helper. They must agree and a staged version must match the signed feed.
+   Only then is versions.json replaced. A failed trial relaunches the
    prior pair. This does not prove that a match can finish.
 4. Restore previous version queues the previous pointer. If an interrupted
    operation prevents startup, close every instance, move next.json and
-   versions.json aside under maintenance/ and run the original installed pair.
-   Orphan staging files may be removed manually after verifying no process is
-   active. Never remove saves, mod data or logs. Multiple installations sharing
-   one data directory also share pointers. Use separate STA64_DATA_DIR values
-   for independent channels.
+   versions.json aside in the affected maintenance/installations/<hash> folder
+   and launch the original installed pair. The hash is SHA-256 of the canonical
+   bootstrap helper path encoded by Rust. Moving the pair starts a new history.
+   Older shared pointers remain unused. Settings and the managed library remain
+   shared. Use separate STA64_DATA_DIR values for independent preferences.
+   One writer stages at a time. A retry reclaims known partial staging files.
+   Queued installs expire after seven days or a change to the active version.
+   A trial interrupted before confirmation leaves the previous pair selected.
+   Never remove saves, mod data or logs.
 
 The bootstrap key is pinned at build time. A downloaded key cannot authorize a
 release. Rotate or revoke by distributing a fresh bootstrap through an

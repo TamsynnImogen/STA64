@@ -1,7 +1,16 @@
 "use strict";
-const key = location.hash.slice(1);
-history.replaceState(null, "", "/");
-window.addEventListener("pagehide", () => fetch("/close", {method:"POST",keepalive:true,headers:{"X-Session":key},body:"{}"}).catch(()=>{}));
+const key = location.hash.slice(1) || history.state?.session;
+history.replaceState({session:key}, "", "/");
+let timer, dirty=false, closed=false;
+function draft() {
+  return Object.fromEntries(["category","title","description","steps","expected","actual","frequency"]
+    .map(k => [k, form.elements.namedItem(k).value]));
+}
+window.addEventListener("pagehide", () => {
+  clearTimeout(timer);
+  if (!closed) fetch("/leave", {method:"POST",keepalive:true,headers:{"X-Session":key},
+    body:JSON.stringify(dirty ? draft() : null)}).catch(()=>{});
+});
 const el = id => document.getElementById(id);
 const form = el("form"), prefs = el("prefs");
 function message(text) { el("status").textContent = text; }
@@ -78,7 +87,7 @@ async function start() {
   };
   for (const c of init.categories) form.elements.category.add(new Option(c,c));
   if (["native crash","Rust panic","graphics initialization failure"].includes(init.exit)) form.elements.category.value = "Crash";
-  checks("diagnostics", {logs:"Recent engine logs",hardware:"Hardware and GPU driver",os:"Operating system",config:"Engine configuration",mods:"Mods and dependencies",profile:"Compatibility profile and match",crash:"Crash details and backtrace",performance:"Performance statistics",picture:"Selected PNG screenshot (ZIP only)"},settings);
+  checks("diagnostics", {logs:"Recent engine logs (64 KiB)",extended:"Extend selected logs to 256 KiB",hardware:"Hardware and GPU driver",os:"Operating system",config:"Engine configuration",mods:"Mods and dependencies",profile:"Compatibility profile and match",crash:"Crash details and backtrace",performance:"Performance statistics",picture:"Selected PNG screenshot (ZIP only)"},settings);
   checks("outputs",{zip:"Create local diagnostic ZIP archive",github:"Submit report to GitHub"},settings);
   form.elements.github.disabled = !init.online || !settings.offer;
   if (!init.online) el("warning").prepend("Submission service not configured. ");
@@ -91,14 +100,37 @@ async function start() {
     const data = values(prefs,settings);
     data.mode ||= null;
     await api("settings",data);
+    retention(data.draft_days);
     message("Settings saved. Reopen Maintenance for new defaults.");
     window.scrollTo(0,0);
   };
   document.querySelectorAll("[data-tab]").forEach(b => b.onclick = () => tab(b.dataset.tab));
-  el("close").onclick = async () => { await api("close"); document.body.textContent = "Session closed. You may close this tab."; };
+  if (init.draft) {
+    for (const [name,value] of Object.entries(init.draft)) form.elements.namedItem(name).value=value;
+    message("Recovered a local draft. Review your selections before sharing.");
+  }
+  function retention(days) {
+    el("draftInfo").textContent = days ? "Local text drafts expire after " + days + " days. Contact, screenshots and submission choices are excluded." : "Local draft recovery is off.";
+  }
+  retention(settings.draft_days);
+  el("discard").onclick = async () => {
+    clearTimeout(timer);
+    await api("discard");
+    dirty=false;
+    for(const name of Object.keys(draft())) form.elements.namedItem(name).value="";
+    form.reset();
+    el("preview").textContent="";
+    el("image").removeAttribute("src");
+    el("review").hidden=el("image").hidden=el("file").hidden=true;
+    message("Draft discarded.");
+  };
+  el("close").onclick = async () => { clearTimeout(timer); if(dirty) await api("draft",draft()); await api("close"); closed=true; document.body.textContent = "Session closed. You may close this tab."; };
   el("reports").onclick = el("folder").onclick = () => api("open");
   el("copy").onclick = async () => { await navigator.clipboard.writeText(el("path").value); el("result").textContent = "Path copied."; };
   form.oninput = () => {
+    dirty=true;
+    clearTimeout(timer);
+    timer=setTimeout(()=>api("draft",draft()),350);
     el("review").hidden = true;
     el("file").hidden = !form.elements.picture.checked;
     el("image").hidden = true;
@@ -116,7 +148,9 @@ async function start() {
       data.screenshot = reader.result.split(",")[1];
     }
     delete data.picture;
+    clearTimeout(timer);
     const view = await api("preview",data);
+    dirty=false;
     el("preview").textContent = Object.entries(view.local).map(([k,v]) => k + "\n" + v).join("\n\n") +
       (view.issue ? "\n\nPUBLIC GITHUB ISSUE\n" + JSON.stringify(view.issue,null,2) : "");
     el("review").hidden = false;
