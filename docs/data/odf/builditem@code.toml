@@ -3,7 +3,7 @@ key = "buildItem#Code"
 [manual]
 engine = "FO"
 kind = "string"
-purpose = "Module-letter code of the yard's build item with the same index: the item is available once the selected module letters, sorted, equal the code (letter order and case do not matter); file names play no part"
+purpose = "Module code of the build item with the same index. Selected type characters must match the code including digits, punctuation and repeats. Order, letter case and file names do not affect matching"
 
 [support]
 status = "yes"

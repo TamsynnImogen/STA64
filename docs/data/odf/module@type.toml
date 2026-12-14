@@ -3,7 +3,7 @@ key = "module#Type"
 [manual]
 engine = "FO"
 kind = "string"
-purpose = "Module type letter; only the first character is used"
+purpose = "First character of the module type. STA64 accepts visible ASCII including digits and punctuation and folds letters to lower case"
 
 [support]
 status = "yes"

@@ -44,8 +44,10 @@ impl BuildModules {
         let mut limits = BTreeMap::new();
         for index in 0..count {
             let key = |field: &str| format!("Module{index}{field}");
+            // The hook reads one character and lowercases it. A digit or symbol also
+            // identifies a type and contributes to the sorted build code.
             let Some(kind) = config.str(&key("Type")).and_then(|s| s.as_bytes().first()).copied()
-                .filter(u8::is_ascii_alphabetic).map(|value| value.to_ascii_lowercase()) else { continue };
+                .filter(u8::is_ascii_graphic).map(|value| value.to_ascii_lowercase()) else { continue };
             let text = |field| config.str(&key(field)).map(str::trim).filter(|s| !s.is_empty());
             slots.push(ModuleSlot {
                 group: config.i64(&key("Group")).and_then(|n| i32::try_from(n).ok()).unwrap_or(0),
@@ -69,7 +71,7 @@ impl BuildModules {
         }
         let products: Vec<_> = (0..58).filter_map(|index| {
             let mut types = config.str(&format!("buildItem{index}code"))?.trim().to_ascii_lowercase().into_bytes();
-            if !types.iter().all(u8::is_ascii_alphabetic) || types.len() > count as usize { return None; }
+            if !types.iter().all(u8::is_ascii_graphic) || types.len() > count as usize { return None; }
             types.sort_unstable();
             let name = stem(yard.str(&format!("buildItem{index}"))?);
             let def = builds.iter().find(|def| def.odf == name)?.clone();
@@ -228,6 +230,60 @@ mod tests {
         assert_eq!(modules.product(0b10000, open), None);
         assert!(!modules.permits_product(ContentKey(3), open));
         assert!(modules.permits_product(ContentKey(1), open) && modules.permits_product(ContentKey(2), open));
+    }
+
+    #[test]
+    fn hook_yards_match_nonletter_types_and_enforce_their_limits() {
+        use crate::{Overrides, Profile};
+        let definitions = [
+            (
+                "workshop",
+                "classLabel = \"buildyard\"\nmaxHealth = 100\nmoduleConf = \"panel\"\nbuildItem0 = \"pair\"\nbuildItem1 = \"twins\"",
+            ),
+            (
+                "panel",
+                r#"numberOfModules = 3
+Module0Type = "7wide"
+Module0Group = 0
+Module1Type = "+"
+Module1Group = 1
+Module2Type = "7"
+Module2Group = 2
+7typeAllowed = 1
+buildItem0code = "+7"
+buildItem1code = "77""#,
+            ),
+            ("pair", "classLabel = \"craft\"\nmaxHealth = 50"),
+            ("twins", "classLabel = \"craft\"\nmaxHealth = 60"),
+        ];
+        let names: Vec<_> = definitions
+            .iter()
+            .map(|(name, _)| name.to_string())
+            .collect();
+        for profile in Profile::ALL {
+            let (db, _) =
+                crate::odf::load_with(profile, &Overrides::default(), &names, &mut |key, _| {
+                    definitions
+                        .iter()
+                        .find(|(name, _)| *name == key.trim_end_matches(".odf"))
+                        .map(|(_, text)| (*text).to_owned())
+                })
+                .unwrap();
+            let yard = db.unit(db.key("workshop").unwrap()).unwrap();
+            let modules = db.build_modules(yard);
+            if !matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4) {
+                assert!(modules.is_none(), "{profile:?}");
+                continue;
+            }
+            let modules = modules.expect("a numeric type and a punctuation type");
+            let open = |_: &ModuleSlot| true;
+            let pair = db.key("pair").unwrap();
+            assert_eq!(modules.product(0b011, open), Some(pair));
+            assert_eq!(modules.select(0b001, 2, open), None);
+            assert!(modules.permits_product(pair, open));
+            assert!(!modules.permits_product(pair, |s| s.kind != b'+'));
+            assert!(!modules.permits_product(db.key("twins").unwrap(), open));
+        }
     }
 
     /// Every Fleet Operations hook build has the BuildYard class, reads its `moduleConf` and disposes of
