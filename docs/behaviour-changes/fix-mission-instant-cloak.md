@@ -1,4 +1,4 @@
-# PR #NN: Mission scripts: instant cloak, explode and canCloak; unsupported entity methods are reported
+# PR #1943: Mission scripts: instant cloak, explode and canCloak; unsupported entity methods are reported
 
 Evidence grade: read from the executables and the Roots MMM loader, static; not measured in a running game.
 
