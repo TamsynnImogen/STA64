@@ -48,6 +48,7 @@ pub const AFTER_FORMAT_59: &[u8] = &[
     0, 0,       // 122: Fleet Operations cloak requests and recloak timers
     0, 0,       // 123: hit locations of shots and beams in flight
     0,          // 125: aim nodes of shots in flight
+    0,          // 126: smooth control pitch and bank
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

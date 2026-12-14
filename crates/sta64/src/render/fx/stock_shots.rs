@@ -693,7 +693,7 @@ impl StockShots<'_, '_> {
         let u = link.curr().unit(id)?;
         let centre = point(link, id, alpha)? + shifted(offsets, id);
         let heading = Vec3::new(u.heading.0.to_f32(), 0.0, -u.heading.1.to_f32()).normalize_or(Vec3::NEG_Z);
-        let a1_rotation = a1_model_rotation(link, id, alpha);
+        let a1_rotation = model_rotation(link, id, alpha);
         let (radius, shield_hull) = self.ents.as_ref().and_then(|m| m.0.get(&id)).and_then(|e| self.geometry.get(*e).ok()).unwrap_or_default();
         let radius = radius.map_or(super::impacts::DEFAULT_RADIUS, |r| r.0);
         let planet = self.content.as_ref().and_then(|c| c.0.unit(u.def)).is_some_and(|d| matches!(d.class.0.as_str(), "planet" | "planet_obj"));
@@ -855,15 +855,15 @@ impl StockShots<'_, '_> {
     }
 }
 
-fn a1_model_rotation(link: &SimLink, id: EntityId, alpha: f32) -> Option<Quat> {
-    use crate::render::units::{a1_flight_rotation, interpolated_a1_attitude};
-    let attitude = interpolated_a1_attitude(link, id, alpha)?;
+fn model_rotation(link: &SimLink, id: EntityId, alpha: f32) -> Option<Quat> {
+    use crate::render::units::{flight_rotation, interpolated_attitude};
+    let attitude = interpolated_attitude(link, id, alpha)?;
     let (_, heading) = link.interpolate(id, alpha)?;
-    Some(a1_flight_rotation(heading, attitude))
+    Some(flight_rotation(heading, attitude))
 }
 
 fn beam_offset(local: sta_core::Vec3, link: &SimLink, id: EntityId, alpha: f32) -> Vec3 {
-    if let Some(rotation) = a1_model_rotation(link, id, alpha) {
+    if let Some(rotation) = model_rotation(link, id, alpha) {
         return rotation * to_bevy(local.to_f32());
     }
     beam_offset_at_tick(local, link.curr(), id)
@@ -871,9 +871,9 @@ fn beam_offset(local: sta_core::Vec3, link: &SimLink, id: EntityId, alpha: f32) 
 
 fn beam_offset_at_tick(local: sta_core::Vec3, view: &sta_sim::WorldView, id: EntityId) -> Vec3 {
     let Some(u) = view.unit(id) else { return Vec3::ZERO };
-    if let Some(attitude) = view.appearance.a1_attitude(id) {
+    if let Some(attitude) = view.appearance.attitude(id) {
         let heading = [u.heading.0.to_f32(), u.heading.1.to_f32()];
-        return crate::render::units::a1_flight_rotation(heading, attitude.map(|a| a.to_f32())) * to_bevy(local.to_f32());
+        return crate::render::units::flight_rotation(heading, attitude.map(|a| a.to_f32())) * to_bevy(local.to_f32());
     }
     to_bevy(sta_sim::group::rotate_offset(local, u.heading).to_f32())
 }

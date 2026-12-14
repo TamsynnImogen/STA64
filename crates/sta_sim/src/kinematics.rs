@@ -72,10 +72,10 @@
 //!
 //! The game runs this at 10 Hz and re-aims the damped heading once a tick;
 //! we re-aim every one of our ticks, so the damped tail of a turn settles a
-//! little faster than the game's. Heights move as in the native model (the
-//! game pitches; we have no pitch, so `pitchOmegaFractionAtRest` and
-//! `pitchAlphaFractionAtRest`, which scale the pitch limits above impulse
-//! speed only, are not read).
+//! little faster than the game's. Heights follow the pitch servo and the
+//! craft banks into its turns ([`attitude`]); a craft whose physics file has
+//! no pitch servo moves its height along STA64's straight line to the goal.
+//! Warp legs keep that straight line too (interim).
 //!
 //! **Borg** (Armada II's "borg" control, [`borg`]). Not a profile model: under
 //! [`Model::Smooth`], a unit whose physics file names the Borg control flies
@@ -92,6 +92,7 @@ use crate::{Sim, Unit};
 
 mod placement;
 pub mod a1;
+pub(crate) mod attitude;
 pub(crate) mod borg;
 
 /// The movement model a profile flies by.
@@ -439,6 +440,8 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
         }
         u.speed = approach(u.speed, warp, warp * warp_rate() * dt);
         u.omega = Fixed::ZERO;
+        // Straight on: no yaw change, so no bank.
+        attitude::bank(u, Fixed::ZERO);
         let flat = u.target.map(|t| flat_distance(u.pos, t));
         if borg {
             // A Borg craft warps along its velocity, toward its goal, whatever its facing.
@@ -462,6 +465,7 @@ pub(crate) fn step_planned(model: Model, u: &mut Unit, leg: Leg, plan: Plan) {
         // Dropping out of warp: straight on, down to the cap.
         u.speed = approach(u.speed, cap, warp.max(u.speed) * warp_rate() * dt);
         u.omega = Fixed::ZERO;
+        attitude::bank(u, Fixed::ZERO);
         let dir = borg::travel_dir(u);
         if borg::params(u).is_some() {
             u.pos.x = u.pos.x + dir.0 * u.speed * dt;
@@ -555,6 +559,7 @@ pub(crate) fn coast(u: &mut Unit) {
     u.pos.z = u.pos.z + dir.1 * u.speed / hz;
     u.speed = u.speed - u.speed * DRIFT_DECAY / hz;
     borg::carry(u, dir);
+    attitude::bank(u, Fixed::ZERO);
     // The engine's drift makes the current facing the one wanted (read from the executable,
     // static).
     borg::hold_facing(u);
@@ -1076,6 +1081,8 @@ mod smooth {
         pub(super) alpha: Fixed,
         /// The turn rate limit at impulse speed (sets the turning circle).
         pub(super) omega_full: Fixed,
+        /// The pitch rate limit and acceleration ([`attitude`]), zero without a pitch servo.
+        pub(super) pitch: (Fixed, Fixed),
     }
 
     /// The limits at the unit's speed, or at `turn_speed` for the turn ([`Leg::turn_speed`]); `impulse`
@@ -1097,12 +1104,19 @@ mod smooth {
         let omega_full = turn_scale() * k * st.turn_omega;
         let scale = |f: Fixed| f + (Fixed::ONE - f) * s;
         let accel = accel_scale() * k * st.forward_accel;
+        // The pitch limits scale as the turn limits do, with the pitch keys (read from the
+        // executable, static).
+        let pitch = attitude::params(u).and_then(|a| a.pitch).map_or((Fixed::ZERO, Fixed::ZERO), |p| {
+            let full = turn_scale() * k * p.omega;
+            (full * scale(p.omega_at_rest), p.alpha * full * scale(p.alpha_at_rest))
+        });
         Limits {
             accel,
             brake: st.backward_accel.map_or(accel, |f| accel * f),
             omega: omega_full * scale(st.turn_at_rest),
             alpha: st.turn_alpha * omega_full * scale(st.turn_alpha_at_rest),
             omega_full,
+            pitch,
         }
     }
 
@@ -1121,15 +1135,24 @@ mod smooth {
         }
     }
 
-    /// Turn by `dyaw`, then move `ds` along the heading the tick started
-    /// with (as the game does).
-    fn apply(u: &mut Unit, dyaw: Fixed, ds: Fixed) {
+    /// Turn by `dyaw`, then move `ds` along the nose the tick started with (as the game does):
+    /// pitched by `pitch` for a craft with a pitch servo, level otherwise. Sets the bank.
+    fn apply(u: &mut Unit, dyaw: Fixed, ds: Fixed, pitch: Fixed) {
         let h = u.heading;
-        u.pos.x = u.pos.x + h.0 * ds;
-        u.pos.z = u.pos.z + h.1 * ds;
+        let (level, climb) = if attitude::pitches(u) { attitude::cos_sin(pitch) } else { (Fixed::ONE, Fixed::ZERO) };
+        let flat = ds * level;
+        u.pos.x = u.pos.x + h.0 * flat;
+        u.pos.z = u.pos.z + h.1 * flat;
+        u.pos.y = u.pos.y + ds * climb;
         if dyaw != Fixed::ZERO {
             u.heading = rotate_by(h, dyaw);
         }
+        attitude::bank(u, dyaw);
+    }
+
+    /// The pitch `u` starts the tick with.
+    fn pitch_of(u: &Unit) -> Fixed {
+        u.attitude.map_or(Fixed::ZERO, |a| a.pitch)
     }
 
     /// Brake to rest while turning by `err` radians (to face a target).
@@ -1139,7 +1162,9 @@ mod smooth {
         let (dyaw, w) = pc(err, u.omega, lim.alpha, lim.omega, dt);
         u.speed = v.max(Fixed::ZERO);
         u.omega = w;
-        apply(u, dyaw, ds);
+        let pitch = pitch_of(u);
+        attitude::servo(u, None, lim.pitch.0, lim.pitch.1);
+        apply(u, dyaw, ds, pitch);
     }
 
     /// No target: brake to rest and stop turning, at the turn acceleration.
@@ -1148,7 +1173,9 @@ mod smooth {
         let (dyaw, w) = vc(u.omega, Fixed::ZERO, lim.alpha, dt);
         u.speed = v.max(Fixed::ZERO);
         u.omega = w;
-        apply(u, dyaw, ds);
+        let pitch = pitch_of(u);
+        attitude::servo(u, None, lim.pitch.0, lim.pitch.1);
+        apply(u, dyaw, ds, pitch);
     }
 
     pub(super) fn step(u: &mut Unit, leg: Leg) {
@@ -1183,6 +1210,19 @@ mod smooth {
         let (fx, _, fz, _) = to(final_point);
         let to_final = (fx * fx + fz * fz).sqrt();
         if last_leg && to_final < near && u.speed < arrive_share() * st.combat_speed {
+            if attitude::pitches(u) && u.pos.y != final_point.y {
+                // INTERIM (STA64): a pitched craft arriving off its point's height (a steep
+                // approach) brakes where it is and settles straight onto the height at up to its
+                // cruise speed, then arrives; the original decides arrival on the plane and its
+                // handling of a remaining height is not traced. Without a pitch servo the straight
+                // line has already landed it on the height.
+                halt(u, &lim, dt);
+                climb(u, final_point, dt);
+                if u.pos.y == final_point.y {
+                    u.target = None;
+                }
+                return;
+            }
             u.target = None;
             halt(u, &lim, dt);
             return;
@@ -1262,8 +1302,16 @@ mod smooth {
 
         u.speed = v.max(Fixed::ZERO);
         u.omega = w;
-        climb_line(u, aim, ds, flat, dt);
-        apply(u, dyaw, ds);
+        let pitch = pitch_of(u);
+        if attitude::pitches(u) {
+            // The nose turns up or down toward the chase point, which lies on the line to the
+            // aim: its elevation is the aim's. INTERIM: the servo keeps aiming inside the
+            // too-close band too, where the yaw stops (not traced in the original).
+            attitude::servo(u, Some(atan2(aim.y - u.pos.y, flat)), lim.pitch.0, lim.pitch.1);
+        } else {
+            climb_line(u, aim, ds, flat, dt);
+        }
+        apply(u, dyaw, ds, pitch);
     }
 }
 
@@ -1271,6 +1319,8 @@ mod smooth {
 mod tests;
 #[cfg(test)]
 mod drift_tests;
+#[cfg(test)]
+mod attitude_tests;
 #[cfg(test)]
 mod warp_shape_tests;
 #[cfg(test)]

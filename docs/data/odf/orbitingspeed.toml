@@ -3,8 +3,9 @@ key = "orbitingSpeed"
 [manual]
 engine = "A2"
 kind = "float"
-purpose = "Visual orbit speed of asteroids around the centre"
+purpose = "Asteroid field: strength of the forces between the rocks"
 
 [support]
 status = "no"
-note = "Until #1725 STA64 turned the whole asteroid field at this value read as degrees per second. The original takes it as the strength of the forces between the rocks (and their starting speed), not as a field spin; that force model is not implemented yet, so the key moves nothing for now (interim)."
+note = "Until #1725 STA64 turned the whole asteroid field at this value read as degrees per second. The original takes it as the strength of the forces between the rocks (and their starting speed), not as a field spin; that force model is not implemented yet, so the key moves nothing for now (interim, #2004)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

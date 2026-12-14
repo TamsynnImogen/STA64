@@ -31,9 +31,10 @@ pub struct AppearanceView {
     /// Computer overrides whose takeover runs, for their visual, in target order.
     #[serde(default)]
     pub overrides: Vec<OverrideRow>,
-    /// Director’s Cut pitch and bank in radians, in entity order.
+    /// Pitch (nose up) and bank (right wing up) in radians, in entity order: Director’s Cut
+    /// craft and Armada II smooth-control craft that are not level.
     #[serde(default)]
-    pub a1_attitudes: Vec<(EntityId, [Fixed; 2])>,
+    pub attitudes: Vec<(EntityId, [Fixed; 2])>,
 }
 
 /// A computer override that has hit: the firer, the target, the weapon and the tick of the hit.
@@ -72,8 +73,8 @@ impl AppearanceView {
         self.model_scales.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.model_scales[i].1)
     }
 
-    pub fn a1_attitude(&self, id: EntityId) -> Option<[Fixed; 2]> {
-        self.a1_attitudes.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.a1_attitudes[i].1)
+    pub fn attitude(&self, id: EntityId) -> Option<[Fixed; 2]> {
+        self.attitudes.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.attitudes[i].1)
     }
 }
 
@@ -115,8 +116,9 @@ impl Sim {
             projections: self.specials.a2.federation.projections(),
             model_scales: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.field_model_scales(db, &self.units, self.clock)),
             overrides: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.override_visuals(db)),
-            a1_attitudes: self.units.iter().filter_map(|unit| unit.a1_flight
-                .map(|flight| (unit.id, [flight.pitch, flight.bank]))).collect(),
+            attitudes: self.units.iter().filter_map(|unit| unit.a1_flight
+                .map(|flight| (unit.id, [flight.pitch, flight.bank]))
+                .or_else(|| unit.attitude.map(|a| (unit.id, [a.pitch, a.roll])))).collect(),
         }
     }
 }

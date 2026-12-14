@@ -7,5 +7,6 @@ purpose = "Physics ODF used when the TrekPhysics setup option is on"
 
 [support]
 status = "no"
+note = "Chosen over physicsFile when the game setup's TrekPhysics option is on (an empty value falls back to physicsFile); a simulation choice. Armada I has no reader. STA64 has no TrekPhysics option yet and reads physicsFile only (#2004)."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

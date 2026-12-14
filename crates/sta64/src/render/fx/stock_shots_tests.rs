@@ -210,7 +210,7 @@ fn body(centre: Vec3) -> Body {
 
 #[test]
 fn an_armada_one_beam_intersects_the_pitched_shield_surface() {
-    let rotation = crate::render::units::a1_flight_rotation([0.0, 1.0], [0.6, 0.4]);
+    let rotation = crate::render::units::flight_rotation([0.0, 1.0], [0.6, 0.4]);
     let forward = rotation * Vec3::NEG_Z;
     assert!(forward.y > 0.5);
     let hull = Body { shields_up: true, a1_rotation: Some(rotation), ..body(Vec3::ZERO) };
@@ -2150,4 +2150,31 @@ muzzleFlashColor = "0 0.25 1"
             assert!(of_kind(&flares(&mut app), FlareKind::Muzzle).is_empty());
         }
     }
+}
+
+/// The flight rotation keeps the heading at a vertical pitch, matches a look-at with world up
+/// below it, and banks about the nose.
+#[test]
+fn the_flight_rotation_keeps_the_heading_at_a_vertical_pitch() {
+    use crate::render::units::flight_rotation;
+    for h in [[0.0, 1.0], [1.0, 0.0], [-0.6, -0.8]] {
+        for pitch in [0.0f32, 0.5, -1.2] {
+            let (sin, cos) = pitch.sin_cos();
+            let look = Transform::IDENTITY.looking_to(Vec3::new(h[0] * cos, sin, -h[1] * cos), Vec3::Y).rotation;
+            let q = flight_rotation(h, [pitch, 0.0]);
+            for axis in [Vec3::X, Vec3::Y, Vec3::Z] {
+                assert!((q * axis - look * axis).length() < 1e-4, "{h:?} {pitch} {axis}");
+            }
+        }
+        for pitch in [std::f32::consts::FRAC_PI_2, -std::f32::consts::FRAC_PI_2] {
+            let q = flight_rotation(h, [pitch, 0.3]);
+            assert!((q * Vec3::NEG_Z - Vec3::Y * pitch.signum()).length() < 1e-4, "{h:?}: nose straight up or down");
+            // The craft's top (up at level flight) points along the heading's back or front.
+            let top = flight_rotation(h, [pitch, 0.0]) * Vec3::Y;
+            let along = Vec3::new(h[0], 0.0, -h[1]) * -pitch.signum();
+            assert!((top - along).length() < 1e-4, "{h:?} {pitch}: heading kept, {top}");
+        }
+    }
+    let banked = flight_rotation([0.0, 1.0], [0.0, 0.4]);
+    assert!((banked * Vec3::NEG_Z - Vec3::NEG_Z).length() < 1e-5, "the bank turns about the nose");
 }

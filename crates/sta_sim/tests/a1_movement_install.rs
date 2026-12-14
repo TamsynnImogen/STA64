@@ -92,7 +92,7 @@ fn an_installed_directors_cut_craft_uses_its_own_physics_and_resumes_in_flight()
     let target = sim.spawn_def(key, PlayerId(1), Vec3::from_f32([50.0, 45.0, 100.0]), heading).unwrap();
     sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![ship], target }) }]);
     for _ in 0..15 { sim.step(&[]); }
-    let [pitch, bank] = sim.view().appearance.a1_attitude(ship).expect("stock fighting pose");
+    let [pitch, bank] = sim.view().appearance.attitude(ship).expect("stock fighting pose");
     assert!(pitch.abs() > Fixed::from_f64(0.01), "{pitch:?}");
     assert!(bank.abs() > Fixed::from_f64(0.01), "{bank:?}");
     let mut copy = Sim::from_snapshot(&sim.snapshot(), Some(content)).unwrap();

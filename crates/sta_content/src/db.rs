@@ -1444,6 +1444,14 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     if m.control != crate::FlightControl::Smooth {
         c.raw("flight_control", m.control.name());
     }
+    // The smooth control's attitude keys: only where the physics file sets one, so content
+    // without them digests as before.
+    if let Some(a) = &m.attitude {
+        let pitch = a.pitch.map_or_else(|| "-".to_owned(), |p| {
+            [p.omega, p.alpha, p.omega_at_rest, p.alpha_at_rest, p.default, p.default_speed].map(fixed_text).join(",")
+        });
+        c.raw("attitude", &format!("{{pitch={pitch};roll={}}}", fixed_text(a.roll_coupling)));
+    }
     if let Some(b) = &m.borg {
         let linear = |l: &crate::BorgLinear| [l.braccel_control_stiffness, l.front_back_inertia, l.too_slow_to_turn];
         c.list("borg", linear(&b.sets[0]).into_iter().chain(linear(&b.sets[1]))

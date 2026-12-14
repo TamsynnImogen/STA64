@@ -115,6 +115,39 @@ pub struct MoveStats {
     /// [`FlightControl::Borg`]. Like `warp_speed` the sim reads it from the
     /// definition.
     pub borg: Option<BorgFlight>,
+    /// The smooth control's pitch and roll keys, `Some` only under the Armada II engine for a
+    /// craft that does not fly the Borg control and whose physics file sets one of them. Like
+    /// `warp_speed` the sim reads it from the definition.
+    pub attitude: Option<SmoothAttitude>,
+}
+
+/// The smooth control's attitude keys, the physics file's own values (scaled by the sim).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SmoothAttitude {
+    /// The pitch servo; `None` when the file has no `pitchOmega` (STA64 then moves heights by
+    /// its own straight-line rule, interim: the original leaves the servo undefined).
+    pub pitch: Option<PitchServo>,
+    /// `rollCoupling`: the bank per unit of yaw rate, in twentieths of a radian per radian per
+    /// second (zero when absent).
+    pub roll_coupling: Fixed,
+}
+
+/// The smooth control's pitch keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PitchServo {
+    /// `pitchOmega`: the pitch rate limit per unit of half the `combatSpeed`, radians per second.
+    pub omega: Fixed,
+    /// `pitchAlpha`: the pitch acceleration as a share of the pitch rate limit per second.
+    pub alpha: Fixed,
+    /// `pitchOmegaFractionAtRest`: as `turnOmegaFractionAtRest`, for the pitch rate.
+    pub omega_at_rest: Fixed,
+    /// `pitchAlphaFractionAtRest`: as `turnAlphaFractionAtRest`, for the pitch acceleration.
+    pub alpha_at_rest: Fixed,
+    /// `pitchDefault`, degrees, nose up positive: the pitch an idle craft returns to.
+    pub default: Fixed,
+    /// `pitchDefaultSpeed`: the share (in quarters) of the pitch limits the return to
+    /// `pitchDefault` runs at; zero or less holds the last pitch.
+    pub default_speed: Fixed,
 }
 
 /// The control class an Armada II engine physics file names with `physics`:
@@ -258,6 +291,7 @@ const SMOOTH_DEFAULTS: MoveStats = MoveStats {
     brake_accel: false,
     control: FlightControl::Smooth,
     borg: None,
+    attitude: None,
 };
 
 impl Default for MoveStats {

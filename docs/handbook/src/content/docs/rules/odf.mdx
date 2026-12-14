@@ -9,6 +9,7 @@ sources:
   - docs/data/odf/
   - crates/sta_content/src/odf.rs
   - crates/sta_content/src/unit.rs
+  - crates/sta_sim/src/kinematics/attitude.rs
   - crates/sta_content/src/target_hardpoints.rs
   - crates/sta_sim/src/combat/casualty.rs
   - crates/sta_content/src/build_availability.rs
@@ -842,6 +843,32 @@ either key.
 forwardAccel = 0.4
 backwardAccel = 5
 forwardControlDistance = 60.5
+```
+
+A smooth craft pitches and banks. While it steers toward a point, its nose
+turns up or down toward the point's height and the craft flies along its
+nose, so the pitch is what changes its height. `pitchOmega` sets the pitch
+rate limit (half of `combatSpeed` times the value, in radians per second) and
+`pitchAlpha` the pitch acceleration as a share of that limit per second; above
+impulse speed `pitchOmegaFractionAtRest` and `pitchAlphaFractionAtRest` scale
+them as the turn fractions scale the turn. With nothing to steer to, a craft
+whose `pitchDefaultSpeed` is above zero returns its nose to `pitchDefault`
+(degrees, nose up positive) at a quarter of that value times the limits; at
+zero or below it keeps the pitch it has. `rollCoupling` banks the craft into
+its turns: the bank in radians is the value over 20 times the turn rate in
+radians per second, fading to none at 45 degrees of pitch. The bank moves
+nothing. Set every pitch key: a file without `pitchOmega` gets no pitch servo
+in STA64, and its craft change height on a straight line to their point
+instead (the original leaves the value undefined). Borg craft and Armada I do
+not read these keys.
+
+```ini
+// mymod_cruiser_phys.odf
+pitchOmega = 0.5
+pitchAlpha = 1
+pitchDefault = 0
+pitchDefaultSpeed = 1
+rollCoupling = 2
 ```
 
 ### Yards, build lists and recycling per game
