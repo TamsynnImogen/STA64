@@ -210,7 +210,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// `pitchOmega` changes its height by its pitch servo, flying along its pitched nose, and banks
 /// into its turns by `rollCoupling` (a bank that is simulation state): a match's outcome differs,
 /// so formats 44 to 56 are refused, not replayed into a desync.
-pub const FORMAT_VERSION: u16 = 57;
+/// Format 58 (#2004, sweep slice M2 leftovers): an Armada II family mine array (`minearray`) chases
+/// enemy craft by its `acceleration`, `accelCont` and `drag` keys, blows up on them and flies home by
+/// `returnSpeed` and `slowdownDist`; it stood still before, so a match's outcome differs and format
+/// 57 is refused, not replayed into a desync.
+pub const FORMAT_VERSION: u16 = 58;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both
@@ -1365,7 +1369,8 @@ mod tests {
         // Operations cloak change of format 40, the immediate cloak of format 41, the Roots spawn cloak
         // and fire from cloak of format 42, the station sites of format 43, the shot-time hit location of format 44,
         // the special-weapon effect keys of format 45, the ion storm growth of format 46 and the
-        // build and repair keys of format 52 and format 56, from before the pitch servo, are refused. Format 35
+        // build and repair keys of format 52, format 56, from before the pitch servo, and format 57, from
+        // before the mine arrays moved, are refused. Format 35
         // retains a dedicated reader.
         for found in (22..=34u16).chain(36..FORMAT_VERSION) {
             bytes[4] = found as u8;

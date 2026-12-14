@@ -3,9 +3,10 @@ key = "destructRadius"
 [manual]
 engine = "A2"
 kind = "float"
-purpose = "Radius of the explosion when the mine array is destroyed"
+purpose = "Mine array: radius of its explosion on the target"
 
 [support]
-status = "no"
-ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+status = "yes"
+note = "Armada II family mine array (`minearray`): the radius of its self-destruct explosion when it reaches its target; without the key the radius is 1, the class prototype's acceleration, which the engine's reader passes as the default (read from the executable, static)."
+ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
