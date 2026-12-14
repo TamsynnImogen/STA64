@@ -93,12 +93,19 @@ pub struct MoveStats {
     /// `headingCloseEnoughForWarp` (Armada I), degrees: the craft may warp
     /// while its heading is within this of the goal. Zero when absent.
     pub heading_close_for_warp: Fixed,
-    /// `backwardAccel`: the smooth model's braking acceleration to a stop as a multiple of
-    /// its forward acceleration, where the unit's `brake_accel` feature is on (the Fleet
-    /// Operations hooks); zero where it is off or the key is absent or not positive, and
-    /// then the unit brakes at its forward acceleration. Like `warp_speed` the sim reads it
-    /// from the definition (not in the snapshot's stats mirror nor the movement digest).
-    pub backward_accel: Fixed,
+    /// `backwardAccel`: the smooth model's acceleration whenever the speed a unit asks for is
+    /// zero, as a multiple of its forward acceleration, where the unit's `brake_accel` feature
+    /// is on (the Fleet Operations hooks). `Some` only there and only when the key is present
+    /// and not negative: an explicit zero is a value (no acceleration at all), not an absent
+    /// key. `None` (off, absent or negative): the unit uses its forward acceleration. Like
+    /// `warp_speed` the sim reads it from the definition (not in the snapshot's stats mirror
+    /// nor the movement digest).
+    pub backward_accel: Option<Fixed>,
+    /// The unit's `brake_accel` feature: the Fleet Operations hooks' speed controller (the
+    /// `backwardAccel` rule above and their requested-speed formula, `sta_sim::kinematics`).
+    /// Set by the loader from the unit's features; like `warp_speed` the sim reads it from
+    /// the definition.
+    pub brake_accel: bool,
     /// The Armada II engine's flight control class, from the physics file's
     /// `physics` key (Armada II engine profiles only; `Smooth` elsewhere and
     /// for things that never move). Like `warp_speed` the sim reads it from
@@ -247,7 +254,8 @@ const SMOOTH_DEFAULTS: MoveStats = MoveStats {
     warp_speed: Fixed::ZERO,
     too_close_for_warp: Fixed::ZERO,
     heading_close_for_warp: Fixed::ZERO,
-    backward_accel: Fixed::ZERO,
+    backward_accel: None,
+    brake_accel: false,
     control: FlightControl::Smooth,
     borg: None,
 };

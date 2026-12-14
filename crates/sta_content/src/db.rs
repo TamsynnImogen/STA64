@@ -1413,9 +1413,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         if let Some(capacity) = capacity { c.fixed(field, capacity); }
     }
     // `backwardAccel`: set only where the unit's `brake_accel` is on (the loader clears it
-    // elsewhere), so content without it digests as before.
-    if m.backward_accel > Fixed::ZERO {
-        c.fixed("backward_accel", m.backward_accel);
+    // elsewhere), so content without it digests as before; an explicit zero digests too.
+    if let Some(v) = m.backward_accel {
+        c.fixed("backward_accel", v);
     }
     // The Armada II engine's control class and Borg keys: only where the class is not
     // smooth, so content without them digests as before.

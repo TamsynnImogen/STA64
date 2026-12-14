@@ -183,7 +183,8 @@ impl Sim {
         }
         let radii: Vec<Fixed> = self.units.iter().map(|u| self.body_radius(u.def)).collect();
         let margin = Fixed::from_int(MARGIN);
-        let flows = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content).flows_through_waypoints();
+        let model = self.content.as_deref().map_or(crate::kinematics::Model::Native, crate::kinematics::Model::for_content);
+        let flows = model.flows_through_waypoints();
         let mut held = Vec::new();
         let mut blocked = Vec::new();
         for (u, &ur) in self.units.iter_mut().zip(&radii) {
@@ -229,7 +230,7 @@ impl Sim {
                 // A craft cannot always land on a point it must approach
                 // along an arc: the order is done within the craft's own
                 // deploy reach of the edge (the same reach rigs use).
-                let reach = crate::production::deploy_reach(&u.stats);
+                let reach = crate::production::deploy_reach(&u.stats, model);
                 let (dx, dz) = ((t.x - p.x).abs(), (t.z - p.z).abs());
                 if dx <= reach && dz <= reach && (dx * dx + dz * dz).sqrt() <= reach {
                     u.target = None;

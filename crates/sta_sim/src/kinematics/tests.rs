@@ -260,26 +260,108 @@ fn zero_distance_brake_uses_the_brake_acceleration() {
         (stats.max_speed - u.speed).to_f32() * 30.0
     };
     let stock = drop(light_craft());
-    let fo = drop(MoveStats { backward_accel: f(BACKWARD), ..light_craft() });
+    let fo = drop(hooked(light_craft()));
     assert!((stock - 32.5).abs() < 1.0, "{stock}");
     assert!((fo - 260.0).abs() < 4.0, "{fo}");
 }
 
-/// Slowing to a speed above zero (the chase speed over a leg) uses the forward acceleration
-/// also where `brake_accel` is on: only a brake to a stop is the faster one.
+/// Slowing to a speed above zero (the chase speed of a moving chase point, a leg with another
+/// queued behind it) uses the forward acceleration also where `brake_accel` is on: only a zero
+/// request takes the other one.
 #[test]
 fn slowing_to_a_nonzero_speed_keeps_the_forward_acceleration() {
     let drop = |stats: MoveStats| {
         let mut u = craft(MoveStats { max_speed: stats.max_speed / Fixed::from_int(2), ..stats }, NORTH);
         u.speed = stats.max_speed;
         u.target = Some(v(0, 0, 3000));
-        step(Model::Smooth, &mut u, Leg::default());
+        let queued = [v(0, 0, 6000)];
+        step(Model::Smooth, &mut u, Leg { queued: &queued, ..Leg::default() });
         (stats.max_speed - u.speed).to_f32() * 30.0
     };
     let stock = drop(light_craft());
-    let fo = drop(MoveStats { backward_accel: f(BACKWARD), ..light_craft() });
+    let fo = drop(hooked(light_craft()));
     assert!((stock - 32.5).abs() < 1.0, "{stock}");
     assert!((fo - stock).abs() < 1e-2, "{fo} vs {stock}");
+}
+
+/// Under `brake_accel` the whole approach to a point at rest (the last one) runs at the
+/// zero-request acceleration, speeding up included: the light craft leaves rest toward a static
+/// point 1000 ahead at `1.3 K forwardAccel backwardAccel` (260 u/s^2) instead of
+/// `1.3 K forwardAccel` (32.5 u/s^2, stock Armada II, where the key has no effect). A moving
+/// chase point (a leg with another queued behind it) keeps the forward acceleration.
+#[test]
+fn zero_request_approach_runs_at_the_brake_acceleration() {
+    let first = |stats: MoveStats, queued: &[Vec3]| {
+        let mut u = craft(stats, NORTH);
+        u.target = Some(v(0, 0, 1000));
+        step(Model::Smooth, &mut u, Leg { queued, ..Leg::default() });
+        u.speed.to_f32() * 30.0
+    };
+    let stock = first(light_craft(), &[]);
+    let fast = first(hooked(light_craft()), &[]);
+    assert!((stock - 32.5).abs() < 0.1, "{stock}");
+    assert!((fast - 260.0).abs() < 0.5, "{fast}");
+    let moving = first(hooked(light_craft()), &[v(0, 0, 3000)]);
+    assert!((moving - 32.5).abs() < 0.1, "{moving}");
+}
+
+/// Under `brake_accel` an explicit `backwardAccel = 0` is a value: a craft at rest asked for a
+/// short move to a static point never gets going (the hooks' acceleration is zero there).
+#[test]
+fn zero_backward_accel_never_starts_a_static_move() {
+    let mut u = craft(MoveStats { backward_accel: Some(Fixed::ZERO), brake_accel: true, ..light_craft() }, NORTH);
+    u.target = Some(v(0, 0, 300));
+    for _ in 0..90 {
+        step(Model::Smooth, &mut u, Leg::default());
+    }
+    assert_eq!((u.speed, u.pos.z), (Fixed::ZERO, Fixed::ZERO));
+    // Without the key the hooks' unit takes its forward acceleration.
+    let mut u = craft(MoveStats { brake_accel: true, ..light_craft() }, NORTH);
+    u.target = Some(v(0, 0, 300));
+    step(Model::Smooth, &mut u, Leg::default());
+    assert!((u.speed.to_f32() * 30.0 - 32.5).abs() < 0.1, "{}", u.speed.to_f32());
+}
+
+/// The speed asked for to keep pace with a moving chase point: stock Armada II takes the chase
+/// velocity along the nose, the Fleet Operations hooks the length of the component-wise product
+/// of nose and chase velocity. Invented directions.
+#[test]
+fn requested_speed_follows_the_hooks() {
+    let cs = f(100.0);
+    let (h, to) = ((f(0.6), f(0.8)), (f(0.8), f(0.6)));
+    assert!((smooth::requested_speed(false, h, to, cs).to_f32() - 96.0).abs() < 0.01);
+    assert!((smooth::requested_speed(true, h, to, cs).to_f32() - 67.88).abs() < 0.01);
+    // Square to the nose: stock asks for nothing, the hooks still for a speed.
+    let r = f(std::f64::consts::FRAC_1_SQRT_2);
+    let (h, to) = ((r, r), (r, -r));
+    assert_eq!(smooth::requested_speed(false, h, to, cs), Fixed::ZERO);
+    assert!((smooth::requested_speed(true, h, to, cs).to_f32() - 70.71).abs() < 0.01);
+    // Behind: stock floors at zero, the hooks never go negative.
+    let back = (Fixed::ZERO, -Fixed::ONE);
+    assert_eq!(smooth::requested_speed(false, NORTH, back, cs), Fixed::ZERO);
+    assert_eq!(smooth::requested_speed(true, NORTH, back, cs), cs);
+}
+
+/// `forwardControlDistance` reshapes the remaining distance inside it to `d |d| / fcd`, a float
+/// (a fractional distance shapes differently from the whole one); zero or less turns it off.
+#[test]
+fn forward_control_distance_shapes_the_approach() {
+    let speed_after = |fcd: f64| {
+        let stats = MoveStats { forward_control_distance: f(fcd), too_close_to_turn: f(5.0), ..heavy_craft() };
+        let mut u = craft(stats, NORTH);
+        u.target = Some(v(0, 0, 70));
+        (0..60)
+            .map(|_| {
+                step(Model::Smooth, &mut u, Leg::default());
+                u.speed
+            })
+            .collect::<Vec<_>>()
+    };
+    let off = speed_after(0.0);
+    assert_eq!(speed_after(-5.0), off, "a negative distance is off");
+    let on = speed_after(120.0);
+    assert_ne!(on, off);
+    assert_ne!(speed_after(120.5), on, "a float, not an integer");
 }
 
 /// The native model (Native, and Armada I until its own model has its parameters) keeps its
@@ -296,6 +378,11 @@ fn native_model_keeps_its_at_rest_turn() {
 
 /// Invented braking factor for the `brake_accel` tests.
 const BACKWARD: f64 = 8.0;
+
+/// `stats` under the Fleet Operations hooks (`brake_accel`) with the invented braking factor.
+fn hooked(stats: MoveStats) -> MoveStats {
+    MoveStats { backward_accel: Some(f(BACKWARD)), brake_accel: true, ..stats }
+}
 
 /// Ticks and distance for `u` to come to rest from cruise with no target.
 fn brake_to_rest(mut u: Unit) -> (u32, Fixed) {
@@ -314,26 +401,27 @@ fn brake_to_rest(mut u: Unit) -> (u32, Fixed) {
 /// braking to a stop is `backwardAccel` times the forward acceleration, so the light craft
 /// (32.5 u/s^2 forward) stops from cruise 100 in `100^2 / (2 * 260)`, about 19 units, against
 /// about 154 for the same craft where the key is ignored (stock Armada II, Armada I, Native).
-/// Speeding up is unchanged.
+/// Speeding up toward a moving chase point is unchanged.
 #[test]
 fn backward_accel_brakes_to_a_stop() {
     let stock = craft(light_craft(), NORTH);
-    let fo = craft(MoveStats { backward_accel: f(BACKWARD), ..light_craft() }, NORTH);
+    let fo = craft(hooked(light_craft()), NORTH);
     let (stock_ticks, stock_d) = brake_to_rest(stock);
     let (fo_ticks, fo_d) = brake_to_rest(fo);
     assert!((stock_d.to_f32() - 153.8).abs() < 3.0, "stock {}", stock_d.to_f32());
     assert!((fo_d.to_f32() - 19.2).abs() < 3.0, "brake_accel {}", fo_d.to_f32());
     assert!(fo_ticks * 6 < stock_ticks, "{fo_ticks} vs {stock_ticks}");
-    // Speeding up uses the forward acceleration either way.
-    for stats in [light_craft(), MoveStats { backward_accel: f(BACKWARD), ..light_craft() }] {
+    // Speeding up toward a moving chase point uses the forward acceleration either way.
+    for stats in [light_craft(), hooked(light_craft())] {
         let mut u = craft(stats, NORTH);
         u.target = Some(v(0, 0, 5000));
-        step(Model::Smooth, &mut u, Leg::default());
+        let queued = [v(0, 0, 9000)];
+        step(Model::Smooth, &mut u, Leg { queued: &queued, ..Leg::default() });
         assert!((u.speed.to_f32() - 32.5 / 30.0).abs() < 1e-3, "{}", u.speed.to_f32());
     }
     // Turning to face a target brakes the same way.
     let plan = Plan { face: Some(v(2000, 0, 0)), ..Plan::default() };
-    let mut u = craft(MoveStats { backward_accel: f(BACKWARD), ..light_craft() }, NORTH);
+    let mut u = craft(hooked(light_craft()), NORTH);
     u.speed = f(100.0);
     step_planned(Model::Smooth, &mut u, Leg::default(), plan);
     assert!((u.speed.to_f32() - (100.0 - 260.0 / 30.0)).abs() < 1e-2, "{}", u.speed.to_f32());

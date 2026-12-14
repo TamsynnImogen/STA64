@@ -162,7 +162,13 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// the tree the tech-level ODF names for it, not the map's), grants a finished Fleet Operations
 /// research station's `buildItem#Provided` research, and gives a map object without a label its
 /// class `label`: format 46 is refused.
-pub const FORMAT_VERSION: u16 = 47;
+/// Format 48 has the Fleet Operations family's smooth craft accelerate at `backwardAccel` times
+/// the forward acceleration for the whole approach to a point at rest, read an explicit zero as
+/// a value, and ask for the hooks' speed behind a moving chase point; the smooth models' deploy
+/// reach takes the full turn rate, nebula damage keeps a negative value and an Armada II family
+/// ion storm's damage is a whole number. Most of this leaves the content digest as it was, so
+/// formats 44 to 47 are refused, not replayed into a desync.
+pub const FORMAT_VERSION: u16 = 48;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both

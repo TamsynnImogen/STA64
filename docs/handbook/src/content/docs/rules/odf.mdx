@@ -39,6 +39,7 @@ sources:
   - crates/sta64/src/ui/hud/stock/drift.rs
   - crates/sta_content/src/def.rs
   - crates/sta_sim/src/kinematics/borg.rs
+  - crates/sta_sim/src/kinematics.rs
   - crates/sta_sim/src/avoid.rs
   - crates/sta_sim/src/production/site.rs
   - crates/sta_sim/src/craft_names.rs
@@ -697,11 +698,11 @@ without the keys the engine's own defaults apply. `orbitingSpeed` is not a spin
 of the whole field: the original uses it as the strength of the pull between
 the rocks. STA64 does not model that yet, so for now the key moves nothing.
 
-A background planet, a black hole and an ion storm turn slowly about their own
-up axis at `Rotation` radians a second (negative turns the other way). Without
-the key a background planet turns at a small default rate, a black hole at a
-slightly faster one and an ion storm stands still. A wormhole and a utritium
-ball ignore the key.
+A background planet and a black hole turn slowly about their own up axis at
+`Rotation` radians a second (negative turns the other way). Without the key a
+background planet turns at a small default rate, a black hole at a slightly
+faster one. An ion storm, a wormhole and a utritium ball ignore the key: no
+game applies it to them.
 
 An ion storm grows when it appears: a counter starts at 1 and rises by 1 every
 simulation step while it is below `scalingCount` (default 2), and the model is
@@ -786,6 +787,24 @@ to the one it wants, at any speed.
 
 STA64 does not have the hover control yet: hover craft fly the smooth model and
 STA64 warns at load. The Armada I and native profiles do not read `physics`.
+
+A smooth craft slows into its last point from `forwardControlDistance` out:
+inside that distance (a decimal number of world units; zero turns it off) the
+remaining distance counts as its square over the setting, so the approach eases
+in. Under the Fleet Operations profiles `backwardAccel` multiplies the forward
+acceleration whenever the craft asks for no speed: the whole run to a point at
+rest, speeding up as well as braking, turning to face a target, and stopping.
+Following a moving point keeps the forward acceleration. `backwardAccel = 0`
+means no acceleration then: such a craft neither starts a short move nor
+stops. Stock Armada II reads the key and never uses it; Armada I does not read
+either key.
+
+```ini
+// mymod_cruiser_phys.odf
+forwardAccel = 0.4
+backwardAccel = 5
+forwardControlDistance = 60.5
+```
 
 ### Yards, build lists and recycling per game
 

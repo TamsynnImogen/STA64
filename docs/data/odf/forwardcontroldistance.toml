@@ -7,5 +7,6 @@ purpose = "Smooth physics: controls when deceleration damping starts near target
 
 [support]
 status = "yes"
-note = "A float in world units (the manual says integer). Armada I has no reader."
+note = "A float in world units (the manual says integer). Inside it the remaining distance d of the smooth controller's approach is reshaped to d times its absolute value over the distance, then floored at zero; zero or less turns it off. The same in stock Armada II and every Fleet Operations engine (the hooks keep the distance term). Armada I has no reader."
+ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

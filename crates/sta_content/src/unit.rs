@@ -133,8 +133,9 @@ pub(crate) fn movement_from_keys(mut num: impl FnMut(&str) -> Option<f64>, armad
     );
     let mut m = with_smooth_keys(m, &mut num);
     // Kept only where the unit's `brake_accel` feature is on (`crate::odf` clears it elsewhere).
-    if let Some(v) = num("backwardAccel").filter(|v| *v > 0.0) {
-        m.backward_accel = Fixed::from_f64(v);
+    // An explicit zero is kept: the hooks then never accelerate on a zero request.
+    if let Some(v) = num("backwardAccel").filter(|v| *v >= 0.0) {
+        m.backward_accel = Some(Fixed::from_f64(v));
     }
     if let Some(v) = num("warpSpeed").filter(|v| *v > 0.0) {
         m.warp_speed = Fixed::from_f64(v);
@@ -145,6 +146,19 @@ pub(crate) fn movement_from_keys(mut num: impl FnMut(&str) -> Option<f64>, armad
         m.heading_close_for_warp = Fixed::from_f64(num("headingCloseEnoughForWarp").unwrap_or(0.0).clamp(0.0, 180.0));
     }
     m
+}
+
+/// A field object's `damageValue`: the Armada II engine stores an ion storm's as a whole number
+/// (the fraction dropped toward zero) and deals it only when that is not zero (read from the
+/// executable, static; the same in the Fleet Operations engines). Other classes and the other
+/// profiles keep the value as written.
+fn hazard_damage(class: &str, profile: crate::Profile, value: Fixed) -> Fixed {
+    if profile.is_armada2() && class == "ionstorm_obj" {
+        // Integer division drops the fraction toward zero, as the engine's whole-number read does.
+        Fixed::from_bits(value.to_bits() / Fixed::ONE.to_bits() * Fixed::ONE.to_bits())
+    } else {
+        value
+    }
 }
 
 /// `m` with the smooth-physics keys (SIM-15) a physics ODF sets; keys it
@@ -701,7 +715,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         let mut reader = Reader { odf, file: &file, warnings };
         d.special_hazard = Some(crate::stock_special::Hazard {
             radius: Fixed::from_f64(reader.num("effectRadius").unwrap_or(100.0).clamp(0.0, 100_000.0)),
-            damage: reader.fixed("damageValue"),
+            damage: hazard_damage(&d.class.0, profile, reader.fixed("damageValue")),
             lifetime: reader.ticks("lifeTimer"),
             // The utritium ball reads `scalingCount` and never uses it; the nebula has neither key (read from the
             // executables, static).
@@ -802,7 +816,8 @@ fn nebula_effects(r: &mut Reader) -> crate::NebulaEffects {
         disable_sensors: on(r, "disableSensors"),
         disable_cloak: on(r, "disableCloak"),
         hide_contents: on(r, "hideContents"),
-        damage: real(r, "damageValue", 0.0).max(Fixed::ZERO),
+        // Not clamped: the engine deals any non-zero value (read from the executable, static).
+        damage: real(r, "damageValue", 0.0),
         // A negative variance draws the same spread (`variance x U[-1, 1]`).
         damage_variance: real(r, "damageVariance", 2.0).abs(),
         crew_loss: crate::OrdnanceCrewLoss {
@@ -1211,6 +1226,32 @@ maxRotationSpeed = 0.5
 
         let (d, _) = unit("classLabel = \"craft\"\n");
         assert!(d.nebula_effects.is_none());
+    }
+
+    /// A negative nebula `damageValue` is kept as written: the engine deals any non-zero value.
+    #[test]
+    fn nebula_damage_keeps_a_negative_value() {
+        let (d, _) = unit("classLabel = \"nebula_obj\"\ndamageValue = -4\n");
+        assert_eq!(d.nebula_effects.unwrap().damage, Fixed::from_int(-4));
+    }
+
+    /// An ion storm's `damageValue` is a whole number in the Armada II engine (the fraction
+    /// dropped toward zero); other field classes and the other profiles keep the fraction.
+    /// Invented values.
+    #[test]
+    fn ion_storm_damage_is_a_whole_number_in_the_armada_ii_engine() {
+        use crate::Profile::*;
+        let damage = |profile, class: &str, value: &str| {
+            read_in(profile, &format!("classLabel = \"{class}\"\ndamageValue = {value}\n")).special_hazard.unwrap().damage
+        };
+        for profile in [Sta2Classic, Fo3, FleetOps4, Fo4] {
+            assert_eq!(damage(profile, "ionstorm_obj", "7.75"), Fixed::from_int(7), "{profile:?}");
+            assert_eq!(damage(profile, "ionstorm_obj", "0.5"), Fixed::ZERO, "{profile:?}");
+            assert_eq!(damage(profile, "u_ball_obj", "7.75"), Fixed::from_f64(7.75), "{profile:?}");
+        }
+        for profile in [Sta1Classic, Native] {
+            assert_eq!(damage(profile, "ionstorm_obj", "7.75"), Fixed::from_f64(7.75), "{profile:?}");
+        }
     }
 
     #[test]
