@@ -50,7 +50,8 @@ const A2: ChunkRules = ChunkRules::Armada2 { fo_gate: false };
 fn the_rules_follow_the_profile() {
     assert_eq!(ChunkRules::of(Profile::Sta2Classic), A2);
     assert_eq!(ChunkRules::of(Profile::Native), A2);
-    assert_eq!(ChunkRules::of(Profile::Fo3), ChunkRules::Armada2 { fo_gate: true });
+    assert_eq!(ChunkRules::of(Profile::Fo3), A2, "Fleet Operations 3.x does not read explosionChunks");
+    assert_eq!(ChunkRules::of(Profile::FleetOps4), ChunkRules::Armada2 { fo_gate: true });
     assert_eq!(ChunkRules::of(Profile::Fo4), ChunkRules::Armada2 { fo_gate: true });
     assert_eq!(ChunkRules::of(Profile::Sta1Classic), ChunkRules::Armada1);
 }
@@ -324,16 +325,17 @@ fn a_removal_that_is_no_explosion_or_of_a_unit_not_seen_or_under_the_remaster_lo
 }
 
 #[test]
-fn the_fleet_operations_class_key_switches_the_pieces_off_under_its_profiles_only() {
+fn the_evolution_and_roots_class_key_switches_the_pieces_off_under_their_profiles_only() {
     let count = |profile, off: bool| {
         let patch: fn(&mut UnitDef) = if off { |d| d.fx.no_explosion_chunks = true } else { |_| {} };
         most_pieces(&mut Scene { profile, patch, ..Scene::new(exploded(5)) }.build(), 20)
     };
-    for profile in [Profile::Fo3, Profile::Fo4] {
+    for profile in [Profile::FleetOps4, Profile::Fo4] {
         assert!(count(profile, false) > 0, "{profile:?}");
         assert_eq!(count(profile, true), 0, "{profile:?}");
     }
     assert!(count(Profile::Sta2Classic, true) > 0, "stock Armada II does not read the key");
+    assert!(count(Profile::Fo3, true) > 0, "Fleet Operations 3.x does not read the key");
 }
 
 #[test]
