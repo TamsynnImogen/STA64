@@ -756,6 +756,14 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             let scale = ordnance.and_then(|odf| odf.f32("scaleValue")).filter(|v| v.is_finite()).unwrap_or(0.1);
             d.a1_utritium_scale = Some(Fixed::from_f64(f64::from(scale)));
         }
+        {
+            let ord_file = format!("{}.odf", odf.str("ordName").map(stem).unwrap_or_default());
+            let mut ord_warnings = Vec::new();
+            let mut ord = ordnance.map(|o| Reader { odf: o, file: &ord_file, warnings: &mut ord_warnings });
+            let mut launch = Reader { odf, file: &file, warnings };
+            d.special_wave = crate::special_wave::special_wave(&mut launch, ord.as_mut(), &own, ord_class.as_deref(), d.range, a1);
+            warnings.extend(ord_warnings);
+        }
         d.stock_secondary = match effect {
             Some(A2Effect::Stock(StockSpecial::CubeFusion { .. })) => odf.str("multiReqClass0").map(stem),
             Some(A2Effect::Stock(StockSpecial::Beam { effect: crate::stock_special::Beam::BioPulse { .. }, .. })) => odf.str("multiReqClass1").map(stem),

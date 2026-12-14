@@ -20,6 +20,9 @@ sources:
   - crates/sta64/src/render/planet.rs
   - crates/sta64/src/render/planet_rules.rs
   - crates/sta64/src/render/profile.rs
+  - crates/sta64/src/render/fx/stock_explosions.rs
+  - crates/sta64/src/render/fx/stock_special_waves.rs
+  - crates/sta_content/src/special_wave.rs
 adr:
   - "0004 D12"
 ---
@@ -141,6 +144,54 @@ In the Roots profile a non-zero `shieldScale` scales the craft's shield hit and
 shields-down drawing about the shield's centre; 0, the default, leaves them as
 they are. Its other Roots effects (the volume shots hit, the selection ring) are
 not applied yet. No other profile reads it.
+
+### Special-weapon waves
+
+Some special weapons build a shockwave ring, drawn like the ring of an explosion
+(its `rate`, `radiusFactor`, `fadeFactor`, `rays`, `texture` and `color`), with
+the radius below. In every look:
+
+- An area-effect cannon (`classLabel = "areacannon"`) whose `waveEffect` is not 0
+  builds the shockwave `waveName` at its ship when it fires. Its radius is
+  `waveRange`, else the weapon's `range`. Armada I reads no `waveRange`: there the
+  radius is the weapon's `range`.
+- A ranged object affector (`classLabel = "rangedobjectaffector"`, not in Armada I)
+  builds the shockwave `wave_Effect` at its ship when switched on, and again every
+  `timeBetween` seconds (default 0.5) while it stays on, with the weapon's `range`.
+- A nebula flux ordnance (`classLabel = "nebulaflux"`, not in Armada I) builds the
+  shockwave `wave_name` where it lands, with its `damage_range`. Without the key it
+  builds the fixed name the original engine uses, which a mod may define.
+- A repulsion wave ordnance (`classLabel = "repulsionwave"`) builds the wave
+  explosion of the fixed name the engines use when it fires, at its ship and turned
+  toward its aim, with the ordnance's `explosionRadius` (default 1000).
+
+```ini title="mymod_pulse_cannon.odf"
+classLabel = "areacannon"
+range = 900.0
+waveEffect = 1
+waveName = "mymod_pulse_wave"
+waveRange = 1200.0
+```
+
+The ring's class sets its shape. `shockwavexplode` is the plain ring.
+`omegaexplode` is four concentric rings, each a band up and a band down from its
+base at 0.1, 0.2, 0.3 and 0.4 of `rate`: `waveHeight` (default 30) is the height
+of the bands' outer edges above and below, and `topEdgeModifier` (default 1.0)
+their distance as a share of the base radius. Its colour drops to a third when it
+starts to fade. `shockwavecannon` spreads its `rays` over `waveArc` degrees
+(default 90) about its direction, the last ray joined to the first.
+
+```ini title="mymod_omega_wave.odf"
+classLabel = "omegaexplode"
+rate = 120
+radiusFactor = 40.0
+rays = 16
+waveHeight = 60.0
+topEdgeModifier = 0.9
+```
+
+A ship the player does not see builds no ring. The rings are presentation only:
+what the weapons do is the simulation's.
 
 ### Nebula light
 

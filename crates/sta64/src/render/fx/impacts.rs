@@ -160,11 +160,18 @@ impl Default for SeenUnit {
 #[derive(Resource, Default)]
 pub(super) struct Seen(BTreeMap<EntityId, SeenUnit>);
 
+impl Seen {
+    /// Where a unit the client draws was last seen, and its heading (render space).
+    pub(super) fn place(&self, id: EntityId) -> Option<(Vec3, Vec3)> {
+        self.0.get(&id).map(|u| (u.pos, u.heading))
+    }
+}
+
 pub struct ImpactFxPlugin;
 
 impl Plugin for ImpactFxPlugin {
     fn build(&self, app: &mut App) {
-        app.add_plugins((super::stock_explosions::StockExplosionsPlugin, super::stock_hull_hits::StockHullHitsPlugin, super::stock_chunks::StockHullPiecesPlugin, super::repair_sparks::RepairSparksPlugin));
+        app.add_plugins((super::stock_explosions::StockExplosionsPlugin, super::stock_special_waves::SpecialWavesPlugin, super::stock_hull_hits::StockHullHitsPlugin, super::stock_chunks::StockHullPiecesPlugin, super::repair_sparks::RepairSparksPlugin));
         app.init_resource::<Seen>()
             .add_systems(OnEnter(crate::app::AppState::Loading), forget_units)
             .add_systems(OnExit(crate::app::AppState::InGame), forget_units)

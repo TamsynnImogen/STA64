@@ -60,7 +60,7 @@ use bevy::asset::RenderAssetUsages;
 use bevy::mesh::{Indices, PrimitiveTopology};
 use bevy::prelude::*;
 use sta_assets::a2fmt::spr::SpriteTable;
-use sta_content::{ContentDb, ContentKey, ExplosionDef, ShockwaveDef};
+use sta_content::{ContentDb, ContentKey, ExplosionDef, RingShape, ShockwaveDef};
 use sta_sim::{EntityId, TICK_HZ};
 
 use super::stock_shots::{ShotParams, StockShotMaterial};
@@ -153,9 +153,13 @@ pub fn shockwave_due(def: &ExplosionDef, has_wave: bool, age: f32, radius: f32) 
     has_wave && age > def.delay().to_f32() && radius > def.minimum().to_f32()
 }
 
-/// The ring `t` seconds after it was made: the scale of its unit mesh and the factor on its colour, or none once it
-/// has ended. An absent `rate`, `radiusFactor` or `fadeFactor` takes the engine's default (read from the executable,
-/// static).
+/// The ring `t` seconds after it was made: the scale of its mesh in the plane and the factor on its colour, or none
+/// once it has ended. An absent `rate`, `radiusFactor` or `fadeFactor` takes the engine's default (read from the
+/// executable, static). Every shape grows the same: its current radius is twice `rate` times `t`, and it ends when
+/// that passes `radius` times `radiusFactor`, fading linearly to nothing from `fadeFactor` of that distance. The
+/// plain ring and the arc scale their unit mesh by `rate * t`; the omega ring's mesh holds `rate` itself and is
+/// scaled by `t`, and its fade is a third of the plain one, so its colour steps down to a third when the fade
+/// starts (read from the executable, static).
 pub fn ring_state(wave: &ShockwaveDef, radius: f32, t: f32) -> Option<(f32, f32)> {
     let (rate, factor, fade) = (wave.growth().to_f32(), wave.end_factor().to_f32(), wave.fade_from().to_f32());
     let outer = 2.0 * rate * t;
@@ -163,8 +167,9 @@ pub fn ring_state(wave: &ShockwaveDef, radius: f32, t: f32) -> Option<(f32, f32)
     if outer > max {
         return None;
     }
-    let k = if outer > fade * max { (max - outer) / ((1.0 - fade) * max) } else { 1.0 };
-    Some((rate * t, k.clamp(0.0, 1.0)))
+    let omega = wave.shape() == RingShape::Omega;
+    let k = if outer > fade * max { (max - outer) / ((1.0 - fade) * max * if omega { 3.0 } else { 1.0 }) } else { 1.0 };
+    Some((if omega { t } else { rate * t }, k.clamp(0.0, 1.0)))
 }
 
 /// A sprite's texture rectangle `age` seconds into a flipbook that plays once, and the age it ends at; none after
@@ -218,11 +223,27 @@ pub fn flipbook_end(table: &SpriteTable, sprite: &sta_assets::a2fmt::spr::Sprite
 /// to the outer edge. Scaled by `rate * t` in the plane it is the ring of the rules above.
 pub fn ring_mesh(rays: u32) -> Mesh {
     let n = rays.max(1);
+    ray_mesh(&(0..n).map(|i| std::f32::consts::TAU * i as f32 / n as f32).collect::<Vec<_>>())
+}
+
+/// A shockwave arc's unit mesh (class `shockwavecannon`): the plain ring's bands, its `rays` rays spread evenly over
+/// `arc` degrees about local +Z, which the arc's transform turns to its direction. As in the plain ring, the last
+/// ray joins the first (read from the executable, static); the even spread is INTERIM (the table's step is not decoded).
+pub fn arc_mesh(rays: u32, arc: f32) -> Mesh {
+    let n = rays.max(1);
+    let half = arc.to_radians() / 2.0;
+    let step = if n > 1 { 2.0 * half / (n - 1) as f32 } else { 0.0 };
+    ray_mesh(&(0..n).map(|i| -half + step * i as f32).collect::<Vec<_>>())
+}
+
+/// The plain ring's bands at the given ray angles (radians about the vertical axis, 0 along local +Z), each ray
+/// joined to the next and the last to the first.
+fn ray_mesh(angles: &[f32]) -> Mesh {
+    let n = angles.len() as u32;
     let heights = [(0.0, 0.0), (CROSSED_HEIGHT, -CROSSED_HEIGHT), (-CROSSED_HEIGHT, CROSSED_HEIGHT)];
     let mut positions = Vec::new();
     let mut uvs = Vec::new();
-    for i in 0..n {
-        let a = std::f32::consts::TAU * i as f32 / n as f32;
+    for (i, a) in angles.iter().enumerate() {
         let (s, c) = a.sin_cos();
         for (inner, outer) in heights {
             for (m, y, v) in [(1.0, inner, 0.0), (2.0, outer, 1.0)] {
@@ -240,6 +261,49 @@ pub fn ring_mesh(rays: u32) -> Mesh {
             indices.extend([a_in, a_out, b_out, a_in, b_out, b_in]);
         }
     }
+    shape_mesh(positions, uvs, indices)
+}
+
+/// The omega ring's mesh (class `omegaexplode`), scaled by `t` in the plane: four concentric rings `k` of `rays`
+/// rays, each ray's base vertex in the plane at `0.1 (k + 1) rate`, joined to two outer vertices at
+/// `topEdgeModifier` times that radius and `waveHeight` above and below the plane, so each ring is a band up and a band
+/// down; `u` is the ray's parity, `v` is one at the base and zero at the outer edge (read from the executable, static).
+pub fn omega_mesh(rays: u32, rate: f32, top_edge: f32, height: f32) -> Mesh {
+    let n = rays.max(1);
+    let mut positions = Vec::new();
+    let mut uvs = Vec::new();
+    for k in 0..4 {
+        let r = 0.1 * (k + 1) as f32 * rate;
+        for i in 0..n {
+            let (s, c) = (std::f32::consts::TAU * i as f32 / n as f32).sin_cos();
+            let u = (i & 1) as f32;
+            positions.push([s * r, 0.0, c * r]);
+            positions.push([s * r * top_edge, height, c * r * top_edge]);
+            positions.push([s * r * top_edge, -height, c * r * top_edge]);
+            uvs.extend([[u, 1.0], [u, 0.0], [u, 0.0]]);
+        }
+    }
+    let mut indices = Vec::new();
+    for k in 0..4 {
+        for i in 0..n {
+            let (a, b) = ((k * n + i) * 3, (k * n + (i + 1) % n) * 3);
+            indices.extend([a, a + 1, b + 1, a, b + 1, b, a, b, b + 2, a, b + 2, a + 2]);
+        }
+    }
+    shape_mesh(positions, uvs, indices)
+}
+
+/// The mesh of a shockwave of `wave`'s shape.
+pub fn wave_mesh(wave: &ShockwaveDef) -> Mesh {
+    let rays = wave.ray_count();
+    match wave.shape() {
+        RingShape::Ring => ring_mesh(rays),
+        RingShape::Arc => arc_mesh(rays, wave.arc_degrees().to_f32()),
+        RingShape::Omega => omega_mesh(rays, wave.growth().to_f32(), wave.top_edge_factor().to_f32(), wave.height().to_f32()),
+    }
+}
+
+fn shape_mesh(positions: Vec<[f32; 3]>, uvs: Vec<[f32; 2]>, indices: Vec<u32>) -> Mesh {
     let n_vertices = positions.len();
     let normals = vec![[0.0, 1.0, 0.0]; n_vertices];
     Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
@@ -314,12 +378,13 @@ struct ClusterNode {
     texture: Option<Handle<Image>>,
 }
 
-/// What is loaded: cluster models by `dbName`, textures by name, ring meshes by ray count.
+/// What is loaded: cluster models by `dbName`, textures by name, ring meshes by shockwave name (each shape's mesh
+/// depends on the wave's own keys).
 #[derive(Resource, Default)]
 pub struct ExplosionAssets {
     clusters: HashMap<String, Option<Arc<Vec<ClusterNode>>>>,
     textures: HashMap<String, Option<Handle<Image>>>,
-    rings: HashMap<u32, Handle<Mesh>>,
+    rings: HashMap<String, Handle<Mesh>>,
     quad: Option<Handle<Mesh>>,
 }
 
@@ -375,7 +440,7 @@ fn update_explosions(mut cmds: Commands, clock: Res<AnimClock>, mut q: Query<(En
 }
 
 /// Place each ring and end it where the rules end it.
-fn update_rings(mut cmds: Commands, clock: Res<AnimClock>, mut rings: Query<(Entity, &StockRing, &mut Transform, Option<&MeshMaterial3d<StockShotMaterial>>)>, mut mats: Option<ResMut<Assets<StockShotMaterial>>>) {
+pub(super) fn update_rings(mut cmds: Commands, clock: Res<AnimClock>, mut rings: Query<(Entity, &StockRing, &mut Transform, Option<&MeshMaterial3d<StockShotMaterial>>)>, mut mats: Option<ResMut<Assets<StockShotMaterial>>>) {
     for (e, ring, mut tf, material) in &mut rings {
         let t = secs_since(&clock, ring.born).max(0.0);
         let Some((scale, k)) = ring_state(&ring.wave, ring.radius, t) else {
@@ -510,11 +575,10 @@ fn attach_visuals(
             warn!("stock explosions: the shockwave texture {name} is not in the mounted files; the ring is not drawn");
             continue;
         };
-        let rays = ring.wave.ray_count();
-        if rays == 0 {
+        if ring.wave.ray_count() == 0 {
             continue;
         }
-        let mesh = assets.rings.entry(rays).or_insert_with(|| meshes.add(ring_mesh(rays))).clone();
+        let mesh = assets.rings.entry(ring.wave.name.clone()).or_insert_with(|| meshes.add(wave_mesh(&ring.wave))).clone();
         let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::ZERO, tint: Vec4::ZERO };
         cmds.entity(e).try_insert((Mesh3d(mesh), MeshMaterial3d(mats.add(StockShotMaterial { params, texture })), bevy::camera::visibility::NoFrustumCulling));
     }

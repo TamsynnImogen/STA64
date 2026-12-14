@@ -55,8 +55,9 @@ pub struct ExplosionDef {
     pub shockwave_minimum: Option<Fixed>,
 }
 
-/// A shockwave ODF (class `shockwavexplode`) an explosion names through `shockwave`.
-#[derive(Debug, Clone, PartialEq)]
+/// A shockwave ODF (class `shockwavexplode`, or its omega and arc variants `omegaexplode` and
+/// `shockwavecannon`) an explosion names through `shockwave`, or a special weapon builds (#1989).
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ShockwaveDef {
     /// The ODF's name, lower case, no folder, no extension.
     pub name: String,
@@ -80,6 +81,26 @@ pub struct ShockwaveDef {
     /// `explSound`: the sound the ring plays once when it is made, at the explosion (read from the
     /// executable, static: every explosion class plays it on its first simulate).
     pub sound: Option<String>,
+    /// `waveHeight`: the omega ring's height above and below its plane (class `omegaexplode` only;
+    /// read from the executable, static).
+    pub wave_height: Option<Fixed>,
+    /// `topEdgeModifier`: the omega ring's outer edges as a multiple of its base radius (class
+    /// `omegaexplode` only; read from the executable, static).
+    pub top_edge: Option<Fixed>,
+    /// `waveArc`: degrees the arc of a shockwave arc spans about its direction (class
+    /// `shockwavecannon` only; read from the executable, static).
+    pub arc: Option<Fixed>,
+}
+
+/// How a shockwave ODF's ring is drawn, by its class (read from the executable, static).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RingShape {
+    /// `shockwavexplode`, and any other class: the plain ring.
+    Ring,
+    /// `omegaexplode`: four concentric rings, each a band up and a band down.
+    Omega,
+    /// `shockwavecannon`: the ring's rays spread over `waveArc` about its direction.
+    Arc,
 }
 
 // The engine's values for an explosion or shockwave key the ODF (with its includes) does not set: the
@@ -104,6 +125,12 @@ const DEFAULT_RADIUS_FACTOR: f64 = 4.0;
 const DEFAULT_FADE_FACTOR: f64 = 0.8;
 /// `rate` when absent: units per second (read from the executable, static).
 const DEFAULT_RATE: f64 = 10.0;
+/// `waveHeight` of an omega ring when absent (read from the executable, static).
+const DEFAULT_WAVE_HEIGHT: f64 = 30.0;
+/// `topEdgeModifier` of an omega ring when absent (read from the executable, static).
+const DEFAULT_TOP_EDGE: f64 = 1.0;
+/// `waveArc` of a shockwave arc when absent, degrees (read from the executable, static).
+const DEFAULT_ARC: f64 = 90.0;
 
 impl ExplosionDef {
     /// How long the fireball lives, seconds: `length`, else the engine's 1.0 (read from the executable, static).
@@ -156,6 +183,30 @@ impl ShockwaveDef {
     /// `rate`, else the engine's 10.0 units per second (read from the executable, static).
     pub fn growth(&self) -> Fixed {
         self.rate.unwrap_or_else(|| Fixed::from_f64(DEFAULT_RATE))
+    }
+
+    /// How the ring is drawn: by `classLabel`.
+    pub fn shape(&self) -> RingShape {
+        match self.class.as_str() {
+            "omegaexplode" => RingShape::Omega,
+            "shockwavecannon" => RingShape::Arc,
+            _ => RingShape::Ring,
+        }
+    }
+
+    /// `waveHeight`, else the engine's 30 (read from the executable, static).
+    pub fn height(&self) -> Fixed {
+        self.wave_height.unwrap_or_else(|| Fixed::from_f64(DEFAULT_WAVE_HEIGHT))
+    }
+
+    /// `topEdgeModifier`, else the engine's 1.0 (read from the executable, static).
+    pub fn top_edge_factor(&self) -> Fixed {
+        self.top_edge.unwrap_or_else(|| Fixed::from_f64(DEFAULT_TOP_EDGE))
+    }
+
+    /// `waveArc` in degrees, else the engine's 90 (read from the executable, static).
+    pub fn arc_degrees(&self) -> Fixed {
+        self.arc.unwrap_or_else(|| Fixed::from_f64(DEFAULT_ARC))
     }
 }
 
@@ -305,19 +356,7 @@ impl ExplosionTable {
             }
             match resolve_for_profile(&wave, profile, loader) {
                 Ok(odf) => {
-                    let file = format!("{wave}.odf");
-                    let mut r = Reader { odf: &odf, file: &file, warnings };
-                    let def = ShockwaveDef {
-                        class: odf.class_label().unwrap_or("").trim().to_ascii_lowercase(),
-                        rays: r.num("rays").map(|v| v.max(0.0).floor().min(1.0e6) as u32),
-                        color: color(&mut r),
-                        texture: r.text("texture"),
-                        radius_factor: nonneg(&mut r, "radiusFactor"),
-                        fade_factor: nonneg(&mut r, "fadeFactor"),
-                        rate: nonneg(&mut r, "rate"),
-                        sound: explosion_sound(&odf, profile),
-                        name: wave.clone(),
-                    };
+                    let def = shockwave_def(&wave, &odf, profile, warnings);
                     table.shockwaves.insert(wave, def);
                 }
                 Err(e) => warnings.push(Warning::new(format!("{key}.odf"), format!("Shockwave ODF unavailable: {wave}.odf (shockwave). {e}"))),
@@ -325,6 +364,57 @@ impl ExplosionTable {
         }
         table
     }
+
+    /// Read the shockwave ODFs special weapons build (`SpecialWave`) that are not in the table yet. A name
+    /// that does not resolve warns, naming the weapon.
+    pub(crate) fn add_waves<'a>(
+        &mut self,
+        waves: impl IntoIterator<Item = (&'a str, &'a str)>,
+        profile: Profile,
+        loader: &mut Loader<'_>,
+        warnings: &mut Vec<Warning>,
+    ) {
+        for (weapon, name) in waves {
+            let wave = stem(name);
+            if wave.is_empty() || wave == "null" || self.shockwaves.contains_key(&wave) {
+                continue;
+            }
+            match resolve_for_profile(&wave, profile, loader) {
+                Ok(odf) => {
+                    let def = shockwave_def(&wave, &odf, profile, warnings);
+                    self.shockwaves.insert(wave, def);
+                }
+                Err(e) => warnings.push(Warning::new(format!("{weapon}.odf"), format!("Special-weapon wave ODF unavailable: {wave}.odf. {e}"))),
+            }
+        }
+    }
+}
+
+/// A shockwave ODF's keys. The omega keys are read for its class only, and so is the arc.
+fn shockwave_def(wave: &str, odf: &sta_odf::Odf, profile: Profile, warnings: &mut Vec<Warning>) -> ShockwaveDef {
+    let file = format!("{wave}.odf");
+    let mut r = Reader { odf, file: &file, warnings };
+    let mut def = ShockwaveDef {
+        class: odf.class_label().unwrap_or("").trim().to_ascii_lowercase(),
+        rays: r.num("rays").map(|v| v.max(0.0).floor().min(1.0e6) as u32),
+        color: color(&mut r),
+        texture: r.text("texture"),
+        radius_factor: nonneg(&mut r, "radiusFactor"),
+        fade_factor: nonneg(&mut r, "fadeFactor"),
+        rate: nonneg(&mut r, "rate"),
+        sound: explosion_sound(odf, profile),
+        name: wave.to_owned(),
+        ..ShockwaveDef::default()
+    };
+    match def.shape() {
+        RingShape::Omega => {
+            def.wave_height = r.num("waveHeight").map(Fixed::from_f64);
+            def.top_edge = nonneg(&mut r, "topEdgeModifier");
+        }
+        RingShape::Arc => def.arc = r.num("waveArc").map(|v| Fixed::from_f64(v.clamp(0.0, 360.0))),
+        RingShape::Ring => {}
+    }
+    def
 }
 
 /// The legacy lookup keeps the first 15 characters including the extension (Armada I and II
@@ -534,6 +624,52 @@ mod tests {
         assert_eq!(db.digest(), loaded("9.5").digest());
         assert_eq!(loaded("2.5").explosions().explosion("boom").unwrap().length, Some(fx(2.5)));
         assert_ne!(loaded("9.5").explosions().explosion("boom").unwrap().length, Some(fx(2.5)));
+    }
+
+    #[test]
+    fn the_omega_and_arc_keys_are_read_for_their_classes_only() {
+        let (t, w) = table(
+            &[
+                ("boom", "classLabel = \"fireballexplode\"\nshockwave = \"omega\"\n"),
+                ("boom2", "classLabel = \"fireballexplode\"\nshockwave = \"plain\"\n"),
+                ("omega", "classLabel = \"omegaexplode\"\nwaveHeight = 100.0;\ntopEdgeModifier = 0.5\nwaveArc = 45\n"),
+                ("plain", "classLabel = \"shockwavexplode\"\nwaveHeight = 100.0\ntopEdgeModifier = 0.5\nwaveArc = 45\n"),
+            ],
+            &["boom", "boom2"],
+        );
+        assert!(w.is_empty(), "{w:?}");
+        let omega = t.shockwave("omega").unwrap();
+        assert_eq!((omega.shape(), omega.height(), omega.top_edge_factor(), omega.arc), (RingShape::Omega, fx(100.0), fx(0.5), None));
+        let plain = t.shockwave("plain").unwrap();
+        assert_eq!((plain.shape(), plain.wave_height, plain.top_edge, plain.arc), (RingShape::Ring, None, None, None));
+        let bare = ShockwaveDef { class: "omegaexplode".into(), ..ShockwaveDef::default() };
+        assert_eq!((bare.height(), bare.top_edge_factor()), (fx(30.0), fx(1.0)));
+        let arc = ShockwaveDef { class: "shockwavecannon".into(), ..ShockwaveDef::default() };
+        assert_eq!((arc.shape(), arc.arc_degrees()), (RingShape::Arc, fx(90.0)));
+    }
+
+    #[test]
+    fn the_database_loads_the_waves_special_weapons_build() {
+        let files = [
+            ("ship", "classLabel = \"craft\"\nunitName = \"Ship\"\nweapon0 = \"pulser\"\nweapon1 = \"pusher\"\n"),
+            ("pulser", "classLabel = \"areacannon\"\nspecial = 1\nrange = 500\nwaveEffect = 1\nwaveName = \"pulse\"\n"),
+            ("pusher", "classLabel = \"cannon\"\nspecial = 1\nrange = 500\nordName = \"pushord\"\n"),
+            ("pushord", "classLabel = \"repulsionwave\"\nexplosionRadius = 800\n"),
+            ("pulse", "classLabel = \"shockwavexplode\"\nrays = 8\n"),
+            ("wrwave", "classLabel = \"shockwavecannon\"\nwaveArc = 60\n"),
+        ];
+        let stems: Vec<String> = ["ship", "pulser", "pusher"].map(String::from).to_vec();
+        let (db, w) = crate::odf::load_with(Profile::Sta2Classic, &crate::Overrides::default(), &stems, &mut |name, version| {
+            (version == 0).then(|| files.iter().find(|(f, _)| f.eq_ignore_ascii_case(name.trim_end_matches(".odf"))).map(|(_, t)| (*t).to_owned())).flatten()
+        })
+        .unwrap();
+        assert!(!w.iter().any(|w| w.message.contains("wave")), "{w:?}");
+        let pulser = db.weapon(db.key("pulser").unwrap()).unwrap();
+        assert_eq!(pulser.special_wave.as_ref().map(|w| (w.wave.as_str(), w.radius)), Some(("pulse", fx(500.0))));
+        assert_eq!(db.explosions().shockwave("pulse").unwrap().rays, Some(8));
+        let pusher = db.weapon(db.key("pusher").unwrap()).unwrap();
+        assert_eq!(pusher.special_wave.as_ref().map(|w| w.radius), Some(fx(800.0)));
+        assert_eq!(db.explosions().shockwave("wrwave").unwrap().arc_degrees(), fx(60.0));
     }
 
     #[test]
