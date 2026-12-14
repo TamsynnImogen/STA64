@@ -1,4 +1,4 @@
-# PR #NNNN: Flight and mine keys from sweep slice M2 follow each game
+# PR #2005: Flight and mine keys from sweep slice M2 follow each game
 
 Evidence grade for every row: read from the stock Armada II executable, static; the Fleet Operations engines and Roots run the same routine (derived). Not measured.
 
