@@ -2,7 +2,7 @@
 
 ## Needs your check
 
-- [?] Install-gated: build a scene on the Evolution install whose attacker names missing weapon ODFs and one whose model names a missing texture, with `--install-content`; both should be refused with the object and kind (no original game is needed; not run here, the install is not read by this PR's tests).
+- [x] Install-gated, run 2026-12-14 by the reviewer (STA64 headless only, no original game): on the stock A2 install a complete craft builds; on the Evolution install a craft with missing weapon ODFs is refused, one line per missing reference naming the object; `AllowMissing=all` builds the same scene. Refusals also fire for another armed craft there whose ordnance ODF and glow textures are absent from the install.
 
 ## Follow-ups
 
