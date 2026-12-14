@@ -1,4 +1,4 @@
-# PR #0: Stock Armada I Setup, Advanced, Map Select, and Save/Load layouts
+# PR #1931: Stock Armada I Setup, Advanced, Map Select, and Save/Load layouts
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
