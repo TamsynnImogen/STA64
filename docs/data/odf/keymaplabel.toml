@@ -2,6 +2,6 @@ key = "keymapLabel"
 
 [support]
 status = "no"
-note = "Armada I: label a build hotkey uses to find the class it builds (read by Armada I only; STA64 does not apply it yet)."
+note = "Armada I: each build hotkey (an `Input.map` action) queues, at the selected builder, the class in its build list whose `keymapLabel` equals a fixed label for that action (exact case). STA64 does not apply it yet; the other games have no reader."
 ignored = ["A2", "FO3", "FO4", "Roots"]
-verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

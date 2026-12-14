@@ -19,7 +19,8 @@
 //!
 //! A right-click on a wormhole gate (class `wormhole_obj`) gives the mobile units a move onto the gate's
 //! centre, which the sim takes as a go-through (`wormholes`): the originals give a gate its own action
-//! (read from the executable, static), STA64 needs no new order for it.
+//! (read from the executable, static), STA64 needs no new order for it. A right-click on a sensor array marked
+//! `isTranswarpGate` while its transwarp gate is open is the same move onto the gate's near end.
 //!
 //! Stationary builders rally instead (STA64's rally order; the originals give
 //! a yard's rally point through its own button).
@@ -241,6 +242,16 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
     if rally_builders(db, view, me, own) {
         return Some(Order::Rally { builders: own.to_vec(), at: Target::Entity(target) });
     }
+    // A transwarp gate: a sensor array whose class has `isTranswarpGate` and whose generator holds a gate open
+    // answers like the gate's near end (read from the executable, static: the right-click action of a craft on a
+    // sensor array asks it for its transwarp wormhole and takes the wormhole action when it has one, before any
+    // test of whose array it is; Armada I and the Armada II family alike).
+    let entry = db.filter(|db| db.unit(t.def).is_some_and(|d| d.class.0 == "sensor" && d.is_transwarp_gate)).and_then(|_| {
+        let entries = &view.a1_specials.transwarp_entries;
+        let i = entries.binary_search_by_key(&target, |row| row.0).ok()?;
+        view.unit(entries[i].1).filter(|u| !u.flags.contains(UnitFlags::DYING))
+    });
+    let t = entry.unwrap_or(t);
     if let Some(db) = db
         && db.unit(t.def).is_some_and(|d| d.class.0.eq_ignore_ascii_case("wormhole_obj"))
     {

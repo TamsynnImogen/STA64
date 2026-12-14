@@ -761,7 +761,10 @@ A **wormhole** class with `expireOnClose = 1` deletes each of its gates once
 the gate's closing animation ends, as the mission call does for one gate
 (Armada II and Fleet Operations; Armada I does not read the key). A sensor
 array class with `isTranswarpGate = 1` is what the mission queries for the
-nearest transwarp gate and its exit find, in every game.
+nearest transwarp gate and its exit find, in every game. While such an array
+holds its transwarp gate open, a right-click on the array sends the selected
+movers into the gate, as a right-click on the gate itself does, whoever owns
+the array.
 
 In Armada I, Armada II and Fleet Operations a wormhole generator spends
 `drainRate` special energy per second while open. The gate closes when the

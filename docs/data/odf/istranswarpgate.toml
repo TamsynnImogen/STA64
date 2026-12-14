@@ -7,4 +7,5 @@ purpose = "Sensor array relays wormhole-enter commands, showing the enter icon w
 
 [support]
 status = "partial"
-note = "A sensor array's transwarp gate flag for the mission queries GetNearestTranswarpGate and GetTranswarpExitWormhole, in Armada I and (since #1725) the Armada II family; until #1725 Armada I's exit query did not check it. Ordering a craft into a gate's generated wormhole is not done yet."
+note = "A sensor array's transwarp gate flag. Mission queries GetNearestTranswarpGate and GetTranswarpExitWormhole read it in Armada I and (since #1725) the Armada II family; until #1725 Armada I's exit query did not check it. A right-click on such an array while its transwarp gate is open sends the selected movers into the gate's near end, as a right-click on the wormhole does, whoever owns the array; it also shows the wormhole cursor. Not yet: the same pick under the armed Move command."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -319,6 +319,8 @@ pub struct Races {
     /// The officer text keys of races that author any, by race key.
     officer_text: Vec<(String, RaceOfficerText)>,
     log_labels: Vec<(String, RaceLogLabels)>,
+    /// `insufficientOfficersEvent` by race key and by ODF stem, races that author one (Armada II family only).
+    officer_events: Vec<(String, String)>,
     gift_denied: Vec<(String, u8)>,
     /// How the loading profile reads `track#` ([`track_rule`]).
     tracks: TrackRule,
@@ -429,13 +431,13 @@ impl Races {
             Ok(o) => o,
             Err(e) => {
                 warnings.push(Warning::new("races.odf", e.to_string()));
-                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative }, warnings);
+                return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative }, warnings);
             }
         };
         let declared = nonnegative_integer(&list, "numberofraces");
         if list.raw("numberofraces").is_some() && declared.is_none() {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
-            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative }, warnings);
+            return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative }, warnings);
         }
         // Both stock loaders initialise the count to zero before reading it
         // (read from the executables, static). Keep implicit lists in other profiles.
@@ -472,6 +474,7 @@ impl Races {
         let mut xp_denied = Vec::new();
         let mut officer_text: Vec<(String, RaceOfficerText)> = Vec::new();
         let mut log_labels: Vec<(String, RaceLogLabels)> = Vec::new();
+        let mut officer_events: Vec<(String, String)> = Vec::new();
         let mut gift_denied = Vec::new();
         for i in entries {
             let Some(file) = list.str(&format!("race{i}")) else {
@@ -667,6 +670,16 @@ impl Races {
                     if labels != RaceLogLabels::default() {
                         log_labels.push((name.clone(), labels));
                     }
+                    // The event a producer of the race's team says when a build waits for officers: the Armada II
+                    // family reads it from the race ODF; Armada I has no such key (read from the executable, static).
+                    if profile != Profile::Sta1Classic
+                        && let Some(event) = text("insufficientofficersevent")
+                    {
+                        officer_events.push((name.clone(), event.clone()));
+                        if s != name {
+                            officer_events.push((s.clone(), event));
+                        }
+                    }
                     races.push(RaceDef {
                         stem: s,
                         name,
@@ -729,11 +742,11 @@ impl Races {
         collect_latinum_denied.dedup();
         xp_denied.sort();
         xp_denied.dedup();
-        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, officer_text, log_labels, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative }, warnings)
+        (Races { races, crew: crew_rates, seat: seat_rules, repair: repair_rules, repair_names, boarding: boarding_rules, trade_denied, collect_latinum_denied, ctf_denied, colonize_denied, ctf_units, xp_denied, officer_text, log_labels, officer_events, gift_denied, mining: mining_rates, tracks: track_rule(profile), authoritative }, warnings)
     }
 
     pub fn from_defs(races: Vec<RaceDef>) -> Races {
-        Races { races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
+        Races { races, crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: TrackRule::InPlaceOfFile, authoritative: true }
     }
 
     /// The crew keys of a race by its key (`unitedfederation`), any case.
@@ -804,6 +817,11 @@ impl Races {
 
     pub(crate) fn log_label_table(&self) -> &[(String, RaceLogLabels)] {
         &self.log_labels
+    }
+
+    /// Every race's `insufficientOfficersEvent`, by race key and by ODF stem, for the content database.
+    pub(crate) fn officer_event_table(&self) -> &[(String, String)] {
+        &self.officer_events
     }
 
     /// Every race's authored officer text keys, for the content database.
@@ -1535,6 +1553,27 @@ mod tests {
         assert_eq!(lots.stock, [21, 22, 27, 24].map(Fixed::from_int));
         assert_eq!(normal.crew, Some(Fixed::ZERO));
         assert_eq!(lots.crew, Some(Fixed::from_int(37)));
+    }
+
+    #[test]
+    fn the_officer_shortage_event_is_kept_as_authored_outside_armada_one() {
+        let files = [
+            ("races", "numberOfRaces=2\nrace0=alpha_odf\nrace1=plain"),
+            ("alpha_odf", "name=Alpha\ninstantActionSlot=0\ninsufficientOfficersEvent = \"MadeUpShortOfOfficers\""),
+            ("plain", "name=plain\ninstantActionSlot=1"),
+        ];
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+            let (races, warnings) = Races::load_with_profile(profile, &mut loader(&files));
+            let rows = races.officer_event_table();
+            assert!(rows.contains(&("alpha".into(), "MadeUpShortOfOfficers".into())), "{profile:?}: {rows:?} {warnings:?}");
+            assert!(rows.contains(&("alpha_odf".into(), "MadeUpShortOfOfficers".into())), "{profile:?}: by stem too");
+            assert!(!rows.iter().any(|(k, _)| k == "plain"), "{profile:?}");
+            let db = crate::fake::db().with_race_officer_events(rows.to_vec());
+            assert_eq!(db.race_officer_event("ALPHA"), Some("MadeUpShortOfOfficers"), "exact case kept");
+            assert_eq!(db.race_officer_event("plain"), None);
+        }
+        let (races, _) = Races::load_with_profile(Profile::Sta1Classic, &mut loader(&files));
+        assert!(races.officer_event_table().is_empty(), "Armada I has no such key");
     }
 
     #[test]

@@ -7,6 +7,6 @@ purpose = "Health/crew fraction below which the nebula-death-imminent event fire
 
 [support]
 status = "partial"
-note = "Armada II family, per craft (the engine's built-in default when the class has none): the computer's warning voice while the craft's crew fraction is under it in a nebula that switches life support off, and after a tick of nebula damage while its shield and hull fractions are both under it. Roots' use of one value as an officer-cap sentinel is a separate rule, not read yet (TODO.md)."
+note = "Armada II family, per craft (the engine's built-in default when the class has none): the computer's warning voice while the craft's crew fraction is under it in a nebula that switches life support off, and after a tick of nebula damage while its shield and hull fractions are both under it. Roots adds two rules STA64 does not apply yet: a builder whose class sets exactly 0 still draws one element of its build display at a full queue (which element is not established), and one fixed value makes a built or destroyed craft change its team's officer limit."
 ignored = ["A1"]
 verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

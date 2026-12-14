@@ -13,6 +13,7 @@ sources:
   - crates/sta_content/src/unit.rs
   - crates/sta64/src/audio/event_gate.rs
   - crates/sta_content/src/def.rs
+  - crates/sta_content/src/race.rs
   - crates/sta64/src/audio/music.rs
   - crates/sta64/src/media/locate.rs
   - crates/sta_media/src/lib.rs
@@ -132,6 +133,7 @@ nothing.
 | `eventAttack` | attack orders (nothing else when absent) | all |
 | `eventAcknowledge` | build, mine, search and destroy, autonomy, colonize; special weapons (see below) | all |
 | `eventRepairTargetShip` | repair ship ordered to assist another friendly craft, even without a yard | Armada II and Fleet Operations |
+| `eventRepairTargetStation` | repair ship ordered to assist a friendly station (one it may dock at for its own repairs is the repair line) | Armada II and Fleet Operations |
 | `eventRepair` | repair, when the team has a shipyard (else a fixed line) | all |
 | `eventTransport` | transport, ships only | all |
 | `eventRedAlert`, `eventYellowAlert`, `eventGreenAlert` | alert changes; absent: a fixed advisor line (not under Fleet Operations 3.x) | all |
@@ -163,6 +165,21 @@ key and says `eventAcknowledge`.
 A separating weapon's `eventFire` names the line your craft says as it
 separates. A name the event table does not have says nothing.
 
+### Officer shortage
+
+In Armada II and Fleet Operations a race ODF's `insufficientOfficersEvent`
+names the line your producers say while a queued build waits because its
+`officerCost` does not fit your free officers. Dilithium is tested first: with
+too little dilithium the build waits for that instead. The line repeats while
+the build waits, as often as the event's `TriggerInterval` allows. Your own
+race's line is said, whichever race built the producer. Armada I does not read
+the key.
+
+```ini
+// my_race.odf
+insufficientOfficersEvent = "MyRaceNeedsOfficers"
+```
+
 ### Construction lines
 
 In Armada II and Fleet Operations your producers say fixed advisor lines as a
@@ -186,7 +203,9 @@ switches it on.
 
 - An ordinary weapon's hit uses shield-hit and hull-hit names chosen by the
   engine, unless its impact explosion names a sound.
-- Repair ships still lack a station-assistance line.
+- Repair ships say the station-assistance line, but do not repair stations yet.
+- With dilithium short, a build that waits says nothing yet; Armada I's
+  officer shortage line is not played yet.
 - The construction cancel line, the multi-unit fusing weapon's `eventFire`,
   `eventCancel` and `offSound`, and the Fleet Operations weapon classes'
   `eventFire` are not played yet.
