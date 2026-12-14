@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Width of the welding beam"
 
 [support]
-status = "yes"
+status = "partial"
 note = "Welding beam width of a rig (read by every game from the executable, static). Drone-type specials also read it; STA64 reads it for rigs only."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

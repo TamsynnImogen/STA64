@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Radius of the field and its impassable footprint"
 
 [support]
-status = "yes"
-note = "Asteroid field radius, which sets its footprint rectangle, with an engine default when absent (read from the executable, static). STA64 uses its own default."
+status = "partial"
+note = "Asteroid field radius, which sets its footprint rectangle, with an engine default when absent (read from the executable, static). STA64's absent default differs from the original's."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Size multiplier when fully open"
 
 [support]
-status = "yes"
-note = "Wormhole scale when closed and when open, with engine defaults when absent. Read by every game (read from the executable, static)."
+status = "partial"
+note = "Wormhole scale when closed and when open, with engine defaults when absent. Read by every game (read from the executable, static). STA64's Armada I defaults differ from the original's."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }
