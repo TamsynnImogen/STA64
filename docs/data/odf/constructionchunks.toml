@@ -2,3 +2,5 @@ key = "constructionchunks"
 
 [support]
 status = "yes"
+note = "No target game's engine or hooks contain this key name (static string check across the five games' binaries); none of them reads it (static). STA64 offers it as an A2FOExtensions extension; a mod may set it per unit. When a unit does not set it, STA64 uses a built-in default chunk count for the construction effect in every profile and look, although no game reads the key (open, #1763)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

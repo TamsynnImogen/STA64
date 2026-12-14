@@ -2,3 +2,5 @@ key = "decloakonhit"
 
 [support]
 status = "yes"
+note = "No target game's engine or hooks contain this key name (static string check across the five games' binaries); none of them reads it (static). STA64 reads it as an A2FOExtensions extension: it acts only when a mod sets it (absent means a hit does not decloak)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

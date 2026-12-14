@@ -4,3 +4,9 @@ key = "forwardShieldPos"
 engine = "EXT"
 kind = "list"
 purpose = "Rectangle x y w h for the forward facing graphic, in UI units from the graphic origin"
+
+[support]
+status = "no"
+note = "No target game's engine or hooks contain this key name (static string check across the five games' binaries); it has no effect in any of them."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -4,3 +4,9 @@ key = "ignoreFleetCap"
 engine = "FO"
 kind = "bool"
 purpose = "Let replacement skip fleet caps; listed as removed in FO4.0"
+
+[support]
+status = "no"
+note = "Armada I, Armada II, Fleet Operations 4.0 and Roots do not read this key (static string check). Fleet Operations 3.x holds only a weak substring match that was not checked, so that profile is not graded."
+ignored = ["A1", "A2", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO4 = "exe", Roots = "exe" }

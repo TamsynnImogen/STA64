@@ -7,4 +7,5 @@ purpose = "Opts the mod into distributing builds across several selected identic
 
 [support]
 status = "yes"
-note = "An info.ini [mod] flag, read with the A2FOMultiYardBuild module. Routes each ordinary HUD build to one shortest queue among 2–30 owned identical shipyards. Ties rotate. The palette Cancel command targets the first longest queue."
+note = "An info.ini [mod] flag, read with the A2FOMultiYardBuild module. Routes each ordinary HUD build to one shortest queue among 2–30 owned identical shipyards. Ties rotate. The palette Cancel command targets the first longest queue. No target game's engine or hooks contain this key name (static string check across the five games' binaries); none of them reads it (static). STA64 reads it as an A2FOExtensions extension: it acts only when a mod sets it."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
