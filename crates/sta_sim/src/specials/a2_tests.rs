@@ -1558,10 +1558,10 @@ fn the_tech_beam_is_offered_only_below_max_extra_weapons() {
     }
 }
 
-/// Sweep M2: in the Armada II family only the hover control reads the speed boost's factor, so a smooth craft keeps
-/// its impulse; a hover craft there and any craft under Native go faster.
+/// Sweep M2 review: unlike the chant's factor, the speed boost's `speedModifier` is not a hover-control rule. Its class
+/// sets the craft's impulse whatever its control class, so a smooth craft goes faster in every profile.
 #[test]
-fn the_speed_boost_factor_reaches_only_hover_craft_in_the_armada_two_family() {
+fn the_speed_boost_factor_reaches_smooth_and_hover_craft_in_every_profile() {
     use sta_content::stock_special::StockSpecial;
     use sta_content::FlightControl;
     let top = |profile: Profile, control: FlightControl| {
@@ -1576,9 +1576,8 @@ fn the_speed_boost_factor_reaches_only_hover_craft_in_the_armada_two_family() {
         sim.step(&[go]);
         (0..200).map(|_| sim.step(&[]).view.unit(racer).unwrap().speed).max().unwrap()
     };
-    let impulse = fixed(101);
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        assert!(top(profile, FlightControl::Smooth) <= impulse, "{profile:?}");
+        assert!(top(profile, FlightControl::Smooth) > fixed(150), "{profile:?}");
         assert!(top(profile, FlightControl::Hover) > fixed(150), "{profile:?}");
     }
     assert!(top(Profile::Native, FlightControl::Smooth) > fixed(150));

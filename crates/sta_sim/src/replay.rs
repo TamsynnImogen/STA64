@@ -192,8 +192,8 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// and a Fleet Operations craft with `turnToFire = 0` holds its heading while it stands and
 /// shoots: a match's outcome differs, so formats 44 to 52 are refused, not replayed into a desync.
 /// Format 54 (sweep M2 must-stops) stops keys a game ignores from acting in that profile: the
-/// Armada II family drops the Armada I warp-on-move keys and applies the chant's and the speed
-/// boost's speed factor to hover-controlled craft only, Armada I drops the race mining factor,
+/// Armada II family drops the Armada I warp-on-move keys and applies the chant's speed factor to
+/// hover-controlled craft only, Armada I drops the race mining factor,
 /// and both classic games drop the replacement weapon class. A match's outcome differs, so
 /// formats 44 to 53 are refused, not replayed into a desync.
 pub const FORMAT_VERSION: u16 = 54;

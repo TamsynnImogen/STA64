@@ -657,23 +657,25 @@ impl Sim {
             if let Some((impulse, warp)) = cap {
                 (u.stats.max_speed, u.stats.warp_speed) = (impulse, warp);
             }
-            // The speed factor of the chant and of the speed boost (`speedModifier`): in the Armada II
-            // family only the hover control reads it, so a craft under any other control ignores it on
-            // purpose there (read from the executable, static; Roots derived). Native applies it to every
-            // craft.
-            let speed_factor = db.is_some_and(|db| {
+            // The chant's speed factor (`SpeedModifier`): in the Armada II family only the hover control
+            // reads it, so a craft under any other control ignores it on purpose there (read from the
+            // executable, static; Roots derived). Native applies it to every craft. The speed boost's
+            // `speedModifier` is not this rule: its class sets the impulse of every control class.
+            let chant_speed = db.is_some_and(|db| {
                 !db.profile().is_armada2()
                     || db.unit(u.def).is_some_and(|d| d.movement.control == sta_content::FlightControl::Hover)
             });
             // The chant changes no turn rate in any game (`TurnModifier` has no effect, read from the
             // executable, static).
             if let Some(sta_content::A2Effect::DeathChant { speed, .. }) =
-                db.filter(|_| speed_factor).and_then(|db| self.specials.a2_chant(db, u.id, self.clock))
+                db.filter(|_| chant_speed).and_then(|db| self.specials.a2_chant(db, u.id, self.clock))
             {
                 u.stats.max_speed = (own.0 * speed).min(cap.map_or(Fixed::from_bits(i64::MAX), |v| v.0));
             }
             if let Some(db) = db {
-                let boost = if speed_factor { self.specials.stock_boost(db, u.id, self.clock) } else { Fixed::ONE };
+                // The speed boost multiplies the impulse of a craft under any control class in every
+                // game that has it (read from the executable, static).
+                let boost = self.specials.stock_boost(db, u.id, self.clock);
                 if boost > Fixed::ONE {
                     u.stats.max_speed = (own.0 * boost).min(cap.map_or(crate::speed_override::MAX_OVERRIDE, |v| v.0));
                 }
