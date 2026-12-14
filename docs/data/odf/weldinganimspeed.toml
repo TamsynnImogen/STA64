@@ -6,5 +6,6 @@ kind = "float"
 purpose = "Speed of the build spark flash animation"
 
 [support]
-status = "yes"
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }
+status = "partial"
+note = "Every game: the speed of the build-spark sprite's animation (default 4; 0 freezes it). The modding guide's 'unused' is wrong. STA64 does not draw the stock build sparks yet, so only Roots' rule is applied: a carrier class whose value is exactly 0 may be ordered to transport attack."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

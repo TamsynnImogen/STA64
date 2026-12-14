@@ -4,3 +4,9 @@ key = "battleOrdnance"
 engine = "A2"
 kind = "string"
 purpose = "Ordnance used for the supporting units' charging shots"
+
+[support]
+status = "no"
+note = "Armada II family: the ordnance each supporter fires at the main unit once the formation stands (read from the executables, static). The bio pulse's damage is the weapon's own; this is its visual. Not read yet: STA64 draws the bio pulse as a sustained beam."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

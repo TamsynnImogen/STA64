@@ -25,7 +25,9 @@
 //!   is not a craft ([`hull_hit`]). With shields up the shield hit takes its place (a later slice).
 //!   A white sprite of a constant name ([`IMPACT_SPRITE`]), half size [`IMPACT_SIZE_FACTOR`] times
 //!   `Radius`, [`IMPACT_LIFE`] seconds (measured), at the impact point in the target's frame, so it
-//!   follows the target.
+//!   follows the target. Under the Fleet Operations hooks an ordnance with an `explosionHit` draws that explosion
+//!   instead, and one without takes its sprite, size factor and life from `explosionSprite`,
+//!   `explosionSizeFactor` and `explosionDuration` ([`impact_spec`]; read from the hooks, static).
 //! - **What the view says.** Shields up is the view's unit having any shield facing above zero at that
 //!   moment, as the beam's end uses it. The sim applies a beam's damage on the fire tick (issue #1068),
 //!   earlier than the original, so a shield a beam has just brought down is already down when it arrives
@@ -77,6 +79,25 @@ pub fn spark_half(radius: f32) -> f32 {
 /// The muzzle flare's life in seconds: (1 - `travelTimeFraction`) times `lifeSpan`, at most the cap.
 pub fn muzzle_life(life_span: f32, travel: f32) -> f32 {
     ((1.0 - travel.clamp(0.0, 1.0)) * life_span).clamp(0.0, MUZZLE_LIFE_CAP)
+}
+
+/// A beam's impact flare, or `None` where none is drawn: `radius` is the shot's `Radius`. The Fleet Operations hooks
+/// detour the impact particle (read from the hooks, static): an ordnance with an `explosionHit` builds that explosion
+/// in its place (`impacts.rs` draws it), one without draws the particle with `explosionSprite` as its sprite,
+/// `explosionSizeFactor` times the stock size and `explosionDuration` as its life. Elsewhere the fixed sprite,
+/// size and life stand. INTERIM: the hooks' own default sprite name is not resolved; the fixed one stands in.
+pub fn impact_spec(def: &sta_content::WeaponDef, radius: f32) -> Option<FlareSpec> {
+    let look = &def.look;
+    let hooked = look.impact_duration.is_some();
+    if hooked && def.hull_impact.is_some() {
+        return None;
+    }
+    let factor = look.impact_size_factor.unwrap_or(1.0);
+    Some(FlareSpec {
+        sprite: look.impact_sprite.as_deref().map_or_else(|| IMPACT_SPRITE.to_owned(), |s| s.trim().to_ascii_lowercase()),
+        half: radius * IMPACT_SIZE_FACTOR * factor,
+        life: look.impact_duration.unwrap_or(IMPACT_LIFE) * TICK_HZ as f32,
+    })
 }
 
 /// Whether a beam landing on `body` is a hull hit: shields down, ordnance that ignores shields, or a
@@ -238,5 +259,36 @@ pub(super) fn update_flares(
         };
         f.at = at;
         f.shown = ctx.object_visible(f.object, &visibility);
+    }
+}
+
+#[cfg(test)]
+mod impact_tests {
+    use super::*;
+    use sta_content::{ShotLook, WeaponDef, WeaponKind};
+
+    fn beam(look: ShotLook, explosion_hit: Option<&str>) -> WeaponDef {
+        let mut w = WeaponDef::new("t_beam", "phaser", WeaponKind::Beam);
+        w.look = look;
+        w.hull_impact = explosion_hit.map(str::to_owned);
+        w
+    }
+
+    /// R5: under the Fleet Operations hooks a beam without `explosionHit` draws its impact particle with
+    /// `explosionSprite`, `explosionSizeFactor` times the stock size and `explosionDuration`; one with `explosionHit`
+    /// draws that explosion instead (no particle). Without a hook the fixed sprite, size and life stand. Invented values.
+    #[test]
+    fn the_hooks_take_the_impact_particle_from_the_ordnance_unless_it_has_an_explosion_hit() {
+        let tick = TICK_HZ as f32;
+        let hooked = ShotLook { impact_sprite: Some("Spark9".into()), impact_size_factor: Some(1.5), impact_duration: Some(0.5), ..Default::default() };
+        // Before: the fixed sprite at the stock size and life, explosionHit or not.
+        assert_eq!(impact_spec(&beam(hooked.clone(), None), 4.0), Some(FlareSpec { sprite: "spark9".into(), half: 4.0 * IMPACT_SIZE_FACTOR * 1.5, life: 0.5 * tick }));
+        assert_eq!(impact_spec(&beam(hooked, Some("bang")), 4.0), None);
+        // A hook profile without the keys: the defaults the reader fills in keep the stock particle.
+        let plain = ShotLook { impact_size_factor: Some(ShotLook::DEFAULT_IMPACT_SIZE_FACTOR), impact_duration: Some(ShotLook::DEFAULT_IMPACT_DURATION), ..Default::default() };
+        assert_eq!(impact_spec(&beam(plain, None), 4.0), Some(FlareSpec { sprite: IMPACT_SPRITE.into(), half: 4.0 * IMPACT_SIZE_FACTOR, life: IMPACT_LIFE * tick }));
+        // No hook: the keys are not read, and an explosionHit (never read there either) changes nothing.
+        let stock = impact_spec(&beam(ShotLook::default(), Some("bang")), 4.0);
+        assert_eq!(stock, Some(FlareSpec { sprite: IMPACT_SPRITE.into(), half: 4.0 * IMPACT_SIZE_FACTOR, life: IMPACT_LIFE * tick }));
     }
 }

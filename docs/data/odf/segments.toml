@@ -7,5 +7,6 @@ purpose = "Vertex count along the repulsion wave"
 
 [support]
 status = "no"
-note = "Has effect: shapes the repulsion wave in Armada II and Fleet Operations. Not read yet."
-verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }
+note = "No effect in any game, Armada I included: the repulsion wave reads it as a whole number into a shape table that nothing reads afterwards (read from the executables, static). The modding guide calls it non-functional in Armada II and Fleet Operations, which holds for Armada I as well. STA64 ignores it; the wave's look and push come from its explosion."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

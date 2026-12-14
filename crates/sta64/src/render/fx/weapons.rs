@@ -126,6 +126,8 @@ impl Plugin for WeaponFxPlugin {
         // The Stock look's shots (#1041): registers `Effect::Shots` as having a stock version.
         app.add_plugins(super::stock_shots::StockShotsPlugin);
         app.add_plugins(super::a1::A1FxPlugin);
+        // The computer override's visual (sweep slice R5), drawn through the ordnance models `a1.rs` attaches.
+        app.add_plugins(super::override_visual::OverrideVisualPlugin);
         // The Stock look's shield hit (#1041): registers `Effect::ShieldHits`, hooked into the stock beams and shots.
         app.add_plugins(super::stock_shield_hits::StockShieldHitsPlugin);
         // The Stock look's shields-down effect (#1041), under the same gate.

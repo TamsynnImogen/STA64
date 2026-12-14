@@ -4,3 +4,9 @@ key = "frigateOrdnance"
 engine = "A2"
 kind = "string"
 purpose = "Ordnance used for the main unit's charged shot"
+
+[support]
+status = "no"
+note = "Armada II family: the ordnance the main unit fires at the target after mainDelay (read from the executables, static). Not read yet."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

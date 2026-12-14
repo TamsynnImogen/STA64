@@ -4,3 +4,7 @@ key = "particleArt"
 engine = "A2"
 kind = "string;model"
 purpose = "Model shown after impact while the target is affected"
+
+[support]
+status = "partial"
+note = "Read for the computer override's visual (see targetSystemDuration), drawn under every look; the other classes the key may belong to are not checked."

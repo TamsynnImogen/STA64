@@ -4,3 +4,9 @@ key = "cycleColorRed"
 engine = "A2"
 kind = "float"
 purpose = "Red intensity of the colour cycling on units hit by the waves"
+
+[support]
+status = "no"
+note = "Armada II family, weapon enhancer only: the red of the wave light on allied craft it boosts; default 1 (read from the executables, static). The light is created once per session from the first boosted craft drawn, so the first colour seen stays (bug-compatible). Not drawn yet."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

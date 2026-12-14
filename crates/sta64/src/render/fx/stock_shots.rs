@@ -262,11 +262,11 @@ impl ShotSprites {
                 }
             }
         }
-        // The shots' sprites, their muzzle flares', the impact flare's, the sparks' and the transporters' (Armada I's
+        // The shots' sprites, their muzzle flares', the impact flare's (the fixed one and the hooks' `explosionSprite`), the sparks' and the transporters' (Armada I's
         // fixed one, the Armada II family's default and each race's own).
         let names = db
             .weapons()
-            .flat_map(|w| [w.look.sprite.as_deref(), w.look.flare.as_ref().map(|f| f.sprite.as_str())])
+            .flat_map(|w| [w.look.sprite.as_deref(), w.look.flare.as_ref().map(|f| f.sprite.as_str()), w.look.impact_sprite.as_deref()])
             .flatten()
             .chain(flashes.values().map(|f| f.sprite.as_str()))
             .chain(std::iter::once(stock_flares::IMPACT_SPRITE))
@@ -781,11 +781,7 @@ impl StockShots<'_, '_> {
             .as_ref()
             .filter(|f| ribbon && has_muzzle_flare(drawing_class(def)) && self.flare_sprite_usable(&f.sprite))
             .map(|f| FlareSpec { sprite: f.sprite.to_ascii_lowercase(), half: spec.radius * f.radius_multiplier, life: stock_flares::muzzle_life(spec.life, spec.travel) * TICK_HZ as f32 });
-        let impact_flare = (ribbon && self.flare_sprite_usable(stock_flares::IMPACT_SPRITE)).then(|| FlareSpec {
-            sprite: stock_flares::IMPACT_SPRITE.to_owned(),
-            half: spec.radius * stock_flares::IMPACT_SIZE_FACTOR,
-            life: stock_flares::IMPACT_LIFE * TICK_HZ as f32,
-        });
+        let impact_flare = ribbon.then(|| stock_flares::impact_spec(def, spec.radius)).flatten().filter(|f| self.flare_sprite_usable(&f.sprite));
         cmds.spawn(StockShot {
             path: spec.path,
             shooter,

@@ -41,6 +41,31 @@ fn ship(name: &str, mounts: &[&str]) -> UnitDef {
     u
 }
 
+/// R5: a computer override that has hit is listed for its visual (firer, target, weapon, the tick of the hit) while
+/// its takeover runs, then no more.
+#[test]
+fn a_computer_override_hit_is_listed_for_its_visual_while_it_runs() {
+    use sta_content::stock_special::StockSpecial;
+    let take = special("override_fixture", A2Effect::Stock(StockSpecial::ComputerOverride), A2Target::Entity, false);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("caster", &["override_fixture"])).unit(ship("target", &[])).weapon(take)
+        .build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 50);
+    let weapon = sim.content().unwrap().key("override_fixture").unwrap();
+    let out = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+    // Before: the view did not say an override had hit.
+    let rows = &out.view.appearance.overrides;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!((rows[0].target, rows[0].source, rows[0].weapon), (target, caster, weapon));
+    assert!(rows[0].hit <= out.view.clock);
+    for _ in 0..8 {
+        sim.step(&[]);
+    }
+    assert!(sim.view().appearance.overrides.is_empty());
+}
+
 fn special(name: &str, effect: A2Effect, target: A2Target, projectile: bool) -> WeaponDef {
     let mut w = WeaponDef::new(
         name,
@@ -391,7 +416,7 @@ fn ion_storm_spawns_its_authored_object_then_damages_and_expires() {
     }), A2Target::Point, false);
     project.stock_object = Some("storm_fixture".into());
     let mut field = UnitDef::new("storm_fixture", "ionstorm_obj");
-    field.special_hazard = Some(Hazard { radius: fixed(75), damage: fixed(60), lifetime: 5 });
+    field.special_hazard = Some(Hazard { radius: fixed(75), damage: fixed(60), lifetime: 5, storm: None });
     let db = ContentDb::builder().profile(Profile::Sta1Classic)
         .unit(ship("caster", &["launch_storm"])).unit(ship("target", &[])).unit(field)
         .weapon(project).build().unwrap();
@@ -410,6 +435,79 @@ fn ion_storm_spawns_its_authored_object_then_damages_and_expires() {
     assert!(sim.view().unit(target).unwrap().hull[0] < fixed(200));
 }
 
+/// R5: an ion storm grows one count per step to its `scalingCount`, holds for its `lifeTimer`, shrinks one count per
+/// step and goes; its model is drawn at the count times `scalingStepSize`, and it does no harm while shrinking. Every
+/// profile alike. Invented values.
+#[test]
+fn an_ion_storm_grows_holds_and_shrinks_one_count_per_step() {
+    use sta_content::stock_special::{FieldKind, Hazard, StockSpecial, StormGrowth};
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut project = special("launch_storm", A2Effect::Stock(StockSpecial::Field {
+            kind: FieldKind::IonStorm, growth: 0, shrink: 0, scale: Fixed::ONE,
+        }), A2Target::Point, false);
+        project.stock_object = Some("storm_fixture".into());
+        let storm_growth = StormGrowth::new(Some(3.5), Some(0.5));
+        assert_eq!(storm_growth.steps, 3);
+        let mut field = UnitDef::new("storm_fixture", "ionstorm_obj");
+        field.special_hazard = Some(Hazard { radius: fixed(75), damage: fixed(60), lifetime: 5, storm: Some(storm_growth) });
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["launch_storm"])).unit(ship("target", &[])).unit(field)
+            .weapon(project).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let storm = sim.content().unwrap().key("storm_fixture").unwrap();
+        sim.step(&[cast(0, caster, 0, Target::Point(pos(100)))]);
+        let mut scales = Vec::new();
+        for _ in 0..40 {
+            let view = sim.step(&[]).view;
+            if let Some(u) = view.units.iter().find(|u| u.def == storm) {
+                scales.push(view.appearance.model_scale(u.id).map(|s| f64::from(s.to_f32())));
+            } else if !scales.is_empty() {
+                break;
+            }
+        }
+        // The view first shows the storm one step after it appeared, and last on the step it is removed.
+        let want: Vec<Option<f64>> = [2, 3, 4, 4, 4, 4, 4, 4, 3, 2, 1, 1].iter().map(|c| Some(f64::from(*c) * 0.5)).collect();
+        // Before: drawn at the model's own size from the first step to the last, for `lifeTimer` steps only.
+        assert_eq!(scales, want, "{profile:?}");
+    }
+}
+
+/// R5: a shrinking ion storm deals no damage; a holding one does. Invented values.
+#[test]
+fn a_shrinking_ion_storm_does_no_harm() {
+    use sta_content::stock_special::{FieldKind, Hazard, StockSpecial, StormGrowth};
+    let mut project = special("launch_storm", A2Effect::Stock(StockSpecial::Field {
+        kind: FieldKind::IonStorm, growth: 0, shrink: 0, scale: Fixed::ONE,
+    }), A2Target::Point, false);
+    project.stock_object = Some("storm_fixture".into());
+    let mut field = UnitDef::new("storm_fixture", "ionstorm_obj");
+    field.special_hazard = Some(Hazard { radius: fixed(75), damage: fixed(60), lifetime: 2, storm: Some(StormGrowth::new(Some(20.0), None)) });
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("caster", &["launch_storm"])).unit(ship("target", &[])).unit(field)
+        .weapon(project).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 100);
+    let storm = sim.content().unwrap().key("storm_fixture").unwrap();
+    sim.step(&[cast(0, caster, 0, Target::Point(pos(100)))]);
+    let mut hull = Vec::new();
+    for _ in 0..80 {
+        let view = sim.step(&[]).view;
+        if !view.units.iter().any(|u| u.def == storm) && !hull.is_empty() {
+            break;
+        }
+        if view.units.iter().any(|u| u.def == storm) {
+            hull.push(view.unit(target).unwrap().hull[0]);
+        }
+    }
+    // 19 steps of growth, 2 of hold, 19 of shrink.
+    assert!(hull.len() >= 39, "{}", hull.len());
+    let shrink = &hull[hull.len() - 15..];
+    assert!(shrink.windows(2).all(|w| w[0] == w[1]), "no damage while shrinking: {shrink:?}");
+    assert!(hull[0] > hull[20], "damage while growing and holding");
+}
+
 #[test]
 fn a_raised_nebula_holds_the_craft_inside_it() {
     use sta_content::stock_special::{FieldKind, Hazard, StockSpecial};
@@ -418,7 +516,7 @@ fn a_raised_nebula_holds_the_craft_inside_it() {
     }), A2Target::Immediate, false);
     raise.stock_object = Some("gas_fixture".into());
     let mut gas = crate::nebula::tests::nebula("gas_fixture", "craft_speed_coefficient = 1\ndisableShields = 1\n");
-    gas.special_hazard = Some(Hazard { radius: fixed(75), damage: Fixed::ZERO, lifetime: 5 });
+    gas.special_hazard = Some(Hazard { radius: fixed(75), damage: Fixed::ZERO, lifetime: 5, storm: None });
     let db = ContentDb::builder().profile(Profile::Sta2Classic)
         .unit(ship("caster", &["raise_gas"])).unit(ship("target", &[])).unit(gas)
         .weapon(raise).build().unwrap();
@@ -443,7 +541,7 @@ fn a_nebula_creator_holds_its_casters_engines_while_the_cloud_grows() {
     }), A2Target::Immediate, false);
     raise.stock_object = Some("gas_fixture".into());
     let mut gas = crate::nebula::tests::nebula("gas_fixture", "");
-    gas.special_hazard = Some(Hazard { radius: fixed(75), damage: Fixed::ZERO, lifetime: 20 });
+    gas.special_hazard = Some(Hazard { radius: fixed(75), damage: Fixed::ZERO, lifetime: 20, storm: None });
     let db = ContentDb::builder().profile(Profile::Sta2Classic)
         .unit(ship("caster", &["raise_gas"])).unit(gas)
         .weapon(raise).build().unwrap();

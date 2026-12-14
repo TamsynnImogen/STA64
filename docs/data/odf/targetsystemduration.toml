@@ -4,3 +4,8 @@ key = "targetSystemDuration"
 engine = "A2"
 kind = "float"
 purpose = "Seconds the affected hardpoint plays its animation after the preceding delays"
+
+[support]
+status = "yes"
+note = "The last phase of the computer override's visual in every game (not the AI alone, as earlier notes had it): the particleArt model on a random target hardpoint of the firer for ownerSystemDuration seconds, nothing for timeBetweenSystems, then on a random target hardpoint of the target for targetSystemDuration. Each is 0 when absent. The modding guide's default is wrong, and it is the target's hardpoint, not the one that fired."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

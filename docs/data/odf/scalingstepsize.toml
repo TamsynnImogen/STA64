@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Percentage growth of the model per scaling step"
 
 [support]
-status = "no"
-note = "Has effect on ion storms in Armada II and Fleet Operations (growth); none on the utritium ball. Not read yet."
+status = "yes"
+note = "Ion storms in every game: the model scale per growth count (see scalingCount); default 1. A model scale, not a percentage."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -14,6 +14,55 @@ pub struct Hazard {
     pub radius: Fixed,
     pub damage: Fixed,
     pub lifetime: Tick,
+    /// The ion storm's growth (`ionstorm_obj` only, every profile); `None` for the other field classes.
+    pub storm: Option<StormGrowth>,
+}
+
+/// How an ion storm's model grows and shrinks (read from the executables, static; every game alike). A counter
+/// starts at 1 and rises by 1 per simulation step while it is below `scalingCount`; the model is drawn at the
+/// counter times `scalingStepSize`. The storm then holds for its `lifeTimer` and falls by 1 per step back to 1
+/// before it is removed. The steps are not scaled by the frame time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StormGrowth {
+    /// Steps the counter rises (and later falls): the first whole count at or above `scalingCount`, less 1.
+    pub steps: u32,
+    /// `scalingStepSize`: the model scale per count.
+    pub step_size: Fixed,
+}
+
+impl StormGrowth {
+    /// `scalingCount` when the key is absent (read from the executable, static).
+    pub const DEFAULT_COUNT: f64 = 2.0;
+    /// `scalingStepSize` when the key is absent (read from the executable, static).
+    pub const DEFAULT_STEP_SIZE: f64 = 1.0;
+    /// The longest growth STA64 keeps, in steps (its own bound; a sane count is far below it).
+    pub const MAX_STEPS: u32 = 100_000;
+
+    /// From `scalingCount` and `scalingStepSize`, absent keys at their defaults.
+    pub fn new(count: Option<f64>, step_size: Option<f64>) -> Self {
+        let count = count.filter(|c| c.is_finite()).unwrap_or(Self::DEFAULT_COUNT);
+        let steps = if count > 1.0 { (count - 1.0).ceil().min(f64::from(Self::MAX_STEPS)) as u32 } else { 0 };
+        let step_size = step_size.filter(|s| s.is_finite()).unwrap_or(Self::DEFAULT_STEP_SIZE).clamp(0.0, 10_000.0);
+        Self { steps, step_size: Fixed::from_f64(step_size) }
+    }
+
+    /// The counter `age` steps after the storm appeared, of one that holds for `hold` steps; `None` once it is gone.
+    pub fn count_at(&self, age: Tick, hold: Tick) -> Option<u32> {
+        let grow = Tick::from(self.steps);
+        if age <= grow {
+            return Some(1 + age as u32);
+        }
+        if age <= grow + hold {
+            return Some(1 + self.steps);
+        }
+        let back = age - grow - hold;
+        (back <= grow).then(|| 1 + self.steps - back as u32)
+    }
+
+    /// The storm's whole life in steps: the first step at count 1, growing, holding for `hold`, shrinking.
+    pub fn life(&self, hold: Tick) -> Tick {
+        hold.saturating_add(2 * Tick::from(self.steps) + 1)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

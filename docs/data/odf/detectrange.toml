@@ -4,3 +4,9 @@ key = "detectRange"
 engine = "A2"
 kind = "float"
 purpose = "Distance within which the mine array detects and chases foes"
+
+[support]
+status = "no"
+note = "Armada II family: how far the mine array searches for a moving, confirmed enemy to chase, default 500 (read from the executables, static). STA64 has no mine array class yet."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
