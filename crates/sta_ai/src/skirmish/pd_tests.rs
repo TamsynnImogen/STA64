@@ -134,3 +134,54 @@ fn without_the_cycles_bit_the_ai_sends_no_pd_orders() {
         assert!(!events.iter().any(|e| matches!(e, SimEvent::Rejected { player, .. } if *player == PlayerId(0))));
     }
 }
+
+/// R6: point defence whose weapon does not set `toggle` is not switched off by an order, so the
+/// AI leaves it on once quiet instead of sending a refused off order on every think.
+#[test]
+fn pd_without_toggle_gets_no_off_orders_once_quiet() {
+    let base = content();
+    let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
+    for mut w in base.weapons().cloned() {
+        if w.odf == "fx_pd" {
+            w.toggle = false;
+        }
+        b = b.weapon(w);
+    }
+    for u in base.units().cloned() {
+        b = b.unit(u);
+    }
+    let seat = |id: u8, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+    let setup = GameSetup {
+        seed: 9,
+        map: Arc::new(sta_content::fake::two_bases()),
+        content: Arc::new(b.build().unwrap()),
+        players: vec![seat(0, Control::Ai(crate::skirmish::SKIRMISH.into())), seat(1, Control::Idle)],
+        options: GameOptions::default(),
+    };
+    let db = Arc::clone(&setup.content);
+    let mut sim = Sim::from_setup(&setup);
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    let ship = sim.spawn_def(db.key("fx_cloaker").unwrap(), PlayerId(0), v(2000, 2800), ahead).unwrap();
+    let boat = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(2000, 2000), ahead).unwrap();
+    let mut ctl = Registry::builtin().create_for_seat(crate::skirmish::SKIRMISH, &setup, PlayerId(0)).unwrap();
+    let (mut events, mut on, mut late_orders) = (Vec::<SimEvent>::new(), false, 0);
+    for t in 0..700u64 {
+        let view = sim.view();
+        let mut out = Vec::new();
+        ctl.think(&view, &events, &mut out);
+        if t > 300 {
+            late_orders += out.iter().filter(|c| matches!(&c.kind, CommandKind::Order(Order::Special { units, .. }) if units.contains(&ship))).count();
+        }
+        if t == 0 {
+            out.push(Command { player: PlayerId::BENCH, seq: 9, kind: CommandKind::Edit(Edit::Engines(ship, false)) });
+            out.push(Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![boat], target: ship }) });
+        }
+        if t == 300 {
+            out.push(Command { player: PlayerId::BENCH, seq: 10, kind: CommandKind::Edit(Edit::Weapons(boat, false)) });
+        }
+        events = sim.step(&out).events;
+        on |= events.iter().any(|e| matches!(e, SimEvent::PointDefenceChanged { id, on: true } if *id == ship));
+    }
+    assert!(on, "the AI switched PD on under attack");
+    assert_eq!(late_orders, 0, "no off order to a weapon without toggle");
+}
