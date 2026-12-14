@@ -6,6 +6,7 @@ kind = "event"
 purpose = "Event played when the weapon is triggered"
 
 [support]
-status = "no"
+status = "partial"
+note = "A separating weapon's line, said by the player's own craft as it separates. The fusing weapon and the Fleet Operations weapon classes that read it do not say it yet."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

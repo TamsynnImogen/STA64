@@ -535,10 +535,13 @@ impl AudioParams {
 
     /// The highest-layer `audio.odf` wherever the game keeps it (`odf/other/`); defaults when none.
     pub fn load(vfs: &Vfs) -> AudioParams {
-        let path = vfs.list("odf").into_iter().find(|p| p.rsplit('/').next() == Some("audio.odf"));
-        path.and_then(|p| vfs.read(&p)?.ok())
-            .map(|b| AudioParams::parse(&String::from_utf8_lossy(&b)))
-            .unwrap_or_default()
+        Self::find(vfs).unwrap_or_default()
+    }
+
+    /// The highest-layer `audio.odf`; `None` when the install has none.
+    pub fn find(vfs: &Vfs) -> Option<AudioParams> {
+        let path = vfs.list("odf").into_iter().find(|p| p.rsplit('/').next().is_some_and(|f| f.eq_ignore_ascii_case("audio.odf")));
+        path.and_then(|p| vfs.read(&p)?.ok()).map(|b| AudioParams::parse(&String::from_utf8_lossy(&b)))
     }
 }
 

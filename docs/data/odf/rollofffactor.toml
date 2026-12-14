@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Strength of distance roll-off"
 
 [support]
-status = "parsed"
-note = "Read into the audio settings; not applied to playback yet."
+status = "yes"
+note = "Positional sounds fade by inverse distance with this roll-off between the minimum and maximum distance."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

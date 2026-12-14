@@ -6,6 +6,11 @@ sources:
   - crates/sta_assets/src/audio.rs
   - crates/sta64/src/audio/sfx.rs
   - crates/sta64/src/audio/voices.rs
+  - crates/sta64/src/audio/ambient.rs
+  - crates/sta64/src/audio/mixer.rs
+  - crates/sta64/src/audio/mod.rs
+  - crates/sta_content/src/weapon.rs
+  - crates/sta_content/src/unit.rs
   - crates/sta64/src/audio/event_gate.rs
   - crates/sta_content/src/def.rs
   - crates/sta64/src/audio/music.rs
@@ -32,6 +37,8 @@ giving a new name and pointing a key at it.
 | Replace a sound effect or voice line | add a file with the same name in your mod |
 | Use Ogg or MP3 instead of WAV | add a file with the same name and another extension |
 | Give a weapon another firing sound | set `fireSound` in the weapon ODF |
+| Give a special weapon an impact sound | set `hitSound` in its ordnance ODF |
+| Give a map object a looping sound | set `ambientSound` (and the two ambient factors) in its ODF |
 | Change what a unit says when selected or ordered | the unit's voice keys (`eventSelect`, `eventMove`, `eventAttack`, ...; see [Unit voices](#unit-voices)) |
 | Change a race's music | see [Music](music/) |
 | Replace an intro or mission movie | add a movie file with the same name, `.bik` or `.mp4` |
@@ -94,7 +101,21 @@ Everything is decoded to stereo at the file's own sample rate.
   `Voice 0` lines are dropped while another such line plays.
 - **3D sound.** A small ODF sets the distance factor, roll-off, and minimum and
   maximum distances. A key it leaves out takes the engine's own default, not
-  the stock file's value.
+  the stock file's value. A positional sound plays at full volume within the
+  minimum distance and then fades by inverse distance, faster with a higher
+  roll-off, and fades no further beyond the maximum distance. Without that ODF,
+  STA64 uses its own fade. The distance and Doppler factors only affect Doppler
+  shift, which STA64 does not play yet.
+- **Impact sounds.** A special weapon's ordnance `hitSound` plays at what it
+  hits, in every game. An ordinary weapon's ordnance ignores the key.
+- **Ambient loops.** An object's `ambientSound` loops while the object exists.
+  Every object that names the same file shares one loop. Its reach is the 3D
+  sound ODF's maximum distance times the largest `ambientMaximumFactor` among
+  those objects (1 when absent; Armada I has no factors). The loop comes from
+  the nearest such object in reach, and every object in reach adds to its
+  level: each is at full level within the minimum distance times its own
+  `ambientMinimumFactor` and fades with distance beyond it, and their levels
+  add up in power.
 
 ## Unit voices
 
@@ -109,7 +130,7 @@ nothing.
 | `eventMove` | move, warp, guard, patrol, scout, forming up | all |
 | `eventStop` | stop | all |
 | `eventAttack` | attack orders (nothing else when absent) | all |
-| `eventAcknowledge` | build, mine, search and destroy, autonomy, colonize, special weapons | all |
+| `eventAcknowledge` | build, mine, search and destroy, autonomy, colonize; special weapons (see below) | all |
 | `eventRepairTargetShip` | repair ship ordered to assist another friendly craft, even without a yard | Armada II and Fleet Operations |
 | `eventRepair` | repair, when the team has a shipyard (else a fixed line) | all |
 | `eventTransport` | transport, ships only | all |
@@ -118,22 +139,58 @@ nothing.
 
 Under Fleet Operations a combat variant that names an unknown event says its
 base line instead; an absent variant is silent under 4.x and says the base line
-under 3.x. Armada I does not repeat the same kind of line in quick succession.
+under 3.x. An armed unit picks a combat variant from the enemy craft and
+stations you can see within a square around it on the map, as wide each way as
+its sensor range or its longest weapon range, whichever is larger; an unarmed
+unit never picks one. Selecting it says the easy, normal or hard line by the
+enemies' total `attackPower` against the friendly units' total there plus its
+own (below 0.6, above 1.5; a class without the key counts 0.5). Neutral units
+do not count. Repairing says the repair line while enemies are there, and a move
+of more than 500 units says the flee line. Selecting it within 60 seconds after
+an enemy last hit it, with no enemies there, says the after-combat line; firing
+does not count, and cloaking forgets the hit. Armada I does not repeat the same
+kind of line in quick succession.
+
+### Special-weapon orders
+
+In Armada II and Fleet Operations the special weapon's own keys decide what an
+order to use it says. `speakOnAttack = 0` makes it silent; the default is on,
+and a self-destruct never speaks on its order. Otherwise `attackSpeech = 1`
+says `eventAttack` and `attackSpeech = 0` says `eventAcknowledge`. Absent,
+`attackSpeech` is on unless the weapon is `beneficial`. Armada I reads neither
+key and says `eventAcknowledge`.
+
+A separating weapon's `eventFire` names the line your craft says as it
+separates. A name the event table does not have says nothing.
+
+### Construction lines
+
+In Armada II and Fleet Operations your producers say fixed advisor lines as a
+build starts and as it ends. The producer's class picks them: a shipyard or
+starbase the ship lines, a construction rig the facility lines, a research
+station the research lines, an evolver the upgrade lines. Under Fleet
+Operations the built item's `constructionVoice` overrides that choice: 1 picks
+the ship lines, 2 the facility lines, 3 the research lines, 4 the upgrade lines,
+and 5 says nothing. 0 and other values keep the producer's lines. Armada I
+announces the end of a build only, at the new unit.
 
 :::note[Unverified]
 Which unit of a group speaks when the first one cannot carry out the order was
-not measured. The combat variants other than the after-combat line are never
-chosen yet, because STA64 does not track the enemies around a unit; the
-after-combat line follows the unit's own last hit.
+not measured. The original reassesses a unit's surroundings every two seconds
+and applies its full target test; STA64 counts what you see when the line is
+said. An order that switches a special weapon off says the same as one that
+switches it on.
 :::
 
 ## What is not finished
 
-- Weapon hit sounds use shield-hit and hull-hit names chosen by the engine. The
-  code's own notes say a weapon ODF key for them is not read yet; this was not
-  rechecked.
-- Repair ships still lack a station-assistance line. Construction voice lines are also pending.
-- `speakOnAttack`, `attackSpeech` and `constructionVoice` are not read.
+- An ordinary weapon's hit uses shield-hit and hull-hit names chosen by the
+  engine, unless its impact explosion names a sound.
+- Repair ships still lack a station-assistance line.
+- The construction cancel line, the multi-unit fusing weapon's `eventFire`,
+  `eventCancel` and `offSound`, and the Fleet Operations weapon classes'
+  `eventFire` are not played yet.
+- Nebula areas carry no ambient loop yet.
 - Positional sound is cut off beyond a maximum distance, and the number of
   voices started per sound and overall is capped, so very large battles do not
   play every shot.

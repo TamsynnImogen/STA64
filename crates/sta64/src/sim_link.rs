@@ -570,7 +570,8 @@ pub enum OrderKind {
     Attack,
     Build,
     Formation,
-    Special,
+    /// A special-weapon order, with the unit's special slot it uses.
+    Special(u8),
     Cloak,
     Mine,
     /// Go to a yard for repair.
@@ -603,7 +604,7 @@ impl OrderKind {
             Order::Transport { attack: false, .. } => OrderKind::Transport,
             Order::Build { .. } | Order::BuildFacing { .. } => OrderKind::Build,
             Order::Formation { .. } => OrderKind::Formation,
-            Order::Special { .. } | Order::A1SpecialAttack { .. } => OrderKind::Special,
+            Order::Special { slot, .. } | Order::A1SpecialAttack { slot, .. } => OrderKind::Special(*slot),
             Order::Cloak { .. } => OrderKind::Cloak,
             Order::Mine { .. } => OrderKind::Mine,
             Order::Repair {

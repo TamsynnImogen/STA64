@@ -4,3 +4,8 @@ key = "hitSound"
 engine = "A2"
 kind = "string"
 purpose = "Sound played on impact (extension required)"
+
+[support]
+status = "yes"
+note = "The special ordnance classes play it at what they hit, in every game; a plain ordnance hit does not."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

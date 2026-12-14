@@ -20,6 +20,11 @@ pub enum Call {
     StopAll,
     StopBus { bus: Bus },
     Listener { pos: [f32; 3], right: [f32; 3] },
+    /// A loop started by `play_loop`, silent until mixed.
+    PlayLoop { tag: u32, name: String, bus: Bus },
+    /// A loop's gain and pan.
+    MixTag { tag: u32, gain: f32, pan: f32 },
+    DistanceModel(Option<super::mixer::DistanceModel>),
 }
 
 /// Shared view of the recorded calls; keep it after handing the backend to the mixer.
@@ -110,5 +115,14 @@ impl AudioBackend for NullAudio {
     }
     fn set_listener(&mut self, pos: [f32; 3], right: [f32; 3]) {
         self.push(Call::Listener { pos, right });
+    }
+    fn set_distance_model(&mut self, model: Option<super::mixer::DistanceModel>) {
+        self.push(Call::DistanceModel(model));
+    }
+    fn play_loop(&mut self, tag: u32, sound: &Sound, bus: Bus) {
+        self.push(Call::PlayLoop { tag, name: sound.name.clone(), bus });
+    }
+    fn mix_tag(&mut self, tag: u32, gain: f32, pan: f32) {
+        self.push(Call::MixTag { tag, gain, pan });
     }
 }

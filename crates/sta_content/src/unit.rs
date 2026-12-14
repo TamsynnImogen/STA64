@@ -17,7 +17,7 @@
 //! | `hardpoints` | `weapon<n>` with `weaponHardPoints<n>` (first node named); `STA64_fireArc<n>` the slot's own arc half-width in radians |
 //! | `build` | `dilithiumCost`, `latinumCost`, `metalCost`, `biomatterCost`, `buildTime` seconds, `officerCost`, `buildItem<n>` |
 //! | `repair` | authored `enginesRepairTime`, `weaponsRepairTime`, `shieldGeneratorRepairTime`, `lifeSupportRepairTime`, `sensorsRepairTime` seconds per system hit point before runtime modifiers; `repairFacility`, `repairHardpoint`, `repairSide`, `canShipyardRepair` (metadata only; no effective defaults) |
-//! | `sounds` | the unit voice keys of [`crate::VoiceTopic`] (`eventSelect`, `eventMove`, `eventAttack`, ... and the Fleet Operations combat variants), `ambientSound` (event and file names, resolved by the client) |
+//! | `sounds` | the unit voice keys of [`crate::VoiceTopic`] (`eventSelect`, `eventMove`, `eventAttack`, ... and the Fleet Operations combat variants), `ambientSound` (event and file names, resolved by the client), `ambientMinimumFactor` / `ambientMaximumFactor` (not Armada I), `constructionVoice` (Fleet Operations hooks only) |
 //! | `fx` | `fireball` |
 //! | specials, mining | `maxSpecialEnergy`, `specialEnergyRate`, `miner` (`miner = 0` says not a miner even for class `freighter`: [`UnitDef::mines`]), `maxdilithium` (Armada I: `maxScrap`), the Armada II family's per-slot holds `max<slot>` (`holds`), `miningRate` (Native only), `dilithiumTransferRate`, `resource`, `freighterName` (a mining station's free unit, `free_unit`); the latinum freighter and destroyed-cost keys: `crate::freight` |
 
@@ -656,6 +656,14 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         d.sounds.voice.set(topic, r.text(topic.key()));
     }
     d.sounds.ambient = r.text("ambientSound");
+    // Armada I has no ambient factors; only the Fleet Operations hooks read `constructionVoice` (read from the
+    // executables and hooks, static).
+    if profile != crate::Profile::Sta1Classic {
+        d.sounds.ambient_factors = [r.num("ambientMinimumFactor"), r.num("ambientMaximumFactor")].map(|f| f.map(Fixed::from_f64));
+    }
+    if profile.has_fo_hook() {
+        d.sounds.construction_voice = odf.i64("constructionVoice");
+    }
     d.fx.explosion = r.text("fireball");
     d.fx.no_explosion_chunks = odf.bool("explosionChunks") == Some(false);
 
@@ -966,6 +974,21 @@ mod tests {
             assert_eq!(share, Fixed::from_f64(if a1 { 0.1 } else { 0.4 }), "{profile:?}");
             let fo = profile.has_fo_hook() || profile == crate::Profile::Native;
             assert_eq!(d.life, fo.then(|| sta_core::seconds_to_ticks(5.0)), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn ambient_factors_and_the_construction_voice_follow_each_engine() {
+        let item = odf("classLabel = \"craft\"\nambientSound = \"hum.wav\"\nambientMinimumFactor = 0.25\nambientMaximumFactor = 2\nconstructionVoice = 3\n");
+        let read = |profile| {
+            let d = unit_def_for_profile("item", &item, None, None, profile, false, &mut Vec::new());
+            (d.sounds.ambient, d.sounds.ambient_factors, d.sounds.construction_voice)
+        };
+        let factors = [Some(Fixed::from_f64(0.25)), Some(Fixed::from_int(2))];
+        assert_eq!(read(crate::Profile::Sta1Classic), (Some("hum.wav".to_owned()), [None, None], None));
+        assert_eq!(read(crate::Profile::Sta2Classic), (Some("hum.wav".to_owned()), factors, None));
+        for fo in [crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            assert_eq!(read(fo), (Some("hum.wav".to_owned()), factors, Some(3)), "{fo:?}");
         }
     }
 

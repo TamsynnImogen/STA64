@@ -6,6 +6,7 @@ kind = "bool"
 purpose = "Special-weapon order says the attack line if set, the acknowledge line if not"
 
 [support]
-status = "no"
+status = "yes"
+note = "A special-weapon order says the attack line when set and the acknowledge line when not; absent, not beneficial. Armada I does not read it."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

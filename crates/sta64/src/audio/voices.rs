@@ -7,10 +7,16 @@
 //!   (with no own shipyard a fixed advisor line instead), transport `eventTransport` (ships only),
 //!   the alerts `eventRedAlert`/`eventYellowAlert`/`eventGreenAlert` (absent: a fixed advisor
 //!   line, except under Fleet Operations 3.x), build, mine, search and destroy, autonomy and
-//!   colonize `eventAcknowledge`; decommission and recrew a fixed advisor line, never an ODF key.
+//!   colonize `eventAcknowledge`; decommission and recrew a fixed advisor line, never an ODF key. A special-weapon
+//!   order, Armada II family: silent when the weapon's `speakOnAttack` is off, else `eventAttack` when its
+//!   `attackSpeech` is on, else `eventAcknowledge`.
 //! - **Slots** ([`slot`]): a key the profile's engine does not read is absent; a name the
 //!   events table does not have (exact case) stands for its first, empty event: silence.
-//! - **Fleet Operations combat variants** ([`fo_variant`], Fo3, FleetOps4, Fo4).
+//! - **Fleet Operations combat variants** ([`fo_variant`], Fo3, FleetOps4, Fo4), from the unit's
+//!   [`combat_situation`] and the time it was last attacked.
+//! - **Builds**, Armada II family: the producer's advisor line as a build starts and as it ends
+//!   ([`construction_line`], with the Fleet Operations `constructionVoice`), the local player's own only.
+//! - **Separation**: a separating weapon's `eventFire`, said by the local player's craft as it separates.
 //! - **Speaker**: only the local player's units; the first ordered (or selected) unit speaks
 //!   and, when it has no line, nobody does: no fall-through to the next unit.
 //! - **Armada I** suppresses the same captain topic said again within a second, globally.
@@ -84,6 +90,110 @@ const STATION_RECREWING: &str = "StationRecrewing";
 const ENTERING_DANGEROUS_NEBULA: &str = "EnteringDangerousNebula";
 const NEBULA_DEATH_IMMINENT: &str = "NebulaDeathImminent";
 
+// The fixed advisor lines a producer says as a build starts and as it ends (lookup names into the install's events
+// table; read from the executable and the Fleet Operations hooks, static).
+const SHIP_CONSTRUCTION_BEGIN: &str = "ShipConstructionBegin";
+const SHIP_CONSTRUCTION_COMPLETE: &str = "ShipConstructionComplete";
+const FACILITY_CONSTRUCTION_BEGIN: &str = "FacilityConstructionBegin";
+const FACILITY_CONSTRUCTION_COMPLETE: &str = "FacilityConstructionComplete";
+const RESEARCH_BEGIN: &str = "ResearchBegin";
+const RESEARCH_COMPLETE: &str = "ResearchComplete";
+const SHIP_UPGRADE_BEGIN: &str = "ShipUpgradeBegin";
+const SHIP_UPGRADE_COMPLETE: &str = "ShipUpgradeComplete";
+
+/// Which end of a build an advisor line marks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuildPhase {
+    Begin,
+    Complete,
+}
+
+/// The advisor line a build's start or end says in the Armada II family (read from the executable, static): by the
+/// producer's class, a shipyard (and a starbase, which is one) the ship lines, a construction rig the facility lines,
+/// a research station the research lines, an evolver the upgrade lines. Under the Fleet Operations hooks the built
+/// item's `constructionVoice` 1 to 4 picks the ship, facility, research or upgrade lines instead and 5 says nothing;
+/// 0, absent and any other value keep the producer's (read from the hooks, static). INTERIM: a producer class not in
+/// that list says the ship or facility line by the built item's kind.
+pub fn construction_line(profile: Profile, producer: &str, item: &UnitDef, phase: BuildPhase) -> Option<&'static str> {
+    #[derive(Clone, Copy)]
+    enum Set {
+        Ship,
+        Facility,
+        Research,
+        Upgrade,
+    }
+    let chosen = match item.sounds.construction_voice.filter(|_| profile.has_fo_hook()) {
+        Some(1) => Some(Set::Ship),
+        Some(2) => Some(Set::Facility),
+        Some(3) => Some(Set::Research),
+        Some(4) => Some(Set::Upgrade),
+        Some(5) => return None,
+        _ => None,
+    };
+    let set = chosen.unwrap_or(match producer {
+        "shipyard" | "starbase" => Set::Ship,
+        "constructionrig" => Set::Facility,
+        "research" => Set::Research,
+        "evolver" => Set::Upgrade,
+        _ if is_facility(item) => Set::Facility,
+        _ => Set::Ship,
+    });
+    Some(match (set, phase) {
+        (Set::Ship, BuildPhase::Begin) => SHIP_CONSTRUCTION_BEGIN,
+        (Set::Ship, BuildPhase::Complete) => SHIP_CONSTRUCTION_COMPLETE,
+        (Set::Facility, BuildPhase::Begin) => FACILITY_CONSTRUCTION_BEGIN,
+        (Set::Facility, BuildPhase::Complete) => FACILITY_CONSTRUCTION_COMPLETE,
+        (Set::Research, BuildPhase::Begin) => RESEARCH_BEGIN,
+        (Set::Research, BuildPhase::Complete) => RESEARCH_COMPLETE,
+        (Set::Upgrade, BuildPhase::Begin) => SHIP_UPGRADE_BEGIN,
+        (Set::Upgrade, BuildPhase::Complete) => SHIP_UPGRADE_COMPLETE,
+    })
+}
+
+/// The `attackPower` a class without the key counts in the combat situation: the craft class root's default (read
+/// from the executable, static).
+pub const ATTACK_POWER_DEFAULT: f32 = 0.5;
+
+fn attack_power(def: &UnitDef) -> f32 {
+    def.attack_power.map_or(ATTACK_POWER_DEFAULT, |p| p.to_f32())
+}
+
+/// The combat situation of `id` that the Fleet Operations variants read (read from the executable, static: the stock
+/// combat assessment, kept by the hooks). Only an armed unit assesses one; an unarmed unit has none. It counts the
+/// other live units within a square on the map plane whose half-side is the larger of the unit's sensor range and its
+/// longest weapon range: the enemy ones, their summed `attackPower`, and the summed `attackPower` of the friendly
+/// ones; neutral units do not count. INTERIM: the original reassesses every 2 s; this counts the units the local
+/// player sees, as the view stands.
+pub fn combat_situation(db: &sta_content::ContentDb, view: &sta_sim::WorldView, me: PlayerId, id: EntityId) -> Combat {
+    let (Some(unit), Some(def)) = (view.unit(id), view.unit(id).and_then(|u| db.unit(u.def))) else { return Combat::default() };
+    if !sta_sim::combat::weapons::armed(db, def) {
+        return Combat::default();
+    }
+    let reach = def.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key)).map(|w| w.range.to_f32()).fold(def.sensor.to_f32(), f32::max);
+    let at = unit.pos.to_f32();
+    let mut c = Combat::default();
+    for u in crate::render::units::drawn_units(view, Some(me), false) {
+        let Some(d) = db.unit(u.def) else { continue };
+        let kind = sta_sim::world::EntityKind::of_def(d);
+        let alive = u.hull[0] > sta_sim::Fixed::ZERO && !u.flags.contains(sta_sim::view::UnitFlags::DYING);
+        if u.id == id || !alive || !matches!(kind, sta_sim::world::EntityKind::Craft | sta_sim::world::EntityKind::Station) {
+            continue;
+        }
+        let p = u.pos.to_f32();
+        if (p[0] - at[0]).abs() > reach || (p[2] - at[2]).abs() > reach {
+            continue;
+        }
+        let power = attack_power(d);
+        if sta_sim::context::is_friend(view, unit.owner, u.owner) {
+            c.friendly_power += power;
+        } else if u.owner.is_player() {
+            c.enemies += 1;
+            c.enemy_power += power;
+        }
+    }
+    c
+}
+
 /// What a unit says: one of its voice topics, or a fixed advisor line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Line {
@@ -98,6 +208,17 @@ pub struct Speaker {
     pub station: bool,
     /// The speaker's team has a shipyard (repair line, else the cannot-repair line).
     pub has_shipyard: bool,
+    /// The voice keys of the weapon a special-weapon order uses; `None` when the slot has none.
+    pub special: Option<SpecialVoice>,
+}
+
+/// A special weapon's order voice keys ([`sta_content::WeaponSounds`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpecialVoice {
+    /// `speakOnAttack`: off, the order is silent.
+    pub speak: bool,
+    /// `attackSpeech`: on, the order says the attack line, else the acknowledge line.
+    pub attack: bool,
 }
 
 fn is_fleet_ops(profile: Profile) -> bool {
@@ -113,9 +234,17 @@ pub fn topic_for_order(profile: Profile, kind: OrderKind, who: Speaker) -> Optio
         OrderKind::Move | OrderKind::Formation => Line::Topic(VoiceTopic::Move),
         OrderKind::Stop => Line::Topic(VoiceTopic::Stop),
         OrderKind::Attack => Line::Topic(VoiceTopic::Attack),
-        // INTERIM: a special-weapon order says eventAcknowledge; the weapon's `speakOnAttack`
-        // (silent) and `attackSpeech` (eventAttack) are not read yet.
-        OrderKind::Build | OrderKind::Mine | OrderKind::Acknowledge | OrderKind::Special => Line::Topic(VoiceTopic::Acknowledge),
+        // The Armada II family's special-weapon order: the weapon's `speakOnAttack` off is silent, its
+        // `attackSpeech` says eventAttack, else eventAcknowledge. INTERIM: every special order is taken as
+        // an engage; the original's disengage of the same order says eventAcknowledge.
+        OrderKind::Special(_) if profile.is_armada2() => match who.special {
+            Some(s) if !s.speak => return None,
+            Some(s) if s.attack => Line::Topic(VoiceTopic::Attack),
+            _ => Line::Topic(VoiceTopic::Acknowledge),
+        },
+        // Armada I reads neither key; its special order is answered as the build-type orders (INTERIM:
+        // not compared with its order handler).
+        OrderKind::Build | OrderKind::Mine | OrderKind::Acknowledge | OrderKind::Special(_) => Line::Topic(VoiceTopic::Acknowledge),
         OrderKind::Transport if who.station => return None,
         OrderKind::Transport => Line::Topic(VoiceTopic::Transport),
         OrderKind::Repair | OrderKind::RepairAt(_) => return repair(),
@@ -200,7 +329,7 @@ pub fn fo_variant(topic: VoiceTopic, c: &Combat, attack_power: f32, move_dist_sq
 pub fn say(profile: Profile, def: &UnitDef, line: Line, combat: &Combat, move_dist_sq: Option<f32>, known: &dyn Fn(&str) -> bool) -> Option<String> {
     let topic = match line {
         Line::Computer(name) => return Some(name.to_owned()),
-        Line::Topic(t) if is_fleet_ops(profile) => fo_variant(t, combat, def.attack_power.map_or(0.0, |p| p.to_f32()), move_dist_sq),
+        Line::Topic(t) if is_fleet_ops(profile) => fo_variant(t, combat, attack_power(def), move_dist_sq),
         Line::Topic(t) => t,
     };
     match slot(profile, def, topic, known) {
@@ -339,12 +468,18 @@ fn run_voices(
     let mine = |id: EntityId| view.unit(id).is_some_and(|u| u.owner == me);
     let known = |n: &str| resolver.0.event(n).is_some();
     let has_shipyard = || view.units.iter().any(|u| u.owner == me && db.unit(u.def).is_some_and(|d| d.class.0 == "shipyard"));
+    let owned = |id: EntityId| view.unit(id).or_else(|| link.prev().unit(id)).is_some_and(|u| u.owner == me);
     // Fights first, so a select in the same frame already knows the unit was in combat.
     let mut hits = Vec::new();
     let mut cloaks = Vec::new();
     let mut nebula = Vec::new();
+    let mut builds = Vec::new();
+    let mut separated = Vec::new();
     for SimMsg(ev) in sim.read() {
         match ev {
+            SimEvent::BuildStarted { builder, what } => builds.push((*builder, Some(*what), BuildPhase::Begin)),
+            SimEvent::Built { builder, id } => builds.push((*builder, view.unit(*id).map(|u| u.def), BuildPhase::Complete)),
+            SimEvent::Replaced { old, new, .. } => separated.push((*old, *new)),
             SimEvent::NebulaEntered { id } => nebula.push((*id, ENTERING_DANGEROUS_NEBULA)),
             SimEvent::NebulaWarning { id } => nebula.push((*id, NEBULA_DEATH_IMMINENT)),
             SimEvent::Hit { target, by, .. } => hits.push((*target, *by)),
@@ -352,18 +487,24 @@ fn run_voices(
             _ => {}
         }
     }
+    // The after-combat line counts from the last hit an enemy's ordnance or explosion dealt the unit; firing does not
+    // count, and cloaking forgets the fight (read from the executable, static).
+    let enemy = |a: PlayerId, b: PlayerId| a.is_player() && b.is_player() && !sta_sim::context::is_friend(view, a, b);
     for &(target, by) in &hits {
-        for id in [target, by] {
-            if mine(id) {
-                st.last_combat.insert(id, now);
-            }
+        let owner_of = |id: EntityId| view.unit(id).or_else(|| link.prev().unit(id)).map(|u| u.owner);
+        if mine(target) && owner_of(by).is_some_and(|o| enemy(o, me)) {
+            st.last_combat.insert(target, now);
         }
     }
-    // INTERIM: the enemy count and powers of the unit's combat situation are not tracked yet, so
-    // only the after-combat variant can apply.
+    for &(id, on) in &cloaks {
+        if on {
+            st.last_combat.remove(&id);
+        }
+    }
     let mut speak = |st: &mut VoiceState, id: EntityId, line: Line, move_dist_sq: Option<f32>| {
         let Some(def) = def_of(id) else { return };
-        let combat = Combat { since_combat: st.last_combat.get(&id).map(|t| now - t), ..Combat::default() };
+        let situation = if is_fleet_ops(profile) { combat_situation(db, view, me, id) } else { Combat::default() };
+        let combat = Combat { since_combat: st.last_combat.get(&id).map(|t| now - t), ..situation };
         let Some(name) = say(profile, def, line, &combat, move_dist_sq, &known) else { return };
         if let Line::Topic(t) = line
             && profile == Profile::Sta1Classic
@@ -383,7 +524,12 @@ fn run_voices(
     for o in orders.read() {
         // The first of the ordered units speaks; if it has nothing to say, nobody does.
         let Some(&id) = o.units.iter().find(|&&id| mine(id)) else { continue };
-        let who = Speaker { station: def_of(id).is_some_and(is_facility), has_shipyard: has_shipyard() };
+        let special = match o.kind {
+            OrderKind::Special(slot) => view.unit(id).and_then(|u| db.unit(u.def)).and_then(|d| sta_sim::specials::specials_indexed_in_view(db, d, view, id).nth(usize::from(slot))),
+            _ => None,
+        }
+        .map(|(_, _, w)| SpecialVoice { speak: w.sounds.speak_on_attack, attack: w.sounds.attack_speech });
+        let who = Speaker { station: def_of(id).is_some_and(is_facility), has_shipyard: has_shipyard(), special };
         // A tender assisting a friendly ship is giving service. A yard is
         // irrelevant to that acknowledgement. The sim still judges beam eligibility.
         let assisting = matches!(o.kind, OrderKind::RepairAt(target)
@@ -420,11 +566,38 @@ fn run_voices(
             speak(st, id, Line::Topic(if on { VoiceTopic::CloakEngage } else { VoiceTopic::CloakDisengage }), None);
         }
     }
+    // A build's start and end: the advisor line of `construction_line`, for the local player's own producers only
+    // (the lines are not `Global`). Armada I keeps the completion sound of `super::sfx`.
+    if profile.is_armada2() {
+        for (builder, what, phase) in builds {
+            let (Some(producer), Some(item)) = (def_of(builder), what.and_then(|k| db.unit(k))) else { continue };
+            if owned(builder)
+                && let Some(name) = construction_line(profile, &producer.class.0, item, phase)
+            {
+                speak(st, builder, Line::Computer(name), None);
+            }
+        }
+    }
     // A craft the nebula's hit destroyed this tick is only in the previous view.
-    let owned = |id: EntityId| view.unit(id).or_else(|| link.prev().unit(id)).is_some_and(|u| u.owner == me);
     for (id, name) in nebula {
         if owned(id) {
             speak(st, id, Line::Computer(name), None);
+        }
+    }
+    // A separating weapon says its `eventFire` as the craft separates (read from the executable, static): the captain
+    // line of the local player's own craft; a name the events table does not have is silent. Other replacements (a
+    // rank promotion, an upgrade) say nothing here: only one that leaves the separation's first part.
+    let separation = sta_sim::specials::galaxy_separation_product(db);
+    for (old, new) in separated {
+        let parted = separation.is_some_and(|k| view.unit(new).is_some_and(|u| u.def == k));
+        if !parted || !owned(old) {
+            continue;
+        }
+        let line = def_of(old).into_iter().flat_map(|d| sta_sim::specials::specials_of(db, d)).find_map(|(_, w)| {
+            matches!(w.a2_special.as_ref().map(|s| &s.effect), Some(sta_content::A2Effect::GalaxySeparate)).then(|| w.sounds.event_fire.clone()).flatten()
+        });
+        if let Some(name) = line.filter(|n| known(n)) {
+            out.write(PlaySound { name, at: None, bus: Bus::Voice });
         }
     }
     for (target, by) in hits {
@@ -479,6 +652,13 @@ mod tests {
     }
 
     fn db(profile: Profile) -> ContentDb {
+        db_with(profile, |_| {})
+    }
+
+    /// The test units, `tweak` applied to the cruiser; also a yard, a rig, a research station, a separating weapon
+    /// (`sep`, on the `galaxy`) and the part a separation leaves, a plain beam (`phaser`, on no unit) and an item of
+    /// each `constructionVoice` value 1 to 5 (`cv1` .. `cv5`).
+    fn db_with(profile: Profile, tweak: impl Fn(&mut UnitDef)) -> ContentDb {
         let mut cruiser = voiced("cruiser", &[(VoiceTopic::Select, "CruiserSelect"), (VoiceTopic::Move, "CruiserMove"), (VoiceTopic::Acknowledge, "CruiserAck"), (VoiceTopic::CloakEngage, "CruiserCloak"), (VoiceTopic::CloakDisengage, "CruiserUncloak")]);
         cruiser.race = "federation".into();
         cruiser.movement = sta_content::MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
@@ -499,8 +679,35 @@ mod tests {
             .voice
             .set(VoiceTopic::RepairTargetShip, Some("HelpShip".into()));
         tender.movement = cruiser.movement;
-        ContentDb::builder()
-            .profile(profile)
+        tweak(&mut cruiser);
+        let mut sep = sta_content::WeaponDef::new("sep", "separatingweapon", sta_content::WeaponKind::Beam);
+        sep.a2_special = Some(sta_content::A2SpecialDef {
+            effect: sta_content::A2Effect::GalaxySeparate,
+            target: sta_content::A2Target::Immediate,
+            duration: 1,
+            flight: 1,
+            max_targets: 1,
+            hit_condition: 0,
+            projectile: false,
+        });
+        sep.sounds.event_fire = Some("Separate".into());
+        let mut galaxy = UnitDef::new("galaxy", "craft");
+        galaxy.movement = cruiser.movement;
+        galaxy.hardpoints.push(sta_content::Hardpoint { weapon: sta_content::DefRef::new("sep"), node: String::new(), arc: None });
+        // The craft a separation leaves in the ship's place (a lookup name the engine uses), and a plain beam.
+        let mut part = UnitDef::new("fsaucer", "craft");
+        part.movement = cruiser.movement;
+        let phaser = sta_content::WeaponDef::new("phaser", "beam", sta_content::WeaponKind::Beam);
+        let mut builder = ContentDb::builder().profile(profile).weapon(sep).weapon(phaser).unit(galaxy).unit(part);
+        for (name, class) in [("yard", "shipyard"), ("rig", "constructionrig"), ("lab", "research")] {
+            builder = builder.unit(UnitDef::new(name, class));
+        }
+        for value in 1..=5 {
+            let mut item = UnitDef::new(&format!("cv{value}"), "craft");
+            item.sounds.construction_voice = Some(value);
+            builder = builder.unit(item);
+        }
+        builder
             .unit(tender)
             .unit(cruiser)
             .unit(warbird)
@@ -618,7 +825,7 @@ mod tests {
 
     #[test]
     fn order_topics_per_profile() {
-        let ship = Speaker { station: false, has_shipyard: true };
+        let ship = Speaker { station: false, has_shipyard: true, special: None };
         let t = |p, k, w| topic_for_order(p, k, w);
         for p in ALL_PROFILES {
             // A move says eventMove, never eventAcknowledge; forming up is a move.
@@ -641,6 +848,199 @@ mod tests {
         // Roots sends the super-repair order down the repair path; the others acknowledge it.
         assert_eq!(t(Profile::Fo4, OrderKind::PriorityRepair, Speaker::default()), Some(Line::Computer(CANNOT_REPAIR)));
         assert_eq!(t(Profile::FleetOps4, OrderKind::PriorityRepair, ship), Some(Line::Topic(VoiceTopic::Acknowledge)));
+    }
+
+    #[test]
+    fn a_special_order_follows_the_weapons_speak_on_attack_and_attack_speech() {
+        let with = |speak, attack| Speaker { special: Some(SpecialVoice { speak, attack }), ..Speaker::default() };
+        let t = |p, w| topic_for_order(p, OrderKind::Special(0), w);
+        for p in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(t(p, with(false, true)), None, "speakOnAttack off: silent ({p:?})");
+            assert_eq!(t(p, with(true, true)), Some(Line::Topic(VoiceTopic::Attack)));
+            assert_eq!(t(p, with(true, false)), Some(Line::Topic(VoiceTopic::Acknowledge)));
+            assert_eq!(t(p, Speaker::default()), Some(Line::Topic(VoiceTopic::Acknowledge)));
+        }
+        // Armada I reads neither key.
+        assert_eq!(t(Profile::Sta1Classic, with(false, true)), Some(Line::Topic(VoiceTopic::Acknowledge)));
+    }
+
+    #[test]
+    fn construction_lines_by_producer_and_construction_voice() {
+        let db = db(Profile::Fo4);
+        let item = |n: &str| db.unit(db.key(n).unwrap()).unwrap().clone();
+        let ship = item("cruiser");
+        let line = |p, producer: &str, i: &UnitDef, phase| construction_line(p, producer, i, phase);
+        for p in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(line(p, "shipyard", &ship, BuildPhase::Begin), Some(SHIP_CONSTRUCTION_BEGIN));
+            assert_eq!(line(p, "starbase", &ship, BuildPhase::Complete), Some(SHIP_CONSTRUCTION_COMPLETE));
+            assert_eq!(line(p, "constructionrig", &item("base"), BuildPhase::Begin), Some(FACILITY_CONSTRUCTION_BEGIN));
+            assert_eq!(line(p, "research", &ship, BuildPhase::Complete), Some(RESEARCH_COMPLETE));
+            assert_eq!(line(p, "evolver", &ship, BuildPhase::Begin), Some(SHIP_UPGRADE_BEGIN));
+        }
+        // The Fleet Operations hooks: the item's `constructionVoice` picks the set; 5 is silent.
+        for p in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let at_yard = |n: &str, phase| line(p, "shipyard", &item(n), phase);
+            assert_eq!(at_yard("cv1", BuildPhase::Begin), Some(SHIP_CONSTRUCTION_BEGIN));
+            assert_eq!(at_yard("cv2", BuildPhase::Complete), Some(FACILITY_CONSTRUCTION_COMPLETE));
+            assert_eq!(at_yard("cv3", BuildPhase::Begin), Some(RESEARCH_BEGIN));
+            assert_eq!(at_yard("cv4", BuildPhase::Complete), Some(SHIP_UPGRADE_COMPLETE));
+            assert_eq!(at_yard("cv5", BuildPhase::Begin), None);
+        }
+        // Stock Armada II has no such key: the producer's lines stand.
+        assert_eq!(line(Profile::Sta2Classic, "shipyard", &item("cv3"), BuildPhase::Begin), Some(SHIP_CONSTRUCTION_BEGIN));
+        assert_eq!(line(Profile::Sta2Classic, "shipyard", &item("cv5"), BuildPhase::Begin), Some(SHIP_CONSTRUCTION_BEGIN));
+    }
+
+    #[test]
+    fn a_build_says_its_start_and_end_lines_for_the_local_player_only() {
+        let world = |owner: u32| {
+            format!(
+                r#"{{ units: [
+                    {{ id: 1, def: "yard", owner: {owner}, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
+                    {{ id: 5, def: "cv3", owner: {owner}, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 50 }} }}] }},
+                  ], events: [{{ at: 20, event: {{ BuildStarted: {{ builder: 1, what: CV3 }} }} }}, {{ at: 40, event: {{ Built: {{ builder: 1, id: 5 }} }} }}] }}"#
+            )
+        };
+        for (profile, said) in [
+            (Profile::Sta2Classic, vec![SHIP_CONSTRUCTION_BEGIN, SHIP_CONSTRUCTION_COMPLETE]),
+            (Profile::Fo4, vec![RESEARCH_BEGIN, RESEARCH_COMPLETE]),
+            (Profile::Sta1Classic, vec![]),
+        ] {
+            let key = db(profile).key("cv3").unwrap().0.to_string();
+            let mut r = rig_as(&world(0).replace("CV3", &key), profile);
+            let mut got = Vec::new();
+            for _ in 0..30 {
+                got.extend(r.frame());
+            }
+            assert_eq!(got, said, "{profile:?}");
+            let mut r = rig_as(&world(1).replace("CV3", &key), profile);
+            let mut got = Vec::new();
+            for _ in 0..30 {
+                got.extend(r.frame());
+            }
+            assert!(got.is_empty(), "another player's build is not announced: {got:?}");
+        }
+    }
+
+    #[test]
+    fn a_separating_craft_says_its_weapons_event_fire() {
+        let world = |owner: u32, new: &str| {
+            format!(
+                r#"{{ units: [
+                    {{ id: 1, def: "galaxy", owner: {owner}, until: 21, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
+                    {{ id: 2, def: "{new}", owner: {owner}, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
+                  ], events: [{{ at: 20, event: {{ Replaced: {{ old: 1, new: 2, select: true }} }} }}] }}"#
+            )
+        };
+        let run = |timeline: &str, profile| {
+            let mut r = rig_as(timeline, profile);
+            let mut got = Vec::new();
+            for _ in 0..30 {
+                got.extend(r.frame());
+            }
+            got
+        };
+        for profile in [Profile::Sta2Classic, Profile::Fo4] {
+            assert_eq!(run(&world(0, "fsaucer"), profile), ["Separate"], "{profile:?}");
+            assert!(run(&world(1, "fsaucer"), profile).is_empty(), "only the local player's craft speaks");
+            // Any other replacement of the craft (a rank promotion) is not a separation.
+            assert!(run(&world(0, "cruiser"), profile).is_empty(), "{profile:?}: a promotion says nothing");
+        }
+    }
+
+    fn rig_with(timeline: &str, profile: Profile, tweak: impl Fn(&mut UnitDef)) -> Rig {
+        let mut r = rig_as(timeline, profile);
+        r.app.insert_resource(ContentRes(Arc::new(db_with(profile, tweak))));
+        r
+    }
+
+    fn armed(c: &mut UnitDef) {
+        c.hardpoints.push(sta_content::Hardpoint { weapon: sta_content::DefRef::new("phaser"), node: String::new(), arc: None });
+    }
+
+    #[test]
+    fn the_fo_select_line_follows_the_seen_enemies_in_reach() {
+        let world = WORLD.replace("rails:", "hull: 84, rails:");
+        let combat = |sensor: i32, weapon: bool| {
+            move |c: &mut UnitDef| {
+                if weapon {
+                    armed(c);
+                }
+                c.sensor = sta_sim::Fixed::from_int(sensor);
+                c.attack_power = Some(sta_sim::Fixed::from_int(50));
+                c.sounds.voice.set(VoiceTopic::SelectCombat, Some("CruiserCombat".into()));
+                c.sounds.voice.set(VoiceTopic::SelectEasyCombat, Some("CruiserEasy".into()));
+            }
+        };
+        // The enemy warbird is 500 away: 0.5 / (1.5 + 50) is the easy line. An unarmed unit assesses no situation.
+        for (profile, sensor, weapon, said) in [
+            (Profile::Fo4, 600, true, "CruiserEasy"),
+            (Profile::Fo4, 400, true, "CruiserSelect"),
+            (Profile::Fo4, 600, false, "CruiserSelect"),
+            (Profile::Fo3, 600, true, "CruiserEasy"),
+            (Profile::Sta2Classic, 600, true, "CruiserSelect"),
+        ] {
+            let mut r = rig_with(&world, profile, combat(sensor, weapon));
+            r.select(&[1]);
+            assert_eq!(r.frame(), [said], "{profile:?} sensor {sensor} armed {weapon}");
+        }
+    }
+
+    /// A lone cruiser at the origin and enemy warbirds at `enemies` on the map plane.
+    fn alone_with(enemies: &[(i32, i32)]) -> String {
+        let mut units = String::from(r#"{ id: 1, def: "cruiser", owner: 0, hull: 84, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },"#);
+        for (n, (x, z)) in enemies.iter().enumerate() {
+            units += &format!(r#"{{ id: {}, def: "warbird", owner: 1, hull: 84, rails: [{{ at: 0, pos: {{ x: {x}, y: 0, z: {z} }} }}] }},"#, 10 + n);
+        }
+        format!("{{ units: [{units}], events: [] }}")
+    }
+
+    #[test]
+    fn the_fo_combat_situation_is_a_square_on_the_map_plane() {
+        let tweak = |c: &mut UnitDef| {
+            armed(c);
+            c.sensor = sta_sim::Fixed::from_int(500);
+            c.attack_power = Some(sta_sim::Fixed::from_int(50));
+            c.sounds.voice.set(VoiceTopic::SelectEasyCombat, Some("CruiserEasy".into()));
+        };
+        // 450 along both axes is 636 away, past the sensor range, but inside the square; 550 along one is outside.
+        for (at, said) in [((450, 450), "CruiserEasy"), ((550, 0), "CruiserSelect")] {
+            let mut r = rig_with(&alone_with(&[at]), Profile::Fo4, tweak);
+            r.select(&[1]);
+            assert_eq!(r.frame(), [said], "enemy at {at:?}");
+        }
+    }
+
+    #[test]
+    fn an_absent_attack_power_counts_one_half() {
+        let tweak = |c: &mut UnitDef| {
+            armed(c);
+            c.sensor = sta_sim::Fixed::from_int(1000);
+            c.sounds.voice.set(VoiceTopic::SelectHardCombat, Some("CruiserHard".into()));
+        };
+        // Two enemies against the cruiser alone, nobody with an attackPower: 1.0 / 0.5 is the hard line.
+        let mut r = rig_with(&alone_with(&[(100, 0), (0, 100)]), Profile::Fo3, tweak);
+        r.select(&[1]);
+        assert_eq!(r.frame(), ["CruiserHard"]);
+    }
+
+    #[test]
+    fn the_after_combat_line_counts_from_an_enemys_hit_and_a_cloak_forgets_it() {
+        let world = |target: u32, by: u32, cloak: bool| {
+            let cloak = if cloak { r#"{ at: 5, event: { CloakStarted: { id: 1, on: true, weapon: 0, ticks: 0 } } },"# } else { "" };
+            format!(r#"{{ units: [
+            {{ id: 1, def: "cruiser", owner: 0, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
+            {{ id: 2, def: "mute", owner: 0, rails: [{{ at: 0, pos: {{ x: 5000, y: 0, z: 0 }} }}] }},
+            {{ id: 9, def: "warbird", owner: 1, rails: [{{ at: 0, pos: {{ x: 5000, y: 0, z: 0 }} }}] }},
+          ], events: [{{ at: 3, event: {{ Hit: {{ target: {target}, by: {by}, weapon: 0, facing: 0, shield: 0, hull: 5, at: {{ x: 0, y: 0, z: 0 }} }} }} }}, {cloak}] }}"#)
+        };
+        let after = |c: &mut UnitDef| c.sounds.voice.set(VoiceTopic::SelectAfterCombat, Some("CruiserAfter".into()));
+        for (target, by, cloak, said) in [(1, 9, false, "CruiserAfter"), (9, 1, false, "CruiserSelect"), (1, 2, false, "CruiserSelect"), (1, 9, true, "CruiserSelect")] {
+            let mut r = rig_with(&world(target, by, cloak), Profile::Fo4, after);
+            r.wait(2.0);
+            r.select(&[1]);
+            assert_eq!(r.frame(), [said], "hit {target} by {by}, cloak {cloak}");
+        }
     }
 
     #[test]

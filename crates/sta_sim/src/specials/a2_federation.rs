@@ -57,6 +57,11 @@ fn can_sustain(u: &Entity, owner: PlayerId) -> bool {
     alive(u) && u.owner == owner && !u.flags.contains(UnitFlags::WEAPONS_OFF)
 }
 
+/// The craft a galaxy separation leaves in the ship's place, the `new` of its [`SimEvent::Replaced`]: the first part.
+pub fn galaxy_separation_product(db: &ContentDb) -> Option<ContentKey> {
+    craft_key(db, "fsaucer")
+}
+
 fn craft_key(db: &ContentDb, name: &str) -> Option<ContentKey> {
     let key = db.key(name)?;
     db.unit(key).filter(|d| {
@@ -351,7 +356,7 @@ impl Sim {
     }
 
     fn separate_galaxy(&mut self, db: &ContentDb, source: &Entity) -> bool {
-        let (Some(saucer), Some(bridge)) = (craft_key(db, "fsaucer"), craft_key(db, "fbbridge"))
+        let (Some(saucer), Some(bridge)) = (galaxy_separation_product(db), craft_key(db, "fbbridge"))
         else {
             return false;
         };

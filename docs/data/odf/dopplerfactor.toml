@@ -7,5 +7,5 @@ purpose = "Strength of the Doppler effect"
 
 [support]
 status = "parsed"
-note = "Read into the audio settings; not applied to playback yet."
+note = "Read into the audio settings; STA64 does not model Doppler shift yet."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
