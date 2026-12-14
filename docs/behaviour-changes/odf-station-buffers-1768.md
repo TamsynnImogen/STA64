@@ -1,4 +1,4 @@
-# PR #0000: Station placement buffers follow each game
+# PR #1948: Station placement buffers follow each game
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
