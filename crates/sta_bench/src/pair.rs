@@ -1475,8 +1475,11 @@ pub fn read_meta(dir: &Path, file: &str) -> Result<Jv, String> {
 pub fn install_config(root: &Path, mod_name: Option<&str>, maps: &[String]) -> Result<RunConfig, String> {
     let vfs = sta_vfs::Vfs::mount_install(root, mod_name).map_err(|e| format!("{}: {e:?}", root.display()))?;
     let (index, _) = sta_content::OdfIndex::build(&vfs);
-    let (mut db, _) = sta_content::ContentDb::load(&vfs, &index).map_err(|e| format!("content: {e:?}"))?;
+    let (mut db, load_warnings) = sta_content::ContentDb::load(&vfs, &index).map_err(|e| format!("content: {e:?}"))?;
     let mut cfg = RunConfig::fake();
+    // Kept for the scene's content check (`run::validate`): a unit whose weapon files this install lacks.
+    cfg.content_warnings = load_warnings;
+    cfg.model_check = Some(model_check(Arc::new(vfs.clone())));
     cfg.aliases.clear();
     cfg.maps.clear();
     let mut parsed = Vec::new();
@@ -1506,6 +1509,32 @@ pub fn install_config(root: &Path, mod_name: Option<&str>, maps: &[String]) -> R
     }
     cfg.content = Arc::new(db);
     Ok(cfg)
+}
+
+/// The check [`RunConfig::model_check`] runs on the install: the model file a
+/// unit names, and every texture its meshes name, found as the renderer finds them.
+fn model_check(vfs: Arc<sta_vfs::Vfs>) -> crate::run::validate::ModelCheck {
+    use crate::run::validate::RefKind;
+    Arc::new(move |model: &str| {
+        let Some((path, format)) = sta_assets::find_model(&vfs, model) else {
+            return vec![(RefKind::Model, model.to_owned())];
+        };
+        // A model that does not load is the renderer's problem to report, not a missing reference.
+        let Ok(m) = sta_assets::load_model(&vfs, &path, format) else { return Vec::new() };
+        let mut names = std::collections::BTreeSet::new();
+        for node in &m.nodes {
+            if let sta_assets::model::NodeKind::Mesh(mesh) = &node.kind {
+                for g in &mesh.groups {
+                    names.extend([&g.maps.diffuse, &g.maps.height].into_iter().flatten().filter(|n| !n.is_empty()).cloned());
+                }
+            }
+        }
+        names
+            .into_iter()
+            .filter(|n| sta_assets::find_texture(&vfs, n).is_none())
+            .map(|n| (RefKind::Texture, n))
+            .collect()
+    })
 }
 
 /// True when `p` lies inside a checkout of this repository (frames of stock

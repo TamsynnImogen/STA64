@@ -5994,6 +5994,7 @@ dependencies = [
  "png",
  "serde",
  "serde_json",
+ "sta_assets",
  "sta_bzn",
  "sta_content",
  "sta_core",

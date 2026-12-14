@@ -107,6 +107,38 @@ scene that lists none and names a map wants that map's play. The key is
 explicit in every scene that is checked in. `strip` is for tests *of* a thing,
 `keep` for tests *on* a map.
 
+**`Resources`.** `[Scene] Resources=grant|map|none|<d,l,m,b>` says what each
+seated team (every `Team=N` above 0) starts with. `grant` is the default: on
+tick 0 a bench edit sets every resource slot of every such team to a fixed
+large amount (100000), so a scene with a constructor and a `build` order starts
+building with no `cargo` line. `map` adds nothing and leaves what the map and
+rules give. `none` adds nothing either, so the scene starts with what a bare
+start has, which is zero, and its digests are those of a scene before the key
+existed. Four numbers set the slots (dilithium, latinum, metal, biomatter) to
+those amounts. A `Start=snapshot:` or `Start=replay:` scene defaults to `none`
+(the state it was saved with stays); an explicit `grant` there moves its
+digests and says so in the log. Every scene and pair file checked in names
+`Resources=none`, so no golden digest depends on the default. The original-game
+side does not read the key (the pair driver cannot credit a team there yet), so
+a pair that wants like-for-like stock says `Resources=none` and gives its
+resources with `cargo` lines on both sides.
+
+**`AllowMissing`.** A scene whose objects name content the mounted install
+lacks is refused when it is built, before anything runs, with one line per
+unresolved reference naming the object and the kind:
+`scene: [Object.<name>] Odf=<odf>: weapon "<name>" not found`. The kinds are
+`weapon` (a hardpoint's weapon ODF is not defined, or its include chain is
+broken), `ordnance` (a weapon's `ordName` ODF is missing), `model` and
+`texture` (the model file, or a texture its meshes name, is not found as the
+renderer looks for them; needs `--install-content`, since built-in content has
+no files). An ODF whose own `#include` is missing is not in the content
+database and is refused as such, with the loader's reason. Without this, the
+craft plays unarmed or draws white and the run reports a bug that is a hole in
+the install. `AllowMissing=weapons,ordnance,textures,models` (or `all`) in
+`[Scene]`, or in one `[Object.*]`, keeps those kinds out of the check, for
+tests *of* broken content. Spawns made later by the `spawn` command are not
+checked.
+
 **Why maps help parity.** Same `Map=`, same `Seed=`, compared after N seconds
 needs no coordinates to agree between engines: the map places its own objects
 and the object lists are matched by name. Positions in a hand-made scene still
