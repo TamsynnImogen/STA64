@@ -1,4 +1,4 @@
-# PR #NNNN: Cloaked and building hulls fade under hull lighting
+# PR #1947: Cloaked and building hulls fade under hull lighting
 
 Evidence grade: read from the executable, static (the Armada I start value and step of the shared transition opacity); the hull rows restore what each profile's cloak rule already said and were not drawn (not measured).
 
