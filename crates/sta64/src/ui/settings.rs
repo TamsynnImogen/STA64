@@ -4,7 +4,8 @@
 //! ([`platform::config_dir`]): `<config>/settings.cfg`. It holds
 //!
 //! - the key bindings, as `action = Key, Key` lines in [`KeyBindings::to_text`]'s own
-//!   format (`select_type = KeyY`);
+//!   format (`select_type = KeyY`), and `shift_queues_orders = true | false` (default false: Shift lifts the
+//!   order point; true: Shift queues orders, the legacy STA64 rule);
 //! - `max_selection`, Refit's `MaxSelection` with its range ([`MaxSelection`], 17..=120);
 //! - `ui_profile = lcars | stock` ([`UiPreference`]);
 //! - the options screen's volumes (`master`, `music`, `effects`, `voice`, `0..=100`),
@@ -124,6 +125,13 @@ impl Stored {
                     }
                     true
                 }
+                crate::input::keys::SHIFT_QUEUES_SETTING => match parse_bool(value) {
+                    Some(on) => {
+                        s.bindings.shift_queues = on;
+                        true
+                    }
+                    None => false,
+                },
                 "max_selection" => match value.parse::<i64>() {
                     Ok(v) => {
                         s.max_selection = MaxSelection::new(v.clamp(0, 100_000) as usize);

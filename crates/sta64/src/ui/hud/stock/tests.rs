@@ -2804,7 +2804,7 @@ fn an_install_formations_menu_replaces_the_shared_formations_opener() {
 
 #[test]
 fn installed_stock_formation_orders_reach_a_moving_group() {
-    use crate::input::orders::{Ground, GroundAt, OrderOut, OrderTargets, ground_order};
+    use crate::input::orders::{Ground, OrderOut, OrderTargets, ground_order};
     use crate::testsupport::{Kind, find};
     use sta_sim::command::Command;
     use sta_sim::group::{GroupFormation, decode_content_formation_kind};
@@ -2873,7 +2873,7 @@ fn installed_stock_formation_orders_reach_a_moving_group() {
             queue_mod: false,
             mode_flip: false,
             warp: false,
-        }, GroundAt::Map(Vec2::new(5000.0, 8000.0)), &mut OrderOut {
+        }, Vec3::new(5000.0, 0.0, 8000.0), &mut OrderOut {
             queue: &mut queue,
             targets: &mut OrderTargets::default(),
             issued: &mut Vec::new(),

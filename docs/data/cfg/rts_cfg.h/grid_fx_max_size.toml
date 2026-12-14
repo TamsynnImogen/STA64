@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "GRID_FX_MAX_SIZE"
+status = "partial"
+note = "Sizes the order point square only; the order ring effect is not drawn yet, and the default for an absent entry is interim."
+ignored = ["A1"]
+verified = { A2 = "exe" }

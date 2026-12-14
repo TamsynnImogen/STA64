@@ -13,6 +13,7 @@ pub mod keys;
 pub mod orders;
 pub(crate) mod right_drag;
 pub mod select;
+pub mod where_point;
 
 use bevy::prelude::*;
 use bevy::window::PrimaryWindow;
@@ -53,10 +54,16 @@ impl Plugin for InputPlugin {
             .add_message::<crate::ui::radar::RadarClick>()
             .init_resource::<orders::OrderTargets>()
             .init_resource::<orders::Aim>()
+            .init_resource::<where_point::WherePoint>()
+            .init_resource::<where_point::WaypointPath>()
             .init_resource::<right_drag::OverviewDrag>()
             .add_systems(Update, (right_drag::load, right_drag::collect).chain()
                 .in_set(crate::app::GameSet::Input).before(orders::order))
             .add_systems(Startup, select::spawn_select_box)
+            // The order point's square and posts: gizmos, in no set (they read resources only).
+            .add_systems(PostUpdate, where_point::draw
+                .run_if(resource_exists::<bevy::gizmos::config::GizmoConfigStore>)
+                .run_if(not(resource_exists::<crate::frontend::scene::MenuScene>)))
             .add_systems(Update, (
                 select::follow_focus,
                 orders::aim,
@@ -74,6 +81,9 @@ impl Plugin for InputPlugin {
                     select::select_keys.run_if(not(crate::ui::presentation::cutscene_running)),
                     // Selection decides ownership on press so a map-origin drag can finish over the HUD.
                     select::select.run_if(not(crate::ui::presentation::cutscene_running)),
+                    // The order point after the selection (a new selection resets its kept height) and
+                    // before the orders that go to it.
+                    where_point::track,
                     orders::order.run_if(not(crate::ui::presentation::cutscene_running)),
                     orders::radar_order,
                     orders::prune_targets,

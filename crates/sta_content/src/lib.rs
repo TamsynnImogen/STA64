@@ -195,6 +195,7 @@ pub use rules::GroupCfg;
 pub use rules::GroupRules;
 pub use rules::LegacyStart;
 pub use rules::OfficerLimit;
+pub use rules::OverviewCfg;
 pub use rules::PathingRules;
 pub use rules::PopulationRules;
 pub use rules::Rules;

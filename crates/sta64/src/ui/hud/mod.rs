@@ -842,13 +842,15 @@ fn place_on_click(
     bounds: Res<ghost::PlacementBounds>,
     placement: ghost::PlacementInputs,
     mut notices: MessageWriter<Notice>,
-    (profile, strings, minimap, stock): (
+    (profile, strings, minimap, stock, where_point): (
         Option<Res<crate::ui::profile::UiProfile>>,
         Option<Res<crate::ui::i18n::Strings>>,
         Query<&bevy::ui::RelativeCursorPosition, With<crate::ui::radar::RadarSquare>>,
         Option<Res<stock::StockState>>,
+        Option<Res<crate::input::where_point::WherePoint>>,
     ),
 ) {
+    let where_point = where_point.as_deref();
     // A right press on the minimap's square is the command button there (it aims the armed command
     // when released, `armed_from_minimap`), not STA64's cancel of the main view. Only where the aiming applies
     // (`minimap_aims`): on other content the press cancels as before and the click gives the ordinary minimap move.
@@ -883,7 +885,7 @@ fn place_on_click(
             if let Some(a) = aim.0.filter(|_| !pointer.0)
                 && stock::key_executes_at_once(stock.as_deref(), &feed, &Act::Target(mode),
                     unit_under_where(a.cursor, a.ray, &units, |t| pickable(&feed.view, local, t)))
-                && let Some((orders, ids)) = order_at_aim(&feed, mode, a, &units, local)
+                && let Some((orders, ids)) = order_at_aim(&feed, mode, a, &units, local, where_point)
             {
                 issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
                 return;
@@ -902,8 +904,7 @@ fn place_on_click(
             return;
         };
         if laying && buttons.just_pressed(MouseButton::Right) && !pointer.0 {
-            let height = patrol_movers(&feed).first().and_then(|&id| feed.view.unit(id)).map(|u| u.pos.y.to_f32());
-            if let Some(at) = aim.0.zip(height).and_then(|(a, y)| ground_point(a.ray, y)) {
+            if let Some(at) = aim.0.and_then(|a| order_point(&feed, a, where_point)) {
                 state.waypoints.push(at);
             }
             return;
@@ -912,7 +913,7 @@ fn place_on_click(
             return;
         }
         let Some(a) = aim.0 else { return };
-        if let Some((orders, ids)) = order_at_aim(&feed, mode, a, &units, local.as_deref().and_then(|l| l.0)) {
+        if let Some((orders, ids)) = order_at_aim(&feed, mode, a, &units, local.as_deref().and_then(|l| l.0), where_point) {
             issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
         } else if drops_pick(&feed, mode, a, &units, local.as_deref().and_then(|l| l.0)) {
             state.targeting = None;
@@ -1003,9 +1004,8 @@ fn place_build(
 /// trade, an entity-aimed special weapon) is refused; a move is a warp move unless `plain` (Alt held, Armada I
 /// content: `input::orders::minimap_plain`); an attack is an attack at the point (#1151), and a rally, a repair or
 /// decommission "anywhere", a point-aimed special weapon use the ground decision. Patrol uses the map point; Guard needs a ward in the main view.
-pub(crate) fn minimap_target_order(feed: &HudFeed, mode: TargetMode, at: Vec2, plain: bool) -> Option<(Vec<Order>, Vec<EntityId>)> {
-    let heights: Vec<f32> = feed.own_selection().iter().filter_map(|id| feed.view.unit(*id).map(|u| u.pos.y.to_f32())).collect();
-    let y = if heights.is_empty() { 0.0 } else { heights.iter().sum::<f32>() / heights.len() as f32 };
+/// The point's height is `y` ([`crate::input::where_point::WhereRule::minimap_height`]).
+pub(crate) fn minimap_target_order(feed: &HudFeed, mode: TargetMode, at: Vec2, y: f32, plain: bool) -> Option<(Vec<Order>, Vec<EntityId>)> {
     let point = SimVec3::from_f32([at.x, y, at.y]);
     let (orders, ids) = target_order(feed, mode, None, Some(point))?;
     if mode != TargetMode::Move || plain {
@@ -1049,6 +1049,7 @@ fn armed_from_minimap(
     profile: Option<Res<crate::ui::profile::UiProfile>>,
     strings: Option<Res<crate::ui::i18n::Strings>>,
     stock: Option<Res<stock::StockState>>,
+    where_point: Option<Res<crate::input::where_point::WherePoint>>,
 ) {
     let points: Vec<Vec2> = clicks
         .read()
@@ -1067,7 +1068,9 @@ fn armed_from_minimap(
                 state.targeting = None;
                 return;
             }
-            if let Some((orders, ids)) = minimap_target_order(&feed, mode, at, plain) {
+            let rule = crate::input::where_point::WhereRule::of(feed.content.as_deref());
+            let y = rule.minimap_height(where_point.as_deref().map_or(0.0, |w| w.y), mode == TargetMode::Move && !plain);
+            if let Some((orders, ids)) = minimap_target_order(&feed, mode, at, y, plain) {
                 issue_armed(&mut state, &mut queue, &mut issued, &mut targets, orders, ids);
             }
         } else if let Some(armed) = state.placing.clone() {
@@ -1100,12 +1103,22 @@ fn order_at_aim(
     aim: crate::input::select::AimState,
     units: &Targetable,
     local: Option<sta_sim::PlayerId>,
+    where_point: Option<&crate::input::where_point::WherePoint>,
 ) -> Option<(Vec<Order>, Vec<EntityId>)> {
     let target = unit_under_where(aim.cursor, aim.ray, units, |t| pickable(&feed.view, local, t));
-    let own = feed.own_selection();
-    let heights: Vec<f32> = own.iter().filter_map(|id| feed.view.unit(*id).map(|u| u.pos.y.to_f32())).collect();
+    target_order(feed, mode, target, order_point(feed, aim, where_point))
+}
+
+/// The point an armed pick on open ground is aimed at: the main view's order point with its height
+/// (`input::where_point`), or, where the input plugin does not run (a headless render), the point on the plane at
+/// the selection's mean height.
+fn order_point(feed: &HudFeed, aim: crate::input::select::AimState, where_point: Option<&crate::input::where_point::WherePoint>) -> Option<SimVec3> {
+    if let Some(w) = where_point {
+        return w.point.map(|p| SimVec3::from_f32(p.to_array()));
+    }
+    let heights: Vec<f32> = feed.own_selection().iter().filter_map(|id| feed.view.unit(*id).map(|u| u.pos.y.to_f32())).collect();
     let y = if heights.is_empty() { 0.0 } else { heights.iter().sum::<f32>() / heights.len() as f32 };
-    target_order(feed, mode, target, ground_point(aim.ray, y))
+    ground_point(aim.ray, y)
 }
 
 /// The cursor of an armed pick, `valid` when a click would give an order (the table of
@@ -1156,13 +1169,14 @@ fn armed_cursor(
     placement: ghost::PlacementInputs,
     mut wanted: ResMut<crate::ui::cursor::WantedCursor>,
     stock: Option<Res<stock::StockState>>,
+    where_point: Option<Res<crate::input::where_point::WherePoint>>,
 ) {
     if state.targeting.is_none() && state.placing.is_none() { return; }
     if pointer.0 { wanted.0 = crate::ui::cursor::DEFAULT; return; }
     let Some(a) = aim.0 else { wanted.0 = crate::ui::cursor::DEFAULT; return };
     if let Some(mode) = state.targeting {
         let feed = stock::action_feed(stock.as_deref(), &feed, &Act::Target(mode));
-        wanted.0 = armed_cursor_name(mode, order_at_aim(&feed, mode, a, &units, local.as_deref().and_then(|l| l.0)).is_some());
+        wanted.0 = armed_cursor_name(mode, order_at_aim(&feed, mode, a, &units, local.as_deref().and_then(|l| l.0), where_point.as_deref()).is_some());
     } else if let Some(armed) = state.placing.as_ref() {
         let valid = feed.view.unit(armed.builder)
             .and_then(|b| ground_point(a.ray, b.pos.y.to_f32()))
@@ -2195,17 +2209,17 @@ mod target_tests {
     fn armed_commands_from_the_minimap_follow_the_ground_decision_and_object_commands_stay_refused() {
         let at = Vec2::new(300.0, 400.0);
         let f = a2_feed(&[1]);
-        let (orders, _) = minimap_target_order(&f, TargetMode::Move, at, false).unwrap();
+        let (orders, _) = minimap_target_order(&f, TargetMode::Move, at, 0.0, false).unwrap();
         assert!(matches!(orders.as_slice(), [Order::MoveWarp { units, to, queue: false }] if units == &[EntityId(1)] && *to == SimVec3::from_f32([300.0, 0.0, 400.0])), "{orders:?}");
-        let (orders, _) = minimap_target_order(&f, TargetMode::Move, at, true).unwrap();
+        let (orders, _) = minimap_target_order(&f, TargetMode::Move, at, 0.0, true).unwrap();
         assert!(matches!(orders.as_slice(), [Order::Move { .. }]), "a plain move when Alt is held: {orders:?}");
         let y = a2_feed(&[3]);
-        assert!(matches!(minimap_target_order(&y, TargetMode::Rally, at, false), Some((orders, _)) if matches!(orders.as_slice(), [Order::Rally { at: Target::Point(_), .. }])));
-        assert!(matches!(minimap_target_order(&f, TargetMode::Attack, at, false), Some((orders, _))
+        assert!(matches!(minimap_target_order(&y, TargetMode::Rally, at, 0.0, false), Some((orders, _)) if matches!(orders.as_slice(), [Order::Rally { at: Target::Point(_), .. }])));
+        assert!(matches!(minimap_target_order(&f, TargetMode::Attack, at, 0.0, false), Some((orders, _))
             if matches!(orders.as_slice(), [Order::AttackPoint { units, at }] if units == &[EntityId(1)] && *at == SimVec3::from_f32([300.0, 0.0, 400.0]))));
         // Object commands: no click on the minimap names an object.
         for (selected, mode) in [(&[2][..], TargetMode::Mine), (&[1], TargetMode::Transport), (&[1], TargetMode::TransportAttack), (&[1], TargetMode::Colonize), (&[1], TargetMode::TradeSource), (&[1], TargetMode::TradeDestination)] {
-            assert!(minimap_target_order(&a2_feed(selected), mode, at, false).is_none(), "{mode:?} needs an object");
+            assert!(minimap_target_order(&a2_feed(selected), mode, at, 0.0, false).is_none(), "{mode:?} needs an object");
         }
     }
 
@@ -2309,6 +2323,7 @@ mod target_tests {
         configure_sets(&mut app);
         app.add_message::<crate::ui::radar::RadarClick>()
             .init_resource::<crate::input::keys::KeyBindings>()
+            .init_resource::<crate::input::where_point::WherePoint>()
             .init_resource::<crate::ui::presentation::CineractiveState>()
             .insert_resource(Selection(vec![id]))
             .insert_resource(SimLink::new(Box::new(sim), Box::new(sta_sim::command::LocalRouter::new()), PlayerId(0)))

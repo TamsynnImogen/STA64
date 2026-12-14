@@ -71,6 +71,13 @@ pub struct Drag {
     last_click: Option<(f64, EntityId)>,
 }
 
+impl Drag {
+    /// A left press on the map started a selection band that is still held.
+    pub(crate) fn banding(&self) -> bool {
+        self.start.is_some()
+    }
+}
+
 /// Most units a selection can hold (Refit's `MaxSelection=`: default 40,
 /// 17 to 120).
 #[derive(Resource, Debug, Clone, Copy, PartialEq, Eq)]

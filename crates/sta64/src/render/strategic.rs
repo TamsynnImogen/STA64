@@ -13,7 +13,7 @@
 //! - Without a model: an arrow for ships, a square for stations, a circle for
 //!   support craft.
 //! - Each icon replaces its model below [`SYMBOL_ENTER_PX`] and returns to the
-//!   model above [`MODEL_RETURN_PX`]. Tab cycles auto / always / off.
+//!   model above [`MODEL_RETURN_PX`]. Tab, when let go without laying a waypoint, cycles auto / always / off.
 //! - Zoomed out past [`STRATEGIC_HEIGHT`] a height bar drops from each unit to
 //!   the map plane (the grid on it is `render::map_grid`'s, in every look). Icons within
 //!   [`STACK_RADIUS_PX`] on screen merge into one fleet icon with a count badge,
@@ -409,11 +409,23 @@ fn toggle(
     hud: Option<Res<crate::ui::hud::HudState>>,
     feed: Option<Res<crate::ui::hud::model::HudFeed>>,
     settings: Option<Res<crate::frontend::screens::Settings>>,
+    path: Option<Res<crate::input::where_point::WaypointPath>>,
+    mut press: Local<Option<bool>>,
 ) {
-    // Tab lays patrol waypoints while that pick is armed.
-    let laying = hud.zip(feed).is_some_and(|(h, f)| crate::ui::hud::patrol_waypoints(&f, h.targeting));
+    // Tab is also the waypoint key: it cycles the icons when it is let go, unless it laid patrol waypoints (that
+    // pick was armed when it went down) or the points of a move path while it was held. Only a release whose press
+    // this system saw counts: a handler that took the press (the editor's Back key clears it) keeps the release
+    // from cycling. `press` holds whether the patrol pick was armed at that press.
+    if keys.just_pressed(KeyCode::Tab) {
+        *press = Some(hud.zip(feed).is_some_and(|(h, f)| crate::ui::hud::patrol_waypoints(&f, h.targeting)));
+    }
     // With icons off there is no icon mode to cycle.
-    if keys.just_pressed(KeyCode::Tab) && !laying && icons_enabled(settings.as_deref()) {
+    if keys.just_released(KeyCode::Tab)
+        && let Some(patrol_at_press) = press.take()
+        && !patrol_at_press
+        && !path.is_some_and(|p| p.laid)
+        && icons_enabled(settings.as_deref())
+    {
         *mode = match *mode {
             Mode::Auto => Mode::Always,
             Mode::Always => Mode::Off,
@@ -1088,8 +1100,53 @@ mod view_tests {
             app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
             *app.world_mut().resource_mut::<Mode>() = Mode::Auto;
             app.update();
+            // The mode cycles on the release.
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.clear();
+            keys.release(KeyCode::Tab);
+            app.update();
             assert_eq!(*app.world().resource::<Mode>(), Mode::Auto, "Tab offers no icon mode");
         }
+    }
+
+    /// Tab cycles the icon mode when it is let go, and not when it laid the points of a move path.
+    #[test]
+    fn tab_cycles_the_icons_on_release_unless_it_laid_waypoints() {
+        let us = [unit(1, 1, 0.0, 0.0, 0.0)];
+        let mut app = rig(&world(&us), None, 300.0);
+        app.init_resource::<crate::input::where_point::WaypointPath>();
+        app.update();
+        let tab = |app: &mut App, down: bool| {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.clear();
+            if down { keys.press(KeyCode::Tab) } else { keys.release(KeyCode::Tab) }
+        };
+        let before = *app.world().resource::<Mode>();
+        tab(&mut app, true);
+        app.update();
+        assert_eq!(*app.world().resource::<Mode>(), before, "nothing on the press");
+        tab(&mut app, false);
+        app.update();
+        let after = *app.world().resource::<Mode>();
+        assert_ne!(after, before, "the release cycles the mode");
+        tab(&mut app, true);
+        app.update();
+        app.world_mut().resource_mut::<crate::input::where_point::WaypointPath>().laid = true;
+        tab(&mut app, false);
+        app.update();
+        assert_eq!(*app.world().resource::<Mode>(), after, "a release that laid waypoints keeps the mode");
+        // A press another handler took (the editor clears Tab's press for its Back key): its release keeps the mode.
+        app.world_mut().resource_mut::<crate::input::where_point::WaypointPath>().laid = false;
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.clear();
+            keys.press(KeyCode::Tab);
+            let _ = keys.clear_just_pressed(KeyCode::Tab);
+        }
+        app.update();
+        tab(&mut app, false);
+        app.update();
+        assert_eq!(*app.world().resource::<Mode>(), after, "a release whose press was taken keeps the mode");
     }
 
     #[test]
