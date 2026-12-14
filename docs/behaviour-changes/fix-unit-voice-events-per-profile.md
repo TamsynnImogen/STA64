@@ -19,4 +19,4 @@ order handler for the super-repair row).
 | sound pick | all | rotated through the event's sounds | random | the engines pick at random |
 | race fallback | all | no sound tagged for the race: untagged sounds, then any race's | with `Table`: the race's tagged lines plus the untagged ones, else silence; without `Table`: the last `Sound` line | the engines' event tables |
 | FO combat variants | Fo3, FleetOps4, Fo4 | not read | select within a short time after the unit last fought says `eventSelectAfterCombat`; an unknown variant name says the base line; an absent one is silent (FleetOps4, Fo4) or the base line (Fo3) | the Fleet Operations hooks |
-| `audio.odf` absent keys | all | the stock file's values | the engine defaults | the engines' own defaults; only the maximum distance is applied today |
+| 3D sound configuration absent keys | all | the stock file's values | the engine defaults | the engines' own defaults; only the maximum distance is applied today |

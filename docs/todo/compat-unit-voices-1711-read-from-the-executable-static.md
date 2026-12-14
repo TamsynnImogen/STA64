@@ -10,4 +10,4 @@
 - [ ] `[A1 A2]` Events table: drop a line whose file does not exist at load (the engine does), so the random pick never lands on a missing file.
 - [ ] `[A1 A2]` Voice queue ageing: the engine drops waiting lines after a limit that is not read yet; STA64 uses an interim limit. Bench: which unit of a group carries the speak flag; whether Fo3 says `eventSelect` (not silence) for a unit without combat variants; Fo3's missing alert fallback.
 - [ ] `[A1 A2]` Advisor lines from other teams: the `Global` flag decides who hears an event; STA64's voice layer plays only the local player's own lines, so `Global` is parsed but has nothing to gate yet.
-- [ ] `[A1 A2]` `audio.odf`: apply `distanceFactor`, `dopplerFactor`, `rolloffFactor` and `minimumDistance3D` to positional sounds (only the maximum distance is applied).
+- [ ] `[A1 A2]` the install's 3D sound configuration: apply `distanceFactor`, `dopplerFactor`, `rolloffFactor` and `minimumDistance3D` to positional sounds (only the maximum distance is applied).

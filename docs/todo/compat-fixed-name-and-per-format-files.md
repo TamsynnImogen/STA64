@@ -4,7 +4,7 @@ ODF:
 - [ ] `[A1 A2]` `light.odf`, `component.odf`, `techlvl.odf` not named.
 - [ ] `[A2]` `editmenu.odf` (map-editor menus: `menuTitle`, `menuName<n>`, `item<n>`, `forceToNeutral`) not named.
 - [ ] `[FO]` `loadscreen.odf` (load bar and tips) not named.
-- [ ] Check depth of the named ones: `[A1 A2]` `teamcolor.odf`, `button.odf`, `audio.odf`, `races.odf`; `[A2]` `allcommands.odf`; `[FO]` `odf/system/stars_*.odf`.
+- [ ] Check depth of the named ones: `[A1 A2]` `teamcolor.odf`, `button.odf`, the 3D sound configuration, `races.odf`; `[A2]` `allcommands.odf`; `[FO]` `odf/system/stars_*.odf`.
 
 CFG:
 - [ ] `[A1]` `cca.cfg`, `collision.cfg`, `logfile.cfg` not named (`woncfg.cfg` is the retired online service: out of scope).
