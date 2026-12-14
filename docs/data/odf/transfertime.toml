@@ -7,3 +7,6 @@ purpose = "Time over which the colonist transfer completes; shorter beam life se
 
 [support]
 status = "yes"
+note = "Colonizing beam class, with a nonzero default. No such key in Armada I (string check). STA64 applies it in the stock Armada II profile only; the Fleet Operations engines have the same class but no Fleet Operations data uses it (dormant)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

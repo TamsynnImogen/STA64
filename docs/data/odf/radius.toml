@@ -7,4 +7,5 @@ purpose = "Radius; on a self-destruct weapon the blast radius (no effect on the 
 
 [support]
 status = "yes"
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }
+note = "Read by the self-destruct weapon only; no effect on units or the utritium ball in any game. Absent: the engine has a nonzero self-destruct default, STA64 uses zero (dormant)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "derived" }

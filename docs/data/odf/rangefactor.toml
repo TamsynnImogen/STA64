@@ -7,3 +7,6 @@ purpose = "Fractional change to weapon range of affected craft (affectorType 1)"
 
 [support]
 status = "yes"
+note = "Ranged affector class, weapon enhancer, neutral default when absent. No such key in Armada I (string check)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

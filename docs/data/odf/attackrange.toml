@@ -8,3 +8,4 @@ purpose = "Longest crew-draining toggled beam, start to end; a longer beam is de
 [support]
 status = "yes"
 note = "Crew-draining toggled beam: a beam longer than this (caster centre to target centre) is destroyed; every game. Absent: zero (inferred)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

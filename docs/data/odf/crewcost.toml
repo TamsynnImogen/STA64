@@ -7,4 +7,5 @@ purpose = "Crew needed to build; also starting crew when maximumCrew is unset"
 
 [support]
 status = "yes"
-note = "As a weapon use cost, ignored by ramweapon and cloakingdevicecontrol in the Fleet Operations hooks."
+note = "As a weapon use cost, ignored by ramweapon and cloakingdevicecontrol in the Fleet Operations hooks. Read as a whole number, zero when absent, in every game's executable; the Fleet Operations engine class is unchanged (derived). The Fleet Operations hooks also read it in their replace and special weapon classes. STA64 charges it for the fleet special weapon only in FleetOps4 (a known profile gate)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

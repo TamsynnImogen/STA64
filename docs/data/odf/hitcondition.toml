@@ -6,4 +6,6 @@ kind = "enum"
 purpose = "Which side the area weapon affects (all, allies, enemies)"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Area cannon and area missile launchers in every game: 2 skips allies, 1 skips enemies, any other value filters nothing, and neutrals always pass. STA64 maps 1 to allies only and 2 to enemies only, so neutral handling differs; other values filter nothing, as in the original."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

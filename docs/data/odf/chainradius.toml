@@ -7,3 +7,5 @@ purpose = "Search radius around the previous hit target for choosing the next ch
 
 [support]
 status = "yes"
+note = "Chain pulsar class, zero when absent, in every game."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
