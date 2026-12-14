@@ -1322,3 +1322,23 @@ fn a_cap_mesh_without_the_colour_fails_the_shield_cap_scene() {
     app.world_mut().spawn((Mesh3d(mesh), MeshMaterial3d(material), Visibility::Inherited));
     app.update();
 }
+
+#[test]
+fn roots_scales_the_shield_drawing_by_a_crafts_non_zero_shield_scale() {
+    let with = |text: &str| {
+        let mut unit = UnitDef::new("fixture", "craft");
+        let text = text.to_owned();
+        unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some(text.clone())).unwrap());
+        unit
+    };
+    let (big, zero, none) = (with("shieldScale = 1.5"), with("shieldScale = 0"), with("maxShields = 10"));
+    assert_eq!(shield_draw_scale(Profile::Fo4, Some(&big)), 1.5);
+    // Zero (the Roots default) and an absent key leave the drawing as it is.
+    assert_eq!(shield_draw_scale(Profile::Fo4, Some(&zero)), 1.0);
+    assert_eq!(shield_draw_scale(Profile::Fo4, Some(&none)), 1.0);
+    assert_eq!(shield_draw_scale(Profile::Fo4, None), 1.0);
+    // No other game reads the key.
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Native] {
+        assert_eq!(shield_draw_scale(profile, Some(&big)), 1.0, "{profile:?}");
+    }
+}

@@ -30,7 +30,8 @@
 //!   largest vertex distance from the centre of the model's bounding box ([`database_radius`]). This places
 //!   authored cap art slightly outside the model-fitted ellipsoid. The reconstructed ring sits on the same
 //!   ellipsoid where the beam ends. The roll about the pole
-//!   is not established (the shortest turn from the pole is taken, INTERIM).
+//!   is not established (the shortest turn from the pole is taken, INTERIM). Roots then scales the frame by the
+//!   craft's non-zero `shieldScale` ([`shield_draw_scale`]; read from the executable, static).
 //! - **Colour** (read from the executable, static; the gain measured): unlit, texel times [`GAIN`] times
 //!   (1 - f, f, 0), where f is the shield fraction. Fleet Operations 4 and Roots use the mounted
 //!   texture without a damage tint when `SHIELD_EFFECT_DAMAGE_COLORED` differs from 1.
@@ -106,6 +107,21 @@ fn impact_model(profile: Profile, def: Option<&UnitDef>, fraction: f32) -> Optio
     // wider 0.2 constant. Widening here preserves the same boundary.
     let key = FLEET_OPS_HIT_KEYS[usize::from(f64::from(fraction) <= 0.2)];
     cap_model_name(def?, key)
+}
+
+/// The extra scale Roots gives a craft's shield drawing: its `shieldScale` when non-zero, on all three axes about the
+/// shield's centre, after the entity's own scale (read from the executable, static: the Roots engine reads the key into
+/// the class slot stock used for `upBuffer`, default 0, and its shield draw multiplies by it when non-zero). The draw
+/// also tests an object flag that is not decoded; STA64 applies the scale to every craft (INTERIM). No other game reads
+/// the key: 1 there.
+pub fn shield_draw_scale(profile: Profile, def: Option<&UnitDef>) -> f32 {
+    if profile != Profile::Fo4 {
+        return 1.0;
+    }
+    match def.and_then(|d| d.raw.f32("shieldScale")) {
+        Some(s) if s != 0.0 && s.is_finite() => s,
+        _ => 1.0,
+    }
 }
 
 /// A cap's life in seconds when the ordnance has no `shieldDuration` (read from the executable, static).
@@ -656,7 +672,9 @@ pub(super) fn update_caps(
         let r_db = assets_for_cap(default, models.as_deref(), &cap).r_db;
         // A craft in warp: the cap stretches with the hull along its motion (read from the executable, static; INTERIM:
         // the hull's uniform stretch).
-        let (frame, turn) = cap_frame(centre, rot, Vec3::new(axes.x, axes.y, axes.z * warp.of_stock(cap.target)), r_db, cap.dir);
+        let (mut frame, turn) = cap_frame(centre, rot, Vec3::new(axes.x, axes.y, axes.z * warp.of_stock(cap.target)), r_db, cap.dir);
+        let def = link.curr().unit(cap.target).and_then(|u| content.0.unit(u.def));
+        frame.scale *= shield_draw_scale(content.0.profile(), def);
         *tf = frame;
         if let Some(CapVisual(child)) = visual
             && let Ok(mut t) = turns.get_mut(*child)

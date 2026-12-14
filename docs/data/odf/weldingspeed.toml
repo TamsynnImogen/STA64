@@ -4,3 +4,8 @@ key = "weldingSpeed"
 engine = "A2"
 kind = "float"
 purpose = "Speed of the build spark effect moving over the model"
+
+[support]
+status = "yes"
+note = "The share of its edge a Stock look build spark runs per second of game time, with the class default when absent; the spark ends past the far end."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

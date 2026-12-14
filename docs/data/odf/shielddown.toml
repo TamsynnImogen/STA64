@@ -6,6 +6,7 @@ kind = "string"
 purpose = "Shield effect model when shields are depleted"
 
 [support]
-status = "no"
+status = "yes"
+note = "Under the Fleet Operations hooks (FO 3.x, FO 4, Roots) a craft's own shields-down model, drawn in place of the default while its shields are held at zero; without the key, or when the model does not load, the default model. Not read in Armada I or stock Armada II."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

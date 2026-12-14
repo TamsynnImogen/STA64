@@ -273,7 +273,10 @@ impl ShotSprites {
             .chain(stock_flares::SPARK_FAMILY)
             .chain(std::iter::once(super::repair_sparks::REPAIR_SPARK_SPRITE))
             .chain([super::stock_transport::SPRITE, sta_content::race::DEFAULT_TRANSPORT_SPRITE])
-            .chain(db.rules().transport_sprites());
+            .chain(db.rules().transport_sprites())
+            // The build sparks' (the class default and each object's own `weldingSpriteName`).
+            .chain(std::iter::once(super::stock_weld_sparks::DEFAULT_SPRITE))
+            .chain(db.units().filter_map(|u| u.raw.str("weldingSpriteName")));
         for name in names {
             let name = name.trim();
             let key = name.to_ascii_lowercase();

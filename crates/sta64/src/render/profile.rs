@@ -129,6 +129,10 @@ pub enum Effect {
     /// [`Effect::Specials`], which is never registered as stock: under Stock the hull's opacity follows the sim's cloak
     /// ramp over the device's `effectTimer` and the Refit bands and green front are not drawn.
     Cloak,
+    /// The sparks that run along the edges of a build's newly revealed geometry (`fx/stock_weld_sparks.rs`). Finer than
+    /// [`Effect::Specials`], which is never registered as stock: under Stock the Refit welding sparks of stations and
+    /// yards are not drawn; the bees, their beams, the arc and the hot spot keep their own rules.
+    BuildSparks,
 }
 
 /// What stays in the repository under Refit: each effect, its package, and the
@@ -161,6 +165,8 @@ pub const REFIT_EFFECTS: &[(Effect, &str, &[&str])] = &[
     (Effect::SpecialWeapons, "RND-09", &[]),
     // The Refit look of a cloak is `Effect::Specials`' fixed ramp and bands; `Cloak` adds the stock ramp.
     (Effect::Cloak, "RND-11", &[]),
+    // The Refit look of build sparks is `Effect::Specials`' streaks (`fx/quad.wesl`); `BuildSparks` adds the stock sprites.
+    (Effect::BuildSparks, "RND-11", &[]),
 ];
 
 /// Original, profile-independent presentation shaders. These are available

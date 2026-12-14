@@ -423,7 +423,7 @@ fn gpu_the_bands_add_in_their_own_cells_and_spin_on_the_game_clock() {
         Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     // The effect's frame: the ellipsoid is a sphere of the model's database radius, so the model's own size shows.
-    app.world_mut().spawn((ShieldsDown { unit: EntityId(2), shown: true }, Transform::IDENTITY, Visibility::Inherited));
+    app.world_mut().spawn((ShieldsDown { unit: EntityId(2), shown: true, model: None }, Transform::IDENTITY, Visibility::Inherited));
     app.finish();
     app.cleanup();
     let capture = |app: &mut App| {
@@ -509,4 +509,33 @@ fn every_band_mesh_carries_the_attributes_the_material_reads() {
     for b in &geo.bands {
         assert!(crate::render::fx::stock_shots::missing_attributes(&b.mesh).is_empty());
     }
+}
+
+#[test]
+fn fleet_operations_crafts_name_their_own_shields_down_model() {
+    use sta_content::Profile;
+    let mut unit = UnitDef::new("fixture", "cruiser");
+    unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some("ShieldDown = \"Own_Down.SOD\"".into())).unwrap());
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(down_model_name(profile, &unit).as_deref(), Some("own_down"), "{profile:?}");
+    }
+    // Neither Armada I nor stock Armada II reads the key: the default model.
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native] {
+        assert_eq!(down_model_name(profile, &unit), None, "{profile:?}");
+    }
+    // Without the key (or with an empty one) a craft keeps the default.
+    assert_eq!(down_model_name(Profile::Fo4, &UnitDef::new("plain", "cruiser")), None);
+    let mut empty = UnitDef::new("empty", "cruiser");
+    empty.raw = Arc::new(sta_odf::resolve("empty", &mut |_| Some("ShieldDown = \"\"".into())).unwrap());
+    assert_eq!(down_model_name(Profile::Fo4, &empty), None);
+}
+
+#[test]
+fn an_effect_draws_its_crafts_loaded_model_else_the_default() {
+    let default = ShieldsDownAssets { bands: Vec::new(), r_db: 5.0 };
+    let models = ShieldsDownModels([("own".to_owned(), ShieldsDownAssets { bands: Vec::new(), r_db: 9.0 })].into_iter().collect());
+    assert_eq!(assets_for(&default, Some(&models), Some("own")).r_db, 9.0);
+    assert_eq!(assets_for(&default, Some(&models), Some("missing")).r_db, 5.0);
+    assert_eq!(assets_for(&default, Some(&models), None).r_db, 5.0);
+    assert_eq!(assets_for(&default, None, Some("own")).r_db, 5.0);
 }

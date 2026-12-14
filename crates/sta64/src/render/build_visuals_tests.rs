@@ -260,6 +260,7 @@ fn replacing_head_drops_private_partial_mesh_asset() {
     let source = Arc::new(crate::render::construction::ConstructionSource {
         stage_indices: vec![vec![0, 1, 2]],
         stage_edges: vec![vec![Vec3::X]],
+        stage_segments: vec![vec![(Vec3::ZERO, Vec3::X * 2.0)]],
     });
     app.world_mut().spawn((
         ChildOf(root),
