@@ -170,9 +170,9 @@ pub const MAX_RACE_BYTES: usize = 32;
 pub const MAX_MAP_NAME_BYTES: usize = 128;
 /// Rule entries in one [`RulesPart`].
 pub const MAX_RULE_ENTRIES_PER_PART: usize = 256;
-/// Parts of one peer's rule list: at most 16,384 entries in all, so a host
-/// never holds more than 64 frames for an unaccepted joiner.
-pub const MAX_RULE_PARTS: u16 = 64;
+/// Parts of one peer's rule list. A measured FO selection needs 83 parts.
+/// Keep the diagnostic list bounded to 24,576 entries per pending joiner.
+pub const MAX_RULE_PARTS: u16 = 96;
 /// Rule keys (`RTS_CFG.h:cfgPLANET_DEWARP_RADIUS_MULTIPLIER`). Longer keys
 /// are refused by [`wire_entries`]; CON-35 keeps its keys within this.
 pub const MAX_RULE_KEY_BYTES: usize = 96;
@@ -3060,6 +3060,20 @@ mod tests {
         );
     }
 
+    #[test]
+    fn large_rule_lists_still_name_a_difference_in_the_last_frame() {
+        let mut joiner: Vec<_> = (0..21_007)
+            .map(|i| e(&format!("unit:fixture{i:05}"), "101"))
+            .collect();
+        let host = joiner.clone();
+        joiner.last_mut().unwrap().value = "102".into();
+        assert_eq!(rules_parts(&joiner).unwrap().len(), 83);
+        let diff = send_and_compare(&host, &joiner).unwrap();
+        assert_eq!(diff.key, "unit:fixture21006");
+        assert_eq!(diff.host.as_deref(), Some("101"));
+        assert_eq!(diff.joiner.as_deref(), Some("102"));
+    }
+
     /// The whole D10 flow: the joiner's list split into parts, sent,
     /// reassembled at the host and compared with the host's own.
     fn send_and_compare(host: &[RuleEntry], joiner: &[RuleEntry]) -> Option<RuleDiff> {
@@ -3109,6 +3123,8 @@ mod tests {
             .map(|i| e(&format!("{i:08}"), ""))
             .collect();
         assert!(rules_parts(&too_many).is_err());
+        let at_limit = &too_many[..too_many.len() - 1];
+        assert_eq!(rules_parts(at_limit).unwrap().len(), usize::from(MAX_RULE_PARTS));
         assert_eq!(rules_parts(&[]).unwrap().len(), 1);
     }
 

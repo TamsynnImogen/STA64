@@ -85,12 +85,7 @@ impl Dialog<'_> {
         let preview = self.preview.as_ref().ok_or("Preview the report first")?;
         let mut errors = Vec::new();
         if (preview.zip || save_only) && self.path.is_none() {
-            let preferred = report::folder(self.root, self.dir);
-            let fallback = self.root.parent().unwrap_or(self.root).join("logs");
-            match preview
-                .export(&preferred)
-                .or_else(|_| preview.export(&fallback))
-            {
+            match preview.save_local(self.root, self.dir) {
                 Ok(p) => self.path = Some(p),
                 Err(e) => errors.push(format!("ZIP could not be saved. {e}")),
             }
@@ -103,15 +98,30 @@ impl Dialog<'_> {
                 }
             }
         }
+        if errors.is_empty() && (self.path.is_some() || self.issue.is_some()) {
+            draft::discard(self.dir)?;
+        }
         Ok(json!({"path":self.path,"issue":self.issue,"errors":errors}))
     }
     fn handle(&mut self, path: &str, data: Value) -> Result<Value> {
         let mut settings = Settings::load(self.root);
         match path {
             "/init" => Ok(
-                json!({"tab":self.tab,"version":version(),"build":channel(),"categories":report::CATEGORIES,"exit":read(&self.dir.join("exit.json"))["outcome"],"settings":settings,"online":endpoint().is_some(),"update":update::status(self.root)}),
+                json!({"draft":draft::load(self.dir,settings.draft_days),"tab":self.tab,"version":version(),"build":channel(),"categories":report::CATEGORIES,"exit":read(&self.dir.join("exit.json"))["outcome"],"settings":settings,"online":endpoint().is_some(),"update":update::status(&update::installation(self.root)?)}),
             ),
+            "/draft" | "/leave" => {
+                if data.is_object() {
+                    draft::store(self.dir, &data, settings.draft_days)?;
+                }
+                Ok(json!({}))
+            }
+            "/discard" => {
+                draft::discard(self.dir)?;
+                self.preview = None;
+                Ok(json!({}))
+            }
             "/preview" => {
+                draft::store(self.dir, &data, settings.draft_days)?;
                 let preview = Preview::make(self.dir, serde_json::from_value(data)?)?;
                 let value = json!({"local":preview.files,"issue":if preview.github{Some(&preview.remote)}else{None}});
                 self.preview = Some(preview);
@@ -137,6 +147,11 @@ impl Dialog<'_> {
                 edited.pins = settings.pins;
                 edited.ignore = settings.ignore;
                 edited.store(self.root)?;
+                if edited.draft_days != settings.draft_days {
+                    for dir in draft::sessions(self.root) {
+                        draft::load(&dir, edited.draft_days);
+                    }
+                }
                 Ok(json!({}))
             }
             "/quiet" => {
@@ -146,7 +161,7 @@ impl Dialog<'_> {
                 }
                 Ok(json!({}))
             }
-            "/engine" => update::action(self.root, &settings, &data),
+            "/engine" => update::action(&update::installation(self.root)?, &settings, &data),
             "/mods" => crate::mods::action(self.root, self.dir, &settings, &data),
             "/close" => Ok(json!({})),
             _ => Err("Invalid request".into()),
@@ -154,11 +169,19 @@ impl Dialog<'_> {
     }
 }
 pub fn show(root: &Path, dir: &Path, tab: &str) -> Result<()> {
+    let _lock = session::lock(&dir.join("dialog.lock"))
+        .map_err(|_| "Reporter already open for this session")?;
     let server = Server::http("127.0.0.1:0")?;
     let host = server.server_addr().to_ip().unwrap().to_string();
     let origin = format!("http://{host}");
     let key = nonce();
-    open(std::ffi::OsStr::new(&format!("{origin}/#{key}")))?;
+    let url = format!("{origin}/#{key}");
+    if let Err(error) = open(std::ffi::OsStr::new(&url)) {
+        return Err(format!(
+            "Browser launch failed ({error}). Use sta64-maintenance sessions and export."
+        )
+        .into());
+    }
     let mut dialog = Dialog {
         root,
         dir,
@@ -168,9 +191,14 @@ pub fn show(root: &Path, dir: &Path, tab: &str) -> Result<()> {
         issue: None,
     };
     let mut connected = false;
-    while let Some(mut r) =
-        server.recv_timeout(Duration::from_secs(if connected { 1800 } else { 45 }))?
-    {
+    let mut leaving = false;
+    while let Some(mut r) = server.recv_timeout(Duration::from_secs(if leaving {
+        5
+    } else if connected {
+        1800
+    } else {
+        15
+    }))? {
         let path = r.url().to_string();
         if header(&r, "Host") == host {
             if r.method() == &Method::Get {
@@ -191,26 +219,29 @@ pub fn show(root: &Path, dir: &Path, tab: &str) -> Result<()> {
                 && r.body_length().is_some_and(|n| n <= 6_000_000)
             {
                 connected = true;
+                if path == "/leave" || path == "/init" {
+                    leaving = path == "/leave";
+                }
                 let result = serde_json::from_reader(r.as_reader().take(6_000_000))
                     .map_err(Into::into)
                     .and_then(|v| dialog.handle(&path, v));
-                reply(
+                let _ = reply(
                     r,
                     "application/json",
                     result
                         .unwrap_or_else(|e| json!({"error":e.to_string()}))
                         .to_string(),
-                )?;
+                );
                 if path == "/close" {
                     break;
                 }
                 continue;
             }
         }
-        r.respond(Response::empty(403))?;
+        let _ = r.respond(Response::empty(403));
     }
     if !connected {
-        return Err("No browser connection".into());
+        return Err("No browser connection. Use sta64-maintenance sessions and export.".into());
     }
     Ok(())
 }
@@ -254,6 +285,9 @@ mod tests {
             .approve(false, |_| Err("mock unavailable".into()))
             .unwrap();
         assert_eq!(result["errors"].as_array().unwrap().len(), 1);
+        let recovered = dialog.handle("/init", Value::Null).unwrap();
+        assert_eq!(recovered["draft"]["description"], "Please retain this text");
+        assert!(recovered["draft"]["github"].is_null());
         assert_eq!(
             dialog.preview.as_ref().unwrap().remote["report"]["description"],
             "Please retain this text"

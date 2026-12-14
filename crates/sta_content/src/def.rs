@@ -783,6 +783,15 @@ pub struct FleetUnitPolicy {
     /// `turnToFire = 0`: the craft does not turn to face its target while it stands and shoots
     /// (the Fleet Operations hooks; default on, inherited; read from the hooks, static).
     pub hold_heading: bool,
+    /// `invincible`: the object takes no damage at all: no hull decrease, nothing allocated to
+    /// shields, systems or crew; it stays a target. The Fleet Operations hooks copy the class flag
+    /// into the engine's per-object invincible state when the object is created; Armada I and
+    /// stock Armada II have no ODF reader (read from the executables and hooks, static). Native
+    /// keeps it.
+    pub invincible: bool,
+    /// `priorityBuild`: a queued item of this class goes straight behind the build in progress
+    /// (the Fleet Operations hooks; read from the hooks, static). Native keeps it.
+    pub priority_build: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -796,6 +805,9 @@ pub struct UnitDef {
     pub fighter: Option<FighterDef>,
     pub yard_vanish: u8,
     pub yard_research: bool,
+    /// `originalClass` (Fleet Operations hooks and Native): the class a double click treats this
+    /// craft as, besides its own (ODF stem; read from the hooks, static).
+    pub original_class: Option<String>,
     /// Set by [`ContentDb`](crate::ContentDb) when it is built.
     pub key: ContentKey,
     /// ODF name without extension; the definition's name in the database.
@@ -1371,6 +1383,7 @@ impl UnitDef {
             fighter: None,
             yard_vanish: 0,
             yard_research: false,
+            original_class: None,
             fleet_policy: FleetUnitPolicy::default(),
             overlay_model: None,
             mount_nodes: Vec::new(),

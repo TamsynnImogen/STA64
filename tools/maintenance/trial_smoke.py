@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 import publish
 
@@ -22,7 +23,8 @@ def pair(directory, helper, tag):
     engine.write_text(f"""#!/bin/sh
 echo {tag} >> "$STA64_MAINTENANCE/trace"
 if [ {tag} = broken ]; then exit 42; fi
-touch "$STA64_SESSION/ready"
+cp "$STA64_SESSION/session.json" "$STA64_SESSION/ready"
+if [ {tag} = mismatch ]; then echo '{{"version":"wrong"}}' > "$STA64_SESSION/ready"; fi
 sleep 0.3
 """)
     engine.chmod(0o700)
@@ -40,7 +42,13 @@ def smoke(binary, private_key):
                    STA64_MAINTENANCE=str(root))
         def run():
             subprocess.run([bootstrap,"run"], env=env,timeout=25,check=True)
-        for tag, version in (("working","2.0.0"), ("broken","3.0.0")):
+        scoped = root / "installations" / hashlib.sha256(os.fsencode(bootstrap.resolve())).hexdigest()
+        scoped.mkdir(parents=True)
+        version = subprocess.check_output([bootstrap, "--version"], env=env, text=True).strip()
+        working = "base"
+        def queue(target, previous):
+            (scoped / "next.json").write_text(json.dumps(dict(id=target, queued=int(time.time()), **{"from":previous})))
+        for tag in ("working", "broken", "mismatch"):
             directory = root / tag
             pair(directory, binary, tag)
             package = directory / "package.zip"
@@ -52,17 +60,17 @@ def smoke(binary, private_key):
             releases = directory / "test.json"
             releases.write_text(json.dumps(data))
             publish.sign(releases,private_key,directory / "catalogue.json")
-            directory.rename(root / digest)
-            (root / "next.json").write_text(json.dumps(digest))
+            directory.rename(scoped / digest)
+            queue(digest, working)
             run()
             if tag == "working":
                 working = digest
-            assert json.loads((root / "versions.json").read_bytes())[0] == working
-        (root / "next.json").write_text('"base"')
+            assert json.loads((scoped / "versions.json").read_bytes())[0] == working
+        queue("base", working)
         run()
-        assert json.loads((root / "versions.json").read_bytes())[0] == "base"
+        assert json.loads((scoped / "versions.json").read_bytes())[0] == "base"
         trace = (root / "trace").read_text().splitlines()
-        assert trace == ["original","working","working","broken","working","working","original"], trace
+        assert trace == ["original","working","working","broken","working","working","mismatch","working","working","original"], trace
         print("PASS: working trial, startup failure, automatic fallback and manual rollback")
 
 

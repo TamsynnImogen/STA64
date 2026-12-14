@@ -4,3 +4,8 @@ key = "weldingRadius"
 engine = "A2"
 kind = "float"
 purpose = "Size of the build spark effect"
+
+[support]
+status = "yes"
+note = "The half size, in world units, of the Stock look's build spark sprites, with the class default when absent."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

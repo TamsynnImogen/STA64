@@ -8,9 +8,12 @@
 //! - **The model** is the shields-down model ([`MODEL`]; the name STA64 looks up, no data key names it; read from
 //!   the executable, static), found through the mounted files (a mod's replacement included). Each of its mesh
 //!   nodes is drawn as one band, additive and two-sided, with the node's own channel and flipbook where the model has them.
+//!   Under a Fleet Operations hook (FO 3.x, FO 4, Roots) a craft's `ShieldDown` names its own model, loaded once per
+//!   mount; without the key, or when that model does not load, the default (read from the hooks, static).
 //! - **Frame**: the target's transform, then the shield ellipsoid's axes divided by the model's database radius
 //!   (`stock_shield_hits::database_radius`), so a model whose vertices lie at its database radius lies on the ellipsoid (read from data, measured). The
-//!   ellipsoid is `impacts::shield_axes` (INTERIM, until SIM-32).
+//!   ellipsoid is `impacts::shield_axes` (INTERIM, until SIM-32). Roots scales it by the craft's non-zero `shieldScale`
+//!   as it does the shield hit (`stock_shield_hits::shield_draw_scale`; INTERIM for this model, see there).
 //! - **When**: the bands appear in the tick a shield pool reaches zero (the sim's `ShieldsDown` event, measured) and
 //!   are removed in the tick the pool is above zero again, which the sim's zero-shield hold (feature
 //!   `shield_zero_hold`, #1101) puts `shieldDelay` after the last damage taken at zero (measured). The
@@ -61,6 +64,17 @@ use crate::sim_link::{ContentRes, SimLink, SimMsg};
 /// The shields-down model STA64 looks up (no data key names it; read from the executable, static). A mod's mounted
 /// files may replace it.
 pub const MODEL: &str = "xshlddie";
+/// The craft key every Fleet Operations hook build reads for its own shields-down model; without it the craft keeps
+/// [`MODEL`] (read from the hooks, static). Neither Armada I nor stock Armada II reads it.
+const FLEET_OPS_DOWN_KEY: &str = "ShieldDown";
+
+/// The shields-down model a craft of `def` names under `profile`: its `ShieldDown` model in a profile with a Fleet
+/// Operations hook, `None` (the default [`MODEL`]) otherwise or without the key.
+pub fn down_model_name(profile: sta_content::Profile, def: &sta_content::UnitDef) -> Option<String> {
+    profile.has_fo_hook().then_some(())?;
+    let name = def.raw.str(FLEET_OPS_DOWN_KEY)?.trim();
+    (!name.is_empty()).then(|| name.to_ascii_lowercase().trim_end_matches(".sod").to_owned())
+}
 
 /// What one band of the model needs.
 pub struct BandGeometry {
@@ -169,12 +183,30 @@ pub struct BandAsset {
     pub flipbook: Option<(String, f32)>,
 }
 
+/// The craft-named shields-down models of the mounted files ([`down_model_name`]), by model name; a name whose model
+/// did not load is absent and its crafts keep the default.
+#[derive(Resource, Default)]
+pub struct ShieldsDownModels(pub HashMap<String, ShieldsDownAssets>);
+
+/// The assets an effect draws: its craft's own model when loaded, else the default when that loaded; `None` when
+/// neither did. A mount may lack the default model and still hold the crafts' own models (Fleet Operations 4).
+pub fn assets_for<'a>(default: Option<&'a ShieldsDownAssets>, models: Option<&'a ShieldsDownModels>, model: Option<&str>) -> Option<&'a ShieldsDownAssets> {
+    models.and_then(|m| m.0.get(model?)).or(default)
+}
+
+/// Whether any shields-down model loaded: the default or a craft's own.
+pub fn has_assets(default: Option<Res<ShieldsDownAssets>>, models: Option<Res<ShieldsDownModels>>) -> bool {
+    default.is_some() || models.is_some()
+}
+
 /// One craft's shields-down effect. Tests key on the unit.
 #[derive(Component, Debug, Clone)]
 pub struct ShieldsDown {
     pub unit: EntityId,
     /// Its target is visible: only then it is drawn.
     pub shown: bool,
+    /// The craft's own model ([`down_model_name`]); `None` draws the default.
+    pub model: Option<String>,
 }
 
 #[derive(Component)]
@@ -240,14 +272,15 @@ pub(super) fn track(
             continue;
         }
         have.insert(*id);
-        cmds.spawn((ShieldsDown { unit: *id, shown: true }, Transform::IDENTITY, Visibility::Hidden));
+        let model = down_model_name(content.0.profile(), def);
+        cmds.spawn((ShieldsDown { unit: *id, shown: true, model }, Transform::IDENTITY, Visibility::Hidden));
     }
     if !stock {
         return;
     }
     for id in disabled {
         if link.curr().unit(id).is_some_and(|u| !u.flags.contains(sta_sim::view::UnitFlags::DYING)) && have.insert(id) {
-            cmds.spawn((ShieldsDown { unit: id, shown: true }, Transform::IDENTITY, Visibility::Hidden));
+            cmds.spawn((ShieldsDown { unit: id, shown: true, model: None }, Transform::IDENTITY, Visibility::Hidden));
         }
     }
 }
@@ -259,8 +292,10 @@ pub(super) fn place(
     offsets: Option<Res<crate::render::mining::VisualOffsets>>,
     clock: Res<AnimClock>,
     link: Res<SimLink>,
+    content: Res<ContentRes>,
     ctx: StockShots,
     assets: Option<Res<ShieldsDownAssets>>,
+    models: Option<Res<ShieldsDownModels>>,
     visibility: Query<&InheritedVisibility>,
     mut q: Query<(Entity, &mut ShieldsDown, &mut Transform, &mut Visibility)>,
 ) {
@@ -275,15 +310,29 @@ pub(super) fn place(
         if *vis != want {
             *vis = want;
         }
-        let Some(r_db) = assets.as_ref().map(|a| a.r_db) else { continue };
+        let Some(r_db) = assets_for(assets.as_deref(), models.as_deref(), s.model.as_deref()).map(|a| a.r_db) else { continue };
         let (centre, rot, axes) = body.shield_frame();
-        *tf = Transform { translation: centre, rotation: rot, scale: axes / r_db.max(1e-3) };
+        // Roots scales the shield drawing by the craft's `shieldScale`; the shields-down model is taken to share that
+        // draw (INTERIM: the scale is read for the shield-hit draw, static; its use for this model is not traced).
+        let def = link.curr().unit(s.unit).and_then(|u| content.0.unit(u.def));
+        let extra = super::stock_shield_hits::shield_draw_scale(content.0.profile(), def);
+        *tf = Transform { translation: centre, rotation: rot, scale: axes / r_db.max(1e-3) * extra };
     }
 }
 
 /// Give each effect its bands.
-pub(super) fn attach_visuals(mut cmds: Commands, assets: Res<ShieldsDownAssets>, q: Query<Entity, (With<ShieldsDown>, Without<BandsAttached>)>) {
-    for e in &q {
+pub(super) fn attach_visuals(
+    mut cmds: Commands,
+    assets: Option<Res<ShieldsDownAssets>>,
+    models: Option<Res<ShieldsDownModels>>,
+    q: Query<(Entity, &ShieldsDown), Without<BandsAttached>>,
+) {
+    for (e, s) in &q {
+        // Nothing loaded for this craft: no bands, and nothing to attach later (the load runs once per mount).
+        let Some(assets) = assets_for(assets.as_deref(), models.as_deref(), s.model.as_deref()) else {
+            cmds.entity(e).insert(BandsAttached);
+            continue;
+        };
         for (i, b) in assets.bands.iter().enumerate() {
             cmds.spawn((BandPart(i), Mesh3d(b.mesh.clone()), MeshMaterial3d(b.material.clone()), Transform::IDENTITY, bevy::camera::visibility::NoFrustumCulling, ChildOf(e)));
         }
@@ -295,18 +344,22 @@ pub(super) fn attach_visuals(mut cmds: Commands, assets: Res<ShieldsDownAssets>,
 pub(super) fn animate(
     clock: Res<AnimClock>,
     tables: Option<Res<SpriteTables>>,
-    assets: Res<ShieldsDownAssets>,
-    mut parts: Query<(&BandPart, &mut Transform)>,
+    assets: Option<Res<ShieldsDownAssets>>,
+    models: Option<Res<ShieldsDownModels>>,
+    effects: Query<&ShieldsDown>,
+    mut parts: Query<(&BandPart, &ChildOf, &mut Transform)>,
     mut mats: ResMut<Assets<StockShotMaterial>>,
 ) {
     let t = clock.now() as f32;
-    for (p, mut tf) in &mut parts {
-        if let Some(b) = assets.bands.get(p.0) {
+    for (p, parent, mut tf) in &mut parts {
+        let model = effects.get(parent.parent()).ok().and_then(|s| s.model.as_deref());
+        if let Some(b) = assets_for(assets.as_deref(), models.as_deref(), model).and_then(|a| a.bands.get(p.0)) {
             *tf = band_transform(&b.parent, &b.local, b.keys.as_ref(), t);
         }
     }
     let Some(tables) = tables else { return };
-    for b in &assets.bands {
+    let own = models.iter().flat_map(|m| m.0.values());
+    for b in assets.as_deref().into_iter().chain(own).flat_map(|a| &a.bands) {
         let rect = flipbook_rect(&tables.0, b.flipbook.as_ref().map(|(a, o)| (a.as_str(), *o)), t);
         if mats.get(&b.material).is_some_and(|m| m.params.rect != rect)
             && let Some(mut m) = mats.get_mut(&b.material)
@@ -336,12 +389,14 @@ pub struct DownLoadState {
 pub(super) fn reset_on_remount(mut cmds: Commands, mut state: ResMut<DownLoadState>) {
     state.tried = false;
     cmds.remove_resource::<ShieldsDownAssets>();
+    cmds.remove_resource::<ShieldsDownModels>();
 }
 
 /// Load the bands' model and textures from the mounted files, once per mount, when the first effect is wanted.
 pub(super) fn load_assets(
     mut cmds: Commands,
     vfs: Res<crate::viewer::Mounted>,
+    content: Res<ContentRes>,
     mut loader: crate::render::textures::LoaderParams,
     mut meshes: ResMut<Assets<Mesh>>,
     mut mats: ResMut<Assets<StockShotMaterial>>,
@@ -350,18 +405,33 @@ pub(super) fn load_assets(
     if std::mem::replace(&mut state.tried, true) {
         return;
     }
+    // The crafts' own models (Fleet Operations), each loaded once; one that does not load leaves its crafts on the default.
+    let profile = content.0.profile();
+    let names: BTreeSet<String> = content.0.units().filter_map(|u| down_model_name(profile, u)).filter(|n| n != MODEL).collect();
+    let mut own = HashMap::new();
+    for name in names {
+        let Some((_, model)) = super::mining_beam::load_named_model(&vfs.0, &name, "shields-down model") else { continue };
+        let Some(geo) = band_geometry(&model) else { continue };
+        let mut tex = |n: &str| loader.loader().colour(n, false);
+        if let Some(a) = build_assets(geo, &mut tex, &mut meshes, &mut mats) {
+            own.insert(name, a);
+        }
+    }
+    if !own.is_empty() {
+        cmds.insert_resource(ShieldsDownModels(own));
+    }
     let Some((_, model)) = super::mining_beam::load_named_model(&vfs.0, MODEL, "shields-down model") else {
-        warn!("stock shields down: the model {MODEL} is not in the mounted files; nothing is drawn");
+        warn!("stock shields down: the model {MODEL} is not in the mounted files; only crafts with their own model draw one");
         return;
     };
     let Some(geo) = band_geometry(&model) else {
-        warn!("stock shields down: the model {MODEL} has no geometry; nothing is drawn");
+        warn!("stock shields down: the model {MODEL} has no geometry; only crafts with their own model draw one");
         return;
     };
     let mut tex = |name: &str| loader.loader().colour(name, false);
     match build_assets(geo, &mut tex, &mut meshes, &mut mats) {
         Some(a) => cmds.insert_resource(a),
-        None => warn!("stock shields down: a texture of {MODEL} is not in the mounted files; nothing is drawn"),
+        None => warn!("stock shields down: a texture of {MODEL} is not in the mounted files; only crafts with their own model draw one"),
     }
 }
 
@@ -386,8 +456,8 @@ impl Plugin for StockShieldsDownPlugin {
                         .run_if(resource_exists::<Assets<Mesh>>)
                         .run_if(resource_exists::<Assets<Image>>)
                         .run_if(resource_exists::<Assets<StockShotMaterial>>),
-                    attach_visuals.run_if(resource_exists::<ShieldsDownAssets>),
-                    animate.run_if(resource_exists::<ShieldsDownAssets>).run_if(resource_exists::<Assets<StockShotMaterial>>),
+                    attach_visuals.run_if(has_assets),
+                    animate.run_if(has_assets).run_if(resource_exists::<Assets<StockShotMaterial>>),
                 )
                     .chain(),
             )

@@ -562,7 +562,10 @@ impl Sim {
                 if e.damage == Fixed::ZERO {
                     continue;
                 }
-                let Some(t) = self.units.get_mut(*id).filter(|t| affected(t)) else { break };
+                // An invincible object takes none of it (the damage allocation it would go through
+                // returns at once; inferred, the nebula's own call was not traced).
+                let Some(t) = self.units.get_mut(*id)
+                    .filter(|t| affected(t) && !crate::combat::damage::invincible(Some(db), t)) else { break };
                 let Some(def) = db.unit(t.def) else { break };
                 let d = crate::combat::casualty::varied(e.damage, e.damage_variance, &mut self.rng).max(Fixed::ZERO) * dt();
                 let wanted = if db.unit_features(def).crew_loss_on_hit {

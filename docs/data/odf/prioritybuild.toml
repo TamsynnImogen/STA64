@@ -6,6 +6,7 @@ kind = "bool"
 purpose = "Queues this item right after the active build, bumping the last if full"
 
 [support]
-status = "no"
+status = "partial"
+note = "Fleet Operations hooks and Native: a queued job of the class goes behind the job in progress (in front of an unstarted head) once two or more jobs are queued. A full queue refuses the job first, so the original's loss of the last job never happens."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

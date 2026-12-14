@@ -201,7 +201,12 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// in the Armada II family, an absent `shieldsReturned` restores one half, and black holes act in
 /// the Fleet Operations profiles: a match's outcome differs, so formats 44 to 54 are refused, not
 /// replayed into a desync.
-pub const FORMAT_VERSION: u16 = 55;
+/// Format 56 (#1996, sweep slice M2, FO build and replacement keys): an `invincible` class takes no damage
+/// and keeps its hull against scripts, a `priorityBuild` job goes behind the build in progress,
+/// `transferExtraWeapons` carries extra-weapon effects to a replacement, and a reversed default
+/// rally point is no longer clamped into the map: a match's outcome differs, so formats 44 to 55
+/// are refused, not replayed into a desync.
+pub const FORMAT_VERSION: u16 = 56;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both

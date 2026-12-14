@@ -7,5 +7,6 @@ purpose = "Keeps the station's building-blocking area instead of removing it on 
 
 [support]
 status = "no"
+note = "Not read. STA64 keeps station footprints as live boxes, not the original's shared grid cells, so a replacement station always keeps its own footprint: the outcome of the key set. Without the key the originals lose the grid block of the new station."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

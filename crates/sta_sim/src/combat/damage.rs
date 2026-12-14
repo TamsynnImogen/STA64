@@ -274,6 +274,7 @@ pub(crate) fn apply(
                 && (damage > Fixed::ZERO || db.weapon(weapon).is_none_or(|w| !crate::specials::is_special(w)))
                 && !specials.stasis(target, tick)
                 && !specials.a2_invulnerable(target, tick) && !specials.phased(db, t)
+                && !invincible(Some(db), t)
         }) {
             let pool = if t.shields.directional {
                 usize::from(facing).min(3)
@@ -378,6 +379,15 @@ pub(super) fn a1_health(unit: &Entity, def: &sta_content::UnitDef, db: &ContentD
     db.profile() == sta_content::Profile::Sta1Classic && db.unit_features(def).a1_compat
         && unit.shields.max <= Fixed::ZERO
         && matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
+}
+
+/// The class's `invincible` flag (Fleet Operations hooks and Native; the content loader reads it
+/// nowhere else): the hooks copy it into the engine's per-object invincible state, which makes
+/// damage allocation return at once (no shield, hull, system or crew damage) and the health
+/// setter drop any decrease; the object stays a target (read from the hooks and the executable,
+/// static).
+pub(crate) fn invincible(db: Option<&ContentDb>, unit: &crate::world::Entity) -> bool {
+    db.and_then(|db| db.unit(unit.def)).is_some_and(|def| def.fleet_policy.invincible)
 }
 
 /// Armada II's `GameObject::SetCurHealth` keeps a protected craft at a minimum

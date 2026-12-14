@@ -515,9 +515,13 @@ impl Sim {
             Edit::Damage(id, amount) => {
                 let stock_a2 = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic);
                 // Straight to the hull, past the shields; lethal unless immortal.
+                let invincible = self.units.get(id).is_some_and(|u| crate::combat::damage::invincible(self.content.as_deref(), u));
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO) else {
                     return false;
                 };
+                if invincible {
+                    return true;
+                }
                 let floor = crate::combat::damage::hull_floor(u, stock_a2);
                 let before = u.hull[0];
                 u.hull[0] = (before - amount).max(floor).min(before);
@@ -534,10 +538,14 @@ impl Sim {
             }
             Edit::Hull(id, to) => {
                 let stock_a2 = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic);
+                let invincible = self.units.get(id).is_some_and(|u| crate::combat::damage::invincible(self.content.as_deref(), u));
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO) else {
                     return false;
                 };
-                let floor = crate::combat::damage::hull_floor(u, stock_a2);
+                let mut floor = crate::combat::damage::hull_floor(u, stock_a2);
+                if invincible {
+                    floor = floor.max(u.hull[0]);
+                }
                 u.hull[0] = if stock_a2 && matches!(u.kind, EntityKind::Craft | EntityKind::Station) { to.max(floor) } else { to.max(floor).min(u.hull[1]) };
                 if u.hull[0] <= Fixed::ZERO {
                     return self.despawn(id, None);

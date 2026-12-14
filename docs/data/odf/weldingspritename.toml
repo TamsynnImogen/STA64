@@ -4,3 +4,8 @@ key = "weldingSpriteName"
 engine = "A2"
 kind = "sprite"
 purpose = "Sprite for build/decommission spark effect on the object"
+
+[support]
+status = "partial"
+note = "The sprite of the Stock look's build sparks, from the mounted sprite table, with the class default when absent. Its flipbook runs at the table's rate; the per-spark animation speed is not applied."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

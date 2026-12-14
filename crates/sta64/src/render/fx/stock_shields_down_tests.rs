@@ -423,7 +423,7 @@ fn gpu_the_bands_add_in_their_own_cells_and_spin_on_the_game_clock() {
         Transform::from_translation(eye).looking_at(Vec3::ZERO, Vec3::Y),
     ));
     // The effect's frame: the ellipsoid is a sphere of the model's database radius, so the model's own size shows.
-    app.world_mut().spawn((ShieldsDown { unit: EntityId(2), shown: true }, Transform::IDENTITY, Visibility::Inherited));
+    app.world_mut().spawn((ShieldsDown { unit: EntityId(2), shown: true, model: None }, Transform::IDENTITY, Visibility::Inherited));
     app.finish();
     app.cleanup();
     let capture = |app: &mut App| {
@@ -509,4 +509,63 @@ fn every_band_mesh_carries_the_attributes_the_material_reads() {
     for b in &geo.bands {
         assert!(crate::render::fx::stock_shots::missing_attributes(&b.mesh).is_empty());
     }
+}
+
+#[test]
+fn fleet_operations_crafts_name_their_own_shields_down_model() {
+    use sta_content::Profile;
+    let mut unit = UnitDef::new("fixture", "cruiser");
+    unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some("ShieldDown = \"Own_Down.SOD\"".into())).unwrap());
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(down_model_name(profile, &unit).as_deref(), Some("own_down"), "{profile:?}");
+    }
+    // Neither Armada I nor stock Armada II reads the key: the default model.
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native] {
+        assert_eq!(down_model_name(profile, &unit), None, "{profile:?}");
+    }
+    // Without the key (or with an empty one) a craft keeps the default.
+    assert_eq!(down_model_name(Profile::Fo4, &UnitDef::new("plain", "cruiser")), None);
+    let mut empty = UnitDef::new("empty", "cruiser");
+    empty.raw = Arc::new(sta_odf::resolve("empty", &mut |_| Some("ShieldDown = \"\"".into())).unwrap());
+    assert_eq!(down_model_name(Profile::Fo4, &empty), None);
+}
+
+#[test]
+fn an_effect_draws_its_crafts_loaded_model_else_the_default() {
+    let default = ShieldsDownAssets { bands: Vec::new(), r_db: 5.0 };
+    let models = ShieldsDownModels([("own".to_owned(), ShieldsDownAssets { bands: Vec::new(), r_db: 9.0 })].into_iter().collect());
+    let r = |d: Option<&ShieldsDownAssets>, m: Option<&ShieldsDownModels>, name: Option<&str>| assets_for(d, m, name).map(|a| a.r_db);
+    assert_eq!(r(Some(&default), Some(&models), Some("own")), Some(9.0));
+    assert_eq!(r(Some(&default), Some(&models), Some("missing")), Some(5.0));
+    assert_eq!(r(Some(&default), Some(&models), None), Some(5.0));
+    assert_eq!(r(Some(&default), None, Some("own")), Some(5.0));
+    // A mount without the default model: a craft's own model still draws, a craft without one draws nothing.
+    assert_eq!(r(None, Some(&models), Some("own")), Some(9.0));
+    assert_eq!(r(None, Some(&models), None), None);
+}
+
+/// A mount that lacks the default model but holds a craft's own (Fleet Operations 4): the craft's effect gets its
+/// own model's bands; a craft without its own model gets none.
+#[test]
+fn a_crafts_own_model_draws_when_the_mount_lacks_the_default() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, bevy::asset::AssetPlugin::default()))
+        .init_asset::<Mesh>()
+        .init_asset::<Image>()
+        .init_asset::<StockShotMaterial>();
+    let geo = band_geometry(&authored_model()).unwrap();
+    let count = geo.bands.len();
+    let own = app.world_mut().resource_scope(|w, mut meshes: Mut<Assets<Mesh>>| {
+        w.resource_scope(|_, mut mats: Mut<Assets<StockShotMaterial>>| build_assets(geo, &mut |_| Some(Handle::default()), &mut meshes, &mut mats).unwrap())
+    });
+    app.insert_resource(ShieldsDownModels([("own".to_owned(), own)].into_iter().collect()));
+    app.add_systems(Update, attach_visuals.run_if(has_assets));
+    let with = app.world_mut().spawn((ShieldsDown { unit: EntityId(2), shown: true, model: Some("own".into()) }, Transform::IDENTITY, Visibility::Inherited)).id();
+    let without = app.world_mut().spawn((ShieldsDown { unit: EntityId(3), shown: true, model: None }, Transform::IDENTITY, Visibility::Inherited)).id();
+    app.update();
+    assert!(app.world().get_resource::<ShieldsDownAssets>().is_none(), "the mount has no default model");
+    let bands = |app: &App, e: Entity| app.world().get::<Children>(e).map_or(0, |c| c.iter().filter(|c| app.world().get::<BandPart>(*c).is_some()).count());
+    assert_eq!(bands(&app, with), count);
+    assert_eq!(bands(&app, without), 0);
+    assert!(app.world().get::<BandsAttached>(without).is_some());
 }

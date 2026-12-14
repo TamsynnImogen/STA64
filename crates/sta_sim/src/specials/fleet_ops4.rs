@@ -91,6 +91,24 @@ impl super::Specials {
         })
     }
 
+    /// `transferExtraWeapons`: recreate `from`'s running extra-weapon effects on `to`, each with
+    /// the time it has left (the hooks recreate every such effect on the new object; whether the
+    /// copy keeps the time left was not traced, interim).
+    pub(crate) fn copy_fleet_extra_weapons(&mut self, from: EntityId, to: EntityId, now: Tick) {
+        let copies: Vec<Effect> = self.a2.effects.iter()
+            .filter(|e| e.target == from && e.until > now && matches!(e.status, A2Status::Fleet(Status::ExtraWeapon(_))))
+            .map(|e| Effect { target: to, ..*e })
+            .collect();
+        for effect in copies {
+            self.a2.record_effect(effect);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn add_fleet_extra_weapon(&mut self, target: EntityId, weapon: ContentKey, until: Tick) {
+        self.a2.record_effect(Effect { target, source: target, weapon, until, status: A2Status::Fleet(Status::ExtraWeapon(weapon)) });
+    }
+
     pub(crate) fn fleet_extra_ready(&self, target: EntityId, weapon: ContentKey, now: Tick) -> bool {
         !self.a2.effects.iter().any(|e| e.target == target && e.weapon == weapon && e.until > now
             && e.status == A2Status::Fleet(Status::ExtraCooldown))

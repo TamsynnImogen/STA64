@@ -7,5 +7,6 @@ purpose = "Rally point is recomputed relative to the shipyard's current position
 
 [support]
 status = "no"
+note = "Not read: STA64 takes the default rally point anew at every launch, as if the key were set; the originals keep the point taken at placement and team change. Matters only for a yard that moves or turns. The edge rule (reverse the axis, no clamp) follows the originals."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

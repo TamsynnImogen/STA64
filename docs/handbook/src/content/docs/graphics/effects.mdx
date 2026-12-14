@@ -10,6 +10,9 @@ sources:
   - crates/sta64/src/render/fx/weapons.rs
   - crates/sta64/src/render/fx/mod.rs
   - crates/sta64/src/render/fx/repair_sparks.rs
+  - crates/sta64/src/render/fx/stock_weld_sparks.rs
+  - crates/sta64/src/render/fx/stock_shields_down.rs
+  - crates/sta64/src/render/fx/stock_shield_hits.rs
   - crates/sta64/src/render/nebula.rs
   - crates/sta64/src/render/stock/nebula_light.rs
   - crates/sta64/src/render/stock/object_lights.rs
@@ -41,6 +44,9 @@ slot (D12).
 | A planet's layers, cloud turn and wobble, race tint | the planet class ODF's `groundDistance`, `groundTextureName`, `atmosphereTextureName`, `relativeAtmosphereSpeed`, `turbulence`; the race ODF's `atmosphereTint` | [Planet bodies](#planet-bodies) |
 | A nebula's light on nearby ships | the nebula ODF's `red_glow`, `green_glow`, `blue_glow`, their `*_glow_range` pulse, `glow_falloff_start`, `glow_falloff_range` | [Nebula light](#nebula-light) |
 | Sparks of a damaged ship system | the craft ODF's `<system>SparkTime` and `<system>TargetHardpoints` | [Sparks of damaged systems](#sparks-of-damaged-systems) |
+| Sparks along a station or ship while it is built | the built object's ODF: `weldingSpriteName`, `weldingRadius`, `weldingSpeed` | [Build sparks](#build-sparks) |
+| A craft's own shields-down model (Fleet Operations profiles) | the craft ODF's `ShieldDown` | [Shields down and shield size](#shields-down-and-shield-size) |
+| The size of a craft's shield drawing (Roots profile) | the craft ODF's `shieldScale` | [Shields down and shield size](#shields-down-and-shield-size) |
 | A shot's light on nearby ships, and (Fleet Operations) an object's | the ordnance or object ODF's `lightColor`, `lightFalloffStart`, `lightFalloffRange` | [Shot and object lights](#shot-and-object-lights) |
 | Colour of a weapon with no recipe (Remaster look) | the weapon ODF's `lightColor` (three numbers, 0 to 1 or 0 to 255) | [ODF files](../../rules/odf/) |
 | Effect textures | replace the texture file with the same name | [Textures](../textures/) |
@@ -98,6 +104,43 @@ under the fixed name the original engines use; a mod's sprite table may redefine
 it. Each spark lasts one second. Its half size is 0.14 of the craft's radius.
 Sparks share the limit of four live sprite particles per object with hull-hit
 sparks and weapon flares. They are presentation only.
+
+### Build sparks
+
+In the Stock look, while a station or a ship at a yard is built, sparks run along
+the edges of the geometry just revealed, one spark per edge, from one end to the
+other. The built object's ODF sets their look in every game profile:
+
+```ini title="mymod_station.odf"
+weldingSpriteName = "sample_weld_spark"
+weldingRadius = 4.0
+weldingSpeed = 1.5
+```
+
+`weldingSpriteName` names a sprite in the mounted sprite table; without the key
+the sparks use the fixed name the original engines use, which a mod's sprite
+table may redefine. `weldingRadius` is the sprite's half size in world units
+(default 1). `weldingSpeed` is the share of its edge a spark runs per second of
+game time (default 1); a spark ends at the far end, and all of them end when the
+build does. STA64 reveals a build in chunks, so each chunk's edges get their
+sparks together. The sprite's animation runs at the sprite table's rate. The
+Remaster look keeps its own welding sparks. Presentation only.
+
+### Shields down and shield size
+
+In the Fleet Operations profiles (FO 3.x, FO 4 and Roots) a craft's `ShieldDown`
+names the model drawn on its shield while the shields are held at zero, in place
+of the default one. Without the key, or if the model is not in the mounted files,
+the default model is drawn. Armada I and Armada II do not read the key.
+
+```ini title="mymod_cruiser.odf"
+ShieldDown = "sample_shields_down"
+```
+
+In the Roots profile a non-zero `shieldScale` scales the craft's shield hit and
+shields-down drawing about the shield's centre; 0, the default, leaves them as
+they are. Its other Roots effects (the volume shots hit, the selection ring) are
+not applied yet. No other profile reads it.
 
 ### Nebula light
 

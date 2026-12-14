@@ -107,6 +107,7 @@ struct Session {
     active: Option<String>,
     map: Option<String>,
     mode: String,
+    needs_menu: bool,
 }
 pub fn add(app: &mut App, cfg: &LaunchConfig) {
     if let Some(dir) = session()
@@ -118,6 +119,7 @@ pub fn add(app: &mut App, cfg: &LaunchConfig) {
             active: cfg.active_mod.clone(),
             map: cfg.map.clone(),
             mode: format!("{:?}", cfg.mode()),
+            needs_menu: cfg.mode() == crate::app::Mode::FrontEnd,
         })
         .add_systems(Update, (record, toolbar));
     }
@@ -126,6 +128,7 @@ pub fn add(app: &mut App, cfg: &LaunchConfig) {
 struct Samples {
     frames: u64,
     last: f64,
+    ready: bool,
     match_info: serde_json::Value,
 }
 #[allow(clippy::too_many_arguments)] // Bevy injects the optional desktop resources.
@@ -138,8 +141,33 @@ fn record(
     game: Option<Res<ActiveMatch>>,
     settings: Option<Res<Settings>>,
     gpu: Option<Res<bevy::render::renderer::RenderAdapterInfo>>,
+    state: Option<Res<State<AppState>>>,
+    screens: Query<&crate::frontend::screens::ScreenRoot>,
 ) {
     sample.frames += 1;
+    // The splash and loading screen can render for many frames before a
+    // content failure. Keep the previous pair until a usable menu exists.
+    if !sample.ready
+        && sample.frames >= 3
+        && gpu.is_some()
+        && (!session.needs_menu
+            || (data.is_some()
+                && settings.is_some()
+                && state
+                    .as_ref()
+                    .is_some_and(|s| *s.get() == AppState::FrontEnd)
+                && screens.iter().any(|s| s.0 == Screen::Main)))
+    {
+        let marker = json!({
+            "version": option_env!("STA64_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")),
+            "commit": option_env!("STA64_GIT_COMMIT"),
+            "menu":session.needs_menu
+        });
+        let tmp = session.dir.join("ready.tmp");
+        sample.ready = fs::write(&tmp, marker.to_string())
+            .and_then(|_| fs::rename(tmp, session.dir.join("ready")))
+            .is_ok();
+    }
     let elapsed = time.elapsed_secs_f64();
     if sample.frames != 3 && (sample.frames < 3 || elapsed - sample.last < 3.) {
         return;
@@ -210,9 +238,6 @@ fn record(
             let _ = fs::rename(tmp, path);
         }
     }
-    if sample.frames == 3 {
-        let _ = File::create_new(session.dir.join("ready"));
-    }
 }
 
 #[derive(Component)]
@@ -256,7 +281,7 @@ fn toolbar(
     let mut color = Color::srgb(0.75, 0.91, 1.);
     if tab == "engine" {
         let version = option_env!("STA64_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
-        let status = env::var_os("STA64_MAINTENANCE")
+        let status = env::var_os("STA64_UPDATE_DIR")
             .and_then(|p| fs::read(PathBuf::from(p).join("status.json")).ok())
             .and_then(|v| serde_json::from_slice::<serde_json::Value>(&v).ok())
             .unwrap_or_default();

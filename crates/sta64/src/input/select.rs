@@ -17,6 +17,8 @@
 //!   selected station replaces it.
 //! - Double click an own unit (same unit, within 0.4 s): all own units of the
 //!   same def (class) that are on screen ("everything of that type on screen").
+//!   Where the content reads `originalClass` (the Fleet Operations hooks and
+//!   Native), a craft also matches through it: see [`same_type`].
 //! - `SelectType` (T): all own units of the selected units' classes, anywhere.
 //! - The selection holds at most [`MaxSelection`] units (QOL-3: default 40,
 //!   17 to 120); box, double click, select type and recall stop at the cap.
@@ -268,6 +270,27 @@ fn box_node(start: Vec2, cursor: Vec2, ui_scale: f32) -> (f32, f32, f32, f32) {
     let k = if ui_scale > 0.0 { ui_scale } else { 1.0 };
     let (lo, hi) = (start.min(cursor) / k, start.max(cursor) / k);
     (lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
+}
+
+/// Whether a double click on a unit of def `clicked` takes `candidate` along. The same def
+/// always matches. The Fleet Operations hooks' replacement of the on-screen select adds, for a
+/// craft or station candidate: the key is the clicked craft's `originalClass`, or its own ODF when
+/// it has none (or is no craft); the candidate matches when its ODF or its own `originalClass` is
+/// that key. So with an `originalClass` of its own, the clicked unit's ODF is not compared with
+/// the candidates' `originalClass` (read from the hooks, static). Content outside those profiles
+/// carries no `originalClass`, which leaves the same-def rule.
+fn same_type(content: Option<&ContentRes>, clicked: ContentKey, candidate: ContentKey) -> bool {
+    if clicked == candidate {
+        return true;
+    }
+    let Some(db) = content.map(|c| &c.0) else { return false };
+    let (Some(p), Some(q)) = (db.unit(clicked), db.unit(candidate)) else { return false };
+    let craft = |d: &sta_content::UnitDef| matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station);
+    if !craft(q) {
+        return false;
+    }
+    let key = p.original_class.as_deref().filter(|_| craft(p)).unwrap_or(&p.odf);
+    q.odf.eq_ignore_ascii_case(key) || q.original_class.as_deref().is_some_and(|own| own.eq_ignore_ascii_case(key))
 }
 
 fn def_of(link: &SimLink, id: EntityId) -> Option<ContentKey> {
@@ -631,8 +654,13 @@ pub fn select(
             // Same def, so all ships or all stations; never mixed with the old selection.
             sel.retain(|&s| ship(s) == ship(id));
             let def = def_of(&link, id);
+            let matches = |other: Option<ContentKey>| match (def, other) {
+                (Some(def), Some(other)) => same_type(content, def, other),
+                _ => def == other,
+            };
             for (u, _, gt, strategic) in &units {
-                if is_own(&link, u.0) && def_of(&link, u.0) == def && aim.on_screen(visual_centre(gt, strategic)) {
+                if is_own(&link, u.0) && matches(def_of(&link, u.0)) && ship(u.0) == ship(id)
+                    && aim.on_screen(visual_centre(gt, strategic)) {
                     push_unique(&mut sel, u.0);
                 }
             }
@@ -775,9 +803,15 @@ mod tests {
     }
 
     fn build_with_profile(real: bool, profile: sta_content::Profile) -> App {
+        build_with_defs(real, profile, |_| {})
+    }
+
+    fn build_with_defs(real: bool, profile: sta_content::Profile, edit: impl Fn(&mut sta_content::UnitDef)) -> App {
         let mut db = ContentDb::builder().profile(profile);
         for (name, class) in [("cls1", "craft"), ("cls2", "craft"), ("yard", "shipyard")] {
-            db = db.unit(sta_content::UnitDef::new(name, class));
+            let mut def = sta_content::UnitDef::new(name, class);
+            edit(&mut def);
+            db = db.unit(def);
         }
         let db = db.build().unwrap();
         let k = |n: &str| db.key(n).unwrap().0;
@@ -1288,6 +1322,50 @@ mod tests {
         click(&mut app, 100.0, 100.0);
         // A, B and D (class 1, on screen): not C (class 2), E (enemy), F (off screen).
         assert_eq!(sorted(sel(&app)), [A, B, D]);
+    }
+
+    /// `originalClass` (Fleet Operations hooks, Native): a double click also takes craft whose ODF
+    /// or own `originalClass` is the clicked craft's `originalClass`, never a different-kind unit.
+    #[test]
+    fn double_click_takes_craft_that_share_the_original_class() {
+        // C (cls2) names cls1 as its original class: clicking A (cls1) takes it, clicking C takes the cls1 craft.
+        let mut app = build_with_defs(false, sta_content::Profile::Fo4, |d| {
+            if d.odf == "cls2" { d.original_class = Some("cls1".into()); }
+        });
+        click(&mut app, 100.0, 100.0);
+        click(&mut app, 100.0, 100.0);
+        assert_eq!(sorted(sel(&app)), sorted(vec![A, B, C, D]));
+        let mut app = build_with_defs(false, sta_content::Profile::Fo4, |d| {
+            if d.odf == "cls2" { d.original_class = Some("cls1".into()); }
+        });
+        click(&mut app, 500.0, 100.0);
+        click(&mut app, 500.0, 100.0);
+        assert_eq!(sorted(sel(&app)), sorted(vec![A, B, C, D]));
+    }
+
+    #[test]
+    fn original_class_matching_is_asymmetric_and_craft_only() {
+        let mut b = ContentDb::builder().profile(sta_content::Profile::Fo4);
+        let mut rank = sta_content::UnitDef::new("rank", "craft");
+        rank.original_class = Some("base".into());
+        let mut other_rank = sta_content::UnitDef::new("other_rank", "craft");
+        other_rank.original_class = Some("base".into());
+        let mut own = sta_content::UnitDef::new("own", "craft");
+        own.original_class = Some("elsewhere".into());
+        let mut mine = sta_content::UnitDef::new("mine_field", "mine");
+        mine.original_class = Some("base".into());
+        for d in [sta_content::UnitDef::new("base", "craft"), rank, other_rank, own, mine] {
+            b = b.unit(d);
+        }
+        let content = ContentRes(Arc::new(b.build().unwrap()));
+        let k = |n: &str| content.0.key(n).unwrap();
+        let same = |p, q| same_type(Some(&content), k(p), k(q));
+        assert!(same("rank", "other_rank"), "two ranks of one original class");
+        assert!(same("rank", "base"), "the candidate's ODF is the key");
+        assert!(same("base", "rank"), "no original class: the key is the clicked ODF");
+        assert!(!same("own", "base") && !same("own", "rank"), "an own original class replaces the clicked ODF");
+        assert!(!same("base", "mine_field"), "a non-craft candidate matches only its own class");
+        assert!(!same_type(None, k("rank"), k("base")), "without content only the same def");
     }
 
     /// UI-32: away from Roots `select_next_ship` steps through the own ships by id, wrapping;

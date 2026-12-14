@@ -23,6 +23,7 @@ pub mod stock_hull_hits;
 pub mod stock_shield_hits;
 pub mod stock_shields_down;
 pub mod stock_transport;
+pub mod stock_weld_sparks;
 pub mod stock_shots;
 pub mod weapons;
 pub(crate) mod warp_flash;
