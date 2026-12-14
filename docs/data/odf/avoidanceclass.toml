@@ -6,6 +6,6 @@ kind = "int"
 purpose = "Avoidance priority class used in collision avoidance; max about 1000"
 
 [support]
-status = "parsed"
-note = "Read into the unit's stats; no system uses it yet. Has effect on obstacle avoidance in Armada II and Fleet Operations."
-verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }
+status = "partial"
+note = "Has effect on obstacle avoidance in Armada II and Fleet Operations; STA64 does not use it there yet. In Roots one class value also lets the unit fire its regular weapons from a full cloak without decloaking (special weapons keep their cloakEnable gate); implemented."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

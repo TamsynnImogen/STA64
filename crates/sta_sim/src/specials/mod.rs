@@ -771,11 +771,13 @@ impl Specials {
             }
         }
         // Weapons stay off for as long as a unit that must not fire has a cloak state,
-        // except while it is cloaked inside an allied cloak aura.
+        // except while it is cloaked inside an allied cloak aura, or is of the Roots fire-from-cloak class.
         let muted: Vec<EntityId> = self.muted.iter().map(|r| r.0).collect();
         for id in muted {
             let on = self.cloak.get(id).is_some();
-            let enhanced = self.cloak.get(id) == Some(&CloakState::Cloaked) && enhanced.binary_search(&id).is_ok();
+            let enhanced = self.cloak.get(id) == Some(&CloakState::Cloaked)
+                && (enhanced.binary_search(&id).is_ok()
+                    || units.get(id).and_then(|unit| db.unit(unit.def)).is_some_and(|def| fires_from_full_cloak(db, def)));
             let damaged = db.profile() == sta_content::Profile::Sta1Classic && !db.rules().legacy_a1_cloaked_specials()
                 && units.get(id).and_then(|unit| db.unit(unit.def))
                     .is_some_and(|def| Self::a1_weapons_damaged(id, def, subsystems));
@@ -871,25 +873,23 @@ impl Specials {
 }
 
 impl crate::Sim {
-    /// Roots (`Fo4`): a craft built with a stock cloaking device whose `stepSize` reads zero engages
-    /// its cloak at once, as a normal engage (cost and `effectTimer` apply). Rule (read from the
-    /// Roots executable, static): the object constructor ends by triggering the cloak when the
-    /// device's `stepSize` raw bits are zero; an absent key is the default 0.1, so no. Only units a
-    /// yard finished are covered here; whether a script's or a map's spawn goes the same way is
-    /// not established (TODO).
-    pub(crate) fn cloak_built_units(&mut self, from: usize) {
+    /// Roots (`Fo4`): a unit with a stock cloaking device whose `stepSize` reads zero engages its
+    /// cloak as it comes into being, as a normal engage (cost and `effectTimer` apply). Rule (read
+    /// from the Roots executable, static): the object constructor every spawn goes through (yard
+    /// builds, map objects, script spawns, starting units) ends by triggering the cloak when the
+    /// device's `stepSize` raw bits are zero; an absent key is the default 0.1, so no. A saved
+    /// game's object load would restore the device's own state afterwards; map files store none
+    /// (read from the map files' object records).
+    pub(crate) fn cloak_spawned_unit(&mut self, id: EntityId) {
         let Some(db) = self.content.clone() else { return };
         if db.profile() != sta_content::Profile::Fo4 {
             return;
         }
-        let built: Vec<EntityId> = self.events[from..].iter().filter_map(|e| match e { SimEvent::Spawned { id } => Some(*id), _ => None }).collect();
-        for id in built {
-            let Some(unit) = self.units.get(id) else { continue };
-            let owner = unit.owner;
-            let spawns_cloaked = db.unit(unit.def).and_then(|d| specials_of(&db, d).find(|s| s.0 == SpecialKind::Cloak)).is_some_and(|(_, w)| w.cloak_when_built);
-            if spawns_cloaked {
-                self.specials.cloak_one(&db, &self.units, owner, id, Some(true));
-            }
+        let Some(unit) = self.units.get(id) else { return };
+        let owner = unit.owner;
+        let spawns_cloaked = db.unit(unit.def).and_then(|d| specials_of(&db, d).find(|s| s.0 == SpecialKind::Cloak)).is_some_and(|(_, w)| w.cloak_when_built);
+        if spawns_cloaked {
+            self.specials.cloak_one(&db, &self.units, owner, id, Some(true));
         }
         // The engage says itself at the next step, with the other cloak events.
     }
@@ -909,6 +909,14 @@ impl crate::Sim {
         true
     }
 
+    /// [`Sim::cloak_spawned_unit`] for every unit a yard finished since event `from`.
+    pub(crate) fn cloak_built_units(&mut self, from: usize) {
+        let built: Vec<EntityId> = self.events[from..].iter().filter_map(|e| match e { SimEvent::Spawned { id } => Some(*id), _ => None }).collect();
+        for id in built {
+            self.cloak_spawned_unit(id);
+        }
+    }
+
     pub(crate) fn phase_cloak_researched(&self, db: &ContentDb, player: PlayerId, id: EntityId, slot: Option<u8>) -> bool {
         if !player.is_player() || self.specials.cloak_state(id).is_some() {
             return true;
@@ -925,6 +933,19 @@ impl crate::Sim {
                 || a1::researched_in_world(db, &self.units, crate::relations::Diplomacy::new(&self.players, &self.relations), unit, w)
         })
     }
+}
+
+/// The `avoidanceClass` whose units Roots lets fire from a full cloak. Rule (read from the Roots
+/// executable, static): its fully-cloaked test reads false for a unit of this class in regular
+/// and artillery fire and in the attack order.
+const ROOTS_FIRE_FROM_CLOAK_CLASS: i32 = 151;
+
+/// Roots (`Fo4`): a unit whose `avoidanceClass` is [`ROOTS_FIRE_FROM_CLOAK_CLASS`] fires its regular
+/// weapons from a full cloak and stays cloaked. The special weapons keep their own cloak gate
+/// (`cloakEnable`), which Roots leaves as stock. The other profiles read `avoidanceClass` for
+/// obstacle avoidance only (read from the executables, static).
+pub(crate) fn fires_from_full_cloak(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
+    db.profile() == sta_content::Profile::Fo4 && def.stats.avoidance_class == Some(ROOTS_FIRE_FROM_CLOAK_CLASS)
 }
 
 /// Whether a decloak order finishes an engaging cloak and starts a full disengage. The Fleet

@@ -7,6 +7,6 @@ purpose = "Radian step of the cloak fade animation; superseded by FO effects"
 
 [support]
 status = "partial"
-note = "No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots 0 makes a craft with a stock cloaking device engage its cloak when a yard finishes it (a normal engage); scripted and map spawns not covered."
+note = "No effect in Armada I, II and Fleet Operations 3.x and 4.0. In Roots 0 makes a unit with a stock cloaking device engage its cloak as it is created (a normal engage): yard builds, map objects, script spawns and starting units alike. Not applied yet: the engage's research gate, and the Fleet Operations cloak class."
 ignored = ["A1", "A2", "FO3", "FO4"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
