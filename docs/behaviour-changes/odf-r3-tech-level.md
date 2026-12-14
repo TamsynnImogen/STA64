@@ -1,4 +1,4 @@
-# PR #NN: Tech level and build-item keys follow each game
+# PR #1970: Tech level and build-item keys follow each game
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
