@@ -1,4 +1,4 @@
-# PR #2008: Shockwave, wave and black-hole effect keys follow each game (sweep M2 leftovers)
+# PR #2008: Shockwave and wave effect keys follow each game (sweep M2 leftovers)
 
 Evidence grade for every row: read from the executable, static (Armada I and stock Armada II;
 the Fleet Operations builds run the same routines unchanged).
