@@ -13,5 +13,5 @@ Verdicts are from the static re-audit of flight/physics and of stations, constru
 - [ ] `omegaType` (Armada I), `omegaTurn` (Armada I missile copy), Armada I consumer of `shotAccel`: reader found, consumer not traced; static follow-up. `omegaType` STA64 tests == 1, the original any non-zero (dormant).
 - [ ] `buildTime`: AI difficulty handicap and slider, and the game-setup modifier for facility and evolve classes, are not modelled (#916 for the AI part).
 - [ ] `buildHardpoint` (Roots): the original forces the producer's ship class to a fixed value when the key is set; meaning not established, not modelled.
-- [ ] `upgradeLevel`: the original supports levels 0 to 3 only (higher overruns its team table); STA64 accepts a wider range (dormant, leave unless a mod needs it).
+- [ ] `upgradeLevel`: the original supports only a small fixed range of levels (higher overruns its team table); STA64 accepts a wider range (dormant, leave unless a mod needs it).
 - [ ] `SHOW_SW_AUTONOMY`: STA64 default threshold differs from the original only for small fractional maximum special energy (dormant).
