@@ -38,7 +38,7 @@ use std::collections::HashMap;
 use mlua::{Function, Lua, Table, Thread};
 use mlua::thread::ThreadStatus;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ, Vec3};
-use sta_sim::command::{Command, CommandKind, Order, Target};
+use sta_sim::command::{Command, CommandKind, Order, Target, TradeAction, TradeResource};
 use sta_content::ContentDb;
 use sta_sim::present::Presentation;
 use sta_sim::{SimEvent, WorldSource, WorldView};
@@ -179,6 +179,14 @@ function move(u, x, z) push({ kind = "move", ids = ids(u), x = x, z = z }) end
 function attack(u, target) push({ kind = "attack", ids = ids(u), target = type(target) == "table" and target.id or target }) end
 function context(u, target) push({ kind = "context", ids = ids(u), target = type(target) == "table" and target.id or target }) end
 function repair(u, yard) push({ kind = "repair", ids = ids(u), yard = type(yard) == "table" and yard.id or yard }) end
+local function handle(x)
+  if type(x) == "table" then return assert(x.id, "expected an entity") end
+  return x
+end
+function decommission(u, yard) push({ kind = "decommission", ids = ids(u), yard = handle(yard) }) end
+function trade(u, action, value)
+  push({ kind = "trade", ids = ids(u), action = action, value = handle(value) })
+end
 function special(u, slot, target) push({ kind = "special", ids = ids(u), slot = slot, target = type(target) == "table" and target.id or target }) end
 function cloak(u, on) push({ kind = "cloak", ids = ids(u), on = on }) end
 function transport(u, target, attack)
@@ -268,6 +276,12 @@ fn describe(o: &Order, content: &ContentDb) -> String {
         Order::Cloak { units, on } => format!("{} {}", if *on { "cloak" } else { "decloak" }, ids(units)),
         Order::Transport { units, target, attack } => format!("{} {} -> #{}", if *attack { "board" } else { "transport" }, ids(units), target.0),
         Order::TransportHero { source, destination } => format!("transport hero #{} -> #{}", source.0, destination.0),
+        Order::Decommission { units, yard } => format!(
+            "decommission {}{}",
+            ids(units),
+            yard.map_or_else(String::new, |id| format!(" at #{}", id.0))
+        ),
+        Order::Trade { units, action } => format!("trade {} {action:?}", ids(units)),
         Order::Mine { units, node } => format!("mine {} at #{}", ids(units), node.0),
         Order::Build { builder, what, at } => format!(
             "build {} by #{}{}",
@@ -276,6 +290,25 @@ fn describe(o: &Order, content: &ContentDb) -> String {
             at.as_ref().map_or(String::new(), |p| format!(" at {}", pos(p)))
         ),
         other => format!("{other:?}"),
+    }
+}
+
+fn trade_action(o: &Table) -> Option<TradeAction> {
+    let station = || o.get::<u32>("value").ok().map(EntityId);
+    let resource = || match o.get::<String>("value").ok()?.as_str() {
+        "crew" => Some(TradeResource::Crew),
+        "dilithium" => Some(TradeResource::Dilithium),
+        "latinum" => Some(TradeResource::Latinum),
+        "metal" => Some(TradeResource::Metal),
+        _ => None,
+    };
+    match o.get::<String>("action").ok()?.as_str() {
+        "source" => station().map(TradeAction::Source),
+        "destination" => station().map(TradeAction::Destination),
+        "load" => resource().map(TradeAction::Load),
+        "buy" => resource().map(TradeAction::Buy),
+        "sell" => resource().map(TradeAction::Sell),
+        _ => None,
     }
 }
 
@@ -447,6 +480,29 @@ impl Plan {
                 "context" => o.get::<u32>("target").ok().and_then(|target| {
                     sta_sim::context::context_order(Some(w.content), w.view, SEAT, &idl(&o), EntityId(target))
                 }),
+                "trade" | "decommission" => {
+                    let units = idl(&o);
+                    let order = if units.is_empty() {
+                        None
+                    } else if kind == "trade" {
+                        trade_action(&o).map(|action| Order::Trade { units, action })
+                    } else {
+                        o.get::<Option<u32>>("yard")
+                            .ok()
+                            .map(|yard| Order::Decommission {
+                                units,
+                                yard: yard.map(EntityId),
+                            })
+                    };
+                    if order.is_none() {
+                        out.push(Event {
+                            tick,
+                            kind: "plan-error",
+                            what: format!("invalid {kind} arguments"),
+                        });
+                    }
+                    order
+                }
                 "repair" => o.get::<Option<u32>>("yard").ok()
                     .map(|yard| Order::Repair { units: idl(&o), yard: yard.map(EntityId) }),
                 "special" => o.get::<u8>("slot").ok().and_then(|slot| {
@@ -712,4 +768,69 @@ pub fn play(host: &VfsHost, book: &CampaignBook, campaign: &str, index: usize, c
         _ => {}
     }
     Ok(Playthrough { events: ev, outcome, ticks: a.sim().tick })
+}
+
+#[cfg(test)]
+mod economy_tests {
+    use super::*;
+
+    #[test]
+    fn economy_orders_keep_their_targets_and_errors_do_not_consume_sequence_numbers() {
+        let mut plan = Plan::new(
+            r#"
+            trade({id=9}, "source", {id=21})
+            trade(9, "load", "unknown")
+            trade(9, "destination", 22)
+            trade(9, "load", "crew")
+            trade(21, "buy", "metal")
+            trade(22, "sell", "dilithium")
+            trade(9, "destination", nil)
+            decommission({}, 22)
+            decommission({9, {id=10}}, {id=23})
+            decommission(11)
+        "#,
+            &[],
+        )
+        .unwrap();
+        let world = PlanWorld {
+            content: &sta_content::fake::db(),
+            view: &WorldView::default(),
+            labels: Vec::new(),
+            objectives: &[],
+            cineractive: false,
+        };
+        let mut events = Vec::new();
+        let commands = plan.resume(&world, 15, &mut events);
+        assert_eq!(events.iter().filter(|e| e.kind == "plan-error").count(), 3);
+        let trade = |id, action| Order::Trade {
+            units: vec![EntityId(id)],
+            action,
+        };
+        let expected = [
+            trade(9, TradeAction::Source(EntityId(21))),
+            trade(9, TradeAction::Destination(EntityId(22))),
+            trade(9, TradeAction::Load(TradeResource::Crew)),
+            trade(21, TradeAction::Buy(TradeResource::Metal)),
+            trade(22, TradeAction::Sell(TradeResource::Dilithium)),
+            Order::Decommission {
+                units: vec![EntityId(9), EntityId(10)],
+                yard: Some(EntityId(23)),
+            },
+            Order::Decommission {
+                units: vec![EntityId(11)],
+                yard: None,
+            },
+        ];
+        assert_eq!(commands.len(), expected.len());
+        for (i, order) in expected.into_iter().enumerate() {
+            let cmd = &commands[i];
+            assert_eq!(cmd.player, SEAT);
+            assert_eq!(cmd.seq as usize, i + 1);
+            assert_eq!(
+                plan.sent(cmd.seq),
+                Some(describe(&order, world.content).as_str())
+            );
+            assert_eq!(cmd.kind, CommandKind::Order(order));
+        }
+    }
 }

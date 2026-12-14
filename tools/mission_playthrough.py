@@ -18,6 +18,13 @@ tools/convert_install_missions.py); without it the install's own Lua missions ru
 prelude in playthrough.rs for its functions (`units`, `move`, `attack`, `build`,
 `wait`, `wait_until`, `control`, `objectives`, `paths`, `label`, `note`).
 
+For economy checks use `trade(units, action, value)`. For "source" and
+"destination", pass a station or its ID. For "load", "buy" and "sell", pass
+"crew", "dilithium", "latinum" or "metal". Use `decommission(units, yard)`
+with a yard or its ID, or omit the yard for automatic selection. These issue
+ordinary player orders. Check refusals and subsequent `VIEW.resources` and
+unit observations for the actual outcome.
+
 Reference file (kept outside the repository, it describes a stock mission):
 
     # comment
