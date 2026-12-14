@@ -17,8 +17,9 @@
 //!   with allied vision shared, not by the camera (read from the executable, static; measured: a kill off screen throws
 //!   pieces, a kill under the fog none). Here that is the unit having a drawn entity, which the unit sync gives exactly
 //!   the units the local player's view lists (`render::units::drawn_units`); a unit whose class sets `hidden` throws none
-//!   (read from the executable, static). Fleet Operations 3.x and Roots also need the class key `explosionChunks` not to be
-//!   0 (read from the hook DLL, static). Armada I has no visibility rule (read from the executable, static). INTERIM: an
+//!   (read from the executable, static). Fleet Operations 4 (Evolution) and Roots also need the class key `explosionChunks`
+//!   not to be 0 (read from those hook DLLs, static); Fleet Operations 3.x has no such key (the Dominion War hook and
+//!   engine have no string for it, static; FO 3.2.7 not measured), so it is ignored there. Armada I has no visibility rule (read from the executable, static). INTERIM: an
 //!   Armada I unit the local player cannot see throws none here, as the client has no model of it to cut; and while a
 //!   cineractive reveals units the sensors do not reach, those count as seen.
 //! - **Where from (Armada II).** Every drawn hull part of the unit in its current pose (hidden nodes, so the inactive
@@ -104,7 +105,8 @@ pub const A1_PIECES_PER_FACE_MAX: u32 = 16;
 /// Which game's chunk rules apply, from the content profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChunkRules {
-    /// Armada II's cut and flight; `fo_gate`: the Fleet Operations 3.x and Roots class key `explosionChunks` applies.
+    /// Armada II's cut and flight; `fo_gate`: the Fleet Operations 4 (Evolution) and Roots class key `explosionChunks`
+    /// applies.
     Armada2 { fo_gate: bool },
     /// Armada I's one piece per face.
     Armada1,
@@ -115,8 +117,10 @@ impl ChunkRules {
     pub fn of(profile: Profile) -> ChunkRules {
         match profile {
             Profile::Sta1Classic => ChunkRules::Armada1,
-            Profile::Fo3 | Profile::Fo4 | Profile::FleetOps4 => ChunkRules::Armada2 { fo_gate: true },
-            Profile::Sta2Classic | Profile::Native => ChunkRules::Armada2 { fo_gate: false },
+            // Only the Evolution and Roots hooks read `explosionChunks`; the Dominion War hook (the Fleet Operations 3.x
+            // stand-in) and its engine have no string for it (read from the hooks and executables, static).
+            Profile::Fo4 | Profile::FleetOps4 => ChunkRules::Armada2 { fo_gate: true },
+            Profile::Fo3 | Profile::Sta2Classic | Profile::Native => ChunkRules::Armada2 { fo_gate: false },
         }
     }
 }
