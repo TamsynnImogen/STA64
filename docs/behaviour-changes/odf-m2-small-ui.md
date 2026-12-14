@@ -1,4 +1,4 @@
-# PR #NN: Tooltip, voice and warning keys from sweep slice M2 follow each game
+# PR #2001: Tooltip, voice and warning keys from sweep slice M2 follow each game
 
 Evidence grade for every row: read from the executable, static (stock Armada II and Armada I; the Fleet Operations
 4 rows read from the hooks, static). Not measured on the running original.

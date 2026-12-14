@@ -1,4 +1,4 @@
-# Sweep slice M2, small UI and voice keys (#NN)
+# Sweep slice M2, small UI and voice keys (#2001)
 
 ## Needs your check
 
