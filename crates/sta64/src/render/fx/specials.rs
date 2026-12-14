@@ -221,6 +221,7 @@ pub struct SpecialsFxPlugin;
 impl Plugin for SpecialsFxPlugin {
     fn build(&self, app: &mut App) {
         super::warp_flash::register(app);
+        app.add_plugins(super::stock_weld_sparks::StockWeldSparksPlugin);
         app.init_resource::<ProfileEffects>();
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::Cloak);
         app.init_resource::<Construction>()
@@ -805,8 +806,11 @@ fn update_fx(
     ents: Option<Res<SimEntities>>,
     radii: Query<&SelectRadius>,
     camera: Query<&GlobalTransform, crate::map::MainCamera>,
+    looks: (Option<Res<crate::render::profile::RenderProfile>>, Option<Res<ProfileEffects>>),
     mut q: Query<(Entity, &mut SpecialFx, &mut Transform, &mut FxAlpha)>,
 ) {
+    // Under the Stock look the build sparks are the stock sprites (`stock_weld_sparks.rs`), not these.
+    let stock_sparks = super::stock_weld_sparks::stock_build_sparks(looks.0.as_deref(), looks.1.as_deref());
     let now = clock.now();
     let now_ticks = now * TICK_HZ as f64;
     let alpha = clock.alpha();
@@ -929,7 +933,7 @@ fn update_fx(
                 let speed = SPARK_SPEED * f.radius * (0.3 + 0.7 * r(2));
                 let w = at_least_px(SPARK_WIDTH * f.radius, SPARK_MIN_PX, dist);
                 match spark_at(weld, dir, speed, at, SPARK_LIFE) {
-                    Some((tail, head, kh)) if live > 0.0 => {
+                    Some((tail, head, kh)) if live > 0.0 && !stock_sparks => {
                         *tf = quad::ribbon(eye, tail, head, w, w);
                         f.look.col = heat_colour(kh);
                         f.look.len = (head - tail).length() / w;

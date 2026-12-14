@@ -26,6 +26,13 @@ pub struct BuildVisual {
     owner: PlayerId,
 }
 
+impl BuildVisual {
+    /// What is being built.
+    pub(crate) fn def(&self) -> ContentKey {
+        self.def
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Blueprint,
@@ -383,8 +390,11 @@ fn sync_sparks(
     mut mats: Option<ResMut<Assets<FxQuadMaterial>>>,
     mut meshes: ResMut<Assets<Mesh>>,
     shared: Option<Res<SparkMesh>>,
+    looks: (Option<Res<crate::render::profile::RenderProfile>>, Option<Res<crate::render::profile::ProfileEffects>>),
 ) {
     let Some(ref mut mats) = mats else { return };
+    // Under the Stock look the build sparks are the stock sprites (`fx/stock_weld_sparks.rs`), not these.
+    let stock = crate::render::fx::stock_weld_sparks::stock_build_sparks(looks.0.as_deref(), looks.1.as_deref());
     let mesh = match shared {
         Some(shared) => shared.0.clone(),
         None => {
@@ -398,7 +408,7 @@ fn sync_sparks(
     let mut present = HashSet::new();
     for (entity, spark, mut transform, mut visibility) in &mut sparks {
         let points = edges.previews.get(&spark.root);
-        if roots.get(spark.root).is_err() || points.is_none() {
+        if stock || roots.get(spark.root).is_err() || points.is_none() {
             mats.remove(spark.material.id());
             commands.entity(entity).despawn();
             continue;
@@ -428,7 +438,7 @@ fn sync_sparks(
         );
     }
     for (&root, points) in &edges.previews {
-        if points.is_empty() || roots.get(root).is_err() {
+        if stock || points.is_empty() || roots.get(root).is_err() {
             continue;
         }
         for slot in 0..3 {

@@ -20,6 +20,9 @@ pub struct ConstructionEdges {
     pub sites: BTreeMap<EntityId, Vec<Vec3>>,
     /// Separate preview roots never enter the station bee target table.
     pub previews: HashMap<Entity, Vec<Vec3>>,
+    /// Per construction root (a station's or a yard preview's entity): how many chunks are revealed, and the
+    /// world-space ends of the same frontier edges, for the stock build sparks (`fx/stock_weld_sparks.rs`).
+    pub segments: HashMap<Entity, (usize, Vec<(Vec3, Vec3)>)>,
 }
 
 /// Presentation-only progress on a yard hull. It is deliberately not a SimEntity.
@@ -59,6 +62,8 @@ pub(crate) fn effective_progress(progress: f32, start: Option<Option<f32>>) -> f
 pub(crate) struct ConstructionSource {
     pub(crate) stage_indices: Vec<Vec<u32>>,
     pub(crate) stage_edges: Vec<Vec<Vec3>>,
+    /// The ends of the same edges, in the same order.
+    pub(crate) stage_segments: Vec<Vec<(Vec3, Vec3)>>,
 }
 
 /// A mesh temporarily using a private partial index buffer.
@@ -261,6 +266,7 @@ impl ConstructionPlan {
     ) -> Arc<ConstructionSource> {
         let mut stage_indices = vec![Vec::new(); self.chunk_count];
         let mut stage_edges = vec![Vec::new(); self.chunk_count];
+        let mut stage_segments = vec![Vec::new(); self.chunk_count];
         let mut remap = HashMap::<(u32, u32), u32>::new();
         let mut edge_seen = vec![HashSet::<[u32; 3]>::new(); self.chunk_count];
         let transform = model.model_transform(node_index);
@@ -302,6 +308,7 @@ impl ConstructionPlan {
                     let midpoint = (local[edge] + local[(edge + 1) % 3]) * 0.5;
                     if edge_seen[stage].insert(point_key(midpoint)) {
                         stage_edges[stage].push(midpoint);
+                        stage_segments[stage].push((local[edge], local[(edge + 1) % 3]));
                     }
                 }
             }
@@ -309,6 +316,7 @@ impl ConstructionPlan {
         Arc::new(ConstructionSource {
             stage_indices,
             stage_edges,
+            stage_segments,
         })
     }
 }
@@ -342,6 +350,7 @@ pub fn sync_reveal(
 ) {
     edges.sites.clear();
     edges.previews.clear();
+    edges.segments.clear();
     let by_root: HashMap<Entity, (EntityId, f32)> = roots
         .iter()
         .filter_map(|(entity, sim)| {
@@ -384,16 +393,22 @@ pub fn sync_reveal(
             construction.completed = completed;
         }
         if let Some(targets) = construction.source.stage_edges.get(completed) {
+            let ConstructionEdges { sites, previews, segments } = &mut *edges;
             let site_targets = if let Some((site, _)) = site_progress {
-                edges.sites.entry(site).or_default()
+                sites.entry(site).or_default()
             } else {
-                edges.previews.entry(construction.owner).or_default()
+                previews.entry(construction.owner).or_default()
             };
             let seen = seen_targets.entry(construction.owner).or_default();
-            for point in targets {
+            let ends = construction.source.stage_segments.get(completed);
+            let segments = &mut segments.entry(construction.owner).or_insert_with(|| (completed, Vec::new())).1;
+            for (i, point) in targets.iter().enumerate() {
                 let world = transform.transform_point(*point);
                 if seen.insert(point_key(world)) {
                     site_targets.push(world);
+                    if let Some((a, b)) = ends.and_then(|e| e.get(i)) {
+                        segments.push((transform.transform_point(*a), transform.transform_point(*b)));
+                    }
                 }
             }
         }
@@ -644,6 +659,7 @@ mod tests {
         let source = Arc::new(ConstructionSource {
             stage_indices: vec![vec![0, 1, 2], vec![3, 4, 5]],
             stage_edges: vec![vec![Vec3::X], vec![Vec3::Y]],
+            stage_segments: vec![vec![(Vec3::ZERO, Vec3::X * 2.0)], vec![(Vec3::ZERO, Vec3::Y * 2.0)]],
         });
         let part = app.world_mut().spawn((
             Mesh3d(partial.clone()),
@@ -655,6 +671,8 @@ mod tests {
         let edges = app.world().resource::<ConstructionEdges>();
         assert!(edges.sites.is_empty());
         assert_eq!(edges.previews[&root], vec![Vec3::new(10.0, 21.0, 30.0)]);
+        // The same frontier edge's two ends, in world space, with the number of chunks revealed.
+        assert_eq!(edges.segments[&root], (1, vec![(Vec3::new(10.0, 20.0, 30.0), Vec3::new(10.0, 22.0, 30.0))]));
         assert_eq!(app.world().resource::<Assets<Mesh>>().get(&partial).unwrap().indices(), Some(&Indices::U32(vec![0, 1, 2])));
         app.world_mut().entity_mut(root).get_mut::<ConstructionPreview>().unwrap().0 = 1.0;
         app.world_mut().run_system_once(sync_reveal).unwrap();
