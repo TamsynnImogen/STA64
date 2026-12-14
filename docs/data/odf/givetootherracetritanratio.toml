@@ -7,6 +7,6 @@ purpose = "Per-race tritanium give ratio; loaded and never used, so it has no ef
 
 [support]
 status = "no"
-note = "Read only by Fleet Operations 3.x (the older name of the latinum key) and never consulted. Not read by STA64, which matches."
+note = "Read only by Fleet Operations 3.x (the older name of the latinum key) and never consulted (a scan for every access to the stored value found none). Not read by STA64, which matches."
 ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

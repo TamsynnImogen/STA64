@@ -7,6 +7,6 @@ purpose = "Per-race metal give ratio; loaded and never used by any game, so it h
 
 [support]
 status = "no"
-note = "Loaded by the race loader of the Fleet Operations hooks and never consulted. Fleet Operations 3.x reads the older resource names instead of the Latinum and Biomatter spellings. Not read by STA64, which matches."
+note = "Loaded by the race loader of the Fleet Operations hooks and never consulted (a scan for every access to the stored value found none). Fleet Operations 3.x reads the older resource names instead of the Latinum and Biomatter spellings. Not read by STA64, which matches."
 ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

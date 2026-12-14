@@ -7,5 +7,5 @@ purpose = "Whether buildItem# must be researched or is attached at completion (f
 
 [support]
 status = "partial"
-note = "Fleet Operations hooks: the original grants slot 3 to everyone and the lower slots to the AI when the research station completes. STA64 grants nothing and uses the key as an availability hint instead; also acts on it in the Armada I and II profiles, which do not read it (see the TODO file)."
+note = "Fleet Operations hooks: when a research station completes, the original grants each item whose value is 1 to its owner and each item whose value is 2 only to an AI owner. STA64 grants nothing and uses the key as an availability hint instead; also acts on it in the Armada I and II profiles, which do not read it (see the TODO file)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

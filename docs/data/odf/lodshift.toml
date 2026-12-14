@@ -7,6 +7,6 @@ purpose = "Undocumented level-of-detail shift value"
 
 [support]
 status = "no"
-note = "No effect in Armada I, stock Armada II, Fleet Operations 3.x or 4.0; the Roots engine applies a damage multiplier and a team-mark gate, which are not implemented. Not read by STA64."
+note = "No effect in stock Armada II, Fleet Operations 3.x or 4.0 (the stored value has no reader); Armada I: no reader found; the Roots engine applies a damage multiplier and a team-mark gate, which are not implemented. Not read by STA64."
 ignored = ["A1", "A2", "FO3", "FO4"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

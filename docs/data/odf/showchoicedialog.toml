@@ -3,7 +3,7 @@ key = "showChoiceDialog"
 [manual]
 engine = "FO"
 kind = "bool"
-purpose = "Opens the command info bar with up to five of the unit's special buttons; size and place come from the interface config"
+purpose = "Opens the command info bar with the unit's special buttons (a fixed maximum); size and place come from the interface config"
 
 [support]
 status = "partial"

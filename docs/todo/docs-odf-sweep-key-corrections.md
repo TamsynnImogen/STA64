@@ -17,3 +17,8 @@
 - [ ] `forwardControlDistance`, `directorRadiusScale`, `nebulaID`, `backwardAccel`: Armada I has no reader for these; STA64 has no profile gate for it yet, so the key files do not list Armada I as ignored.
 - [ ] `eventSelectAfterCombat`: the after-combat timer starts on firing too, is not reset by cloaking, and enemies around the unit are not tracked.
 - [ ] `systemicon_default` and `curSpecialEnergy` need a bench check: the first as a fallback name in the hooks' interface config, the second for a consumer.
+- [ ] `renderIgnoreCameraDistance` and `replacementUseLabelAsClass`: read by the hooks, no consumer found by a static search that is not complete; find one or confirm no effect, then mark the reading profiles ignored.
+- [ ] `ignoreSameClass` and the replace weapon class: STA64 runs replace weapons in the Armada I and II profiles, whose engines have no such class. Must-stop: gate the class on the Fleet Operations hooks.
+- [ ] `requiredCrew`: the Fleet Operations 3.x crew check is missing (dormant); the Roots flag rule needs a bench run before it is implemented.
+- [ ] `required{Dilithium,Latinum,Metal,Biomatter}` in the later hooks: one measurement finds them in the special-weapon tooltip, another finds no access; settle which before marking those profiles ignored.
+- [ ] `lodShift`: the two Roots engine rules (a damage multiplier against low shields and a team-mark gate) are not implemented.

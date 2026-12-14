@@ -3,7 +3,7 @@ key = "toggle"
 [manual]
 engine = "A2"
 kind = "bool"
-purpose = "Whether a repeated special order switches an active weapon off (Armada I, Armada II family, Fleet Operations); in the Fleet Operations hooks it also toggles a cannon. Eight weapon classes force it regardless of the ODF"
+purpose = "Whether a repeated special order switches an active weapon off (Armada I, Armada II family, Fleet Operations); in the Fleet Operations hooks it also toggles a cannon. Some weapon classes force it regardless of the ODF"
 
 [support]
 status = "no"

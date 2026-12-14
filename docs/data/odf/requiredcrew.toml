@@ -3,10 +3,10 @@ key = "requiredCrew"
 [manual]
 engine = "FO"
 kind = "int"
-purpose = "Crew that must be available; checked, not spent"
+purpose = "Replace weapon: Fleet Operations 3.x requires that much crew in the pool and spends nothing; Fleet Operations 4.0 loads it and never uses it; Roots reads its low byte as a flag in a rule tied to the owner's production queue (only partly traced)"
 
 [support]
 status = "no"
-note = "Not read by STA64. Same reader as the resource keys; see requiredDilithium."
-ignored = ["A1", "A2", "FO4", "Roots"]
+note = "Not read by STA64: the 3.x crew check and the Roots flag rule (only partly traced) are missing."
+ignored = ["A1", "A2", "FO4"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

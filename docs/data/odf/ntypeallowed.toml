@@ -6,5 +6,5 @@ purpose = "Number of modules of this type letter that may be selected; zero or a
 
 [support]
 status = "partial"
-note = "Read in the Fleet Operations hooks' module yard only. STA64 does not treat zero or absent as unlimited (dormant: no shipped data sets it)."
+note = "Read in the Fleet Operations hooks' module yard only. STA64 does not treat zero or absent as unlimited (dormant: shipped data sets the key for every type it uses)."
 ignored = ["A1", "A2"]
