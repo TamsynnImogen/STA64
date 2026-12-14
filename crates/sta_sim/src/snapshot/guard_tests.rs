@@ -47,7 +47,7 @@ fn the_guard_rows_are_in_a_format_from_33_and_the_previous_formats_are_refused()
     // SIM-40's repair queues with 36, SIM-41's repair-ship beams with 37, SIM-45's decommissions with 38,
     // SIM-75's nebula shields with 39, ReplaceWeapon with 40, shield zero holds with 41,
     // research pod links with 42, freighter docks with 43, and officer upgrades with 44.
-    assert_eq!(FORMAT_VERSION, 127);
+    assert_eq!(FORMAT_VERSION, DEV_FORMAT);
     let sim = guarded();
     let bytes = sim.snapshot();
     assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), FORMAT_VERSION);
@@ -75,6 +75,7 @@ fn stock_format_97_uses_the_pre_shield_hash() {
         assert_ne!(old.content().unwrap().hash(), now.hash());
         assert!(Sim::from_snapshot(&bytes, Some(now.clone())).is_ok());
         bytes[4..6].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
+        crate::fingerprint::append(&mut bytes);
         assert!(matches!(Sim::from_snapshot(&bytes, Some(now)), Err(SnapshotError::ContentMismatch { .. })));
     }
 }

@@ -77,8 +77,7 @@ fn the_ramps_are_saved_and_a_malformed_record_is_refused_with_its_reason() {
     assert!(Sim::from_snapshot(&rec(1, Vec::new()), content.clone()).is_ok());
     // the record is mandatory in its format, and nothing may follow the snapshot
     assert!(Sim::from_snapshot(&chain::before(&bytes, RAMPS), content.clone()).is_err());
-    let mut trailing = bytes.clone();
-    trailing.push(0);
+    let trailing = chain::trailing(&bytes, &[0]);
     assert!(chain::corrupt(&trailing, content).contains("trailing"));
 }
 

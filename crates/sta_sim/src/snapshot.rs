@@ -4,9 +4,11 @@
 //! Layout: `MAGIC`, [`FORMAT_VERSION`] (u16 LE), the seam revision (u32 LE),
 //! the content hash (u64 LE), then in `postcard` the [`Provenance`] (content
 //! lineage and pack names, D10), the [`Body`], the map bounds and the
-//! versioned confinement, perceived-team, personnel and unit-crew records.
-//! The fixed header is read first so a wrong file, version or content set is
-//! refused before anything else is parsed; [`snapshot_info`] reads the
+//! versioned confinement, perceived-team, personnel and unit-crew records and
+//! the records after them; in the development format ([`DEV_FORMAT`]) the
+//! build fingerprint trailer ([`crate::fingerprint`]) ends the file.
+//! The fixed header and the trailer are read first so a wrong file, version,
+//! build or content set is refused before anything else is parsed; [`snapshot_info`] reads the
 //! header and provenance alone, for a load screen.
 //!
 //! The [`ContentDb`] is not stored (it is not serialisable, and the files
@@ -17,7 +19,8 @@
 //!
 //! Adding a subsystem's state (weapons from SIM-04, say) is one field on
 //! [`Body`], filled in [`Sim::snapshot`] and read back in
-//! [`Sim::from_snapshot`], plus a [`FORMAT_VERSION`] bump. Format 50 loads
+//! [`Sim::from_snapshot`] (until the first alpha without a [`FORMAT_VERSION`]
+//! bump: the build fingerprint refuses other builds' snapshots). Format 50 loads
 //! with Director's Cut off. Earlier layouts are refused. Format 14 (SIM-28) appended the pending start-helper
 //! lifecycle rows; format 15 (CON-35) is the first with provenance and with
 //! the keyed content digest's hash. Formats 8 to 14, which earlier builds
@@ -180,7 +183,22 @@ pub const MAGIC: [u8; 4] = *b"STAS";
 /// (a craft of an earlier snapshot loads level).
 /// Format 127 appends the Armada II family mine arrays: each one's home, what it is doing and its
 /// velocity (a mine array of an earlier snapshot takes the place it stands as its home).
-pub const FORMAT_VERSION: u16 = 127;
+///
+/// **Frozen until the first alpha.** Format 128 ([`DEV_FORMAT`]) is the development format: pull
+/// requests that change the simulation or append a record no longer raise the number (parallel
+/// requests formed rebase chains over it, and before alpha no save has to load in another build).
+/// A format-128 snapshot ends with the [`SIM_FINGERPRINT`](crate::SIM_FINGERPRINT) of the build
+/// that took it ([`crate::fingerprint`]), and a build with another fingerprint refuses it
+/// ([`SnapshotError::OtherBuild`]) before it reads the body. A record appended before alpha is
+/// read when the format is above [`PRE_DEV_FORMAT`] (the numbered formats load without it, as
+/// before); an older development snapshot never reaches the reader. Formats 127 and earlier keep
+/// the rules above. At the first alpha the numbers move per change again.
+pub const FORMAT_VERSION: u16 = DEV_FORMAT;
+/// The snapshot format of every development build until the first alpha (see
+/// [`FORMAT_VERSION`]): snapshots in it are told apart by their build fingerprint, not by number.
+pub const DEV_FORMAT: u16 = 128;
+/// The last numbered format, without the build fingerprint (still loads).
+pub const PRE_DEV_FORMAT: u16 = 127;
 const PRE_MINE_ARRAY_FORMAT: u16 = 126;
 const PRE_ATTITUDE_FORMAT: u16 = 125;
 const PRE_AIM_NODE_FORMAT: u16 = 124;
@@ -329,26 +347,38 @@ pub struct SnapshotInfo {
 /// Reads a snapshot's header and [`Provenance`] only, refusing a wrong file,
 /// format or seam revision as [`Sim::from_snapshot`] does.
 pub fn snapshot_info(bytes: &[u8]) -> Result<SnapshotInfo, SnapshotError> {
-    let (_, content_hash) = check_header(bytes)?;
+    let (_, content_hash, bytes) = check_header(bytes)?;
     let (provenance, _): (Provenance, _) =
         postcard::take_from_bytes(&bytes[HEADER..]).map_err(|e| SnapshotError::Corrupt(e.to_string()))?;
     Ok(SnapshotInfo { content_hash, provenance })
 }
 
-/// Magic, format and seam revision; the saved content hash.
-fn check_header(bytes: &[u8]) -> Result<(u16, u64), SnapshotError> {
+/// Magic, format, build fingerprint and seam revision; the saved content hash and `bytes`
+/// without the fingerprint trailer.
+fn check_header(bytes: &[u8]) -> Result<(u16, u64, &[u8]), SnapshotError> {
     if bytes.len() < HEADER || bytes[..4] != MAGIC {
         return Err(SnapshotError::BadMagic);
     }
     let found = u16::from_le_bytes([bytes[4], bytes[5]]);
-    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | PRE_MISSILE_HEADING_Y_FORMAT | PRE_INFINITE_MOON_FORMAT | PRE_DILITHIUM_CAP_FORMAT | PRE_TACTICAL_TARGET_FORMAT | PRE_A1_MANEUVER_FORMAT | PRE_A1_BEAM_AIM_FORMAT | PRE_A1_BLACK_HOLE_PATHING_FORMAT | PRE_A1_CONTAINMENT_BREACH_FORMAT | PRE_A1_ALLIED_VICTORY_FORMAT | PRE_A1_AREA_CANNON_FORMAT | PRE_A1_SPECIAL_AREA_CANNON_FORMAT | PRE_A1_HERO_FLAGS_FORMAT | PRE_A1_MOVEMENT_FORMAT | PRE_A1_SCOUT_FORMAT | PRE_A1_FLIGHT_FORMAT | PRE_A1_SPECIAL_ATTACK_FORMAT | PRE_STATION_ROTATION_FORMAT | PRE_NATIVE_TURRET_FORMAT | PRE_MINING_KEYS_FORMAT | PRE_COMMANDO_DELAY_FORMAT | PRE_BORG_FLIGHT_FORMAT | PRE_NODE_POOLS_FORMAT | PRE_CRAFT_NAMES_FORMAT | PRE_FLEET_CLOAK_FORMAT | PRE_HIT_LOCATION_FORMAT | PRE_UNI_EFFECTS_FORMAT | PRE_AIM_NODE_FORMAT | PRE_ATTITUDE_FORMAT | PRE_MINE_ARRAY_FORMAT | FORMAT_VERSION) {
+    let bytes = if found == DEV_FORMAT {
+        match crate::fingerprint::strip(bytes, HEADER) {
+            Ok(body) => body,
+            Err(crate::fingerprint::Trailer::Missing) => {
+                return Err(SnapshotError::Corrupt("no build fingerprint at the end".into()));
+            }
+            Err(crate::fingerprint::Trailer::Other(found)) => return Err(SnapshotError::OtherBuild { found }),
+        }
+    } else {
+        bytes
+    };
+    if !matches!(found, PRE_DIRECTORS_CUT_FORMAT | PRE_MOVE_MODE_FORMAT | PRE_BEAMS_FORMAT | PRE_DYING_FORMAT | PRE_WARP_RAMP_FORMAT | PRE_WARP_OPTION_FORMAT | PRE_FLIGHT_FORMAT | PRE_GROUPS_FORMAT | PRE_FOLLOWER_STATE_FORMAT | PRE_STOCK_SPECIALS_FORMAT | PRE_ALERT_AIM_FORMAT | PRE_WORMHOLE_LINKS_FORMAT | PRE_IDLE_SEATS_FORMAT | PRE_REGION_STATE_FORMAT | PRE_WORMHOLE_TRANSIT_FORMAT | PRE_LATINUM_TRADED_FORMAT | PRE_ASTEROID_BELTS_FORMAT | PRE_PARITY_FORMAT | PRE_SCRIPT_PAUSE_FORMAT | PRE_ALPHA_PARITY_FORMAT | PRE_RANK_FORMAT | PRE_FLEET_OPS_STATE_FORMAT | PRE_FLEET_MATCH_FORMAT | PRE_AMMUNITION_FORMAT | PRE_WORMHOLE_DELETE_FORMAT | PRE_WORMHOLE_EXPIRY_FORMAT | PRE_WORMHOLE_STUFF_FORMAT | PRE_COLONY_FLIGHT_FORMAT | PRE_FERENGI_POLICY_FORMAT | PRE_COLLECT_LATINUM_FORMAT | PRE_CAPTURE_FLAG_FORMAT | PRE_PLANET_MAJORITY_FORMAT | PRE_DEFEND_PLANET_FORMAT | PRE_ASSAULT_FORMAT | PRE_TRADE_DISPLAY_FORMAT | PRE_TACTICAL_ATTACK_FORMAT | PRE_AUTOMATIC_SPECIALS_FORMAT | PRE_A1_DAMAGE_REMAINDERS_FORMAT | PRE_BLACK_HOLE_DRIFT_FORMAT | PRE_STOCK_MINE_FLIGHT_FORMAT | PRE_STOCK_COMBAT_FORMAT | PRE_STOCK_DEATH_FORMAT | PRE_MINE_SHIELD_FORMAT | PRE_MISSILE_HEADING_Y_FORMAT | PRE_INFINITE_MOON_FORMAT | PRE_DILITHIUM_CAP_FORMAT | PRE_TACTICAL_TARGET_FORMAT | PRE_A1_MANEUVER_FORMAT | PRE_A1_BEAM_AIM_FORMAT | PRE_A1_BLACK_HOLE_PATHING_FORMAT | PRE_A1_CONTAINMENT_BREACH_FORMAT | PRE_A1_ALLIED_VICTORY_FORMAT | PRE_A1_AREA_CANNON_FORMAT | PRE_A1_SPECIAL_AREA_CANNON_FORMAT | PRE_A1_HERO_FLAGS_FORMAT | PRE_A1_MOVEMENT_FORMAT | PRE_A1_SCOUT_FORMAT | PRE_A1_FLIGHT_FORMAT | PRE_A1_SPECIAL_ATTACK_FORMAT | PRE_STATION_ROTATION_FORMAT | PRE_NATIVE_TURRET_FORMAT | PRE_MINING_KEYS_FORMAT | PRE_COMMANDO_DELAY_FORMAT | PRE_BORG_FLIGHT_FORMAT | PRE_NODE_POOLS_FORMAT | PRE_CRAFT_NAMES_FORMAT | PRE_FLEET_CLOAK_FORMAT | PRE_HIT_LOCATION_FORMAT | PRE_UNI_EFFECTS_FORMAT | PRE_AIM_NODE_FORMAT | PRE_ATTITUDE_FORMAT | PRE_MINE_ARRAY_FORMAT | PRE_DEV_FORMAT | FORMAT_VERSION) {
         return Err(SnapshotError::FormatVersion { found });
     }
     let seam = u32::from_le_bytes(bytes[6..10].try_into().unwrap());
     if seam != SEAM_REV {
         return Err(SnapshotError::SeamRev { found: seam });
     }
-    Ok((found, u64::from_le_bytes(bytes[10..18].try_into().unwrap())))
+    Ok((found, u64::from_le_bytes(bytes[10..18].try_into().unwrap()), bytes))
 }
 
 /// Why a snapshot could not be loaded.
@@ -358,6 +388,9 @@ pub enum SnapshotError {
     BadMagic,
     /// Written by a different layout of this file.
     FormatVersion { found: u16 },
+    /// Taken in the development format by a build with other simulation rules
+    /// ([`crate::SIM_FINGERPRINT`] `found`).
+    OtherBuild { found: u64 },
     /// Written against a different seam revision.
     SeamRev { found: u32 },
     /// The content database is not the one the snapshot was taken with
@@ -376,6 +409,9 @@ impl std::fmt::Display for SnapshotError {
             }
             SnapshotError::FormatVersion { found } => {
                 write!(f, "snapshot format {found}, expected {FORMAT_VERSION}")
+            }
+            SnapshotError::OtherBuild { found } => {
+                write!(f, "snapshot was saved by a different development build of STA64 (sim fingerprint {found:016x}, this build {:016x}). Open it with the build that saved it.", crate::SIM_FINGERPRINT)
             }
             SnapshotError::SeamRev { found } => {
                 write!(f, "snapshot seam revision {found}, expected {SEAM_REV}")
@@ -868,6 +904,7 @@ impl Sim {
         let attitudes: Vec<_> = self.units.iter().filter_map(|unit| unit.attitude.map(|a| (unit.id, a))).collect();
         out.extend(postcard::to_allocvec(&attitudes).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(self.mine_arrays.rows()).expect("snapshot serialises"));
+        crate::fingerprint::append(&mut out);
         out
     }
 
@@ -879,7 +916,7 @@ impl Sim {
         content: Option<Arc<ContentDb>>,
     ) -> Result<(Self, u64), SnapshotError> {
         let sim = Self::from_snapshot(bytes, content)?;
-        let (version, hash) = check_header(bytes)?;
+        let (version, hash, _) = check_header(bytes)?;
         let digest = if version <= PRE_FLEET_CLOAK_FORMAT {
             sim.digest_with_cloak_tables(hash, false)
         } else {
@@ -895,7 +932,7 @@ impl Sim {
         bytes: &[u8],
         content: Option<Arc<ContentDb>>,
     ) -> Result<Sim, SnapshotError> {
-        let (format, saved) = check_header(bytes)?;
+        let (format, saved, bytes) = check_header(bytes)?;
         let given = content.as_ref().map_or(0, |c| c.hash());
         let legacy_content = content.as_ref().filter(|_| given != saved)
             .and_then(|db| db.with_legacy_a1_cloaked_specials(saved)
@@ -2422,6 +2459,36 @@ mod tests {
             Sim::from_snapshot(&b, None),
             Err(SnapshotError::Corrupt(_))
         ));
+    }
+
+    #[test]
+    fn a_development_format_snapshot_of_another_build_is_refused_by_its_fingerprint() {
+        let sim = busy_sim();
+        let bytes = sim.snapshot();
+        assert_eq!(FORMAT_VERSION, DEV_FORMAT, "the format number is frozen until the first alpha");
+        assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), DEV_FORMAT);
+        let (body, trailer) = bytes.split_at(bytes.len() - crate::fingerprint::LEN);
+        assert_eq!(trailer[..4], crate::fingerprint::MARKER);
+        assert_eq!(trailer[4..], crate::SIM_FINGERPRINT.to_le_bytes());
+
+        // Another build's fingerprint: refused by the header check, so the load list
+        // (`snapshot_info`) says so too, and before a body that may no longer decode is read.
+        let other = crate::fingerprint::forge_other_build(&bytes);
+        let found = crate::SIM_FINGERPRINT ^ 0x5a5a_5a5a_5a5a_5a5a;
+        let e = Sim::from_snapshot(&other, sim.content.clone()).err().unwrap();
+        assert_eq!(e, SnapshotError::OtherBuild { found });
+        assert!(e.to_string().contains("different development build"), "{e}");
+        assert_eq!(snapshot_info(&other).err(), Some(SnapshotError::OtherBuild { found }));
+        let mut garbled = other.clone();
+        garbled[HEADER..body.len()].fill(0xff);
+        assert_eq!(Sim::from_snapshot(&garbled, sim.content.clone()).err(), Some(SnapshotError::OtherBuild { found }));
+
+        // No trailer is damage, not another build; the last numbered format had none and loads.
+        assert!(matches!(Sim::from_snapshot(body, sim.content.clone()), Err(SnapshotError::Corrupt(_))));
+        let mut numbered = body.to_vec();
+        numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
+        let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
+        assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
     }
 }
 

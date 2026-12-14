@@ -55,8 +55,7 @@ fn save_load_save_is_byte_identical_and_the_old_format_and_damage_are_refused() 
     let mut short = bytes.clone();
     short.pop();
     assert!(Sim::from_snapshot(&short, content.clone()).is_err(), "truncated");
-    let mut trailing = bytes;
-    trailing.push(0);
+    let trailing = chain::trailing(&bytes, &[0]);
     assert!(chain::corrupt(&trailing, content).contains("trailing"));
 }
 

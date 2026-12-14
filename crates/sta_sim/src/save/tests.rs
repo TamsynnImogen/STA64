@@ -183,6 +183,9 @@ fn the_numbers_are_read_at_their_offsets_and_refused_by_exact_match() {
     assert!(matches!(read_header(&put16(8, prior)), Err(SaveError::Damaged(_))));
     let mut seam = bytes.clone();
     seam[10..14].copy_from_slice(&(m + 1).to_le_bytes());
+    assert_eq!(u64::from_le_bytes(bytes[14..22].try_into().unwrap()), crate::SIM_FINGERPRINT);
+    let mut other_build = bytes.clone();
+    other_build[14..22].copy_from_slice(&(!crate::SIM_FINGERPRINT).to_le_bytes());
     for (file, want) in [
         (put16(4, c + 1), SaveError::ContainerVersion { found: c + 1, expected: c }),
         (put16(4, 0), SaveError::ContainerVersion { found: 0, expected: c }),
@@ -191,6 +194,7 @@ fn the_numbers_are_read_at_their_offsets_and_refused_by_exact_match() {
         (put16(8, prior - 1), SaveError::ReplayFormat { found: prior - 1, expected: r }),
         (put16(8, r + 1), SaveError::ReplayFormat { found: r + 1, expected: r }),
         (seam, SaveError::SeamRev { found: m + 1, expected: m }),
+        (other_build, SaveError::OtherBuild { found: !crate::SIM_FINGERPRINT, expected: crate::SIM_FINGERPRINT }),
     ] {
         assert_eq!(read_header(&file).err(), Some(want.clone()));
         assert_eq!(loads(&file).err(), Some(want.clone()));
@@ -239,6 +243,7 @@ fn sample_header() -> Header {
         snapshot_format: 0,
         replay_format: 0,
         seam_rev: 0,
+        sim_fingerprint: 0,
         content_hash: 0x0123_4567_89ab_cdef,
         lineage: "native".into(),
         packs: vec!["pack one".into(), "pack two".into()],
@@ -524,7 +529,7 @@ fn a_file_over_the_size_cap_is_refused_whole() {
 #[test]
 fn a_huge_declared_length_is_refused_without_allocating_it() {
     let mut b = a_save();
-    b[14..18].copy_from_slice(&u32::MAX.to_le_bytes());
+    b[22..26].copy_from_slice(&u32::MAX.to_le_bytes());
     assert!(matches!(read_header(&b), Err(SaveError::Damaged(_))));
     assert!(matches!(loads(&b), Err(SaveError::Damaged(_))));
 }

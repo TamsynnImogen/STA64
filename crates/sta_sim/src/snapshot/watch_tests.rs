@@ -25,6 +25,6 @@ fn malformed_watch_records_are_rejected_for_the_right_reason() {
     let future = crate::watchdog::Row { since: u64::MAX, ..row() };
     assert_eq!(load(chain::enc(&WatchRec { version: 1, rows: vec![(id, future)] })), "order watch row from the future");
     assert_eq!(load(chain::enc(&WatchRec { version: 2, rows: Vec::new() })), "unknown order watch record version");
-    let trailing = [chain::split(&bytes).concat(), vec![0]].concat();
+    let trailing = chain::trailing(&bytes, &[0]);
     assert_eq!(chain::corrupt(&trailing, Some(db.clone())), "trailing bytes");
 }

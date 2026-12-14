@@ -51,8 +51,7 @@ fn mandatory_crew_suffix_rejects_bad_version_order_ids_bounds_and_trailing_bytes
         assert_eq!(chain::corrupt(&replace_crew(&bytes, 1, rows), None), why);
     }
     assert_eq!(chain::corrupt(&replace_crew(&bytes, 2, vec![valid]), None), "unknown unit crew record version");
-    let mut trailing = bytes;
-    trailing.push(0);
+    let trailing = chain::trailing(&bytes, &[0]);
     assert_eq!(chain::corrupt(&trailing, None), "trailing bytes");
 }
 

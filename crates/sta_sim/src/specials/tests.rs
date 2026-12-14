@@ -719,6 +719,7 @@ fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
     let (mut live, c, _, _) = scene_in(sta_content::Profile::Sta2Classic, "fx_cloaker_plain", 2000);
     run(&mut live, &[cloak(1, c, true)], 40);
     let mut bytes = live.snapshot();
+    bytes.truncate(bytes.len() - crate::fingerprint::LEN);
     // The format-127 mine arrays are last (an empty list), the format-126 attitudes before them
     // (an empty list), the format-125 aim nodes before those (an empty list), the format-123 hit
     // locations before those (two empty lists), the format-122 section before those: no pending

@@ -277,7 +277,8 @@ fn info() -> SaveInfo {
 /// Where a file's header ends (after its checksum): the 18-byte prefix, the
 /// header length at offset 14, the header, its 8-byte checksum.
 fn header_end(file: &[u8]) -> usize {
-    18 + u32::from_le_bytes([file[14], file[15], file[16], file[17]]) as usize + 8
+    // Prefix (with the sim fingerprint at 14..22, container version 5), header, checksum.
+    26 + u32::from_le_bytes([file[22], file[23], file[24], file[25]]) as usize + 8
 }
 
 fn client() -> ClientState {
@@ -655,6 +656,7 @@ fn the_header_reads_without_the_sections() {
     assert_eq!(h.snapshot_format, sta_sim::snapshot::FORMAT_VERSION);
     assert_eq!(h.replay_format, sta_sim::replay::FORMAT_VERSION);
     assert_eq!(h.seam_rev, sta_sim::SEAM_REV);
+    assert_eq!(h.sim_fingerprint, sta_sim::SIM_FINGERPRINT);
     assert_eq!((h.seed, h.local_seat, h.play_time_secs, h.made_at), (11, Some(P0), 123, 1_700_000_000));
     assert_eq!(h.description, "an authored test save");
     assert_eq!(h.kind, GameKind::Skirmish);

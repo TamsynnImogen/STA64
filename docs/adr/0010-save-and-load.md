@@ -73,11 +73,21 @@ loading on a content mismatch (D10; the sim reads content by index).
 Revisited by a later ADR when the formats are declared stable.
 *No migration, refusal with the reason: accepted by the project lead on
 2026-11-27; the repository owner's decision is pending.*
+*Amended 2026-12-14 (frozen formats until alpha; approved by Cedric, pending
+Tammy's review):* until the first alpha the snapshot and replay format
+numbers no longer move per change (parallel pull requests formed rebase
+chains over them). A save, snapshot or replay made by a development build
+instead carries that build's sim fingerprint, a digest of the simulation
+crates' sources (`sta_sim::SIM_FINGERPRINT`), and a build with another
+fingerprint refuses it before loading, from the save's prefix for the load
+list, with the message that a different development build made it. At the
+first alpha the numbers move per change again.
 
 **V2. A save is its own container with its own version number.**
 A fixed header, readable for the load list without parsing the rest: magic,
 container version, the snapshot and replay formats and seam revision it
-holds, an informational build id, the content hash and provenance, profile,
+holds, the sim fingerprint (container version 5; see V1's amendment), an
+informational build id, the content hash and provenance, profile,
 install and mod key, the map path and a hash of the map file, game kind,
 seats, options, seed, local seat, tick, play time, the time it was made and
 the player's description; for a mission also the campaign book digest, the

@@ -9,15 +9,18 @@
 //! | 6 | 2 | snapshot format the file holds |
 //! | 8 | 2 | replay format the journal was written for |
 //! | 10 | 4 | seam revision |
-//! | 14 | 4 | header length `h` (at most [`MAX_HEADER`]) |
-//! | 18 | h | the [`Header`] (postcard) |
-//! | 18+h | 8 | checksum of bytes `0..18+h`: a load list reads this much only |
-//! | 26+h | | five sections, each `id u8, version u32, length u32, bytes`, ids 1 to 5 in order: snapshot, journal, controllers, commands in flight, client |
+//! | 14 | 8 | sim fingerprint of the writing build ([`crate::SIM_FINGERPRINT`], container version 5) |
+//! | 22 | 4 | header length `h` (at most [`MAX_HEADER`]) |
+//! | 26 | h | the [`Header`] (postcard) |
+//! | 26+h | 8 | checksum of bytes `0..26+h`: a load list reads this much only |
+//! | 34+h | | five sections, each `id u8, version u32, length u32, bytes`, ids 1 to 5 in order: snapshot, journal, controllers, commands in flight, client |
 //! | end-8 | 8 | checksum of every byte before it |
 //!
 //! **What decides loadability sits at fixed offsets, as plain integers, and
 //! is checked first and by exact match** (container version, snapshot format,
-//! supported journal format, seam revision). Journal format 35 and the current format
+//! supported journal format, seam revision, sim fingerprint). Until the first
+//! alpha the snapshot and replay formats are frozen, so the fingerprint is
+//! what refuses a save another development build made (ADR 0010 V1). Journal format 35 and the current format
 //! share a layout and select their original rules without migration (ADR
 //! 0010 V1). A file made by
 //! another build is therefore refused with the number it has and the number
@@ -51,8 +54,8 @@
 use super::SaveError;
 use super::header::{CONTAINER_VERSION, Header, MAGIC, MAX_HEADER};
 
-/// Bytes before the header: magic, the four numbers, the header length.
-pub(super) const PREFIX: usize = 18;
+/// Bytes before the header: magic, the four numbers, the sim fingerprint, the header length.
+pub(super) const PREFIX: usize = 26;
 const SUM: usize = 8;
 const SECTION_HEAD: usize = 1 + 4 + 4;
 
@@ -82,6 +85,7 @@ pub(super) struct Prefix {
     pub snapshot: u16,
     pub replay: u16,
     pub seam: u32,
+    pub sim: u64,
     pub header_len: u32,
 }
 
@@ -96,7 +100,8 @@ pub(super) fn parse_prefix(bytes: &[u8]) -> Result<Prefix, SaveError> {
     }
     let u16_at = |i: usize| u16::from_le_bytes([bytes[i], bytes[i + 1]]);
     let u32_at = |i: usize| u32::from_le_bytes([bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3]]);
-    Ok(Prefix { container: u16_at(4), snapshot: u16_at(6), replay: u16_at(8), seam: u32_at(10), header_len: u32_at(14) })
+    let sim = u64::from_le_bytes(bytes[14..22].try_into().expect("eight bytes"));
+    Ok(Prefix { container: u16_at(4), snapshot: u16_at(6), replay: u16_at(8), seam: u32_at(10), sim, header_len: u32_at(22) })
 }
 
 /// Match each number against the supported versions, refusing the first mismatch.
@@ -112,6 +117,9 @@ pub(super) fn check_prefix(p: &Prefix) -> Result<(), SaveError> {
     }
     if p.seam != sta_core::SEAM_REV {
         return Err(SaveError::SeamRev { found: p.seam, expected: sta_core::SEAM_REV });
+    }
+    if p.sim != crate::SIM_FINGERPRINT {
+        return Err(SaveError::OtherBuild { found: p.sim, expected: crate::SIM_FINGERPRINT });
     }
     Ok(())
 }
@@ -147,7 +155,8 @@ fn put_section(out: &mut Vec<u8>, id: u8, version: u32, data: &[u8]) -> Result<(
 
 /// The whole file for `header` and `parts`. The numbers in the prefix are
 /// the header's `container`-independent fields `snapshot_format`,
-/// `replay_format` and `seam_rev` (they are not part of the postcard header).
+/// `replay_format`, `seam_rev` and `sim_fingerprint` (they are not part of the
+/// postcard header).
 pub(super) fn seal(header: &Header, parts: &Parts) -> Result<Vec<u8>, SaveError> {
     let hb = postcard::to_allocvec(header).map_err(|e| SaveError::Invalid(e.to_string()))?;
     if hb.len() > MAX_HEADER {
@@ -159,6 +168,7 @@ pub(super) fn seal(header: &Header, parts: &Parts) -> Result<Vec<u8>, SaveError>
     out.extend_from_slice(&header.snapshot_format.to_le_bytes());
     out.extend_from_slice(&header.replay_format.to_le_bytes());
     out.extend_from_slice(&header.seam_rev.to_le_bytes());
+    out.extend_from_slice(&header.sim_fingerprint.to_le_bytes());
     out.extend_from_slice(&(hb.len() as u32).to_le_bytes());
     out.extend_from_slice(&hb);
     let sum = checksum(&out);
@@ -208,6 +218,7 @@ pub(super) fn parse_header(bytes: &[u8]) -> Result<(Header, usize), SaveError> {
     header.snapshot_format = prefix.snapshot;
     header.replay_format = prefix.replay;
     header.seam_rev = prefix.seam;
+    header.sim_fingerprint = prefix.sim;
     Ok((header, end + SUM))
 }
 
@@ -275,18 +286,19 @@ mod tests {
     /// decoding to these values.
     #[test]
     fn golden_prefix_decodes_to_its_values() {
-        let bytes: [u8; 18] = [
+        let bytes: [u8; 26] = [
             b'S', b'T', b'A', b'G', // magic
             0x01, 0x00, // container version 1
             0x34, 0x12, // snapshot format 0x1234
             0x78, 0x56, // replay format 0x5678
             0xEF, 0xBE, 0xAD, 0xDE, // seam 0xDEADBEEF
+            0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, // sim fingerprint 0x0102030405060708
             0x40, 0x03, 0x00, 0x00, // header length 0x340
         ];
         let p = parse_prefix(&bytes).unwrap();
-        assert_eq!(p, Prefix { container: 1, snapshot: 0x1234, replay: 0x5678, seam: 0xDEAD_BEEF, header_len: 0x340 });
+        assert_eq!(p, Prefix { container: 1, snapshot: 0x1234, replay: 0x5678, seam: 0xDEAD_BEEF, sim: 0x0102_0304_0506_0708, header_len: 0x340 });
         assert_eq!(PREFIX, bytes.len());
-        assert_eq!(parse_prefix(&bytes[..17]), Err(SaveError::Damaged("the file ends inside its first bytes".into())));
+        assert_eq!(parse_prefix(&bytes[..25]), Err(SaveError::Damaged("the file ends inside its first bytes".into())));
         assert_eq!(parse_prefix(b"STAG"), Err(SaveError::Damaged("the file ends inside its first bytes".into())));
         assert_eq!(parse_prefix(b"XTAG"), Err(SaveError::NotASave));
         assert_eq!(parse_prefix(b"STAS"), Err(SaveError::NotASave));
@@ -301,6 +313,7 @@ mod tests {
             snapshot: crate::snapshot::FORMAT_VERSION,
             replay: crate::replay::FORMAT_VERSION,
             seam: sta_core::SEAM_REV,
+            sim: crate::SIM_FINGERPRINT,
             header_len: 0,
         };
         assert_eq!(check_prefix(&good), Ok(()));
@@ -320,6 +333,7 @@ mod tests {
             Err(SaveError::ReplayFormat { found: prior - 1, expected: good.replay })
         );
         assert_eq!(check_prefix(&Prefix { seam: good.seam + 1, ..good }), Err(SaveError::SeamRev { found: good.seam + 1, expected: good.seam }));
+        assert_eq!(check_prefix(&Prefix { sim: !good.sim, ..good }), Err(SaveError::OtherBuild { found: !good.sim, expected: good.sim }));
     }
 
     #[test]

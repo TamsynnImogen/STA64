@@ -86,8 +86,7 @@ fn rejects_noncanonical_perception_rows_unknown_version_missing_suffix_and_trail
     missing.extend(postcard::to_allocvec(&boundary).unwrap());
     assert!(Sim::from_snapshot(&missing, None).is_err());
     assert!(Sim::from_snapshot(&bytes[..bytes.len() - 1], None).is_err());
-    let mut trailing = bytes.clone();
-    trailing.push(0);
+    let trailing = chain::trailing(&bytes, &[0]);
     assert!(Sim::from_snapshot(&trailing, None).is_err());
 }
 

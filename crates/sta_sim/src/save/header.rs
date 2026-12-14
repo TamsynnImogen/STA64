@@ -17,7 +17,9 @@ pub const MAGIC: [u8; 4] = *b"STAG";
 /// `container`'s docs: any change to the serialised form of the header, of
 /// the types it embeds from other modules, or of the section records.
 /// Version 4: `GameOptions` gained the tech level.
-pub const CONTAINER_VERSION: u16 = 4;
+/// Version 5: the prefix carries the writing build's sim fingerprint (the snapshot and replay
+/// formats are frozen until the first alpha; the fingerprint refuses other builds' saves).
+pub const CONTAINER_VERSION: u16 = 5;
 
 /// Largest header a file may declare. The encoded header is checked against it
 /// at save and at load, before any allocation sized by the file.
@@ -73,6 +75,9 @@ pub struct Header {
     pub replay_format: u16,
     #[serde(skip)]
     pub seam_rev: u32,
+    /// [`crate::SIM_FINGERPRINT`] of the writing build, in the prefix like the numbers above.
+    #[serde(skip)]
+    pub sim_fingerprint: u64,
     /// `ContentDb::hash`, and where the content came from (shown, not compared).
     pub content_hash: u64,
     pub lineage: String,
