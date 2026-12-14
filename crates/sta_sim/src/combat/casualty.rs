@@ -619,9 +619,14 @@ pub(crate) fn armada_one_hit(
     health_before - t.hull[0]
 }
 
+/// While life support is down: `rate` percent of the crew plus `min(dt, 1)` per step. The
+/// Armada II-family engines drain only when the team-scaled `lifeSupportLoss` is positive;
+/// Armada I has no rate test, so its craft lose the flat part even at a rate of zero, and its
+/// crew stays fractional (read from the executables, static). Native follows Armada I.
 fn drain_life_support(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, now: Fixed, dt: Fixed, profile: sta_content::Profile) {
     let rate = def.casualty.life_support_loss * ctx.upgrades.multiplier(t.owner, crate::ship_upgrades::Effect::LifeSupport);
-    if rate > Fixed::ZERO || profile == sta_content::Profile::Native {
+    let no_rate_test = matches!(profile, sta_content::Profile::Native | sta_content::Profile::Sta1Classic);
+    if rate > Fixed::ZERO || no_rate_test {
         let loss = percent_of(mul(rate, dt), now) + dt.min(Fixed::ONE);
         if kill_crew(t, ctx, loss) && profile == sta_content::Profile::Sta1Classic && t.shields.max == Fixed::ZERO {
             a1_empty_health(t);

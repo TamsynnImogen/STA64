@@ -1,10 +1,28 @@
-//! A2 modified per-system repair time over explicitly resolved inputs.
+//! A2 modified per-system repair time over explicitly resolved inputs, and
+//! the per-profile unit of the authored `<system>RepairTime`.
 //!
 //! The multiplier and inclusive crew-status rules are supported by controlled
 //! original-instruction fixtures. This fixed-point policy has no live caller;
 //! native float rounding and complete yard repair remain unmeasured.
 
 use crate::Fixed;
+use sta_content::Profile;
+
+/// Seconds per hit point from an authored `<system>RepairTime`. The Armada II-family
+/// engines read the key as seconds per hit point; Armada I reads it as the time for the
+/// whole system and stores it per point as the time over the system's hit points (both read
+/// from the executables, static). Native keeps the Armada II unit. `None` when Armada I's
+/// system has no hit points.
+pub fn seconds_per_hit_point(authored: Fixed, hit_points: Fixed, profile: Profile) -> Option<Fixed> {
+    if profile != Profile::Sta1Classic {
+        return Some(authored);
+    }
+    if hit_points <= Fixed::ZERO {
+        return None;
+    }
+    let per_point = (i128::from(authored.to_bits()) << 32) / i128::from(hit_points.to_bits());
+    Some(Fixed::from_bits(i64::try_from(per_point).ok()?))
+}
 
 /// Required race factors for per-system repair time. The caller resolves race
 /// identity and supplies authored or separately established effective values.
@@ -67,4 +85,21 @@ pub fn a2_modified_system_time(
 fn checked_mul(a: Fixed, b: Fixed) -> Option<Fixed> {
     let result = (i128::from(a.to_bits()) * i128::from(b.to_bits())) >> 32;
     Some(Fixed::from_bits(i64::try_from(result).ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #1765: an Armada I `RepairTime` of 40 on a system of 8 points is 5 seconds a point;
+    /// the Armada II family reads 40 seconds a point.
+    #[test]
+    fn armada_one_repair_time_is_for_the_whole_system() {
+        let (time, hp) = (Fixed::from_int(40), Fixed::from_int(8));
+        assert_eq!(seconds_per_hit_point(time, hp, Profile::Sta1Classic), Some(Fixed::from_int(5)));
+        assert_eq!(seconds_per_hit_point(time, Fixed::ZERO, Profile::Sta1Classic), None);
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+            assert_eq!(seconds_per_hit_point(time, hp, profile), Some(time), "{profile:?}");
+        }
+    }
 }

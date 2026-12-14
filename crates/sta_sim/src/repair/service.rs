@@ -26,7 +26,9 @@
 //!   proximity path remains for other profiles or yards without geometry.
 //! - *Service per second (S).* Crew: `BASE_CREW_PER_SEC` (`yard_crew_per_sec`)
 //!   from the team pool, up to the missing crew. Shields: 50 x the unit's
-//!   `shieldRate`. Each damaged system: 100 / its modified repair time
+//!   `shieldRate`. Each damaged system: 100 / its modified repair time per
+//!   point (Armada I's key is the whole system's time, divided by its hit
+//!   points: `super::seconds_per_hit_point`)
 //!   (`super::a2_modified_system_time` with the race's `repairStrength`,
 //!   `repairYellow`, `repairRed`, `crewYellowStatus`, `crewRedStatus`; the
 //!   engine's defaults 1, 2, 4, 0.5, 0.25 when the race leaves them out, S).
@@ -45,7 +47,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
-use super::{FLEET_OPS_QUEUE_WEIGHT, RepairTimeFactors, STOCK_QUEUE_WEIGHT, YardCandidate, a2_modified_system_time, select_repair_yard};
+use super::{FLEET_OPS_QUEUE_WEIGHT, RepairTimeFactors, STOCK_QUEUE_WEIGHT, YardCandidate, a2_modified_system_time, seconds_per_hit_point, select_repair_yard};
 use super::dock::{DockFrame, DockMotion};
 use crate::Sim;
 use crate::view::UnitFlags;
@@ -689,7 +691,8 @@ impl Sim {
             if def.system_hit_points[n] <= Fixed::ZERO || row.damage[n] <= 0 {
                 continue;
             }
-            let healed = match def.repair.system_times[n] {
+            let per_point = def.repair.system_times[n].and_then(|t| seconds_per_hit_point(t, def.system_hit_points[n], db.profile()));
+            let healed = match per_point {
                 Some(t) => match a2_modified_system_time(t, crew_fraction, factors, None) {
                     Some(m) if m > Fixed::ZERO => Fixed::from_bits(((i128::from(budget.to_bits()) << 32) / i128::from(m.to_bits())).min(i128::from(i64::MAX)) as i64),
                     _ => Fixed::from_bits(i64::MAX),

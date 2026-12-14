@@ -321,6 +321,22 @@ fn life_support_down_drains_percent_of_crew_plus_one_per_second() {
     }
 }
 
+/// Part of #883 (#1765): Armada I drains one crew per second with life support down even when
+/// `lifeSupportLoss` is zero; the Armada II family needs a positive rate.
+#[test]
+fn armada_one_drains_life_support_at_a_zero_rate_and_armada_two_does_not() {
+    for (profile, lost) in [(Profile::Sta1Classic, 1.0), (Profile::Sta2Classic, 0.0)] {
+        let c = Cfg { profile, crew: 100.0, ls_loss: 0.0, hp: 60.0, loss: None, ..Cfg::default() };
+        let d = db(&c);
+        let (mut s, id) = sim(&d, 1);
+        s.edit_subsystem_switch(id, crate::command::Subsystem::LifeSupport, false);
+        for _ in 0..30 {
+            s.step(&[]);
+        }
+        near(100.0 - crew(&s, id), lost, 0.01);
+    }
+}
+
 #[test]
 fn nothing_drains_while_life_support_is_on() {
     let d = db(&Cfg { ls_loss: 2.0, ..Cfg::default() });

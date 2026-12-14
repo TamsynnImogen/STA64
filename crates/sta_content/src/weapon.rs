@@ -21,7 +21,7 @@
 //! | `colonize` | ordnance class `ColonizerPod`: `partySize` (default 100), `orbitRange` (SIM-30) |
 //! | `base` (CON-54) | weapon: `hitChance` (+ rows), `stopToHitModifier`, `toHitStopModifier`, `impulseToHitModifier`, `toHitImpulseModifier`, `warpToHitModifier`, `toHitWarpModifier`, `slowToHitModifier`, `toHitSlowModifier`, `targetEnemyCraft`, `targetEnemyBuildings`, `targetAlliedCraft`, `targetAlliedBuildings`, `targetEnemyPlanets`, `targetEnemyPlanetsOnly`, `targetLocation`, `AItargetLocation`, `needTarget`, `beneficial`, `switchToAttack`, `cloakEnable`, `warpEnable`, `crewAffectsWeaponDelay`, `ignoreValidAsTarget`, `regularWeaponDelay`; ordnance: rows of `damageBase`, `damageVariance`, `damageThreshold`, `shieldCrewModifier`, `hullCrewModifier`, and `ignoreShield`, `forceInvalidateTarget`, `canAttackStations`, `specialValue`, `shieldDuration`, `omegaTurn`, `seekTime`, `lifeSpan` (torpedo classes only; seconds, the sim reads it under `ordnance_flight`), `shotAccel`, `detectRadius`, `travelTimeFraction` |
 //! | `look` | render data ([`ShotLook`]). Only the resolved Roots direct-credit rule enters the digest: ordnance `Sprite`, `spriteDuration`, `Radius`, `Length`, `lifeSpan` (every class), `travelTimeFraction` (beam classes, default 0.1), `flareSprite` / `flareRadiusMultiplier` (class `phaser`, defaults `pflare` / 1.4), `lightColor` with `lightFalloffStart` / `lightFalloffRange` (defaults 100 / 5) |
-//! | hardpoint arc | `restrictFireArc = 1` with `fireArc` as the half-width in radians (our reading) |
+//! | hardpoint arc | `restrictFireArc = 1` with `fireArc` as the half-width in radians; in Armada I the fixed bow wedge [`A1_RESTRICTED_ARC_SLOPE`] (no `fireArc` key) |
 //! | A1 specials | A1-provenance launch/ordnance classes and their class-specific keys, decoded in [`a1_special`]; launch `specialEnergyCost` precedes ordnance |
 
 mod muzzle_flash;
@@ -74,6 +74,12 @@ const CLOAK_CLASSES: &[&str] = &["cloakingdevice", "phasecloakdevice", "cloaking
 /// Seconds to engage and to disengage a cloak whose ODF sets no `effectTimer`: the engines'
 /// parameter default for the cloak classes (read from the executable, static).
 const CLOAK_EFFECT_TIMER_DEFAULT: f64 = 10.0;
+
+/// Armada I's restricted fire arc: a horizontal wedge about the bow bounded by
+/// `forward ± slope x right`, so a half-angle of `atan(slope)`, about 30 degrees. A fixed
+/// engine value, not read from data; Armada I has no `fireArc` key (read from the
+/// executable, static).
+pub(crate) const A1_RESTRICTED_ARC_SLOPE: f64 = 0.58;
 
 /// An arc ahead of the mount, `half` radians either side.
 pub(crate) fn fire_arc(half: f64) -> FireArc {
@@ -527,10 +533,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         });
     }
 
-    let arc = if r.flag("restrictFireArc") == Some(true) {
-        r.num("fireArc").filter(|a| *a > 0.0).map(fire_arc)
-    } else {
-        None
+    let arc = match r.flag("restrictFireArc") {
+        // Armada I reads no `fireArc`: a restricted weapon fires inside its fixed bow wedge.
+        Some(true) if profile == crate::Profile::Sta1Classic => Some(fire_arc(A1_RESTRICTED_ARC_SLOPE.atan())),
+        Some(true) => r.num("fireArc").filter(|a| *a > 0.0).map(fire_arc),
+        _ => None,
     };
 
     if let Some(ord) = ordnance {

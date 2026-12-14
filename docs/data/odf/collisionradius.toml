@@ -7,5 +7,5 @@ purpose = "Collision radius override; no effect in the Armada II family and Flee
 
 [support]
 status = "partial"
-note = "Parsed; no size use. STA64 excludes warships with one exact value from the AI in every profile; only the Roots engine has an AI gate, and its rule is the low-byte test on any object the AI would add (see the TODO file). The Armada I radius override is missing."
+note = "Parsed; no size use. STA64 excludes warships with one exact value from the AI in every profile; only the Roots engine has an AI gate, and its rule is the low-byte test on any object the AI would add (see the TODO file). Armada I: a positive value replaces the model radius as the unit radius STA64 uses for collision and range (which of these Armada I reads the field for is not traced)."
 verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", A1 = "exe", Roots = "exe" }
