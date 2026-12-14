@@ -1,4 +1,10 @@
 key = "ttypeallowed"
 
+[manual]
+engine = "FO"
+purpose = "Number of modules of this type letter that may be selected; zero or absent means no limit, a negative value blocks the type"
+
 [support]
-status = "yes"
+status = "partial"
+note = "Read in the Fleet Operations hooks' module yard only. STA64 does not treat zero or absent as unlimited (dormant: shipped data sets the key for every type it uses)."
+ignored = ["A1", "A2"]

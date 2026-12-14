@@ -3,4 +3,10 @@ key = "tipSprite#"
 [manual]
 engine = "FO"
 kind = "float"
-purpose = "Loading screen: horizontal position of the tip image"
+purpose = "Not read under this name by any game; the hooks read tip<N>Sprite (see tip#Sprite) and a tip number picked at random"
+
+[support]
+status = "no"
+note = "Wrong key name: see tip#Sprite."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

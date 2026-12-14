@@ -3,8 +3,9 @@ key = "nebulaID"
 [manual]
 engine = "A2"
 kind = "string"
-purpose = "Nebula ODF the weapon creates"
+purpose = "Nebula ODF a nebula-creating ordnance builds; the same key on a weapon is only preloaded and has no further effect"
 
 [support]
 status = "yes"
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }
+note = "Read from the ordnance. Armada I has no reader."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

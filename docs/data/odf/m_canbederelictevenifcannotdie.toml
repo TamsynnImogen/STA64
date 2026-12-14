@@ -3,4 +3,10 @@ key = "m_canBeDerelictEvenIfCannotDie"
 [manual]
 engine = "A2?"
 kind = "bool"
-purpose = "Internal flag name noted without explanation"
+purpose = "Not an ODF key: a field label in saved games"
+
+[support]
+status = "no"
+note = "Not an ODF key in any game; a save-game label."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

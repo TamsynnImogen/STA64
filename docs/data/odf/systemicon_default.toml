@@ -4,3 +4,9 @@ key = "systemicon_default"
 engine = "FO"
 kind = "sprite"
 purpose = "Default icon used when no explicit system icon is defined"
+
+[support]
+status = "yes"
+note = "A fallback sprite name read from the interface config in the Fleet Operations hooks, not an ODF key; STA64 uses it as the fallback system icon in those profiles only."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

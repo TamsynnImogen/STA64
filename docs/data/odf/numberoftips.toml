@@ -3,7 +3,9 @@ key = "numberOfTips"
 [manual]
 engine = "FO"
 kind = "int"
-purpose = "Loading screen: total count of tips that can be shown"
+purpose = "Loading screen: total count of tips that can be shown; absent means no tip"
 
 [support]
 status = "yes"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

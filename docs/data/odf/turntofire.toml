@@ -3,4 +3,10 @@ key = "turnToFire"
 [manual]
 engine = "FO"
 kind = "bool"
-purpose = "Whether the craft turns to face enemies when idle or attacking"
+purpose = "Whether the craft turns to face enemies when idle or attacking; also skipped while the craft is fully cloaked"
+
+[support]
+status = "no"
+note = "Read by the Fleet Operations hooks only. Not read by STA64 (dormant for shipped data)."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

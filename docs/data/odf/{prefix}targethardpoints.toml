@@ -1,6 +1,6 @@
 key = "<prefix>TargetHardpoints"
 
 [manual]
-engine = "EXT?"
+engine = "A2"
 kind = "list"
-purpose = "Legacy hardpoints used with scorchTextureX (sensors engines weapons lifeSupport shieldGenerator hull)"
+purpose = "Hardpoints a system's damage hits, per system (sensors, engines, weapons, life support, shield generator); hull and critical forms are fixed names that only the Fleet Operations hooks wire"

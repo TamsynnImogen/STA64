@@ -1,9 +1,10 @@
 key = "module#ButtonRect"
 
 [manual]
-engine = "A2"
+engine = "FO"
 kind = "int;array"
 purpose = "Button position and size for the module"
 
 [support]
 status = "yes"
+ignored = ["A1", "A2"]

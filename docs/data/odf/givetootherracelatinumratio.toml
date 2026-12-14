@@ -3,4 +3,10 @@ key = "giveToOtherRaceLatinumRatio"
 [manual]
 engine = "FO"
 kind = "float"
-purpose = "Fraction of latinum the receiver gets when given by this faction"
+purpose = "Per-race latinum give ratio; loaded and never used by any game, so it has no effect"
+
+[support]
+status = "no"
+note = "Loaded by the race loader of the Fleet Operations hooks and never consulted (a scan for every access to the stored value found none). Fleet Operations 3.x reads the older resource names instead of the Latinum and Biomatter spellings. Not read by STA64, which matches."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

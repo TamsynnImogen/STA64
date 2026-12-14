@@ -3,4 +3,10 @@ key = "insufficientOfficersEvent"
 [manual]
 engine = "A2"
 kind = "event"
-purpose = "Event played when player lacks officers to build an object"
+purpose = "Event played when the producer's race lacks officers to build an object; the producer team's race decides"
+
+[support]
+status = "no"
+note = "Read by the Armada II family; Armada I uses a fixed event and ignores the key. Not read by STA64, which has no build-refusal voice."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

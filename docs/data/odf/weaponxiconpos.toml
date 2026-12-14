@@ -1,6 +1,6 @@
 key = "weaponXIconPos"
 
 [manual]
-engine = "A2;EXT"
+engine = "FO"
 kind = "vector"
-purpose = "X Y position of weapon X's small icon on the selection image"
+purpose = "Duplicate of weapon#IconPos: the hooks read weapon<N>IconPos; no stock engine reads it"

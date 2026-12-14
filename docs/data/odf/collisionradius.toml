@@ -3,8 +3,9 @@ key = "collisionRadius"
 [manual]
 engine = "A2"
 kind = "float"
-purpose = "Collision radius; replaces the model's bounding-sphere radius when positive"
+purpose = "Collision radius override; no effect in the Armada II family and Fleet Operations (a size is not read there). Armada I sets the object radius from it (its consumers not traced). The Roots engine uses it as an AI-agent gate (a low-byte test of the float)"
 
 [support]
-status = "yes"
-verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }
+status = "partial"
+note = "Parsed; no size use. STA64 excludes warships with one exact value from the AI in every profile; only the Roots engine has an AI gate, and its rule is the low-byte test on any object the AI would add (see the TODO file). The Armada I radius override is missing."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", A1 = "exe", Roots = "exe" }

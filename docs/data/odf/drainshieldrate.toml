@@ -3,7 +3,10 @@ key = "drainShieldRate"
 [manual]
 engine = "FO"
 kind = "float"
-purpose = "Shield points drained per second during the effect; negative repairs"
+purpose = "Shield points drained in total over the effect's duration (not per second); negative adds or repairs"
 
 [support]
-status = "yes"
+status = "partial"
+note = "STA64 applies the rate per second for the whole duration; the original takes it as the total over the effect, so a long effect drains too much. A fix is a build change; see the TODO file."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

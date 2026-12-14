@@ -1,6 +1,6 @@
 key = "moduleXButtonTooltip"
 
 [manual]
-engine = "EXT?"
+engine = "FO"
 kind = "string"
-purpose = "Tooltip key to which missing requirements are appended"
+purpose = "Duplicate of module#ButtonTooltip: the hooks read Module<N>ButtonTooltip; no stock engine reads it"

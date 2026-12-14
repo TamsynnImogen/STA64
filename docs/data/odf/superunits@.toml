@@ -4,3 +4,9 @@ key = "superUnits#"
 engine = "A2"
 kind = "string;array"
 purpose = "Objects a player starts with in skirmish/multiplayer for this faction (super-units mode); list begins at 1"
+
+[support]
+status = "no"
+note = "Armada I only: the Armada II family never reaches it, although the manual's example suggests otherwise. Not read by STA64; the Armada I super start mode is missing."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

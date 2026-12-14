@@ -1,9 +1,10 @@
 key = "buildItem#Code"
 
 [manual]
-engine = "A2"
+engine = "FO"
 kind = "string"
-purpose = "Suffix used to match a build item once module choices are made"
+purpose = "Module-letter code of the yard's build item with the same index: the item is available once the selected module letters, sorted, equal the code (letter order and case do not matter); file names play no part"
 
 [support]
 status = "yes"
+ignored = ["A1", "A2"]

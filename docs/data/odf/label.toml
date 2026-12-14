@@ -4,3 +4,8 @@ key = "label"
 engine = "A2"
 kind = "string"
 purpose = "Overrides editor name; used to refer to hero ships from scripts"
+
+[support]
+status = "no"
+note = "Read by Armada I and the Armada II family. Script-created objects of a class that has a label do not get it yet (see the TODO file)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

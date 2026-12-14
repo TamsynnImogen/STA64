@@ -4,3 +4,9 @@ key = "avatarBoxIcon"
 engine = "FO"
 kind = "sprite"
 purpose = "Sprite shown in the avatar box GUI once the craft has appeared"
+
+[support]
+status = "no"
+note = "Read by the Fleet Operations hooks only. Not read by STA64."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

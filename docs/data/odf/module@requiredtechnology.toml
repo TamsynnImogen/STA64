@@ -1,9 +1,10 @@
 key = "module#RequiredTechnology"
 
 [manual]
-engine = "A2"
+engine = "FO"
 kind = "string"
-purpose = "ODF that must be built before the module can be selected"
+purpose = "Technology that must be available (tech-tree availability for the local team) before the module can be selected; owning an object is not required"
 
 [support]
 status = "yes"
+ignored = ["A1", "A2"]

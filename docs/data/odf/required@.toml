@@ -4,3 +4,9 @@ key = "required#"
 engine = "EXT"
 kind = "string"
 purpose = "Forces a module on for the mod (locked selection)"
+
+[support]
+status = "no"
+note = "Not an engine key: no game reads it. A STA64 module-demand extension."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
