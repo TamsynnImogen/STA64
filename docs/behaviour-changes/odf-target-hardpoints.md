@@ -1,4 +1,4 @@
-# PR #NN: Target hardpoint keys follow each game
+# PR #1950: Target hardpoint keys follow each game
 
 Evidence grade for every row: read from the executable, static (stock Armada II and
 Armada I; the Fleet Operations hooks and the Roots engine leave these routines unchanged).

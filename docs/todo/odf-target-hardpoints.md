@@ -1,4 +1,4 @@
-# Target hardpoint keys follow each game (#NN, part of #883)
+# Target hardpoint keys follow each game (#1950, part of #883)
 
 ## Needs your check
 
