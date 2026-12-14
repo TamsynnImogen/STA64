@@ -295,6 +295,33 @@ def write_scan(scan: dict, path: Path = SCAN):
 # ---------------------------------------------------------------- the joined table
 
 
+# Scanned spellings that are instances of a template key: `<race>RaceIcon(H)` belongs to the
+# `<factionname>RaceIcon(H)` file. The scan row joins that file and adds no row of its own.
+TEMPLATE_SPELLINGS = re.compile(r"^.+(raceiconh?)$")
+
+
+def template_of(nk: str, keys: dict):
+    """The normalised template key a scanned spelling belongs to, or None (a key with a file of its own wins)."""
+    m = TEMPLATE_SPELLINGS.match(nk)
+    if not m or nk in keys:
+        return None
+    t = "<factionname>" + m.group(1)
+    return t if t in keys and t != nk else None
+
+
+def fold_templates(scan: dict, keys: dict) -> dict:
+    """The scan with every template spelling merged into its template's row (a game that knows any spelling knows the key)."""
+    out = {}
+    for nk, d in scan.items():
+        t = template_of(nk, keys)
+        if t is None:
+            out.setdefault(nk, d)
+            continue
+        cur = out.get(t) or scan.get(t) or dict(key=keys[t]["key"], A1="0", A2="0", FO="0", kind=d["kind"])
+        out[t] = dict(cur, **{g: "1" if "1" in (cur[g], d[g]) else "0" for g in ("A1", "A2", "FO")})
+    return out
+
+
 KEY_COLUMNS = ["key", "A1", "A2", "FO", "EXT", "kind", "purpose", "sta64", "sta64_note", "ignored"]
 
 
@@ -305,7 +332,7 @@ def key_rows(keys: dict = None, scan: dict = None) -> list:
     Fleet Operations 4.0 only, `?` the manual is unsure, `0` not known, `x` a known key that has no
     effect in that game and is ignored by STA64 (FO: only when every Fleet Operations build ignores it)."""
     keys = load_keys() if keys is None else keys
-    scan = load_scan() if scan is None else scan
+    scan = fold_templates(load_scan() if scan is None else scan, keys)
     rows = []
     for nk in sorted(set(scan) | set(keys)):
         sc, ent = scan.get(nk), keys.get(nk)
