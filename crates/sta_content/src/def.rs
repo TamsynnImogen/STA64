@@ -1770,6 +1770,8 @@ pub struct WeaponDef {
     /// Model scale applied when an Armada I Utritium Beam creates its object.
     /// Presentation only.
     pub a1_utritium_scale: Option<Fixed>,
+    /// The shockwave ring the special builds (#1989). Presentation only.
+    pub special_wave: Option<crate::special_wave::SpecialWave>,
     pub stock_secondary: Option<String>,
     /// Armada II's `assimilatable` technology identifier.
     pub assimilatable: Option<String>,
@@ -2389,6 +2391,7 @@ impl WeaponDef {
             federation: None,
             stock_object: None,
             a1_utritium_scale: None,
+            special_wave: None,
             stock_secondary: None,
             assimilatable: None,
             disable_weapons: true,

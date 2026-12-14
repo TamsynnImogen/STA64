@@ -6,6 +6,7 @@ kind = "string;explosion-odf"
 purpose = "Explosion ODF used when the shot hits; invalid value crashes the game"
 
 [support]
-status = "no"
+status = "yes"
+note = "Nebula flux ordnance: the shockwave ODF built where it lands, with its damage_range as radius; the engine default name when absent."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

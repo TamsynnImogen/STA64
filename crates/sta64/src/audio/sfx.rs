@@ -518,7 +518,7 @@ mod tests {
         let fx = Fixed::from_f64;
         let wave = sta_content::ShockwaveDef {
             name: "ring".into(), class: "shockwavexplode".into(), rays: None, color: None, texture: None, radius_factor: None,
-            fade_factor: None, rate: None, sound: ring_sound.map(str::to_owned),
+            fade_factor: None, rate: None, sound: ring_sound.map(str::to_owned), ..Default::default()
         };
         let mut boom = explosion("boom", Some("fireball.wav"));
         (boom.shockwave, boom.shockwave_delay, boom.shockwave_minimum) = (Some("ring".into()), Some(fx(delay)), Some(fx(minimum)));

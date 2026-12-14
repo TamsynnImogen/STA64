@@ -4,3 +4,8 @@ key = "topEdgeModifier"
 engine = "A2"
 kind = "float"
 purpose = "How far inward the upper and lower wave edges start; 0 flat, 1 fully separate rings"
+
+[support]
+status = "yes"
+note = "Omega shockwave (class omegaexplode): the bands outer edges as a share of each ring base radius (default 1.0)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

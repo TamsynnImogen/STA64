@@ -4,3 +4,8 @@ key = "waveHeight"
 engine = "A2"
 kind = "float"
 purpose = "Height of the shockwave"
+
+[support]
+status = "yes"
+note = "Omega shockwave (class omegaexplode): height of the bands of its four rings above and below the plane (default 30)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

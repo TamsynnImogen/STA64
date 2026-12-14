@@ -6,6 +6,7 @@ kind = "string"
 purpose = "Explosion ODF used for the wave visual (24 character limit); must exist or crash"
 
 [support]
-status = "no"
+status = "yes"
+note = "Ranged object affector: the shockwave ODF built at its ship when switched on and every timeBetween seconds while on, with the weapon range as radius."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

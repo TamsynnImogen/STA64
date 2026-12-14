@@ -457,6 +457,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
     let mut weapon_names = BTreeSet::new();
     let mut lookups = crate::weapon::LookupPool::default();
     let mut weapon_explosions = BTreeSet::new();
+    let mut special_waves: Vec<(String, String)> = Vec::new();
     for (s, odf) in &weapons {
         let ord = odf.str("ordName").map(str::trim).filter(|o| !o.is_empty()).and_then(|o| {
             let found = get(o, &mut warnings, loader);
@@ -469,6 +470,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             s, odf, ord.as_deref(), profile, a1_module, &mut warnings,
         );
         weapon_explosions.extend([def.hull_impact.clone(), def.shield_impact.clone()].into_iter().flatten());
+        special_waves.extend(def.special_wave.as_ref().map(|w| (stem(s), w.wave.clone())));
         if crate::stock_special::is_repulsion_wave(&def) {
             let name = crate::stock_special::REPULSION_WAVE_EXPLOSION;
             let wave = match resolve_for_profile(name, profile, loader) {
@@ -830,7 +832,8 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
     let (db, research_warnings) = builder.build()?.with_research_builds_warned();
     warnings.extend(research_warnings);
     let db = db.with_a1_officer_upgrades(a1_officers, &race_upgrades, &mut warnings);
-    let explosions = crate::ExplosionTable::read(explosion_names.iter().chain(&weapon_explosions).map(String::as_str), profile, loader, &mut warnings);
+    let mut explosions = crate::ExplosionTable::read(explosion_names.iter().chain(&weapon_explosions).map(String::as_str), profile, loader, &mut warnings);
+    explosions.add_waves(special_waves.iter().map(|(w, n)| (w.as_str(), n.as_str())), profile, loader, &mut warnings);
     let db = db.with_explosions(explosions);
     Ok((db, warnings))
 }

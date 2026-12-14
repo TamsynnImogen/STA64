@@ -40,6 +40,7 @@ fn wave(name: &str) -> ShockwaveDef {
         fade_factor: Some(fx(0.5)),
         rate: Some(fx(10.0)),
         sound: Some("ring.wav".into()),
+        ..ShockwaveDef::default()
     }
 }
 
@@ -81,7 +82,7 @@ fn the_ring_grows_by_rate_and_its_outer_edge_twice_that_and_fades_to_nothing_at_
 #[test]
 fn a_ring_without_its_keys_takes_the_engine_defaults() {
     // Before: without `rate`, `radiusFactor` or `fadeFactor` there was no ring, and without `color` no tint.
-    let bare = ShockwaveDef { name: "bare".into(), class: "shockwavexplode".into(), rays: None, color: None, texture: None, radius_factor: None, fade_factor: None, rate: None, sound: None };
+    let bare = ShockwaveDef { name: "bare".into(), class: "shockwavexplode".into(), rays: None, color: None, texture: None, radius_factor: None, fade_factor: None, rate: None, sound: None, ..ShockwaveDef::default() };
     assert_eq!(bare.ray_count(), 10);
     // Rate 10: the outer edge is at 20 t. Radius 30, factor 4: it ends at 120, so at t = 6; it fades from 0.8 of that.
     assert_eq!(ring_state(&bare, 30.0, 2.0), Some((20.0, 1.0)), "outer edge at 40");
@@ -113,6 +114,62 @@ fn the_ring_mesh_has_three_bands_a_ray_and_mirrors_u_from_ray_to_ray() {
     };
     assert_eq!((uvs[0][0], uvs[6][0], uvs[12][0]), (0.0, 1.0, 0.0), "u alternates with the ray");
     assert_eq!((uvs[0][1], uvs[1][1]), (0.0, 1.0), "v from the inner to the outer edge");
+}
+
+fn uvs_of(mesh: &Mesh) -> Vec<[f32; 2]> {
+    match mesh.attribute(Mesh::ATTRIBUTE_UV_0).unwrap() {
+        bevy::mesh::VertexAttributeValues::Float32x2(v) => v.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn the_omega_ring_is_four_rings_of_a_band_up_and_down_at_wave_height_and_top_edge() {
+    // Invented keys: rate 50, four rays, outer edges at 0.5 of the base radius, 40 above and below.
+    let mesh = omega_mesh(4, 50.0, 0.5, 40.0);
+    let positions: Vec<[f32; 3]> = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().to_vec();
+    assert_eq!(positions.len(), 12 * 4, "twelve vertices a ray");
+    assert_eq!(mesh.indices().unwrap().len(), 16 * 4 * 3, "sixteen triangles a ray");
+    let radius = |p: &[f32; 3]| ((p[0] * p[0] + p[2] * p[2]).sqrt() * 10.0).round() as i32;
+    let base: BTreeSet<i32> = positions.iter().filter(|p| p[1] == 0.0).map(radius).collect();
+    assert_eq!(base, BTreeSet::from([50, 100, 150, 200]), "bases at 0.1, 0.2, 0.3 and 0.4 of the rate");
+    let tops: BTreeSet<(i32, i32)> = positions.iter().filter(|p| p[1] != 0.0).map(|p| (radius(p), p[1].round() as i32)).collect();
+    assert_eq!(tops.len(), 8, "{tops:?}");
+    assert!(tops.contains(&(25, 40)) && tops.contains(&(25, -40)) && tops.contains(&(100, -40)), "{tops:?}");
+    let uvs = uvs_of(&mesh);
+    assert_eq!((uvs[0], uvs[1], uvs[2], uvs[3][0]), ([0.0, 1.0], [0.0, 0.0], [0.0, 0.0], 1.0), "v one at the base, u by ray parity");
+    // Without the keys: the engine's height 30 and top edge 1.0.
+    let bare = ShockwaveDef { class: "omegaexplode".into(), rate: Some(fx(50.0)), rays: Some(4), ..ShockwaveDef::default() };
+    let positions: Vec<[f32; 3]> = wave_mesh(&bare).attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().to_vec();
+    assert_eq!((radius(&positions[1]), positions[1][1]), (50, 30.0));
+}
+
+#[test]
+fn the_omega_ring_grows_by_time_and_its_colour_steps_to_a_third_when_the_fade_starts() {
+    let omega = ShockwaveDef { class: "omegaexplode".into(), fade_factor: Some(fx(0.5)), ..wave("omega") };
+    // Rate 10: current radius 20 t. Radius 30, factor 4: ends at 120 (t = 6), fades from 60 (t = 3).
+    assert_eq!(ring_state(&omega, 30.0, 2.0), Some((2.0, 1.0)), "the mesh holds the rate: scaled by t");
+    let (_, k) = ring_state(&omega, 30.0, 3.05).unwrap();
+    assert!((k - (120.0 - 61.0) / (60.0 * 3.0)).abs() < 1e-4, "a third of the plain fade, got {k}");
+    assert!(ring_state(&omega, 30.0, 6.1).is_none());
+    // The plain ring at the same moment keeps the whole fade.
+    assert!(ring_state(&wave("ring"), 30.0, 3.05).unwrap().1 > 0.9);
+}
+
+#[test]
+fn the_arc_spreads_its_rays_over_wave_arc_about_its_direction_and_joins_the_last_to_the_first() {
+    let mesh = arc_mesh(7, 90.0);
+    let positions: Vec<[f32; 3]> = mesh.attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().to_vec();
+    assert_eq!(positions.len(), 7 * 6);
+    let angles: Vec<i32> = (0..7).map(|i| positions[i * 6][0].atan2(positions[i * 6][2]).to_degrees().round() as i32).collect();
+    assert_eq!(angles, vec![-45, -30, -15, 0, 15, 30, 45], "even over the arc, centred on +Z");
+    let indices: Vec<u32> = mesh.indices().unwrap().iter().map(|i| i as u32).collect();
+    assert_eq!(indices.len(), 7 * 3 * 6, "every ray joins the next, the last the first");
+    assert!(indices.chunks(6).last().unwrap().contains(&1), "the last band ends on the first ray");
+    // A shockwave of class `shockwavecannon` draws as the arc.
+    let arc = ShockwaveDef { class: "shockwavecannon".into(), arc: Some(fx(60.0)), rays: Some(3), ..ShockwaveDef::default() };
+    let positions: Vec<[f32; 3]> = wave_mesh(&arc).attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().to_vec();
+    assert_eq!(positions[0][0].atan2(positions[0][2]).to_degrees().round() as i32, -30);
 }
 
 #[test]
@@ -469,7 +526,9 @@ fn the_cluster_is_spawned_animated_and_hidden_and_the_ring_is_tinted_and_ended()
 #[test]
 fn every_explosion_mesh_carries_the_attributes_the_material_reads() {
     use crate::render::fx::stock_shots::missing_attributes;
-    let meshes: Vec<(String, Mesh)> = [1u32, 6, 16].into_iter().map(|rays| (format!("ring of {rays} rays"), ring_mesh(rays))).chain([("cluster quad".to_owned(), cluster_quad())]).collect();
+    let meshes: Vec<(String, Mesh)> = [1u32, 6, 16].into_iter().map(|rays| (format!("ring of {rays} rays"), ring_mesh(rays)))
+        .chain([1u32, 7].map(|rays| (format!("arc of {rays} rays"), arc_mesh(rays, 90.0))))
+        .chain([("omega ring".to_owned(), omega_mesh(4, 10.0, 1.0, 30.0)), ("cluster quad".to_owned(), cluster_quad())]).collect();
     for (name, mesh) in &meshes {
         assert!(missing_attributes(mesh).is_empty(), "{name} lacks {:?}", missing_attributes(mesh));
         // The colour is white, one per vertex: the look is unchanged.
