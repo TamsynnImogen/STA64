@@ -34,6 +34,7 @@ pub mod digest;
 pub mod economy;
 mod ferengi;
 pub mod event;
+pub mod fingerprint;
 pub mod fake;
 pub mod group;
 pub mod kinematics;
@@ -118,6 +119,13 @@ pub use sta_core::fixed;
 pub use sta_core::{ContentKey, EntityId, Fixed, PlayerId, SEAM_REV, TICK_HZ, TeamId, Tick, Vec3};
 /// Movement limits now live with the rest of a unit's definition.
 pub use sta_content::MoveStats;
+
+/// The identity of this build's simulation rules: a digest of the sources of `sta_core`,
+/// `sta_content` and `sta_sim` (taken by `build.rs`, the same on every platform for the same
+/// sources). Until the first alpha the replay and snapshot format numbers are frozen, and a file in
+/// that format carries the fingerprint of the build that wrote it: a build with another fingerprint
+/// refuses it as made by a different development build. It is not part of [`Sim::digest`].
+pub const SIM_FINGERPRINT: u64 = include!(concat!(env!("OUT_DIR"), "/sim_fingerprint.rs"));
 
 pub use event::{MinerPhase, Removal, SimEvent};
 pub use source::WorldSource;

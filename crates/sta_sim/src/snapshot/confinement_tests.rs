@@ -125,8 +125,7 @@ fn mandatory_suffix_rejects_bad_rows_versions_trailing_and_unusable_bounds() {
     body_only.extend(postcard::to_allocvec(&bounds).unwrap());
     assert!(Sim::from_snapshot(&body_only, Some(db.clone())).is_err());
     for suffix in [vec![0], bytes.clone()] {
-        let mut trailing = bytes.clone();
-        trailing.extend(suffix);
+        let trailing = chain::trailing(&bytes, &suffix);
         assert!(Sim::from_snapshot(&trailing, Some(db.clone())).is_err());
     }
 }

@@ -66,8 +66,7 @@ fn appearance_record_refuses_unknown_versions_missing_data_and_noncanonical_rows
     assert!(chain::corrupt(&bad, Some(content.clone())).contains("appearance record version"));
     let truncated = chain::before(&bytes, record);
     assert!(Sim::from_snapshot(&truncated, Some(content.clone())).is_err());
-    let mut trailing = bytes;
-    trailing.push(0);
+    let trailing = chain::trailing(&bytes, &[0]);
     assert!(chain::corrupt(&trailing, Some(content)).contains("trailing"));
 }
 

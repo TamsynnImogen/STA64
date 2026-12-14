@@ -24,8 +24,8 @@ pub(super) const MISSION_SWITCHES: usize = 24;
 pub(super) const REPAIRS: usize = 25;
 pub(super) const RECYCLES: usize = 26;
 pub(super) const NEBULA_SHIELDS: usize = 27;
-/// Number of segments [`split`] returns, including the header.
-pub(super) const LEN: usize = 93;
+/// Number of segments [`split`] returns, including the header and the fingerprint trailer.
+pub(super) const LEN: usize = 94;
 pub(super) const GROUPS: usize = 41;
 pub(super) const IDLE_SEATS: usize = 45;
 pub(super) const REGION_STATES: usize = 46;
@@ -178,7 +178,9 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<Vec<(u32, u16)>>(&mut rest, &mut out);
     cut::<Vec<(EntityId, crate::kinematics::attitude::Attitude)>>(&mut rest, &mut out);
     cut::<Vec<(EntityId, crate::mine_array::Mine)>>(&mut rest, &mut out);
-    assert!(rest.is_empty(), "the chain covers the whole snapshot");
+    // The build fingerprint trailer of the development format: kept by `with`, dropped by `before`.
+    assert_eq!(rest.len(), crate::fingerprint::LEN, "the chain ends with the build fingerprint");
+    out.push(rest.to_vec());
     assert_eq!(out.len(), LEN);
     out
 }
@@ -201,6 +203,14 @@ pub(crate) fn with(bytes: &[u8], index: usize, record: Vec<u8>) -> Vec<u8> {
 /// `bytes` cut before record `index`.
 pub(crate) fn before(bytes: &[u8], index: usize) -> Vec<u8> {
     join(&split(bytes)[..index])
+}
+
+/// `bytes` with `extra` after its last record, before the build fingerprint trailer: what a
+/// decoder that stops early leaves over.
+pub(crate) fn trailing(bytes: &[u8], extra: &[u8]) -> Vec<u8> {
+    let mut segments = split(bytes);
+    segments.insert(LEN - 1, extra.to_vec());
+    join(&segments)
 }
 
 /// The same snapshot prefix written before the given record existed.

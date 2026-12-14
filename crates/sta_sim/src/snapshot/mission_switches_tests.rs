@@ -47,8 +47,7 @@ fn the_record_is_mandatory_and_schema_checked() {
     }
     let missing = chain::before(&bytes, chain::MISSION_SWITCHES);
     assert!(matches!(Sim::from_snapshot(&missing, None), Err(SnapshotError::Corrupt(_))));
-    let mut trailing = bytes;
-    trailing.push(0);
+    let trailing = chain::trailing(&bytes, &[0]);
     assert!(chain::corrupt(&trailing, None).contains("trailing"));
 }
 

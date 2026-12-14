@@ -49,7 +49,6 @@ fn save_load_save_is_byte_identical_and_the_old_format_and_damage_are_refused() 
     assert!(Sim::from_snapshot(&cut, content.clone()).is_err());
     cut[4..6].copy_from_slice(&27u16.to_le_bytes());
     assert_eq!(Sim::from_snapshot(&cut, content.clone()).err(), Some(SnapshotError::FormatVersion { found: 27 }));
-    let mut trailing = bytes;
-    trailing.push(0);
+    let trailing = chain::trailing(&bytes, &[0]);
     assert!(chain::corrupt(&trailing, content).contains("trailing"));
 }

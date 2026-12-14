@@ -8,13 +8,18 @@
 //! - [`Recorder`] steps a [`Sim`] and logs as it goes; [`Replay::play`] runs
 //!   a replay from tick 0 and checks every digest, so a desync (or a sim
 //!   change that breaks old replays) names the first tick that differs.
-//! - Wire format: magic `STAR`, a `u16` format version, then `postcard`.
+//! - Wire format: magic `STAR`, a `u16` format version, then `postcard`; in
+//!   the development format ([`DEV_FORMAT`]) the recording build's
+//!   [`SIM_FINGERPRINT`] follows ([`crate::fingerprint`]).
 //!   The body also carries [`SEAM_REV`] and the content hash; [`Replay::decode`]
-//!   rejects a file whose magic, format or seam revision it does not know,
-//!   or whose body leaves trailing bytes.
+//!   rejects a file whose magic, format, build fingerprint or seam revision it
+//!   does not know, or whose body leaves trailing bytes.
 //!   Content is checked when a game is built from the replay.
+//! - Until the first alpha the format number is frozen (see [`FORMAT_VERSION`]):
+//!   a change to the simulation or to this layout raises no number; the
+//!   fingerprint refuses files of other builds.
 //! - [`GameOptions`] is recorded explicitly (since format 2). When it gains
-//!   fields, add them here with a format bump.
+//!   fields, add them here (with a format bump after the first alpha).
 //! - Format 3 adds [`StartRec`]: whether the game was started with each seat's
 //!   race start forces (`Sim::from_setup_with_starts`, Instant Action) and a
 //!   hash of the loadouts that produced. The loadouts themselves are not in
@@ -37,7 +42,7 @@ use sta_content::Races;
 use crate::command::Command;
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::source::WorldSource;
-use crate::{SEAM_REV, Sim};
+use crate::{SEAM_REV, SIM_FINGERPRINT, Sim};
 
 /// First four bytes of every replay file.
 pub const MAGIC: [u8; 4] = *b"STAR";
@@ -214,7 +219,19 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// enemy craft by its `acceleration`, `accelCont` and `drag` keys, blows up on them and flies home by
 /// `returnSpeed` and `slowdownDist`; it stood still before, so a match's outcome differs and format
 /// 57 is refused, not replayed into a desync.
-pub const FORMAT_VERSION: u16 = 58;
+///
+/// **Frozen until the first alpha.** Format 59 ([`DEV_FORMAT`]) is the development format: pull
+/// requests that change the simulation no longer raise the number (parallel requests formed
+/// rebase chains over it, and before alpha no recording has to load in another build). Instead a
+/// format-59 file ends with the [`SIM_FINGERPRINT`] of the build that recorded it (the trailer of
+/// [`crate::fingerprint`], after the `postcard` body), and [`Replay::decode`] refuses one whose
+/// fingerprint is not this build's ([`ReplayError::OtherBuild`]) before it reads the body. A layout change
+/// needs no number either: it moves the fingerprint like any other sim change. Formats 58 and
+/// earlier keep the rules above. At the first alpha the numbers move per change again.
+pub const FORMAT_VERSION: u16 = DEV_FORMAT;
+/// The replay format of every development build until the first alpha (see [`FORMAT_VERSION`]):
+/// files in it are told apart by [`SIM_FINGERPRINT`], not by their number.
+pub const DEV_FORMAT: u16 = 59;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both
@@ -239,6 +256,9 @@ pub enum ReplayError {
     BadMagic,
     /// Written by a different layout of this file.
     FormatVersion { found: u16 },
+    /// Recorded in the development format by a build with other simulation rules
+    /// ([`SIM_FINGERPRINT`] `found`).
+    OtherBuild { found: u64 },
     /// Written against another seam revision: commands may not decode alike.
     SeamRev { found: u32 },
     /// Truncated or corrupt body.
@@ -269,6 +289,9 @@ impl std::fmt::Display for ReplayError {
             }
             ReplayError::FormatVersion { found } => {
                 write!(f, "replay format {found}, expected {FORMAT_VERSION}")
+            }
+            ReplayError::OtherBuild { found } => {
+                write!(f, "replay was recorded by a different development build of STA64 (sim fingerprint {found:016x}, this build {SIM_FINGERPRINT:016x}). Play it with the build that recorded it.")
             }
             ReplayError::SeamRev { found } => {
                 write!(f, "replay seam revision {found}, expected {SEAM_REV}")
@@ -603,6 +626,9 @@ impl Replay {
             postcard::to_allocvec(self)
         };
         out.extend(body.expect("replay serialises"));
+        if version == DEV_FORMAT {
+            crate::fingerprint::append(&mut out);
+        }
         out
     }
 
@@ -615,6 +641,19 @@ impl Replay {
         if !matches!(found, PRE_MISSION_REPLIES_FORMAT | PRE_MAP_OBJECTIVE_FORMAT | PRE_A1_DIPLOMACY_FORMAT | PRE_A1_SCOUT_FORMAT | PRE_FAIR_MINING_FORMAT | PRE_REPEAT_FORMAT | FORMAT_VERSION) {
             return Err(ReplayError::FormatVersion { found });
         }
+        // A development-format file ends with the fingerprint of the build that recorded it:
+        // another build's rules would not replay it, whatever its body says.
+        let bytes = if found == DEV_FORMAT {
+            match crate::fingerprint::strip(bytes, 6) {
+                Ok(body) => body,
+                Err(crate::fingerprint::Trailer::Missing) => {
+                    return Err(ReplayError::Corrupt("no build fingerprint at the end".into()));
+                }
+                Err(crate::fingerprint::Trailer::Other(found)) => return Err(ReplayError::OtherBuild { found }),
+            }
+        } else {
+            bytes
+        };
         // Revision is the first postcard field. Reject it before decoding a
         // command payload using a different schema.
         let (seam, _): (u32, _) = postcard::take_from_bytes(&bytes[6..])
@@ -1324,6 +1363,32 @@ mod tests {
     }
 
     #[test]
+    fn a_development_format_replay_of_another_build_is_refused_by_its_fingerprint() {
+        let bytes = record(10).0.encode();
+        assert_eq!(FORMAT_VERSION, DEV_FORMAT, "the format number is frozen until the first alpha");
+        assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), DEV_FORMAT);
+        let (body, trailer) = bytes.split_at(bytes.len() - crate::fingerprint::LEN);
+        assert_eq!(trailer[..4], crate::fingerprint::MARKER);
+        assert_eq!(trailer[4..], SIM_FINGERPRINT.to_le_bytes());
+        assert!(Replay::decode(&bytes).is_ok());
+
+        // Another build's fingerprint: refused before the body is read, even a body that would
+        // no longer decode (another build may have another layout).
+        let other = crate::fingerprint::forge_other_build(&bytes);
+        let found = SIM_FINGERPRINT ^ 0x5a5a_5a5a_5a5a_5a5a;
+        let e = Replay::decode(&other).unwrap_err();
+        assert_eq!(e, ReplayError::OtherBuild { found });
+        assert!(e.to_string().contains("different development build"), "{e}");
+        let mut garbled = other.clone();
+        garbled[6..body.len()].fill(0xff);
+        assert_eq!(Replay::decode(&garbled).unwrap_err(), ReplayError::OtherBuild { found });
+
+        // No trailer (cut, or written without one) is damage, not another build.
+        assert!(matches!(Replay::decode(body), Err(ReplayError::Corrupt(_))));
+        assert!(matches!(Replay::decode(&bytes[..bytes.len() - 1]), Err(ReplayError::Corrupt(_))));
+    }
+
+    #[test]
     fn rejects_replay_format_two_explicitly() {
         let mut bytes = record(10).0.encode();
         bytes[4..6].copy_from_slice(&2u16.to_le_bytes());
@@ -1361,18 +1426,10 @@ mod tests {
             Replay::decode(&bytes).unwrap_err(),
             ReplayError::FormatVersion { found: other }
         );
-        // Recordings from before the FO hook keys (#1780), the FO hook rules applied under Fo3 and Fo4
-        // the mining rules of format 30, the map-object rules of format 31 and the upgrade-pod and
-        // repair-yard rules of format 32, the station-box steering of format 33 and the replacement
-        // shield transfer of format 34, the cloak alert and Roots spawn of format 35 and the order-flow rules
-        // of format 38 (formats 36 and 37 before them), the name draws of format 39 and the Fleet
-        // Operations cloak change of format 40, the immediate cloak of format 41, the Roots spawn cloak
-        // and fire from cloak of format 42, the station sites of format 43, the shot-time hit location of format 44,
-        // the special-weapon effect keys of format 45, the ion storm growth of format 46 and the
-        // build and repair keys of format 52, format 56, from before the pitch servo, and format 57, from
-        // before the mine arrays moved, are refused. Format 35
-        // retains a dedicated reader.
-        for found in (22..=34u16).chain(36..FORMAT_VERSION) {
+        // The numbered formats from before the development format, other than the ones with a
+        // reader (17 to 21 and 35), are refused by number. The range does not grow until the
+        // first alpha: the development format is refused by build fingerprint instead (below).
+        for found in (22..=34u16).chain(36..DEV_FORMAT) {
             bytes[4] = found as u8;
             assert_eq!(Replay::decode(&bytes).unwrap_err(), ReplayError::FormatVersion { found });
         }

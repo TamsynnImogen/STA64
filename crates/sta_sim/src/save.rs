@@ -92,6 +92,9 @@ pub enum SaveError {
     ReplayFormat { found: u16, expected: u16 },
     /// Another seam revision: commands may not decode alike.
     SeamRev { found: u32, expected: u32 },
+    /// Made by a development build with other simulation rules (another
+    /// [`crate::SIM_FINGERPRINT`]); the formats are frozen until the first alpha.
+    OtherBuild { found: u64, expected: u64 },
     /// Truncated, garbled or inconsistent.
     Damaged(String),
     /// The content is not the content the game was played on (other content
@@ -157,6 +160,10 @@ impl std::fmt::Display for SaveError {
                 f,
                 "the save was made against seam revision {found} from {} STA64 (this build is {expected}). Saves are not migrated. Open it with the build that saved it.",
                 when(found < expected)
+            ),
+            SaveError::OtherBuild { found, expected } => write!(
+                f,
+                "the save was made by a different development build of STA64 (sim fingerprint {found:016x}, this build {expected:016x}). Saves are not migrated. Open it with the build that saved it."
             ),
             SaveError::Damaged(why) => write!(f, "the save file is damaged: {why}"),
             SaveError::ContentMismatch { saved, given, lineage, packs, given_lineage, build_id } => {
@@ -505,6 +512,7 @@ pub fn save(
             replay::FORMAT_VERSION
         },
         seam_rev: SEAM_REV,
+        sim_fingerprint: crate::SIM_FINGERPRINT,
         content_hash: snap.content_hash,
         lineage: snap.provenance.lineage,
         packs: snap.provenance.packs,

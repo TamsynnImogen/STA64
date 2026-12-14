@@ -21,7 +21,7 @@ fn malformed_attribute_records_are_rejected_for_the_right_reason() {
     assert_eq!(load(chain::enc(&AttrsRec { version: 2, races: vec![], player_races: vec![] })), "unknown attribute record version");
     assert_eq!(load(rec(vec![(id, String::new())], vec![])), "attribute text empty or too long");
     assert_eq!(load(rec(vec![], vec![(PlayerId(9), "fx".into())])), "attribute seat does not exist");
-    let trailing = [chain::split(&bytes).concat(), vec![0]].concat();
+    let trailing = chain::trailing(&bytes, &[0]);
     assert_eq!(chain::corrupt(&trailing, Some(db.clone())), "trailing bytes");
 }
 

@@ -53,9 +53,15 @@ pub const AFTER_FORMAT_59: &[u8] = &[
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 
-/// The fixture through format 59, before the first groups record.
+/// The fixture through format 59, before the first groups record (and without the build
+/// fingerprint trailer of the development format).
 pub fn before_groups(bytes: &[u8]) -> &[u8] {
-    bytes.strip_suffix(AFTER_FORMAT_59).expect("empty sections after format 59")
+    let records = if bytes[4..6] == sta_sim::snapshot::DEV_FORMAT.to_le_bytes() {
+        &bytes[..bytes.len() - sta_sim::fingerprint::LEN]
+    } else {
+        bytes
+    };
+    records.strip_suffix(AFTER_FORMAT_59).expect("empty sections after format 59")
 }
 
 /// The part of an empty-tail fixture before its format 52 move-mode record.

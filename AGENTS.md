@@ -129,6 +129,15 @@ paths fall under an open freeze wait; ones elsewhere carry on.
   changed locally before pushing (see "Builds"), whatever CI will run.
 - Rebase on `origin/main` before asking for review. Regenerate `Cargo.lock`
   (`cargo update -w`), never hand-merge it.
+- Until the first alpha, the replay and snapshot format numbers are frozen
+  (`DEV_FORMAT` in `sta_sim::replay` and `sta_sim::snapshot`): a PR that
+  changes simulation behaviour or appends a record does not bump them and
+  adds no format paragraph or refused-range entry. Files in the development
+  format carry the build's `SIM_FINGERPRINT` (a digest of the `sta_core`,
+  `sta_content` and `sta_sim` sources), which refuses replays, snapshots and
+  saves another build made. A new snapshot record is read when the format
+  is above `PRE_DEV_FORMAT`. The protocol and save container versions still
+  move per change.
 - A PR writes its records into files of its own, never into a file another
   PR also appends to, so parallel PRs do not conflict. Each file is named
   after the branch without `wp/`, any other `/` written `-`

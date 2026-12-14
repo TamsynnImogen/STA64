@@ -97,8 +97,7 @@ fn current_suffix_is_mandatory_and_rejects_noncanonical_rows() {
     }
     let bad = chain::with(&bytes, chain::PERSONNEL, chain::enc(&PersonnelRec { version: 2, rows: Vec::new() }));
     assert_eq!(chain::corrupt(&bad, content()), "unknown personnel record version");
-    let mut trailing = bytes.clone();
-    trailing.push(0);
+    let trailing = chain::trailing(&bytes, &[0]);
     assert_eq!(chain::corrupt(&trailing, content()), "trailing bytes");
 }
 
