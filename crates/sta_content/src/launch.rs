@@ -89,7 +89,8 @@ pub(crate) fn read_sod(vfs: &sta_vfs::Vfs, key: &str) -> ModelSod {
 /// Fill `radius` (SIM-21) of every unit from its SOD's bounding circle times
 /// `ScaleSOD`, whatever render model replaces it. A unit with a render
 /// replacement but no readable SOD gets [`FALLBACK_RADIUS`] and a warning;
-/// one with no model at all keeps zero.
+/// one with no model at all keeps zero. In Armada I a positive
+/// `collisionRadius` replaces the model's radius.
 pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut UnitDef>, profile: Profile) -> Vec<Warning> {
     let repair_bounds = profile.is_armada2();
     let stock_shields = matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic);
@@ -100,6 +101,7 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
         u.shield_geometry = None;
         let key = u.model.to_ascii_lowercase().trim_end_matches(".sod").to_owned();
         if key.is_empty() {
+            a1_collision_radius(u, profile);
             continue;
         }
         let (c, bounds, shield) = *geometry.entry(key.clone()).or_insert_with(|| match read_sod(vfs, &key) {
@@ -135,8 +137,18 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
             Some(c) if c > 0.0 => u.radius = fx(c * scale),
             _ => {}
         }
+        a1_collision_radius(u, profile);
     }
     warnings
+}
+
+/// Armada I's object radius: `collisionRadius` when it is greater than zero, otherwise the
+/// model's bounding radius (read from the executable, static). The Armada II-family engines
+/// fill the same field but nothing reads it there, so only Sta1Classic applies the key.
+fn a1_collision_radius(u: &mut UnitDef, profile: Profile) {
+    if profile == Profile::Sta1Classic && let Some(r) = u.stats.collision_radius.filter(|r| *r > Fixed::ZERO) {
+        u.radius = r;
+    }
 }
 
 /// The launch point of `def` from its model (`None`: model not readable).
@@ -366,4 +378,32 @@ fn mine_aim(def: &UnitDef, sod: &Sod, profile: Profile) -> Option<LocationAims> 
         hull: offsets[6],
     };
     (aims != LocationAims::default()).then_some(aims)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #1765: Armada I takes a positive `collisionRadius` as the object's radius; zero or
+    /// negative keeps the model's, and the Armada II family ignores the key. Invented values.
+    #[test]
+    fn armada_one_collision_radius_replaces_the_model_radius() {
+        let vfs = sta_vfs::Vfs::default();
+        for (profile, authored, expected) in [
+            (Profile::Sta1Classic, Some(5.0), 5.0),
+            (Profile::Sta1Classic, Some(0.0), 0.0),
+            (Profile::Sta1Classic, Some(-3.0), 0.0),
+            (Profile::Sta1Classic, None, 0.0),
+            (Profile::Sta2Classic, Some(5.0), 0.0),
+            (Profile::Fo4, Some(2.0), 0.0),
+        ] {
+            for model in ["", "no_such_model"] {
+                let mut u = UnitDef::new("ship", "craft");
+                u.model = model.into();
+                u.stats.collision_radius = authored.map(Fixed::from_f64);
+                attach_radii(&vfs, std::iter::once(&mut u), profile);
+                assert_eq!(u.radius, Fixed::from_f64(expected), "{profile:?} {authored:?} {model:?}");
+            }
+        }
+    }
 }

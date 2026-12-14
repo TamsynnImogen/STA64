@@ -515,7 +515,9 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         }
         let (weapon_features, fire_arcs) = features_of(&format!("{s}.odf"), odf, &Overrides::default(), &mut warnings);
         def.features = Some(weapon_features);
-        def.legacy_fire_arcs = fire_arcs;
+        // Armada I applies its restricted arc whatever the A2X arc switch says (the profile
+        // leaves that switch off); a weapon's own `Feature_fire_arcs` key still decides.
+        def.legacy_fire_arcs = fire_arcs.or((profile == Profile::Sta1Classic && arc.is_some()).then_some(true));
         lookups.share(&mut def.base);
         weapon_arcs.insert(stem(s), arc);
         weapon_names.insert(stem(s));
@@ -1131,6 +1133,39 @@ mod tests {
             assert_eq!(db.unit(db.key("plain").unwrap()).unwrap().movement.backward_accel, None, "{profile:?}");
             // An explicit zero is a value where the hooks read it, not an absent key.
             assert_eq!(db.unit(db.key("stopless").unwrap()).unwrap().movement.backward_accel, on.then_some(Fixed::ZERO), "{profile:?}");
+        }
+    }
+
+    /// #1765: an Armada I weapon with `restrictFireArc` fires inside the fixed bow wedge and
+    /// ignores `fireArc`; the Armada II family keeps `fireArc` and its arc switch. Invented values.
+    #[test]
+    fn armada_one_restricted_weapons_take_the_fixed_bow_wedge() {
+        let files = [
+            ("ship", "classLabel = \"craft\"\nweapon1 = \"pulse\"\nweaponHardPoints1 = \"hp01\"\nweapon2 = \"wide\"\nweaponHardPoints2 = \"hp02\"\nweapon3 = \"free\"\nweaponHardPoints3 = \"hp03\"\n"),
+            ("pulse", "classLabel = \"cannon\"\nwpnName = \"P\"\nrestrictFireArc = 1\n"),
+            ("wide", "classLabel = \"cannon\"\nwpnName = \"W\"\nrestrictFireArc = 1\nfireArc = 1.5\n"),
+            ("free", "classLabel = \"cannon\"\nwpnName = \"F\"\n"),
+        ];
+        let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
+        // The threshold's exact bits: 1 / sqrt(1 + 0.58^2) in Q32.32.
+        let pinned = crate::weapon::a1_restricted_arc().min_dot;
+        assert_eq!(pinned.to_bits(), 3715280668);
+        let wedge = pinned.to_f32() as f64;
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::FleetOps4] {
+            let (db, _) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
+            let ship = db.unit(db.key("ship").unwrap()).unwrap();
+            let arcs: Vec<_> = ship.hardpoints.iter().map(|h| h.arc.map(|a| a.min_dot.to_f32() as f64)).collect();
+            let enabled: Vec<_> = ship.hardpoints.iter().map(|h| db.legacy_fire_arcs(ship, db.weapon(h.weapon.key).unwrap())).collect();
+            if profile == Profile::Sta1Classic {
+                assert!((arcs[0].unwrap() - wedge).abs() < 1e-4 && (arcs[1].unwrap() - wedge).abs() < 1e-4, "{arcs:?}");
+                assert_eq!(arcs[2], None);
+                assert_eq!(enabled, [true, true, false]);
+            } else {
+                assert_eq!(arcs[0], None, "{profile:?}");
+                assert!((arcs[1].unwrap() - 1.5f64.cos()).abs() < 1e-4, "{profile:?}");
+                assert_eq!(enabled, [false, false, false], "{profile:?}");
+            }
         }
     }
 

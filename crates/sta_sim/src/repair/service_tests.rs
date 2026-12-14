@@ -347,3 +347,22 @@ fn the_fleet_operations_hooks_weigh_a_yards_queue_two_seconds_a_ship() {
         assert_eq!(w.sim.repairs().yard_of(second), Some(if near { near_yard } else { far }), "{profile:?}");
     }
 }
+
+/// #1765: Armada I's `RepairTime` is the whole system's time, so a yard repairs a 100-point
+/// system with a time of 50 at 0.5 s a point; the Armada II family reads 50 s a point.
+#[test]
+fn armada_one_yards_read_repair_time_for_the_whole_system() {
+    let mut lost = Vec::new();
+    for profile in [sta_content::Profile::Sta1Classic, sta_content::Profile::Sta2Classic] {
+        let mut w = world(db_on(Some(profile), |u| if u.odf == "fx_cruiser" { u.repair.system_times[0] = Some(Fixed::from_int(50)) }), 20);
+        let ship = w.ship;
+        w.damage(ship);
+        assert!(!rejected(&w.order(vec![ship], None)), "{profile:?}");
+        w.sim.units.get_mut(ship).unwrap().pos = v(0, 20);
+        w.run(1);
+        let left = w.sim.subsystem_state(ship, Subsystem::Engines).unwrap().1;
+        lost.push((Fixed::from_int(100) - left).to_f32());
+    }
+    // 100 / 0.5 = 200 points a second (capped at the 100 missing) against 100 / 50 = 2.
+    assert!(lost[0] == 100.0 && lost[1] < 3.0, "{lost:?}");
+}
