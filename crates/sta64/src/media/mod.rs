@@ -227,10 +227,16 @@ pub struct Movies {
     pending: VecDeque<PlayMovie>,
     fullscreen: Option<Player>,
     panels: Vec<Player>,
+    panel_feather: std::collections::HashMap<AssetId<Image>, ([bool; 4], u32)>,
     skip: bool,
 }
 
 impl Movies {
+    /// Apply a smooth edge-alpha feather (`[left, top, right, bottom]`, `margin` px) to every
+    /// decoded video frame written into `image` via [`MovieTarget::Panel`].
+    pub(crate) fn set_panel_feather(&mut self, image: &Handle<Image>, edges: [bool; 4], margin: u32) {
+        self.panel_feather.insert(image.id(), (edges, margin));
+    }
     /// A movie waiting for the screen, as a test of another module needs one without a file.
     #[cfg(test)]
     pub(crate) fn busy_for_test() -> Self {
@@ -307,6 +313,44 @@ fn blank(w: u32, h: u32) -> Image {
         TextureFormat::Rgba8UnormSrgb,
         RenderAssetUsages::default(),
     )
+}
+
+fn blank_transparent(w: u32, h: u32) -> Image {
+    Image::new_fill(
+        Extent3d { width: w.max(1), height: h.max(1), depth_or_array_layers: 1 },
+        TextureDimension::D2,
+        &[0, 0, 0, 0],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
+}
+
+/// Smoothstep-feather the alpha channel of the outer `margin` pixels along whichever of
+/// `[left, top, right, bottom]` are `true`, so inset Bink clips blend cleanly into a backdrop.
+pub(crate) fn feather_rgba(rgba: &mut [u8], w: u32, h: u32, edges: [bool; 4], margin: u32) {
+    if margin == 0 || !edges.iter().any(|&e| e) {
+        return;
+    }
+    let (w, h, m) = (w as usize, h as usize, margin as usize);
+    let mf = margin as f32;
+    for y in 0..h {
+        let dt = if edges[1] { y } else { m };
+        let db = if edges[3] { h.saturating_sub(1 + y) } else { m };
+        let dy = dt.min(db);
+        for x in 0..w {
+            let dl = if edges[0] { x } else { m };
+            let dr = if edges[2] { w.saturating_sub(1 + x) } else { m };
+            let d = dy.min(dl.min(dr));
+            if d < m {
+                let t = (d as f32 / mf).clamp(0.0, 1.0);
+                let s = t * t * (3.0 - 2.0 * t);
+                let idx = (y * w + x) * 4 + 3;
+                if let Some(a) = rgba.get_mut(idx) {
+                    *a = (*a as f32 * s).round() as u8;
+                }
+            }
+        }
+    }
 }
 
 /// Esc, Space, Enter or a click skips a skippable fullscreen movie. While any fullscreen movie
@@ -438,13 +482,14 @@ fn drive(
     let mut ended: Vec<(Player, MovieOutcome)> = Vec::new();
     if let Some(mut p) = movies.fullscreen.take() {
         let skipped = skip && p.skippable;
-        match step(&mut p, dt, skipped, &mut images, mixer.as_deref_mut()) {
+        match step(&mut p, dt, skipped, &mut images, mixer.as_deref_mut(), None) {
             Some(o) => ended.push((p, o)),
             None => movies.fullscreen = Some(p),
         }
     }
     for mut p in std::mem::take(&mut movies.panels) {
-        match step(&mut p, dt, false, &mut images, mixer.as_deref_mut()) {
+        let feather = movies.panel_feather.get(&p.image.id()).copied();
+        match step(&mut p, dt, false, &mut images, mixer.as_deref_mut(), feather) {
             Some(o) => ended.push((p, o)),
             None => movies.panels.push(p),
         }
@@ -455,10 +500,11 @@ fn drive(
         }
         let panel = p.overlay.is_none().then(|| (p.image.clone(), p.size));
         let (id, name) = finish(p, &mut commands);
-        if let Some((h, (w, hh))) = panel
-            && let Some(mut img) = images.get_mut(&h)
-        {
-            *img = blank(w, hh); // the panel goes dark rather than keeping the last frame
+        if let Some((h, (w, hh))) = panel {
+            movies.panel_feather.remove(&h.id());
+            if let Some(mut img) = images.get_mut(&h) {
+                *img = blank(w, hh); // the panel goes dark rather than keeping the last frame
+            }
         }
         done.write(MovieFinished { id, name, outcome });
     }
@@ -532,7 +578,8 @@ fn start(req: &PlayMovie, opened: locate::Opened, images: &mut Assets<Image>, co
     if let (MovieTarget::Panel(h), true) = (&req.target, size.0 > 0)
         && let Some(mut img) = images.get_mut(h)
     {
-        *img = blank(size.0, size.1);
+        // Keep panel overlays transparent while buffering frame 0 so hover clips do not flash black.
+        *img = blank_transparent(size.0, size.1);
     }
     let overlay = matches!(req.target, MovieTarget::Fullscreen).then(|| spawn_overlay(commands, req.id, image.clone(), size));
     let decoder = Decoder::spawn(opened.movie, stream.clone(), opened.sidecar, req.plays);
@@ -608,7 +655,14 @@ fn fit_overlays(window: Query<&Window, With<PrimaryWindow>>, mut fits: Query<(&M
 }
 
 /// One frame of one movie; `Some` when it is over.
-fn step(p: &mut Player, dt: f64, skip: bool, images: &mut Assets<Image>, mixer: Option<&mut Mixer>) -> Option<MovieOutcome> {
+fn step(
+    p: &mut Player,
+    dt: f64,
+    skip: bool,
+    images: &mut Assets<Image>,
+    mixer: Option<&mut Mixer>,
+    feather: Option<([bool; 4], u32)>,
+) -> Option<MovieOutcome> {
     if skip {
         return Some(MovieOutcome::Skipped);
     }
@@ -671,7 +725,7 @@ fn step(p: &mut Player, dt: f64, skip: bool, images: &mut Assets<Image>, mixer: 
                 latest = p.frames.pop_front();
             }
             if let Some(f) = latest {
-                show(p, f, images);
+                show(p, f, images, feather);
                 if p.first_frame_only {
                     // Let the frame reach the viewscreen before closing the player.
                     return None;
@@ -699,10 +753,13 @@ fn step(p: &mut Player, dt: f64, skip: bool, images: &mut Assets<Image>, mixer: 
     }
 }
 
-fn show(p: &mut Player, f: Frame, images: &mut Assets<Image>) {
+fn show(p: &mut Player, mut f: Frame, images: &mut Assets<Image>, feather: Option<([bool; 4], u32)>) {
     let Some(mut img) = images.get_mut(&p.image) else { return };
     if (img.width(), img.height()) != (f.width, f.height) {
         *img = blank(f.width, f.height);
+    }
+    if let Some((edges, margin)) = feather {
+        feather_rgba(&mut f.rgba, f.width, f.height, edges, margin);
     }
     img.data = Some(f.rgba);
     p.size = (f.width, f.height);

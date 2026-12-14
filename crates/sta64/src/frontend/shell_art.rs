@@ -492,16 +492,40 @@ fn load_backdrop(vfs: &Vfs, stem: &str, overlay: bool, options_sound: bool, imag
     })
 }
 
+/// Interior edges (`[left, top, right, bottom]`) to soft-feather on Armada I inset Bink clips so
+/// their Bink-encoded nebula borders blend smoothly into the underlying 640x480 backdrop.
+fn a1_bik_feather_edges(path: &str) -> Option<[bool; 4]> {
+    match path {
+        A1_MAIN_SINGLE_IDLE | A1_MAIN_SINGLE_HOVER | A1_MAIN_OPT_IDLE | A1_MAIN_OPT_HOVER
+        | A1_SP_FED_IDLE | A1_SP_FED_HOVER | A1_SP_ROM_IDLE | A1_SP_ROM_HOVER => {
+            Some([false, true, true, true])
+        }
+        A1_SP_KLING_IDLE | A1_SP_KLING_HOVER | A1_SP_BORG_IDLE | A1_SP_BORG_HOVER => {
+            Some([true, true, false, true])
+        }
+        A1_MAIN_MULTI_IDLE | A1_MAIN_MULTI_HOVER | A1_MAIN_CRED_IDLE | A1_MAIN_CRED_HOVER
+        | A1_SP_OMEGA_IDLE | A1_SP_OMEGA_HOVER => Some([true, true, true, true]),
+        _ => None,
+    }
+}
+
 fn load_extra(vfs: &Vfs, stem_or_path: &str, images: &mut Assets<Image>) -> Option<Handle<Image>> {
     if stem_or_path.ends_with(".bik") {
         let bytes = vfs.read(stem_or_path)?.ok()?;
         let mut movie = sta_media::Movie::open_bytes(bytes).ok()?;
         let frame = movie.next_video_frame().ok()??;
+        let mut pixels = frame.to_rgba();
+        let has_alpha = if let Some(edges) = a1_bik_feather_edges(stem_or_path) {
+            crate::media::feather_rgba(&mut pixels, frame.width(), frame.height(), edges, 16);
+            true
+        } else {
+            false
+        };
         let rgba = Rgba {
             width: frame.width(),
             height: frame.height(),
-            pixels: frame.to_rgba(),
-            has_alpha: false,
+            pixels,
+            has_alpha,
         };
         return Some(upload(rgba, images));
     }
@@ -1015,11 +1039,12 @@ pub(crate) fn sync_a2_hover_biks(
     buttons: Query<(Entity, &WidgetState, &A2HoverBik, Option<&Children>)>,
     mut overlays: Query<(Entity, &mut Visibility, Option<&mut ImageNode>), (With<A2HoverBikOverlay>, Without<A2SingleEmblemOverlay>)>,
     mut emblems: Query<(Entity, &mut Visibility, Option<&mut ImageNode>), (With<A2SingleEmblemOverlay>, Without<A2HoverBikOverlay>)>,
-    (mut images, mut ids, mut play, mut stop): (
+    (mut images, mut ids, mut play, mut stop, mut movies): (
         Option<ResMut<Assets<Image>>>,
         Option<ResMut<crate::media::MovieIds>>,
         Option<ResMut<Messages<crate::media::PlayMovie>>>,
         Option<ResMut<Messages<crate::media::StopMovie>>>,
+        Option<ResMut<crate::media::Movies>>,
     ),
 ) {
     let active = if art.enabled && !art.overlay_mount {
@@ -1045,6 +1070,9 @@ pub(crate) fn sync_a2_hover_biks(
             && let (Some(images), Some(ids), Some(play)) = (images.as_deref_mut(), ids.as_deref_mut(), play.as_deref_mut())
         {
             let handle = blank_panel_image(images);
+            if let (Some(edges), Some(movies)) = (a1_bik_feather_edges(path), movies.as_deref_mut()) {
+                movies.set_panel_feather(&handle, edges, 16);
+            }
             let id = ids.next();
             play.write(crate::media::PlayMovie {
                 id,
@@ -1093,6 +1121,9 @@ pub(crate) fn sync_a2_hover_biks(
             && let (Some(images), Some(ids), Some(play)) = (images.as_deref_mut(), ids.as_deref_mut(), play.as_deref_mut())
         {
             let handle = blank_panel_image(images);
+            if let (Some(edges), Some(movies)) = (a1_bik_feather_edges(path), movies.as_deref_mut()) {
+                movies.set_panel_feather(&handle, edges, 16);
+            }
             let id = ids.next();
             play.write(crate::media::PlayMovie {
                 id,
@@ -1230,6 +1261,9 @@ pub(crate) fn paint_buttons(
     theme: Res<Theme>,
 ) {
     for (root, screen) in &roots {
+        if art.style == ShellStyle::Armada1 && screen.0 == Screen::Main {
+            continue;
+        }
         for entity in children.iter_descendants(root) {
             let Ok((state, kind, parent, current, mut bg, supplied)) = buttons.get_mut(entity) else { continue };
             if current.is_some() && !supplied {
