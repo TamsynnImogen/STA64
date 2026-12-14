@@ -139,12 +139,12 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// spawn (map objects, script spawns, starting units), not only on a yard's, and lets a Roots craft
 /// of the fire-from-cloak `avoidanceClass` fire its regular weapons from a full cloak: neither moves
 /// the content digest, so format 41 is refused, not replayed into a desync.
-/// Format 44 (#1768) tests Armada II family station sites in three layers: `footprintBuffer`
+/// Format 43 (#1768) tests Armada II family station sites in three layers: `footprintBuffer`
 /// widens only the map-edge test (inside `MAP_EDGE_BUFFER`) and the station grid, starbases block
 /// only through the grid, and Fleet Operations use the stock box: a build order an earlier build
-/// refused or accepted now goes the other way, so earlier formats are refused, not replayed into
-/// a desync. (43 is taken by an open PR; re-checked when it merges.)
-pub const FORMAT_VERSION: u16 = 44;
+/// refused or accepted now goes the other way, so format 42 is refused, not replayed into a
+/// desync.
+pub const FORMAT_VERSION: u16 = 43;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both
