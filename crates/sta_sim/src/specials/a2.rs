@@ -333,6 +333,12 @@ pub fn a2_special_target_ok(
 }
 
 impl State {
+    /// Self-destruct shockwaves still growing.
+    #[cfg(test)]
+    pub(crate) fn growing_blasts(&self) -> usize {
+        self.blasts.len()
+    }
+
     pub(super) fn assimilated(&self, id: EntityId) -> impl Iterator<Item = ContentKey> + '_ {
         self.effects.iter().filter_map(move |e| match e.status {
             Status::Stock(stock::Status::Assimilated(key)) | Status::Fleet(fleet_ops4::Status::ExtraWeapon(key))

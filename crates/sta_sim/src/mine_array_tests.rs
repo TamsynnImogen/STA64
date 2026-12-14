@@ -182,6 +182,23 @@ fn a_chasing_mine_survives_a_save() {
     }
 }
 
+/// A save taken while a mine's blast is still growing loads: that blast has no weapon, only the
+/// mine's own self-destruct explosion rule.
+#[test]
+fn a_save_during_a_mine_blast_loads() {
+    let mut sim = world(Profile::Sta2Classic, keys());
+    let mine = spawn(&mut sim, "mine", 0, at(0));
+    spawn(&mut sim, "ship", 1, at(110));
+    while sim.units.get(mine).is_some() {
+        sim.step(&[]);
+    }
+    assert!(sim.specials.a2.growing_blasts() > 0, "the blast is still growing");
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    for _ in 0..30 {
+        assert_eq!(sim.step(&[]).view.digest, restored.step(&[]).view.digest);
+    }
+}
+
 /// A save from before the mine arrays loads with none: the mine takes the place it stands as home.
 #[test]
 fn a_snapshot_from_before_the_mine_arrays_loads_and_the_mine_starts_over() {
