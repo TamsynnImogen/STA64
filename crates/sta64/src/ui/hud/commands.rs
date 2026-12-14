@@ -94,7 +94,7 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
                     || db.profile() != sta_content::Profile::Sta1Classic
                         && !db.weapon_features(weapon).a1_compat
                     || weapon.raw.i64("buttonSlot").is_some_and(|n| (1..=5).contains(&n)))
-                && !super::avatar::choice_weapon(def, kind, weapon)).then_some((slot as u8, kind))
+                && !super::avatar::choice_weapon(db, def, kind, weapon)).then_some((slot as u8, kind))
         })
         .collect();
     let t = transport_state(db, def, kind, u);

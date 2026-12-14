@@ -7,5 +7,6 @@ purpose = "Opens the command info bar with the unit's special buttons (a fixed m
 
 [support]
 status = "partial"
-note = "Fleet Operations hooks only. STA64 acts on it in the Armada I and II profiles too (a gate on the Fleet Operations hooks is a build change; see the TODO file)."
+note = "Fleet Operations hooks only; the Armada I and II profiles ignore it. STA64's dialog holds the craft's replacing specials that need no target, not every special button (see the TODO file)."
+ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

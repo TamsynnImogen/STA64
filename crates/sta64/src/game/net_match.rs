@@ -465,10 +465,13 @@ pub struct NetSide {
 /// peer's own `map` (checked against `Start.map.digest`) and content, each seat with its
 /// race's starting forces. Computer players: `Control::Ai` seats (this machine is the
 /// host) get a controller, `Control::RemoteAi` seats stay AI seats in the sim without one.
-pub fn build_side(nm: &NetMatch, own_map: MapDef, races: &Races) -> Result<NetSide, String> {
+/// `content` is the lobby's content with the tree of the match's tech level
+/// (`crate::map::with_match_tech_tree`), which every peer loads from its own install.
+pub fn build_side(nm: &NetMatch, own_map: MapDef, content: Arc<sta_content::ContentDb>, races: &Races) -> Result<NetSide, String> {
     check_map(&nm.start, &own_map)?;
     let mut setup = nm.setup.clone();
     setup.map = Arc::new(own_map);
+    setup.content = content;
     let (sim, _warnings) = Sim::from_setup_with_starts(&setup, races);
     let controllers = super::controllers(&setup);
     let me = setup.players.iter().find(|p| p.id == nm.me).ok_or("the game has no seat for you")?;

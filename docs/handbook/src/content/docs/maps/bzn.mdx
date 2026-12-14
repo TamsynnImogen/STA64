@@ -50,8 +50,10 @@ Put maps in the mod's `bzn` folder. A child mod's maps add to its parent's;
 - **Setup**: mission type and description, bounds (minimum extent and size),
   ambient light, sky model, star field, race, the tech tree name and the
   mission script names (`.dll`, `.drl`, `.dsl` or `.lua`).
-- A map that names a tech tree makes STA64 load that tree for the match; a
-  missing tree leaves the current one and logs a warning.
+- A map that names a tech tree makes STA64 load that tree for a campaign
+  mission; a missing tree leaves the current one and logs a warning. Instant
+  action and network games play with the tree of their tech level instead
+  ([Tech trees](../../rules/techtree/)).
 
 Positions use the same left-handed convention as SOD models.
 

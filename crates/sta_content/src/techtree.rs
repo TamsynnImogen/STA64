@@ -591,9 +591,10 @@ impl TechTree {
     /// 1. blocked when it is not a def of `db` or the builder or item is a
     ///    map-editor page (`edit_` prefix);
     /// 2. [`Available`](Availability::Available) to every player when its
-    ///    slot carries a `builditem#availability` or `builditem#provided`
-    ///    line, or when the builder carries no such line on any slot (a menu
-    ///    builder: all its slots are plain);
+    ///    slot carries a `builditem#availability` line (where a Fleet
+    ///    Operations hook runs, and Native), or when the builder carries no
+    ///    such line on any slot (a menu builder: all its slots are plain; every
+    ///    builder in Armada I and stock Armada II, which read no such key);
     /// 3. otherwise an AI/engine tail slot (the builder flags some slots and
     ///    this one is bare): available to AI-controlled seats only.
     ///
@@ -1771,7 +1772,7 @@ mod tests {
         let mut y = UnitDef::new(yard, "shipyard");
         y.raw = raw(yard, slot);
         // As the ODF loader types them.
-        y.build.flagged_slots = crate::BuildDef::flagged_slots_of(&y.raw);
+        y.build.flagged_slots = crate::BuildDef::flagged_slots_of(&y.raw, crate::Profile::Fo3);
         let mut b = ContentDb::builder();
         for (n, t) in extra {
             let mut u = UnitDef::new(n, "craft");
@@ -1795,9 +1796,11 @@ mod tests {
             builditem5 = \"withheld\"\nbuilditem6 = \"edit_x\"\nbuilditem7 = \"ghost\"\n";
         let db = rule_db("yard", slots, &[("flagged", ""), ("prov", ""), ("tail", ""), ("tail2", ""), ("withheld", ""), ("edit_x", "")]);
         let a = |item: &str, ai: bool| t.availability_for_builder(&db, item, "yard", &me, ai);
-        // Flagged slots: everyone.
+        // Flagged slots: everyone. A `provided` line flags nothing: it is a research
+        // station's grant on completion, not an availability rule.
         assert!(a("flagged", false).is_available());
-        assert!(a("prov", false).is_available());
+        assert_eq!(a("prov", false), Availability::NotListed);
+        assert!(a("prov", true).is_available());
         // Bare slots of a flagging builder: AI only (any case or extension).
         assert_eq!(a("tail", false), Availability::NotListed);
         assert_eq!(a("TAIL2.odf", false), Availability::NotListed);
@@ -1815,7 +1818,7 @@ mod tests {
         let ok = |ai| {
             t.build_options(&db, "yard", &me, ai).iter().filter(|o| o.availability.is_available()).map(|o| o.def.odf.clone()).collect::<Vec<_>>()
         };
-        assert_eq!(ok(false), ["flagged", "prov"]);
+        assert_eq!(ok(false), ["flagged"]);
         assert_eq!(ok(true), ["flagged", "prov", "tail", "tail2"]);
     }
 

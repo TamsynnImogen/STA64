@@ -32,6 +32,9 @@ sources:
   - crates/sta64/src/render/fx/stock_flares.rs
   - crates/sta64/src/render/fx/override_visual.rs
   - crates/sta_sim/src/spawn.rs
+  - crates/sta_content/src/lifecycle.rs
+  - crates/sta_sim/src/production/research.rs
+  - crates/sta_mission/src/api/spawn.rs
   - crates/sta_content/src/stock_special.rs
   - crates/sta64/src/ui/hud/stock/drift.rs
   - crates/sta_content/src/def.rs
@@ -867,6 +870,16 @@ metalRecyclingFraction = 0.5
 - **Pushed items.** `pushBuildItem0` to `pushBuildItem9` queue units when the
   building finishes. Only the Fleet Operations profiles (and native) read them,
   and only on `shipyard`, `starbase` and `research` classes.
+- **Granted research.** On a `research` station, `buildItem#Provided` grants
+  the research of slot `#` when the station's construction finishes, before
+  its pushed items: `1` for every owner, `2` only for a computer owner; other
+  values grant nothing. STA64 puts a finished pod of the item in the station's
+  first free slot; an item that is not one of the station's pods is not
+  granted. Only the Fleet Operations profiles (and native) read the key; it no
+  longer makes an unlisted item buildable.
+- **Class label.** `label` names every object of the class that is made
+  without a label of its own: a map object without one, or a script's spawn.
+  Scripts find it by that name. All profiles.
 
 ### Shield recovery after a nebula
 

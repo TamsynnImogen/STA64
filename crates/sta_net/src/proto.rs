@@ -143,7 +143,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 100 integrates seeded mining service and the newer simulation rules.
 /// 101 ends Armada I attacks when a weapon hit leaves the target derelict.
 /// 102 appends `Edit::ImmediateCloak`, tag 63, a mission's immediate cloak.
-pub const PROTOCOL_VERSION: u16 = 102;
+/// 103 adds the match's tech level to `GameOptions`, which the lobby state and the start message
+/// carry (each peer plays with the tree its own install names for the level).
+pub const PROTOCOL_VERSION: u16 = 103;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -1946,6 +1948,7 @@ mod tests {
             options: {
                 let mut options = GameOptions::default();
                 options.directors_cut = true;
+                options.tech_level = 2;
                 // not the default, so the golden pins the field (#1102)
                 options.allow_warp = false;
                 options.armada_one_diplomacy = Some(sta_sim::setup::ArmadaOneDiplomacy::Teams);
@@ -2335,7 +2338,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 102);
+        assert_eq!(PROTOCOL_VERSION, 103);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2345,7 +2348,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0xb647_26a0_5c98_aa42;
+    const GOLDEN: u64 = 0x4277_3bf4_09e6_06a4;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.

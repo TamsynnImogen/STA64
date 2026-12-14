@@ -318,7 +318,8 @@ pub(crate) fn prepare_match(
     mission: Option<&crate::game::mission_host::MissionLaunch>,
 ) -> Result<PreparedMatch, String> {
     let (map, bytes) = read_match_map(vfs, name, path, &cached.index, &cached.db, false)?;
-    let content = with_map_tech_tree(cached.db.clone(), vfs, &map.tech_tree_file, name, false);
+    let tree = if mission.is_some() { MatchTree::Map(&map.tech_tree_file) } else { MatchTree::TechLevel(selected.setup.options.tech_level) };
+    let content = with_match_tech_tree(cached.db.clone(), vfs, &cached.index, tree, name);
     let side = if let Some(launch) = mission {
         build_mission_sim(&map, name, &content, &cached.index, vfs, &cached.races, launch)
     } else {
@@ -327,16 +328,29 @@ pub(crate) fn prepare_match(
     Ok(PreparedMatch { map, bytes, side })
 }
 
-/// The content with the tech tree the map names for its game: the mount's default tree when the map
-/// names none, names it already, or names one the mount lacks (logged).
-///
-/// A lobby match (`in_net_match`) keeps the content it was given: its sim comes from the host's
-/// setup with the default tree, so the HUD must read the same.
-pub(crate) fn with_map_tech_tree(content: Arc<ContentDb>, vfs: &sta_vfs::Vfs, file: &str, map: &str, in_net_match: bool) -> Arc<ContentDb> {
-    if in_net_match {
-        return content;
-    }
-    let (swapped, warnings) = content.with_map_tech_tree(vfs, file);
+/// Which tech tree a game plays with. Armada I and the Armada II family load the tree of the
+/// tech level for every game but a campaign mission, in place of the tree the map names (read
+/// from the executables, static; `sta_content::tech_level`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MatchTree<'a> {
+    /// A campaign mission, or a map opened without a match (viewer, editor, bench scene): the
+    /// tree the map names (`techTreeFilename`).
+    Map(&'a str),
+    /// An instant-action or network game: the tree of its tech level.
+    TechLevel(u32),
+}
+
+/// The content with the tech tree `tree` gives the game on `map`: the mount's default tree when
+/// that is the one already in use or cannot be loaded (logged).
+pub(crate) fn with_match_tech_tree(content: Arc<ContentDb>, vfs: &sta_vfs::Vfs, index: &OdfIndex, tree: MatchTree<'_>, map: &str) -> Arc<ContentDb> {
+    let (file, (swapped, warnings)) = match tree {
+        MatchTree::Map(file) => (file.to_owned(), content.with_map_tech_tree(vfs, file)),
+        MatchTree::TechLevel(level) => {
+            let file = sta_content::tech_level::tree_file(vfs, index, content.profile(), level);
+            let swapped = content.with_map_tech_tree(vfs, &file);
+            (file, swapped)
+        }
+    };
     for w in &warnings {
         warn!("map {map}: tech tree {}: {}", w.file, w.message);
     }
@@ -1309,16 +1323,24 @@ fn rebuild(
     if let Some(active) = &instant {
         clock.set_match_speed(active.speed);
     }
-    // The game plays with the tech tree its map names (`techTreeFilename`); a tree the install lacks
-    // leaves the default one, with a log line.
+    // A network or instant-action game (and a command-line skirmish) plays with the tree of its
+    // tech level; a campaign mission and a map opened without a match with the tree the map
+    // names (`techTreeFilename`). A tree the install lacks leaves the default one, with a log line.
+    let tree = match (&net_match, instant.as_deref()) {
+        (Some(nm), _) => MatchTree::TechLevel(nm.start.options.tech_level),
+        (None, Some(active)) => MatchTree::TechLevel(active.setup.options.tech_level),
+        (None, None) if mission_launch.is_none() && scene_launch.is_none() && skirmish_cfg.is_some() =>
+            MatchTree::TechLevel(sta_content::tech_level::DEFAULT_TECH_LEVEL),
+        (None, None) => MatchTree::Map(&map.tech_tree_file),
+    };
     let content = prepared_side.as_ref().map_or_else(
-        || with_map_tech_tree(content, &vfs.0, &map.tech_tree_file, &name, net_match.is_some()),
+        || with_match_tech_tree(content, &vfs.0, &index, tree, &name),
         |side| side.setup.content.clone(),
     );
     let side = match net_match.take() {
         Some(nm) => {
             let converted = MapDef::convert_bzn_named_in(&map, &name, &content, &vfs.0, &index);
-            match crate::game::net_match::build_side(&nm, converted.map, &races) {
+            match crate::game::net_match::build_side(&nm, converted.map, content.clone(), &races) {
                 Ok(n) => {
                     net_match = Some(nm);
                     Some(SimSide { warnings: converted.warnings, setup: n.setup, sim: n.sim, controllers: n.controllers, skirmish: Some(Ok(n.seats)), mission: None })
@@ -2277,33 +2299,47 @@ mod tests {
         }
     }
 
-    /// A map's tree is loaded for a local game; a lobby match keeps the default content (the
-    /// same `Arc`) so the HUD agrees with the host's sim. Content rebuilt from the same map and
-    /// name has the same digest (a save of such a game reloads against it).
+    /// A campaign mission (and a map opened without a match) plays with the tree its map names; an
+    /// instant-action or network game with the tree of its tech level, whatever the map names
+    /// (read from the executables, static; invented names). Content rebuilt from the same map
+    /// and level has the same digest (a save of such a game reloads against it).
     #[test]
-    fn the_maps_tree_applies_to_a_local_game_and_not_to_a_lobby_match() {
+    fn a_mission_plays_the_maps_tree_and_a_match_the_tech_levels() {
         use sta_content::{ContentDb, TechTree, UnitDef};
         let dir = std::env::temp_dir().join(format!("sta64_maptree_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        for (rel, text) in [("Data/techtree/tech1.tt", "yard.odf 0\nship.odf 1 yard.odf\n"), ("Data/techtree/small.tt", "yard.odf 0\n"), ("Data/Mods/M/info.ini", "[mod]\n")] {
+        for (rel, text) in [
+            ("Data/techtree/tech1.tt", "yard.odf 0\nship.odf 1 yard.odf\n"),
+            ("Data/techtree/small.tt", "yard.odf 0\n"),
+            ("Data/techtree/wide.tt", "yard.odf 0\nship.odf 0\n"),
+            ("Data/odf/techlvl.odf", "techFile0 = \"tech1.tt\"\ntechFile1 = \"wide.tt\"\n"),
+            ("Data/Mods/M/info.ini", "[mod]\n"),
+        ] {
             let p = dir.join(rel);
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(p, text).unwrap();
         }
         let vfs = sta_vfs::Vfs::mount_install(&dir, Some("M")).unwrap();
+        let (index, _) = OdfIndex::build(&vfs);
         let mut b = ContentDb::builder().tech_tree(TechTree::parse("tech1.tt", "yard.odf 0\nship.odf 1 yard.odf\n").0);
         for n in ["yard", "ship"] {
             b = b.unit(UnitDef::new(n, "craft"));
         }
         let default = Arc::new(b.build().unwrap());
-        let local = super::with_map_tech_tree(default.clone(), &vfs, "small.tt", "m", false);
-        let net = super::with_map_tech_tree(default.clone(), &vfs, "small.tt", "m", true);
-        let again = super::with_map_tech_tree(default.clone(), &vfs, "small.tt", "m", false);
+        let tree = |t| super::with_match_tech_tree(default.clone(), &vfs, &index, t, "m");
+        let mission = tree(MatchTree::Map("small.tt"));
+        let again = tree(MatchTree::Map("small.tt"));
+        let level0 = tree(MatchTree::TechLevel(0));
+        let level1 = tree(MatchTree::TechLevel(1));
+        let level1_again = tree(MatchTree::TechLevel(1));
+        let missing = tree(MatchTree::TechLevel(4));
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(Arc::ptr_eq(&net, &default), "a lobby match keeps the default content");
-        assert!(!Arc::ptr_eq(&local, &default));
-        assert!(local.tech_tree().unwrap().entry("ship").is_none(), "the map's tree replaced the default");
-        assert_eq!(local.digest(), again.digest());
+        assert!(mission.tech_tree().unwrap().entry("ship").is_none(), "the map's tree replaced the default");
+        assert_eq!(mission.digest(), again.digest());
+        assert!(Arc::ptr_eq(&level0, &default), "level 0 names the tree already in use");
+        assert_eq!(level1.tech_tree().unwrap().name, "wide.tt", "level 1's tree, not the map's");
+        assert_eq!(level1.digest(), level1_again.digest());
+        assert!(Arc::ptr_eq(&missing, &default), "no entry: the engine's default tree, in use already");
     }
 
     use super::*;

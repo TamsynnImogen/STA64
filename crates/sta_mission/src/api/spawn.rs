@@ -214,6 +214,7 @@ fn queue_spawn_at(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, head
     // This is request data for getters, not a unit inserted in the world.
     // Its NONE id must never be emitted in a command or exposed as a real ID.
     let hint = sta_sim::world::Entity::from_def(def, content.features(), owner, pos, heading).view();
+    let class_label = def.stats.label.clone();
     let request = c.spawns.next.checked_add(1).ok_or("spawn request ids exhausted")?;
     let edit = match replace {
         Some(old) => Edit::A1ReplaceRequest { request, old, odf },
@@ -234,6 +235,9 @@ fn queue_spawn_at(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, head
                 let (old, _, _, _, label) = c.spawns.removed.remove(i);
                 (old, label)
             })
+            // Else the class `label`, as every object made without a label takes it (read from
+            // the executables, static, Armada I and II). The old id is none: nothing to move.
+            .or_else(|| class_label.map(|label| (EntityId::NONE, label)))
     } else {
         None
     };

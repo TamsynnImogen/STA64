@@ -31,7 +31,9 @@ struct Product {
 #[derive(Debug, Clone)]
 pub struct BuildModules {
     slots: Vec<ModuleSlot>,
-    limits: BTreeMap<u8, usize>,
+    /// `<type>typeallowed` per module type: `None` no limit (0 or absent), else the most
+    /// modules of the type one selection may hold (a negative value: none).
+    limits: BTreeMap<u8, Option<usize>>,
     products: Vec<Product>,
 }
 
@@ -57,8 +59,12 @@ impl BuildModules {
                     .collect::<Result<Vec<_>, _>>().ok().and_then(|values| <[i32; 4]>::try_from(values).ok())
                     .filter(|[_, _, w, h]| *w > 0 && *h > 0),
             });
-            limits.entry(kind).or_insert_with(|| {
-                config.i64(&format!("{}typeallowed", char::from(kind))).unwrap_or(0).clamp(0, count) as usize
+            // 0 or absent: no limit; a negative value never lets a module of the type be
+            // selected (the hooks enable a module while `limit == 0 || selected < limit`; read
+            // from the hooks, static).
+            limits.entry(kind).or_insert_with(|| match config.i64(&format!("{}typeallowed", char::from(kind))).unwrap_or(0) {
+                0 => None,
+                n => Some(n.clamp(0, count) as usize),
             });
         }
         let products: Vec<_> = (0..58).filter_map(|index| {
@@ -94,7 +100,7 @@ impl BuildModules {
     }
 
     fn within_limits(&self, types: &[u8]) -> bool {
-        types.chunk_by(|a, b| a == b).all(|kind| self.limits.get(&kind[0]).is_some_and(|&n| kind.len() <= n))
+        types.chunk_by(|a, b| a == b).all(|kind| self.limits.get(&kind[0]).is_some_and(|n| n.is_none_or(|n| kind.len() <= n)))
     }
 
     /// Toggle one slot, replacing another selection in its group if present.
@@ -135,7 +141,7 @@ impl BuildModules {
     pub(crate) fn rules_text(&self) -> String {
         let slots = self.slots.iter().map(|slot| group(Canon::new().int("group", slot.group).int("type", slot.kind)
             .raw("requires", &slot.requires.as_deref().map_or_else(|| "-".into(), quoted))));
-        let limits = self.limits.iter().map(|(kind, n)| format!("{kind}:{n}"));
+        let limits = self.limits.iter().map(|(kind, n)| n.map_or_else(|| format!("{kind}:-"), |n| format!("{kind}:{n}")));
         let products = self.products.iter().map(|p| group(Canon::new().list("types", p.types.iter().map(ToString::to_string))
             .text("product", &p.def.odf)));
         group(Canon::new().list("slots", slots).list("limits", limits).list("products", products))
@@ -201,6 +207,27 @@ mod tests {
         assert!(!modules.permits_product(ContentKey(2), locked), "both available types are in the same group without the lab");
         assert!(modules.permits_product(ContentKey(2), unlocked));
         assert!(!modules.permits_product(ContentKey(3), unlocked));
+    }
+
+    /// `<type>typeallowed` 0 or absent sets no limit; a negative value blocks the type (read
+    /// from the hooks, static; invented names).
+    #[test]
+    fn a_type_limit_of_zero_or_none_is_unlimited_and_a_negative_one_blocks() {
+        let odf = |name, source: &str| sta_odf::resolve(name, &mut |_| Some(source.into())).unwrap();
+        let yard = odf("yard", "buildItem0 = \"twin\"\nbuildItem1 = \"pair\"\nbuildItem2 = \"never\"");
+        let config = odf("modules", "numberOfModules = 5\nModule0Group = 0\nModule0Type = \"a\"\nModule1Group = 1\nModule1Type = \"a\"\n\
+            Module2Group = 2\nModule2Type = \"b\"\nModule3Group = 3\nModule3Type = \"b\"\nModule4Group = 4\nModule4Type = \"c\"\n\
+            bTypeAllowed = 0\ncTypeAllowed = -1\nbuildItem0code = \"aa\"\nbuildItem1code = \"bb\"\nbuildItem2code = \"c\"");
+        let builds: Vec<_> = ["twin", "pair", "never"].into_iter().enumerate()
+            .map(|(i, name)| DefRef { odf: name.into(), key: ContentKey(i as u32 + 1) }).collect();
+        let modules = BuildModules::read(&yard, &config, &builds).unwrap();
+        let open = |_: &ModuleSlot| true;
+        assert_eq!(modules.product(0b00011, open), Some(ContentKey(1)), "absent: two of a type");
+        assert_eq!(modules.product(0b01100, open), Some(ContentKey(2)), "zero: two of a type");
+        assert_eq!(modules.select(0, 4, open), None, "negative: never selectable");
+        assert_eq!(modules.product(0b10000, open), None);
+        assert!(!modules.permits_product(ContentKey(3), open));
+        assert!(modules.permits_product(ContentKey(1), open) && modules.permits_product(ContentKey(2), open));
     }
 
     /// Every Fleet Operations hook build has the BuildYard class, reads its `moduleConf` and disposes of

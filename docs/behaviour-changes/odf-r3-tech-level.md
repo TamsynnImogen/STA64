@@ -1,0 +1,13 @@
+# PR #NN: Tech level and build-item keys follow each game
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| `techFile#` (tech-level ODF) | all | Instant action and the command-line skirmish played with the tree the map names; network games with the mount's default tree | Every game but a campaign mission plays with the tree the tech-level ODF names for the match's tech level (`GameOptions::tech_level`, level 0 until the set-up screens offer a choice), in place of the map's; a campaign mission keeps the map's tree (executable, static) | The engines load the tech level's tree for every non-campaign game |
+| Tech-level default tree | Sta1Classic, Sta2Classic, Fo3, Native | No such rule | No entry for the level: the engine's default tree file (executable, static) | Engine default |
+| Tech-level default tree | FleetOps4, Fo4 | No such rule | No entry for the level: `RTS_CFG.h` `TECHTREE_DEFAULT_FILE` when set, else the engine's default (hooks, static) | The Evolution and Roots hooks redirect the default |
+| `buildItem#Provided` availability hint | Sta1Classic, Sta2Classic | A slot with the key (or `buildItem#Availability`) made an item the tree does not list buildable for everyone | Neither key is read; such a builder has no flagged slot (executable, static) | Armada I and stock Armada II have no such keys |
+| `buildItem#Provided` availability hint | Fo3, FleetOps4, Fo4, Native | A slot with the key made an item the tree does not list buildable for everyone | Only `buildItem#Availability` flags a slot (hooks, static) | The hooks read `buildItem#Provided` only as a research grant |
+| `buildItem#Provided` grant | Fo3, FleetOps4, Fo4, Native | Nothing granted | When a `research` station's construction finishes, value 1 grants a finished pod of the slot's item to its owner, value 2 only to a computer owner, before its push-build items (hooks, static) | The hooks grant the research on the station's final build |
+| `<type>typeallowed` | Fo3, FleetOps4, Fo4 | 0 or absent allowed no module of the type | 0 or absent: no limit; negative: the type is never selectable (hooks, static) | The hooks enable a module while `limit == 0 \|\| selected < limit` |
+| `showChoiceDialog` | Sta1Classic, Sta2Classic, Native | Opened the choice dialog and hid those specials from the command bar | Ignored (executable, static) | Only the Fleet Operations hooks read the key |
+| `label` (class) | all | Not read | A map object or a script's spawn without a label of its own takes its class `label` (executable, static) | The engines default an object's label to its class label |

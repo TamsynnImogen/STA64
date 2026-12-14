@@ -854,6 +854,7 @@ impl Production {
         // A welded or yard-built producer first receives its push-build items
         // when construction completes. The spawn path handles initial actors.
         for id in newly_finished {
+            self.grant_provided_research(db, units, events, confinement, id, tech.ai_seats);
             for what in push_build_defs(db, units, id) {
                 self.push_build_item(db, units, eco, id, what);
             }
@@ -1115,6 +1116,8 @@ mod queue_limit_tests;
 
 #[cfg(test)]
 mod push_build_tests;
+#[cfg(test)]
+mod provided_tests;
 
 #[cfg(test)]
 mod start_charge_tests;

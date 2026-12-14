@@ -17,7 +17,7 @@
 //!   list ([`Availability::NotListed`]) is blocked unless
 //!   [`sta_content::TechTree::availability_for_builder`] lets it through: a
 //!   def in the db (never an `edit_` page) whose build slot carries an
-//!   availability or provided line, or whose builder flags no slot at all,
+//!   availability line (Fleet Operations and Native), or whose builder flags no slot at all,
 //!   is open to everyone; a bare slot of a builder that flags others is an
 //!   AI/engine tail slot, open to AI seats (`Control::Ai` in the setup, kept
 //!   as `Sim::ai_seats`) and blocked for humans. The HUD's build page asks
@@ -583,7 +583,7 @@ mod tests {
         game_with(Some(tree), [0, 1], |u| {
             if u.odf == "fx_yard" {
                 // As the loader types `builditem1availability` (slot 1, the
-                // cruiser) and a `builditem3provided` on an empty slot 3.
+                // cruiser) and another on an empty slot 3.
                 let slot1: Vec<String> = if flagged { vec!["fx_cruiser".into()] } else { Vec::new() };
                 u.build.flagged_slots = (flagged || !menu).then_some(slot1);
                 u.build.list.push(sta_content::DefRef::new("edit_page"));

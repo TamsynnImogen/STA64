@@ -1765,6 +1765,16 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     if !push_items.is_empty() {
         c.list("push_build_items", push_items);
     }
+    // `buildItem#Provided`: the research a finished station grants (read by `sta_sim::production`); only when set.
+    let provided: Vec<_> = u.stats.provided_research.iter()
+        .map(|p| format!("{}:{}", quoted(&p.item), if p.ai_only { "ai" } else { "all" })).collect();
+    if !provided.is_empty() {
+        c.list("provided_research", provided);
+    }
+    // `label`: the class label a new object without one takes (read by `sta_sim`); only when set.
+    if let Some(label) = &u.stats.label {
+        c.text("class_label", label);
+    }
     // AI-05: the Roots planner treats definitions with the same positive tag as one build item.
     if db.profile() == Profile::Fo4
         && let Some(tag) = u.stats.distance_below_grid.filter(|tag| *tag > Fixed::ZERO)

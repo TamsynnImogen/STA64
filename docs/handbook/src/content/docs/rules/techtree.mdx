@@ -6,6 +6,8 @@ sources:
   - crates/sta_content/src/techtree.rs
   - crates/sta_content/src/db.rs
   - crates/sta_content/src/odf.rs
+  - crates/sta_content/src/tech_level.rs
+  - crates/sta64/src/map/mod.rs
   - docs/data/techtree.md
 adr:
   - "0004 D10"
@@ -22,9 +24,21 @@ inferred from install data (build slots the tree never mentions); do not rely
 on them in a mod.
 
 STA64 reads two forms into one model: the text form (`.tt`) of both Armada
-games, and the XML form some Fleet Operations content uses. The tree for a match
-is the default skirmish tree of the mounted layers, or the one the map names. A
-map may ask for `none`, which keeps the current tree.
+games, and the XML form some Fleet Operations content uses.
+
+Which tree a game plays with depends on the game, as in the originals:
+
+- A campaign mission plays with the tree its map names. A map may ask for
+  `none`, which keeps the current tree.
+- Every other game (instant action, a network game) plays with the tree of its
+  tech level, whatever the map names. The engine's tech-level ODF names one
+  file per level (`techFile0`, `techFile1`, ...). Without an entry for the level
+  the engine's default tree is used; in the Evolution and Roots profiles the
+  `RTS_CFG.h` default tree key comes first when it is set. A mod changes the
+  trees per level by shipping its own copy of that ODF.
+
+The set-up screens have no tech-level control yet: every game plays level 0,
+the original's default.
 
 The resolved tree is part of the rules digest (D10): players in one match must
 use the same tree.

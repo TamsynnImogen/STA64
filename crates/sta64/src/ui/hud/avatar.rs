@@ -75,8 +75,14 @@ fn authored_geometry(layout: &StockLayout) -> Option<Geometry> {
     })
 }
 
-pub(super) fn choice_weapon(def: &UnitDef, kind: SpecialKind, weapon: &WeaponDef) -> bool {
-    def.raw.bool("showChoiceDialog").unwrap_or(false)
+/// `showChoiceDialog`: only the Fleet Operations hooks read it (read from the hooks, static);
+/// Armada I, stock Armada II and Native ignore it.
+fn shows_choice_dialog(db: &ContentDb, def: &UnitDef) -> bool {
+    db.profile().has_fo_hook() && def.raw.bool("showChoiceDialog").unwrap_or(false)
+}
+
+pub(super) fn choice_weapon(db: &ContentDb, def: &UnitDef, kind: SpecialKind, weapon: &WeaponDef) -> bool {
+    shows_choice_dialog(db, def)
         && kind == SpecialKind::Replace
         && weapon.base.need_target != Some(true)
 }
@@ -85,7 +91,7 @@ fn choices<'a>(db: &'a ContentDb, def: &'a UnitDef) -> impl Iterator<Item = (u8,
     specials_of(db, def)
         .enumerate()
         .filter_map(|(slot, (kind, weapon))| {
-            if !choice_weapon(def, kind, weapon) {
+            if !choice_weapon(db, def, kind, weapon) {
                 return None;
             }
             Some((u8::try_from(slot).ok()?, weapon))
@@ -104,10 +110,7 @@ fn starter(feed: &HudFeed) -> Option<(EntityId, ContentKey)> {
             return None;
         }
         let def = db.unit(unit.def)?;
-        def.raw
-            .bool("showChoiceDialog")
-            .unwrap_or(false)
-            .then_some(())?;
+        shows_choice_dialog(db, def).then_some(())?;
         choices(db, def).next().map(|_| (unit.id, unit.def))
     })
 }
@@ -304,6 +307,19 @@ mod tests {
     use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
     use sta_sim::{PlayerId, Sim, TeamId, Vec3, WorldSource, command::Command};
     use std::sync::Arc;
+
+    /// `showChoiceDialog` counts only where a Fleet Operations hook runs (invented names).
+    #[test]
+    fn the_choice_dialog_key_counts_only_under_a_fleet_operations_hook() {
+        use sta_content::Profile;
+        let mut unit = UnitDef::new("starter", "starbase");
+        unit.raw = Arc::new(sta_odf::resolve("starter", &mut |_| Some("showChoiceDialog = 1\n".into())).unwrap());
+        for profile in Profile::ALL {
+            let db = ContentDb::builder().profile(profile).unit(unit.clone()).build().unwrap();
+            let def = db.unit(db.key("starter").unwrap()).unwrap();
+            assert_eq!(shows_choice_dialog(&db, def), profile.has_fo_hook(), "{profile:?}");
+        }
+    }
 
     #[test]
     fn installed_fo4_avatar_choices_replace_the_local_starter() {
