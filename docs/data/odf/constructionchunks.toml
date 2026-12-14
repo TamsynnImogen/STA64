@@ -2,3 +2,6 @@ key = "constructionchunks"
 
 [support]
 status = "yes"
+note = "No target game's engine or hooks contain this key name (static string check across the five games' binaries); it has no effect in any of them. STA64 offers it as an A2FOExtensions extension; when a unit does not set it, a built-in default chunk count is used for the construction effect."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
