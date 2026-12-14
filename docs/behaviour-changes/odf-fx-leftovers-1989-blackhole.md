@@ -1,4 +1,4 @@
-# PR #0: Black-hole and flux-wave effect keys follow each game (sweep M2 leftovers)
+# PR #2010: Black-hole and flux-wave effect keys follow each game (sweep M2 leftovers)
 
 Evidence grade for every row: read from the executable, static (Armada I and stock Armada II;
 the Fleet Operations builds run the same routines unchanged).
