@@ -10,4 +10,4 @@
 - [ ] `insufficientOfficersEvent`: the build-refusal voice (producer team's race, after the dilithium test) waits for #1962's voice work. Listed on #1971.
 - [ ] `retreatStrength`: AI retreat rule per game (#916).
 - [ ] `turnToFire`: the hooks apply the key to craft-type objects only (any other object turns whatever it says); STA64 sets `hold_heading` from any unit ODF. Gate it on the craft type (review of #1974).
-- [ ] `toggle = 0` point defence with no special-energy cost never switches off once on; the skirmish AI's off order then does nothing and its own on/off record may drift (`sta_ai` skirmish PD). Check the AI against such content (review of #1974).
+- [ ] `toggle = 0` point defence (Roots base data): the skirmish AI (`sta_ai` skirmish PD) records PD as on, sends its off order once quiet, gets no `PointDefenceChanged` back, and so re-sends the special order every AI think for as long as the unit lives; each order also runs the special-order side effects (a weapon without `warpEnable` cancels warp). Make the AI skip the off order for a weapon without `toggle` (review of #1974; medium, needs a build).
