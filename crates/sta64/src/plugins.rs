@@ -157,3 +157,7 @@ pub fn add_plugins(app: &mut App, cfg: &LaunchConfig) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "plugins_tests.rs"]
+mod tests;

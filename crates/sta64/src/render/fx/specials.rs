@@ -241,14 +241,22 @@ impl Plugin for SpecialsFxPlugin {
                         .run_if(resource_exists::<ContentRes>),
                     apply_quads,
                     drive_construction_sprites,
-                    // After the hull look is given to new parts, so a part converted this frame is faded
-                    // on its hull material and not left on a blended copy the hull look rejects.
-                    apply_fade.after(crate::render::hulls::HullApply),
-                    crate::render::hulls::fade::apply,
                 )
                     .chain()
                     .in_set(GameSet::Interpolate)
                     .in_set(ConstructionSet)
+                    .distributive_run_if(resource_exists::<SimLink>),
+            )
+            // After the hull look is given to new parts, so a part converted this frame is faded on its hull
+            // material and not left on a blended copy the hull look rejects. Outside `Interpolate`: the hull
+            // look runs after `appearance::sync`, which runs after `Interpolate`, so a fade inside it would close
+            // an ordering cycle and the schedule would not build.
+            .add_systems(
+                Update,
+                (apply_fade, crate::render::hulls::fade::apply)
+                    .chain()
+                    .after(ConstructionSet)
+                    .after(crate::render::hulls::HullApply)
                     .distributive_run_if(resource_exists::<SimLink>),
             );
     }
