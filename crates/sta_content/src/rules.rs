@@ -212,6 +212,8 @@ pub struct Rules {
     pub cfg: CfgRules,
     /// The render-only shot keys (not digested).
     pub shots: ShotCfg,
+    /// The keys of the order point and its height (client input only, not digested).
+    pub overview: OverviewCfg,
     /// Warp-suppression multipliers shared by the minimap and simulation.
     pub fields: FieldCfg,
     /// Armada I's header-level start (`cfgStarting*`), see [`LegacyStart`].
@@ -387,6 +389,89 @@ impl ShotCfg {
             }
         }
         out
+    }
+}
+
+/// The `RTS_CFG.h` keys of the main view's order point (the point a move, warp move, patrol or rally goes to) and
+/// of its height. Client input only: not digested and not in [`TYPED_CFG_KEYS`] (D9, D10: an order carries its
+/// point; peers that place it differently still play together). `None`: the header does not set the key.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OverviewCfg {
+    /// `cfgTACTICAL_WHERE_MODE` (whole number): where the order point's height comes from while it is not being
+    /// lifted (read from the executable, static; the value is read from data). See [`OverviewCfg::where_mode`].
+    pub tactical_where_mode: Option<i64>,
+    /// `DISABLE_HEIGHT_CHANGE` (whole number): the Fleet Operations hook's switch; 1 removes the height gesture
+    /// and the height posts (read from the hook, static; the value is read from data).
+    pub disable_height_change: Option<i64>,
+    /// `SHIP_COMBAT_FLOOR` and `SHIP_COMBAT_CEILING`: the heights a lifted order point is clamped to (read from
+    /// the executable, static). Read again here because the typed copy is Armada I's only.
+    pub combat_floor: Option<Fixed>,
+    pub combat_ceiling: Option<Fixed>,
+    /// `GRID_FX_MAX_SIZE`: the order-point square is a quarter of it on each side of the point (read from the
+    /// executable, static; the value is read from data).
+    pub grid_fx_max_size: Option<Fixed>,
+}
+
+impl OverviewCfg {
+    pub const KEYS: [&'static str; 5] = [
+        "cfgTACTICAL_WHERE_MODE", "DISABLE_HEIGHT_CHANGE", "SHIP_COMBAT_FLOOR", "SHIP_COMBAT_CEILING", "GRID_FX_MAX_SIZE",
+    ];
+
+    /// `cfgTACTICAL_WHERE_MODE`, or 3 when the header does not set it (the executable's default; read from the
+    /// executable, static).
+    pub fn where_mode(&self) -> i64 {
+        self.tactical_where_mode.unwrap_or(3)
+    }
+
+    /// Whether the player may lift the order point. Armada I has no such input (read from the executable,
+    /// static). The Fleet Operations family (FO 3.x, FO 4, Roots) reads its hook's `DISABLE_HEIGHT_CHANGE`
+    /// (absent: 0, the gesture stays); the stock Armada II executable has no reader for that key, so Armada II
+    /// and STA64's own content always allow it (read from the executable and the hook, static).
+    pub fn height_change(&self, profile: crate::Profile) -> bool {
+        match profile {
+            crate::Profile::Sta1Classic => false,
+            crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Fo4 => self.disable_height_change != Some(1),
+            crate::Profile::Sta2Classic | crate::Profile::Native => true,
+        }
+    }
+
+    /// The lowest and highest height of a lifted order point: the header's combat floor and ceiling, each the
+    /// executable's default (0 and 80) where the header sets none (INTERIM: the Armada I defaults, the Armada II
+    /// ones were not read; the match's map-depth option, which swaps in other keys, is not modelled).
+    pub fn height_bounds(&self) -> (f32, f32) {
+        let floor = self.combat_floor.map_or(0.0, Fixed::to_f32);
+        let ceiling = self.combat_ceiling.map_or(80.0, Fixed::to_f32);
+        (floor.min(ceiling), floor.max(ceiling))
+    }
+
+    fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> OverviewCfg {
+        let whole = |key: &str, warnings: &mut Vec<Warning>| -> Option<i64> {
+            cfg.raw(key)?;
+            let v = cfg.i64(key);
+            if v.is_none() {
+                warnings.push(Warning::new("RTS_CFG.h", format!("{key} is not a whole number; treated as unset")));
+            }
+            v
+        };
+        let number = |key: &str, warnings: &mut Vec<Warning>| -> Option<Fixed> {
+            cfg.raw(key)?;
+            match cfg.f32(key).filter(|v| v.is_finite() && v.abs() <= 1.0e6) {
+                Some(v) => Some(Fixed::from_f64(f64::from(v))),
+                None => {
+                    warnings.push(Warning::new("RTS_CFG.h", format!("{key} is not a number; treated as unset")));
+                    None
+                }
+            }
+        };
+        let quiet = |key: &str| cfg.f32(key).filter(|v| v.is_finite() && v.abs() <= 1.0e6).map(|v| Fixed::from_f64(f64::from(v)));
+        OverviewCfg {
+            tactical_where_mode: whole("cfgTACTICAL_WHERE_MODE", warnings),
+            disable_height_change: whole("DISABLE_HEIGHT_CHANGE", warnings),
+            // A bad value is already reported by Armada I's typed copy of these two keys.
+            combat_floor: quiet("SHIP_COMBAT_FLOOR"),
+            combat_ceiling: quiet("SHIP_COMBAT_CEILING"),
+            grid_fx_max_size: number("GRID_FX_MAX_SIZE", warnings).filter(|v| *v > Fixed::ZERO),
+        }
     }
 }
 
@@ -1341,6 +1426,7 @@ impl Rules {
         rules.ferengi_visit_ticks = cfg.f32(FERENGI_VISIT_KEY).filter(|v| v.is_finite() && *v >= 0.0)
             .map(|seconds| (f64::from(seconds) * f64::from(sta_core::TICK_HZ)).ceil() as sta_core::Tick);
         rules.shots = ShotCfg::from_cfg(&cfg, &mut warnings);
+        rules.overview = OverviewCfg::from_cfg(&cfg, &mut warnings);
         rules.fields = FieldCfg::from_cfg(&cfg, &mut warnings);
         rules.group = GroupCfg::from_cfg(&cfg, &mut warnings);
         rules.a1_black_hole_pathing = A1BlackHolePathing::from_cfg(&cfg, &mut warnings);
@@ -2751,5 +2837,44 @@ mod population_tests {
         let (part, w) = Rules::from_header("int cfgPOP_SPARSE = 1000;\n");
         assert!(part.population().is_none());
         assert_eq!(w.len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod overview_cfg_tests {
+    use super::*;
+    use crate::Profile;
+
+    fn parse(text: &str) -> (OverviewCfg, usize) {
+        let mut w = Vec::new();
+        let c = OverviewCfg::from_cfg(&CfgH::parse(text), &mut w);
+        (c, w.len())
+    }
+
+    #[test]
+    fn an_absent_where_mode_is_the_executables_three_and_absent_bounds_the_defaults() {
+        let (c, w) = parse("");
+        assert_eq!((c, w), (OverviewCfg::default(), 0));
+        assert_eq!(c.where_mode(), 3);
+        assert_eq!(c.height_bounds(), (0.0, 80.0));
+        let (c, w) = parse("int cfgTACTICAL_WHERE_MODE = 1;\nfloat SHIP_COMBAT_FLOOR = -20.0;\nfloat SHIP_COMBAT_CEILING = 30.0;\nfloat GRID_FX_MAX_SIZE = 12.0;\n");
+        assert_eq!((c.where_mode(), c.height_bounds(), w), (1, (-20.0, 30.0), 0));
+        assert_eq!(c.grid_fx_max_size, Some(Fixed::from_int(12)));
+        assert_eq!(parse("int cfgTACTICAL_WHERE_MODE = soon;\n").1, 1);
+    }
+
+    /// The switch is read only where the Fleet Operations hook reads it; Armada I has no gesture at all.
+    #[test]
+    fn the_height_switch_gates_the_fleet_operations_family_only() {
+        let (off, _) = parse("int DISABLE_HEIGHT_CHANGE = 1;\n");
+        let (on, _) = parse("int DISABLE_HEIGHT_CHANGE = 0;\n");
+        let (absent, _) = parse("");
+        for p in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert!(!off.height_change(p) && on.height_change(p) && absent.height_change(p), "{p:?}");
+        }
+        for p in [Profile::Sta2Classic, Profile::Native] {
+            assert!(off.height_change(p) && absent.height_change(p), "{p:?}");
+        }
+        assert!(!absent.height_change(Profile::Sta1Classic));
     }
 }

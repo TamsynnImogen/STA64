@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "cfgTACTICAL_WHERE_MODE"
+status = "partial"
+note = "Order point plane height while not lifted. Mode 1 uses the orbit camera's look-at height and mode 3 the client's last ordered destination as stand-ins (interim)."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

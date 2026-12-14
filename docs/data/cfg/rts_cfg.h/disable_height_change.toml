@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "DISABLE_HEIGHT_CHANGE"
+status = "yes"
+note = "Fleet Operations hook switch: 1 turns off the order point height gesture and the height posts; the square stays."
+ignored = ["A1", "A2"]
+verified = { FO3 = "exe", FO4 = "exe", Roots = "exe" }
