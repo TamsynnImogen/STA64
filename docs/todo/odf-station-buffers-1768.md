@@ -9,3 +9,6 @@
 - [ ] [Roots] `southBuffer = 0` on a moving ship selects the stationary death sequence duration; not implemented.
 - [ ] [Roots] `downBuffer = 0` makes two hook hit-effect routines read the shields as full; not implemented.
 - [?] [Roots] Does a non-ghost caller of the placement test (the AI) get the rotated footprint, and which on-screen direction is the clockwise rotate command against STA64's turns (#1772).
+- [ ] [A2 FO Roots] A negative `footprintBuffer` is clamped to 0 for the site's own map-edge and grid tests; whether the engine shrinks the box instead is not read.
+- [ ] [Roots] `rotated_footprint_adds_the_buffer_on_every_side` covers the rotation module under the other Armada II profiles; a Fo4 case (with its `southBuffer` default) is missing.
+- [ ] [A1] `MAP_EDGE_BUFFER` enters the content digest under Armada I when its header sets it, although Armada I does not apply it; digest only, no rule change.

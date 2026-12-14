@@ -109,7 +109,7 @@ fn starbases_block_only_through_the_station_grid() {
         assert!(db.unit(db.key("base").unwrap()).unwrap().is_starbase);
         // Overlapping the starbase's own box: the object test passes over it.
         assert_eq!(place(&db, "bare", v(60, 0), &[("unplanned", v(0, 0))]), Ok(()), "{profile:?}");
-        // The default buffer of 100 for starbases blocks through the grid.
+        // The starbase default (`STARBASE_FOOTPRINT_BUFFER`) blocks through the grid.
         assert_eq!(place(&db, "bare", v(199, 0), &[("base", v(0, 0))]), Err(SiteError::Blocked), "{profile:?}");
         assert_eq!(place(&db, "bare", v(200, 0), &[("base", v(0, 0))]), Ok(()), "{profile:?}");
     }
