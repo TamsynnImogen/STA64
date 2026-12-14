@@ -1,4 +1,4 @@
-# PR #0: Chunk count keys follow each game
+# PR #1963: Chunk count keys follow each game
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
