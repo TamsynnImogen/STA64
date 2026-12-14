@@ -8,5 +8,4 @@ purpose = "Highest upgrade-pod tier, read from inherited config files by the fea
 [support]
 status = "yes"
 note = "A2FOExtensions key. Header entry: highest tier an upgrade-pod chain reaches. Not read by Armada I, Armada II, Fleet Operations 3.x, Fleet Operations 4.0 or Roots (read from the executables and hooks, static). STA64 offers it as an A2FOExtensions extension in every profile; stock data does not set it, so it acts only when a mod sets the key."
-ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
