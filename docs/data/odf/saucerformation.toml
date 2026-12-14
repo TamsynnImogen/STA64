@@ -7,5 +7,4 @@ purpose = "Uses a hardcoded formation suited to saucer/stardrive merging"
 
 [support]
 status = "partial"
-note = "No reader of this field was found in the Armada II family executable (moderate: a few unnamed code sites were not checked), yet STA64 gates its fusing-weapon integrate rule on it. Must-stop, dormant in stock data."
-verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+note = "STA64 gates its fusing-weapon integrate rule on this key, but no reader of the field was found in the Armada II family executable (a few unnamed code sites were not checked), so the original may ignore it. Must-stop, dormant in stock data. Not graded until those sites are checked."
