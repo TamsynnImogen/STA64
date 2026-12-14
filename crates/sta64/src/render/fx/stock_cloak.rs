@@ -10,7 +10,9 @@
 //! - **Armada I** (`Sta1Classic`): while a craft engages or disengages its opacity is one global value
 //!   shared by every transitioning craft, which ping-pongs between 0 and 1 by [`PING_STEP`] per
 //!   simulate call of a cloaking device, so it is not tied to `effectTimer` (read from the executable,
-//!   static; the step runs only in a device's engage and decloak steps). Cloaked: [`CLOAKED_ALPHA`].
+//!   static; the step runs only in a device's engage and decloak steps). It starts the game at
+//!   [`PING_START`], climbing. Cloaked: [`CLOAKED_ALPHA`]. Not established: how many device simulate
+//!   calls the original makes per second; STA64 counts one per sim tick per transitioning device.
 //!
 //! Only what the viewer sees is drawn: an enemy's cloaked craft is not in the view at all (RND-02).
 //! The opacity is written to [`UnitFade::cloak`], the Refit look's own channel; under the Refit look
@@ -32,6 +34,9 @@ pub const CLOAKED_ALPHA: f32 = 0.2;
 pub const ROOTS_CLOAKED_ALPHA: f32 = 0.6;
 /// Armada I's global ping-pong step per simulate call of a cloaking device (read from the executable, static).
 pub const PING_STEP: f32 = 0.005;
+/// Armada I's global ping-pong value when the game starts, the first step climbing: the transition
+/// material is made at this opacity and the step's sign starts positive (read from the executable, static).
+pub const PING_START: f32 = 0.5;
 
 /// The opacity a fully cloaked craft keeps in `profile`.
 pub fn cloaked_alpha(profile: Profile) -> f32 {
@@ -39,11 +44,20 @@ pub fn cloaked_alpha(profile: Profile) -> f32 {
 }
 
 /// Armada I's one shared opacity, which every transitioning craft shows: a triangle wave between 0
-/// and 1 of 200 steps a leg, counted in whole simulate calls so it does not drift.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+/// and 1 of 200 steps a leg, counted in whole simulate calls so it does not drift. It starts at
+/// [`PING_START`], climbing.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ping {
+    /// Calls since the wave was at 0 and climbing, modulo the period.
     calls: u32,
     pub value: f32,
+}
+
+impl Default for Ping {
+    fn default() -> Self {
+        let calls = (PING_START / PING_STEP).round() as u32;
+        Ping { calls, value: calls as f32 * PING_STEP }
+    }
 }
 
 impl Ping {
@@ -177,24 +191,27 @@ mod tests {
     #[test]
     fn armada_one_transitions_show_one_shared_ping_pong_not_the_timer() {
         let mut ping = Ping::default();
+        assert_eq!(ping.value, PING_START, "the game starts at the transition material's own opacity");
+        ping.advance(100);
+        assert!((ping.value - 1.0).abs() < 1e-4, "climbing first: {}", ping.value);
         ping.advance(100);
         assert!((ping.value - 0.5).abs() < 1e-4);
         let (a, b) = (row(CloakPhase::Engaging, 29), row(CloakPhase::Disengaging, 3));
         assert_eq!(alpha(Profile::Sta1Classic, Some(&a), 0.0, ping.value), ping.value);
         assert_eq!(alpha(Profile::Sta1Classic, Some(&b), 0.9, ping.value), ping.value, "every transitioning craft shows the same value");
         assert_eq!(alpha(Profile::Sta1Classic, Some(&row(CloakPhase::Cloaked, 0)), 0.0, ping.value), CLOAKED_ALPHA);
-        // Up to 1 after 200 calls in all, then back down: a triangle wave of period 400 calls.
-        ping.advance(100);
-        assert!((ping.value - 1.0).abs() < 1e-4);
-        ping.advance(100);
-        assert!((ping.value - 0.5).abs() < 1e-3);
+        // Down to 0 after 300 calls in all, then back up: a triangle wave of period 400 calls.
         ping.advance(100);
         assert!(ping.value.abs() < 1e-3);
+        ping.advance(100);
+        assert!((ping.value - 0.5).abs() < 1e-3);
+        ping.advance(50);
+        assert!((ping.value - 0.75).abs() < 1e-3);
         // More devices in transition make it run faster: the same ticks, double the calls.
         let (mut one, mut two) = (Ping::default(), Ping::default());
         one.advance(40);
         two.advance(80);
-        assert!((two.value - 2.0 * one.value).abs() < 1e-4);
+        assert!((two.value - PING_START - 2.0 * (one.value - PING_START)).abs() < 1e-4);
     }
 
     use crate::app::configure_sets;
@@ -281,5 +298,25 @@ mod tests {
         // Under Refit (and with no profile resources) the old flag-driven fade does not see rows: no flag, no fade.
         let refit = drive(Profile::Sta2Classic, Some(RenderProfile::Refit));
         assert!(refit.iter().all(|x| *x == 1.0));
+    }
+
+    #[test]
+    fn armada_one_engages_from_the_shared_value_climbing_and_holds_the_cloaked_opacity() {
+        let a = drive(Profile::Sta1Classic, Some(RenderProfile::Stock));
+        let first = a.iter().position(|x| *x < 1.0).expect("the engage shows");
+        let cloaked = a.iter().position(|x| (x - CLOAKED_ALPHA).abs() < 1e-6).expect("reaches the cloaked opacity");
+        // The engage starts at the game's start value and climbs one step per tick of one device,
+        // whatever the device's timer: the ship does not vanish at once.
+        assert!((a[first] - PING_START).abs() <= 2.0 * PING_STEP, "{}", a[first]);
+        let engage = &a[first..cloaked];
+        assert!(engage.windows(2).all(|w| w[1] >= w[0]), "climbing: {engage:?}");
+        assert!(engage.iter().all(|x| *x >= PING_START - 1e-6 && *x <= 1.0));
+        let top = *engage.last().unwrap();
+        assert!((top - (PING_START + 30.0 * PING_STEP)).abs() <= 3.0 * PING_STEP, "30 engage ticks of one device: {top}");
+        // Held while cloaked; the disengage picks the shared value up where the engage left it.
+        let off = cloaked + a[cloaked..].iter().position(|x| (x - CLOAKED_ALPHA).abs() > 1e-6).unwrap();
+        assert!(a[cloaked..off].iter().all(|x| (x - CLOAKED_ALPHA).abs() < 1e-6));
+        assert!((a[off] - top).abs() <= 2.0 * PING_STEP, "{} after {top}", a[off]);
+        assert_eq!(*a.last().unwrap(), 1.0, "opaque again after the disengage");
     }
 }

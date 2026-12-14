@@ -9,10 +9,11 @@
 // 1. A bump-mapped hull takes its normal from a map in a tangent frame worked out per
 // pixel from how the position and the texture coordinate change across the screen.
 //
-// RND-15 adds the Key's shadow map (`map_shadow`).
+// RND-15 adds the Key's shadow map (`map_shadow`). A unit's cloak or build fade scales the
+// alpha out (`unit_fade`, hulls/fade.rs); the material is then drawn blended.
 // Not ported (see TODO.md): planet shadows, the clustered point
-// lights, the wave light, near/far fade, cloaks, holograms, the build ghost and the
-// sprite pass; the vertex stage is Bevy's own.
+// lights, the wave light, near/far fade, the cloak's shimmer and cloaked texture, holograms,
+// the build ghost and the sprite pass; the vertex stage is Bevy's own.
 
 // The camera of the view being drawn (Bevy's view uniform), not a material value: its world position is the eye.
 import bevy_pbr::render::mesh_view_bindings::view;
@@ -24,7 +25,7 @@ struct HullParams {
     misc: vec4<f32>,  // x: alpha out; y: specular strength; z: its exponent; w: the Key's strength
     rim: vec4<f32>,   // rim light colour; a: its exponent
     cut: vec4<f32>,   // x: 1 to cut out at texture alpha 0.5; y: the normal map's strength (0: none); z: the highlight knee; w: 1 draws a Stock model 0 material unlit
-    uv: vec4<f32>,    // xy: the flipbook's UV offset; z: the factor on a team group's colour out of sight
+    uv: vec4<f32>,    // xy: the flipbook's UV offset; z: the factor on a team group's colour out of sight; w: a faded unit's slot in `fades` plus one (0: none)
     dvec: array<vec4<f32>, 16>,  // xyz: towards each directional light; first w: Stock light count
     dcol: array<vec4<f32>, 16>,  // its colour; a: 1 for the Key
     sh: array<vec4<f32>, 3>,    // the Key's shadow map (shadows.rs): world -> u, v, depth along the Key
@@ -61,6 +62,14 @@ struct NebulaLights {
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var emit_map: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(9) var emit_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(10) var<storage, read> nebula: NebulaLights;
+// The units' fades (hulls/fade.rs): one buffer every hull material binds, so a fade rewrites no material.
+@group(constants::MATERIAL_BIND_GROUP) @binding(11) var<storage, read> fades: array<f32>;
+
+// The opacity of the unit the part belongs to: its slot in `fades` (`uv.w`), 1 when it has none.
+fn unit_fade() -> f32 {
+    let slot = min(u32(max(k.uv.w, 1.0)) - 1u, arrayLength(&fades) - 1u);
+    return select(1.0, fades[slot], k.uv.w > 0.5);
+}
 
 struct FragIn {
     @builtin(position) position: vec4<f32>,
@@ -271,7 +280,7 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
         lit = ts * clamp(amb_only + to_srgb(tint()) * dif, vec3<f32>(0.0), vec3<f32>(1.0)) + highlight;
     }
     let c = clamp(mix(lit, ts * max(k.amb.a, 1.0), saturate(t.a * min(k.amb.a, 1.0))), vec3<f32>(0.0), vec3<f32>(1.0));
-    return vec4<f32>(add_emissive(from_srgb(c), em), k.misc.x);
+    return vec4<f32>(add_emissive(from_srgb(c), em), k.misc.x * unit_fade());
 }
 
 // Everything after the normal: the lights, the texture, the night lights.
@@ -298,7 +307,7 @@ fn shade(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec3<f32>
     let lit = t.rgb * tint() * max(sum, vec3<f32>(0.0)) + highlight;
     let glow = t.rgb * max(k.amb.a, 1.0);
     let c = shoulder(mix(lit, glow, saturate(t.a * min(k.amb.a, 1.0))), k.cut.z);
-    return vec4<f32>(add_emissive(c, em), k.misc.x);
+    return vec4<f32>(add_emissive(c, em), k.misc.x * unit_fade());
 }
 
 // A2FO's channels use the brightest component, with intensity applied to display bytes.
@@ -334,7 +343,8 @@ fn emissive_mask(i: FragIn) -> @location(0) vec4<f32> {
         discard;
     }
     // Encode 0..3 linear light for the 10-bit mask. The downsample pass decodes it.
-    return vec4<f32>(mapped_emission(uv, dx, dy, true) / 3.0, 1.0);
+    // A faded unit's glow fades with its hull.
+    return vec4<f32>(mapped_emission(uv, dx, dy, true) / 3.0 * unit_fade(), 1.0);
 }
 
 @fragment

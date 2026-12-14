@@ -22,12 +22,17 @@
 //! into the hull materials only when they change. The eye is not a material value: the shader reads
 //! the world position of the view being drawn from Bevy's view uniform, so a camera move rewrites
 //! no material (#1251).
+//!
+//! A unit's cloak and build fade ([`fade`]) reach its hull-lit parts through a per-unit copy of each
+//! material, drawn blended, whose opacity is read from one buffer all hull materials share: a fade
+//! that changes every frame rewrites that buffer, not the materials.
 
 use std::collections::HashMap;
 
 mod emissive_bloom;
 mod emissive_blur;
 mod emissive_state;
+pub(crate) mod fade;
 
 use bevy::asset::{embedded_asset, AssetPath};
 use bevy::mesh::MeshVertexBufferLayoutRef;
@@ -167,6 +172,8 @@ pub struct HullParams {
     pub misc: Vec4,
     pub rim: Vec4,
     pub cut: Vec4,
+    /// xy the flipbook's UV offset; z the factor on a team group out of sight; w a faded unit's slot in
+    /// the shared fade buffer plus one (0: not faded; [`fade`]).
     pub uv: Vec4,
     pub dvec: [Vec4; DIRS],
     pub dcol: [Vec4; DIRS],
@@ -220,6 +227,10 @@ pub struct HullMaterial {
     /// binds, so a pulse rewrites the buffer and no material.
     #[storage(10, read_only)]
     pub nebula: Handle<ShaderBuffer>,
+    /// The units' fades ([`fade`]): one buffer every hull material binds; a faded unit's copy of the
+    /// material names its slot in `params.uv.w`.
+    #[storage(11, read_only)]
+    pub fades: Handle<ShaderBuffer>,
     pub double_sided: bool,
 }
 
@@ -266,8 +277,16 @@ impl Material for HullMaterial {
     /// output-less shader for EVERY hull part and every hull's prepass pipeline breaks (none does today).
     /// The same pipeline serves Bevy's shadow depth pass, which no light enables; the ship shadows
     /// (`shadows.rs`) use their own caster material and are not cut-out.
+    ///
+    /// A unit's faded copy ([`fade`], a slot in `uv.w`) is drawn blended, its cut-out still discarded.
     fn alpha_mode(&self) -> AlphaMode {
-        if self.params.cut.x > 0.5 { AlphaMode::Mask(0.5) } else { AlphaMode::Opaque }
+        if fade::slot_of(&self.params).is_some() {
+            AlphaMode::Blend
+        } else if self.params.cut.x > 0.5 {
+            AlphaMode::Mask(0.5)
+        } else {
+            AlphaMode::Opaque
+        }
     }
 
     fn prepass_fragment_shader() -> ShaderRef {
@@ -312,6 +331,8 @@ pub struct HullView {
     pub(crate) armada_one: bool,
     /// The shared nebula light buffer every hull material binds (`stock/nebula_light.rs`).
     pub(crate) nebula_buffer: Handle<ShaderBuffer>,
+    /// The shared buffer of unit fades every hull material binds ([`fade`]).
+    pub(crate) fade_buffer: Handle<ShaderBuffer>,
 }
 
 impl HullView {
@@ -358,7 +379,8 @@ impl HullView {
     }
 }
 
-/// A part's hull material and the `StandardMaterial` it was built from.
+/// A part's hull material and the `StandardMaterial` it was built from. While the unit is faded,
+/// `hull` is the unit's own copy ([`fade`]), so the systems that write a part's material write that.
 #[derive(Component)]
 pub struct HullSource {
     pub source: Handle<StandardMaterial>,
@@ -392,6 +414,7 @@ impl Plugin for HullPlugin {
             .init_resource::<HullView>()
             .init_resource::<crate::render::stock::nebula_light::NebulaLights>()
             .init_resource::<HullMaterials>()
+            .init_resource::<fade::HullFades>()
             .insert_resource(crate::render::mapped::MapSwitches::startup())
             .add_plugins(crate::render::stock::hulls::StockHullsPlugin)
             .add_systems(Update, (
@@ -407,7 +430,10 @@ impl Plugin for HullPlugin {
         let lights = app.world().resource::<crate::render::stock::nebula_light::NebulaLights>().0;
         let Some(mut buffers) = app.world_mut().get_resource_mut::<Assets<ShaderBuffer>>() else { return };
         let handle = crate::render::stock::nebula_light::new_buffer(&mut buffers, &lights);
-        app.world_mut().resource_mut::<HullView>().nebula_buffer = handle;
+        let fades = fade::new_buffer(&mut buffers);
+        let mut view = app.world_mut().resource_mut::<HullView>();
+        view.nebula_buffer = handle;
+        view.fade_buffer = fades;
     }
 }
 
@@ -459,7 +485,7 @@ fn update_view(
     content: Option<Res<crate::sim_link::ContentRes>>,
     standard: Res<Assets<StandardMaterial>>,
     mut view: ResMut<HullView>,
-    sources: Query<(&HullSource, &HullPart)>,
+    sources: Query<(&HullSource, &HullPart, Option<&fade::FadedHull>)>,
     mut materials: ResMut<Assets<HullMaterial>>,
     switches: Option<Res<crate::render::quality::PerfSwitches>>,
 ) {
@@ -499,13 +525,16 @@ fn update_view(
     let switched = now.stock != view.stock || now.armada_one != view.armada_one;
     *view = now;
     if switched {
-        // The profile changed: every hull material is made again in the other look.
+        // The profile changed: every hull material is made again in the other look, a faded part's
+        // shared material (which it goes back to at full opacity) as well as the unit's copy it draws.
         let mut updated = std::collections::HashSet::new();
-        for (source, part) in &sources {
-            if !updated.insert(source.hull.id()) {
+        let shown = sources.iter().map(|(source, part, _)| (source, part, &source.hull));
+        let shared = sources.iter().filter_map(|(source, part, faded)| Some((source, part, faded?.shared())));
+        for (source, part, hull) in shown.chain(shared) {
+            if !updated.insert(hull.id()) {
                 continue;
             }
-            if let (Some(std), Some(mut m)) = (standard.get(&source.source), materials.get_mut(&source.hull)) {
+            if let (Some(std), Some(mut m)) = (standard.get(&source.source), materials.get_mut(hull)) {
                 let (shadow, spec, emissive) = (m.shadow.clone(), m.spec_map.clone(), m.emissive_map.clone());
                 let (emission_a, emission_b) = (m.params.emission_a, m.params.emission_b);
                 *m = hull_material(std, part, &view);
@@ -525,7 +554,7 @@ fn update_view(
 }
 
 /// The part is a hull's lit surface, which this look draws.
-fn takes_hull_look(m: &StandardMaterial, part: &HullPart) -> bool {
+pub(crate) fn takes_hull_look(m: &StandardMaterial, part: &HullPart) -> bool {
     matches!(m.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask(_))
         && (!m.unlit || part.self_illum)
         && m.emissive_texture.is_none()
@@ -568,6 +597,7 @@ pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> 
         spec_map: None,
         emissive_map: None,
         nebula: view.nebula_buffer.clone(),
+        fades: view.fade_buffer.clone(),
         double_sided: m.double_sided || m.cull_mode.is_none(),
     }
 }
@@ -630,11 +660,11 @@ fn update_emissive(
 }
 
 /// What follows the `StandardMaterial` while it is drawn as a hull: the team colour
-/// (the viewer's T) and the flipbook's UV offset.
+/// (the viewer's T) and the flipbook's UV offset. A fade slot (`uv.w`) is kept.
 fn set_source(p: &mut HullParams, m: &StandardMaterial) {
     let c = m.base_color.to_linear();
     p.tint = Vec4::new(c.red, c.green, c.blue, p.tint.w);
-    p.uv = Vec4::new(m.uv_transform.translation.x, m.uv_transform.translation.y, p.uv.z, 0.0);
+    p.uv = Vec4::new(m.uv_transform.translation.x, m.uv_transform.translation.y, p.uv.z, p.uv.w);
 }
 
 /// Give new hull parts their material, and show each part the look the switch says.

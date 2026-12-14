@@ -227,7 +227,10 @@ impl Plugin for SpecialsFxPlugin {
                         .run_if(resource_exists::<ContentRes>),
                     apply_quads,
                     drive_construction_sprites,
-                    apply_fade,
+                    // After the hull look is given to new parts, so a part converted this frame is faded
+                    // on its hull material and not left on a blended copy the hull look rejects.
+                    apply_fade.after(crate::render::hulls::HullApply),
+                    crate::render::hulls::fade::apply,
                 )
                     .chain()
                     .in_set(GameSet::Interpolate)
@@ -1152,35 +1155,57 @@ fn attach_bee_models(
     }
 }
 
-/// Write [`UnitFade`] into the unit's mesh materials.
+/// Write [`UnitFade`] into the unit's mesh materials on Bevy's PBR; hull-lit parts are
+/// [`crate::render::hulls::fade`]'s. A unit below full opacity is looked at every frame, so a part
+/// that appears later (a model loaded after the fade was set, a capture's rebound material) fades too.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn apply_fade(
     mut cmds: Commands,
     mats: Option<ResMut<Assets<StandardMaterial>>>,
-    roots: Query<(Entity, &UnitFade), Changed<UnitFade>>,
+    roots: Query<(Entity, Ref<UnitFade>)>,
     children: Query<&Children>,
     mut meshes: Query<(&mut MeshMaterial3d<StandardMaterial>, Option<&FadeMat>)>,
+    unconverted: Query<&crate::render::hulls::HullPart, Without<crate::render::hulls::HullSource>>,
+    lighting: Option<Res<crate::render::hulls::HullLighting>>,
     mut sprites: crate::render::sprites::material::SpriteDemotion,
 ) {
     let Some(mut mats) = mats else { return };
-    let edit = |mat: &mut StandardMaterial, a: f32| {
-        mat.base_color = mat.base_color.with_alpha(a);
-        mat.alpha_mode = AlphaMode::Blend;
+    let hull_look = lighting.is_some_and(|l| l.on);
+    let edit = |mats: &mut Assets<StandardMaterial>, h: &Handle<StandardMaterial>, a: f32| {
+        // Written only when it differs, so a steady fade does not rewrite the material every frame.
+        if mats.get(h).is_some_and(|m| m.base_color.alpha() != a || m.alpha_mode != AlphaMode::Blend)
+            && let Some(mut mat) = mats.get_mut(h)
+        {
+            mat.base_color = mat.base_color.with_alpha(a);
+            mat.alpha_mode = AlphaMode::Blend;
+        }
     };
     for (root, fade) in &roots {
         let a = fade.alpha();
+        if a >= 1.0 && !fade.is_changed() {
+            continue;
+        }
         for d in children.iter_descendants(root) {
             // A sprite node on its shared look (ADR 0009 S4) first gets the private material its
             // own would be now; the edit then runs on that copy, as on any other part's.
             if a < 1.0
                 && let Some(copy) = sprites.demote(&mut cmds, &mut mats, d)
             {
-                if let Some(mut mat) = mats.get_mut(&copy) {
-                    edit(&mut mat, a);
-                }
+                edit(&mut mats, &copy, a);
                 cmds.entity(d).try_insert(FadeMat { orig: None });
                 continue;
             }
             let Ok((mut m, saved)) = meshes.get_mut(d) else { continue };
+            // A part spawned after this frame's hull swap takes the hull look next frame and is faded
+            // there; a blended copy now would keep it off the hull look for good.
+            if a < 1.0
+                && saved.is_none()
+                && hull_look
+                && let Ok(part) = unconverted.get(d)
+                && mats.get(&m.0).is_some_and(|std| crate::render::hulls::takes_hull_look(std, part))
+            {
+                continue;
+            }
             if a >= 1.0 {
                 if let Some(s) = saved {
                     match &s.orig {
@@ -1193,14 +1218,15 @@ pub(crate) fn apply_fade(
                 }
                 continue;
             }
-            if saved.is_none() {
+            // A part back on the material it was copied from (hull lighting toggled, a capture's rebind)
+            // takes a copy again, so the shared material is never edited.
+            let on_orig = saved.is_some_and(|s| s.orig.as_ref().is_some_and(|o| o.id() == m.0.id()));
+            if saved.is_none() || on_orig {
                 let Some(copy) = mats.get(&m.0).cloned() else { continue };
                 let orig = std::mem::replace(&mut m.0, mats.add(copy));
                 cmds.entity(d).try_insert(FadeMat { orig: Some(orig) });
             }
-            if let Some(mut mat) = mats.get_mut(&m.0) {
-                edit(&mut mat, a);
-            }
+            edit(&mut mats, &m.0.clone(), a);
         }
     }
 }
