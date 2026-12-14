@@ -1,4 +1,4 @@
-# PR #NNNN: Combat and economy keys from sweep slice M2 follow each game
+# PR #1994: Combat and economy keys from sweep slice M2 follow each game
 
 Evidence grade for every row: read from the executable or its hooks, static. Not measured.
 

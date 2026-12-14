@@ -1,4 +1,4 @@
-# Combat and economy keys from sweep slice M2 (#NNNN, part of #883)
+# Combat and economy keys from sweep slice M2 (#1994, part of #883)
 
 ## Needs your check
 
