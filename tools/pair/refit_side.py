@@ -7,7 +7,11 @@ Roots ("roots"). Writes marks, objects, frames and refit.json into --out, for
 the Rust side to compare.
 
     python3 tools/pair/refit_side.py --pair bench/pairs/move.ini --game a2 --out DIR \
-        [--refit CHECKOUT] [--dry-run] [--timeout 600]
+        [--refit CHECKOUT] [--mute CATS] [--dry-run] [--timeout 600]
+
+Sound: the session plays into its own private audio server (Refit's
+testbench/README.md, "Private audio"), and a Refit checkout without one is
+refused; on top of that every volume category is muted in the clone (--mute).
 
 All timing is in simulation seconds from the `t=` field of Scene.marks, relative
 to the `ready` mark. Wall clock is only used for polling and the timeout.
@@ -27,6 +31,12 @@ import time
 KNOWN_GAMES = ("a1", "a2", "roots")
 SUPPORTED_GAMES = ("a2", "roots")
 READY_TIMEOUT = 180.0
+# Refit's `a2test --mute` categories: every one, so the game plays silence even
+# into the session's private null sink.
+MUTE_ALL = "music,voice,effects,interface"
+# The Refit file whose presence says its bench runs each session on a private
+# audio server; without it no original game is launched.
+PRIVATE_AUDIO = os.path.join("testbench", "bench", "privaudio.py")
 STALL_WALL = 45
 
 
@@ -340,6 +350,16 @@ def t_at_wall(marks, epochs, wall):
 
 # ---------------------------------------------------------------- the bench
 
+def a2test_env(base=None):
+    """The environment `./a2test` runs in: Refit's game slots at one (`A2_SLOTS=1`,
+    unless the caller set it) so paired runs start their games one at a time. The
+    shared bench lock alone lets several original games run beside a heavy build;
+    the machine's budget counts a bench run as one heavy job (AGENTS.md, "Builds")."""
+    env = dict(os.environ if base is None else base)
+    env.setdefault("A2_SLOTS", "1")
+    return env
+
+
 class Bench:
     def __init__(self, refit, log):
         self.refit = refit
@@ -348,11 +368,12 @@ class Bench:
 
     def run(self, args, timeout):
         t0 = time.time()
-        r = subprocess.run([self.a2test] + args, cwd=self.refit, capture_output=True, text=True, timeout=timeout)
+        r = subprocess.run([self.a2test] + args, cwd=self.refit, capture_output=True, text=True, timeout=timeout,
+                           env=a2test_env())
         return (r.stdout or "") + (r.stderr or ""), r.returncode, time.time() - t0
 
 
-def start_argv(p):
+def start_argv(p, mute=MUTE_ALL):
     a = []
     if p.game == "roots":
         a += ["--game", "fo-roots"]
@@ -361,6 +382,8 @@ def start_argv(p):
         a += ["--layers", "display,asiloader"]
     else:
         a += ["--mod", "stock", "--clock", "bench"]
+    if mute:
+        a += ["--mute", mute]
     a += ["--no-launch", "--label", "pair-%s" % p.game, "--note", "STA64 TOOL-15 paired scene (%s)" % p.game]
     return a
 
@@ -376,11 +399,11 @@ def events(p):
     return ev
 
 
-def print_plan(p, scene_ini, out):
+def print_plan(p, scene_ini, out, mute=MUTE_ALL):
     print("=== installed Scene.ini ===")
     print(scene_ini)
     print("=== plan (%s) ===" % p.game)
-    print("session start: ./a2test " + " ".join(shlex.quote(x) for x in start_argv(p)))
+    print("session start: ./a2test " + " ".join(shlex.quote(x) for x in start_argv(p, mute)))
     print("launch:        ./a2test " + " ".join(shlex.quote(x) for x in drive_argv("<ID>", ["launch"] + p.launch)))
     print("duration:      %g sim s after ready" % p.duration)
     print("timeline:")
@@ -396,8 +419,9 @@ def print_plan(p, scene_ini, out):
 
 
 class Runner:
-    def __init__(self, p, refit, out, timeout):
+    def __init__(self, p, refit, out, timeout, mute=MUTE_ALL):
         self.p, self.refit, self.out, self.timeout = p, refit, out, timeout
+        self.mute = mute
         self.deadline = time.time() + timeout
         self.log = open(os.path.join(out, "driver.log"), "a")
         self.bench = Bench(refit, self.log)
@@ -582,7 +606,7 @@ class Runner:
             raise PairError("cannot list sessions before start (rc=%d): %s" % (rc, existing[-500:]))
         self.say("session list before start:\n" + existing.strip())
         try:
-            o, rc, _ = self.bench.run(start_argv(p), min(900, self.remaining()))
+            o, rc, _ = self.bench.run(start_argv(p, self.mute), min(900, self.remaining()))
             self.log.write(o + "\n")
             m = re.search(r"^session (\S+)", o, re.M)
             if rc:
@@ -726,11 +750,24 @@ class Runner:
         }
 
 
+def default_refit():
+    """The Refit checkout: `$REFIT_ROOT`, else ~/Projects/armada2-refit (its main)."""
+    return os.environ.get("REFIT_ROOT") or os.path.expanduser("~/Projects/armada2-refit")
+
+
+# `tools/agent-cargo --bench` holds bench.lock (shared) for the command it runs
+# and says so with this value; the lock is then the parent's and is not taken again.
+INHERITED = "1"
+
+
 def default_lock():
-    """The machine's one original-game lock: `$STA64_BENCH_LOCK`, else
+    """The machine's original-game lock: `$STA64_BENCH_LOCK` (a path), else
     `.claude/locks/bench.lock` of the main STA64 checkout (a worktree's
-    `.git` file names it), else beside this script's checkout."""
+    `.git` file names it), else beside this script's checkout. None when the
+    lock is inherited (`STA64_BENCH_LOCK=1`, set by `tools/agent-cargo --bench`)."""
     env = os.environ.get("STA64_BENCH_LOCK")
+    if env == INHERITED:
+        return None
     if env:
         return env
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -749,14 +786,19 @@ def default_lock():
 
 
 def take_bench_lock(path, wait):
-    """One original-game session on the machine at a time: hold an exclusive
-    flock on `path` for the whole run (as `flock -w 540`). None when busy."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    """Hold bench.lock for the whole run, shared, as `tools/agent-cargo --bench`
+    does (AGENTS.md, "Builds": several bench games may hold it; the Refit bench's
+    own slots limit how many run). An exclusive lock here waited forever under a
+    parent that held it shared. Returns the descriptor, or None when it is still
+    unavailable after `wait` seconds (someone holds it exclusively)."""
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o644)
     end = time.monotonic() + wait
     while True:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
             return fd
         except BlockingIOError:
             if time.monotonic() >= end:
@@ -770,11 +812,13 @@ def main(argv=None):
     ap.add_argument("--pair", required=True)
     ap.add_argument("--game", required=True, choices=KNOWN_GAMES)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--refit", default=os.environ.get("REFIT_ROOT"),
-                    help="the Refit checkout (default $REFIT_ROOT); [Marks] SimTime needs its bench/measure-marks branch")
+    ap.add_argument("--refit", default=None,
+                    help="the Refit checkout (default $REFIT_ROOT, else ~/Projects/armada2-refit)")
+    ap.add_argument("--mute", default=MUTE_ALL, metavar="CATS",
+                    help="volume categories muted in the clone (default all: %s; '' mutes none)" % MUTE_ALL)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--timeout", type=float, default=600.0, help="wall seconds for the whole run")
-    ap.add_argument("--lock", default=None, help="the bench lock file (default $STA64_BENCH_LOCK, else <STA64 checkout>/.claude/locks/bench.lock)")
+    ap.add_argument("--lock", default=None, help="the bench lock file, taken shared (default $STA64_BENCH_LOCK, else <STA64 checkout>/.claude/locks/bench.lock; STA64_BENCH_LOCK=1: held by tools/agent-cargo --bench)")
     ap.add_argument("--lock-wait", type=float, default=540.0, help="seconds to wait for the bench lock (then exit 75, BENCH-BUSY)")
     a = ap.parse_args(argv)
     try:
@@ -785,15 +829,16 @@ def main(argv=None):
             raise PairError("--out %s is inside the git checkout %s; frames of stock art must stay out of the repository" % (a.out, co))
         scene_ini = render_scene_ini(p)
         out = os.path.abspath(a.out)
-        if not a.refit and not a.dry_run:
-            raise PairError("name the Refit checkout: --refit PATH or $REFIT_ROOT")
-        refit = os.path.abspath(a.refit or ".")
+        refit = os.path.abspath(a.refit or default_refit())
         if a.dry_run:
-            print_plan(p, scene_ini, out)
+            print_plan(p, scene_ini, out, a.mute)
             return 0
         for need in (os.path.join(refit, "a2test"), os.path.join(refit, "testbench", "scene", "bench-setup.sh")):
             if not os.path.exists(need):
                 raise PairError("not a Refit checkout: %s missing" % need)
+        if not os.path.exists(os.path.join(refit, PRIVATE_AUDIO)):
+            raise PairError("%s has no private audio server (%s): no original game is launched without one"
+                            % (refit, PRIVATE_AUDIO))
     except PairError as e:
         print("refit_side: %s" % e, file=sys.stderr)
         return 2
@@ -803,16 +848,16 @@ def main(argv=None):
         raise KeyboardInterrupt("signal %d" % signum)
     signal.signal(signal.SIGTERM, _term)
     lock = a.lock or default_lock()
-    lfd = take_bench_lock(lock, a.lock_wait)
-    if lfd is None:
-        print("BENCH-BUSY: another original-game session holds %s; run again" % lock, file=sys.stderr)
+    lfd = take_bench_lock(lock, a.lock_wait) if lock else None
+    if lock and lfd is None:
+        print("BENCH-BUSY: %s is held exclusively; run again" % lock, file=sys.stderr)
         return 75
     os.makedirs(out, exist_ok=True)
     try:
         os.nice(19)
     except OSError:
         pass
-    r = Runner(p, refit, out, a.timeout)
+    r = Runner(p, refit, out, a.timeout, a.mute)
     try:
         doc = r.go(scene_ini)
     except (PairError, subprocess.TimeoutExpired) as e:

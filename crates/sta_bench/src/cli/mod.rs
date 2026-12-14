@@ -100,7 +100,7 @@ Usage: sta-bench <command> [options]
                                    with events, state series and frames side by side, in sim seconds.
                                    Exit 1 when something is beyond the pair's tolerances
       --refit-out DIR              reuse an original-side run (refit.json ...) instead of starting one
-      --refit ROOT                 the Refit checkout the driver uses (default $REFIT_ROOT)
+      --refit ROOT                 the Refit checkout the driver uses (default $REFIT_ROOT, else ~/Projects/armada2-refit)
       --install DIR, --mod NAME    STA64's content (default $STA64_TEST_INSTALL; the mod from Mod=)
       --fake                       STA64 on the bench's fake content instead (tests)
       --no-frames                  no sta64 --headless frame run

@@ -195,6 +195,83 @@ class Guards(unittest.TestCase):
             self.assertEqual(rs.main(["--pair", pf, "--game", "roots", "--out", os.path.join(d, "o"), "--dry-run"]), 0)
 
 
+class Safety(unittest.TestCase):
+    """Audio and the bench lock: every category muted, a Refit checkout without
+    a private audio server refused, the lock shared and inherited from
+    `tools/agent-cargo --bench`."""
+
+    def test_mute_all_by_default(self):
+        for game in ("a2", "roots"):
+            a = rs.start_argv(rs.load_pair(PAIR, game))
+            self.assertEqual(a[a.index("--mute") + 1], "music,voice,effects,interface")
+        self.assertNotIn("--mute", rs.start_argv(rs.load_pair(PAIR, "a2"), ""))
+
+    def test_refit_default(self):
+        with patch.dict(os.environ, {"REFIT_ROOT": "/x/refit"}):
+            self.assertEqual(rs.default_refit(), "/x/refit")
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=True):
+            os.environ["HOME"] = tmp
+            self.assertEqual(rs.default_refit(), os.path.join(tmp, "Projects", "armada2-refit"))
+
+    def test_refit_without_private_audio_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            refit = os.path.join(d, "refit")
+            os.makedirs(os.path.join(refit, "testbench", "scene"))
+            Path(refit, "a2test").write_text("")
+            Path(refit, "testbench", "scene", "bench-setup.sh").write_text("")
+            pf = os.path.join(d, "p.ini")
+            Path(pf).write_text(PAIR)
+            out = os.path.join(d, "o")
+            lock = os.path.join(d, "bench.lock")
+            argv = ["--pair", pf, "--game", "a2", "--out", out, "--refit", refit, "--lock", lock]
+            with patch.object(rs, "Runner") as runner:
+                self.assertEqual(rs.main(argv), 2)
+                runner.assert_not_called()
+            self.assertFalse(os.path.exists(lock))
+
+    def test_one_game_slot_unless_set(self):
+        self.assertEqual(rs.a2test_env({})["A2_SLOTS"], "1")
+        self.assertEqual(rs.a2test_env({"A2_SLOTS": "2"})["A2_SLOTS"], "2")
+
+    def test_inherited_lock_is_not_taken_again(self):
+        with patch.dict(os.environ, {"STA64_BENCH_LOCK": "1"}):
+            self.assertIsNone(rs.default_lock())
+        with patch.dict(os.environ, {"STA64_BENCH_LOCK": "/x/bench.lock"}):
+            self.assertEqual(rs.default_lock(), "/x/bench.lock")
+
+    def test_lock_shared_beside_a_shared_holder(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "bench.lock")
+            holder = os.open(path, os.O_WRONLY | os.O_CREAT)
+            fcntl.flock(holder, fcntl.LOCK_SH)      # as `flock -s` in tools/agent-cargo --bench
+            fd = rs.take_bench_lock(path, 0)
+            self.assertIsNotNone(fd)
+            os.close(fd)
+            fcntl.flock(holder, fcntl.LOCK_UN)
+            fcntl.flock(holder, fcntl.LOCK_EX)      # an exclusive holder: busy
+            self.assertIsNone(rs.take_bench_lock(path, 0))
+            os.close(holder)
+
+    def test_inherited_lock_runs_without_taking_one(self):
+        with tempfile.TemporaryDirectory() as d:
+            refit = os.path.join(d, "refit")
+            os.makedirs(os.path.join(refit, "testbench", "scene"))
+            os.makedirs(os.path.join(refit, "testbench", "bench"))
+            for f in ("a2test", "testbench/scene/bench-setup.sh", "testbench/bench/privaudio.py"):
+                Path(refit, f).write_text("")
+            pf = os.path.join(d, "p.ini")
+            Path(pf).write_text(PAIR)
+            argv = ["--pair", pf, "--game", "a2", "--out", os.path.join(d, "o"), "--refit", refit]
+            with patch.dict(os.environ, {"STA64_BENCH_LOCK": "1"}), \
+                    patch.object(rs, "take_bench_lock") as take, patch.object(rs, "Runner") as runner:
+                runner.return_value.go.return_value = {}
+                runner.return_value.say = Mock()
+                self.assertEqual(rs.main(argv), 0)
+                take.assert_not_called()
+                self.assertEqual(runner.call_args[0][4], rs.MUTE_ALL)
+
+
 class Driver(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

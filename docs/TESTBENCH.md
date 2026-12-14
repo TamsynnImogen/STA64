@@ -572,9 +572,15 @@ sta-bench pair move --game a2 --refit-out <earlier>/refit --install ...   # reus
   command and pauses for each frame when the **sim time** read from
   `Scene.marks` reaches it (`drive shot`, of the bench's own headless display),
   and records when each actually landed. It always stops its session (the
-  clone is deleted). `SimTime=`, `Ordnance=`, `State=` and `bank` need Refit's
-  `bench/measure-marks` branch (`--refit` or `$REFIT_ROOT` names that
-  checkout). Commands land late (one `drive` round trip, and the sim may run
+  clone is deleted). The Refit checkout is `--refit`, else `$REFIT_ROOT`, else
+  `~/Projects/armada2-refit` (its `main`, which carries the marks the driver
+  reads: `SimTime=`, `Ordnance=`, `State=`, `bank`).
+- **Sound.** The session's game plays only into a private audio server of its
+  own (Refit's `testbench/README.md`, "Private audio": its runtime directory
+  holds the only sockets the game can see, and its only outputs are null
+  sinks). The driver refuses a Refit checkout without it
+  (`testbench/bench/privaudio.py`), and starts every session with all volume
+  categories muted (`--mute`, default all; `--mute ''` mutes none). Commands land late (one `drive` round trip, and the sim may run
   faster than the wall clock), so nothing is compared on the asked time.
   `rclick <object>` is a player's right-click with the current `select`ion:
   `camera on` the object, the bench's pointer to the middle of the view
@@ -669,13 +675,19 @@ sta-bench pair move --game a2 --refit-out <earlier>/refit --install ...   # reus
 - **Where it goes**: `$XDG_DATA_HOME/sta64/bench/pairs/<pair>-<game>/`
   (`refit/`, `sta64/`, `report.*`, `frames/`). Both tools refuse a path inside
   a checkout: the frames are the game's art.
-- **One original game at a time.** The driver holds an exclusive `flock` on
-  the bench lock for its whole run (`$STA64_BENCH_LOCK`, default
-  `.claude/locks/bench.lock` of the main checkout; `--lock`), waits up to
-  540 s for it (`--lock-wait`), and otherwise exits 75 `BENCH-BUSY` (so does
-  `sta-bench pair`): run again. Anything else that starts a game with
-  `./a2test` takes the same lock:
-  `exec 8>"$STA64_BENCH_LOCK" && flock -w 540 8 || { echo BENCH-BUSY; exit 75; }`.
+- **The bench lock.** The driver holds the bench lock shared for its whole run,
+  as `tools/agent-cargo --bench` does (AGENTS.md, "Builds"): it tells heavy
+  builds that an original game runs. A shared lock does not limit how many games
+  run, so the driver runs `./a2test` with `A2_SLOTS=1` (unless set): paired runs
+  start their games one at a time, as the machine's budget counts a bench run as
+  one heavy job. Other Refit sessions follow the slot count of their own
+  environment or `armada2-refit.conf`. The lock is `--lock`, else `$STA64_BENCH_LOCK`, else
+  `.claude/locks/bench.lock` of the main checkout; under
+  `tools/agent-cargo --bench` (which sets `STA64_BENCH_LOCK=1`) the parent
+  already holds it and the driver takes none. It waits up to 540 s for a lock
+  held exclusively (`--lock-wait`), and otherwise exits 75 `BENCH-BUSY` (so
+  does `sta-bench pair`): run again. Anything else that starts a game with
+  `./a2test` runs under `tools/agent-cargo --bench`.
 - **Rules for agents**: the lock above, reniced (the driver renices itself); compare in sim seconds only; a scene-script
   `attack` does not move ships on Roots (a player's right-click does), so
   write movement as `goto`. STA64's `Scene.marks` keeps `t=` beside the tick.
