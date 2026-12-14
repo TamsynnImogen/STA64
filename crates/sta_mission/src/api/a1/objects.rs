@@ -77,8 +77,8 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     }
     table.set("Cloak", alias(lua, env, a2, "Cloak")?)?;
     table.set("Decloak", alias(lua, env, a2, "Decloak")?)?;
-    // No separate immediate-cloak seam: the same cloak order.
-    table.set("ImmediateCloak", super::alias_as(lua, env, a2, "ImmediateCloak", "Cloak")?)?;
+    // The device's own jump to fully cloaked, as in Armada II (read from the executable, static).
+    table.set("ImmediateCloak", alias(lua, env, a2, "ImmediateCloak")?)?;
     table.set("DisableWeapons", alias(lua, env, a2, "DisableWeapons")?)?;
     table.set("DisableEngines", alias(lua, env, a2, "DisableEngines")?)?;
     table.set("SetSpecialEnergy", alias(lua, env, a2, "SetSpecialEnergy")?)?;

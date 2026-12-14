@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 #[path = "energy_edits.rs"]
 mod energy_edits;
+#[path = "immediate_cloak_tests.rs"]
+mod immediate_cloak_tests;
 
 fn v(x: i32, z: i32) -> Vec3 {
     Vec3 {

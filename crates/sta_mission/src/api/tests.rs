@@ -45,12 +45,16 @@ fn game_flagged(script: &str) -> Game {
 }
 
 fn game_with(script: &str, flag: bool) -> Game {
+    game_in(script, flag, Arc::new(sta_content::fake::db()))
+}
+
+/// [`game_with`] on `content`, which must hold `fake::db()`'s units.
+fn game_in(script: &str, flag: bool, content: Arc<sta_content::ContentDb>) -> Game {
     let mut map = sta_content::fake::two_bases();
     map.objects.push(obj("fx_cruiser", 0, v(-1000, 0), "hero"));
     map.objects.push(obj("fx_frigate", 0, v(-900, 200), "wing"));
     map.objects.push(obj("fx_frigate", 1, v(-700, 0), "foe"));
     map.objects.push(obj("fx_miner", 1, v(3000, 0), "far"));
-    let content = Arc::new(sta_content::fake::db());
     let seat = |id: u8, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
     let setup = GameSetup {
         seed: 3,
@@ -294,6 +298,60 @@ fn orders_become_player_commands_and_edits_come_from_script() {
         [("giveOrder Go: no point".to_owned(), 1), ("giveOrder Patrol".to_owned(), 1)]
     );
     g.run(1);
+}
+
+#[test]
+fn immediate_cloak_and_explode_become_script_edits_on_a_spawned_ship() {
+    let content = Arc::new(sta_sim::specials::fixture::db());
+    let mut g = game_in(
+        r#"
+        Entity.add('fx_cloaker', 1, Vector(0, 0, 500))
+        SPAWNED = Entity.add('fx_cloaker', 1, Vector(0, 0, 800))
+        SPAWNED:immediateCloak()
+        local foe = EntityFinder():findOne('foe')
+        foe:immediateCloak()
+        "#,
+        false,
+        content,
+    );
+    let first = g.rt.take_commands();
+    // Two spawn requests; the ship without a device queues nothing, the pending one waits.
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert!(first.iter().all(|c| matches!(c.kind, CommandKind::Edit(Edit::SpawnRequest { .. }))));
+    let out = g.sim.step(&first);
+    let mut cmds = Vec::new();
+    g.rt.think(&out.view, &out.events, &mut cmds);
+    let spawned: u32 = g.rt.eval("return SPAWNED.id").unwrap();
+    // Not an owner's order: the engine routine runs for the script, unchecked.
+    assert!(
+        matches!(cmds.as_slice(), [c] if c.player == PlayerId::SCRIPT
+            && c.kind == CommandKind::Edit(Edit::ImmediateCloak(EntityId(spawned)))),
+        "{cmds:?}"
+    );
+    g.rt.eval::<()>("EntityFinder(function(e) return e.odf == 'fx_cloaker.odf' end):findOne():immediateCloak()").unwrap();
+    let found = g.rt.take_commands();
+    assert!(matches!(found.as_slice(), [c] if matches!(c.kind, CommandKind::Edit(Edit::ImmediateCloak(_)))), "{found:?}");
+    let out = g.sim.step(&[cmds, found].concat());
+    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
+    assert!(out.view.units.iter().filter(|u| u.flags.contains(sta_sim::view::UnitFlags::CLOAKED)).count() == 2);
+    g.rt.think(&out.view, &out.events, &mut Vec::new());
+    assert!(g.rt.eval::<bool>("return SPAWNED.cloaked").unwrap());
+    // `canCloak` reads the ability check alone: a device and its cost, whatever the state.
+    assert!(g.rt.eval::<bool>("return SPAWNED.canCloak").unwrap());
+    assert!(!g.rt.eval::<bool>("return EntityFinder():findOne('hero').canCloak").unwrap());
+
+    // `explode()` destroys the craft at once, as the A2 `ExplodeNow` call does.
+    g.rt.eval::<()>("SPAWNED:explode()").unwrap();
+    let cmds = g.rt.take_commands();
+    assert!(matches!(cmds.as_slice(), [c] if c.kind == CommandKind::Edit(Edit::Kill(EntityId(spawned)))), "{cmds:?}");
+    assert!(g.rt.unsupported().is_empty(), "{:?}", g.rt.unsupported());
+}
+
+#[test]
+fn an_unbound_entity_method_is_reported_as_unsupported() {
+    let mut g = game("local hero = EntityFinder():findOne('hero'); hero:noSuchMethod(); hero:noSuchMethod()");
+    assert!(g.rt.take_commands().is_empty());
+    assert_eq!(g.rt.unsupported(), [("stub field entity.noSuchMethod".to_owned(), 2)]);
 }
 
 #[test]

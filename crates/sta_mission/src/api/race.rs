@@ -28,7 +28,7 @@ impl UserData for Race {
 
     fn add_methods<M: mlua::UserDataMethods<Self>>(m: &mut M) {
         // `displayName`, `number` and the strengths are not bound: permissive stubs.
-        m.add_meta_method(mlua::MetaMethod::Index, |lua, _, _: Value| super::stub(lua));
+        m.add_meta_method(mlua::MetaMethod::Index, |lua, _, key: Value| super::stub_member(lua, "race", key));
         m.add_meta_method(mlua::MetaMethod::Eq, |_, a, b: mlua::UserDataRef<Race>| Ok(a.0 == b.0));
         m.add_meta_method(mlua::MetaMethod::ToString, |_, r, ()| Ok(r.0.clone()));
     }

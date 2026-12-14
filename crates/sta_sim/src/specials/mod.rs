@@ -572,6 +572,35 @@ impl Specials {
         true
     }
 
+    /// The immediate cloak of the mission interfaces. Rule (read from the executables, static;
+    /// the same routine in Armada I, Armada II, both Fleet Operations engines and Roots): the
+    /// device goes straight to fully cloaked from whatever state it is in (an engage is cut
+    /// short, a disengage turned back). No ability check runs (research, energy, disabled
+    /// weapons), no special energy is paid, no `effectTimer` runs, and neither the engage's sound
+    /// and voice nor its alert change happen, so no [`SimEvent::CloakStarted`] is said; the unit
+    /// is hidden from that tick on ([`SimEvent::CloakChanged`]) and holds its weapons as any
+    /// cloaked unit does.
+    fn immediate_cloak(&mut self, db: &ContentDb, units: &mut Entities, id: EntityId, events: &mut Vec<SimEvent>) -> bool {
+        let Some(unit) = units.get(id) else { return false };
+        let Some(def) = self.effective_cloak(db, unit) else { return false };
+        let flags = unit.flags;
+        if self.energy.get(id).is_none()
+            && let Some(e) = db.unit(unit.def).and_then(energy_def)
+        {
+            self.energy.insert(id, e.max);
+        }
+        self.pending.remove(id);
+        self.cloak.insert(id, CloakState::Cloaked);
+        if def.disable_weapons && !flags.contains(UnitFlags::WEAPONS_OFF) {
+            self.muted.insert(id, ());
+        }
+        if !flags.contains(UnitFlags::CLOAKED) {
+            set_flag(units, id, UnitFlags::CLOAKED, true);
+            events.push(SimEvent::CloakChanged { id, on: true });
+        }
+        true
+    }
+
     /// The Fleet Operations cloak's pending requests and recloak timers, as the snapshot's own
     /// section stores them.
     pub(crate) fn fleet_cloak_rows(&self) -> FleetCloakRows {
@@ -863,6 +892,21 @@ impl crate::Sim {
             }
         }
         // The engage says itself at the next step, with the other cloak events.
+    }
+
+    /// A mission's immediate cloak ([`crate::command::Edit::ImmediateCloak`]). False for a unit
+    /// that is gone, dying or has no cloaking device.
+    pub(crate) fn immediate_cloak(&mut self, id: EntityId) -> bool {
+        let Some(db) = self.content.clone() else { return false };
+        if !self.units.get(id).is_some_and(|u| u.hull[0] > Fixed::ZERO && !u.flags.contains(UnitFlags::DYING)) {
+            return false;
+        }
+        if !self.specials.immediate_cloak(&db, &mut self.units, id, &mut self.events) {
+            return false;
+        }
+        // The routine sets the craft's last-hit time far into the past, as a finished engage does.
+        self.alerts.clear_hit(id);
+        true
     }
 
     pub(crate) fn phase_cloak_researched(&self, db: &ContentDb, player: PlayerId, id: EntityId, slot: Option<u8>) -> bool {

@@ -11,7 +11,7 @@ use super::player::{player_of, Player};
 use super::entity_action::{parse_order, AttrEdit, EntityAction};
 use super::entity_ref::EntityRef;
 use super::spawn;
-use super::{dist, point_of, pos_f64, stub, to_vec3, vector, Ctx, Shared};
+use super::{dist, point_of, pos_f64, to_vec3, vector, Ctx, Shared};
 
 /// A handle to a unit. Reads see the latest view; a dead unit's handle
 /// stays valid as a value but reads `valid == false`.
@@ -268,6 +268,23 @@ impl UserData for Entity {
         f.add_field_method_get("cloaked", |_, e| {
             Ok(e.with(|_, u| u.is_some_and(|u| u.flags.contains(UnitFlags::CLOAKED))))
         });
+        // MMM `canCloak` (read-only): the engine's own ability check, called directly: the unit
+        // carries a cloaking device, the device is researched and the special energy covers its
+        // cost. The current cloak state and disabled weapons are not looked at (read from the
+        // executable, static).
+        f.add_field_method_get("canCloak", |_, e| {
+            Ok(e.with(|c, u| {
+                let (Some(u), Some(db)) = (u, c.content.as_deref()) else { return false };
+                let Some(def) = db.unit(u.def) else { return false };
+                let Some((_, w)) = sta_sim::specials::specials_of(db, def).find(|s| s.0 == sta_sim::specials::SpecialKind::Cloak) else {
+                    return false;
+                };
+                // A pool starts full; a unit without one never has the energy for a cost.
+                let energy = u.energy.map(|[now, _]| now).or((def.special_energy_max > sta_core::Fixed::ZERO).then_some(def.special_energy_max));
+                energy.map_or(w.energy_cost <= sta_core::Fixed::ZERO, |e| e >= w.energy_cost)
+                    && sta_sim::specials::a1_weapon_researched(&c.view, db, u.id, w)
+            }))
+        });
         f.add_field_method_get("invincible", |_, e| {
             Ok(e.with(|_, u| u.is_some_and(|u| u.flags.contains(UnitFlags::IMMORTAL))))
         });
@@ -341,6 +358,14 @@ impl UserData for Entity {
             spawn::queue_action(&mut e.ctx.borrow_mut(), e.key.clone(), EntityAction::Cloak(false));
             Ok(())
         });
+        m.add_method("immediateCloak", |_, e, _: MultiValue| {
+            spawn::queue_action(&mut e.ctx.borrow_mut(), e.key.clone(), EntityAction::ImmediateCloak);
+            Ok(())
+        });
+        m.add_method("explode", |_, e, _: MultiValue| {
+            spawn::queue_action(&mut e.ctx.borrow_mut(), e.key.clone(), EntityAction::Explode);
+            Ok(())
+        });
         m.add_method("giveOrder", |_, e, args: MultiValue| {
             give_order(&e.ctx, e.key.clone(), &args);
             Ok(())
@@ -350,7 +375,7 @@ impl UserData for Entity {
             Some(id) => format!("Entity#{}", id.0),
             None => format!("Entity<{}>", if e.key.pending() { "pending" } else { "invalid" }),
         }));
-        m.add_meta_method(MetaMethod::Index, |lua, _, _: Value| stub(lua));
+        m.add_meta_method(MetaMethod::Index, |lua, _, key: Value| super::stub_member(lua, "entity", key));
     }
 }
 

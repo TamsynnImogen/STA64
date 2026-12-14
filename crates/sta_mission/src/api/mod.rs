@@ -730,6 +730,20 @@ pub(crate) fn stub(lua: &Lua) -> mlua::Result<Value> {
     }
 }
 
+/// What an unbound member `key` of a bound object `owner` returns: the permissive stub, with
+/// the lookup recorded as `stub field <owner>.<key>` (counted in
+/// [`crate::runtime::MissionRuntime::unsupported`] and listed as unbound by the readiness and
+/// timeline tools), so an unbound method shows up instead of doing nothing silently.
+pub(crate) fn stub_member(lua: &Lua, owner: &str, key: Value) -> mlua::Result<Value> {
+    match lua.globals().raw_get::<Value>("__stub")? {
+        Value::Function(f) => match f.call::<Value>(owner)? {
+            Value::Table(t) => t.get(key),
+            other => Ok(other),
+        },
+        _ => Ok(Value::Nil),
+    }
+}
+
 /// Bind the API into `lua`. Called after the base environment and before
 /// the permissive stubs are installed.
 pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {

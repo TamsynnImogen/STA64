@@ -1451,10 +1451,12 @@ fn failed_spawn_handles_are_no_object_for_queries_and_errors_elsewhere() {
 }
 
 #[test]
-fn immediate_cloak_errors_name_their_own_call() {
+fn immediate_cloak_on_no_object_does_nothing() {
+    // The engine looks the handle up and does nothing when it names no craft (read from the
+    // executable, static).
     let s = scene();
-    let message = fails(&s, "A1.ImmediateCloak(999999)");
-    assert!(message.contains("A1.ImmediateCloak") && !message.contains("A1.Cloak"), "{message}");
+    let (_, commands) = run(&s, "A1.ImmediateCloak(999999)");
+    assert!(commands.is_empty(), "{commands:?}");
 }
 
 /// LUA-17: a held call keeps its place: later orders and the end of a cineractive wait

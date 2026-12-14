@@ -31,6 +31,10 @@ pub(crate) enum EntityAction {
     Remove,
     Immortal(bool),
     Cloak(bool),
+    /// `immediateCloak()`: straight to fully cloaked (`Edit::ImmediateCloak`).
+    ImmediateCloak,
+    /// `explode()`: destroyed at once, with its explosion (`Edit::Kill`).
+    Explode,
     Hull(f64),
     ForceOntoMap(bool),
     PerceivedTeam(PlayerId),
@@ -126,6 +130,8 @@ impl EntityAction {
             | Self::Remove
             | Self::Immortal(_)
             | Self::Cloak(_)
+            | Self::ImmediateCloak
+            | Self::Explode
             | Self::Hull(_)
             | Self::ForceOntoMap(_)
             | Self::PerceivedTeam(_)

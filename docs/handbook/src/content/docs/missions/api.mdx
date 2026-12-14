@@ -6,6 +6,7 @@ sidebar:
   order: 2
 sources:
   - crates/sta_mission/src/api/mod.rs
+  - crates/sta_mission/src/api/entity.rs
   - crates/sta_mission/src/runtime.rs
   - crates/sta_mission/src/sandbox.rs
   - docs/MMM_API.md
@@ -49,7 +50,7 @@ end)
 |---|---|
 | Vectors | `Vector(x, y, z)` with `+ - *`, `length`, `distance` |
 | Enums | `Entity.Type.*`, `Order.*` (also under `GameObject.Order`), `Relation.*`, `SlotType.*` |
-| Entities | handle fields `id`, `valid`, `pending`, `destroyed`, `position`, `forward`, `velocity`, `hull`, `maxHull`, `shields`, `maxShields`, `crew`, `maxCrew`, `player`, `owner`, `race`, `odf`, `class`, `label`, `cloaked`, `invincible`; methods `isType`, `giveOrder`, `cloak`, `decloak`, `remove`, `canPlayerSee` |
+| Entities | handle fields `id`, `valid`, `pending`, `destroyed`, `position`, `forward`, `velocity`, `hull`, `maxHull`, `shields`, `maxShields`, `crew`, `maxCrew`, `player`, `owner`, `race`, `odf`, `class`, `label`, `cloaked`, `canCloak`, `invincible`; methods `isType`, `giveOrder`, `cloak`, `decloak`, `immediateCloak`, `explode`, `remove`, `canPlayerSee` |
 | Finding | `EntityFinder():find(filter)` and `:findOne(filter)`. A filter is a label or ODF name, or a table with `label`, `odf`, `class`, `type`, `player`, `center`, `radius`. Results ascend by id |
 | Spawning | `Entity.add(odf, player, Vector)` returns a queued handle |
 | Players | `Player(n)`, `Player.get(n)`, `Game.localPlayer`: `number`, `name`, `race`, `color`, `isAI`, `slotType`, `maxOfficers`, `maxCrew`, `resources`, `getRelation`, `setRelation`, `loadAIP` |
@@ -75,7 +76,18 @@ used by converted missions and are not specified here.
 ### Names without a binding
 
 A name the host does not bind falls back to a permissive stub: the call does
-nothing and returns a stand-in, so a script still loads.
+nothing and returns a stand-in, so a script still loads. The lookup is counted
+as unsupported (`stub global <name>`, or `stub field <owner>.<name>`, such as
+`stub field entity.<name>`, for an unbound member of an entity, player or other
+bound object), so the mission tools list it. A mission lost after such a use is
+reported as blocked rather than lost, since the script did not run as written.
+
+`cloak()` is a normal engage: it pays the device's cost and takes its
+`effectTimer`. `immediateCloak()` puts the device straight into the fully
+cloaked state, with no cost, no timer and no engage sound or voice, and does
+nothing on a unit without a cloaking device. `explode()` destroys the unit at
+once with its explosion. `canCloak` is true when the unit carries a cloaking
+device that is researched and its special energy covers the cost.
 
 ### Player numbering
 

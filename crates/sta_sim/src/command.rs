@@ -556,6 +556,11 @@ pub enum Edit {
     SpecialWeaponPolicy(PlayerId, SpecialWeaponPolicy),
     /// Create, restrict or move an Armada I mission flag.
     A1HeroFlag(crate::a1_hero_flags::Edit),
+    /// A mission's immediate cloak: the unit's cloaking device goes straight to fully cloaked,
+    /// with none of an engage's cost, timer, sound, voice or alert (rules in
+    /// [`crate::specials`], `immediate_cloak`). Rejected for a unit without a cloaking device.
+    /// SCRIPT/BENCH only. Appended tag 63.
+    ImmediateCloak(EntityId),
 }
 
 /// Mission-controlled automatic special weapon rules, per seat.
@@ -911,6 +916,13 @@ mod tests {
             assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes, "{edit:?}");
             assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
         }
+    }
+
+    #[test]
+    fn immediate_cloak_edit_appends_tag_63() {
+        let edit = Edit::ImmediateCloak(EntityId(3));
+        assert_eq!(postcard::to_allocvec(&edit).unwrap(), [63, 3]);
+        assert_eq!(postcard::from_bytes::<Edit>(&[63, 3]).unwrap(), edit);
     }
 
     #[test]

@@ -220,7 +220,30 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
 
     table.set("Cloak", cloak_function(lua, ctx, "Cloak", true)?)?;
     table.set("Decloak", cloak_function(lua, ctx, "Decloak", false)?)?;
+
+    // void ImmediateCloak(int): exe: a live craft with a cloaking device goes straight to fully
+    // cloaked (no cost, no timer, no research check); any other handle does nothing (read from
+    // the executable, static). The special-forces gate wraps it like the other orders.
+    let c = ctx.clone();
+    table.set(
+        "ImmediateCloak",
+        lua.create_function(move |_, args: MultiValue| {
+            let id = handle("ImmediateCloak", &args, 1)?;
+            let Some(id) = live_craft(&c, "ImmediateCloak", id)? else { return Ok(()) };
+            if has_cloak(&c, id) {
+                c.borrow_mut().edit(Edit::ImmediateCloak(id));
+            }
+            Ok(())
+        })?,
+    )?;
     Ok(())
+}
+
+/// Whether the unit `id` names carries a cloaking device.
+pub(crate) fn has_cloak(ctx: &Shared, id: EntityId) -> bool {
+    let c = ctx.borrow();
+    let Some(db) = c.content.as_deref() else { return false };
+    c.alive(id).and_then(|u| db.unit(u.def)).is_some_and(|d| sta_sim::specials::cloak_def(db, d).is_some())
 }
 
 fn cloak_function(
