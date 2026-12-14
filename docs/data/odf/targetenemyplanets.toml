@@ -6,4 +6,7 @@ kind = "bool"
 purpose = "Lets a special weapon target enemy planets"
 
 [support]
-status = "yes"
+status = "partial"
+note = "In the original only the automatic target pick uses it; STA64 also gates player orders and every special at a planet on it. Armada II family; Armada I has no such key (read from the executable, static)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

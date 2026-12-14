@@ -7,3 +7,6 @@ purpose = "Seconds for the spawned object to shrink back before being removed"
 
 [support]
 status = "yes"
+note = "Seconds the effect field takes to shrink away (Armada II family; read from the executable, static). Armada I has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

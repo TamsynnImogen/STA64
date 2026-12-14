@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Seconds from bees landing until they vanish"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Seconds before the worker bees leave the rig and before the rig closes, inherited with an engine default (read by every game from the executable, static). STA64's absent default differs from the original's."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

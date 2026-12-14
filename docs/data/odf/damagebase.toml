@@ -7,3 +7,5 @@ purpose = "Base damage, with optional per-target overrides"
 
 [support]
 status = "yes"
+note = "Base damage of an ordnance, blast or drone row, picked by the target's class. Read by all five games; the Fleet Operations builds run the Armada II routine unchanged (read from the executable, static). STA64 applies it to weapons; the blast and drone readers are not compared with the original."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

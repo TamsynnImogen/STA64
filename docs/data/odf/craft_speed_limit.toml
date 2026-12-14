@@ -7,3 +7,6 @@ purpose = "Absolute speed cap inside; -1 means unlimited"
 
 [support]
 status = "yes"
+note = "Armada I nebula speed cap. In the Armada II family it is read but has no effect (measured in the stock game; read from the executable, static). STA64 applies it in Armada I only."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

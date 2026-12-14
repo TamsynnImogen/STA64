@@ -7,5 +7,6 @@ purpose = "Damage dealt to objects within range inside the nebula"
 
 [support]
 status = "yes"
-note = "Nebula flux (Armada II family): one hit of this much for each kind of nebula a craft or station in the box is in; none outside a nebula. No variance, no crew keys."
-verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+note = "Nebula flux damage (Armada II family): one hit of this size for each kind of nebula a craft or station in the box is in; none outside. Armada I only uses the word as a model node name, not as a key. Read from the executable, static."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

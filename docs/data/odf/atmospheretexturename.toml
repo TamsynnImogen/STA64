@@ -7,3 +7,6 @@ purpose = "Texture name (no extension) for the atmosphere layer"
 
 [support]
 status = "yes"
+note = "Planet atmosphere texture, inherited, with a built-in fallback name (Armada II family; read from the executable, static). Armada I has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

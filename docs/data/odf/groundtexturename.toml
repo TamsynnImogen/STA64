@@ -7,4 +7,6 @@ purpose = "Texture name (no extension) for the ground layer"
 
 [support]
 status = "yes"
-note = "Absent or empty: the engine's own default ground texture, read from the install at run time. Not drawn where groundDistance gives no ground."
+note = "Planet ground texture, inherited, with a built-in fallback name (Armada II family; read from the executable, static). Armada I has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

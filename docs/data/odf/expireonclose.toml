@@ -7,6 +7,6 @@ purpose = "Wormhole closes permanently the first time it closes"
 
 [support]
 status = "yes"
-note = "Armada II family: a gate whose class sets it deletes itself when its closing animation ends, as after the mission call (until #1725 only the mission call set it). Armada I does not read it."
+note = "Wormhole deletes itself when its closing animation ends (Armada II family wormhole class; read from the executable, static). Armada I has no such string. The Fleet Operations hooks list the field in an object inspector only, not as an ODF read."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
