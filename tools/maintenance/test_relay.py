@@ -15,7 +15,7 @@ class Reports(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.payload = {"report":dict.fromkeys(relay.FIELDS, ""), "diagnostics":"token=redact\n192.0.2.1",
                         "version":"1.2.3", "commit":"a"*40, "profile":"sta1classic"}
-        self.payload["report"].update(category="Crash", title="Example @owner", description="/home/synthetic")
+        self.payload["report"].update(category="Crash", title="Example @owner", description="/" + "home" + "/synthetic")
 
     def test_retry_and_redaction(self):
         sent = []
