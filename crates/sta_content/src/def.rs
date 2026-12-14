@@ -1000,8 +1000,8 @@ pub struct UnitDef {
     /// target choice prefers the highest `attackPower / current shields`.
     /// `None` when the ODF has no such key.
     pub attack_power: Option<Fixed>,
-    /// `autoExpireTime` (else `lifeTimer`) in ticks; the object removes itself
-    /// that long after it appears (SIM-28).
+    /// `autoExpireTime` (read in the Fleet Operations profiles and Native only), else
+    /// `lifeTimer`, in ticks; the object removes itself that long after it appears (SIM-28).
     pub life: Option<Tick>,
     /// The resolved ODF, so loaders and tools can reach keys no field reads.
     /// The simulation never reads it (D9): what it needs is a typed field.

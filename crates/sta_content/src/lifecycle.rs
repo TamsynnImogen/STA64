@@ -7,7 +7,8 @@
 //! ODFs, and the values are in the content hash.
 //!
 //! - Unit: `hidden`, `invalidAsTarget`, and a lifetime in seconds from
-//!   `autoExpireTime` (else `lifeTimer`).
+//!   `autoExpireTime` (read in the Fleet Operations profiles and Native only; Armada I and
+//!   stock Armada II have no such key), else `lifeTimer`.
 //! - Weapon with `classLabel = "replaceweapon"`: a [`ReplaceDef`].
 //!   `replacement<i>class<j>` is class `j` of entry `i`, `replacement<i>condition`
 //!   the source ODF the entry applies to, `replacement<i>class<j>randomweight`
