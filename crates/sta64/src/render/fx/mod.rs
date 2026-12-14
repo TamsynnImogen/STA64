@@ -8,6 +8,7 @@ pub mod bees;
 pub mod fire;
 pub mod impacts;
 pub mod mining_beam;
+pub mod override_visual;
 pub mod persistent_shields;
 pub mod quad;
 pub mod recipe;

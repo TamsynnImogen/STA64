@@ -303,6 +303,14 @@ fn shot_look(o: &mut Reader, class: &str, profile: crate::Profile) -> ShotLook {
         // Every ordnance class reads it under a hook; the reader is clamped to non-negative sizes like the other look keys.
         drawn_as: None,
         impact_size_factor: profile.has_fo_hook().then(|| look_num(o, "explosionSizeFactor").unwrap_or(ShotLook::DEFAULT_IMPACT_SIZE_FACTOR)),
+        impact_sprite: if profile.has_fo_hook() { o.text("explosionSprite") } else { None },
+        impact_duration: profile.has_fo_hook().then(|| look_num(o, "explosionDuration").unwrap_or(ShotLook::DEFAULT_IMPACT_DURATION)),
+        override_visual: (class == "override").then(|| crate::def::OverrideVisual {
+            art: o.text("particleArt"),
+            owner: look_num(o, "ownerSystemDuration").unwrap_or(0.0),
+            between: look_num(o, "timeBetweenSystems").unwrap_or(0.0),
+            target: look_num(o, "targetSystemDuration").unwrap_or(0.0),
+        }),
         sprite: o.text("sprite"),
         geometry: o.text("shotGeometry"),
         sprite_duration: look_num(o, "spriteDuration"),
@@ -1450,6 +1458,41 @@ mod look_tests {
             let d = def_in(profile, "photontorpedo", &format!("{keys}explosionSizeFactor = 2.5\n"));
             assert_eq!((d.look.impact_size_factor, d.impact_explosion(false)), (None, None), "{profile:?}");
         }
+    }
+
+    /// R5: the hooks read `explosionSprite` and `explosionDuration` for the beam's impact particle; Armada I and stock
+    /// Armada II have no such keys. Invented values.
+    #[test]
+    fn the_hooks_read_the_beam_impact_sprite_and_its_life() {
+        let keys = "explosionSprite = \"Spark9\"\nexplosionDuration = 0.5\n";
+        for profile in crate::Profile::ALL {
+            let set = def_in(profile, "phaser", keys).look;
+            let bare = def_in(profile, "phaser", "").look;
+            if profile.has_fo_hook() {
+                assert_eq!((set.impact_sprite.as_deref(), set.impact_duration), (Some("Spark9"), Some(0.5)), "{profile:?}");
+                assert_eq!((bare.impact_sprite, bare.impact_duration), (None, Some(ShotLook::DEFAULT_IMPACT_DURATION)), "{profile:?}");
+            } else {
+                assert_eq!((set.impact_sprite, set.impact_duration), (None, None), "{profile:?}");
+            }
+        }
+    }
+
+    /// R5: the computer override reads its visual's model and three timers in every game, defaults 0, and they time
+    /// the visual, not the AI alone. Invented values.
+    #[test]
+    fn the_computer_override_reads_its_visual_timers_in_every_profile() {
+        use crate::def::{OverridePhase as P, OverrideVisual};
+        for profile in crate::Profile::ALL {
+            let v = def_in(profile, "override", "particleArt = \"zap\"\nownerSystemDuration = 1\ntimeBetweenSystems = 0.5\ntargetSystemDuration = 2\n").look.override_visual;
+            assert_eq!(v, Some(OverrideVisual { art: Some("zap".into()), owner: 1.0, between: 0.5, target: 2.0 }), "{profile:?}");
+            assert_eq!(def_in(profile, "override", "").look.override_visual, Some(OverrideVisual::default()), "{profile:?}");
+            assert_eq!(def_in(profile, "phaser", "targetSystemDuration = 2\n").look.override_visual, None, "{profile:?}");
+        }
+        let v = OverrideVisual { art: None, owner: 1.0, between: 0.5, target: 2.0 };
+        assert_eq!([0.0, 0.99, 1.0, 1.49, 1.5, 3.49, 3.5].map(|t| v.phase(t)), [P::Owner, P::Owner, P::Between, P::Between, P::Target, P::Target, P::Done]);
+        // Zero durations skip straight through.
+        assert_eq!(OverrideVisual::default().phase(0.0), P::Done);
+        assert_eq!(OverrideVisual { target: 1.0, ..Default::default() }.phase(0.0), P::Target);
     }
 
     #[test]

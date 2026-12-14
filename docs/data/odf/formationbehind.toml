@@ -4,3 +4,9 @@ key = "formationBehind"
 engine = "A2"
 kind = "int"
 purpose = "Distance the central firing unit sits ahead of the charging units"
+
+[support]
+status = "no"
+note = "Armada II family: a float (not a whole number as the modding guide says), default 400: how far behind the main unit the supporters' circle stands (read from the executables, static). Not read yet: STA64 only asks the supporters to be in range."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

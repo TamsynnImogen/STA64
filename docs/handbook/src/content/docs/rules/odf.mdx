@@ -29,6 +29,8 @@ sources:
   - crates/sta_content/src/profile.rs
   - crates/sta64/src/render/space.rs
   - crates/sta64/src/render/spin.rs
+  - crates/sta64/src/render/fx/stock_flares.rs
+  - crates/sta64/src/render/fx/override_visual.rs
   - crates/sta_sim/src/spawn.rs
   - crates/sta_content/src/stock_special.rs
   - crates/sta64/src/ui/hud/stock/drift.rs
@@ -698,6 +700,18 @@ the key a background planet turns at a small default rate, a black hole at a
 slightly faster one and an ion storm stands still. A wormhole and a utritium
 ball ignore the key.
 
+An ion storm grows when it appears: a counter starts at 1 and rises by 1 every
+simulation step while it is below `scalingCount` (default 2), and the model is
+drawn at the counter times `scalingStepSize` (default 1). The storm then holds
+for its `lifeTimer`, shrinks back the same way and goes; it harms craft until it
+starts to shrink. A fractional `scalingCount` ends at the next whole count. The
+utritium ball reads `scalingCount` but nothing uses it.
+
+A computer override's ordnance (class `override`) draws its `particleArt` model
+on a target hardpoint of the firer for `ownerSystemDuration` seconds, then
+nowhere for `timeBetweenSystems`, then on a target hardpoint of the target for
+`targetSystemDuration`. Each defaults to 0, which skips that phase.
+
 ```ini
 // my_black_hole.odf
 classLabel = "blackhole_obj"
@@ -921,7 +935,11 @@ Impact explosions (`explosionHit`, `explosionShieldHit`) come only from beam
 hits and photon or Uni torpedo hits. The shield one is shown while the target
 still has shields after the hit, so the hit that empties them shows the hull
 one; there is no fallback from one to the other. Both are `Radius` times
-`explosionSizeFactor` (default 1) in size. A `unibeam` is built on the phaser
+`explosionSizeFactor` (default 1) in size. A beam whose ordnance has no
+`explosionHit` instead draws its usual impact particle on a bare hull, with
+`explosionSprite` as its sprite, `explosionSizeFactor` times its usual size, for
+`explosionDuration` seconds (default 1); without `explosionSprite` the usual
+sprite stays. A beam with an `explosionHit` draws no particle. A `unibeam` is built on the phaser
 class: it is drawn as a phaser and shows its `flareSprite` muzzle flare like one.
 
 In normal play the client uses the struck facing at the end of the hit's

@@ -4,3 +4,9 @@ key = "ShieldSpecial1"
 engine = "FO"
 kind = "string"
 purpose = "Shield effect model for reflect-weapon effect"
+
+[support]
+status = "no"
+note = "Fleet Operations hooks only: the shield-effect model of the four special shield types; absent keeps the stock model of that type (read from the hooks, static). Not read yet: STA64 does not draw those shield types."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

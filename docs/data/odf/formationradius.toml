@@ -4,3 +4,9 @@ key = "formationRadius"
 engine = "A2"
 kind = "int"
 purpose = "Spacing between the charging units in the multi-unit formation"
+
+[support]
+status = "no"
+note = "Armada II family: a float (not a whole number as the modding guide says), default 400: the radius of the supporters' circle around the main unit's axis, not their spacing from one another (read from the executables, static). One formation is built per weapon and group size and kept for the rest of the session. Not read yet."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

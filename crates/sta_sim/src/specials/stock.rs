@@ -264,15 +264,44 @@ impl Specials {
         })
     }
 
-    pub(crate) fn a1_utritium_model_scales(&self, db: &ContentDb, now: Tick) -> Vec<(EntityId, Fixed)> {
-        if db.profile() != Profile::Sta1Classic {
-            return Vec::new();
-        }
-        let mut scales: Vec<_> = self.a2.effects.iter().filter_map(|effect| {
-            if effect.until <= now || !matches!(effect.status, super::Status::Stock(Status::Field { .. })) {
+    /// The computer overrides that have hit and whose takeover still runs, for their visual (`OverrideVisual`): who
+    /// fired, whom, with what, and on which tick it hit; in target order.
+    pub(crate) fn override_visuals(&self, db: &ContentDb) -> Vec<crate::appearance::OverrideRow> {
+        let mut rows: Vec<_> = self.a2.effects.iter().filter_map(|e| {
+            if !matches!(e.status, super::Status::Stock(Status::Override { .. })) {
                 return None;
             }
-            Some((effect.target, db.weapon(effect.weapon)?.a1_utritium_scale?))
+            let rule = db.weapon(e.weapon)?.a2_special?;
+            matches!(rule.effect, A2Effect::Stock(StockSpecial::ComputerOverride)).then(|| crate::appearance::OverrideRow {
+                target: e.target,
+                source: e.source,
+                weapon: e.weapon,
+                hit: e.until.saturating_sub(rule.duration),
+            })
+        }).collect();
+        rows.sort_unstable_by_key(|r| (r.target, r.hit));
+        rows
+    }
+
+    /// The model scales of the fields: Armada I's utritium ball, and the ion storm's growth in every profile
+    /// ([`sta_content::stock_special::StormGrowth`]).
+    pub(crate) fn field_model_scales(&self, db: &ContentDb, units: &crate::world::Entities, now: Tick) -> Vec<(EntityId, Fixed)> {
+        let a1 = db.profile() == Profile::Sta1Classic;
+        let mut scales: Vec<_> = self.a2.effects.iter().filter_map(|effect| {
+            let super::Status::Stock(Status::Field { started }) = effect.status else { return None };
+            let weapon = db.weapon(effect.weapon)?;
+            if let Some(A2Effect::Stock(StockSpecial::Field { kind: FieldKind::IonStorm, .. })) = weapon.a2_special.map(|rule| rule.effect) {
+                // Kept at the last count until the storm is removed (the step after its life ends), so it never
+                // shows at the model's own size.
+                let hazard = db.unit(units.get(effect.target)?.def)?.special_hazard?;
+                let storm = hazard.storm?;
+                let count = storm.count_at(now.saturating_sub(started), hazard.lifetime).unwrap_or(1);
+                return Some((effect.target, storm.step_size * Fixed::from_int(count as i32)));
+            }
+            if effect.until <= now || !a1 {
+                return None;
+            }
+            Some((effect.target, weapon.a1_utritium_scale?))
         }).collect();
         scales.sort_unstable_by_key(|row| row.0);
         scales
@@ -914,8 +943,12 @@ impl Sim {
                     } else {
                         NEUTRAL
                     };
+                    // An ion storm grows, holds for its `lifeTimer` and shrinks, one count per step
+                    // ([`sta_content::stock_special::StormGrowth`]).
                     let life = if kind == FieldKind::Nebula {
                         rule.duration
+                    } else if let Some(storm) = hazard.storm.filter(|_| kind == FieldKind::IonStorm) {
+                        storm.life(hazard.lifetime)
                     } else {
                         hazard.lifetime
                     };
@@ -1320,7 +1353,12 @@ impl Sim {
                 };
                 // The original Armada I ball does its damage through its own
                 // area cannon. The spawning beam leaves no second damage aura.
-                if kind != FieldKind::Nebula && !(kind == FieldKind::Ultritium && db.profile() == Profile::Sta1Classic) {
+                // A shrinking ion storm does no more harm: the original ends its hold by flagging off what it
+                // affects (read from the executable, static; that the flag ends the damage is inferred).
+                let shrinking = kind == FieldKind::IonStorm && hazard.storm.is_some_and(|storm| {
+                    self.clock.saturating_sub(started) > Tick::from(storm.steps).saturating_add(hazard.lifetime)
+                });
+                if kind != FieldKind::Nebula && !shrinking && !(kind == FieldKind::Ultritium && db.profile() == Profile::Sta1Classic) {
                     let frac = field_fraction(self.clock, started, effect.until, growth, shrink);
                     let radius = hazard.radius * (Fixed::ONE + (scale - Fixed::ONE) * frac);
                     let damage = if kind == FieldKind::IonStorm {

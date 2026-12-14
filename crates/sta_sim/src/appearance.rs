@@ -2,7 +2,7 @@
 //! digests. Subsystem health is derived from the existing saved damage state.
 
 use serde::{Deserialize, Serialize};
-use sta_core::{ContentKey, EntityId, Fixed, PlayerId};
+use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick};
 
 use crate::{Sim, command::Subsystem, world::EntityKind};
 
@@ -28,9 +28,21 @@ pub struct AppearanceView {
     /// Temporary model scale overrides, in entity order.
     #[serde(default)]
     pub model_scales: Vec<(EntityId, Fixed)>,
+    /// Computer overrides whose takeover runs, for their visual, in target order.
+    #[serde(default)]
+    pub overrides: Vec<OverrideRow>,
     /// Director’s Cut pitch and bank in radians, in entity order.
     #[serde(default)]
     pub a1_attitudes: Vec<(EntityId, [Fixed; 2])>,
+}
+
+/// A computer override that has hit: the firer, the target, the weapon and the tick of the hit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OverrideRow {
+    pub target: EntityId,
+    pub source: EntityId,
+    pub weapon: ContentKey,
+    pub hit: Tick,
 }
 
 impl AppearanceView {
@@ -101,7 +113,8 @@ impl Sim {
             factions: self.appearance_factions.clone(),
             systems,
             projections: self.specials.a2.federation.projections(),
-            model_scales: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.a1_utritium_model_scales(db, self.clock)),
+            model_scales: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.field_model_scales(db, &self.units, self.clock)),
+            overrides: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.override_visuals(db)),
             a1_attitudes: self.units.iter().filter_map(|unit| unit.a1_flight
                 .map(|flight| (unit.id, [flight.pitch, flight.bank]))).collect(),
         }

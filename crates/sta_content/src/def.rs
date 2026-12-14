@@ -1751,6 +1751,62 @@ pub struct ShotLook {
     /// `explosionShieldHit`) are `Radius` times this, else [`ShotLook::DEFAULT_IMPACT_SIZE_FACTOR`] (read from the
     /// hooks, static). `None` in the profiles without a hook.
     pub impact_size_factor: Option<f32>,
+    /// `explosionSprite` (Fleet Operations hooks only): the sprite of a beam's impact particle, drawn when the
+    /// ordnance has no `explosionHit` (read from the hooks, static). `None` when absent or in the profiles without a
+    /// hook: the engine's fixed impact sprite.
+    pub impact_sprite: Option<String>,
+    /// `explosionDuration` (Fleet Operations hooks only): the life of that impact particle, seconds, else
+    /// [`ShotLook::DEFAULT_IMPACT_DURATION`] (read from the hooks, static). `None` in the profiles without a hook.
+    pub impact_duration: Option<f32>,
+    /// The computer override's visual (ordnance class `override`, every profile); `None` for other classes.
+    pub override_visual: Option<OverrideVisual>,
+}
+
+/// The computer override's visual sequence (read from the executables, static; every game alike): after the hit the
+/// `particleArt` model is drawn on a random target hardpoint of the firer for `ownerSystemDuration` seconds, then
+/// nothing for `timeBetweenSystems`, then on a random target hardpoint of the target for `targetSystemDuration`.
+/// Each is 0 when absent (the class prototype is zeroed).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct OverrideVisual {
+    /// `particleArt`: the model's name.
+    pub art: Option<String>,
+    /// `ownerSystemDuration`, seconds.
+    pub owner: f32,
+    /// `timeBetweenSystems`, seconds.
+    pub between: f32,
+    /// `targetSystemDuration`, seconds.
+    pub target: f32,
+}
+
+/// Where the computer override's visual is at a moment of its sequence.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OverridePhase {
+    /// On the firer.
+    Owner,
+    /// Between the two: drawn nowhere.
+    Between,
+    /// On the target.
+    Target,
+    /// Over.
+    Done,
+}
+
+impl OverrideVisual {
+    /// The phase `age` seconds after the hit. A phase of zero length is skipped.
+    pub fn phase(&self, age: f32) -> OverridePhase {
+        let owner = self.owner.max(0.0);
+        let between = owner + self.between.max(0.0);
+        let target = between + self.target.max(0.0);
+        if age < owner {
+            OverridePhase::Owner
+        } else if age < between {
+            OverridePhase::Between
+        } else if age < target {
+            OverridePhase::Target
+        } else {
+            OverridePhase::Done
+        }
+    }
 }
 
 impl ShotLook {
@@ -1758,6 +1814,8 @@ impl ShotLook {
     pub const DEFAULT_TRAVEL_TIME_FRACTION: f32 = 0.1;
     /// `explosionSizeFactor` when the key is absent (read from the hooks, static).
     pub const DEFAULT_IMPACT_SIZE_FACTOR: f32 = 1.0;
+    /// `explosionDuration` when the key is absent (read from the hooks, static).
+    pub const DEFAULT_IMPACT_DURATION: f32 = 1.0;
 }
 
 /// A phaser's muzzle flare: `flareSprite` and `flareRadiusMultiplier` of the ordnance ODF.

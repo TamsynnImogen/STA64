@@ -4,3 +4,9 @@ key = "cycleColorBlue"
 engine = "A2"
 kind = "float"
 purpose = "Blue intensity of the colour cycling on units hit by the waves"
+
+[support]
+status = "no"
+note = "Armada II family, weapon enhancer only: the blue of the wave light on allied craft it boosts; default 0.2, not 1 as the modding guide says (read from the executables, static). The first colour seen in a session stays. Not drawn yet."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

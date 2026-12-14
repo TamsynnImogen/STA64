@@ -2128,8 +2128,13 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             // The launcher consumes these parameters. Static map nebulae
             // already digest the radius of each placed region separately.
             if let Some(hazard) = db.key(object).and_then(|key| db.unit(key)).and_then(|u| u.special_hazard) {
-                special.raw("object_hazard", &group(Canon::new().fixed("radius", hazard.radius)
-                    .fixed("damage", hazard.damage).int("lifetime", hazard.lifetime)));
+                let mut canon = Canon::new();
+                canon.fixed("radius", hazard.radius).fixed("damage", hazard.damage).int("lifetime", hazard.lifetime);
+                // Only the ion storm grows, so the other fields keep their text.
+                if let Some(storm) = hazard.storm {
+                    canon.int("storm_steps", storm.steps).fixed("storm_step_size", storm.step_size);
+                }
+                special.raw("object_hazard", &group(&mut canon));
             }
         }
         if let Some(secondary) = &w.stock_secondary {

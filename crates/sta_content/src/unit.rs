@@ -703,6 +703,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
             radius: Fixed::from_f64(reader.num("effectRadius").unwrap_or(100.0).clamp(0.0, 100_000.0)),
             damage: reader.fixed("damageValue"),
             lifetime: reader.ticks("lifeTimer"),
+            // The utritium ball reads `scalingCount` and never uses it; the nebula has neither key (read from the
+            // executables, static).
+            storm: (d.class.0 == "ionstorm_obj").then(|| crate::stock_special::StormGrowth::new(reader.num("scalingCount"), reader.num("scalingStepSize"))),
         });
     }
     d.stats = stats(odf, &file, warnings);
@@ -902,6 +905,28 @@ mod tests {
         let mut w = Vec::new();
         let d = unit_def("u", &odf(text), None, &mut w);
         (d, w)
+    }
+
+    /// R5: the ion storm reads its growth keys (defaults 2 and 1, every profile); the utritium ball, which reads
+    /// `scalingCount` and never uses it, gets none. Invented values.
+    #[test]
+    fn the_ion_storm_reads_its_growth_and_the_utritium_ball_does_not() {
+        use crate::stock_special::StormGrowth;
+        for profile in crate::Profile::ALL {
+            let def = |text: &str| unit_def_for_profile("u", &odf(text), None, None, profile, false, &mut Vec::new());
+            let storm = def("classLabel = \"ionstorm_obj\"\nscalingCount = 17\nscalingStepSize = 0.25\n").special_hazard.unwrap().storm.unwrap();
+            assert_eq!((storm.steps, storm.step_size.to_f32()), (16, 0.25), "{profile:?}");
+            let bare = def("classLabel = \"ionstorm_obj\"\n").special_hazard.unwrap().storm.unwrap();
+            assert_eq!((bare.steps, bare.step_size.to_f32()), (1, 1.0), "{profile:?}");
+            assert_eq!(def("classLabel = \"u_ball_obj\"\nscalingCount = 17\n").special_hazard.unwrap().storm, None, "{profile:?}");
+        }
+        // A fractional count ends at the first whole count above it.
+        assert_eq!(StormGrowth::new(Some(2.5), None).steps, 2);
+        assert_eq!(StormGrowth::new(Some(0.5), None).steps, 0);
+        let g = StormGrowth::new(Some(3.0), None);
+        let counts: Vec<_> = (0..9).map(|age| g.count_at(age, 2)).collect();
+        assert_eq!(counts, [Some(1), Some(2), Some(3), Some(3), Some(3), Some(2), Some(1), None, None]);
+        assert_eq!(g.life(2), 7);
     }
 
     #[test]
