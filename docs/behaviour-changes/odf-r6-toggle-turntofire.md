@@ -1,4 +1,4 @@
-# PR #NN: Special-weapon toggle, turn-to-fire and tip keys follow each game
+# PR #1974: Special-weapon toggle, turn-to-fire and tip keys follow each game
 
 Evidence grade for every row: read from the executables and the Fleet Operations hooks, static.
 
