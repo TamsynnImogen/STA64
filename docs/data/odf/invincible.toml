@@ -4,3 +4,9 @@ key = "invincible"
 engine = "FO"
 kind = "bool"
 purpose = "Can be fired at but takes no damage"
+
+[support]
+status = "partial"
+note = "Fleet Operations hooks and Native: an object of the class takes no damage at all (no shield, hull, system or crew damage from hits, nebulae or damage specials) and a script cannot lower its hull; it stays a target. Hull losses outside those paths are not yet checked against the flag. The script property of the same name is still the separate cannot-die flag."
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -191,6 +191,20 @@ fn finished(e: &Entity) -> bool {
     e.progress.is_none_or(|p| p >= Fixed::ONE)
 }
 
+/// `priorityBuild` (Fleet Operations hooks and Native; the content loader reads it nowhere else):
+/// with two or more jobs queued, the hooks take out every job behind the one in progress (the
+/// head too when it has not started), push the new job and push the others back in their order
+/// (read from the hooks, static). A queue with fewer jobs takes it at the back as usual. STA64
+/// refuses a job for a full queue before this, so no job is ever pushed out of the back.
+fn insert_priority(queue: &mut Vec<Item>, item: Item) {
+    if queue.len() < 2 {
+        queue.push(item);
+        return;
+    }
+    let at = usize::from(queue[0].started);
+    queue.insert(at, item);
+}
+
 /// Resolved, non-null `pushBuildItem0..9` in authored slot order. Gaps and
 /// unresolved class names are skipped; repeated class names remain repeated.
 fn push_build_defs(db: &ContentDb, units: &Entities, id: EntityId) -> Vec<ContentKey> {
@@ -303,7 +317,9 @@ impl Production {
         }
         self.last_job_id = id;
         let item = Item { id: BuildQueueId(id), def: what, owner, done: 0, started: false, paid };
+        let priority = db.unit(what).is_some_and(|product| product.fleet_policy.priority_build);
         match self.queues.get_mut(builder.id) {
+            Some(q) if priority => insert_priority(q, item),
             Some(q) => q.push(item),
             None => { self.queues.insert(builder.id, vec![item]); }
         }

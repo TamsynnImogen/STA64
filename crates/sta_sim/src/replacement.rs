@@ -399,6 +399,9 @@ impl Sim {
             };
             let Some(new) = self.spawn_unqueued_def(key, source.owner, entry, source.heading) else { continue };
             self.copy_preserved_weapons(db, &source, new);
+            if options.transfer_extra_weapons {
+                self.specials.copy_fleet_extra_weapons(id, new, self.clock);
+            }
             self.replacements.0.insert(new, Actor { parent: Some(source.def), original: Some(original), mounts: Vec::new() });
             let new_vessel = self.units.get(new).is_some_and(|unit| {
                 matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
@@ -787,6 +790,22 @@ mod tests {
         assert_eq!(sim.economy.stock_of(OWNER)[0], Fixed::from_int(5));
         assert!(next.events.iter().any(|e| matches!(e, SimEvent::Replaced { old, new, .. } if *old == source && *new == output.id)));
         assert_eq!(Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap().digest(), sim.digest());
+    }
+
+    /// `transferExtraWeapons` (default on) carries the extra-weapon effects to the new craft; 0 drops them.
+    #[test]
+    fn extra_weapon_effects_follow_the_replacement_unless_transfer_is_off() {
+        for (odf, carried) in [("", true), ("transferExtraWeapons = 0\n", false)] {
+            let (mut sim, db, old, new) = fixture_in(Some(sta_content::Profile::Fo4), odf);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let extra = db.key("replace_test").unwrap();
+            let until = sim.clock + 300;
+            sim.specials.add_fleet_extra_weapon(source, extra, until);
+            sim.step(&[use_weapon(source, Target::None)]);
+            let output = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+            let on_new: Vec<_> = sim.specials.fleet_extra_weapons(output, sim.clock).collect();
+            assert_eq!(on_new, if carried { vec![extra] } else { vec![] }, "{odf:?}");
+        }
     }
 
     #[test]

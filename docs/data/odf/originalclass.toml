@@ -6,6 +6,7 @@ kind = "string"
 purpose = "Name used to group ships for double-click selection"
 
 [support]
-status = "no"
+status = "yes"
+note = "Fleet Operations hooks and Native: a double click also takes on-screen craft whose ODF or own originalClass is the clicked craft's originalClass (or its ODF when it has none). Ships and stations are still never mixed."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

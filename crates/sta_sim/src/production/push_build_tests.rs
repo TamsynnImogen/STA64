@@ -87,3 +87,47 @@ fn normally_completed_producer_receives_push_queue_once() {
     assert_eq!(sim.production.queue(yard), vec![(product, 0), (product, 0)]);
     assert_eq!(sim.economy.stock_of(OWNER)[0], Fixed::from_int(60));
 }
+
+/// `priorityBuild`: the job goes behind the one in progress; a short queue takes it at the back.
+#[test]
+fn a_priority_build_goes_straight_behind_the_job_in_progress() {
+    let mut product = UnitDef::new("plain", "craft");
+    product.hull = Fixed::from_int(100);
+    product.build.ticks = 20;
+    let mut urgent = product.clone();
+    urgent.odf = "urgent".into();
+    urgent.fleet_policy.priority_build = true;
+    let mut yard = UnitDef::new("yard", "shipyard");
+    yard.hull = Fixed::from_int(100);
+    yard.build.queue_limit = Some(5);
+    let content = Arc::new(ContentDb::builder().profile(Profile::Fo4).unit(product).unit(urgent).unit(yard).build().unwrap());
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 21,
+        map: Arc::new(MapDef::empty()),
+        content: Arc::clone(&content),
+        players: vec![PlayerSetup { id: OWNER, team: TeamId(0), race: "fx".into(), control: Control::Human }],
+        options: GameOptions::default(),
+    });
+    let yard = spawn(&mut sim, "yard");
+    let (plain, urgent) = (content.key("plain").unwrap(), content.key("urgent").unwrap());
+    let build = |what| command(OWNER, CommandKind::Order(Order::Build { builder: yard, what, at: None }));
+    let defs = |sim: &Sim| sim.production.queue(yard).into_iter().map(|(def, _)| def).collect::<Vec<_>>();
+    sim.step(&[build(plain)]);
+    sim.step(&[build(urgent)]);
+    assert_eq!(defs(&sim), [plain, urgent], "one job queued: at the back");
+    sim.step(&[build(plain)]);
+    sim.step(&[build(urgent)]);
+    assert_eq!(defs(&sim), [plain, urgent, urgent, plain], "behind the job in progress");
+    assert!(sim.production.queue(yard)[0].1 > 0, "the head keeps building");
+}
+
+#[test]
+fn a_priority_build_goes_first_when_the_head_has_not_started() {
+    let item = |id, started| Item { id: BuildQueueId(id), def: ContentKey(id as u32), owner: OWNER, done: 0, started, paid: false };
+    let mut waiting = vec![item(1, false), item(2, false)];
+    insert_priority(&mut waiting, item(3, false));
+    assert_eq!(waiting.iter().map(|i| i.id.0).collect::<Vec<_>>(), [3, 1, 2]);
+    let mut running = vec![item(1, true), item(2, false)];
+    insert_priority(&mut running, item(3, false));
+    assert_eq!(running.iter().map(|i| i.id.0).collect::<Vec<_>>(), [1, 3, 2]);
+}

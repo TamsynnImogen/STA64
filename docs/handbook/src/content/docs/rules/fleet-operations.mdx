@@ -26,6 +26,9 @@ sources:
   - crates/sta64/src/ui/hud/model.rs
   - crates/sta64/src/ui/hud/stock/mod.rs
   - crates/sta64/src/render/fx/stock_shield_hits.rs
+  - crates/sta64/src/input/select.rs
+  - crates/sta_sim/src/production/mod.rs
+  - crates/sta_sim/src/combat/damage.rs
 adr:
   - "0004 D1"
 ---
@@ -62,6 +65,10 @@ apply in all three Fleet Operations profiles and in none of the classic ones
 | Replacement crew requirement | replacement weapon: `requiredCrew` | 3.x: the team's crew pool must hold that many; none is spent. 4.0 ignores it. Roots uses it differently (not yet in STA64) |
 | Turning to fire | unit ODF: `turnToFire` | absent or `1`: a craft standing in range turns to face its target. `0`: it keeps its heading while it shoots. All three; Armada I and II do not read it (the craft always turns) |
 | Reload without effects | weapon ODF: `ignoreShotDelayEffects` | the reload skips the random spread, the team modifier and the hyper factor, and keeps the crew factor. 4.0 and Roots only |
+| Invincible objects | unit ODF: `invincible` | `1`: the object can be targeted and fired at but takes no damage at all (no shields, hull, systems or crew lost), and a script cannot lower its hull. All three; Armada I and II do not read it |
+| Priority builds | unit ODF: `priorityBuild` | `1`: once a yard has two or more jobs queued, a new job of this unit goes straight behind the job in progress (in front of a head that has not started). A full queue refuses it as any other job. All three; Armada I and II do not read it |
+| Double-click type | unit ODF: `originalClass` | a double click on a craft also selects the on-screen own craft whose ODF, or whose own `originalClass`, is the clicked craft's `originalClass` (its own ODF when it has none). Give every rank of a ship the same `originalClass` to select them together. All three; Armada I and II do not read it |
+| Extra weapons through a replacement | replacement weapon: `transferExtraWeapons` | absent or `1`: extra-weapon effects running on the replaced object carry over to each new one; `0` drops them. All three |
 | Craft expiry | unit ODF: `autoExpireTime` | the craft expires after that many seconds; a negative value expires it on the first tick. All three; Armada I and II do not read it |
 
 An example race file for the 3.x build that lets its players give everything

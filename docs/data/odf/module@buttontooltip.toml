@@ -9,3 +9,4 @@ purpose = "Tooltip shown for the module button"
 status = "yes"
 note = "Read in the Fleet Operations hooks' module yard only. Grid and authored buttons look up the value in the mounted string table. Missing keys display the original text."
 ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

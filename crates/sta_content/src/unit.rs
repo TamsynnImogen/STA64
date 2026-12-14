@@ -316,6 +316,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
             gift_allowed: r.flag("giveIsAllowed"),
             // Craft class only; default on, the parent's value inherited (read from the hooks, static).
             hold_heading: r.flag("turnToFire") == Some(false),
+            ..FleetUnitPolicy::default()
         };
         d.overlay_model = r.text("overlaySod").filter(|model| !model.is_empty() && !model.eq_ignore_ascii_case("null"));
         let level = odf.i64("XPLevel").and_then(|n| i32::try_from(n).ok()).unwrap_or(0);
@@ -519,6 +520,14 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     }
     if class.eq_ignore_ascii_case("pod") {
         d.yard_research = r.flag("isResearchedByYard") == Some(true);
+    }
+    // Game-object keys of the Fleet Operations hooks; Armada I and stock Armada II have no reader
+    // (read from the executables and hooks, static). Native keeps them.
+    if profile.has_fo_hook() || profile == crate::Profile::Native {
+        d.fleet_policy.invincible = r.flag("invincible") == Some(true);
+        d.fleet_policy.priority_build = r.flag("priorityBuild") == Some(true);
+        d.original_class = r.text("originalClass").map(|name| stem(&name))
+            .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("null"));
     }
     d.repair.repair_rate = odf.raw("repairRate").map(|_| r.fixed("repairRate").max(Fixed::ZERO).min(Fixed::from_int(1_000)));
     d.repair.recycles_in_place = r.flag("recyclesInPlace");
@@ -1581,6 +1590,21 @@ maxRotationSpeed = 0.5
             let r = read_in(profile, text).repair;
             assert_eq!((r.can_shipyard_repair, r.can_repairship_repair, r.repairs_shields), (Some(false), Some(false), Some(true)), "{profile:?}");
         }
+    }
+
+    #[test]
+    fn fleet_operations_object_keys_are_read_only_by_the_hooks_and_native() {
+        use crate::Profile::*;
+        let text = "classLabel = \"craft\"\ninvincible = 1\npriorityBuild = 1\noriginalClass = \"fx_base.odf\"\n";
+        for profile in [Sta1Classic, Sta2Classic] {
+            let d = read_in(profile, text);
+            assert_eq!((d.fleet_policy.invincible, d.fleet_policy.priority_build, d.original_class), (false, false, None), "{profile:?}");
+        }
+        for profile in [Fo3, FleetOps4, Fo4, Native] {
+            let d = read_in(profile, text);
+            assert_eq!((d.fleet_policy.invincible, d.fleet_policy.priority_build, d.original_class.as_deref()), (true, true, Some("fx_base")), "{profile:?}");
+        }
+        assert_eq!(read_in(Fo4, "classLabel = \"craft\"\noriginalClass = \"\"\n").original_class, None, "an empty value names no class");
     }
 
     #[test]
