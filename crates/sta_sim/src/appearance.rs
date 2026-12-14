@@ -31,6 +31,9 @@ pub struct AppearanceView {
     /// Computer overrides whose takeover runs, for their visual, in target order.
     #[serde(default)]
     pub overrides: Vec<OverrideRow>,
+    /// Black hole creators and flux waves at work, for their model: in launch order.
+    #[serde(default)]
+    pub scaled_shots: Vec<ScaledShotRow>,
     /// Pitch (nose up) and bank (right wing up) in radians, in entity order: Director’s Cut
     /// craft and Armada II smooth-control craft that are not level.
     #[serde(default)]
@@ -44,6 +47,17 @@ pub struct OverrideRow {
     pub source: EntityId,
     pub weapon: ContentKey,
     pub hit: Tick,
+}
+
+/// A black hole creator or flux wave at work: its weapon, where it is, and the ticks it opened and ends (its scale over
+/// that span is the weapon's, [`sta_content::stock_special::ModelScale`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScaledShotRow {
+    pub weapon: ContentKey,
+    pub owner: PlayerId,
+    pub at: sta_core::Vec3,
+    pub opened: Tick,
+    pub ends: Tick,
 }
 
 impl AppearanceView {
@@ -116,6 +130,7 @@ impl Sim {
             projections: self.specials.a2.federation.projections(),
             model_scales: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.field_model_scales(db, &self.units, self.clock)),
             overrides: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.override_visuals(db)),
+            scaled_shots: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.scaled_shots(db)),
             attitudes: self.units.iter().filter_map(|unit| unit.a1_flight
                 .map(|flight| (unit.id, [flight.pitch, flight.bank]))
                 .or_else(|| unit.attitude.map(|a| (unit.id, [a.pitch, a.roll])))).collect(),

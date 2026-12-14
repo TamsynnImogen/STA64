@@ -23,6 +23,8 @@ sources:
   - crates/sta64/src/render/fx/stock_explosions.rs
   - crates/sta64/src/render/fx/stock_special_waves.rs
   - crates/sta_content/src/special_wave.rs
+  - crates/sta64/src/render/fx/scaled_ordnance.rs
+  - crates/sta_content/src/stock_special.rs
 adr:
   - "0004 D12"
 ---
@@ -192,6 +194,36 @@ topEdgeModifier = 0.9
 
 A ship the player does not see builds no ring. The rings are presentation only:
 what the weapons do is the simulation's.
+
+### Black holes and flux waves
+
+A black hole creator (`classLabel = "blackholecreator"`) and a flux wave
+(`classLabel = "fluxwave"`) are drawn as their `shotGeometry` model. Their scale
+starts at `initialScale` (default 0.1), grows to `maxScale` over
+`expansionTime` seconds, holds, and shrinks back over `retractionTime`; the
+effect ends when it is back at `initialScale`. The model is drawn at
+`visualFactor` (default 1.0) times the scale, and not at all below a scale of
+0.01. What they reach is `Radius` times the scale, so `initialScale` also sets
+how far they reach when they open.
+
+Both open at the ship that fires them. A black hole creator with
+`centerEffectOnTarget = 1` opens on its target instead, unless the target is a
+planet. Armada I has no `centerEffectOnTarget`: its black holes always open at
+the ship.
+
+```ini title="mymod_rift.odf"
+classLabel = "blackholecreator"
+shotGeometry = "mymod_rift.sod"
+Radius = 20.0
+initialScale = 0.05
+maxScale = 15.0
+visualFactor = 1.5
+expansionTime = 4.0
+retractionTime = 2.0
+centerEffectOnTarget = 1
+```
+
+A place the player does not see shows no model, unless the player opened it.
 
 ### Nebula light
 

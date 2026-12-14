@@ -4,3 +4,8 @@ key = "initialScale"
 engine = "A2"
 kind = "float"
 purpose = "Starting size of the effect model; sets initial effect radius"
+
+[support]
+status = "yes"
+note = "Black hole creator and flux wave: the scale they open at (default 0.1). Their reach starts at Radius times it and their model is drawn at visualFactor times the scale."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

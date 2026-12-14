@@ -1647,3 +1647,67 @@ fn regular_weapon_delay_holds_the_other_weapons_after_a_special_fires() {
         assert!(shots[6..].iter().any(|s| *s), "{profile:?} key {with_key}: fires again after the hold, {shots:?}");
     }
 }
+
+/// A black hole creator or flux wave weapon (#1989): reach 40 at its initial scale, 400 at full size.
+fn scaled_special(name: &str, flux: bool, centred: bool) -> WeaponDef {
+    use sta_content::stock_special::{ModelScale, StockSpecial};
+    let model = ModelScale { initial: Fixed::ONE, max: fixed(10), visual: Fixed::ONE };
+    let (radius, start, growth, shrink) = (fixed(400), fixed(40), 50, 10);
+    let effect = if flux {
+        StockSpecial::FluxWave { radius, start, growth, shrink, disable: 30, model }
+    } else {
+        StockSpecial::Singularity { radius, start, growth, shrink, centred, model }
+    };
+    let mut w = special(name, A2Effect::Stock(effect), A2Target::Entity, false);
+    w.damage = fixed(100);
+    w.energy_cost = Fixed::ZERO;
+    w.a2_special.as_mut().unwrap().duration = 70;
+    w.base.targets.enemy_planets = Some(true);
+    w
+}
+
+fn scaled_world() -> Sim {
+    let mut world = UnitDef::new("world", "planet");
+    world.planet_role = Some(sta_content::PlanetRole::Producer);
+    world.hull = fixed(1000);
+    setup(ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("hole_caster", &["hole"])).unit(ship("centring_caster", &["centring"]))
+        .unit(ship("flux_caster", &["flux"])).unit(ship("target", &[])).unit(world)
+        .weapon(scaled_special("hole", false, false))
+        .weapon(scaled_special("flux", true, false)).weapon(scaled_special("centring", false, true))
+        .build().unwrap())
+}
+
+/// #1989: a black hole reaches `Radius` x `initialScale` when it opens, not nothing: a craft 30 from it is hit on
+/// the first steps, long before a reach grown from zero (8 a step) would get there.
+#[test]
+fn a_black_hole_reaches_its_initial_scale_when_it_opens() {
+    let mut sim = scaled_world();
+    let caster = spawn(&mut sim, "hole_caster", 0, 0);
+    let near = spawn(&mut sim, "target", 1, 30);
+    let mut events = sim.step(&[cast(0, caster, 0, Target::Entity(near))]).events;
+    events.extend(sim.step(&[]).events);
+    assert!(events.iter().any(|e| matches!(e, SimEvent::Hit { target, .. } if *target == near)), "{events:?}");
+}
+
+/// #1989: where each opens, as the sim lists it for its model. A black hole without `centerEffectOnTarget` and a flux
+/// wave open at the shooter; a centring black hole opens on its target, but not on a planet.
+#[test]
+fn black_holes_open_on_their_target_only_when_centred_and_flux_waves_at_the_shooter() {
+    let opened_at = |caster_name: &str, target_name: &str| {
+        let mut sim = scaled_world();
+        let caster = spawn(&mut sim, caster_name, 0, 0);
+        let target = spawn(&mut sim, target_name, 1, 150);
+        let caster_at = sim.units.get(caster).unwrap().pos;
+        let target_at = sim.units.get(target).unwrap().pos;
+        let out = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        let rows = &out.view.appearance.scaled_shots;
+        assert_eq!(rows.len(), 1, "{caster_name}: {rows:?}");
+        assert_eq!(rows[0].ends - rows[0].opened, 70);
+        if rows[0].at == caster_at { "shooter" } else if rows[0].at == target_at { "target" } else { "elsewhere" }
+    };
+    assert_eq!(opened_at("hole_caster", "target"), "shooter");
+    assert_eq!(opened_at("flux_caster", "target"), "shooter");
+    assert_eq!(opened_at("centring_caster", "target"), "target");
+    assert_eq!(opened_at("centring_caster", "world"), "shooter");
+}
