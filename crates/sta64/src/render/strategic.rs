@@ -410,16 +410,22 @@ fn toggle(
     feed: Option<Res<crate::ui::hud::model::HudFeed>>,
     settings: Option<Res<crate::frontend::screens::Settings>>,
     path: Option<Res<crate::input::where_point::WaypointPath>>,
-    mut patrol_at_press: Local<bool>,
+    mut press: Local<Option<bool>>,
 ) {
     // Tab is also the waypoint key: it cycles the icons when it is let go, unless it laid patrol waypoints (that
-    // pick was armed when it went down) or the points of a move path while it was held.
+    // pick was armed when it went down) or the points of a move path while it was held. Only a release whose press
+    // this system saw counts: a handler that took the press (the editor's Back key clears it) keeps the release
+    // from cycling. `press` holds whether the patrol pick was armed at that press.
     if keys.just_pressed(KeyCode::Tab) {
-        *patrol_at_press = hud.zip(feed).is_some_and(|(h, f)| crate::ui::hud::patrol_waypoints(&f, h.targeting));
+        *press = Some(hud.zip(feed).is_some_and(|(h, f)| crate::ui::hud::patrol_waypoints(&f, h.targeting)));
     }
-    let laid = *patrol_at_press || path.is_some_and(|p| p.laid);
     // With icons off there is no icon mode to cycle.
-    if keys.just_released(KeyCode::Tab) && !laid && icons_enabled(settings.as_deref()) {
+    if keys.just_released(KeyCode::Tab)
+        && let Some(patrol_at_press) = press.take()
+        && !patrol_at_press
+        && !path.is_some_and(|p| p.laid)
+        && icons_enabled(settings.as_deref())
+    {
         *mode = match *mode {
             Mode::Auto => Mode::Always,
             Mode::Always => Mode::Off,
@@ -1094,6 +1100,11 @@ mod view_tests {
             app.world_mut().resource_mut::<ButtonInput<KeyCode>>().press(KeyCode::Tab);
             *app.world_mut().resource_mut::<Mode>() = Mode::Auto;
             app.update();
+            // The mode cycles on the release.
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.clear();
+            keys.release(KeyCode::Tab);
+            app.update();
             assert_eq!(*app.world().resource::<Mode>(), Mode::Auto, "Tab offers no icon mode");
         }
     }
@@ -1124,6 +1135,18 @@ mod view_tests {
         tab(&mut app, false);
         app.update();
         assert_eq!(*app.world().resource::<Mode>(), after, "a release that laid waypoints keeps the mode");
+        // A press another handler took (the editor clears Tab's press for its Back key): its release keeps the mode.
+        app.world_mut().resource_mut::<crate::input::where_point::WaypointPath>().laid = false;
+        {
+            let mut keys = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keys.clear();
+            keys.press(KeyCode::Tab);
+            let _ = keys.clear_just_pressed(KeyCode::Tab);
+        }
+        app.update();
+        tab(&mut app, false);
+        app.update();
+        assert_eq!(*app.world().resource::<Mode>(), after, "a release whose press was taken keeps the mode");
     }
 
     #[test]

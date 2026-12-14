@@ -18,3 +18,10 @@
 - [ ] Tab waypoints: an armed command's path (the original queues the path with the current cursor action) is not modelled except Armada I's armed patrol; the waypoints are moves only. The armed Armada I patrol still reads Tab directly, not the rebindable `enter_waypoint`.
 - [ ] Tab waypoints: that the first leg replaces the selection's orders (rather than queueing behind them) is STA64's reading, not measured.
 - [ ] Order point in Armada I: no square or post is drawn; whether Armada I draws any order point marker is not established.
+
+## Review follow-ups
+
+- [ ] Tab waypoints: with `enter_waypoint` rebound away from Tab, the path's "laid" flag is reset only by the waypoint key's next press, so a Tab release after laying with the other key does not cycle the strategic icons until then.
+- [ ] Order point: the square and posts (`where_point::draw`) are not gated like the input chain (in-game menu open, edit mode, chat open); they can stay drawn at the last point while input is paused.
+- [ ] Order point: a Shift-click or Shift band that leaves the selection unchanged keeps whatever height the mouse travel between the Shift press and the click gave (the original behaves the same by static reading; check on the bench, #1772).
+- [ ] Order point: with no `SHIP_COMBAT_FLOOR`/`SHIP_COMBAT_CEILING` in the header, the Armada II family clamps to the Armada I executable defaults and minimap moves other than warp go to their midpoint; the Armada II executable defaults were not read.

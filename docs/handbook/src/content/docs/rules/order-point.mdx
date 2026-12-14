@@ -61,9 +61,11 @@ Where the gesture is off, Shift still queues moves.
 
 ## Config entries (`RTS_CFG.h`)
 
-These entries change only how the client places the order point. They are
-not in the rules digest, so players with different values can still play
-together.
+`cfgTACTICAL_WHERE_MODE`, `DISABLE_HEIGHT_CHANGE` and `GRID_FX_MAX_SIZE`
+change only how the client places and marks the order point. They are not in
+the rules digest, so players with different values can still play together.
+`SHIP_COMBAT_FLOOR` and `SHIP_COMBAT_CEILING` are also rules of the combat
+space and stay in the digest.
 
 | Entry | Effect |
 |---|---|
