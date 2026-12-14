@@ -7,3 +7,6 @@ purpose = "Whether objects of this faction can be captured by transporting"
 
 [support]
 status = "yes"
+note = "Race flag (default on): the target's race must allow being commandeered for any transport. Armada I has no such key; STA64 bypasses it there."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

@@ -7,4 +7,5 @@ purpose = "If false, weapons stay enabled while cloaked"
 
 [support]
 status = "yes"
-note = "A nebula key in every game, and the Fleet Operations cloak's weapon switch; the stock cloaking devices do not read it."
+note = "A nebula key in every game, and the Fleet Operations cloak's weapon switch; the stock cloaking devices do not read it. Read in all five games; the Fleet Operations cloak devices honour it in the Fleet Operations hooks."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

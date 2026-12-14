@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Distance from the craft at which the warp sprite appears"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Transwarp drive: the drive object is placed this far ahead and the owner moves there; fusing weapon: formation spacing. STA64 does not read it for the transwarp drive and uses it as the fusion gather reach. Read in all five games."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

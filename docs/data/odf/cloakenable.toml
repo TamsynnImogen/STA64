@@ -7,4 +7,5 @@ purpose = "Special weapon may be used while owner is cloaked"
 
 [support]
 status = "yes"
-verified = { A1 = "exe", A2 = "exe" }
+note = "Read in all five games; the cloaking rules are tracked under the cloak core. In Roots the attack-decloak exception is gone (inferred)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

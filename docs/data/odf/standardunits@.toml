@@ -8,4 +8,4 @@ purpose = "Objects a player starts with in skirmish/multiplayer for this faction
 [support]
 status = "yes"
 note = "Stock Armada I and Armada II query slots 1 through 9. Gaps do not stop lookup. Armada I keeps prefix-first matching. Fleet Operations, Native and A1Compat retain their existing numbered lists."
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

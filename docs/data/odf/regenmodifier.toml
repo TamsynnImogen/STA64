@@ -7,3 +7,5 @@ purpose = "Multiplier on the owner's regeneration rate while active"
 
 [support]
 status = "yes"
+note = "Regeneration special: hull and shields gained per second while active, all systems repaired, special energy drained; stops at empty energy or when both are full. Absent uses the engine's default. Read in all five games."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

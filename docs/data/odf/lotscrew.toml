@@ -7,3 +7,6 @@ purpose = "Starting crew at Lots/Double resource setting; defaults from RTS_CFG.
 
 [support]
 status = "yes"
+note = "Race start stock for this resource at the normal or lots setup level; absent counts as none in the engine. Armada I has no such key. STA64 keeps an absent crew value as unset rather than zero (dormant)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

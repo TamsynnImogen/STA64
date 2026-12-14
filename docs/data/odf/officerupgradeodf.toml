@@ -7,3 +7,6 @@ purpose = "ODF used for the starbase officer upgrade"
 
 [support]
 status = "yes"
+note = "Armada I race string naming the officer upgrade file; STA64 reads it only for Armada I officers. The Armada II family engines and hooks have no string for it, although race files may still set it."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

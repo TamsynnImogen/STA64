@@ -9,4 +9,4 @@ purpose = "Whether this faction own-race objects are hit by the psionic insanity
 status = "yes"
 note = "Armada II family: psionic insanity takes the race's units only when set (default 1) and only with at least one crew aboard. Armada I has no such key: ignored on purpose there."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

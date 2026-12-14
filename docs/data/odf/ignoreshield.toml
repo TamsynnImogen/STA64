@@ -7,3 +7,5 @@ purpose = "Visual only: hide shield impact so the shot appears to hit the hull"
 
 [support]
 status = "yes"
+note = "Armada I: the shot pierces shields. Armada II family: affects collision and the shield cap only, not damage allocation. STA64 follows both. Read in all five games."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

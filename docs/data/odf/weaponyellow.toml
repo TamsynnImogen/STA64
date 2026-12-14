@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Weapon shot delay multiplier while in yellow crew status"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Race file: weapon reload is slowed by this factor at red or yellow crew status (thresholds from the race's crew status keys) when the weapon class allows it. Same rule in all five games. STA64 reads it and has the rule, but the crew_weapon_delay feature is off in every profile. The key in ship ODFs has no reader."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }

@@ -6,4 +6,6 @@ kind = "int"
 purpose = "Radius of the area effect, independent of the model size"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Area-effect object radius (nebula, storm): zero means no effect and the engines apply no clamp. STA64 treats a nebula radius outside a sane range as the default and uses its own default for hazards (dormant for sane values). Read in all five games."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

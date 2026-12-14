@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Subsystem hitpoints; 0 means the craft lacks this subsystem"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Hit points of the shield generator system; online means above zero. In the original a destroyed generator only stops regeneration and the remaining shields keep absorbing; STA64 zeroes the shields every tick while the generator is off. Read in all five games, through a formatted key name (static, string check)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

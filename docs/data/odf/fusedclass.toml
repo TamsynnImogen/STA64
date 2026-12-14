@@ -7,3 +7,6 @@ purpose = "Unit created when fusion completes, inheriting the fused units' state
 
 [support]
 status = "yes"
+note = "Class built when fusing completes. Armada I has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

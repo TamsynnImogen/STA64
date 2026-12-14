@@ -7,4 +7,5 @@ purpose = "Sound/voice event on selecting the craft"
 
 [support]
 status = "yes"
-note = "Unit voice on select. Under the Fleet Operations profiles the combat variants may replace it."
+note = "Unit voice on select. Under the Fleet Operations profiles the combat variants may replace it. Voice topic zero in all five games; the Fleet Operations hooks widen the voice slots."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Event horizon radius where pulled units are destroyed silently; also sizes the footprint"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Black-hole event-horizon radius, copied into the area-effect radius (zero means none). The Fleet Operations engines run the same routine, but STA64 runs black holes only in the Armada profiles (dormant where no black hole ships)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
