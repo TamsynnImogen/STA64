@@ -914,11 +914,11 @@ mod tests {
         use crate::stock_special::StormGrowth;
         for profile in crate::Profile::ALL {
             let def = |text: &str| unit_def_for_profile("u", &odf(text), None, None, profile, false, &mut Vec::new());
-            let storm = def("classLabel = \"ionstorm_obj\"\nscalingCount = 17\nscalingStepSize = 0.25\n").special_hazard.unwrap().storm.unwrap();
-            assert_eq!((storm.steps, storm.step_size.to_f32()), (16, 0.25), "{profile:?}");
+            let storm = def("classLabel = \"ionstorm_obj\"\nscalingCount = 13\nscalingStepSize = 0.25\n").special_hazard.unwrap().storm.unwrap();
+            assert_eq!((storm.steps, storm.step_size.to_f32()), (12, 0.25), "{profile:?}");
             let bare = def("classLabel = \"ionstorm_obj\"\n").special_hazard.unwrap().storm.unwrap();
             assert_eq!((bare.steps, bare.step_size.to_f32()), (1, 1.0), "{profile:?}");
-            assert_eq!(def("classLabel = \"u_ball_obj\"\nscalingCount = 17\n").special_hazard.unwrap().storm, None, "{profile:?}");
+            assert_eq!(def("classLabel = \"u_ball_obj\"\nscalingCount = 13\n").special_hazard.unwrap().storm, None, "{profile:?}");
         }
         // A fractional count ends at the first whole count above it.
         assert_eq!(StormGrowth::new(Some(2.5), None).steps, 2);
