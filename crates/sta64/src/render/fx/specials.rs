@@ -19,7 +19,11 @@
 //!   [`CLOAK_TICKS`] (Refit's `CloakTime`, 2.5 s) whenever the `Cloaked` marker (from
 //!   the view's flag) changes, and `CloakChanged` adds the bands and green front,
 //!   strongest mid-transition (`vis (1 - vis)`). Enemy cloaked units never reach here:
-//!   RND-02 drops them from the view.
+//!   RND-02 drops them from the view. A mission's immediate cloak (a `CloakChanged` on
+//!   with no engage before it) shows the cloaked opacity at once, with no ramp and no
+//!   bands: the engines set the cloaked look in the same step (read from the
+//!   executable, static). The stock look reads the view's cloak phase, which goes
+//!   straight to cloaked, so it needs nothing more.
 //! - **Warp**: the mounted Armada II sprite flashes once at each warp boundary.
 //!   See [`super::warp_flash`].
 //!
@@ -161,6 +165,15 @@ impl UnitFade {
     }
 }
 
+/// The cloak events the look follows: units whose engage the client saw start, and units an
+/// immediate cloak hid since the last fade step, which [`fade_units`] gives the cloaked opacity at
+/// once instead of ramping to it.
+#[derive(Resource, Default)]
+struct CloakEvents {
+    engaging: BTreeSet<EntityId>,
+    immediate: BTreeSet<EntityId>,
+}
+
 /// The unit's [`UnitFade`] is somebody else's to set (the front end's scene decloaks its
 /// own ships): [`fade_units`] leaves it alone.
 #[derive(Component, Debug, Clone, Copy)]
@@ -211,6 +224,7 @@ impl Plugin for SpecialsFxPlugin {
         app.init_resource::<ProfileEffects>();
         app.world_mut().resource_mut::<ProfileEffects>().register_stock(Effect::Cloak);
         app.init_resource::<Construction>()
+            .init_resource::<CloakEvents>()
             .init_resource::<ConstructionBays>()
             .init_resource::<crate::render::construction::ConstructionWork>()
             .add_systems(
@@ -360,7 +374,7 @@ fn read_events(
     link: Res<SimLink>,
     content: Option<Res<ContentRes>>,
     mut cons: ResMut<Construction>,
-    (profile, effects): (Option<Res<crate::render::profile::RenderProfile>>, Option<Res<ProfileEffects>>),
+    (profile, effects, mut cloaks): (Option<Res<crate::render::profile::RenderProfile>>, Option<Res<ProfileEffects>>, ResMut<CloakEvents>),
 ) {
     let stock_cloak = super::stock_cloak::stock_cloak(profile.as_deref(), effects.as_deref());
     let mut immediately_started = None;
@@ -419,10 +433,25 @@ fn read_events(
                     ));
                 }
             }
-            SimEvent::CloakChanged { id, .. } => {
+            SimEvent::CloakStarted { id, on, .. } => {
                 immediately_started = None;
+                if *on {
+                    cloaks.engaging.insert(*id);
+                } else {
+                    cloaks.engaging.remove(id);
+                }
+            }
+            SimEvent::CloakChanged { id, on } => {
+                immediately_started = None;
+                // An engage the client saw start, or one already under way in the view before.
+                let engaged = cloaks.engaging.remove(id)
+                    || link.prev().cloak_of(*id).is_some_and(|r| r.phase == sta_sim::view::CloakPhase::Engaging);
                 // The stock look has no bands or front: its opacity ramp is `stock_cloak`'s.
                 if stock_cloak {
+                    continue;
+                }
+                if *on && !engaged {
+                    cloaks.immediate.insert(*id);
                     continue;
                 }
                 if let Some(at) = point(&link, *id, clock.alpha()) {
@@ -926,13 +955,31 @@ fn update_fx(
 
 #[allow(clippy::type_complexity)]
 /// Move each unit's cloak fade toward its target at a fixed rate.
-fn fade_units(mut cmds: Commands, clock: Res<AnimClock>, mut last: Local<Option<f64>>, mut q: Query<(Entity, Has<Cloaked>, Option<&mut UnitFade>), (With<SimEntity>, Without<ManualFade>)>) {
+fn fade_units(
+    mut cmds: Commands,
+    clock: Res<AnimClock>,
+    link: Res<SimLink>,
+    mut cloaks: ResMut<CloakEvents>,
+    mut last: Local<Option<f64>>,
+    mut q: Query<(Entity, &SimEntity, Has<Cloaked>, Option<&mut UnitFade>), Without<ManualFade>>,
+) {
     let now = clock.now();
     let dt = (now - last.unwrap_or(now)).max(0.0) as f32;
     *last = Some(now);
     let step = dt * TICK_HZ as f32 / CLOAK_TICKS * (1.0 - CLOAKED_ALPHA);
-    for (e, cloaked, fade) in &mut q {
+    // An immediate cloak waits for its unit's `Cloaked` marker; one no longer cloaked in the view drops out.
+    cloaks.immediate.retain(|id| link.curr().unit(*id).is_some_and(|u| u.flags.contains(sta_sim::view::UnitFlags::CLOAKED)));
+    for (e, id, cloaked, fade) in &mut q {
         let target = if cloaked { CLOAKED_ALPHA } else { 1.0 };
+        if cloaked && cloaks.immediate.remove(&id.0) {
+            match fade {
+                Some(mut f) => f.cloak = target,
+                None => {
+                    cmds.entity(e).try_insert(UnitFade { cloak: target, build: 1.0 });
+                }
+            }
+            continue;
+        }
         match fade {
             // A unit seen already cloaked starts cloaked.
             None => {
@@ -1277,8 +1324,11 @@ mod tests {
         }
     }
 
-    fn timeline(db: &sta_content::ContentDb) -> String {
+    /// `engage`: unit 1's cloak engages before it is cloaked (an order's); otherwise it is a
+    /// mission's immediate cloak.
+    fn timeline(db: &sta_content::ContentDb, engage: bool) -> String {
         let what = db.key("fx_frigate").unwrap().0;
+        let started = if engage { "{ at: 140, event: { CloakStarted: { id: 1, on: true, weapon: 0, ticks: 10 } } }," } else { "" };
         format!(
             "{{ units: [
                 {{ id: 1, def: \"fx_cruiser\", owner: 0, hull: 800, rails: [{{ at: 0, pos: {{ x: 0, y: 0, z: 0 }} }}] }},
@@ -1286,6 +1336,7 @@ mod tests {
             ], events: [
                 {{ at: 29, event: {{ BuildStarted: {{ builder: 1, what: {what} }} }} }},
                 {{ at: 120, event: {{ Built: {{ builder: 1, id: 3 }} }} }},
+                {started}
                 {{ at: 150, event: {{ CloakChanged: {{ id: 1, on: true }} }} }},
                 {{ at: 240, event: {{ CloakChanged: {{ id: 1, on: false }} }} }},
             ] }}"
@@ -1297,8 +1348,12 @@ mod tests {
     type Frame = (Vec<Row>, u32, u32);
 
     fn run() -> Vec<Frame> {
+        run_with(true)
+    }
+
+    fn run_with(engage: bool) -> Vec<Frame> {
         let db = sta_content::fake::db();
-        let src = Patched(ScriptedSource::from_json5(&timeline(&db), &db).unwrap());
+        let src = Patched(ScriptedSource::from_json5(&timeline(&db, engage), &db).unwrap());
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 45.0)))
@@ -1483,6 +1538,20 @@ mod tests {
         // second closure begins after reaching home, not at completion tick 90.
         to_tick(&mut app, 170);
         assert!(!app.world().resource::<Construction>().active.contains_key(&EntityId(4)), "closure expires");
+    }
+
+    #[test]
+    fn an_immediate_cloak_shows_the_cloaked_opacity_at_once_without_bands() {
+        let frames = run_with(false);
+        let shimmers: std::collections::BTreeSet<Tick> = frames.iter().flat_map(|f| &f.0)
+            .filter(|r| r.0.1 == SpecialKind::Shimmer).map(|r| r.0.2).collect();
+        assert_eq!(shimmers.len(), 1, "only the decloak's bands: {shimmers:?}");
+        assert!(shimmers.iter().all(|&t| t >= 240), "{shimmers:?}");
+        let cloak: Vec<f32> = frames.iter().map(|f| f32::from_bits(f.1)).collect();
+        let lo = cloak.iter().position(|&x| x == CLOAKED_ALPHA).expect("cloaked");
+        assert!(lo > 0 && cloak[lo - 1] == 1.0, "straight from opaque to cloaked: {:?}", &cloak[lo.saturating_sub(3)..=lo]);
+        // The decloak still ramps back.
+        assert!(cloak.iter().any(|&x| x > CLOAKED_ALPHA && x < 1.0));
     }
 
     #[test]

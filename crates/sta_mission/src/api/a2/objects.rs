@@ -252,16 +252,13 @@ fn cloak_function(
     name: &'static str,
     on: bool,
 ) -> mlua::Result<mlua::Function> {
+    // void Cloak(int) / Decloak(int): exe: the same handle look-up as `ImmediateCloak`; a handle
+    // that names no live craft or station does nothing (read from the executable, static). A
+    // unit without a player seat is reported as unsupported by the order bridge.
     let c = ctx.clone();
     lua.create_function(move |_, args: MultiValue| {
         let id = handle(name, &args, 1)?;
-        live(&c, name, id)?;
-        if !c.borrow().unit(id).is_some_and(|u| u.owner.is_player()) {
-            return Err(mlua::Error::runtime(format!(
-                "A2.{name}: object {} has no player owner",
-                id.0
-            )));
-        }
+        let Some(id) = live_craft(&c, name, id)? else { return Ok(()) };
         c.borrow_mut().order(id, |units| Order::Cloak { units, on });
         Ok(())
     })

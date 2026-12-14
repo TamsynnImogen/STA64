@@ -168,7 +168,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// reach takes the full turn rate, nebula damage keeps a negative value and an Armada II family
 /// ion storm's damage is a whole number. Most of this leaves the content digest as it was, so
 /// formats 44 to 47 are refused, not replayed into a desync.
-pub const FORMAT_VERSION: u16 = 48;
+/// Format 49 (#1946) gates a cloak order on the device's research for every cloaking device
+/// class, not only the phase device: a cloak order an earlier build accepted is now refused
+/// until the research is built, and the content digest does not move, so formats 44 to 48 are
+/// refused, not replayed into a desync.
+pub const FORMAT_VERSION: u16 = 49;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both

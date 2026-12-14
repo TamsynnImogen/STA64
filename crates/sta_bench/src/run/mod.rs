@@ -676,7 +676,7 @@ pub(crate) fn with_profile(cfg: &Arc<RunConfig>, profile: sta_content::Profile) 
 }
 
 /// `fake::db()` plus a construction rig (`fx_rig`), the cloakers of
-/// `sta_sim::specials::fixture` and with `pay_on_queue` on:
+/// `sta_sim::specials::fixture` (their devices listed in the tech tree) and with `pay_on_queue` on:
 /// what the construction scenarios build with. The rig deploys any of the
 /// fake content's stations.
 pub fn fake_content() -> ContentDb {
@@ -693,6 +693,8 @@ pub fn fake_content() -> ContentDb {
         .features(features)
         .unit(rig);
     let (cloakers, cloaks) = sta_sim::specials::fixture::defs();
+    // A cloak order engages only a researched device, so the tree lists the cloaking devices too.
+    let devices: Vec<String> = cloaks.iter().map(|w| w.odf.clone()).collect();
     for w in fake.weapons().cloned().chain(cloaks) {
         b = b.weapon(w);
     }
@@ -710,6 +712,9 @@ pub fn fake_content() -> ContentDb {
         // lists every unit because a def it omits is blocked.
         tree.push_str(&format!("{} 0\n", u.odf));
         b = b.unit(u);
+    }
+    for odf in &devices {
+        tree.push_str(&format!("{odf} 0\n"));
     }
     tree.push_str("fx_rig 0\nfx_fo_rig 0\nfx_dread 1 fx_station\nfx_bulk 0\nfx_world 0\n");
     let (tree, warnings) = sta_content::TechTree::parse("fake.tt", &tree);

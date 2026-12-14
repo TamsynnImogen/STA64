@@ -552,6 +552,13 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
 
 - `effectTimer` is the time to engage and, again, to disengage. Left out, it
   takes the engines' own default, not zero.
+- The device must be researched before the ship can engage it: a cloak order
+  (the button, a hotkey or a mission script's `cloak()`) does nothing until the
+  tech tree's requirements for the device's weapon are built. A device the
+  game's tech tree does not list is never researched, so its ship cannot
+  engage it: list every cloaking device a ship of your mod carries. Without
+  any tech tree loaded nothing is gated. This holds for every device class. A
+  mission's immediate cloak skips the check.
 - `specialEnergyCost` is paid once, when the engage is accepted; without enough
   special energy the order does nothing (the Fleet Operations cloak keeps it
   waiting, see below). Special energy does not refill while
@@ -576,7 +583,8 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   game, `transparency` is not read; Roots' is higher). `sta1classic` instead
   shows one opacity shared by every ship in transition, not tied to
   `effectTimer`. The shimmer, the cloaked texture and the enhanced-cloak light
-  are not drawn yet.
+  are not drawn yet. A mission's immediate cloak shows the cloaked opacity at
+  once, with no ramp.
 - The cloak button is ignored while any cloak is still engaging or
   disengaging. A decloak order from a mission script is ignored while engaging
   in `sta1classic`, `sta2classic` and `native`; in the Fleet Operations

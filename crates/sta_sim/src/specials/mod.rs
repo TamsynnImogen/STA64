@@ -917,7 +917,14 @@ impl crate::Sim {
         }
     }
 
-    pub(crate) fn phase_cloak_researched(&self, db: &ContentDb, player: PlayerId, id: EntityId, slot: Option<u8>) -> bool {
+    /// Whether a player's cloak order may engage the unit's cloaking device: the device's weapon
+    /// must be researched by the unit's owner. Rule (read from the executables, static; every
+    /// game): the engine's cloak ability check, behind every engage, requires the research for
+    /// every device class (stock, phase and the Fleet Operations device). Only an engage is
+    /// gated; a unit whose cloak is already in any state passes, and `slot` naming a special
+    /// that is not a cloak passes. The mission property `canCloak` reads the same check through
+    /// [`a1::researched_in_view`]; both go through one tech-tree look-up.
+    pub(crate) fn cloak_researched(&self, db: &ContentDb, player: PlayerId, id: EntityId, slot: Option<u8>) -> bool {
         if !player.is_player() || self.specials.cloak_state(id).is_some() {
             return true;
         }
@@ -928,8 +935,8 @@ impl crate::Sim {
             Some(slot) => specials.nth(usize::from(slot)),
             None => specials.find(|(kind, _)| *kind == SpecialKind::Cloak),
         };
-        weapon.is_none_or(|(_, w)| {
-            w.class.0 != "phasecloakdevice"
+        weapon.is_none_or(|(kind, w)| {
+            kind != SpecialKind::Cloak
                 || a1::researched_in_world(db, &self.units, crate::relations::Diplomacy::new(&self.players, &self.relations), unit, w)
         })
     }

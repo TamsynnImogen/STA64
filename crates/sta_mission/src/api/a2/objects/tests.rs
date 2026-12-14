@@ -213,8 +213,6 @@ fn invalid_arguments_and_stale_handles_never_queue_commands() {
         "A2.GetRealTeam(99999)",
         "A2.CraftCannotDie(1, 1)",
         "A2.RemoveObject(-1.5)",
-        "A2.Cloak(99999)",
-        "A2.Decloak(99999)",
     ];
     for script in bad {
         assert!(rt.eval::<()>(script).is_err(), "{script}");
@@ -223,7 +221,11 @@ fn invalid_arguments_and_stale_handles_never_queue_commands() {
             "{script} partly queued a command"
         );
     }
-    assert!(rt.eval::<()>(&format!("A2.Cloak({})", unowned.0)).is_err());
+    // The engine's cloak calls look the handle up and do nothing when it names no craft (read
+    // from the executable, static); a unit without a player seat cannot take the order.
+    rt.eval::<()>("A2.Cloak(99999); A2.Decloak(99999)").unwrap();
+    assert!(rt.take_commands().is_empty());
+    rt.eval::<()>(&format!("A2.Cloak({})", unowned.0)).unwrap();
     assert!(rt.take_commands().is_empty());
     let mut dying = (*sim.view()).clone();
     dying.units.iter_mut().find(|u| u.id == a).unwrap().flags = UnitFlags::DYING;
