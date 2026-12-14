@@ -1,4 +1,4 @@
-# Keys a game ignores no longer act in that profile (sweep M2 must-stops), PR #NNNN
+# Keys a game ignores no longer act in that profile (sweep M2 must-stops), PR #1987
 
 ## Follow-ups
 

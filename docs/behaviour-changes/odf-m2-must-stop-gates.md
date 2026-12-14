@@ -1,4 +1,4 @@
-# PR #NNNN: keys a game ignores no longer act in that profile (sweep M2 must-stops)
+# PR #1987: keys a game ignores no longer act in that profile (sweep M2 must-stops)
 
 Evidence grade for every row: read from the executable and the Fleet Operations hooks, static (Roots derived from the
 Evolution reading where noted). Every row is dormant on stock data and reaches only a mod that sets the key.
