@@ -7,5 +7,6 @@ purpose = "Turret minimum pitch (deg)"
 
 [support]
 status = "yes"
-note = "A2FOExtensions key. Hull-mounted turret mounts (pitch limit). Not read by Armada I, Armada II, Fleet Operations 3.x, Fleet Operations 4.0 or Roots (read from the executables and hooks, static). STA64 offers it as an A2FOExtensions extension in every profile; stock data does not set it, so it acts only when a mod sets the key (a mod may switch turrets off)."
+note = "A2FOExtensions key. Hull-mounted turret mounts (pitch limit). Not read by Armada I, Armada II, Fleet Operations 3.x, Fleet Operations 4.0 or Roots (read from the executables and hooks, static). STA64 offers it as an A2FOExtensions extension in every profile except Armada I (the turrets feature is off there by default); stock data does not set it, so it acts only when a mod sets the key (a mod may switch turrets off)."
+ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
