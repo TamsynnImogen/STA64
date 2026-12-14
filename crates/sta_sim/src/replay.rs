@@ -181,7 +181,14 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// crew at a `lifeSupportLoss` of zero, and yard and repair-beam service reads `RepairTime` as
 /// the whole system's time. The last two leave the content digest as it was, so formats 44 to
 /// 50 are refused, not replayed into a desync.
-pub const FORMAT_VERSION: u16 = 51;
+/// Format 52 (#1968, sweep slice R2) reads the build and repair keys per game: each Fleet
+/// Operations build admits a replacement past its own fleet-cap or tech test only by the key it
+/// reads (`warpIn` skips the whole test), a cloaked repair ship repairs nothing under 3.x as well,
+/// `canRepairshipRepair = 0` keeps repair ships away, and an Armada II family nebula blocks
+/// station sites only through the station grid unless `canWeBuildInHere` or `addToPathPlanner = 0`
+/// lets building inside: a match's outcome differs, so formats 44 to 51 are refused, not replayed into a
+/// desync.
+pub const FORMAT_VERSION: u16 = 52;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both
@@ -1332,7 +1339,8 @@ mod tests {
         // of format 38 (formats 36 and 37 before them), the name draws of format 39 and the Fleet
         // Operations cloak change of format 40, the immediate cloak of format 41, the Roots spawn cloak
         // and fire from cloak of format 42, the station sites of format 43, the shot-time hit location of format 44,
-        // the special-weapon effect keys of format 45 and the ion storm growth of format 46 are refused. Format 35
+        // the special-weapon effect keys of format 45, the ion storm growth of format 46 and the
+        // build and repair keys of format 52 are refused. Format 35
         // retains a dedicated reader.
         for found in (22..=34u16).chain(36..FORMAT_VERSION) {
             bytes[4] = found as u8;
