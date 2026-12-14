@@ -1,4 +1,4 @@
-# PR #PR: Replay and snapshot formats frozen until alpha; other builds' files refused by fingerprint
+# PR #2016: Replay and snapshot formats frozen until alpha; other builds' files refused by fingerprint
 
 Evidence grade: not measured (STA64's own file formats; no original-game behaviour involved).
 
