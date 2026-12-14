@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Extra distance over which the glow fades to zero"
 
 [support]
-status = "parsed"
-note = "Ordnance point-light falloff (engine defaults when absent); in the Fleet Operations hooks every object class may carry a light. STA64 reads the keys but draws no light, so nothing uses them yet."
+status = "partial"
+note = "Distance past the falloff start over which the ordnance or object light fades linearly to nothing; engine default when absent. Drawn on the Stock hulls for the shots the Stock look draws."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

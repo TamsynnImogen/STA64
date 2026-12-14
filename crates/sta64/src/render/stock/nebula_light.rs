@@ -23,8 +23,8 @@
 //! single-player game is once per drawn frame; STA64 steps it [`CYCLES_PER_SECOND`] times per second of
 //! game time, so the pulse does not run faster on a faster screen (the original's rate on a given
 //! machine is not measured). The shader lights each pixel where the engine lit each vertex. At most
-//! [`MAX_LIGHTS`] nebula lights (the nearest to the camera) light the hulls at once; the original has no
-//! such limit. `K` and the axis weights are drawn from the map object's id, not from the engine's random
+//! [`MAX_LIGHTS`] point lights (the nearest to the camera, nebulae, shots and objects together) light the
+//! hulls at once; the original's limit is not traced. `K` and the axis weights are drawn from the map object's id, not from the engine's random
 //! sequence.
 //!
 //! The puffs' tumble (read from the executable, static; same routine as the phase step):
@@ -45,6 +45,18 @@
 //!
 //! The Refit look keeps its own nebula light (a Bevy point light calibrated by Refit, `map/mod.rs`);
 //! under the Stock look that light is switched off and this one is used.
+//!
+//! The same buffer carries the other point lights of the Stock look ([`PointLights`]), lit by the same
+//! routine (the engine's point light: full up to the falloff start, linear to nothing over the falloff
+//! range; read from the executable, static):
+//!
+//! - **Shots.** An ordnance whose definition sets `lightColor` carries a point light of that colour, with
+//!   `lightFalloffStart` and `lightFalloffRange` (absent: the engine's defaults), at the ordnance's place
+//!   every frame while it lives, in every game (read from the executable, static; `render/fx/stock_shots.rs`).
+//!   Only the shots the Stock look draws carry it; an ordnance class without a stock drawing has no light yet
+//!   (see the TODO file).
+//! - **Objects.** Under the Fleet Operations hooks every object class that sets `lightColor` carries the same
+//!   light at the object's centre (read from the hooks, static; `render/stock/object_lights.rs`).
 //!
 //! Data keys read: `red_glow`, `green_glow`, `blue_glow`, `red_glow_range`, `green_glow_range`,
 //! `blue_glow_range`, `glow_falloff_start`, `glow_falloff_range`, `min_speed_change`,
@@ -77,8 +89,9 @@ pub const K_SPREAD: f32 = 0.015;
 pub const CYCLES_PER_SECOND: f64 = 60.0;
 /// Most cycles one frame catches up; a longer stall is dropped (STA64's).
 const MAX_CYCLES_PER_FRAME: i64 = 30;
-/// Nebula lights the hull shader takes at once (STA64's limit, INTERIM, see the module).
-pub const MAX_LIGHTS: usize = 8;
+/// Point lights (nebulae, shots and objects together) the hull shader takes at once (STA64's limit, INTERIM, see
+/// the module).
+pub const MAX_LIGHTS: usize = 16;
 
 /// Below this squared horizontal length of a nebula's start front, its right is the x axis
 /// (read from the executable, static).
@@ -239,6 +252,34 @@ impl StockNebulaLights {
 /// Lanes of four floats in the shared buffer.
 pub const BUFFER_VEC4S: usize = 2 * MAX_LIGHTS + 1;
 
+/// A point light of the Stock look other than a nebula's: a shot's or an object's (see the module).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StockPointLight {
+    pub at: Vec3,
+    pub colour: Vec3,
+    pub falloff_start: f32,
+    pub falloff_range: f32,
+}
+
+impl StockPointLight {
+    /// The light `light` keys describe, at `at`.
+    pub fn new(at: Vec3, light: &sta_content::ShotLight) -> StockPointLight {
+        StockPointLight { at, colour: Vec3::from(light.color), falloff_start: light.falloff_start, falloff_range: light.falloff_range }
+    }
+
+    /// Distance past which the light does nothing.
+    pub fn reach(&self) -> f32 {
+        self.falloff_start + self.falloff_range
+    }
+}
+
+/// This frame's shot and object lights, written in `GameSet::Interpolate` and read by [`update`] after it.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct PointLights {
+    pub shots: Vec<StockPointLight>,
+    pub objects: Vec<StockPointLight>,
+}
+
 /// This frame's nebula lights, as last written into the hulls' shared buffer.
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct NebulaLights(pub StockNebulaLights);
@@ -255,10 +296,11 @@ pub fn new_buffer(buffers: &mut Assets<ShaderBuffer>, lights: &StockNebulaLights
 /// A nebula light's parts: glow, place, the Refit look's light visibility, whether it has one, the tumble target.
 type Glow = (&'static mut NebulaGlow, &'static GlobalTransform, Option<&'static mut Visibility>, Has<PointLight>, Option<&'static TumbleTarget>);
 
-/// Each frame: step each nebula's phase, pick the lights in view, write them into the shared buffer
-/// when they changed, and switch the Refit look's own nebula light off under the Stock look.
+/// Each frame: step each nebula's phase, pick the lights in view (the nebulae's and [`PointLights`]), write them
+/// into the shared buffer when they changed, and switch the Refit look's own nebula light off under the Stock look.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn update(
+    others: Option<Res<PointLights>>,
     clock: Option<Res<crate::clock::AnimClock>>,
     profile: Option<Res<crate::render::profile::RenderProfile>>,
     effects: Option<Res<crate::render::profile::ProfileEffects>>,
@@ -296,6 +338,13 @@ pub(crate) fn update(
             let want = if stock { Visibility::Hidden } else { Visibility::Inherited };
             if *vis != want {
                 *vis = want;
+            }
+        }
+    }
+    if stock && let Some(others) = others.as_deref() {
+        for l in others.shots.iter().chain(&others.objects) {
+            if l.reach() > 0.0 && in_view(l.at, l.reach()) {
+                lit.push((l.at.distance_squared(eye), l.at.extend(l.falloff_start), l.colour.extend(l.falloff_range)));
             }
         }
     }
@@ -575,6 +624,33 @@ mod tests {
         // A nebula without Refit's light (no glow keys set) still lights in the Stock look.
         let (app, _) = scene(crate::render::profile::RenderProfile::Stock, false);
         assert_eq!(app.world().resource::<NebulaLights>().0.count, 1);
+    }
+
+    #[test]
+    fn shot_and_object_lights_join_the_nebulae_nearest_the_camera_first() {
+        // Invented lights: the nebula of `scene` at (5, 0, -7), a shot light nearer the origin, an object light
+        // further out, and more shot lights than the buffer holds.
+        let (mut app, _) = scene(crate::render::profile::RenderProfile::Stock, false);
+        let shot = StockPointLight { at: Vec3::new(1.0, 0.0, 0.0), colour: Vec3::new(0.0, 1.0, 0.0), falloff_start: 50.0, falloff_range: 5.0 };
+        let object = StockPointLight { at: Vec3::new(0.0, 0.0, 30.0), colour: Vec3::new(1.0, 0.6, 0.0), falloff_start: 400.0, falloff_range: 700.0 };
+        app.insert_resource(PointLights { shots: vec![shot], objects: vec![object] });
+        app.update();
+        let lights = app.world().resource::<NebulaLights>().0;
+        assert_eq!(lights.count, 3);
+        assert_eq!((lights.pos[0], lights.col[0]), (Vec4::new(1.0, 0.0, 0.0, 50.0), Vec4::new(0.0, 1.0, 0.0, 5.0)), "the shot, nearest");
+        assert_eq!(lights.pos[1].truncate(), Vec3::new(5.0, 0.0, -7.0), "then the nebula");
+        assert_eq!((lights.pos[2], lights.col[2]), (Vec4::new(0.0, 0.0, 30.0, 400.0), Vec4::new(1.0, 0.6, 0.0, 700.0)), "then the object");
+        let many = (0..2 * MAX_LIGHTS).map(|i| StockPointLight { at: Vec3::new(100.0 + i as f32, 0.0, 0.0), ..shot }).collect();
+        app.insert_resource(PointLights { shots: many, objects: Vec::new() });
+        app.update();
+        let lights = app.world().resource::<NebulaLights>().0;
+        assert_eq!(lights.count, MAX_LIGHTS, "the buffer holds the nearest");
+        assert_eq!(lights.pos[MAX_LIGHTS - 1].x, 100.0 + (MAX_LIGHTS - 2) as f32, "the nebula, then the nearest shots");
+        // The Refit look takes none of them.
+        let (mut app, _) = scene(crate::render::profile::RenderProfile::Refit, false);
+        app.insert_resource(PointLights { shots: vec![shot], objects: vec![object] });
+        app.update();
+        assert_eq!(app.world().resource::<NebulaLights>().0.count, 0);
     }
 
     #[test]

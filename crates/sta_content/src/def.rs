@@ -1923,16 +1923,19 @@ impl ShotFlare {
     pub const DEFAULT_RADIUS_MULTIPLIER: f32 = 1.4;
 }
 
-/// A shot's point light: `lightColor`, `lightFalloffStart`, `lightFalloffRange`.
+/// A shot's point light: `lightColor`, `lightFalloffStart`, `lightFalloffRange`. Under the Fleet
+/// Operations hooks every object class may carry one too ([`ShotLight::from_odf`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShotLight {
-    /// `lightColor`'s three numbers as authored. Their scale (0..1 or 0..255) is INTERIM:
-    /// not determined; the existing recipe reading treats a maximum above 1 as 0..255.
+    /// `lightColor`'s three numbers as authored: the light's colour (read from the executable,
+    /// static). Stock data writes them 0..1; STA64 takes a larger number as written, so it
+    /// saturates the lit colour (INTERIM: a rescale of such numbers was not traced).
     pub color: [f32; 3],
     /// `lightFalloffStart`, else [`ShotLight::DEFAULT_FALLOFF_START`].
     pub falloff_start: f32,
-    /// `lightFalloffRange`, else [`ShotLight::DEFAULT_FALLOFF_RANGE`]. How start and range
-    /// shape the attenuation is INTERIM: the formula was not read.
+    /// `lightFalloffRange`, else [`ShotLight::DEFAULT_FALLOFF_RANGE`]. The light is full up to
+    /// the start and falls linearly to nothing over the range (the engine's point-light routine,
+    /// the one the nebula light takes; read from the executable, static).
     pub falloff_range: f32,
 }
 
@@ -1941,6 +1944,26 @@ impl ShotLight {
     pub const DEFAULT_FALLOFF_START: f32 = 100.0;
     /// `lightFalloffRange` when absent (read from the executable, static).
     pub const DEFAULT_FALLOFF_RANGE: f32 = 5.0;
+
+    /// `lightColor`'s three numbers (a trailing `f` or `;` allowed), when all three are finite and
+    /// not negative; anything else reads as no light.
+    pub fn colour_of(odf: &sta_odf::Odf) -> Option<[f32; 3]> {
+        let list = odf.list("lightColor");
+        let [r, g, b, ..] = list[..] else { return None };
+        let n = |t: &str| t.trim_end_matches(['f', 'F', ';']).parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.0);
+        Some([n(r)?, n(g)?, n(b)?])
+    }
+
+    /// The light a resolved ODF carries: `lightColor`, with its falloff keys or their defaults
+    /// (a negative or non-numeric falloff reads as absent). `None` without a colour.
+    pub fn from_odf(odf: &sta_odf::Odf) -> Option<ShotLight> {
+        let num = |key: &str| odf.f32(key).filter(|v| v.is_finite() && *v >= 0.0);
+        Some(ShotLight {
+            color: Self::colour_of(odf)?,
+            falloff_start: num("lightFalloffStart").unwrap_or(Self::DEFAULT_FALLOFF_START),
+            falloff_range: num("lightFalloffRange").unwrap_or(Self::DEFAULT_FALLOFF_RANGE),
+        })
+    }
 }
 
 /// A value with per-target rows (CON-54): `key = base` followed by

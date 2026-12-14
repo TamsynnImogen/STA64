@@ -66,8 +66,10 @@
 //!   `flareSprite` gets its muzzle flare and a beam that lands on a hull its impact flare; STA64's own
 //!   muzzle flash stays only for point-defence shots, which have no stock drawing yet (INTERIM), and
 //!   a weapon whose class has no muzzle flare gets none ([`has_muzzle_flare`]).
-//! - **Lights** (`lightColor`) are not drawn: the Stock hulls take directional lights only, and the
-//!   attenuation of a point light is not read.
+//! - **Lights.** An ordnance that sets `lightColor` carries a point light at the shot's place while the shot is
+//!   drawn: a sprite's centre, a pulse's head, a beam's start (the ordnance's own place, the firing hardpoint; read
+//!   from the executable, static, in every game). [`collect_lights`] hands them to the Stock hulls' point lights
+//!   (`render/stock/nebula_light.rs`, which has the falloff rule). A shot the Stock look does not draw has no light.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -428,6 +430,10 @@ pub struct StockShot {
     pub length: f32,
     /// Linear RGB the texture is multiplied with.
     pub colour: Vec3,
+    /// The ordnance's point light (`lightColor`), if it has one.
+    pub light: Option<sta_content::ShotLight>,
+    /// A beam's start this frame (its ordnance's place: the light hangs there).
+    origin: Vec3,
     travel: f32,
     range: f32,
     ignore_shield: bool,
@@ -479,6 +485,19 @@ pub struct StockShot {
 }
 
 impl StockShot {
+    /// Where the shot's point light is this frame, and the light: the ordnance's place while the shot is drawn (a
+    /// sprite's centre, a pulse's head, a beam's start). `None` without `lightColor` or while nothing is drawn.
+    pub fn light_at(&self) -> Option<(Vec3, &sta_content::ShotLight)> {
+        let light = self.light.as_ref()?;
+        let at = match self.geom {
+            Geom::None => return None,
+            Geom::Billboard { c } => c,
+            Geom::Segment { .. } if self.path == ShotPath::Ribbon => self.origin,
+            Geom::Segment { a, .. } => a,
+        };
+        Some((at, light))
+    }
+
     /// A shot's direction of flight, from its muzzle to the target's last place (projectiles).
     pub(super) fn flight_dir(&self) -> Vec3 {
         (self.to - self.muzzle).normalize_or(Vec3::Z)
@@ -797,6 +816,8 @@ impl StockShots<'_, '_> {
             radius: spec.radius,
             length: spec.length,
             colour,
+            light: def.look.light.clone(),
+            origin: muzzle,
             travel: spec.travel,
             range: def.range.to_f32(),
             ignore_shield: def.base.ignore_shield.unwrap_or(false),
@@ -1096,6 +1117,7 @@ pub(super) fn update_shots(
                 }
             }
             let (a, b) = beam_segment(start, end, age, s.life, s.travel);
+            s.origin = start;
             s.geom = Geom::Segment { a, b };
         } else {
             // Straight at the aim point on the target's live body, as the other shots fly (the sim hits on arrival): the
@@ -1191,6 +1213,14 @@ pub(super) fn update_shots(
         if let Some(end) = end {
             points.0.push((by, weapon, target, end));
         }
+    }
+}
+
+/// This frame's shot lights ([`StockShot::light_at`]) for the Stock hulls' point lights.
+pub(super) fn collect_lights(shots: Query<&StockShot>, mut lights: ResMut<crate::render::stock::nebula_light::PointLights>) {
+    let now: Vec<_> = shots.iter().filter_map(|s| s.light_at()).map(|(at, l)| crate::render::stock::nebula_light::StockPointLight::new(at, l)).collect();
+    if lights.shots != now {
+        lights.shots = now;
     }
 }
 
@@ -1495,6 +1525,8 @@ impl Plugin for StockShotsPlugin {
             Update,
             refresh_sprites.before(super::weapons::spawn_fx).in_set(GameSet::Interpolate),
         );
+        app.init_resource::<crate::render::stock::nebula_light::PointLights>();
+        app.add_systems(Update, collect_lights.after(update_shots).in_set(GameSet::Interpolate));
         app.add_systems(
             Update,
             draw_shots

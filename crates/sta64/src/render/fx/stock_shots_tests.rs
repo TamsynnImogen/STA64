@@ -1057,6 +1057,39 @@ fn a_shot_in_flight_flies_on_when_its_shooter_is_gone_and_a_beam_does_not() {
 }
 
 #[test]
+fn a_shot_with_a_light_colour_carries_its_point_light_at_its_head_while_drawn() {
+    // Invented values: the pulse sets a light, the torpedo none; the beam's light hangs at its start.
+    let light = sta_content::ShotLight { color: [0.2, 0.9, 0.4], falloff_start: 60.0, falloff_range: 7.0 };
+    let mut lit = pulse();
+    lit.look.light = Some(light.clone());
+    let mut setup = Setup::new(ShotCfg::default()).fire(4, "w_pulse", 1).fire(4, "w_torp", 2);
+    setup.db = with_pulse(ShotCfg::default(), false, false, lit);
+    let mut app = setup.app(Some(RenderProfile::Stock));
+    let mut seen = 0;
+    for _ in 0..30 {
+        app.update();
+        let lights = app.world().resource::<crate::render::stock::nebula_light::PointLights>().shots.clone();
+        let heads: Vec<Vec3> = shots(&mut app).iter().filter_map(|s| match s.geom {
+            Geom::Segment { a, .. } => Some(a),
+            _ => None,
+        }).collect();
+        assert_eq!(lights.len(), heads.len(), "one light per drawn pulse, none for the torpedo: {lights:?}");
+        for (l, head) in lights.iter().zip(&heads) {
+            assert_eq!((l.at, l.colour, l.falloff_start, l.falloff_range), (*head, Vec3::new(0.2, 0.9, 0.4), 60.0, 7.0));
+            seen += 1;
+        }
+    }
+    assert!(seen > 5, "the pulse was drawn with its light: {seen}");
+    // A beam's light is at its start, not at the retracting end of its ribbon.
+    let mut beam = authored_shot(ShotPath::Ribbon, Geom::Segment { a: Vec3::X, b: Vec3::Y }, 4.0, "beamspr");
+    beam.light = Some(light);
+    beam.origin = Vec3::Z;
+    assert_eq!(beam.light_at().map(|(at, _)| at), Some(Vec3::Z));
+    beam.geom = Geom::None;
+    assert_eq!(beam.light_at(), None, "nothing drawn: no light");
+}
+
+#[test]
 fn a_pulse_streak_and_a_torpedo_sprite_fly_to_their_target_and_end_on_the_hit() {
     let setup = Setup::new(ShotCfg::default()).fire(4, "w_pulse", 1).fire(4, "w_torp", 2);
     let mut app = setup.app(Some(RenderProfile::Stock));
@@ -1687,6 +1720,8 @@ fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> Stock
         radius,
         length: 0.0,
         colour: Vec3::ONE,
+        light: None,
+        origin: Vec3::ZERO,
         travel: 0.0,
         range: 1000.0,
         ignore_shield: false,
