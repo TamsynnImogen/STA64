@@ -5,7 +5,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use semver::{Version, VersionReq};
 use sta_vfs::{
     manifest::{Manifest, ModVersion},
-    mods::{ModInfo, find_mod, list_mods},
+    mods::{Ini, ModInfo, find_mod, list_mods},
     order::manifest_for,
     sta::StaArchive,
     sta_sign::{self, Status, TrustStore},
@@ -55,7 +55,13 @@ fn publisher(root: &Path, id: &str) -> Result<String> {
     let value = read(&root.join("publishers.json"));
     Ok(value[id].as_str().ok_or("Publisher not pinned")?.to_owned())
 }
-fn verified(path: &Path, id: &str, key: &str) -> Result<Manifest> {
+struct Verified {
+    manifest: Manifest,
+    ini: Ini,
+    content: [u8; 32],
+}
+
+fn verified(path: &Path, id: &str, key: &str) -> Result<Verified> {
     let archive = StaArchive::open(path)?;
     let mut store = TrustStore::default();
     store.add(
@@ -79,15 +85,47 @@ fn verified(path: &Path, id: &str, key: &str) -> Result<Manifest> {
     if manifest.id != id || archive.find("info.ini").is_none() {
         return Err("Wrong package identity".into());
     }
-    Ok(manifest)
+    let ini = Ini::parse(&String::from_utf8_lossy(&read("info.ini")?));
+    Ok(Verified {
+        manifest,
+        ini,
+        content: archive.content_hash(),
+    })
+}
+
+// The game also follows the legacy folder chain. Equal manifest dependencies
+// alone do not ensure that the same game data and settings will be mounted.
+fn replacement(old: &Verified, new: &Verified, installed: &[Manifest]) -> Result<()> {
+    guard(&old.manifest, &new.manifest, installed)?;
+    let field = |ini: &Ini, key: &str| {
+        ini.get("mod", key)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    for key in [
+        "ParentMod",
+        "standalone",
+        "ignoreParentMaps",
+        "SettingsDirectory",
+    ] {
+        if field(&old.ini, key) != field(&new.ini, key) {
+            return Err(format!("Changed info.ini {key} requires manual review").into());
+        }
+    }
+    if old.ini.asset_version() != new.ini.asset_version()
+        || old.manifest.kind_explicit != new.manifest.kind_explicit
+    {
+        return Err("Changed asset version or mount kind requires manual review".into());
+    }
+    Ok(())
 }
 fn compatible(candidate: &Manifest, installed: &[Manifest], engine: &Version) -> bool {
     candidate.engine.as_ref().is_none_or(|r| r.matches(engine))
         && installed.iter().filter(|m| m.id == candidate.id).count() == 1
         && candidate.dependencies.iter().all(|(id, req)| {
-            installed
-                .iter()
-                .any(|p| &p.id == id && p.version.satisfies(req))
+            let mut providers = installed.iter().filter(|p| &p.id == id);
+            providers.next().is_some_and(|p| p.version.satisfies(req)) && providers.next().is_none()
         })
         && installed.iter().all(|child| {
             child
@@ -153,38 +191,35 @@ fn queue(cache: &Path, path: &Path, staged: &Path) -> Result<()> {
 fn cache(root: &Path, id: &str) -> PathBuf {
     root.join("library").join(update::digest(id.as_bytes()))
 }
+// Bind a click to the installed content, locally pinned publisher, and the
+// exact offer rendered in this dialog. Other dialogs may refresh the cache.
+fn offer(installed: &Verified, key: &str, target: impl Serialize) -> Result<String> {
+    Ok(update::digest(&serde_json::to_vec(&(
+        installed.content,
+        key,
+        target,
+    ))?))
+}
+
 fn row(
     root: &Path,
     m: &ModInfo,
     installed: &[Manifest],
     s: &mut Settings,
     action: &str,
+    displayed: &Value,
 ) -> Result<Value> {
     let (manifest, _) = manifest_for(m)?;
     let id = &manifest.id;
     let path = managed(root, m)?;
     let key = publisher(root, id)?;
-    let old = verified(&path, id, &key)?;
+    let current_archive = verified(&path, id, &key)?;
+    let old = &current_archive.manifest;
     let ModVersion::Semver(ref current) = old.version else {
         return Err("Legacy version".into());
     };
-    let (url, channel) = route(&old)?;
     let cache = cache(root, id);
     fs::create_dir_all(&cache)?;
-    let feed = cache.join("feed.json");
-    if action == "check"
-        || action == "auto"
-            && feed
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| t.elapsed().ok())
-                .is_none_or(|d| d.as_secs() > 21600)
-    {
-        let raw = update::get(&url, 524288)?;
-        update::decode(&raw, &key)?;
-        save(&feed, serde_json::from_slice::<Value>(&raw)?)?;
-    }
     if action == "pin" {
         if s.pins.contains(id) {
             s.pins.retain(|p| p != id)
@@ -197,24 +232,60 @@ fn row(
     let mut actions = json!({"pin":if pinned{"Unpin"}else{"Pin installed version"}});
     let mut detail = format!(
         "{id} v{current} · Verified publisher {key}\nEngine and dependencies OK: {}",
-        compatible(&old, installed, &Version::parse(version())?)
+        compatible(old, installed, &Version::parse(version())?)
     );
+    let mut offers = json!({});
     let backup = cache.join("backup-1");
     if backup.is_file() && !pinned {
-        actions["rollback"] = json!("Roll back");
-        if action == "rollback" {
-            guard(&old, &verified(&backup, id, &key)?, installed)?;
-            queue(&cache, &path, &backup)?;
+        match verified(&backup, id, &key).and_then(|target| {
+            replacement(&current_archive, &target, installed)?;
+            Ok(target)
+        }) {
+            Ok(target) => {
+                offers["rollback"] = json!(offer(&current_archive, &key, target.content)?);
+                actions["rollback"] = json!(format!("Roll back to {}", target.manifest.version));
+                if action == "rollback" {
+                    if displayed["rollback"] != offers["rollback"] {
+                        return Err("Backup changed. Review the current version again.".into());
+                    }
+                    queue(&cache, &path, &backup)?;
+                }
+            }
+            Err(e) => detail += &format!("\nRollback unavailable: {e}"),
         }
     }
-    if feed.is_file()
-        && let Some(r) = update::choose(
+    // Local recovery must also work offline, with an unreadable catalogue,
+    // or if the installed version no longer advertises updates.
+    let release = || -> Result<Option<update::Release>> {
+        let (url, channel) = route(old)?;
+        let feed = cache.join("feed.json");
+        if action == "check"
+            || action == "auto"
+                && feed
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_none_or(|d| d.as_secs() > 21600)
+        {
+            let raw = update::get(&url, 524288)?;
+            update::decode(&raw, &key)?;
+            save(&feed, serde_json::from_slice::<Value>(&raw)?)?;
+        }
+        if !feed.is_file() {
+            return Ok(None);
+        }
+        Ok(update::choose(
             update::decode(&fs::read(&feed)?, &key)?,
             id,
             &channel,
             current,
-        )
-    {
+        ))
+    };
+    if let Some(r) = release().unwrap_or_else(|e| {
+        detail += &format!("\nUpdate unavailable: {e}");
+        None
+    }) {
         let mut candidate = old.clone();
         candidate.version = ModVersion::Semver(Version::parse(&r.version)?);
         candidate.engine = r.engine.as_deref().map(VersionReq::parse).transpose()?;
@@ -223,21 +294,28 @@ fn row(
             .iter()
             .map(|(k, v)| VersionReq::parse(v).map(|r| (k.clone(), r)))
             .collect::<std::result::Result<_, _>>()?;
-        let ok = guard(&old, &candidate, installed).is_ok();
+        let ok = guard(old, &candidate, installed).is_ok();
         detail += &format!(
             "\nAvailable v{} · {} bytes · compatible: {ok}\n{}",
             r.version, r.size, r.notes
         );
+        offers["update"] = json!(offer(&current_archive, &key, &r)?);
+        let matches_display = displayed["update"] == offers["update"];
+        if matches!(action, "update" | "ignore" | "all") && !matches_display {
+            detail += "\nOffer changed. Review the new version before updating.";
+        }
         let tag = format!("{id}@{}", r.version);
-        if action == "ignore" && !s.ignore.contains(&tag) {
+        if action == "ignore" && matches_display && !s.ignore.contains(&tag) {
             s.ignore.push(tag.clone());
             s.store(root)?;
         }
         if !pinned && ok && !s.ignore.contains(&tag) {
             actions["update"] = json!("Update selected mod");
             actions["ignore"] = json!("Ignore this version");
-            if matches!(action, "update" | "all")
-                || action == "auto" && (s.mod_download || s.mod_install)
+            if matches!(action, "update" | "all") && matches_display
+                || action == "auto"
+                    && (s.mod_download || s.mod_install)
+                    && !cache.join("pending.json").exists()
             {
                 update::space(&cache, r.size * 3 + path.metadata()?.len())?;
                 let staged = cache.join("download");
@@ -245,12 +323,21 @@ fn row(
                 update::checked(&bytes, &r)?;
                 let temp = cache.join(nonce());
                 update::write_new(&temp, &bytes)?;
-                let new = verified(&temp, id, &key)?;
-                guard(&old, &new, installed)?;
-                if new.version != candidate.version || new.engine != candidate.engine {
-                    return Err("Package contradicts signed feed".into());
+                let validate = || -> Result<()> {
+                    let new = verified(&temp, id, &key)?;
+                    replacement(&current_archive, &new, installed)?;
+                    if new.manifest.version != candidate.version
+                        || new.manifest.engine != candidate.engine
+                    {
+                        return Err("Package contradicts signed feed".into());
+                    }
+                    fs::rename(&temp, &staged)?;
+                    Ok(())
+                };
+                if let Err(error) = validate() {
+                    let _ = fs::remove_file(&temp);
+                    return Err(error);
                 }
-                fs::rename(temp, &staged)?;
                 if action != "auto" || s.mod_install {
                     queue(&cache, &path, &staged)?
                 }
@@ -260,29 +347,54 @@ fn row(
     if cache.join("pending.json").exists() {
         detail += "\nQueued for normal exit"
     }
-    Ok(json!({"id":id,"detail":detail,"actions":actions}))
+    Ok(json!({"id":id,"detail":detail,"actions":actions,"offers":offers}))
 }
-pub fn action(root: &Path, dir: &Path, s: &Settings, data: &Value) -> Result<Value> {
+fn library_lock(root: &Path) -> Result<File> {
+    session::lock(&root.join("library.lock"))
+        .map_err(|_| "Mod library busy. Try again after the current operation.".into())
+}
+
+pub fn action(root: &Path, dir: &Path, data: &Value) -> Result<Value> {
+    let _writer = library_lock(root)?;
+    let _preferences = matches!(data["action"].as_str(), Some("pin" | "ignore"))
+        .then(|| session::lock(&root.join("settings.lock")))
+        .transpose()?;
+    let mut settings = Settings::load(root);
+    if data["action"] == "auto" && !settings.mod_check {
+        return Ok(json!([]));
+    }
     let mods = list(&read(&dir.join("private.json")));
     let installed: Vec<_> = mods
         .iter()
         .filter_map(|m| manifest_for(m).ok().map(|v| v.0))
         .collect();
     let mut rows = vec![];
-    let mut settings = s.clone();
     for m in &mods {
         let action = data["action"].as_str().unwrap_or("list");
-        let selected = manifest_for(m).is_ok_and(|p| data["id"] == p.0.id);
+        let id = manifest_for(m).map(|p| p.0.id).unwrap_or_default();
+        let selected = data["id"] == id;
         let act = if selected || matches!(action, "check" | "all" | "auto") {
             action
         } else {
             "list"
         };
-        rows.push(row(root,m,&installed,&mut settings,act).unwrap_or_else(|e|json!({"detail":format!("{} {} · {e}",m.name,m.version.as_deref().unwrap_or("")),"actions":{}})));
+        let entry = row(
+            root,
+            m,
+            &installed,
+            &mut settings,
+            act,
+            &data["offers"][&id],
+        );
+        rows.push(entry.unwrap_or_else(|e| {
+            let detail = format!("{} {} · {e}", m.name, m.version.as_deref().unwrap_or(""));
+            json!({"detail": detail, "actions": {}})
+        }));
     }
     Ok(Value::Array(rows))
 }
 pub fn apply(root: &Path, dir: &Path) -> Result<()> {
+    let _writer = library_lock(root)?;
     let settings = Settings::load(root);
     let mods = list(&read(&dir.join("private.json")));
     if !mods.iter().any(|m| managed(root, m).is_ok()) {
@@ -313,13 +425,13 @@ pub fn apply(root: &Path, dir: &Path) -> Result<()> {
             .ok_or("Missing staged package")?;
         let bytes = fs::read(&staged)?;
         let candidate = verified(&staged, id, &key)?;
-        if let ModVersion::Semver(v) = &candidate.version
+        if let ModVersion::Semver(v) = &candidate.manifest.version
             && settings.ignore.contains(&format!("{id}@{v}"))
             && staged.ends_with("download")
         {
             continue;
         }
-        guard(&verified(&path, id, &key)?, &candidate, &installed)?;
+        replacement(&verified(&path, id, &key)?, &candidate, &installed)?;
         let tmp = cache.join(nonce());
         update::write_new(&tmp, &bytes)?;
         let backup = cache.join(nonce());
@@ -347,67 +459,8 @@ mod tests {
     fn manifest(id: &str, v: &str, extra: &str) -> String {
         format!("[mod]\nid='{id}'\nname='Synthetic'\nversion='{v}'\n{extra}")
     }
-    #[test]
-    fn only_managed_signed_unpinned_archives_change_and_restore() {
-        let tmp = Fixture::new();
-        let root = tmp.0.join("maintenance");
-        let dir = root.join("session");
-        let game = tmp.0.join("managed");
-        let folder = game.join("Data/Mods/Demo");
-        fs::create_dir_all(&dir).unwrap();
-        fs::create_dir_all(&folder).unwrap();
-        let key = KeyPair::from_seed([9; 32]);
-        let encode = |version: &str| {
-            let bytes=pack(vec![("manifest.toml".into(),Content::Data(manifest("demo",version,"[update]\nenabled=true\nprovider='https'\nmanifest_url='https://example.invalid/feed'").into_bytes())),("info.ini".into(),Content::Data(b"[Mod]\nName=Demo\nStandalone=1".to_vec()))],Compression::None).unwrap();
-            sign_bytes(bytes, &key, "demo").unwrap()
-        };
-        let path = folder.join("demo.sta");
-        let before = encode("1.0.0");
-        let after = encode("1.1.0");
-        fs::write(&path, &before).unwrap();
-        save(
-            &dir.join("private.json"),
-            json!({"install":game,"active":"Demo"}),
-        )
-        .unwrap();
-        save(
-            &root.join("publishers.json"),
-            json!({"demo":STANDARD.encode(key.public_key())}),
-        )
-        .unwrap();
-        let c = cache(&root, "demo");
-        fs::create_dir_all(&c).unwrap();
-        let staged = c.join("download");
-        fs::write(&staged, &after).unwrap();
-        queue(&c, &path, &staged).unwrap();
-        let mut s = Settings {
-            pins: vec!["demo".into()],
-            ..Settings::default()
-        };
-        s.store(&root).unwrap();
-        apply(&root, &dir).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), before);
-        s.pins.clear();
-        s.ignore.push("demo@1.1.0".into());
-        s.store(&root).unwrap();
-        apply(&root, &dir).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), before);
-        s.ignore.clear();
-        s.store(&root).unwrap();
-        apply(&root, &dir).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), after);
-        queue(&c, &path, &c.join("backup-1")).unwrap();
-        apply(&root, &dir).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), before);
-        fs::write(folder.join("work.txt"), "development").unwrap();
-        assert!(
-            managed(
-                &root,
-                &active(&read(&dir.join("private.json")), "Demo").unwrap()
-            )
-            .is_err()
-        );
-    }
+    mod approval;
+
     #[test]
     fn reverse_edges_engine_range_and_publisher_pins() {
         let parent = Manifest::parse(&manifest("parent", "1.0.0", "")).unwrap();
@@ -445,7 +498,12 @@ mod tests {
         .unwrap();
         fs::write(&path, sign_bytes(bytes, &key, "demo").unwrap()).unwrap();
         let trusted = verified(&path, "parent", &STANDARD.encode(key.public_key())).unwrap();
-        assert!(route(&trusted).unwrap().0.contains("Example/Mod/releases"));
+        assert!(
+            route(&trusted.manifest)
+                .unwrap()
+                .0
+                .contains("Example/Mod/releases")
+        );
         assert!(verified(&path, "parent", &STANDARD.encode([1; 32])).is_err());
         assert!(verified(&path, "other", &STANDARD.encode(key.public_key())).is_err());
     }

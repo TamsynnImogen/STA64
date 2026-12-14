@@ -146,5 +146,11 @@ a download has no authority.
 Automatic installation is off by default. The helper only replaces verified
 single-archive mods under the user's managed installation. Loose files,
 linked folders, engine incompatibilities and dependency migrations require
-manual review. Pin the installed version for a multiplayer group or ongoing
+manual review. Preserve the parent folder, standalone flag, map inheritance,
+settings directory and asset version in `info.ini` across updates. Changing
+these can change which data the game mounts even with identical dependencies.
+If an offer changes while the dialog is open, review the new details and
+select it again. You can restore a verified backup offline.
+
+Pin the installed version for a multiplayer group or ongoing
 save. Test both clean installs and rollback before announcing an update.

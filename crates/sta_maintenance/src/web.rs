@@ -104,6 +104,9 @@ impl Dialog<'_> {
         Ok(json!({"path":self.path,"issue":self.issue,"errors":errors}))
     }
     fn handle(&mut self, path: &str, data: Value) -> Result<Value> {
+        let _preferences = matches!(path, "/settings" | "/quiet")
+            .then(|| session::lock(&self.root.join("settings.lock")))
+            .transpose()?;
         let mut settings = Settings::load(self.root);
         match path {
             "/init" => Ok(
@@ -162,7 +165,7 @@ impl Dialog<'_> {
                 Ok(json!({}))
             }
             "/engine" => update::action(&update::installation(self.root)?, &settings, &data),
-            "/mods" => crate::mods::action(self.root, self.dir, &settings, &data),
+            "/mods" => crate::mods::action(self.root, self.dir, &data),
             "/close" => Ok(json!({})),
             _ => Err("Invalid request".into()),
         }
