@@ -6,6 +6,6 @@ kind = "rgb;array"
 purpose = "Ghost (placement preview) object ambient light tint"
 
 [support]
-status = "yes"
+status = "partial"
 note = "Lighting-file colour for out-of-sight object copies; absent is zero in the engine, STA64 uses none (dormant). Read in all five games."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
