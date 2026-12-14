@@ -1148,7 +1148,10 @@ mod tests {
         ];
         let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
         let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
-        let wedge = crate::weapon::A1_RESTRICTED_ARC_SLOPE.atan().cos();
+        // The threshold's exact bits: 1 / sqrt(1 + 0.58^2) in Q32.32.
+        let pinned = crate::weapon::a1_restricted_arc().min_dot;
+        assert_eq!(pinned.to_bits(), 3715280668);
+        let wedge = pinned.to_f32() as f64;
         for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::FleetOps4] {
             let (db, _) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
             let ship = db.unit(db.key("ship").unwrap()).unwrap();

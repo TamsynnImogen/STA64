@@ -81,6 +81,14 @@ const CLOAK_EFFECT_TIMER_DEFAULT: f64 = 10.0;
 /// executable, static).
 pub(crate) const A1_RESTRICTED_ARC_SLOPE: f64 = 0.58;
 
+/// Armada I's restricted arc: `cos(atan(slope)) = 1 / sqrt(1 + slope^2)`. Only correctly
+/// rounded operations (multiply, add, square root, divide), so every platform gets the same
+/// bits; libm's `cos` and `atan` carry no such promise.
+pub(crate) fn a1_restricted_arc() -> FireArc {
+    let s = A1_RESTRICTED_ARC_SLOPE;
+    FireArc { dir: (Fixed::ZERO, Fixed::ONE), min_dot: Fixed::from_f64(1.0 / (1.0 + s * s).sqrt()) }
+}
+
 /// An arc ahead of the mount, `half` radians either side.
 pub(crate) fn fire_arc(half: f64) -> FireArc {
     FireArc {
@@ -535,7 +543,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
 
     let arc = match r.flag("restrictFireArc") {
         // Armada I reads no `fireArc`: a restricted weapon fires inside its fixed bow wedge.
-        Some(true) if profile == crate::Profile::Sta1Classic => Some(fire_arc(A1_RESTRICTED_ARC_SLOPE.atan())),
+        Some(true) if profile == crate::Profile::Sta1Classic => Some(a1_restricted_arc()),
         Some(true) => r.num("fireArc").filter(|a| *a > 0.0).map(fire_arc),
         _ => None,
     };
