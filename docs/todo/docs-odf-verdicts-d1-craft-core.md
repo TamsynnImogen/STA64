@@ -21,3 +21,6 @@
 - [ ] eastBuffer, westBuffer, northBuffer, southBuffer: Fleet Operations 3.x and 4.0 replace placement in the hook; what it does with the side buffers is not traced, so those cells stay unverified. Roots default for southBuffer differs from stock (to add).
 - [ ] race: bench check whether a wrong-case race name fails in the stock engine.
 - [ ] physicsFile: the alternative physics file chosen by a game-setup option is not modelled.
+- [ ] possibleCraftNames in Armada I: the name-assignment routine has the same shape but was not traced in detail, so the cell is left unverified.
+- [ ] hidden, resource, resourcesCanHandle: stock Armada II cells rest on earlier traces, not re-traced in this audit; Armada I `hidden` likewise.
+- [ ] physicsFile: status lowered to partial because the game-setup alternative physics file is not modelled (see the line above).
