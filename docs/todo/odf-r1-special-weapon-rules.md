@@ -18,3 +18,4 @@
 - [ ] Uni boarding race: the hooks take the attacker craft's race at the hit; STA64 takes it at expiry and falls back to the team's race when the attacker is gone.
 - [ ] `autoExpireTime` applies to every craft class in the hooks; STA64 expires hidden helpers only.
 - [ ] AI special-weapon autonomy: the engine sets autonomy 2 for AI units in Fleet Operations profiles when the setup has automatic special weapons; STA64 does so only in stock Armada II.
+- [ ] `requiredDilithium` / `requiredLatinum` / `requiredMetal` / `requiredBiomatter` on a replacement weapon: the 3.x hook checks each pool holds the amount times the cost multiplier (a float, nothing spent); the Evolution and Roots hooks load them as ints and never use them. Not implemented.

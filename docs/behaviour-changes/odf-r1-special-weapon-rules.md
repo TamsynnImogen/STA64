@@ -5,7 +5,7 @@ otherwise. FO = Fleet Operations 3.x, 4.0 and Roots.
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
-| `drain*Rate` on Uni ordnance | FO | drained per second for the summed time | the total over the summed time (rate / time per second) | the engine's timed drain divides the rate by its time |
+| `drain*Rate` on Uni ordnance | FO | drained per second for the summed time | the total over the summed time (rate / time per second) | the engine's timed drain divides the rate by its time. Visible in FleetOps4: shipped FO 4 weapons that drain hull or shields over several seconds took that many times the original's amount |
 | overlapping Uni drains | FO | hits of one weapon merged into one drain (the longer time) | each hit runs its own drain; overlaps add up | each hit makes a new drain object |
 | negative `drainSpecialEnergyRate` | FO | dropped | recharges while energy is above zero, past the maximum; nothing at zero | the drain takes `min(amount, energy)` while energy is above zero |
 | Uni boarding | FO | `boardingRate` / 30 crew boarded every tick while `boardingTime` lasted; parties of one weapon merged | one party of `boardingRate` crew (a whole number) acts once when `boardingTime` runs out; each hit its own party | the hooks build the engine's boarding party, a timed effect (acting at expiry inferred from its timer class) |

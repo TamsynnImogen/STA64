@@ -356,9 +356,11 @@ impl Sim {
                     5..=8 => {
                         let rate = rule.drain_rates[index - 5];
                         if rate == Fixed::ZERO { continue; }
-                        // Pushed, not merged: each hit's drain runs on its own.
+                        // Pushed, not merged: each hit's drain runs on its own. A live effect
+                        // is stepped from the tick after the hit, so it ends a tick later to run
+                        // for its whole time.
                         let per_second = rate / Fixed::from_f64(seconds);
-                        self.specials.a2.effects.push(Effect { source, target, weapon, until,
+                        self.specials.a2.effects.push(Effect { source, target, weapon, until: until.saturating_add(1),
                             status: A2Status::Fleet(Status::Drain { index: (index - 5) as u8, per_second }) });
                         continue;
                     }
@@ -515,6 +517,7 @@ mod tests {
     fn run(sim: &mut Sim, db: &ContentDb, ticks: Tick) {
         for _ in 0..ticks {
             sim.clock += 1;
+            sim.tick += 1;
             sim.step_a2_specials(db);
         }
     }
@@ -554,6 +557,17 @@ mod tests {
             run(&mut sim, &db, 3 * HZ);
             assert!(near(energy(&sim, target), Fixed::from_int(60)), "{profile:?}: 40 in total over 2 s, not 80: {:?}", energy(&sim, target));
         }
+    }
+
+    #[test]
+    fn a_multi_second_hull_drain_takes_its_rate_once_in_total() {
+        let mut uni = rule(1, &[(8, 1.0, 5.0)]);
+        uni.drain_rates[3] = Fixed::from_int(10);
+        let (mut sim, db, source, target, ray) = uni_sim(Profile::FleetOps4, uni);
+        hit(&mut sim, &db, source, target, ray);
+        run(&mut sim, &db, 6 * HZ);
+        let hull = sim.units.get(target).unwrap().hull[0];
+        assert!(near(hull, Fixed::from_int(90)), "10 over 5 s, not 10 a second: {hull:?}");
     }
 
     #[test]

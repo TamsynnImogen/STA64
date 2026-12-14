@@ -952,7 +952,8 @@ maxRotationSpeed = 0.5
         let debris = odf("classLabel = \"latinum\"\nautoExpireTime = 1\nlifeTimer = 2\n");
         let read = |profile| unit_def_for_profile("debris", &debris, None, None, profile, false, &mut Vec::new()).life;
         assert_eq!(read(crate::Profile::Fo4), Some(60), "Roots counts lifeTimer down");
-        assert_eq!(read(crate::Profile::Sta2Classic), Some(30), "elsewhere the start-helper rule, autoExpireTime first");
+        assert_eq!(read(crate::Profile::FleetOps4), Some(30), "elsewhere the start-helper rule, autoExpireTime first");
+        assert_eq!(read(crate::Profile::Sta2Classic), Some(60), "stock Armada II reads no autoExpireTime");
     }
 
     #[test]
