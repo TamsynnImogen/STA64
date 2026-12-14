@@ -175,6 +175,9 @@ pub struct CaptureIndex {
     /// The content profile (`Fo4`, `Sta2Classic`, ...).
     pub profile: String,
     pub start: StartMode,
+    /// The skirmish tree selection. Older captures used the map's tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tech_level: Option<u32>,
     pub players: Vec<SeatInfo>,
     /// The seat the player controlled, if any.
     pub local_seat: Option<u8>,
@@ -232,6 +235,7 @@ impl CaptureIndex {
             content_hash: hex(replay.content_hash),
             profile: format!("{:?}", content.profile()),
             start,
+            tech_level: (start == StartMode::Starts).then_some(replay.options.tech_level),
             players: replay
                 .players
                 .iter()
@@ -491,11 +495,36 @@ pub fn load_install(root: &Path, active_mod: Option<&str>) -> Result<(Arc<Conten
 /// map that names its own tree needs this. A tree that cannot be applied is
 /// reported on stderr and the default tree stays, as in the game.
 pub fn load_install_for_map(root: &Path, active_mod: Option<&str>, map: &str) -> Result<(Arc<ContentDb>, Races), CaptureError> {
+    load_with_tree(root, active_mod, map, None)
+}
+
+/// Rebuild the rules that the client used before checking either capture payload.
+pub fn load_for_capture(
+    root: &Path,
+    active_mod: Option<&str>,
+    capture: &CaptureIndex,
+) -> Result<(Arc<ContentDb>, Races), CaptureError> {
+    let level = match capture.start {
+        StartMode::Starts => capture.tech_level,
+        StartMode::Plain => None,
+    };
+    load_with_tree(root, active_mod, &capture.map, level)
+}
+
+fn load_with_tree(
+    root: &Path,
+    active_mod: Option<&str>,
+    map: &str,
+    level: Option<u32>,
+) -> Result<(Arc<ContentDb>, Races), CaptureError> {
     let vfs = sta_vfs::Vfs::mount_install(root, active_mod).map_err(|e| CaptureError::Content(format!("mounting {}: {e}", root.display())))?;
     let (index, _) = OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).map_err(|e| CaptureError::Content(format!("content: {e}")))?;
     let (races, _) = Races::load(&vfs, &index);
-    let (swapped, warnings) = db.with_named_map_tech_tree(&vfs, map);
+    let (swapped, warnings) = match level {
+        Some(level) => db.with_tech_level_tree(&vfs, &index, level),
+        None => db.with_named_map_tech_tree(&vfs, map),
+    };
     for w in &warnings {
         eprintln!("map {map}: tech tree {}: {}", w.file, w.message);
     }
@@ -581,11 +610,11 @@ pub struct SnapshotCheck {
 }
 
 /// Restores the capture's snapshot on the content of `install` the way the game loaded it
-/// (profile detected, the map's own tech tree applied) and checks it: the profile is the
+/// (profile detected, the recorded tech tree applied) and checks it: the profile is the
 /// recorded one, the snapshot's content hash is the loaded content's, and the restored sim's
 /// digest is the index's. Nothing is skipped; each failure names what differs.
 pub fn check_snapshot(index: &CaptureIndex, install: &Path, active_mod: Option<&str>, snapshot: &[u8]) -> Result<SnapshotCheck, CaptureError> {
-    let (content, _) = load_install_for_map(install, active_mod, &index.map)?;
+    let (content, _) = load_for_capture(install, active_mod, index)?;
     let profile = format!("{:?}", content.profile());
     if profile != index.profile {
         return Err(CaptureError::Content(format!(

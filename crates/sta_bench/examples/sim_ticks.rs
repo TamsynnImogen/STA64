@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
-use sta_bench::capture::{Capture, load_install_for_map};
+use sta_bench::capture::{Capture, load_for_capture};
 use sta_bench::parse::SceneFile;
 use sta_bench::run::Bench;
 use sta_sim::WorldSource;
@@ -44,7 +44,7 @@ fn main() {
         "capture" => {
             let cap = Capture::load(path).expect("capture");
             let root = install.or_else(|| cap.index.mount.install_root.as_ref().map(PathBuf::from)).expect("--install <root>");
-            let (db, _) = load_install_for_map(&root, cap.index.mount.active_mod.as_deref(), &cap.index.map).expect("install");
+            let (db, _) = load_for_capture(&root, cap.index.mount.active_mod.as_deref(), &cap.index).expect("install");
             let mut sim = cap.sim_from_snapshot(db).expect("snapshot").expect("no snapshot");
             for _ in 0..ticks {
                 let t = Instant::now();

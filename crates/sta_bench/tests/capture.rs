@@ -344,3 +344,53 @@ fn the_check_applies_the_tech_tree_the_map_names() {
     // The command takes the install and mod from the capture and passes.
     assert_eq!(sta_bench::cli::main(vec!["capture".into(), "check".into(), dir.display().to_string()]), 0);
 }
+
+#[test]
+fn a_skirmish_capture_uses_its_level_for_both_payloads() {
+    let root = install_with_map_tree("level_tree");
+    std::fs::create_dir_all(root.join("Data/odf")).unwrap();
+    // Only rules for definitions in the mount contribute to the content digest.
+    for (name, class) in [("ship", "craft"), ("yard", "shipyard")] {
+        std::fs::write(
+            root.join(format!("Data/odf/{name}.odf")),
+            format!("classLabel = \"{class}\"\nmaxHealth = 100\n"),
+        )
+        .unwrap();
+    }
+    std::fs::write(
+        root.join("Data/odf/techlvl.odf"),
+        "techFile2 = \"wide.tt\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("Data/techtree/wide.tt"),
+        "yard.odf 0\nship.odf 0\n",
+    )
+    .unwrap();
+    let (content, races) = capture::load_install_for_map(&root, Some("M"), "treemap").unwrap();
+    let vfs = sta_vfs::Vfs::mount_install(&root, Some("M")).unwrap();
+    let index = sta_content::OdfIndex::build(&vfs).0;
+    let game_db = Arc::new(content.with_tech_level_tree(&vfs, &index, 2).0.unwrap());
+    assert_ne!(game_db.hash(), content.hash());
+    let mut map = sta_content::MapDef::empty();
+    map.name = "treemap".into();
+    let mut s = setup(game_db.clone(), map, ["fx", "fx"]);
+    s.options.tech_level = 2;
+    let mut game = Played::start(&s, Some(&races));
+    game.step(&[]);
+    let cap = game.capture(&game_db, StartMode::Starts, MountInfo::default());
+    let saved = cap.write(&scratch("selected_tree_capture")).unwrap();
+    let mut cap = Capture::load(&saved).unwrap();
+    assert_eq!(cap.index.tech_level, Some(2));
+    let (actual, races) = capture::load_for_capture(&root, Some("M"), &cap.index).unwrap();
+    assert!(cap.verify(actual, Some(&races)).unwrap().snapshot_checked);
+    capture::check_snapshot(&cap.index, &root, Some("M"), cap.snapshot.as_ref().unwrap()).unwrap();
+
+    cap.index.tech_level = None;
+    let old = serde_json::to_string(&cap.index).unwrap();
+    assert!(!old.contains("tech_level"));
+    let old = serde_json::from_str(&old).unwrap();
+    let (legacy, _) = capture::load_for_capture(&root, Some("M"), &old).unwrap();
+    assert_eq!(legacy.hash(), content.hash());
+    assert!(cap.verify(legacy, Some(&races)).is_err());
+}
