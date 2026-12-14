@@ -1210,6 +1210,19 @@ mod smooth {
         let (fx, _, fz, _) = to(final_point);
         let to_final = (fx * fx + fz * fz).sqrt();
         if last_leg && to_final < near && u.speed < arrive_share() * st.combat_speed {
+            if attitude::pitches(u) && u.pos.y != final_point.y {
+                // INTERIM (STA64): a pitched craft arriving off its point's height (a steep
+                // approach) brakes where it is and settles straight onto the height at up to its
+                // cruise speed, then arrives; the original decides arrival on the plane and its
+                // handling of a remaining height is not traced. Without a pitch servo the straight
+                // line has already landed it on the height.
+                halt(u, &lim, dt);
+                climb(u, final_point, dt);
+                if u.pos.y == final_point.y {
+                    u.target = None;
+                }
+                return;
+            }
             u.target = None;
             halt(u, &lim, dt);
             return;

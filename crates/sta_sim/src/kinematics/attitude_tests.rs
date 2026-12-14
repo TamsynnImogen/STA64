@@ -112,6 +112,25 @@ fn a_pitched_craft_arrives_at_the_height_of_its_goal() {
     assert!(off < 5.0, "height off by {off}");
 }
 
+/// A steep approach: a point high above a short horizontal run. The craft arrives on the plane at
+/// once; it settles onto the point's height before it counts as arrived (interim rule).
+#[test]
+fn a_steep_goal_settles_on_its_height_before_arriving() {
+    for dy in [300.0, -250.0] {
+        let goal = Vec3 { x: f(10.0), y: f(dy), z: f(20.0) };
+        let mut u = craft(pitched(PitchServo { omega: f(1.0), alpha: f(1.0), ..servo() }, 0.0));
+        u.target = Some(goal);
+        for _ in 0..(30 * TICK_HZ) {
+            tick(&mut u);
+            if u.target.is_none() {
+                break;
+            }
+        }
+        assert!(u.target.is_none(), "{dy}: arrived");
+        assert_eq!(u.pos.y, goal.y, "{dy}: on the height");
+    }
+}
+
 /// With nothing to steer to: `pitchDefaultSpeed > 0` returns the nose to `pitchDefault` at a
 /// quarter of that share of the limits; zero or less runs the pitch rate down and keeps the pitch.
 #[test]
