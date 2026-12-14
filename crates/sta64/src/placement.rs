@@ -108,18 +108,19 @@ pub fn ghost_site_with_context(
                 sta_sim::world::EntityKind::of_def(def) != sta_sim::world::EntityKind::Projectile
             })
         })
-        .filter_map(|unit| site::oriented_obstacle_bounds(db, unit.def, unit.pos, unit.heading));
-    let reserved = pending
-        .iter()
-        .map(|pending| site::placement_bounds(db, pending.def, pending.pos, pending.heading));
+        .filter_map(|unit| site::obstacle(db, unit.def, unit.pos, unit.heading));
+    let reserved = pending.iter().map(|pending| {
+        site::obstacle(db, pending.def, pending.pos, pending.heading)
+            .unwrap_or_else(|| site::placement_bounds(db, pending.def, pending.pos, pending.heading).into())
+    });
     let limits = if parent.is_some() { None } else { bounds };
-    let status = site::check_bounds(
+    let status = site::check_candidate(
         limits,
-        site::placement_bounds(db, what, at, heading),
+        site::candidate(db, what, at, heading),
         others
             .chain(reserved)
-            .chain(regions.iter().filter_map(site::region_bounds))
-            .chain(view.retained_footprints.iter().copied()),
+            .chain(regions.iter().filter_map(site::region_bounds).map(site::Obstacle::from))
+            .chain(view.retained_footprints.iter().copied().map(site::Obstacle::from)),
     );
     GhostSite {
         at,

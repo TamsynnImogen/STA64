@@ -6,12 +6,23 @@
 //! STA64 rule: a site is blocked by any other
 //! object under the footprint, own or foreign ships included, and by the
 //! edge of the map; the builder itself is ignored. Stations with a usable model box
-//! use its horizontal bounds and margins under the stock Armada II and
+//! use its horizontal bounds and side buffers under the stock Armada II and
 //! rotation rules. The fallback footprint is a square derived from the unit's model ([`UnitDef::launch`](sta_content::UnitDef) `clear`,
 //! the loosest circle round the model), taken at three quarters since a
 //! bounding circle is looser than the hull. Positive-area overlap is refused;
 //! exact edge contact is permitted. This is STA64's declared placement rule,
 //! not a claim of measured native touching behavior.
+//!
+//! The Armada II family (every game but Armada I) tests a station's site in
+//! three layers (read from the executable, static):
+//! - the map edge: the footprint grown by the station's `footprintBuffer`
+//!   lies strictly inside the map shrunk by `RTS_CFG.h`'s `MAP_EDGE_BUFFER`;
+//! - the station grid: that grown footprint does not overlap another
+//!   station's footprint grown by its own `footprintBuffer`, for stations
+//!   whose buffer is above 0 and that `addToPlanner` does not leave out;
+//! - other objects: the footprint without `footprintBuffer` does not overlap
+//!   another object. An `is_starbase` class is not such an object at the
+//!   default map depth, the only one STA64 has; it blocks through the grid.
 
 use sta_content::ContentDb;
 use sta_core::{ContentKey, Fixed, Vec3};
@@ -108,12 +119,13 @@ pub fn can_rotate(db: &ContentDb, builder: ContentKey, product: ContentKey) -> b
     })
 }
 
-/// Stock Armada II uses a fixed box. Rotation-enabled stations turn their
-/// asymmetric margins around the model origin along with the box.
+/// The Armada II family uses a fixed box; rotation-enabled stations turn
+/// their asymmetric side buffers around the model origin along with the box.
+/// The result is the footprint without `footprintBuffer`; see [`station_clearance`].
 pub fn oriented_station_bounds(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Option<Bounds> {
     let unit = db.unit(def)?;
     let rotates = db.rules().a2fo_station_rotation();
-    if (!rotates && db.profile() != sta_content::Profile::Sta2Classic)
+    if (!rotates && !db.profile().is_armada2())
         || crate::world::EntityKind::of_def(unit) != crate::world::EntityKind::Station
         || super::orbit::is_orbital(unit)
     {
@@ -123,14 +135,8 @@ pub fn oriented_station_bounds(db: &ContentDb, def: ContentKey, at: Vec3, headin
     let scaled = |p| sta_content::repair_geometry::scale_position(p, unit.scale);
     let min = scaled(bounds.min);
     let max = scaled(bounds.max);
-    let (turns, [west, south, east, north]) = if rotates {
-        let turns = (0..4).find(|&turns| cardinal_heading(turns) == heading)?;
-        (turns, unit.station_placement_margins())
-    } else {
-        (0, unit.stock_placement_margins())
-    };
-    let add = |a: Fixed, b: Fixed| Fixed::from_bits(a.to_bits().saturating_add(b.to_bits()));
-    let subtract = |a: Fixed, b: Fixed| Fixed::from_bits(a.to_bits().saturating_sub(b.to_bits()));
+    let turns = if rotates { (0..4).find(|&turns| cardinal_heading(turns) == heading)? } else { 0 };
+    let [west, south, east, north] = unit.station_placement_margins(db.profile());
     let neg = |a: Fixed| subtract(Fixed::ZERO, a);
     let (x0, z0, x1, z1) = (subtract(min.x, west), subtract(min.z, south), add(max.x, east), add(max.z, north));
     if x0 >= x1 || z0 >= z1 {
@@ -143,6 +149,34 @@ pub fn oriented_station_bounds(db: &ContentDb, def: ContentKey, at: Vec3, headin
         _ => (x0, z0, x1, z1),
     };
     Some(Bounds { min: (add(at.x, x0), add(at.z, z0)), max: (add(at.x, x1), add(at.z, z1)) })
+}
+
+fn add(a: Fixed, b: Fixed) -> Fixed {
+    Fixed::from_bits(a.to_bits().saturating_add(b.to_bits()))
+}
+
+fn subtract(a: Fixed, b: Fixed) -> Fixed {
+    Fixed::from_bits(a.to_bits().saturating_sub(b.to_bits()))
+}
+
+fn grow(b: Bounds, by: Fixed) -> Bounds {
+    Bounds { min: (subtract(b.min.0, by), subtract(b.min.1, by)), max: (add(b.max.0, by), add(b.max.1, by)) }
+}
+
+/// The `footprintBuffer` a site of `def` keeps: Armada II family stations
+/// other than orbital ones; 0 for everything else.
+pub fn footprint_buffer(db: &ContentDb, def: ContentKey) -> Fixed {
+    db.unit(def)
+        .filter(|unit| db.profile().is_armada2()
+            && crate::world::EntityKind::of_def(unit) == crate::world::EntityKind::Station
+            && !super::orbit::is_orbital(unit))
+        .map_or(Fixed::ZERO, |unit| unit.footprint_buffer().max(Fixed::ZERO))
+}
+
+/// The footprint grown by its `footprintBuffer` on every side: what the map
+/// edge and the station grid test.
+pub fn station_clearance(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Bounds {
+    grow(placement_bounds(db, def, at, heading), footprint_buffer(db, def))
 }
 
 pub fn placement_bounds(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Bounds {
@@ -165,6 +199,65 @@ pub fn oriented_obstacle_bounds(db: &ContentDb, def: ContentKey, at: Vec3, headi
         return None;
     }
     Some(placement_bounds(db, def, at, heading))
+}
+
+/// What an existing object (or a reserved site) holds against a new site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Obstacle {
+    /// Tested against the new footprint without its `footprintBuffer`.
+    /// `None`: the object layer skips it.
+    pub body: Option<Bounds>,
+    /// The station-grid cells it blocks, tested against the new footprint
+    /// grown by its `footprintBuffer`.
+    pub grid: Option<Bounds>,
+}
+
+impl From<Bounds> for Obstacle {
+    fn from(body: Bounds) -> Self {
+        Self { body: Some(body), grid: None }
+    }
+}
+
+/// `def` standing at `at` as an obstacle to a new site, or `None` when it
+/// holds no footprint at all.
+pub fn obstacle(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Option<Obstacle> {
+    let unit = db.unit(def)?;
+    let body = oriented_obstacle_bounds(db, def, at, heading)?;
+    let buffer = footprint_buffer(db, def);
+    // Only a station the planners register blocks the grid, and only with a positive buffer.
+    let grid = (buffer > Fixed::ZERO && unit.stats.add_to_planner != Some(false)).then(|| grow(body, buffer));
+    // At the default map depth the object layer passes over starbases (read from the executable, static).
+    let skipped = db.profile().is_armada2() && unit.is_starbase;
+    Some(Obstacle { body: (!skipped).then_some(body), grid })
+}
+
+/// A new site's footprints and the map-edge margin it keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Candidate {
+    /// The footprint the object layer tests.
+    pub body: Bounds,
+    /// The footprint grown by `footprintBuffer`, for the map edge and the grid.
+    pub clearance: Bounds,
+    /// `Some`: the Armada II family's edge rule, strictly inside the map shrunk
+    /// by this margin. `None`: STA64's rule, inside the map or on its edge.
+    pub edge_margin: Option<Fixed>,
+}
+
+impl Candidate {
+    /// A plain footprint under STA64's own edge rule.
+    pub fn plain(body: Bounds) -> Self {
+        Self { body, clearance: body, edge_margin: None }
+    }
+}
+
+/// The site `what` would take at `at`, facing `heading`.
+pub fn candidate(db: &ContentDb, what: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Candidate {
+    Candidate {
+        body: placement_bounds(db, what, at, heading),
+        clearance: station_clearance(db, what, at, heading),
+        edge_margin: db.profile().is_armada2()
+            .then(|| db.rules().cfg.map_edge_buffer.unwrap_or(Fixed::ZERO).max(Fixed::ZERO)),
+    }
 }
 
 pub fn region_bounds(region: &sta_content::Region) -> Option<Bounds> {
@@ -200,15 +293,30 @@ pub fn check_bounds(
     candidate: Bounds,
     others: impl IntoIterator<Item = Bounds>,
 ) -> Result<(), SiteError> {
-    if let Some((lo, hi)) = bounds
-        && (candidate.min.0 < lo.x
-            || candidate.max.0 > hi.x
-            || candidate.min.1 < lo.z
-            || candidate.max.1 > hi.z)
-    {
-        return Err(SiteError::OffMap);
+    check_candidate(bounds, Candidate::plain(candidate), others.into_iter().map(Obstacle::from))
+}
+
+/// The three placement layers: the map edge, the station grid and other objects.
+pub fn check_candidate(
+    bounds: Option<&(Vec3, Vec3)>,
+    candidate: Candidate,
+    others: impl IntoIterator<Item = Obstacle>,
+) -> Result<(), SiteError> {
+    if let Some((lo, hi)) = bounds {
+        let c = candidate.clearance;
+        let off = match candidate.edge_margin {
+            Some(m) => c.min.0 <= add(lo.x, m) || c.min.1 <= add(lo.z, m)
+                || c.max.0 >= subtract(hi.x, m) || c.max.1 >= subtract(hi.z, m),
+            None => c.min.0 < lo.x || c.max.0 > hi.x || c.min.1 < lo.z || c.max.1 > hi.z,
+        };
+        if off {
+            return Err(SiteError::OffMap);
+        }
     }
-    if others.into_iter().any(|other| candidate.overlaps(other)) {
+    if others.into_iter().any(|other| {
+        other.body.is_some_and(|b| candidate.body.overlaps(b))
+            || other.grid.is_some_and(|g| candidate.clearance.overlaps(g))
+    }) {
         return Err(SiteError::Blocked);
     }
     Ok(())
@@ -225,10 +333,10 @@ pub fn check_site(
     at: Vec3,
     others: impl IntoIterator<Item = (Vec3, Fixed)>,
 ) -> Result<(), SiteError> {
-    check_bounds(
+    check_candidate(
         bounds,
-        placement_bounds(db, what, at, FORWARD),
-        others.into_iter().map(|(p, r)| Bounds::centered(p, r, r)),
+        candidate(db, what, at, FORWARD),
+        others.into_iter().map(|(p, r)| Obstacle::from(Bounds::centered(p, r, r))),
     )
 }
 

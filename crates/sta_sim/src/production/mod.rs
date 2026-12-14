@@ -521,15 +521,19 @@ impl Production {
                             && Some(u.id) != parent_planet
                             && u.kind != EntityKind::Projectile
                     })
-                    .filter_map(|u| site::oriented_obstacle_bounds(db, u.def, u.pos, u.heading));
+                    .filter_map(|u| site::obstacle(db, u.def, u.pos, u.heading));
                 let reserved = self
                     .deploys
                     .iter()
                     .filter(|(id, _)| *id != builder)
-                    .map(|(_, d)| site::placement_bounds(db, d.def, d.at, site::cardinal_heading(d.turns)));
+                    .map(|(_, d)| {
+                        let heading = site::cardinal_heading(d.turns);
+                        site::obstacle(db, d.def, d.at, heading)
+                            .unwrap_or_else(|| site::placement_bounds(db, d.def, d.at, heading).into())
+                    });
                 let cocoons = self.stationary_evolvers(db, units).filter_map(|id| {
                     let job = self.queues.get(id)?.first()?;
-                    Some(site::unit_bounds(db, job.def, units.get(id)?.pos))
+                    Some(site::Obstacle::from(site::unit_bounds(db, job.def, units.get(id)?.pos)))
                 });
                 // An orbital station must overlap its attachment planet. It
                 // still cannot encroach on another object, region or site.
@@ -538,14 +542,14 @@ impl Production {
                 } else {
                     bounds
                 };
-                if site::check_bounds(
+                if site::check_candidate(
                     limits,
-                    site::placement_bounds(db, what, at, outward.unwrap_or_else(|| site::cardinal_heading(turns))),
+                    site::candidate(db, what, at, outward.unwrap_or_else(|| site::cardinal_heading(turns))),
                     obstacles
                         .chain(reserved)
                         .chain(cocoons)
-                        .chain(regions.iter().filter_map(site::region_bounds))
-                        .chain(retained.iter().copied()),
+                        .chain(regions.iter().filter_map(site::region_bounds).map(site::Obstacle::from))
+                        .chain(retained.iter().copied().map(site::Obstacle::from)),
                 )
                 .is_err()
                 {

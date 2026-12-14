@@ -10,6 +10,8 @@ use std::sync::Arc;
 mod view_tests;
 #[path = "free_unit_tests.rs"]
 mod free_unit_tests;
+#[path = "site_tests.rs"]
+mod site_tests;
 
 const P0: PlayerId = PlayerId(0);
 
@@ -229,16 +231,22 @@ fn stock_station_clearance_is_shared_by_placement_and_planning_only() {
     assert_ne!(db.hash(), load(0).hash());
     let yard = db.key("yard").unwrap();
     let at = v(100, 100);
+    // The footprint without `footprintBuffer`: the object test and the planner.
     let expected = site::Bounds {
-        min: (Fixed::from_int(75), Fixed::from_int(83)),
-        max: (Fixed::from_int(151), Fixed::from_int(179)),
+        min: (Fixed::from_int(78), Fixed::from_int(86)),
+        max: (Fixed::from_int(148), Fixed::from_int(176)),
     };
     for turns in 0..4 {
         assert_eq!(site::placement_bounds(&db, yard, at, site::cardinal_heading(turns)), expected);
     }
+    let clearance = site::Bounds {
+        min: (Fixed::from_int(75), Fixed::from_int(83)),
+        max: (Fixed::from_int(151), Fixed::from_int(179)),
+    };
+    assert_eq!(site::station_clearance(&db, yard, at, site::FORWARD), clearance);
     let check = |z| site::check_site(&db, None, yard, at, [(v(100, z), Fixed::ONE)]);
-    assert_eq!(check(179), Err(site::SiteError::Blocked));
-    assert_eq!(check(180), Ok(()));
+    assert_eq!(check(176), Err(site::SiteError::Blocked));
+    assert_eq!(check(177), Ok(()));
     let mut sim = game_with_content(db);
     let id = spawn(&mut sim, "yard", at);
     let hull = sim.obstacles().into_iter().find(|o| o.source == Some(id)).unwrap();

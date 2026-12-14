@@ -7,6 +7,6 @@ purpose = "Per-direction adjustment of the footprint buffer on the east side"
 
 [support]
 status = "yes"
-note = "Stock Armada II adds the east margin to the fixed station box. Roots and A2FOExtensions rotate authored margins with the station."
+note = "Armada II family: widens the station box on its model-local east side for every placement layer and route planning. Stock Armada II and Fleet Operations keep the box fixed; Roots and A2FOExtensions rotate it with the station. Roots also reads the slot on ships to pick an AI dogfight pattern (not implemented, see #916)."
 ignored = ["A1"]
-verified = { A1 = "exe", A2 = "exe", Roots = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

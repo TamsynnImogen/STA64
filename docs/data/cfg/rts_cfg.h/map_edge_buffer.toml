@@ -1,0 +1,5 @@
+file = "RTS_CFG.h"
+entry = "MAP_EDGE_BUFFER"
+status = "yes"
+note = "Armada II family: a build site's footprint, widened by footPrintBuffer, must lie strictly inside the map shrunk by this margin. Unset: no margin. Not applied under Armada I, whose placement rule is not measured."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

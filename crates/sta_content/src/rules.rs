@@ -812,6 +812,10 @@ pub struct CfgRules {
     /// `cfgBIOMATTER_RECYCLE_FRACTION` (float; A2 0, Roots 0.5): the share of the biomatter cost
     /// a recycle returns (SIM-45, read from the executable, static).
     pub biomatter_recycle_fraction: Option<Fixed>,
+    /// `MAP_EDGE_BUFFER` (float): the Armada II family's build sites keep their
+    /// footprint clearance strictly this far inside the map (read from the
+    /// executable, static). Unset leaves no margin.
+    pub map_edge_buffer: Option<Fixed>,
 }
 
 impl CfgRules {
@@ -827,7 +831,7 @@ impl CfgRules {
     }
 
     /// The keys, in the order of [`texts`](CfgRules::texts).
-    pub const KEYS: [&'static str; 10] = [
+    pub const KEYS: [&'static str; 11] = [
         "BASE_CREW_PER_SEC",
         "HARD_AI_COST_HANDICAP",
         "HARD_AI_SPEED_HANDICAP",
@@ -838,11 +842,12 @@ impl CfgRules {
         "cfgFACING_CONSTANT",
         "DECONSTRUCT_PERCENT_TIME",
         "cfgBIOMATTER_RECYCLE_FRACTION",
+        "MAP_EDGE_BUFFER",
     ];
 
     /// Each value as the digest renders it (`unset` when absent), in
     /// [`KEYS`](CfgRules::KEYS) order.
-    fn texts(&self) -> [String; 10] {
+    fn texts(&self) -> [String; 11] {
         let real = |v: Option<Fixed>| v.map_or_else(|| "unset".to_owned(), crate::digest::fixed_text);
         let int = |v: Option<i64>| v.map_or_else(|| "unset".to_owned(), |v| v.to_string());
         [
@@ -856,6 +861,7 @@ impl CfgRules {
             int(self.facing_constant),
             real(self.deconstruct_percent_time),
             real(self.biomatter_recycle_fraction),
+            real(self.map_edge_buffer),
         ]
     }
 
@@ -878,6 +884,7 @@ impl CfgRules {
         let facing_weight = real("cfgFACING_WEIGHT");
         let deconstruct_percent_time = real("DECONSTRUCT_PERCENT_TIME");
         let biomatter_recycle_fraction = real("cfgBIOMATTER_RECYCLE_FRACTION");
+        let map_edge_buffer = real("MAP_EDGE_BUFFER");
         let mut int = |key: &str| {
             cfg.raw(key)?;
             let v = cfg.i64(key).map(|v| v.clamp(-1_000_000_000, 1_000_000_000));
@@ -897,6 +904,7 @@ impl CfgRules {
             facing_constant: int("cfgFACING_CONSTANT"),
             deconstruct_percent_time,
             biomatter_recycle_fraction,
+            map_edge_buffer,
         }
     }
 }
@@ -1856,7 +1864,7 @@ impl Rules {
                 out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), crate::digest::fixed_text(value)));
             }
         }
-        // The facing keys (SIM-39) and the recycle keys (SIM-45) only when set, so content
+        // The facing keys (SIM-39), the recycle keys (SIM-45) and the map edge buffer only when set, so content
         // without them keeps its hash.
         for (i, (key, value)) in CfgRules::KEYS.iter().zip(self.cfg.texts()).enumerate() {
             if i >= 6 && value == "unset" {
@@ -2554,6 +2562,7 @@ mod cfg_tests {
         rules.cfg.facing_constant = Some(3);
         rules.cfg.deconstruct_percent_time = Some(Fixed::ONE);
         rules.cfg.biomatter_recycle_fraction = Some(Fixed::ONE);
+        rules.cfg.map_edge_buffer = Some(Fixed::from_int(100));
         rules.fields.planet_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.fields.black_hole_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.custom_fire_arcs = Some(false);
