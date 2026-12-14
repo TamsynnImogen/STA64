@@ -7,3 +7,6 @@ purpose = "Special weapon may be assimilated by assimilation ordnance; names the
 
 [support]
 status = "yes"
+note = "Assimilation weapon of the Armada II family: the key names the weapon entry the assimilation ordnance may take. The Armada I executable has no such key. The Armada II routine is unchanged in the Fleet Operations engines. The consumer was not re-traced."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

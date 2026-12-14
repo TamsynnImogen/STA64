@@ -7,3 +7,5 @@ purpose = "Sensor line-of-sight radius while sensors work; also drives target fa
 
 [support]
 status = "yes"
+note = "Craft sensor range (also the probe ordnance's scan range in the engine; the probe class is not modelled). Absent is a positive root default in the engine, zero in STA64 (dormant)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

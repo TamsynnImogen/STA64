@@ -6,4 +6,7 @@ kind = "string;array"
 purpose = "Unit classes needed for multi-unit weapons, listed in index order"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Multi-unit weapon requirement rows (up to ten, read in index order). STA64 reads the first two rows, for the two stock specials that use them; rows beyond are ignored. The consumer of the rows was not traced. Armada I has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

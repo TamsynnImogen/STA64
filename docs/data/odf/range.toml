@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Maximum firing range in map units; needed for self-targeting weapons"
 
 [support]
-status = "yes"
+status = "partial"
+note = "The Armada II family tests the 3D distance between centres against the range plus both bounding radii; Armada I tests squared centre distance against the squared range, without radii. STA64 compares the flat (horizontal) centre distance with the range alone, so shots reach less far than in the original. Absent range is a positive root default in the engine, zero in STA64 (dormant)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

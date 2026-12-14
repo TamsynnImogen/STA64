@@ -7,3 +7,6 @@ purpose = "Upper limit of crew killed on a planet hit, scaled by a random 0-1 fa
 
 [support]
 status = "yes"
+note = "Accelerator cannon upper bound for crew killed per hit. The engine's absent default is positive; STA64 reads absent as zero (dormant: stock data sets it). Armada I has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

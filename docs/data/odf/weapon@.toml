@@ -6,4 +6,6 @@ kind = "string;array"
 purpose = "Weapon ODF carried, numbered from 1 with no gaps, paired with a hardpoint"
 
 [support]
-status = "yes"
+status = "partial"
+note = "The original reads slots from 1 and stops at the first missing index; 0 and anything past a gap is never armed. STA64 arms every index, so units with a gap carry extra weapons (seen in Fleet Operations 4.0, 3.x and Roots data)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

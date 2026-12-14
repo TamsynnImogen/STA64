@@ -7,4 +7,5 @@ purpose = "Reload time between shots"
 
 [support]
 status = "yes"
-note = "On the Fleet Operations cloak it is also the wait before the cloak may engage again after a decloak (requests in that time are dropped), scaled by the crew reload factor as a shot's reload is."
+note = "Reload time. A shot adds the delay (scaled by the crew factor) to the timer; the first timer starts at a random fraction of it. Timing was measured on the bench. Fleet Operations 4.0 and Roots replace the base delay with their own model. Absent is a positive root default in the engine, zero in STA64 (dormant). On the Fleet Operations cloak it is also the wait before the cloak may engage again after a decloak (requests in that time are dropped), scaled by the crew reload factor as a shot's reload is."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

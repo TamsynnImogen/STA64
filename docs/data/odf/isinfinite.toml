@@ -7,3 +7,6 @@ purpose = "Resource never depletes; changes the resource bar tooltip"
 
 [support]
 status = "yes"
+note = "Resource node flag: never depletes (also set by the game's infinite-resources option). Armada I has no node files and no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
