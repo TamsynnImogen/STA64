@@ -336,3 +336,113 @@ fn every_installed_mod_fits_the_wire_and_digests_alike_twice() {
         assert_eq!(handshake(&db, &again), None);
     }
 }
+
+/// Replace just the signed managed archive between mounts, as the updater does after exit.
+#[test]
+fn managed_archive_rules_change_blocks_old_saves_and_peers_until_rollback() {
+    use sta_core::{PlayerId, TeamId};
+    use sta_sim::{
+        Sim,
+        replay::Replay,
+        save::{self, MapId, MapSource, SaveError, SaveInfo},
+        setup::{Control, GameOptions, GameSetup, PlayerSetup},
+    };
+    use sta_vfs::{
+        sta_sign::{KeyPair, sign_bytes},
+        sta_write::{Compression, Content, pack},
+    };
+    use std::sync::Arc;
+
+    let layer = Layer::new("managed_archive", &[]);
+    let root = layer.0.join("managed");
+    let folder = root.join("Data/Mods/Demo");
+    std::fs::create_dir_all(&folder).unwrap();
+    let key = KeyPair::from_seed([23; 32]);
+    let archive = |version: &str, ship: &str| {
+        let manifest = format!(
+            "[mod]\nid='demo'\nname='Demo'\nversion='{version}'\n[update]\nenabled=true\nprovider='https'\nmanifest_url='https://example.invalid/releases'"
+        );
+        let bytes = pack(
+            vec![
+                ("manifest.toml".into(), Content::Data(manifest.into_bytes())),
+                (
+                    "info.ini".into(),
+                    Content::Data(b"[Mod]\nName=Demo\nStandalone=1".to_vec()),
+                ),
+                (
+                    "odf/ship.odf".into(),
+                    Content::Data(ship.as_bytes().to_vec()),
+                ),
+            ],
+            Compression::None,
+        )
+        .unwrap();
+        sign_bytes(bytes, &key, "demo").unwrap()
+    };
+    let mount = |bytes: &[u8]| {
+        std::fs::write(folder.join("demo.sta"), bytes).unwrap();
+        let vfs = Vfs::mount_install(&root, Some("Demo")).unwrap();
+        let (index, _) = OdfIndex::build(&vfs);
+        let db = ContentDb::load_as(&vfs, Profile::Native, &index).unwrap().0;
+        assert!(db.key("ship").is_some());
+        Arc::new(db)
+    };
+    let original = archive("1.0.0", SHIP);
+    let host = mount(&original);
+    let map = Arc::new(sta_content::MapDef::empty());
+    let setup = GameSetup {
+        seed: 31,
+        map: map.clone(),
+        content: host.clone(),
+        players: vec![PlayerSetup {
+            id: PlayerId(0),
+            team: TeamId(0),
+            race: "demo".into(),
+            control: Control::Human,
+        }],
+        options: GameOptions::default(),
+    };
+    let sim = Sim::from_setup(&setup);
+    let mut journal = Replay::new(&setup);
+    journal.digests.push((0, sim.digest()));
+    let info = SaveInfo {
+        map: Some(MapId {
+            path: "fixture.bzn".into(),
+            hash: 19,
+        }),
+        local_seat: Some(PlayerId(0)),
+        mod_key: "Demo".into(),
+        ..Default::default()
+    };
+    let bytes = save::save(
+        &sim,
+        &journal,
+        &info,
+        &[],
+        &Default::default(),
+        &Default::default(),
+    )
+    .unwrap();
+    let restore = |db| {
+        save::load(
+            &bytes,
+            db,
+            Some(MapSource {
+                map: map.clone(),
+                hash: 19,
+            }),
+        )
+    };
+    let updated = mount(&archive("1.1.0", &SHIP.replace("500", "611")));
+    assert!(matches!(
+        handshake(&host, &updated),
+        Some(Refusal::RulesDiffer(_))
+    ));
+    assert!(matches!(
+        restore(updated),
+        Err(SaveError::ContentMismatch { .. })
+    ));
+    let restored = mount(&original);
+    assert_eq!(handshake(&host, &restored), None);
+    assert_eq!(restore(restored).unwrap().sim.digest(), sim.digest());
+}
