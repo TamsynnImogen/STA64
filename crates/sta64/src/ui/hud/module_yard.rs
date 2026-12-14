@@ -46,7 +46,7 @@ pub(super) fn buttons(feed: &HudFeed, page: ModulePage, capacity: usize) -> Vec<
     let missing = |slot: &sta_content::modules::ModuleSlot| slot.missing_technology(db, &holdings);
     let cells = (0..capacity).filter(|&cell| ![CANCEL_CELL, BACK_CELL, PREV, NEXT, BUILD].contains(&cell));
     for (cell, (index, slot)) in cells.zip(modules.slots().iter().enumerate().filter(|(_, slot)| slot.group == page.group)) {
-        out.push(module_button(cell, page, modules, index, slot, missing));
+        out.push(module_button(cell, page, modules, index, slot, missing, &feed.texts));
     }
     for (cell, label, neighbor) in [(PREV, "Previous slot", pos.checked_sub(1)), (NEXT, "Next slot", (pos + 1 < groups.len()).then_some(pos + 1))] {
         if let Some(other) = neighbor {
@@ -68,12 +68,13 @@ pub(super) fn buttons(feed: &HudFeed, page: ModulePage, capacity: usize) -> Vec<
 fn module_button(
     cell: usize, page: ModulePage, modules: &BuildModules, index: usize,
     slot: &sta_content::modules::ModuleSlot, missing: impl Fn(&sta_content::modules::ModuleSlot) -> Option<String>,
+    texts: &sta_content::strings::StringTable,
 ) -> Button {
     let next = modules.select(page.selected, index, |slot| missing(slot).is_none());
     let selected = page.selected & (1 << index) != 0;
     let kind = char::from(slot.kind.to_ascii_uppercase());
     let label = if selected { format!("{kind} selected") } else { format!("Module {kind}") };
-    let base = slot.tooltip.as_deref().unwrap_or(&label);
+    let base = slot.tooltip.as_deref().map_or(label.as_str(), |key| texts.get_or_key(key));
     let tooltip = missing(slot).map_or_else(|| base.to_owned(), |why| format!("{base}\nRequires: {why}"));
     let mut item = button(cell, &label, Act::ConfigureModules(ModulePage {
         group: slot.group, selected: next.unwrap_or(page.selected), ..page
@@ -90,7 +91,7 @@ pub(in crate::ui::hud) fn authored_buttons(feed: &HudFeed, page: ModulePage) -> 
     let holdings = tech_state(feed, db, &definition.race, feed.player);
     let missing = |slot: &sta_content::modules::ModuleSlot| slot.missing_technology(db, &holdings);
     modules.slots().iter().enumerate().map(|(index, slot)| {
-        Some((slot.rect?, module_button(index, page, modules, index, slot, missing)))
+        Some((slot.rect?, module_button(index, page, modules, index, slot, missing, &feed.texts)))
     }).collect()
 }
 
@@ -108,7 +109,7 @@ mod tests {
             ("yard", "classLabel = \"buildyard\"\nmaxHealth = 100\nbuilder_ship = 1\nmoduleConf = \"choices\"\nbuildItem0 = \"scout\""),
             ("scout", "classLabel = \"craft\"\nmaxHealth = 100"),
             ("relay", "classLabel = \"research\"\nmaxHealth = 100\nunitName = \"Relay Station\""),
-            ("choices", "numberOfModules = 2\nModule0Type = \"a\"\nModule0Group = 0\nModule0TechnologyEntry = \"first_slot\"\nModule1Type = \"b\"\nModule1Group = 1\naTypeAllowed = 1\nbTypeAllowed = 1\nbuildItem0code = \"ba\""),
+            ("choices", "numberOfModules = 2\nModule0Type = \"a\"\nModule0Group = 0\nModule0ButtonTooltip = \"TRIAL_KEY\"\nModule0ButtonRect = \"10 20 30 40\"\nModule1ButtonTooltip = \"Untranslated text\"\nModule1ButtonRect = \"55 20 30 40\"\nModule0TechnologyEntry = \"first_slot\"\nModule1Type = \"b\"\nModule1Group = 1\naTypeAllowed = 1\nbTypeAllowed = 1\nbuildItem0code = \"ba\""),
         ];
         let stems: Vec<_> = fixtures.iter().map(|(name, _)| (*name).to_string()).collect();
         let (db, _) = sta_content::odf::load_with(Profile::FleetOps4, &Overrides::default(), &stems, &mut |name, _| {
@@ -126,16 +127,20 @@ mod tests {
             players: vec![PlayerSetup { id: player, team: TeamId(0), race: "fixture".into(), control: Control::Human }], options: GameOptions::default() });
         let yard = sim.spawn_def(db.key("yard").unwrap(), player, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
         let mut feed = HudFeed { player, selected: vec![yard], view: sim.view(), content: Some(Arc::clone(&db)), ..Default::default() };
+        feed.texts = Arc::new(sta_content::strings::StringTable::parse(r#"{ "TRIAL_KEY", "Extra storage" }"#));
         let Page::Modules(first) = open_build_page(&feed) else { panic!("module picker did not open") };
         let cells = buttons(&feed, first, 15);
         assert_eq!(cells[0].look, Look::Locked);
-        assert!(cells[0].tip.contains("Requires: Relay Station"));
+        assert_eq!(cells[0].tip, "Extra storage\nRequires: Relay Station");
+        let authored = authored_buttons(&feed, first).unwrap();
+        assert_eq!(authored[0].1.tip, cells[0].tip);
+        assert_eq!(authored[1].1.tip, "Untranslated text");
         assert!(!cells.iter().any(|button| matches!(button.act, Act::Build { .. })));
         sim.spawn_def(db.key("relay").unwrap(), player, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
         feed.view = sim.view();
         let cells = buttons(&feed, first, 15);
         assert_eq!(cells[0].look, Look::Ready);
-        assert!(!cells[0].tip.contains("Requires:"));
+        assert_eq!(cells[0].tip, "Extra storage");
         let Act::ConfigureModules(selected) = cells[0].act else { panic!("missing first slot") };
         let cells = buttons(&feed, selected, 15);
         let Act::ConfigureModules(second) = cells.iter().find(|button| button.label == "NEXT SLOT").unwrap().act else {
