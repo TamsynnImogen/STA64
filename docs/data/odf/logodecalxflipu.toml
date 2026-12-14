@@ -4,3 +4,7 @@ key = "logoDecalXFlipU"
 engine = "EXT"
 kind = "bool"
 purpose = "Mirrors sampled logo texture horizontally"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

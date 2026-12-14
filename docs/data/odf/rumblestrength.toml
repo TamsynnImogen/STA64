@@ -4,3 +4,8 @@ key = "rumbleStrength"
 engine = "FO"
 kind = "int"
 purpose = "Intensity of the screen shake"
+
+[support]
+status = "no"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

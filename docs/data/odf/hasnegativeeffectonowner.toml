@@ -4,3 +4,8 @@ key = "hasNegativeEffectOnOwner"
 engine = "FO"
 kind = "bool"
 purpose = "Cosmetic: show the extra-weapon buff icon in red instead of green"
+
+[support]
+status = "no"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

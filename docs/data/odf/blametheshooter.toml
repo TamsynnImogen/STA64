@@ -4,3 +4,8 @@ key = "blameTheShooter"
 engine = "A2"
 kind = "bool"
 purpose = "If set, the killer of the exploding unit is credited for resulting kills"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

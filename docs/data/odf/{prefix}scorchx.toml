@@ -4,3 +4,7 @@ key = "<prefix>ScorchX"
 engine = "EXT"
 kind = "string;array"
 purpose = "Decal texture; prefixes sensors engines weapons lifeSupport shieldGenerator hull (X 1..64)"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

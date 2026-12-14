@@ -4,3 +4,8 @@ key = "beneficialBuild"
 engine = "FO"
 kind = "bool;pair-array"
 purpose = "Objects near which the build placement indicator turns blue (visual only)"
+
+[support]
+status = "no"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

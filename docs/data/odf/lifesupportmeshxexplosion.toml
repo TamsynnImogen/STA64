@@ -4,3 +4,7 @@ key = "lifeSupportMeshXexplosion"
 engine = "EXT"
 kind = "string"
 purpose = "Optional explosion ODF built at the paired life-support mesh node when it is lost"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

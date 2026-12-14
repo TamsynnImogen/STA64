@@ -4,3 +4,7 @@ key = "activeX"
 engine = "EXT"
 kind = "string"
 purpose = "Slot selecting an optional A2FO module by name; index just needs to be free"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

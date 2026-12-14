@@ -7,3 +7,5 @@ purpose = "Resources are deducted when a build is ordered or queued, refunded if
 
 [support]
 status = "yes"
+ignored = ["A1", "A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

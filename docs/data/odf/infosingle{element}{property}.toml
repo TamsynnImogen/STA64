@@ -4,3 +4,7 @@ key = "infoSingle<Element><Property>"
 engine = "EXT"
 kind = "table"
 purpose = "Family of independent per-element selected-panel controls for medium panel"
+
+[support]
+status = "partial"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

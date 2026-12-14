@@ -4,3 +4,8 @@ key = "originalClass"
 engine = "FO"
 kind = "string"
 purpose = "Name used to group ships for double-click selection"
+
+[support]
+status = "no"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

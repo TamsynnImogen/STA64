@@ -4,3 +4,8 @@ key = "defaultMovementAutonomy"
 engine = "FO4"
 kind = "enum"
 purpose = "Per-craft default movement autonomy (0-2), -1 inherits"
+
+[support]
+status = "no"
+ignored = ["A1", "A2", "FO3"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe" }

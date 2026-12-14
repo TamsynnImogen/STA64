@@ -4,3 +4,7 @@ key = "Icon"
 engine = "FO"
 kind = "string"
 purpose = "Icon file used for window, shortcut and mod settings"
+
+[support]
+status = "parsed"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

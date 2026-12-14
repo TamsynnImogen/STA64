@@ -1,0 +1,7 @@
+key = "buildName"
+
+[support]
+status = "no"
+note = "Armada I: display name of a numbered build list in a function-key overlay (read by Armada I only, for an overlay STA64 does not have)."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

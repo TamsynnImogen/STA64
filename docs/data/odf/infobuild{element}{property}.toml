@@ -4,3 +4,7 @@ key = "infoBuild<Element><Property>"
 engine = "EXT"
 kind = "table"
 purpose = "Family of tall build-panel controls inheriting medium values"
+
+[support]
+status = "partial"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

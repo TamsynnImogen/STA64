@@ -3,5 +3,5 @@ key = "attack_path#"
 [support]
 status = "yes"
 note = "Armada I reads numbered attack-path entries from the first until one is missing. The Armada II engine has no string for the key. STA64 attaches the paths under Sta1Classic only. The Fleet Operations engines are not checked."
-ignored = ["A2"]
-verified = { A1 = "exe", A2 = "exe" }
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

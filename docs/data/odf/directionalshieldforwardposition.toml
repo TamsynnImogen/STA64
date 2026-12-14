@@ -4,3 +4,8 @@ key = "directionalShieldForwardPosition"
 engine = "EXT"
 kind = "int"
 purpose = "Screen position (0 top,1 right,2 bottom,3 left) of the forward facing arc"
+
+[support]
+status = "no"
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

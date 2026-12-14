@@ -4,3 +4,8 @@ key = "shotDelayN"
 engine = "EXT"
 kind = "float;array"
 purpose = "Per-success firing delay cycle, N 0..63"
+
+[support]
+status = "partial"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", Roots = "exe" }

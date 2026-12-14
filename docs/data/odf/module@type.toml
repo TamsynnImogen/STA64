@@ -8,3 +8,4 @@ purpose = "Module type letter; only the first character is used"
 [support]
 status = "yes"
 ignored = ["A1", "A2"]
+verified = { FO3 = "exe", FO4 = "exe", Roots = "exe" }

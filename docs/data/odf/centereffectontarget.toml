@@ -4,3 +4,8 @@ key = "centerEffectOnTarget"
 engine = "A2"
 kind = "bool"
 purpose = "If true a targeted detonation happens at the target centre instead of the owner"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

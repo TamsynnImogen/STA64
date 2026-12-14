@@ -4,3 +4,8 @@ key = "weaponXIconPos"
 engine = "FO"
 kind = "vector"
 purpose = "Duplicate of weapon#IconPos: the hooks read weapon<N>IconPos; no stock engine reads it"
+
+[support]
+status = "yes"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

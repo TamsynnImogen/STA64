@@ -4,3 +4,8 @@ key = "animateBees"
 engine = "A2"
 kind = "bool"
 purpose = "Plays bee animations if present"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

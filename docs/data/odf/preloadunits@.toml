@@ -4,3 +4,8 @@ key = "preloadUnits#"
 engine = "A2"
 kind = "string;array"
 purpose = "Objects whose build lists are preloaded into memory to avoid a stall when first placed"
+
+[support]
+status = "no"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

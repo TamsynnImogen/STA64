@@ -4,3 +4,8 @@ key = "wave_name"
 engine = "A2"
 kind = "string;explosion-odf"
 purpose = "Explosion ODF used when the shot hits; invalid value crashes the game"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

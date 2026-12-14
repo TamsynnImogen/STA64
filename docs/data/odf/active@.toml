@@ -4,3 +4,7 @@ key = "active#"
 engine = "EXT"
 kind = "string"
 purpose = "Selects an optional extension module by name for the mod"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

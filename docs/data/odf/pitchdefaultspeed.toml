@@ -4,3 +4,8 @@ key = "pitchDefaultSpeed"
 engine = "A2"
 kind = "float"
 purpose = "Smooth physics: speed of returning to resting pitch"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

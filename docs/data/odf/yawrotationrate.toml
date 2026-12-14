@@ -1,0 +1,7 @@
+key = "yawRotationRate"
+
+[support]
+status = "no"
+note = "Armada I: turn-rate cap while a craft follows a docking path (read by Armada I only; STA64 does not apply it yet)."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

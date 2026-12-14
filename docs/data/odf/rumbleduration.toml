@@ -4,3 +4,8 @@ key = "rumbleDuration"
 engine = "FO"
 kind = "float"
 purpose = "Seconds the screen-shake lasts"
+
+[support]
+status = "no"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

@@ -1,0 +1,7 @@
+key = "maxVerticalSpeed"
+
+[support]
+status = "no"
+note = "Armada I: vertical speed limit of the hovercraft model (Armada I loads it; whether its consumer runs in play is not traced)."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

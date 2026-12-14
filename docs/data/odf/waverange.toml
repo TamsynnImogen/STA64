@@ -4,3 +4,8 @@ key = "waveRange"
 engine = "A2"
 kind = "float"
 purpose = "Radius of the wave; falls back to the weapon's range when unset"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

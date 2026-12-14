@@ -4,3 +4,8 @@ key = "pitchDefault"
 engine = "A2"
 kind = "float"
 purpose = "Smooth physics: resting pitch in degrees when idle"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

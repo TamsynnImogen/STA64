@@ -4,3 +4,7 @@ key = "<prefix>Tooltip"
 engine = "EXT"
 kind = "string"
 purpose = "Per-resource short tooltip (key or literal), ten resource prefixes"
+
+[support]
+status = "partial"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

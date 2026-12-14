@@ -4,3 +4,7 @@ key = "replacementXXclass0"
 engine = "FO"
 kind = "string"
 purpose = "Class that replaces the unit for replacement number XX"
+
+[support]
+status = "yes"
+verified = { FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -3,3 +3,5 @@ key = "decommissionvalue"
 [support]
 status = "parsed"
 note = "Read into the unit's stats; no system uses it yet."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

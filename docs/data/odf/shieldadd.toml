@@ -4,3 +4,8 @@ key = "ShieldAdd"
 engine = "FO"
 kind = "string"
 purpose = "Shield effect model for energy-converter ordnance hits"
+
+[support]
+status = "no"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

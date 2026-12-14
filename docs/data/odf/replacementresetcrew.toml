@@ -9,4 +9,4 @@ purpose = "Replacement starts with default crew rather than the original's crew 
 status = "yes"
 note = "Read by the replace weapon loader in all three Fleet Operations hooks; no reader in Armada I or stock Armada II (string check). STA64's loader matches the reader (name, type, default); the consumer rule in the original was not traced, so no Fleet Operations grade is given."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

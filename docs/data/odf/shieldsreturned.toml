@@ -7,5 +7,5 @@ purpose = "Fraction of shields restored; no change if already above it"
 
 [support]
 status = "partial"
-note = "Engineering-team special: fraction of shields restored. Absent has a non-zero engine default; STA64 counts zero. The Armada II rule itself was not traced; only the key read is established."
+note = "Repair-team special: fraction of shields restored; every game uses a nonzero engine default when the key is absent, STA64 counts zero then (gap). The Armada II rule beyond the key read is not traced."
 verified = { A1 = "exe" }

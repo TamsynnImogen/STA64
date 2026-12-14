@@ -8,3 +8,5 @@ purpose = "AI may build it with construction rig workers"
 [support]
 status = "parsed"
 note = "Read into the unit's stats; no system uses it yet."
+ignored = ["A1"]
+verified = { A1 = "exe" }

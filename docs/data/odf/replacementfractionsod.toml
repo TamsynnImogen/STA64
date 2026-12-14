@@ -4,3 +4,8 @@ key = "replacementFractionSOD"
 engine = "FO"
 kind = "string"
 purpose = "Model that is created and fragmented when the weapon activates"
+
+[support]
+status = "no"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

@@ -4,3 +4,8 @@ key = "blameTheExploder"
 engine = "A2"
 kind = "bool"
 purpose = "If set, the exploding object is credited for kills caused in the admiral's log"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

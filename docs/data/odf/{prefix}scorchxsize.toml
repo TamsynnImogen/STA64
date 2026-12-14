@@ -4,3 +4,7 @@ key = "<prefix>ScorchXSize"
 engine = "EXT"
 kind = "vector"
 purpose = "Plane width and height of damage decal"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

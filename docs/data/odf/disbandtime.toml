@@ -4,3 +4,8 @@ key = "disbandTime"
 engine = "A2"
 kind = "float"
 purpose = "Seconds allowed to gather before fusion is cancelled"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

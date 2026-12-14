@@ -4,3 +4,7 @@ key = "infoSingle<Element>Color"
 engine = "EXT"
 kind = "rgb"
 purpose = "Tint of the element in the medium panel"
+
+[support]
+status = "partial"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

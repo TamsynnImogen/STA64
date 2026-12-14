@@ -4,3 +4,7 @@ key = "rejectX"
 engine = "EXT"
 kind = "string;array"
 purpose = "Names a module declared incompatible with this mod chain; inherited"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

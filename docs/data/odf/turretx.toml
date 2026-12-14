@@ -4,3 +4,7 @@ key = "turretX"
 engine = "EXT"
 kind = "string;array"
 purpose = "Child turret ODF basename for slot X (0..64)"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

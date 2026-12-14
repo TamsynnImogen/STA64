@@ -4,3 +4,7 @@ key = "engineMeshX"
 engine = "EXT"
 kind = "string"
 purpose = "Numbered SOD node (1-64) hidden when the engines subsystem is destroyed"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

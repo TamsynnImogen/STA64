@@ -4,3 +4,7 @@ key = "moduleXPseudoTechnology"
 engine = "EXT"
 kind = "string"
 purpose = "Compatibility alias of moduleXTechnologyEntry"
+
+[support]
+status = "yes"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

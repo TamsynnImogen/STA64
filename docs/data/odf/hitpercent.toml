@@ -8,3 +8,5 @@ purpose = "Undocumented percentage value of the planet shield"
 [support]
 status = "no"
 note = "planet_shield (Armada II family): the planet's shield generator hit percent once the shield is built. Not applied yet."
+ignored = ["A1"]
+verified = { A1 = "exe" }

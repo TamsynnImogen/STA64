@@ -4,3 +4,8 @@ key = "drag"
 engine = "A2"
 kind = "float"
 purpose = "Repulsion force from the target; negative attracts; affects chase speed"
+
+[support]
+status = "no"
+ignored = ["A1"]
+verified = { A1 = "exe" }

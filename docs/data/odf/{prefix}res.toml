@@ -4,3 +4,7 @@ key = "<prefix>Res"
 engine = "EXT"
 kind = "string"
 purpose = "Per-resource verbose cost name (key or literal); prefixes crew officer dilithium latinum metal biomatter"
+
+[support]
+status = "partial"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

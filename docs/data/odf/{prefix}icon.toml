@@ -4,3 +4,7 @@ key = "<prefix>Icon"
 engine = "EXT"
 kind = "string"
 purpose = "Per-resource compact glyph, a single raw font byte value"
+
+[support]
+status = "partial"
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

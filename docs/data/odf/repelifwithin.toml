@@ -1,0 +1,5 @@
+key = "repelIfWithin"
+
+[support]
+status = "no"
+note = "Asteroid field: spacing, as a fraction of the field radius, at which rocks push each other apart (visual) (read by every game; STA64 does not apply it yet)."

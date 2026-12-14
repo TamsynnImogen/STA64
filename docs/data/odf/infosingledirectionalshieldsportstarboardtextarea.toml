@@ -4,3 +4,8 @@ key = "infoSingleDirectionalShieldsPortStarboardTextArea"
 engine = "EXT"
 kind = "list"
 purpose = "Rect x y w h for the port/starboard numeric fallback row"
+
+[support]
+status = "no"
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
