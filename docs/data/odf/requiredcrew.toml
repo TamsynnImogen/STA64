@@ -7,6 +7,6 @@ purpose = "Replace weapon: Fleet Operations 3.x requires that much crew in the p
 
 [support]
 status = "partial"
-note = "Fleet Operations 3.x: checked, not spent. Fleet Operations 4.0 reads it and never uses it. Roots uses it as a different flag (the replacement waits while a production queue is busy): not implemented."
+note = "Fleet Operations 3.x: checked, not spent. Fleet Operations 4.0 reads it and never uses it. Roots uses it as a different flag tied to the owner's production queue (only partly traced): not implemented."
 ignored = ["A1", "A2", "FO4"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

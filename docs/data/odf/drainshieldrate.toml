@@ -7,6 +7,6 @@ purpose = "Shield points drained in total over the drain time (the engine spread
 
 [support]
 status = "partial"
-note = "Each hit runs its own drain, so overlapping drains add up. A negative value is not applied: what the engine does with it is not traced."
+note = "Each hit runs its own drain, so overlapping drains add up. A negative value is not applied yet: the engine adds shields with it while they are above zero (read from the executable, static; the cap is not traced)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
