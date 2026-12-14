@@ -42,6 +42,7 @@ copy_tester_docs() {
     for guide in README armada-i armada-ii fleet-operations native performance roots ui; do
         cp "$root/docs/alpha-testing/$guide.md" "$1/docs/alpha-testing/"
     done
+    cp "$root/docs/MAINTENANCE.md" "$1/docs/"
     cp "$root/docs/FO_PROFILE_DETECTION.md" "$1/docs/"
     cp "$root/README.md" "$1/"
 }
@@ -60,6 +61,8 @@ record_revision() {
 case "$os" in
 linux)
     d="$stage/$name"; mkdir -p "$d"
+    cp "$(dirname "$bin")/sta64-maintenance" "$d/sta64-maintenance"
+    chmod +x "$d/sta64-maintenance"
     cp "$bin" "$d/sta64"; chmod +x "$d/sta64"; strip "$d/sta64" 2>/dev/null || true
     cp "$root/packaging/linux/sta64.desktop" "$d/"
     cp "$root/assets/icons/STA64.png" "$d/sta64.png"
@@ -70,6 +73,7 @@ linux)
     write_archive "$d" "$out/$name.tar.gz" ;;
 windows)
     d="$stage/$name"; mkdir -p "$d"
+    cp "$(dirname "$bin")/sta64-maintenance.exe" "$d/sta64-maintenance.exe"
     cp "$bin" "$d/sta64.exe"
     copy_tester_docs "$d"
     copy_mcp "$d"

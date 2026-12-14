@@ -1,0 +1,142 @@
+# Desktop maintenance (TOOL-28, alpha)
+
+## For players
+
+Windows and Linux packages contain two adjacent executables. Start STA64 as usual.
+Keep both together. A bare development build without the helper still plays.
+The main menu and pause menu offer **Report a Bug**. Options opens
+**Maintenance settings**. Open the version indicator for release details or
+**Mod updates** in the mod manager. The helper opens the default browser.
+The local form needs loopback access and JavaScript but no internet connection.
+On Linux install xdg-utils and the system OpenSSL runtime. Closing the tab
+discards unsaved text. Do not refresh the page.
+
+Alpha, beta and development builds ask for feedback on exit. Stable defaults to
+unexpected exits only. Choose Manual only to disable prompts. Build default
+follows the installed build. Explicit choices persist across channel changes.
+Select a category and enter a title, then review the description, optional
+reproduction details and diagnostic selections. Neither destination is required.
+**Preview report** takes a snapshot of the selected data. Only the confirmation
+button writes a ZIP or sends an issue. The local ZIP is preselected in alpha.
+There is no background report upload. A GitHub account is unnecessary. When no
+relay is configured, submission is disabled. After an uncertain response the form
+offers a local save and retains the description.
+
+A ZIP contains report.md and report.json, build and session timing in session.json,
+and only selected, available details. These can include system.json, mods.json,
+engine_config.json, logs/sta64.log, crash/crash_info.txt and one selected PNG
+(up to 4 MiB). The log tail is bounded to 64 KiB. The public issue preview uses
+shorter text excerpts. No ZIP or image upload is implemented. **Read the preview**.
+Filtering of paths, account names, network addresses and credential-like lines
+is best effort. Contact is deliberately shared as entered. Screenshots can
+expose personal information or copyrighted assets. Never include credentials,
+private matches, game assets, dumps or proprietary research. Review the ZIP
+before sharing it by email or Discord.
+
+The helper prefers logs/ beside the executable, or logs/ in a loose active mod.
+Packed mods use maintenance/mods/<folder hash>/logs under STA64 user data.
+Failed writes fall back to logs/ in user data. Use the saved-path and open-folder
+controls. Saved ZIPs are never rotated. User data follows STA64_DATA_DIR, then
+the platform's existing STA64 data path (normally ~/.local/share/sta64 or
+%LOCALAPPDATA%/sta64). Settings and private session directories are in
+maintenance/. The private file private.json contains local mount paths for folder
+selection and catalogue discovery, never part of the report. Supervisor retention
+counts completed sessions and prunes on subsequent launches. Existing engine
+diagnostic and panic files in user-data logs/ are independent and may need
+manual cleanup.
+
+## Process model and limitations
+
+The desktop entry passes its original arguments and data path to the sibling
+helper before renderer startup. The helper launches the engine with a fresh
+session marker, captures bounded stderr and observes its exit. The original
+panic hook also records a session-specific copy. Unix signals and known Windows
+exception codes distinguish likely native faults from detectable external stops.
+An arbitrary Windows kill code, system reset or missing log cannot identify a
+cause. Early GPU error messages are heuristic. File locks protect concurrent
+sessions. A pending, unlocked session is offered at next launch. There is no
+unsaved match recovery or memory dump collection. Set STA64_AUTOMATED=1 for
+custom automation. Bench, CI, headless and mission-report paths bypass the UI.
+
+The UI is embedded in the helper. Each window uses an ephemeral IPv4 loopback
+listener and a random fragment capability, checks Host and Origin and requires
+a custom header. No remote scripts, fonts or telemetry. Local software running
+as the same user and browser extensions are outside this protection. The browser
+is needed for interactive reporting. The helper cannot report its own failure
+while offline from the desktop. Keep the engine's existing panic log in that case.
+
+## Engine distribution
+
+The release workflow builds the pair, includes the helper in desktop packages
+and produces separate **unsigned** update ZIPs containing only the two stored
+executables. A manual build can use the same packaging script after building
+both crates. Set public build variables STA64_RELEASE_VERSION (SemVer),
+STA64_GIT_COMMIT, SOURCE_DATE_EPOCH and optionally STA64_CHANNEL. For the
+release workflow the tag supplies the version and the commit supplies the
+timestamp. No credentials belong in build variables. Configure the following
+repository variables before building an update-enabled bootstrap.
+
+* STA64_UPDATE_URL is the HTTPS URL of a signed catalogue. A private alpha
+  can use a reachable private network, without repository tokens.
+* STA64_UPDATE_KEY is the base64 of the 32 raw Ed25519 public key bytes.
+* STA64_REPORT_URL is optional. See [relay deployment](../tools/maintenance/README.md).
+
+Unset update configuration leaves play available. Checks run off the render
+thread at startup, cached for six hours with a 30-minute failure delay. Manual
+checks bypass the interval. Stable accepts releases, beta also accepts beta and
+rc, alpha adds alpha, nightly adds nightly. Examples include 1.2.0-beta.12.
+Metadata requests have a ten-second timeout. Full downloads allow five minutes
+and at most 512 MiB. The target must exactly match linux-x86_64, linux-aarch64
+or windows-x86_64. Release notes and compatibility are publisher statements.
+Keep saves and multiplayer peers on the same versions until tested.
+
+1. Review and test the exact workflow update ZIPs. Store them at immutable
+   HTTPS URLs. Recompute SHA-256 and byte lengths. Start from
+   tools/maintenance/example.json and substitute actual values. Include all
+   channels and targets in one array. Sign only reviewed metadata.
+2. Use a dedicated offline Ed25519 key in PEM format with OpenSSL 3.
+   Run `python tools/maintenance/publish.py sign releases.json /offline/key.pem catalogue.json`.
+   The JSON envelope holds base64 payload bytes and an Ed25519 signature over
+   those exact bytes. Publish the signed catalogue last. The synthetic signed
+   example is never a distribution key. No automated signing or publishing job.
+3. Default checks require an install click. Optional automatic installation
+   includes download and waits for successful game exit. A pin blocks install.
+   The pair is staged in a fresh directory under user data, verified against the
+   signed SHA-256 and exact inventory. No archive-supplied paths are extracted.
+   The bootstrap rechecks the signed pair at launch. User content stays in the
+   original installation. A trial gets 120 seconds to reach three client update
+   frames. Only then is versions.json replaced. A failed trial relaunches the
+   prior pair. This does not prove that a match can finish.
+4. Restore previous version queues the previous pointer. If an interrupted
+   operation prevents startup, close every instance, move next.json and
+   versions.json aside under maintenance/ and run the original installed pair.
+   Orphan staging files may be removed manually after verifying no process is
+   active. Never remove saves, mod data or logs. Multiple installations sharing
+   one data directory also share pointers. Use separate STA64_DATA_DIR values
+   for independent channels.
+
+The bootstrap key is pinned at build time. A downloaded key cannot authorize a
+release. Rotate or revoke by distributing a fresh bootstrap through an
+independently authenticated channel, removing queued updates and verifying
+the new public key out of band. A compromised key requires suspending the feed
+and replacing the bootstrap. There is no transparency log, expiry or protection
+against a host withholding releases. HTTPS and signature checks do not replace
+publisher review. No production key or hosted feed is supplied.
+
+## Mod authors
+
+See [archive update metadata](handbook/src/content/docs/start/archives.mdx).
+For the alpha only an isolated library at <user data>/managed/Data/Mods is
+writable by the updater. Launch with --install-root pointing to the managed
+directory. Original installs, linked folders and mixed loose development data
+are excluded. Store locally verified mod IDs and public keys in
+maintenance/publishers.json, for example `{"example":"BASE64_RAW_PUBLIC_KEY"}`.
+The same pinned identity must sign the feed and the .sta, independently of
+normal game trust. Update and rollback keep the same mod ID, dependency rules,
+load constraints, profile and kind. Each candidate must satisfy installed
+parents, children and engine constraints. Coordinated dependency migrations
+require manual review. Automatic updates are opt-in and use the same checks as
+manual updates. Backups and pending hashes live in maintenance/library/.
+If recovery is needed, stop the game, verify the archived backup against the
+pinned identity and restore the matching version before opening an older save.
+A compatible manifest cannot guarantee save or multiplayer compatibility.

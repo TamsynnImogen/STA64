@@ -5,6 +5,7 @@ status: works
 sidebar:
   order: 5
 sources:
+  - crates/sta_maintenance/src/mods.rs
   - crates/sta_vfs/src/sta.rs
   - crates/sta_vfs/src/sta_write.rs
   - crates/sta_vfs/src/sta_sign.rs
@@ -97,3 +98,53 @@ The game does **not** check a `.sta` signature when it mounts the archive; only
 `sta-archive verify` and `info` do. `sta-archive pack` writes no whiteout
 entries; the library writer and the mount support them.
 :::
+
+## Optional desktop update feed (alpha)
+
+A mod can opt in with a top-level table in the packed `manifest.toml`.
+Omit it to leave the mod unchanged. Only the independent helper reads the
+table. The existing game loader and dependency rules are unchanged.
+
+```toml
+[update]
+enabled = true
+provider = "https"
+manifest_url = "https://example.invalid/releases/catalogue.json"
+channel = "stable"
+```
+
+For GitHub Releases use `provider = "github"` and
+`repository = "Example/ExampleMod"` in place of the URL. Publish the signed
+`catalogue.json` as an asset on the `sta64-updates` tag. Both providers
+can list stable, beta, alpha and nightly releases without a latest-release
+lookup. Use an immutable HTTPS URL for each signed archive.
+
+```json
+[{
+  "id": "example",
+  "version": "1.1.0",
+  "target": "any",
+  "engine": ">=1.0, <2.0",
+  "dependencies": {"example-parent": "^1.0"},
+  "url": "https://example.invalid/releases/1.1.0/example.sta",
+  "size": 12345,
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "notes": "Synthetic example. Supply the actual size and digest."
+}]
+```
+
+Use the exact manifest ID, engine range and dependency map. Restrict target
+to a desktop OS and architecture when necessary. Pack one archive containing
+both the manifest and the mod information file. Sign the archive with
+`sta-archive` and sign the catalogue with the same Ed25519 identity using
+the format in `tools/maintenance/publish.py`. The archive tool uses its own
+text key file, while the example catalogue signer expects PEM. Keep all
+private key material offline. Provide the raw public key in base64 through
+an independent trusted channel. Players must pin it themselves. A new key in
+a download has no authority.
+
+Automatic installation is off by default. The helper only replaces verified
+single-archive mods under the user's managed installation. Loose files,
+linked folders, engine incompatibilities and dependency migrations require
+manual review. Pin the installed version for a multiplayer group or ongoing
+save. Test both clean installs and rollback before announcing an update.

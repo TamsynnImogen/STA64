@@ -1,0 +1,37 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>STA64 · Maintenance</title><link rel="stylesheet" href="/style.css"><script defer src="/app.js"></script>
+<header><strong>STA64</strong> <span id="build"></span><nav><button data-tab="report">Report a bug</button><button data-tab="engine">Engine</button><button data-tab="mods">Mods</button><button data-tab="settings">Settings</button><button id="close">Close</button></nav></header>
+<main>
+<p id="status" role="status">Connecting to the local supervisor…</p>
+<section id="report" hidden>
+<h1>Feedback &amp; diagnostics</h1>
+<p id="outcome"></p><button id="quiet">Stop asking after normal exits</button>
+<form id="form">
+<div class="grid"><label>Category<select name="category"></select></label><label>Reproduction frequency<input name="frequency" maxlength="80"></label></div>
+<label>Report title<input required maxlength="160" name="title"></label>
+<label>Description<textarea name="description" rows="4"></textarea></label>
+<label>Steps to reproduce<textarea name="steps" rows="3"></textarea></label>
+<div class="grid"><label>Expected behaviour<textarea name="expected"></textarea></label><label>Actual behaviour<textarea name="actual"></textarea></label></div>
+<label>Name or contact (optional, shared as entered)<input name="contact" maxlength="160"></label>
+<h2>Include in this report</h2><div id="diagnostics" class="grid"></div>
+<input hidden id="file" type="file" accept="image/png"><img hidden id="image" alt="Selected screenshot">
+<p>Review every field for private information, game assets and secrets. Logs and screenshots can identify you. Build and session duration are included.</p>
+<div id="outputs"></div><p id="warning">GitHub issues may be public, including your contact details and selected excerpts. Screenshots stay in the ZIP.</p>
+<button class="primary">Preview report</button></form>
+<div id="review" hidden><h2>Review before sharing</h2><pre id="preview"></pre>
+<button id="approve" class="primary"></button><button id="local">Save diagnostic ZIP</button>
+<p id="result" role="status"></p><div hidden id="saved"><input id="path" readonly aria-label="Saved path"><button id="copy">Copy report path</button><button id="folder">Open report folder</button></div></div></section>
+<section id="engine" hidden><h1>Engine updates</h1><p id="current"></p><pre id="release"></pre>
+<button id="check">Check now</button><button id="install">Install after normal exit</button><button id="restore">Restore previous version</button>
+<p>Changes take effect after a normal exit. Finish your match and save before quitting. Keep backups of saves and check network versions with other players.</p></section>
+<section id="mods" hidden><h1>Mod updates</h1><p>Only signed, managed archives can be changed. Keep saves and multiplayer peers on matching content. Changes wait for normal exit.</p>
+<button id="refresh">Check for updates</button><button id="all">Update all compatible mods</button><div id="catalogue"></div></section>
+<section id="settings" hidden><h1>Maintenance settings</h1><form id="prefs">
+<h2>Reporting</h2><label>When to ask<select name="mode"><option value="">Build default</option><option value="always">Always ask</option><option value="unexpected">Unexpected termination only</option><option value="manual">Manual only</option></select></label>
+<div id="defaults"></div><label>Completed sessions to retain (0–30)<input name="retain" type="number" min="0" max="30" required></label>
+<button type="button" id="reports">Open report folder</button>
+<h2>Engine updates</h2><label>Channel<select name="channel"><option>stable</option><option>beta</option><option>alpha</option><option>nightly</option></select></label><div id="auto"></div>
+<label>Previous versions to keep<input name="keep" type="number" min="1" max="5" required></label>
+<h2>Mod updates</h2><div id="mod_auto"></div><label>Previous versions to keep<input name="mod_keep" type="number" min="1" max="5" required></label>
+<button class="primary">Save settings</button></form></section>
+</main></html>

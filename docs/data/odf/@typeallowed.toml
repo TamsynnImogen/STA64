@@ -3,7 +3,7 @@ key = "#TypeAllowed"
 [manual]
 engine = "FO"
 kind = "int"
-purpose = "Number of modules of this type letter that may be selected; zero or absent means no limit, a negative value blocks the type"
+purpose = "Selection limit for the type character, including a digit or symbol. Zero or absent means no limit. A negative value blocks the type"
 
 [support]
 status = "yes"

@@ -46,7 +46,7 @@ jobs:
       - run: rustup show active-toolchain
       - name: Linux deps
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libssl-dev libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: false
@@ -60,12 +60,20 @@ jobs:
           elif [[ -n "$VERSION_INPUT" ]]; then v="$VERSION_INPUT";
           else v="$(git rev-parse --short HEAD)"; fi
           [[ "$v" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*$ ]]
+          if [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then echo "STA64_RELEASE_VERSION=$v" >> "$GITHUB_ENV"; fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "STA64_GIT_COMMIT=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
           echo "STA64_PACKAGE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - name: Build
-        run: cargo build --locked --release -p sta64
+        env:
+          STA64_UPDATE_KEY: ${{ vars.STA64_UPDATE_KEY }}
+          STA64_UPDATE_URL: ${{ vars.STA64_UPDATE_URL }}
+          STA64_REPORT_URL: ${{ vars.STA64_REPORT_URL }}
+        run: cargo build --locked --release -p sta64 -p sta_maintenance
+      - name: Prepare unsigned update payload for offline signing
+        if: runner.os != 'macOS'
+        run: python tools/maintenance/publish.py package target/release ${{ matrix.os }}-${{ matrix.arch }} dist/update-${{ matrix.os }}-${{ matrix.arch }}.zip
       - name: Package
         id: pkg
         shell: bash

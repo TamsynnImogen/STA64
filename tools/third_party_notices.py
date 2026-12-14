@@ -139,7 +139,7 @@ def linked_crates(metadata):
     packages = {p["id"]: p for p in metadata["packages"]}
     nodes = {n["id"]: n for n in metadata["resolve"]["nodes"]}
     members = set(metadata["workspace_members"])
-    todo = [i for i in members if packages[i]["name"] == "sta64"]
+    todo = [i for i in members if packages[i]["name"] in {"sta64", "sta_maintenance"}]
     seen = set()
     while todo:
         node = todo.pop()

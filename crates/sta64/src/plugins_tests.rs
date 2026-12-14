@@ -1,0 +1,57 @@
+//! The client's plugin set builds one `Update` schedule. Bevy refuses an ordering cycle (a set ordered both
+//! inside and after another, a chain closing back on itself) only when the schedule is built, which is a panic
+//! at startup in every game, so each launch mode is built here as `run` builds it, without a window or a GPU.
+
+use bevy::prelude::*;
+
+use crate::app::LaunchConfig;
+
+/// `run`'s plugins without a window, a GPU, input devices or a sound device, then the lanes' plugins for `cfg`,
+/// and the `Update` schedule built as the first frame builds it.
+fn build_update_schedule(cfg: &LaunchConfig) -> Result<(), String> {
+    use bevy::render::{RenderPlugin, settings::WgpuSettings};
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin { primary_window: None, exit_condition: bevy::window::ExitCondition::DontExit, ..default() })
+            .set(RenderPlugin { render_creation: WgpuSettings { backends: None, ..default() }.into(), ..default() })
+            .disable::<bevy::winit::WinitPlugin>()
+            .disable::<bevy::gilrs::GilrsPlugin>()
+            .disable::<bevy::log::LogPlugin>(),
+    );
+    // No sound device is opened: the audio plugin keeps a mixer that is already there.
+    app.insert_non_send(crate::audio::Mixer::new(Box::new(crate::audio::NullAudio::new().0)));
+    super::add_plugins(&mut app, cfg);
+    app.finish();
+    app.cleanup();
+    match app.world_mut().try_schedule_scope(Update, |world, schedule| schedule.initialize(world).map(|_| ())) {
+        Ok(Ok(())) => Ok(()),
+        other => Err(format!("{other:?}")),
+    }
+}
+
+/// A launch that never reads or writes the player's settings file (the settings persist only outside a
+/// mission render), so the test leaves the machine's configuration alone.
+fn launch(cfg: LaunchConfig) -> LaunchConfig {
+    LaunchConfig { mission_render: Some(Default::default()), ..cfg }
+}
+
+/// The front end with the map view, the match flow, the HUD and every render plugin: the default launch.
+#[test]
+fn the_front_end_plugins_build_one_update_schedule_without_an_ordering_cycle() {
+    build_update_schedule(&launch(LaunchConfig::default())).expect("the front end's Update schedule builds");
+}
+
+/// A skirmish launched from the command line.
+#[test]
+fn the_skirmish_plugins_build_one_update_schedule_without_an_ordering_cycle() {
+    let cfg = launch(LaunchConfig { skirmish: true, map: Some(String::new()), ..default() });
+    build_update_schedule(&cfg).expect("the skirmish's Update schedule builds");
+}
+
+/// The model viewer.
+#[test]
+fn the_viewer_plugins_build_one_update_schedule_without_an_ordering_cycle() {
+    let cfg = launch(LaunchConfig { viewer: true, ..default() });
+    build_update_schedule(&cfg).expect("the viewer's Update schedule builds");
+}
