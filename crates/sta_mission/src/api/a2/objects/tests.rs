@@ -345,3 +345,148 @@ fn cloak_and_decloak_commands_apply_and_replay_with_capable_content() {
     );
     assert_eq!(sim.digest(), replay.digest());
 }
+
+#[test]
+fn cloak_orders_require_a_listed_available_device_but_immediate_cloak_bypasses_research() {
+    use sta_content::{ContentDb, Profile, TechTree};
+    use sta_sim::command::Command;
+
+    let xml = r#"<techtree>
+        <capacitylist name="slots" maxCapValue="1"><obj>fx_yard</obj><obj>fx_cloak_loud</obj></capacitylist>
+        <object ODF="fx_cloak_loud"><requirement><obj>fx_station</obj><capList>slots</capList></requirement></object>
+    </techtree>"#;
+    for (profile, file, listed, absent) in [
+        (
+            Profile::Sta2Classic,
+            "trial.tt",
+            "fx_cloak_loud.odf 1 fx_station.odf\n",
+            "fx_station.odf 0\n",
+        ),
+        (
+            Profile::FleetOps4,
+            "trial.xml",
+            xml,
+            r#"<techtree><object ODF="fx_station"/></techtree>"#,
+        ),
+        (
+            Profile::Fo4,
+            "trial.xml",
+            xml,
+            r#"<techtree><object ODF="fx_station"/></techtree>"#,
+        ),
+    ] {
+        for station in [false, true] {
+            let base = sta_sim::specials::fixture::db();
+            let mut builder = ContentDb::builder()
+                .profile(profile)
+                .features(profile.features());
+            for weapon in base.weapons() {
+                builder = builder.weapon(weapon.clone());
+            }
+            for mut unit in base.units().cloned() {
+                if station && unit.odf == "fx_cloaker_loud" {
+                    unit.class = sta_content::UnitDef::new("dock", "starbase").class;
+                    unit.movement = MoveStats::STATIC;
+                }
+                builder = builder.unit(unit);
+            }
+            let base = builder.build().unwrap();
+            for (tree, researched, full, expected) in [
+                (absent, true, false, false),
+                (listed, false, false, false),
+                (listed, true, false, true),
+                (listed, true, true, profile == Profile::Sta2Classic),
+            ] {
+                let (tree, warnings) = TechTree::parse(file, tree);
+                assert!(warnings.is_empty(), "{warnings:?}");
+                let db = Arc::new(base.clone().with_tech_tree(tree));
+                let owner = PlayerId(0);
+                let setup = GameSetup {
+                    seed: 17,
+                    map: Arc::new(sta_content::MapDef::empty()),
+                    content: db.clone(),
+                    players: vec![PlayerSetup {
+                        id: owner,
+                        team: TeamId(0),
+                        race: "fx".into(),
+                        control: Control::Human,
+                    }],
+                    options: GameOptions::default(),
+                };
+                let mut sim = Sim::from_setup(&setup);
+                let mut spawn = |name, x| {
+                    sim.spawn_def(
+                        db.key(name).unwrap(),
+                        owner,
+                        Vec3::from_f32([x, 0.0, 0.0]),
+                        (Fixed::ZERO, Fixed::ONE),
+                    )
+                    .unwrap()
+                };
+                let id = spawn("fx_cloaker_loud", 0.0);
+                if researched {
+                    spawn("fx_station", 900.0);
+                }
+                if full {
+                    spawn("fx_yard", -900.0);
+                }
+                // Ship orders from Lua require script control. Stations are never flagged.
+                let flag = Command {
+                    player: PlayerId::SCRIPT,
+                    seq: 1,
+                    kind: CommandKind::Edit(Edit::SpecialForces(id, true)),
+                };
+                sim.step(if station {
+                    &[]
+                } else {
+                    std::slice::from_ref(&flag)
+                });
+                let cfg = MissionConfig {
+                    view: Some((*sim.view()).clone()),
+                    content: Some(db.clone()),
+                    ..MissionConfig::default()
+                };
+                let mut rt = MissionRuntime::from_source_with("trial.lua", "", 17, cfg);
+                assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+                let direct = Command {
+                    player: owner,
+                    seq: 0,
+                    kind: CommandKind::Order(Order::Cloak {
+                        units: vec![id],
+                        on: true,
+                    }),
+                };
+                rt.eval::<()>(&format!("A2.Cloak({})", id.0)).unwrap();
+                let script = rt.take_commands();
+                assert_eq!(script.len(), 1);
+                assert_eq!(script[0].player, owner);
+                assert_eq!(script[0].kind, direct.kind);
+                rt.eval::<()>(&format!("A2.ImmediateCloak({})", id.0))
+                    .unwrap();
+                let immediate = rt.take_commands();
+                assert_eq!(immediate.len(), 1);
+                assert_eq!(
+                    immediate[0].kind,
+                    CommandKind::Edit(Edit::ImmediateCloak(id))
+                );
+                for (commands, want) in [
+                    (vec![direct], expected),
+                    (script, expected),
+                    (immediate, true),
+                ] {
+                    let result = sim.clone().step(&commands);
+                    assert_eq!(
+                        result
+                            .view
+                            .unit(id)
+                            .unwrap()
+                            .flags
+                            .contains(UnitFlags::CLOAKED),
+                        want,
+                        "{profile:?} station={station} researched={researched} full={full} {commands:?}"
+                    );
+                }
+            }
+        }
+    }
+}
