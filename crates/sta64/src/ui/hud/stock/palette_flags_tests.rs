@@ -104,6 +104,24 @@ fn the_flag_word_defaults_follow_the_engine() {
     assert!(flag(5, "show_sw_autonomy"));
 }
 
+/// Sweep M2: `mobile` is STA64's own source name. The Armada II family drops it like any unknown name, so neither a
+/// `mobile` key in the unit ODF nor the unit's movement decides the command there; Native keeps it.
+#[test]
+fn the_armada_two_family_drops_the_native_mobile_source_name() {
+    let defs = || vec![legacy("pf_still", "craft", "ship = 1\nmobile = 0\n"), legacy("pf_keen", "craft", "ship = 1\nmobile = 1\n")];
+    let units = [(1, "pf_still", ME), (2, "pf_keen", ME)];
+    let needs_mobile = record(&["ship", "mobile"], &[], &[], false);
+    let excludes_mobile = record(&["ship"], &["mobile"], &[], false);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let f = feed(profile, defs(), &units, &[1, 2]);
+        assert!(orders::source_allowed(&f, &needs_mobile, unit(&f, 1)), "{profile:?}");
+        assert!(orders::source_allowed(&f, &excludes_mobile, unit(&f, 2)), "{profile:?}");
+    }
+    let f = feed(Profile::Native, defs(), &units, &[1, 2]);
+    assert!(!orders::source_allowed(&f, &needs_mobile, unit(&f, 1)));
+    assert!(!orders::source_allowed(&f, &excludes_mobile, unit(&f, 2)));
+}
+
 #[test]
 fn dest_decides_whether_a_command_key_gives_its_order_at_once() {
     let f = feed(Profile::Fo4, vec![

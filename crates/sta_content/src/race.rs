@@ -591,7 +591,9 @@ impl Races {
                         if mask != 0 { gift_denied.push((name.clone(), mask)); }
                     }
                     // CON-51: the race's factor on mining income, only when authored (absent: not measured).
-                    if let Some(v) = crate::orbital_income::read_nonneg(&format!("{s}.odf"), &o, "miningRateModifier", &mut warnings) {
+                    // Ignored on purpose in Armada I, whose engine has no reader for it (read from the
+                    // executable, static).
+                    if !a1 && let Some(v) = crate::orbital_income::read_nonneg(&format!("{s}.odf"), &o, "miningRateModifier", &mut warnings) {
                         mining_rates.push((name.clone(), v));
                     }
                     // SIM-46 P0: typed boarding keys; a bad value keeps the default.
@@ -1696,6 +1698,22 @@ latinumCostModifier=0.5"),
         }
         for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native] {
             assert_eq!([mask(profile, "alpha"), mask(profile, "beta"), mask(profile, "gamma")], [0, 0, 0], "{profile:?}");
+        }
+    }
+
+    /// Sweep M2: Armada I's engine has no reader for the race mining factor, so its races author none; every other
+    /// profile keeps it (invented race name).
+    #[test]
+    fn armada_one_ignores_the_race_mining_factor() {
+        const FILES: &[(&str, &str)] = &[
+            ("races", "numberOfRaces = 1\nrace0 = \"a.odf\"\n"),
+            ("a", "name = \"alpha\"\nminingRateModifier = 2\n"),
+        ];
+        for profile in Profile::ALL {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(FILES));
+            let factor = races.mining_rate_modifiers().map(|(_, v)| v).next();
+            let expected = (profile != Profile::Sta1Classic).then_some(Fixed::from_int(2));
+            assert_eq!(factor, expected, "{profile:?}");
         }
     }
 }

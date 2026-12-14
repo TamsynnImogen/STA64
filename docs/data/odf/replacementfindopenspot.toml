@@ -7,3 +7,5 @@ purpose = "Replacements are placed in a free spot on the map"
 
 [support]
 status = "yes"
+ignored = ["A1", "A2"]
+verified = { A1 = "exe", A2 = "exe" }

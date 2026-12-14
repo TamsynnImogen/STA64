@@ -407,7 +407,12 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     let mut d = WeaponDef::new(name.trim().trim_end_matches(".odf"), &class, kind);
     d.class = ClassLabel::new(&class);
     d.raw = std::sync::Arc::new(odf.clone());
-    d.replace = crate::lifecycle::replace_def(odf);
+    // The replacement weapon class exists in the Fleet Operations hooks only: Armada I and stock
+    // Armada II have no such class and read none of its `replacement*` keys, so they are ignored on
+    // purpose there (read from the executables and hooks, static). Native keeps the class.
+    if profile.has_fo_hook() || profile == crate::Profile::Native {
+        d.replace = crate::lifecycle::replace_def(odf);
+    }
 
     let mut r = Reader { odf, file: &file, warnings };
     d.ammunition_cost = crate::ammunition::read_costs(&mut r);
@@ -1411,6 +1416,19 @@ mod tests {
             let read = |odf| weapon_def_for_profile("w", odf, None, profile, false, &mut Vec::new()).0;
             assert_eq!(read(&gun).ignore_shot_delay_effects, matches!(profile, FleetOps4 | Fo4 | Native), "{profile:?}");
             assert_eq!(read(&supply).resource.is_some(), profile.has_fo_hook() || profile == Native, "{profile:?}");
+        }
+    }
+
+    /// Sweep M2: Armada I and stock Armada II have no replacement weapon class, so its keys build no replacement rule
+    /// there; the Fleet Operations hooks and Native keep it.
+    #[test]
+    fn only_the_fleet_operations_hooks_and_native_read_the_replacement_class() {
+        let swap = sta_odf::resolve("w", &mut |_| Some(
+            "classLabel = \"replaceweapon\"\nreplacement0class0 = \"other\"\nreplacementKeepName = 1\n".to_owned()
+        )).unwrap();
+        for profile in crate::Profile::ALL {
+            let w = weapon_def_for_profile("w", &swap, None, profile, false, &mut Vec::new()).0;
+            assert_eq!(w.replace.is_some(), profile.has_fo_hook() || profile == crate::Profile::Native, "{profile:?}");
         }
     }
 

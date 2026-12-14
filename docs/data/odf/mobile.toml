@@ -2,4 +2,6 @@ key = "mobile"
 
 [support]
 status = "partial"
-note = "STA64-only command source name; no original game reads an ODF key or flag bit of this name"
+note = "STA64-only command source name for Native content; no original game reads an ODF key or flag bit of this name, so the Armada II family profiles drop it from command lists like any unknown name"
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

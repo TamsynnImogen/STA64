@@ -1557,3 +1557,29 @@ fn the_tech_beam_is_offered_only_below_max_extra_weapons() {
         assert_eq!(fired, fires, "cap {cap:?}");
     }
 }
+
+/// Sweep M2: in the Armada II family only the hover control reads the speed boost's factor, so a smooth craft keeps
+/// its impulse; a hover craft there and any craft under Native go faster.
+#[test]
+fn the_speed_boost_factor_reaches_only_hover_craft_in_the_armada_two_family() {
+    use sta_content::stock_special::StockSpecial;
+    use sta_content::FlightControl;
+    let top = |profile: Profile, control: FlightControl| {
+        let boost = special("boost", A2Effect::Stock(StockSpecial::SpeedBoost { multiplier: fixed(2) }), A2Target::Immediate, false);
+        let mut craft = ship("racer", &["boost"]);
+        craft.movement.control = control;
+        let db = ContentDb::builder().profile(profile).features(profile.features()).unit(craft).weapon(boost).build().unwrap();
+        let mut sim = setup(db);
+        let racer = spawn(&mut sim, "racer", 0, 0);
+        sim.step(&[cast(0, racer, 0, Target::None)]);
+        let go = Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Move { units: vec![racer], to: pos(100_000), queue: false, mode: None }) };
+        sim.step(&[go]);
+        (0..200).map(|_| sim.step(&[]).view.unit(racer).unwrap().speed).max().unwrap()
+    };
+    let impulse = fixed(101);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert!(top(profile, FlightControl::Smooth) <= impulse, "{profile:?}");
+        assert!(top(profile, FlightControl::Hover) > fixed(150), "{profile:?}");
+    }
+    assert!(top(Profile::Native, FlightControl::Smooth) > fixed(150));
+}
