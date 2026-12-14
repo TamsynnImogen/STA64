@@ -1,4 +1,4 @@
-# Shots fly to and draw at their rolled hit location (#NNNN, part of #883)
+# Shots fly to and draw at their rolled hit location (#1975, part of #883)
 
 ## Needs your check
 

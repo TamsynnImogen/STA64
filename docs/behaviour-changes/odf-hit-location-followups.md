@@ -1,4 +1,4 @@
-# PR #NNNN: Shots fly to and draw at their rolled hit location
+# PR #1975: Shots fly to and draw at their rolled hit location
 
 Evidence grade for every row: read from the executable, static (stock Armada II; the Fleet
 Operations hooks and the Roots engine leave these routines unchanged).
