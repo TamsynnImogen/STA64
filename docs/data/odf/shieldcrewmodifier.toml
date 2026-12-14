@@ -7,3 +7,5 @@ purpose = "Scales excess damage into percent crew lost while shields hold"
 
 [support]
 status = "yes"
+note = "Scales the crew lost from a shot absorbed by shields, from the ordnance table. Read in all five games."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

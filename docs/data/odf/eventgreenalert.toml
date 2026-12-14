@@ -7,4 +7,5 @@ purpose = "Event on green alert, overriding the built-in label"
 
 [support]
 status = "yes"
-note = "Unit voice on green alert; absent: the fixed alert line (not under Fleet Operations 3.x)."
+note = "Unit voice on green alert; absent: the fixed alert line (not under Fleet Operations 3.x). Read in all five games; the fixed alert line applies when the key is absent, except under the 3.x hook."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

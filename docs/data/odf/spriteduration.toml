@@ -7,5 +7,5 @@ purpose = "Seconds per sprite animation cycle, repeated while the ordnance lives
 
 [support]
 status = "yes"
-note = "In Roots a mining beam with an explicit zero credits the mined resource directly. Missing or positive values retain normal cargo handling. Read from the executable, static."
-verified = { Roots = "exe" }
+note = "In Roots a mining beam with an explicit zero credits the mined resource directly. Missing or positive values retain normal cargo handling. Read from the executable, static. On an ordnance sprite a positive value overwrites the first animation channel length; a shared sprite takes the last class loaded. Read in all five games."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

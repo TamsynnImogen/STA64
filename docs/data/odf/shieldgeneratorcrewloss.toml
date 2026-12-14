@@ -7,3 +7,5 @@ purpose = "Percent of remaining crew lost when the shieldgenerator subsystem is 
 
 [support]
 status = "yes"
+note = "Crew killed when the shield generator system is destroyed. Read in all five games, through a formatted key name (static, string check)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -7,4 +7,6 @@ purpose = "Fraction of dilithium refunded on decommission when the craft defines
 
 [support]
 status = "yes"
-note = "In Fleet Operations 4 and Roots the fraction applies to the owner’s resolved dilithium cost. A resource disabled by the owner’s race contributes zero to the refund and yard score. Explicit hook amounts are separate."
+note = "In Fleet Operations 4 and Roots the fraction applies to the owner’s resolved dilithium cost. A resource disabled by the owner’s race contributes zero to the refund and yard score. Explicit hook amounts are separate. Race fraction refunded on recycling. Armada I has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

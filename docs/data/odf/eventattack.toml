@@ -7,4 +7,5 @@ purpose = "Event on attack order"
 
 [support]
 status = "yes"
-note = "Unit voice on attack orders; absent means silent."
+note = "Unit voice on attack orders; absent means silent. Attack-type orders have no fallback. Read in all five games."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

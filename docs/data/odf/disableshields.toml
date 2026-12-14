@@ -7,4 +7,5 @@ purpose = "Disables shields of units inside"
 
 [support]
 status = "yes"
-note = "In nebulae the Armada II family remembers the entry pools and restores them after leaving all disabling regions, subject to generator repair and shieldDelay. Native retains a fixed wait."
+note = "In nebulae the Armada II family remembers the entry pools and restores them after leaving all disabling regions, subject to generator repair and shieldDelay. Native retains a fixed wait. Armada I reads it for nebulae too."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -7,3 +7,5 @@ purpose = "Sprite used for the ordnance; missing value crashes"
 
 [support]
 status = "yes"
+note = "Sprite of an ordnance class (and of a repulsion wave); absent inherits the parent's. The engine reads only quoted values. Read in all five games."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

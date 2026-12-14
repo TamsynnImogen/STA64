@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Seconds to repair one hitpoint of this subsystem"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Repair time of the shield generator system. In the Armada II family the system also repairs itself in place while the craft can repair, and re-enables at full health; STA64 repairs systems only at yards and with repair beams. Armada I applies it to the whole system. Read in all five games, through a formatted key name (static, string check)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

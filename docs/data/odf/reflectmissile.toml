@@ -7,4 +7,5 @@ purpose = "Whether missile ordnance is reflected"
 
 [support]
 status = "yes"
-note = "On a deferred-payment FleetOps4 or Roots producer, an active missile reflector with zero reflectionRatio enables repeating the completed product. Other reflectors retain their usual effect. Static rule, runtime comparison pending (#1681)."
+note = "On a deferred-payment FleetOps4 or Roots producer, an active missile reflector with zero reflectionRatio enables repeating the completed product. Other reflectors retain their usual effect. Static rule, runtime comparison pending (#1681). Reflect special: sets the owner's reflect flag for the matching shot kind while active. Read in all five games (Roots changed the routine)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

@@ -6,4 +6,6 @@ kind = "float"
 purpose = "Distance where the glow begins to fade"
 
 [support]
-status = "yes"
+status = "parsed"
+note = "Ordnance point-light falloff (engine defaults when absent); in the Fleet Operations hooks every object class may carry a light. STA64 reads the keys but draws no light, so nothing uses them yet."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Seconds before shield regeneration resumes after shields drop or are disabled"
 
 [support]
-status = "yes"
-note = "After a shield-disabling nebula the Armada II family waits one second and for a fully repaired generator before this delay. Explicit zero skips only the final wait. Absent key retains the interim four-second total."
-verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+status = "partial"
+note = "After a shield-disabling nebula the Armada II family waits a short fixed off-timer and for a fully repaired generator before this delay. Explicit zero skips only the final wait. Absent key retains an interim fixed total wait. Armada I arms the same hold when the pool empties; STA64 has no hold in Sta1Classic and regenerates at once there. Read in all five games."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

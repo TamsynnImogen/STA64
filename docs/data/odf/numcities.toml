@@ -7,3 +7,6 @@ purpose = "Number of city entries in the city texture"
 
 [support]
 status = "yes"
+note = "Number of city sites on a race's planets; a non-positive value uses the default. Armada I has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

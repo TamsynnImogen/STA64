@@ -1,0 +1,27 @@
+# ODF key verdicts per game: shields, races, effects, voices (D7)
+
+Gaps the per-game verdicts (static, from the re-audit) show between STA64 and the originals. Docs only; no code changed.
+
+## Follow-ups
+
+- [ ] `weaponRed`, `weaponYellow`: the original slows reloads at yellow and red crew in all five games; STA64 has the rule but `crew_weapon_delay` is off in every profile. The original skips craft whose class has no crew cost, STA64 skips craft without a crew maximum (#883).
+- [ ] `shieldGeneratorHitpoints`: a destroyed generator only stops regeneration in the original and the remaining shields keep absorbing; STA64 zeroes the shields each tick while the generator is off (#883).
+- [ ] `shieldGeneratorRepairTime`: the Armada II family repairs a destroyed generator in place and re-enables it at full health; STA64 repairs systems only at yards and with repair beams (#883).
+- [ ] `shieldDelay`: Armada I arms the hold when the pool empties; Sta1Classic has no `shield_zero_hold` (#883).
+- [ ] `shieldDelay`: a nebula without the key keeps the interim total wait; the original uses a short fixed off-timer plus the craft's delay.
+- [ ] `shieldsReturned`: absent has a non-zero engine default, zero in STA64; the Armada II engineering-team rule itself was not traced.
+- [ ] `lengthScale`, `radiusScale`: the engine's root default when the key is absent was not traced; STA64 uses one.
+- [ ] `minimalUnits#`: parsed only; the minimal and super start-unit modes and the third resource level need a setup option and loadout (#1790).
+- [ ] `cityTextureName`: an absent key uses the engine's default stem in the Armada II family; STA64 draws no layer (#1790).
+- [ ] `normalCrew`, `lotsCrew`, `normal*` and `lots*`: absent is zero in the engine; STA64 keeps crew as unset and falls back to the config header when a race sets no stock (#1790).
+- [ ] `ghostAmbient`, `ghostDiffuse`, `ghostSpecular`: absent is zero in the engine, none in STA64.
+- [ ] `lightFalloffStart`, `lightFalloffRange`: read but no light is drawn; Fleet Operations hooks give every object class a light (#1783).
+- [ ] `initialDistance`: the transwarp drive does not read it (the owner only stops during charge-up) and the fusion gather reach is a different rule (#1783).
+- [ ] `finalDistance`: the original scales formation slots by final over initial distance and closes at a fixed speed; STA64 uses a contact distance (#1783).
+- [ ] `effectRadius`: no clamp in the engines; STA64 clamps a nebula radius and defaults a hazard radius (#1783).
+- [ ] `eventRadius`: black holes run only in the Armada profiles; the Fleet Operations engines run the same routine.
+- [ ] `eventAcknowledge`: special-weapon orders use it as an interim; the Armada II family picks silence, attack or acknowledge by the weapon's speech keys.
+- [ ] `avoidMe`: Armada I also drops the object from the path obstacle filter; not modelled.
+- [ ] `reflectionRatio`: the Roots-only rule (no effect or sound at zero) is applied in every profile (dormant).
+- [ ] `cityTextureName`: marked ignored for Armada I, but STA64 reads the key in every profile (dormant: no Armada I race sets it).
+- [?] Bench (#1772): a destroyed shield generator in the Armada II family keeps absorbing and repairs itself in place.
