@@ -48,7 +48,12 @@ Press **Enter**, type the code, **Enter** again: `showmethemoney` (resources),
    - Windows: `%LOCALAPPDATA%\sta64\captures\`
 2. Zip that folder and send it with: the group you ran, the map, what you
    expected and what happened. A screenshot helps, too.
-3. Crashes: send the terminal output (Linux) or the console window text.
+3. Keep both STA64 executables together. Choose **Report a Bug** in the menu
+   or use the exit prompt. Preview your selections before saving a diagnostic ZIP.
+   Check it for private information before sharing in the invited channel.
+   If the browser fails, run `./sta64-maintenance sessions` and then
+   `./sta64-maintenance export SESSION --logs --crash --save`. Replace SESSION
+   with the listed name. Use `.\sta64-maintenance.exe` on Windows.
 
 ## Signed files
 
@@ -63,3 +68,43 @@ the `sta-archive` tool.)
 See `CREDITS.md`. Star Ruler 2 art © Blind Mind Studios, CC-BY-NC 2.0
 (non-commercial). Earth Conflict models by Immy. Sounds and skies made for the
 testbed (CC0).
+
+## Closed alpha acceptance
+
+Record the package hash, platform, group, map and result for each step. Mark
+untested checks explicitly. A switch in the briefing does not prove the map
+exercises it.
+
+### Automated gates for the packager
+
+- Verify all LFS payloads, credits, signatures and archive contents, then check
+  every entry of SHA256SUMS after extraction. Check the engine and helper pair.
+- Run strict checks on eight loose and eight packed selections, the missing-asset
+  negative test, eight mission reports and thirteen scenario plans. Confirm twelve
+  scripted wins and Sandbox through tick 18,000 without script errors.
+- Verify replay and snapshot digests from captures. Run the synthetic paid research
+  and managed archive save and peer tests. Paid research is a separate fixture.
+
+### Fresh accounts on both Linux and Windows
+
+- [ ] On Linux extract to a fresh folder and start the shell launcher. On Windows
+  extract the entire ZIP to a fresh folder and start the batch launcher. Repeat
+  offline. Check the installed version and open its release details.
+- [ ] Run all seven groups. Match the briefing to the scenario. Check audible
+  Combat effects, mining deliveries, building completion and trade balances.
+  Damage a ship, repair it at each yard and check refunds after decommissioning.
+- [ ] Save, exit, restart, load and continue. Press Ctrl+F12 and retain the
+  capture. Check victory and Admiral's Log in a scripted group.
+- [ ] On normal exit preview a local report offline. Inspect the ZIP, copy its
+  path and check it can be attached to a private Discord message or email draft.
+  Do not send private data. Check that Manual only suppresses the next prompt.
+- [ ] On a disposable test account use the supplied crash fixture, then separately
+  interrupt both processes. Check the next-launch prompt, draft recovery and
+  discard. An external stop should not be labelled a native fault.
+- [ ] Only with the QA service fixtures, simulate a failed report submission,
+  then save locally. Check the description survived. Approve a signed update,
+  verify restart and try a broken trial. Confirm the previous pair still starts,
+  saves remain intact and the original installation has not changed.
+- [ ] With a disposable managed mod, check pin, update and rollback. Verify
+  mismatched peers and saves are refused and work again after rollback.
+  Leave service-dependent steps untested if no QA endpoint is supplied.
