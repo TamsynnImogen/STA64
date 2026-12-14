@@ -9,6 +9,7 @@ sources:
   - crates/sta64/src/render/fx/recipe.rs
   - crates/sta64/src/render/fx/weapons.rs
   - crates/sta64/src/render/fx/mod.rs
+  - crates/sta64/src/render/fx/repair_sparks.rs
   - crates/sta64/src/render/nebula.rs
   - crates/sta64/src/render/stock/nebula_light.rs
   - crates/sta64/src/render/planet.rs
@@ -37,6 +38,7 @@ slot (D12).
 | Planet ground, clouds, gas giant bands, rock | `surfaces/<texture>.ini` | [Recipes](../recipes/#surface-recipes) |
 | A planet's layers, cloud turn and wobble, race tint | the planet class ODF's `groundDistance`, `groundTextureName`, `atmosphereTextureName`, `relativeAtmosphereSpeed`, `turbulence`; the race ODF's `atmosphereTint` | [Planet bodies](#planet-bodies) |
 | A nebula's light on nearby ships | the nebula ODF's `red_glow`, `green_glow`, `blue_glow`, their `*_glow_range` pulse, `glow_falloff_start`, `glow_falloff_range` | [Nebula light](#nebula-light) |
+| Sparks of a damaged ship system | the craft ODF's `<system>SparkTime` and `<system>TargetHardpoints` | [Sparks of damaged systems](#sparks-of-damaged-systems) |
 | Colour of a weapon with no recipe | the weapon ODF's `lightColor` (three numbers, 0 to 1 or 0 to 255) | [ODF files](../../rules/odf/) |
 | Effect textures | replace the texture file with the same name | [Textures](../textures/) |
 | An effect's shader code | developer-only shadowing, unstable | [Shaders](../shaders/) |
@@ -71,6 +73,28 @@ positive, up to 10000 and 10 respectively. Colour defaults to white. Supply thre
 numbers from 0 to 1. An empty sprite clears an inherited flash. An invalid setting,
 unknown sprite or missing firing node skips the extra effect. The ordinary projectile
 and beam flare keep their own settings. Remount after changing the module selection.
+
+### Sparks of damaged systems
+
+A damaged system throws sparks in every game profile. While a system is below its
+full hit points, one spark appears every `<system>SparkTime` seconds at one of that
+system's `<system>TargetHardpoints` nodes, picked at random. `<system>` is `engines`,
+`weapons`, `shieldGenerator`, `lifeSupport` or `sensors`. A destroyed system sparks
+too. A system that is switched off or held off by a special weapon does not, and
+neither does a craft whose crew has fallen under one.
+
+```ini title="mymod_cruiser.odf"
+enginesTargetHardpoints = "sample_engine_left" "sample_engine_right"
+enginesSparkTime = 0.25
+```
+
+The period defaults to 0.5 seconds. A value of 0 or less turns the sparks off for
+that system (the original engines stop responding). A system with no listed node
+in the model draws none. The sprite is looked up in the mounted sprite table
+under the fixed name the original engines use; a mod's sprite table may redefine
+it. Each spark lasts one second. Its half size is 0.14 of the craft's radius.
+Sparks share the limit of four live sprite particles per object with hull-hit
+sparks and weapon flares. They are presentation only.
 
 ### Nebula light
 

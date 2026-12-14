@@ -262,7 +262,7 @@ impl ShotSprites {
                 }
             }
         }
-        // The shots' sprites, their muzzle flares', the impact flare's (the fixed one and the hooks' `explosionSprite`), the sparks' and the transporters' (Armada I's
+        // The shots' sprites, their muzzle flares', the impact flare's (the fixed one and the hooks' `explosionSprite`), the hull and repair sparks' and the transporters' (Armada I's
         // fixed one, the Armada II family's default and each race's own).
         let names = db
             .weapons()
@@ -271,6 +271,7 @@ impl ShotSprites {
             .chain(flashes.values().map(|f| f.sprite.as_str()))
             .chain(std::iter::once(stock_flares::IMPACT_SPRITE))
             .chain(stock_flares::SPARK_FAMILY)
+            .chain(std::iter::once(super::repair_sparks::REPAIR_SPARK_SPRITE))
             .chain([super::stock_transport::SPRITE, sta_content::race::DEFAULT_TRANSPORT_SPRITE])
             .chain(db.rules().transport_sprites());
         for name in names {

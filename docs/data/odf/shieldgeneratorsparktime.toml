@@ -1,6 +1,6 @@
 key = "shieldgeneratorsparktime"
 
 [support]
-status = "parsed"
-note = "Read in every game (per-system spark duration). STA64 reads it into the unit's stats; no system uses it yet: missing effect."
+status = "partial"
+note = "Seconds between the sparks of the damaged system under repair, at a random one of its target hardpoints (default 0.5; the same rule in every game, presentation only). STA64 draws them on the client while the system is damaged; 0 or less draws none (the original hangs). Interim: CraftCanRepair(false) and a yard's repair step do not change them. Executable (static)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

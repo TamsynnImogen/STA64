@@ -124,6 +124,8 @@ pub enum FlareKind {
     HullHit,
     /// A spark of a dying hull (`stock_hull_hits.rs`).
     DeathSpark,
+    /// A spark of a damaged system under repair (`repair_sparks.rs`).
+    RepairSpark,
 }
 
 /// Where a flare hangs.
