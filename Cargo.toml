@@ -21,6 +21,7 @@ members = [
     "crates/sta_tools",
     "crates/sta_testkit",
     "crates/sta64",
+    "crates/sta_maintenance",
 ]
 # `cargo run` (and bare `cargo build`/`cargo test`) target the game; use
 # `-p <crate>` or `--workspace` for the others.
@@ -78,6 +79,11 @@ getrandom = "0.4.3"
 # Mod manifests (manifest.toml) and their version requirements.
 toml = "1.2.1"
 semver = "1.0.28"
+tiny_http = "0.12"
+zip = { version = "4", default-features = false }
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+regex = "1"
+sysinfo = { version = "0.39", default-features = false, features = ["system", "disk"] }
 # Native glTF parsing and image decoding; versions already occur in Bevy's lock graph.
 gltf = { version = "=1.4.1", default-features = false, features = ["utils", "names", "KHR_materials_unlit"] }
 base64 = "=0.23.1"

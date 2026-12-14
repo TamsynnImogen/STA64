@@ -1,0 +1,12 @@
+[
+  {
+    "id": "sta64",
+    "version": "1.2.0-alpha.2",
+    "target": "linux-x86_64",
+    "url": "https://example.invalid/desktop.zip",
+    "size": 12345,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+    "notes": "Synthetic release for signature verification only.",
+    "compatibility": "Keep a copy of older saves."
+  }
+]
