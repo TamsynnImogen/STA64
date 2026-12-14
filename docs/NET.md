@@ -185,8 +185,8 @@ offset size  field
 `MAX_FRAME_BYTES` is 64 KiB. Every variable-length field has its own bound
 (`proto.rs` constants): player names 32 bytes, chat 256, mission text 4096
 (S2's `MAX_MISSION_TEXT_BYTES`), at most 256 commands and 8 scheduled changes
-per turn record, 16 packs per peer, 16 section digests per `Sections`, 256 rule entries per `Rules` part and 64
-parts. `Message::validate` checks them all; `decode` runs it on every frame
+per turn record, 16 packs per peer, 16 section digests per `Sections`, 256 rule entries per `Rules` part and 96
+parts (24,576 entries). `Message::validate` checks them all; `decode` runs it on every frame
 and `encode` refuses to send anything `decode` would refuse.
 
 A turn record is also bounded by bytes: `TurnCommands::fill` takes commands
@@ -248,11 +248,15 @@ joiner                         host
   snapshots carry.
 - **Naming the key.** A digest cannot say what differs, so on a mismatch the
   host asks for the joiner's resolved rules (`RulesRequest`). The joiner sends
-  them as `Rules` parts (`rules_parts`): sorted by key across all parts, keys
+  them as `Rules` parts (`rules_parts`). A measured Fleet Operations selection
+  needs 83 parts for 21,007 entries. The larger list bound changes no frame
+  encoding or digest. A host with the previous 64-part limit can still refuse
+  an oversized diagnostic list as a protocol error. Equal digests skip this
+  exchange. Entries are sorted by key across all parts, keys
   at most 96 bytes, values over 96 bytes replaced by `#<length>:<FNV-1a-64>`
   (`hashed_value`). Nothing is truncated, so a long value that differs late
   still differs and two long keys never collide. The host feeds the parts to a
-  `RulesAssembler`, which refuses parts out of order, duplicated, over 64, or
+  `RulesAssembler`, which refuses parts out of order, duplicated, over 96, or
   with keys going backwards (then `Refuse(Protocol)`), renders its own list
   the same way (`wire_entries`), and walks both (`first_difference`). It
   refuses with the first differing key and both values, so both screens can
@@ -698,7 +702,7 @@ Every peer is untrusted, and so is anything relayed.
   length prefix before the bytes run out, and decoded commands are larger
   than their varints. That bound is per frame and fixed. No message type is
   recursive. Before a joiner is accepted, the host holds at most one rules
-  list of 64 frames for it.
+  list of 96 frames for it.
 - **Authority** (sections 6 and 9) keeps a peer from issuing another seat's
   orders, edits, bench commands or schedules, or the host's messages; the sim
   already rejects invalid orders deterministically (`SimEvent::Rejected`).
