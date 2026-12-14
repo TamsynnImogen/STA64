@@ -165,11 +165,6 @@ impl Seen {
     pub(super) fn place(&self, id: EntityId) -> Option<(Vec3, Vec3)> {
         self.0.get(&id).map(|u| (u.pos, u.heading))
     }
-
-    #[cfg(test)]
-    pub(super) fn insert_for_test(&mut self, id: EntityId, pos: Vec3, heading: Vec3) {
-        self.0.insert(id, SeenUnit { pos, heading, ..SeenUnit::default() });
-    }
 }
 
 pub struct ImpactFxPlugin;

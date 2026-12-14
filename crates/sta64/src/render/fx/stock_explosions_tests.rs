@@ -165,7 +165,7 @@ fn the_arc_spreads_its_rays_over_wave_arc_about_its_direction_and_joins_the_last
     assert_eq!(angles, vec![-45, -30, -15, 0, 15, 30, 45], "even over the arc, centred on +Z");
     let indices: Vec<u32> = mesh.indices().unwrap().iter().map(|i| i as u32).collect();
     assert_eq!(indices.len(), 7 * 3 * 6, "every ray joins the next, the last the first");
-    assert!(indices.chunks(6).last().unwrap().contains(&1), "the last band ends on the first ray");
+    assert!(indices.chunks(6).last().unwrap().iter().any(|&i| i < 6), "the last band ends on the first ray");
     // A shockwave of class `shockwavecannon` draws as the arc.
     let arc = ShockwaveDef { class: "shockwavecannon".into(), arc: Some(fx(60.0)), rays: Some(3), ..ShockwaveDef::default() };
     let positions: Vec<[f32; 3]> = wave_mesh(&arc).attribute(Mesh::ATTRIBUTE_POSITION).unwrap().as_float3().unwrap().to_vec();

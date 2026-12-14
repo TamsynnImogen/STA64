@@ -35,7 +35,7 @@ fn fire(db: &ContentDb, name: &str, target: Target) -> Option<WaveSpawn> {
 }
 
 fn point(x: i32, z: i32) -> Target {
-    Target::Point(sta_sim::Vec3::new(Fixed::from_int(x), Fixed::ZERO, Fixed::from_int(z)))
+    Target::Point(sta_sim::Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) })
 }
 
 #[test]
