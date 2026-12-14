@@ -1,4 +1,4 @@
-# PR #NNNN: Armada I fire arc, collision radius, life-support drain and repair-time units follow the original
+# PR #1976: Armada I fire arc, collision radius, life-support drain and repair-time units follow the original
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
