@@ -1068,3 +1068,6 @@ fn the_listing_shows_refused_files_with_their_reason() {
     assert!(e.iter().find(|l| l.file_name == "a-good.stasave").unwrap().outcome.is_ok());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[path = "save_file/paid_research.rs"]
+mod paid_research;
