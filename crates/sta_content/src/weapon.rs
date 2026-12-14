@@ -322,18 +322,7 @@ fn look_num(r: &mut Reader, key: &str) -> Option<f32> {
 /// that read `travelTimeFraction` and the flare keys, and their defaults, are read from the
 /// executable, static.
 fn shot_look(o: &mut Reader, class: &str, profile: crate::Profile) -> ShotLook {
-    let light = o.odf.list("lightColor");
-    let light = match light[..] {
-        [r, g, b, ..] => {
-            let n = |t: &str| t.trim_end_matches(['f', 'F', ';']).parse::<f32>().ok().filter(|v| v.is_finite() && *v >= 0.0);
-            match (n(r), n(g), n(b)) {
-                (Some(r), Some(g), Some(b)) => Some([r, g, b]),
-                _ => None,
-            }
-        }
-        _ => None,
-    };
-    let light = light.map(|color| ShotLight {
+    let light = ShotLight::colour_of(o.odf).map(|color| ShotLight {
         color,
         falloff_start: look_num(o, "lightFalloffStart").unwrap_or(ShotLight::DEFAULT_FALLOFF_START),
         falloff_range: look_num(o, "lightFalloffRange").unwrap_or(ShotLight::DEFAULT_FALLOFF_RANGE),
@@ -1666,6 +1655,17 @@ mod look_tests {
         assert_eq!((l.color, l.falloff_start, l.falloff_range), ([0.5, 0.25, 1.0], 60.0, 9.0));
         assert_eq!(look("pphaser", "lightFalloffStart = 60\n").light, None);
         assert_eq!(look("pphaser", "lightColor = 1 2\n").light, None);
+    }
+
+    #[test]
+    fn any_odf_reads_its_light_the_same_way() {
+        // Invented values: tab-separated numbers, a negative falloff reads as absent, a bad channel means no light.
+        let odf = |text: &str| sta_odf::resolve("x", &mut |_| Some(text.into())).unwrap();
+        let l = ShotLight::from_odf(&odf("classLabel = \"scrap\"\nlightColor = 1\t0.5\t0\nlightFalloffStart = 300\nlightFalloffRange = -2\n")).unwrap();
+        assert_eq!((l.color, l.falloff_start, l.falloff_range), ([1.0, 0.5, 0.0], 300.0, ShotLight::DEFAULT_FALLOFF_RANGE));
+        assert_eq!(ShotLight::from_odf(&odf("lightColor = 1 x 0\n")), None);
+        assert_eq!(ShotLight::from_odf(&odf("lightColor = 1 -1 0\n")), None);
+        assert_eq!(ShotLight::from_odf(&odf("lightFalloffStart = 300\n")), None);
     }
 
     #[test]

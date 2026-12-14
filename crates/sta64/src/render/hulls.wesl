@@ -42,10 +42,11 @@ struct HullParams {
     nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it
 };
 
-// The Stock look's nebula lights (render/stock/nebula_light.rs): one buffer every hull material binds.
+// The Stock look's point lights, nebulae, shots and objects (render/stock/nebula_light.rs): one buffer every hull
+// material binds. The array length is nebula_light.rs's MAX_LIGHTS.
 struct NebulaLights {
-    pos: array<vec4<f32>, 8>, // each light's world position; w its falloff start
-    col: array<vec4<f32>, 8>, // its colour (the light's own numbers); w its falloff range
+    pos: array<vec4<f32>, 16>, // each light's world position; w its falloff start
+    col: array<vec4<f32>, 16>, // its colour (the light's own numbers); w its falloff range
     count: vec4<f32>,         // x: how many
 };
 
@@ -208,7 +209,7 @@ fn add_emissive(c: vec3<f32>, em: vec3<f32>) -> vec3<f32> {
     return from_srgb(clamp(to_srgb(c) + to_srgb(em), vec3<f32>(0.0), vec3<f32>(1.0)));
 }
 
-// One nebula's point light on a Stock surface (render/stock/nebula_light.rs, `reaches`): N.L, full up to
+// One point light (a nebula's, a shot's, an object's) on a Stock surface (render/stock/nebula_light.rs, `reaches`): N.L, full up to
 // the falloff start, then linear to nothing over the falloff range; lighting model 1 divides it by the
 // distance once more (the engine's routine for that model, bug-compatible); model 0 takes none.
 fn nebula_light(n: vec3<f32>, wp: vec3<f32>, j: i32) -> vec3<f32> {
@@ -248,8 +249,8 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
             spec += c * pow(max(0.0, dot(n, h)), k.mspc.a);
         }
     }
-    // The nebulae's lights, added to the same sum as the directional ones.
-    let ncount = min(i32(nebula.count.x), 8);
+    // The point lights (nebulae, shots, objects), added to the same sum as the directional ones.
+    let ncount = min(i32(nebula.count.x), 16);
     for (var j = 0; j < ncount; j++) {
         let nl = nebula_light(n, wp, j);
         sum += nl; sum_diffuse += nl;

@@ -413,15 +413,19 @@ impl Plugin for HullPlugin {
             .init_resource::<HullLighting>()
             .init_resource::<HullView>()
             .init_resource::<crate::render::stock::nebula_light::NebulaLights>()
+            .init_resource::<crate::render::stock::nebula_light::PointLights>()
             .init_resource::<HullMaterials>()
             .init_resource::<fade::HullFades>()
             .insert_resource(crate::render::mapped::MapSwitches::startup())
             .add_plugins(crate::render::stock::hulls::StockHullsPlugin)
             .add_systems(Update, (
-                toggle, crate::render::stock::nebula_light::update, update_view, apply.in_set(HullApply),
+                // After `Interpolate`, where this frame's shot and object lights are written.
+                toggle, crate::render::stock::nebula_light::update.after(crate::app::GameSet::Interpolate), update_view, apply.in_set(HullApply),
                 update_emissive.after(crate::app::GameSet::SimLink).after(crate::clock::advance_idle_clock),
                 follow_source,
             ).chain());
+        // The Fleet Operations objects' lights, written where the shots' are, for the point lights above.
+        app.add_systems(Update, crate::render::stock::object_lights::collect.in_set(crate::app::GameSet::Interpolate));
         emissive_bloom::register(app);
     }
 

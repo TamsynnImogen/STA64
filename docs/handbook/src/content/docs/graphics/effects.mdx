@@ -15,6 +15,8 @@ sources:
   - crates/sta64/src/render/fx/stock_shield_hits.rs
   - crates/sta64/src/render/nebula.rs
   - crates/sta64/src/render/stock/nebula_light.rs
+  - crates/sta64/src/render/stock/object_lights.rs
+  - crates/sta64/src/render/fx/stock_shots.rs
   - crates/sta64/src/render/planet.rs
   - crates/sta64/src/render/planet_rules.rs
   - crates/sta64/src/render/profile.rs
@@ -45,7 +47,8 @@ slot (D12).
 | Sparks along a station or ship while it is built | the built object's ODF: `weldingSpriteName`, `weldingRadius`, `weldingSpeed` | [Build sparks](#build-sparks) |
 | A craft's own shields-down model (Fleet Operations profiles) | the craft ODF's `ShieldDown` | [Shields down and shield size](#shields-down-and-shield-size) |
 | The size of a craft's shield drawing (Roots profile) | the craft ODF's `shieldScale` | [Shields down and shield size](#shields-down-and-shield-size) |
-| Colour of a weapon with no recipe | the weapon ODF's `lightColor` (three numbers, 0 to 1 or 0 to 255) | [ODF files](../../rules/odf/) |
+| A shot's light on nearby ships, and (Fleet Operations) an object's | the ordnance or object ODF's `lightColor`, `lightFalloffStart`, `lightFalloffRange` | [Shot and object lights](#shot-and-object-lights) |
+| Colour of a weapon with no recipe (Remaster look) | the weapon ODF's `lightColor` (three numbers, 0 to 1 or 0 to 255) | [ODF files](../../rules/odf/) |
 | Effect textures | replace the texture file with the same name | [Textures](../textures/) |
 | An effect's shader code | developer-only shadowing, unstable | [Shaders](../shaders/) |
 
@@ -171,6 +174,31 @@ glow_falloff_range = 30.0
 ```
 
 The Remaster look keeps its own, brighter light from the same colour keys.
+
+### Shot and object lights
+
+In the Stock look an ordnance that sets `lightColor` lights the ships and
+stations around it while it flies, in every game: a torpedo or sprite shot from
+its centre, a pulse from its head, a beam from where it leaves the firing
+hardpoint. The light is full up to `lightFalloffStart` and fades to nothing over
+the next `lightFalloffRange` (defaults 100 and 5), the same rule as a nebula's.
+An ordnance without `lightColor` sheds no light. Only shots the Stock look draws
+carry it so far: a special weapon's ordnance does not light yet.
+
+Under the Fleet Operations profiles (and Native) any other object that sets
+`lightColor` carries the same light at its centre, for example a glowing moon. A
+nebula keeps its own light. Stock Armada I and II light ordnance only.
+
+```ini title="mymod_torpedo.odf"
+lightColor = 0.2 0.9 0.4
+lightFalloffStart = 60.0
+lightFalloffRange = 20.0
+```
+
+Write the colour from 0 to 1, as stock data does; a larger number saturates the
+lit colour. At most sixteen point lights (nebulae, shots and objects together,
+the nearest to the camera) light the hulls at once, so in a fight with many lit
+shots a nebula's light can drop out for a while.
 
 ## Planet bodies
 
