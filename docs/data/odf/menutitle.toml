@@ -7,3 +7,6 @@ purpose = "In-game title of a map editor menu (child config files)"
 
 [support]
 status = "yes"
+note = "Title of an editor menu or sub-menu file. Armada I has no such key (its editor titles use another key). Executable (static); Roots read directly, others derived."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

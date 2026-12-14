@@ -7,6 +7,6 @@ purpose = "Localised string key for the faction name shown in the interface"
 
 [support]
 status = "yes"
-note = "Ignored by stock Armada I. The Armada II compatibility extension retains the key."
+note = "Race label key of the Armada II family (shown in the multiplayer setup dialog). Armada I has no such key and reads its own display name instead; STA64 reads only that there. Executable (static); Fleet Operations derived."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

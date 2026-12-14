@@ -7,5 +7,5 @@ purpose = "Crew gained per second per starbase"
 
 [support]
 status = "yes"
-note = "Default of three crew per second in legacy profiles. Explicit zero disables accumulation."
-verified = { A2 = "exe" }
+note = "Crew added per second to the team pool by a finished starbase of its own race (planets use the team race's rate with a planet modifier). An absent key uses the engine default in every game, as STA64 does; an explicit zero disables it. Executable (static); Fleet Operations derived."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

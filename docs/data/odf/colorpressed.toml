@@ -6,4 +6,6 @@ kind = "rgb;float-array"
 purpose = "Colour of buttons while clicked"
 
 [support]
-status = "yes"
+status = "partial"
+note = "As colorActive: one global set from the shared button definition. Executable (static); Fleet Operations derived. STA64 reads the set per command ODF (a button without one takes only the active colour from the shared button definition) and tints panel group buttons with a fixed constant in the Armada II look, so not every button path uses the one set."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

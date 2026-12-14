@@ -2,3 +2,6 @@ key = "buttonname"
 
 [support]
 status = "yes"
+note = "Command ODF key of the Armada II family; Armada I has no command ODFs and no reader. Executable (static); Fleet Operations derived."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

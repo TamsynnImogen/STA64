@@ -7,6 +7,6 @@ purpose = "Music file for the faction in missions"
 
 [support]
 status = "yes"
-note = "Ignored by stock Armada I. The Armada II compatibility extension retains the key. Armada II and Fleet Operations do not substitute the mission file in multiplayer."
+note = "Race music file for campaign missions; when empty the multiplayer file is copied into it by the race reader. Armada I has no such key. STA64 also plays it in the front end, which has no counterpart found in the originals (inferred). Executable (static); Fleet Operations 3.x derived, the Fleet Operations 4.0 and Roots hooks replace the music player (static)."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "exe", Roots = "exe" }
