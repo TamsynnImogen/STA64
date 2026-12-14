@@ -135,7 +135,11 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// a mission's immediate cloak puts the device straight into the fully cloaked state with no cost
 /// or timer, where earlier builds ran a normal engage (Armada I) or did nothing (Fleet Operations
 /// entity scripts), so format 40 is refused, not replayed into a desync.
-pub const FORMAT_VERSION: u16 = 41;
+/// Format 42 (#1739) has Roots engage a stock cloaking device whose `stepSize` reads zero on every
+/// spawn (map objects, script spawns, starting units), not only on a yard's, and lets a Roots craft
+/// of the fire-from-cloak `avoidanceClass` fire its regular weapons from a full cloak: neither moves
+/// the content digest, so format 41 is refused, not replayed into a desync.
+pub const FORMAT_VERSION: u16 = 42;
 pub(crate) const PRE_REPEAT_FORMAT: u16 = 35;
 
 /// Supported pre-repeat journals also predate the name draw. Apply both
@@ -1173,9 +1177,9 @@ mod tests {
         // repair-yard rules of format 32, the station-box steering of format 33 and the replacement
         // shield transfer of format 34, the cloak alert and Roots spawn of format 35 and the order-flow rules
         // of format 38 (formats 36 and 37 before them), the name draws of format 39 and the Fleet
-        // Operations cloak change of format 40 and the immediate cloak of format 41 are refused.
-        // Format 35 retains a dedicated reader.
-        for found in (25..=34u16).chain(36..=40) {
+        // Operations cloak change of format 40, the immediate cloak of format 41 and the Roots spawn cloak
+        // and fire from cloak of format 42 are refused. Format 35 retains a dedicated reader.
+        for found in (25..=34u16).chain(36..=41) {
             bytes[4] = found as u8;
             assert_eq!(Replay::decode(&bytes).unwrap_err(), ReplayError::FormatVersion { found });
         }

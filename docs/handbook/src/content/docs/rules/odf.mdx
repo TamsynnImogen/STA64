@@ -576,8 +576,16 @@ energyDrainRate = 5
 Armada II or Fleet Operations 3.x and 4.0. Roots gives the last two a meaning
 of its own. In `fo4`, `stepSize = 0` on a stock `cloakingdevice` or
 `phasecloakdevice` makes a ship engage its cloak (a normal engage, cost and
-`effectTimer` included) when a yard finishes it; `unsafeCloakDistance` is not
-implemented yet.
+`effectTimer` included) as soon as it exists: built by a yard, placed on the
+map, spawned by a mission script or given as a starting unit alike;
+`unsafeCloakDistance` is not implemented yet.
+
+The Roots engine also gives one value of a unit's `avoidanceClass` a meaning of
+its own: in `fo4` a unit of that class fires its regular weapons while fully
+cloaked, stays cloaked and is not decloaked by an attack order. Its special
+weapons still need `cloakEnable` to fire from the cloak, and it holds its fire
+while the cloak engages or disengages, as any ship does. The other profiles
+read `avoidanceClass` for obstacle avoidance only.
 
 ### Fleet Operations special abilities
 

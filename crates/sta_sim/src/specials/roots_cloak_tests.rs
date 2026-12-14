@@ -1,0 +1,131 @@
+//! Roots' engine switches on the stock cloak (#1739): every spawn engages a device whose
+//! `stepSize` reads zero, and one `avoidanceClass` fires its regular weapons from a full cloak.
+
+use super::*;
+use crate::command::Edit;
+use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use sta_content::{MapDef, MapObject, Profile};
+
+/// The class the Roots executable exempts from its fully-cloaked test (the rule's constant).
+const FIRES_FROM_CLOAK: i32 = super::super::ROOTS_FIRE_FROM_CLOAK_CLASS;
+
+/// The fixture content under `profile`, with the plain cloaker's device spawning cloaked
+/// (`cloak_when_built`, which the loader sets for Roots content whose `stepSize` reads zero) and
+/// the plain cloaker's `avoidanceClass` set to `class`.
+fn content(profile: Profile, class: Option<i32>) -> Arc<ContentDb> {
+    let fake = sta_content::fake::db();
+    let (units, weapons) = fixture::defs();
+    let (stock_units, stock_weapons) = fixture::stock_defs();
+    let mut b = sta_content::ContentDb::builder().profile(profile).features(fake.features().clone());
+    for mut w in fake.weapons().cloned().chain(weapons).chain(stock_weapons) {
+        w.cloak_when_built = w.odf == "fx_cloak_plain";
+        b = b.weapon(w);
+    }
+    for mut u in fake.units().cloned().chain(units).chain(stock_units) {
+        if u.odf == "fx_cloaker_plain" {
+            u.stats.avoidance_class = class;
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+fn setup(db: &Arc<ContentDb>, map: MapDef) -> GameSetup {
+    let seat = |id: u8| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+    GameSetup { seed: 3, map: Arc::new(map), content: Arc::clone(db), players: vec![seat(1), seat(2)], options: GameOptions::default() }
+}
+
+/// After the engage the device's timer runs and the unit is fully cloaked.
+fn cloaks_fully(sim: &mut Sim, id: EntityId) -> bool {
+    run(sim, &[], 31);
+    sim.specials.cloak_state(id) == Some(CloakState::Cloaked) && sim.unit(id).unwrap().flags.contains(UnitFlags::CLOAKED)
+}
+
+#[test]
+fn roots_cloaks_map_objects_by_step_size() {
+    for profile in Profile::ALL {
+        let db = content(profile, None);
+        let mut map = MapDef::empty();
+        for odf in ["fx_cloaker_plain", "fx_cloaker"] {
+            map.objects.push(MapObject { odf: odf.into(), owner: Some(1), pos: v(0, 0), heading: AHEAD, label: None, initial: None });
+        }
+        let mut sim = Sim::from_setup(&setup(&db, map));
+        let ids: Vec<EntityId> = sim.units.iter().map(|u| u.id).collect();
+        let [plain, other] = ids[..] else { panic!("two map objects: {ids:?}") };
+        let roots = profile == Profile::Fo4;
+        assert_eq!(sim.specials.cloak_state(plain).is_some(), roots, "{profile:?}: engaging as the map loads");
+        assert!(sim.specials.cloak_state(other).is_none(), "{profile:?}: a device with a nonzero stepSize stays off");
+        // A normal engage: the cost is paid.
+        let full = Fixed::from_int(600);
+        assert_eq!(sim.specials.energy_of(plain).is_some_and(|e| e < full), roots, "{profile:?}");
+        assert_eq!(cloaks_fully(&mut sim, plain), roots, "{profile:?}");
+    }
+}
+
+#[test]
+fn roots_cloaks_script_spawns_by_step_size() {
+    for profile in Profile::ALL {
+        let db = content(profile, None);
+        let mut sim = Sim::from_setup(&setup(&db, MapDef::empty()));
+        let key = db.key("fx_cloaker_plain").unwrap();
+        let id = sim.units.next_id();
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Spawn { odf: key, player: PlayerId(2), pos: v(0, 0), heading: AHEAD }));
+        let roots = profile == Profile::Fo4;
+        assert_eq!(sim.specials.cloak_state(id).is_some(), roots, "{profile:?}");
+        assert_eq!(cloaks_fully(&mut sim, id), roots, "{profile:?}");
+    }
+}
+
+#[test]
+fn roots_starting_units_cloak_by_step_size() {
+    for profile in [Profile::Fo4, Profile::Sta2Classic] {
+        let db = content(profile, None);
+        let mut sim = Sim::from_setup(&setup(&db, MapDef::empty()));
+        let id = sim.units.next_id();
+        let start = sta_content::StartPos { slot: 1, pos: v(0, 0), heading: AHEAD };
+        let loadout = sta_content::Loadout { units: vec![db.key("fx_cloaker_plain").unwrap()], stock: Default::default(), crew: None, source: "default".into() };
+        sim.place_start(PlayerId(1), &start, &loadout);
+        assert_eq!(sim.specials.cloak_state(id).is_some(), profile == Profile::Fo4, "{profile:?}");
+    }
+}
+
+#[test]
+fn roots_fire_from_cloak_class_fires_its_regular_weapons_and_stays_cloaked() {
+    for profile in Profile::ALL {
+        for class in [Some(FIRES_FROM_CLOAK), Some(5), None] {
+            let (mut sim, c, e, _) = scene_with(world_with(content(profile, class)), "fx_cloaker", 3000);
+            // The plain cloaker with this class, uncloaked, beside the scene's own cloaker.
+            let db = sim.content().unwrap().clone();
+            let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(1), v(0, 100), AHEAD).unwrap();
+            let _ = c;
+            run(&mut sim, &[cloak(1, id, true)], 40);
+            assert_eq!(sim.specials.cloak_state(id), Some(CloakState::Cloaked), "{profile:?} {class:?}");
+            sim.units.get_mut(e).unwrap().pos = v(300, 100);
+            let attack = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![id], target: e }) };
+            let ev = run(&mut sim, &[attack], 3);
+            let fires = profile == Profile::Fo4 && class == Some(FIRES_FROM_CLOAK);
+            assert_eq!(!fired_by(&ev, id).is_empty(), fires, "{profile:?} {class:?}: {ev:?}");
+            assert_eq!(!sim.unit(id).unwrap().flags.contains(UnitFlags::WEAPONS_OFF), fires, "{profile:?} {class:?}");
+            // Neither the shots nor the attack order decloak it, and it stays hidden.
+            assert!(cloak_events(&ev).iter().all(|(_, on)| *on), "{profile:?} {class:?}: no decloak");
+            assert_eq!(sim.specials.cloak_state(id), Some(CloakState::Cloaked), "{profile:?} {class:?}");
+            assert!(!sees(&sim.view(), 2, id), "{profile:?} {class:?}: the enemy does not see it");
+        }
+    }
+}
+
+#[test]
+fn roots_fire_from_cloak_class_is_held_while_engaging_and_disengaging() {
+    let (mut sim, _, e, _) = scene_with(world_with(content(Profile::Fo4, Some(FIRES_FROM_CLOAK))), "fx_cloaker", 3000);
+    let db = sim.content().unwrap().clone();
+    let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(1), v(0, 100), AHEAD).unwrap();
+    // It spawns engaging (this content's device reads stepSize 0) and holds its fire until cloaked.
+    sim.units.get_mut(e).unwrap().pos = v(300, 100);
+    let ev = run(&mut sim, &[], 20);
+    assert!(fired_by(&ev, id).is_empty(), "the engage holds the weapons as for every craft: {ev:?}");
+    run(&mut sim, &[], 20);
+    assert_eq!(sim.specials.cloak_state(id), Some(CloakState::Cloaked));
+    let ev = run(&mut sim, &[cloak(1, id, false)], 3);
+    assert!(fired_by(&ev, id).is_empty(), "the disengage holds the weapons as for every craft: {ev:?}");
+    assert!(sim.unit(id).unwrap().flags.contains(UnitFlags::WEAPONS_OFF));
+}

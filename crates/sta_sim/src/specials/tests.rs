@@ -543,6 +543,9 @@ fn with_the_cloak_fire_switch_only_cloak_enabled_weapons_fire_from_a_cloak() {
 #[path = "cloak_presentation_tests.rs"]
 mod cloak_presentation_tests;
 
+#[path = "roots_cloak_tests.rs"]
+mod roots_cloak_tests;
+
 const FLEET_PROFILES: [sta_content::Profile; 3] = [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4];
 
 fn rejected(ev: &[(u64, SimEvent)]) -> bool {

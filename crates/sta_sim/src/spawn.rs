@@ -199,6 +199,7 @@ impl Sim {
         self.default_alert(id);
         self.register_fleet_cloak(id);
         self.register_fleet_perception(id);
+        self.cloak_spawned_unit(id);
         Some(id)
     }
 
