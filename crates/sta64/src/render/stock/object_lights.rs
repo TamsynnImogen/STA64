@@ -38,6 +38,9 @@ pub fn object_light(db: &ContentDb, key: ContentKey) -> Option<ShotLight> {
     ShotLight::from_odf(&def.raw)
 }
 
+/// The content the cache was filled from, and each definition's light.
+type LightCache = (Option<Arc<ContentDb>>, HashMap<ContentKey, Option<ShotLight>>);
+
 /// Each frame: the lights of the objects the player sees, for the Stock hulls' point lights.
 pub(crate) fn collect(
     link: Option<Res<SimLink>>,
@@ -45,7 +48,7 @@ pub(crate) fn collect(
     entities: Option<Res<SimEntities>>,
     objects: Query<(&GlobalTransform, Option<&InheritedVisibility>)>,
     mut lights: ResMut<PointLights>,
-    mut cache: Local<(Option<Arc<ContentDb>>, HashMap<ContentKey, Option<ShotLight>>)>,
+    mut cache: Local<LightCache>,
 ) {
     let mut now = Vec::new();
     if let (Some(link), Some(content), Some(entities)) = (link, content, entities)
