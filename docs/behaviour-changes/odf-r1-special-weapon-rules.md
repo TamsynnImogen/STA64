@@ -1,4 +1,4 @@
-# PR #0: FO special-weapon effect keys follow each game
+# PR #1957: FO special-weapon effect keys follow each game
 
 Evidence grade for every row: read from the executables and hooks, static, unless the row says
 otherwise. FO = Fleet Operations 3.x, 4.0 and Roots.
