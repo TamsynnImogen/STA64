@@ -1872,3 +1872,7 @@ impl crate::Sim {
             .collect()
     }
 }
+
+#[cfg(test)]
+#[path = "hit_location_rec_tests.rs"]
+mod hit_location_rec_tests;
