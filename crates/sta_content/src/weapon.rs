@@ -1914,6 +1914,14 @@ mod look_tests {
             }
             other => panic!("{other:?}"),
         }
+        // Without `maxScale` a flux wave grows to the class default, 10.1, from `initialScale`.
+        match effect(crate::Profile::Sta2Classic, "fluxwave", "Radius = 20\n") {
+            A2Effect::Stock(StockSpecial::FluxWave { radius, start, model, .. }) => {
+                let max = Fixed::from_f64(10.1);
+                assert_eq!((radius, start, model.max), (Fixed::from_int(20) * max, Fixed::from_int(20) * Fixed::from_f64(0.1), max));
+            }
+            other => panic!("{other:?}"),
+        }
         // Drawn from a scale of a hundredth on, at `visualFactor` times the scale.
         assert_eq!(model.drawn(0.0), Some(1.0));
         assert_eq!(model.drawn(1.0), Some(20.0));

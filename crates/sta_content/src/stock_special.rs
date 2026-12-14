@@ -707,7 +707,9 @@ pub(crate) fn parse(
         ("toggleweapon", Some("fluxwave")) if !a1 => {
             let growth = ord.ticks("expansionTime");
             let shrink = ord.ticks("retractionTime");
-            let max = ord.num("maxScale").unwrap_or(0.0);
+            // The flux wave's class defaults `maxScale` to 10.1 as the black hole creator's does (read from the
+            // executables, static).
+            let max = ord.num("maxScale").unwrap_or(10.1);
             let model = ModelScale::read(&mut ord, max);
             let reach = ord.fixed("Radius");
             return Some((
