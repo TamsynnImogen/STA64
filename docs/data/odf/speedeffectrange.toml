@@ -7,3 +7,5 @@ purpose = "Distance from centre at which entering craft begin to accelerate"
 
 [support]
 status = "yes"
+note = "Wormhole transit speed-up: the largest speed factor and its distance, with engine defaults when absent. Read by every game (read from the executable, static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

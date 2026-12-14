@@ -7,3 +7,5 @@ purpose = "Wormhole ODF the quantum singularity opens"
 
 [support]
 status = "yes"
+note = "Wormhole generator's gate ODF (read by every game, from the executable, static). In the quantum effect the gate pairs with its own partner on the neutral team."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

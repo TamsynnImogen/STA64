@@ -7,3 +7,5 @@ purpose = "Expansion speed of the shockwave ring"
 
 [support]
 status = "yes"
+note = "Explosion ring growth rate, with an engine default when absent. Same in every game (read from the executable, static); the Fleet Operations builds share the stock routine."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

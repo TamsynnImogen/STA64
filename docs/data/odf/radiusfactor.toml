@@ -7,3 +7,5 @@ purpose = "Scales the shockwave radius and its damaging area"
 
 [support]
 status = "yes"
+note = "Explosion ring and fireball sizing: the end radius is the radius times this factor, with an engine default when absent. Same in every game (read from the executable, static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

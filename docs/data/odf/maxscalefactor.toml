@@ -7,3 +7,5 @@ purpose = "Maximum stretch factor reached at the centre"
 
 [support]
 status = "yes"
+note = "Wormhole transit stretch: the largest scale factor and the distance over which it builds up, with engine defaults when absent. Read by every game (read from the executable, static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

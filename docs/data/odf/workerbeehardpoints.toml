@@ -7,3 +7,5 @@ purpose = "Rig hardpoint each worker bee leaves from and returns to"
 
 [support]
 status = "yes"
+note = "List of hardpoints the worker bees leave from, empty when absent and not inherited (read by every game from the executable, static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

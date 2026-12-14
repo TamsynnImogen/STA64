@@ -7,3 +7,5 @@ purpose = "Worker bee object name"
 
 [support]
 status = "yes"
+note = "Worker bee model name of a rig, with a fixed built-in default (read by every game from the executable, static). Drone-type specials also read it in the original; STA64 reads it for rigs only."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

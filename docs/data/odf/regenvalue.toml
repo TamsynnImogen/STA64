@@ -7,3 +7,5 @@ purpose = "Multiplier on craft shield regeneration inside"
 
 [support]
 status = "yes"
+note = "Whole-number per-second restore values of a nebula. Read by every game (read from the executable, static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

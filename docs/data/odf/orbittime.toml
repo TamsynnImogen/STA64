@@ -7,3 +7,6 @@ purpose = "Seconds for one orbit around the planet"
 
 [support]
 status = "yes"
+note = "Seconds one orbit takes for a planet mining base, with an engine default when absent (Armada II family; read from the executable, static). Armada I has no such key. STA64 uses none when absent."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

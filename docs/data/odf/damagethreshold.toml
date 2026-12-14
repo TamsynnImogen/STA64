@@ -7,3 +7,5 @@ purpose = "Per-shot damage needed to cause crew casualties through shields"
 
 [support]
 status = "yes"
+note = "Per-shot damage needed before shields let crew casualties through. Both engine families read it, with different rules for the lower gate and the cap (read from the executable, static); the Fleet Operations builds run the Armada II routine unchanged."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

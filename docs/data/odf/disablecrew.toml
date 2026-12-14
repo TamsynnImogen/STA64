@@ -7,3 +7,5 @@ purpose = "Disables life support of units inside, causing crew loss"
 
 [support]
 status = "yes"
+note = "Nebula drains crew from craft inside it. Read by every game (drain measured in Armada I; read from the executable, static elsewhere)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

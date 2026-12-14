@@ -7,3 +7,6 @@ purpose = "Allows ordering regular-weapon attacks on planets"
 
 [support]
 status = "yes"
+note = "Weapon may target planets (Armada II family; read from the executable, static: attack check, target validity, target choice). Armada I has no such key."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

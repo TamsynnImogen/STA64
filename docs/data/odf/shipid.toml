@@ -7,3 +7,6 @@ purpose = "Craft ODF that emerges from the singularity (spawned neutral); invali
 
 [support]
 status = "yes"
+note = "Craft ODF the quantum singularity builds at the spot and sends through the new wormhole (Armada II family; read from the executable, static). Armada I only has a save label of that name. STA64 spawns the craft beside a gate instead; the mechanism differs."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

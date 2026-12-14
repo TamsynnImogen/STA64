@@ -7,3 +7,6 @@ purpose = "Controls how rapidly craft are slowed to the speed fraction"
 
 [support]
 status = "yes"
+note = "Armada I nebula slowdown coefficient. In the Armada II family it is read but has no speed effect alone (measured in the stock game; read from the executable, static). STA64 applies it in Armada I only."
+ignored = ["A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

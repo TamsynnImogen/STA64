@@ -7,3 +7,5 @@ purpose = "Hardpoints on the model where research pods are built"
 
 [support]
 status = "yes"
+note = "Hardpoint list of a research station where its pods attach (read by every game from the executable, static). The Fleet Operations hook enlarges slot arrays but does not change this key."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

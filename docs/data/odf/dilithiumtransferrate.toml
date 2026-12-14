@@ -7,3 +7,5 @@ purpose = "Dilithium per second moved from a freighter to the station; 0 hides t
 
 [support]
 status = "yes"
+note = "Resource transfer rate built from the resource name. Armada I reads it for mining stations only; the Armada II family also for trading stations and starbases, default none (read from the executable, static). STA64 uses its own Armada I default."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -7,3 +7,5 @@ purpose = "ODF of the shockwave spawned by this explosion"
 
 [support]
 status = "yes"
+note = "Names the shockwave explosion that a fireball spawns. Read by every game in the fireball constructor (read from the executable, static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
