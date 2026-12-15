@@ -2,3 +2,5 @@ key = "sta64_queuelimit"
 
 [support]
 status = "yes"
+note = "STA64's own key, not read by the originals: the name occurs in no game's executable or hook (static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
