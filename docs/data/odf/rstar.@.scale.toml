@@ -1,0 +1,12 @@
+key = "rStar.#.scale"
+
+[manual]
+engine = "A2"
+kind = "float"
+purpose = "Star scale of an extra lettered layer some mods' starfield ODFs set"
+
+[support]
+status = "no"
+note = "No game reads it: as `rStar.#`, the lettered layer is unknown to every engine and hook, so the value has no effect in Roots or elsewhere."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
