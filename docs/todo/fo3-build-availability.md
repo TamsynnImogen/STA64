@@ -7,7 +7,7 @@
 ## Follow-ups
 
 - [ ] Bench (#1772): does the original refresh an open build page at once when the fleet cap or an alliance changes, or only on the next button update? STA64 re-evaluates on every HUD refresh.
-- [ ] Bench (#1772): the player's own team counts for `requiredAlliedRace`. (settled: Open: whether the player's own team counts as allied for `requiredAlliedRace` needs a running game; -)
+- [ ] Bench (#1772): the player's own team counts for `requiredAlliedRace`.
 - [ ] Bench (#1772): a rig whose turret slot follows the upgraded turret's slot loses the old turret's button once the upgrade's tech is available, in play.
 - [ ] `requiredAlliedRace` and `buildableByOwnerRaceOnly` as build gates (build start, hotkey, greyed button) stay with #1818, which can reuse `build_availability::required_ally_present` and `sta_sim::tech::required_ally_in_view`.
 - [ ] `requiredAlliedRace` in matches that are not to the death: the original counts an eliminated ally there; the world view has no match-type field (only per-mode state such as the Collect Latinum or Assault objective), so STA64 leaves eliminated players out in every match type (interim).

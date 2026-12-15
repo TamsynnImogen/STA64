@@ -1,6 +1,6 @@
 # Later: Follow-ups from the FO hook keys in every FO profile (#1762, wp/fo-hook-keys-all-fo, 2026-12-11)
 
-- [ ] Cannon cycle under Fo3 and Fo4 (combat claim #883): Bench (#1772): compare the Dominion War hook's cannon cycle with Evolution's, and give Fo3 its own rule in `combat/weapons.rs`. (settled: Open: the Dominion War hook's cannon cycle against Evolution's; -)
+- [ ] Cannon cycle under Fo3 and Fo4 (combat claim #883): Bench (#1772): compare the Dominion War hook's cannon cycle with Evolution's, and give Fo3 its own rule in `combat/weapons.rs`.
 - [ ] Cannon target keys under Fo3 and Fo4 (combat claim #883): `usePrimaryTarget` and the other cannon target keys are now read in every FO profile; `combat/cannon_targets.rs` applies them under FleetOps4 only.
 - [ ] Fleet Operations point defence under Fo3 and Fo4 (combat claim #883): `validTargets` is read everywhere; the FO ordnance-defence path in `combat/pd.rs` runs under FleetOps4 only.
 - [ ] `HardpointShift` reset event (combat claim #883): the muzzle choice now runs in every FO profile; the shift reset in `combat/weapons.rs` stays FleetOps4-only.
