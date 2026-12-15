@@ -8,3 +8,4 @@
 - [ ] Script replace: the state of equivalent weapons (the hook hands each old weapon to its equivalent on the new ship; what it copies is not measured) and the debriefing's creation entry are not carried over. (#2028, S1)
 - [?] Script replace: the hook copies the motion when the new ship's engines are online; STA64 reads that as "its engines are not switched off", true for every freshly built ship. Whether a class without an engine system counts as online is not measured. (#2028, S1)
 - [?] `entity.omega` answers the turn rate the sim keeps (engines steering included); whether the original's getter reads the steering rate or only the scripted one is not measured. (#2028, S1)
+- [?] `craft.systems.*.active = true` on a system a hit destroyed (#2122's latch) leaves it off until repair makes it whole; the original writes the flag raw, and how it treats an online system at zero hit points is not measured (interim). (#2028, S1)

@@ -132,7 +132,13 @@ impl Sim {
         let bit = 1u8 << n;
         match field {
             SystemField::Active(on) => {
-                self.set_system_switch(id, n, !on);
+                // A system a hit destroyed keeps its latch and stays off: the repair that makes it
+                // whole switches it back on ([`Sim::yard_repair_system`]). INTERIM: the original's
+                // raw write is not followed there, so a dead system cannot read as online.
+                let latched = self.subsystems.get(id).is_some_and(|r| r.destroyed(n));
+                if !(on && latched) {
+                    self.set_system_switch(id, n, !on);
+                }
                 self.craft_systems.edit(id, |r| r.returning = if on { r.returning & !bit } else { r.returning | bit });
             }
             SystemField::PermanentDisable(on) => {
@@ -151,7 +157,8 @@ impl Sim {
     }
 
     /// System `n`'s hit points, the maximum a script wrote (else the class's) and the class's
-    /// full points: `[now, maximum, full]`.
+    /// full points: `[now, maximum, full]`. The class's points are the game's own (the content
+    /// load applies each game's minimal system and bonus to `system_hit_points`, #2122).
     fn system_points(&self, id: EntityId, n: usize) -> Option<[Fixed; 3]> {
         let u = self.units.get(id)?;
         let def = self.content.as_deref()?.unit(u.def)?;

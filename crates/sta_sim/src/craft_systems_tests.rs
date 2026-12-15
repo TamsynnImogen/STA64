@@ -136,3 +136,22 @@ fn a_damaged_system_comes_back_at_a_lower_maximum_a_script_wrote() {
     sim.step(&[]);
     assert!(online(&sim, ship, 4), "40 of the 40 written");
 }
+
+#[test]
+fn a_system_a_hit_destroyed_stays_off_when_a_script_switches_it_on() {
+    let (mut sim, ship, _) = sim();
+    // As a destroying hit leaves it (#2122): no points left, switched off, latched.
+    sim.subsystems.edit(ship, |r| {
+        r.damage[4] = Fixed::from_int(50).to_bits();
+        r.off |= 1 << 4;
+        r.set_destroyed(4, true);
+    });
+    sim.step(&[write(Subsystem::Sensors, SystemField::Active(true))(ship)]);
+    sim.step(&[]);
+    assert!(!online(&sim, ship, 4), "a dead system stays off");
+    assert!(sim.subsystems.get(ship).is_some_and(|r| r.destroyed(4)), "the latch stays");
+    // A script's repair makes it whole and switches it back on, as the yard rule does.
+    sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(-50)))]);
+    assert!(online(&sim, ship, 4));
+    assert!(!sim.subsystems.get(ship).is_some_and(|r| r.destroyed(4)));
+}
