@@ -241,7 +241,6 @@ fn malformed_inputs_are_rejected_without_commands() {
         "A2.GetOriginalRace(1.5)",
         "A2.GetOriginalRace('1')",
         "A2.GetOriginalRace(4294967296)",
-        "A2.GetOriginalRace(99999)",
         "A2.GetMaxHealth(0/0)",
         "A2.IsOdf(1)",
         "A2.IsOdf(1,'fx_cruiser',true)",
@@ -560,12 +559,11 @@ fn dead_handles_get_the_graded_answers_and_live_ones_are_unchanged() {
     assert!(rt.eval::<f64>(&format!("return A2.GetMaxHealth({})", first.0)).unwrap() > 0.0);
     let live: (f64, f64) = rt.eval(&format!("local p = A2.GetLocation({}); return p.x, p.z", first.0)).unwrap();
     assert_eq!(live, (-0.5, -2.0));
-    // No established answer: still raises (the prelude's swallow answers 0). The path form of
-    // GetDistance answers the far constant for a dead handle (LUA-36).
+    // The path form of GetDistance answers the far constant for a dead handle (LUA-36);
+    // GetRealTeam and GetOriginalRace answer team 0 and a null name.
     assert_eq!(rt.eval::<f64>("return A2.GetDistance(99999,'P',0)").unwrap(), crate::api::ABSENT_DISTANCE);
-    for call in ["A2.GetRealTeam(99999)", "A2.GetOriginalRace(99999)"] {
-        assert!(rt.eval::<()>(call).is_err(), "{call}");
-    }
+    assert_eq!(rt.eval::<i64>("return A2.GetRealTeam(99999)").unwrap(), 0);
+    assert!(rt.eval::<bool>("return A2.GetOriginalRace(99999) == nil").unwrap());
     // A malformed handle is not a dead one.
     assert!(rt.eval::<f64>("return A2.GetDistance(-1,1)").is_err());
     assert!(rt.take_commands().is_empty() && rt.unsupported().is_empty());

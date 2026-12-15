@@ -241,11 +241,10 @@ fn presentation_requests_are_retained_and_a_billboard_slot_takes_one_effect() {
 fn calls_without_a_sim_seam_are_counted_and_change_nothing() {
     let s = scene();
     let mut rt = runtime(&s);
-    rt.eval::<()>("A2.SetVelocity(a, {x=1,y=0,z=0}); A2.SetCombatSpeed(a, 10); A2.MonitorInputControls(function() return true end)")
-        .unwrap();
+    rt.eval::<()>("A2.SetVelocity(a, {x=1,y=0,z=0}); A2.SetCombatSpeed(a, 10)").unwrap();
     assert!(kinds(&mut rt).is_empty());
     let counted: Vec<String> = rt.unsupported().into_iter().map(|(k, _)| k).collect();
-    for name in ["A2.SetVelocity", "A2.SetCombatSpeed", "A2.MonitorInputControls"] {
+    for name in ["A2.SetVelocity", "A2.SetCombatSpeed"] {
         assert!(counted.iter().any(|k| k.starts_with(name)), "{name}: {counted:?}");
     }
     assert!(rt.eval::<()>("A2.SetCombatSpeed(a)").is_err(), "the arguments are still checked");

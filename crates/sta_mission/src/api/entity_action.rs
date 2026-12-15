@@ -48,7 +48,6 @@ pub(crate) enum EntityAction {
     ImmediateCloak,
     /// `explode()`: destroyed at once, with its explosion (`Edit::Kill`).
     Explode,
-    Hull(f64),
     ForceOntoMap(bool),
     PerceivedTeam(PlayerId),
     /// A numeric or text attribute edit (SIM-54/55/57), held for a pending spawn like the others.
@@ -159,7 +158,6 @@ impl EntityAction {
             | Self::Cloak(_)
             | Self::ImmediateCloak
             | Self::Explode
-            | Self::Hull(_)
             | Self::ForceOntoMap(_)
             | Self::PerceivedTeam(_)
             | Self::Attr(_)

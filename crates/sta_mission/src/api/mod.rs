@@ -107,6 +107,11 @@ pub(crate) fn fire_text_input(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>)
     text_input::fire(lua, ctx, errors);
 }
 
+/// One local client frame of input (`A2.inputControls`, `MonitorInputControls`).
+pub(crate) fn input_frame(lua: &Lua, controls: &[(String, i64)], errors: &mut Vec<String>) {
+    a2::input_frame(lua, controls, errors);
+}
+
 pub(crate) fn process_spawns(ctx: &mut Ctx) {
     spawn::process(ctx);
     camera_intent::process(ctx);

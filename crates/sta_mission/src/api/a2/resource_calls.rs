@@ -6,11 +6,15 @@
 //!
 //! - The first argument is an A2 team number (the numbering of `AddCrew` and `GetMetal`), the
 //!   amount a signed 32-bit int that the original converts to float; the calls return nothing.
-//! - `Add*`: stock + amount; `Set*`: amount; both clamped to `0..MAX_<resource>`, so a negative
-//!   add cannot go below 0. A team flagged "unlimited" ignores them (STA64 has no such setting).
-//! - The `MAX_*` cap (`RTS_CFG.h`) is not applied: the rules have no accessor for it, so stored
-//!   values clamp to `0..1e9` only. That the cap is the `RTS_CFG.h` value of the same resource is
-//!   inferred, not established.
+//! - `Add*`: stock + amount; `Set*`: amount; both clamped to `0..MAX_<resource>`, the
+//!   `RTS_CFG.h` maximum of the same resource (`MAX_DILITHIUM`, `MAX_LATINUM`, `MAX_METAL`,
+//!   `MAX_BIOMATTER`, the values `GetMax*` answer), so a negative add cannot go below 0 and an add
+//!   past the maximum stops at it. A header without the key leaves the original's compiled value,
+//!   which STA64 does not carry: such a resource clamps to `0..1e9` only. Fleet Operations,
+//!   Evolution and Roots run the same routines.
+//! - A team flagged "unlimited" (the original's third multiplayer starting-resources choice)
+//!   ignores them. STA64 has no such choice, and campaign missions never set the flag, so no
+//!   team is unlimited here.
 //! - A team number that no seat holds raises, like the sibling team calls (the original indexes
 //!   a null team there, which is undefined: not established).
 //!
@@ -49,8 +53,20 @@ const CALLS: [(&str, u8, bool); 8] = [
     ("AddBiomatter", 3, true),
 ];
 
-/// The most a stored value can hold here (no `MAX_*` accessor, see the module note).
-const LIMIT: i32 = 1_000_000_000;
+/// The most a stored value can hold here when the header names no maximum (see the module note).
+const LIMIT: i64 = 1_000_000_000;
+
+/// The `RTS_CFG.h` maximum of resource `res`, else [`LIMIT`]; never below 0.
+fn cap(c: &crate::api::Ctx, res: u8) -> Fixed {
+    let caps = c.content.as_deref().map(|db| db.rules().team_caps()).unwrap_or_default();
+    let max = match res {
+        0 => caps.dilithium,
+        1 => caps.latinum,
+        2 => caps.metal,
+        _ => caps.biomatter,
+    };
+    Fixed::from_int(max.unwrap_or(LIMIT).clamp(0, LIMIT) as i32)
+}
 
 /// What each seat's stock was last set to by these calls, and in which tick.
 type Written = Rc<RefCell<BTreeMap<(PlayerId, u8), (Tick, Fixed)>>>;
@@ -96,7 +112,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
                 } else {
                     Fixed::from_int(amount as i32)
                 }
-                .clamp(Fixed::ZERO, Fixed::from_int(LIMIT));
+                .clamp(Fixed::ZERO, cap(&c, res));
                 edit_feedback::queue(&mut c, name, Edit::Cargo(player, res, new))?;
                 written.borrow_mut().insert((player, res), (tick, new));
                 Ok(())

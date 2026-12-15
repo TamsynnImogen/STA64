@@ -46,13 +46,13 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         lua.create_function(move |_, args: MultiValue| {
             let id = handle("GetOriginalRace", &args, 1)?;
             let c = c.borrow();
-            let unit = c.alive(id).ok_or_else(|| {
-                mlua::Error::runtime(format!("A2.GetOriginalRace: object {} is not alive", id.0))
-            })?;
-            let def = c.def(unit).ok_or_else(|| {
-                mlua::Error::runtime(format!("A2.GetOriginalRace: object {} has no unit definition", id.0))
-            })?;
-            Ok(def.race.clone())
+            // A handle naming nothing live (gone, destroyed or dying), or an object without a
+            // class: a null name, nil here (read from the executable, static).
+            let Some(unit) = c.alive(id) else {
+                c.dead_handle("A2", "GetOriginalRace", id)?;
+                return Ok(None);
+            };
+            Ok(c.def(unit).map(|def| def.race.clone()))
         })?,
     )?;
     let c = ctx.clone();

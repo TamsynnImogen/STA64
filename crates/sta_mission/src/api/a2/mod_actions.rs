@@ -34,8 +34,8 @@
 //! `AddBillboardEffect` (only the first per object sticks until `RemoveBillboardEffect`),
 //! `TriggerGameEvent`, `AddToAdLog`, `StartCredits`, `EndCredits`, `EnableLight` on a map light.
 //!
-//! **Gaps** (counted, no effect, see the PR's TODO file): `SetVelocity`, `SetCombatSpeed`,
-//! `MonitorInputControls`.
+//! **Gaps** (counted, no effect, see the PR's TODO file): `SetVelocity`, `SetCombatSpeed`.
+//! `MonitorInputControls` is in `input_controls`.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -234,18 +234,6 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // No sim seam yet (TODO file of the PR, #2028).
     table.set("SetVelocity", gap(lua, &env, "SetVelocity", &["hv"], "no script velocity in the sim")?)?;
     table.set("SetCombatSpeed", gap(lua, &env, "SetCombatSpeed", &["hf"], "no combat speed override in the sim")?)?;
-    let c = ctx.clone();
-    table.set(
-        "MonitorInputControls",
-        lua.create_function(move |_, args: MultiValue| {
-            match args.front() {
-                Some(Value::Function(_) | Value::Nil) if args.len() == 1 => {}
-                _ => return Err(mlua::Error::runtime("A2.MonitorInputControls requires a function or nil")),
-            }
-            c.borrow_mut().unsupported("A2.MonitorInputControls: no per-frame input callback on the client");
-            Ok(())
-        })?,
-    )?;
     Ok(())
 }
 

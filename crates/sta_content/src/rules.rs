@@ -835,13 +835,16 @@ pub struct TeamCaps {
     pub metal: Option<i64>,
     /// `MAX_LATINUM`.
     pub latinum: Option<i64>,
+    /// `MAX_BIOMATTER`.
+    pub biomatter: Option<i64>,
 }
 
 impl TeamCaps {
-    const KEYS: [&'static str; 3] = ["MAX_DILITHIUM", "MAX_METAL", "MAX_LATINUM"];
+    const KEYS: [&'static str; 4] = ["MAX_DILITHIUM", "MAX_METAL", "MAX_LATINUM", "MAX_BIOMATTER"];
 
     /// Read for the mission queries `GetMaxDilithium`, `GetMaxMetal` and `GetMaxLatinum`, which
-    /// answer the header's value for every team (read from the executable, static). Not
+    /// answer the header's value for every team, and for the script resource writes
+    /// (`SetMetal`, `AddMetal`, ...), which clamp to it (read from the executable, static). Not
     /// digested: no simulation rule reads them yet.
     fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> TeamCaps {
         let mut read = |key: &str| {
@@ -852,8 +855,8 @@ impl TeamCaps {
             }
             v
         };
-        let [dilithium, metal, latinum] = Self::KEYS.map(&mut read);
-        TeamCaps { dilithium, metal, latinum }
+        let [dilithium, metal, latinum, biomatter] = Self::KEYS.map(&mut read);
+        TeamCaps { dilithium, metal, latinum, biomatter }
     }
 }
 
@@ -2763,10 +2766,10 @@ mod legacy_start_tests {
 
     #[test]
     fn team_resource_maxima_are_read_and_not_digested() {
-        let text = "int MAX_DILITHIUM = 4321;\nint MAX_METAL =\t 765;\nint MAX_LATINUM = 12.9;\n";
+        let text = "int MAX_DILITHIUM = 4321;\nint MAX_METAL =\t 765;\nint MAX_LATINUM = 12.9;\nint MAX_BIOMATTER = 55;\n";
         let (r, w) = Rules::from_header(text);
         assert!(w.is_empty(), "{w:?}");
-        assert_eq!(r.team_caps(), TeamCaps { dilithium: Some(4321), metal: Some(765), latinum: Some(12) });
+        assert_eq!(r.team_caps(), TeamCaps { dilithium: Some(4321), metal: Some(765), latinum: Some(12), biomatter: Some(55) });
         assert_eq!(Rules::from_header("").0.team_caps(), TeamCaps::default());
         assert_eq!(r.digest_entries(), Rules::default().digest_entries());
         let (bad, w) = Rules::from_header("int MAX_METAL = lots;\n");

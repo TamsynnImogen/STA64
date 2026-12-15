@@ -436,18 +436,6 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
             has && edit(c, Edit::ImmediateCloak(id))
         }
         EntityAction::Explode => c.alive(id).is_some() && edit(c, Edit::Kill(id)),
-        EntityAction::Hull(to) => {
-            if !to.is_finite() {
-                c.unsupported("entity.hull: non-finite value");
-                return false;
-            }
-            if c.alive(id).is_none() {
-                return false;
-            }
-            // Absolute input is applied in command order. A cached snapshot
-            // cannot supply a correct damage delta for multiple assignments.
-            edit(c, Edit::Hull(id, Fixed::from_f64(to)))
-        }
         EntityAction::Attr(attr) => {
             if c.alive(id).is_none() {
                 c.unsupported(&format!("{}: entity not alive", attr.label()));

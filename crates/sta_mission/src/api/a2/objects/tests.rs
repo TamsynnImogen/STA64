@@ -210,7 +210,6 @@ fn invalid_arguments_and_stale_handles_never_queue_commands() {
         "A2.IsAlive(4294967296)",
         "A2.IsAlive('1')",
         "A2.GetLocation(1, 2)",
-        "A2.GetRealTeam(99999)",
         "A2.CraftCannotDie(1, 1)",
         "A2.RemoveObject(-1.5)",
     ];
@@ -252,12 +251,17 @@ fn health_and_immortality_on_a_dead_handle_do_nothing() {
     let cfg = MissionConfig { view: Some(view), ..MissionConfig::default() };
     let mut rt = MissionRuntime::from_source_with("dead.lua", "", 7, cfg);
     for id in [0, dying.0, 99999] {
-        for script in [format!("A2.SetCurrentHealth({id}, 5)"), format!("A2.CraftCannotDie({id}, true)")] {
+        for script in [format!("A2.SetCurrentHealth({id}, 5)"), format!("A2.CraftCannotDie({id}, true)"), format!("A2.SetSpecialEnergy({id}, 5)")] {
             rt.eval::<()>(&script).unwrap_or_else(|e| panic!("{script}: {e}"));
             assert!(rt.take_commands().is_empty() && rt.unsupported().is_empty(), "{script}");
         }
     }
     assert!(rt.eval::<()>("A2.SetCurrentHealth(99999)").is_err());
+    // The queries answer the engine's constants: team 0 and a null race name.
+    for id in [0, dying.0, 99999] {
+        assert_eq!(rt.eval::<i64>(&format!("return A2.GetRealTeam({id})")).unwrap(), 0, "{id}");
+        assert!(rt.eval::<bool>(&format!("return A2.GetOriginalRace({id}) == nil")).unwrap(), "{id}");
+    }
     assert!(rt.eval::<()>("A2.SetCurrentHealth(99999, 'x')").is_err());
     rt.eval::<()>(&format!("A2.SetCurrentHealth({}, 5)", live.0)).unwrap();
     assert_eq!(rt.take_commands().len(), 1);

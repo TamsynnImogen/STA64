@@ -101,7 +101,14 @@ impl UserData for Entity {
             });
             vector(lua, v.unwrap_or_default())
         });
-        f.add_field_method_get("hull", |_, e| Ok(e.num("Entity.hullValue", |u| u.hull[0].to_f32() as f64)));
+        // `hull` is `hullValue / maxHull` in float, with no guard: a dead handle reads 1.0 (-1 / -1)
+        // and a zero maximum divides by zero (Roots, read from the loader's source and the
+        // executable, static).
+        f.add_field_method_get("hull", |_, e| {
+            let cur = e.num_or("Entity.hullValue", DEAD_HULL, |u| u.hull[0].to_f32() as f64);
+            let max = e.num_or("Entity.maxHull", DEAD_HULL, |u| u.hull[1].to_f32() as f64);
+            Ok(f64::from(cur as f32 / max as f32))
+        });
         // The attributes below read back what the script just assigned (`overlay_*`), else the view.
         // A handle that names nothing live (gone, destroyed or dying) reads -1.0 for both (Roots,
         // read from the executable, static).
@@ -337,9 +344,22 @@ impl UserData for Entity {
             spawn::queue_action(&mut e.ctx.borrow_mut(), e.key.clone(), EntityAction::Immortal(on));
             Ok(())
         });
+        // `hull = v` is `hullValue = v * maxHull` (the same engine setter, so no destroy at 0); the
+        // maximum as a read shows it now. A handle naming nothing live changes nothing.
         f.add_field_method_set("hull", |_, e, to: f64| {
             if !to.is_finite() { return Err(mlua::Error::runtime("entity.hull requires a finite value")); }
-            spawn::queue_action(&mut e.ctx.borrow_mut(), e.key.clone(), EntityAction::Hull(to));
+            let max = e.num_or("Entity.maxHull", DEAD_HULL, |u| u.hull[1].to_f32() as f64);
+            let mut c = e.ctx.borrow_mut();
+            if max < 0.0 {
+                c.unsupported("entity.hull: entity not alive");
+                return Ok(());
+            }
+            let value = f64::from(to as f32 * max as f32);
+            if !value.is_finite() {
+                c.unsupported("Entity.hull = non-finite number");
+                return Ok(());
+            }
+            spawn::assign(&mut c, &e.key, AttrEdit::HullValue(value.clamp(-1.0e9, 1.0e9)));
             Ok(())
         });
         f.add_field_method_set("player", |_, e, p: Value| {

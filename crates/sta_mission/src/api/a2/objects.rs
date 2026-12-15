@@ -153,9 +153,13 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         lua.create_function(move |_, args: MultiValue| {
             let id = handle("GetRealTeam", &args, 1)?;
             let c = c.borrow();
-            c.alive(id).map(|u| c.player_numbering.encode(u.owner)).ok_or_else(|| {
-                mlua::Error::runtime(format!("A2.GetRealTeam: object {} is not alive", id.0))
-            })
+            // A handle naming nothing live (gone, destroyed or dying): team 0 (read from the
+            // executable, static; Fleet Operations, Evolution and Roots run the stock routine).
+            let Some(u) = c.alive(id) else {
+                c.dead_handle("A2", "GetRealTeam", id)?;
+                return Ok(Some(0));
+            };
+            Ok(c.player_numbering.encode(u.owner))
         })?,
     )?;
 
@@ -196,16 +200,15 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             let id = handle("SetSpecialEnergy", &args, 2)?;
             let energy = finite_amount("SetSpecialEnergy", "energy", &args[1])?;
             {
-                let c = c.borrow();
-                let unit = c.alive(id)
-                    .filter(|unit| unit.hull[0] > Fixed::ZERO)
-                    .ok_or_else(|| mlua::Error::runtime(format!(
-                        "A2.SetSpecialEnergy: object {} is not a live positive-hull unit", id.0
-                    )))?;
+                let mut c = c.borrow_mut();
+                // A handle naming no live craft (gone, destroyed or dying) changes nothing (read
+                // from the executable, static).
+                let Some(unit) = c.alive(id) else {
+                    return c.dead_handle("A2", "SetSpecialEnergy", id);
+                };
                 if c.def(unit).and_then(sta_sim::specials::energy_def).is_none() {
-                    return Err(mlua::Error::runtime(format!(
-                        "A2.SetSpecialEnergy: object {} has no defined energy pool", id.0
-                    )));
+                    c.unsupported("A2.SetSpecialEnergy: the unit has no special energy pool");
+                    return Ok(());
                 }
             }
             c.borrow_mut().edit(Edit::SetEnergy(id, energy));
