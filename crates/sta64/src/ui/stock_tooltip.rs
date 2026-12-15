@@ -63,7 +63,9 @@
 //! shows it (consuming the markers, drawing no underline), with the stock delays and composition: a
 //! glyph-coverage fallback like the other stock text, which only a stock Armada II install can hit.
 //!
-//! Not done (see the PR): the fixed-frame and off modes of the profile's tooltip setting, behaviour
+//! The help button's modes (framed, off) and the fixed frame: [`tooltip_frame`](super::tooltip_frame).
+//!
+//! Not done (see the PR): behaviour
 //! while a button is held, the two clocks at other game speeds, the components that show the verbose text
 //! at once (not isolated; possibly a bench artefact).
 
@@ -159,12 +161,17 @@ pub fn physical_box(place: &TipPlace, block: Vec2, per_unit: Vec2, origin: Vec2)
 /// [`TIP_WRAP_UNITS`]. `None` when the stock font rule does not apply or the font lacks a character
 /// of the text (the plain path then draws it, as for other stock text).
 pub fn measure(fonts: &SpriteFonts, canvas: &StockTextCanvas, px: f32, text: &str) -> Option<Vec2> {
+    measure_wrapped(fonts, canvas, px, text, TIP_WRAP_UNITS)
+}
+
+/// [`measure`] with another wrap width, in virtual units (the fixed tooltip frame's).
+pub fn measure_wrapped(fonts: &SpriteFonts, canvas: &StockTextCanvas, px: f32, text: &str, wrap_units: f32) -> Option<Vec2> {
     let (font, _, scale) = fonts.stock_choice(StockRole::Default, canvas, px)?;
     if text.chars().any(|c| font.font.lacks(c)) {
         return None;
     }
     let hud = canvas.0?.hud;
-    let lay = font.font.layout_block_xy(text, scale, true, Some(wrap_logical(hud) * px), Align::Left);
+    let lay = font.font.layout_block_xy(text, scale, true, Some(wrap_units * hud.x / STOCK_SPACE.x * px), Align::Left);
     Some(Vec2::new(lay.width, lay.height))
 }
 

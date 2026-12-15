@@ -1,0 +1,6 @@
+file = "gui_interface.cfg"
+entry = "tooltipFrameBottomRect_1"
+status = "partial"
+note = "Fixed tooltip frame of the help button's framed mode. Drawn in the Armada II look with its stock fonts; the Fleet Operations look keeps the verbose text at the pointer (interim)."
+ignored = ["A1"]
+verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

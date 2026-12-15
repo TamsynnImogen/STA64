@@ -32,6 +32,7 @@ use super::sprite_font::{SpriteText, SpriteTextStyle, StockRoleMark, sprite_text
 use super::stock_font::StockRole;
 pub use super::stock_tooltip::TipDelays;
 use super::stock_tooltip::{TipStock, load_tip_delays, stock_tip_box};
+use super::tooltip_frame::{TipFrameText, TooltipMode};
 use super::theme::Theme;
 use crate::app::GameSet;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
@@ -808,7 +809,7 @@ fn key_char(key: KeyCode) -> Option<char> {
     name.strip_prefix("Key").and_then(one).or_else(|| name.strip_prefix("Digit").and_then(one))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn draw_tip(
     hover: Res<TipHover>,
     tips: Query<&Tooltip>,
@@ -816,52 +817,85 @@ fn draw_tip(
     strings: Option<Res<crate::ui::i18n::Strings>>,
     delays: Option<Res<TipDelays>>,
     profile: Option<Res<super::profile::UiProfile>>,
-    fonts: Option<Res<super::sprite_font::SpriteFonts>>,
+    (fonts, hud, mode): (Option<Res<super::sprite_font::SpriteFonts>>, Option<Res<super::hud::HudConfig>>, Option<Res<TooltipMode>>),
     canvas: Option<Res<super::stock_font::StockTextCanvas>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
     bindings: Option<Res<crate::input::keys::KeyBindings>>,
-    mut marks: ResMut<super::stock_tooltip::TipMarks>,
+    (mut marks, mut frame): (ResMut<super::stock_tooltip::TipMarks>, ResMut<TipFrameText>),
     mut boxed: Single<&mut Node, With<TipBox>>,
     mut words: Single<&mut SpriteText, With<TipText>>,
 ) {
+    let hide = |boxed: &mut Node, frame: &mut ResMut<TipFrameText>| {
+        boxed.display = Display::None;
+        if frame.text.is_some() {
+            **frame = TipFrameText::default();
+        }
+    };
     // No tooltip of any kind over a cutscene (stated by a player): neither an interface element's
     // nor the unit under the pointer. Hover tracking goes on; it shows again when the cutscene ends.
     if crate::ui::presentation::cutscene_running(cine) {
-        boxed.display = Display::None;
+        hide(&mut boxed, &mut frame);
+        return;
+    }
+    // The help button's off mode: no tooltip at all (the hover clocks run on).
+    let mode = super::tooltip_frame::mode_for(profile.as_deref(), mode.map_or_else(TooltipMode::default, |m| *m));
+    if mode == TooltipMode::Off {
+        hide(&mut boxed, &mut frame);
         return;
     }
     let delays = delays.map_or_else(TipDelays::default, |d| *d);
     let stock = super::stock_tooltip::stock_tip(profile.as_deref(), fonts.as_deref(), canvas.as_deref());
+    // The framed mode, where the frame can be drawn: the short text stays at the pointer and the verbose
+    // one goes to the frame. Elsewhere it shows at the pointer, as the pointer mode does (interim).
+    let framed = mode == TooltipMode::Framed && stock && hud.as_deref().and_then(|h| h.gui.as_ref()).and_then(super::tooltip_frame::FrameKeys::from_layout).is_some();
     let look = |key: &str| strings.as_ref().map_or_else(|| key.to_owned(), |s| s.tooltip_text(key).to_owned());
     // An interface element under the pointer owns the tooltip; the unit behind it has none.
-    let mut underline = Vec::new();
-    let shown = match hover.target.filter(|target| tips.contains(*target)) {
-        Some(e) => tips
-            .get(e)
-            .ok()
-            .and_then(|t| {
-                if !stock {
-                    if let Some(super::hud::stock::tooltip_text::StockTip::Build(parts)) = &t.stock {
-                        // A free item has no cost line. The plain HUD's generated verbose
-                        // fallback can also carry a lock reason when the class has no key.
-                        let costs = parts.cost.iter().any(|cost| cost.amount > 0.0);
-                        let lock_details = hover.rest >= delays.verbose
-                            && parts.verbose.is_none() && t.verbose.is_some();
-                        if parts.requirements.is_empty() && (!costs || lock_details) {
-                            return t.text_at_with(hover.rest, &delays).map(look);
+    let target = hover.target.filter(|target| tips.contains(*target));
+    let text_with = |delays: &TipDelays| -> (Option<String>, Vec<usize>) {
+        let mut underline = Vec::new();
+        let shown = match target {
+            Some(e) => tips
+                .get(e)
+                .ok()
+                .and_then(|t| {
+                    if !stock {
+                        if let Some(super::hud::stock::tooltip_text::StockTip::Build(parts)) = &t.stock {
+                            // A free item has no cost line. The plain HUD's generated verbose
+                            // fallback can also carry a lock reason when the class has no key.
+                            let costs = parts.cost.iter().any(|cost| cost.amount > 0.0);
+                            let lock_details = hover.rest >= delays.verbose
+                                && parts.verbose.is_none() && t.verbose.is_some();
+                            if parts.requirements.is_empty() && (!costs || lock_details) {
+                                return t.text_at_with(hover.rest, delays).map(look);
+                            }
                         }
+                        return t.stock_text_at(hover.rest, delays, &look);
                     }
-                    return t.stock_text_at(hover.rest, &delays, &look);
-                }
-                // The stock look: the string table's composition, the hotkey slot filled with the
-                // key the player bound where STA64 knows it, the markers consumed.
-                let bound = t.bound.and_then(|a| bindings.as_deref().and_then(|b| b.keys(a).first().copied())).and_then(key_char);
-                let (text, marked) = super::hud::stock::tooltip_text::hotkey_text(&t.stock_text_at(hover.rest, &delays, &look)?, bound);
-                underline = marked;
-                Some(text)
-            })
-            .filter(|text| !text.is_empty()),
-        None => unit.as_deref().and_then(|u| u.text(stock, &delays, &look)),
+                    // The stock look: the string table's composition, the hotkey slot filled with the
+                    // key the player bound where STA64 knows it, the markers consumed.
+                    let bound = t.bound.and_then(|a| bindings.as_deref().and_then(|b| b.keys(a).first().copied())).and_then(key_char);
+                    let (text, marked) = super::hud::stock::tooltip_text::hotkey_text(&t.stock_text_at(hover.rest, delays, &look)?, bound);
+                    underline = marked;
+                    Some(text)
+                })
+                .filter(|text| !text.is_empty()),
+            None => unit.as_deref().and_then(|u| u.text(stock, delays, &look)),
+        };
+        (shown, underline)
+    };
+    let (shown, underline) = if framed {
+        let rest = if target.is_some() { hover.rest } else { unit.as_deref().map_or(0.0, |u| u.rest) };
+        let (verbose, verbose_marks) = if rest >= delays.verbose { text_with(&delays) } else { (None, Vec::new()) };
+        let want = TipFrameText { text: verbose, marks: verbose_marks };
+        if *frame != want {
+            *frame = want;
+        }
+        text_with(&TipDelays { verbose: f32::INFINITY, ..delays })
+    } else {
+        if frame.text.is_some() {
+            *frame = TipFrameText::default();
+        }
+        text_with(&delays)
     };
     if marks.0 != underline {
         marks.0 = underline;
@@ -982,10 +1016,12 @@ impl Plugin for NoticePlugin {
             .init_resource::<TipStock>()
             .init_resource::<super::stock_tooltip::TipMarks>()
             .init_resource::<super::stock_tooltip::TipDelayCache>()
+            .init_resource::<TooltipMode>()
+            .init_resource::<TipFrameText>()
             .add_observer(on_over)
             .add_observer(on_out)
-            .add_systems(Startup, spawn_roots)
-            .add_systems(Update, (events_to_notices.after(crate::ui::presentation::consume), engines_offline_hint, collect, age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (draw_notices, draw_chat, draw_tip), stock_tip_box).chain().in_set(GameSet::Ui).after(ProfileSync))
+            .add_systems(Startup, (spawn_roots, super::tooltip_frame::spawn_root))
+            .add_systems(Update, (events_to_notices.after(crate::ui::presentation::consume), engines_offline_hint, collect, age, retheme, tip_cfg_colours, load_tip_delays, unit_tip, (draw_notices, draw_chat, draw_tip), stock_tip_box, super::tooltip_frame::draw_frame).chain().in_set(GameSet::Ui).after(ProfileSync))
             .add_systems(PostUpdate, position_tip.after(bevy::ui::UiSystems::Layout).before(bevy::ui::UiSystems::PostLayout));
     }
 }
