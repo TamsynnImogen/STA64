@@ -249,7 +249,7 @@ impl Sim {
     /// the executables, static). The new unit is built where the old one stood, for its owner,
     /// with its race and label, at full health with its class's crew, energy and no orders, and
     /// nothing is selected; the old unit then goes silently. When the new unit is a craft, the hook
-    /// also carries over:
+    /// also carries over (motion, load and experience only from a craft):
     /// - its motion (speed and turn rate), when the new craft's engines are online;
     /// - ordnance and beams in flight at the old unit, which go on to the new one;
     /// - the cloaking device's state, when both have one;
@@ -271,14 +271,15 @@ impl Sim {
         if let Some(label) = self.labels.get(old).cloned() {
             self.labels.insert(new, label);
         }
-        if craft {
+        // Motion, cargo and experience only from a craft to a craft; ordnance and the cloak to
+        // any new craft.
+        let linked = craft && source.kind == EntityKind::Craft;
+        if linked {
             let vessel = self.units.get_mut(new).expect("newly built replacement");
             if !vessel.flags.contains(UnitFlags::ENGINES_OFF) {
                 vessel.speed = source.speed;
                 vessel.omega = source.omega;
             }
-            self.weapons.retarget_replacement_shots(old, new);
-            self.specials.carry_cloak(&db, &mut self.units, &source, new);
             self.economy.carry_cargo(&db, old, new, odf);
             if db.profile() == sta_content::Profile::Fo4 {
                 let next_rank = db.unit(source.def).and_then(|d| d.rank.as_ref()).and_then(|r| r.promotion.as_ref()).map_or(Fixed::ZERO, |p| p.required_xp);
@@ -288,7 +289,10 @@ impl Sim {
                 }
             }
         }
-        let linked = craft && source.kind == EntityKind::Craft;
+        if craft {
+            self.weapons.retarget_replacement_shots(old, new);
+            self.specials.carry_cloak(&db, &mut self.units, &source, new);
+        }
         if linked {
             let original = self.replacements.0.get(old).and_then(|actor| actor.original).unwrap_or(source.def);
             self.replacements.0.insert(new, Actor { parent: Some(source.def), original: Some(original), mounts: Vec::new() });

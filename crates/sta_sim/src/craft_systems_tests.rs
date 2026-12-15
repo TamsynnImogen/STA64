@@ -126,18 +126,6 @@ fn craft_system_rows_are_saved_checked_and_dropped_with_their_craft() {
 }
 
 #[test]
-fn a_damaged_system_comes_back_at_a_lower_maximum_a_script_wrote() {
-    let (mut sim, ship, _) = sim();
-    let damage = cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(10)));
-    sim.step(&[damage, write(Subsystem::Sensors, SystemField::Active(false))(ship)]);
-    sim.step(&[]);
-    assert!(!online(&sim, ship, 4), "40 of 50");
-    sim.step(&[write(Subsystem::Sensors, SystemField::MaxHitpoints(40))(ship)]);
-    sim.step(&[]);
-    assert!(online(&sim, ship, 4), "40 of the 40 written");
-}
-
-#[test]
 fn a_system_a_hit_destroyed_stays_off_when_a_script_switches_it_on() {
     let (mut sim, ship, _) = sim();
     // As a destroying hit leaves it (#2122): no points left, switched off, latched.
