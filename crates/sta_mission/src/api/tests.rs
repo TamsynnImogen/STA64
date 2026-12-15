@@ -1481,3 +1481,4 @@ mod loader_extras_2;
 mod class_objects;
 mod producers;
 mod docks;
+mod economy_names;

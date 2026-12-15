@@ -189,7 +189,7 @@ impl Sim {
         if kind != source.kind || !matches!(kind, EntityKind::Craft | EntityKind::Station) {
             return None;
         }
-        let capacity = db.unit(source.def).and_then(crate::specials::energy_def).map_or(Fixed::ZERO, |pool| pool.max);
+        let capacity = db.unit(source.def).and_then(|d| self.specials.pool(id, d)).map_or(Fixed::ZERO, |pool| pool.max);
         let energy = self.specials.energy_of(id).unwrap_or(capacity);
         let new = self.spawn_unqueued_def(key, source.owner, source.pos, source.heading)?;
         self.copy_preserved_weapons(db, &source, new);
@@ -352,7 +352,7 @@ impl Sim {
         {
             return false;
         }
-        let energy_capacity = crate::specials::energy_def(def).map_or(Fixed::ZERO, |pool| pool.max);
+        let energy_capacity = self.specials.pool(id, def).map_or(Fixed::ZERO, |pool| pool.max);
         let current_energy = self.specials.energy_of(id).unwrap_or(energy_capacity);
         let energy = if manual { current_energy - weapon.energy_cost } else { current_energy };
         let stock = self.economy.stock_of(source.owner);

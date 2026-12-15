@@ -361,6 +361,22 @@ pub struct EconomyRec {
 }
 
 impl crate::Sim {
+    /// `Edit::NodeAmount` (the Roots loader's `resources` on a node writes the node's raw amount):
+    /// what is left of `slot` in the node becomes `amount`, kept within 0..1e9 (STA64's bounds).
+    /// False for anything but a live resource node and a slot outside the stock.
+    pub(crate) fn edit_node_amount(&mut self, id: EntityId, slot: u8, amount: Fixed) -> bool {
+        let Some(db) = self.content.clone() else { return false };
+        let Some(node) = self.units.get(id).filter(|u| !u.flags.contains(crate::view::UnitFlags::DYING) && db.unit(u.def).is_some_and(EntityKind::mineable_def)) else {
+            return false;
+        };
+        if usize::from(slot) >= RESOURCES {
+            return false;
+        }
+        let def = node.def;
+        self.economy.set_left(&db, id, def, slot, amount.max(Fixed::ZERO).min(Fixed::from_int(1_000_000_000)));
+        true
+    }
+
     /// Current phases that the client draws after loading a save. These are
     /// presentation data only. A resumed tick emits the same events as a live tick.
     pub fn active_mining_effects(&self) -> Vec<SimEvent> {
@@ -441,6 +457,11 @@ impl Economy {
                 && (infinite && r == own || self.left_of(db, node, node_def, r) > Fixed::ZERO)
         };
         carried.filter(|&r| has(r)).or_else(|| (0..RESOURCES as u8).find(|&r| has(r)))
+    }
+
+    /// Every resource node's amounts by stock slot, ascending id (mission scripts).
+    pub fn node_amounts(&self, db: &ContentDb, units: &Entities) -> Vec<(EntityId, [Fixed; RESOURCES])> {
+        view::node_amounts(self, db, units)
     }
 
     /// Store a validated paused-editor resource amount.

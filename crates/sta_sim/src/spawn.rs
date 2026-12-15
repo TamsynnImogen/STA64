@@ -499,6 +499,13 @@ impl Sim {
             Edit::BuildFreighter { request, station } => from == PlayerId::SCRIPT && self.script_build_freighter(request, station),
             Edit::RepairTarget(ship, target) => self.script_repair_pulse(ship, target),
             Edit::ScriptFleet { ref units } => self.groups.mark_script_fleet(units),
+            Edit::MaxSpecialEnergy(id, max) => {
+                let Some(db) = self.content.clone() else { return false };
+                let live = self.units.get(id).is_some_and(|u| !u.flags.contains(UnitFlags::DYING));
+                live && self.specials.set_max_energy(&self.units, &db, id, max)
+            }
+            Edit::NodeAmount(id, slot, amount) => self.edit_node_amount(id, slot, amount),
+            Edit::ColonyShip(id, counter, value) => self.colonies.edit_ship(id, counter, value),
             Edit::A1MapLight { ref label, enabled } => {
                 if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
                     || !crate::valid_map_light_label(label)

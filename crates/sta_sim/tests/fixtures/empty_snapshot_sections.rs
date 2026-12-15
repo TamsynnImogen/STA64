@@ -51,13 +51,17 @@ pub const AFTER_FORMAT_59: &[u8] = &[
     0,          // 126: smooth control pitch and bank
     0,          // 127: mine arrays
 ];
+/// The empty sections the development format appends after format 127.
+pub const DEV_APPENDED: &[u8] = &[
+    0, // special energy maximums missions wrote
+];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 
-/// The fixture through format 59, before the first groups record (and without the build
-/// fingerprint trailer of the development format).
+/// The fixture through format 59, before the first groups record (and without the development
+/// format's appended sections and build fingerprint trailer).
 pub fn before_groups(bytes: &[u8]) -> &[u8] {
     let records = if bytes[4..6] == sta_sim::snapshot::DEV_FORMAT.to_le_bytes() {
-        &bytes[..bytes.len() - sta_sim::fingerprint::LEN]
+        bytes[..bytes.len() - sta_sim::fingerprint::LEN].strip_suffix(DEV_APPENDED).expect("empty development sections")
     } else {
         bytes
     };

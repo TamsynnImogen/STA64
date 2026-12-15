@@ -79,6 +79,8 @@ pub(crate) enum AttrEdit {
     ImpulseSpeed(f64),
     Alert(sta_sim::command::AlertState),
     SpecialEnergy(f64),
+    /// Roots `maxSpecialEnergy`, and the `specialEnergyValue` setter, which writes the maximum.
+    MaxSpecialEnergy(f64),
 }
 
 impl AttrEdit {
@@ -99,6 +101,7 @@ impl AttrEdit {
             Self::ImpulseSpeed(_) => "Craft.impulseSpeed",
             Self::Alert(_) => "Craft.alert",
             Self::SpecialEnergy(_) => "Entity.specialEnergy",
+            Self::MaxSpecialEnergy(_) => "Entity.maxSpecialEnergy",
         }
     }
 
@@ -121,6 +124,7 @@ impl AttrEdit {
             Self::Race(s) => Text(s.clone()),
             Self::Hidden(on) => Num(f64::from(u8::from(*on))),
             Self::SpecialEnergy(v) => Num(v.max(0.0)),
+            Self::MaxSpecialEnergy(v) => Num(v.clamp(0.0, 1e9)),
             // Read through the queued edit (`GetImpulseSpeed`, `alert::state`).
             Self::ImpulseSpeed(_) | Self::Alert(_) => return None,
         })
@@ -145,6 +149,7 @@ impl AttrEdit {
             Self::ImpulseSpeed(v) => Edit::MaxSpeed(id, Some(super::roots_fields::fixed(*v))),
             Self::Alert(s) => Edit::Alert(id, *s),
             Self::SpecialEnergy(v) => Edit::SetEnergy(id, super::roots_fields::fixed(*v)),
+            Self::MaxSpecialEnergy(v) => Edit::MaxSpecialEnergy(id, super::roots_fields::fixed(*v)),
         }
     }
 }

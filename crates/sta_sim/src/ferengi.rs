@@ -236,11 +236,9 @@ impl Sim {
             let Some(def) = db.unit(ship.def) else {
                 continue;
             };
-            let energy = self
-                .specials
-                .energy_of(id)
-                .unwrap_or(def.special_energy_max);
-            if energy < def.special_energy_max / Fixed::from_int(4) {
+            let max = self.specials.max_energy(id, def);
+            let energy = self.specials.energy_of(id).unwrap_or(max);
+            if energy < max / Fixed::from_int(4) {
                 continue;
             }
             let target = self

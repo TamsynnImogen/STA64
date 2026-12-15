@@ -199,3 +199,37 @@ fn energy_edit_snapshot_and_recorded_replay_continue_identically() {
     let replay = Replay::decode(&recorder.finish().encode()).unwrap();
     assert_eq!(replay.play(db).unwrap().digest(), digest);
 }
+
+#[test]
+fn a_max_energy_edit_is_written_raw_and_the_refill_clamps_to_it() {
+    let (mut sim, id, no_pool, _) = scene("fx_cloaker", 2000);
+    let before = sim.digest();
+    assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::MaxSpecialEnergy(no_pool, Fixed::ONE)), "no pool");
+    assert!(!sim.apply_edit(PlayerId(1), &Edit::MaxSpecialEnergy(id, Fixed::ONE)));
+    assert_eq!(sim.digest(), before);
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::MaxSpecialEnergy(id, Fixed::from_int(100))));
+    assert_eq!(sim.specials.energy_of(id), Some(Fixed::from_int(600)), "the energy is left as it was");
+    for _ in 0..30 {
+        sim.step(&[]);
+    }
+    let view = sim.step(&[]).view;
+    assert_eq!(view.units.iter().find(|u| u.id == id).unwrap().energy, Some([Fixed::from_int(100); 2]), "the refill clamps to it");
+    assert!(sim.apply_edit(PlayerId::BENCH, &Edit::SetEnergy(id, Fixed::from_int(500))));
+    assert_eq!(sim.specials.energy_of(id), Some(Fixed::from_int(100)), "energy edits clamp to it");
+    let loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert_eq!(loaded.specials.max_energy(id, sim.content().unwrap().unit(sim.unit(id).unwrap().def).unwrap()), Fixed::from_int(100));
+    assert_eq!(loaded.digest(), sim.digest());
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::MaxSpecialEnergy(id, Fixed::from_int(-3))));
+    sim.step(&[]);
+    assert_eq!(sim.specials.energy_of(id), Some(Fixed::ZERO), "a negative maximum is kept at 0");
+}
+
+#[test]
+fn a_raised_max_energy_changes_the_digest_of_a_full_pool() {
+    let (mut sim, id, _, _) = scene("fx_cloaker", 2000);
+    sim.step(&[]);
+    let before = (sim.digest(), sim.specials.energy_of(id));
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::MaxSpecialEnergy(id, Fixed::from_int(700))));
+    assert_eq!(sim.specials.energy_of(id), before.1, "the energy is unchanged");
+    assert_ne!(sim.digest(), before.0, "the written maximum is state");
+}

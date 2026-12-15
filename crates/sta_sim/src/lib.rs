@@ -1141,7 +1141,7 @@ impl Sim {
             view.energy = self.specials.energy_of(entity.id).and_then(|now| {
                 self.content.as_deref()
                     .and_then(|db| db.unit(entity.def))
-                    .and_then(specials::energy_def)
+                    .and_then(|def| self.specials.pool(entity.id, def))
                     .map(|def| [now, def.max])
             });
             view

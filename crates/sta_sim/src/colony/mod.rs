@@ -297,6 +297,33 @@ impl Colonies {
         self.planets.is_empty() && self.ships.is_empty() && self.flights.is_empty()
     }
 
+    /// Every ship's order counters, ascending id (mission scripts).
+    pub(crate) fn ship_views(&self) -> Vec<crate::view::ColonyShipRow> {
+        self.ships.iter().map(|(&id, p)| crate::view::ColonyShipRow {
+            id,
+            planet: p.planet,
+            colonists: p.colonists_left,
+            initial_colonists: p.colonists_at_start,
+            initial_population: p.population_at_start,
+        }).collect()
+    }
+
+    /// `Edit::ColonyShip` (the Roots loader writes the colony ship's raw fields): the counter of
+    /// the ship's order becomes `value`. The colonist counts are kept within 0..1e9, the
+    /// population within +-1e9 (STA64's bounds). The pods take what is left aboard; a stop rolls
+    /// the planet back to the population at the start. False for a ship with no order.
+    pub(crate) fn edit_ship(&mut self, id: EntityId, counter: crate::command::ColonyCounter, value: Fixed) -> bool {
+        use crate::command::ColonyCounter;
+        let Some(p) = self.ships.get_mut(&id) else { return false };
+        let limit = Fixed::from_int(SCRIPT_LIMIT);
+        match counter {
+            ColonyCounter::Colonists => p.colonists_left = value.max(Fixed::ZERO).min(limit),
+            ColonyCounter::InitialColonists => p.colonists_at_start = value.max(Fixed::ZERO).min(limit),
+            ColonyCounter::InitialPopulation => p.population_at_start = value.max(-limit).min(limit),
+        }
+        true
+    }
+
     pub fn row(&self, planet: EntityId) -> Option<&PlanetRow> {
         self.planets.get(&planet)
     }

@@ -231,11 +231,69 @@ pub struct MissionCargoView {
     pub holds: Vec<crate::economy::view::CargoView>,
     pub stopped_cargo_ships: Vec<EntityId>,
     pub full_resource_holds: Vec<EntityId>,
+    /// What is left of each stock resource in every resource node, by stock slot, ascending id
+    /// (the Roots loader's `resources`). View rows only, outside the digest.
+    #[serde(default)]
+    pub nodes: Vec<(EntityId, [Fixed; crate::economy::RESOURCES])>,
+    /// Every cargo ship's trade state, ascending id (the Roots loader's `CargoShip`).
+    #[serde(default)]
+    pub cargo_ships: Vec<CargoShipRow>,
+    /// Every colony ship with a colonize order, ascending id (the Roots loader's `Colony`).
+    #[serde(default)]
+    pub colony_ships: Vec<ColonyShipRow>,
+}
+
+/// A cargo ship's trade route and hold ([`MissionCargoView::cargo_ships`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CargoShipRow {
+    pub id: EntityId,
+    /// The station its route starts at.
+    pub start: Option<EntityId>,
+    /// The station its route is bound for.
+    pub goal: Option<EntityId>,
+    /// On a goods route between two trading stations.
+    pub trading: bool,
+    /// The resource its route loads or ships.
+    pub next: Option<crate::command::TradeResource>,
+    pub hold: Option<CargoHoldRow>,
+}
+
+/// What a cargo ship holds ([`CargoShipRow::hold`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CargoHoldRow {
+    pub amount: Fixed,
+    /// The resource held; `None` for goods.
+    pub resource: Option<crate::command::TradeResource>,
+    /// Goods: the station they were loaded at and their value per unit.
+    pub goods: Option<(EntityId, Fixed)>,
+}
+
+/// A colony ship's order counters ([`MissionCargoView::colony_ships`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ColonyShipRow {
+    pub id: EntityId,
+    pub planet: EntityId,
+    pub colonists: Fixed,
+    pub initial_colonists: Fixed,
+    pub initial_population: Fixed,
 }
 
 impl MissionCargoView {
     pub fn hold(&self, id: EntityId) -> Option<&crate::economy::view::CargoView> {
         self.holds.binary_search_by_key(&id, |hold| hold.entity).ok().map(|i| &self.holds[i])
+    }
+
+    /// The amounts of the resource node `id`, by stock slot.
+    pub fn node(&self, id: EntityId) -> Option<&[Fixed; crate::economy::RESOURCES]> {
+        self.nodes.binary_search_by_key(&id, |r| r.0).ok().map(|i| &self.nodes[i].1)
+    }
+
+    pub fn cargo_ship(&self, id: EntityId) -> Option<&CargoShipRow> {
+        self.cargo_ships.binary_search_by_key(&id, |r| r.id).ok().map(|i| &self.cargo_ships[i])
+    }
+
+    pub fn colony_ship(&self, id: EntityId) -> Option<&ColonyShipRow> {
+        self.colony_ships.binary_search_by_key(&id, |r| r.id).ok().map(|i| &self.colony_ships[i])
     }
 }
 

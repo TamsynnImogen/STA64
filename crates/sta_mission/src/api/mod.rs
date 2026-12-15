@@ -77,6 +77,7 @@ mod camera_intent;
 mod monitor;
 mod race;
 mod roots_docks;
+mod roots_economy;
 mod roots_fields;
 mod roots_objects;
 mod roots_production;
@@ -1045,6 +1046,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     race::install(lua, ctx)?;
     roots_fields::install(lua)?;
     roots_docks::install(lua)?;
+    roots_economy::install(lua)?;
     roots_objects::install(lua, ctx)?;
     monitor::install(lua, ctx)?;
     text_input::install(lua, ctx)?;

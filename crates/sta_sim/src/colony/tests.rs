@@ -1048,3 +1048,24 @@ fn stock_a2_scripts_can_set_a_producer_planets_garrison_and_race() {
     let empty = Sim::from_snapshot(&restored.snapshot(), Some(db)).unwrap();
     assert_eq!(empty.digest(), restored.digest());
 }
+
+#[test]
+fn a_script_colonists_write_changes_what_the_pods_take() {
+    use crate::command::ColonyCounter;
+    let mut sim = game(content(true));
+    let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(0, 0));
+    let s = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
+    let idle = spawn(&mut sim, "fx_colony", PlayerId(0), at(600, 0));
+    let edit = |id, c, v| CommandKind::Edit(Edit::ColonyShip(id, c, n(v)));
+    assert!(!run_cmd(&mut sim, PlayerId::SCRIPT, edit(idle, ColonyCounter::Colonists, 5)), "a ship with no order");
+    assert!(colonize(&mut sim, 0, s, planet));
+    let row = sim.step(&[]).view.mission_cargo.colony_ship(s).copied().unwrap();
+    assert_eq!((row.planet, row.colonists, row.initial_colonists, row.initial_population), (planet, n(900), n(1000), Fixed::ZERO));
+    assert!(run_cmd(&mut sim, PlayerId::SCRIPT, edit(s, ColonyCounter::Colonists, 50)));
+    assert!(run_cmd(&mut sim, PlayerId::SCRIPT, edit(s, ColonyCounter::InitialPopulation, 30)));
+    let row = sim.step(&[]).view.mission_cargo.colony_ship(s).copied().unwrap();
+    assert_eq!((row.colonists, row.initial_population), (n(50), n(30)));
+    run(&mut sim, 150);
+    assert_eq!(pop(&sim, planet), n(150), "the next pod takes the 50 left");
+    assert_eq!(owner(&sim, planet), PlayerId(0), "fewer than one colonist left: done");
+}

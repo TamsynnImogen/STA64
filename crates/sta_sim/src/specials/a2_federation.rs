@@ -428,7 +428,7 @@ impl Sim {
         }
         if let Some(pool) = db.unit(key).and_then(crate::specials::energy_def) {
             let share = |u: &Entity| {
-                let max = db.unit(u.def).map_or(Fixed::ZERO, |d| d.special_energy_max);
+                let max = db.unit(u.def).map_or(Fixed::ZERO, |d| self.specials.max_energy(u.id, d));
                 ratio(self.specials.energy_of(u.id).unwrap_or(max), max)
             };
             let energy = pool.max * average(share(source), second.map(share));

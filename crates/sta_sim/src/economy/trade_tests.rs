@@ -417,3 +417,19 @@ fn a_trader_uses_the_port_rally_after_loading_and_resumes_its_route() {
     until(&mut restored, |sim| stock(sim, AWAY, 0) == n(40));
     assert!(restored.units.get(ship).unwrap().pos.x >= n(4000) - super::super::reach());
 }
+
+#[test]
+fn the_cargo_ship_rows_show_the_route_and_the_goods_held() {
+    let (mut sim, _, home, away) = game();
+    let ship = spawn(&mut sim, "merchant", HOME, 100);
+    let row = |sim: &Sim| sim.view().mission_cargo.cargo_ship(ship).copied().unwrap();
+    assert_eq!((row(&sim).start, row(&sim).trading, row(&sim).hold), (None, false, None), "a ship with no route");
+    assert!(command(&mut sim, ship, TradeAction::Auto(home)));
+    assert!(command(&mut sim, ship, TradeAction::Auto(away)));
+    until(&mut sim, |sim| hold(sim, ship).is_some_and(|h| h.amount > Fixed::ZERO));
+    let r = row(&sim);
+    assert_eq!((r.start, r.goal, r.trading, r.next), (Some(home), Some(away), true, None));
+    let h = r.hold.unwrap();
+    assert_eq!((h.resource, h.goods), (None, Some((home, n(2)))), "goods loaded at the home station, of its goods' value");
+    assert!(h.amount > Fixed::ZERO);
+}

@@ -89,7 +89,7 @@ impl Sim {
     }
 
     fn special_energy(&self, db: &ContentDb, unit: &Entity) -> (Fixed, Fixed) {
-        let max = db.unit(unit.def).map_or(Fixed::ZERO, |def| def.special_energy_max);
+        let max = db.unit(unit.def).map_or(Fixed::ZERO, |def| self.specials.max_energy(unit.id, def));
         (self.specials.energy_of(unit.id).unwrap_or(max), max)
     }
 
