@@ -3,7 +3,7 @@
 ## Needs your check
 
 - [?] Starfield, Stock look: compare the sky with the original in Armada I, stock Armada II, Fleet Operations 3.x and 4.0 and Roots (star density, layer sizes, parallax when scrolling across the map); bench checklist #1772.
-- [?] `Rotation`: the sense of a positive value about the up axis in the engine's frame is assumed (mirrored with the scene); compare a black hole's turn with the original.
+- [?] `Rotation` (bench): compare a black hole's direction of turn for a positive value with the original's. (settled: The item asks for an in-game comparison of a black hole's turn. A static answer does not tick it; read from the executable, static)
 
 ## Follow-ups
 

@@ -17,7 +17,7 @@
   `repairRate`, `beneficialBuild`, `supplyClasses`, `drainSpecialEnergyPercent`.
 - [ ] `[A2]` Starfield ODF keys `bstar.#`, `mstar.#`, `cstar.#` and their `.scale`
   forms are built at run time; check a reader exists.
-- [ ] `[FO]` Virtual directories and file precedence (`docs/NATIVE_FEATURES.md`
+- [ ] Mount each layer's application-folder copy (Fleet Operations 4: the per-user AppData folder; Roots: the settings folder in the install) as a loose root that ranks below that layer's install files and its `odf.fpq`, and above the next layer down. (fix: The hook rule as written is confirmed. "Primary root" is the install folder: each layer (the base game and each mod) has a second loose root in the game's per-user application folder. In Fleet Operations 4 that is a folder under the user's AppData; Roots moves it to a settings folder inside the install. Within one layer, loose install files rank first, then the layer's `odf.fpq`, then the application-folder copy. Mods rank above the base by load order, child first; the priorities are a unique load counter, so two mods never tie. `sta_vfs` matches the name folding, mod over base, the child-first chain and loose over packed. It mounts no application-folder root, so a file a player or mod tool puts in that folder is never read; read from the executable, static)
   row is `todo`, no WORKPLAN row). Rule read from the hook: entries order by
   name (ASCII case fold), then owning mod (an entry with a mod before one
   without; two mods by priority), then primary root, then loose before packed.
