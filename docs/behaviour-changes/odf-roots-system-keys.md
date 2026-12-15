@@ -1,4 +1,4 @@
-# PR #NNNN: Roots system, hit-location and repair keys follow each game
+# PR #2122: Roots system, hit-location and repair keys follow each game
 
 Evidence grade for every row: read from the executable, static (stock Armada II; Fleet
 Operations 3.x, 4.0 and Roots run the same routines unchanged), except the passive hull
