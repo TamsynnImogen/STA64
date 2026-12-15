@@ -200,7 +200,7 @@ fn default_slots_remain_zero_based_and_invalid_native_numbers_are_atomic() {
         "Entity.add('fx_cruiser',0,Vector(0,0,0))",
         "EntityFinder():findOne({player=9})",
         "EntityFinder():find({player=1.5})",
-        "EntityFinder():find(9)",
+        "EntityFinder():findOne(9)",
     ] {
         assert!(native.eval::<()>(script).is_err(), "{script}");
         assert!(native.take_commands().is_empty(), "{script} queued a partial command");

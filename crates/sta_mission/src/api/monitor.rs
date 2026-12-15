@@ -261,7 +261,7 @@ pub(crate) fn fire_monitors(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
             match kind {
                 MonitorKind::Destroyed { target, seen_alive } => {
                     let alive = c.view.unit(*target).is_some_and(|u| !u.flags.contains(sta_sim::view::UnitFlags::DYING));
-                    let event = c.events.iter().any(|e| matches!(e, SimEvent::Destroyed { id, .. } if id == target));
+                    let event = c.pass_events.iter().any(|e| matches!(e, SimEvent::Destroyed { id, .. } if id == target));
                     if event || (*seen_alive && !alive) {
                         h.active = false;
                         firings.push((h.hook, h.func.clone(), Some(*target)));

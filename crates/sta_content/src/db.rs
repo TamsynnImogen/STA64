@@ -148,6 +148,11 @@ impl ContentDb {
         self.race_script.iter().find(|r| r.name.eq_ignore_ascii_case(race.trim()))
     }
 
+    /// The race values of the race numbered `number` (its place in the race list, from 0).
+    pub fn race_script_values_by_number(&self, number: i64) -> Option<&crate::RaceScriptValues> {
+        self.race_script.iter().find(|r| r.number == number)
+    }
+
     /// This database with these race values for mission scripts, as the race ODFs would give them.
     pub fn with_race_script_values(mut self, values: Vec<crate::RaceScriptValues>) -> Self {
         self.race_script = Arc::from(values);

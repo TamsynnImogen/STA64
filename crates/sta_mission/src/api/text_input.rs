@@ -181,7 +181,7 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
         let mut c = ctx.borrow_mut();
         let tick = c.view.tick;
         let seat = c.seat;
-        let events = c.events.clone();
+        let events = c.pass_events.clone();
         let store = &mut c.text_input;
         if store.seen_tick != Some(tick) {
             store.seen_tick = Some(tick);

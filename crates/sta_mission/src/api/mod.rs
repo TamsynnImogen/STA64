@@ -83,6 +83,7 @@ mod roots_objects;
 mod roots_production;
 mod roots_world;
 mod search;
+mod shots;
 mod state_queries;
 mod condition_monitor;
 mod player;
@@ -104,17 +105,93 @@ pub(crate) use spawn::take_removed;
 pub(crate) use a2::note_replacements;
 pub(crate) use roots_production::note_built;
 
-/// `due`: the loader's update pass runs this tick (`Game.updateTime`, [`roots_fields`]); timers and
-/// condition monitors wait for it. Entity hooks and event monitors read this tick's events and run
-/// every tick.
+/// `due`: the loader's update pass runs this tick (`Game.updateTime`, [`roots_fields`]). The
+/// loader runs everything in one pass (`mmm_loader.dll`, read from its source): text input,
+/// entity hooks, event monitors, condition monitors and timers all wait for it, and the events of
+/// the ticks in between reach them at the pass ([`Ctx::pass_events`]).
 pub(crate) fn fire_monitors(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>, due: bool) {
+    if !due {
+        return;
+    }
+    text_input::fire(lua, ctx, errors);
     // MMM checks its entity references before its timers and monitors (`mmm_loader.dll`, static).
     entity_hook::fire(lua, ctx, errors);
     monitor::fire_monitors(lua, ctx, errors);
-    if due {
-        condition_monitor::fire(lua, ctx, errors);
-        timer::fire_timers(lua, ctx, errors);
+    condition_monitor::fire(lua, ctx, errors);
+    timer::fire_timers(lua, ctx, errors);
+    let mut c = ctx.borrow_mut();
+    c.pass_events.clear();
+    c.unit_refs.get_mut().prune();
+}
+
+/// The most typed lines held for one update pass; later lines of the same pass are dropped. An
+/// STA64 bound (the loader's own queue is not traced): a pass far apart (a large
+/// `Game.updateTime`) must not grow the held list without limit.
+pub(crate) const MAX_HELD_LINES: usize = 256;
+
+/// Keep this tick's events that the update pass reads (replacements, destructions and typed
+/// lines) until it runs. Each destroyed unit and each replacement is held once, in the order it
+/// first came, and at most [`MAX_HELD_LINES`] lines.
+pub(crate) fn hold_pass_events(c: &mut Ctx) {
+    let mut lines = c.pass_events.iter().filter(|e| matches!(e, SimEvent::MissionText { .. })).count();
+    for e in &c.events {
+        let keep = match e {
+            SimEvent::Destroyed { id, .. } => {
+                !c.pass_events.iter().any(|h| matches!(h, SimEvent::Destroyed { id: held, .. } if held == id))
+            }
+            SimEvent::Replaced { old, new, .. } => !c
+                .pass_events
+                .iter()
+                .any(|h| matches!(h, SimEvent::Replaced { old: o, new: n, .. } if o == old && n == new)),
+            SimEvent::MissionText { .. } => {
+                lines += 1;
+                lines <= MAX_HELD_LINES
+            }
+            _ => false,
+        };
+        if keep {
+            c.pass_events.push(e.clone());
+        }
     }
+}
+
+/// `Debug.commandLine`. The loader answers `mods/<name>/` from the `/mod "<name>"` switch Roots
+/// runs under, else "" (read from the loader source). The folder name is the player's own and
+/// not in the content digest (packs are informational, ADR 0004 D10), so peers whose folders
+/// differ would read different answers: STA64 answers by the digested profile only, `mods/`
+/// with no folder on Roots and "" elsewhere, the same on every peer.
+pub(crate) fn command_line(c: &Ctx) -> &'static str {
+    match c.content.as_deref().map(sta_content::ContentDb::profile) {
+        Some(sta_content::Profile::Fo4) => "mods/",
+        _ => "",
+    }
+}
+
+/// The folder of the mod the game runs: the top mounted layer, unless that is the base game's
+/// own data (`None` then, and without content). Local: for resolving paths only, never answered
+/// to a script.
+fn mod_folder(c: &Ctx) -> Option<String> {
+    let top = c.content.as_deref()?.packs().first()?;
+    (!top.eq_ignore_ascii_case("Data") && !top.eq_ignore_ascii_case("root") && !top.is_empty()).then(|| top.clone())
+}
+
+/// `path` without a `mods/<folder>/` prefix for the mod the game runs, or else without the
+/// `mods/` that [`command_line`] answers: STA64 mounts the mod's files at the root of the one
+/// game tree, so a path a script builds from `Debug.commandLine` still resolves.
+pub(crate) fn mod_relative(c: &Ctx, path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let strip = |prefix: &str| {
+        (path.len() >= prefix.len() && path.is_char_boundary(prefix.len()) && path[..prefix.len()].eq_ignore_ascii_case(prefix))
+            .then(|| path[prefix.len()..].to_owned())
+    };
+    if let Some(rest) = mod_folder(c).and_then(|folder| strip(&format!("mods/{folder}/"))) {
+        return rest;
+    }
+    let line = command_line(c);
+    if !line.is_empty() && let Some(rest) = strip(line) {
+        return rest;
+    }
+    path
 }
 
 /// Whether the loader's update pass runs at game time `time` (`Game.updateTime`).
@@ -125,10 +202,6 @@ pub(crate) fn update_due(ctx: &Shared, time: f64) -> bool {
 /// The loader's update pass ran at `time`.
 pub(crate) fn updated(ctx: &Shared, time: f64) {
     ctx.borrow_mut().roots.updated(time);
-}
-
-pub(crate) fn fire_text_input(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
-    text_input::fire(lua, ctx, errors);
 }
 
 pub(crate) fn process_spawns(ctx: &mut Ctx) {
@@ -430,6 +503,12 @@ pub(crate) struct Ctx {
     pub(crate) production: roots_production::Store,
     /// Which unit replaced which, for `GetReplacementChild` (Fleet Operations hook profiles).
     pub(crate) replacements: a2::Replacements,
+    /// The shared references of the script's unit handles ([`entity_ref::UnitRefs`]).
+    /// In a cell: a handle is made while the context is read.
+    pub(crate) unit_refs: RefCell<entity_ref::UnitRefs>,
+    /// The events of the ticks since the loader's last update pass: entity hooks, event monitors
+    /// and text input read them at the next pass (`Game.updateTime`).
+    pub(crate) pass_events: Vec<SimEvent>,
 }
 
 /// A requested mission end: `SucceedMission(seconds, text)` /
@@ -541,6 +620,8 @@ impl Ctx {
             motion: roots_objects::Store::default(),
             production: roots_production::Store::default(),
             replacements: a2::Replacements::default(),
+            unit_refs: RefCell::default(),
+            pass_events: Vec::new(),
         }
     }
 
@@ -787,14 +868,6 @@ pub(crate) fn point_of(ctx: &Shared, v: &Value) -> Option<(f64, f64, f64)> {
     }
 }
 
-const ENTITY_TYPES: &[&str] = &[
-    "AntimatterMine", "AreaEffectObject", "Artillery", "AsteroidField", "BackgroundObject", "BackgroundPlanet", "Beam",
-    "BeamToggle", "BlackHole", "Bullet", "CargoShip", "Colony", "ConstructionObject", "ConstructionRig", "Craft", "Entity",
-    "Evolver", "Explosion", "Freighter", "GameObject", "GravityMine", "IonStorm", "LatinumNebula", "Mine", "MineArray",
-    "MiningStation", "Missile", "Nebula", "Ordnance", "Phaser", "PhotonTorpedo", "Planet", "PlanetMiningBase", "Producer",
-    "PulsePhaser", "RepairShip", "ResearchPod", "ResearchStation", "ResourceInterface", "ResourceTransferInterface",
-    "Scavenger", "Scrap", "SensorArray", "Shipyard", "Starbase", "TerrainObject", "TradingStation", "UtritiumBall", "Wormhole",
-];
 
 pub(crate) const ORDERS: &[&str] = &[
     "AnchoredAttack", "Attack", "Build", "BuyResource", "CancelBuild", "CancelBuildQueueItem", "Colonize", "Decommision",
@@ -1087,7 +1160,11 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     lua.load(MATRIX).set_name("=matrix").exec()?;
 
     let entity_t = lua.create_table()?;
-    entity_t.set("Type", enum_table(lua, ENTITY_TYPES)?)?;
+    let types = lua.create_table()?;
+    for (name, number) in entity::ENTITY_TYPES {
+        types.raw_set(*name, *number)?;
+    }
+    entity_t.set("Type", types)?;
     g.raw_set("Entity", entity_t)?;
     let orders = enum_table(lua, ORDERS)?;
     // Converted A2 ports use Move for the existing Go-to-point behavior.
@@ -1108,13 +1185,14 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     entity_hook::install(lua)?;
     craft::install(lua)?;
     player::install(lua, ctx)?;
-    ignored::install(lua)?;
+    ignored::install(lua, ctx)?;
     race::install(lua, ctx)?;
     roots_fields::install(lua)?;
     roots_world::install(lua)?;
     roots_docks::install(lua)?;
     roots_economy::install(lua)?;
     roots_objects::install(lua, ctx)?;
+    shots::install(lua, ctx)?;
     monitor::install(lua, ctx)?;
     text_input::install(lua, ctx)?;
     timer::install(lua, ctx)?;

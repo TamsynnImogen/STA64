@@ -67,10 +67,21 @@ fn entity_hide_impulse_speed_and_alert_use_the_existing_edits() {
 }
 
 #[test]
-fn craft_fields_on_a_planet_are_stored_on_the_handle() {
-    let mut g = game("local moon = EntityFinder():findOne(function(e) return not e:isType(Entity.Type.Craft) end); moon.impulseSpeed = 5; M = moon");
-    assert!(edits(&mut g.rt).is_empty());
-    assert_eq!(g.rt.eval::<f64>("return M.impulseSpeed").unwrap(), 5.0);
+fn craft_fields_on_terrain_are_stored_on_the_handle() {
+    // A planet is a craft (the engine builds its planet class on its craft class); terrain is not.
+    let g = game("MOON = EntityFinder():findOne(function(e) return e.class.label == 'planet' end):isType(Entity.Type.Craft)");
+    assert!(g.global::<bool>("MOON"));
+    let db = Arc::new(ContentDb::builder().profile(Profile::Fo4).unit(UnitDef::new("rocks", "asteroidfield")).build().unwrap());
+    let seat = |n| PlayerSetup { id: PlayerId(n), team: TeamId(n), race: "fx".into(), control: Control::Idle };
+    let setup = GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat(0)], options: GameOptions::default() };
+    let mut sim = Sim::from_setup(&setup);
+    sim.spawn_def(db.key("rocks").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let cfg = MissionConfig { content: Some(db), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let mut rt = MissionRuntime::from_source_with("missions/T.lua", "M = EntityFinder():findOne(); M.impulseSpeed = 5", 1, cfg);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    assert!(edits(&mut rt).is_empty());
+    assert_eq!(rt.eval::<f64>("return M.impulseSpeed").unwrap(), 5.0);
+    assert!(rt.eval::<bool>("return M.systems == nil").unwrap(), "no craft, no systems");
 }
 
 #[test]
@@ -156,7 +167,9 @@ fn race_fields_read_the_race_odf() {
         boarding_strength: Fixed::from_f64(1.5),
         repair_strength: None,
     };
-    let db = Arc::new(sta_content::fake::db().with_race_script_values(vec![row]));
+    // A second race whose ODF gives no setup slot.
+    let other = sta_content::RaceScriptValues { name: "fy".into(), number: 0, display_key: None, slot: None, boarding_strength: Fixed::ONE, repair_strength: None };
+    let db = Arc::new(sta_content::fake::db().with_race_script_values(vec![other, row]));
     let cfg = MissionConfig { content: Some(db), ..MissionConfig::default() };
     let rt = MissionRuntime::from_source_with("missions/T.lua", "", 1, cfg);
     let read: (f64, String, f64, i64) = rt.eval(
@@ -164,6 +177,10 @@ fn race_fields_read_the_race_odf() {
     ).unwrap();
     assert_eq!(read, (1.5, "MADE_UP_KEY".into(), 0.0, 2));
     assert_eq!(rt.eval::<i64>("return Race.find('fx').number").unwrap(), 3);
+    assert_eq!(rt.eval::<i64>("return Race.find(0).instantActionSlot").unwrap(), -1, "no slot in the race ODF");
+    // `Race.find(number)` takes the number `number` gives.
+    let round: (String, String, bool) = rt.eval("return Race.find(Race.find('fx').number).name, Race.find(0).name, Race.find(7) == nil").unwrap();
+    assert_eq!(round, ("fx".into(), "fy".into(), true));
 }
 
 #[test]

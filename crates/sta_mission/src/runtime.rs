@@ -530,10 +530,12 @@ impl MissionRuntime {
         globals.raw_set("MMM", mmm)?;
 
         let r2 = read.clone();
+        let include_ctx = ctx.clone();
         globals.raw_set(
             "include",
             lua.create_function(move |lua, name: String| {
-                let name = name.replace('\\', "/");
+                // A path built from `Debug.commandLine` names the mod's own folder.
+                let name = api::mod_relative(&include_ctx.borrow(), &name);
                 let found = {
                     let r = r2.lock().unwrap_or_else(|p| p.into_inner());
                     [format!("missions/{name}"), name.clone()].into_iter().find_map(|p| r(&p).map(|b| (p, b)))
@@ -814,8 +816,9 @@ impl MissionRuntime {
         let time = tick as f64 / TICK_HZ as f64;
         let mut failures = Vec::new();
         crate::sandbox::refill(&self.inner.lua);
-        // MMM's update pass (timers, condition monitors and the registered callbacks) waits for
-        // `Game.updateTime` seconds since the last one (`mmm_loader.dll`, static).
+        // MMM's update pass (text input, entity hooks, monitors, timers and the registered
+        // callbacks) waits for `Game.updateTime` seconds since the last one (`mmm_loader.dll`,
+        // read from its source).
         let due = api::update_due(&self.inner.ctx, time);
         api::fire_monitors(&self.inner.lua, &self.inner.ctx, &mut failures, due);
         if due {
@@ -856,6 +859,7 @@ impl Controller for MissionRuntime {
             let mut c = self.inner.ctx.borrow_mut();
             c.view = view.clone();
             c.events = events.to_vec();
+            api::hold_pass_events(&mut c);
             // The start values (and any write the script made while loading) are queued, not in the sim
             // yet: show them to the script's first step, in queue order.
             if !std::mem::take(&mut c.start_view).is_empty() {
@@ -885,7 +889,6 @@ impl Controller for MissionRuntime {
         crate::sandbox::refill(&self.inner.lua);
         api::replay_spawn_orders(&self.inner.lua);
         api::tick_fleets(&self.inner.lua, &self.inner.ctx);
-        api::fire_text_input(&self.inner.lua, &self.inner.ctx, &mut failures);
         let room = MAX_LOGGED.saturating_sub(self.errors.len());
         self.errors.extend(failures.into_iter().take(room));
         self.step(view.tick);

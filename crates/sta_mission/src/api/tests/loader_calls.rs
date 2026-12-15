@@ -65,8 +65,8 @@ fn craft_systems_switch_and_read_a_system() {
         Edit::Subsystem(HERO, Subsystem::Engines, true),
         Edit::Subsystem(HERO, Subsystem::Weapons, false),
     ]);
-    // A planet is no craft: it has no `systems`.
-    assert!(g.rt.eval::<bool>("return EntityFinder():findOne(function(e) return not e:isType(Entity.Type.Craft) end).systems == nil").unwrap());
+    // A planet is a craft too (the engine's planet class is built on its craft class): it has `systems`.
+    assert!(g.rt.eval::<bool>("return EntityFinder():findOne(function(e) return e.class.label == 'planet' end).systems ~= nil").unwrap());
 }
 
 #[test]

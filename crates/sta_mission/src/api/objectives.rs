@@ -11,7 +11,7 @@ pub(super) fn load(ctx: &Shared, name: &str) -> mlua::Result<()> {
 /// Preserve mode carries only completed slots, never IDs or failure states.
 /// All read/parse/ID failures retain the entire old list and metadata.
 pub(super) fn load_with_completion(ctx: &Shared, name: &str, reset_completed: bool) -> mlua::Result<()> {
-    let path = name.replace('\\', "/");
+    let path = super::mod_relative(&ctx.borrow(), name);
     if path.is_empty()
         || path.starts_with('/')
         || path.contains(':')

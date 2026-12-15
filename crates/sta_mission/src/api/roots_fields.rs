@@ -11,9 +11,10 @@
 //!   executable, static) with `Craft.AlertState` numbers, `shieldsValue` the absolute shields;
 //! - wormhole `owner` is the gate's team (not the unit owner), `deleteOnTransport` the
 //!   delete-on-transport switch and `status` the gate state (`Wormhole.State`);
-//! - `Debug.commandLine` is "" (in `ignored.rs`, with the rest of `Debug`);
-//! - `Game.updateTime`: seconds between the loader's update passes (timers, condition monitors,
-//!   registered callbacks and mission objects), 0 for every tick.
+//! - `Debug.commandLine` is `mods/` on Roots, "" elsewhere (in `ignored.rs`, with the rest of
+//!   `Debug`; [`super::command_line`]);
+//! - `Game.updateTime`: seconds between the loader's update passes (text input, entity hooks,
+//!   monitors, timers, registered callbacks and mission objects), 0 for every tick.
 //!
 //! A craft field on an entity that is no craft (or a wormhole field on one that is no wormhole)
 //! is a name the loader's class does not have: stored on the handle and read back, as any
@@ -64,7 +65,7 @@ fn with<R>(e: &Entity, f: impl FnOnce(&Ctx, Option<&UnitView>) -> R) -> R {
 /// Whether the handle names a craft (any live or pending unit whose class is one, or whose class
 /// is unknown).
 fn craft(e: &Entity) -> bool {
-    with(e, |c, u| u.is_some_and(|u| c.def(u).is_none_or(|d| is_type(&d.class.0, "Craft"))))
+    with(e, |c, u| u.is_some_and(|u| c.def(u).is_none_or(|d| is_type(&d.class.0, super::entity::CRAFT))))
 }
 
 fn wormhole(e: &Entity) -> bool {

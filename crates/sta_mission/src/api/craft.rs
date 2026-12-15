@@ -173,7 +173,7 @@ pub(super) fn systems(lua: &Lua, e: &Entity) -> mlua::Result<Value> {
     let craft = {
         let c: std::cell::Ref<'_, Ctx> = e.ctx.borrow();
         let u = e.key.id().and_then(|id| c.unit(id)).or_else(|| e.key.hint());
-        u.is_some_and(|u| c.def(u).is_none_or(|d| super::entity::is_type(&d.class.0, "Craft")))
+        u.is_some_and(|u| c.def(u).is_none_or(|d| super::entity::is_type(&d.class.0, super::entity::CRAFT)))
     };
     if !craft {
         return Ok(Value::Nil);

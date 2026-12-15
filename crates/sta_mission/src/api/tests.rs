@@ -162,23 +162,34 @@ fn filter_and_point_metatables_can_queue_orders_without_context_borrow_panics() 
 }
 
 #[test]
-fn static_craft_and_producer_ancestry_remains_available_to_mission_finders() {
-    use super::entity::is_type;
-    // The parsed sensor label is already a craft category in sta_content.
-    assert!(sta_content::odf::CRAFT_CLASSES.contains(&"sensor"));
-    for class in ["sensor", "shipyard", "starbase", "miningstation"] {
-        assert!(is_type(class, "Craft"), "{class} must be a Craft");
-        assert!(is_type(class, "GameObject"));
-        assert!(is_type(class, class));
+fn entity_types_follow_the_engine_class_tree() {
+    use super::entity::{is_type, type_number, ENTITY_TYPES};
+    let t = |name: &str| ENTITY_TYPES.iter().find(|(n, _)| *n == name).unwrap().1;
+    // The loader's numbers, as scripts read them.
+    assert_eq!((t("Entity"), t("GameObject"), t("Craft"), t("Wormhole"), t("Nebula")), (0, 1, 2, 30, 31));
+    // The craft classes by engine label: planets, pods, planet mining bases, mining stations and
+    // cargo ships are craft too.
+    for class in ["craft", "sensor", "shipyard", "starbase", "mining", "planet", "pod", "p_mining", "cargo_ship", "research", "colony"] {
+        assert!(is_type(class, t("Craft")), "{class} must be a Craft");
+        assert!(is_type(class, t("GameObject")));
     }
-    for class in ["shipyard", "starbase", "miningstation"] {
-        assert!(is_type(class, "Producer"));
+    for class in ["shipyard", "starbase", "mining", "planet", "research", "constructionrig", "evolver"] {
+        assert!(is_type(class, t("Producer")), "{class} must be a Producer");
     }
-    assert!(is_type("Starbase", "Shipyard"));
-    assert!(!is_type("sensor", "Producer"));
-    assert!(!is_type("shipyard", "Starbase"));
-    assert!(!is_type("planet", "Craft"));
-    assert!(!is_type("unknown", "Craft"));
+    assert!(is_type("Starbase", t("Shipyard")));
+    // The Fleet Operations yard class is a shipyard, so a producer and a craft.
+    for ty in ["Shipyard", "Producer", "Craft"] {
+        assert!(is_type("buildyard", t(ty)), "the Fleet Operations yard must be a {ty}");
+    }
+    assert!(!is_type("buildyard", t("Starbase")));
+    assert!(is_type("wormhole_obj", t("Wormhole")) && is_type("wormhole_obj", t("AreaEffectObject")));
+    assert!(!is_type("wormhole_obj", t("Craft")));
+    assert!(!is_type("sensor", t("Producer")));
+    assert!(!is_type("shipyard", t("Starbase")));
+    assert!(!is_type("unknown", t("Craft")));
+    assert!(!is_type("craft", t("Missile")), "no shot handles in v1");
+    // STA64 also takes the names.
+    assert_eq!(type_number(&mlua::Value::Integer(30)), Some(30));
 }
 
 #[test]
@@ -229,7 +240,8 @@ fn finder_filters_and_orders_results() {
         NONE = (f:findOne('nope') == nil)
         NONE2 = #f:find({ label = 'nope' })
         STATIC = EntityFinder.findOne('far').id
-        BYNUM = ids(f:find(1))
+        CAP = ids(f:find(2))
+        ONE = ids({ f:findOne(1) })
         "#,
     );
     assert_eq!(g.global::<String>("ALL"), "1,2,3,4,5");
@@ -237,14 +249,15 @@ fn finder_filters_and_orders_results() {
     assert_eq!(g.global::<String>("P1"), "4,5");
     assert_eq!(g.global::<String>("FRIG"), "3,4");
     assert_eq!(g.global::<String>("CLS"), "5");
-    assert_eq!(g.global::<String>("BYTYPE"), "2,3,4,5");
+    assert_eq!(g.global::<String>("BYTYPE"), "1,2,3,4,5", "the moon is a planet, a craft");
     assert_eq!(g.global::<String>("NEAR"), "2,3,4");
     assert_eq!(g.global::<String>("NEARENT"), "2");
     assert_eq!(g.global::<String>("NAME"), "4");
     assert!(g.global::<bool>("NONE"));
     assert_eq!(g.global::<i64>("NONE2"), 0);
     assert_eq!(g.global::<u32>("STATIC"), 5);
-    assert_eq!(g.global::<String>("BYNUM"), "4,5");
+    assert_eq!(g.global::<String>("CAP"), "1,2", "a number is the most matches find returns");
+    assert_eq!(g.global::<String>("ONE"), "4", "findOne keeps STA64's player filter");
 }
 
 #[test]
@@ -312,6 +325,8 @@ fn autonomy_orders_set_the_level_then_stop() {
         hero:giveOrder(Order.MoveLow)
         hero:giveOrder(Order.SpecialWeaponNone)
         hero:giveOrder(Order.SpecialWeaponMedium, Vector(1, 2, 3))
+        hero:giveOrder(Order.SpecialWeaponHigh)
+        hero:giveOrder(Order.MoveMedium)
         "#,
     );
     let orders: Vec<_> = g.rt.take_commands().into_iter().map(|c| match c.kind {
@@ -323,6 +338,8 @@ fn autonomy_orders_set_the_level_then_stop() {
         (AutonomyKind::Movement, AutonomyLevel::Low),
         (AutonomyKind::SpecialWeapon, AutonomyLevel::Low),
         (AutonomyKind::SpecialWeapon, AutonomyLevel::Medium),
+        (AutonomyKind::SpecialWeapon, AutonomyLevel::High),
+        (AutonomyKind::Movement, AutonomyLevel::Medium),
     ];
     assert_eq!(orders.len(), 2 * expected.len(), "{orders:?}");
     for (pair, (want_kind, want_level)) in orders.chunks(2).zip(expected) {
@@ -1478,6 +1495,7 @@ fn hull_is_the_fraction_of_the_maximum_both_ways() {
 mod loader_calls;
 mod loader_extras;
 mod loader_extras_2;
+mod loader_l1;
 mod class_objects;
 mod producers;
 mod docks;

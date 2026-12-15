@@ -6,6 +6,14 @@
 //! false), `WhileTrue` or `WhileFalse` (unchanged), and calls the hooks of that kind; `stop()`
 //! calls the `OnStop` hooks first. `Monitor.stopAll()` calls none. A predicate that raises counts
 //! as false, as in the loader.
+//!
+//! Also from the loader's source: monitor ids need not be unique (each constructor makes its own
+//! monitor; `Monitor.find` answers the first running one). A non-nil condition table is passed
+//! first to the condition, `fn(table, monitor, argument)`, and a truthy hook table first to its
+//! hook, `fn(table, monitor, hook)`. A second hook with an id the monitor already has is dropped
+//! silently and the first stays. `unhook(id | hook)` answers whether it removed one; `hooks` is a
+//! table of the hook objects by id; every `stop()` call runs the `OnStop` hooks, a monitor that
+//! has already stopped included.
 
 use mlua::{Function, Lua, MetaMethod, MultiValue, UserData, UserDataFields, UserDataMethods, UserDataRef, Value};
 
@@ -34,6 +42,7 @@ struct Hook {
     serial: u64,
     kind: i64,
     id: String,
+    receiver: Option<Value>,
     function: Function,
     argument: Value,
     errors: u32,
@@ -44,6 +53,7 @@ struct State {
     id: String,
     value: bool,
     active: bool,
+    receiver: Option<Value>,
     predicate: Function,
     argument: Value,
     errors: u32,
@@ -60,9 +70,11 @@ struct Monitor(usize, Shared);
 
 /// The hook object of hook `serial` of monitor `index`: `hookType` reads and writes the hook's
 /// kind (the kind it had when the object was made, once the hook is gone).
+/// The object also names its monitor and hook in its metatable ([`HOOK_MONITOR`], [`HOOK_SERIAL`]),
+/// where `pairs` does not see them, so `unhook(hook)` removes that very hook.
 fn hook_object(lua: &Lua, ctx: &Shared, index: usize, serial: u64, id: &str, kind: i64, argument: Value) -> mlua::Result<mlua::Table> {
     let (get_ctx, set_ctx) = (ctx.clone(), ctx.clone());
-    super::live_hook_object(
+    let hook = super::live_hook_object(
         lua,
         id,
         argument,
@@ -75,7 +87,24 @@ fn hook_object(lua: &Lua, ctx: &Shared, index: usize, serial: u64, id: &str, kin
             }
             Ok(())
         },
-    )
+    )?;
+    if let Some(meta) = hook.metatable() {
+        meta.raw_set(HOOK_MONITOR, index as i64)?;
+        meta.raw_set(HOOK_SERIAL, serial as i64)?;
+    }
+    Ok(hook)
+}
+
+/// Metatable keys of a hook object: the index of its monitor and its hook's serial.
+const HOOK_MONITOR: &str = "__monitor";
+const HOOK_SERIAL: &str = "__serial";
+
+/// What `unhook` removes.
+enum Unhook {
+    All,
+    Id(String),
+    Serial(u64),
+    Nothing,
 }
 
 fn bad(message: &str) -> mlua::Error {
@@ -98,19 +127,10 @@ pub(crate) fn make(lua: &Lua, ctx: &Shared, args: &[Value]) -> mlua::Result<mlua
     let Value::Boolean(value) = args[1] else {
         return Err(bad("initialState must be boolean"));
     };
-    if !args[2].is_nil() {
-        return Err(bad("non-nil predicate table is unsupported"));
-    }
     let Value::Function(predicate) = &args[3] else {
         return Err(bad("predicate must be a function"));
     };
-    let index = {
-        let c = ctx.borrow();
-        if c.conditions.monitors.iter().any(|m| m.id == id) {
-            return Err(bad("duplicate monitor id"));
-        }
-        c.conditions.monitors.len()
-    };
+    let index = ctx.borrow().conditions.monitors.len();
     // Allocate the userdata before committing any registration.
     let handle = lua.create_userdata(Monitor(index, ctx.clone()))?;
     let mut c = ctx.borrow_mut();
@@ -118,6 +138,7 @@ pub(crate) fn make(lua: &Lua, ctx: &Shared, args: &[Value]) -> mlua::Result<mlua
         id,
         value,
         active: true,
+        receiver: (!args[2].is_nil()).then(|| args[2].clone()),
         predicate: predicate.clone(),
         argument: args[4].clone(),
         errors: 0,
@@ -130,7 +151,15 @@ impl UserData for Monitor {
     fn add_fields<F: UserDataFields<Self>>(f: &mut F) {
         f.add_field_method_get("id", |_, m| Ok(m.1.borrow().conditions.monitors[m.0].id.clone()));
         f.add_field_method_get("state", |_, m| Ok(m.1.borrow().conditions.monitors[m.0].value));
-        f.add_field_method_get("hooks", |_, m| Ok(m.1.borrow().conditions.monitors[m.0].hooks.len()));
+        f.add_field_method_get("hooks", |lua, m| {
+            let rows: Vec<(u64, String, i64, Value)> = m.1.borrow().conditions.monitors[m.0].hooks.iter()
+                .map(|h| (h.serial, h.id.clone(), h.kind, h.argument.clone())).collect();
+            let t = lua.create_table()?;
+            for (serial, id, kind, argument) in rows {
+                t.raw_set(id.clone(), hook_object(lua, &m.1, m.0, serial, &id, kind, argument)?)?;
+            }
+            Ok(t)
+        });
     }
 
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
@@ -141,19 +170,20 @@ impl UserData for Monitor {
             if !args.is_empty() {
                 return Err(bad("stop takes no arguments"));
             }
-            // The `OnStop` hooks of a monitor that runs, then the monitor goes.
-            let hooks: Vec<(Function, Value, String, u64)> = {
+            // The `OnStop` hooks, on every call, then the monitor leaves the running list.
+            let hooks: Vec<(Option<Value>, Function, Value, String, u64)> = {
                 let c = m.1.borrow();
                 let state = &c.conditions.monitors[m.0];
-                if !state.active {
-                    return Ok(());
-                }
                 state.hooks.iter().filter(|h| h.active && h.kind == ON_STOP)
-                    .map(|h| (h.function.clone(), h.argument.clone(), h.id.clone(), h.serial)).collect()
+                    .map(|h| (h.receiver.clone(), h.function.clone(), h.argument.clone(), h.id.clone(), h.serial)).collect()
             };
-            for (function, argument, id, serial) in hooks {
+            for (receiver, function, argument, id, serial) in hooks {
                 let hook = hook_object(lua, &m.1, m.0, serial, &id, ON_STOP, argument)?;
-                function.call::<()>((lua.create_userdata(Monitor(m.0, m.1.clone()))?, hook))?;
+                let monitor = lua.create_userdata(Monitor(m.0, m.1.clone()))?;
+                match receiver {
+                    Some(r) => function.call::<()>((r, monitor, hook))?,
+                    None => function.call::<()>((monitor, hook))?,
+                }
             }
             m.1.borrow_mut().conditions.monitors[m.0].active = false;
             Ok(())
@@ -168,15 +198,12 @@ impl UserData for Monitor {
                 Value::Number(n) if n.fract() == 0.0 && (0.0..=4.0).contains(n) => *n as i64,
                 _ => return Err(bad("hook type must be a MonitorHook.Type")),
             };
-            if !args[2].is_nil() {
-                return Err(bad("non-nil hook table is unsupported"));
-            }
             let Value::Function(function) = &args[3] else {
                 return Err(bad("hook callback must be a function"));
             };
             let mut c = m.1.borrow_mut();
             if c.conditions.monitors[m.0].hooks.iter().any(|h| h.id == id) {
-                return Err(bad("duplicate hook id"));
+                return Ok(());
             }
             let serial = c
                 .conditions
@@ -187,6 +214,7 @@ impl UserData for Monitor {
                 serial,
                 kind,
                 id,
+                receiver: (!matches!(args[2], Value::Nil | Value::Boolean(false))).then(|| args[2].clone()),
                 function: function.clone(),
                 argument: args[4].clone(),
                 errors: 0,
@@ -197,17 +225,36 @@ impl UserData for Monitor {
         });
         m.add_method("unhook", |_, m, args: MultiValue| {
             if args.len() > 1 {
-                return Err(bad("unhook takes zero or one id"));
+                return Err(bad("unhook takes zero or one id or hook"));
             }
-            let id = args.front().map(string).transpose()?;
+            // A hook object names its own monitor and hook: another monitor's hook object
+            // removes nothing here, and a hook that replaced it under the same id stays. A table
+            // the script made names its hook by `id`; no argument removes every hook (STA64's own).
+            let what = match args.front() {
+                None => Unhook::All,
+                Some(Value::Table(t)) => {
+                    let marks = t.metatable().map(|meta| (meta.raw_get::<Option<i64>>(HOOK_MONITOR), meta.raw_get::<Option<i64>>(HOOK_SERIAL)));
+                    match marks {
+                        Some((Ok(Some(monitor)), Ok(Some(serial)))) if monitor == m.0 as i64 => Unhook::Serial(serial as u64),
+                        Some((Ok(Some(_)), Ok(Some(_)))) => Unhook::Nothing,
+                        _ => match t.raw_get::<Value>("id")? {
+                            Value::String(s) => Unhook::Id(s.to_str()?.to_owned()),
+                            _ => Unhook::Nothing,
+                        },
+                    }
+                }
+                Some(v) => Unhook::Id(string(v)?),
+            };
             let mut c = m.1.borrow_mut();
             let hooks = &mut c.conditions.monitors[m.0].hooks;
-            if let Some(id) = id {
-                hooks.retain(|h| h.id != id);
-            } else {
-                hooks.clear();
+            let before = hooks.len();
+            match what {
+                Unhook::All => hooks.clear(),
+                Unhook::Id(id) => hooks.retain(|h| h.id != id),
+                Unhook::Serial(serial) => hooks.retain(|h| h.serial != serial),
+                Unhook::Nothing => {}
             }
-            Ok(())
+            Ok(hooks.len() != before)
         });
         m.add_meta_method(MetaMethod::Index, |lua, m, key: Value| {
             if let Value::String(s) = key {
@@ -277,6 +324,7 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
             .map(|(index, m)| {
                 (
                     index,
+                    m.receiver.clone(),
                     m.predicate.clone(),
                     m.argument.clone(),
                     m.hooks
@@ -288,13 +336,17 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
             })
             .collect()
     };
-    for (index, predicate, argument, hooks) in work {
+    for (index, receiver, predicate, argument, hooks) in work {
         if !ctx.borrow().conditions.monitors[index].active {
             continue;
         }
         crate::sandbox::refill(lua);
         let result = error(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            predicate.call::<Value>((lua.create_userdata(Monitor(index, ctx.clone()))?, argument))
+            let monitor = lua.create_userdata(Monitor(index, ctx.clone()))?;
+            match &receiver {
+                Some(r) => predicate.call::<Value>((r.clone(), monitor, argument)),
+                None => predicate.call::<Value>((monitor, argument)),
+            }
         })))
         .and_then(|v| match v {
             Value::Boolean(b) => Ok(b),
@@ -339,17 +391,19 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
                     .hooks
                     .iter()
                     .find(|h| h.serial == serial && h.active)
-                    .map(|h| (h.function.clone(), h.argument.clone(), h.id.clone()))
+                    .map(|h| (h.receiver.clone(), h.function.clone(), h.argument.clone(), h.id.clone()))
             };
-            let Some((function, argument, hook_id)) = callback else {
+            let Some((receiver, function, argument, hook_id)) = callback else {
                 continue;
             };
             crate::sandbox::refill(lua);
             let result = error(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                function.call::<Value>((
-                    lua.create_userdata(Monitor(index, ctx.clone()))?,
-                    hook_object(lua, ctx, index, serial, &hook_id, kind, argument)?,
-                ))
+                let monitor = lua.create_userdata(Monitor(index, ctx.clone()))?;
+                let hook = hook_object(lua, ctx, index, serial, &hook_id, kind, argument)?;
+                match receiver {
+                    Some(r) => function.call::<Value>((r, monitor, hook)),
+                    None => function.call::<Value>((monitor, hook)),
+                }
             })));
             if let Err(err) = result {
                 let mut c = ctx.borrow_mut();
