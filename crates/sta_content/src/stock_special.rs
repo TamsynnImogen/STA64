@@ -115,6 +115,46 @@ pub struct NaniteDrift {
     pub return_time: Fixed,
 }
 
+/// How the black hole creator and the flux wave grow (read from the executables, static; every game alike). The
+/// ordnance's scale starts at `initialScale`, grows by (`maxScale` - `initialScale`) / `expansionTime` a second to
+/// `maxScale`, holds, then shrinks by (`maxScale` - `initialScale`) / `retractionTime` a second; the effect ends once
+/// the scale is back at `initialScale` or below. Its reach is `Radius` times the scale; its `shotGeometry` model is
+/// drawn at `visualFactor` times the scale while the scale is at least [`ModelScale::DRAWN_FROM`]. `initial` and
+/// `max` reach the simulation through the variant's radii; `visual` is presentation only, outside the digest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModelScale {
+    pub initial: Fixed,
+    pub max: Fixed,
+    pub visual: Fixed,
+}
+
+impl ModelScale {
+    /// The constructor defaults of `initialScale` and `visualFactor` (read from the executables, static).
+    const INITIAL_DEFAULT: f64 = 0.1;
+    const VISUAL_DEFAULT: f64 = 1.0;
+    /// The smallest scale at which the model is drawn (read from the executables, static).
+    pub const DRAWN_FROM: f32 = 0.01;
+
+    fn read(ord: &mut Reader<'_>, max: f64) -> Self {
+        let max = max.max(0.0);
+        let initial = ord.num("initialScale").unwrap_or(Self::INITIAL_DEFAULT).clamp(0.0, max);
+        let visual = ord.num("visualFactor").unwrap_or(Self::VISUAL_DEFAULT);
+        Self { initial: Fixed::from_f64(initial), max: Fixed::from_f64(max), visual: Fixed::from_f64(visual) }
+    }
+
+    /// The scale at `fraction` of the way between `initialScale` (0) and `maxScale` (1).
+    pub fn scale(self, fraction: f32) -> f32 {
+        let (initial, max) = (self.initial.to_f32(), self.max.to_f32());
+        initial + (max - initial) * fraction.clamp(0.0, 1.0)
+    }
+
+    /// The model's drawn scale at `fraction`, or `None` while the model is not drawn.
+    pub fn drawn(self, fraction: f32) -> Option<f32> {
+        let scale = self.scale(fraction);
+        (scale >= Self::DRAWN_FROM).then(|| scale * self.visual.to_f32())
+    }
+}
+
 impl Default for NaniteDrift {
     fn default() -> Self {
         Self { speed: 2, min_time: Fixed::from_int(2), max_time: Fixed::from_int(5), return_time: Fixed::from_int(2) }
@@ -149,10 +189,15 @@ pub enum StockSpecial {
         shrink: Tick,
         scale: Fixed,
     },
+    /// The black hole creator. `start` and `radius` are its reach at `initialScale` and at `maxScale`
+    /// ([`ModelScale`]); `centred` is `centerEffectOnTarget`.
     Singularity {
         radius: Fixed,
+        start: Fixed,
         growth: Tick,
         shrink: Tick,
+        centred: bool,
+        model: ModelScale,
     },
     TransientRift,
     NebulaFlux {
@@ -171,11 +216,14 @@ pub enum StockSpecial {
         effect: Aura,
         interval: Tick,
     },
+    /// The flux wave; `start`, `radius` and `model` as for [`StockSpecial::Singularity`].
     FluxWave {
         radius: Fixed,
+        start: Fixed,
         growth: Tick,
         shrink: Tick,
         disable: Tick,
+        model: ModelScale,
     },
     ShareTechnology,
     CubeFusion {
@@ -235,14 +283,20 @@ impl StockSpecial {
                     FieldKind::Nebula => "generated_nebula",
                 }
             }
+            // `model.visual` is presentation, not a sim rule.
             Self::Singularity {
                 radius,
+                start,
                 growth,
                 shrink,
+                centred,
+                model: _,
             } => {
                 c.fixed("radius", radius)
+                    .fixed("start_radius", start)
                     .int("growth", growth)
-                    .int("shrink", shrink);
+                    .int("shrink", shrink)
+                    .int("centred", u8::from(centred));
                 "singularity"
             }
             Self::TransientRift => "transient_rift",
@@ -316,11 +370,14 @@ impl StockSpecial {
             }
             Self::FluxWave {
                 radius,
+                start,
                 growth,
                 shrink,
                 disable,
+                model: _,
             } => {
                 c.fixed("radius", radius)
+                    .fixed("start_radius", start)
                     .int("growth", growth)
                     .int("shrink", shrink)
                     .int("disable", disable);
@@ -618,13 +675,20 @@ pub(crate) fn parse(
             } else {
                 sta_core::seconds_to_ticks(TIME_AT_MAX_SIZE_SECONDS)
             };
-            let radius =
-                ord.fixed("Radius") * Fixed::from_f64(ord.num("maxScale").unwrap_or(10.1).max(0.0));
+            let max = ord.num("maxScale").unwrap_or(10.1);
+            let model = ModelScale::read(&mut ord, max);
+            let reach = ord.fixed("Radius");
+            // Armada I has no `centerEffectOnTarget`: its black hole always opens at the shooter. The Armada II
+            // family opens it on the target with the key set (read from the executables, static).
+            let centred = !a1 && ord.flag("centerEffectOnTarget").unwrap_or(false);
             return Some((
                 StockSpecial::Singularity {
-                    radius,
+                    radius: reach * model.max,
+                    start: reach * model.initial,
                     growth,
                     shrink,
+                    centred,
+                    model,
                 },
                 growth.saturating_add(hold).saturating_add(shrink),
             ));
@@ -643,12 +707,19 @@ pub(crate) fn parse(
         ("toggleweapon", Some("fluxwave")) if !a1 => {
             let growth = ord.ticks("expansionTime");
             let shrink = ord.ticks("retractionTime");
+            // The flux wave's class defaults `maxScale` to 10.1 as the black hole creator's does (read from the
+            // executables, static).
+            let max = ord.num("maxScale").unwrap_or(10.1);
+            let model = ModelScale::read(&mut ord, max);
+            let reach = ord.fixed("Radius");
             return Some((
                 StockSpecial::FluxWave {
-                    radius: ord.fixed("Radius") * ord.fixed("maxScale"),
+                    radius: reach * model.max,
+                    start: reach * model.initial,
                     growth,
                     shrink,
                     disable: ord.ticks("duration"),
+                    model,
                 },
                 growth
                     .saturating_add(sta_core::seconds_to_ticks(TIME_AT_MAX_SIZE_SECONDS))

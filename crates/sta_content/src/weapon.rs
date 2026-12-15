@@ -1881,6 +1881,54 @@ mod look_tests {
         assert_eq!(held(crate::Profile::Sta1Classic, hole), seconds(2.0) + seconds(20.0) + seconds(3.0));
     }
 
+    /// #1989: the reach starts at `Radius` x `initialScale` (default 0.1), the model scale is read, and only the
+    /// Armada II family reads `centerEffectOnTarget`.
+    #[test]
+    fn black_holes_and_flux_waves_start_at_their_initial_scale_and_only_armada_two_centres_them() {
+        use crate::stock_special::{ModelScale, StockSpecial};
+        let launcher = "classLabel = \"toggleweapon\"\nspecial = 1\nordName = \"o\"\n";
+        let keys = "Radius = 20\nmaxScale = 10\ninitialScale = 0.5\nvisualFactor = 2\ncenterEffectOnTarget = 1\n";
+        let effect = |profile, class: &str, keys: &str| special_for(profile, launcher, &format!("classLabel = \"{class}\"\n{keys}")).1.effect;
+        let model = ModelScale { initial: Fixed::from_f64(0.5), max: Fixed::from_int(10), visual: Fixed::from_int(2) };
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            match effect(profile, "blackholecreator", keys) {
+                A2Effect::Stock(StockSpecial::Singularity { radius, start, centred, model: m, .. }) => {
+                    assert_eq!((radius, start, centred, m), (Fixed::from_int(200), Fixed::from_int(10), true, model), "{profile:?}");
+                }
+                other => panic!("{other:?}"),
+            }
+            match effect(profile, "fluxwave", keys) {
+                A2Effect::Stock(StockSpecial::FluxWave { radius, start, model: m, .. }) => {
+                    assert_eq!((radius, start, m), (Fixed::from_int(200), Fixed::from_int(10), model), "{profile:?}");
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        match effect(crate::Profile::Sta1Classic, "blackholecreator", keys) {
+            A2Effect::Stock(StockSpecial::Singularity { start, centred, .. }) => assert_eq!((start, centred), (Fixed::from_int(10), false)),
+            other => panic!("{other:?}"),
+        }
+        match effect(crate::Profile::Sta2Classic, "blackholecreator", "Radius = 20\nmaxScale = 10\n") {
+            A2Effect::Stock(StockSpecial::Singularity { start, centred, model, .. }) => {
+                assert_eq!((start, centred, model.visual), (Fixed::from_int(20) * Fixed::from_f64(0.1), false, Fixed::ONE));
+            }
+            other => panic!("{other:?}"),
+        }
+        // Without `maxScale` a flux wave grows to the class default, 10.1, from `initialScale`.
+        match effect(crate::Profile::Sta2Classic, "fluxwave", "Radius = 20\n") {
+            A2Effect::Stock(StockSpecial::FluxWave { radius, start, model, .. }) => {
+                let max = Fixed::from_f64(10.1);
+                assert_eq!((radius, start, model.max), (Fixed::from_int(20) * max, Fixed::from_int(20) * Fixed::from_f64(0.1), max));
+            }
+            other => panic!("{other:?}"),
+        }
+        // Drawn from a scale of a hundredth on, at `visualFactor` times the scale.
+        assert_eq!(model.drawn(0.0), Some(1.0));
+        assert_eq!(model.drawn(1.0), Some(20.0));
+        let tiny = ModelScale { initial: Fixed::ZERO, ..model };
+        assert_eq!(tiny.drawn(0.0), None);
+    }
+
     #[test]
     fn armada_two_utritium_fields_and_extraction_beams_ignore_their_dead_keys() {
         use crate::stock_special::{Beam, FieldKind, StockSpecial};

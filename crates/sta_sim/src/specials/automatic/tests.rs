@@ -115,7 +115,8 @@ fn a_black_hole_creator_waits_until_alone_against_an_enemy_with_more_shields() {
     let (mut sim, _, [caster, ally], enemy) = scene_with_effect(
         Profile::Sta2Classic, Control::Ai("skirmish".into()), true,
         A2Effect::Stock(sta_content::stock_special::StockSpecial::Singularity {
-            radius: Fixed::from_int(380), growth: 30, shrink: 30,
+            radius: Fixed::from_int(380), start: Fixed::ZERO, growth: 30, shrink: 30, centred: false,
+            model: sta_content::stock_special::ModelScale { initial: Fixed::ZERO, max: Fixed::ONE, visual: Fixed::ONE },
         }), A2Target::Immediate,
     );
     assert!(casts(&sim.step(&[])).is_empty());

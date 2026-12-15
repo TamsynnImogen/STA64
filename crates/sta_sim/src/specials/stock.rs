@@ -283,6 +283,22 @@ impl Specials {
         rows
     }
 
+    /// The black hole creators and flux waves at work, for their model ([`crate::appearance::ScaledShotRow`]).
+    pub(crate) fn scaled_shots(&self, db: &ContentDb) -> Vec<crate::appearance::ScaledShotRow> {
+        self.a2.shots.iter().filter_map(|shot| {
+            let rule = db.weapon(shot.weapon)?.a2_special?;
+            matches!(rule.effect, A2Effect::Stock(StockSpecial::Singularity { .. } | StockSpecial::FluxWave { .. })).then(|| {
+                crate::appearance::ScaledShotRow {
+                    weapon: shot.weapon,
+                    owner: shot.owner,
+                    at: shot.at,
+                    opened: shot.expires.saturating_sub(rule.duration.max(1)),
+                    ends: shot.expires,
+                }
+            })
+        }).collect()
+    }
+
     /// The model scales of the fields: Armada I's utritium ball, and the ion storm's growth in every profile
     /// ([`sta_content::stock_special::StormGrowth`]).
     pub(crate) fn field_model_scales(&self, db: &ContentDb, units: &crate::world::Entities, now: Tick) -> Vec<(EntityId, Fixed)> {
@@ -649,9 +665,19 @@ impl Sim {
                 }
             }
             StockSpecial::Singularity { .. } | StockSpecial::FluxWave { .. } => {
+                // Both open at the shooter. A black hole creator with `centerEffectOnTarget` opens on its target
+                // instead, unless the target is a planet; the flux wave never moves (read from the executables,
+                // static).
                 let point = match target {
                     Target::None => caster.pos,
-                    Target::Entity(id) => self.units.get(id).map_or(caster.pos, |u| u.pos),
+                    Target::Entity(id) => match effect {
+                        StockSpecial::Singularity { centred: true, .. } => self
+                            .units
+                            .get(id)
+                            .filter(|u| !db.unit(u.def).is_some_and(|d| d.planet_role.is_some()))
+                            .map_or(caster.pos, |u| u.pos),
+                        _ => caster.pos,
+                    },
                     _ => return Some(false),
                 };
                 if matches!(effect, StockSpecial::Singularity { .. })
@@ -967,8 +993,10 @@ impl Sim {
             }
             StockSpecial::Singularity {
                 radius,
+                start,
                 growth,
                 shrink,
+                ..
             } => {
                 if shot.expires > self.clock {
                     if self.units.contains(shot.source) {
@@ -983,7 +1011,7 @@ impl Sim {
                     );
                     self.stock_area_damage(
                         shot,
-                        radius * frac,
+                        start + (radius - start) * frac,
                         w.damage / Fixed::from_int(TICK_HZ as i32),
                         |_| true,
                     );
@@ -1000,13 +1028,16 @@ impl Sim {
             }
             StockSpecial::FluxWave {
                 radius,
+                start,
                 growth,
                 shrink,
                 disable,
+                ..
             } => {
                 if shot.expires > self.clock {
-                    let radius = radius
-                        * field_fraction(
+                    let radius = start
+                        + (radius - start)
+                            * field_fraction(
                             self.clock,
                             shot.expires.saturating_sub(rule.duration.max(1)),
                             shot.expires,

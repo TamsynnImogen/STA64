@@ -6,6 +6,7 @@ kind = "bool"
 purpose = "If true a targeted detonation happens at the target centre instead of the owner"
 
 [support]
-status = "no"
+status = "yes"
+note = "Black hole creator: set, it opens on its target (not on a planet) instead of at the shooter. Armada I has no such key: its black hole always opens at the shooter."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

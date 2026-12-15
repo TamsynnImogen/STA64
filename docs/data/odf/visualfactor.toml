@@ -4,3 +4,8 @@ key = "visualFactor"
 engine = "A2"
 kind = "float"
 purpose = "Visual-only scale of the effect model"
+
+[support]
+status = "yes"
+note = "Black hole creator and flux wave: their model is drawn at visualFactor times their scale (default 1), and only from a scale of a hundredth on."
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
