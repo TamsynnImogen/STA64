@@ -11,7 +11,7 @@ edit ledger before the batch starts). Lines say "add a test" unless a test on ma
 - [x] `Player:racePostLoad(race)` sets the seat's race without rebuilding the interface; nil does nothing (`api/player.rs`, test `loader_calls::race_post_load_sets_the_seat_race_and_nil_does_nothing`). (#2028)
 - [x] `Order.SpecialWeaponNone`, `Order.MoveLow` and `Order.MoveHigh` set the autonomy level and then stop the unit (`api/entity_action.rs`, test `api::tests::autonomy_orders_set_the_level_then_stop`). The setup check for automatic special weapons stays open in `mission-script-commands.md`. (#2028)
 - [x] `entity.accel` reads back what the script wrote and moves nothing (accepted interim; `api/roots_objects.rs`, test `loader_extras_2::accel_and_alpha_read_back_what_the_script_wrote_and_move_nothing`). (#2028)
-- [x] `Race.instantActionSlot` reads the race ODF value, or minus one when absent (`api/race.rs`, test `loader_extras::race_fields_read_the_race_odf`). (#2028)
+- [x] `Race.instantActionSlot` reads the race ODF value, or minus one when absent (`api/race.rs`, test `loader_extras::race_fields_read_the_race_odf`; the absent case has no test yet, see L1). (#2028)
 
 ## Follow-ups
 
@@ -26,6 +26,7 @@ edit ledger before the batch starts). Lines say "add a test" unless a test on ma
 - [ ] `entity:isType(Entity.Type.Wormhole)` is true for wormhole gates by the engine's gate class label; today it is never true. Read from the executable and the loader, static. Add a test. (#2028, L1)
 - [ ] `Game.updateTime` also spaces entity hooks, event monitors and text input, delivering the events of the skipped ticks at the next pass. Read from the loader source. Add a test. (#2028, L1)
 - [ ] `Debug.commandLine` answers `mods/<folder>/` for the active Roots mod, and script paths that start with it still resolve in STA64's mounted tree. Read from the loader source. Add a test. (#2028, L1)
+- [ ] `Race.instantActionSlot` of a race whose ODF has no slot answers minus one. Main follows it; add the absent case to the race fields test. Read from the loader source. (#2028, L1)
 - [ ] `Race.number` is the race's place in the races list counted from zero, and `Race.find(number)` returns that race. Main follows it; add a round-trip test. Read from the executable, static. (#2028, L1)
 - [ ] `Order.SpecialWeaponHigh` and `Order.MoveMedium` follow the same autonomy-then-stop rule in Roots (the Roots handler is the stock one). Bound on main; extend the autonomy order test with both. Read from the executable, static. (#2028, L1)
 - [ ] `Camera:center(path, index)` centres the camera on that path point, the loader's third form. Read from the loader source. Add a test. (#2028, L1)
@@ -33,15 +34,16 @@ edit ledger before the batch starts). Lines say "add a test" unless a test on ma
 
 ### Batch L2: seats, orders and session values (no new edit; one AI hub request)
 
+- [ ] **High priority (determinism):** `player.slotType` answers the seat's lobby kind as the loader's number, the same on every peer (today it differs between clients); `player.isAI` is true only for an enabled AI seat, and setting it switches the seat's AI on or off together with its lobby kind. Read from the loader source and the executable, static. Add a test. (#2028, L2)
 - [ ] `giveOrder(Order.Go, nil)` gives no order and is counted, without a script error. Read from the executable, static. Add a test. (#2028, L2)
 - [ ] `giveOrder(Order.Mine, nil)` leaves the node choice to the freighter; needs a mine order without a node (a change to the order's wire shape). Read from the executable, static. Add a test. (#2028, L2)
-- [ ] `player.slotType` answers the seat's lobby kind as the loader's number, the same on every peer (today it differs between clients); `player.isAI` is true only for an enabled AI seat, and setting it switches the seat's AI on or off together with its lobby kind. Read from the loader source and the executable, static. Add a test. (#2028, L2)
 - [ ] `player.maxOfficers = n` stores the integer as written, negative values included, and reads it back unchanged; the officer cap uses it as a non-negative value; NaN stays rejected. Behaviour-change row for the read-back. Read from the loader source. Add a test. (#2028, L2)
-- [ ] `Game.gameSpeed` answers the session speed in the original's setting units (speed factor divided by the profile's game-speed scaling, the default setting from the profile config) instead of the slowest setting. Roots reads both from `RTS_CFG.h` (`cfgDEFAULT_GAMESPEED`, `GAMESPEED_SCALING`), which STA64 does not read yet. Read from the loader source and the executable, static. Add a test. (#2028, L2)
-- [ ] `Game.gameSpeed = n` waits for a session speed request from scripts (the speed is session state, not simulation state). (#2028, L2)
+- [ ] `Game.gameSpeed` answers the session speed in the original's setting units (speed factor divided by the profile's game-speed scaling, the default setting from the profile config) instead of the slowest setting. Roots reads both from `RTS_CFG.h` (`cfgDEFAULT_GAMESPEED`, `GAMESPEED_SCALING`), which STA64 does not read yet (next line). Read from the loader source and the executable, static. Add a test. (#2028, L2)
+- [ ] The Roots profile reads `cfgDEFAULT_GAMESPEED` (the default speed setting) and `GAMESPEED_SCALING` (the speed factor per setting) from `RTS_CFG.h`, with the compiled defaults where the file leaves a key out; other profiles keep the compiled defaults. Add `docs/data/cfg/rts_cfg.h/` entries for both. Read from the executable, static. Add a test. (#2028, L2)
+- [ ] `Game.gameSpeed = n` waits for a session speed request from scripts (the speed is session state, not simulation state); values below one are ignored. Read from the loader source and the executable, static. (#2028, L2)
 - [ ] `Map.min` and `Map.max` answer the map corners with the match's combat floor and ceiling as y. Read from the executable, static. Add a test with distinct floor and ceiling. (#2028, L2)
 - [ ] Ignored on purpose: `entity.forward = v` ignores the vertical component. STA64 craft keep no pitch, and the original levels a pitched craft back by itself. Read from the executable, static. Add a test of the level write. (#2028, L2)
-- [ ] Ignored on purpose: `craft.shieldsValue = x` above the maximum fills the shields to the maximum; the loader writes the raw value. STA64 keeps shields within their maximum. Read from the loader source. Add a test of the clamp. (#2028, L2)
+- [ ] Ignored on purpose: `craft.shieldsValue = x` above the maximum fills the shields to the maximum; the loader writes the raw value. STA64 keeps shields within their maximum and no script use of an over-maximum write is known; behaviour-change row. Read from the loader source. Add a test of the clamp. (#2028, L2)
 - [ ] Ignored on purpose: `TextInput.text` answers "" and `TextInput.active` false. The line being typed and the open chat box are per-client state that lockstep mission Lua cannot read; finished lines reach scripts through `TextInput:hook`. Read from the executable, static. Add a test of the fixed answers. (#2028, L2)
 
 ### Batch S1: simulation read-backs, script replace and craft systems (two new edits)
@@ -97,4 +99,4 @@ edit ledger before the batch starts). Lines say "add a test" unless a test on ma
 
 - [ ] Shot handles (batch R5: `Ordnance`, `Explosion`, `Missile`, `Artillery`, `PhotonTorpedo` members, shot colours, `Ordnance.damage` and `DamageFlags`): in the original every shot and explosion is an engine entity that the loader's finders return. Needs Cedric's ruling: shots without handles in v1 (a documented behaviour change, the names stay counted, `DamageFlags` constants bound), or handles, first read-only. Read from the executable and the loader, static. (#2028, R5)
 - [ ] `Map.getVisibility(pos, player)` waits for a simulation-side explored and visible grid (the fog package); until then it stays counted rather than answering a fixed value. Read from the executable, static. (#2028)
-- [ ] `entity:addWeapon(name)` stays counted until the engine's add-weapon routine is read and a bench run shows the added weapon firing. (#2028)
+- [ ] `entity:addWeapon(name)` stays counted until the engine's add-weapon routine is read and a bench run shows the added weapon firing. Not read yet. (#2028)
