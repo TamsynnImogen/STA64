@@ -692,6 +692,47 @@ impl Sim {
             .collect()
     }
 
+    /// The systems a switch or a timed effect holds off, per unit, for the mission queries
+    /// `<System>Disabled` (bit `n` in [`system`] order), ascending id; units with none are not
+    /// listed. The original keeps a held-off flag and a disable timer apart from the online flag
+    /// (read from the executable, static); here a switch is the off bit of a system that is not
+    /// destroyed, and a timer is a special's hold. Derived each tick: not saved or digested.
+    pub(crate) fn held_system_rows(&self) -> Vec<(EntityId, u8)> {
+        let mut ids: Vec<EntityId> = self.subsystems.to_rows().into_iter().map(|(id, _)| id).collect();
+        ids.extend(self.units.iter().filter(|u| u.flags.contains(UnitFlags::ENGINES_OFF) || u.flags.contains(UnitFlags::WEAPONS_OFF)).map(|u| u.id));
+        ids.extend(self.specials.a1.disabled_units());
+        ids.extend(self.specials.a2_disabled_units());
+        ids.sort();
+        ids.dedup();
+        ids.into_iter()
+            .filter_map(|id| {
+                let u = self.units.get(id)?;
+                let def = self.content.as_deref().and_then(|db| db.unit(u.def));
+                let row = self.subsystems.get(id).unwrap_or_default();
+                let mut bits = 0u8;
+                for sub in [Subsystem::Engines, Subsystem::Weapons, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors] {
+                    let n = system(sub);
+                    let switched = match sub {
+                        Subsystem::Engines => u.flags.contains(UnitFlags::ENGINES_OFF),
+                        Subsystem::Weapons => u.flags.contains(UnitFlags::WEAPONS_OFF),
+                        _ => row.off & (1 << n) != 0,
+                    };
+                    let hp = def.map_or(Fixed::ZERO, |d| d.system_hit_points[n]);
+                    let destroyed = hp > Fixed::ZERO && row.damage[n] >= hp.to_bits();
+                    let timed = match sub {
+                        Subsystem::Engines => self.specials.engines_held(id, self.clock),
+                        Subsystem::Shields => self.specials.shields_held(id, self.clock),
+                        _ => self.specials.a2_held(id, sub, self.clock),
+                    };
+                    if (switched && !destroyed) || timed {
+                        bits |= 1 << n;
+                    }
+                }
+                (bits != 0).then_some((id, bits))
+            })
+            .collect()
+    }
+
     /// The derelict latch of a live unit (SIM-39): `None` for a unit that is not in the world.
     pub fn is_derelict(&self, id: EntityId) -> Option<bool> {
         self.units.get(id).map(|_| self.subsystems.get(id).is_some_and(|r| r.derelict))

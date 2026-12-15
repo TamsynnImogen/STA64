@@ -61,6 +61,7 @@ mod subsystems;
 mod proximity;
 mod regions;
 mod teams;
+mod unit_state;
 mod warp;
 mod wormholes;
 #[cfg(test)]
@@ -69,6 +70,8 @@ mod overload_tests;
 mod pool_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unit_state_tests;
 
 /// Handles at or above this are pending spawns (`BuildObject`): the request
 /// number is `handle - TOKEN_BASE`. Real entity ids stay far below it.
@@ -586,6 +589,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     wormholes::install(lua, &env, &table)?;
     // SIM-68: the shield-percent calls on the Armada I pool (before `hold` wraps the table).
     pool::install(lua, &env, &table)?;
+    unit_state::install(lua, &env, &table)?;
     hold::install(lua, &env, &table)?;
     lua.globals().raw_set("A1", table)?;
     Ok(())

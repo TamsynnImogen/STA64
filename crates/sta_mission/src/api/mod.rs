@@ -73,6 +73,7 @@ mod camera_intent;
 mod monitor;
 mod race;
 mod search;
+mod state_queries;
 mod condition_monitor;
 mod player;
 mod taint;
@@ -286,6 +287,8 @@ pub(crate) struct Ctx {
     /// What the script asked of the AI (plan loads and the enable switches), in call order; the
     /// host takes them ([`crate::MissionRuntime::take_ai_requests`]).
     pub ai_requests: Vec<sta_ai::AiRequest>,
+    /// The host's AI hub, read by `IsAITeam` / `IsEnabled` ([`crate::MissionRuntime::attach_ai_hub`]).
+    pub ai_hub: Option<sta_ai::MissionAiHub>,
     /// The script's pending mission end (`SucceedMission` / `FailMission`).
     pub mission_end: Option<MissionEnd>,
     /// Latched once the end has happened.
@@ -405,6 +408,7 @@ impl Ctx {
             unsupported: BTreeMap::new(),
             absent_paths: BTreeMap::new(),
             ai_requests: Vec::new(),
+            ai_hub: None,
             mission_end: None,
             ended: None,
             held_win: None,
@@ -536,21 +540,11 @@ impl Ctx {
             || (self.relation(viewer, owner) == Relation::Ally && self.relation(owner, viewer) == Relation::Ally)
     }
 
-    /// The units `viewer` sees as a script reads them, ascending id: `WorldView::visible_to`,
-    /// except that a unit of a seat that does not share sight with `viewer` is left out in
-    /// the tick after it first appeared (sensors have not scanned it yet). STA64's own
-    /// one-tick rule, not measured in the original. This is the allied view; the Armada II
-    /// script sight queries read [`Ctx::scanned_ids`].
-    pub fn visible_ids(&self, viewer: PlayerId) -> BTreeSet<EntityId> {
-        self.view
-            .visible_to(viewer)
-            .into_iter()
-            .filter(|u| !self.fresh.contains(&u.id) || self.shares_sight(viewer, u.owner))
-            .map(|u| u.id)
-            .collect()
-    }
-
-    /// Whether `viewer` sees `id` as a script reads it (see [`Ctx::visible_ids`]).
+    /// Whether `viewer` sees `id` as a script reads it: `WorldView::visible_to`, except that a
+    /// unit of a seat that does not share sight with `viewer` is left out in the tick after it
+    /// first appeared (sensors have not scanned it yet). STA64's own one-tick rule, not measured
+    /// in the original. This is the allied view; the script sight queries of both games read
+    /// [`Ctx::scanned_ids`].
     pub fn sees(&self, viewer: PlayerId, id: EntityId) -> bool {
         self.view
             .visible_to(viewer)
@@ -558,10 +552,10 @@ impl Ctx {
             .any(|u| u.id == id && (!self.fresh.contains(&id) || self.shares_sight(viewer, u.owner)))
     }
 
-    /// The units `viewer`'s own scan holds as an Armada II script sight query reads them,
+    /// The units `viewer`'s own scan holds as a script sight query reads them (both games),
     /// ascending id: `WorldView::scanned_by`, so a confirmed ally's sight does not count (read
     /// from the executable, static). Another seat's unit is left out in the tick after it first
-    /// appeared, as in [`Ctx::visible_ids`].
+    /// appeared, as in [`Ctx::sees`].
     pub fn scanned_ids(&self, viewer: PlayerId) -> BTreeSet<EntityId> {
         self.view
             .scanned_by(viewer)

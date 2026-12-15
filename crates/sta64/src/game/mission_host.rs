@@ -196,6 +196,7 @@ impl MissionLaunch {
             self.start_stock.clone(), legacy_bridge_movies,
         ).map_err(|e| e.to_string())?;
         let hub = sta_ai::MissionAiHub::new(self.aips.clone());
+        runtime.attach_ai_hub(hub.clone());
         let ai = setup.players.iter().filter(|p| !matches!(p.control, Control::Human)).map(|p| hub.controller(setup, p.id)).collect();
         Ok(MissionHandle {
             runtime: Arc::new(Mutex::new(runtime)), seats: Arc::new(Mutex::new(Seats { hub, ai })),

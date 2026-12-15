@@ -745,3 +745,30 @@ the executable, static). `GetRealTeam`, `GetOriginalRace` and `SetSpecialEnergy`
 dead-handle answers were not read. The absent
 branches note a tainted read (LUA-13) for a handle an earlier failed call named or that never existed because of a
 gap; a formerly live, destroyed object answers cleanly. `GetRealShieldPercent` and `InQueue` are unbound on A2.
+
+## State queries for mods (#2028, B7a)
+
+No stock mission calls these; Fleet Operations 3.2.7, Evolution and Roots run the stock bodies.
+Rules in `unit_state.rs` and `api/state_queries.rs` (read from the executable, static):
+
+- The fifteen `<System>Active/Disabled/Destroyed` calls (engines, weapons, shield generator, life
+  support, sensors) on a live craft or station; false for anything else. Disabled reads the sim's
+  `AttrsView::held_systems` (a switch on a system that is not destroyed, or a special's timed hold).
+- `Is[Un]Confirmed<Relation>(a, b)`: a's own view, or the lower of both views.
+- `IsAITeam(t)` / `IsEnabled(t)` read the host's AI hub (`MissionRuntime::attach_ai_hub`), with this
+  tick's untaken switches applied; any integer, a number no seat has is not an AI team.
+- The flag calls (`GetLocationOfFlag` returns the carrier's handle, `GetRealTeamOfFlag`,
+  `GetPercievedTeamOfFlag`, `IsRaceOfFlag` case included, `ObjectHasFlag`) read the script-flag
+  model Armada I uses; Armada II flags exist once the flag actions are opened to it (B7b).
+- `InQueue`, `InAttackMode`, `InStopMode`, `OutOfSpecialAttackMode` (false for a dead unit) and
+  `GetCurrentCommand` (3 stop, 4 go and everything not told apart, 6 attack, 7 special attack,
+  31 wormhole; 0 for no live craft) read the process modes the sim now lists for every profile.
+- `IsValid(h)` is `h ~= 0`. `GetRace` is the race in force (nil for no live object).
+  `GetCombatSpeed` the class's combat speed (0 for no live craft; no engine upgrade).
+- `GetShieldPercent` / `GetRealShieldPercent`: a 0..1 fraction, -33 for no live craft (the real
+  variant's recorded points under a shield disable are not kept). `GetSpecialEnergy`: raw energy,
+  -1. `GetDilithiumOnFreighter`: -1 for anything but a freighter. `IsThereARomulanSpyOnShip`: any
+  line-of-sight effect (spy or clairvoyance).
+- `GetMaxDilithium/Metal/Latinum(team)`: the team is ignored; `RTS_CFG.h`'s `MAX_*` (content without
+  the key raises). `GetBiomatter(team)` truncated, 0 for the neutral team. `AllCapitalShipsDestroyed`
+  is `CountCapitalShips(team) == 0`.

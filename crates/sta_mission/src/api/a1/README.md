@@ -71,8 +71,7 @@ no effect, and calls that always raise for lack of world-view data.
 
 ## Not measured (guesses are flagged in the code comments)
 
-The third argument of `Goto`/`Stop` (the trailing `int`), the
-`bool` of `CountVisibleUnits`, the meaning of bridge type 0, the `TeamRelation` values,
+The meaning of bridge type 0, the `TeamRelation` values,
 the `IsCompromised` rule (A2's, shared; read statically from both
 executables), and the delay of `FailMission` /
 `SucceedMission` (retained, not applied).
@@ -158,10 +157,9 @@ as the A2 calls do. An invalid team number raises, as everywhere in A1 (A2 treat
 switches in `unsupported()` as `AI.<call>`. `ResetStrategyCycle` is not exported by
 Armada I.
 
-Queries raise an error naming the missing data (also `strength_team_1`, `strength_team_2`, `hot_float_value`):
-`InQueue UnderAttack
-GetAllyShipAttacks GetAllyStationAttacks
-IsThereARomulanSpyOnShip`.
+Queries raise an error naming the missing data: `strength_team_1`, `strength_team_2`, `hot_float_value`.
+`InQueue`, `UnderAttack`, `GetAllyShipAttacks`, `GetAllyStationAttacks` and
+`IsThereARomulanSpyOnShip` read the view (see above and `seams.rs`).
 
 `GetTranswarpExitWormhole` returns the sensor station's active exit handle. It
 returns zero when the station has no active exit. `GetNearestTranswarpGate`
@@ -183,6 +181,27 @@ No stock mission was run through this table; the tests use fake content.
 
 `GroupNew`, `GroupDelete` and `Add_Team_To_Group` are runtime bookkeeping only.
 `AddDilithium`/`SetDilithium` chain within a tick (writes are absolute; the view is a snapshot).
+
+## Orders: the trailing integer
+
+The trailing `int` of `Goto` (both forms), `Stop` and `Attack(unit, target, int)` is validated and
+ignored: the engine's bodies never read it (read from the executable, static).
+
+## State queries for mods (#2028, B7a)
+
+No stock mission imports these; rules in `unit_state.rs` and `api/state_queries.rs` (read from the
+executable, static): the fifteen `<System>Active/Disabled/Destroyed` calls, the six
+`Is[Un]Confirmed<Relation>` calls, `GetPerceivedTeam` (0 for no live object), `IsAITeam`,
+`IsEnabled` (from the host's AI hub, `MissionRuntime::attach_ai_hub`), `GetTeamCrew`,
+`GetMaxCrew(team)` (truncated), `GetOfficers` (the free pool), `GetMaxOfficers`, `IsOdf` (the stem,
+case ignored: `name.odf` never matches), `IsRace` (case ignored) and `GetSpecialEnergy` (a 0..1
+fraction, -1 for no live craft, while `SetSpecialEnergy` takes absolute energy).
+
+The sight checks (`IsVisibleToTeam`, `CountVisibleUnits`, the `...Near...` counts and nearest searches
+with a viewing team, `GetNearestEnemy`) use the team's own scan: a confirmed ally's sight does not
+count (read from the executable, static; same as Armada II). `CountVisibleUnits(viewer, team,
+perceived, odf)` is the near-object counter at any distance: with `perceived` and a team, the perceived
+team must match as well; derelicts are left out.
 
 ## Proximity searches and nebula handles (#1485)
 

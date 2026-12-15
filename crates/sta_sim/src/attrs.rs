@@ -84,9 +84,15 @@ pub struct AttrsView {
     /// Explicit combat patterns, sorted by unit ID.
     #[serde(default)]
     pub attack_modes: Vec<(EntityId, crate::command::AttackMode)>,
-    /// Armada I craft in the stop, attack or tactical attack process state.
+    /// Craft and stations in the stop, attack, tactical attack or special attack process state
+    /// (the Armada I and II mode queries of the mission scripts).
     #[serde(default)]
     pub a1_order_modes: Vec<(EntityId, crate::orders::A1OrderMode)>,
+    /// The systems a switch or a timed effect holds off (bit `n`: engines, weapons, shield
+    /// generator, life support, sensors), ascending id; units with none are not listed. Derived
+    /// each tick (`Sim::held_system_rows`); not saved.
+    #[serde(default)]
+    pub held_systems: Vec<(EntityId, u8)>,
     /// Units committed to finish a priority repair, sorted by unit ID.
     #[serde(default)]
     pub priority_repairs: Vec<EntityId>,
@@ -169,6 +175,7 @@ impl Attrs {
             latinum_traded: Vec::new(),
             attack_modes: Vec::new(),
             a1_order_modes: Vec::new(),
+            held_systems: Vec::new(),
             priority_repairs: Vec::new(),
         }
     }

@@ -31,7 +31,7 @@ const DILITHIUM: usize = 0;
 const LATINUM: usize = 1;
 const METAL: usize = 2;
 
-fn arity(name: &str, args: &MultiValue, n: usize) -> mlua::Result<()> {
+pub(super) fn arity(name: &str, args: &MultiValue, n: usize) -> mlua::Result<()> {
     if args.len() == n {
         Ok(())
     } else {
@@ -43,7 +43,7 @@ fn bad(name: &str, index: usize, want: &str) -> mlua::Error {
     mlua::Error::runtime(format!("A2.{name} argument {} must be {want}", index + 1))
 }
 
-fn int(name: &str, args: &MultiValue, i: usize) -> mlua::Result<i64> {
+pub(super) fn int(name: &str, args: &MultiValue, i: usize) -> mlua::Result<i64> {
     match &args[i] {
         Value::Integer(n) if i32::try_from(*n).is_ok() => Ok(*n),
         Value::Number(n) if n.is_finite() && n.fract() == 0.0 && n.abs() < 2_147_483_648.0 => Ok(*n as i64),
@@ -59,7 +59,7 @@ pub(super) fn signed_int(name: &str, args: &MultiValue, i: usize) -> mlua::Resul
     int(name, args, i)
 }
 
-fn handle(name: &str, args: &MultiValue, i: usize) -> mlua::Result<EntityId> {
+pub(super) fn handle(name: &str, args: &MultiValue, i: usize) -> mlua::Result<EntityId> {
     u32::try_from(int(name, args, i).map_err(|_| bad(name, i, "an unsigned integer handle"))?)
         .map(EntityId)
         .map_err(|_| bad(name, i, "an unsigned integer handle"))
@@ -81,7 +81,7 @@ fn boolean(name: &str, args: &MultiValue, i: usize) -> mlua::Result<bool> {
 }
 
 /// A `char*`: a string, or nil / 0 for the null pointer.
-fn text(name: &str, args: &MultiValue, i: usize) -> mlua::Result<Option<String>> {
+pub(super) fn text(name: &str, args: &MultiValue, i: usize) -> mlua::Result<Option<String>> {
     match &args[i] {
         Value::Nil | Value::Integer(0) => Ok(None),
         Value::Number(n) if *n == 0.0 => Ok(None),
@@ -96,7 +96,7 @@ fn text(name: &str, args: &MultiValue, i: usize) -> mlua::Result<Option<String>>
     }
 }
 
-fn team(c: &Ctx, name: &str, n: i64) -> mlua::Result<PlayerId> {
+pub(super) fn team(c: &Ctx, name: &str, n: i64) -> mlua::Result<PlayerId> {
     u8::try_from(n)
         .ok()
         .and_then(|n| c.player_numbering.decode(n))
@@ -134,7 +134,7 @@ fn no_data_fn(lua: &Lua, ctx: &Shared, name: &'static str, why: &'static str) ->
 }
 
 /// `name(args...)` with `f` run on the validated arguments.
-fn query<R: mlua::IntoLua>(
+pub(super) fn query<R: mlua::IntoLua>(
     lua: &Lua,
     ctx: &Shared,
     name: &'static str,

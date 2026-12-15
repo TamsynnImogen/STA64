@@ -19,8 +19,6 @@ pub(super) fn stem(name: &str) -> &str {
 
 #[derive(Clone, Copy)]
 pub(super) enum Seen {
-    /// The player's sight with its allies' ([`Ctx::visible_ids`]).
-    Shared(PlayerId),
     /// The player's own scan ([`Ctx::scanned_ids`]).
     OwnScan(PlayerId),
 }
@@ -58,7 +56,6 @@ pub(super) fn unfinished_named(unit: &UnitView, filter: Option<&str>) -> bool {
 pub(super) fn near<'c>(c: &'c Ctx, q: &Query) -> Vec<&'c UnitView> {
     let visible: Option<BTreeSet<EntityId>> =
         q.seen_by.map(|seen| match seen {
-            Seen::Shared(p) => c.visible_ids(p),
             Seen::OwnScan(p) => c.scanned_ids(p),
         });
     let mut found: Vec<(f64, &UnitView)> = c

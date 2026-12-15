@@ -2,7 +2,6 @@
 //! shields, switches, flags and creation (the proximity searches are in
 //! `proximity.rs`).
 //!
-//! The `bool` of `CountVisibleUnits` is documented as unmeasured in README.md.
 
 use mlua::{Lua, Table, Value};
 use sta_core::{EntityId, Fixed, Vec3};
@@ -15,7 +14,7 @@ use super::{A, Env, TOKEN_BASE, alias, def, regions};
 use crate::api::{ABSENT_AMOUNT, Ctx, ABSENT_DISTANCE, ABSENT_PATH_LOCATION, ABSENT_SHIELD_PERCENT, pos_f64, vector};
 
 pub(super) use crate::api::search::stem;
-use crate::api::search::{Query, Seen, near, odf_ok};
+use crate::api::search::odf_ok;
 
 /// The ODF filter of an argument: nil or empty matches every unit.
 fn filter(a: &A) -> Option<&str> {
@@ -82,10 +81,11 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     table.set("DisableWeapons", alias(lua, env, a2, "DisableWeapons")?)?;
     table.set("DisableEngines", alias(lua, env, a2, "DisableEngines")?)?;
     table.set("SetSpecialEnergy", alias(lua, env, a2, "SetSpecialEnergy")?)?;
-    // The allied view: Armada I's own rule is not established (its executable is not read).
-    let shared = lua.create_table()?;
-    shared.set("IsVisibleToTeam", crate::api::a2::queries::is_visible_to_team(lua, &env.ctx, Ctx::sees, false)?)?;
-    table.set("IsVisibleToTeam", alias(lua, env, &shared, "IsVisibleToTeam")?)?;
+    // The team's own scan (its units, its sensors, borrowed line-of-sight), not a confirmed ally's,
+    // as in Armada II (read from the executable, static).
+    let own = lua.create_table()?;
+    own.set("IsVisibleToTeam", crate::api::a2::queries::is_visible_to_team(lua, &env.ctx, Ctx::scans, false)?)?;
+    table.set("IsVisibleToTeam", alias(lua, env, &own, "IsVisibleToTeam")?)?;
     table.set("UnderAttack", alias(lua, env, a2, "UnderAttack")?)?;
     for name in ["IsRedAlert", "IsYellowAlert", "IsGreenAlert"] {
         table.set(name, alias(lua, env, a2, name)?)?;
@@ -224,14 +224,15 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok(Value::Integer(n as i64))
     })?)?;
 
-    // `CountVisibleUnits(observer, team, bool, odf)`: units of `team` that
-    // `observer` can see; the bool is not measured and ignored.
+    // `CountVisibleUnits(observer, team, perceived, odf)`: the shared counter of
+    // `CountVisibleUnitsNearObject` at any distance (read from the executable, static): live,
+    // not derelict units of `team` (-1 any) that `observer`'s own scan holds; with `perceived`
+    // and a team given, the unit's perceived team must be `team` as well.
     table.set("CountVisibleUnits", def(lua, env, "CountVisibleUnits", &["iibS"], |_, e, _, a| {
         let observer = e.team("CountVisibleUnits", a[0].int())?;
         let owner = e.team_filter("CountVisibleUnits", a[1].int())?;
         let c = e.ctx.borrow();
-        let q = Query { center: (0.0, 0.0, 0.0), radius: f64::INFINITY, owner, odf: filter(&a[3]), exclude: EntityId::NONE, seen_by: Some(Seen::Shared(observer)), unfinished_named: false };
-        Ok(Value::Integer(near(&c, &q).len() as i64))
+        Ok(Value::Integer(super::proximity::count_seen(&c, observer, owner, a[2].boolean(), filter(&a[3])) as i64))
     })?)?;
 
     super::proximity::install(lua, env, a2, table)?;

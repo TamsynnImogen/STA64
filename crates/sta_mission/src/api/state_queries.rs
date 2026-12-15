@@ -1,0 +1,145 @@
+//! Read-only state queries shared by the `A1` and `A2` tables (#2028, B7a): the subsystem
+//! states, the relation tests, the AI switches' read-back and the special flags. No stock
+//! mission calls them; mods may.
+//!
+//! Rules (read from the executables, static; nothing measured in game; the Armada I and II
+//! bodies have the same shape, field offsets aside):
+//!
+//! - **Subsystems.** `<System>Active`, `<System>Disabled` and `<System>Destroyed` (engines,
+//!   sensors, shield generator, life support, weapons) take a live craft or station and answer
+//!   false for anything else. *Active*: the system is online and the unit is not derelict.
+//!   *Disabled*: a switch (`Disable<System>`) or a timed effect holds the system off; the
+//!   derelict latch plays no part. *Destroyed*: the system is offline and below its full hit
+//!   points, so a system held off at full hit points is not destroyed, nor is one that is online
+//!   but damaged.
+//! - **Relations.** `IsUnconfirmed<R>(a, b)` is a's own view of b; `IsConfirmed<R>(a, b)` is the
+//!   lower of the two views (enemy below neutral below ally), so one enemy side makes the pair
+//!   confirmed enemies. A team stands as an ally to itself.
+//! - **AI.** `IsAITeam(t)` is the team's AI flag; `IsEnabled(t)` is that flag and the enable
+//!   flag together, so a human team is never enabled.
+//! - **Flags.** The carrier of a script flag: `GetLocationOfFlag` returns its handle (not a
+//!   place, whatever the name says), 0 for no flag or no carrier; the team calls answer -1 there.
+//!   `IsRaceOfFlag` compares the carrier's race name case included.
+
+use sta_core::{EntityId, PlayerId};
+use sta_sim::view::{Relation, UnitView};
+
+use super::Ctx;
+use super::a2::conditions::derelict;
+
+/// What a subsystem query asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SystemQuery {
+    Active,
+    Disabled,
+    Destroyed,
+}
+
+/// The fifteen subsystem queries: the call name, the system (in
+/// [`sta_sim::appearance::AppearanceView::systems`] order) and what it asks.
+pub(crate) const SYSTEM_CALLS: [(&str, usize, SystemQuery); 15] = {
+    use SystemQuery::{Active, Destroyed, Disabled};
+    [
+        ("EnginesActive", 0, Active),
+        ("EnginesDisabled", 0, Disabled),
+        ("EnginesDestroyed", 0, Destroyed),
+        ("WeaponsActive", 1, Active),
+        ("WeaponsDisabled", 1, Disabled),
+        ("WeaponsDestroyed", 1, Destroyed),
+        ("ShieldGeneratorActive", 2, Active),
+        ("ShieldGeneratorDisabled", 2, Disabled),
+        ("ShieldGeneratorDestroyed", 2, Destroyed),
+        ("LifeSupportActive", 3, Active),
+        ("LifeSupportDisabled", 3, Disabled),
+        ("LifeSupportDestroyed", 3, Destroyed),
+        ("SensorsActive", 4, Active),
+        ("SensorsDisabled", 4, Disabled),
+        ("SensorsDestroyed", 4, Destroyed),
+    ]
+};
+
+/// The six relation queries: the call name, whether both views count, and the relation asked.
+pub(crate) const RELATION_CALLS: [(&str, bool, Relation); 6] = [
+    ("IsUnconfirmedAlly", false, Relation::Ally),
+    ("IsUnconfirmedNeutral", false, Relation::Neutral),
+    ("IsUnconfirmedEnemy", false, Relation::Enemy),
+    ("IsConfirmedAlly", true, Relation::Ally),
+    ("IsConfirmedNeutral", true, Relation::Neutral),
+    ("IsConfirmedEnemy", true, Relation::Enemy),
+];
+
+/// A live craft or station (with no content, a unit counts as a craft): the craft guard of the
+/// queries that read a craft's own state.
+pub(crate) fn live_craft<'c>(c: &'c Ctx, id: EntityId) -> Option<&'c UnitView> {
+    c.alive(id).filter(|u| !derelict::fixture(c, u))
+}
+
+/// The answer of `<SYSTEMS[n]><query>` for a live craft or station.
+pub(crate) fn system_state(c: &Ctx, u: &UnitView, n: usize, query: SystemQuery) -> bool {
+    let held_rows = &c.view.attrs.held_systems;
+    let held = held_rows.binary_search_by_key(&u.id, |r| r.0).is_ok_and(|i| held_rows[i].1 & (1 << n) != 0);
+    // A system with no hit points is not listed: online unless held off, never destroyed.
+    // The sim does not switch a system off when its hit points run out, so a system at zero
+    // counts as offline here, as the engine's damage would have taken it offline.
+    let system = c.view.appearance.systems(u.id).and_then(|s| s[n]);
+    let online = system.map_or(!held, |s| s.enabled && s.health[0] > sta_core::Fixed::ZERO);
+    match query {
+        SystemQuery::Active => online && !derelict::latched(u),
+        SystemQuery::Disabled => held,
+        SystemQuery::Destroyed => system.is_some_and(|s| !online && s.health[0] < s.health[1]),
+    }
+}
+
+/// The engine's relation code: 0 enemy, 1 neutral, 2 ally.
+fn code(r: Relation) -> u8 {
+    match r {
+        Relation::Ally => 2,
+        Relation::Neutral => 1,
+        _ => 0,
+    }
+}
+
+/// `Is[Un]confirmed<want>(a, b)`.
+pub(crate) fn relation_is(c: &Ctx, a: PlayerId, b: PlayerId, confirmed: bool, want: Relation) -> bool {
+    let mine = code(c.relation(a, b));
+    let seen = if confirmed { mine.min(code(c.relation(b, a))) } else { mine };
+    seen == code(want)
+}
+
+/// `(IsAITeam, IsEnabled)` of a seat: the host's AI hub, with the switches this tick queued and
+/// the host has not taken yet applied as the hub will apply them (`sta_ai::mission`). A plan load
+/// counts as enabling, as it does when the hub finds the file. `None` without a hub.
+pub(crate) fn ai_state(c: &Ctx, seat: PlayerId) -> Option<(bool, bool)> {
+    use sta_ai::AiRequest;
+    let hub = c.ai_hub.as_ref()?;
+    let ai = hub.is_ai(seat);
+    let mut enabled = hub.is_enabled(seat);
+    for request in &c.ai_requests[c.ai_requests_taken.min(c.ai_requests.len())..] {
+        match request {
+            AiRequest::Enable(t) | AiRequest::Load(t, _) if *t == seat => enabled = true,
+            AiRequest::Disable(t) if *t == seat => enabled = false,
+            AiRequest::EnableAll => enabled = true,
+            AiRequest::DisableAll => enabled = false,
+            _ => {}
+        }
+    }
+    Some((ai, ai && enabled))
+}
+
+/// The unit carrying script flag `flag`, if the flag exists and is carried by a unit still in
+/// the world (a dying carrier included).
+pub(crate) fn flag_carrier(c: &Ctx, flag: i64) -> Option<EntityId> {
+    let id = u32::try_from(flag).ok()?;
+    c.edit_feedback.pending_a1_flag(id).or_else(|| c.view.a1_hero_flags.flag(id)?.carrier).filter(|&u| c.unit(u).is_some())
+}
+
+/// Whether `id` carries a script flag.
+pub(crate) fn has_flag(c: &Ctx, id: EntityId) -> bool {
+    c.view.a1_hero_flags.flags.iter().any(|f| flag_carrier(c, i64::from(f.id)) == Some(id))
+}
+
+/// The race name a unit has now: the script's (`SetRace`), else its definition's.
+pub(crate) fn race<'c>(c: &'c Ctx, u: &'c UnitView) -> Option<&'c str> {
+    let races = &c.view.attrs.races;
+    races.binary_search_by_key(&u.id, |r| r.0).ok().map(|i| races[i].1.as_str()).or_else(|| c.def(u).map(|d| d.race.as_str()))
+}
