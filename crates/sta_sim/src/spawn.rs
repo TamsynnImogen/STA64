@@ -294,7 +294,21 @@ impl Sim {
         if self.recycles.job_of(id).is_some() { Removal::Decommissioned } else { Removal::Exploded }
     }
 
+    /// A script's explode call or hull write to zero: the unit explodes as if destroyed, but its
+    /// owner pays no `destroyed*Cost`. The original's script explode never reaches the destroy
+    /// routine that charges it, and its script hull write only sets the value (read from the
+    /// executables, static).
+    fn despawn_by_script(&mut self, id: EntityId) -> bool {
+        let cause = self.destruction_cause(id);
+        self.despawn_charged(id, None, cause, false)
+    }
+
     fn despawn_as(&mut self, id: EntityId, by: Option<EntityId>, cause: Removal) -> bool {
+        self.despawn_charged(id, by, cause, true)
+    }
+
+    /// [`Sim::despawn_as`]; `charge`: an exploding unit's owner pays its destroyed cost.
+    fn despawn_charged(&mut self, id: EntityId, by: Option<EntityId>, cause: Removal, charge: bool) -> bool {
         if cause == Removal::Exploded {
             // A freighter with latinum aboard explodes over its load's radius instead (Armada II
             // family, read from the executable, static).
@@ -302,7 +316,7 @@ impl Sim {
                 self.release_self_destruct(id);
             }
             // A unit that went through its dying phase paid when the phase started.
-            if !self.units.get(id).is_some_and(|u| u.flags.contains(UnitFlags::DYING)) {
+            if charge && !self.units.get(id).is_some_and(|u| u.flags.contains(UnitFlags::DYING)) {
                 self.charge_destroyed_cost(id);
             }
             if let Some(killer) = by {
@@ -328,8 +342,8 @@ impl Sim {
     /// Fleet Operations `destroyed*Cost`: the owner pays when its craft or station is destroyed
     /// (the hooks' destroy routine, static): at lethal damage, so a unit with a dying phase pays
     /// when the phase starts ([`Sim::charge_costs_of_dying`]) and one without when it explodes.
-    /// Whether a capture, a decommission or a scripted removal pays is not established; none
-    /// does here (interim).
+    /// A script's explode call or hull write pays nothing ([`Sim::despawn_by_script`]). Whether a
+    /// capture or a decommission pays is not established; neither does here (interim).
     /// Every unit whose dying phase started this tick (its [`SimEvent::Dying`]) pays its
     /// destroyed cost, once: whichever path dealt the lethal damage.
     pub(crate) fn charge_costs_of_dying(&mut self) {
@@ -470,7 +484,7 @@ impl Sim {
                 self.events.push(SimEvent::ScriptSpawned { request, id });
                 true
             }
-            Edit::Kill(id) => self.despawn(id, None),
+            Edit::Kill(id) => self.despawn_by_script(id),
             Edit::A1Destroy { id, system } => self.a1_script_destroy(id, system),
             Edit::ShowTradesTo(to) => {
                 if self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic) {
@@ -548,7 +562,7 @@ impl Sim {
                 }
                 u.hull[0] = if stock_a2 && matches!(u.kind, EntityKind::Craft | EntityKind::Station) { to.max(floor) } else { to.max(floor).min(u.hull[1]) };
                 if u.hull[0] <= Fixed::ZERO {
-                    return self.despawn(id, None);
+                    return self.despawn_by_script(id);
                 }
                 true
             }
@@ -966,7 +980,7 @@ mod tests {
                 .any(|(_, e)| matches!(e, SimEvent::Rejected { .. })),
             "{log:?}"
         );
-        assert_eq!(digest, 0x4341_939d_e9ba_c1de);
+        assert_eq!(digest, 0x9cbd_b9f5_0bdd_f3ba);
     }
 
     #[test]

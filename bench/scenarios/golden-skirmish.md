@@ -22,4 +22,4 @@ Scene: skirmish Seed=11
 13. Scene "attack c4 yard"
 14. Scene "attack c5 yard"
 15. Run until tick 8000
-16. Expect digest at tick 8000 is "427d09fa242413c7"
+16. Expect digest at tick 8000 is "eeafd69d4616e4bd"

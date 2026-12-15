@@ -10,6 +10,8 @@ sources:
   - crates/sta_sim/src/economy/recycle.rs
   - crates/sta_sim/src/economy/freight_rules.rs
   - crates/sta_sim/src/production/site.rs
+  - crates/sta_sim/src/spawn.rs
+  - crates/sta_content/src/odf.rs
   - crates/sta_sim/src/economy/ships.rs
 adr:
   - "0004 D1"
@@ -75,7 +77,15 @@ Each profile reads the freighter and economy keys its original game reads:
 - **Destroyed-unit cost** (Fleet Operations builds). When a unit takes lethal
   damage, its owner loses `destroyed<Resource>Cost` of each resource and
   `destroyedCrewCost` crew. A negative value refunds. A pool never goes below
-  zero.
+  zero. A mission script that explodes a unit or sets its hull to zero costs
+  its owner nothing.
+- **Latinum fields** (class `latinum`) never block in the Armada II family and
+  Native: a station may be placed over one and craft fly through it. The class
+  reads neither `canWeBuildInHere` nor `addToPathPlanner`. Armada I has no
+  latinum class; there a definition with that label blocks like other resources.
+- **Armada I nodes.** Armada I reads none of the node keys (`isInfinite`,
+  `miningRate`, `trickleAmount`, `trickleMiningRateFraction`, `amt<Resource>`);
+  its moons use `infinite` instead.
 - **Costs and paybacks per game.** Armada I reads only `dilithiumCost` of the
   four build costs. The `recycle<Resource>` amounts are Fleet Operations hook
   keys: Armada I and stock Armada II ignore them. Resource keys are always

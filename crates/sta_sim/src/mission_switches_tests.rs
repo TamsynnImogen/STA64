@@ -168,4 +168,4 @@ fn a_sim_with_the_switches_off_has_a_pinned_digest() {
     assert_eq!(back.digest(), s);
 }
 
-const PINNED_OFF: u64 = 0x4137_b299_8375_8095;
+const PINNED_OFF: u64 = 0xe228_b5e6_7c01_adfa;

@@ -23,6 +23,8 @@ pub(crate) enum OrderIntent {
     Attack { target: EntityRef },
     Mine { node: EntityRef },
     Special { slot: u8, target: TargetRef },
+    /// The movement or special-weapon autonomy orders: the level, then Stop.
+    Autonomy { kind: sta_sim::command::AutonomyKind, level: sta_sim::command::AutonomyLevel },
 }
 
 #[derive(Debug, Clone)]
@@ -126,7 +128,7 @@ impl EntityAction {
                 target: TargetRef::Entity(target),
                 ..
             }) => vec![target],
-            Self::Order(OrderIntent::Move { .. } | OrderIntent::Stop | OrderIntent::Special { .. })
+            Self::Order(OrderIntent::Move { .. } | OrderIntent::Stop | OrderIntent::Special { .. } | OrderIntent::Autonomy { .. })
             | Self::Remove
             | Self::Immortal(_)
             | Self::Cloak(_)
@@ -155,7 +157,7 @@ pub(crate) fn parse_order(ctx: &Shared, actor: &EntityRef, args: &MultiValue) ->
     };
 
     match name.as_str() {
-        "Go" | "GoSingle" | "MoveHigh" | "MoveMedium" | "MoveLow" | "GoWarp" | "GoWarpSingle" | "Scout" => {
+        "Go" | "GoSingle" | "GoWarp" | "GoWarpSingle" | "Scout" => {
             match point_of(ctx, &target) {
                 Some((x, y, z)) => Ok(OrderIntent::Move {
                     to: to_vec3(x, y, z),
@@ -177,14 +179,25 @@ pub(crate) fn parse_order(ctx: &Shared, actor: &EntityRef, args: &MultiValue) ->
             };
             Ok(OrderIntent::Mine { node })
         }
-        "SpecialWeaponHigh" | "SpecialWeaponMedium" | "SpecialAttack" => {
-            let slot = if name == "SpecialWeaponMedium" { 1 } else { 0 };
+        // The engine's autonomy commands set the level and then stop the unit; they are not moves
+        // or special attacks (read from the executable, static).
+        "MoveLow" | "MoveMedium" | "MoveHigh" | "SpecialWeaponNone" | "SpecialWeaponMedium" | "SpecialWeaponHigh" => {
+            use sta_sim::command::{AutonomyKind, AutonomyLevel};
+            let kind = if name.starts_with("Move") { AutonomyKind::Movement } else { AutonomyKind::SpecialWeapon };
+            let level = match name.as_str() {
+                "MoveLow" | "SpecialWeaponNone" => AutonomyLevel::Low,
+                "MoveMedium" | "SpecialWeaponMedium" => AutonomyLevel::Medium,
+                _ => AutonomyLevel::High,
+            };
+            Ok(OrderIntent::Autonomy { kind, level })
+        }
+        "SpecialAttack" => {
             let target = match (target_entity(&target), point_of(ctx, &target)) {
                 (Some(entity), _) => TargetRef::Entity(entity),
                 (None, Some((x, y, z))) => TargetRef::Point(to_vec3(x, y, z)),
                 _ => TargetRef::None,
             };
-            Ok(OrderIntent::Special { slot, target })
+            Ok(OrderIntent::Special { slot: 0, target })
         }
         other => Err(format!("giveOrder {other}")),
     }

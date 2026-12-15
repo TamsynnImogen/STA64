@@ -210,7 +210,8 @@ fn destroyed(profile: Profile, cost: [i32; 4], crew: i32, start: [i32; 4]) -> ([
     let miner = spawn(&mut sim, "fx_miner", owner, v(0, 0));
     sim.economy.set_stock(owner, start.map(Fixed::from_int));
     sim.economy.set_personnel(owner, Some(Fixed::from_int(10)), None);
-    sim.step(&[Command { player: PlayerId::BENCH, seq: 9, kind: CommandKind::Edit(Edit::Kill(miner)) }]);
+    sim.step(&[Command { player: PlayerId::BENCH, seq: 9, kind: CommandKind::Edit(Edit::Damage(miner, Fixed::from_int(100_000))) }]);
+    assert!(sim.unit(miner).is_none());
     let stock = sim.economy.stock_of(owner);
     ([stock[0], stock[1], stock[2], stock[3]], sim.economy.crew_of(owner))
 }
@@ -242,6 +243,28 @@ fn a_scripted_removal_charges_nothing() {
     sim.step(&[Command { player: PlayerId::BENCH, seq: 9, kind: CommandKind::Edit(Edit::Remove(miner)) }]);
     assert!(sim.unit(miner).is_none());
     assert_eq!(sim.economy.stock_of(owner)[DILITHIUM], Fixed::from_int(100));
+}
+
+/// A script's explode call and its hull write to zero destroy the unit without charging its
+/// destroyed cost: the original's script explode never reaches the routine that charges it, and
+/// the hull write only sets the value (read from the executables, static).
+#[test]
+fn a_script_explode_or_hull_write_charges_nothing() {
+    let edits: [fn(EntityId) -> Edit; 2] = [Edit::Kill, |id| Edit::Hull(id, Fixed::ZERO)];
+    for edit in edits {
+        let mut sim = game_with_content(db(Profile::FleetOps4, |u| {
+            if u.odf == "fx_miner" {
+                u.destroyed_cost = Some(DestroyedCost { resources: [Fixed::from_int(50), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO], crew: Fixed::ZERO });
+            }
+        }));
+        let owner = PlayerId(0);
+        let miner = spawn(&mut sim, "fx_miner", owner, v(0, 0));
+        sim.economy.set_stock(owner, [Fixed::from_int(100), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+        let out = sim.step(&[Command { player: PlayerId::SCRIPT, seq: 9, kind: CommandKind::Edit(edit(miner)) }]);
+        assert!(sim.unit(miner).is_none(), "{:?}", edit(miner));
+        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Destroyed { id, .. } if *id == miner)), "it still explodes");
+        assert_eq!(sim.economy.stock_of(owner)[DILITHIUM], Fixed::from_int(100), "{:?}", edit(miner));
+    }
 }
 
 fn stop_then_mining(profile: Profile, ai_owner: bool) -> bool {

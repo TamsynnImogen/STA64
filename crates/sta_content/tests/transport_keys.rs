@@ -58,7 +58,7 @@ fn keys_the_sim_reads_move_the_content_hash_only_when_set() {
     let base = load(&[("u_a.odf", plain)]).hash();
     // A database without the keys keeps its hash; the fake database's pin is unchanged.
     assert_eq!(base, load(&[("u_a.odf", "unitName = \"x\"\nclassLabel = \"craft\"\nboardingPartyStrength = 1\ndisableShieldsOnTransport = 1\n")]).hash(), "explicit defaults digest as absent");
-    assert_eq!(sta_content::fake::db().hash(), 0x9ef5_3881_3050_10f8);
+    assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
     // Each key the sim reads changes it.
     for line in ["transporter = 1", "transporter = 0", "boardingPartyStrength = 2.5", "disableShieldsOnTransport = 0", "shieldDelay = 4"] {
         let text = format!("{plain}{line}\n");

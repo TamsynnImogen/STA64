@@ -429,7 +429,7 @@ fn freighter_loops_moon_to_station_with_steady_income() {
     assert_eq!(crate::unit_status_tests::digest_before_crew(&sim), 0xc49f_a634_eb30_8438);
     assert_eq!(
         sim.digest(),
-        0xa66a_04cf_f2c4_75b9,
+        0x206f_d99f_3fa9_0115,
         "digest {:#x}",
         sim.digest()
     );

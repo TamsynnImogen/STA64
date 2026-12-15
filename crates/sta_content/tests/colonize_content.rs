@@ -72,7 +72,7 @@ fn pod_ordnance_keys_reach_the_weapon_def() {
 
 #[test]
 fn population_level_changes_the_hash_and_the_fake_hash_is_unchanged() {
-    assert_eq!(sta_content::fake::db().hash(), 0x9ef5_3881_3050_10f8);
+    assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
     let light: &'static [(&str, &str)] = &[("p.odf", "[GameObjectClass]\nclassLabel = \"planet\"\nmaxPopulation = \"light\"\n")];
     let heavy: &'static [(&str, &str)] = &[("p.odf", "[GameObjectClass]\nclassLabel = \"planet\"\nmaxPopulation = \"heavy\"\n")];
     let none: &'static [(&str, &str)] = &[("p.odf", PLANET)];

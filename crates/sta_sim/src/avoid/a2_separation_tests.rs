@@ -268,8 +268,8 @@ fn pinned_digest_of_two_craft_crossing() {
     assert_eq!(native, PINNED_NATIVE, "{native:#x}");
 }
 
-const PINNED_A2: u64 = 0x9251_49de_73e9_5dd0;
-const PINNED_NATIVE: u64 = 0x7bf3_4c37_09cc_fc90;
+const PINNED_A2: u64 = 0xb645_b81a_9155_31e1;
+const PINNED_NATIVE: u64 = 0xf440_e8e2_5441_863f;
 
 #[test]
 fn a_craft_with_a_goal_descends_on_the_straight_line_and_arrives_with_the_horizontal_arrival() {

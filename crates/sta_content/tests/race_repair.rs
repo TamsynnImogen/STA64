@@ -143,7 +143,7 @@ fn bare_content_without_races_catalogue_keeps_quiet_fallback() {
 fn each_field_and_explicit_zero_change_digest_but_empty_metadata_does_not() {
     let plain = Rules::default();
     let digest = plain.digest_entries();
-    assert_eq!(sta_content::fake::db().hash(), 0x9ef5_3881_3050_10f8);
+    assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
     assert_eq!(
         plain
             .clone()

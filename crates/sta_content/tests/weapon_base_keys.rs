@@ -80,7 +80,7 @@ fn typed_only_keys_do_not_move_the_content_hash() {
     )
     .hash();
     assert_eq!(plain, keyed);
-    assert_eq!(sta_content::fake::db().hash(), 0x9ef5_3881_3050_10f8);
+    assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
 }
 
 #[test]

@@ -59,7 +59,7 @@ fn stat_keys_are_hashed_when_the_stock_sim_reads_them() {
     for key in ["intrinsicValue = 0.5", "isHero = 1", "alwaysUseSpecialWeapons = 1"] {
         assert_ne!(plain, with(key), "stock gameplay key {key}");
     }
-    assert_eq!(sta_content::fake::db().hash(), 0x9ef5_3881_3050_10f8);
+    assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
 }
 
 #[test]

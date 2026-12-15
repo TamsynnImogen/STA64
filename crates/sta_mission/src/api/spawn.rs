@@ -485,6 +485,10 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
                 };
                 c.order(id, |units| Order::Special { units, slot, target })
             }
+            // STA64 has no auto-special match option: its setup always allows the special-weapon level.
+            OrderIntent::Autonomy { kind, level } => {
+                c.order(id, |units| Order::Autonomy { units, kind, level }) && c.order(id, |units| Order::Stop { units })
+            }
         },
     }
 }

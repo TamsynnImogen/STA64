@@ -282,4 +282,4 @@ fn snapshot_round_trip_keeps_the_override_and_the_pinned_digest() {
     assert_eq!(digest, PINNED_DIGEST, "{digest:#x}");
 }
 
-const PINNED_DIGEST: u64 = 0x84a8_3715_ffcd_bf31;
+const PINNED_DIGEST: u64 = 0x801f_e559_019f_75bd;

@@ -39,11 +39,10 @@
 //!   of greying it ([`Availability::Locked::hidden`]).
 //!
 //! Names are ODF stems, lower-cased without `.odf`, as everywhere in the
-//! content seam. An ODF the tree does not list is [`Availability::NotListed`].
-//! For a build-list item that is not the end of it: see
-//! [`TechTree::availability_for_builder`], which says who may build the
-//! unlisted slots of an ODF (inferred from install data; the engine's own
-//! rule is undocumented).
+//! content seam. An ODF the tree does not list is [`Availability::NotListed`],
+//! and no player or AI request may build it, in either tree form (read from the
+//! executables and hooks, static); an AI plan that skips the technology check
+//! is [`TechTree::allows_ai_build`]'s.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -571,38 +570,23 @@ impl TechTree {
     }
 
     /// Whether this tree was read from a text (`.tt`) file. In a text tree an
-    /// item the tree does not list is not buildable and its build cell stays
-    /// empty at its position (read from the executable, static, Armada I and II), so [`availability_for_builder`](TechTree::availability_for_builder)
-    /// lets no unlisted item through. The XML form keeps the inferred
-    /// fallback (ADR 0004: mods ship either format in any profile, so the rule
-    /// keys on the format, not the profile).
+    /// item the tree does not list keeps its build cell, empty, at its position
+    /// (read from the executable, static, Armada I and II).
     pub fn is_text(&self) -> bool {
         self.name.to_ascii_lowercase().ends_with(".tt")
     }
 
     /// Whether `odf` may be built by `builder` (a unit ODF of `db`) for a
-    /// player in `state`; `ai` says the player is computer-controlled. This
-    /// is [`availability`](TechTree::availability) except for items the tree
-    /// does not list. Fleet Operations 4.0's tree omits the avatar-form main
-    /// bases (`fed_outpostZ`, ...) and some helper forms, and ODFs of every
-    /// game carry build slots the tree never mentions. A
-    /// [`NotListed`](Availability::NotListed) build-list item is
-    ///
-    /// 1. blocked when it is not a def of `db` or the builder or item is a
-    ///    map-editor page (`edit_` prefix);
-    /// 2. [`Available`](Availability::Available) to every player when its
-    ///    slot carries a `builditem#availability` line (where a Fleet
-    ///    Operations hook runs, and Native), or when the builder carries no
-    ///    such line on any slot (a menu builder: all its slots are plain; every
-    ///    builder in Armada I and stock Armada II, which read no such key);
-    /// 3. otherwise an AI/engine tail slot (the builder flags some slots and
-    ///    this one is bare): available to AI-controlled seats only.
-    ///
-    /// `Withheld` and `Locked` are never overridden. Both the sim's gate and
-    /// the HUD's build page ask this, so they agree. The engine's own rule is
-    /// undocumented; this is inferred from install data.
-    pub fn availability_for_builder(&self, db: &ContentDb, odf: &str, builder: &str, state: &dyn TechState, ai: bool) -> Availability {
-        self.availability_for_builder_with_capacity(db, odf, builder, state, ai, true)
+    /// player in `state`; `ai` says the player is computer-controlled (a cap
+    /// file's `affectsAI = 0` exempts it). This is
+    /// [`availability`](TechTree::availability) plus the unit's own fleet cap.
+    /// An item the tree does not list stays [`NotListed`](Availability::NotListed)
+    /// for every player, AI seats included, whatever the builder's slots carry:
+    /// no game offers it (an empty button, no hotkey; read from the executables
+    /// and hooks, static). Both the sim's gate and the HUD's build page ask this,
+    /// so they agree. The builder takes no part in the rule.
+    pub fn availability_for_builder(&self, db: &ContentDb, odf: &str, _builder: &str, state: &dyn TechState, ai: bool) -> Availability {
+        self.availability_with_fleet_cap(db, odf, state, ai, true)
     }
 
     /// The AI's runtime build gate. Armada II AIPs can skip the technology check
@@ -619,17 +603,12 @@ impl TechTree {
 
     /// The replacement tech test, with capacity handled separately against
     /// projected post-replacement holdings.
-    pub fn availability_for_builder_without_capacity(&self, db: &ContentDb, odf: &str, builder: &str, state: &dyn TechState, ai: bool) -> Availability {
-        self.availability_for_builder_with_capacity(db, odf, builder, state, ai, false)
+    pub fn availability_for_builder_without_capacity(&self, db: &ContentDb, odf: &str, _builder: &str, state: &dyn TechState, ai: bool) -> Availability {
+        self.availability_with_fleet_cap(db, odf, state, ai, false)
     }
 
-    fn availability_for_builder_with_capacity(&self, db: &ContentDb, odf: &str, builder: &str, state: &dyn TechState, ai: bool, check_capacity: bool) -> Availability {
+    fn availability_with_fleet_cap(&self, db: &ContentDb, odf: &str, state: &dyn TechState, ai: bool, check_capacity: bool) -> Availability {
         let a = self.availability_with_capacity(odf, state, check_capacity);
-        let a = if a == Availability::NotListed && !self.is_text() && self.unlisted_item_allowed(db, odf, builder, ai) {
-            Availability::Available
-        } else {
-            a
-        };
         // SIM-44: the unit's own `fleetCapFile`, where no XML list of that name governs it.
         if check_capacity && a == Availability::Available
             && let Some(cap) = db.key(&stem(odf)).and_then(|k| db.unit(k)).and_then(|u| u.fleet_cap.as_deref())
@@ -689,22 +668,6 @@ impl TechTree {
             return cap.fleet_cap_allows(state, &me, ai);
         }
         true
-    }
-
-    fn unlisted_item_allowed(&self, db: &ContentDb, odf: &str, builder: &str, ai: bool) -> bool {
-        let (item, builder) = (stem(odf), stem(builder));
-        if item.starts_with("edit_") || builder.starts_with("edit_") {
-            return false;
-        }
-        if db.key(&item).and_then(|k| db.unit(k)).is_none() {
-            return false;
-        }
-        let Some(b) = db.key(&builder).and_then(|k| db.unit(k)) else { return false };
-        match &b.build.flagged_slots {
-            // A menu builder: all its slots are plain.
-            None => true,
-            Some(flagged) => ai || flagged.contains(&item),
-        }
     }
 
     /// A builder's build list, in button order, each with its availability
@@ -1771,8 +1734,6 @@ mod tests {
         let raw = |n: &str, t: &str| std::sync::Arc::new(sta_odf::resolve(n, &mut |_| Some(t.to_owned())).unwrap());
         let mut y = UnitDef::new(yard, "shipyard");
         y.raw = raw(yard, slot);
-        // As the ODF loader types them.
-        y.build.flagged_slots = crate::BuildDef::flagged_slots_of(&y.raw, crate::Profile::Fo3);
         let mut b = ContentDb::builder();
         for (n, t) in extra {
             let mut u = UnitDef::new(n, "craft");
@@ -1783,53 +1744,32 @@ mod tests {
         b.unit(y).build().unwrap()
     }
 
+    /// An XML tree offers no item it does not list, to humans or AI seats, whatever the
+    /// builder's slots carry: no game has such a fallback (read from the executables and
+    /// hooks, static). Listed and withheld items are unchanged.
     #[test]
-    fn unlisted_items_follow_the_flagged_slot_rule() {
+    fn an_xml_tree_offers_no_unlisted_item_to_anyone() {
         let me = Owned::new("fx");
-        let mut t = tt("yard 0\nlisted 0\nwithheld -1\n");
-        // The inferred fallback is the XML form's (a text tree blocks unlisted items).
+        let mut t = tt("yard 0\nmenu 0\nlisted 0\nwithheld -1\n");
         t.name = "t.xml".into();
-        // A builder that flags some slots: `tail*` slots are bare.
-        let slots = "builditem1 = \"flagged\"\nbuilditem1availability = 0\n\
-            builditem2 = \"prov\"\nbuilditem2provided = 1\n\
-            builditem3 = \"tail\"\nBuildItem4 = \"Tail2.odf\"\n\
-            builditem5 = \"withheld\"\nbuilditem6 = \"edit_x\"\nbuilditem7 = \"ghost\"\n";
-        let db = rule_db("yard", slots, &[("flagged", ""), ("prov", ""), ("tail", ""), ("tail2", ""), ("withheld", ""), ("edit_x", "")]);
-        let a = |item: &str, ai: bool| t.availability_for_builder(&db, item, "yard", &me, ai);
-        // Flagged slots: everyone. A `provided` line flags nothing: it is a research
-        // station's grant on completion, not an availability rule.
-        assert!(a("flagged", false).is_available());
-        assert_eq!(a("prov", false), Availability::NotListed);
-        assert!(a("prov", true).is_available());
-        // Bare slots of a flagging builder: AI only (any case or extension).
-        assert_eq!(a("tail", false), Availability::NotListed);
-        assert_eq!(a("TAIL2.odf", false), Availability::NotListed);
-        assert!(a("tail", true).is_available());
-        assert!(a("TAIL2.odf", true).is_available());
-        // Withheld stays so for everyone.
-        assert_eq!(a("withheld", false), Availability::Withheld);
-        assert_eq!(a("withheld", true), Availability::Withheld);
-        // Editor pages and defs not in the db stay blocked, AI or not.
-        assert_eq!(a("edit_x", true), Availability::NotListed);
-        assert_eq!(a("ghost", true), Availability::NotListed);
-        assert_eq!(t.availability_for_builder(&db, "tail", "edit_yard", &me, true), Availability::NotListed);
-        assert_eq!(t.availability_for_builder(&db, "tail", "nobody", &me, true), Availability::NotListed);
-        // build_options agrees.
-        let ok = |ai| {
-            t.build_options(&db, "yard", &me, ai).iter().filter(|o| o.availability.is_available()).map(|o| o.def.odf.clone()).collect::<Vec<_>>()
-        };
-        assert_eq!(ok(false), ["flagged"]);
-        assert_eq!(ok(true), ["flagged", "prov", "tail", "tail2"]);
-    }
-
-    #[test]
-    fn a_builder_without_flags_offers_its_unlisted_slots_to_everyone() {
-        let me = Owned::new("fx");
-        let mut t = tt("menu 0\n");
-        t.name = "t.xml".into();
-        let db = rule_db("menu", "builditem1 = \"mod_a\"\nbuilditem2 = \"mod_b\"\n", &[("mod_a", ""), ("mod_b", "")]);
-        assert!(t.availability_for_builder(&db, "mod_a", "menu", &me, false).is_available());
-        assert!(t.availability_for_builder(&db, "mod_b", "menu", &me, true).is_available());
+        let slots = "builditem1 = \"listed\"\nbuilditem1availability = 0\n\
+            builditem2 = \"flagged\"\nbuilditem2availability = 0\n\
+            builditem3 = \"tail\"\nbuilditem4 = \"withheld\"\n";
+        let db = rule_db("yard", slots, &[("listed", ""), ("flagged", ""), ("tail", ""), ("withheld", "")]);
+        for ai in [false, true] {
+            let a = |item: &str| t.availability_for_builder(&db, item, "yard", &me, ai);
+            assert!(a("listed").is_available(), "ai {ai}");
+            assert_eq!(a("flagged"), Availability::NotListed, "a flagged slot, ai {ai}");
+            assert_eq!(a("tail"), Availability::NotListed, "a bare slot, ai {ai}");
+            assert_eq!(a("withheld"), Availability::Withheld, "ai {ai}");
+            let ok = t.build_options(&db, "yard", &me, ai).into_iter().filter(|o| o.availability.is_available()).map(|o| o.def.odf).collect::<Vec<_>>();
+            assert_eq!(ok, ["listed"], "ai {ai}");
+        }
+        // A builder that flags no slot at all offers its unlisted slots to nobody either.
+        let menu = rule_db("menu", "builditem1 = \"mod_a\"\n", &[("mod_a", "")]);
+        for ai in [false, true] {
+            assert_eq!(t.availability_for_builder(&menu, "mod_a", "menu", &me, ai), Availability::NotListed, "ai {ai}");
+        }
     }
 
     #[test]

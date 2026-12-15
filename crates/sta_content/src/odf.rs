@@ -592,9 +592,11 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             def.resource = Some(slot.unwrap_or(0) as u8);
             // SIM-62: the node's `canHaveOrbitalStation` (read from data: A2 `ResourcePlanet.odf` 1; moons, rocks 0).
             def.can_have_orbital_station = node.as_ref().and_then(|n| n.bool("canHaveOrbitalStation")).unwrap_or(false);
-            // CON-51: the node's income keys, typed here (the sim's use is SIM-72's).
+            // CON-51: the node's income keys, typed here (the sim's use is SIM-72's). Armada I has
+            // none of them (`isInfinite`, `trickle*`, `miningRate`, `amt<R>`): its moons read
+            // `infinite` instead, below (read from the executable, static).
             let stock_planet = profile == Profile::Sta2Classic && def.class.0 == "planet";
-            def.node_income = node.as_ref().and_then(|n| {
+            def.node_income = node.as_ref().filter(|_| profile != Profile::Sta1Classic).and_then(|n| {
                 crate::orbital_income::resolve_node(&format!("{}.odf", stem(text)), n, stock_planet, &mut warnings)
             });
         }
@@ -1367,6 +1369,27 @@ mod tests {
             assert!(warnings.iter().any(|w| w.file == "dock.odf" && w.message.contains("tritan")), "{profile:?}: {warnings:?}");
             assert_eq!(def("moon").resource, Some(0), "{profile:?}");
             assert!(def("moon").node_income.is_none_or(|n| n.amounts[1].is_none() && n.amounts[3].is_none()), "{profile:?}");
+        }
+    }
+
+    /// Armada I reads none of the Armada II node keys: a `resource` naming a node ODF with
+    /// `isInfinite` and the trickle keys gives no node income there (read from the executable,
+    /// static); the Armada II family reads them.
+    #[test]
+    fn armada_one_reads_no_node_income_keys() {
+        let files = [
+            ("moon.odf", "classLabel = \"scrap\"\nresource = \"deposit\"\n"),
+            ("deposit.odf", "amtDilithium = 1200\nisInfinite = 1\ntrickleAmount = 5\ntrickleMiningRateFraction = 0.5\nminingRate = 3\n"),
+        ];
+        let read = |name: &str, _| files.iter().find(|(f, _)| *f == name).map(|(_, text)| (*text).to_owned());
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo4] {
+            let (db, _) = load_with(profile, &Overrides::default(), &["moon".into()], &mut { read }).unwrap();
+            let income = db.unit(db.key("moon").unwrap()).unwrap().node_income;
+            if profile == Profile::Sta1Classic {
+                assert_eq!(income, None);
+            } else {
+                assert_eq!(income.and_then(|n| n.infinite), Some(true), "{profile:?}");
+            }
         }
     }
 

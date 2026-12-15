@@ -79,11 +79,10 @@ fn check(label: &str, vfs: &Vfs) {
 }
 
 /// The NotListed rule (`TechTree::availability_for_builder`): counts, per
-/// install, the (builder, item) slots the tree does not list that stay
-/// blocked, for humans and for AI seats; checks no editor page is offered;
-/// and, on Fleet Ops 4.0, that the `*Z` main bases are an AI-only tail slot
-/// of the `*ZS` construction ships while `kli_field_yardP4` (a flagged slot)
-/// is open to humans.
+/// install, the (builder, item) slots the tree does not list, checks that
+/// every one stays blocked for humans and AI seats alike (no game offers an
+/// unlisted item), and, on Fleet Ops 4.0, that the `*Z` main bases the tree
+/// leaves out are offered to nobody from the `*ZS` construction ships.
 fn not_listed_rule(label: &str, vfs: &Vfs, fo4: bool) {
     let (index, _) = OdfIndex::build(vfs);
     let (db, _) = ContentDb::load(vfs, &index).unwrap();
@@ -91,52 +90,27 @@ fn not_listed_rule(label: &str, vfs: &Vfs, fo4: bool) {
     // A player owning one of everything: nothing is Locked then, so only
     // the NotListed rule decides.
     let everything = |race: &str| db.units().fold(Owned::new(race), |o, u| o.with(&u.odf, 1));
-    let flag = |k: &str| {
-        let l = k.to_ascii_lowercase();
-        l.strip_prefix("builditem").is_some_and(|r| {
-            let r = r.trim_start_matches(|c: char| c.is_ascii_digit());
-            r == "availability" || r == "provided"
-        })
-    };
-    let flagging = db.units().filter(|u| !u.build.list.is_empty() && u.raw.keys().any(flag)).count();
-    let builders = db.units().filter(|u| !u.build.list.is_empty()).count();
-    let (mut before, mut human, mut ai) = (BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+    let mut unlisted = BTreeSet::new();
     for b in db.units() {
         let st = everything(&b.race);
         for item in &b.build.list {
-            let pair = (b.odf.as_str(), item.odf.as_str());
             if tree.availability(&item.odf, &st) != Availability::NotListed {
                 continue;
             }
-            before.insert(pair);
-            let h = tree.availability_for_builder(&db, &item.odf, &b.odf, &st, false);
-            let a = tree.availability_for_builder(&db, &item.odf, &b.odf, &st, true);
-            if !h.is_available() {
-                human.insert(pair);
+            unlisted.insert((b.odf.as_str(), item.odf.as_str()));
+            for ai in [false, true] {
+                let a = tree.availability_for_builder(&db, &item.odf, &b.odf, &st, ai);
+                assert!(!a.is_available(), "{label}: unlisted {} offered from {} (ai {ai})", item.odf, b.odf);
             }
-            if !a.is_available() {
-                ai.insert(pair);
-            }
-            let editor = item.odf.to_ascii_lowercase().starts_with("edit_") || b.odf.to_ascii_lowercase().starts_with("edit_");
-            assert!(!(editor && (h.is_available() || a.is_available())), "{label}: editor page offered: {} from {}", item.odf, b.odf);
         }
     }
-    let items = |s: &BTreeSet<(&str, &str)>| s.iter().map(|p| p.1).collect::<BTreeSet<_>>().len();
-    eprintln!(
-        "{label}: {flagging} of {builders} builders flag slots; NotListed slots (distinct items) blocked: before {} ({}), after for humans {} ({}), after for AI {} ({})",
-        before.len(),
-        items(&before),
-        human.len(),
-        items(&human),
-        ai.len(),
-        items(&ai)
-    );
+    let items = unlisted.iter().map(|p| p.1).collect::<BTreeSet<_>>().len();
+    eprintln!("{label}: NotListed slots (distinct items), all blocked: {} ({items})", unlisted.len());
     if !fo4 {
         return;
     }
-    // Each Z main base: not offered to a human from the `*ZS` ships that
-    // carry it as a bare tail slot, offered to an AI seat, with only the
-    // ship and the start base (its Y twin) owned.
+    // Each Z main base: offered to nobody from the `*ZS` ships that carry it
+    // as a bare slot, with only the ship and the start base (its Y twin) owned.
     for z in ["fed_outpostZ", "rom_starbaseZ", "bor_assi_matrixZ", "dom_cloning_facZ", "kli_kahless_stationZ"] {
         let ships: Vec<_> = db.units().filter(|u| u.odf.to_ascii_lowercase().ends_with("zs") && u.build.list.iter().any(|d| d.odf.eq_ignore_ascii_case(z))).collect();
         assert!(!ships.is_empty(), "{label}: no *ZS ship builds {z}");
@@ -144,15 +118,10 @@ fn not_listed_rule(label: &str, vfs: &Vfs, fo4: bool) {
         let y = format!("{}Y", &z[..z.len() - 1]);
         for ship in &ships {
             let owned = Owned::new(&ship.race).with(&ship.odf, 1).with(&y, 1);
-            assert!(!tree.availability_for_builder(&db, z, &ship.odf, &owned, false).is_available(), "{label}: {z} offered to a human from {}", ship.odf);
-            assert!(tree.availability_for_builder(&db, z, &ship.odf, &owned, true).is_available(), "{label}: {z} not offered to an AI from {}", ship.odf);
+            for ai in [false, true] {
+                assert!(!tree.availability_for_builder(&db, z, &ship.odf, &owned, ai).is_available(), "{label}: {z} offered from {} (ai {ai})", ship.odf);
+            }
         }
-    }
-    let yard = db.units().find(|u| u.build.list.iter().any(|d| d.odf.eq_ignore_ascii_case("kli_field_yardP4")));
-    let yard = yard.expect("some builder lists kli_field_yardP4");
-    let owned = Owned::new(&yard.race).with(&yard.odf, 1);
-    for ai in [false, true] {
-        assert!(tree.availability_for_builder(&db, "kli_field_yardP4", &yard.odf, &owned, ai).is_available(), "{label}: kli_field_yardP4 from {} (ai {ai})", yard.odf);
     }
 }
 

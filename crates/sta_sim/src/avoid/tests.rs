@@ -585,3 +585,44 @@ fn a_craft_resting_against_a_box_is_still_blocked_by_a_leg_through_it() {
     // Inside the box itself: separation moves it out, steering does not hold it.
     assert!(!super::leg_hits_box(v(0, -30), v(0, 400), north, min, max, grow));
 }
+
+/// [`content`] under `profile`, plus an `avoidMe = 1` prop and a latinum field (radius 200 each).
+fn fixtures_under(profile: sta_content::Profile) -> Arc<ContentDb> {
+    let base = content();
+    let mut b = ContentDb::builder().profile(profile).features(base.features().clone());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        b = b.unit(u.clone());
+    }
+    let mut prop = sta_content::UnitDef::new("fx_rock", "terrain_obj");
+    prop.radius = Fixed::from_int(200);
+    prop.avoid_me = true;
+    let mut field = sta_content::UnitDef::new("fx_field", "latinum");
+    field.radius = Fixed::from_int(200);
+    Arc::new(b.unit(prop).unit(field).build().unwrap())
+}
+
+/// Which of the prop, the latinum field and the planet `fx_moon` are solids under `profile`.
+fn solids_under(profile: sta_content::Profile) -> [bool; 3] {
+    let mut sim = sim_with(Vec::new(), fixtures_under(profile));
+    let ids = [put(&mut sim, "fx_rock", 0, v(0, 0)), put(&mut sim, "fx_field", 0, v(2000, 0)), put(&mut sim, "fx_moon", 0, v(-2000, 0))];
+    let planned = sim.obstacles_with_planner_bounds(true);
+    let solid = |id| sim.obstacles().iter().chain(&planned).any(|o| o.source == Some(id));
+    ids.map(solid)
+}
+
+/// The Armada II family reads `avoidMe` for craft only, so a prop is never solid by it, and a latinum
+/// field is in no planner and pushes nobody (read from the executables, static). The planet still is.
+#[test]
+fn avoid_me_props_and_latinum_fields_are_not_solid_in_the_armada_two_family() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(solids_under(profile), [false, false, true], "{profile:?}");
+    }
+    // Native keeps the prop rule and follows the Armada II family for latinum fields. Armada I
+    // has no latinum class: a def with that label keeps STA64's resource rule there.
+    assert_eq!(solids_under(Profile::Native), [true, false, true]);
+    assert_eq!(solids_under(Profile::Sta1Classic), [true, true, true]);
+}

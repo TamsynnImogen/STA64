@@ -137,7 +137,7 @@ fn trade_rules_change_only_their_unit_hashes() {
         defaults.hash(),
         load(station, &format!("{cargo}m_maxResource = 151\n")).hash()
     );
-    assert_eq!(sta_content::fake::db().hash(), 0x9ef5_3881_3050_10f8);
+    assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
 }
 
 #[test]
@@ -156,5 +156,5 @@ fn race_can_trade_defaults_true_and_denials_are_exposed_and_digested() {
         denied.hash(),
         "a denied race changes the effective rules digest"
     );
-    assert_eq!(sta_content::fake::db().hash(), 0x9ef5_3881_3050_10f8);
+    assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
 }

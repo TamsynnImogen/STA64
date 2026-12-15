@@ -38,5 +38,5 @@ fn the_keys_are_read_and_only_set_ones_move_the_hash() {
     let h = |t: &str| load(&[("u_orbital.odf", &station(t))]).hash();
     assert_eq!(h(""), h("orbitTime = 0\n"));
     assert_ne!(h(""), h("orbitTime = 60\n"));
-    assert_eq!(sta_content::fake::db().hash(), 0x9ef5_3881_3050_10f8);
+    assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
 }

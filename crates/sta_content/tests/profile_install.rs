@@ -109,7 +109,7 @@ fn fo3_content_loads_under_its_own_lineage_and_the_profile_is_in_the_identity() 
 
 #[test]
 fn other_installs_keep_their_profile_and_the_fake_hash_is_unchanged() {
-    assert_eq!(sta_content::fake::db().hash(), 0x9ef5_3881_3050_10f8);
+    assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
     if let Some(root) = std::env::var_os("STA64_TEST_STOCK_A2").map(PathBuf::from) {
         assert_eq!(detect(&root, None).profile, Profile::Sta2Classic);
     }

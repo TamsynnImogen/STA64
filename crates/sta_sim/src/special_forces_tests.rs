@@ -35,7 +35,7 @@ fn flagged_sample() -> (Sim, crate::EntityId) {
 
 /// Pinned: the full digest of [`flagged_sample`]. A change is a change of the digest layout
 /// of the switch rows and needs a note in the PR.
-const FLAGGED_DIGEST: u64 = 0xe503_1001_6340_27fc;
+const FLAGGED_DIGEST: u64 = 0xb18d_761b_831a_1cf4;
 
 #[test]
 fn a_flagged_craft_is_in_the_whole_state_digest_and_pinned() {
