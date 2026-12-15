@@ -346,7 +346,7 @@ impl UserData for Entity {
             }
             let e = this.borrow::<Entity>()?;
             let mut c = e.ctx.borrow_mut();
-            if super::roots_world::set_gate_name(&mut c, e, &value) {
+            if super::roots_world::set_gate_name(&mut c, &e, &value) {
                 return Ok(());
             }
             match value {
