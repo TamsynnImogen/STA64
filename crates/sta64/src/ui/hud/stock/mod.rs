@@ -909,13 +909,10 @@ pub(super) fn refresh(
         hud.page = Page::Top;
         next = buttons(&feed, hud.page, &state.native);
     }
-    let module_buttons = match hud.page {
+    let module_state = match hud.page {
         Page::Modules(page) if !a1 => model::module_yard::authored_buttons(&feed, page),
-        _ => None,
+        _ => Vec::new(),
     };
-    if module_buttons.is_some() {
-        next.retain(|item| !matches!(item.act, Act::ConfigureModules(_)));
-    }
     if a1 {
         // Armada I keeps its buttons trading places; the Armada II family's panels drift ([`drift`]).
         model::scramble_buttons(&feed, &mut next);
@@ -924,7 +921,6 @@ pub(super) fn refresh(
         state.build_page = 0;
     }
     // Active-state changes patch the existing GuiActive components below.
-    let module_state: Vec<_> = module_buttons.iter().flat_map(|buttons| buttons.iter().cloned()).collect();
     let rebuild = changed || structural || state.page != hud.page || state.grid != next
         || state.module_grid != module_state || grids.is_empty();
     let module_rect = |[x, y, w, h]: [i32; 4]| {
