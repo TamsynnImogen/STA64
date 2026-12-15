@@ -1,18 +1,22 @@
-//! A mission script's ping on the minimap (#1549), Armada I `MinimapMessage`.
+//! A mission script's ping on the minimap (#1549, #1157): `MinimapMessage` of Armada I and
+//! Armada II, and MMM's `UI:addMinimapMark`.
 //!
-//! The rule (read from the executable, static; measured on the original): one white outline of
-//! [`SEGMENTS`] straight sides round the spot, [`GRID`] units spanning the minimap. The call gives
-//! a starting radius `r` and a step time: the circle is drawn `r + 1` units out, loses one unit
-//! each step and is gone after `r` steps. It stands where the object or path point was at the
-//! call, lies over the blips and fog and under the camera's outline, is cut at the minimap's
-//! edge, and stands still while the game is paused.
-//!
-//! Armada II's call of the same name is not drawn (#1157).
+//! The rule (Armada I: read from the executable, static, and measured on the original; Armada II:
+//! read from the executable, static, its minimap mark routine is Armada I's, and a ring of this
+//! look measured on the original): one thin outline of [`SEGMENTS`] straight sides round the
+//! spot, no fill, [`GRID`] units spanning the minimap. The call gives a starting radius `r` and a
+//! step time: the circle is drawn `r + 1` units out, loses one unit each step and is gone after
+//! `r` steps; a script that calls again restarts it. It stands where the object or path point was
+//! at the call, lies over the blips and fog and under the camera's outline, is cut at the
+//! minimap's edge, and stands still while the game is paused. `MinimapMessage` draws white;
+//! `UI:addMinimapMark` gives a position and a colour of its own (the loader hands the engine the
+//! same mark, `mmm_loader` source). No call draws in the 3D view, shows text or plays a sound
+//! (Armada II read from the executable, static: the mark routine does nothing else).
 
 use bevy::picking::Pickable;
 use bevy::prelude::*;
 use sta_sim::present::{Arg, Presentation};
-use sta_sim::SimEvent;
+use sta_sim::{EntityId, SimEvent};
 
 use super::radar::{RADAR_SIDE, RadarSquare, RadarState, square_inner};
 use super::radar_layers::GRID;
@@ -68,13 +72,13 @@ fn reset(mut pings: ResMut<Pings>) {
 }
 
 /// The ping `MinimapMessage(object, radius, step)` or `MinimapMessage(path, radius, step, point)`
-/// asks for; `None` where the original does nothing (no such object, path or point).
+/// asks for; `None` where the original does nothing (no such object, path or point). Armada II
+/// passes the object as its raw handle, which is the entity id.
 fn ping_of(args: &[Arg], link: Option<&SimLink>, paths: &ScenePaths) -> Option<Ping> {
+    let unit = |id: EntityId| link?.curr().unit(id).map(|u| Vec2::new(u.pos.x.to_f32(), u.pos.z.to_f32()));
     let (at, radius, step) = match args {
-        [Arg::Entity(id), Arg::Int(radius), Arg::Num(step)] => {
-            let pos = link?.curr().unit(*id)?.pos;
-            (Vec2::new(pos.x.to_f32(), pos.z.to_f32()), radius, step)
-        }
+        [Arg::Entity(id), Arg::Int(radius), Arg::Num(step)] => (unit(*id)?, radius, step),
+        [Arg::Int(handle), Arg::Int(radius), Arg::Num(step)] => (unit(EntityId(u32::try_from(*handle).ok()?))?, radius, step),
         [Arg::Text(path), Arg::Int(radius), Arg::Num(step), Arg::Int(point)] => {
             let points = &paths.0.iter().find(|(name, _)| name == path)?.1;
             let p = points.get(usize::try_from(*point).ok()?)?;
@@ -85,6 +89,18 @@ fn ping_of(args: &[Arg], link: Option<&SimLink>, paths: &ScenePaths) -> Option<P
     let radius = u32::try_from(*radius).ok().filter(|r| *r > 0)?;
     let step = f64::from(step.to_f32());
     (step > 0.0).then_some(Ping { at, radius, step, into: 0.0, color: Color::WHITE })
+}
+
+/// The ring `UI:addMinimapMark(position, radius, step, colour)` asks for (`sta_mission`'s
+/// `minimap_mark`: x, y, z, radius, step, r, g, b); `None` for an empty one, as for `ping_of`.
+fn mark_of(args: &[Arg]) -> Option<Ping> {
+    let [Arg::Num(x), Arg::Num(_), Arg::Num(z), Arg::Int(radius), Arg::Num(step), Arg::Num(r), Arg::Num(g), Arg::Num(b)] = args else {
+        return None;
+    };
+    let radius = u32::try_from(*radius).ok().filter(|r| *r > 0)?;
+    let step = f64::from(step.to_f32());
+    let color = Color::srgb(r.to_f32(), g.to_f32(), b.to_f32());
+    (step > 0.0).then_some(Ping { at: Vec2::new(x.to_f32(), z.to_f32()), radius, step, into: 0.0, color })
 }
 
 fn update(
@@ -120,8 +136,12 @@ fn update(
             continue;
         }
         let SimEvent::Present(Presentation::Call { name, args }) = e else { continue };
-        if name == "A1.MinimapMessage" {
-            pings.list.extend(ping_of(args, link.as_deref(), paths.as_deref().unwrap_or(&none)));
+        match name.as_str() {
+            "A1.MinimapMessage" | "A2.MinimapMessage" => {
+                pings.list.extend(ping_of(args, link.as_deref(), paths.as_deref().unwrap_or(&none)));
+            }
+            "UI.addMinimapMark" => pings.list.extend(mark_of(args)),
+            _ => {}
         }
     }
 }

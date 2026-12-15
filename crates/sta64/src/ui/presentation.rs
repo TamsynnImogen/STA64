@@ -699,7 +699,11 @@ pub(crate) fn consume(
             // The mission runtime owns the input gate and restores it during catch-up.
             Presentation::Call { name, args } if name == "A2.DisableChat" && matches!(args.as_slice(), [Arg::Bool(_)]) => {}
             // Drawn by the minimap (`radar_ping`).
-            Presentation::Call { name, .. } if name == "A1.MinimapMessage" => {}
+            Presentation::Call { name, .. } if matches!(name.as_str(), "A1.MinimapMessage" | "A2.MinimapMessage" | "UI.addMinimapMark") => {}
+            // Armada II's `GridVisible(shown)` does nothing: the engine's script call returns at once
+            // (read from the executable, static). The grid hides itself while a cineractive runs and
+            // comes back with the normal view (`render::map_grid`; measured on the original).
+            Presentation::Call { name, args } if name == "A2.GridVisible" && matches!(args.as_slice(), [Arg::Bool(_)]) => {}
             // A2 `MuteSounds(f)`: the master multiplier of everything but the script's own streams
             // (see [`crate::audio::SoundMute`]).
             Presentation::Call { name, args } if name == "A2.MuteSounds" => {
@@ -1729,6 +1733,21 @@ mod tests {
         let mut app = app();
         send(&mut app, Presentation::Call { name: "A1.MinimapMessage".into(), args: Vec::new() });
         assert_eq!(app.world().resource::<Unhandled>().list(), Vec::<(&str, u32)>::new());
+    }
+
+    #[test]
+    fn armada_ii_minimap_marks_and_grid_calls_are_taken_and_the_grid_returns_after_the_cineractive() {
+        let mut app = app();
+        send(&mut app, Presentation::Cineractive { on: true, skippable: false });
+        for name in ["A2.MinimapMessage", "UI.addMinimapMark"] {
+            send(&mut app, Presentation::Call { name: name.into(), args: Vec::new() });
+        }
+        send(&mut app, Presentation::Call { name: "A2.GridVisible".into(), args: vec![Arg::Bool(false)] });
+        assert_eq!(app.world().resource::<Unhandled>().list(), Vec::<(&str, u32)>::new());
+        assert!(app.world().resource::<CineractiveState>().on, "the cineractive hides the grid");
+        // The script never asks for the grid back: the end of the cineractive brings it.
+        send(&mut app, Presentation::Cineractive { on: false, skippable: false });
+        assert!(!app.world().resource::<CineractiveState>().on);
     }
 
     #[test]

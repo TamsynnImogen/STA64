@@ -87,7 +87,7 @@ fn a_script_end_after_the_force_cannot_replace_it() {
     assert!(r.mission_end_forced());
     r.eval::<()>("A2.FailMission(0.0, nil)").unwrap();
     assert_eq!(scan_outcome(&r, 61).map(|o| o.won), Some(true));
-    // Armada I: the binding marks the mission finished and the hook records an outcome.
+    // Armada I: the same, and a `Mission.finish` outcome after the force does not count either.
     let r = rt();
     assert!(!r.mission_end_forced());
     assert!(force_end(&r, 60, false));
@@ -98,7 +98,7 @@ fn a_script_end_after_the_force_cannot_replace_it() {
 
 #[test]
 fn an_end_the_scan_would_already_report_refuses_the_cheat() {
-    // Armada I end call (finished flag), the hook's recorded outcome, and Mission.finish.
+    // Armada I end calls already due, the hook's recorded outcome, and Mission.finish.
     for chunk in ["A1.SucceedMission(0.0, nil)", "A1.FailMission(0.0, nil)", "rawset(_G, '__sta64_outcome', { won = true, delay = 0 })", "Mission.finish(true, 0)"] {
         let r = rt();
         assert!(!r.mission_end_forced());

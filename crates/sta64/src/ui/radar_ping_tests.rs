@@ -119,7 +119,8 @@ fn the_path_form_pings_the_numbered_point() {
     object(&mut app, 8, 9, 1.0);
     object(&mut app, 7, 0, 1.0);
     object(&mut app, 7, 9, 0.0);
-    send(&mut app, "A2.MinimapMessage", vec![Arg::Int(7), Arg::Int(9), Arg::Num(Fixed::ONE)]);
+    send(&mut app, "A2.MinimapMessage", vec![Arg::Int(8), Arg::Int(9), Arg::Num(Fixed::ONE)]);
+    send(&mut app, "A2.MinimapMessage", vec![Arg::Int(-1), Arg::Int(9), Arg::Num(Fixed::ONE)]);
     assert_eq!(pieces(&mut app), [], "nothing for a missing point, path or object, or an empty ping");
 }
 
@@ -142,4 +143,45 @@ fn a_rebuilt_square_gets_the_running_ping_again() {
     app.world_mut().spawn((RadarSquare, Node { width: Val::Px(SIDE), height: Val::Px(SIDE), ..default() }));
     app.update();
     assert_eq!(pieces(&mut app).len(), SEGMENTS);
+}
+
+/// The drawn pieces' colours.
+fn colours(app: &mut App) -> Vec<Color> {
+    app.world_mut().query_filtered::<&BackgroundColor, With<RadarPing>>().iter(app.world()).map(|c| c.0).collect()
+}
+
+#[test]
+fn armada_ii_draws_the_same_white_ring_from_a_handle_or_a_path_point() {
+    let mut app = app();
+    send(&mut app, "A2.MinimapMessage", vec![Arg::Int(7), Arg::Int(6), Arg::Num(Fixed::from_f64(0.5))]);
+    near(circle(&mut app), Vec2::new(32.0, 64.0), 7.0);
+    assert!(colours(&mut app).iter().all(|c| *c == Color::WHITE));
+    run(&mut app, 3.0);
+    assert_eq!(pieces(&mut app), [], "one call shrinks once and is gone");
+    let path = vec![Arg::Text("p".into()), Arg::Int(9), Arg::Num(Fixed::ONE), Arg::Int(1)];
+    send(&mut app, "A2.MinimapMessage", path.clone());
+    near(circle(&mut app), Vec2::new(64.0, 32.0), 10.0);
+    run(&mut app, 4.0);
+    near(circle(&mut app), Vec2::new(64.0, 32.0), 6.0);
+    // The script's next call restarts the ring at its full size.
+    send(&mut app, "A2.MinimapMessage", path);
+    let radii: Vec<f32> = {
+        let mids = pieces(&mut app);
+        let centre = Vec2::new(64.0, 32.0);
+        mids.iter().map(|m| m.distance(centre) / (std::f32::consts::PI / SEGMENTS as f32).cos()).collect()
+    };
+    assert!(radii.iter().any(|r| (r - 10.0).abs() < 0.01) && radii.iter().any(|r| (r - 6.0).abs() < 0.01), "{radii:?}");
+}
+
+#[test]
+fn a_lua_minimap_mark_draws_the_ring_at_its_position_in_its_colour() {
+    let mut app = app();
+    let n = |v: f64| Arg::Num(Fixed::from_f64(v));
+    send(&mut app, "UI.addMinimapMark", vec![n(640.0), n(50.0), n(960.0), Arg::Int(4), n(0.5), n(1.0), n(0.0), n(0.0)]);
+    near(circle(&mut app), Vec2::new(64.0, 32.0), 5.0);
+    assert!(colours(&mut app).iter().all(|c| *c == Color::srgb(1.0, 0.0, 0.0)), "{:?}", colours(&mut app));
+    run(&mut app, 2.0);
+    assert_eq!(pieces(&mut app), []);
+    send(&mut app, "UI.addMinimapMark", vec![n(640.0), n(50.0), n(960.0), Arg::Int(0), n(0.5), n(1.0), n(0.0), n(0.0)]);
+    assert_eq!(pieces(&mut app), [], "an empty mark draws nothing");
 }

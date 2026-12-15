@@ -10,6 +10,7 @@ use mlua::{Function, Lua, Table, Value};
 use sta_sim::TICK_HZ;
 
 use super::{Env, args_of, def};
+use crate::api::MissionEnd;
 use crate::api::special_forces;
 
 fn no_data(lua: &Lua, env: &Env, name: &'static str, spec: &'static [&'static str], why: &'static str) -> mlua::Result<Function> {
@@ -240,21 +241,24 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok(e.handle_value(nearest))
     })?)?;
 
-    // Mission flow. `FailMission(seconds, text)` and `SucceedMission(seconds,
-    // text)` retain the delay and text for the host's outcome screen and mark
-    // the mission finished at once; the delay is not applied here. The stock missions
-    // pass the current mission time and a null text (`FailMission(GetTime(), NULL)`,
-    // read from data, LUA-17), so the text may be nil.
-    table.set("FailMission", def(lua, env, "FailMission", &["fS"], |_, e, _, a| {
-        e.call("FailMission", args_of(a))?;
-        e.ctx.borrow_mut().finished = true;
-        Ok(Value::Nil)
-    })?)?;
-    table.set("SucceedMission", def(lua, env, "SucceedMission", &["fS"], |_, e, _, a| {
-        e.call("SucceedMission", args_of(a))?;
-        e.ctx.borrow_mut().finished = true;
-        Ok(Value::Nil)
-    })?)?;
+    // Mission flow: `SucceedMission(time, text)` / `FailMission(time, text)`. The time is the
+    // mission time (`GetTime`, the game clock) the end is due at, not a delay: a call records the
+    // end, its time and the outcome, over any earlier call, and the mission keeps running; it ends on
+    // the first frame its clock is past that time (read from the executable, static). The stock
+    // missions pass the current time, so they end on the next frame. The text is retained for the
+    // host's outcome screen and may be nil.
+    for (name, failed) in [("SucceedMission", false), ("FailMission", true)] {
+        table.set(name, def(lua, env, name, &["fS"], move |_, e, _, a| {
+            let time = a[0].num();
+            e.call(name, args_of(a))?;
+            let mut c = e.ctx.borrow_mut();
+            let tick = c.view.tick;
+            let mut end = MissionEnd::called(c.mission_end.take(), time, failed, None, tick);
+            end.on_clock = true;
+            c.mission_end = Some(end);
+            Ok(Value::Nil)
+        })?)?;
+    }
     // The game clock: it stands still while a script has the world paused (measured).
     table.set("GetTime", def(lua, env, "GetTime", &[""], |_, e, _, _| {
         Ok(Value::Number(e.ctx.borrow().view.clock as f64 / TICK_HZ as f64))

@@ -73,8 +73,8 @@ no effect, and calls that always raise for lack of world-view data.
 
 The meaning of bridge type 0, the `TeamRelation` values,
 the `IsCompromised` rule (A2's, shared; read statically from both
-executables), and the delay of `FailMission` /
-`SucceedMission` (retained, not applied).
+executables). `FailMission` / `SucceedMission` take the mission time the end
+is due at, on the game clock (read from the executable, static).
 
 ## Seams the host fills
 

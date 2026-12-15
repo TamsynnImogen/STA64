@@ -1,4 +1,4 @@
-//! The observed MMM `UI` title and subtitle calls.
+//! The observed MMM `UI` title and subtitle calls; `addMinimapMark` is in `minimap_mark`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -108,6 +108,7 @@ impl UserData for Ui {
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
         m.add_method("addTitle", |_, ui, args: MultiValue| add(ui, args, false));
         m.add_method("addSubtitle", |_, ui, args: MultiValue| add(ui, args, true));
+        m.add_method("addMinimapMark", |_, ui, args: MultiValue| super::minimap_mark::add(&ui.ctx, args));
         m.add_meta_method(MetaMethod::Index, |lua, ui, name: String| {
             ui.ctx.borrow_mut().unsupported(&format!("UI.{name}"));
             stub(lua)

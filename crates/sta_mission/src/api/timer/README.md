@@ -12,8 +12,14 @@ whole interval from the current tick; `stop()` clears the deadline. Changing
 `interval` reschedules an active timer. Overflow returns a Lua error before
 state changes. No wall clock or background thread is involved.
 
-`Timer.find(name)` returns a handle or nil; `getAll()` returns handles in
-order of first registration. A timer name that is still running, and a duplicate hook name on one timer, return errors; the name of a timer that is not running (expired, stopped, or never started) is reusable (the slot becomes a new one-shot timer with no hooks; LUA-42; an old handle to that id now addresses the reused timer, the original's behaviour not measured). `stopAll()`
+`Timer.find(name)` returns the first running timer of that name, else the
+latest one, or nil; `getAll()` returns every timer made, in order. Every
+`Timer(name, ...)` makes a new, independent timer, even while another of that
+name runs, and both fire; an old handle keeps driving its own timer (MMM's
+loader appends with no lookup: read from its source and executable, static; no
+error at the re-use measured on the original). A hook name a timer already has
+makes `hook` return false. Only MMM's Lua loader (Roots) has these timers.
+`stopAll()`
 stops every timer. `unhook(name)` removes one hook; `unhook()` removes all.
 `id`, `interval`, `repeats`, `state` and hook count `hooks` are readable;
 `interval` and `repeats` are writable.
