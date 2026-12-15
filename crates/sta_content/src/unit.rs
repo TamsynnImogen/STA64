@@ -38,6 +38,16 @@ pub fn movement(phys: Option<&Odf>, file: &str, warnings: &mut Vec<Warning>) -> 
     movement_from_keys(|key| r.num(key), false)
 }
 
+/// `impulseSpeed` of a craft whose physics file has a positive `combatSpeed` and no
+/// `impulseSpeed`: the craft root class value (read from the executable, static).
+const A2_ROOT_IMPULSE_SPEED: f64 = 30.0;
+/// `tooCloseToTurn` when the physics file sets none: the craft root class value (read from the
+/// executable, static).
+const A2_ROOT_TOO_CLOSE_TO_TURN: f64 = 25.0;
+/// The craft root class stores `pathLeadDistance` squared; its root value is this square, so the
+/// absent lead is its single-precision square root (read from the executable, static).
+const A2_ROOT_PATH_LEAD_SQUARED: f32 = 30.0;
+
 /// Movement under the Armada II engine (Sta2Classic, Fo3, FleetOps4, Fo4):
 /// [`movement`] plus the engine's rules for the physics file. `combat` is the
 /// ODF the physics file's `combatPhysicsFile` names, where it resolves.
@@ -46,9 +56,19 @@ pub fn movement(phys: Option<&Odf>, file: &str, warnings: &mut Vec<Warning>) -> 
 ///   control and never moves (read from the executable, static).
 /// - `physics` picks the control class ([`FlightControl::of_value`]); a Borg
 ///   craft's keys are read into [`BorgFlight`].
+/// - Absent `impulseSpeed`, `tooCloseToTurn` and `pathLeadDistance` take the craft root
+///   class's values ([`A2_ROOT_IMPULSE_SPEED`] and the two after it), not STA64's own.
 pub(crate) fn a2_movement(phys: Option<&Odf>, combat: Option<&Odf>, file: &str, warnings: &mut Vec<Warning>) -> MoveStats {
     let Some(ph) = phys else { return MoveStats::STATIC };
-    let mut m = movement(Some(ph), file, warnings);
+    // With a positive `combatSpeed` the engine reads the motion keys from the physics file with
+    // the craft root class's values as defaults: no craft class overrides them (read from the
+    // executable, static).
+    let combat_ok = Reader { odf: ph, file, warnings: &mut *warnings }.num("combatSpeed").is_some_and(|v| v > 0.0);
+    let mut r = Reader { odf: ph, file, warnings: &mut *warnings };
+    let mut m = movement_from_keys(|key| match key {
+        "impulseSpeed" if combat_ok => Some(r.num(key).unwrap_or(A2_ROOT_IMPULSE_SPEED)),
+        _ => r.num(key),
+    }, false);
     // `tooCloseForWarp` and `headingCloseEnoughForWarp` are ignored on purpose: the Armada II
     // engine and the Fleet Operations hooks have no reader for either (read from the executable
     // and hooks, static), so a plain move never warps here. Armada I and Native keep them.
@@ -61,6 +81,9 @@ pub(crate) fn a2_movement(phys: Option<&Odf>, combat: Option<&Odf>, file: &str, 
         warnings.push(Warning::new(file, "physics file has no positive combatSpeed; the unit does not move (Armada II engine rule)"));
         return MoveStats::STATIC;
     }
+    m.too_close_to_turn = Fixed::from_f64(r.num("tooCloseToTurn").unwrap_or(A2_ROOT_TOO_CLOSE_TO_TURN).max(0.0));
+    // The engine keeps the square of `pathLeadDistance`, so a negative value acts as its size.
+    m.path_lead = r.num("pathLeadDistance").map_or_else(|| Fixed::from_f64(f64::from(A2_ROOT_PATH_LEAD_SQUARED.sqrt())), |v| Fixed::from_f64(v.abs()));
     m.control = FlightControl::of_value(ph.str("physics"));
     if m.control != FlightControl::Borg {
         m.attitude = smooth_attitude(|key| Reader { odf: ph, file, warnings: &mut *warnings }.num(key));
@@ -120,7 +143,9 @@ const BORG_ABSENT: [(&str, f64); 6] = [
 
 /// A Borg craft's keys: set 0 from `phys`, set 1 from `combat` over `phys`;
 /// the spin keys from set 1. A key absent from both files takes
-/// [`BORG_ABSENT`] with a warning; negative values count as zero.
+/// [`BORG_ABSENT`] with a warning: every Armada II engine, the Fleet Operations allocators
+/// included, leaves it as uninitialised memory (read from the executables and hooks, static).
+/// Negative values count as zero (interim, STA64; the originals do not clamp).
 pub(crate) fn borg_flight(phys: &Odf, combat: Option<&Odf>, file: &str, warnings: &mut Vec<Warning>) -> BorgFlight {
     let set1: Vec<&Odf> = combat.into_iter().chain([phys]).collect();
     // A key absent from set 1 is absent from set 0 too: warn once, on the set read last.
@@ -135,6 +160,14 @@ pub(crate) fn borg_flight(phys: &Odf, combat: Option<&Odf>, file: &str, warnings
             }
             default
         });
+        // No engine clamps these: a negative stiffness gives a non-number and the others reverse
+        // thrust or spin (read from the executable, static). Interim (STA64): zero instead, with a
+        // warning; for `tooSlowToTurn` zero behaves exactly as a negative value.
+        if value < 0.0 && warn && key != "tooSlowToTurn" {
+            warnings.push(Warning::new(file, format!(
+                "Borg physics key {key} = {value} is negative; the original does not clamp it and the craft misbehaves, STA64 uses 0 (interim)"
+            )));
+        }
         Fixed::from_f64(value.max(0.0))
     };
     let mut linear = |odfs: &[&Odf], warn: bool| BorgLinear {
@@ -371,8 +404,8 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
             .map(|name| stem(&name));
     }
     // The Armada II engine's freighters read `weaponIndexForShips` (default -1, none); Armada I
-    // is not compared yet and keeps ignoring it (read from the executable, static).
-    if profile != crate::Profile::Sta1Classic && d.class.0 == "freighter" {
+    // reads no such key (read from the executable, static).
+    if !armada_one && d.class.0 == "freighter" {
         d.weapon_for_ships = odf.i64("weaponIndexForShips")
             .filter(|&slot| (0..255).contains(&slot))
             .and_then(|slot| r.text(&format!("weapon{}", slot + 1)))
@@ -518,7 +551,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     d.repair.repair_hardpoint = r.text("repairHardpoint");
     // Parse the authored decimal exactly: Reader::num converts through f32
     // and clamps large values, which would silently change a side number.
-    d.repair.repair_side = odf.raw("repairSide").and_then(|_| match r.text("repairSide").and_then(|s| s.parse::<i32>().ok()) {
+    d.repair.repair_side = odf.raw("repairSide").and_then(|_| match odf.str("repairSide").and_then(|s| s.trim().parse::<i32>().ok()) {
         Some(side) => Some(side),
         None => {
             r.warnings.push(Warning::new(&file, "repairSide is not a signed whole number; ignored"));
@@ -532,7 +565,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         d.repair.can_repairship_repair = r.flag("canRepairshipRepair");
         d.repair.repairs_shields = r.flag("repairsShields");
     }
-    if class.eq_ignore_ascii_case("shipyard") {
+    // The Fleet Operations `buildyard` class is built on the shipyard class in all three hooks,
+    // shipyard key extension included (read from the hooks, static).
+    let fo_buildyard = class.eq_ignore_ascii_case("buildyard") && (profile.has_fo_hook() || profile == crate::Profile::Native);
+    if class.eq_ignore_ascii_case("shipyard") || fo_buildyard {
         d.repair.allied_upgrade = r.text("alliedRepairUpgrade").map(|name| crate::odf::stem(&name))
             .filter(|name| !name.is_empty() && name != "null");
     }
@@ -599,6 +635,8 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     let reads_recycle_time = profile.has_fo_hook() || profile == crate::Profile::Native;
     d.repair.recycle_time = odf.raw("recycleTime").filter(|_| reads_recycle_time).map(|_| r.fixed("recycleTime").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
     d.sensor = r.fixed("rangeScan");
+    // No engine clamps `attackPower` (a negative value scores the unit last as a target); the
+    // range here is STA64's own (interim; read from the executable, static).
     d.attack_power = odf.raw("attackPower").map(|_| r.fixed("attackPower").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
 
     for (n, raw) in numbered(odf, "weapon") {
@@ -675,7 +713,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
             Some("sensors") => Some(crate::UpgradeSystem::Sensors),
             _ => None,
         };
-        let tier = r.text("upgradeLevel").and_then(|v| v.parse::<u32>().ok()).filter(|v| (2..=16).contains(v));
+        // The engines read the level as a whole-number prefix (`atoi`: "2.5" is 2; read from the
+        // executable, static). Native keeps whole numbers only.
+        let tier = if profile == crate::Profile::Native {
+            r.text("upgradeLevel").and_then(|v| v.parse::<u32>().ok())
+        } else {
+            odf.raw("upgradeLevel").and_then(|v| u32::try_from(crate::odf::atoi(v)).ok())
+        }.filter(|v| (2..=16).contains(v));
         let multiplier = r.num("upgradeMultiplier").filter(|v| *v >= 0.0);
         match (system, tier, multiplier) {
             (Some(system), Some(tier), Some(multiplier)) => d.system_upgrade = Some(crate::SystemUpgrade { system, tier, multiplier: Fixed::from_f64(multiplier) }),
@@ -842,23 +886,26 @@ fn build_item_limit(profile: crate::Profile) -> Option<u32> {
 
 /// `decommissionFacility`. The Armada II family's yard loader defaults it on for the
 /// shipyard class, and the starbase class turns it off whatever the ODF says; Armada I
-/// has no such key (read from the executable, static). Native reads the authored flag only.
+/// has no such key (read from the executable, static). The Fleet Operations `buildyard`
+/// class is built on the shipyard class, so it defaults on too (read from the hooks,
+/// static). Native reads the authored flag only.
 fn decommission_facility(profile: crate::Profile, class: &str, authored: Option<bool>) -> Option<bool> {
     match profile {
         crate::Profile::Sta1Classic => None,
         crate::Profile::Native => authored,
         _ if class == "starbase" => Some(false),
-        _ if class == "shipyard" => Some(authored.unwrap_or(true)),
+        _ if class == "shipyard" || class == "buildyard" && profile.has_fo_hook() => Some(authored.unwrap_or(true)),
         _ => authored,
     }
 }
 
 /// `pushBuildItem#`: only the Fleet Operations hooks read it, for the shipyard, starbase
-/// and research station classes (read from the hook, static); Armada I and stock
-/// Armada II have no such key. Native follows the hooks.
+/// and research station classes and the hooks' `buildyard`, which is built on the shipyard
+/// class (read from the hook, static); Armada I and stock Armada II have no such key. Native
+/// follows the hooks.
 fn reads_push_build_items(profile: crate::Profile, class: &str) -> bool {
     matches!(profile, crate::Profile::Fo3 | crate::Profile::FleetOps4 | crate::Profile::Fo4 | crate::Profile::Native)
-        && matches!(class, "shipyard" | "starbase" | "research")
+        && matches!(class, "shipyard" | "starbase" | "research" | "buildyard")
 }
 
 /// `buildItem#Provided`: only the Fleet Operations hooks read it, for the research station class
@@ -1267,8 +1314,10 @@ maxRotationSpeed = 0.5
             assert_eq!(read("freighter", "-1", profile), None, "{profile:?}");
             assert_eq!(read("craft", "2", profile), None, "{profile:?}");
         }
-        // Armada I is not compared yet and keeps ignoring the key.
+        // Armada I reads no such key, nor does the Armada I compatibility feature (#1738).
         assert_eq!(read("freighter", "2", Sta1Classic), None);
+        let text = "classLabel = \"freighter\"\nweapon1 = \"a\"\nweaponIndexForShips = 0\n";
+        assert_eq!(unit_def_for_profile("f", &odf(text), None, None, Sta2Classic, true, &mut Vec::new()).weapon_for_ships, None);
     }
 
     #[test]
@@ -1586,6 +1635,33 @@ maxRotationSpeed = 0.5
         assert_eq!((m.max_speed, m.combat_speed, m.control, m.borg), (Fixed::from_int(60), Fixed::from_int(50), FlightControl::Smooth, None));
     }
 
+    /// #1770: with a positive `combatSpeed`, absent `impulseSpeed`, `tooCloseToTurn` and
+    /// `pathLeadDistance` take the craft root values in the Armada II family; a negative lead
+    /// counts by its size. Native keeps a static unit and its own values. Invented values.
+    #[test]
+    fn a2_absent_motion_keys_take_the_craft_root_values() {
+        let bare = odf("combatSpeed = 40\nphysics = \"smooth\"\n");
+        let m = a2_movement(Some(&bare), None, "p.odf", &mut Vec::new());
+        assert_eq!(m.max_speed, Fixed::from_int(30));
+        assert_eq!(m.too_close_to_turn, Fixed::from_int(25));
+        assert_eq!(m.path_lead, Fixed::from_f64(f64::from(30f32.sqrt())));
+        assert!((m.path_lead.to_f32() - 5.477).abs() < 1e-3);
+        let ship = odf("classLabel = \"craft\"\n");
+        for profile in crate::Profile::ALL {
+            let d = unit_def_for_profile("ship", &ship, Some(&bare), None, profile, false, &mut Vec::new());
+            if profile.is_armada2() {
+                assert_eq!((d.movement.max_speed, d.movement.too_close_to_turn), (Fixed::from_int(30), Fixed::from_int(25)), "{profile:?}");
+            } else if profile == crate::Profile::Native {
+                assert_eq!(d.movement, MoveStats::STATIC, "{profile:?}");
+            }
+        }
+        let native = movement(Some(&odf("impulseSpeed = 40\n")), "p.odf", &mut Vec::new());
+        assert_eq!((native.too_close_to_turn, native.path_lead), (Fixed::from_int(50), Fixed::from_int(150)));
+        let negative = odf("combatSpeed = 40\nimpulseSpeed = 50\npathLeadDistance = -100\ntooCloseToTurn = 12\n");
+        let m = a2_movement(Some(&negative), None, "p.odf", &mut Vec::new());
+        assert_eq!((m.max_speed, m.path_lead, m.too_close_to_turn), (Fixed::from_int(50), Fixed::from_int(100), Fixed::from_int(12)));
+    }
+
     /// Borg keys: set 0 from the physics file; set 1 the combat file over the
     /// physics file; the spin keys from set 1. Absent keys take the interim
     /// values with one warning each. Invented values.
@@ -1680,6 +1756,57 @@ maxRotationSpeed = 0.5
         assert_eq!(read_in(Sta1Classic, base).repair.decommission_facility, None);
         assert_eq!(read_in(Native, yard).repair.decommission_facility, None, "Native reads the authored flag only");
         assert_eq!(read_in(Native, base).repair.decommission_facility, Some(true));
+        // #1787: the Fleet Operations build yard is built on the shipyard class: decommission,
+        // repair and the allied repair upgrade as a shipyard; stock Armada II has no such class.
+        let build_yard = "classLabel = \"buildyard\"\nalliedRepairUpgrade = \"perk\"\n";
+        for profile in [Fo3, FleetOps4, Fo4] {
+            let d = read_in(profile, build_yard);
+            assert_eq!(d.repair.decommission_facility, Some(true), "{profile:?}");
+            assert!(d.is_repair_facility(profile), "{profile:?}");
+            assert_eq!(d.repair.allied_upgrade.as_deref(), Some("perk"), "{profile:?}");
+        }
+        let d = read_in(Sta2Classic, build_yard);
+        assert_eq!((d.repair.decommission_facility, d.is_repair_facility(Sta2Classic), d.repair.allied_upgrade), (None, false, None));
+    }
+
+    /// #1787: the engines read `upgradeLevel` as a whole-number prefix; levels outside the
+    /// window (0, 1, absent) leave the pod ignored. Native keeps whole numbers only.
+    #[test]
+    fn upgrade_level_reads_a_whole_number_prefix() {
+        use crate::Profile::*;
+        let tier = |level: &str, profile| {
+            let text = format!("classLabel = \"pod\"\nisShipUpgrade = 1\nupgradeSystem = \"engines\"\nupgradeMultiplier = 1.5\n{level}");
+            read_in(profile, &text).system_upgrade.map(|u| u.tier)
+        };
+        for profile in [Sta2Classic, Fo3, FleetOps4, Fo4] {
+            assert_eq!(tier("upgradeLevel = 2.5\n", profile), Some(2), "{profile:?}");
+            assert_eq!(tier("upgradeLevel = 3 // note\n", profile), Some(3), "{profile:?}");
+            assert_eq!(tier("upgradeLevel = 0\n", profile), None, "{profile:?}");
+            assert_eq!(tier("", profile), None, "{profile:?}");
+        }
+        assert_eq!(tier("upgradeLevel = 2.5\n", Native), None);
+        assert_eq!(tier("upgradeLevel = 2\n", Native), Some(2));
+    }
+
+    /// #1787: in Roots a producer class naming a `buildHardpoint` is the repair word and selects
+    /// like a ship; without the hardpoint, or in the other engines, a starbase stays a station.
+    #[test]
+    fn roots_yards_with_a_build_hardpoint_count_as_ships() {
+        use crate::admirals_log::individual::ShipClass;
+        use crate::Profile::*;
+        let base = "classLabel = \"starbase\"\nshipClass = \"station\"\nbuildHardpoint = \"hp_build\"\n";
+        let plain = "classLabel = \"starbase\"\n";
+        let craft = "classLabel = \"craft\"\nshipClass = \"cruiser\"\nbuildHardpoint = \"hp_build\"\n";
+        let d = read_in(Fo4, base);
+        assert!(d.roots_yard_as_ship(Fo4));
+        assert_eq!(ShipClass::of_def(&d, Fo4, true), ShipClass::Repair);
+        assert_eq!(ShipClass::of_def(&read_in(Fo4, plain), Fo4, true), ShipClass::Station);
+        assert_eq!(ShipClass::of_def(&read_in(Fo4, craft), Fo4, false), ShipClass::Cruiser, "a craft class is no producer");
+        for profile in [Sta2Classic, Fo3, FleetOps4, Native] {
+            let d = read_in(profile, base);
+            assert!(!d.roots_yard_as_ship(profile), "{profile:?}");
+            assert_eq!(ShipClass::of_def(&d, profile, true), ShipClass::Station, "{profile:?}");
+        }
     }
 
     #[test]
@@ -1713,10 +1840,11 @@ maxRotationSpeed = 0.5
         use crate::Profile::*;
         let with = |class: &str| format!("classLabel = \"{class}\"\npushBuildItem0 = \"gizmo\"\n");
         for profile in [Fo3, FleetOps4, Fo4, Native] {
-            for class in ["shipyard", "starbase", "research"] {
+            // #1787: the hooks' build yard is built on the shipyard class and pushes too.
+            for class in ["shipyard", "starbase", "research", "buildyard"] {
                 assert_eq!(read_in(profile, &with(class)).stats.push_build_items, vec!["gizmo".to_owned()], "{profile:?} {class}");
             }
-            assert!(read_in(profile, &with("buildyard")).stats.push_build_items.is_empty(), "{profile:?}: other producers do not push");
+            assert!(read_in(profile, &with("mining")).stats.push_build_items.is_empty(), "{profile:?}: other producers do not push");
         }
         for profile in [Sta1Classic, Sta2Classic] {
             assert!(read_in(profile, &with("shipyard")).stats.push_build_items.is_empty(), "{profile:?} has no such key");

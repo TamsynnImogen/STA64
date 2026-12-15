@@ -72,7 +72,8 @@ impl CustomArc {
 
     pub(crate) fn read(r: &mut Reader<'_>) -> Option<Self> {
         let keys = ["fireArcYaw", "fireArcPitch", "fireArcYawAngle", "fireArcPitchAngle", "fireArcAngle", "fireArcCenter", "fireArcWidth"];
-        let mode = r.text("fireArcMode");
+        // An A2FOExtensions key, not read through the engines' string getter: quotes optional.
+        let mode = r.odf.str("fireArcMode").map(str::trim).filter(|m| !m.is_empty()).map(str::to_owned);
         if mode.is_none() && keys.iter().all(|key| r.odf.raw(key).is_none()) {
             return None;
         }

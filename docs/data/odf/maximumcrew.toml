@@ -2,7 +2,7 @@ key = "maximumCrew"
 
 [manual]
 engine = "A2"
-kind = "int"
+kind = "float"
 purpose = "Crew cap, separate from starting crew"
 
 [support]

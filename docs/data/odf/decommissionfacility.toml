@@ -7,6 +7,6 @@ purpose = "Whether the shipyard can decommission objects"
 
 [support]
 status = "yes"
-note = "Armada II family: on by default for the shipyard class; the starbase class is always off. Armada I has no such key: ignored there. INTERIM: the original reads the key only in the yard loader, so the value 1 on other station classes is not measured. Armada I decommissions by its own rule (a recycle timer and decommissionValue), not modelled."
+note = "Armada II family: on by default for the shipyard class, and for the Fleet Operations build yard class, which all three hooks build on the shipyard class; the starbase class is always off. Armada I has no such key: ignored there. INTERIM: the original reads the key only in the yard loader, so the value 1 on other station classes is not measured. Armada I decommissions by its own rule (a recycle timer and decommissionValue), not modelled."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -7,5 +7,5 @@ purpose = "Enables the fireArc limit on this weapon"
 
 [support]
 status = "partial"
-note = "Armada II family: strict 3D angle test against fireArc (half-angle in radians; absent fireArc is a fixed default). Armada I has no fireArc key and uses a fixed horizontal wedge. STA64: Armada I weapons with the flag fire only inside the fixed bow wedge (about 30 degrees either side, horizontal; fireArc ignored); the Armada II family limits the arc only when fireArc is present and the arc switch is on, so the absent-fireArc default is not applied (dormant in shipped data). Roots adds a rear-arc flag whose key is not identified."
+note = "Armada II family: strict 3D angle test against fireArc (half-angle in radians; absent fireArc is the weapon reader's fixed default, zero or less never fires). Armada I has no fireArc key and uses a fixed horizontal wedge. STA64: Armada I weapons with the flag fire only inside the fixed bow wedge (about 30 degrees either side, horizontal; fireArc ignored); the Armada II family applies fireArc or its default when the arc switch is on, with a flat angle test. Roots adds a rear-arc flag whose key is not identified."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

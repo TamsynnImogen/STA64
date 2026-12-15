@@ -10,6 +10,7 @@ sources:
   - tools/odf_progress.py
   - crates/sta_odf/src/lib.rs
   - crates/sta_odf/src/cst.rs
+  - crates/sta_content/src/odf.rs
   - docs/ODF_FMT.md
 adr:
   - "0004 D1"
@@ -29,6 +30,15 @@ key in one of these files.
 STA64 reads ODFs the same way the original games do, so existing mod folders keep
 working. Keys are not case sensitive, `//` starts a comment, and quoted lists may
 continue on the following lines.
+
+Under the classic profiles STA64 also reads values the way those games do. A text
+value counts only between its first two quotes: `texture = "ring"` names `ring`,
+while `texture = ring` (or a value with one quote) is ignored and the key keeps its
+default, with a warning. A number is the number the value starts with: `rate = 40abc`
+is 40, and a word or a quoted number such as `rate = "40"` is 0, with a warning. A
+flag is `true` or `false`, or else a whole number that is on unless it is 0, so `yes`
+is off (Armada I reads only the number). Native keeps STA64's lenient reading, where
+quotes are optional.
 
 
 ## Topics

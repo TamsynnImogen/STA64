@@ -89,6 +89,16 @@ impl ShipClass {
         let word = word.map(str::trim).unwrap_or_default();
         WORDS.iter().find(|(w, _)| w.eq_ignore_ascii_case(word)).map_or(ShipClass::Scout, |&(_, class)| class)
     }
+
+    /// The class of a unit under `profile`: [`of_craft`](Self::of_craft) on its `shipClass`, except
+    /// that a Roots producer with a build hardpoint is the repair word whatever its ODF or station
+    /// flag says ([`UnitDef::roots_yard_as_ship`](crate::UnitDef::roots_yard_as_ship)).
+    pub fn of_def(def: &crate::UnitDef, profile: crate::Profile, starbase: bool) -> ShipClass {
+        if def.roots_yard_as_ship(profile) {
+            return ShipClass::Repair;
+        }
+        Self::of_craft(def.raw.str("shipClass"), starbase)
+    }
 }
 
 /// The Ships screen's filter buttons: the first shows every ship, the others the groups below.

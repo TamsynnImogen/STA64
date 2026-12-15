@@ -429,9 +429,29 @@ fn nonneg(r: &mut Reader<'_>, key: &str) -> Option<Fixed> {
     r.num(key).map(|v| Fixed::from_f64(v.clamp(0.0, 1.0e9)))
 }
 
-/// `color`: three numbers separated by white space. Anything else warns and stays unset.
+/// `color`: three numbers separated by white space. Native: anything else warns and stays unset.
+/// The classic engines scan up to three leading numbers into a black colour, so a component
+/// that does not parse, and every one after it, is zero (a quoted value is black); a fourth
+/// number is ignored (read from the executables, static).
 fn color(r: &mut Reader<'_>) -> Option<[Fixed; 3]> {
     let odf = r.odf;
+    if odf.value_rules() == sta_odf::ValueRules::Classic {
+        let raw = odf.raw("color")?;
+        let mut rest = raw;
+        let mut out = [Fixed::ZERO; 3];
+        let mut parsed = 0;
+        for slot in &mut out {
+            let Some((text, used)) = sta_odf::leading_number(rest) else { break };
+            let value = text.parse::<f32>().ok().filter(|v| v.is_finite()).map_or(0.0, f64::from);
+            *slot = Fixed::from_f64(value.clamp(0.0, 1.0e9));
+            rest = &rest[used..];
+            parsed += 1;
+        }
+        if parsed < 3 {
+            r.warnings.push(Warning::new(r.file, format!("color = {raw} is not three numbers; the engines read the missing ones as 0")));
+        }
+        return Some(out);
+    }
     let raw = odf.str("color")?;
     let parts: Vec<Option<f64>> = words(raw).iter().map(|w| w.parse::<f64>().ok().filter(|v| v.is_finite())).collect();
     match parts.as_slice() {

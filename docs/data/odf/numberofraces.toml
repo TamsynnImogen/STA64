@@ -7,5 +7,5 @@ purpose = "Total number of factions available in game setup"
 
 [support]
 status = "yes"
-note = "The resolved count defaults to zero in stock Armada I and Armada II. Entries beyond the count are inactive. Other profiles retain implicit lists when no count is present."
+note = "The resolved count defaults to zero in Armada I, stock Armada II and the Fleet Operations engines, which run the stock loader. Entries beyond the count are inactive. Native retains an implicit list when no count is present. Not modelled (dormant): the engines make a placeholder race for a missing entry or a race file without a name, and look races up by exact case."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -6,15 +6,16 @@
 //! - Shift (the `AddModifier` key) click adds an unselected unit, removes a
 //!   selected one.
 //! - Left drag (over 6 px) box-selects own *ships* (craft, as the content
-//!   classes them) whose centre is in the box. Roots also admits stationary
-//!   producers with an authored build hardpoint and build list. When a Roots
-//!   box includes combat craft, low-priority craft and producers are skipped.
-//!   Shift keeps the old selection.
+//!   classes them) whose centre is in the box. Roots also admits producers
+//!   with an authored build hardpoint, which its engine classes as ships
+//!   (`UnitDef::roots_yard_as_ship`). When a Roots box includes combat craft,
+//!   low-priority craft and producers are skipped. Shift keeps the old selection.
 //! - Clicks never mix ships and stations (stock: `Select` refuses
 //!   anything but own ships once something is selected). A click picks one
 //!   station when nothing, or another station, is selected; Shift-click of a
 //!   station while ships are selected is refused; Shift-click of a ship over a
-//!   selected station replaces it.
+//!   selected station replaces it. In Roots a producer with a build hardpoint
+//!   counts as a ship for these rules too.
 //! - Double click an own unit (same unit, within 0.4 s): all own units of the
 //!   same def (class) that are on screen ("everything of that type on screen").
 //!   Where the content reads `originalClass` (the Fleet Operations hooks and
@@ -202,18 +203,15 @@ fn is_station(link: &SimLink, content: &ContentRes, id: EntityId) -> bool {
         .is_some_and(|d| EntityKind::of_def(d) == EntityKind::Station)
 }
 
-/// Roots' selectable shipyards/starbases need both authored launch metadata
-/// and a resolved build list. The hardpoint's presence is not inferred from a
-/// resolved launch point, which can be absent when no model was loaded.
+/// Roots' selectable yards and starbases: a station whose producer class names a build
+/// hardpoint, which the Roots engine classes as a ship (`UnitDef::roots_yard_as_ship`).
+/// The hardpoint's presence is the authored key, not a resolved launch point, which can be
+/// absent when no model was loaded.
 fn roots_box_producer(link: &SimLink, content: &ContentRes, id: EntityId) -> bool {
     link.curr().unit(id)
         .filter(|u| u.hull[0] > sta_sim::Fixed::ZERO && !u.flags.contains(sta_sim::view::UnitFlags::DYING))
         .and_then(|u| content.0.unit(u.def))
-        .is_some_and(|d| {
-            EntityKind::of_def(d) == EntityKind::Station
-                && !d.build.list.is_empty()
-                && d.raw.str("buildHardpoint").is_some_and(|node| !node.trim().is_empty())
-        })
+        .is_some_and(|d| EntityKind::of_def(d) == EntityKind::Station && d.roots_yard_as_ship(content.0.profile()))
 }
 
 fn roots_preferred_combat(link: &SimLink, content: &ContentRes, id: EntityId) -> bool {
@@ -673,7 +671,9 @@ pub fn select(
             }
             push_unique(&mut sel, id);
         } else if add {
-            shift_add(&mut sel, id, ship);
+            // Roots classes a producer with a build hardpoint as a ship for adding too.
+            let roots = content.filter(|c| c.0.profile() == sta_content::Profile::Fo4);
+            shift_add(&mut sel, id, |id| ship(id) || roots.is_some_and(|c| roots_box_producer(&link, c, id)));
         } else {
             sel = vec![id];
         }
@@ -1220,14 +1220,29 @@ mod tests {
         app
     }
 
+    /// #1787: Roots classes a producer with a build hardpoint as a ship, so Shift-click adds it
+    /// to selected ships; other profiles refuse a station there.
+    #[test]
+    fn roots_shift_click_adds_a_hardpoint_yard_to_ships() {
+        for (profile, want) in [(sta_content::Profile::Fo4, vec![B, Y1]), (sta_content::Profile::Sta2Classic, vec![B])] {
+            let mut app = producer_box_app(profile);
+            click(&mut app, 300.0, 100.0);
+            assert_eq!(sel(&app), [B], "{profile:?}");
+            press(&mut app, KeyCode::ShiftLeft);
+            click(&mut app, 200.0, 200.0);
+            release(&mut app, KeyCode::ShiftLeft);
+            assert_eq!(sel(&app), want, "{profile:?}");
+        }
+    }
+
     #[test]
     fn roots_box_takes_producers_alone_and_prefers_combat_in_a_mixed_box() {
         let mut roots = producer_box_app(sta_content::Profile::Fo4);
         drag(&mut roots, (150.0, 150.0), (650.0, 350.0));
-        assert_eq!(sel(&roots), [Y1, Y2], "two authored producers, but not yards missing a hardpoint or build list");
+        assert_eq!(sel(&roots), [Y1, Y2, EntityId(10)], "authored producers, with or without a build list, but not a yard missing a hardpoint");
         press(&mut roots, KeyCode::ShiftLeft);
         drag(&mut roots, (50.0, 50.0), (350.0, 150.0));
-        assert_eq!(sel(&roots), [Y1, Y2, B], "Shift box keeps selected producers and adds the preferred candidate");
+        assert_eq!(sel(&roots), [Y1, Y2, EntityId(10), B], "Shift box keeps selected producers and adds the preferred candidate");
         release(&mut roots, KeyCode::ShiftLeft);
         step(&mut roots);
         drag(&mut roots, (50.0, 50.0), (650.0, 350.0));

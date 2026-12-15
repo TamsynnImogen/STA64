@@ -7,5 +7,5 @@ purpose = "Objects a player starts with in skirmish/multiplayer for this faction
 
 [support]
 status = "parsed"
-note = "Race start units for the minimal setup, slots 1 through 9. STA64 parses the list but has no minimal start mode, so nothing uses it yet."
+note = "Race start units for the minimal setup, slots 1 through 9. STA64 parses the list but has no minimal start mode, so nothing uses it yet. The Fleet Operations engines query the same slots; STA64 reads them there too."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

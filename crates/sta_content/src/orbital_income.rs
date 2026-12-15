@@ -93,7 +93,9 @@ pub(crate) fn resolve_station(
     if class != "p_mining" && !has_free_unit {
         return None;
     }
-    let multiplier = (class == "p_mining").then(|| read_nonneg(file, odf, "miningMultiplier", warnings)).flatten();
+    // `miningMultiplier` belongs with `resourcesCanHandle`: Armada I reads neither (read from the
+    // executable, static).
+    let multiplier = (class == "p_mining" && reads_can_handle).then(|| read_nonneg(file, odf, "miningMultiplier", warnings)).flatten();
     let can_handle = reads_can_handle.then(|| resource_mask(file, odf, model, warnings)).flatten();
     let mining = StationMining { multiplier, can_handle };
     (!mining.is_empty()).then_some(mining)

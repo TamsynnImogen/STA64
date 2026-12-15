@@ -168,7 +168,7 @@ pub(crate) fn read_craft(r: &mut Reader<'_>, class: &str) -> Config {
             },
             filter: TargetFilter::read(r),
         });
-    let target_type = r.text("resupplyTargetType").unwrap_or_default().trim().to_ascii_lowercase();
+    let target_type = r.odf.str("resupplyTargetType").map(str::to_owned).unwrap_or_default().trim().to_ascii_lowercase();
     Config { stores, provider, target_type }
 }
 

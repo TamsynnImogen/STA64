@@ -191,6 +191,62 @@ pub enum LookupPolicy {
     PrefixFirst,
 }
 
+/// How typed values are read from their text. Lookup is unchanged.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ValueRules {
+    /// STA64's own reading: surrounding quotes are optional on strings and numbers.
+    #[default]
+    Lenient,
+    /// The classic engines' getters (Armada I, Armada II and the Fleet Operations engines, read
+    /// from the executables, static): a string is the text between the first two `"` of the
+    /// value and a value without them counts as absent; a number is the leading number of the
+    /// text, quotes included, so a quoted number or a word reads as zero.
+    Classic,
+}
+
+/// The leading decimal number of `text` as C `atof`/`%g` reads it: leading blanks, an optional
+/// sign, digits with an optional point, an optional exponent; reading stops at the first other
+/// character. `None` when no digit leads. Returns the number's text (without the leading blanks)
+/// and the bytes consumed; parse the text as the width the engine stores (`f32` for a float key).
+pub fn leading_number(text: &str) -> Option<(&str, usize)> {
+    let b = text.as_bytes();
+    let mut i = b.iter().take_while(|c| c.is_ascii_whitespace()).count();
+    let start = i;
+    if matches!(b.get(i), Some(b'+' | b'-')) {
+        i += 1;
+    }
+    let int = b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+    i += int;
+    let mut frac = 0;
+    if b.get(i) == Some(&b'.') {
+        frac = b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+        if int + frac > 0 {
+            i += 1 + frac;
+        }
+    }
+    if int + frac == 0 {
+        return None;
+    }
+    if matches!(b.get(i), Some(b'e' | b'E')) {
+        let mut j = i + 1;
+        if matches!(b.get(j), Some(b'+' | b'-')) {
+            j += 1;
+        }
+        let digits = b[j..].iter().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 {
+            i = j + digits;
+        }
+    }
+    Some((&text[start..i], i))
+}
+
+/// The text between the first two `"` of `value`, if it has two.
+fn between_quotes(value: &str) -> Option<&str> {
+    let open = value.find('"')? + 1;
+    let close = value[open..].find('"')?;
+    Some(&value[open..open + close])
+}
+
 #[derive(Debug, Clone)]
 struct Candidate {
     key: String,
@@ -213,6 +269,7 @@ pub struct LookupChange {
 pub struct Odf {
     pub name: String,
     policy: LookupPolicy,
+    value_rules: ValueRules,
     candidates: Vec<Candidate>,
     values: HashMap<String, String>,
     sources: HashMap<String, KeySource>,
@@ -230,6 +287,47 @@ impl Odf {
     /// Assignment-selection policy used by this resolved file.
     pub fn lookup_policy(&self) -> LookupPolicy {
         self.policy
+    }
+
+    /// How consumers that ask read typed values ([`quoted`](Self::quoted), [`number`](Self::number)).
+    pub fn value_rules(&self) -> ValueRules {
+        self.value_rules
+    }
+
+    /// This file with `rules` for its typed values.
+    pub fn with_value_rules(mut self, rules: ValueRules) -> Self {
+        self.value_rules = rules;
+        self
+    }
+
+    /// A string key under the value rules. [`ValueRules::Lenient`]: [`str`](Self::str).
+    /// [`ValueRules::Classic`]: the text between the first two `"` of the value; `None` when
+    /// it has no such pair. Under [`LookupPolicy::PrefixFirst`] (Armada I) a matching line
+    /// without a quote pair is passed over and the scan goes on to the next matching line
+    /// (read from the executable, static).
+    pub fn quoted(&self, key: &str) -> Option<&str> {
+        if self.value_rules == ValueRules::Lenient {
+            return self.str(key);
+        }
+        if self.policy == LookupPolicy::PrefixFirst {
+            let key = key.to_ascii_lowercase();
+            return self.candidates.iter()
+                .filter(|entry| entry.key.starts_with(&key))
+                .find_map(|entry| between_quotes(&entry.value));
+        }
+        between_quotes(self.raw(key)?)
+    }
+
+    /// A number key under the value rules. [`ValueRules::Lenient`]: [`f32`](Self::f32).
+    /// [`ValueRules::Classic`]: the value's [`leading_number`], zero when there is none (a
+    /// word or a quoted number); `None` only when the key is absent.
+    pub fn number(&self, key: &str) -> Option<f64> {
+        match self.value_rules {
+            ValueRules::Lenient => self.f32(key).map(f64::from),
+            // The engines store a float key in single precision.
+            ValueRules::Classic => self.raw(key)
+                .map(|raw| leading_number(raw).and_then(|(text, _)| text.parse::<f32>().ok()).map_or(0.0, f64::from)),
+        }
     }
 
     fn candidate(&self, key: &str) -> Option<&Candidate> {
@@ -653,5 +751,26 @@ mod tests {
         assert_eq!(odf.i64("maxHealth"), Some(1500));
         assert_eq!(odf.class_label(), None);
         assert_eq!(odf.cut, ["fcruiser.odf"]);
+    }
+
+    /// #1728, #1783: the classic engines' getters. Strings need a quote pair (a value without
+    /// one counts as absent; text outside the pair is ignored); numbers are the leading number
+    /// of the raw text (a word or a quoted number reads as zero, trailing text is ignored).
+    /// Armada I passes over a matching line without quotes. Invented values.
+    #[test]
+    fn classic_value_rules_read_quotes_and_leading_numbers() {
+        let text = "wpn = Foo\ntip = Foo\"\ntex = x \"y\" z\nrate = fast\nr2 = 40abc\nr3 = \"40\"\nr4 = -1.5e2;\nr5 = .5f\n";
+        let lenient = resolve("w", &mut |_| Some(text.to_owned())).unwrap();
+        let classic = lenient.clone().with_value_rules(ValueRules::Classic);
+        assert_eq!((classic.quoted("wpn"), classic.quoted("tip"), classic.quoted("tex")), (None, None, Some("y")));
+        assert_eq!(lenient.quoted("wpn"), Some("Foo"));
+        let n = |key| classic.number(key);
+        assert_eq!([n("rate"), n("r2"), n("r3"), n("r4"), n("r5")], [Some(0.0), Some(40.0), Some(0.0), Some(-150.0), Some(0.5)]);
+        assert_eq!((n("absent"), lenient.number("rate"), lenient.number("r3")), (None, None, Some(40.0)));
+        assert_eq!(leading_number("  1 0.5 0"), Some(("1", 3)));
+        assert_eq!(leading_number("."), None);
+        let a1 = resolve_layered_with_policy("w", LookupPolicy::PrefixFirst, &mut |_, v| (v == 0).then(|| "nameA = plain\nnameB = \"quoted\"\n".to_owned()))
+            .unwrap().with_value_rules(ValueRules::Classic);
+        assert_eq!(a1.quoted("name"), Some("quoted"));
     }
 }
