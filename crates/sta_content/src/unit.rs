@@ -503,13 +503,16 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         shield_delay: r.num("shieldDelay").map(|v| Fixed::from_f64(v.max(0.0))),
         event_transport: r.text("eventTransport"),
     };
-    d.system_hit_points = [
-        r.fixed("enginesHitPoints"),
-        r.fixed("weaponsHitPoints"),
-        r.fixed("shieldGeneratorHitPoints"),
-        r.fixed("lifeSupportHitPoints"),
-        r.fixed("sensorsHitPoints"),
-    ];
+    // Every game reads a system's hit points as a whole number: fractions truncate, zero or less
+    // is no system, and a craft whose ODF leaves the key out keeps the engine's minimal system
+    // (read from the executables, static). STA64's own profile keeps absent as no system.
+    let craft_systems = profile != crate::Profile::Native && has_craft_systems(class);
+    d.system_hit_points = SYSTEM_HIT_POINT_KEYS.map(|key| match r.num(key) {
+        Some(v) => Fixed::from_f64(v.trunc().max(0.0)),
+        None if craft_systems => Fixed::from_int(ROOT_SYSTEM_HIT_POINTS),
+        None => Fixed::ZERO,
+    });
+    d.shield_generator_absent = profile.is_armada2() && has_craft_systems(class) && d.system_hit_points[2] <= Fixed::ZERO;
     d.casualty = crate::def::CasualtyDef {
         // Armada I has no such key (read from the executable, static).
         shield_protection: r.odf.raw("shieldProtection").filter(|_| !single_pool).map(|_| r.fixed("shieldProtection")),
@@ -965,6 +968,41 @@ fn nebula_effects(r: &mut Reader) -> crate::NebulaEffects {
 
 /// The ODF key stems of the five systems, in `system_hit_points` order.
 const SYSTEMS: [&str; 5] = ["engines", "weapons", "shieldGenerator", "lifeSupport", "sensors"];
+
+/// The five systems' hit-point keys, in `system_hit_points` order.
+const SYSTEM_HIT_POINT_KEYS: [&str; 5] = ["enginesHitPoints", "weaponsHitPoints", "shieldGeneratorHitPoints", "lifeSupportHitPoints", "sensorsHitPoints"];
+
+/// Hit points of a craft system whose ODF key is absent: the engine's root default, a minimal
+/// present system (read from the executables, static; every game).
+pub const ROOT_SYSTEM_HIT_POINTS: i32 = 1;
+
+/// Whether objects of `class` carry the five systems in the original games: ships and stations
+/// (the engines' craft classes), not planets, resources or props.
+fn has_craft_systems(class: &str) -> bool {
+    let class = class.trim().to_ascii_lowercase();
+    crate::odf::CRAFT_CLASSES.contains(&class.as_str()) || matches!(class.as_str(), "colony" | "trading_station")
+}
+
+/// `SYSTEM_HITPOINTS_BONUS` from `RTS_CFG.h` added to every system with positive hit points:
+/// always in the Armada II family, in Armada I only with `USE_SYSTEM_HITPOINTS` on (read from the
+/// executables, static). STA64's own profile adds nothing. Run once, when the install is loaded.
+pub(crate) fn add_system_hit_point_bonus<'a>(units: impl Iterator<Item = &'a mut UnitDef>, cfg: &crate::rules::CfgRules, profile: crate::Profile) {
+    let on = match profile {
+        crate::Profile::Sta1Classic => cfg.use_system_hitpoints.is_some_and(|v| v != 0),
+        p => p.is_armada2(),
+    };
+    let bonus = cfg.system_hitpoints_bonus.unwrap_or(0);
+    if !on || bonus == 0 {
+        return;
+    }
+    let bonus = Fixed::from_int(bonus.clamp(-1_000_000_000, 1_000_000_000) as i32);
+    for unit in units {
+        for hp in unit.system_hit_points.iter_mut().filter(|hp| **hp > Fixed::ZERO) {
+            *hp = (*hp + bonus).max(Fixed::ZERO);
+        }
+        unit.shield_generator_absent |= profile.is_armada2() && has_craft_systems(unit.class.0.as_str()) && unit.system_hit_points[2] <= Fixed::ZERO;
+    }
+}
 
 /// A list of quoted names as written; an empty `""` keeps its place. Text
 /// outside quotes (a bare word) is taken as one name.
@@ -1892,5 +1930,46 @@ maxRotationSpeed = 0.5
             assert_eq!(def.stats.label.as_deref(), Some("HeroOne"), "{profile:?}");
             assert_eq!(read_in(profile, "classLabel = \"craft\"\nlabel = \"\"\n").stats.label, None, "{profile:?}");
         }
+    }
+
+    /// Every game reads system hit points as a whole number: fractions truncate, zero or less is
+    /// no system, and a craft without the key keeps the engine's minimal system; a planet has no
+    /// systems and STA64's own profile keeps absent as none.
+    #[test]
+    fn system_hit_points_truncate_and_absent_keys_leave_a_minimal_system_on_craft() {
+        let text = "classLabel = \"craft\"\nenginesHitPoints = 37.9\nweaponsHitPoints = 0\nshieldGeneratorHitPoints = -4\n";
+        for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let d = unit_def_for_profile("u", &odf(text), None, None, profile, false, &mut Vec::new());
+            let root = Fixed::from_int(ROOT_SYSTEM_HIT_POINTS);
+            assert_eq!(d.system_hit_points, [Fixed::from_int(37), Fixed::ZERO, Fixed::ZERO, root, root], "{profile:?}");
+            assert_eq!(d.shield_generator_absent, profile.is_armada2(), "{profile:?}: an authored generator with no hit points");
+            let planet = unit_def_for_profile("u", &odf("classLabel = \"planet\"\n"), None, None, profile, false, &mut Vec::new());
+            assert_eq!(planet.system_hit_points, [Fixed::ZERO; 5], "{profile:?}: a planet has no systems");
+        }
+        let native = unit_def_for_profile("u", &odf(text), None, None, crate::Profile::Native, false, &mut Vec::new());
+        assert_eq!(native.system_hit_points, [Fixed::from_int(37), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+    }
+
+    /// `SYSTEM_HITPOINTS_BONUS` goes onto every present system: always in the Armada II family,
+    /// in Armada I only with `USE_SYSTEM_HITPOINTS` on, never in STA64's own profile.
+    #[test]
+    fn the_system_hit_point_bonus_follows_each_game() {
+        let text = "classLabel = \"craft\"\nenginesHitPoints = 13\nweaponsHitPoints = 0\n";
+        let run = |profile, header: &str| {
+            let mut d = unit_def_for_profile("u", &odf(text), None, None, profile, false, &mut Vec::new());
+            let cfg = crate::Rules::from_header(header).0.cfg;
+            add_system_hit_point_bonus(std::iter::once(&mut d), &cfg, profile);
+            d.system_hit_points
+        };
+        let bonus = "int SYSTEM_HITPOINTS_BONUS = 6;\nint USE_SYSTEM_HITPOINTS = 0;\n";
+        let on = "int SYSTEM_HITPOINTS_BONUS = 6;\nint USE_SYSTEM_HITPOINTS = 1;\n";
+        let root = Fixed::from_int(ROOT_SYSTEM_HIT_POINTS);
+        let with = |n: i32| [Fixed::from_int(13 + n), Fixed::ZERO, root + Fixed::from_int(n), root + Fixed::from_int(n), root + Fixed::from_int(n)];
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            assert_eq!(run(profile, bonus), with(6), "{profile:?}");
+        }
+        assert_eq!(run(crate::Profile::Sta1Classic, bonus), with(0), "Armada I: only with the switch on");
+        assert_eq!(run(crate::Profile::Sta1Classic, on), with(6));
+        assert_eq!(run(crate::Profile::Native, on), [Fixed::from_int(13), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
     }
 }

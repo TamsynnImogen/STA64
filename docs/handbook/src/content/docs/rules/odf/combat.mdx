@@ -6,6 +6,7 @@ sources:
   - crates/sta64/src/ui/hud/commands.rs
   - crates/sta_content/src/target_hardpoints.rs
   - crates/sta_sim/src/combat/casualty.rs
+  - crates/sta_content/src/unit.rs
   - crates/sta_sim/src/combat/pd.rs
   - crates/sta64/src/ui/hud/model.rs
   - crates/sta_content/src/explosion.rs
@@ -205,7 +206,24 @@ missileDetonator = "rammerCharge"
 ## Where hits land on a ship
 
 Each hit is rolled to a location: one of the five systems, the crew or the
-hull. A shot rolled to a system ends at the node of that system's list
+hull. In the Armada II family the weights are each system's `<system>HitPercent`,
+`crewHitPercent` and `hullHitPercent`. Leaving `hullHitPercent` out gives the
+hull a full share of 100, not what the others leave. A destroyed or switched-off
+system and, on a unit with no crew maximum, the crew weigh nothing; the rest are
+scaled to fill the whole roll, the crew's weight cut to a whole number. The roll
+is a whole-number percentile taken in the order engines, life support, weapons,
+shield generator, sensors, crew; what is left goes to the hull. A hit on the
+crew of a derelict does nothing. Armada I keeps its own roll over the systems,
+the hull and the critical location.
+
+A system's `<system>HitPoints` are read as a whole number: fractions are cut,
+zero or less means the ship has no such system, and a ship or station whose ODF
+leaves the key out still has a minimal system, as in every original game.
+`SYSTEM_HITPOINTS_BONUS` in `RTS_CFG.h` is added to every system that has hit
+points: always in the Armada II family, in Armada I only with
+`USE_SYSTEM_HITPOINTS` on. STA64's own profile keeps an absent key as no system.
+
+A shot rolled to a system ends at the node of that system's list
 (`enginesTargetHardpoints`, `weaponsTargetHardpoints`,
 `shieldGeneratorTargetHardpoints`, `lifeSupportTargetHardpoints`,
 `sensorsTargetHardpoints`) nearest the shooter's firing node. Names the model
@@ -224,13 +242,31 @@ does not have are dropped; an empty list aims at the model's centre.
   (`cfgFACING_CONSTANT` sets how fast the pull falls off with distance). The
   system lists and, in Fleet Operations, the hull-hit list take part; the
   crew-hit list never does. A ship with no aim nodes at all gives that share
-  to the hull. Armada I has no such pull.
+  to the hull. With this pull on, the percentages are not rescaled: each system
+  that is out of action hands its whole weight in equal parts to the hull, the
+  working systems and the crew (when the ship has crew aboard), and a ship with
+  no crew aboard hands the crew's weight on the same way. Armada I has no such
+  pull.
 
 ```ini title="mymod_cruiser.odf"
 enginesTargetHardpoints = "hp_nacelle_l" "hp_nacelle_r"
 sensorsTargetHardpoints = "hp_dish"
 criticalTargetHardpoints = "hp_core"
 ```
+
+## Hull regeneration and the shield generator
+
+In the Armada II family every live ship and station regenerates its hull on its
+own at `healthRate` points per second, up to its maximum, with no pause after a
+hit; a unit that leaves the key out uses a fixed share of its own `shieldRate`,
+and 0 turns it off. A derelict, an exploding unit and one a script holds with
+`CraftCanRepair(false)` do not regenerate. Armada I regenerates its single
+health pool from `shieldRate` instead, and Native hulls do not regenerate.
+
+A destroyed or switched-off shield generator stops the shields regenerating in
+the Armada II family, but what is left of them keeps absorbing hits. A ship
+whose `shieldGeneratorHitPoints` is zero or less never regenerates shields.
+Native drops the shields to zero while the generator is off.
 
 ## Beam length of a sustained crew drain
 

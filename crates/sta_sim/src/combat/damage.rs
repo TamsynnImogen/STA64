@@ -30,8 +30,10 @@
 //! Shields, hull and crew live on the entity, so snapshots and the digest
 //! already cover them; [`Subsystems`] is the one state of its own.
 //!
-//! Switched-off shield generators drop their pools and prevent recharge (UI-47; static rule,
-//! timing not measured). Armada I's hull recharge also reads generator damage (SIM-68).
+//! A switched-off or destroyed shield generator stops the recharge; in STA64's own profile it
+//! also drops the pools (UI-47), while the Armada II family keeps them absorbing (read from the
+//! executables, static). The Armada II family also regenerates hulls passively ([`recharge`]).
+//! Armada I's hull recharge also reads generator damage (SIM-68).
 //! Other subsystem combat consequences remain incomplete; recording a switch alone does not
 //! establish parity for destroyed generators, life support or sensors.
 //! Systems damage from hits (weapons or engines offline below a hull
@@ -39,7 +41,7 @@
 
 use serde::{Deserialize, Serialize};
 use sta_content::ContentDb;
-use sta_core::{EntityId, Fixed, PlayerId, Tick};
+use sta_core::{EntityId, Fixed, PlayerId, Tick, TICK_HZ};
 
 use crate::command::Subsystem;
 use crate::event::SimEvent;
@@ -112,12 +114,30 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
                 holds.clear_pool(u.id, pool);
             }
         }
+        let armada_two = db.profile().is_armada2();
+        if armada_two {
+            regenerate_hull(u, db, switches, subsystems);
+        }
         if specials.stasis(u.id, tick) || specials.shields_held(u.id, tick) {
             continue;
         }
-        // Hold disabled shields at zero even after loading an older snapshot which stored the
-        // off bit alongside charged pools, or a script tried to refill a disabled generator.
-        if !u.shields.armour && subsystems.get(u.id).is_some_and(|r| r.off & (1 << system(Subsystem::Shields)) != 0) {
+        let generator_off = subsystems.get(u.id).is_some_and(|r| r.off & (1 << system(Subsystem::Shields)) != 0);
+        if armada_two {
+            // The Armada II family: a destroyed or switched-off shield generator only stops the
+            // regeneration, the shields left keep absorbing, and a craft whose generator has no
+            // hit points never regenerates (read from the executables, static).
+            let generator = system(Subsystem::Shields);
+            let def = db.unit(u.def);
+            let hp = def.map_or(Fixed::ZERO, |d| d.system_hit_points[generator]);
+            let destroyed = hp > Fixed::ZERO && subsystems.get(u.id).is_some_and(|r| r.damage[generator] >= hp.to_bits());
+            let absent = def.is_some_and(|d| d.shield_generator_absent);
+            if !u.shields.armour && (generator_off || absent || destroyed) {
+                continue;
+            }
+        } else if !u.shields.armour && generator_off {
+            // STA64's own profile holds disabled shields at zero, even after loading an older
+            // snapshot which stored the off bit alongside charged pools, or when a script tried
+            // to refill a disabled generator.
             u.shields.now.fill(Fixed::ZERO);
             continue;
         }
@@ -134,7 +154,8 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
         // SIM-68, Armada I (`a1_compat`): the only pool is `maxHealth`, held in the hull. It
         // regenerates at `shieldRate` per second with no delay above zero and waits out the
         // empty-pool hold (both measured on the original), only with the shield generator switched
-        // on and not destroyed (read from the executable, static). Armada II, FO and Native hulls never regenerate.
+        // on and not destroyed (read from the executable, static). Native hulls never regenerate;
+        // the Armada II family's own hull regeneration is [`regenerate_hull`].
         if db.unit_features(def).a1_compat {
             let row = subsystems.get(u.id).unwrap_or_default();
             let gen_hp = def.system_hit_points[system(Subsystem::Shields)];
@@ -154,6 +175,39 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             }
         }
     }
+}
+
+/// A class without `healthRate` regenerates hull at this share of its own `shieldRate`, at yards
+/// and passively (read from the executables, static; measured on stock Armada II).
+const DEFAULT_HEALTH_RATE_SHARE: Fixed = Fixed::from_bits(858_993_459);
+
+/// The Armada II family's passive hull regeneration (read from the executables, static; measured
+/// on stock Armada II): every tick a live craft or station that is not exploding, not derelict
+/// and allowed to repair gains `healthRate` (absent: [`DEFAULT_HEALTH_RATE_SHARE`] of its
+/// `shieldRate`) per second, up to its maximum; no combat gate and no wait after a hit.
+fn regenerate_hull(u: &mut Entity, db: &ContentDb, switches: &crate::switches::SwitchTable, subsystems: &Subsystems) {
+    if !matches!(u.kind, EntityKind::Craft | EntityKind::Station)
+        || u.hull[0] <= Fixed::ZERO
+        || u.hull[0] >= u.hull[1]
+        || u.flags.contains(UnitFlags::DYING)
+        // STA64's construction drives an unfinished unit's hull.
+        || u.is_unfinished()
+        || switches.no_repair(u.id)
+        || subsystems.get(u.id).is_some_and(|r| r.derelict)
+    {
+        return;
+    }
+    let Some(def) = db.unit(u.def) else { return };
+    let per_second = def.stats.health_rate.unwrap_or_else(|| {
+        let shield_rate = def.shields.recharge * Fixed::from_int(TICK_HZ as i32);
+        Fixed::from_bits(((i128::from(shield_rate.to_bits()) * i128::from(DEFAULT_HEALTH_RATE_SHARE.to_bits())) >> 32).clamp(0, i128::from(i64::MAX)) as i64)
+    });
+    if per_second <= Fixed::ZERO {
+        return;
+    }
+    let gain = per_second / Fixed::from_int(TICK_HZ as i32);
+    // Guarded so a very large maximum cannot wrap.
+    u.hull[0] = if u.hull[1] - u.hull[0] <= gain { u.hull[1] } else { u.hull[0] + gain };
 }
 
 #[derive(Clone, Copy)]

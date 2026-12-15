@@ -1,0 +1,5 @@
+file = "RTS_CFG.h"
+entry = "USE_SYSTEM_HITPOINTS"
+status = "yes"
+note = "Armada I only: SYSTEM_HITPOINTS_BONUS is added to the systems' hit points only when this is not 0. The Armada II family adds the bonus whatever this says."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

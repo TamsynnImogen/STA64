@@ -1,0 +1,5 @@
+file = "RTS_CFG.h"
+entry = "SYSTEM_HITPOINTS_BONUS"
+status = "yes"
+note = "Whole number added to every ship or station system with positive hit points when the content is loaded: always in the Armada II family (Sta2Classic, Fo3, FleetOps4, Fo4), in Armada I only with USE_SYSTEM_HITPOINTS on. An absent or zero key adds nothing; a system with no hit points stays absent. Not read in STA64's own profile."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

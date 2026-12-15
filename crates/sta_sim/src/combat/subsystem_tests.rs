@@ -107,27 +107,31 @@ fn switches_are_recorded_and_engines_and_weapons_stay_flags() {
 }
 
 #[test]
-fn disabled_shields_drop_hold_and_resume_without_changing_the_maximum() {
+fn disabled_shields_drop_stop_regenerating_and_resume_without_changing_the_maximum() {
     let (mut sim, id, _) = world();
     assert!(script(&mut sim, Edit::Subsystem(id, Subsystem::Shields, false)));
     for _ in 0..10 { sim.step(&[]); }
     assert_eq!(now(&sim, id), Fixed::ZERO);
     assert_eq!(sim.units.get(id).unwrap().shields.max, Fixed::from_int(400));
-    // A fill while disabled cannot leave effective shields behind.
-    assert!(script(&mut sim, Edit::ShieldPercent(id, Fixed::ONE)));
-    assert_eq!(now(&sim, id), Fixed::ZERO);
+    // The Armada II family: shields set while the generator is off keep absorbing, but do not
+    // regenerate (read from the executables, static).
+    assert!(script(&mut sim, Edit::ShieldPercent(id, Fixed::from_bits(1 << 31))));
+    for _ in 0..10 { sim.step(&[]); }
+    assert_eq!(now(&sim, id), Fixed::from_int(200));
     assert!(script(&mut sim, Edit::Subsystem(id, Subsystem::Shields, true)));
-    assert!(now(&sim, id) > Fixed::ZERO);
+    sim.step(&[]);
+    assert!(now(&sim, id) > Fixed::from_int(200));
 }
 
 #[test]
-fn older_snapshot_with_charged_disabled_shields_is_normalized_before_combat() {
+fn a_switched_off_generator_keeps_the_shields_left_in_the_armada_two_family() {
     let (mut sim, id, _) = world();
+    let charged = now(&sim, id);
+    assert!(charged > Fixed::ZERO);
     sim.subsystems.set_off_for_test(id);
-    assert!(now(&sim, id) > Fixed::ZERO, "older state-only switch behavior");
     let mut loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
     loaded.step(&[]);
-    assert_eq!(now(&loaded, id), Fixed::ZERO);
+    assert_eq!(now(&loaded, id), charged);
     assert!(!loaded.subsystem_state(id, Subsystem::Shields).unwrap().0);
 }
 
@@ -385,8 +389,10 @@ fn hull_value_is_the_current_hull_without_an_upper_clamp_and_never_kills() {
     assert!(hull(&sim, id)[0] > Fixed::ZERO);
     assert!(script(&mut sim, Edit::Immortal(id, true)));
     assert!(script(&mut sim, Edit::HullValue(id, Fixed::from_int(300))));
+    // The hull regenerates between edits in the Armada II family; a lower value never lands.
+    let kept = hull(&sim, id)[0];
     assert!(script(&mut sim, Edit::HullValue(id, Fixed::from_int(100))));
-    assert_eq!(hull(&sim, id)[0], Fixed::from_int(300), "an immortal unit ignores a lower value");
+    assert!(hull(&sim, id)[0] >= kept && kept >= Fixed::from_int(300), "an immortal unit ignores a lower value");
 }
 
 #[test]

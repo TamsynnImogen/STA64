@@ -950,8 +950,14 @@ pub struct UnitDef {
     /// Hit points of the unit's systems (SIM-55), in the order engines,
     /// weapons, shield generator, life support, sensors: `enginesHitPoints`,
     /// `weaponsHitPoints`, `shieldGeneratorHitPoints`, `lifeSupportHitPoints`,
-    /// `sensorsHitPoints`. 0 when the key is absent.
+    /// `sensorsHitPoints`: whole numbers, 0 for no system. Absent on a ship or station of an
+    /// original game: the engine's minimal system ([`crate::unit::ROOT_SYSTEM_HIT_POINTS`]);
+    /// absent in STA64's own profile or content built in code: 0.
     pub system_hit_points: [Fixed; 5],
+    /// The Armada II family: the ODF gives the shield generator no hit points (zero or less), so
+    /// it is never online and the craft never regenerates shields (read from the executables,
+    /// static). Content built in code leaves it off.
+    pub shield_generator_absent: bool,
     /// The keys of the engine's crew-casualty model (SIM-39).
     pub casualty: CasualtyDef,
     /// Authored repair metadata only; no profile or runtime policy is implied.
@@ -1474,6 +1480,7 @@ impl UnitDef {
             transport: TransportDef::default(),
             sane_crew_loss: false,
             system_hit_points: [Fixed::ZERO; 5],
+            shield_generator_absent: false,
             casualty: CasualtyDef::default(),
             repair: RepairDef::default(),
             repair_attachment: None,

@@ -109,6 +109,10 @@ fn every_fo_hook_cloak_blocks_manual_automatic_and_ongoing_repairs() {
         w.sim.auto_repair();
         assert!(w.sim.repairs().beam_of(rship).is_none());
         assert!(rejected(&w.order(vec![rship], ship)));
+        // The Armada II family's passive hull regeneration runs either way: one tick of it.
+        let start = w.hull(ship);
+        w.run(1);
+        let passive = w.hull(ship) - start;
 
         cloak(&mut w, false);
         assert!(!rejected(&w.order(vec![rship], ship)));
@@ -117,7 +121,7 @@ fn every_fo_hook_cloak_blocks_manual_automatic_and_ongoing_repairs() {
         let before = w.hull(ship);
         w.run(1);
         assert!(w.sim.repairs().beam_of(rship).is_none());
-        assert_eq!(w.hull(ship), before);
+        assert_eq!(w.hull(ship) - before, passive, "no beam repair on top");
     }
 }
 

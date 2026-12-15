@@ -4,7 +4,7 @@
 
 - [?] Bench (#1772), stock Armada II: a fixed-geometry duel with many shots, the shooter beside one system's aim nodes: that system's share of hits rises by about the facing weight's share.
 - [?] Bench (#1772): a hit whose location was rolled at fire on a system that dies before the hit lands; STA64 sends it to the hull (INTERIM).
-- [?] Hit-location redistribution, Armada II family with the facing blend on: drop the pre-blend rescale; after the blend each out-of-action system gives its whole blended weight in equal parts to the hull, every working system and the crew (when the unit has crew) and drops to zero; then on a unit with no crew the crew's blended weight is split the same way over the hull and the working systems; with the hull as the only sharer it takes all. Without the blend nothing is redistributed. Armada I has no facing blend. (build-ready: A2, FO 3.x, FO 4, Roots: as stated (executable, static). A1: no blend (executable, static))
+- [x] Hit-location redistribution, Armada II family with the facing blend on: drop the pre-blend rescale; after the blend each out-of-action system gives its whole blended weight in equal parts to the hull, every working system and the crew (when the unit has crew) and drops to zero; then on a unit with no crew the crew's blended weight is split the same way over the hull and the working systems; with the hull as the only sharer it takes all. Without the blend nothing is redistributed. Armada I has no facing blend. (build-ready: A2, FO 3.x, FO 4, Roots: as stated (executable, static). A1: no blend (executable, static)) (done: `combat/casualty.rs` `locate_with`, odf/roots-system-keys)
 
 ## Follow-ups
 
