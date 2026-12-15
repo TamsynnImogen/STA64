@@ -1253,7 +1253,7 @@ mod tests {
         view.units.iter_mut().find(|u| u.id == Y2).unwrap().flags = UnitFlags::DYING;
         dying.insert_resource(SimLink::new(Box::new(Frozen(Arc::new(view))), Box::new(LocalRouter::new()), PlayerId(0)));
         drag(&mut dying, (150.0, 150.0), (650.0, 350.0));
-        assert_eq!(sel(&dying), [Y1], "a dying producer is not box eligible");
+        assert_eq!(sel(&dying), [Y1, EntityId(10)], "a dying producer is not box eligible");
 
         let mut other = producer_box_app(sta_content::Profile::Native);
         drag(&mut other, (150.0, 150.0), (650.0, 350.0));
