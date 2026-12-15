@@ -251,3 +251,72 @@ fn roots_point_defence_shoots_torpedoes_down_under_a_full_cloak() {
         assert_eq!(sim.specials.cloak_state(id), Some(CloakState::Cloaked), "{profile:?} {case}: still cloaked");
     }
 }
+
+/// The fixture with the plain cloaker's device keeping or dropping the shields and the cloaker's
+/// `shieldDelay` at two seconds (invented values).
+fn content_with_cloak_shields(profile: Profile, keeps: bool) -> Arc<ContentDb> {
+    let fake = sta_content::fake::db();
+    let (units, weapons) = fixture::defs();
+    let (stock_units, stock_weapons) = fixture::stock_defs();
+    let mut b = sta_content::ContentDb::builder().profile(profile).features(fake.features().clone());
+    for mut w in fake.weapons().cloned().chain(weapons).chain(stock_weapons) {
+        w.cloak_keeps_shields = keeps && w.odf == "fx_cloak_plain";
+        b = b.weapon(w);
+    }
+    for mut u in fake.units().cloned().chain(units).chain(stock_units) {
+        if u.odf == "fx_cloaker_plain" {
+            u.transport.shield_delay = Some(Fixed::from_int(2));
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+/// The Armada II family's stock cloak holds the shields at zero from the engage to the end of the
+/// decloak, and gives the recorded value back in one step after the generator's short off-time
+/// plus `shieldDelay`; Roots only with a nonzero `unsafeCloakDistance`, Native never.
+#[test]
+fn the_stock_cloak_holds_the_shields_and_returns_them_after_the_delay() {
+    let hz = u64::from(sta_core::TICK_HZ);
+    for (profile, keeps, held) in [
+        (Profile::Sta2Classic, false, true),
+        (Profile::Fo3, false, true),
+        (Profile::FleetOps4, false, true),
+        (Profile::Fo4, false, true),
+        (Profile::Fo4, true, false),
+        (Profile::Native, false, false),
+    ] {
+        let db = content_with_cloak_shields(profile, keeps);
+        let mut sim = Sim::from_setup(&setup(&db, MapDef::empty()));
+        let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        sim.units.get_mut(id).unwrap().shields.now[0] = Fixed::from_int(100);
+        let shields = |sim: &Sim| sim.unit(id).unwrap().shields.now[0];
+        run(&mut sim, &[cloak(1, id, true)], hz + 1);
+        assert_eq!(sim.specials.cloak_state(id), Some(CloakState::Cloaked), "{profile:?}");
+        assert_eq!(shields(&sim) == Fixed::ZERO, held, "{profile:?} {keeps}: under the cloak");
+        run(&mut sim, &[cloak(1, id, false)], hz + 1);
+        assert_eq!(sim.specials.cloak_state(id), None, "{profile:?}");
+        run(&mut sim, &[], 3 * hz - 3);
+        assert_eq!(shields(&sim) == Fixed::ZERO, held, "{profile:?} {keeps}: still waiting");
+        run(&mut sim, &[], 4);
+        assert!(shields(&sim) >= Fixed::from_int(100), "{profile:?} {keeps}: back at the recorded value");
+    }
+}
+
+/// A craft whose shields a disabling nebula already recorded keeps that first record when its
+/// stock cloak engages on top: the cloak's own value (taken later, lower) does not replace it.
+#[test]
+fn a_cloak_on_top_of_a_nebula_keeps_the_first_recorded_shields() {
+    let hz = u64::from(sta_core::TICK_HZ);
+    let db = content_with_cloak_shields(Profile::Sta2Classic, false);
+    let mut sim = Sim::from_setup(&setup(&db, MapDef::empty()));
+    let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    // What a disabling nebula leaves: the value on entry recorded, the shields since lower.
+    sim.nebula_shields.inside(id, [Fixed::from_int(120), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+    sim.units.get_mut(id).unwrap().shields.now[0] = Fixed::from_int(30);
+    run(&mut sim, &[cloak(1, id, true)], hz + 1);
+    run(&mut sim, &[cloak(1, id, false)], hz + 1);
+    run(&mut sim, &[], 3 * hz + 1);
+    let shields = sim.unit(id).unwrap().shields.now[0];
+    assert!(shields >= Fixed::from_int(120) && shields < Fixed::from_int(121), "the first record: {shields:?}");
+}

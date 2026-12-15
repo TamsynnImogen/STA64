@@ -33,8 +33,9 @@
 //!   `repairYellow`, `repairRed`, `crewYellowStatus`, `crewRedStatus`; the
 //!   engine's defaults 1, 2, 4, 0.5, 0.25 when the race leaves them out, S).
 //!   Hull: 100 x `healthRate`, which defaults to 0.2 x `shieldRate` (S).
-//! - *A system with no `<system>RepairTime`* (ours): restored at once, since
-//!   the engine takes the value from a class template we do not read.
+//! - *A system with no `<system>RepairTime`*: the engine's built-in time per
+//!   point (`super::passive::ABSENT_SECONDS_PER_POINT`, S) in the Armada II
+//!   family, as passive repair; Armada I and Native restore it at once.
 //! - *End.* A docked ship clears the yard before taking its rally order.
 //!   Any other order, Stop, the yard's loss or a change of owner of either
 //!   ends it; nothing is refunded (there is no cost).
@@ -47,7 +48,7 @@ use serde::{Deserialize, Serialize};
 use sta_content::ContentDb;
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
-use super::{FLEET_OPS_QUEUE_WEIGHT, RepairTimeFactors, STOCK_QUEUE_WEIGHT, YardCandidate, a2_modified_system_time, seconds_per_hit_point, select_repair_yard};
+use super::{FLEET_OPS_QUEUE_WEIGHT, RepairTimeFactors, STOCK_QUEUE_WEIGHT, YardCandidate, select_repair_yard};
 use super::dock::{DockFrame, DockMotion};
 use crate::Sim;
 use crate::view::UnitFlags;
@@ -734,7 +735,7 @@ impl Sim {
         let Some(u) = self.units.get(id) else { return };
         let Some(def) = db.unit(u.def) else { return };
         let shield_rate = def.shields.recharge * Fixed::from_int(TICK_HZ as i32);
-        let health_rate = def.stats.health_rate.unwrap_or_else(|| mul(shield_rate, Fixed::from_bits(858_993_459)));
+        let health_rate = def.stats.health_rate.unwrap_or_else(|| mul(shield_rate, crate::combat::damage::DEFAULT_HEALTH_RATE_SHARE));
         let scale = match self.specials.a2_chant(db, id, self.clock) {
             Some(sta_content::A2Effect::DeathChant { repair, .. }) if repair > Fixed::ZERO => {
                 mul(scale, Fixed::ONE / repair)
@@ -749,14 +750,8 @@ impl Sim {
             if def.system_hit_points[n] <= Fixed::ZERO || row.damage[n] <= 0 {
                 continue;
             }
-            let per_point = def.repair.system_times[n].and_then(|t| seconds_per_hit_point(t, def.system_hit_points[n], db.profile()));
-            let healed = match per_point {
-                Some(t) => match a2_modified_system_time(t, crew_fraction, factors, None) {
-                    Some(m) if m > Fixed::ZERO => Fixed::from_bits(((i128::from(budget.to_bits()) << 32) / i128::from(m.to_bits())).min(i128::from(i64::MAX)) as i64),
-                    _ => Fixed::from_bits(i64::MAX),
-                },
-                None => Fixed::from_bits(i64::MAX),
-            };
+            let per_point = super::passive::modified_seconds_per_point(def, n, db.profile(), factors, crew_fraction, true);
+            let healed = super::passive::points_mended(budget, per_point);
             self.yard_repair_system(id, n, healed);
         }
         let Some(u) = self.units.get_mut(id) else { return };

@@ -930,10 +930,10 @@ mod tests {
         };
         let mut replay = Replay::new(&setup);
         replay.recording_format = PRE_REPEAT_FORMAT;
-        // The Roots content hash, and below the digest it enters, since Roots' hit roll was switched
-        // on (the recording carried those of its day; content from before that change is not kept
-        // loadable, pre-alpha).
-        replay.content_hash = 0x6cbb_fec5_c3b2_4dfb;
+        // The Roots content hash, and below the digest it enters, since a craft without system
+        // keys keeps the engine's minimal systems (the recording carried those of its day; content
+        // from before that change is not kept loadable, pre-alpha).
+        replay.content_hash = 0x2572_a3a3_4d7a_04d0;
         let spawn = Command {
             player: PlayerId::BENCH,
             seq: 1,
@@ -944,7 +944,7 @@ mod tests {
                 heading: (Fixed::ZERO, Fixed::ONE),
             }),
         };
-        let digest = 11_667_664_733_850_704_025;
+        let digest = 14_529_518_507_846_954_908;
         replay.log_step(0, &[spawn], 1, digest, 1);
         let played = Replay::decode(&replay.encode())
             .unwrap()

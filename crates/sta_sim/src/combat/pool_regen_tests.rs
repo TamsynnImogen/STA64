@@ -153,14 +153,79 @@ fn a_maximum_near_the_fixed_range_cannot_wrap() {
 }
 
 #[test]
-fn other_profiles_never_regenerate_the_hull() {
-    for profile in [Profile::Native, Profile::Sta2Classic, Profile::Fo4, Profile::Fo3] {
-        let (mut sim, id) = damaged(profile);
-        for _ in 0..5 {
+fn native_hulls_never_regenerate() {
+    let (mut sim, id) = damaged(Profile::Native);
+    for _ in 0..5 {
+        pass(&mut sim);
+    }
+    assert_eq!(hull(&sim, id), Fixed::from_int(100));
+}
+
+/// A craft of `profile` with `healthRate` set to `rate` (`None`: absent), its hull at 100.
+fn regenerating(profile: Profile, rate: Option<f64>) -> (Sim, EntityId) {
+    let mut ship = UnitDef::new("ship", "craft");
+    ship.hull = Fixed::from_int(300);
+    ship.shields.recharge = fx(1.5);
+    ship.stats.health_rate = rate.map(fx);
+    ship.crew = Fixed::from_int(100);
+    ship.maximum_crew = Some(Fixed::from_int(100));
+    let d = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(ship).build().unwrap());
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+    let setup = GameSetup { seed: 1, map: Arc::new(MapDef::empty()), content: Arc::clone(&d), players: vec![seat(0), seat(1)], options: GameOptions::default() };
+    let mut sim = Sim::from_setup(&setup);
+    let id = sim.spawn_def(d.key("ship").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+    sim.units.get_mut(id).unwrap().hull[0] = Fixed::from_int(100);
+    (sim, id)
+}
+
+/// The Armada II family regenerates every live craft's hull passively at `healthRate` per
+/// second, with no combat gate, up to its maximum; an absent key takes a share of the class's
+/// shield rate.
+#[test]
+fn the_armada_two_family_regenerates_hulls_at_health_rate() {
+    let hz = f64::from(sta_core::TICK_HZ);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, id) = regenerating(profile, Some(7.0));
+        for _ in 0..sta_core::TICK_HZ {
             pass(&mut sim);
         }
+        let gained = hull(&sim, id).to_f32() as f64 - 100.0;
+        assert!((gained - 7.0).abs() < 0.01, "{profile:?}: {gained}");
+        for _ in 0..(200 * sta_core::TICK_HZ) {
+            pass(&mut sim);
+        }
+        assert_eq!(hull(&sim, id), Fixed::from_int(300), "{profile:?}: up to the maximum");
+
+        // Absent: a fixed share of the shield rate (1.5 a tick here).
+        let (mut sim, id) = regenerating(profile, None);
+        pass(&mut sim);
+        let share = (hull(&sim, id).to_f32() as f64 - 100.0) / (1.5 * hz) * hz;
+        assert!(share > 0.0 && share < 1.0, "{profile:?}: {share}");
+
+        // A zero rate blocks it.
+        let (mut sim, id) = regenerating(profile, Some(0.0));
+        pass(&mut sim);
         assert_eq!(hull(&sim, id), Fixed::from_int(100), "{profile:?}");
     }
+}
+
+#[test]
+fn hull_regeneration_skips_derelict_dying_and_repair_held_craft() {
+    let still = |sim: &mut Sim, id| {
+        pass(sim);
+        assert_eq!(hull(sim, id), Fixed::from_int(100));
+    };
+    let (mut sim, id) = regenerating(Profile::Fo4, Some(7.0));
+    script(&mut sim, Edit::CraftCanRepair(id, false));
+    sim.units.get_mut(id).unwrap().hull[0] = Fixed::from_int(100);
+    still(&mut sim, id);
+    let (mut sim, id) = regenerating(Profile::Fo4, Some(7.0));
+    sim.subsystems.edit(id, |r| r.derelict = true);
+    still(&mut sim, id);
+    let (mut sim, id) = regenerating(Profile::Fo4, Some(7.0));
+    let u = sim.units.get_mut(id).unwrap();
+    u.flags = u.flags.with(crate::view::UnitFlags::DYING, true);
+    still(&mut sim, id);
 }
 
 #[test]

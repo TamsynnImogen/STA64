@@ -3,7 +3,7 @@
 ## Follow-ups
 
 - [ ] Armada I cloak and health pool (#1739): STA64 holds the pool at zero from the engage to the end of the decloak; the bench measured the full cloak and its end only (immediate cloak), the engage and decloak halves are read from the executable, static. Measure the engage and the decloak halves.
-- [ ] Shields under the stock cloak in the Armada II family (#1739): stock Armada II drops them from the engage and returns them in one step a short fixed wait plus `shieldDelay` after the decloak (measured); Fleet Operations and Roots run the same routine (derived), Roots only with a nonzero `unsafeCloakDistance`. STA64 keeps stock-device shields up in every Armada II family profile.
+- [x] Shields under the stock cloak in the Armada II family (#1739): stock Armada II drops them from the engage and returns them in one step a short fixed wait plus `shieldDelay` after the decloak (measured); Fleet Operations and Roots run the same routine (derived), Roots only with a nonzero `unsafeCloakDistance`. STA64 keeps stock-device shields up in every Armada II family profile. (done: `nebula/shields.rs` `a2_cloak_shields`, odf/roots-system-keys)
 - [ ] Roots point defence under a cloak (#1739): STA64 lets it fire only while fully cloaked; the engage and decloak halves are not measured, and that a destroyed or script-switched-off weapons system or a derelict keeps it silent under the cloak is not compared.
 - [ ] Point defence under a cloak in stock Armada II, Fo3 and FleetOps4 (#1772): not compared on the bench; STA64 holds it with the other weapons there. The static reading was wrong for Roots, so compare these too.
 - [ ] Hits on a cloaked Armada I craft (#1772): STA64 lands them at an empty pool, so they cost crew; not measured.

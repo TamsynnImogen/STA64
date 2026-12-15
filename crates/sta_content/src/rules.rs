@@ -272,12 +272,15 @@ impl GameSpeed {
     }
 }
 
+const SYSTEM_HITPOINTS_BONUS_KEY: &str = "SYSTEM_HITPOINTS_BONUS";
+const USE_SYSTEM_HITPOINTS_KEY: &str = "USE_SYSTEM_HITPOINTS";
+
 const FERENGI_VISIT_KEY: &str = "cfgTSTATION_TIME_BETWEEN_FERENGI";
 const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core::Tick;
 
 const CLOVERLEAF_RADIUS_KEY: &str = "cfgCLOVERLEAF_RADIUS_MODIFIER";
 const FIRE_ARC_KEY: &str = "firearc";
-const TYPED_LEN: usize = 11 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
+const TYPED_LEN: usize = 13 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
 
 /// Every `RTS_CFG.h` key [`Rules`] reads.
 pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
@@ -333,6 +336,8 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
         out[6 + i + a + w + j + l + p + f + g + r] = WarpRoutingRules::KEYS[r];
         r += 1;
     }
+    out[TYPED_LEN - 13] = SYSTEM_HITPOINTS_BONUS_KEY;
+    out[TYPED_LEN - 12] = USE_SYSTEM_HITPOINTS_KEY;
     out[TYPED_LEN - 11] = A1AsteroidPathing::COST_KEY;
     out[TYPED_LEN - 10] = A1AsteroidPathing::WIDTH_KEY;
     out[TYPED_LEN - 9] = A1BlackHolePathing::KEYS[0];
@@ -971,6 +976,12 @@ pub struct CfgRules {
     /// footprint clearance strictly this far inside the map (read from the
     /// executable, static). Unset leaves no margin.
     pub map_edge_buffer: Option<Fixed>,
+    /// `SYSTEM_HITPOINTS_BONUS` (int): added to every system with positive hit points when the
+    /// install is loaded (`unit::add_system_hit_point_bonus`); not digested here, the unit hit
+    /// points that carry it are.
+    pub system_hitpoints_bonus: Option<i64>,
+    /// `USE_SYSTEM_HITPOINTS` (int): Armada I adds the bonus only when this is not 0.
+    pub use_system_hitpoints: Option<i64>,
 }
 
 impl CfgRules {
@@ -1060,6 +1071,8 @@ impl CfgRules {
             deconstruct_percent_time,
             biomatter_recycle_fraction,
             map_edge_buffer,
+            system_hitpoints_bonus: int(SYSTEM_HITPOINTS_BONUS_KEY),
+            use_system_hitpoints: int(USE_SYSTEM_HITPOINTS_KEY),
         }
     }
 }
@@ -2845,8 +2858,10 @@ mod cfg_tests {
         let d = ContentDigest::from_entries(entries);
         // The dilithium maximum contributes through the effective starting amounts.
         // The group keys (CON-59) resolve against the profile, so they digest through
-        // `group_digest_entries` (see `group_tests`).
-        for k in TYPED_CFG_KEYS.iter().filter(|k| !matches!(**k, "MP_OFFICER_LIST_SIZE" | "SINGLE_PLAYER_OFFICER_LIMIT" | "cfgMaxOfficers" | "cfgMaxDilithium") && !GroupCfg::KEYS.contains(k)) {
+        // `group_digest_entries` (see `group_tests`). The system hit point keys digest through
+        // the unit hit points they change when the install is loaded.
+        let through_units = [SYSTEM_HITPOINTS_BONUS_KEY, USE_SYSTEM_HITPOINTS_KEY];
+        for k in TYPED_CFG_KEYS.iter().filter(|k| !matches!(**k, "MP_OFFICER_LIST_SIZE" | "SINGLE_PLAYER_OFFICER_LIMIT" | "cfgMaxOfficers" | "cfgMaxDilithium") && !GroupCfg::KEYS.contains(k) && !through_units.contains(k)) {
             assert!(d.get(&format!("RTS_CFG.h:{k}")).is_some(), "{k}");
         }
     }

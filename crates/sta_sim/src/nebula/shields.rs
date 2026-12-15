@@ -33,6 +33,8 @@
 //!   `shieldDelay` is and no recharge from zero (measured on the original, bench batch 5; read
 //!   from the executable, static). A derelict gets nothing back. Its stock cloak holds the pool
 //!   the same way ([`Sim::a1_cloak_pools`]); the pool comes back once neither holds it.
+//! - The Armada II family's stock cloak holds and returns the shields through the same rows
+//!   ([`Sim::a2_cloak_shields`]).
 //!
 //! The state is in the digest and the snapshot (format 39) once any exists.
 
@@ -162,6 +164,32 @@ impl Sim {
             let pool = if u.hull[0] == crate::combat::casualty::A1_HEALTH_ZERO { Fixed::ZERO } else { u.hull[0] };
             self.nebula_shields.inside(id, [pool, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
             u.hull[0] = crate::combat::casualty::A1_HEALTH_ZERO;
+        }
+        ids
+    }
+
+    /// The Armada II family's stock cloaking devices (read from the executables, static; the
+    /// return wait measured on stock Armada II): the shields are recorded when the engage starts,
+    /// held at zero without regeneration to the end of the decloak, and come back in one step at
+    /// the recorded value after the generator's short off-time plus the craft's `shieldDelay`,
+    /// as after a shield-disabling nebula (the same rows and wait, [`Sim::nebula_shields_tail`]).
+    /// Roots does so only for a device whose `unsafeCloakDistance` is not zero; the Fleet
+    /// Operations cloak keeps its own rule. Returns those craft, ascending.
+    pub(crate) fn a2_cloak_shields(&mut self, db: &ContentDb) -> Vec<EntityId> {
+        if !db.profile().is_armada2() || self.specials.cloak_is_empty() {
+            return Vec::new();
+        }
+        let ids: Vec<EntityId> = self.units.iter()
+            .filter(|u| super::affected(u) && self.specials.cloak_state(u.id).is_some())
+            .filter(|u| db.unit(u.def)
+                .and_then(|def| crate::specials::cloak_def(db, def))
+                .is_some_and(|c| c.stock_class && db.weapon(c.weapon).is_some_and(|w| !w.cloak_keeps_shields)))
+            .map(|u| u.id)
+            .collect();
+        for &id in &ids {
+            let Some(u) = self.units.get_mut(id) else { continue };
+            self.nebula_shields.inside(id, u.shields.now);
+            u.shields.now = [Fixed::ZERO; 4];
         }
         ids
     }

@@ -52,7 +52,9 @@ impl Default for Cfg {
             sane: false,
             hit_percent: [0.0; 5],
             crew_hit: 0.0,
-            hull_hit: None,
+            // Authored as zero so a location given the whole roll takes every hit (an absent key
+            // is a full share of its own).
+            hull_hit: Some(0.0),
             hp: 0.0,
             crew_loss: [0.0; 5],
             ls_loss: 0.0,
@@ -296,6 +298,21 @@ fn a_system_death_costs_its_percent_of_crew_plus_one_and_overflows_to_the_hull()
     }
 }
 
+/// A hit that destroys a system latches it as destroyed in the Armada II family, so its repair
+/// switches it back on only once whole; Native keeps no latch.
+#[test]
+fn an_armada_two_system_death_latches_the_system_as_destroyed() {
+    for (profile, latched) in [(Profile::Sta2Classic, true), (Profile::Fo4, true), (Profile::Native, false)] {
+        let mut c = Cfg { profile, protection: Some(1.0), hp: 30.0, loss: None, ..Cfg::default() };
+        c.hit_percent[1] = 100.0;
+        let d = db(&c);
+        let (mut s, id) = sim(&d, 1);
+        s.units.get_mut(id).unwrap().shields.now = [Fixed::ZERO; 4];
+        hit(&mut s, &d, id, 40.0);
+        assert_eq!(s.subsystems.get(id).unwrap_or_default().destroyed(1), latched, "{profile:?}");
+    }
+}
+
 #[test]
 fn a_hit_that_does_not_kill_the_system_costs_hit_points_not_hull() {
     let mut c = Cfg { protection: Some(1.0), hp: 60.0, loss: None, ..Cfg::default() };
@@ -401,7 +418,7 @@ fn units_without_crew_capacity_lose_nothing_and_only_roll_the_hull() {
 
 #[test]
 fn locations_follow_their_weights() {
-    let mut c = Cfg { protection: Some(1.0), crew_hit: 30.0, hp: 1.0e9, loss: None, ..Cfg::default() };
+    let mut c = Cfg { protection: Some(1.0), crew_hit: 30.0, hull_hit: Some(50.0), hp: 1.0e9, loss: None, ..Cfg::default() };
     c.hit_percent[0] = 20.0;
     let d = db(&c);
     let (mut s, id) = sim(&d, 7);
@@ -646,7 +663,7 @@ fn v3(x: f64, y: f64, z: f64) -> Vec3 {
 
 /// A target at the origin facing +z with an engines node 10 ahead and a weapons node 10 behind.
 fn blend_target() -> (crate::world::Entity, UnitDef) {
-    let c = Cfg { hp: 60.0, hit_percent: [10.0, 10.0, 0.0, 0.0, 0.0], ..Cfg::default() };
+    let c = Cfg { hp: 60.0, hit_percent: [10.0, 10.0, 0.0, 0.0, 0.0], hull_hit: Some(80.0), ..Cfg::default() };
     let d = db(&c);
     let (s, id) = sim(&d, 1);
     let mut def = d.unit(d.key("ship").unwrap()).unwrap().clone();
@@ -680,12 +697,12 @@ fn the_facing_blend_moves_weight_towards_the_systems_near_the_shooter() {
     // Engines 0.8 x 10 + 20 x 23/26 = 25.69, weapons (rolled after the empty life support)
     // 8 + 20 x 3/26 = 10.31; the hull takes the rest.
     let roll = |facing, r: u64| super::casualty::roll_with(&t, &def, &row, facing, r);
-    assert_eq!(roll(facing, 2500), AimLocation::System(0));
-    assert_eq!(roll(facing, 2600), AimLocation::System(1));
-    assert_eq!(roll(facing, 3700), AimLocation::Hull);
+    assert_eq!(roll(facing, 25), AimLocation::System(0));
+    assert_eq!(roll(facing, 26), AimLocation::System(1));
+    assert_eq!(roll(facing, 37), AimLocation::Hull);
     // Without the blend the percentages alone: engines to 10, weapons to 20.
-    assert_eq!(roll(None, 2500), AimLocation::Hull);
-    assert_eq!(roll(None, 1500), AimLocation::System(1));
+    assert_eq!(roll(None, 25), AimLocation::Hull);
+    assert_eq!(roll(None, 15), AimLocation::System(1));
 }
 
 #[test]
@@ -696,8 +713,8 @@ fn without_aim_nodes_the_facing_part_goes_to_the_hull() {
     let shares = super::casualty::facing_shares(v3(0.0, 0.0, 20.0), &t, &def.hit_hardpoints, Fixed::from_int(3));
     let facing = Some(super::casualty::Facing { weight: fx(0.2), shares });
     // Engines and weapons 8 each: 0 to 16, the hull from there.
-    assert_eq!(super::casualty::roll_with(&t, &def, &row, facing, 1700), AimLocation::Hull);
-    assert_eq!(super::casualty::roll_with(&t, &def, &row, None, 1700), AimLocation::System(1));
+    assert_eq!(super::casualty::roll_with(&t, &def, &row, facing, 17), AimLocation::Hull);
+    assert_eq!(super::casualty::roll_with(&t, &def, &row, None, 17), AimLocation::System(1));
 }
 
 #[test]
@@ -755,7 +772,7 @@ fn an_invincible_class_takes_no_damage_and_ignores_hull_decreases() {
     let (mut game, id) = sim(&plain, 4);
     let before = shields(&game, id);
     hit(&mut game, &plain, id, 150_000.0);
-    assert!(hull(&game, id) < 100_000.0 && shields(&game, id) != before);
+    assert!((hull(&game, id) < 100_000.0 || crew(&game, id) < 250.0) && shields(&game, id) != before);
 
     let flagged = db(&Cfg { invincible: true, ..cfg });
     let (mut sim, id) = sim(&flagged, 4);
@@ -770,4 +787,88 @@ fn an_invincible_class_takes_no_damage_and_ignores_hull_decreases() {
     assert_eq!(hull(&sim, id), 100_000.0, "a decrease is dropped");
     assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Hull(id, fx(100_000.0))));
     assert!(sim.units.contains(id), "it stays in play and targetable");
+}
+
+/// A unit of `c` and its definition, for rolls on a given draw.
+fn roll_target(c: &Cfg) -> (crate::world::Entity, UnitDef) {
+    let d = db(c);
+    let (s, id) = sim(&d, 1);
+    (s.units.get(id).unwrap().clone(), d.unit(d.key("ship").unwrap()).unwrap().clone())
+}
+
+#[test]
+fn an_absent_hull_percent_is_a_full_share_and_the_weights_fill_the_whole_roll() {
+    let mut c = Cfg { hp: 60.0, hull_hit: None, ..Cfg::default() };
+    c.hit_percent[0] = 50.0;
+    let (t, def) = roll_target(&c);
+    let row = Default::default();
+    // Engines 50 against a full hull share: a third of the roll, not half.
+    assert_eq!(super::casualty::roll_with(&t, &def, &row, None, 33), AimLocation::System(0));
+    assert_eq!(super::casualty::roll_with(&t, &def, &row, None, 34), AimLocation::Hull);
+    // The roll is a whole-number percentile: only the draw's last two digits count.
+    assert_eq!(super::casualty::roll_with(&t, &def, &row, None, 4_033), AimLocation::System(0));
+}
+
+#[test]
+fn the_crew_weight_is_cut_to_a_whole_number_after_scaling() {
+    // Crew 3 against hull 37 scales to 7.5, cut to 7: a draw of 7 lands on the hull.
+    let c = Cfg { crew_hit: 3.0, hull_hit: Some(37.0), ..Cfg::default() };
+    let (t, def) = roll_target(&c);
+    let row = Default::default();
+    assert_eq!(super::casualty::roll_with(&t, &def, &row, None, 6), AimLocation::Crew);
+    assert_eq!(super::casualty::roll_with(&t, &def, &row, None, 7), AimLocation::Hull);
+}
+
+#[test]
+fn a_derelict_keeps_its_crew_weight_and_a_crew_hit_there_does_nothing() {
+    let c = Cfg { protection: Some(1.0), crew: 100.0, crew_hit: 50.0, hull_hit: Some(50.0), ..Cfg::default() };
+    let (t, def) = roll_target(&c);
+    let row = super::damage::SubsystemRow { derelict: true, ..Default::default() };
+    assert_eq!(super::casualty::roll_with(&t, &def, &row, None, 10), AimLocation::Crew);
+    // On the derelict, hits that land on the crew change nothing.
+    let d = db(&c);
+    let (mut s, id) = sim(&d, 3);
+    s.units.get_mut(id).unwrap().shields.now = [Fixed::ZERO; 4];
+    set_crew(&mut s, id, 0.5);
+    for _ in 0..20 {
+        if s.subsystems.get(id).is_some_and(|r| r.derelict) {
+            break;
+        }
+        hit(&mut s, &d, id, 10.0);
+    }
+    assert!(s.subsystems.get(id).unwrap().derelict, "a crew hit latched it");
+    let mut crew_hits = 0;
+    for _ in 0..40 {
+        let before = hull(&s, id);
+        hit(&mut s, &d, id, 10.0);
+        if hull(&s, id) == before {
+            crew_hits += 1;
+        }
+        assert_eq!(crew(&s, id), 0.0);
+    }
+    assert!(crew_hits > 0, "some hits rolled the crew and did nothing");
+}
+
+#[test]
+fn with_the_blend_an_out_of_action_system_hands_its_blended_weight_on_in_equal_parts() {
+    let (t, def) = blend_target();
+    let mut row = super::damage::SubsystemRow::default();
+    row.damage[1] = def.system_hit_points[1].to_bits();
+    let shares = super::casualty::facing_shares(v3(0.0, 0.0, 20.0), &t, &def.hit_hardpoints, Fixed::from_int(3));
+    let facing = Some(super::casualty::Facing { weight: fx(0.2), shares });
+    // The dead weapons' blended 10.31 goes in sixths to the hull, the four working systems
+    // and the crew: engines 25.69 + 1.72 = 27.41, then life support, shield generator and
+    // sensors 1.72 each, then the crew 1.72 (to 34.28); no rescale first.
+    let roll = |r: u64| super::casualty::roll_with(&t, &def, &row, facing, r);
+    assert_eq!(roll(27), AimLocation::System(0));
+    assert_eq!(roll(28), AimLocation::System(3));
+    assert_eq!(roll(30), AimLocation::System(2));
+    assert_eq!(roll(32), AimLocation::System(4));
+    assert_eq!(roll(34), AimLocation::Crew);
+    assert_eq!(roll(35), AimLocation::Hull);
+    // A unit with no crew now hands the crew's weight on the same way; without anything to
+    // share it, the systems keep theirs.
+    let mut empty = t.clone();
+    empty.crew = Some([Fixed::ZERO, fx(250.0)]);
+    assert_eq!(super::casualty::roll_with(&empty, &def, &row, facing, 34), AimLocation::Hull);
 }

@@ -16,6 +16,7 @@ sources:
   - crates/sta_sim/src/specials/a2_channel.rs
   - crates/sta_sim/src/specials/mod.rs
   - crates/sta_sim/src/combat/pd.rs
+  - crates/sta_sim/src/nebula/shields.rs
   - crates/sta64/src/render/fx/stock_cloak.rs
   - crates/sta64/src/ui/hud/stock/mod.rs
   - crates/sta_content/src/weapon.rs
@@ -171,8 +172,15 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   (in `fo4` an interim rule, derived from the shared weapons switch).
 - In `sta1classic` a cloaked ship shows no health pool: it reads zero from the
   engage to the end of the decloak and then comes back in one step at the
-  value it had, with no recharge. The Armada II family keeps the shields of
-  the stock devices up for now.
+  value it had, with no recharge.
+- In `sta2classic`, `fo3`, `fleetops4` and `fo4` the two stock devices drop
+  the shields the same way, from the engage to the end of the decloak, without
+  regeneration. The value they had comes back in one step a short fixed time
+  plus the ship's `shieldDelay` after the decloak (at once with a
+  `shieldDelay` of zero), as after a shield-disabling nebula. In `fo4` only a
+  device with a nonzero `unsafeCloakDistance` does this; without the key, or
+  at zero, the shields stay up. The `cloakingdeviceimp` keeps its own
+  `disableShield` and `decloakShieldDelay`. `native` keeps the shields up.
 - Firing never decloaks a ship. An attack order does, in `sta2classic`, `fo3`,
   `fleetops4` and `fo4`: given to a fully cloaked ship it starts the disengage at
   once, and a ship that took one while engaging disengages as soon as the

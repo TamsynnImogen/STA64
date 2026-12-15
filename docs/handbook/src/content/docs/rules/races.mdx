@@ -126,6 +126,18 @@ All legacy profiles default to three crew per second per starbase when
 `crewAccumulationRate` is absent. Set it to zero to disable the gain.
 Native requires explicit values.
 
+## Passive repair in the Armada II family
+
+Stock Armada II, Fleet Operations and Roots mend damaged systems on their own
+too, every system at once, while the ship is alive, not derelict and allowed to
+repair. Each hit point takes the system's `<system>RepairTime` (seconds per
+point) times the race's `repairStrength` times the crew-status factor
+(`repairYellow` at yellow crew, `repairRed` at red). A system a script switched
+off, or one a special weapon holds off for a while, waits. A destroyed system
+mends too and comes back on once whole. A system without a `<system>RepairTime`
+takes one second a point, here and at yards and repair ships; STA64's own
+profile repairs it at once at a yard and not passively.
+
 ## Crew and repair in Armada I
 
 - A starbase built while a planet is on the map gains crew at its race's
@@ -138,6 +150,6 @@ Native requires explicit values.
   yard. A destroyed system comes back whole after its `<system>RepairTime`
   times the race's `repairStrength` times the crew-status factor
   (`repairYellow` at yellow crew, `repairRed` at red), whatever its hit
-  points. The Armada II family's own passive repair is not built yet.
+  points.
 - A recrewing starbase keeps recrewing when it is hit. The Armada II family
   pauses a recrew for a while after each hit.

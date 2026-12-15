@@ -59,6 +59,8 @@ fn db_with(too_close: Option<i32>, gates: bool) -> Arc<ContentDb> {
     for u in base.units() {
         let mut u = u.clone();
         u.system_hit_points[0] = n(ENGINES_HP);
+        // Passive repair too slow to mend a fraction of a point here (the repair tests cover it).
+        u.repair.system_times = [Some(Fixed::from_int(i32::MAX)); 5];
         b = b.unit(u);
     }
     b = b.unit(nebula("gate_drag", "craft_max_speed_fraction = 0.5\n"));

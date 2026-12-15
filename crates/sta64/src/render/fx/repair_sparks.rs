@@ -24,8 +24,9 @@
 //! STA64's own choices, marked INTERIM where the original differs:
 //! - A period at or below zero draws no spark. The original never leaves its remainder loop then (it hangs); no shipped
 //!   ODF sets one.
-//! - STA64 does not yet run the passive crew repair (#1775), so a damaged system sparks without its hit points coming
-//!   back, as the original's would while they do.
+//! - The sparks end when the passive crew repair (`sta_sim` `repair/passive.rs`, Armada I and the Armada II family)
+//!   has mended the system; no separate rule. Native has no passive repair, so there a damaged system sparks until a
+//!   yard or a repair ship mends it.
 //! - INTERIM: a script's `CraftCanRepair(false)` stops the original's sparks with the crew repair; the view does not
 //!   carry that switch, so they go on. A yard's or a repair ship's repair advances the original's timer by its own
 //!   step (faster or slower than game time) and sparks also under that switch; STA64 runs the timer on game time.
