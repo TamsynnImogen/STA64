@@ -119,33 +119,77 @@ pub(crate) fn fire_monitors(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>, d
     monitor::fire_monitors(lua, ctx, errors);
     condition_monitor::fire(lua, ctx, errors);
     timer::fire_timers(lua, ctx, errors);
-    ctx.borrow_mut().pass_events.clear();
+    let mut c = ctx.borrow_mut();
+    c.pass_events.clear();
+    c.unit_refs.get_mut().prune();
 }
 
+/// The most typed lines held for one update pass; later lines of the same pass are dropped. An
+/// STA64 bound (the loader's own queue is not traced): a pass far apart (a large
+/// `Game.updateTime`) must not grow the held list without limit.
+pub(crate) const MAX_HELD_LINES: usize = 256;
+
 /// Keep this tick's events that the update pass reads (replacements, destructions and typed
-/// lines) until it runs.
+/// lines) until it runs. Each destroyed unit and each replacement is held once, in the order it
+/// first came, and at most [`MAX_HELD_LINES`] lines.
 pub(crate) fn hold_pass_events(c: &mut Ctx) {
-    let held = c.events.iter().filter(|e| matches!(e, SimEvent::Replaced { .. } | SimEvent::Destroyed { .. } | SimEvent::MissionText { .. }));
-    let held: Vec<SimEvent> = held.cloned().collect();
-    c.pass_events.extend(held);
+    let mut lines = c.pass_events.iter().filter(|e| matches!(e, SimEvent::MissionText { .. })).count();
+    for e in &c.events {
+        let keep = match e {
+            SimEvent::Destroyed { id, .. } => {
+                !c.pass_events.iter().any(|h| matches!(h, SimEvent::Destroyed { id: held, .. } if held == id))
+            }
+            SimEvent::Replaced { old, new, .. } => !c
+                .pass_events
+                .iter()
+                .any(|h| matches!(h, SimEvent::Replaced { old: o, new: n, .. } if o == old && n == new)),
+            SimEvent::MissionText { .. } => {
+                lines += 1;
+                lines <= MAX_HELD_LINES
+            }
+            _ => false,
+        };
+        if keep {
+            c.pass_events.push(e.clone());
+        }
+    }
+}
+
+/// `Debug.commandLine`. The loader answers `mods/<name>/` from the `/mod "<name>"` switch Roots
+/// runs under, else "" (read from the loader source). The folder name is the player's own and
+/// not in the content digest (packs are informational, ADR 0004 D10), so peers whose folders
+/// differ would read different answers: STA64 answers by the digested profile only, `mods/`
+/// with no folder on Roots and "" elsewhere, the same on every peer.
+pub(crate) fn command_line(c: &Ctx) -> &'static str {
+    match c.content.as_deref().map(sta_content::ContentDb::profile) {
+        Some(sta_content::Profile::Fo4) => "mods/",
+        _ => "",
+    }
 }
 
 /// The folder of the mod the game runs: the top mounted layer, unless that is the base game's
-/// own data (`None` then, and without content).
-pub(crate) fn mod_folder(c: &Ctx) -> Option<String> {
+/// own data (`None` then, and without content). Local: for resolving paths only, never answered
+/// to a script.
+fn mod_folder(c: &Ctx) -> Option<String> {
     let top = c.content.as_deref()?.packs().first()?;
     (!top.eq_ignore_ascii_case("Data") && !top.eq_ignore_ascii_case("root") && !top.is_empty()).then(|| top.clone())
 }
 
-/// `path` without the `mods/<folder>/` prefix `Debug.commandLine` gives a script for the mod the
-/// game runs: STA64 mounts the mod's files at the root of the one game tree.
+/// `path` without a `mods/<folder>/` prefix for the mod the game runs, or else without the
+/// `mods/` that [`command_line`] answers: STA64 mounts the mod's files at the root of the one
+/// game tree, so a path a script builds from `Debug.commandLine` still resolves.
 pub(crate) fn mod_relative(c: &Ctx, path: &str) -> String {
     let path = path.replace('\\', "/");
-    if let Some(folder) = mod_folder(c) {
-        let prefix = format!("mods/{folder}/");
-        if path.len() >= prefix.len() && path.is_char_boundary(prefix.len()) && path[..prefix.len()].eq_ignore_ascii_case(&prefix) {
-            return path[prefix.len()..].to_owned();
-        }
+    let strip = |prefix: &str| {
+        (path.len() >= prefix.len() && path.is_char_boundary(prefix.len()) && path[..prefix.len()].eq_ignore_ascii_case(prefix))
+            .then(|| path[prefix.len()..].to_owned())
+    };
+    if let Some(rest) = mod_folder(c).and_then(|folder| strip(&format!("mods/{folder}/"))) {
+        return rest;
+    }
+    let line = command_line(c);
+    if !line.is_empty() && let Some(rest) = strip(line) {
+        return rest;
     }
     path
 }

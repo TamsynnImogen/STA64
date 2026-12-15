@@ -85,6 +85,22 @@ fn condition_monitors_pass_their_receivers_and_follow_the_loader() {
     assert_eq!(rt.eval::<String>("return M.hooks.h.id .. M.hooks.s.id").unwrap(), "hs");
     let unhooked: (bool, bool, bool) = rt.eval("return M:unhook('nope'), M:unhook(M.hooks.h), M:unhook('h')").unwrap();
     assert_eq!(unhooked, (false, true, false));
+    // A hook object removes its own hook only: not another monitor's hook of the same id, and
+    // not a hook that replaced it under its id.
+    rt.eval::<()>(
+        r#"
+        M2:hook('h', MonitorHook.Type.OnTrue, nil, function() end, nil)
+        OTHER = M2.hooks.h
+        M:hook('h', MonitorHook.Type.OnTrue, nil, function() end, nil)
+        OLD = M.hooks.s
+        M:unhook('s')
+        M:hook('s', MonitorHook.Type.OnStop, nil, function(m, h) STOPS = STOPS + 1 end, nil)
+        "#,
+    )
+    .unwrap();
+    let by_object: (bool, bool, bool, bool) = rt.eval("return M:unhook(OTHER), M:unhook(OLD), M2.hooks.h ~= nil, M.hooks.s ~= nil").unwrap();
+    assert_eq!(by_object, (false, false, true, true));
+    assert!(rt.eval::<bool>("return M:unhook(M.hooks.h)").unwrap(), "its own hook object removes it");
     rt.eval::<()>("M:stop(); M:stop()").unwrap();
     assert_eq!(rt.eval::<i64>("return STOPS").unwrap(), 2, "every stop call runs the stop hooks");
     assert_eq!(rt.eval::<i64>("return #Monitor.getAll()").unwrap(), 1);
@@ -102,8 +118,12 @@ fn handles_of_a_replaced_unit_follow_the_successor_on_fleet_operations_profiles(
         let read: (u32, u32, bool) = rt.eval("return A.id, B.id, A.valid").unwrap();
         let want = if follows { new } else { old };
         assert_eq!((read.0, read.1, read.2), (want.0, want.0, follows), "{profile:?}");
-        // A handle made later for the old unit names it, not its successor.
         assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+        // A handle made later for the old unit names it, not its successor, and the handles
+        // made before keep following.
+        think(&mut rt, &(*sim.view()).clone(), 2, &[]);
+        let later: (u32, u32) = rt.eval("return EntityFinder():findOne({ odf = 'l_old' }).id, A.id").unwrap();
+        assert_eq!(later, (old.0, want.0), "{profile:?}");
     }
 }
 
@@ -201,20 +221,79 @@ fn update_time_spaces_text_input_entity_hooks_and_event_monitors() {
 }
 
 #[test]
-fn debug_command_line_names_the_running_mod_and_paths_built_from_it_resolve() {
-    let db = Arc::new(sta_content::fake::db().with_packs(vec!["MadeUpMod".into(), "Data".into()]));
-    let cfg = MissionConfig { content: Some(db), ..MissionConfig::default() };
+fn debug_command_line_is_the_same_on_every_peer_and_paths_built_from_it_resolve() {
+    let roots = |folder: &str| {
+        let db = ContentDb::builder().profile(Profile::Fo4).build().unwrap().with_packs(vec![folder.into(), "Data".into()]);
+        MissionConfig { content: Some(Arc::new(db)), ..MissionConfig::default() }
+    };
     let read = |p: &str| match p {
         "missions/T.lua" => Some(b"LINE = Debug.commandLine; include(Debug.commandLine .. 'part.lua')".to_vec()),
         "missions/part.lua" => Some(b"PART = true".to_vec()),
         _ => None,
     };
-    let rt = MissionRuntime::load_with("missions/T.lua", 1, cfg, read);
+    // Two peers whose mod folders are named differently read the same line: the folder name is
+    // not in the content digest.
+    let lines: Vec<String> = ["MadeUpMod", "Another Name"]
+        .into_iter()
+        .map(|folder| {
+            let rt = MissionRuntime::load_with("missions/T.lua", 1, roots(folder), read);
+            assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+            assert!(rt.eval::<bool>("return PART").unwrap(), "a path built from the line resolves");
+            rt.eval::<String>("return LINE").unwrap()
+        })
+        .collect();
+    assert_eq!(lines, ["mods/", "mods/"]);
+    // A path that names the local folder still resolves.
+    let named = |p: &str| match p {
+        "missions/T.lua" => Some(b"include('mods/MadeUpMod/part.lua')".to_vec()),
+        "missions/part.lua" => Some(b"PART = true".to_vec()),
+        _ => None,
+    };
+    let rt = MissionRuntime::load_with("missions/T.lua", 1, roots("MadeUpMod"), named);
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
-    assert_eq!(rt.eval::<String>("return LINE").unwrap(), "mods/MadeUpMod/");
-    assert!(rt.eval::<bool>("return PART").unwrap());
-    // Without a mod (the base game's data on top) the loader's answer is "".
-    let base = MissionConfig { content: Some(Arc::new(sta_content::fake::db().with_packs(vec!["Data".into()]))), ..MissionConfig::default() };
+    // Other profiles run no mod switch: the loader's answer is "".
+    let base = MissionConfig { content: Some(Arc::new(sta_content::fake::db().with_packs(vec!["MadeUpMod".into()]))), ..MissionConfig::default() };
     let rt = MissionRuntime::from_source_with("missions/T.lua", "", 1, base);
     assert_eq!(rt.eval::<String>("return Debug.commandLine").unwrap(), "");
+}
+
+#[test]
+fn held_pass_events_stay_bounded_under_a_large_update_time() {
+    use crate::api::{hold_pass_events, Ctx, MAX_HELD_LINES};
+    let mut c = Ctx::new(MissionConfig::default(), 1);
+    let (old, new, gone) = (EntityId(7), EntityId(8), EntityId(9));
+    let destroyed = || SimEvent::Destroyed { id: gone, by: None, cause: sta_sim::event::Removal::Exploded };
+    // A pass that does not come for many ticks: every tick reports the same destruction and
+    // replacement again, and two typed lines.
+    for tick in 0..10_000u32 {
+        c.events = vec![
+            destroyed(),
+            SimEvent::Replaced { old, new, select: false },
+            SimEvent::MissionText { player: PlayerId(0), seq: 2 * tick, text: "a".into() },
+            SimEvent::MissionText { player: PlayerId(0), seq: 2 * tick + 1, text: "b".into() },
+        ];
+        hold_pass_events(&mut c);
+    }
+    let lines = c.pass_events.iter().filter(|e| matches!(e, SimEvent::MissionText { .. })).count();
+    assert_eq!(lines, MAX_HELD_LINES);
+    assert_eq!(c.pass_events.len(), MAX_HELD_LINES + 2, "each destruction and replacement is held once");
+    assert!(matches!(c.pass_events[0], SimEvent::Destroyed { id, .. } if id == gone));
+    assert!(matches!(c.pass_events[1], SimEvent::Replaced { old: o, new: n, .. } if o == old && n == new));
+    // The first lines are the ones kept.
+    assert!(matches!(&c.pass_events[2], SimEvent::MissionText { seq: 0, .. }));
+}
+
+#[test]
+fn unit_references_no_handle_holds_are_pruned() {
+    use crate::api::entity_ref::UnitRefs;
+    let mut refs = UnitRefs::default();
+    let kept = refs.get(EntityId(1));
+    drop(refs.get(EntityId(2)));
+    let followed = refs.get(EntityId(3));
+    refs.follow(EntityId(3), EntityId(4));
+    drop(followed);
+    assert_eq!(refs.len(), 3, "entries stay until pruned");
+    refs.prune();
+    assert_eq!(refs.len(), 1, "only the reference a handle holds is left");
+    assert_eq!(kept.id(), Some(EntityId(1)));
 }

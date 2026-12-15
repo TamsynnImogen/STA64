@@ -177,6 +177,11 @@ fn entity_types_follow_the_engine_class_tree() {
         assert!(is_type(class, t("Producer")), "{class} must be a Producer");
     }
     assert!(is_type("Starbase", t("Shipyard")));
+    // The Fleet Operations yard class is a shipyard, so a producer and a craft.
+    for ty in ["Shipyard", "Producer", "Craft"] {
+        assert!(is_type("buildyard", t(ty)), "the Fleet Operations yard must be a {ty}");
+    }
+    assert!(!is_type("buildyard", t("Starbase")));
     assert!(is_type("wormhole_obj", t("Wormhole")) && is_type("wormhole_obj", t("AreaEffectObject")));
     assert!(!is_type("wormhole_obj", t("Craft")));
     assert!(!is_type("sensor", t("Producer")));

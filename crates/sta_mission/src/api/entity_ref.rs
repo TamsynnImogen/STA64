@@ -44,6 +44,21 @@ impl UnitRefs {
         })).collect();
         self.refs.entry(new).or_default().extend(moved);
     }
+
+    /// Drop the references no handle holds any more (once per update pass), so a long mission's
+    /// dead units leave no entries behind.
+    pub fn prune(&mut self) {
+        self.refs.retain(|_, list| {
+            list.retain(|w| w.strong_count() > 0);
+            !list.is_empty()
+        });
+    }
+
+    /// How many units have a live shared reference.
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.refs.len()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

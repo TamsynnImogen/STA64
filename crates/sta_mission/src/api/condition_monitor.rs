@@ -70,9 +70,11 @@ struct Monitor(usize, Shared);
 
 /// The hook object of hook `serial` of monitor `index`: `hookType` reads and writes the hook's
 /// kind (the kind it had when the object was made, once the hook is gone).
+/// The object also names its monitor and hook in its metatable ([`HOOK_MONITOR`], [`HOOK_SERIAL`]),
+/// where `pairs` does not see them, so `unhook(hook)` removes that very hook.
 fn hook_object(lua: &Lua, ctx: &Shared, index: usize, serial: u64, id: &str, kind: i64, argument: Value) -> mlua::Result<mlua::Table> {
     let (get_ctx, set_ctx) = (ctx.clone(), ctx.clone());
-    super::live_hook_object(
+    let hook = super::live_hook_object(
         lua,
         id,
         argument,
@@ -85,7 +87,24 @@ fn hook_object(lua: &Lua, ctx: &Shared, index: usize, serial: u64, id: &str, kin
             }
             Ok(())
         },
-    )
+    )?;
+    if let Some(meta) = hook.metatable() {
+        meta.raw_set(HOOK_MONITOR, index as i64)?;
+        meta.raw_set(HOOK_SERIAL, serial as i64)?;
+    }
+    Ok(hook)
+}
+
+/// Metatable keys of a hook object: the index of its monitor and its hook's serial.
+const HOOK_MONITOR: &str = "__monitor";
+const HOOK_SERIAL: &str = "__serial";
+
+/// What `unhook` removes.
+enum Unhook {
+    All,
+    Id(String),
+    Serial(u64),
+    Nothing,
 }
 
 fn bad(message: &str) -> mlua::Error {
@@ -208,22 +227,32 @@ impl UserData for Monitor {
             if args.len() > 1 {
                 return Err(bad("unhook takes zero or one id or hook"));
             }
-            // A hook object names its hook by `id`; no argument removes every hook (STA64's own).
-            let id = match args.front() {
-                None => None,
-                Some(Value::Table(t)) => match t.raw_get::<Value>("id")? {
-                    Value::String(s) => Some(s.to_str()?.to_owned()),
-                    _ => return Ok(false),
-                },
-                Some(v) => Some(string(v)?),
+            // A hook object names its own monitor and hook: another monitor's hook object
+            // removes nothing here, and a hook that replaced it under the same id stays. A table
+            // the script made names its hook by `id`; no argument removes every hook (STA64's own).
+            let what = match args.front() {
+                None => Unhook::All,
+                Some(Value::Table(t)) => {
+                    let marks = t.metatable().map(|meta| (meta.raw_get::<Option<i64>>(HOOK_MONITOR), meta.raw_get::<Option<i64>>(HOOK_SERIAL)));
+                    match marks {
+                        Some((Ok(Some(monitor)), Ok(Some(serial)))) if monitor == m.0 as i64 => Unhook::Serial(serial as u64),
+                        Some((Ok(Some(_)), Ok(Some(_)))) => Unhook::Nothing,
+                        _ => match t.raw_get::<Value>("id")? {
+                            Value::String(s) => Unhook::Id(s.to_str()?.to_owned()),
+                            _ => Unhook::Nothing,
+                        },
+                    }
+                }
+                Some(v) => Unhook::Id(string(v)?),
             };
             let mut c = m.1.borrow_mut();
             let hooks = &mut c.conditions.monitors[m.0].hooks;
             let before = hooks.len();
-            if let Some(id) = id {
-                hooks.retain(|h| h.id != id);
-            } else {
-                hooks.clear();
+            match what {
+                Unhook::All => hooks.clear(),
+                Unhook::Id(id) => hooks.retain(|h| h.id != id),
+                Unhook::Serial(serial) => hooks.retain(|h| h.serial != serial),
+                Unhook::Nothing => {}
             }
             Ok(hooks.len() != before)
         });

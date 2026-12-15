@@ -15,17 +15,14 @@ pub(super) fn install(lua: &Lua, ctx: &super::Shared) -> mlua::Result<()> {
     debug.set("getKeyState", lua.create_function(|_, _: MultiValue| Ok(false))?)?;
     // Any other key is a call to bind later: counted as unsupported rather than reading nil.
     let mt = lua.create_table()?;
-    // `Debug.commandLine`: the loader answers `mods/<name>/` from a `/mod "<name>"` switch on the
-    // game's command line, else "" (read from the loader source). STA64 answers it for the mod it
-    // runs, which every peer of a game runs alike; a path the script builds from it still resolves
-    // ([`super::mod_relative`]), as STA64 mounts the mod's files into the one game tree.
+    // `Debug.commandLine`: the same answer on every peer ([`super::command_line`]); a path the
+    // script builds from it still resolves ([`super::mod_relative`]).
     let c = ctx.clone();
     mt.set(
         "__index",
         lua.create_function(move |lua, (_t, key): (Value, Value)| {
             if matches!(&key, Value::String(s) if s.to_string_lossy() == "commandLine") {
-                let line = super::mod_folder(&c.borrow()).map(|m| format!("mods/{m}/")).unwrap_or_default();
-                return Ok(Value::String(lua.create_string(&line)?));
+                return Ok(Value::String(lua.create_string(super::command_line(&c.borrow()))?));
             }
             super::stub_member(lua, "Debug", key)
         })?,

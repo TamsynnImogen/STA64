@@ -72,15 +72,21 @@ pub(crate) const CRAFT: i64 = 2;
 /// The engine's class labels of the classes built on its craft class: the craft constructor
 /// sets the craft type bit, so planets, research pods, planet mining bases, mining stations and
 /// cargo ships are craft too (read from the executable, static; the trading station, repair
-/// ship and mine array follow the loader's class tree, their constructors not traced).
+/// ship and mine array follow the loader's class tree, their constructors not traced). The
+/// Fleet Operations hook's yard class is a shipyard to the engine, as in
+/// `sta_content`'s repair-facility and station-motion rules (read from the hook, static).
 const CRAFT_LABELS: &[&str] = &[
     "craft", "cargo_ship", "repairship", "freighter", "colony", "pod", "research", "scavenger", "p_mining", "sensor",
     "minearray", "producer", "planet", "evolver", "mining", "trading_station", "shipyard", "starbase", "constructionrig",
+    FO_YARD,
 ];
 
 /// The labels of the classes built on the engine's producer class (read from the executable, static).
 const PRODUCER_LABELS: &[&str] =
-    &["producer", "planet", "evolver", "mining", "trading_station", "shipyard", "starbase", "constructionrig", "research"];
+    &["producer", "planet", "evolver", "mining", "trading_station", "shipyard", "starbase", "constructionrig", "research", FO_YARD];
+
+/// The Fleet Operations hook's yard class label, a shipyard to the engine (read from the hook, static).
+const FO_YARD: &str = "buildyard";
 
 /// The labels of the engine's area effect classes (the loader tests their type bits).
 const AREA_EFFECT_LABELS: &[&str] = &["wormhole_obj", "nebula_obj", "blackhole_obj", "ionstorm_obj", "areaeffect_obj"];
@@ -124,7 +130,7 @@ pub(crate) fn is_type(class: &str, t: i64) -> bool {
         15 => c == "evolver",
         16 => one(&["mining", "trading_station"]),
         17 => c == "trading_station",
-        18 => one(&["shipyard", "starbase"]),
+        18 => one(&["shipyard", "starbase", FO_YARD]),
         19 => c == "starbase",
         20 => c == "constructionrig",
         21 => one(&["asteroidfield", "background_obj", "scrap", "u_ball_obj", "latinum"]) || one(AREA_EFFECT_LABELS),
