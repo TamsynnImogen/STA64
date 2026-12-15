@@ -1,4 +1,4 @@
-# PR #NNNN: Roots mission API batch R3 part 2: freighters, resources, mines and wormholes
+# PR #2125: Roots mission API batch R3 part 2: freighters, resources, mines and wormholes
 
 Evidence grade: read from the loader source and binary, static (the Roots Lua mission loader);
 the engine fields and rules it reads are read from the executable, static.
