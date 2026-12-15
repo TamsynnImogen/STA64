@@ -11,6 +11,6 @@
   - a repeated monitor id, a non-nil condition table (the loader's receiver) and a repeated hook id raise; the loader allows the first two, and for a repeated hook id keeps the first hook silently;
   - `unhook` returns nothing, where the loader returns whether it removed one;
   - `hooks` is a count, where the loader gives a table by id.
-- [ ] `Path()` without a name and `path:remove(i)` stay counted stubs. The loader's `remove` copies bytes, not points, so its result is not a clean removal (#2028).
+- [ ] `Path()` without a name stays a counted stub. (`path:remove(i)` is bound bug-compatible by #2063: `docs/todo/mission-roots-loader-extras-2.md`.) (#2028)
 - [ ] `Entity.Type.*` values are strings and there is no `entity.type`; the loader has numbers and a `type` property (#2028).
 - [ ] `Game.gameSpeed` still reads 1 and cannot be set; the loader reads and sets the session's game speed setting (1 and up) (#2028).
