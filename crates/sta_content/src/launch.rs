@@ -171,6 +171,22 @@ pub fn dock_point(def: &UnitDef, sod: Option<&Sod>) -> LaunchPoint {
     point_at(def, sod, Some(name))
 }
 
+// Armada II starbases default to their build node (class reader, static).
+// A named but missing dock goes straight to the model origin. An unreadable
+// model keeps the simulation's no-model approach instead.
+fn station_dock(def: &UnitDef, sod: Option<&Sod>, profile: Profile) -> LaunchPoint {
+    if !profile.is_armada2() || def.class.0 != "starbase" {
+        return dock_point(def, sod);
+    }
+    let name = def.raw.str("dockingHardpoint").or_else(|| def.raw.str("buildHardpoint"));
+    let mut point = point_at(def, sod, name.map(str::trim));
+    if point.node.is_none() && sod.is_some() {
+        // point_at already returned the origin and forward axis.
+        point.node = Some("root".into());
+    }
+    point
+}
+
 /// Interim fallback distance ahead of the station for a missing dock node.
 pub const DOCK_FALLBACK_AHEAD: i32 = 100;
 
@@ -270,7 +286,7 @@ pub fn attach<'a>(
             u.launch = Some(launch_point(u, sod.as_ref()));
         }
         if u.free_unit.is_some() || u.receives_freight() {
-            u.dock = Some(dock_point(u, sod.as_ref()));
+            u.dock = Some(station_dock(u, sod.as_ref(), profile));
         }
         if has_generator {
             let point = point_at(u, sod.as_ref(), Some("gate"));

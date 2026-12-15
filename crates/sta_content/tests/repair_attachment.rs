@@ -262,3 +262,64 @@ fn repair_transform_changes_digest_without_radius_change_or_empty_hash_change() 
         );
     }
 }
+
+#[test]
+fn starbase_freight_dock_uses_the_build_node_only_when_no_dock_is_named() {
+    fn station(profile: Profile, class: &str, keys: &str, model: Option<&[u8]>) -> ContentDb {
+        let text = format!("classLabel = {class}\nunitName = Transfer\nScaleSOD = 2\n{keys}");
+        let f = Fixture::new();
+        f.write("odf/ship.odf", text.as_bytes());
+        if let Some(model) = model {
+            f.write("sod/ship.sod", model);
+        }
+        let vfs = mount(&[&f]);
+        let (index, _) = OdfIndex::build(&vfs);
+        ContentDb::load_as(&vfs, profile, &index).unwrap().0
+    }
+
+    let model = sod(ROOT, DOCK);
+    let build = "buildHardpoint = RepairDock\n";
+    for profile in Profile::ALL {
+        let load =
+            |dock: &str| station(profile, "starbase", &format!("{build}{dock}"), Some(&model));
+        let base = load("");
+        let point = unit(&base).dock.as_ref().unwrap();
+        let explicit = load("dockingHardpoint = RepairDock");
+        let selected = unit(&explicit).dock.as_ref().unwrap();
+        assert_eq!(selected.offset, (fx(12.0), fx(66.0)), "{profile:?}");
+        assert_eq!(selected.height, fx(42.0));
+        let mining = station(profile, "mining", build, Some(&model));
+        assert!(unit(&mining).dock.as_ref().unwrap().node.is_none());
+        if !profile.is_armada2() {
+            assert!(point.node.is_none(), "{profile:?}");
+            continue;
+        }
+        assert_eq!(point.node.as_deref(), Some("RepairDock"), "{profile:?}");
+        assert_eq!(point.offset, selected.offset);
+        assert_eq!(point.height, selected.height);
+        assert_eq!(point.dir, selected.dir);
+        assert_eq!(base.hash(), explicit.hash());
+
+        let root = load("dockingHardpoint = root");
+        let missing = load("dockingHardpoint = Missing");
+        let fallback = unit(&missing).dock.as_ref().unwrap();
+        assert_eq!(fallback.node.as_deref(), Some("root"));
+        assert_eq!(fallback.offset, (Fixed::ZERO, Fixed::ZERO));
+        assert_eq!(fallback.height, Fixed::ZERO);
+        assert_eq!(root.hash(), missing.hash());
+        assert_ne!(base.hash(), missing.hash());
+        let mut rotated = DOCK;
+        rotated[8] = 0.0;
+        rotated[6] = 4.0;
+        rotated[7] = 2.0;
+        rotated[11] = -5.0;
+        let other = station(profile, "starbase", build, Some(&sod(ROOT, rotated)));
+        let other_point = unit(&other).dock.as_ref().unwrap();
+        assert_eq!(other_point.offset, (fx(12.0), fx(50.0)));
+        assert_eq!(other_point.dir, (fx(-1.0), Fixed::ZERO));
+        assert_ne!(base.hash(), other.hash());
+
+        let unreadable = station(profile, "starbase", build, None);
+        assert!(unit(&unreadable).dock.as_ref().unwrap().node.is_none());
+    }
+}
