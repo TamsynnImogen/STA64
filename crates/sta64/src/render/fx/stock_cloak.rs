@@ -19,7 +19,7 @@
 //! - **Ripple** ([`CloakShimmer`], drawn by `hulls.wesl`): while a craft engages or disengages, each point of
 //!   a hull part gets its own opacity around the ramp's, a wave over its place in the part's bounding box
 //!   whose phase runs at [`SHIMMER_RATE`] per second of game time, down while engaging and up while
-//!   disengaging (`shimmer_alpha`, the CPU mirror of `hulls.wesl`'s `shimmer`). Roots' engine drops two of the wave's sine terms ([`ShimmerRule::Roots`]).
+//!   disengaging (`shimmer_alpha`, the CPU mirror of `hulls.wesl`'s `shimmer`). Roots' engine drops the sines of the wave's three terms but the last ([`ShimmerRule::Roots`]).
 //!   Fully cloaked, a stock device's craft draws no ripple; a Fleet Operations cloak (`cloakingdeviceimp`)
 //!   keeps it, its phase still running down. Armada I has no ripple. INTERIM: the engines work the ripple
 //!   out per vertex and blend it across each face; STA64 works it out per pixel.
@@ -59,7 +59,7 @@ pub enum ShimmerRule {
     None,
     /// The Armada II engine's, which every Fleet Operations 3.x and Evolution build runs.
     Engine,
-    /// Roots' patched engine: the wave along the part's width and height without their sines.
+    /// Roots' patched engine: the wave along the part's width, height and depth without their sines, only the final sine of the distance stays.
     Roots,
 }
 
@@ -113,8 +113,8 @@ pub fn shimmer_alpha(rule: ShimmerRule, a: f32, phase: f32, n: Vec3, size: Vec3)
     }
     let gx = n.x * 0.8 * PI + phase * 1.1 + 1.0;
     let gy = n.y * 0.4 * PI + phase * 0.5 + 1.0;
-    let sz = (n.z * 2.0 * PI + phase * 0.3 + 1.0).sin();
-    let (sx, sy) = if rule == ShimmerRule::Roots { (gx, gy) } else { (gx.sin(), gy.sin()) };
+    let gz = n.z * 2.0 * PI + phase * 0.3 + 1.0;
+    let (sx, sy, sz) = if rule == ShimmerRule::Roots { (gx, gy, gz) } else { (gx.sin(), gy.sin(), gz.sin()) };
     let v = size * Vec3::new(0.4 * sx + n.x, 0.5 * sy + n.y, 0.8 * sz + n.z);
     let w = v.length() / len * 2.0 * PI + phase * 0.7;
     a + w.sin() * (0.5 - (a - 0.5).abs())
@@ -337,10 +337,10 @@ mod tests {
     fn the_ripple_follows_each_engines_wave() {
         let (zero, unit) = (Vec3::ZERO, Vec3::ONE);
         assert!((shimmer_alpha(ShimmerRule::Engine, 0.6, 0.0, zero, unit) - 0.605_476).abs() < 1e-4);
-        assert!((shimmer_alpha(ShimmerRule::Roots, 0.6, 0.0, zero, unit) - 0.509_318).abs() < 1e-4);
+        assert!((shimmer_alpha(ShimmerRule::Roots, 0.6, 0.0, zero, unit) - 0.382_268).abs() < 1e-4);
         let (n, size) = (Vec3::new(0.5, 0.25, 0.75), Vec3::new(10.0, 4.0, 30.0));
         assert!((shimmer_alpha(ShimmerRule::Engine, 0.6, 1.0, n, size) - 0.291_005).abs() < 1e-4);
-        assert!((shimmer_alpha(ShimmerRule::Roots, 0.6, 1.0, n, size) - 0.349_484).abs() < 1e-4);
+        assert!((shimmer_alpha(ShimmerRule::Roots, 0.6, 1.0, n, size) - 0.877_202).abs() < 1e-4);
         assert_eq!(shimmer_alpha(ShimmerRule::None, 0.6, 1.0, n, size), 0.6, "Armada I: no ripple");
         for a in [0.0, 0.2, 0.45, 0.6, 1.0] {
             for k in 0..50 {

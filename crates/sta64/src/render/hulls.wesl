@@ -118,11 +118,12 @@ fn shimmer(rule: f32, a: f32, phase: f32, n: vec3<f32>, size: vec3<f32>) -> f32 
     let pi = 3.14159265;
     let gx = n.x * 0.8 * pi + phase * 1.1 + 1.0;
     let gy = n.y * 0.4 * pi + phase * 0.5 + 1.0;
-    let sz = sin(n.z * 2.0 * pi + phase * 0.3 + 1.0);
-    // Roots' engine uses the first two terms without their sines.
+    let gz = n.z * 2.0 * pi + phase * 0.3 + 1.0;
+    // Roots' engine uses the three terms without their sines (the final sine of the distance stays).
     let roots = rule > 1.5;
     let sx = select(sin(gx), gx, roots);
     let sy = select(sin(gy), gy, roots);
+    let sz = select(sin(gz), gz, roots);
     let v = size * vec3<f32>(0.4 * sx + n.x, 0.5 * sy + n.y, 0.8 * sz + n.z);
     let w = length(v) / len * 2.0 * pi + phase * 0.7;
     return a + sin(w) * (0.5 - abs(a - 0.5));
