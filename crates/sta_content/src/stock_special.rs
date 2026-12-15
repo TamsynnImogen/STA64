@@ -207,6 +207,8 @@ pub enum StockSpecial {
     Beam {
         effect: Beam,
         drain: Fixed,
+        /// The bio pulse's break reach (its launcher `range`, centre to centre); zero for every other
+        /// beam, which breaks on its launcher's `range` by class instead (sta_sim `step_stock_beam`).
         reach: Fixed,
     },
     Drones {
@@ -757,9 +759,10 @@ pub(crate) fn parse(
             } else {
                 ord.fixed("specialEnergyCost")
             };
-            // Of these beams only the tech assimilation class reads `targetRange`; the others never
-            // read it (read from the executable, static), so they keep no reach of their own.
-            let reach = if matches!(beam, Beam::TechAssimilation { .. }) { ord.fixed("targetRange") } else { Fixed::ZERO };
+            // `targetRange` has no effect on these beams: the tech assimilation class reads it and never uses
+            // it, the others never read it (read from the executable, static). Their break distance follows
+            // the launcher's `range` per class (sta_sim `step_stock_beam`).
+            let reach = Fixed::ZERO;
             let duration = match beam {
                 Beam::Colony { .. } => ord.ticks("transferTime").max(1),
                 Beam::PlasmaCannon { .. } => sta_core::seconds_to_ticks(5.0),

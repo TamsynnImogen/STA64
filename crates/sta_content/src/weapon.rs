@@ -1968,28 +1968,28 @@ mod look_tests {
         }
     }
 
-    /// Of the stock beam classes only the tech assimilation beam reads `targetRange`; the others keep no
-    /// reach of their own (read from the executable, static).
+    /// `targetRange` has no effect on any stock beam class: the tech assimilation class reads it and never
+    /// uses it, the others never read it (read from the executable, static). No beam keeps a reach of it.
     #[test]
-    fn only_the_tech_assimilation_beam_reads_target_range() {
-        use crate::stock_special::{Beam, StockSpecial};
-        for (launcher, ord_class, reads) in [
-            ("toggleweapon", "tech_assim_beam", true),
-            ("toggleweapon", "shield_disruptor", false),
-            ("toggleweapon", "psidisrupt", false),
-            ("toggleweapon", "accelcannon", false),
-            ("toggleweapon", "resourceextractionbeam", false),
-            ("cannon", "colonybm", false),
+    fn no_stock_beam_takes_target_range() {
+        use crate::stock_special::StockSpecial;
+        for (launcher, ord_class) in [
+            ("toggleweapon", "tech_assim_beam"),
+            ("toggleweapon", "shield_disruptor"),
+            ("toggleweapon", "cvoyantlink"),
+            ("toggleweapon", "psidisrupt"),
+            ("toggleweapon", "accelcannon"),
+            ("toggleweapon", "resourceextractionbeam"),
+            ("cannon", "colonybm"),
         ] {
-            let gun = sta_odf::resolve("gun", &mut |_| Some(format!("classLabel = \"{launcher}\"\nspecial = 1\nordName = \"ray\"\n"))).unwrap();
+            let gun = sta_odf::resolve("gun", &mut |_| Some(format!("classLabel = \"{launcher}\"\nspecial = 1\nordName = \"ray\"\nrange = 300\n"))).unwrap();
             let ray = sta_odf::resolve("ray", &mut |_| Some(format!("classLabel = \"{ord_class}\"\ntargetRange = 250\nlifeSpan = 1\n"))).unwrap();
-            for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::Fo4] {
+            for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
                 let (weapon, _) = weapon_def_for_profile("gun", &gun, Some(&ray), profile, false, &mut Vec::new());
-                let Some(A2Effect::Stock(StockSpecial::Beam { reach, effect, .. })) = weapon.a2_special.map(|rule| rule.effect) else {
+                let Some(A2Effect::Stock(StockSpecial::Beam { reach, .. })) = weapon.a2_special.map(|rule| rule.effect) else {
                     panic!("{profile:?} {ord_class}: no stock beam");
                 };
-                assert_eq!(matches!(effect, Beam::TechAssimilation { .. }), reads);
-                assert_eq!(reach, if reads { Fixed::from_int(250) } else { Fixed::ZERO }, "{profile:?} {ord_class}");
+                assert_eq!(reach, Fixed::ZERO, "{profile:?} {ord_class}");
             }
         }
     }

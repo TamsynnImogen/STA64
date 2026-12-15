@@ -99,3 +99,108 @@ fn a_bore_without_attack_range_ends_at_once() {
         assert_eq!(beams(&sim), 0, "{profile:?}");
     }
 }
+
+/// A stock beam of weapon range 300 cast from a caster to a target, both of bounding radius 20, 100 apart.
+fn stock_beam(profile: Profile, effect: sta_content::stock_special::Beam) -> (Sim, EntityId, EntityId) {
+    use sta_content::stock_special::StockSpecial;
+    let mut ray = WeaponDef::new("ray", "ray", WeaponKind::Beam);
+    ray.base.special = Some(true);
+    ray.range = Fixed::from_int(300);
+    ray.energy_cost = Fixed::ONE;
+    ray.a2_special = Some(A2SpecialDef {
+        effect: A2Effect::Stock(StockSpecial::Beam { effect, drain: Fixed::ZERO, reach: Fixed::ZERO }),
+        target: A2Target::Entity, duration: 10_000, flight: 10_000, max_targets: 1, hit_condition: 0, projectile: false,
+    });
+    let sized = |mut u: UnitDef| {
+        u.radius = Fixed::from_int(20);
+        u
+    };
+    let mut caster = sized(ship("caster", &["ray"]));
+    caster.stats.max_extra_weapons = Some(1);
+    caster.miner = true;
+    caster.max_dilithium = Fixed::from_int(10_000);
+    caster.max_biomatter = Some(Fixed::from_int(10_000));
+    let mut target = sized(ship("target", &[]));
+    target.hull = Fixed::from_int(10_000);
+    // The accelerated plasma beam takes an enemy producer planet only.
+    if matches!(effect, sta_content::stock_special::Beam::PlasmaCannon { .. }) {
+        target.planet_role = Some(sta_content::PlanetRole::Producer);
+    }
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(caster).unit(target).weapon(ray).build().unwrap();
+    let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 3, content: Arc::new(db), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
+        players: vec![seat(0), seat(1)],
+    });
+    let mut spawn = |name: &str, player: u8, x: i32| {
+        let key = sim.content.as_ref().unwrap().key(name).unwrap();
+        sim.spawn_def(key, PlayerId(player), Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO }, (Fixed::ONE, Fixed::ZERO)).unwrap()
+    };
+    let caster = spawn("caster", 0, 0);
+    let target = spawn("target", 1, 100);
+    fire(&mut sim, caster, target);
+    sim.step(&[]);
+    assert_eq!(beams(&sim), 1, "{profile:?} {effect:?}: the beam holds at 100");
+    (sim, caster, target)
+}
+
+const A2_PROFILES: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// The tech assimilation, shield disruptor, resource extraction and accelerated plasma beams end once the gap
+/// between the two bounding spheres passes their class's multiple of the weapon range, and hold inside it
+/// (before: they ended at the weapon range, centre to centre).
+#[test]
+fn stock_beams_break_past_their_class_multiple_of_the_weapon_range_edge_to_edge() {
+    use sta_content::stock_special::Beam;
+    let z = Fixed::ZERO;
+    // Centre distances: (holds, breaks). Radii 20 + 20; range 300 gives 399 (1.33) or 450 (1.5) edge to edge.
+    for (effect, holds, breaks) in [
+        (Beam::TechAssimilation { time: 10_000 }, 430, 450),
+        (Beam::ShieldDisruptor, 430, 450),
+        (Beam::ResourceExtraction { rate: Fixed::ONE, conversion: Fixed::ONE, interval: 1 }, 430, 450),
+        (Beam::PlasmaCannon { crew: z, civilians: z }, 480, 500),
+    ] {
+        for profile in A2_PROFILES {
+            let (mut sim, _, target) = stock_beam(profile, effect);
+            place(&mut sim, target, holds, 0);
+            sim.step(&[]);
+            assert_eq!(beams(&sim), 1, "{profile:?} {effect:?}: holds at {holds}");
+            place(&mut sim, target, breaks, 0);
+            sim.step(&[]);
+            assert_eq!(beams(&sim), 0, "{profile:?} {effect:?}: ends at {breaks}");
+        }
+    }
+}
+
+/// The gap is three-dimensional: height counts towards the break.
+#[test]
+fn a_stock_beam_break_counts_height() {
+    for profile in A2_PROFILES {
+        let (mut sim, _, target) = stock_beam(profile, sta_content::stock_special::Beam::ShieldDisruptor);
+        // 400 apart flat (360 edge to edge) holds; 200 higher it is about 447 apart (407 edge to edge).
+        place(&mut sim, target, 400, 0);
+        sim.step(&[]);
+        assert_eq!(beams(&sim), 1, "{profile:?}");
+        place(&mut sim, target, 400, 200);
+        sim.step(&[]);
+        assert_eq!(beams(&sim), 0, "{profile:?}");
+    }
+}
+
+/// The psionic and clairvoyant beams have no distance break (nor has the colony beam, which needs a
+/// populated planet this fixture does not build).
+#[test]
+fn psionic_and_clairvoyant_beams_never_end_on_distance() {
+    use sta_content::stock_special::Beam;
+    for effect in [Beam::PsionicDisruption, Beam::ClairvoyantLink] {
+        for profile in A2_PROFILES {
+            let (mut sim, _, target) = stock_beam(profile, effect);
+            place(&mut sim, target, 5_000, 0);
+            for _ in 0..3 {
+                sim.step(&[]);
+            }
+            assert_eq!(beams(&sim), 1, "{profile:?} {effect:?}");
+        }
+    }
+}

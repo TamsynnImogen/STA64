@@ -362,6 +362,30 @@ pub(crate) fn extra_weapon_cap(def: &sta_content::UnitDef) -> usize {
     def.stats.max_extra_weapons.unwrap_or(0).clamp(0, 32) as usize
 }
 
+/// How far past the launcher's `range` the tech assimilation, shield disruptor and resource extraction
+/// beams hold, edge to edge (an engine constant, read from the executable, static).
+const BEAM_BREAK_FACTOR: f64 = 1.33;
+/// How far past the launcher's `range` the accelerated plasma beam holds, edge to edge (an engine
+/// constant, read from the executable, static).
+const PLASMA_BEAM_BREAK_FACTOR: f64 = 1.5;
+
+/// Whether a stock beam ends on distance this tick. The original checks every tick, in all Armada II
+/// engines alike: the gap between the two bounding spheres (centre distance in three dimensions less
+/// both bounding radii) against a multiple of the launcher's `range` as its class sets it, without
+/// upgrades. The psionic, clairvoyant and colony beams have no distance break (read from the
+/// executable, static).
+fn beam_out_of_reach(db: &ContentDb, w: &WeaponDef, beam: Beam, source: &Entity, target: &Entity) -> bool {
+    use crate::combat::ordnance_motion::{difference, length};
+    let factor = match beam {
+        Beam::TechAssimilation { .. } | Beam::ShieldDisruptor | Beam::ResourceExtraction { .. } => BEAM_BREAK_FACTOR,
+        Beam::PlasmaCannon { .. } => PLASMA_BEAM_BREAK_FACTOR,
+        Beam::PsionicDisruption | Beam::ClairvoyantLink | Beam::Colony { .. } | Beam::BioPulse { .. } => return false,
+    };
+    let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
+    let gap = length(difference(target.pos, source.pos)) - radius(source) - radius(target);
+    gap > w.range * Fixed::from_f64(factor)
+}
+
 impl Sim {
     pub(super) fn step_stock_beam(
         &mut self,
@@ -373,9 +397,11 @@ impl Sim {
         rule: (Beam, Fixed, Fixed),
     ) -> bool {
         let (beam, drain, reach) = rule;
-        if reach > Fixed::ZERO
-            && !a1::in_range(source.pos, target.pos, reach * Fixed::from_f64(1.33))
-        {
+        if let Beam::BioPulse { .. } = beam {
+            if reach > Fixed::ZERO && !a1::in_range(source.pos, target.pos, reach * Fixed::from_f64(1.33)) {
+                return false;
+            }
+        } else if beam_out_of_reach(db, w, beam, source, target) {
             return false;
         }
         let ticks = Fixed::from_int(TICK_HZ as i32);
@@ -641,7 +667,7 @@ impl Sim {
                     .iter()
                     .filter(|u| u.kind == EntityKind::Craft && u.id != caster.id)
                 {
-                    if target_ok(db, weapon, rule, caster, unit, dip, weapon.range) {
+                    if target_ok(db, weapon, rule, caster, unit, dip, Some(weapon.range)) {
                         let (dir, distance) = flat(caster.pos, unit.pos);
                         if distance == Fixed::ZERO
                             || dir.0 * direction.0 + dir.1 * direction.1 >= cos

@@ -51,8 +51,12 @@ impl Sim {
             return false;
         };
         let reach = match rule.effect {
-            A2Effect::TractorBeam(tow) if self.is_match_flag(channel.target) => tow * Fixed::from_int(5) / Fixed::from_int(2),
-            _ => w.range,
+            A2Effect::TractorBeam(tow) if self.is_match_flag(channel.target) => Some(tow * Fixed::from_int(5) / Fixed::from_int(2)),
+            // The stock beams other than the bio pulse end on their own per-class distance rule
+            // ([`Sim::step_stock_beam`]), not on the weapon range centre to centre.
+            A2Effect::Stock(sta_content::stock_special::StockSpecial::Beam { effect, .. })
+                if !matches!(effect, sta_content::stock_special::Beam::BioPulse { .. }) => None,
+            _ => Some(w.range),
         };
         if w.key != channel.weapon
             || channel.holding != matches!(rule.effect, A2Effect::HoldingBeam { .. })
