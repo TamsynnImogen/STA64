@@ -99,7 +99,7 @@ fn gates() -> (MissionRuntime, EntityId, EntityId) {
 #[test]
 fn special_energy_reads_raw_and_writes_a_fraction() {
     let (mut rt, _, ship) = gates();
-    let read: (f64, f64) = rt.eval(&format!("S = EntityFinder():find({{ odf = 'shuttle' }})[1]; return S.specialEnergy, S.specialEnergyValue")).unwrap();
+    let read: (f64, f64) = rt.eval("S = EntityFinder():find({ odf = 'shuttle' })[1]; return S.specialEnergy, S.specialEnergyValue").unwrap();
     assert_eq!(read, (80.0, 80.0 * 80.0), "the loader's value getter multiplies by the maximum");
     rt.eval::<()>("S.specialEnergy = 0.25").unwrap();
     assert_eq!(edits(&mut rt), [Edit::SetEnergy(ship, Fixed::from_int(20))]);

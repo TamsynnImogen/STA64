@@ -126,7 +126,7 @@ fn malformed_registration_is_atomic_and_preflight_catches_immediate_pattern_erro
     let mut rt = runtime(
         r#"
         R={}; COUNT=0; function cb() COUNT=COUNT+1 end
-        assert(not pcall(function() TextInput:hook('few',R,cb,nil) end))
+        assert(not pcall(function() TextInput:hook('few',R,cb) end))
         assert(not pcall(function() TextInput:hook(3,R,cb,nil,'.') end))
         assert(not pcall(function() TextInput:hook('table',false,cb,nil,'.') end))
         assert(not pcall(function() TextInput:hook('fn',R,false,nil,'.') end))
