@@ -18,6 +18,9 @@ sources:
   - crates/sta64/src/render/fx/override_visual.rs
   - crates/sta_sim/src/combat/weapons.rs
   - crates/sta_sim/src/combat/damage.rs
+  - crates/sta_sim/src/nebula/shields.rs
+  - crates/sta_sim/src/combat/targeting.rs
+  - crates/sta_sim/src/movement/approach.rs
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/orders/missile_detonator.rs
   - crates/sta64/src/render/turrets.rs
@@ -240,11 +243,19 @@ weapon's `range`, or the beam ends as soon as the target is farther away than
 
 In Armada II and Fleet Operations, leaving the last region with
 `disableShields` starts a one-second wait. The shield generator must then be
-working and fully repaired before the craft's `shieldDelay` runs. Zero returns
-the entry strength immediately after that check. If the key is missing, STA64
-keeps its interim four-second total for a healthy generator. Native keeps the
-fixed wait and Armada I recharges from zero. The delay rule comes from static
-evidence, with runtime timing checks still pending.
+working and fully repaired before the craft's `shieldDelay` runs. A
+`shieldDelay` of zero skips all of it: the entry strength is back on the first
+tick outside. If the key is missing, STA64 keeps its interim four-second total
+for a healthy generator. Native keeps the fixed wait and Armada I recharges
+from zero. The timings are measured on stock Armada II.
+
+## Firing reach
+
+In Armada II and Fleet Operations a weapon reaches a unit whose centre lies
+within its `range` plus the shooter's and the target's bounding radii, measured
+in 3D. The same reach decides whether an ordered special takes its target, and
+where an attack approach stops. A large target can be hit from farther away than
+a small one. Armada I and Native measure centre to centre, with the range alone.
 
 ## Weapon delays, hit chance and impact explosions
 

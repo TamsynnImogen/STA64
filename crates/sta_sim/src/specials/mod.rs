@@ -942,6 +942,37 @@ impl crate::Sim {
     }
 }
 
+impl crate::Sim {
+    /// `attack_decloaks` (#1739; measured on stock Armada II, read from the executables and hooks,
+    /// static): each tick, a fully cloaked craft holding an attack order starts to disengage. An
+    /// order given to a cloaked craft decloaks it at once, and a craft that took one while
+    /// engaging disengages on the tick after its engage completes. Exempt, as the engine's attack
+    /// state is: a craft inside an allied cloak aura (`enhanced`, ascending), one with a
+    /// `cloakEnable` weapon, the Fleet Operations cloak whose weapons stay on (`disableWeapons`
+    /// 0), and Roots' fire-from-cloak class.
+    pub(crate) fn decloak_attackers(&mut self, db: &ContentDb, enhanced: &[EntityId]) {
+        if !db.features().attack_decloaks || self.specials.cloak.is_empty() {
+            return;
+        }
+        let ids: Vec<EntityId> = self.specials.cloak.iter()
+            .filter(|(id, state)| **state == CloakState::Cloaked && self.weapons.attack_of(*id).is_some()
+                && enhanced.binary_search(id).is_err())
+            .map(|(id, _)| id)
+            .filter(|&id| {
+                let Some(unit) = self.units.get(id) else { return false };
+                let Some(def) = db.unit(unit.def) else { return false };
+                let cloak_fire = def.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key))
+                    .any(crate::combat::hit_roll::fires_from_cloak);
+                let open_fleet_cloak = self.specials.effective_cloak(db, unit).is_some_and(|c| c.fleet && !c.disable_weapons);
+                !cloak_fire && !open_fleet_cloak && !fires_from_full_cloak(db, def)
+            })
+            .collect();
+        if !ids.is_empty() {
+            self.specials.order_cloak(db, &self.units, PlayerId::SCRIPT, &ids, false);
+        }
+    }
+}
+
 /// The `avoidanceClass` whose units Roots lets fire from a full cloak. Rule (read from the Roots
 /// executable, static): its fully-cloaked test reads false for a unit of this class in regular
 /// and artillery fire and in the attack order.

@@ -1,7 +1,10 @@
 //! Shields after leaving a shield-disabling nebula (SIM-75, slice 2).
 //!
 //! Armada II family (static, #1775): one second disabled, then a fully
-//! repaired generator, then the craft's shieldDelay. The four-second fallback
+//! repaired generator, then the craft's shieldDelay. A `shieldDelay` of zero
+//! skips the second off: the shields are back on the first tick outside
+//! (measured on stock Armada II 1.1, with zero, short, default and long delays;
+//! a positive delay waits about one second longer than itself). The four-second fallback
 //! for missing data and Native is the earlier stock single-run estimate.
 //! Return to the entry value followed by recharge is measured on stock
 //! Armada II 1.1 (five partial-shield samples over two classes).
@@ -149,9 +152,11 @@ impl Sim {
             };
             let db = self.content.as_deref().filter(|db| db.profile().is_armada2());
             let off = TICK_HZ as Tick;
+            // A `shieldDelay` of zero returns the shields on the first tick outside, without the
+            // second off (measured on stock Armada II 1.1, #1775).
             let delay = db.and_then(|db| db.unit(unit.def))
                 .and_then(|def| def.transport.shield_delay)
-                .map_or(RETURN_DELAY, |seconds| off.saturating_add(crate::combat::boarding::ticks(seconds)));
+                .map_or(RETURN_DELAY, |seconds| if seconds <= Fixed::ZERO { 0 } else { off.saturating_add(crate::combat::boarding::ticks(seconds)) });
             let (on, damage) = self.subsystem_state(id, Subsystem::Shields).unwrap_or_default();
             let Some(row) = self.nebula_shields.rows.get_mut(&id) else { continue };
             let left = *row.left.get_or_insert(tick);

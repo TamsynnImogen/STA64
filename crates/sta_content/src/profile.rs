@@ -255,6 +255,12 @@ impl Profile {
                     // The hook patches the smooth controller's braking to a stop (read from
                     // the hook, static).
                     brake_accel: true,
+                    // #1772 batch 4 rules measured on stock Armada II; both FO 4 engines keep the
+                    // routines (read from the executables and the hook, static). The hook's
+                    // Fleet Operations cloak with its weapons on keeps its cloak on attack.
+                    fire_reach_radii: true,
+                    special_order_approach: true,
+                    attack_decloaks: true,
                     // The hit roll: the hook keeps the stock routine and the Roots executable
                     // rewrites it around `hitChanceMod` (read from the executable, static);
                     // `sta_sim::combat::hit_roll` has both. The dying phase: Roots' executable
@@ -336,6 +342,11 @@ impl Profile {
                 // The hook patches the smooth controller's braking to a stop (read from the
                 // hook, static).
                 brake_accel: true,
+                // #1772 batch 4 rules measured on stock Armada II; the 3.x engine keeps the
+                // routines (read from the executable and the hook, static).
+                fire_reach_radii: true,
+                special_order_approach: true,
+                attack_decloaks: true,
                 ..off
             },
             // Stock A2: toggled point defence, turrets and original shot timing.
@@ -365,6 +376,11 @@ impl Profile {
                 weapon_target_masks: true,
                 weapon_cloak_fire: true,
                 crew_weapon_delay: true,
+                // Measured on the stock Armada II bench (#1772 batch 4): weapon reach with both
+                // radii, a special ordered out of reach closes in, an attack order decloaks.
+                fire_reach_radii: true,
+                special_order_approach: true,
+                attack_decloaks: true,
                 ..off
             },
             // A1: its own class labels, health model, officers and destruction sequence.
@@ -753,7 +769,7 @@ fn read_ini_named(root: &Path, name: &str) -> Option<Ini> {
 }
 
 /// Switch names, in `Features` declaration order.
-pub const FEATURE_NAMES: [&str; 50] = [
+pub const FEATURE_NAMES: [&str; 53] = [
     "weapon_damage_controls",
     "point_defense_cycles",
     "fire_arcs",
@@ -804,6 +820,9 @@ pub const FEATURE_NAMES: [&str; 50] = [
     "ordnance_flight",
     "warp_routing",
     "brake_accel",
+    "fire_reach_radii",
+    "special_order_approach",
+    "attack_decloaks",
 ];
 
 impl Features {
@@ -859,6 +878,9 @@ impl Features {
             "ordnance_flight" => &mut self.ordnance_flight,
             "warp_routing" => &mut self.warp_routing,
             "brake_accel" => &mut self.brake_accel,
+            "fire_reach_radii" => &mut self.fire_reach_radii,
+            "special_order_approach" => &mut self.special_order_approach,
+            "attack_decloaks" => &mut self.attack_decloaks,
             _ => return None,
         })
     }
@@ -1200,7 +1222,10 @@ mod tests {
                 "warp_shape",
                 "ordnance_flight",
                 "warp_routing",
-                "brake_accel"
+                "brake_accel",
+                "fire_reach_radii",
+                "special_order_approach",
+                "attack_decloaks"
             ]
         );
         let roots = Profile::Fo4.features();
@@ -1244,7 +1269,10 @@ mod tests {
                 "warp_shape",
                 "ordnance_flight",
                 "warp_routing",
-                "brake_accel"
+                "brake_accel",
+                "fire_reach_radii",
+                "special_order_approach",
+                "attack_decloaks"
             ]
         );
         let f = Profile::Fo3.features();
@@ -1280,7 +1308,10 @@ mod tests {
             "engines_off_drift",
             "warp_shape",
             "ordnance_flight",
-            "warp_routing"
+            "warp_routing",
+            "fire_reach_radii",
+            "special_order_approach",
+            "attack_decloaks"
         ]);
     }
 

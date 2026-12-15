@@ -917,14 +917,18 @@ fn a2_targeted_sensor_jammer_checks_orders_and_expires() {
         cast(0, caster, 1, Target::Entity(distant)),
         cast(1, caster, 1, Target::Entity(target)),
     ]);
+    // The foreign player's order is refused; out of reach, the owner's is kept under
+    // `special_order_approach` (the craft closes in) and refused without it.
+    let kept = db.features().special_order_approach;
     assert_eq!(
         invalid
             .events
             .iter()
             .filter(|e| matches!(e, SimEvent::Rejected { .. }))
             .count(),
-        2
+        if kept { 1 } else { 2 }
     );
+    assert_eq!(sim.scripted.a1_special_pending(caster), kept);
     assert_eq!(
         invalid.view.unit(caster).unwrap().energy.unwrap()[0],
         fixed(200)
@@ -1831,4 +1835,44 @@ fn black_holes_open_on_their_target_only_when_centred_and_flux_waves_at_the_shoo
     assert_eq!(opened_at("flux_caster", "target"), "shooter");
     assert_eq!(opened_at("centring_caster", "target"), "target");
     assert_eq!(opened_at("centring_caster", "world"), "shooter");
+}
+
+/// #1769 `special_order_approach` (measured on stock Armada II through the order path): a special
+/// ordered at a unit beyond its reach is kept; it replaces the craft's move, the craft closes in
+/// and fires once in reach. Without the switch the order is refused and the move goes on.
+#[test]
+fn a_special_ordered_out_of_reach_is_kept_and_the_craft_closes_in_to_fire() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["jammer"])).unit(ship("target", &[]))
+            .weapon(special("jammer", A2Effect::SensorJammer, A2Target::Entity, false))
+            .build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 700);
+        let away = Order::Move { units: vec![caster], to: pos(-3000), queue: false, mode: None };
+        sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(away) }]);
+        let out = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        let kept = profile.features().special_order_approach;
+        let rejected = out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. }));
+        assert_eq!(rejected, !kept, "{profile:?}");
+        assert_eq!(sim.scripted.a1_special_pending(caster), kept, "{profile:?}");
+        let full = fixed(200);
+        let mut fired = false;
+        for _ in 0..600 {
+            sim.step(&[]);
+            if sim.specials.energy_of(caster).unwrap_or(full) < full {
+                fired = true;
+                break;
+            }
+        }
+        assert_eq!(fired, kept, "{profile:?}");
+        let x = sim.unit(caster).unwrap().pos.x;
+        if kept {
+            assert!(!sim.scripted.a1_special_pending(caster), "{profile:?}: the order is done");
+            assert!(x >= fixed(500) - fixed(1), "{profile:?}: closed in to fire, at {x:?}");
+        } else {
+            assert!(x < Fixed::ZERO, "{profile:?}: the move went on, at {x:?}");
+        }
+    }
 }

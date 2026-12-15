@@ -690,6 +690,10 @@ impl Sim {
                 let cease_fire = self.fleet_cease_fire();
                 let mut seen = std::collections::BTreeSet::new();
                 for &id in units.iter().filter(|&&id| seen.insert(id)) {
+                    // `special_order_approach`: a new special order replaces one still closing in.
+                    if db.features().special_order_approach && self.units.get(id).is_some_and(|u| u.owner == c.player) {
+                        self.scripted.drop_special_attack(id);
+                    }
                     if cease_fire && !self.units.get(id).and_then(|unit| db.unit(unit.def))
                         .and_then(|def| specials::specials_of(&db, def).nth(usize::from(*slot)))
                         .is_some_and(|(_, weapon)| weapon.fleet_policy.override_cease_fire)
@@ -699,12 +703,18 @@ impl Sim {
                     match self.order_a2_special(&db, c.player, id, *slot, *target)
                         .or_else(|| self.order_a1_special(&db, c.player, id, *slot, *target))
                     {
-                        Some(took) => {
-                            accepted |= took;
-                            if took {
-                                self.after_commanded_special(&db, c, id, *slot, *target);
-                            }
+                        Some(true) => {
+                            accepted = true;
+                            self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target);
                         }
+                        // `special_order_approach`: out of reach, the order is kept and the craft
+                        // closes in; it replaces the craft's orders, warp included.
+                        Some(false) if self.a2_special_wants_approach(&db, c.player, id, *slot, *target) => {
+                            self.apply_command(&command::Command { player: c.player, seq: c.seq, kind: CommandKind::Order(Order::Stop { units: vec![id] }) });
+                            self.hold_a2_special(&db, id, *slot, *target);
+                            accepted = true;
+                        }
+                        Some(false) => {}
                         None if self.cloak_researched(&db, c.player, id, Some(*slot)) => legacy.push(id),
                         None => {}
                     }
@@ -716,7 +726,7 @@ impl Sim {
                 for &id in &legacy {
                     let took = self.weapons.order_special(self.clock, &db, &self.units, &mut self.specials, &mut self.rng, &mut self.events, c.player, &[id], *slot);
                     if took {
-                        self.after_commanded_special(&db, c, id, *slot, *target);
+                        self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target);
                     }
                     toggled |= took;
                 }
@@ -851,6 +861,7 @@ impl Sim {
             self.activate_team_change_weapons(&db);
             let cloak_from = self.events.len();
             let cloak_enhanced = self.specials.cloak_enhanced(&db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
+            self.decloak_attackers(&db, &cloak_enhanced);
             self.specials.step(&mut self.units, &db, &self.subsystems, &mut self.events, &cloak_enhanced);
             self.forget_hits_of_cloakers(cloak_from);
             self.raise_alert_of_cloakers(cloak_from);

@@ -10,6 +10,11 @@ use crate::world::{Entities, EntityKind, Fnv, Table};
 
 /// Armada I temporarily takes over the craft's process while a scripted
 /// special is pending. A completed cast gives control back to its last task.
+///
+/// Under `special_order_approach` (the Armada II family, #1769) the same process holds a
+/// player's special ordered out of reach: the order replaced the craft's orders, so a completed
+/// cast returns to nothing and takes the order flow's follow-up instead
+/// ([`Sim::after_commanded_special`]); a target that can no longer be taken ends it.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(crate) struct SpecialAttack {
     slot: u8,
@@ -60,6 +65,10 @@ impl Scripted {
         self.special_attacks.get(id).is_some()
     }
 
+    pub(crate) fn drop_special_attack(&mut self, id: EntityId) {
+        self.special_attacks.remove(id);
+    }
+
     pub(crate) fn a1_special_detouring(&self, id: EntityId) -> bool {
         self.special_attacks.get(id).is_some_and(|process| process.detour.is_some())
     }
@@ -72,7 +81,7 @@ impl Scripted {
         &mut self, rows: Vec<(EntityId, SpecialAttack)>, units: &Entities, db: Option<&ContentDb>,
     ) -> Option<()> {
         if rows.is_empty() { return Some(()) }
-        let db = db.filter(|db| db.profile() == Profile::Sta1Classic)?;
+        let db = db.filter(|db| db.profile() == Profile::Sta1Classic || db.features().special_order_approach)?;
         if rows.iter().any(|(id, process)| {
             matches!(process.target, Target::Entity(EntityId::NONE))
                 || db.weapon(process.weapon).is_none()
@@ -109,6 +118,15 @@ impl Sim {
         true
     }
 
+    /// Keep a player's special ordered out of reach (see [`SpecialAttack`]); the craft closes in
+    /// from the next step on.
+    pub(crate) fn hold_a2_special(&mut self, db: &ContentDb, id: EntityId, slot: u8, target: Target) {
+        if let Some(weapon) = self.a1_script_special(db, id, slot) {
+            let key = weapon.key;
+            self.scripted.special_attacks.insert(id, SpecialAttack { slot, weapon: key, target, detour: None });
+        }
+    }
+
     fn a1_script_special<'a>(&self, db: &'a ContentDb, id: EntityId, slot: u8) -> Option<&'a WeaponDef> {
         let def = db.unit(self.units.get(id)?.def)?;
         let (_, _, weapon) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id))
@@ -135,9 +153,20 @@ impl Sim {
                 return;
             }
         };
-        if self.order_a2_special(db, PlayerId::SCRIPT, id, slot, target)
-            .or_else(|| self.order_a1_special(db, PlayerId::SCRIPT, id, slot, target)) == Some(true)
+        // Armada I's process belongs to the mission script; the Armada II family's is its owner's order.
+        let commanded = db.profile() != Profile::Sta1Classic;
+        let player = if commanded { self.units.get(id).map_or(PlayerId::SCRIPT, |u| u.owner) } else { PlayerId::SCRIPT };
+        if self.order_a2_special(db, player, id, slot, target)
+            .or_else(|| self.order_a1_special(db, player, id, slot, target)) == Some(true)
         {
+            self.finish_a1_special_attack(id);
+            if commanded {
+                self.after_commanded_special(db, (player, 0), id, slot, target);
+            }
+            return;
+        }
+        // In reach and still refused, or no longer a cast it may close in for: the order ends.
+        if commanded && !self.a2_special_wants_approach(db, player, id, slot, target) {
             self.finish_a1_special_attack(id);
             return;
         }

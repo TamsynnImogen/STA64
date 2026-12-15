@@ -5,6 +5,7 @@ status: works
 sources:
   - crates/sta_sim/src/kinematics/attitude.rs
   - crates/sta_sim/src/orders/flow.rs
+  - crates/sta_sim/src/orders/a1_special_attack.rs
   - crates/sta_content/src/stock_special.rs
   - crates/sta64/src/ui/hud/stock/drift.rs
   - crates/sta_sim/src/kinematics/borg.rs
@@ -77,7 +78,11 @@ In the Armada II family and every Fleet Operations build, ordering a special
 weapon changes what the craft is doing, by keys of the weapon:
 
 - `warpEnable` (absent: off). A special on a weapon without it ends the
-  craft's warp, and with it the movement and attack orders that carried it.
+  craft's warp. The special order replaces the craft's movement and attack
+  orders.
+- A special ordered at a unit or a point out of reach is kept: the craft closes
+  in and fires once in reach, then takes the follow-up below. A new order
+  cancels it.
 - `switchToAttack` (absent: on). Once the special has fired, an enemy target
   whose ordnance does not set `forceInvalidateTarget` becomes an attack order
   on it; any other special becomes an attack order without a target. With the
@@ -155,7 +160,12 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   ship's weapons from the engage to the end of the disengage. For now this
   holds `cloakEnable` specials too, except in `sta1classic`; the original
   games let those fire from a full cloak.
-- Firing never decloaks a ship.
+- Firing never decloaks a ship. An attack order does, in `sta2classic`, `fo3`,
+  `fleetops4` and `fo4`: given to a fully cloaked ship it starts the disengage at
+  once, and a ship that took one while engaging disengages as soon as the
+  engage completes. A ship inside an allied cloak aura or with a `cloakEnable`
+  weapon stays cloaked. `sta1classic` and `native` leave the cloak alone (Armada
+  I decloaks only near its target; not implemented yet).
 - The state change says itself once, when the engage is accepted and when a
   disengage starts: the ship's `eventCloakEngage` / `eventCloakDisengage` voice
   (the local player's ships) and the device's `fireSound` (engage) or `offSound`
@@ -187,8 +197,8 @@ In the Fleet Operations profiles (`fo3`, `fleetops4`, `fo4`) the
   out; requests in that time are dropped, not kept. Where crew slows reloads
   (`crewAffectsWeaponDelay`), a weakened crew stretches this wait the same way.
 - `energyDrainRate` defaults to no drain.
-- `disableWeapons = 0` lets every weapon fire from a full cloak, and firing does
-  not decloak the ship.
+- `disableWeapons = 0` lets every weapon fire from a full cloak, and neither
+  firing nor an attack order decloaks the ship.
 - `initialCloak = 1` engages the cloak (cost and `effectTimer` as for any
   request) once its research is done; it waits for energy like any request.
 - The `cloakingdevicecontrol` class switches the ship's cloak between the

@@ -1,0 +1,8 @@
+# PR #0: Bench batch 4 combat rules: firing reach, special order approach, attack decloak, nebula shields
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| Weapon reach (`range`, `fire_reach_radii`) | Sta2Classic, Fo3, FleetOps4, Fo4 | A regular weapon, an ordered special and the attack approach measured the flat centre distance against the range | The 3D centre distance against range plus both bounding radii; the approach stops once in that reach | Measured (stock Armada II bench, parked shooters at stepped distances); the test read from each executable, static |
+| Special ordered out of reach (`special_order_approach`) | Sta2Classic, Fo3, FleetOps4, Fo4 | Refused (a warp under way went on) | Kept: the craft drops its orders and warp, closes in, fires once in reach, then takes the `switchToAttack` / `needTarget` follow-up; a new order cancels it | Measured (stock Armada II, order path); read from each executable, static |
+| Attack order on a cloaked craft (`attack_decloaks`) | Sta2Classic, Fo3, FleetOps4, Fo4 | The craft stayed cloaked | A fully cloaked craft holding an attack order disengages (at once, or on the tick after its engage completes); exempt: inside an allied cloak aura, a `cloakEnable` weapon, the Fleet Operations cloak with `disableWeapons = 0`, Roots' fire-from-cloak class | Measured (stock Armada II); read from each executable and hook, static |
+| Nebula shield return with `shieldDelay = 0` | Sta2Classic, Fo3, FleetOps4, Fo4 | One second off before the shields came back | Back on the first tick outside | Measured (stock Armada II, four delays); read from each executable, static |
