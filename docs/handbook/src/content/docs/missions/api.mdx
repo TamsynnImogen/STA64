@@ -127,8 +127,9 @@ host) answer as the original engine does, read from its executable:
   nearest-object searches leave derelicts out. `CountStations(-1)` counts
   nothing; -1 is not "any team" there.
 - `GetFirstCraft` / `GetNextCraft` list dying craft too.
-- `ExplodeNow` and `GetNearestEnemy` take craft and stations only, not
-  planets or other map objects.
+- `ExplodeNow` and `GetNearestEnemy` take craft only: ships, stations,
+  planets of class `planet` and mine arrays, not background planets or
+  other map objects.
 - Setters on a handle that names nothing live do nothing and raise no error,
   `SetImpulseSpeed` accepts any number (a negative speed holds the craft as 0
   does), `SetCommandWhatWhoWhereVO` with an unknown ODF does nothing, and

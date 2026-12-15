@@ -663,8 +663,10 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // Measured: a craft already dying is gone within a frame (its dying phase
     // ends), and a handle naming nothing does nothing. The engine tests the
     // craft type bit only, with no dying test (read from the executable,
-    // static): any other object (a planet, a mine, an asteroid field) is left
-    // alone. A `BuildObject` token that never reached an entity id still raises.
+    // static): ships, stations, `planet`-class planets and mine arrays are
+    // crafts; any other object (a background planet, an asteroid field, a
+    // wormhole) is left alone. A `BuildObject` token that never reached an
+    // entity id still raises.
     let c = ctx.clone();
     table.set(
         "ExplodeNow",
@@ -675,7 +677,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             }
             let craft = {
                 let c = c.borrow();
-                c.unit(id).is_some_and(|u| c.def(u).is_none_or(|d| matches!(sta_sim::world::EntityKind::of_def(d), sta_sim::world::EntityKind::Craft | sta_sim::world::EntityKind::Station)))
+                c.unit(id).is_some_and(|u| super::queries::engine_craft(&c, u))
             };
             if !craft {
                 return Ok(());

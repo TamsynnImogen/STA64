@@ -607,7 +607,8 @@ constants. Orders are sent as the unit's owner; edits are SCRIPT edits.
   returns 0 and `GetLocation(path, i)` returns the default vector (also for a
   point out of range and a path of no points; `ABSENT_PATH_LOCATION`, the zero
   vector, read from the executable, static). None of these is counted.
-- `GetNearestEnemy(unit, r)`: nearest enemy craft or station by XZ distance
+- `GetNearestEnemy(unit, r)`: nearest enemy craft (`queries::engine_craft`: the Craft class tree,
+  stations, `planet`-class planets and mine arrays included) by XZ distance
   inside the square of half side `r` that can see the unit; 0 if none. `GetAttackLocation(a, b)`:
   the point of `a`'s bounding sphere (`UnitDef::radius`) toward `b`, or one
   radius along +x without `b`; raises when the radius is not in the content.
@@ -681,7 +682,7 @@ from the stock scripts' constants; not measured otherwise.
   pair, `derelict::latched`). The mask is `near_mask.rs`.
 - `A2.GetFirstCraft`, `A2.GetLocation(path, index)` (0-based, `A2.paths`).
 - `DestroyCritical` queues a lethal `Damage`, `ExplodeNow` a `Kill` (also for a dying craft, which the original
-  removes at once; a gone handle does nothing; measured; a planet or other non-craft does nothing, read from
+  removes at once; a gone handle does nothing; measured; a non-craft (outside the Craft class tree, `queries::engine_craft`) does nothing, read from
   the executable, static),
   `SetCanBeDecommissioned` the typed edit the sim stores as a switch bit (LUA-32); `DisableShieldGenerator`, `SetShieldPercent`,
   `SetMaxShields` and `Damage<System>` are applied by the sim (SIM-55).

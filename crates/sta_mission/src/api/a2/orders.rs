@@ -46,7 +46,6 @@ use mlua::{Function, Lua, MultiValue, Table, Value};
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 use sta_sim::command::{AlertState, CommandKind, Edit, Order, TradeAction, TradeResource};
 use sta_sim::view::{Relation, UnitView};
-use sta_sim::world::EntityKind;
 
 use super::dll_objects;
 use crate::api::entity_ref::EntityRef;
@@ -450,9 +449,10 @@ fn nearest_enemy(env: &Env, a: &[P]) -> mlua::Result<Value> {
         if u.id == me.id || c.alive(u.id).is_none() {
             continue;
         }
-        // Craft candidates only, stations included (the engine's craft type bit; read from the
-        // executable, static): a planet, mine or other fixture is never the nearest enemy.
-        if c.def(u).is_some_and(|d| !matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station)) {
+        // Craft candidates only (the engine's craft type bit; read from the executable, static):
+        // ships, stations, `planet`-class planets and mine arrays; a background planet,
+        // asteroid field or other fixture is never the nearest enemy.
+        if !super::queries::engine_craft(&c, u) {
             continue;
         }
         let p = pos_f64(u.pos);

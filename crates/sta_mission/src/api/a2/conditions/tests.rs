@@ -30,6 +30,8 @@ fn scene() -> Scene {
         unit.is_starbase |= unit.odf == "fx_station";
         builder = builder.unit(unit);
     }
+    // A map fixture outside the engine's Craft class tree.
+    builder = builder.unit(sta_content::UnitDef::new("fx_backdrop", "background_obj"));
     for weapon in fake_db.weapons() {
         builder = builder.weapon(weapon.clone());
     }
@@ -482,17 +484,28 @@ fn the_craft_walk_does_not_skip_a_dying_craft() {
     assert_eq!(eval::<i64>(&rt, "return A2.GetNextCraft()"), i64::from(ids[1].0));
 }
 
+/// `ExplodeNow` and `GetNearestEnemy` test the engine's craft type bit (read from the executable,
+/// static): every class of the Craft tree has it, stations and the `planet` class included; a
+/// background object does not.
 #[test]
 fn explode_now_and_nearest_enemy_take_craft_only() {
+    let mut s = scene();
+    let backdrop = s.db.key("fx_backdrop").expect("test backdrop");
+    with_unit(&mut s, 1, |u| u.def = backdrop);
+    let mut rt = runtime(&s);
+    rt.eval::<()>("A2.ExplodeNow(b)").unwrap();
+    assert!(rt.take_commands().is_empty(), "a background object is not exploded");
+    assert_ne!(eval::<i64>(&rt, "return A2.GetNearestEnemy(a, 10000)"), i64::from(s.ids[1].0), "a background object is no enemy craft");
+    rt.eval::<()>("A2.ExplodeNow(s)").unwrap();
+    assert_eq!(rt.take_commands().len(), 1, "a station is a craft");
+
     let mut s = scene();
     let moon = s.db.key("fx_moon").expect("fake moon");
     with_unit(&mut s, 1, |u| u.def = moon);
     let mut rt = runtime(&s);
+    assert_eq!(eval::<i64>(&rt, "return A2.GetNearestEnemy(a, 10000)"), i64::from(s.ids[1].0), "a planet-class object is a craft");
     rt.eval::<()>("A2.ExplodeNow(b)").unwrap();
-    assert!(rt.take_commands().is_empty(), "a planet is not exploded");
-    assert_ne!(eval::<i64>(&rt, "return A2.GetNearestEnemy(a, 10000)"), i64::from(s.ids[1].0), "a planet is no enemy craft");
-    rt.eval::<()>("A2.ExplodeNow(s)").unwrap();
-    assert_eq!(rt.take_commands().len(), 1, "a station is a craft");
+    assert_eq!(rt.take_commands().len(), 1, "a planet-class object is a craft");
 }
 
 #[test]

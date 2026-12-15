@@ -8,7 +8,7 @@ use crate::api::{ABSENT_AMOUNT, ABSENT_DISTANCE, Ctx, Shared, ground_dist, pos_f
 
 mod station;
 
-pub(super) use station::craft_family;
+pub(super) use station::{craft_family, engine_craft};
 
 fn odf_stem(name: &str) -> &str {
     match name.get(name.len().saturating_sub(4)..) {
