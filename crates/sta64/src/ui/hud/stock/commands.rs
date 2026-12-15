@@ -17,10 +17,10 @@ pub struct NativeCommands {
     pub groups: Vec<String>,
     /// The ODF stems the install's own command list (`allcommands`) names; `None` when it has no such list.
     pub listed: Option<BTreeSet<String>>,
-    /// The `colorActive` of the install's shared button ODF: the on tint of a button that has no command ODF of its
-    /// own (a special weapon's). Read from data (the key); which file it is and that the engine tints a lit special
-    /// with it is read from the executable, static, and measured (a lit special is blue).
-    pub button_active: Option<Color>,
+    /// The state colours of the install's shared button ODF. Every game reads them once, globally, and every standard
+    /// button (command, build item, special weapon) takes them; no game reads a colour from a command ODF (read
+    /// from the executables, static; a lit special is blue, measured).
+    pub button_colors: ButtonOdfColors,
     /// The normal, hover and pressed tints of the panel group's buttons in the Armada II look: the shared button
     /// ODF's `colorNormal`, `colorMouseOver` and `colorPressed`, each multiplying the art in its state. Read from
     /// data (the keys); normal and hover are measured (bench, stock Armada II). The pressed colour is applied the
@@ -30,6 +30,29 @@ pub struct NativeCommands {
     /// The install's command hotkey table (`commandHotkeys` of the command list), in file order; `None` when no
     /// command list was loaded or the profile reads no such table (Armada I), so the HUD's own key list applies.
     pub hotkeys: Option<Vec<CommandHotkey>>,
+}
+
+/// The state colours of the shared button ODF (`colorNormal`, `colorMouseOver`, `colorPressed`, `colorDisabled`,
+/// `colorActive`); `None` where the file does not set a key (the button keeps STA64's tint for that state).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ButtonOdfColors {
+    pub normal: Option<Color>,
+    pub hovered: Option<Color>,
+    pub pressed: Option<Color>,
+    pub disabled: Option<Color>,
+    pub active: Option<Color>,
+}
+
+impl ButtonOdfColors {
+    fn read(odf: &Odf) -> Self {
+        Self {
+            normal: colour(odf, "colorNormal"),
+            hovered: colour(odf, "colorMouseOver"),
+            pressed: colour(odf, "colorPressed"),
+            disabled: colour(odf, "colorDisabled"),
+            active: colour(odf, "colorActive"),
+        }
+    }
 }
 
 /// One pair of the command hotkey table: an input action label and the command ODF a press of its key gives.
@@ -69,11 +92,6 @@ pub struct NativeCommand {
     pub is_toggle: bool,
     pub tooltip: Option<String>,
     pub verbose: Option<String>,
-    pub normal: Option<Color>,
-    pub hovered: Option<Color>,
-    pub pressed: Option<Color>,
-    pub disabled: Option<Color>,
-    pub active: Option<Color>,
 }
 
 impl NativeCommand {
@@ -217,10 +235,12 @@ impl NativeCommands {
         } else {
             warn!("stock HUD: allcommands.odf is missing; using available command ODFs");
         }
-        // The shared HUD offers these actions even when allcommands omits them.
-        // Recrew metadata is available even when omitted from allcommands;
-        // the live capability gate still controls whether the action appears.
-        names.extend(["move", "attack", "stop", "rally", "harvest", "cancelbuild", "colonize", "transport", "recrew"].map(str::to_owned));
+        // The Armada II family loads only the command ODFs its list names (read from the executable, static): an
+        // unlisted command has no button. Without a list (an install or profile that has none) STA64 loads the
+        // shared HUD's own commands by their stock file names.
+        if listed.is_none() {
+            names.extend(["move", "attack", "stop", "rally", "harvest", "cancelbuild", "colonize", "transport", "recrew"].map(str::to_owned));
+        }
         let mut commands = BTreeMap::new();
         let mut groups = BTreeSet::new();
         for name in names {
@@ -261,11 +281,6 @@ impl NativeCommands {
                     // A command definition's verbose text is `verbose`; it never reads `verboseTooltip`
                     // (read from the executable, static).
                     verbose: odf.get_str("verbose").map(str::to_owned),
-                    normal: colour(&odf, "colorNormal"),
-                    hovered: colour(&odf, "colorMouseOver"),
-                    pressed: colour(&odf, "colorPressed"),
-                    disabled: colour(&odf, "colorDisabled"),
-                    active: colour(&odf, "colorActive"),
                 },
             );
         }
@@ -276,15 +291,9 @@ impl NativeCommands {
             groups: groups.into_iter().collect(),
             listed,
             hotkeys,
-            button_active: resolve(BUTTON_ODF).and_then(|odf| colour(&odf, "colorActive")),
+            button_colors: resolve(BUTTON_ODF).map(|odf| ButtonOdfColors::read(&odf)).unwrap_or_default(),
             button_tint: resolve(BUTTON_ODF).and_then(|odf| button_tint(&odf)),
         }
-    }
-
-    /// Whether the install's own command list gives `stem` a place on the bar. An install with no list
-    /// (or a profile that has no command ODFs) leaves every shared command to the HUD model.
-    pub fn offers(&self, stem: &str) -> bool {
-        self.listed.as_ref().is_none_or(|listed| listed.contains(&odf_stem(stem)))
     }
 
     /// Find by file stem or authored commandName, case insensitively.
@@ -361,8 +370,6 @@ mod tests {
         assert!(attack.source_any);
         assert_eq!(attack.dest, ["has_hitpoints", "ship"]);
         assert!(loaded.get("MOVE").unwrap().dest.is_empty());
-        assert_eq!(attack.normal, Some(Color::srgba(0.1, 0.2, 0.3, 1.0)));
-        assert_eq!(attack.hovered, Some(Color::srgba(0.2, 0.4, 0.6, 0.8)));
         assert_eq!(attack.sprite_names(), ["b_attack_new", "attack_new"]);
         assert_eq!(loaded.get("MOVE").unwrap().sprite_names(), ["b_move", "move"]);
         assert_eq!(loaded.get("buydil").unwrap().param, Some(2));
@@ -388,25 +395,35 @@ mod tests {
         assert_eq!(loaded.commands.len(), 2);
         let stop = loaded.get("STOP").unwrap();
         assert_eq!(stop.preferred, None);
-        assert_eq!(stop.normal, None);
         assert_eq!(stop.menu, None);
         assert_eq!(loaded.get("rally").unwrap().preferred, Some([0, 3]));
-        assert_eq!(
-            loaded.get("rally").unwrap().active,
-            Some(Color::srgba(0.0, 1.0, 0.0, 1.0))
-        );
         assert!(loaded.groups.is_empty());
     }
 
     #[test]
-    fn the_shared_button_odf_gives_the_on_tint_of_buttons_without_a_command() {
+    fn the_shared_button_odf_gives_every_button_its_state_colours() {
         let install = Install::new("shared_button");
-        install.file("Data/odf/other/button.odf", "colorNormal = 1 1 1\ncolorActive = 0.5 0.5 1.0\n");
+        install.file("Data/odf/other/button.odf", "colorNormal = 1 1 1\ncolorActive = 0.5 0.5 1.0\ncolorDisabled = 0.5 0 0\n");
         let loaded = NativeCommands::load(&install.mount(None));
-        assert_eq!(loaded.button_active, Some(Color::srgba(0.5, 0.5, 1.0, 1.0)));
+        assert_eq!(loaded.button_colors.active, Some(Color::srgba(0.5, 0.5, 1.0, 1.0)));
+        assert_eq!(loaded.button_colors.disabled, Some(Color::srgba(0.5, 0.0, 0.0, 1.0)));
+        assert_eq!(loaded.button_colors.hovered, None);
         let bare = Install::new("no_shared_button");
         bare.file("Data/odf/commands/stop.odf", "commandName = \"STOP\"\n");
-        assert_eq!(NativeCommands::load(&bare.mount(None)).button_active, None);
+        assert_eq!(NativeCommands::load(&bare.mount(None)).button_colors, ButtonOdfColors::default());
+    }
+
+    /// No game reads a state colour from a command ODF: a command's own `colorMouseOver` changes nothing, the shared
+    /// file's colours stay (read from the executables, static).
+    #[test]
+    fn a_command_odfs_own_colours_are_not_read() {
+        let install = Install::new("command_colours");
+        install.file("Data/odf/other/button.odf", "colorMouseOver = 0.25 0.5 1\n")
+            .file("Data/odf/commands/allcommands.odf", "commandNames = \"stop\"\n")
+            .file("Data/odf/commands/stop.odf", "#include \"button.odf\"\ncommandName = \"STOP\"\ncolorMouseOver = 1 0 0\ncolorNormal = 0 1 0\n");
+        let loaded = NativeCommands::load(&install.mount(None));
+        assert_eq!(loaded.button_colors.hovered, Some(Color::srgba(0.25, 0.5, 1.0, 1.0)));
+        assert_eq!(loaded.button_colors.normal, None);
     }
 
     #[test]
@@ -426,10 +443,15 @@ mod tests {
     }
 
     #[test]
-    fn recrew_loads_even_when_allcommands_omits_it() {
+    fn recrew_loads_only_where_the_list_names_it_or_there_is_no_list() {
+        let recrew_odf = "commandName = \"RECREW\"\nbuttonName = \"recrew\"\npreferredPosition = 0 1 0 0\ntooltip = \"GUI_CP_RECREW_TOOLTIP\"\nverbose = \"GUI_CP_RECREW_VTOOLTIP\"\nmenu = \"Orders\"\n";
+        // #1793: a list that leaves it out loads no recrew command (before: always loaded).
+        let omitted = Install::new("recrew_omitted");
+        omitted.file("Data/odf/commands/allcommands.odf", "commandNames = \"stop\"\n")
+            .file("Data/odf/commands/recrew.odf", recrew_odf);
+        assert!(NativeCommands::load(&omitted.mount(None)).get("RECREW").is_none());
         let install = Install::new("recrew");
-        install.file("Data/odf/commands/allcommands.odf", "commandNames = \"stop\"\n")
-            .file("Data/odf/commands/recrew.odf", "commandName = \"RECREW\"\nbuttonName = \"recrew\"\npreferredPosition = 0 1 0 0\ntooltip = \"GUI_CP_RECREW_TOOLTIP\"\nverbose = \"GUI_CP_RECREW_VTOOLTIP\"\nmenu = \"Orders\"\n");
+        install.file("Data/odf/commands/recrew.odf", recrew_odf);
         let loaded = NativeCommands::load(&install.mount(None));
         let recrew = loaded.get("RECREW").unwrap();
         assert_eq!(recrew.sprite_names(), ["b_recrew", "recrew"]);

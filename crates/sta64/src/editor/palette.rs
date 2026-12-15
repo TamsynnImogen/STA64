@@ -38,6 +38,9 @@ impl Palette {
             .ok()
         };
 
+        if Profile::detect(vfs) == Profile::Sta1Classic {
+            return Self::armada_one(&load);
+        }
         let Some(menu) = load("editmenu.odf") else {
             return Self::default();
         };
@@ -56,6 +59,33 @@ impl Palette {
         Self { root }
     }
 }
+
+impl Palette {
+    /// Armada I's editor: a fixed table of build-list ODFs, one menu each, titled by its `buildName`, its objects
+    /// `buildItem1` to `buildItem12` (all twelve read) and `forceToNeutral` placing them for the neutral team. A file
+    /// the install lacks gives an empty menu in its place (read from the executable, static).
+    fn armada_one(load: &impl Fn(&str) -> Option<sta_assets::a2fmt::odf::Odf>) -> Self {
+        let root = A1_BUILD_LISTS.iter().enumerate().map(|(slot, file)| {
+            let page = load(file);
+            // The menu line shows `buildName` as written (empty when absent).
+            let label = page.as_ref().and_then(|p| p.get_str("buildName")).unwrap_or_default().to_owned();
+            let neutral = page.as_ref().is_some_and(|p| p.get_bool("forceToNeutral").unwrap_or(false));
+            let entries = page.map(|page| (0..ENTRY_COUNT).filter_map(|item| {
+                let odf = odf_stem(page.get_str(&format!("buildItem{}", item + 1))?)?;
+                Some(Entry { slot: item, label: odf.clone(), kind: EntryKind::Leaf { odf, neutral } })
+            }).collect()).unwrap_or_default();
+            Entry { slot, label, kind: EntryKind::Branch(entries) }
+        }).collect();
+        Self { root }
+    }
+}
+
+/// The build-list ODFs Armada I's editor opens, in menu order: the lookup names by which the engine finds the
+/// install's own lists (read from the executable, static). A mod may provide its own files under these names.
+const A1_BUILD_LISTS: [&str; ENTRY_COUNT] = [
+    "b_list1.odf", "b_list2.odf", "b_list3.odf", "b_list4.odf", "b_list5.odf", "b_list6.odf",
+    "b_list7.odf", "b_list8.odf", "b_list9.odf", "b_list0.odf", "b_list10.odf", "b_list11.odf",
+];
 
 fn load_page(
     file: &str,
@@ -127,8 +157,8 @@ mod tests {
     struct Install(PathBuf);
 
     impl Install {
-        fn new() -> Self {
-            let path = std::env::temp_dir().join(format!("sta64_palette_{}", std::process::id()));
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir().join(format!("sta64_palette_{name}_{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             std::fs::create_dir_all(&path).unwrap();
             Self(path)
@@ -147,7 +177,7 @@ mod tests {
 
     #[test]
     fn loads_nested_menu_and_stops_cycles() {
-        let install = Install::new();
+        let install = Install::new("nested");
         install.file("editmenu.odf", "menuName3 = e_root.odf\n");
         install.file("e_root.odf", "menuTitle = Root\nbuildItem2 = e_group.odf\n");
         install.file("e_group.odf", "menuTitle = Group\nbuildItem1 = e_leaf.odf\nbuildItem2 = e_root.odf\n");
@@ -170,5 +200,34 @@ mod tests {
         assert_eq!(leaves[0].slot, 4);
         assert_eq!(leaves[1].kind, EntryKind::Leaf { odf: "cruiser".into(), neutral: true });
         assert_eq!(leaves[1].slot, 11);
+    }
+
+    /// #1793: Armada I's editor builds its twelve menus from the fixed build lists, in order, reading all twelve
+    /// items; a missing list gives an empty menu. Invented object names.
+    #[test]
+    fn armada_one_reads_the_fixed_build_lists() {
+        let install = Install::new("armada_one");
+        install.file(A1_BUILD_LISTS[0], "buildName = Ships\nbuildItem1 = scout\nbuildItem12 = Ships/Hauler.odf\n");
+        install.file(A1_BUILD_LISTS[9], "buildName = Rocks\nforceToNeutral = 1\nbuildItem3 = boulder\n");
+        let mut vfs = Vfs::default();
+        vfs.push_dir("test".into(), install.0.clone()).unwrap();
+        let load = |name: &str| {
+            let (index, _) = OdfIndex::build(&vfs);
+            sta_assets::a2fmt::odf::Odf::load_layered(name, |n, v| index.load(&vfs, n, v).map(String::into_bytes)).ok()
+        };
+        let palette = Palette::armada_one(&load);
+        assert_eq!(palette.root.len(), ENTRY_COUNT);
+        assert_eq!(palette.root[0].label, "Ships");
+        let EntryKind::Branch(ships) = &palette.root[0].kind else { panic!("a list is a branch") };
+        assert_eq!(ships.iter().map(|e| (e.slot, e.kind.clone())).collect::<Vec<_>>(), vec![
+            (0, EntryKind::Leaf { odf: "scout".into(), neutral: false }),
+            (11, EntryKind::Leaf { odf: "Hauler".into(), neutral: false }),
+        ]);
+        assert_eq!(palette.root[9].label, "Rocks");
+        let EntryKind::Branch(rocks) = &palette.root[9].kind else { panic!("a list is a branch") };
+        assert_eq!(rocks[0].kind, EntryKind::Leaf { odf: "boulder".into(), neutral: true });
+        let EntryKind::Branch(empty) = &palette.root[1].kind else { panic!("a list is a branch") };
+        assert!(empty.is_empty(), "a missing list is an empty menu");
+        assert_eq!(palette.root[1].label, "");
     }
 }

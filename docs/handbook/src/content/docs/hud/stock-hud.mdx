@@ -233,8 +233,25 @@ officerVerboseTooltip = "MY_OFFICER_TIP_LONG"
 A command ODF with `displayTrade = 1` shows the exchange rate of its `param`
 resource (dilithium or metal) as a whole percentage on its button; `isBuy = 1`
 shows the inverse rate. Any other resource shows zero. STA64's exchange has one
-fixed rate, so the label follows it. The label's size and place inside the
-button are STA64's own for now.
+fixed rate, so the label follows it. The label is white, in the Default font,
+centred across the button with its foot a few pixels above the button's lower
+edge. The two recycle commands (`RECYCLE_METAL`, `RECYCLE_DILITHIUM`) show a
+label in the same place: 100 divided by the `recycleExchangeRate` of the first
+selected recycling station, rounded to a whole number.
+
+### Command list and button colours
+
+The command list's `commandNames` names the command ODFs the palette loads; a
+command it leaves out has no button, even one the HUD offers in its own layout
+(move, attack, stop, rally, and so on). An install without a command list gets
+STA64's own set, by the stock file names.
+
+Every grid button (commands, build items, special weapons) takes its state
+colours from the shared button ODF: `colorNormal`, `colorMouseOver`,
+`colorPressed`, `colorDisabled` and `colorActive`. The original reads that set
+once for all buttons, so a colour key in a command ODF of its own has no
+effect, in STA64 as in the original. A state the shared file leaves out keeps
+STA64's own tint.
 
 ### Sprites
 
@@ -242,8 +259,8 @@ The race ODF's `interfaceSprites` selects a sprite table (and its includes,
 through the layered files). The mount's global GUI sprite table is searched
 first and the race's table second, and the first definition of a name wins, so
 a name both tables define comes from the global table, as in the original
-games (Armada II family); the race table supplies the names the global one
-lacks. Armada I keeps the race table first. A race that wants its own art for
+games (Armada I as well as the Armada II family); the race table supplies the
+names the global one lacks. A race that wants its own art for
 names the global table also defines sets `interfaceSpritesOverrideGlobal = 1`
 in its ODF: its table then wins for those names. The original engines do not
 read that key, so a mod that sets it still runs on them (with the global art).

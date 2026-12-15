@@ -411,7 +411,6 @@ pub fn paint(
     mut commands: Commands,
     mounted: Option<Res<Mounted>>,
     skin: Option<Res<GuiSkin>>,
-    profile: Option<Res<crate::ui::profile::UiProfile>>,
     sprites: Option<ResMut<GuiSprites>>,
     images: Option<ResMut<Assets<Image>>>,
     device: Option<Res<bevy::render::renderer::RenderDevice>>,
@@ -460,10 +459,10 @@ pub fn paint(
         return;
     };
     let selected_path = skin.as_ref().and_then(|s| s.table.as_deref()).and_then(table_path);
-    // Armada I keeps the race table first (not compared with the original yet); every other
-    // profile follows the Armada II family's global-first order unless the race opts in.
-    let race_first = skin.as_ref().is_some_and(|s| s.override_global)
-        || profile.as_deref() == Some(&crate::ui::profile::UiProfile::Armada1);
+    // Every game loads the global sprite file before the race's table and keeps the first
+    // definition of a name, so the global entry wins in Armada I too (read from the executables,
+    // static). Only the STA64 race key `interfaceSpritesOverrideGlobal` puts the race first.
+    let race_first = skin.as_ref().is_some_and(|s| s.override_global);
     let reload = !sprites.loaded
         || sprites.race_first != race_first
         || mounted.as_ref().is_some_and(|m| m.is_changed())
@@ -872,7 +871,9 @@ mod tests {
             200
         );
         assert_eq!(app.world().get::<Visibility>(label), Some(&Visibility::Hidden));
-        // Without the opt-in the global file's art wins for the name both tables could supply.
+        // Without the opt-in the global file's art wins for the name both tables could supply,
+        // in Armada I as in the Armada II family (both keep the first definition, global first).
+        app.insert_resource(crate::ui::profile::UiProfile::Armada1);
         app.world_mut().resource_mut::<GuiSkin>().override_global = false;
         app.update();
         let image = app.world().get::<ImageNode>(button).unwrap();

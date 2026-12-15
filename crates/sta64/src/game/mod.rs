@@ -275,10 +275,15 @@ pub fn apply_race(
         candidates.source = None;
         candidates.mounted = false;
         candidates.layouts.clear();
-        if let Some(mut skin) = skin
-            && skin.table.is_some()
-        {
-            skin.table = None;
+        if let Some(mut skin) = skin {
+            if skin.table.is_some() {
+                skin.table = None;
+            }
+            // No race, no opt-in: a previous race's `interfaceSpritesOverrideGlobal` must not
+            // keep its table order after the race is gone.
+            if skin.override_global {
+                skin.override_global = false;
+            }
         }
         if let Some(mut hud) = hud && hud.gui.is_some() {
             hud.gui = None;

@@ -1733,6 +1733,9 @@ pub struct FleetWeaponPolicy {
     pub terrain_only: bool,
     pub shift_hardpoint: bool,
     pub single_selection: bool,
+    /// `showOnlyIfHasTech` (the 3.x hook only): the special's button is hidden, not greyed, while its technology is
+    /// unavailable to the team (read from the hooks, static; Evolution and Roots have no reader).
+    pub hide_without_tech: bool,
     pub display_range: bool,
     pub visible_range: Option<Fixed>,
 }

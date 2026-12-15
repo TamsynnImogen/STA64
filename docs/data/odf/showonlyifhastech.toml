@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Hide the special weapon button while its technology is unavailable"
 
 [support]
-status = "no"
-note = "Read by the 3.x hook only; not implemented yet. Fleet Operations 4.0 and Roots have no such key."
+status = "yes"
+note = "Read by the 3.x hook only: a special weapon's button is hidden, not greyed, while the team lacks its technology. Fleet Operations 4.0 and Roots have no such key."
 ignored = ["A1", "A2", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

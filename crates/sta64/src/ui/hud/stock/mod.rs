@@ -116,7 +116,14 @@ fn metadata<'a>(native: &'a NativeCommands, act: &Act) -> Option<&'a NativeComma
     if let Act::NativeFormation(odf) | Act::NativeOrder(odf) = act {
         return native.commands.get(odf);
     }
-    let (stem, code) = match act {
+    let (stem, code) = command_of(act)?;
+    native.get(code).or_else(|| native.get(stem))
+}
+
+/// The stock command file stem and `commandName` a shared HUD action takes its command ODF from; `None` for an action
+/// that has no command ODF (a build item, a special weapon, a page button).
+fn command_of(act: &Act) -> Option<(&'static str, &'static str)> {
+    Some(match act {
         Act::Target(TargetMode::Move) => ("move", "GO"),
         Act::Target(TargetMode::Attack) => ("attack", "ATTACK"),
         Act::Target(TargetMode::Guard) => ("guard", "GUARD"),
@@ -139,8 +146,7 @@ fn metadata<'a>(native: &'a NativeCommands, act: &Act) -> Option<&'a NativeComma
         Act::Recrew => ("recrew", "RECREW"),
         Act::Cancel(_) => ("cancelbuild", "CANCEL_BUILD"),
         _ => return None,
-    };
-    native.get(code).or_else(|| native.get(stem))
+    })
 }
 
 /// Sprite name, tooltip key and verbose key of a menu opener. The engine fixes them per menu type in code,
@@ -188,9 +194,10 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
         return buttons;
     }
     let selected = feed.selected_units();
-    // The Move button is a shared fallback: the stock bar has it only where the install's own command list
-    // names it (read from data; the stock lists do not, a move is the right-click order).
-    buttons.retain(|b| b.act != Act::Target(TargetMode::Move) || native.offers("move"));
+    // A shared action whose command the install's own list does not name has no button: the Armada II family loads
+    // only the listed command ODFs (read from the executable, static). The stock lists leave out Move (a move is
+    // the right-click order).
+    buttons.retain(|b| native.listed.is_none() || command_of(&b.act).is_none() || metadata(native, &b.act).is_some());
     // The stock repair and decommission commands are immediate. A mod can
     // give either one a target, in which case it keeps the shared map picker.
     buttons.retain(|button| !matches!(button.act, Act::Target(TargetMode::Repair | TargetMode::Decommission))
@@ -566,19 +573,17 @@ fn visible_cells(p: &PaletteLayout, hud: R) -> Vec<R> {
         .collect()
 }
 
-/// The tint palette of a button: its command ODF's colours, or, for a special weapon (which has none), the
-/// shared button ODF's lit tint.
-fn button_colors(act: &Act, native: &NativeCommands) -> GuiButtonColors {
+/// The tint palette of a grid button: the shared button ODF's state colours, the same for every command, build item
+/// and special weapon (one global set in every game, read from the executables, static). A state the file does not
+/// colour keeps STA64's tint.
+fn button_colors(native: &NativeCommands) -> GuiButtonColors {
     let mut colors = GuiButtonColors::default();
-    if let Some(meta) = metadata(native, act) {
-        colors.normal = meta.normal.unwrap_or(colors.normal);
-        colors.hovered = meta.hovered.unwrap_or(colors.hovered);
-        colors.pressed = meta.pressed.unwrap_or(colors.pressed);
-        colors.disabled = meta.disabled.unwrap_or(colors.disabled);
-        colors.active = meta.active.unwrap_or(colors.active);
-    } else if let Act::Special(_) = act {
-        colors.active = native.button_active.unwrap_or(colors.active);
-    }
+    let shared = &native.button_colors;
+    colors.normal = shared.normal.unwrap_or(colors.normal);
+    colors.hovered = shared.hovered.unwrap_or(colors.hovered);
+    colors.pressed = shared.pressed.unwrap_or(colors.pressed);
+    colors.disabled = shared.disabled.unwrap_or(colors.disabled);
+    colors.active = shared.active.unwrap_or(colors.active);
     colors
 }
 
@@ -616,7 +621,7 @@ fn spawn_button(
     } else {
         WidgetState::Normal
     };
-    let colors = button_colors(&b.act, native);
+    let colors = button_colors(native);
     let active = matches!(b.act, Act::Target(mode) if hud.targeting == Some(mode))
         || b.act == Act::Target(TargetMode::Transport) && feed.is_some_and(|f| super::commands::rail_transport(f).lit);
     let mut tip = Tooltip::new(b.tip.clone());
@@ -666,16 +671,49 @@ fn spawn_button(
     if let Some(name) = border {
         crate::ui::hud::button_border::attach(commands, button, name);
     }
-    // A trade command's exchange rate, white, at the button's right (read from the executable, static; the
-    // size and the exact place inside the button are STA64's own, INTERIM, not measured).
-    if let Some(label) = metadata(native, &b.act).and_then(NativeCommand::trade_label) {
+    // A trade command's exchange rate and a recycle command's return, each in white, in the Default font, centred
+    // across the button and bottom-aligned a few pixels above its lower edge (read from the executable, static).
+    let record = metadata(native, &b.act);
+    let labels = record.and_then(NativeCommand::trade_label).into_iter()
+        .chain(record.zip(feed).and_then(|(record, feed)| recycle_label(feed, record)));
+    for label in labels {
         commands.spawn((
-            Node { position_type: PositionType::Absolute, right: Val::Px(2.0), bottom: Val::Px(2.0), ..default() },
+            rate_label_node(),
             Pickable::IGNORE,
             ChildOf(button),
-            children![sprite_text_styled(label, (rect.h * 0.22).clamp(18.0, 22.0), Color::WHITE, SpriteTextStyle::default().stock_fallback())],
+            children![sprite_text_styled(label, (rect.h * 0.22).clamp(18.0, 22.0), Color::WHITE, SpriteTextStyle::default().stock_label().centered())],
         ));
     }
+}
+
+/// How far above the button's lower edge a rate label's text box ends, in HUD pixels (read from the executable,
+/// static).
+const RATE_LABEL_LIFT: f32 = 4.0;
+
+/// The box of a trade or recycle label: the button's width, its text centred, its foot [`RATE_LABEL_LIFT`] above the
+/// button's lower edge.
+fn rate_label_node() -> Node {
+    Node {
+        position_type: PositionType::Absolute,
+        left: Val::Px(0.0),
+        right: Val::Px(0.0),
+        bottom: Val::Px(RATE_LABEL_LIFT),
+        justify_content: JustifyContent::Center,
+        ..default()
+    }
+}
+
+/// A recycle command's label: the whole percentage a recycle returns, `100 / recycleExchangeRate` rounded, taken from
+/// the first selected own recycling station (read from the executable, static). `None` for other commands and when
+/// no such station is selected.
+fn recycle_label(feed: &HudFeed, record: &NativeCommand) -> Option<String> {
+    if !matches!(orders::Kind::read(record), Some(orders::Kind::Recycle(_))) {
+        return None;
+    }
+    let rate = feed.selected_units().into_iter()
+        .filter(|u| u.owner == feed.player && u.hull[0] > sta_sim::Fixed::ZERO && !u.flags.contains(sta_sim::view::UnitFlags::DYING))
+        .find_map(|u| feed.def(u).and_then(|def| def.repair.recycle_exchange_rate))?;
+    Some(((100.0 / f64::from(rate.to_f32())) + 0.5).floor().to_string())
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -1136,7 +1174,6 @@ mod recrew_tests {
             source: Vec::new(), param: None,
             tooltip: Some("GUI_CP_RECREW_TOOLTIP".into()),
             verbose: Some("GUI_CP_RECREW_VTOOLTIP".into()),
-            normal: None, hovered: None, pressed: None, disabled: None, active: None,
             ..Default::default()
         });
         let root = buttons(&feed, Page::Top, &native);
@@ -1187,7 +1224,6 @@ mod capture_tests {
             source: Vec::new(), param: None,
             tooltip: Some("GUI_CP_TRANSPORT_ATTACK_TOOLTIP".into()),
             verbose: Some("GUI_CP_TRANSPORT_ATTACK_VTOOLTIP".into()),
-            normal: None, hovered: None, pressed: None, disabled: None, active: None,
             ..Default::default()
         });
         let top = buttons(&feed, Page::Top, &native);
