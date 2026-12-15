@@ -10,3 +10,4 @@
 - [ ] `isToggledOn`: STA64 has no Fleet Operations linked-weapon class (`linkWeapon`); when it gets one, that class takes the key as the replacement weapon does (#2021).
 - [ ] `isToggledOn`: STA64 keeps no toggle state for a replacement weapon, so the lit start state never goes off; what in the original changes the state later (a press, a replacement) is not traced (#2021).
 - [ ] `shotInfo`: the engine keeps the name in a fixed-size field (longer names are cut); STA64 takes the whole name (#2020).
+- [ ] `shotInfo`: a beam hits every tick, so an event with interval 0 on a beam ordnance would replay each hit; not checked whether `PlaySound` throttles it, nor how the original treats beam hits (#2020).
