@@ -1,4 +1,4 @@
-# PR #NN: Roots loader calls that do nothing in the original are ignored on purpose
+# PR #2058: Roots loader calls that do nothing in the original are ignored on purpose
 
 Evidence grade: read from the loader source / read from the executable, static.
 
