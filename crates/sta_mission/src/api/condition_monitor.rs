@@ -57,6 +57,12 @@ struct State {
     predicate: Function,
     argument: Value,
     errors: u32,
+    /// In the order they were added, which is the order a poll and `stop()` run them in. The
+    /// loader keeps them in a small string-keyed hash map and walks a copy of it: that gives the
+    /// order they were added, except that a hook whose id lands in the same bucket as an earlier
+    /// hook runs right after that one, and removing a hook and adding it again moves it to the
+    /// end (container and walk read from the loader source; the effective order static, not
+    /// measured). Same-bucket ids are the one known difference from the loader.
     hooks: Vec<Hook>,
 }
 

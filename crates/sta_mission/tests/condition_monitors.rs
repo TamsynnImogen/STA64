@@ -277,3 +277,26 @@ fn throwing_hook_does_not_charge_its_replacement_with_the_same_name() {
     assert_eq!(rt.eval::<(u32, u32)>("return OLD, NEW").unwrap(), (5, 5));
     assert_eq!(rt.errors().len(), 10, "disabled replacement must not restart");
 }
+
+#[test]
+fn hooks_of_one_kind_run_in_the_order_they_were_added() {
+    let mut rt = runtime(
+        r#"
+        P = false; LOG = {}
+        local function put(x) LOG[#LOG+1] = x end
+        m = Monitor('order', false, nil, function() return P end, nil)
+        m:hook('b', MonitorHook.Type.OnTrue, nil, function() put('b') end, nil)
+        m:hook('B', MonitorHook.Type.OnTrue, nil, function() put('B') end, nil)
+        m:hook('c', MonitorHook.Type.OnTrue, nil, function() put('c') end, nil)
+        m:hook('a', MonitorHook.Type.OnTrue, nil, function() put('a') end, nil)
+        m:hook('z-stop', MonitorHook.Type.OnStop, nil, function() put('z-stop') end, nil)
+        m:hook('y-stop', MonitorHook.Type.OnStop, nil, function() put('y-stop') end, nil)
+    "#,
+    );
+    rt.eval::<()>("P=true").unwrap();
+    assert!(tick(&mut rt, 0).is_empty());
+    assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["b", "B", "c", "a"]);
+    rt.eval::<()>("LOG = {}; m:stop()").unwrap();
+    assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["z-stop", "y-stop"]);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+}
