@@ -25,10 +25,11 @@
 //! - `FindGameEvent(name)`: the number of the first block of that name in the install's events
 //!   file, every block counted (a repeated name too); 0 for no such event, which is also the
 //!   first event's id.
-//! - `GetInputControlPointer(name)`: a function that reads the named input control's current
-//!   value (a number) on the local client, from `A2.inputControls`, which the client replaces
-//!   every frame (`input_controls.rs`) by lower-case control name; a control it does not list
-//!   reads 0. The original returns a pointer that is never null, even for an unknown name.
+//! - `GetInputControlPointer(name)`: a function that reads the named control from
+//!   `A2.inputControls` by lower-case name, 0 for a control it does not hold. Nothing fills the
+//!   table: per-client input stays out of lockstep mission Lua (`input_controls.rs`), so every
+//!   control reads 0. The original returns a pointer that is never null, even for an unknown
+//!   name, into the local machine's control values.
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
 use sta_core::EntityId;
@@ -201,7 +202,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         Ok(area_search::game_event(c, text("FindGameEvent", a, 0)?.as_deref()))
     })?)?;
 
-    // The host's input seam: control name (lower case) -> current value.
+    // Never filled (`input_controls.rs`): every control reads 0.
     let controls = lua.create_table()?;
     table.set("inputControls", controls)?;
     let a2 = table.clone();

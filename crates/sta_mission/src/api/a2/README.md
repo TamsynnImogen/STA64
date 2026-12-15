@@ -359,9 +359,9 @@ not modeled. GetOriginalRace returns owned definition data, not a native pointer
 ## Resource writes and input calls (#2028, C7 and C8)
 
 `SetMetal`/`AddMetal` and the dilithium, latinum and biomatter pairs clamp to 0 and to the
-`RTS_CFG.h` maximum of the resource (`resource_calls.rs`). `GetInputControlPointer` reads
-`A2.inputControls`, which the game client replaces every frame with the local player's control
-values; `MonitorInputControls` callbacks run once per such frame (`input_controls.rs`).
+`RTS_CFG.h` maximum of the resource (`resource_calls.rs`). `GetInputControlPointer` reads 0 for
+every control and `MonitorInputControls` never calls its callback: per-client input stays out of
+lockstep mission Lua, a deliberate deviation (`input_controls.rs`).
 
 Named condition monitors now support the converted UI tutorial's observed
 five-argument constructor and OnTrue hook form. The early ignored probe

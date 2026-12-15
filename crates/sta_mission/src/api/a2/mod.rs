@@ -22,7 +22,6 @@ pub(super) use dll_objects::replay_spawn_orders;
 mod controls;
 mod handles;
 mod input_controls;
-pub(super) use input_controls::frame as input_frame;
 mod media;
 mod mission_end;
 mod mod_actions;

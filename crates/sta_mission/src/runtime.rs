@@ -311,16 +311,6 @@ fn untaken_name(r: &sta_ai::AiRequest) -> &'static str {
 }
 
 impl MissionRuntime {
-    /// One rendered frame of the local client's input, `(control name, current value)`: what
-    /// `A2.GetInputControlPointer` reads, and the frame `A2.MonitorInputControls` callbacks run
-    /// on. Outside the deterministic sim; see `api::a2::input_controls`.
-    pub fn input_frame(&mut self, controls: &[(String, i64)]) {
-        let mut failures = Vec::new();
-        api::input_frame(&self.inner.lua, controls, &mut failures);
-        let room = MAX_LOGGED.saturating_sub(self.errors.len());
-        self.errors.extend(failures.into_iter().take(room));
-    }
-
     /// The player skipped the running cineractive (the skip key, Space): `isCineractiveCancel`
     /// reads 1 from the next tick, and an MMM mission that made it skippable has it ended with
     /// `cineractiveFinish(true)`.

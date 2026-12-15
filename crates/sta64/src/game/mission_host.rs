@@ -75,7 +75,6 @@ use sta_sim::{SimEvent, Sim, TeamId, WorldView};
 use super::LocalRace;
 use super::flow::{ActiveMatch, LeaveMatch};
 use crate::app::{AppState, GameSet};
-use crate::input::keys::{Action, KeyBindings};
 use crate::frontend::campaign::{Campaigns, MissionState, ProgressStore, RunResult, StartMission, mission_name};
 use crate::frontend::loading::{LoadInfo, LoadProgress};
 use crate::frontend::screens::{Screen, ScreenData};
@@ -295,12 +294,6 @@ impl MissionHandle {
     /// Run `f` on the runtime.
     pub fn with<R>(&self, f: impl FnOnce(&MissionRuntime) -> R) -> R {
         f(&self.runtime.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-
-    /// One frame of the local client's controls for the script (`A2.GetInputControlPointer`,
-    /// `A2.MonitorInputControls`); outside the deterministic sim.
-    pub fn input_frame(&self, controls: &[(String, i64)]) {
-        self.runtime.lock().unwrap_or_else(PoisonError::into_inner).input_frame(controls);
     }
 
     /// Plan loads that changed nothing: a seat with no AI or a file the install does not have.
@@ -778,30 +771,6 @@ pub fn load_campaigns_with(
     Some((campaigns, movies))
 }
 
-/// Control names of the original games' input maps for actions STA64 binds under its own name
-/// (lookup names a script passes to `GetInputControlPointer`; read from the install's data,
-/// static). The STA64 action names are published as well.
-const INPUT_MAP_NAMES: [(&str, Action); 4] = [
-    ("mainMenu", Action::GameMenu),
-    ("pauseGame", Action::PauseGame),
-    ("toggle_build", Action::BuildMenu),
-    ("control", Action::MoveModeModifier),
-];
-
-/// The local client's current control values, by name: 1 while an action's key is held, else 0.
-/// The original's `key` field is not established, so it is not published.
-fn input_controls(bindings: &KeyBindings, keys: &ButtonInput<KeyCode>) -> Vec<(String, i64)> {
-    let mut out: Vec<(String, i64)> = Action::ALL.iter().map(|&a| (a.name(), i64::from(bindings.pressed(a, keys)))).collect();
-    out.extend(INPUT_MAP_NAMES.iter().map(|&(name, a)| (name.to_owned(), i64::from(bindings.pressed(a, keys)))));
-    out
-}
-
-/// Each frame, the controls reach the script (#2028); the sim never sees them.
-fn feed_input_controls(handle: Res<MissionHandle>, bindings: Option<Res<KeyBindings>>, keys: Option<Res<ButtonInput<KeyCode>>>) {
-    let (Some(bindings), Some(keys)) = (bindings, keys) else { return };
-    handle.input_frame(&input_controls(&bindings, &keys));
-}
-
 pub struct MissionHostPlugin;
 
 impl Plugin for MissionHostPlugin {
@@ -815,7 +784,6 @@ impl Plugin for MissionHostPlugin {
             .add_systems(OnEnter(AppState::InGame), (start_clock, begin_mission, release_sim).chain())
             .add_systems(OnEnter(AppState::FrontEnd), release_sim)
             .add_systems(Update, share_removals)
-            .add_systems(Update, feed_input_controls.run_if(in_state(AppState::InGame)).run_if(resource_exists::<MissionHandle>))
             .add_systems(OnEnter(AppState::FrontEnd), finish_mission.after(crate::frontend::screens::enter_front_end))
             .add_systems(
                 Update,
@@ -839,23 +807,5 @@ impl Plugin for MissionHostPlugin {
                 )
                     .in_set(GameSet::Ui),
             );
-    }
-}
-
-#[cfg(test)]
-mod input_control_tests {
-    use super::*;
-
-    #[test]
-    fn controls_carry_each_action_and_the_input_map_names() {
-        let bindings = KeyBindings::default();
-        let mut keys = ButtonInput::<KeyCode>::default();
-        let held = bindings.keys(Action::PauseGame)[0];
-        keys.press(held);
-        let controls = input_controls(&bindings, &keys);
-        let value = |name: &str| controls.iter().find(|(n, _)| n == name).map(|(_, v)| *v);
-        assert_eq!((value("pause_game"), value("pauseGame")), (Some(1), Some(1)));
-        assert_eq!((value("stop"), value("mainMenu")), (Some(0), Some(0)));
-        assert_eq!(value("key"), None, "not established");
     }
 }

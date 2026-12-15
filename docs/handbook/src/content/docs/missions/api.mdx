@@ -319,11 +319,10 @@ These calls no stock mission makes follow the original engines:
   passed to the client, which does not show them yet.
 - `SetVelocity` and `SetCombatSpeed` are accepted and counted as unsupported:
   they have no effect yet.
-- `MonitorInputControls(fn)` calls `fn` once per frame on the local client
-  (once per registration: registering twice runs it twice);
-  `MonitorInputControls(nil)` stops it. A function that returns false (or
-  nil, or raises) is unregistered; the original crashes the next frame unless
-  the function unregistered itself.
+- `MonitorInputControls(fn)` and `MonitorInputControls(nil)` are accepted, but
+  `fn` is never called: the original calls it every frame with the local
+  player's input, and mission Lua runs in lockstep on every machine and in
+  replays, so no one machine's input may reach it. A deliberate deviation.
 
 ### Camera shots and fades (Armada I and II)
 
@@ -453,14 +452,10 @@ from their executables:
   first block.
 - `GetInputControlPointer(name)` (Armada II) returns a function: call it to
   read the input control's current value on the local client, for example
-  `local fire = A2.GetInputControlPointer("fire")` and later `fire()`. Each
-  frame the game fills `A2.inputControls` by control name in lower case: every
-  STA64 key-binding action under its own name (as in the key bindings of the
-  settings file), and a few under the original input map's name too, 1 while
-  its key is held and 0 otherwise. A control it does not list reads 0. The
-  values are the local player's and never reach the simulation, so a script
-  that acts on them plays differently on another machine or in a replay, as
-  in the original.
+  `local fire = A2.GetInputControlPointer("fire")` and later `fire()`. It
+  always reads 0: the original reads the local player's controls, and
+  per-machine input must not reach mission Lua, which runs in lockstep on
+  every machine and in replays. A deliberate deviation.
 - The team strength variables `strength_team_1` to `strength_team_8` are
   recomputed every 20 seconds of game time in both games: the sum of the
   maximum hull of the team's craft (in Armada I the single damage pool, dying
