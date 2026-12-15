@@ -150,19 +150,23 @@ impl Sim {
         true
     }
 
-    /// System `n`'s hit points and maximum for this craft: `[now, maximum]` in whole points.
-    fn system_points(&self, id: EntityId, n: usize) -> Option<[Fixed; 2]> {
+    /// System `n`'s hit points, the maximum a script wrote (else the class's) and the class's
+    /// full points: `[now, maximum, full]`.
+    fn system_points(&self, id: EntityId, n: usize) -> Option<[Fixed; 3]> {
         let u = self.units.get(id)?;
         let def = self.content.as_deref()?.unit(u.def)?;
         let full = def.system_hit_points[n];
         let damage = Fixed::from_bits(self.subsystems.get(id).map_or(0, |r| r.damage[n]));
         let max = self.craft_systems.get(id).max[n].map_or(full, Fixed::from_int);
-        Some([(full - damage).max(Fixed::ZERO), max])
+        Some([(full - damage).max(Fixed::ZERO), max, full])
     }
 
     /// The step rule: each system a script took offline comes back on unless it is permanently
     /// disabled, a timed disable runs, it is below its maximum or the maximum is zero. Run before
     /// the step's commands, so a system switched off by a command stays off for that step.
+    /// INTERIM: STA64's repair stops at the class's full points, so a maximum written above them
+    /// counts as reached there (the original's repair runs up to the written maximum, read from
+    /// the executable, static); a maximum below them is reached as written.
     pub(crate) fn step_craft_systems(&mut self) {
         if self.craft_systems.is_empty() {
             return;
@@ -175,8 +179,9 @@ impl Sim {
                     sub => self.specials.a2_held(id, sub, self.clock),
                 };
                 let destroyed = self.subsystems.get(id).is_some_and(|r| r.destroyed(n));
-                let Some([now, max]) = self.system_points(id, n) else { continue };
-                if timed || destroyed || now < max || max <= Fixed::ZERO {
+                let Some([now, max, full]) = self.system_points(id, n) else { continue };
+                let reached = max.min(full);
+                if timed || destroyed || max <= Fixed::ZERO || now < reached {
                     continue;
                 }
                 self.set_system_switch(id, n, false);

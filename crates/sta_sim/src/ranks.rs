@@ -14,6 +14,11 @@ pub(crate) type RankProgressRec = Vec<(EntityId, Fixed)>;
 pub(crate) struct RankProgress(Table<Fixed>);
 
 impl RankProgress {
+    /// Set a vessel's experience (more than zero).
+    pub(crate) fn insert(&mut self, id: EntityId, xp: Fixed) {
+        self.0.insert(id, xp);
+    }
+
     pub(crate) fn remove(&mut self, id: EntityId) {
         self.0.remove(id);
     }

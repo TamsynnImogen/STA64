@@ -94,8 +94,9 @@ fn a_damaged_system_or_one_without_a_maximum_stays_off() {
     sim.step(&[damage(-10)]);
     sim.step(&[]);
     assert!(!sim.units.get(ship).unwrap().flags.contains(UnitFlags::WEAPONS_OFF), "whole again: back on");
-    // A maximum of zero keeps it off; one above its hit points too; the class's lets it back.
-    for (max, back) in [(0, false), (60, false), (50, true)] {
+    // A maximum of zero keeps it off; one above the class's full points is reached at them
+    // (STA64's repair stops there); the class's lets it back.
+    for (max, back) in [(0, false), (60, true), (50, true)] {
         sim.step(&[write(Subsystem::Sensors, SystemField::MaxHitpoints(max))(ship), write(Subsystem::Sensors, SystemField::Active(false))(ship)]);
         assert_eq!(sim.view().script_reads.systems(ship).map(|r| r.max[4]), Some(Some(max)));
         sim.step(&[]);
@@ -122,4 +123,16 @@ fn craft_system_rows_are_saved_checked_and_dropped_with_their_craft() {
     }
     sim.step(&[cmd(Edit::Remove(ship))]);
     assert!(sim.craft_systems.is_empty());
+}
+
+#[test]
+fn a_damaged_system_comes_back_at_a_lower_maximum_a_script_wrote() {
+    let (mut sim, ship, _) = sim();
+    let damage = cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(10)));
+    sim.step(&[damage, write(Subsystem::Sensors, SystemField::Active(false))(ship)]);
+    sim.step(&[]);
+    assert!(!online(&sim, ship, 4), "40 of 50");
+    sim.step(&[write(Subsystem::Sensors, SystemField::MaxHitpoints(40))(ship)]);
+    sim.step(&[]);
+    assert!(online(&sim, ship, 4), "40 of the 40 written");
 }

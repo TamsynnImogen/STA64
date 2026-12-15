@@ -245,15 +245,25 @@ impl Sim {
         Some(new)
     }
 
-    /// `Edit::ScriptReplace`: the Fleet Operations hook's `ReplaceObject`. The new unit stands where
-    /// the old one stood, for its owner, with its race and label and a replacement link from it;
-    /// nothing else carries over and nothing is selected. The old unit goes silently.
+    /// `Edit::ScriptReplace`: the Fleet Operations hook's `ReplaceObject` (read from the hook and
+    /// the executables, static). The new unit is built where the old one stood, for its owner,
+    /// with its race and label, at full health with its class's crew, energy and no orders, and
+    /// nothing is selected; the old unit then goes silently. When the new unit is a craft, the hook
+    /// also carries over:
+    /// - its motion (speed and turn rate), when the new craft's engines are online;
+    /// - ordnance and beams in flight at the old unit, which go on to the new one;
+    /// - the cloaking device's state, when both have one;
+    /// - a mining freighter's load, capped at the new hold, when the new class mines it;
+    /// - on Roots, the old craft's experience less its class's `nextRankXP` (kept only when
+    ///   positive; INTERIM: the original keeps a negative remainder, STA64 stores none).
+    ///
+    /// Only when both are craft does the new one get a replacement link, so other handles of the
+    /// old unit follow it ([`SimEvent::Replaced`]); otherwise they see the old unit gone.
     pub(crate) fn script_replace(&mut self, request: u64, old: EntityId, odf: ContentKey) -> bool {
         let Some(db) = self.content.clone().filter(|db| db.profile().has_fo_hook()) else { return false };
         let Some(source) = self.units.get(old).filter(|u| !u.flags.contains(UnitFlags::DYING)).cloned() else { return false };
-        if db.unit(odf).is_none() {
-            return false;
-        }
+        let Some(next) = db.unit(odf) else { return false };
+        let craft = EntityKind::of_def(next) == EntityKind::Craft;
         let Some(new) = self.spawn_def(odf, source.owner, source.pos, source.heading) else { return false };
         if let Some(race) = self.attrs.race(old).map(str::to_owned) {
             self.attrs.set_race(new, &race);
@@ -261,10 +271,32 @@ impl Sim {
         if let Some(label) = self.labels.get(old).cloned() {
             self.labels.insert(new, label);
         }
-        let original = self.replacements.0.get(old).and_then(|actor| actor.original).unwrap_or(source.def);
-        self.replacements.0.insert(new, Actor { parent: Some(source.def), original: Some(original), mounts: Vec::new() });
+        if craft {
+            let vessel = self.units.get_mut(new).expect("newly built replacement");
+            if !vessel.flags.contains(UnitFlags::ENGINES_OFF) {
+                vessel.speed = source.speed;
+                vessel.omega = source.omega;
+            }
+            self.weapons.retarget_replacement_shots(old, new);
+            self.specials.carry_cloak(&db, &mut self.units, &source, new);
+            self.economy.carry_cargo(&db, old, new, odf);
+            if db.profile() == sta_content::Profile::Fo4 {
+                let next_rank = db.unit(source.def).and_then(|d| d.rank.as_ref()).and_then(|r| r.promotion.as_ref()).map_or(Fixed::ZERO, |p| p.required_xp);
+                let left = Fixed::from_bits(self.experience(old).to_bits().saturating_sub(next_rank.to_bits()));
+                if left > Fixed::ZERO {
+                    self.ranks.insert(new, left);
+                }
+            }
+        }
+        let linked = craft && source.kind == EntityKind::Craft;
+        if linked {
+            let original = self.replacements.0.get(old).and_then(|actor| actor.original).unwrap_or(source.def);
+            self.replacements.0.insert(new, Actor { parent: Some(source.def), original: Some(original), mounts: Vec::new() });
+        }
         self.retire(old);
-        self.events.push(SimEvent::Replaced { old, new, select: false });
+        if linked {
+            self.events.push(SimEvent::Replaced { old, new, select: false });
+        }
         self.events.push(SimEvent::ScriptSpawned { request, id: new });
         true
     }
@@ -1110,3 +1142,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "script_replace_tests.rs"]
+mod script_replace_tests;

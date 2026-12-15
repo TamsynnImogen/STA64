@@ -46,7 +46,8 @@ impl UserData for Race {
         });
         f.add_field_method_get("repairStrength", |lua, r| {
             // A race ODF without the key gets the engine's default of one (read from the executable
-            // and the loader, static; the Roots race constructor keeps it).
+            // and the loader, static). INTERIM for Roots: whether the Roots hook's race constructor
+            // keeps that default is not checked (`docs/todo/mission-roots-loader-extras.md`).
             r.field(lua, "repairStrength", |v| Value::Number(v.repair_strength.map_or(1.0, |s| f64::from(s.to_f32()))))
         });
         f.add_field_method_get("number", |lua, r| r.field(lua, "number", |v| Value::Integer(v.number)));
