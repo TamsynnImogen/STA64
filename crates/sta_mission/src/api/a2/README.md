@@ -844,3 +844,8 @@ differs under the Fleet Operations hook, see below).
   `StartCredits`, `EndCredits`, `EnableLight` on a labelled map light.
 - **Counted gaps:** `SetVelocity`, `SetCombatSpeed`, `MonitorInputControls`. Open points: the PR's
   `docs/todo/mission-mod-api-actions.md`.
+- **Fleet Operations hook only** (`replacement_child.rs`, #2063): `GetReplacementChild(h)`, the one call the
+  hook appends after the stock table, is bound under Fleet Operations 3.x, Evolution and Roots and absent
+  elsewhere: 0 while `h` lives, else the first live unit (by entity id) whose replacement link names `h` as
+  root or parent, else 0. The converter (`call.rs` `si_name`, `tools/dsl_to_lua.py` `Dsl.si`) names the
+  slot right after a stock-length table.

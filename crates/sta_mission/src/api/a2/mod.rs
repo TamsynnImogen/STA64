@@ -40,6 +40,8 @@ pub(in crate::api) use fleets::tick_fleets;
 mod orders;
 pub(in crate::api) mod queries;
 mod random;
+mod replacement_child;
+pub(crate) use replacement_child::{note as note_replacements, Replacements};
 mod resource_calls;
 mod searches;
 mod shared_calls;
@@ -117,6 +119,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     team_pool::install(lua, ctx, &a2)?;
     // After `stock_bindings` (CommandAllShips), `orders` (Goto, Patrol) and `native_presentation`.
     mod_actions::install(lua, ctx, &a2)?;
+    replacement_child::install(lua, ctx, &a2)?;
     super::taint::wrap(lua, ctx, &a2)?;
     // Keep last: wraps every function above (pending BuildObject handles).
     dll_objects::finish(lua, &a2)?;

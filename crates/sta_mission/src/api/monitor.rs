@@ -188,6 +188,27 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
             Ok(())
         })?,
     )?;
+    // `Monitor.find(id)` and `Monitor.getAll()`: the named condition monitors (the loader's).
+    let c = ctx.clone();
+    class.set(
+        "find",
+        lua.create_function(move |lua, args: MultiValue| {
+            if args.len() != 1 {
+                return Err(mlua::Error::runtime("Monitor.find expects one id"));
+            }
+            super::condition_monitor::find(lua, &c, &args[0])
+        })?,
+    )?;
+    let c = ctx.clone();
+    class.set(
+        "getAll",
+        lua.create_function(move |lua, args: MultiValue| {
+            if !args.is_empty() {
+                return Err(mlua::Error::runtime("Monitor.getAll takes no arguments"));
+            }
+            super::condition_monitor::get_all(lua, &c)
+        })?,
+    )?;
     // Shorthands: `Monitor.destroyed(unit, fn)`, `.enters(...)`, `.timer(...)`
     // make a monitor, hook it and return it.
     for (short, kind) in [("destroyed", "Destroyed"), ("enters", "Enters"), ("timer", "Timer")] {

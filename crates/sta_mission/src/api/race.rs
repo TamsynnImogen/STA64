@@ -14,7 +14,8 @@
 //! reads the engine's race record (`mmm_loader.dll`, read from its source and
 //! binary, static; `ContentDb::race_script_values`); an absent `repairStrength`
 //! reads 0 (not measured). A race the install's race list does not have answers
-//! them with the permissive stubs, as it does `number`.
+//! them with the permissive stubs. `number` is the race's place in the race list, from 0 (the
+//! engine numbers each race record as it reads `races.odf`; read from the executable, static).
 
 use std::collections::BTreeSet;
 
@@ -46,6 +47,7 @@ impl UserData for Race {
         f.add_field_method_get("repairStrength", |lua, r| {
             r.field(lua, "repairStrength", |v| Value::Number(v.repair_strength.map_or(0.0, |s| f64::from(s.to_f32()))))
         });
+        f.add_field_method_get("number", |lua, r| r.field(lua, "number", |v| Value::Integer(v.number)));
         f.add_field_method_get("instantActionSlot", |lua, r| {
             r.field(lua, "instantActionSlot", |v| Value::Integer(v.slot.unwrap_or(-1)))
         });
@@ -59,7 +61,6 @@ impl UserData for Race {
     }
 
     fn add_methods<M: mlua::UserDataMethods<Self>>(m: &mut M) {
-        // `number` is not bound: permissive stubs.
         m.add_meta_method(mlua::MetaMethod::Index, |lua, _, key: Value| super::stub_member(lua, "race", key));
         m.add_meta_method(mlua::MetaMethod::Eq, |_, a, b: mlua::UserDataRef<Race>| Ok(a.0 == b.0));
         m.add_meta_method(mlua::MetaMethod::ToString, |_, r, ()| Ok(r.0.clone()));

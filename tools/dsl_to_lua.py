@@ -78,6 +78,9 @@ IIIE_TRASH_RULE = (2, 3)  # IIIE::trash_rule(char *) / (rule *)
 OBJECT_CLASSES = ("SiegeFleet", "MoveFleet", "AttackFleet")
 # ScriptInterface methods whose last `int &` parameter is an out parameter (A2 returns `ok, value`)
 OUT_INT_PARAMS = ("RecruitSpecialForces",)
+# The script interface slot the Fleet Operations hook appends, and its method.
+FO_HOOK_SI_SLOT = 371
+FO_HOOK_SI_NAME = "?GetReplacementChild@ScriptInterfaceImp@@UAEHH@Z"
 # ScriptInterface methods the converted script implements itself.
 INTERNAL = re.compile(r"ScriptCreate_|ScriptGet_|ScriptDestroy_|(Add|Remove)(To|From)(Load|Save)$")
 VAR_SLOTS = {4: "is_dirty", 5: "set_clean", 6: "mark_dirty", 7: "set", 8: "get",
@@ -339,6 +342,11 @@ class Dsl:
 
     def si(self, slot):
         names = self.engine.get("ScriptInterfaceImp") or []
+        # The Fleet Operations hook appends one slot after the stock table (3.x, Evolution
+        # and Roots; read from the hooks, static); only a mission built against the hook's
+        # header calls it.
+        if slot == FO_HOOK_SI_SLOT and len(names) == FO_HOOK_SI_SLOT:
+            return FO_HOOK_SI_NAME
         return names[slot] if slot < len(names) else None
 
     def var_slot(self, kind, slot):

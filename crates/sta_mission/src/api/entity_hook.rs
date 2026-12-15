@@ -27,6 +27,7 @@ pub(crate) const ON_DESTROY: i64 = 0;
 pub(crate) const ON_REPLACE: i64 = 1;
 
 pub(crate) struct Row {
+    serial: u64,
     target: EntityRef,
     id: String,
     kind: i64,
@@ -38,6 +39,27 @@ pub(crate) struct Row {
 #[derive(Default)]
 pub(crate) struct Store {
     rows: Vec<Row>,
+    next_serial: u64,
+}
+
+/// The hook object of row `serial`: `hookType` reads and writes the row's kind (the kind it had
+/// when the object was made, once the row is gone).
+fn hook_object(lua: &Lua, ctx: &Shared, serial: u64, id: &str, kind: i64, argument: Value) -> mlua::Result<mlua::Table> {
+    let (get_ctx, set_ctx) = (ctx.clone(), ctx.clone());
+    super::live_hook_object(
+        lua,
+        id,
+        argument,
+        "hookType",
+        move |_| Ok(Value::Integer(get_ctx.borrow().entity_hooks.rows.iter().find(|r| r.serial == serial).map_or(kind, |r| r.kind))),
+        move |_, v| {
+            let kind = super::hook_type_value("EntityHook.hookType", &v)?;
+            if let Some(r) = set_ctx.borrow_mut().entity_hooks.rows.iter_mut().find(|r| r.serial == serial) {
+                r.kind = kind;
+            }
+            Ok(())
+        },
+    )
 }
 
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
@@ -68,7 +90,9 @@ pub(crate) fn hook(ctx: &Shared, target: &EntityRef, args: &[Value]) -> mlua::Re
         return Ok(false);
     }
     let receiver = (!matches!(args[2], Value::Nil | Value::Boolean(false))).then(|| args[2].clone());
-    c.entity_hooks.rows.push(Row { target: target.clone(), id, kind, receiver, func: func.clone(), argument: args[4].clone() });
+    let serial = c.entity_hooks.next_serial.checked_add(1).ok_or_else(|| bad("ids exhausted"))?;
+    c.entity_hooks.next_serial = serial;
+    c.entity_hooks.rows.push(Row { serial, target: target.clone(), id, kind, receiver, func: func.clone(), argument: args[4].clone() });
     Ok(true)
 }
 
@@ -91,13 +115,13 @@ pub(crate) fn unhook(ctx: &Shared, target: &EntityRef, which: &Value) -> mlua::R
 
 /// `entity.hooks`: the unit's hooks by id.
 pub(crate) fn hooks(lua: &Lua, ctx: &Shared, target: &EntityRef) -> mlua::Result<mlua::Table> {
-    let rows: Vec<(String, Value)> = ctx.borrow().entity_hooks.rows.iter()
+    let rows: Vec<(u64, String, i64, Value)> = ctx.borrow().entity_hooks.rows.iter()
         .filter(|r| r.target.same_entity(target))
-        .map(|r| (r.id.clone(), r.argument.clone()))
+        .map(|r| (r.serial, r.id.clone(), r.kind, r.argument.clone()))
         .collect();
     let t = lua.create_table()?;
-    for (id, argument) in rows {
-        t.raw_set(id.clone(), super::hook_object(lua, &id, argument)?)?;
+    for (serial, id, kind, argument) in rows {
+        t.raw_set(id.clone(), hook_object(lua, ctx, serial, &id, kind, argument)?)?;
     }
     Ok(t)
 }
@@ -133,9 +157,9 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
     };
     for firing in firings {
         // The hooks as they stand now, a copy: a callback may add or remove hooks.
-        let calls: Vec<(String, Option<Value>, Function, Value)> = ctx.borrow().entity_hooks.rows.iter()
+        let calls: Vec<(u64, String, Option<Value>, Function, Value)> = ctx.borrow().entity_hooks.rows.iter()
             .filter(|r| r.target.id() == Some(firing.target) && r.kind == firing.kind)
-            .map(|r| (r.id.clone(), r.receiver.clone(), r.func.clone(), r.argument.clone()))
+            .map(|r| (r.serial, r.id.clone(), r.receiver.clone(), r.func.clone(), r.argument.clone()))
             .collect();
         // After the replacement the unit's hooks follow its successor; a gone unit's are dropped.
         {
@@ -149,14 +173,14 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
                 None => c.entity_hooks.rows.retain(|r| r.target.id() != Some(firing.target)),
             }
         }
-        for (id, receiver, func, argument) in calls {
+        for (serial, id, receiver, func, argument) in calls {
             crate::sandbox::refill(lua);
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> mlua::Result<()> {
                 let entity = match firing.entity {
                     Some(new) => Value::UserData(super::entity::handle(lua, ctx, new)?),
                     None => Value::Nil,
                 };
-                let hook = super::hook_object(lua, &id, argument)?;
+                let hook = hook_object(lua, ctx, serial, &id, firing.kind, argument)?;
                 match receiver {
                     Some(r) => func.call::<()>((r, entity, hook)),
                     None => func.call::<()>((entity, hook)),

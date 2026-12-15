@@ -150,6 +150,7 @@ fn player_resource_aliases_and_amount_traded() {
 fn race_fields_read_the_race_odf() {
     let row = sta_content::RaceScriptValues {
         name: "fx".into(),
+        number: 3,
         display_key: Some("MADE_UP_KEY".into()),
         slot: Some(2),
         boarding_strength: Fixed::from_f64(1.5),
@@ -162,6 +163,7 @@ fn race_fields_read_the_race_odf() {
         "local r = Race.find('fx'); return r.boardingStrength, r.displayName, r.repairStrength, r.instantActionSlot",
     ).unwrap();
     assert_eq!(read, (1.5, "MADE_UP_KEY".into(), 0.0, 2));
+    assert_eq!(rt.eval::<i64>("return Race.find('fx').number").unwrap(), 3);
 }
 
 #[test]

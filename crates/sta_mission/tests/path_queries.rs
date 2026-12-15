@@ -121,12 +121,15 @@ fn exists_requires_exactly_one_nonempty_utf8_string() {
 }
 
 #[test]
-fn mutation_methods_remain_unsupported() {
+fn remove_keeps_the_loaders_byte_count() {
+    // The loader's `remove(1)` of a two-point path copies back one byte (a zero byte of the first
+    // point's x here) and drops the last point (bug-compatible).
     let mut rt = runtime("");
     rt.eval::<()>("Path('FlyBy'):remove(1)").unwrap();
-    assert_eq!(rt.unsupported(), [("Path.remove".into(), 1)]);
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
     assert!(rt.take_commands().is_empty());
-    assert!(rt.eval::<bool>("return Path.exists('FlyBy')").unwrap());
+    let read: (i64, f64, f64) = rt.eval("local p = Path('FlyBy'); return p.count, p.points[1].x, p.points[1].z").unwrap();
+    assert_eq!(read, (1, 12.5, 30.0));
 }
 
 #[test]

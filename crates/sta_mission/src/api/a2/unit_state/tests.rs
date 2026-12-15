@@ -9,7 +9,7 @@ use sta_sim::command::{Command, CommandKind, Edit, Subsystem};
 use sta_sim::orders::A1OrderMode;
 use sta_sim::setup::{Control, Controller, GameOptions, GameSetup, PlayerSetup};
 use sta_sim::view::{TransitPhase, TransitRow, WorldView};
-use sta_sim::{Sim, WorldSource};
+use sta_sim::{Sim, SimEvent, WorldSource};
 
 use crate::api::MissionConfig;
 use crate::runtime::MissionRuntime;
@@ -292,4 +292,38 @@ fn capital_ships_destroyed_is_a_count_of_none() {
     assert!(!eval::<bool>(&s.rt, "return A2.AllCapitalShipsDestroyed(0)"));
     s.step(&[script(1, Edit::Remove(s.ids[1]))]);
     assert!(eval::<bool>(&s.rt, "return A2.AllCapitalShipsDestroyed(1)"), "the scout is no capital ship");
+}
+
+/// The runtime sees the current view without the units `gone`, with `events`.
+fn think_without(s: &mut Scene, gone: &[EntityId], events: &[SimEvent]) {
+    let mut view = s.sim.view().as_ref().clone();
+    view.units.retain(|u| !gone.contains(&u.id));
+    let mut later = Vec::new();
+    s.rt.think(&view, events, &mut later);
+}
+
+fn child(s: &Scene, h: EntityId) -> i64 {
+    eval(&s.rt, &format!("return A2.GetReplacementChild({})", h.0))
+}
+
+#[test]
+fn get_replacement_child_follows_the_replacement_links_under_the_hook() {
+    let s = scene();
+    assert!(eval::<bool>(&s.rt, "return A2.GetReplacementChild == nil"), "stock Armada II has no such call");
+    let mut s = scene_with(Profile::Fo3);
+    let [a, _, f, _, scout] = s.ids;
+    let replaced = |old, new| SimEvent::Replaced { old, new, select: false };
+    think_without(&mut s, &[], &[]);
+    assert_eq!(child(&s, a), 0, "a live unit: 0");
+    // `a` replaced by the scout.
+    think_without(&mut s, &[a], &[replaced(a, scout)]);
+    assert_eq!((child(&s, a), child(&s, scout)), (i64::from(scout.0), 0));
+    // The scout replaced by the freighter: the original resolves through the root, the scout as
+    // the parent.
+    think_without(&mut s, &[a, scout], &[replaced(scout, f)]);
+    assert_eq!((child(&s, a), child(&s, scout)), (i64::from(f.0), i64::from(f.0)));
+    // The newest gone: nothing left.
+    think_without(&mut s, &[a, scout, f], &[]);
+    assert_eq!((child(&s, a), child(&s, scout), child(&s, f)), (0, 0, 0));
+    assert!(s.rt.eval::<i64>("return A2.GetReplacementChild('x')").is_err());
 }

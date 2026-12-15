@@ -298,7 +298,7 @@ pub(crate) fn set_gate_owner(e: &Entity, player: &Value) -> mlua::Result<bool> {
 
 /// The loader's numbering of `Container.Type` (its resource enumeration) and of
 /// `Player.TradeDirection`.
-const RESOURCE_TYPES: [(&str, i64); 9] = [
+pub(crate) const RESOURCE_TYPES: [(&str, i64); 9] = [
     ("Crew", 0), ("Officers", 1), ("Dilithium", 2), ("Latinum", 3), ("Metal", 4), ("Biomatter", 5),
     ("Tritanium", 3), ("Supply", 5), ("CollectiveConnections", 4),
 ];

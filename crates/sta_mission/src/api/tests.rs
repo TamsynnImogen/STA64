@@ -186,7 +186,7 @@ fn entity_properties_read_the_view_and_content() {
     let g = game(
         r#"
         local h = EntityFinder():findOne('hero')
-        ID, ODF, CLASS, OWNER, LABEL, VALID = h.id, h.odf, h.class, h.player.number, h.label, h.valid
+        ID, ODF, CLASS, OWNER, LABEL, VALID = h.id, h.odf, h.class.label, h.player.number, h.label, h.valid
         HULL, MAXHULL, X = h.hull, h.maxHull, h.position.x
         ISCRAFT, ISSTAR, ISENT, ISGO = h:isType(Entity.Type.Craft), h:isType(Entity.Type.Starbase), h:isType(Entity.Type.Entity), h:isType(Entity.Type.GameObject)
         RACE = h.race
@@ -1477,3 +1477,4 @@ fn hull_is_the_fraction_of_the_maximum_both_ways() {
 
 mod loader_calls;
 mod loader_extras;
+mod loader_extras_2;

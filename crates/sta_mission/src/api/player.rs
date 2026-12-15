@@ -144,7 +144,8 @@ impl UserData for Player {
             }
             Ok(())
         });
-        f.add_field_method_get("isAI", |_, _| Ok(false));
+        // The loader asks the engine's AI-team test (`IsAITeam`, read from its source, static).
+        f.add_field_method_get("isAI", |_, p| Ok(super::state_queries::is_ai_team(&mut p.ctx.borrow_mut(), p.id, "Player.isAI")));
         f.add_field_method_get("slotType", |_, p| {
             Ok(if p.ctx.borrow().seat == p.id { "Human" } else { "None" })
         });
@@ -248,6 +249,10 @@ impl UserData for ObjectiveHandle {
         f.add_field_method_get("id", |_, o| Ok(o.id));
         f.add_field_method_get("title", |_, o| Ok(o.with(|o| o.title.clone())));
         f.add_field_method_set("title", |_, o, t: String| { let _ = o.with(|o| o.title = t); Ok(()) });
+        // The loader's `text` is the objective's line, which STA64 keeps as its title
+        // (`mmm_loader.dll`, read from its source, static).
+        f.add_field_method_get("text", |_, o| Ok(o.with(|o| o.title.clone())));
+        f.add_field_method_set("text", |_, o, t: String| { let _ = o.with(|o| o.title = t); Ok(()) });
         f.add_field_method_get("description", |_, o| Ok(o.with(|o| o.description.clone())));
         f.add_field_method_set("description", |_, o, t: String| { let _ = o.with(|o| o.description = t); Ok(()) });
         f.add_field_method_get("state", |_, o| {
