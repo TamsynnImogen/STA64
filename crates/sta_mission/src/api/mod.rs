@@ -14,7 +14,7 @@
 //!
 //! # Bound names
 //!
-//! - `Vector(x, y, z)` (`+ - *`, `length`, `distance`);
+//! - `Vector(x, y, z)` (`+ - * /`, `length`, `lengthSquared`, `dot cross normalize lerp`);
 //! - `Entity.Type.*`, `Order.*` (also `GameObject.Order.*`), `Relation.*`,
 //!   `SlotType.*` enum values;
 //! - queued `Entity.add(odf, player, Vector)` handles, see `spawn`;
@@ -76,6 +76,7 @@ mod entity_ref;
 mod camera_intent;
 mod monitor;
 mod race;
+mod roots_fields;
 mod search;
 mod state_queries;
 mod condition_monitor;
@@ -96,12 +97,27 @@ pub use monitor::MonitorKind;
 pub(crate) use monitor::MonitorState;
 pub(crate) use spawn::take_removed;
 
-pub(crate) fn fire_monitors(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
+/// `due`: the loader's update pass runs this tick (`Game.updateTime`, [`roots_fields`]); timers and
+/// condition monitors wait for it. Entity hooks and event monitors read this tick's events and run
+/// every tick.
+pub(crate) fn fire_monitors(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>, due: bool) {
     // MMM checks its entity references before its timers and monitors (`mmm_loader.dll`, static).
     entity_hook::fire(lua, ctx, errors);
     monitor::fire_monitors(lua, ctx, errors);
-    condition_monitor::fire(lua, ctx, errors);
-    timer::fire_timers(lua, ctx, errors);
+    if due {
+        condition_monitor::fire(lua, ctx, errors);
+        timer::fire_timers(lua, ctx, errors);
+    }
+}
+
+/// Whether the loader's update pass runs at game time `time` (`Game.updateTime`).
+pub(crate) fn update_due(ctx: &Shared, time: f64) -> bool {
+    ctx.borrow().roots.update_due(time)
+}
+
+/// The loader's update pass ran at `time`.
+pub(crate) fn updated(ctx: &Shared, time: f64) {
+    ctx.borrow_mut().roots.updated(time);
 }
 
 pub(crate) fn fire_text_input(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
@@ -341,6 +357,8 @@ pub(crate) struct Ctx {
     /// What MMM's `Game` switches were last set to: `[allowWarp, ferengiCanSteal, ferengiCanTrade]`
     /// (all on until a script turns one off).
     pub game_switches: [bool; 3],
+    /// Roots loader fields the view does not show, and `Game.updateTime` ([`roots_fields`]).
+    pub(crate) roots: roots_fields::Store,
 }
 
 /// A requested mission end: `SucceedMission(seconds, text)` /
@@ -447,6 +465,7 @@ impl Ctx {
             entity_hooks: entity_hook::Store::default(),
             player_names: BTreeMap::new(),
             game_switches: [true; 3],
+            roots: roots_fields::Store::default(),
         }
     }
 
@@ -707,23 +726,59 @@ pub(crate) const ORDERS: &[&str] = &[
 
 const SLOT_TYPES: &[&str] = &["AI_Easy", "AI_Hard", "AI_Neural", "AI_Normal", "Human", "None", "Observer"];
 
+/// MMM's `Vector` (the loader's 3-vector class, `mmm_loader.dll`, read from its source and binary,
+/// static): `Vector()` is the zero vector; `+` and `-` take two vectors, `*` and `/` a vector and a
+/// number (in that order), and `Vector * Matrix` transforms by the transposed matrix; any other
+/// operand raises, as the loader's operator dispatch does (`Vector * Vector` too). `length` and
+/// `lengthSquared` are properties; `dot`, `cross`, `normalize` and `lerp` are methods. `cross`
+/// keeps the loader's x component, `y*o.y - z*o.y` (the Roots binary has the same code);
+/// `normalize` of the zero vector gives NaN components; `lerp(o, t)` answers a copy of the vector
+/// for `t <= 0` and of `o` for `t >= 1`. `==`, unary `-` and `tostring` are STA64's own (the
+/// loader has none of them). The loader works in single precision; these are Lua numbers.
 const VECTOR: &str = r#"
 local V = {}
-V.__index = V
+local methods = {}
 local function new(x, y, z) return setmetatable({ x = x or 0, y = y or 0, z = z or 0 }, V) end
-V.__add = function(a, b) return new(a.x + b.x, a.y + b.y, a.z + b.z) end
-V.__sub = function(a, b) return new(a.x - b.x, a.y - b.y, a.z - b.z) end
+local function isvec(v) return getmetatable(v) == V end
+local function lsq(v) return v.x * v.x + v.y * v.y + v.z * v.z end
+local properties = { length = function(v) return math.sqrt(lsq(v)) end, lengthSquared = lsq }
+V.__index = function(v, k)
+  local p = properties[k]
+  if p then return p(v) end
+  return methods[k]
+end
+local function operands(op, a, b) error("Vector: no operator " .. op .. " for " .. type(a) .. " and " .. type(b), 3) end
+V.__add = function(a, b)
+  if not (isvec(a) and isvec(b)) then operands("+", a, b) end
+  return new(a.x + b.x, a.y + b.y, a.z + b.z)
+end
+V.__sub = function(a, b)
+  if not (isvec(a) and isvec(b)) then operands("-", a, b) end
+  return new(a.x - b.x, a.y - b.y, a.z - b.z)
+end
 V.__mul = function(a, b)
-  if type(a) == "number" then a, b = b, a end
-  if type(b) == "number" then return new(a.x * b, a.y * b, a.z * b) end
-  return a.x * b.x + a.y * b.y + a.z * b.z
+  if isvec(a) and type(b) == "number" then return new(a.x * b, a.y * b, a.z * b) end
+  if isvec(a) and type(b) == "table" and type(b.m) == "table" and type(b.transpose) == "function" then
+    return b:transpose() * a
+  end
+  operands("*", a, b)
+end
+V.__div = function(a, b)
+  if not (isvec(a) and type(b) == "number") then operands("/", a, b) end
+  return new(a.x / b, a.y / b, a.z / b)
 end
 V.__unm = function(a) return new(-a.x, -a.y, -a.z) end
 V.__eq = function(a, b) return a.x == b.x and a.y == b.y and a.z == b.z end
 V.__tostring = function(a) return "(" .. a.x .. ", " .. a.y .. ", " .. a.z .. ")" end
-function V:length() return math.sqrt(self.x * self.x + self.y * self.y + self.z * self.z) end
-function V:distance(o) return (self - o):length() end
-Vector = setmetatable({}, { __call = function(_, x, y, z) return new(x, y, z) end, __index = V })
+function methods.dot(a, o) return a.x * o.x + a.y * o.y + a.z * o.z end
+function methods.cross(a, o) return new(a.y * o.y - a.z * o.y, a.z * o.x - a.x * o.z, a.x * o.y - a.y * o.x) end
+function methods.normalize(a) return a * (1 / a.length) end
+function methods.lerp(a, o, t)
+  if t <= 0 then return new(a.x, a.y, a.z) end
+  if t >= 1 then return new(o.x, o.y, o.z) end
+  return new(a.x + (o.x - a.x) * t, a.y + (o.y - a.y) * t, a.z + (o.z - a.z) * t)
+end
+Vector = setmetatable({}, { __call = function(_, x, y, z) return new(x, y, z) end, __index = methods })
 return new
 "#;
 
@@ -924,6 +979,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     player::install(lua, ctx)?;
     ignored::install(lua)?;
     race::install(lua, ctx)?;
+    roots_fields::install(lua)?;
     monitor::install(lua, ctx)?;
     text_input::install(lua, ctx)?;
     timer::install(lua, ctx)?;

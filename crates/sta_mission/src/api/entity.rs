@@ -127,8 +127,13 @@ impl UserData for Entity {
             Ok(e.key.id().and_then(|id| c.view.attrs.names.binary_search_by_key(&id, |r| r.0).ok().map(|i| c.view.attrs.names[i].1.clone())).unwrap_or_default())
         });
         for name in ["player", "owner"] {
-            f.add_field_method_get(name, |lua, e| {
-                let owner = e.with(|_, u| u.map(|u| u.owner));
+            f.add_field_method_get(name, move |lua, e| {
+                // A wormhole's `owner` is its gate team (`roots_fields`).
+                let gate = if name == "owner" { super::roots_fields::gate_owner(e) } else { None };
+                let owner = match gate {
+                    Some(team) => team,
+                    None => e.with(|_, u| u.map(|u| u.owner)),
+                };
                 match owner {
                     Some(o) => Ok(Value::UserData(lua.create_userdata(Player { id: o, ctx: e.ctx.clone() })?)),
                     None => Ok(Value::Nil),
@@ -258,6 +263,13 @@ impl UserData for Entity {
             });
         }
         f.add_field_method_get("systems", super::craft::systems);
+        super::roots_fields::add_entity_fields(f);
+        f.add_field_function_set("owner", |lua, this: AnyUserData, value: Value| {
+            if super::roots_fields::set_gate_owner(&*this.borrow::<Entity>()?, &value)? {
+                return Ok(());
+            }
+            super::handle_fields::store(lua, &this, Value::String(lua.create_string("owner")?), value)
+        });
         f.add_field_method_get("hooks", |lua, e| super::entity_hook::hooks(lua, &e.ctx, &e.key));
         // MMM's wormhole `link = w`: the engine's partner setter when `w` is a wormhole, nothing
         // otherwise; `expireOnClose = b` arms the gate's expiry whatever `b` is (the engine's

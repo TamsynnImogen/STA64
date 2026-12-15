@@ -51,10 +51,30 @@ fn string(value: &Value, name: &str) -> mlua::Result<String> {
 }
 
 impl UserData for TextInput {
+    /// `TextInput.hooks`: a new table each read of the active hooks by id, each with `id`,
+    /// `argument` and `pattern` (`mmm_loader.dll`, static).
+    fn add_fields<F: mlua::UserDataFields<Self>>(f: &mut F) {
+        f.add_field_method_get("hooks", |lua, input| {
+            let rows: Vec<(String, Value, String)> = input.0.borrow().text_input.hooks.iter()
+                .filter(|h| h.active)
+                .map(|h| (h.id.clone(), h.argument.clone(), h.pattern.clone()))
+                .collect();
+            let t = lua.create_table()?;
+            for (id, argument, pattern) in rows {
+                let hook = super::hook_object(lua, &id, argument)?;
+                hook.raw_set("pattern", pattern)?;
+                t.raw_set(id, hook)?;
+            }
+            Ok(t)
+        });
+    }
+
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
         methods.add_method("hook", |_, input, args: MultiValue| {
-            if args.len() != 5 {
-                return Err(bad("hook expects (id, receiverTable, callback, argument, pattern)"));
+            // The loader also takes the four-argument form, with no pattern ("", which matches any
+            // text; `mmm_loader.dll`, static).
+            if !matches!(args.len(), 4 | 5) {
+                return Err(bad("hook expects (id, receiverTable, callback, argument[, pattern])"));
             }
             let id = string(&args[0], "id")?;
             let Value::Table(receiver) = &args[1] else {
@@ -63,7 +83,10 @@ impl UserData for TextInput {
             let Value::Function(callback) = &args[2] else {
                 return Err(bad("callback must be a function"));
             };
-            let pattern = string(&args[4], "pattern")?;
+            let pattern = match args.get(4) {
+                Some(p) => string(p, "pattern")?,
+                None => String::new(),
+            };
             if pattern.len() > MAX_PATTERN_BYTES {
                 return Err(bad("pattern exceeds 4096 bytes"));
             }

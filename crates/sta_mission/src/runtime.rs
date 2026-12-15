@@ -813,8 +813,14 @@ impl MissionRuntime {
         let time = tick as f64 / TICK_HZ as f64;
         let mut failures = Vec::new();
         crate::sandbox::refill(&self.inner.lua);
-        api::fire_monitors(&self.inner.lua, &self.inner.ctx, &mut failures);
-        for cb in self.inner.callbacks.iter_mut().filter(|c| !c.disabled) {
+        // MMM's update pass (timers, condition monitors and the registered callbacks) waits for
+        // `Game.updateTime` seconds since the last one (`mmm_loader.dll`, static).
+        let due = api::update_due(&self.inner.ctx, time);
+        api::fire_monitors(&self.inner.lua, &self.inner.ctx, &mut failures, due);
+        if due {
+            api::updated(&self.inner.ctx, time);
+        }
+        for cb in self.inner.callbacks.iter_mut().filter(|c| !c.disabled && due) {
             // A Lua error is a Result; catch_unwind also guards a panic in
             // a Rust function installed into the state.
             crate::sandbox::refill(&self.inner.lua);

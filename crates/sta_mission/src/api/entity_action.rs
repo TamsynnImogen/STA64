@@ -75,6 +75,11 @@ pub(crate) enum AttrEdit {
     /// A horizontal direction (x, z), already scaled into range.
     Heading(f64, f64),
     Omega(f64),
+    /// Roots `hide`, `impulseSpeed`, `alert` and `specialEnergy` (absolute; `roots_fields`).
+    Hidden(bool),
+    ImpulseSpeed(f64),
+    Alert(sta_sim::command::AlertState),
+    SpecialEnergy(f64),
 }
 
 impl AttrEdit {
@@ -91,6 +96,10 @@ impl AttrEdit {
             Self::Race(_) => "Entity.race",
             Self::Heading(..) => "Entity.forward",
             Self::Omega(_) => "Entity.omega",
+            Self::Hidden(_) => "Entity.hide",
+            Self::ImpulseSpeed(_) => "Craft.impulseSpeed",
+            Self::Alert(_) => "Craft.alert",
+            Self::SpecialEnergy(_) => "Entity.specialEnergy",
         }
     }
 
@@ -111,6 +120,10 @@ impl AttrEdit {
             Self::Name(s) if s.len() > sta_sim::switches::MAX_NAME_BYTES => return None,
             Self::Name(s) => Text(s.clone()),
             Self::Race(s) => Text(s.clone()),
+            Self::Hidden(on) => Num(f64::from(u8::from(*on))),
+            Self::SpecialEnergy(v) => Num(v.max(0.0)),
+            // Read through the queued edit (`GetImpulseSpeed`, `alert::state`).
+            Self::ImpulseSpeed(_) | Self::Alert(_) => return None,
         })
     }
 
@@ -129,6 +142,10 @@ impl AttrEdit {
             Self::Race(s) => Edit::UnitRace(id, s.clone()),
             Self::Heading(x, z) => Edit::Heading(id, (Fixed::from_f64(*x), Fixed::from_f64(*z))),
             Self::Omega(v) => Edit::AngularVelocity(id, Fixed::from_f64(*v)),
+            Self::Hidden(on) => Edit::Hidden(id, *on),
+            Self::ImpulseSpeed(v) => Edit::MaxSpeed(id, Some(super::roots_fields::fixed(*v))),
+            Self::Alert(s) => Edit::Alert(id, *s),
+            Self::SpecialEnergy(v) => Edit::SetEnergy(id, super::roots_fields::fixed(*v)),
         }
     }
 }
