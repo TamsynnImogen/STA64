@@ -1478,3 +1478,4 @@ fn hull_is_the_fraction_of_the_maximum_both_ways() {
 mod loader_calls;
 mod loader_extras;
 mod loader_extras_2;
+mod class_objects;
