@@ -10,6 +10,7 @@ sources:
   - crates/sta_assets/src/m3d.rs
   - crates/sta_assets/src/model.rs
   - crates/sta64/src/render/model_scene.rs
+  - crates/sta64/src/render/hulls.rs
   - docs/ARCHITECTURE.md
   - docs/M3D_NODE_SUPPORT.md
   - fixtures/models/README-gltf.md
@@ -112,6 +113,18 @@ Rules for what a file may reference:
 - Material images must be PNG or JPEG. KTX2 inside a glTF is not read.
 - Normal maps, vertex colours, two UV sets, sampler wrap and filter modes and
   `KHR_materials_unlit` are carried over.
+
+### SOD texture alpha
+
+What a SOD mesh's texture alpha does depends on the mesh's texture material and
+its lighting material, as in the original engine:
+
+- `alphathreshold` (and, in files before version 1.7, a texture-material entry
+  that alpha-tests): texels with alpha below one half are cut out.
+- A self-illuminating lighting material: the alpha marks the lit-from-within
+  texels.
+- Otherwise, including `default` and `opaque`: the alpha is ignored and the
+  mesh draws whole. To make holes in a hull, use `alphathreshold`.
 
 ### M3D
 

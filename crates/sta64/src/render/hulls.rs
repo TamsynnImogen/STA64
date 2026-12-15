@@ -139,9 +139,6 @@ pub struct HullPart {
     /// The group's lighting material is self-illuminating: the texture's alpha marks
     /// the lit-from-within texels.
     pub self_illum: bool,
-    /// The texture's alpha is a cut-out (a `default` mesh whose group is not
-    /// self-illuminating: open girders).
-    pub cut_alpha: bool,
     /// The group's SOD lighting material, for the Stock profile (`render/stock/hulls.rs`).
     pub stock: Option<crate::render::stock::hulls::StockLight>,
     /// The group is a team face the original draws with the team colour in place of its material's
@@ -583,7 +580,11 @@ pub fn hull_material(m: &StandardMaterial, part: &HullPart, view: &HullView) -> 
     } else {
         (AMBIENT, SPEC, SPEC_POW, RIM, SUN)
     };
-    let cut = matches!(m.alpha_mode, AlphaMode::Mask(_)) || part.cut_alpha;
+    // Only an alpha-tested texture material (`alphathreshold`, a pre-1.7 table entry that tests) cuts the
+    // texture's alpha out: the engine's `default` and `opaque` materials never alpha-test, and its bump path
+    // turns the test off on every pass (read from the executable, static; stock Armada II 1.1, the engine
+    // Fleet Operations 3.x runs unchanged there). Elsewhere the alpha is self-illumination or unused.
+    let cut = matches!(m.alpha_mode, AlphaMode::Mask(_));
     let mut params = HullParams {
         amb: Vec3::from(amb).extend(if part.self_illum { SELF_ILLUM } else { 0.0 }),
         misc: Vec4::new(1.0, spec, pow, sun),
@@ -975,7 +976,7 @@ mod tests {
     #[test]
     fn only_cut_parts_are_mask_materials() {
         let view = HullView::default();
-        let cut = hull_material(&standard(), &HullPart { cut_alpha: true, ..default() }, &view);
+        let cut = hull_material(&StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), ..standard() }, &HullPart::default(), &view);
         assert!(matches!(cut.alpha_mode(), AlphaMode::Mask(_)));
         let plain = hull_material(&standard(), &HullPart::default(), &view);
         assert!(matches!(plain.alpha_mode(), AlphaMode::Opaque));
@@ -1018,11 +1019,13 @@ mod tests {
         let bumped = hull_material(&StandardMaterial { normal_map_texture: Some(Handle::default()), ..standard() }, &HullPart::default(), &view);
         assert_eq!(bumped.params.misc, Vec4::new(1.0, BORG_SPEC, BORG_SPEC_POW, BORG_SUN));
         assert_eq!(bumped.params.cut.y, BUMP);
-        let glow = hull_material(&standard(), &HullPart { self_illum: true, cut_alpha: false, ..default() }, &view);
+        let glow = hull_material(&standard(), &HullPart { self_illum: true, ..default() }, &view);
         assert_eq!(glow.params.amb.w, SELF_ILLUM);
         assert_eq!(glow.params.cut.x, 0.0);
-        let open = hull_material(&standard(), &HullPart { self_illum: false, cut_alpha: true, ..default() }, &view);
+        let open = hull_material(&StandardMaterial { alpha_mode: AlphaMode::Mask(0.5), ..standard() }, &HullPart::default(), &view);
         assert_eq!(open.params.cut.x, 1.0);
+        // An opaque part never cuts, whatever its texture's alpha holds.
+        assert_eq!(plain.params.cut.x, 0.0);
     }
 
     #[test]
