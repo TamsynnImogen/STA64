@@ -304,6 +304,26 @@ fn set_ai_on_a_computer_seat_is_forced_back() {
 }
 
 #[test]
+fn seat_ai_off_stops_the_seat_and_keeps_it_off_until_switched_on() {
+    let s = setup();
+    let hub = MissionAiHub::new(library());
+    let _ai = hub.controller(&s, P0);
+    hub.submit_requests([load("build.aip"), AiRequest::SeatAi(P0, false), AiRequest::SetAi(P0, true), AiRequest::SetAi(P0, false), AiRequest::Enable(P0)]);
+    assert!(!hub.is_ai(P0) && !hub.is_enabled(P0), "no flag-back once the lobby kind is human; Enable needs an AI team");
+    assert!(hub.runs(P0), "the seat keeps its controller");
+    hub.submit_requests([AiRequest::SeatAi(P0, true)]);
+    assert!(hub.is_ai(P0) && hub.is_enabled(P0), "both flags on");
+    // The human seat has no AI here: the write changes nothing.
+    hub.submit_requests([AiRequest::SeatAi(P1, true)]);
+    assert!(!hub.is_ai(P1) && !hub.runs(P1));
+
+    let (off, _) = run_requests(&[(0, load("build.aip")), (0, AiRequest::SeatAi(P0, false))], 600);
+    assert!(off.is_empty(), "nothing of the seat's AI runs: {off:?}");
+    let (back, _) = run_requests(&[(0, load("build.aip")), (0, AiRequest::SeatAi(P0, false)), (300, AiRequest::SeatAi(P0, true))], 600);
+    assert!(!back.is_empty() && back.iter().all(|(t, _)| *t >= 300), "runs again from the switch: {:?}", back.first());
+}
+
+#[test]
 fn load_then_disable_idles_the_seat_and_disable_then_load_does_not() {
     let (a, _) = run_requests(&[(0, load("build.aip")), (0, AiRequest::Disable(P0))], 900);
     assert!(a.is_empty(), "loaded but disabled: no building, no waves: {a:?}");

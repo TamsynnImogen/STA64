@@ -100,6 +100,11 @@ impl UserData for TextInput {
             }
             Ok(t)
         });
+        // The line being typed and whether the chat box is open are each client's own input
+        // state (read from the executable, static), which lockstep mission Lua cannot read: they
+        // answer "" and false on every peer. Finished lines reach scripts through `hook`.
+        f.add_field_method_get("text", |_, _| Ok(""));
+        f.add_field_method_get("active", |_, _| Ok(false));
     }
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {

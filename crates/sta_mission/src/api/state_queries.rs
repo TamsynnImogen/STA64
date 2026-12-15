@@ -112,10 +112,12 @@ pub(crate) fn relation_is(c: &Ctx, a: PlayerId, b: PlayerId, confirmed: bool, wa
 pub(crate) fn ai_state(c: &Ctx, seat: PlayerId) -> Option<(bool, bool)> {
     use sta_ai::AiRequest;
     let hub = c.ai_hub.as_ref()?;
-    let ai = hub.is_ai(seat);
+    let mut ai = hub.is_ai(seat);
     let mut enabled = hub.is_enabled(seat);
+    let computer = hub.runs(seat);
     for request in &c.ai_requests[c.ai_requests_taken.min(c.ai_requests.len())..] {
         match request {
+            AiRequest::SeatAi(t, on) if *t == seat && computer => (ai, enabled) = (*on, *on),
             AiRequest::Enable(t) | AiRequest::Load(t, _) if *t == seat => enabled = true,
             AiRequest::Disable(t) if *t == seat => enabled = false,
             AiRequest::EnableAll => enabled = true,
@@ -126,7 +128,7 @@ pub(crate) fn ai_state(c: &Ctx, seat: PlayerId) -> Option<(bool, bool)> {
     Some((ai, ai && enabled))
 }
 
-/// `IsAITeam(seat)` for the Roots fields that ask it (`Player.isAI`, `entity.aiControlled`): the
+/// `IsAITeam(seat)` for the Roots field that asks it (`entity.aiControlled`): the
 /// hub's answer, else false, counted as `what` (no hub attached).
 pub(crate) fn is_ai_team(c: &mut Ctx, seat: PlayerId, what: &str) -> bool {
     match ai_state(c, seat) {

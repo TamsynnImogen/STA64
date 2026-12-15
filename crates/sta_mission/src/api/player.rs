@@ -144,10 +144,37 @@ impl UserData for Player {
             }
             Ok(())
         });
-        // The loader asks the engine's AI-team test (`IsAITeam`, read from its source, static).
-        f.add_field_method_get("isAI", |_, p| Ok(super::state_queries::is_ai_team(&mut p.ctx.borrow_mut(), p.id, "Player.isAI")));
+        // MMM's `isAI` is true for an AI team whose AI is switched on, and `isAI = b` sets both
+        // flags to `b` and the seat's lobby kind to a computer or a human seat (read from the
+        // loader source). The AI hub applies the write with the script's other AI requests.
+        f.add_field_method_get("isAI", |_, p| {
+            let mut c = p.ctx.borrow_mut();
+            Ok(match super::state_queries::ai_state(&c, p.id) {
+                Some((_, on)) => on,
+                None => {
+                    c.unsupported("Player.isAI: the host attached no AI hub");
+                    false
+                }
+            })
+        });
+        f.add_field_method_set("isAI", |_, p, value: Value| {
+            let Value::Boolean(on) = value else {
+                return Err(mlua::Error::runtime("Player.isAI requires a boolean"));
+            };
+            let mut c = p.ctx.borrow_mut();
+            if on && c.ai_hub.as_ref().is_some_and(|hub| !hub.runs(p.id)) {
+                // The seat has no AI here (a human's): handing it to the AI is not supported.
+                c.unsupported("Player.isAI = true on a seat without an AI");
+            }
+            c.ai_requests.push(sta_ai::AiRequest::SeatAi(p.id, on));
+            Ok(())
+        });
+        // The seat's lobby kind from the shared game setup, the same on every peer; MMM answers
+        // the engine's number for it, which `SlotType.*` shares (read from the loader source and
+        // the executable, static).
         f.add_field_method_get("slotType", |_, p| {
-            Ok(if p.ctx.borrow().seat == p.id { "Human" } else { "None" })
+            let c = p.ctx.borrow();
+            Ok(c.slot_kinds.iter().find(|(id, _)| *id == p.id).map_or(super::SlotKind::None, |(_, k)| *k).number())
         });
         // SIM-54. Both are raw field writes in the Roots engine (read from the executable,
         // static): `maxOfficers` is the officer limit before the race multiplier (the cap is
@@ -169,6 +196,9 @@ impl UserData for Player {
                     return Err(mlua::Error::runtime(format!("Player.{name} requires a finite number")));
                 }
                 let seat = c.view.attrs.seats.iter().find(|s| s.player == p.id).cloned();
+                // `maxOfficers` is a whole number in the loader, stored as written, negative
+                // values included (read from its source): the fraction is dropped.
+                let value = if name == "maxOfficers" { value.trunc() } else { value };
                 let value = Fixed::from_f64(value.clamp(-1.0e9, 1.0e9));
                 if name == "maxOfficers" {
                     // Assigning the limit already in force changes nothing and is not sent. A seat
@@ -416,7 +446,14 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
                 "allowWarp" => Value::Boolean(b.game_switches[0]),
                 "ferengiCanSteal" => Value::Boolean(b.game_switches[1]),
                 "ferengiCanTrade" => Value::Boolean(b.game_switches[2]),
-                "gameSpeed" => Value::Number(1.0),
+                // MMM answers the session's speed setting (read from the loader source). The
+                // session speed does not reach the script here yet: a session runs at the
+                // profile's default setting (`Rules::game_speed`) until it does.
+                "gameSpeed" => {
+                    let profile = b.content.as_ref().map_or(sta_content::Profile::default(), |db| db.profile());
+                    let rules = b.content.as_ref().map(|db| db.rules().game_speed(profile));
+                    Value::Integer(rules.unwrap_or_else(sta_content::GameSpeed::compiled).default_setting)
+                }
                 "updateTime" => Value::Number(b.roots.update_time),
                 _ => {
                     drop(b);
@@ -450,7 +487,16 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
                 "allowWarp" => Some((0, "Game.allowWarp", MissionSwitch::AllowWarp)),
                 "ferengiCanSteal" => Some((1, "Game.ferengiCanSteal", MissionSwitch::FerengiSteal)),
                 "ferengiCanTrade" => Some((2, "Game.ferengiCanTrade", MissionSwitch::FerengiTrade)),
-                "time" | "localSlot" | "localPlayer" | "seed" | "isHost" | "gameSpeed" => {
+                // The loader ignores a speed below one (read from its source); any other value
+                // waits for a session speed request from scripts.
+                "gameSpeed" => {
+                    let below_one = match v { Value::Integer(n) => n < 1, Value::Number(n) => n.is_nan() || n < 1.0, _ => false };
+                    if !below_one {
+                        c.borrow_mut().unsupported("Game.gameSpeed = n (waits for a session speed request)");
+                    }
+                    return Ok(());
+                }
+                "time" | "localSlot" | "localPlayer" | "seed" | "isHost" => {
                     c.borrow_mut().unsupported(&format!("Game.{name} = x (read-only here)"));
                     return Ok(());
                 }

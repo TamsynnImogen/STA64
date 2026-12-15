@@ -237,6 +237,59 @@ pub struct MissionConfig {
     pub view: Option<WorldView>,
     /// Retain one-pass bridge playback when restoring a version-one mission trace.
     pub legacy_bridge_movies: bool,
+    /// Each seat's lobby kind, for `Player.slotType` ([`slot_kinds`]); a seat not listed reads
+    /// [`SlotKind::None`]. Taken from the game setup every peer shares, never from which seat
+    /// is local.
+    pub slot_kinds: Vec<(PlayerId, SlotKind)>,
+}
+
+/// A seat's lobby kind as MMM's `Player.slotType` answers it: the engine's own number for the
+/// team's slot kind, which MMM's `SlotType.*` constants share (none 0, human 1, observer 2,
+/// computer easy 3, normal 4, hard 5, neural 6; read from the loader source and the executable,
+/// static). STA64 has no observer seats and no neural level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SlotKind {
+    #[default]
+    None,
+    Human,
+    AiEasy,
+    AiNormal,
+    AiHard,
+}
+
+impl SlotKind {
+    /// The kind of a seat run by `control`. A human seat on this or another peer is human; a
+    /// computer seat takes its level from the AI it names. A seat nobody plays in the lobby
+    /// ([`Control::Idle`]) is the one a mission's own AI runs: it reads as a normal computer
+    /// seat, the kind the loader itself writes for a computer seat (INTERIM: the kind the
+    /// original gives a scripted mission's computer teams is not read).
+    ///
+    /// [`Control::Idle`]: sta_sim::setup::Control::Idle
+    pub fn of(control: &sta_sim::setup::Control) -> SlotKind {
+        use sta_sim::setup::Control;
+        match control {
+            Control::Human | Control::Remote => SlotKind::Human,
+            Control::Ai(name) | Control::RemoteAi(name) if name == sta_ai::SKIRMISH_EASY => SlotKind::AiEasy,
+            Control::Ai(name) | Control::RemoteAi(name) if name == sta_ai::SKIRMISH_HARD => SlotKind::AiHard,
+            _ => SlotKind::AiNormal,
+        }
+    }
+
+    /// The number a script reads.
+    pub(crate) fn number(self) -> i64 {
+        match self {
+            SlotKind::None => 0,
+            SlotKind::Human => 1,
+            SlotKind::AiEasy => 3,
+            SlotKind::AiNormal => 4,
+            SlotKind::AiHard => 5,
+        }
+    }
+}
+
+/// Every seat's lobby kind in `setup`, for [`MissionConfig::slot_kinds`].
+pub fn slot_kinds(setup: &sta_sim::setup::GameSetup) -> Vec<(PlayerId, SlotKind)> {
+    setup.players.iter().map(|p| (p.id, SlotKind::of(&p.control))).collect()
 }
 
 /// An objective's progress.
@@ -360,6 +413,8 @@ pub(crate) struct Ctx {
     pub(crate) entity_hooks: entity_hook::Store,
     /// Names a Roots script gave seats (`Player.name = s`); a seat not listed reads its default.
     pub player_names: BTreeMap<PlayerId, String>,
+    /// Each seat's lobby kind ([`MissionConfig::slot_kinds`]).
+    pub slot_kinds: Vec<(PlayerId, SlotKind)>,
     /// What MMM's `Game` switches were last set to: `[allowWarp, ferengiCanSteal, ferengiCanTrade]`
     /// (all on until a script turns one off).
     pub game_switches: [bool; 3],
@@ -476,6 +531,7 @@ impl Ctx {
             mission_objects: Vec::new(),
             entity_hooks: entity_hook::Store::default(),
             player_names: BTreeMap::new(),
+            slot_kinds: cfg.slot_kinds,
             game_switches: [true; 3],
             roots: roots_fields::Store::default(),
             motion: roots_objects::Store::default(),
@@ -746,7 +802,9 @@ pub(crate) const ORDERS: &[&str] = &[
     "TransportAttack", "TransportSpecial", "WeaponQueue", "Wormhole", "YellowAlert",
 ];
 
-const SLOT_TYPES: &[&str] = &["AI_Easy", "AI_Hard", "AI_Neural", "AI_Normal", "Human", "None", "Observer"];
+/// MMM's `SlotType.*` constants, the numbers `Player.slotType` answers ([`SlotKind`]).
+const SLOT_TYPES: [(&str, i64); 7] =
+    [("None", 0), ("Human", 1), ("Observer", 2), ("AI_Easy", 3), ("AI_Normal", 4), ("AI_Hard", 5), ("AI_Neural", 6)];
 
 /// MMM's `Vector` (the loader's 3-vector class, `mmm_loader.dll`, read from its source and binary,
 /// static): `Vector()` is the zero vector; `+` and `-` take two vectors, `*` and `/` a vector and a
@@ -1035,7 +1093,11 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     let game_object = lua.create_table()?;
     game_object.raw_set("Order", orders)?;
     g.raw_set("GameObject", game_object)?;
-    g.raw_set("SlotType", enum_table(lua, SLOT_TYPES)?)?;
+    let slot_types = lua.create_table()?;
+    for (name, number) in SLOT_TYPES {
+        slot_types.set(name, number)?;
+    }
+    g.raw_set("SlotType", slot_types)?;
     g.raw_set("Relation", enum_table(lua, &["Ally", "Enemy", "Neutral"])?)?;
 
     entity::install(lua, ctx)?;
