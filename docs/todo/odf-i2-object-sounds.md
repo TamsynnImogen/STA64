@@ -8,14 +8,14 @@
 
 ## Follow-ups
 
-- [x] #1791 Repair ships: say `eventRepairTargetStation` when a repair ship is ordered to assist a friendly station, once the sim supports that order (station assistance is not an order yet). (accepted: needs sim order that does not exist yet)
+- [ ] #1791 Repair ships: say `eventRepairTargetStation` when a repair ship is ordered to assist a friendly station, once the sim supports that order (station assistance is not an order yet).
 - [ ] Multi-unit fusing weapon: its `eventFire` on fire, its `eventCancel` on a cancelled fusion (advisor line by race, no team gate) and its `offSound` from the fusing fleet; the firing site is not established statically.
 - [ ] The four Fleet Operations hook weapon classes that read `eventFire`: when each says it is not established.
 - [ ] Construction cancel line: a producer's cancel says a fixed cancel line (research and upgrade have their own under Fleet Operations `constructionVoice`); the sim emits no build-cancel event yet.
 - [ ] Armada I construction lines: which producer says which start and end line (the Armada I label set differs) is not established; Armada I keeps the end line by the built unit's kind.
 - [ ] A special-weapon order that switches a weapon off says `eventAcknowledge` in the original; STA64 treats every special order as switching on.
 - [ ] Ambient loops on nebula areas and other map regions that are not map objects in the sim.
-- [x] Doppler shift (`distanceFactor`, `dopplerFactor`) is not modelled; `sampleRate`, `bitsPerSample` and the stream buffer keys stay unapplied in every game (no audible effect in STA64). (accepted: doppler and sample keys unapplied; no audible effect)
+- [ ] Doppler shift (`distanceFactor`, `dopplerFactor`) is not modelled; `sampleRate`, `bitsPerSample` and the stream buffer keys stay unapplied in every game (no audible effect in STA64).
 - [ ] Fleet Operations combat situation: whether stations count among the units around a unit (STA64 counts them), and whether a craft with only special weapons assesses one (STA64 needs a weapon that attacks units), is not established.
 
 ## Review findings (#1962)

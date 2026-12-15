@@ -10,8 +10,8 @@
 - [x] Replays: the content digest carries only switches that are on, so a rule change for a profile whose digest does not move (e.g. Sta2Classic movement) is only caught by `replay::FORMAT_VERSION`; bump it with the change (done for #1717's follow-up, 23). No sim-rules version of its own exists. (accepted: Documented rule: bump replay FORMAT_VERSION with rule changes)
 - [x] (odf/i3-flight-model: the smooth and Armada I models take the full turn rate) `production::deploy_reach` still blends `turnOmegaFractionAtRest` as the native model reads it; re-check for the smooth profiles, where the fraction has no effect below impulse speed.
 - [ ] Borg lattice groups (`basic_borg_alpha`): lit or self-illuminated? (your call from the game)
-- [x] Star Trek: Legacy LOD (type 11) and effect (type 2) nodes; M3D 1.93 layout (accepted: Future format support backlog with path kept open)
-- [x] glTF/GLB models in the viewer and maps (accepted: Future glTF support backlog with path kept open)
+- [ ] Star Trek: Legacy LOD (type 11) and effect (type 2) nodes; M3D 1.93 layout
+- [ ] glTF/GLB models in the viewer and maps
 - [x] Mission scripts: integrated MMM Lua 5.3 runtime, most-used API first ([docs/MISSIONS.md](docs/MISSIONS.md), [docs/MMM_API.md](docs/MMM_API.md)) (done: Lua mission runtime present in crates/sta_mission/src/api (a2/conditions.rs))
 - [ ] A2 `SetImpulseSpeed`/alert/`DisableShieldGenerator` edits are rejected by the sim until SIM applies them; re-check the counted rejections then. (#532)
 - [ ] A2 nearest searches: skip derelicts once the view carries derelict state; measure mask and tie order on the bench. (#532)
@@ -161,7 +161,7 @@
 - [ ] SIM-46: boarding strength rules (`BoardingParty`, `boardingStrength`, derelict capture, transporter) per the research notes.
 - [ ] SIM-39: facing-weight hardpoint blend when target hardpoint positions reach the sim (Armada II family; in the Fleet Operations profiles the `criticalTargetHardpoints` nodes join it for the hull location, the crew list never does), and the location rolled when the shot is made, carried on the shot so sim and drawing aim at it.
 - [ ] `extraWeaponHardpoints` in Fleet Operations 3 with the key absent: the hook reads no valid list; bench what the weapon then does (it keeps the stock first-slot fallback for now). Only the first name of the list is used for the firing node.
-- [x] Random target hardpoints (construction drone weld spots, the team-change visual) are not modelled with the aim lists. (accepted: Random target hardpoints for drone visuals not modelled)
+- [ ] Random target hardpoints (construction drone weld spots, the team-change visual) are not modelled with the aim lists.
 - [x] SIM-39: expose derelict/system state in `UnitView` (view seam) for the HUD. (dup of later.md:66)
 - [ ] SIM-39: bench check that Classic inside Roots hits like stock (one scene on Roots with `STA2 Classic Mod`).
 - [x] SIM-39: yard crew refill consuming `yard_crew_per_sec`; `Uni*` hook weapon effects are separate. (done: yard_crew_per_sec consumed in crates/sta_sim/src/economy/crew.rs)

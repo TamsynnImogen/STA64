@@ -11,7 +11,7 @@
 - [ ] `explosionRadius`: the original's repulsion wave pushes craft as its arc passes them, out to `explosionRadius` times the arc's `radiusFactor`, inside the arc (read from the executable, static); STA64's sim pushes every craft in the cone within the weapon's range at once. Needs a sim change and a replay format bump.
 - [ ] Area-effect cannon wave in Armada I: the radius Armada I builds the wave with is not traced; STA64 uses the weapon's range.
 - [ ] Repulsion arc: the step of the arc's ray table is not decoded; STA64 spreads the rays evenly over `waveArc`.
-- [x] Nebula flux wave: built only when the shooter is drawn; the point where it lands may be in sight when the shooter is not. (accepted: nebula flux wave built only when shooter drawn; edge case)
+- [ ] Nebula flux wave: built only when the shooter is drawn; the point where it lands may be in sight when the shooter is not.
 - [x] `initialScale`, `visualFactor` (black hole creator, flux wave): the reach starts at `Radius` times `initialScale` and the `shotGeometry` model is drawn at `visualFactor` times the scale, from a scale of 0.01 on (not about 1.5 as first noted; read from the executable, static) (#1989 part 3).
 - [x] `centerEffectOnTarget` (black hole creator, the Armada II family): opens on the target with the key set, unless the target is a planet (the check is the planet test, read from the executable, static); Armada I always opens at the shooter (#1989 part 3).
 - [x] `spinRate` (flux wave, the Armada II family): not a model spin. Each enemy craft the wave catches gets a random spin of up to `spinRate` on each axis (read from the executable, static). STA64 draws no pitch or roll from the view; needs a sim field. (dup of odf-fx-leftovers-1989-blackhole.md:11)

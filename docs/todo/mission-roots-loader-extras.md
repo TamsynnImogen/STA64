@@ -11,4 +11,4 @@
 - [ ] `Entity.hide` reads back what a Roots script wrote; the sim's hidden flag is not in the view (#2028).
 - [ ] `Game.updateTime` gates timers, condition monitors and the registered callbacks. Entity hooks, event monitors and text input still run every tick, because they read that tick's events; the loader gates them too (#2028).
 - [ ] `Race.repairStrength` of a race ODF without the key reads 0, and `instantActionSlot` of a race with no place in the setup list reads -1; the engine's defaults are not measured. The race values are not in the content digest (#2028).
-- [x] `Debug.commandLine` is always `""`; a script that detects its mod through it sees none (#2028). (accepted: Debug.commandLine empty is acceptable)
+- [ ] `Debug.commandLine` is always `""`; a script that detects its mod through it sees none (#2028).
