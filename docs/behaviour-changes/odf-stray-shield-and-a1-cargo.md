@@ -1,4 +1,4 @@
-# PR #0: keys no original game reads are ignored (singular maxShield, Armada I cargo ship)
+# PR #2064: keys no original game reads are ignored (singular maxShield, Armada I cargo ship)
 
 Evidence grade for every row: read from the executable, static (all five games scanned, ASCII and UTF-16).
 
