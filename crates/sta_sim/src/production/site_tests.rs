@@ -217,11 +217,12 @@ fn a_nebula_blocks_the_station_grid_only_when_it_lets_no_one_build_inside() {
 }
 
 /// A latinum field never blocks a station site, in any Armada II family game (its class reads
-/// no placement key and the object test skips it; read from the executables, static). A
-/// moon of the same size still does.
+/// no placement key and the object test skips it; read from the executables, static) and in
+/// Native. A moon of the same size still does. Armada I has no latinum class: there a def with
+/// that label keeps STA64's resource rule and blocks.
 #[test]
 fn a_latinum_field_never_blocks_a_station_site() {
-    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native, Profile::Sta1Classic] {
         let bare = yard(0);
         let base = stations(profile, &[("bare", &bare)]);
         let mut builder = ContentDb::builder().profile(profile);
@@ -234,7 +235,8 @@ fn a_latinum_field_never_blocks_a_station_site() {
             builder = builder.unit(unit);
         }
         let db = builder.build().unwrap();
-        assert_eq!(place(&db, "bare", v(0, 0), &[("field", v(0, 0))]), Ok(()), "{profile:?}");
+        let field = if profile == Profile::Sta1Classic { Err(SiteError::Blocked) } else { Ok(()) };
+        assert_eq!(place(&db, "bare", v(0, 0), &[("field", v(0, 0))]), field, "{profile:?}");
         assert_eq!(place(&db, "bare", v(0, 0), &[("rock", v(0, 0))]), Err(SiteError::Blocked), "{profile:?}");
     }
 }

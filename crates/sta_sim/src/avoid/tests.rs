@@ -621,6 +621,8 @@ fn avoid_me_props_and_latinum_fields_are_not_solid_in_the_armada_two_family() {
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         assert_eq!(solids_under(profile), [false, false, true], "{profile:?}");
     }
-    // Native keeps the prop rule; no game makes a latinum field solid.
+    // Native keeps the prop rule and follows the Armada II family for latinum fields. Armada I
+    // has no latinum class: a def with that label keeps STA64's resource rule there.
     assert_eq!(solids_under(Profile::Native), [true, false, true]);
+    assert_eq!(solids_under(Profile::Sta1Classic), [true, true, true]);
 }

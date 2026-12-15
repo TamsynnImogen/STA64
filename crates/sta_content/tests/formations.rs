@@ -66,7 +66,7 @@ fn the_mounted_formation_files_load_with_no_warning_and_enter_the_digest() {
 #[test]
 fn content_without_formations_keeps_its_digest() {
     // The value every earlier package pins for the plain fake.
-    assert_eq!(sta_content::fake::db().hash(), 0x9ef5_3881_3050_10f8);
+    assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
     for profile in [Profile::Native, Profile::Sta2Classic, Profile::Fo4, Profile::Fo3, Profile::Sta1Classic] {
         let tree = Tree::new("nodigest");
         tree.write("RTS_CFG.h", "int UNRELATED = 1;\n");

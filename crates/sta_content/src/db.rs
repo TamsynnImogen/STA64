@@ -1398,9 +1398,6 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         .fixed("officers", u.build.officers)
         .int("queue_limit", db.build_queue_limit(u))
         .list("builds", u.build.list.iter().map(name))
-        // Formerly the slots an unlisted-item fallback read; the rule is gone (no game has it), the
-        // empty entry stays so content digests do not move while formats are frozen (#2016).
-        .raw("flagged_slots", "-")
         .raw("launch", &u.launch.as_ref().map_or_else(|| "-".into(), |l| {
             format!("[{}]", [l.offset.0, l.offset.1, l.dir.0, l.dir.1, l.clear].map(fixed_text).join(","))
         }))
@@ -2850,7 +2847,7 @@ mod tests {
     }
 
     /// Written out from the text the previous code (a read of `raw` in `unit_text`) produced.
-    const EXPECTED_YARD_TEXT: &str = "class=\"shipyard\";race=\"\";starbase=0;planet_role=-;planet_crew_gain=0;planet_crew_modifier=-;planet_colonizable=0;planet_civilian_population_modifier=0;movement=[0,1,0,1,0,0,0,50,150,20,0,70];hull=100;shields=0;shield_rate=0;initial_hull=100;initial_shields=0;crew=0;crew_capacity=0;sensor=0;hardpoints=[];cost=[];build_ticks=0;officers=0;queue_limit=5;builds=[];flagged_slots=-;launch=-;special_energy=0;special_energy_rate=0;miner=0;max_dilithium=0;mining_rate=0;transfer_rate=0;resource=-;nebula_pathing=-;avoid_me=0;hidden=0;invalid_as_target=0;life=-;crew_gain=0;features=[];confinement=-;push_build_items=[\"alpha\",\"beta\",\"alpha\"]";
+    const EXPECTED_YARD_TEXT: &str = "class=\"shipyard\";race=\"\";starbase=0;planet_role=-;planet_crew_gain=0;planet_crew_modifier=-;planet_colonizable=0;planet_civilian_population_modifier=0;movement=[0,1,0,1,0,0,0,50,150,20,0,70];hull=100;shields=0;shield_rate=0;initial_hull=100;initial_shields=0;crew=0;crew_capacity=0;sensor=0;hardpoints=[];cost=[];build_ticks=0;officers=0;queue_limit=5;builds=[];launch=-;special_energy=0;special_energy_rate=0;miner=0;max_dilithium=0;mining_rate=0;transfer_rate=0;resource=-;nebula_pathing=-;avoid_me=0;hidden=0;invalid_as_target=0;life=-;crew_gain=0;features=[];confinement=-;push_build_items=[\"alpha\",\"beta\",\"alpha\"]";
 
     #[test]
     fn keys_follow_sorted_names_whatever_the_insertion_order() {

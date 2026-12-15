@@ -236,7 +236,7 @@ fn recompute_clears_stale_attachment_and_render_override_cannot_replace_sod() {
 
 #[test]
 fn repair_transform_changes_digest_without_radius_change_or_empty_hash_change() {
-    assert_eq!(sta_content::fake::db().hash(), 0x9ef5_3881_3050_10f8);
+    assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
     let odf = odf("repairHardpoint = RepairDock\n", 1.0);
     let plain = fixture(&odf, None);
     let (empty, _) = load(&mount(&[&plain]));

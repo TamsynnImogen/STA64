@@ -215,7 +215,7 @@ fn last_unit_killed_eliminates_once() {
     assert_eq!(crate::unit_status_tests::digest_before_crew(&sim), 0x8ed0_6fd5_65be_9495);
     assert_eq!(
         sim.digest(),
-        0x6abb_ed3b_d007_26ef,
+        0x1384_6e2a_d625_13f3,
         "digest after elimination"
     );
 }

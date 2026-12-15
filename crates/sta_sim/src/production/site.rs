@@ -222,7 +222,7 @@ impl From<Bounds> for Obstacle {
 /// holds no footprint at all.
 pub fn obstacle(db: &ContentDb, def: ContentKey, at: Vec3, heading: (Fixed, Fixed)) -> Option<Obstacle> {
     let unit = db.unit(def)?;
-    if crate::world::EntityKind::never_blocks(unit) {
+    if crate::world::EntityKind::never_blocks(db.profile(), unit) {
         return None;
     }
     let body = oriented_obstacle_bounds(db, def, at, heading)?;

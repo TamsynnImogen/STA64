@@ -385,4 +385,4 @@ fn the_pinned_digest_of_a_run_with_an_overridden_warp_speed() {
     assert_eq!(sim.digest(), PINNED_DIGEST, "{:#x}", sim.digest());
 }
 
-const PINNED_DIGEST: u64 = 0x109e_fd91_d4ee_ddbc;
+const PINNED_DIGEST: u64 = 0xabd1_8c49_57cb_4532;

@@ -62,13 +62,14 @@ impl EntityKind {
             }
     }
 
-    /// A latinum field (class `latinum`) never blocks: its class reads neither
-    /// `canWeBuildInHere` nor `addToPathPlanner`, it is in no path planner and
-    /// the placement test skips it, so stations may be built over it and craft
-    /// fly through it (read from the executables, static; every Armada II
-    /// family game, and Native keeps the rule).
-    pub fn never_blocks(def: &UnitDef) -> bool {
-        def.class.0 == "latinum"
+    /// A latinum field (class `latinum`) never blocks under `profile`: its class
+    /// reads neither `canWeBuildInHere` nor `addToPathPlanner`, it is in no path
+    /// planner and the placement test skips it, so stations may be built over it
+    /// and craft fly through it (read from the executables, static; every Armada
+    /// II family game, and Native follows them). Armada I has no latinum class,
+    /// so a def carrying that label there keeps STA64's resource rule.
+    pub fn never_blocks(profile: sta_content::Profile, def: &UnitDef) -> bool {
+        def.class.0 == "latinum" && profile != sta_content::Profile::Sta1Classic
     }
 
     /// Queue production is independent of the producer's movement and of a

@@ -15,7 +15,7 @@
 //! - Craft keep out of each other, own and enemy: [`separate`] over a grid,
 //!   each pair moving half the overlap, once per tick after kinematics.
 //! - Solids are planets (always, even with a resource node), other resource-class defs that are not mining nodes
-//!   (never a latinum field), stations, props flagged `avoidMe = 1` outside the Armada II family (which reads
+//!   (never a latinum field, Armada I aside: it has no latinum class), stations, props flagged `avoidMe = 1` outside the Armada II family (which reads
 //!   the key for craft only), and asteroid fields. Craft are
 //!   pushed out of them irrespective of ownership. A freighter can enter
 //!   its assigned berth, and repair-guided ships can enter their repair
@@ -145,7 +145,7 @@ impl Sim {
                 continue;
             }
             let solid = match e.kind {
-                _ if EntityKind::never_blocks(d) => false,
+                _ if EntityKind::never_blocks(db.profile(), d) => false,
                 // A planet is solid even when its definition carries a node; only moons and fields that are nodes are not (#1598).
                 EntityKind::Resource => d.resource.is_none() || matches!(d.class.0.as_str(), "planet" | "planet_obj"),
                 EntityKind::Station => true,

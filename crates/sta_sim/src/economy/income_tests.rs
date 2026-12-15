@@ -167,7 +167,7 @@ fn income_needs_no_new_saved_state() {
 #[test]
 fn the_digest_of_a_station_earning_over_a_run_is_pinned() {
     let (sim, _, _) = run(db(&case(), true, true), v(RING, 0), PlayerId(0), 300);
-    assert_eq!(sim.digest(), 1_440_923_353_902_248_347);
+    assert_eq!(sim.digest(), 4_756_605_175_295_182_557);
 }
 
 /// The whole chain through the real loader: authored station, weapon, ordnance, planet and node

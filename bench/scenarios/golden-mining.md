@@ -9,4 +9,4 @@ Scene: mining Seed=3
 
 1. Scene "mine miner moon"
 2. Run 1800 ticks
-3. Expect digest at tick 1800 is "b45f5ea6f5311ee8"
+3. Expect digest at tick 1800 is "5399b2a8d2d49af6"

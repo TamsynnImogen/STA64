@@ -8,4 +8,4 @@ Tier: 1
 Scene: combat-pd Seed=7
 
 1. Run 200 ticks
-2. Expect digest at tick 200 is "b8afba4832440171"
+2. Expect digest at tick 200 is "5407fb45828ae6d7"

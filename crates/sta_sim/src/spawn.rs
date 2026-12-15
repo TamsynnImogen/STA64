@@ -980,7 +980,7 @@ mod tests {
                 .any(|(_, e)| matches!(e, SimEvent::Rejected { .. })),
             "{log:?}"
         );
-        assert_eq!(digest, 0x4341_939d_e9ba_c1de);
+        assert_eq!(digest, 0x9cbd_b9f5_0bdd_f3ba);
     }
 
     #[test]

@@ -100,7 +100,7 @@ fn only_definitions_with_keys_move_the_digest() {
         assert_ne!(h, base.hash(), "{key}");
     }
     // Native content (the fake database) does not read these keys and keeps its pinned hash.
-    assert_eq!(sta_content::fake::db().hash(), 0x9ef5_3881_3050_10f8);
+    assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
 }
 
 #[test]

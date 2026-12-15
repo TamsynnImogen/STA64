@@ -68,7 +68,7 @@ fn profiles_use_five_or_ten_and_no_op_keys_keep_the_hash() {
         assert_eq!(limit(&authored), 1);
         assert_ne!(authored.hash(), plain.hash());
     }
-    assert_eq!(sta_content::fake::db().hash(), 0x9ef5_3881_3050_10f8);
+    assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
 }
 
 #[test]

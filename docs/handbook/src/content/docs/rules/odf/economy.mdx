@@ -79,9 +79,10 @@ Each profile reads the freighter and economy keys its original game reads:
   `destroyedCrewCost` crew. A negative value refunds. A pool never goes below
   zero. A mission script that explodes a unit or sets its hull to zero costs
   its owner nothing.
-- **Latinum fields** (class `latinum`) never block: a station may be placed
-  over one and craft fly through it. The class reads neither
-  `canWeBuildInHere` nor `addToPathPlanner`.
+- **Latinum fields** (class `latinum`) never block in the Armada II family and
+  Native: a station may be placed over one and craft fly through it. The class
+  reads neither `canWeBuildInHere` nor `addToPathPlanner`. Armada I has no
+  latinum class; there a definition with that label blocks like other resources.
 - **Armada I nodes.** Armada I reads none of the node keys (`isInfinite`,
   `miningRate`, `trickleAmount`, `trickleMiningRateFraction`, `amt<Resource>`);
   its moons use `infinite` instead.

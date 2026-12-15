@@ -759,7 +759,7 @@ fn two_yards_build_in_parallel_and_the_digest_is_pinned() {
     assert!(sim.production.is_empty());
     let mut legacy = sim.clone();
     legacy.production.last_job_id = 0;
-    assert_eq!(crate::unit_status_tests::digest_before_crew(&legacy), 0x0ca3_fc4c_85de_ff04);
+    assert_eq!(crate::unit_status_tests::digest_before_crew(&legacy), 0xe023_fe79_e704_9aaf);
     assert_eq!(sim.digest(), PINNED_DIGEST, "digest {:#x}", sim.digest());
 }
 
@@ -767,7 +767,7 @@ fn two_yards_build_in_parallel_and_the_digest_is_pinned() {
 /// edge plus a gap) instead of deploying where it happens to be, so its
 /// final position, and the digest, moved. It was `0x1f6ba950228b3166`.
 /// The canonical state now includes crew and the last allocated queue job id.
-const PINNED_DIGEST: u64 = 0xe09b_2ac8_b1e5_67b9;
+const PINNED_DIGEST: u64 = 0xade2_2a7f_e5b7_d492;
 
 /// A yard 600 ticks into a cruiser (frigate queued behind) and a rig 600
 /// ticks into welding a station; for the snapshot test.

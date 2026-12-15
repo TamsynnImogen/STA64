@@ -491,7 +491,7 @@ fn a_scripted_capture_run_is_pinned() {
     assert_eq!(w.sim.digest(), CAPTURE_RUN_DIGEST, "{:#x}", w.sim.digest());
 }
 
-const CAPTURE_RUN_DIGEST: u64 = 0xdde9_076e_1bfa_e5a6;
+const CAPTURE_RUN_DIGEST: u64 = 0x1241_e434_5a52_a605;
 
 #[test]
 fn the_sample_state_is_well_formed() {
@@ -773,7 +773,7 @@ fn an_armada_one_boarding_run_is_pinned() {
     assert_eq!(w.sim.digest(), A1_RUN_DIGEST, "{:#x}", w.sim.digest());
 }
 
-const A1_RUN_DIGEST: u64 = 0x2ca9_ff84_e227_c589;
+const A1_RUN_DIGEST: u64 = 0x571a_1d11_8be5_8039;
 
 // SIM-46 transport attack (Roots, `transport_attack_by_weld`).
 
