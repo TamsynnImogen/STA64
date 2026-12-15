@@ -1,4 +1,4 @@
-# PR #0000: Mission queries and host feeds follow each game
+# PR #2048: Mission queries and host feeds follow each game
 
 Evidence grade: read from the executable, static (and the Roots loader's published source for `Entity.hull`).
 

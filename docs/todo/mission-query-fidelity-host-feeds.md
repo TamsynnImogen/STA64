@@ -1,4 +1,4 @@
-# Mission queries and host feeds: batches C7 and C8 of #2028 (#0000)
+# Mission queries and host feeds: batches C7 and C8 of #2028 (#2048)
 
 ## Follow-ups
 
