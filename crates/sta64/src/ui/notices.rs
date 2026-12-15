@@ -775,7 +775,17 @@ fn unit_tip(
     feed: Option<Res<crate::ui::hud::model::HudFeed>>,
     time: Option<Res<Time<Real>>>,
     mut tip: ResMut<UnitTip>,
+    menu: Option<Res<super::ingame_menu::InGameMenu>>,
+    saves: Option<Res<super::save_menu::SaveScreen>>,
 ) {
+    // The map pick can stay on the last craft while a menu owns the pointer.
+    // Forget that hover (including its verbose delay), not the menu's own tips.
+    if !super::ingame_menu::menu_closed(menu) || saves.is_some_and(|screen| screen.open) {
+        if tip.target.is_some() {
+            tip.step(None, 0.0);
+        }
+        return;
+    }
     // Apps without the match's hover or feed (the front end) leave it alone.
     let (Some(hover), Some(feed)) = (hover, feed) else { return };
     let next = hover.0.and_then(|id| {
@@ -1231,6 +1241,34 @@ mod tests {
             assert!((left * scale - (800.0 + 16.0 * scale)).abs() < 0.01, "scale {scale}: left {left}");
             assert!((top * scale - (400.0 + 20.0 * scale)).abs() < 0.01, "scale {scale}: top {top}");
         }
+    }
+
+    #[test]
+    fn menus_clear_the_world_tip_but_can_show_their_own_tooltips() {
+        use crate::ui::{ingame_menu::InGameMenu, save_menu::SaveScreen};
+
+        let mut app = rig();
+        let display = |app: &mut App| {
+            app.world_mut().query_filtered::<&Node, With<TipBox>>().single(app.world()).unwrap().display
+        };
+        for open_menu in [true, false] {
+            app.insert_resource(InGameMenu { open: open_menu, ..default() });
+            app.insert_resource(SaveScreen { open: !open_menu, ..default() });
+            app.insert_resource(UnitTip { rest: 8.0, ..unit_tip_named("Test craft") });
+            app.update();
+            assert_eq!(display(&mut app), Display::None);
+            assert_eq!(*app.world().resource::<UnitTip>(), UnitTip::default());
+        }
+
+        let button = app.world_mut().spawn(Tooltip::new("Test button")).id();
+        app.insert_resource(TipHover { target: Some(button), rest: 5.0 });
+        app.update();
+        assert_eq!(display(&mut app), Display::Flex);
+        app.insert_resource(TipHover::default());
+        app.world_mut().resource_mut::<SaveScreen>().open = false;
+        app.insert_resource(unit_tip_named("Returned to map"));
+        app.update();
+        assert_eq!(display(&mut app), Display::Flex);
     }
 
     #[test]
