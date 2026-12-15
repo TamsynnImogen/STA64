@@ -83,7 +83,7 @@ fn unit_fade() -> f32 {
 }
 
 // The unit's wave lights at a point of the part's own mesh space (render/stock/wave_lights.rs): each adds
-// 0.5 x sin(p . d + w t) x its colour to the lit colour, whatever the normal (the engine's `WaveLight`; read from the
+// 0.5 x sin(p . d + w t) x its colour to the lit colour, whatever the normal (the original's per-wave light object; read from the
 // executable, static). `p` is in the mesh's axes with z mirrored back to the engine's.
 fn unit_waves(local: vec3<f32>) -> vec3<f32> {
     if abs(k.uv.w) < 0.5 {
