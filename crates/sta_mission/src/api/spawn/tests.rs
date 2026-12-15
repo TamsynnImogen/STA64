@@ -624,7 +624,6 @@ fn malformed_add_calls_do_not_queue_and_position_lookup_can_reenter_finder() {
     let mut rt = runtime(&sim, db, "");
     for script in [
         "Entity.add('fx_cruiser', 0)",
-        "Entity.add('missing_odf', 0, Vector(0,0,0))",
         "Entity.add('fx_cruiser', 8, Vector(0,0,0))",
         "Entity.add('fx_cruiser', 0.5, Vector(0,0,0))",
         "Entity.add('fx_cruiser', 0, Vector(0/0,0,0))",
@@ -634,6 +633,11 @@ fn malformed_add_calls_do_not_queue_and_position_lookup_can_reenter_finder() {
         assert!(rt.eval::<()>(script).is_err(), "{script}");
         assert!(rt.take_commands().is_empty(), "{script} queued a command");
     }
+    // An ODF the engine does not find: nil, nothing queued, reported (Roots, read from the
+    // executable, static).
+    assert!(rt.eval::<bool>("return Entity.add('missing_odf', 0, Vector(0,0,0)) == nil").unwrap());
+    assert!(rt.take_commands().is_empty());
+    assert_eq!(rt.unsupported(), vec![("Entity.add: ODF 'missing_odf' not found".to_owned(), 1)]);
     rt.eval::<()>("local p=setmetatable({x=50,z=0},{__index=function(_,k) EntityFinder():findOne('fx_cruiser'); return 0 end}); h=Entity.add('fx_cruiser',0,p)").unwrap();
     assert_eq!(rt.take_commands().len(), 1);
 }

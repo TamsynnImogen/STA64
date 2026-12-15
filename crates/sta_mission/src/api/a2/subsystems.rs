@@ -4,7 +4,7 @@
 use mlua::{Lua, MultiValue, Table, Value};
 use sta_sim::command::Edit;
 
-use super::objects::{handle, live};
+use super::objects::{handle, settable};
 use crate::api::Shared;
 
 fn switch(
@@ -21,7 +21,9 @@ fn switch(
                 "A2.{name} requires a boolean"
             )));
         };
-        live(&c, name, id)?;
+        if !settable(&c, name, id)? {
+            return Ok(());
+        }
         let edit = if engines {
             Edit::Engines(id, !*disabled)
         } else {

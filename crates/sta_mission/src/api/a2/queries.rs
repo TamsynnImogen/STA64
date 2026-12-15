@@ -4,7 +4,7 @@ use mlua::{Function, Lua, MultiValue, Table, Value};
 use sta_core::{EntityId, PlayerId};
 
 use super::objects::{handle, integer};
-use crate::api::{ABSENT_AMOUNT, ABSENT_DISTANCE, Ctx, Shared, dist, pos_f64};
+use crate::api::{ABSENT_AMOUNT, ABSENT_DISTANCE, Ctx, Shared, ground_dist, pos_f64};
 
 mod station;
 
@@ -74,7 +74,8 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
                 }
                 return Ok(ABSENT_DISTANCE);
             };
-            Ok(dist(pos_f64(a.pos), pos_f64(b.pos)))
+            // In the ground plane: x and z only (read from the executable, static).
+            Ok(ground_dist(pos_f64(a.pos), pos_f64(b.pos)))
         })?,
     )?;
     let c = ctx.clone();
@@ -122,24 +123,39 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     )?;
     // A team's own scan (its units, its sensors, borrowed intel sight), not a confirmed ally's:
     // read from the executable, static (Armada II).
-    table.set("IsVisibleToTeam", is_visible_to_team(lua, ctx, Ctx::scans)?)?;
+    table.set("IsVisibleToTeam", is_visible_to_team(lua, ctx, Ctx::scans, true)?)?;
     Ok(())
 }
 
-/// `IsVisibleToTeam(object, team)` over the sight `sees` answers from.
-pub(in crate::api) fn is_visible_to_team(lua: &Lua, ctx: &Shared, sees: fn(&Ctx, PlayerId, EntityId) -> bool) -> mlua::Result<Function> {
+/// `IsVisibleToTeam(object, team)` over the sight `sees` answers from. With `engine_mask` (Armada
+/// II) the team number is any integer: the engine tests bit `team` modulo 32 of the object's
+/// visible-to mask, so it never raises, and a number no seat has answers false (read from the
+/// executable, static). Without it (Armada I, not read) a number that is not a seat raises.
+pub(in crate::api) fn is_visible_to_team(
+    lua: &Lua,
+    ctx: &Shared,
+    sees: fn(&Ctx, PlayerId, EntityId) -> bool,
+    engine_mask: bool,
+) -> mlua::Result<Function> {
     let c = ctx.clone();
     lua.create_function(move |_, args: MultiValue| {
         let id = handle("IsVisibleToTeam", &args, 2)?;
-        let team = integer("IsVisibleToTeam", &args[1])?;
-        let team = u8::try_from(team)
-            .map_err(|_| mlua::Error::runtime("A2.IsVisibleToTeam requires a valid player number"))?;
         let c = c.borrow();
-        let player = c
-            .player_numbering
-            .decode(team)
-            .filter(|player| player.is_player())
-            .ok_or_else(|| mlua::Error::runtime("A2.IsVisibleToTeam requires a valid player number"))?;
+        let player = if engine_mask {
+            let team = super::conditions::signed_int("IsVisibleToTeam", &args, 1)?;
+            let bit = u8::try_from(team.rem_euclid(32)).unwrap_or_default();
+            match c.player_numbering.decode(bit).filter(|player| player.is_player()) {
+                Some(player) => player,
+                None => return Ok(false),
+            }
+        } else {
+            let team = integer("IsVisibleToTeam", &args[1])?;
+            u8::try_from(team)
+                .ok()
+                .and_then(|team| c.player_numbering.decode(team))
+                .filter(|player| player.is_player())
+                .ok_or_else(|| mlua::Error::runtime("A2.IsVisibleToTeam requires a valid player number"))?
+        };
         Ok(c.alive(id).is_some() && sees(&c, player, id))
     })
 }

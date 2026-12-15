@@ -13,8 +13,8 @@
 //!
 //! Evidence: signatures and argument constants read from the stock rule DLLs
 //! (static). The readings of the team / radius arguments follow the `A1`
-//! bindings and are not measured; `UnderAttack` (a `Hit` within the last N
-//! seconds) and `HasTimeElapsed` (mission time at or past N) are not measured.
+//! bindings and are not measured. `HasTimeElapsed(t)` is true once the mission time is
+//! strictly past `t` (read from the executable, static).
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
 use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
@@ -24,7 +24,7 @@ use sta_sim::view::UnitFlags;
 pub(crate) mod derelict;
 
 use crate::api::search::{Query, Seen, near};
-use crate::api::{ABSENT_DISTANCE, Ctx, Shared, dist, pos_f64};
+use crate::api::{ABSENT_DISTANCE, Ctx, Shared, ground_dist, pos_f64};
 
 /// Resource ids in the world view: 0 dilithium, 1 latinum, 2 metal.
 const DILITHIUM: usize = 0;
@@ -49,6 +49,14 @@ fn int(name: &str, args: &MultiValue, i: usize) -> mlua::Result<i64> {
         Value::Number(n) if n.is_finite() && n.fract() == 0.0 && n.abs() < 2_147_483_648.0 => Ok(*n as i64),
         _ => Err(bad(name, i, "a signed 32-bit integer")),
     }
+}
+
+/// A signed 32-bit integer argument (for the calls outside this module that take one).
+pub(super) fn signed_int(name: &str, args: &MultiValue, i: usize) -> mlua::Result<i64> {
+    if args.len() <= i {
+        return Err(bad(name, i, "a signed 32-bit integer"));
+    }
+    int(name, args, i)
 }
 
 fn handle(name: &str, args: &MultiValue, i: usize) -> mlua::Result<EntityId> {
@@ -193,26 +201,35 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         };
         Ok(near(c, &q).len() as i64)
     })?)?;
-    // The bool is not measured and ignored.
+    // `CountVisibleUnits(observer, team, perceived, odf)` (Armada II, read from the executable,
+    // static): live objects `observer` scans whose team is `team`, the real team when the bool
+    // is false and the perceived team when it is true; a derelict craft is not counted.
     table.set("CountVisibleUnits", query(lua, ctx, "CountVisibleUnits", 4, |c, a| {
         let name = "CountVisibleUnits";
         let observer = team(c, name, int(name, a, 0)?)?;
-        boolean(name, a, 2)?;
+        let perceived = boolean(name, a, 2)?;
         let odf = text(name, a, 3)?;
-        let owner = team_filter(c, name, int(name, a, 1)?)?;
-        c.note_team_query(owner, name);
+        let wanted = team_filter(c, name, int(name, a, 1)?)?;
+        c.note_team_query(wanted, name);
         let q = Query {
             center: (0.0, 0.0, 0.0),
             radius: f64::INFINITY,
-            owner,
+            owner: None,
             odf: odf.as_deref(),
             exclude: EntityId::NONE,
             seen_by: Some(Seen::OwnScan(observer)),
             unfinished_named: true,
         };
-        Ok(near(c, &q).len() as i64)
+        let team_of = |u: &sta_sim::view::UnitView| if perceived { c.view.perceived_owner(u.id) } else { Some(u.owner) };
+        let n = near(c, &q)
+            .into_iter()
+            .filter(|u| wanted.is_none_or(|t| team_of(u) == Some(t)))
+            .filter(|u| !derelict::latched(u))
+            .count();
+        Ok(n as i64)
     })?)?;
-    // Units near the object that the object's owner can see (reading not measured).
+    // Units near the object that the object's owner can see (reading not measured; the bool is
+    // ignored: this call's body has not been read).
     table.set("CountVisibleUnitsNearObject", query(lua, ctx, "CountVisibleUnitsNearObject", 5, |c, a| {
         let name = "CountVisibleUnitsNearObject";
         let id = handle(name, a, 0)?;
@@ -234,15 +251,18 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         Ok(near(c, &q).len() as i64)
     })?)?;
 
-    // Stations of a team, by the `IsStation` classification (its errors propagate).
+    // `CountStations(team)` (read from the executable, static): the live stations whose real
+    // team is `team`, compared exactly (so -1, or a number no seat has, counts none), leaving
+    // out derelicts. Stations by the `IsStation` classification (its errors propagate).
     let c = ctx.clone();
     table.set("CountStations", lua.create_function(move |_, args: MultiValue| {
         arity("CountStations", &args, 1)?;
         let candidates: Vec<EntityId> = {
             let c = c.borrow();
-            let owner = team_filter(&c, "CountStations", int("CountStations", &args, 0)?)?;
-            c.note_team_query(owner, "CountStations");
-            c.view.units.iter().filter(|u| c.alive(u.id).is_some() && owner.is_none_or(|o| u.owner == o)).map(|u| u.id).collect()
+            let number = int("CountStations", &args, 0)?;
+            let Some(owner) = u8::try_from(number).ok().and_then(|n| c.player_numbering.decode(n)) else { return Ok(0) };
+            c.note_team_query(Some(owner), "CountStations");
+            c.view.units.iter().filter(|u| c.alive(u.id).is_some() && u.owner == owner && !derelict::latched(u)).map(|u| u.id).collect()
         };
         let mut n = 0i64;
         for id in candidates {
@@ -391,7 +411,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // Mission time.
     table.set("GetTime", query(lua, ctx, "GetTime", 0, |c, _| Ok(time(c)))?)?;
     table.set("HasTimeElapsed", query(lua, ctx, "HasTimeElapsed", 1, |c, a| {
-        Ok(time(c) >= num("HasTimeElapsed", a, 0)?)
+        Ok(time(c) > num("HasTimeElapsed", a, 0)?)
     })?)?;
 
     // Playback: started by the mission, finished when the client reports it
@@ -423,8 +443,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
 /// `A2.paths[path]`, a table the host fills from the map. Rule (read from the executable,
 /// static; LUA-36): an object that names nothing live, or a path name the map lacks, answers
 /// 1e30 (the dead-handle constant of LUA-21, no error); the point index is clamped into
-/// `0..count`. The distance metric is the two-object form's (3D here; the executable's reads x and
-/// z only: a deviation that predates this package and is not changed here).
+/// `0..count`. The distance is taken in the ground plane (x and z), as the two-object form's.
 pub(super) fn path_distance(c: &mut Ctx, lua: &Lua, args: &MultiValue) -> mlua::Result<f64> {
     let name = "GetDistance";
     let id = handle(name, args, 0)?;
@@ -459,7 +478,7 @@ pub(super) fn path_distance(c: &mut Ctx, lua: &Lua, args: &MultiValue) -> mlua::
     };
     let get = |k: &str| p.raw_get::<f64>(k).ok().filter(|v| v.is_finite());
     match (get("x"), get("y"), get("z")) {
-        (Some(x), Some(y), Some(z)) => Ok(dist(from, (x, y, z))),
+        (Some(x), Some(y), Some(z)) => Ok(ground_dist(from, (x, y, z))),
         _ => Err(missing(c, format!("path '{path}' has a malformed point"))),
     }
 }

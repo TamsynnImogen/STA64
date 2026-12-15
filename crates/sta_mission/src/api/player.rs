@@ -145,7 +145,7 @@ impl UserData for Player {
                 let value = Fixed::from_f64(value.clamp(-1.0e9, 1.0e9));
                 if name == "maxOfficers" {
                     // Assigning the limit already in force changes nothing and is not sent. A seat
-                    // with no officer limit is rejected by the sim and counted by the edit feedback.
+                    // with no officer limit yet takes the value, as the engine's raw write does.
                     if seat.and_then(|s| s.officer_limit) != Some(value) {
                         super::edit_feedback::queue(&mut c, "Player.maxOfficers", Edit::MaxOfficers(p.id, value))?;
                     }

@@ -97,7 +97,6 @@ fn strict_a2_controls_reject_malformed_arguments_without_commands() {
         let mut rt = runtime(&sim, content, numbering);
         for script in [
             "A2.SetForceOntoMap()".to_owned(),
-            "A2.SetForceOntoMap(0,true)".to_owned(),
             "A2.SetRealTeam(4294967295,1)".to_owned(),
             format!("A2.SetForceOntoMap({},1)", craft.0),
             format!("A2.SetForceOntoMap('{}',true)", craft.0),
@@ -114,6 +113,10 @@ fn strict_a2_controls_reject_malformed_arguments_without_commands() {
             assert!(rt.eval::<()>(&script).is_err(), "{script}");
             assert!(rt.take_commands().is_empty(), "{script} queued a command");
         }
+        // The null handle names nothing live: the setter does nothing, silently (read from the
+        // executable, static).
+        assert!(rt.eval::<()>("A2.SetForceOntoMap(0,true)").is_ok());
+        assert!(rt.take_commands().is_empty());
         assert!(
             rt.eval::<()>("local h=EntityFinder():findOne({player=0}); h.forceOntoMap=1")
                 .is_err()

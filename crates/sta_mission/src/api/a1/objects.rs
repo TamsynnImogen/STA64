@@ -84,7 +84,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     table.set("SetSpecialEnergy", alias(lua, env, a2, "SetSpecialEnergy")?)?;
     // The allied view: Armada I's own rule is not established (its executable is not read).
     let shared = lua.create_table()?;
-    shared.set("IsVisibleToTeam", crate::api::a2::queries::is_visible_to_team(lua, &env.ctx, Ctx::sees)?)?;
+    shared.set("IsVisibleToTeam", crate::api::a2::queries::is_visible_to_team(lua, &env.ctx, Ctx::sees, false)?)?;
     table.set("IsVisibleToTeam", alias(lua, env, &shared, "IsVisibleToTeam")?)?;
     table.set("UnderAttack", alias(lua, env, a2, "UnderAttack")?)?;
     for name in ["IsRedAlert", "IsYellowAlert", "IsGreenAlert"] {

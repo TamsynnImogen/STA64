@@ -263,13 +263,16 @@ fn an_unowned_unit_is_ordered_as_the_script_seat_and_the_path_lookup_still_runs(
     assert_eq!(commands.len(), 3);
 }
 
+/// `SetPosition` on a path the map lacks does nothing, as the engine's null lookup does (read
+/// from the executable, static): no error, no count, an absent-path note.
 #[test]
-fn strict_path_calls_leave_no_absent_note() {
-    // SetPosition on an absent path still raises and counts; it is not a no-op, so no note.
+fn set_position_on_an_absent_path_does_nothing() {
     let s = scene();
-    let (rt, _) = fails(&s, "A2.SetPosition(a, 'Nope')");
-    assert!(counted(&rt, "A2.SetPosition"));
-    assert!(rt.absent_paths().is_empty(), "{:?}", rt.absent_paths());
+    let (rt, commands) = run(&s, "A2.SetPosition(a, 'Nope'); A2.SetPosition(a, 'Nope', 2)");
+    assert!(commands.is_empty(), "{commands:?}");
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+    let noted: Vec<String> = rt.absent_paths().into_iter().map(|(k, _)| k).collect();
+    assert_eq!(noted, ["absent path 'Nope' (A2.SetPosition)"]);
 }
 
 #[test]
@@ -293,8 +296,10 @@ fn malformed_calls_fail_before_anything_is_queued() {
     ] {
         fails(&s, script);
     }
-    let (_, err) = fails(&s, "A2.SetImpulseSpeed(a, -1)");
-    assert!(err.contains("non-negative"), "{err}");
+    // No range check in the engine (read from the executable, static): a negative speed is
+    // passed on, and the sim holds the craft as it does for 0.
+    let (_, commands) = run(&s, "A2.SetImpulseSpeed(a, -1)");
+    assert!(matches!(&commands[..], [c] if matches!(c.kind, CommandKind::Edit(Edit::MaxSpeed(_, Some(v))) if v < Fixed::ZERO)), "{commands:?}");
 }
 
 #[test]
@@ -651,8 +656,9 @@ fn command_calls_map_the_supported_commands_to_orders() {
     assert!(counted(&rt, "A2.SetCommandWhatWhoWhereVO: GO at a position"));
     let (_, err) = fails(&s, "A2.SetCommandWhatWhoVO(a, 57, b, false)");
     assert!(err.contains("AiCommand"), "{err}");
-    let (_, err) = fails(&s, "A2.SetCommandWhatWhoWhereVO(a, 25, 'no_such', {x=1,y=0,z=1}, false)");
-    assert!(err.contains("unknown ODF"), "{err}");
+    // A class the engine does not find: nothing, silently (read from the executable, static).
+    let (rt, commands) = run(&s, "A2.SetCommandWhatWhoWhereVO(a, 25, 'no_such', {x=1,y=0,z=1}, false)");
+    assert!(commands.is_empty() && rt.unsupported().is_empty(), "{commands:?}");
 }
 
 #[test]
@@ -709,7 +715,6 @@ fn placement_and_facing_calls_reject_bad_input_without_queuing() {
     let s = scene();
     for (script, key) in [
         ("A2.SetPosition(a, 'P', 3)", "A2.SetPosition"),
-        ("A2.SetPosition(a, 'Nope')", "A2.SetPosition"),
     ] {
         let (rt, err) = fails(&s, script);
         assert!(err.contains("is not available"), "{script}: {err}");

@@ -116,8 +116,13 @@ fn all_stations_destroyed_is_a_zero_station_count() {
     rt.think(&out.view, &out.events, &mut Vec::new());
     assert!(rt.eval::<bool>("return A2.AllStationsDestroyed(0)").unwrap());
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
-    for bad in ["A2.AllStationsDestroyed()", "A2.AllStationsDestroyed(0, 1)", "A2.AllStationsDestroyed('0')", "A2.AllStationsDestroyed(0.5)", "A2.AllStationsDestroyed(300)"] {
+    for bad in ["A2.AllStationsDestroyed()", "A2.AllStationsDestroyed(0, 1)", "A2.AllStationsDestroyed('0')", "A2.AllStationsDestroyed(0.5)"] {
         assert!(rt.eval::<()>(bad).is_err(), "{bad}");
+    }
+    // The engine compares the team exactly: -1 or a number no seat has counts no station
+    // (read from the executable, static).
+    for team in ["-1", "300"] {
+        assert!(rt.eval::<bool>(&format!("return A2.AllStationsDestroyed({team})")).unwrap(), "{team}");
     }
 }
 

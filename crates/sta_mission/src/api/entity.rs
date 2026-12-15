@@ -27,12 +27,17 @@ impl Entity {
 
     /// A numeric attribute: what the script just assigned, else `view` of the unit (0 for none).
     fn num(&self, attr: &'static str, view: impl FnOnce(&UnitView) -> f64) -> f64 {
+        self.num_or(attr, 0.0, view)
+    }
+
+    /// [`Self::num`] answering `dead` when the handle names nothing live.
+    fn num_or(&self, attr: &'static str, dead: f64, view: impl FnOnce(&UnitView) -> f64) -> f64 {
         let c = self.ctx.borrow();
         if let Some(v) = spawn::overlay_num(&c, &self.key, attr) {
             return v;
         }
         let u = self.key.id().and_then(|id| c.alive(id)).or_else(|| self.key.hint());
-        u.map_or(0.0, view)
+        u.map_or(dead, view)
     }
 
     fn with<R>(&self, f: impl FnOnce(&Ctx, Option<&UnitView>) -> R) -> R {
@@ -41,6 +46,9 @@ impl Entity {
         f(&c, u)
     }
 }
+
+/// `hullValue` and `maxHull` of a handle that names nothing live.
+const DEAD_HULL: f64 = -1.0;
 
 /// Whether a def class satisfies `Entity.Type.<t>`.
 pub(crate) fn is_type(class: &str, t: &str) -> bool {
@@ -95,8 +103,10 @@ impl UserData for Entity {
         });
         f.add_field_method_get("hull", |_, e| Ok(e.num("Entity.hullValue", |u| u.hull[0].to_f32() as f64)));
         // The attributes below read back what the script just assigned (`overlay_*`), else the view.
-        f.add_field_method_get("hullValue", |_, e| Ok(e.num("Entity.hullValue", |u| u.hull[0].to_f32() as f64)));
-        f.add_field_method_get("maxHull", |_, e| Ok(e.num("Entity.maxHull", |u| u.hull[1].to_f32() as f64)));
+        // A handle that names nothing live (gone, destroyed or dying) reads -1.0 for both (Roots,
+        // read from the executable, static).
+        f.add_field_method_get("hullValue", |_, e| Ok(e.num_or("Entity.hullValue", DEAD_HULL, |u| u.hull[0].to_f32() as f64)));
+        f.add_field_method_get("maxHull", |_, e| Ok(e.num_or("Entity.maxHull", DEAD_HULL, |u| u.hull[1].to_f32() as f64)));
         // A fraction of the maximum, 0 for a maximum under 0.01 (read from the executable, static).
         f.add_field_method_get("shields", |_, e| {
             Ok(e.num("Entity.shields", |u| {
@@ -586,14 +596,23 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
         if [x, y, z].iter().any(|v| !v.is_finite() || !(-2147483648.0..2147483648.0).contains(v)) {
             return Err(mlua::Error::runtime("Entity.add position must be finite and fit 32.32 fixed point"));
         }
+        // An ODF the engine does not find: it logs "ODF not found" and returns nil (Roots, read
+        // from the executable, static). The miss is reported here as an unsupported call, since
+        // STA64's content may simply lack what the original install has.
         let key = {
-            let c = c.borrow();
-            c.content.as_ref().and_then(|db| db.key(odf_stem(&name)).filter(|key| db.unit(*key).is_some()))
-                .ok_or_else(|| mlua::Error::runtime("Entity.add requires a known unit ODF"))?
+            let mut c = c.borrow_mut();
+            let key = c.content.as_ref().and_then(|db| db.key(odf_stem(&name)).filter(|key| db.unit(*key).is_some()));
+            match key {
+                Some(key) => key,
+                None => {
+                    c.unsupported(&format!("Entity.add: ODF '{name}' not found"));
+                    return Ok(Value::Nil);
+                }
+            }
         };
         let key = spawn::queue_spawn(&mut c.borrow_mut(), key, owner, to_vec3(x, y, z))
             .map_err(mlua::Error::runtime)?;
-        lua.create_userdata(Entity { key, ctx: c.clone() })
+        Ok(Value::UserData(lua.create_userdata(Entity { key, ctx: c.clone() })?))
     })?)?;
     // `EntityFinder()` makes an object with the same methods; the methods
     // ignore `self`, so `EntityFinder.find(f)` works too.

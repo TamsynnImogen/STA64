@@ -46,6 +46,7 @@ use mlua::{Function, Lua, MultiValue, Table, Value};
 use sta_core::{EntityId, Fixed, PlayerId, Vec3};
 use sta_sim::command::{AlertState, CommandKind, Edit, Order, TradeAction, TradeResource};
 use sta_sim::view::{Relation, UnitView};
+use sta_sim::world::EntityKind;
 
 use super::dll_objects;
 use crate::api::entity_ref::EntityRef;
@@ -253,18 +254,9 @@ impl Env {
             .ok_or_else(|| mlua::Error::runtime(format!("A2.{name} requires a valid team number")))
     }
 
-    /// The uncounted note for a no-op lookup of a path the map lacks (the strict `path()`
-    /// callers raise and count instead).
+    /// The uncounted note for a no-op lookup of a path the map lacks.
     fn note_absent(&self, name: &str, path: &str) {
         self.ctx.borrow_mut().note_absent_path(format!("absent path '{path}' (A2.{name})"));
-    }
-
-    /// The points of `A2.paths[path]`; an absent name is a host gap.
-    fn path(&self, lua: &Lua, name: &str, path: &str) -> mlua::Result<Vec<Vec3>> {
-        match self.find_path(lua, name, path)? {
-            Some(points) => Ok(points),
-            None => Err(self.gap(name, &format!("path '{path}' is not in A2.paths (the host fills it from the map)"))),
-        }
     }
 
     /// The points of `A2.paths[path]`; `None` when the map has no path of that
@@ -277,11 +269,7 @@ impl Env {
         let Value::Table(paths) = a2.raw_get::<Value>("paths")? else {
             return Err(missing("A2.paths is missing".into()));
         };
-        let points = match dll_objects::lookup_path(&paths, path)? {
-            Ok(Some(t)) => t,
-            Ok(None) => return Ok(None),
-            Err(why) => return Err(missing(why)),
-        };
+        let Some(points) = dll_objects::lookup_path(&paths, path)? else { return Ok(None) };
         let mut out = Vec::new();
         for entry in points.sequence_values::<Table>() {
             let p = entry?;
@@ -462,6 +450,11 @@ fn nearest_enemy(env: &Env, a: &[P]) -> mlua::Result<Value> {
         if u.id == me.id || c.alive(u.id).is_none() {
             continue;
         }
+        // Craft candidates only, stations included (the engine's craft type bit; read from the
+        // executable, static): a planet, mine or other fixture is never the nearest enemy.
+        if c.def(u).is_some_and(|d| !matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station)) {
+            continue;
+        }
         let p = pos_f64(u.pos);
         if (p.0 - at.0).abs() > r || (p.2 - at.2).abs() > r {
             continue;
@@ -637,10 +630,15 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // nothing for an absent or dying unit. `SetAngularVelocity(unit, Vector)`
     // sets the turn rate, where only the yaw (y component, positive turning +z
     // toward +x) is modelled; the sim ignores it for a craft with its engines on.
+    // A path the map lacks: nothing, as the engine's null lookup does (read from the executable,
+    // static).
     table.set("SetPosition", def(lua, &env, "SetPosition", &["hs", "hsi"], |lua, e, ov, a| {
         let Some(unit) = e.alive(a[0].id()) else { return nothing() };
         let index = if ov == 0 { 0 } else { a[2].int() };
-        let points = e.path(lua, "SetPosition", a[1].text())?;
+        let Some(points) = e.find_path(lua, "SetPosition", a[1].text())? else {
+            e.note_absent("SetPosition", a[1].text());
+            return nothing();
+        };
         let Some(to) = usize::try_from(index).ok().and_then(|i| points.get(i).copied()) else {
             return Err(e.gap("SetPosition", &format!("path '{}' has no point {index}", a[1].text())));
         };
@@ -687,11 +685,10 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
 
     // Speed and alert status: typed edits. Impulse speed (LUA-27): a craft only (the engine's
     // ship-bit guard; anything else does nothing), the unit's own impulse field in the sim,
-    // reset there by a team change and by the end of a cineractive.
+    // reset there by a team change and by the end of a cineractive. The engine has no range
+    // check (read from the executable, static): a negative speed is passed on, and the sim
+    // keeps it at its held floor, as it does 0.
     table.set("SetImpulseSpeed", def(lua, &env, "SetImpulseSpeed", &["hf"], |_, e, _, a| {
-        if a[1].num() < 0.0 {
-            return Err(mlua::Error::runtime("A2.SetImpulseSpeed requires a non-negative speed"));
-        }
         let id = a[0].id();
         if e.alive_craft(id).is_some() {
             let speed = Fixed::from_f64(a[1].num());
@@ -853,13 +850,10 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             let why = format!("{} at a position has no order in the sim seam", command_name(what));
             return Err(e.gap("SetCommandWhatWhoWhereVO", &why));
         }
-        let key = e
-            .ctx
-            .borrow()
-            .content
-            .as_ref()
-            .and_then(|db| db.key(stem(a[2].text())))
-            .ok_or_else(|| mlua::Error::runtime(format!("A2.SetCommandWhatWhoWhereVO: unknown ODF '{}'", a[2].text())))?;
+        // A class the engine does not find: nothing (read from the executable, static).
+        let Some(key) = e.ctx.borrow().content.as_ref().and_then(|db| db.key(stem(a[2].text()))) else {
+            return nothing();
+        };
         let (x, y, z) = a[3].vec();
         e.order("SetCommandWhatWhoWhereVO", unit.id, |builder| Order::Build {
             builder: builder[0],
