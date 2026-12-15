@@ -643,6 +643,12 @@ fn detours(p: Vec3, dir: (Fixed, Fixed), c: Vec3, ring: Fixed, y: Fixed, far: Fi
         cos = ca * cl - sa * sl;
         sin = sa * cl + ca * sl;
     }
+    // Inside the steering margin the look-ahead chord can point back
+    // into the hull. At contact every such step is clipped to zero. Keep
+    // the sideways lead but aim along the tangent to the outer ring.
+    if d <= ring && cos * ring < d {
+        cos = Fixed::ONE;
+    }
     let cand = |sgn: Fixed| (nx * cos - sgn * nz * sin, sgn * nx * sin + nz * cos);
     let side = dir.0 * (c.z - p.z) - dir.1 * (c.x - p.x);
     let pick = |(rx, rz): (Fixed, Fixed)| dir.0 * rz - dir.1 * rx;
