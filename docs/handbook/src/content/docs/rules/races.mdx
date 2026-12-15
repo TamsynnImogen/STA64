@@ -3,6 +3,7 @@ title: Races
 description: Define races, who can be played in skirmish, what a seat starts with and its music.
 status: works
 sources:
+  - crates/sta_content/src/db.rs
   - crates/sta_content/src/race.rs
   - crates/sta_content/src/race/
   - crates/sta64/src/render/fx/stock_transport.rs
@@ -105,6 +106,14 @@ How the playable set is chosen:
 - The Armada I compatibility extension on an Armada II engine retains a
   complete, valid explicit slot table. Otherwise it derives slots like
   Armada I. Default interface paths never qualify a race for that fallback.
+
+## Race names and letter case
+
+A unit's `race` must spell its race's `name` exactly, letter case included:
+the original games find no race for `race = "Starfarers"` when the race is
+named `starfarers`, and stop as soon as such a unit is built. STA64 ignores
+case and plays the unit as that race, but warns at load so the file can be
+fixed for the original games.
 
 ## Missing values
 

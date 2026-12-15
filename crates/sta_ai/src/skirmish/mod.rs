@@ -233,7 +233,8 @@ fn role_of(db: &ContentDb, key: ContentKey) -> Role {
         EntityKind::Station => Role::Yard,
         EntityKind::Craft if d.class.0 == "constructionrig" => Role::Rig,
         EntityKind::Craft if d.mines() => Role::Miner,
-        EntityKind::Craft if sta_sim::combat::weapons::can_attack(db, d) => Role::Warship,
+        // The original AI's build list passes over a class with `canAttack = 0`.
+        EntityKind::Craft if sta_sim::combat::weapons::can_attack(db, d) && d.stats.can_attack != Some(false) => Role::Warship,
         _ => Role::Other,
     }
 }

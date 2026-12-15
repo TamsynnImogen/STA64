@@ -26,6 +26,11 @@ fn ship(name: &str, mounts: &[&str], detonator: Option<&str>) -> UnitDef {
 /// A detonator special (range 300) on `missile`, which has no regular weapon, and on `gunship`,
 /// whose regular weapon reaches 100.
 fn sim(profile: Profile) -> Sim {
+    sim_with(profile, None)
+}
+
+/// [`sim`] with `missile`'s `canAttack` set.
+fn sim_with(profile: Profile, can_attack: Option<bool>) -> Sim {
     let mut det = WeaponDef::new("det", "det", WeaponKind::Beam);
     det.base.special = Some(true);
     det.range = Fixed::from_int(300);
@@ -38,7 +43,7 @@ fn sim(profile: Profile) -> Sim {
     gun.range = Fixed::from_int(100);
     gun.damage = Fixed::ONE;
     let db = ContentDb::builder().profile(profile).features(profile.features())
-        .unit(ship("missile", &["det"], Some("det")))
+        .unit({ let mut m = ship("missile", &["det"], Some("det")); m.stats.can_attack = can_attack; m })
         .unit(ship("gunship", &["gun", "det"], Some("det")))
         .unit(ship("target", &[], None))
         .weapon(det).weapon(gun).build().unwrap();
@@ -70,6 +75,26 @@ fn an_unarmed_craft_takes_an_attack_order_through_its_detonator_except_in_armada
         let view = sim.step(&[]).view;
         let order = crate::context::context_order(sim.content.as_deref(), &view, PlayerId(0), &[missile], target);
         assert_eq!(matches!(order, Some(Order::Attack { .. })), takes, "{profile:?}: the attack cursor");
+    }
+}
+
+/// #1766: `canAttack = 0` refuses a player's detonator attack order only in Native (STA64's own
+/// rule); the game profiles take it (no original game reads the key for an order, static).
+#[test]
+fn a_detonator_attack_order_on_a_class_that_may_not_attack_is_refused_only_in_native() {
+    for (profile, can_attack, takes) in [
+        (Profile::Sta2Classic, Some(false), true),
+        (Profile::Native, Some(false), false),
+        (Profile::Native, None, true),
+    ] {
+        let mut sim = sim_with(profile, can_attack);
+        let missile = spawn(&mut sim, "missile", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 2000);
+        sim.step(&[attack(missile, target)]);
+        assert_eq!(sim.weapons.attack_of(missile) == Some(target), takes, "{profile:?} {can_attack:?}");
+        let view = sim.step(&[]).view;
+        let order = crate::context::context_order(sim.content.as_deref(), &view, PlayerId(0), &[missile], target);
+        assert_eq!(matches!(order, Some(Order::Attack { .. })), takes, "{profile:?} {can_attack:?}: the attack cursor");
     }
 }
 

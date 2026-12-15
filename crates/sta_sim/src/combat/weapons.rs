@@ -207,16 +207,23 @@ pub(crate) fn takes_attack_order(db: &ContentDb, units: &Entities, player: Playe
     units.get(id).is_some_and(|u| {
         !u.is_unfinished()
             && (!player.is_player() || u.owner == player)
-            && db.unit(u.def).is_some_and(|d| armed(db, d) && (!player.is_player() || crate::movement::approach::class_may_attack(d)))
+            && db.unit(u.def).is_some_and(|d| armed(db, d) && (!player.is_player() || !class_refuses_attack_order(db, d)))
     })
 }
 
 /// Can a player order this craft to attack (HUD, right-click, hotkey)? Armed
-/// ([`armed`]) and not a class with `canAttack = 0`. Refusing the explicit order
-/// is stated by a player (interim); the class key does not refuse it (read from
-/// the executable, static).
+/// ([`armed`]) and not refused by [`class_refuses_attack_order`].
 pub fn can_attack(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
-    armed(db, def) && crate::movement::approach::class_may_attack(def)
+    armed(db, def) && !class_refuses_attack_order(db, def)
+}
+
+/// Does the class key `canAttack = 0` refuse a player's attack order? Only in Native (STA64's
+/// own rule). Every original game reads the key only in the idle and stop handler and the AI,
+/// never to accept an order or show its button (read from the executables and hooks, static);
+/// stock Armada II accepts the order and closes in (measured, #1766), so a game profile
+/// accepts it.
+pub(crate) fn class_refuses_attack_order(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
+    db.profile() == sta_content::Profile::Native && !crate::movement::approach::class_may_attack(def)
 }
 
 /// A hardpoint whose weapon [`attacks_units`].

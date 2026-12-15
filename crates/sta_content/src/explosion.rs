@@ -736,13 +736,31 @@ mod tests {
         assert_eq!((arc.shape(), arc.arc_degrees()), (RingShape::Arc, fx(90.0)));
     }
 
+    /// #883: two launchers sharing one repulsion ordnance without `segments` warn once for it.
+    #[test]
+    fn a_shared_incomplete_repulsion_ordnance_warns_once() {
+        let files = [
+            ("one", "classLabel = \"cannon\"\nspecial = 1\nordName = \"pushord\"\n"),
+            ("two", "classLabel = \"cannon\"\nspecial = 1\nordName = \"pushord\"\n"),
+            ("pushord", "classLabel = \"repulsionwave\"\n"),
+        ];
+        let stems: Vec<String> = ["one", "two"].map(String::from).to_vec();
+        let (_, w) = crate::odf::load_with(Profile::Sta2Classic, &crate::Overrides::default(), &stems, &mut |name, version| {
+            (version == 0).then(|| files.iter().find(|(f, _)| f.eq_ignore_ascii_case(name.trim_end_matches(".odf"))).map(|(_, t)| (*t).to_owned())).flatten()
+        })
+        .unwrap();
+        let segments: Vec<_> = w.iter().filter(|w| w.message.starts_with("segments")).collect();
+        assert_eq!(segments.len(), 1, "{w:?}");
+        assert_eq!(segments[0].file, "pushord.odf");
+    }
+
     #[test]
     fn the_database_loads_the_waves_special_weapons_build() {
         let files = [
             ("ship", "classLabel = \"wingman\"\nunitName = \"Ship\"\nweapon0 = \"pulser\"\nweapon1 = \"pusher\"\n"),
             ("pulser", "classLabel = \"areacannon\"\nspecial = 1\nrange = 500\nwaveEffect = 1\nwaveName = \"pulse\"\n"),
             ("pusher", "classLabel = \"cannon\"\nspecial = 1\nrange = 500\nordName = \"pushord\"\n"),
-            ("pushord", "classLabel = \"repulsionwave\"\nexplosionRadius = 800\n"),
+            ("pushord", "classLabel = \"repulsionwave\"\nexplosionRadius = 800\nsegments = 4\n"),
             ("pulse", "classLabel = \"shockwavexplode\"\nrays = 8\n"),
             ("wrwave", "classLabel = \"shockwavecannon\"\nwaveArc = 60\n"),
         ];

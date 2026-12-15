@@ -331,6 +331,14 @@ impl ContentDb {
         // quiet fallback while reporting malformed authored race metadata.
         if index.get("races").is_some() {
             warnings.extend(race_warnings);
+            // #1763: a `race` that matches a race only when letter case is ignored.
+            for unit in db.units() {
+                if let Some(name) = races.case_mismatch(&unit.race) {
+                    warnings.push(Warning::new(format!("{}.odf", unit.odf), format!(
+                        "race \"{}\" matches race \"{name}\" only when letter case is ignored; the original games find no race for it and stop when such a unit is built; STA64 plays it as that race",
+                        unit.race.trim())));
+                }
+            }
         }
         let (rules, rule_warnings) = crate::Rules::load(vfs, &races)?;
         let rules = rules
@@ -3004,6 +3012,31 @@ mod tests {
         assert_eq!(db.game_event_id("beta"), None, "names are matched exactly");
         let bare = crate::fake::db();
         assert_eq!(bare.clone().with_game_events(vec!["Alpha".into()]).digest(), bare.digest());
+    }
+
+    /// #1763: a unit whose `race` matches a race only with letter case ignored warns once, naming
+    /// its ODF; a unit with the exact race does not.
+    #[test]
+    fn a_race_value_differing_only_in_case_warns_once_at_load() {
+        let dir = std::env::temp_dir().join(format!("sta_content_race_case_{}", std::process::id()));
+        let odf = dir.join("Data").join("odf");
+        std::fs::create_dir_all(&odf).unwrap();
+        for (name, text) in [
+            ("races.odf", "numberofraces = 1\nrace0 = \"stars.odf\"\n"),
+            ("stars.odf", "name = \"starfarers\"\n"),
+            ("loud.odf", "classLabel = \"wingman\"\nrace = \"StarFarers\"\n"),
+            ("quiet.odf", "classLabel = \"wingman\"\nrace = \"starfarers\"\n"),
+        ] {
+            std::fs::write(odf.join(name), text).unwrap();
+        }
+        let vfs = sta_vfs::Vfs::mount_install(&dir, None).unwrap();
+        let (index, _) = OdfIndex::build(&vfs);
+        let (db, warnings) = ContentDb::load_as(&vfs, Profile::Sta2Classic, &index).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(db.key("loud").is_some() && db.key("quiet").is_some());
+        let case: Vec<_> = warnings.iter().filter(|w| w.message.contains("letter case")).collect();
+        assert_eq!(case.len(), 1, "{warnings:?}");
+        assert_eq!(case[0].file, "loud.odf");
     }
 
     #[test]

@@ -7,5 +7,5 @@ purpose = "Faction the object belongs to; sets its global attributes and must na
 
 [support]
 status = "yes"
-note = "Looked up by exact, case-sensitive name match; no match means no race. Whether STA64 matches the case the same way is not checked. Executable (static); Fleet Operations derived."
+note = "Looked up by exact, case-sensitive name match in every game; no match means no race, and stock Armada II stops as soon as such a unit is built (measured). STA64 folds case and plays the unit as that race; the loader warns when a value matches a race only with letter case ignored. Executable (static); Fleet Operations derived."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

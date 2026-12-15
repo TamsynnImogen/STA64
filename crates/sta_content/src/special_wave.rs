@@ -62,7 +62,7 @@ pub struct SpecialWave {
 /// weapon's range; `a1`: the Armada I engine reads the keys.
 pub(crate) fn special_wave(
     launcher: &mut Reader<'_>,
-    ordnance: Option<&mut Reader<'_>>,
+    mut ordnance: Option<&mut Reader<'_>>,
     own: &str,
     ord_class: Option<&str>,
     range: Fixed,
@@ -94,6 +94,9 @@ pub(crate) fn special_wave(
             })
         }
         (_, Some("repulsionwave")) => {
+            if let Some(o) = ordnance.as_deref_mut() {
+                warn_repulsion_divisors(o);
+            }
             let radius = ordnance.and_then(|o| o.num("explosionRadius")).unwrap_or(REPULSION_WAVE_RADIUS_DEFAULT);
             Some(SpecialWave {
                 wave: crate::stock_special::REPULSION_WAVE_EXPLOSION.to_owned(),
@@ -102,6 +105,24 @@ pub(crate) fn special_wave(
             })
         }
         _ => None,
+    }
+}
+
+/// #883: a repulsion wave's ordnance class divides its `waveLength` by `segments` (absent
+/// counts as zero) and its `waveArc` by `rays` minus one, as whole numbers, when a craft carrying
+/// it is built (read from the executables, static, every game). Without `segments`, or with
+/// `rays = 1`, the original games stop there (measured on stock Armada II); STA64 does not
+/// divide and plays on, so the loader warns.
+/// The weapon loader gives each warning once per ordnance file, however many launchers share it.
+fn warn_repulsion_divisors(o: &mut Reader<'_>) {
+    let whole = |o: &Reader<'_>, key: &str| o.odf.raw(key).map(|_| o.odf.i64(key).unwrap_or(0));
+    let (segments, rays) = (whole(o, "segments"), whole(o, "rays"));
+    let mut warn = |message: &str| o.warnings.push(crate::Warning::new(o.file, message));
+    if segments.unwrap_or(0) == 0 {
+        warn("segments is absent or zero: the original games divide by it and stop when a craft carrying this repulsion wave is built; STA64 plays on");
+    }
+    if rays == Some(1) {
+        warn("rays = 1: the original games divide by rays minus one and stop when a craft carrying this repulsion wave is built; STA64 plays on");
     }
 }
 
@@ -120,6 +141,28 @@ mod tests {
         let mut launcher = Reader { odf: &l, file: "w.odf", warnings: &mut warnings };
         let mut ordnance = o.as_ref().map(|o| Reader { odf: o, file: "o.odf", warnings: &mut ord_warnings });
         special_wave(&mut launcher, ordnance.as_mut(), own, ord_class, Fixed::from_int(700), a1)
+    }
+
+    /// #883: a repulsion wave without `segments`, or with `rays = 1`, warns at load (the
+    /// originals stop when its carrier is built); a complete one does not, and each still builds
+    /// its wave.
+    #[test]
+    fn a_repulsion_wave_the_originals_cannot_build_warns() {
+        let warned = |ord: &str| {
+            let mut warnings = Vec::new();
+            let mut ord_warnings = Vec::new();
+            let (l, o) = (odf(""), odf(ord));
+            let mut launcher = Reader { odf: &l, file: "w.odf", warnings: &mut warnings };
+            let mut ordnance = Reader { odf: &o, file: "o.odf", warnings: &mut ord_warnings };
+            let wave = special_wave(&mut launcher, Some(&mut ordnance), "launcher", Some("repulsionwave"), Fixed::from_int(700), false);
+            assert!(wave.is_some(), "{ord}");
+            ord_warnings.iter().map(|w| w.message.split(':').next().unwrap_or("").to_owned()).collect::<Vec<_>>()
+        };
+        assert!(warned("segments = 6\nrays = 5\n").is_empty());
+        assert!(warned("segments = 6\n").is_empty(), "rays absent: the engine's own default");
+        assert_eq!(warned("rays = 5\n"), ["segments is absent or zero"]);
+        assert_eq!(warned("segments = 0\nrays = 5\n"), ["segments is absent or zero"]);
+        assert_eq!(warned("segments = 6\nrays = 1\n"), ["rays = 1"]);
     }
 
     #[test]

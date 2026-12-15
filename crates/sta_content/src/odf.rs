@@ -1048,7 +1048,7 @@ mod tests {
     fn repulsion_wave_takes_force_arc_and_engine_hold_from_its_explosion() {
         use crate::stock_special::{REPULSION_WAVE_EXPLOSION, StockSpecial};
         let launcher = ("pusher.odf", "classLabel = \"cannon\"\nspecial = 1\nordName = \"pushround\"\n");
-        let ordnance = ("pushround.odf", "classLabel = \"repulsionwave\"\nrepulsionForce = 7\nwaveArc = 300\nspecialValue = 3\n");
+        let ordnance = ("pushround.odf", "classLabel = \"repulsionwave\"\nrepulsionForce = 7\nwaveArc = 300\nspecialValue = 3\nsegments = 4\n");
         let wave_file = format!("{REPULSION_WAVE_EXPLOSION}.odf");
         let wave = "classLabel = \"shockwavecannon\"\nrepulsionForce = 12\nwaveArc = 60\ndisableTime = 5\n";
         let wave_effect = |force: f64, arc: f64| StockSpecial::Repulsion {
@@ -1084,7 +1084,7 @@ mod tests {
                 }
                 match name {
                     "pulse.odf" => Some("classLabel=cannon\nspecial=1\nordName=\"cone\"\n".into()),
-                    "cone.odf" => Some("classLabel=repulsionwave\n".into()),
+                    "cone.odf" => Some("classLabel=repulsionwave\nsegments=4\n".into()),
                     _ => None,
                 }
             }).unwrap();

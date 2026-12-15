@@ -7,5 +7,5 @@ purpose = "Must be present or selecting the owner crashes; the effective value c
 
 [support]
 status = "partial"
-note = "The shockwave ring's rays; absent: the engine's default (read from the executable, static). Has effect on the repulsion wave too (Armada II, Fleet Operations), not implemented."
+note = "The shockwave ring's rays; absent: the engine's default (read from the executable, static). Has effect on the repulsion wave too (Armada II, Fleet Operations), not implemented; there rays = 1 divides by zero and stops the original games when a craft carrying the wave is built (measured on stock Armada II), so STA64 warns at load."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

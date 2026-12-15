@@ -338,7 +338,7 @@ fn a_craft_that_may_not_attack_keeps_its_move_order_and_an_explicit_attack_order
         WorldSource::step(&mut sim, &[]);
     }
     assert!((sim.unit(c).unwrap().pos.z - Fixed::from_int(1500)).abs() < Fixed::from_int(5));
-    // A script's attack order is still taken; a player's is refused (next test).
+    // A script's attack order is taken (a player's too outside Native: see below).
     let at = Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Order(Order::Attack { units: vec![c], target: e }) };
     WorldSource::step(&mut sim, &[at]);
     assert_eq!(sim.weapons.attack_of(c), Some(e));
@@ -389,17 +389,23 @@ fn an_unfinished_craft_that_may_not_attack_takes_no_order_and_does_not_engage_wh
     assert!(sim.unit(c).unwrap().pos.z.abs() < Fixed::ONE);
 }
 
+/// #1766: `canAttack = 0` does not refuse a player's attack order in a game profile (measured on
+/// stock Armada II: the craft accepts it, closes in and fires; no original game reads the key for
+/// an order, static); Native keeps its own refusal. A script's order is taken in both.
 #[test]
-fn a_player_attack_order_is_refused_for_a_class_that_may_not_attack_scripts_keep_theirs() {
-    let mut sim = approach_tests::sim(variant_db(Profile::Sta2Classic, vec![], |u| u.stats.can_attack = Some(false)));
-    let db = Arc::clone(sim.content.as_ref().unwrap());
-    let c = sim.spawn_def(db.key("st_variant").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
-    let e = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(2), v(0, 300), AHEAD).unwrap();
-    let at = |player, seq| Command { player, seq, kind: CommandKind::Order(Order::Attack { units: vec![c], target: e }) };
-    WorldSource::step(&mut sim, &[at(PlayerId(1), 0)]);
-    assert_eq!(sim.weapons.attack_of(c), None);
-    WorldSource::step(&mut sim, &[at(PlayerId::BENCH, 1)]);
-    assert_eq!(sim.weapons.attack_of(c), Some(e));
+fn a_player_attack_order_is_taken_for_a_class_that_may_not_attack_except_in_native() {
+    for (p, taken) in [(Profile::Sta2Classic, true), (Profile::Fo4, true), (Profile::Sta1Classic, true), (Profile::Native, false)] {
+        let mut sim = approach_tests::sim(variant_db(p, vec![], |u| u.stats.can_attack = Some(false)));
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let c = sim.spawn_def(db.key("st_variant").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let e = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(2), v(0, 300), AHEAD).unwrap();
+        let at = |player, seq| Command { player, seq, kind: CommandKind::Order(Order::Attack { units: vec![c], target: e }) };
+        assert_eq!(crate::combat::weapons::can_attack(&db, db.unit(db.key("st_variant").unwrap()).unwrap()), taken, "{p:?}: the button");
+        WorldSource::step(&mut sim, &[at(PlayerId(1), 0)]);
+        assert_eq!(sim.weapons.attack_of(c), taken.then_some(e), "{p:?}");
+        WorldSource::step(&mut sim, &[at(PlayerId::BENCH, 1)]);
+        assert_eq!(sim.weapons.attack_of(c), Some(e), "{p:?}");
+    }
 }
 
 fn colonising_def() -> sta_content::WeaponDef {

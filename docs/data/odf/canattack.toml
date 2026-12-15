@@ -6,6 +6,6 @@ kind = "bool"
 purpose = "If false the craft will not pursue or turn to engage enemies"
 
 [support]
-status = "partial"
-note = "The original uses it for idle and AI self-engagement only. STA64 also hides the attack button for craft with it off; whether the original accepts the order is a bench question. Executable (static)."
+status = "yes"
+note = "Every game reads it only in the idle and stop handler and the AI, never to accept an attack order or to show the attack button (read from the executables and hooks, static); stock Armada II accepts the player's attack order for such a craft, closes in and fires (measured). STA64 follows that in every game profile: the key stops idle pursuit and assist only. Native keeps STA64's own rule and also refuses the player's order and hides the button."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
