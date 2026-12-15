@@ -157,12 +157,33 @@ pub fn choose(
         .max_by(|a, b| a.0.cmp_precedence(&b.0))
         .map(|(_, r)| r)
 }
+// Compare complete path components so a similarly named sibling never wins.
+// Windows canonicalizes a drive path to \\?\C:\... while sysinfo returns C:\.
+// Match only those two forms of the same local drive, retaining nested mounts.
+fn on_mount(real: &Path, mount: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let mut path = real.components();
+        let mut volume = mount.components();
+        if let (Some(Component::Prefix(a)), Some(Component::Prefix(b))) =
+            (path.next(), volume.next())
+            && let (Prefix::VerbatimDisk(drive), Prefix::Disk(letter)) = (a.kind(), b.kind())
+        {
+            return drive.eq_ignore_ascii_case(&letter)
+                && mount.is_absolute()
+                && path.as_path().starts_with(volume.as_path());
+        }
+    }
+    real.starts_with(mount)
+}
+
 pub fn space(dir: &Path, required: u64) -> Result<()> {
     let real = dir.canonicalize()?;
     let disks = sysinfo::Disks::new_with_refreshed_list();
     let disk = disks
         .iter()
-        .filter(|d| real.starts_with(d.mount_point()))
+        .filter(|d| on_mount(&real, d.mount_point()))
         .max_by_key(|d| d.mount_point().as_os_str().len())
         .ok_or("Cannot check free space")?;
     if disk.available_space() < required.saturating_add(16 * 1024 * 1024) {
@@ -622,6 +643,29 @@ mod tests {
         assert_eq!(history(&b), vec!["base"]);
         assert!(space(&a, u64::MAX).is_err());
     }
+    #[test]
+    fn staging_volume_uses_complete_path_components() {
+        let staging = Path::new("storage").join("games").join("staging");
+        assert!(on_mount(&staging, Path::new("storage")));
+        assert!(on_mount(&staging, &Path::new("storage").join("games")));
+        assert!(!on_mount(&staging, &Path::new("storage").join("game")));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn canonical_staging_drive_matches_the_volume_name() {
+        let staging = Path::new(r"\\?\C:\games\maintenance");
+        assert!(on_mount(staging, Path::new(r"C:\")));
+        assert!(on_mount(staging, Path::new(r"c:\games\")));
+        assert!(!on_mount(staging, Path::new(r"C:\game")));
+        assert!(!on_mount(staging, Path::new(r"D:\")));
+        assert!(!on_mount(staging, Path::new(r"C:")));
+        assert!(!on_mount(
+            Path::new(r"\\?\UNC\server\share"),
+            Path::new(r"C:\")
+        ));
+    }
+
     #[test]
     fn channels_and_targets() {
         for (tag, first) in [("", 0), ("-beta.1", 1), ("-alpha.2", 2), ("-nightly.3", 3)] {
