@@ -1095,14 +1095,14 @@ fn with_first_script(script: &str, second_wins: bool) -> Campaigns {
     Campaigns::new(book, std::sync::Arc::new(FakeHost(src)), crate::frontend::campaign::ProgressStore::none())
 }
 
-/// Plays mission 1 to its end with a script that ends it after `after` seconds with an Armada I
-/// end call whose time argument is the current mission time (what the stock scripts pass). The
-/// screen is faded to black the whole while, as the stock end sequence leaves it. Returns the
-/// sim seconds between the script's call and the return to the front end.
-fn a1_end_wait_secs(app: &mut App) -> f64 {
+/// Plays mission 1 to its end with a script that makes one Armada I end call. The screen is faded
+/// to black the whole while, as the stock end sequence leaves it. Returns the sim seconds from the
+/// script's call to the outcome, and from the outcome to the return to the front end.
+fn a1_end_wait_secs(app: &mut App) -> (f64, f64) {
     start_from_screens(app, 1);
+    app.world_mut().insert_resource(crate::ui::presentation::PresentationLog::default());
     app.world_mut().resource_mut::<crate::ui::presentation::FadeState>().alpha = 1.0;
-    let mut called_at = None;
+    let mut outcome_at = None;
     let mut last_tick = 0;
     for _ in 0..3000 {
         app.update();
@@ -1110,23 +1110,29 @@ fn a1_end_wait_secs(app: &mut App) -> f64 {
             break;
         }
         last_tick = app.world().resource::<SimLink>().curr().tick;
-        if called_at.is_none() && app.world().get_resource::<MissionRun>().is_some_and(|r| r.outcome.is_some()) {
-            called_at = Some(last_tick);
+        if outcome_at.is_none() && app.world().get_resource::<MissionRun>().is_some_and(|r| r.outcome.is_some()) {
+            outcome_at = Some(last_tick);
         }
     }
     assert_eq!(state(app), AppState::FrontEnd, "the faded mission screen must end");
     settle(app, 4);
     assert_eq!(app.world().resource::<crate::ui::presentation::FadeState>().alpha, 0.0, "the black fade is gone");
-    (last_tick - called_at.expect("the script ended the mission")) as f64 / f64::from(sta_core::TICK_HZ)
+    let called_at = app.world().resource::<crate::ui::presentation::PresentationLog>().0.iter().find_map(|(tick, p)| {
+        matches!(p, sta_sim::present::Presentation::Call { name, .. } if name == "A1.SucceedMission" || name == "A1.FailMission").then_some(*tick)
+    });
+    let outcome_at = outcome_at.expect("the script ended the mission");
+    let secs = |ticks: u64| ticks as f64 / f64::from(sta_core::TICK_HZ);
+    (secs(outcome_at - called_at.expect("the script made its end call")), secs(last_tick - outcome_at))
 }
 
 #[test]
 fn an_a1_win_at_a_late_mission_time_reaches_the_debrief_at_once_and_unlocks_the_next_mission() {
-    // `SucceedMission(GetTime(), nil)` thirty seconds in: read as a delay it held the mission thirty
-    // seconds (ten minutes, clamped, in a real one) on the faded screen.
+    // `SucceedMission(GetTime(), nil)` thirty seconds in: the time is the mission time the end is
+    // due at, already reached, so the mission ends at once (read as a delay it would have held the
+    // faded screen thirty seconds, ten minutes in a real mission).
     let mut app = app(with_first_script("local done\nMMM.register(function(t) if t >= 30 and not done then done = true; A1.SucceedMission(A1.GetTime(), nil) end end)\n", false));
-    let waited = a1_end_wait_secs(&mut app);
-    assert!(waited < 3.0, "waited {waited} s");
+    let (due, closed) = a1_end_wait_secs(&mut app);
+    assert!(due + closed < 3.0, "waited {due} + {closed} s");
     assert_eq!(screen(&app), Screen::Debrief);
     let d = campaigns(&app).debrief.clone().expect("a debrief");
     assert_eq!((d.result, d.mission), (RunResult::Won, 0));
@@ -1139,9 +1145,12 @@ fn an_a1_win_at_a_late_mission_time_reaches_the_debrief_at_once_and_unlocks_the_
 
 #[test]
 fn an_a1_loss_at_a_late_mission_time_reaches_the_debrief_and_offers_the_retry() {
+    // `FailMission(GetTime() + 2, nil)`: the mission runs on until its clock is past that time, then
+    // ends and closes without a further wait.
     let mut app = app(with_first_script("local done\nMMM.register(function(t) if t >= 30 and not done then done = true; A1.FailMission(A1.GetTime() + 2.0, nil) end if t >= 1e6 then A1.SucceedMission(A1.GetTime(), nil) end end)\n", false));
-    let waited = a1_end_wait_secs(&mut app);
-    assert!((1.5..5.0).contains(&waited), "the call's own two seconds, not thirty: {waited} s");
+    let (due, closed) = a1_end_wait_secs(&mut app);
+    assert!((1.5..3.0).contains(&due), "the call's own two seconds, not thirty: {due} s");
+    assert!(closed < 3.0, "no wait after the end: {closed} s");
     assert_eq!(screen(&app), Screen::Debrief);
     let d = campaigns(&app).debrief.clone().expect("a debrief");
     assert_eq!((d.result, d.mission), (RunResult::Lost, 0));
