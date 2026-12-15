@@ -158,3 +158,23 @@ fn race_can_trade_defaults_true_and_denials_are_exposed_and_digested() {
     );
     assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
 }
+
+/// Armada I has neither the cargo ship class nor `m_maxResource` (read from the executable, static).
+#[test]
+fn armada_one_ignores_the_cargo_ship_class_and_capacity() {
+    let cargo = "unitName = \"Cargo\"\nclassLabel = \"cargo_ship\"\nm_maxResource = 220\naiName = \"TraderProcess\"\n";
+    let load_as = |profile, text: &'static str| {
+        load_with(profile, &Overrides::default(), &["cargo".into()], &mut |name, version| {
+            (name == "cargo.odf" && version == 0).then(|| text.to_owned())
+        })
+        .unwrap()
+        .0
+    };
+    let a2 = load_as(Profile::Sta2Classic, cargo);
+    assert_eq!(unit(&a2, "cargo").trade_cargo_capacity, Some(Fixed::from_int(220)));
+    let a1 = load_as(Profile::Sta1Classic, cargo);
+    let def = unit(&a1, "cargo");
+    assert_eq!((def.trade_cargo_capacity, def.ferengi_role), (None, None));
+    let classless = load_as(Profile::Sta1Classic, "classLabel = \"cargo_ship\"\nm_maxResource = 220\n");
+    assert!(classless.key("cargo").is_none());
+}

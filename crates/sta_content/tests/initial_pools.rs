@@ -50,7 +50,7 @@ fn explicit_and_partial_currents_resolve_in_the_native_profile() {
 
     let (db, warnings) = load(
         profile,
-        &format!("{CRAFT}maxHealth = 120\nmaxShield = 90\ncurShield = 0\n"),
+        &format!("{CRAFT}maxHealth = 120\nmaxShields = 90\ncurShield = 0\n"),
         None,
     );
     assert!(warnings.is_empty(), "{warnings:?}");
@@ -67,7 +67,7 @@ fn explicit_and_partial_currents_resolve_in_the_native_profile() {
 fn the_games_ignore_authored_currents_and_start_full() {
     let odfs = [
         format!("{CRAFT}maxHealth = 120\ncurHealth = 35\nmaxShields = 90\ncurShields = 20\n"),
-        format!("{CRAFT}maxHealth = 120\nmaxShield = 90\ncurShield = 0\n"),
+        format!("{CRAFT}maxHealth = 120\nmaxShields = 90\ncurShield = 0\n"),
         format!("{CRAFT}maxHealth = 120\ncurShields = 17\n"),
     ];
     for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
@@ -86,25 +86,22 @@ fn the_games_ignore_authored_currents_and_start_full() {
     }
 }
 
+/// `curShield` (STA64's own profile only) outranks `curShields`; no game reads the singular `maxShield`, so it
+/// never counts in any profile (read from the executables and hooks, static).
 #[test]
-fn singular_shield_keys_take_priority_over_plural_keys() {
-    let odf = format!(
-        "{CRAFT}maxHealth = 100\nmaxShield = 80\nmaxShields = 90\ncurShield = 0\ncurShields = 30\n"
-    );
+fn singular_max_shield_is_read_in_no_profile() {
+    let odf = format!("{CRAFT}maxHealth = 100\nmaxShield = 80\nmaxShields = 90\ncurShield = 0\ncurShields = 30\n");
     let (db, warnings) = load(Profile::Native, &odf, None);
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(pools(&db), (f(100), f(100), f(80), f(0)));
-    let (db, warnings) = load(Profile::Fo4, &odf, None);
-    assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(pools(&db), (f(100), f(100), f(80), f(80)));
-
-    let (db, warnings) = load(
-        Profile::Native,
-        &format!("{CRAFT}maxHealth = 100\nmaxShield = 0\nmaxShields = 90\ncurShields = 30\n"),
-        None,
-    );
-    assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(pools(&db), (f(100), f(100), f(0), f(30)));
+    assert_eq!(pools(&db), (f(100), f(100), f(90), f(0)));
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let (db, warnings) = load(profile, &format!("{CRAFT}maxHealth = 100\nmaxShield = 80\n"), None);
+        assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
+        let expected = if profile == Profile::Native { f(0) } else { f(100) };
+        assert_eq!(pools(&db), (f(100), f(100), expected, expected), "{profile:?}");
+        let (db, _) = load(profile, &format!("{CRAFT}maxHealth = 100\nmaxShield = 80\nmaxShields = 90\n"), None);
+        assert_eq!(ship(&db).shields.max, f(90), "{profile:?}");
+    }
 }
 
 #[test]
@@ -127,7 +124,7 @@ fn absent_shields_follow_profile_even_when_recharge_is_authored() {
 #[test]
 fn inherited_currents_and_explicit_zero_override_resolve_before_loading() {
     let parent =
-        format!("{CRAFT}maxHealth = 120\ncurHealth = 35\nmaxShield = 90\ncurShield = 25\n");
+        format!("{CRAFT}maxHealth = 120\ncurHealth = 35\nmaxShields = 90\ncurShield = 25\n");
     let (inherited, warnings) = load(Profile::Native, "#include \"ship.odf\"\n", Some(&parent));
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(pools(&inherited), (f(120), f(35), f(90), f(25)));
@@ -147,12 +144,12 @@ fn malformed_selected_numbers_keep_reader_warnings() {
     let (db, warnings) = load(
         Profile::Native,
         &format!(
-            "{CRAFT}maxHealth = 100\ncurHealth = broken\nmaxShield = invalid\nmaxShields = 90\ncurShield = nope\ncurShields = 20\n"
+            "{CRAFT}maxHealth = 100\ncurHealth = broken\nmaxShields = invalid\ncurShield = nope\ncurShields = 20\n"
         ),
         None,
     );
     assert_eq!(pools(&db), (f(100), f(0), f(0), f(0)));
-    for key in ["curHealth", "maxShield", "curShield"] {
+    for key in ["curHealth", "maxShields", "curShield"] {
         assert!(
             warnings.iter().any(|w| w.file == "ship.odf"
                 && w.message.contains(key)
@@ -164,7 +161,7 @@ fn malformed_selected_numbers_keep_reader_warnings() {
 
 #[test]
 fn digest_uses_effective_initial_values_and_aliases() {
-    let base = format!("{CRAFT}maxHealth = 120\nmaxShield = 90\n");
+    let base = format!("{CRAFT}maxHealth = 120\nmaxShields = 90\n");
     let (omitted, warnings) = load(Profile::Native, &base, None);
     assert!(warnings.is_empty(), "{warnings:?}");
     let (full, warnings) = load(
@@ -215,7 +212,7 @@ fn digest_uses_effective_initial_values_and_aliases() {
 fn cloned_definition_raw_metadata_is_not_a_digest_input() {
     let (loaded, warnings) = load(
         Profile::Native,
-        &format!("{CRAFT}maxHealth = 120\ncurHealth = 35\nmaxShield = 90\ncurShield = 20\n"),
+        &format!("{CRAFT}maxHealth = 120\ncurHealth = 35\nmaxShields = 90\ncurShield = 20\n"),
         None,
     );
     assert!(warnings.is_empty(), "{warnings:?}");

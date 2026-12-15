@@ -7,7 +7,7 @@
 //! | `class`, `race` | `classLabel`, `race` |
 //! | `model`, `scale` | `basename` (else the ODF's own name), `ScaleSOD` |
 //! | `hull`, `initial_hull` | `maxHealth`, optional `curHealth` (Native only; otherwise maximum) |
-//! | `shields`, `initial_shields` | `maxShield`/`maxShields` (not Armada I), `curShield`/`curShields` (Native only), `shieldRate` per second; A2/FO absent strength inherits health |
+//! | `shields`, `initial_shields` | `maxShields` (not Armada I; the singular `maxShield` is read by no game), `curShield`/`curShields` (Native only), `shieldRate` per second; A2/FO absent strength inherits health |
 //! | `crew`, `maximum_crew` | `crewCost` (starting/build amount), optional `maximumCrew` (otherwise `crewCost`) |
 //! | `transport` | `transporter`, `assault`, `boardingPartyStrength` (1.0; not Armada I), `disableShieldsOnTransport` (true), `weldingAnimSpeed`, `shieldDelay`, `eventTransport` (SIM-46 P0, typed only) |
 //! | `facility`, `has_crew` | optional `facility`, `has_crew` flags for station recrewing; explicit false is preserved |
@@ -256,8 +256,7 @@ pub(crate) fn directional_shields(def: &mut UnitDef, odf: &Odf, file: &str, warn
     let keys = ["forwardShieldStrength", "aftShieldStrength", "portShieldStrength", "starboardShieldStrength"];
     let mut reader = Reader { odf, file, warnings };
     let values = keys.map(|key| reader.num(key));
-    let max = odf.raw("maxShield").map(|_| "maxShield")
-        .or_else(|| odf.raw("maxShields").map(|_| "maxShields"));
+    let max = odf.raw("maxShields").map(|_| "maxShields");
     let authored_max = max.and_then(|key| reader.num(key));
     let valid = |n: f64| (0.0..=1_000_000_000.0).contains(&n);
     let invalid = keys.iter().zip(values).any(|(key, n)| odf.raw(key).is_some() && !n.is_some_and(valid))
@@ -402,12 +401,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     }
     if let Some(process) = r.text("aiName") {
         d.ferengi_role = match d.class.0.as_str() {
-            "cargo_ship" if process.eq_ignore_ascii_case("TraderProcess") => Some(crate::def::FerengiRole::Trader),
+            "cargo_ship" if profile != crate::Profile::Sta1Classic && process.eq_ignore_ascii_case("TraderProcess") => Some(crate::def::FerengiRole::Trader),
             "scavenger" if process.eq_ignore_ascii_case("SalvageProcess") => Some(crate::def::FerengiRole::Scavenger),
             _ => None,
         };
     }
-    if d.class.0 == "cargo_ship" {
+    // Armada I has neither the cargo ship class nor `m_maxResource` (read from the executable, static).
+    if d.class.0 == "cargo_ship" && profile != crate::Profile::Sta1Classic {
         // The Armada II cargo_ship constructor initializes m_maxResource to 150.
         d.trade_cargo_capacity = Some(Fixed::from_f64(r.num("m_maxResource").unwrap_or(150.0).max(0.0)));
     }
@@ -432,7 +432,8 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         else if odf.raw(plural).is_some() { Some(plural) }
         else { None }
     };
-    let max_key = shield_key("maxShield", "maxShields");
+    // No game reads the singular `maxShield` (read from the executables and hooks, static): only `maxShields`.
+    let max_key = (!single_pool && odf.raw("maxShields").is_some()).then_some("maxShields");
     let current_key = shield_key("curShield", "curShields").filter(|_| starting_values);
     d.initial_shields = current_key.map(|key| r.fixed(key));
     let max_shields = match max_key {
