@@ -15,7 +15,7 @@ Verdicts from the static re-audit (executables and hooks, read statically) writt
 - [ ] `restrictFireArc`: Armada I fixed wedge not implemented; Roots rear-arc key unidentified (bench question).
 - [ ] `weapon#`: stop at the first missing index (content, no claim). `weaponHardpoints#`: keep the whole list in every profile and pick the nearest usable node per shot (sim part #883).
 - [x] `crewAffectsWeaponDelay`: switch `crew_weapon_delay` is off in every profile; the key is on by default in every game (combat, #883).
-- [ ] `targetAlliedBuildings`, `targetAlliedCraft`, `targetEnemyBuildings`, `targetEnemyCraft`: Armada I applies the masks (attack cursor, AI special choice); STA64 keeps them off in Sta1Classic until the Armada I auto-fire target pick is traced.
+- [x] `targetAlliedBuildings`, `targetAlliedCraft`, `targetEnemyBuildings`, `targetEnemyCraft`: Armada I applies the masks (attack cursor, AI special choice); STA64 keeps them off in Sta1Classic until the Armada I auto-fire target pick is traced. Traced (#2049): regular, automatic and ordered fire never read them; the special-weapon part is in `odf-combat-crew-reload-keys.md`.
 - [ ] `beneficial`: AI approach for a commanded special and the attack-voice default not applied (AI lane #916 for the first).
 - [ ] `selfDestruct`: render falls back to the plain fireball when the key is absent; the original's root default is the stock self-destruct entry (render).
 - [ ] `miningmultiplier`, `trickleAmount`, `trickleMiningRateFraction`: absent defaults, non-planet nodes and banking as metal differ (dormant in shipped data, economy).

@@ -12,3 +12,4 @@
 - [ ] `crewRetreatRatio` (#2049): readers not traced in any game; read but unused.
 - [ ] `beneficial` (#2049): the AI approach for a commanded special and the attack voice default are not applied.
 - [ ] `recrewRate` (#2049): Armada I station recrew hold after a hit (bench check open).
+- [ ] Blast hits (#2049, review): a blast frame still takes the starting weapon's damage channels and its uni-ordnance shield bypass in `combat/damage.rs`; the original's blast routine has no weapon of its own there. Not compared.
