@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Percent of remaining crew lost per second while life support is down"
 
 [support]
-status = "partial"
-note = "Crew drain while life support is down. The Armada II family drains only when the rate is above zero (STA64 matches). Armada I has no rate test: it drains the flat one crew per second even at rate zero (moderate confidence on the guard), and STA64 does the same; the crew stays fractional. Executable (static); Fleet Operations derived."
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+status = "yes"
+note = "Crew drain while life support is down. The Armada II family drains only when the rate is above zero (STA64 matches). Armada I has no rate test: it drains a small fixed amount per second even at rate zero, and STA64 does the same; the crew stays fractional. Executable (static). Roots and Armada II family rule (executable, static): Crew drain while life support is down (off or destroyed): only when the team-upgrade-scaled rate is above zero, the craft loses the rate percent of its crew per second plus a small fixed amount per second. Same as Roots in Sta2Classic, Fo3, FleetOps4. Armada I: no rate test (flat part also at rate zero), done on main; measured on Armada I (#1772): the drain runs at rate zero too and the crew stays fractional, as in STA64. STA64: none: STA64 matches (combat/casualty.rs drain_life_support): grade yes for Sta2Classic, Fo3, FleetOps4, Fo4. Sta1Classic part already done (ticked items)."
+verified = { A1 = "bench", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
