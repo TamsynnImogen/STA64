@@ -581,6 +581,7 @@ pub fn after_exit(root: &Path, args: &[OsString]) -> Result<i32> {
         .arg("managed")
         .args(args)
         .env_remove("STA64_TRIAL")
+        .env("STA64_ROLLBACK", "1")
         .status()?
         .code()
         .unwrap_or(1))

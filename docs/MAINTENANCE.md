@@ -154,6 +154,13 @@ Keep saves and multiplayer peers on the same versions until tested.
    If the OS cannot start a verified active helper, the bootstrap tries the
    bundled game. Once the helper starts, its exit status is final to avoid
    launching a second game after a crash.
+   A missing or unlaunchable engine leaves a launch failure with the OS
+   error number when available. No unavailable process gets an exit code.
+   If the trial exits before confirmation, times out, or fails the build
+   check, its local session records the failure and available exit status.
+   A supervisor stop for a rejected trial is an update startup failure.
+   A detected panic keeps its diagnosis. Any enabled reporting prompt
+   waits for a subsequent launch so the reporter cannot delay rollback.
 4. Restore previous version queues the previous pointer. If an interrupted
    operation prevents startup, close every instance, move next.json and
    versions.json aside in the affected maintenance/installations/<hash> folder
