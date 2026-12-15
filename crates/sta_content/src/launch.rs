@@ -89,8 +89,7 @@ pub(crate) fn read_sod(vfs: &sta_vfs::Vfs, key: &str) -> ModelSod {
 /// Fill `radius` (SIM-21) of every unit from its SOD's bounding circle times
 /// `ScaleSOD`, whatever render model replaces it. A unit with a render
 /// replacement but no readable SOD gets [`FALLBACK_RADIUS`] and a warning;
-/// one with no model at all keeps zero. In Armada I a positive
-/// `collisionRadius` replaces the model's radius.
+/// one with no model at all keeps zero.
 pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut UnitDef>, profile: Profile) -> Vec<Warning> {
     let repair_bounds = profile.is_armada2();
     let stock_shields = matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic);

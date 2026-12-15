@@ -193,10 +193,61 @@ fn roots_point_defence_is_not_held_by_a_full_cloak() {
         let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(2), v(0, 0), AHEAD).unwrap();
         sim.specials.cloak.insert(id, CloakState::Engaging(1));
         sim.specials.muted.insert(id, ());
-        assert!(!sim.specials.point_defence_under_cloak(&db, id), "{profile:?}: held while engaging");
+        assert!(!sim.specials.point_defence_under_cloak(&db, sim.unit(id).unwrap(), &sim.subsystems), "{profile:?}: held while engaging");
         sim.specials.cloak.insert(id, CloakState::Cloaked);
-        assert_eq!(sim.specials.point_defence_under_cloak(&db, id), profile == Profile::Fo4, "{profile:?}");
+        assert_eq!(sim.specials.point_defence_under_cloak(&db, sim.unit(id).unwrap(), &sim.subsystems), profile == Profile::Fo4, "{profile:?}");
         sim.specials.muted.remove(id);
-        assert!(!sim.specials.point_defence_under_cloak(&db, id), "{profile:?}: not muted by the cloak");
+        assert!(!sim.specials.point_defence_under_cloak(&db, sim.unit(id).unwrap(), &sim.subsystems), "{profile:?}: not muted by the cloak");
+    }
+}
+
+/// [`content`] with a point-defence mount and a weapons system on the plain cloaker (invented
+/// values).
+fn content_with_point_defence(profile: Profile) -> Arc<ContentDb> {
+    let base = content(profile, None);
+    let mut b = sta_content::ContentDb::builder().profile(profile).features(base.features().clone());
+    for w in base.weapons().cloned() {
+        b = b.weapon(w);
+    }
+    for mut u in base.units().cloned() {
+        if u.odf == "fx_cloaker_plain" {
+            u.hardpoints.push(sta_content::Hardpoint { weapon: sta_content::DefRef::new("fx_pd"), node: "hp03".into(), arc: None });
+            u.system_hit_points[crate::combat::damage::system(crate::command::Subsystem::Weapons)] = Fixed::from_int(40);
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+/// Bench r3 (Roots, measured), through the point-defence step: a plain cloaker, fully cloaked
+/// with its weapons held, shoots down a torpedo on its way to it in Roots and not in stock
+/// Armada II. With its weapons system destroyed or switched off by a script the mount stays
+/// silent in Roots too.
+#[test]
+fn roots_point_defence_shoots_torpedoes_down_under_a_full_cloak() {
+    use crate::command::Subsystem;
+    for (profile, case) in [(Profile::Fo4, ""), (Profile::Sta2Classic, ""), (Profile::Fo4, "destroyed"), (Profile::Fo4, "switched off")] {
+        let db = content_with_point_defence(profile);
+        let mut sim = Sim::from_setup(&setup(&db, MapDef::empty()));
+        let boat = sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(2000, 2000), AHEAD).unwrap();
+        let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(2), v(2000, 2800), AHEAD).unwrap();
+        let attack = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![boat], target: id }) };
+        let mut cmds = vec![attack];
+        if profile != Profile::Fo4 {
+            cmds.push(cloak(2, id, true));
+        }
+        let mut ev = run(&mut sim, &cmds, 32);
+        assert_eq!(sim.specials.cloak_state(id), Some(CloakState::Cloaked), "{profile:?} {case}");
+        assert!(sim.unit(id).unwrap().flags.contains(UnitFlags::WEAPONS_OFF), "{profile:?} {case}: the cloak holds the weapons");
+        assert!(sim.weapons.shots_in_flight() > 0, "{profile:?} {case}: a torpedo is on its way");
+        match case {
+            "destroyed" => assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::SubsystemDamage(id, Subsystem::Weapons, Fixed::from_int(100)))),
+            "switched off" => assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Weapons(id, false))),
+            _ => {}
+        }
+        ev.extend(run(&mut sim, &[], 60));
+        let shot_down = !fired_by(&ev, id).is_empty();
+        assert_eq!(shot_down, profile == Profile::Fo4 && case.is_empty(), "{profile:?} {case}");
+        assert_eq!(sim.specials.cloak_state(id), Some(CloakState::Cloaked), "{profile:?} {case}: still cloaked");
     }
 }

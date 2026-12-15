@@ -145,8 +145,9 @@ impl Sim {
     /// Armada I (measured on the original, bench batch 5): a craft under its stock cloak shows no
     /// health pool, and gets the value it had back in one step on the tick the decloak ends, with
     /// no recharge. The pool is recorded and held as a shield-disabling nebula holds it (the
-    /// same rows), from the engage to the end of the decloak. INTERIM: the engage and the
-    /// decloak were not measured apart from the full cloak. Returns those craft, ascending.
+    /// same rows), from the engage to the end of the decloak. The full cloak and its end are
+    /// measured; the engage and decloak halves are read from the executable, static (not
+    /// measured). Returns those craft, ascending.
     pub(crate) fn a1_cloak_pools(&mut self, db: &ContentDb) -> Vec<EntityId> {
         if db.profile() != Profile::Sta1Classic || self.specials.cloak_is_empty() {
             return Vec::new();

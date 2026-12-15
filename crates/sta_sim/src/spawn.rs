@@ -611,9 +611,9 @@ impl Sim {
             }
             Edit::Weapons(id, on) => {
                 let held = if let Some(db) = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic
-                    && !db.rules().legacy_a1_cloaked_specials()) && let Some(unit) = self.units.get(id)
+                    && !db.rules().legacy_a1_cloaked_specials() || db.profile() == sta_content::Profile::Fo4) && let Some(unit) = self.units.get(id)
                 {
-                    self.specials.a1_edit_weapons(db, unit, on)
+                    self.specials.edit_weapons_under_cloak(db, unit, on)
                 } else {
                     !on
                 };

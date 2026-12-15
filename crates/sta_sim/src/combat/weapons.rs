@@ -1221,7 +1221,7 @@ impl Weapons {
         self.cannon_cycles.retain(|&(id, _), _| units.contains(id));
 
         self.pd
-            .step(tick, units, db, teams, &mut self.shots, specials, &mut self.ammunition, rng, events);
+            .step(tick, units, db, teams, &mut self.shots, specials, subsystems, &mut self.ammunition, rng, events);
 
         // Shots in flight home on the target's current position.
         let mut flying = Vec::with_capacity(self.shots.len());
