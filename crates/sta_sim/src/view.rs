@@ -79,6 +79,16 @@ pub struct WorldView {
     /// real owner; this never grants command authority or sensor sharing.
     #[serde(default)]
     pub perceived_owners: Vec<(EntityId, PlayerId)>,
+    /// Units a temporary takeover holds, with the owner it took them from (who gets them back when
+    /// it ends), ascending entity id. Absence means [`UnitView::owner`] is the real owner. Derived
+    /// from the specials state; no state of its own.
+    #[serde(default)]
+    pub real_owners: Vec<(EntityId, PlayerId)>,
+    /// Craft standing in a facility's docking queue, ascending id: in a repair yard's line within its
+    /// waiting reach or on the dock, or in a resource-transfer berth's line once arrived at it.
+    /// Wormhole queues are [`Self::transit_rows`]. Derived; no state of its own.
+    #[serde(default)]
+    pub dock_queued: Vec<EntityId>,
     #[serde(default)]
     pub retained_footprints: Vec<crate::production::site::Bounds>,
     #[serde(default)]
@@ -390,6 +400,20 @@ impl WorldView {
             Ok(i) => self.perceived_owners[i].1,
             Err(_) => unit.owner,
         })
+    }
+
+    /// `id`'s real owner: the one a temporary takeover holding it took it from, else its owner.
+    pub fn real_owner(&self, id: EntityId) -> Option<PlayerId> {
+        let unit = self.unit(id)?;
+        Some(match self.real_owners.binary_search_by_key(&id, |row| row.0) {
+            Ok(i) => self.real_owners[i].1,
+            Err(_) => unit.owner,
+        })
+    }
+
+    /// `id` stands in a facility's docking queue ([`Self::dock_queued`]).
+    pub fn in_dock_queue(&self, id: EntityId) -> bool {
+        self.dock_queued.binary_search(&id).is_ok()
     }
 
     /// The units `player` sees, ascending id: its team's and whatever its

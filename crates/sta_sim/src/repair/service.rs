@@ -147,6 +147,24 @@ impl Repairs {
         yards
     }
 
+    /// Ships in a yard's repair line within the profile's waiting reach of the yard, or on a guided approach,
+    /// the dock or the way out of it, ascending id ([`crate::view::WorldView::dock_queued`]).
+    pub(crate) fn queued_ships(&self, db: &ContentDb, units: &crate::world::Entities) -> Vec<EntityId> {
+        let (_, wait_reach) = reaches(db);
+        let mut ships: Vec<_> = self.motions.iter().map(|&(ship, _, _)| ship).collect();
+        for (yard, line) in &self.queues {
+            let Some(y) = units.get(*yard) else { continue };
+            let yr = db.unit(y.def).map_or(Fixed::ZERO, |d| d.radius);
+            ships.extend(line.iter().copied().filter(|&ship| {
+                units.get(ship).is_some_and(|u| surface(u, db.unit(u.def).map_or(Fixed::ZERO, |d| d.radius), y, yr) <= wait_reach)
+            }));
+        }
+        ships.retain(|&ship| units.get(ship).is_some());
+        ships.sort_unstable();
+        ships.dedup();
+        ships
+    }
+
     pub(crate) fn dock_motions(&self) -> &DockMotionsRec { &self.motions }
 
     pub(crate) fn restore_dock_motions(&mut self, rows: DockMotionsRec, units: &crate::world::Entities) -> bool {

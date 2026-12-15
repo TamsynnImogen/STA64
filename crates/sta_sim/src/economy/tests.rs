@@ -726,6 +726,30 @@ pub(crate) fn mid_mining() -> (Sim, Arc<sta_content::ContentDb>) {
     (sim, db)
 }
 
+/// Freighters that reached the berth's line (their ticket joined) stand in a queue for the mission view
+/// (`WorldView::dock_queued`); one still flying to its node does not.
+#[test]
+fn the_view_lists_freighters_in_a_berths_line() {
+    let mut sim = game();
+    spawn(&mut sim, "fx_station", PlayerId(0), v(0, 0));
+    let near = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+    let far = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, -3000));
+    let docking = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
+    let away = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, -1500));
+    assert!(mine(&mut sim, 0, docking, near));
+    assert!(mine(&mut sim, 0, away, far));
+    assert!(!sim.view().in_dock_queue(docking), "mining first");
+    let mut seen = false;
+    for _ in 0..600 {
+        let view = sim.step(&[]).view;
+        assert!(!view.in_dock_queue(away), "far from the berth");
+        let joined = sim.economy.dock_rows().into_iter().any(|row| row.0 == docking && row.2.is_some());
+        assert_eq!(view.in_dock_queue(docking), joined);
+        seen |= joined;
+    }
+    assert!(seen, "the freighter reached the berth");
+}
+
 #[test]
 fn a_busy_berth_services_freighters_in_arrival_order_after_reload() {
     use crate::event::MinerPhase;

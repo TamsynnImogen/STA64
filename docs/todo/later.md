@@ -63,7 +63,7 @@
 - [ ] After SIM changes to movement or the roster: `STA64_BLESS_NET_FIXTURE=1 cargo test -p sta_net --test snapshot_fixture` and say so in the PR. (#564)
 - [ ] Lobby (UI-11/INT) must: store the `rejoin_token` from `Welcome` and the new one from every rejoin; call `Peer::serve_rejoins` and `set_departure_source` on the host; show `ResyncEvent`s; not drop a seat while `rejoin_in_progress`; kick on `SeatAbuse`; fill `Start` seat lineage and pack names from the host's `ContentDb` (the snapshot's provenance is checked against them). (#564)
 - [x] LUA-12: bind A2 `FailMission` / `SucceedMission` (unbound; missions cannot end). (#567) (done: bound, `api/a2/mission_end.rs`)
-- [ ] SIM-59: derelict latch and original owner as view fields; then `IsCompromised` is exact. (#567)
+- [ ] SIM-59: derelict latch as a view field; then `IsCompromised` is exact (the original owner during a takeover is in the view since mission/compromised-and-queue). (#567)
 - [ ] AI-06 / INT-M6: the client's mission host takes `take_aip_requests` and seats `MissionAiHub` controllers. (#565)
 - [ ] AI-06: watch a Roots mission AI (build list then priorities file) build and attack on a real run. (#565)
 - [ ] UI-11: INT-M5 starts the map view from `NetLaunch` (`NetMatch::into_peer`), and turns `RouterEvent::Protocol` into a kick. (#566)

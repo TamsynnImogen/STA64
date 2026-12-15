@@ -341,9 +341,9 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // i.e. it is gone or dying, is not a craft or station, is a derelict, or
     // its permanent owner is not `team` (LUA-12). Read from the executable,
     // static (A2 and A1; nothing measured). The derelict test is the view's crew pair
-    // (`derelict::latched`, its divergences are documented there), and a temporary
-    // takeover (mind control) shows as the new owner here, where the engine keeps the
-    // original (SIM-59).
+    // (`derelict::latched`, its divergences are documented there). The permanent owner is
+    // the engine's true team: a temporary takeover (computer override, psionic insanity)
+    // keeps the owner it took the unit from (`WorldView::real_owner`).
     table.set("IsCompromised", query(lua, ctx, "IsCompromised", 2, |c, a| {
         let id = handle("IsCompromised", a, 0)?;
         c.note_query(id, "IsCompromised");
@@ -355,7 +355,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         // approximation of the engine's class test; no content: a craft.
         let fixture = c.def(u).is_some_and(|d| !matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station));
         let derelict = derelict::latched(u);
-        let owner = c.player_numbering.encode(u.owner).map(i64::from);
+        let owner = c.view.real_owner(u.id).and_then(|o| c.player_numbering.encode(o)).map(i64::from);
         Ok(fixture || derelict || owner != Some(team))
     })?)?;
     derelict::install(lua, ctx, table)?;

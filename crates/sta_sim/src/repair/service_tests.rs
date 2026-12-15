@@ -165,6 +165,26 @@ fn ships_are_serviced_one_at_a_time_in_order_and_stop_takes_one_out() {
     assert_eq!(w.sim.unit(second).unwrap().hull[0], Fixed::from_int(1000));
 }
 
+/// A ship ordered to a far yard is in no queue on the way; in the yard's line within its waiting reach it is
+/// (`WorldView::dock_queued`, for the mission `InQueue`); after the repair it is out again.
+#[test]
+fn the_view_lists_ships_in_a_yards_line_only_near_the_yard() {
+    let d = db(|_| {});
+    let mut w = world(Arc::clone(&d), 600);
+    let ship = w.ship;
+    w.damage(ship);
+    w.order(vec![ship], None);
+    assert_eq!(w.sim.repairs().yard_of(ship), Some(w.yard));
+    assert!(!w.sim.view().in_dock_queue(ship), "still on its way");
+    w.sim.units.get_mut(ship).unwrap().pos = v(0, 20);
+    w.sim.step(&[]);
+    assert!(w.sim.view().in_dock_queue(ship), "in the line");
+    assert!(!w.sim.view().in_dock_queue(w.yard));
+    w.run(5);
+    assert!(w.sim.repairs().yard_of(ship).is_none());
+    assert!(!w.sim.view().in_dock_queue(ship), "left the line");
+}
+
 #[test]
 fn the_yards_loss_ends_the_queue() {
     let mut w = world(db(|_| {}), 120);

@@ -157,7 +157,9 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
                 c.dead_handle("A2", "GetRealTeam", id)?;
                 return Ok(Some(0));
             };
-            Ok(c.player_numbering.encode(u.owner))
+            // The true team: a temporary takeover keeps the owner it took the unit from (read
+            // from the executable, static).
+            Ok(c.view.real_owner(u.id).and_then(|o| c.player_numbering.encode(o)))
         })?,
     )?;
 
