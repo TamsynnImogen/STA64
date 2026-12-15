@@ -611,7 +611,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
                 None | Some(Value::Nil) => None,
                 Some(Value::Function(f)) => Some(f.clone()),
                 // A finder object: MMM calls its `evaluate(self, entity)` method for each
-                // candidate (`mmm_loader.dll`, static: the method name and its error text). The
+                // candidate (`mmm_loader.dll`, static: the method name). The
                 // method is looked up at each call, as a Lua method call does.
                 Some(object @ (Value::Table(_) | Value::UserData(_))) => Some(
                     lua.load("local o = ...; return function(e) return o:evaluate(e) end")

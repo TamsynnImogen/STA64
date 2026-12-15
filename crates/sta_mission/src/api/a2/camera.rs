@@ -266,7 +266,7 @@ impl UserData for Cineractive {
 
 /// MMM calls the mission's `cineractiveBegin()` from inside every `Cineractive.active = true`,
 /// after the start, so the method sees the cineractive active; an error in it is logged
-/// ("Error in cineractiveBegin") and does not reach the script that set the flag
+/// ("cineractiveBegin callback failed: ...") and does not reach the script that set the flag
 /// (`mmm_loader.dll`, static). Each registered mission object that defines the method is
 /// called, in registration order.
 fn begin(ctx: &Shared) {
@@ -279,7 +279,7 @@ fn begin(ctx: &Shared) {
         if let Err(e) = result {
             let mut c = ctx.borrow_mut();
             if c.log.len() < 1000 {
-                c.log.push(format!("Error in cineractiveBegin : {e}"));
+                c.log.push(format!("cineractiveBegin callback failed: {e}"));
             }
         }
     }

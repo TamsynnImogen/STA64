@@ -287,7 +287,7 @@ fn begin_error_is_logged_and_the_setting_script_goes_on() {
     tick(&mut rt, 0);
     assert!(rt.eval::<bool>("return REACHED and Cineractive.active").unwrap());
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
-    assert!(rt.log().iter().any(|l| l.starts_with("Error in cineractiveBegin") && l.contains("begin boom")), "{:?}", rt.log());
+    assert!(rt.log().iter().any(|l| l.starts_with("cineractiveBegin callback failed") && l.contains("begin boom")), "{:?}", rt.log());
 }
 
 #[test]
