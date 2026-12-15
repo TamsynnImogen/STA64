@@ -7,5 +7,6 @@
 - [ ] Roots point defence under a cloak (#1739): STA64 lets it fire only while fully cloaked; the engage and decloak halves are not measured, and that a destroyed or script-switched-off weapons system or a derelict keeps it silent under the cloak is not compared.
 - [ ] Point defence under a cloak in stock Armada II, Fo3 and FleetOps4 (#1772): not compared on the bench; STA64 holds it with the other weapons there. The static reading was wrong for Roots, so compare these too.
 - [ ] Hits on a cloaked Armada I craft (#1772): STA64 lands them at an empty pool, so they cost crew; not measured.
+- [?] Roots script weapons switch during a full cloak (#1772): does a script's weapons switch-on during a full cloak let the craft fire before it decloaks, and does a switch-off during the cloak keep the weapons off after it? STA64 (interim, derived from the shared flag): the switch-on keeps them held until the cloak ends, the switch-off keeps them off after it.
 - [ ] A script's weapons switch-off during a cloak in Sta2Classic, Fo3 and FleetOps4: STA64 lifts it when the cloak ends (Armada I and Roots keep it off); not compared.
 - [ ] Armada I selection radius (#1765): where Armada I takes it from is not traced (`collisionRadius` is out either way).
