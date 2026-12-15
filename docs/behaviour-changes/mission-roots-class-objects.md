@@ -1,4 +1,4 @@
-# PR #NN: Roots loader class objects for mods: read-only class fields
+# PR #2067: Roots loader class objects for mods: read-only class fields
 
 Evidence grade: read from the executable, static (the Roots Lua mission loader binary and its
 published source; the Armada II class constructors and the Roots hook's repair ship class).

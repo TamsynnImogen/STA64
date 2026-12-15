@@ -1,4 +1,4 @@
-# Roots loader class objects for mods: read-only class fields (#2028 R7)
+# Roots loader class objects for mods: read-only class fields (#2067, #2028 R7)
 
 ## Follow-ups
 
