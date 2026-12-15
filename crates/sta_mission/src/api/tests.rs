@@ -1430,9 +1430,8 @@ fn loader_settable_fields_do_not_abort_the_hook() {
     let wormholes: Vec<_> = out.iter().filter(|c| matches!(c.kind, CommandKind::Edit(Edit::Wormhole(_)))).collect();
     assert_eq!(wormholes.len(), 1, "{wormholes:?}");
     let unsupported: Vec<String> = g.rt.unsupported().into_iter().map(|(n, _)| n).collect();
-    for name in ["Entity.deltaRoll", "Entity.deltaYaw", "Entity.deltaPitch"] {
-        assert!(unsupported.iter().any(|n| n.starts_with(&format!("{name} ="))), "{name} not counted: {unsupported:?}");
-    }
+    // On a craft the spin weights are plain handle fields (`script_text_tests` has the nebula's).
+    assert!(unsupported.iter().all(|n| !n.contains(".delta")), "{unsupported:?}");
 }
 
 #[test]

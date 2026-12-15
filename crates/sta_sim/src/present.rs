@@ -88,4 +88,48 @@ pub enum Presentation {
     /// Armada I's bridge clip. A negative count loops, and zero shows the first frame.
     BridgeMovie { name: String, plays: i32 },
     StopBridgeMovie,
+    /// Overlay text (the Roots loader's `UI:addMessage` and its `print` lines): `text` as given, not
+    /// looked up in the string table, at (`x`, `y`) of the game view with the engine's justification
+    /// number `justify` (the loader's `UI.Justify` values), in colour `rgb` (unclamped), in the default
+    /// font. `fade`: it fades in, and fades out when its time ends instead of going at once. It is
+    /// taken down after `seconds` (`None`: until a [`Presentation::RemoveMessage`]). Read from the
+    /// loader source and the executable, static.
+    Message { id: u32, text: String, x: i32, y: i32, justify: u8, rgb: [Fixed; 3], fade: bool, seconds: Option<Fixed> },
+    /// Takes overlay text `id` down at once; an id not shown changes nothing.
+    RemoveMessage { id: u32 },
+    /// The one team text line of the HUD: looked up in the string table first, shown until replaced;
+    /// an empty text hides it (Armada II `SetTeamText`, the Roots loader's `UI.teamText`; read from
+    /// the executable, static).
+    TeamText { text: String },
+    /// The chat box's prompt, on a client whose chat box is open now; nothing on any other (the Roots
+    /// loader's `TextInput.prompt`; read from the executable, static).
+    ChatPrompt { text: String },
+    /// A nebula's three tumble weights, roll (about its front), pitch (about its right) and yaw (about its
+    /// up), in place of the ones it has (the Roots loader's nebula `deltaRoll`, `deltaPitch` and
+    /// `deltaYaw`; read from the loader source and the executable, static).
+    NebulaSpin { nebula: EntityId, axes: [Fixed; 3] },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Presentation requests travel in the command log: new kinds are appended, so the ones
+    /// recorded earlier keep their numbers.
+    #[test]
+    fn the_script_text_and_spin_requests_append_variants_17_to_21() {
+        let one = [Fixed::ONE; 3];
+        for (p, tag) in [
+            (Presentation::StopBridgeMovie, 16u8),
+            (Presentation::Message { id: 1, text: "x".into(), x: 5, y: -5, justify: 0, rgb: one, fade: true, seconds: None }, 17),
+            (Presentation::RemoveMessage { id: 1 }, 18),
+            (Presentation::TeamText { text: String::new() }, 19),
+            (Presentation::ChatPrompt { text: "?".into() }, 20),
+            (Presentation::NebulaSpin { nebula: EntityId(3), axes: one }, 21),
+        ] {
+            let bytes = postcard::to_allocvec(&p).unwrap();
+            assert_eq!(bytes[0], tag, "{p:?}");
+            assert_eq!(postcard::from_bytes::<Presentation>(&bytes).unwrap(), p);
+        }
+    }
 }

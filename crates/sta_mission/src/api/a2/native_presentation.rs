@@ -77,6 +77,20 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         })?,
     )?;
 
+    // `SetTeamText(text)`: the HUD's one team text line, the consumer the Roots loader's
+    // `UI.teamText` writes too (read from the executable, static; `script_text`).
+    let c = ctx.clone();
+    table.set(
+        "SetTeamText",
+        lua.create_function(move |_, args: MultiValue| {
+            arity("SetTeamText", &args, 1)?;
+            if let Arg::Text(line) = text("SetTeamText", &args[0])? {
+                crate::api::script_text::set_team_text(&c, line);
+            }
+            Ok(())
+        })?,
+    )?;
+
     // `MinimapMessage(int, int, float)` and `MinimapMessage(char *, int,
     // float, int)`: the argument count selects the overload.
     let c = ctx.clone();

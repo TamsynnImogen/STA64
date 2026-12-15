@@ -1,4 +1,5 @@
-//! The observed MMM `UI` title and subtitle calls; `addMinimapMark` is in `minimap_mark`.
+//! The observed MMM `UI` title and subtitle calls; `addMinimapMark` is in `minimap_mark`, `addMessage`
+//! and `teamText` in `script_text`.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -103,12 +104,22 @@ impl UserData for Ui {
             }
             Ok(t)
         });
+        // The HUD's one team text line (`script_text`): a read answers the last text written.
+        f.add_field_method_get("teamText", |_, ui| Ok(ui.ctx.borrow().script_text.team_text.clone()));
+        f.add_field_method_set("teamText", |_, ui, text: Value| match text {
+            Value::String(s) => {
+                crate::api::script_text::set_team_text(&ui.ctx, s.to_str()?.to_owned());
+                Ok(())
+            }
+            _ => Err(mlua::Error::runtime("UI.teamText requires a string")),
+        });
     }
 
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
         m.add_method("addTitle", |_, ui, args: MultiValue| add(ui, args, false));
         m.add_method("addSubtitle", |_, ui, args: MultiValue| add(ui, args, true));
         m.add_method("addMinimapMark", |_, ui, args: MultiValue| super::minimap_mark::add(&ui.ctx, args));
+        m.add_method("addMessage", |_, ui, args: MultiValue| crate::api::script_text::add_message(&ui.ctx, args));
         // `UI:showTradesTo(player)` is Armada II's `ShowTradesTo(player.number)` (`mmm_loader.dll`,
         // static): the cargo trade panel of the native teams 2 to 8, hidden for any other. A nil
         // player crashes the original; it raises here.
