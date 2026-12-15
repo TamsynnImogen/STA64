@@ -1,4 +1,4 @@
-# PR #PRNUM: Roots mission API batch L2: seats and session, deterministic slotType
+# PR #2123: Roots mission API batch L2: seats and session, deterministic slotType
 
 Evidence grade: read from the executable, static, and from the mission loader's source.
 

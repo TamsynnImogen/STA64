@@ -1,4 +1,4 @@
-# Roots mission API batch L2: seats and session, deterministic slotType (PR #PRNUM)
+# Roots mission API batch L2: seats and session, deterministic slotType (PR #2123)
 
 ## Follow-ups
 
