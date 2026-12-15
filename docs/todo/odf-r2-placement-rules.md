@@ -2,7 +2,7 @@
 
 Open lines are tracked in #1969.
 
-- [ ] [A2 FO Roots] The HUD's object-footprint overlay still draws a nebula's bounding square, not the grid square it blocks under the Armada II family.
+- [ ] [A2 FO Roots] The HUD's object-footprint overlay still draws a nebula's bounding square, not the grid square it blocks under the Armada II family. (build-ready: Armada II, Fleet Operations 3.x, 4.0 and Roots: rule as stated)
 - [ ] [FO] Latinum nebula classes are not map regions; whether they block building (`canWeBuildInHere`, `addToPathPlanner`) is not tested.
 - [ ] Fo3: admit replacement slots without a tech test in every mode (no tech-tree check and no mode 1 reversal); keep only the fleet-cap, allied-race and owner-race tests and their `replacementIgnoreFleetCap` / `warpIn` bypass. (fix: The 3.x hook admits a replacement slot without any tech test, in every select mode: its admission checks only the fleet cap, the required allied race and the owner-race limit (unless `replacementIgnoreFleetCap` or `warpIn` skips them), so there is no reversed tech test for mode 1 either. STA64 still applies a tree's tech test under Fo3 without `warpIn`, and reverses it for mode 1; read from the executable, static)
 - [ ] [FO4 Roots] Replacement admission is also skipped when the owner's AI team is active with its AI flag cleared; not implemented.

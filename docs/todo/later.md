@@ -210,11 +210,11 @@
 - [ ] LUA-20 follow-up: defend-only / wave-upkeep subset for a disabled seat once the distress-call rule is read (known deviation).
 - [x] LUA-20 / SIM-61: mission save must carry per seat `ai`, `enabled` and the plan. (dup of later.md:79)
 - [x] UI-38: right-click colonize (default-mode vote, priority 5; refusal red cursor and voice) in `sta_sim::context` and the bench `rclick`. (done: Order::Colonize cursor in crates/sta64/src/input/context.rs)
-- [ ] UI-38: stock command hotkeys from `Input.map` (colonize = GreyInsert, harvest = H, rally = P, ...), none wired in the HUD today.
+- [ ] UI-38: stock command hotkeys from `Input.map` (colonize = GreyInsert, harvest = H, rally = P, ...), none wired in the HUD today. (build-ready: no per-game rule needed: each game's own Input.map binds the commands (read from data))
 - [x] UI-38: `c_colonize` / `c_nocolonize` sprite cursors while a COLONIZE pick is armed. (done: c_colonize cursor in crates/sta64/src/ui/cursor.rs)
-- [ ] UI-38: planet readout of population, cap and colonizer in the info bar (`WorldView.colonies`), after #681.
-- [ ] UI-38: `OrderKind::Colonize` and the colony ship's `eventAcknowledge` voice for the HUD order.
-- [ ] UI-38: COLONIZE for the Borg beam colony ship once the simulation models the beam (stock shows the button).
+- [ ] UI-38: planet readout of population, cap and colonizer in the info bar (`WorldView.colonies`), after #681. (build-ready: Armada II, Fleet Operations 3.x, 4.0 and Roots: the captain text slot shows a planet's population or that it is uninhabitable (odf-hud-batch-b4 line). no per-game rule needed: STA64 wiring)
+- [ ] UI-38: `OrderKind::Colonize` and the colony ship's `eventAcknowledge` voice for the HUD order. (build-ready: no per-game rule needed: STA64 order wiring and voice)
+- [ ] UI-38: COLONIZE for the Borg beam colony ship once the simulation models the beam (stock shows the button). (build-ready: no per-game rule needed: needs the sim's beam)
 - [ ] UI-38: bench check of the original's COLONIZE availability for mixed selections and of which planets the cursor accepts.
 - [ ] Player check: converted A1 rom3 no longer fires the four wormhole-switch rules every tick once wormhole objects exist; A1 fed5's opening survives Worf (currently ends lost at ~45 s in the stand-in run).
 - [x] Both Armada I `GetDistance` overloads use X and Z. The path form clamps out-of-range point indices.
