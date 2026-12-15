@@ -87,6 +87,37 @@ pub const CRAFT_CLASSES: &[&str] = &[
     "scavenger",
 ];
 
+/// The game-object class labels Armada I registers at start-up (lower case; the engine compares them ignoring case).
+/// An ODF whose label is not one of these yields no class and creates no object: there is no default class, and
+/// `unitName` plays no part (read from the executable, static).
+pub const A1_OBJECT_CLASSES: &[&str] = &[
+    "areaeffect_obj",
+    "asteroidfield",
+    "background_obj",
+    "blackhole_obj",
+    "constplaceholder",
+    "constructionrig",
+    "freighter",
+    "hover",
+    "i76building",
+    "ionstorm_obj",
+    "mining",
+    "nebula_obj",
+    "planet_obj",
+    "pod",
+    "producer",
+    "research",
+    "scavenger",
+    "scrap",
+    "sensor",
+    "shipyard",
+    "starbase",
+    "u_ball_obj",
+    "upgrade",
+    "wingman",
+    "wormhole_obj",
+];
+
 /// Class labels of weapons that do not set `wpnName`.
 pub const WEAPON_CLASSES: &[&str] = &[
     "cannon",
@@ -434,15 +465,17 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
                 ambiguous_races.insert(race);
             }
         }
-        // Armada I has no cargo ship class and no default class (read from the executable, static):
-        // the file creates no object, whatever `unitName` says.
-        let a1_cargo = profile == Profile::Sta1Classic
-            && odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case("cargo_ship"));
-        if a1_cargo {
-            warnings.push(Warning::new(s, "class cargo_ship does not exist in Armada I; file skipped"));
-            continue;
+        let kind = kind_of(&odf);
+        // Armada I creates objects only from the class labels it registers, with no default class
+        // (read from the executable, static): any other label creates no object, whatever `unitName` says.
+        if profile == Profile::Sta1Classic && kind == Kind::Unit {
+            let class = odf.class_label().unwrap_or("").trim().to_ascii_lowercase();
+            if !A1_OBJECT_CLASSES.contains(&class.as_str()) {
+                warnings.push(Warning::new(s, format!("class {class} does not exist in Armada I; file skipped")));
+                continue;
+            }
         }
-        match kind_of(&odf) {
+        match kind {
             Kind::Unit => units.push((s.clone(), odf)),
             Kind::Weapon => weapons.push((s.clone(), odf)),
             Kind::Other if a1_officers && odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("upgrade")) => units.push((s.clone(), odf)),
@@ -1009,9 +1042,9 @@ mod tests {
     #[test]
     fn self_destruct_art_uses_the_same_default_as_the_blast() {
         let files = [
-            ("scout", "classLabel = craft\nweapon1 = pulse\nfireball = normal\n"),
+            ("scout", "classLabel = wingman\nweapon1 = pulse\nfireball = normal\n"),
             ("pulse", "classLabel = selfdestruct\nspecial = 1\n"),
-            ("plain", "classLabel = craft\n"),
+            ("plain", "classLabel = wingman\n"),
             ("disabled", "#include \"scout.odf\"\nselfDestruct = null\n"),
             ("child", "#include \"disabled.odf\"\nunitName = Child\n"),
             ("custom", "#include \"scout.odf\"\nselfDestruct = other\n"),
@@ -1039,9 +1072,9 @@ mod tests {
     #[test]
     fn self_destruct_blast_resolves_default_override_and_explicit_null() {
         let files = [
-            ("ship", "classLabel = \"craft\"\nweapon1 = \"gselfdes\"\n"),
-            ("override", "classLabel = \"craft\"\nselfDestruct = \"custom\"\n"),
-            ("disabled", "classLabel = \"craft\"\nweapon1 = \"gselfdes\"\nselfDestruct = \"null\"\n"),
+            ("ship", "classLabel = \"wingman\"\nweapon1 = \"gselfdes\"\n"),
+            ("override", "classLabel = \"wingman\"\nselfDestruct = \"custom\"\n"),
+            ("disabled", "classLabel = \"wingman\"\nweapon1 = \"gselfdes\"\nselfDestruct = \"null\"\n"),
             ("gselfdes", "classLabel = \"selfdestruct\"\nwpnName = \"Self Destruct\"\nspecial = 1\n"),
             ("xselfbal", "classLabel = \"fireballexplode\"\nshockwave = \"xselfd\"\n"),
             ("xselfd", "classLabel = \"shockwavexplode\"\ndamageBase = 380\nradiusFactor = 1\nrate = 60\n"),
@@ -1065,11 +1098,11 @@ mod tests {
     fn a_craft_without_fireball_takes_the_engines_default_explosion() {
         let default_body = "classLabel = \"fireballexplode\"\nexplSound = \"bang.wav\"\nlength = 1.5\n".to_owned();
         let files = [
-            ("ship".to_owned(), "classLabel = \"craft\"\n".to_owned()),
+            ("ship".to_owned(), "classLabel = \"wingman\"\n".to_owned()),
             ("child".to_owned(), "#include \"ship.odf\"\nunitName = \"Child\"\n".to_owned()),
             ("pod".to_owned(), "classLabel = \"pod\"\n".to_owned()),
-            ("authored".to_owned(), "classLabel = \"craft\"\nfireball = \"own\"\n".to_owned()),
-            ("silent".to_owned(), "classLabel = \"craft\"\nfireball = \"null\"\n".to_owned()),
+            ("authored".to_owned(), "classLabel = \"wingman\"\nfireball = \"own\"\n".to_owned()),
+            ("silent".to_owned(), "classLabel = \"wingman\"\nfireball = \"null\"\n".to_owned()),
             ("rock".to_owned(), "classLabel = \"asteroid\"\n".to_owned()),
             ("world".to_owned(), "classLabel = \"planet\"\n".to_owned()),
             ("own".to_owned(), "classLabel = \"fireballexplode\"\nlength = 2.5\n".to_owned()),
@@ -1077,10 +1110,11 @@ mod tests {
         ];
         let stems: Vec<_> = files.iter().map(|(name, _)| name.clone()).collect();
         let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), body.clone())).collect();
-        let explosion = |db: &ContentDb, unit: &str| db.unit(db.key(unit).unwrap()).and_then(|u| db.explosion_of(u)).map(|x| x.name.clone());
+        let explosion = |db: &ContentDb, unit: &str| db.key(unit).and_then(|key| db.unit(key)).and_then(|u| db.explosion_of(u)).map(|x| x.name.clone());
         for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
             let (db, warnings) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
-            assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
+            // Armada I has neither the asteroid nor the planet class: those two files create no object there.
+            assert!(warnings.iter().all(|w| profile == Profile::Sta1Classic && w.message.contains("does not exist in Armada I")), "{profile:?}: {warnings:?}");
             // Before: no definition, so no death explosion and no death sound.
             for unit in ["ship", "child", "pod"] {
                 assert_eq!(explosion(&db, unit).as_deref(), Some(DEFAULT_FIREBALL), "{profile:?} {unit}");
@@ -1107,7 +1141,7 @@ mod tests {
     #[test]
     fn a_self_destruct_shockwave_without_radius_factor_or_rate_takes_the_engine_defaults() {
         let files = [
-            ("ship", "classLabel = \"craft\"\nselfDestruct = \"boom\"\n"),
+            ("ship", "classLabel = \"wingman\"\nselfDestruct = \"boom\"\n"),
             ("boom", "classLabel = \"fireballexplode\"\nshockwave = \"wave\"\n"),
             ("wave", "classLabel = \"shockwavexplode\"\ndamageBase = 50\n"),
         ];
@@ -1127,11 +1161,11 @@ mod tests {
     #[test]
     fn backward_accel_follows_brake_accel() {
         let files = [
-            ("ship", "classLabel = \"craft\"\nphysicsFile = \"ship_phys\"\n"),
+            ("ship", "classLabel = \"wingman\"\nphysicsFile = \"ship_phys\"\n"),
             ("ship_phys", "impulseSpeed = 50\ncombatSpeed = 40\nforwardAccel = 0.5\nbackwardAccel = 6\n"),
-            ("plain", "classLabel = \"craft\"\nphysicsFile = \"plain_phys\"\n"),
+            ("plain", "classLabel = \"wingman\"\nphysicsFile = \"plain_phys\"\n"),
             ("plain_phys", "impulseSpeed = 50\ncombatSpeed = 40\nforwardAccel = 0.5\n"),
-            ("stopless", "classLabel = \"craft\"\nphysicsFile = \"stopless_phys\"\n"),
+            ("stopless", "classLabel = \"wingman\"\nphysicsFile = \"stopless_phys\"\n"),
             ("stopless_phys", "impulseSpeed = 50\ncombatSpeed = 40\nforwardAccel = 0.5\nbackwardAccel = 0\n"),
         ];
         let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
@@ -1154,7 +1188,7 @@ mod tests {
     #[test]
     fn armada_one_restricted_weapons_take_the_fixed_bow_wedge() {
         let files = [
-            ("ship", "classLabel = \"craft\"\nweapon1 = \"pulse\"\nweaponHardPoints1 = \"hp01\"\nweapon2 = \"wide\"\nweaponHardPoints2 = \"hp02\"\nweapon3 = \"free\"\nweaponHardPoints3 = \"hp03\"\n"),
+            ("ship", "classLabel = \"wingman\"\nweapon1 = \"pulse\"\nweaponHardPoints1 = \"hp01\"\nweapon2 = \"wide\"\nweaponHardPoints2 = \"hp02\"\nweapon3 = \"free\"\nweaponHardPoints3 = \"hp03\"\n"),
             ("pulse", "classLabel = \"cannon\"\nwpnName = \"P\"\nrestrictFireArc = 1\n"),
             ("wide", "classLabel = \"cannon\"\nwpnName = \"W\"\nrestrictFireArc = 1\nfireArc = 1.5\n"),
             ("free", "classLabel = \"cannon\"\nwpnName = \"F\"\n"),
@@ -1188,7 +1222,7 @@ mod tests {
     #[test]
     fn borg_keys_and_combat_file_per_profile() {
         let files = [
-            ("rotor", "classLabel = \"craft\"\nphysicsFile = \"rotor_phys\"\n"),
+            ("rotor", "classLabel = \"wingman\"\nphysicsFile = \"rotor_phys\"\n"),
             ("rotor_phys", "impulseSpeed = 50\ncombatSpeed = 40\nphysics = \"Borg\"\nrotationStiffness = 2\nmaxRotationSpeed = 0.5\n\
                 rotationAcceleration = 1\nbraccelControlStiffness = 2\nfrontBackInertia = 3\ntooSlowToTurn = 4\ncombatPhysicsFile = \"rotor_fight\"\n"),
             ("rotor_fight", "frontBackInertia = 12\nrotationStiffness = 6\n"),
@@ -1220,7 +1254,7 @@ mod tests {
     const FIXTURES: &[(&str, &str)] = &[
         (
             "fcruiser",
-            "[GameObjectClass]\nclassLabel = \"craft\"\nunitName = \"Cruiser Class\"\nrace = \"unitedfederation\"\nbasename = \"fed_cruiser\"\nScaleSOD = 1.5\n\
+            "[GameObjectClass]\nclassLabel = \"wingman\"\nunitName = \"Cruiser Class\"\nrace = \"unitedfederation\"\nbasename = \"fed_cruiser\"\nScaleSOD = 1.5\n\
              physicsFile = \"smooth_100.odf\"\nmaxHealth = 4000\nmaxShields = 2000\nshieldRate = 3.0\ncrewCost = 250\nrangeScan = 900\n\
              weapon1 = \"fphaser\"\nweaponHardPoints1 = \"hp01\" \"hp02\"\nweapon2 = \"fcloak\"\nweaponHardPoints2 = \"root\"\nweapon3 = \"ghost\"\nweaponHardPoints3 = \"hp03\"\n\
              dilithiumCost = 600\nlatinumCost = 100\nbiomatterCost = 5\nbuildTime = 30\nofficerCost = 4\n\
@@ -1236,7 +1270,7 @@ mod tests {
             "[GameObjectClass]\nclassLabel = \"freighter\"\nunitName = \"Miner\"\nmaxdilithium = 300\nminingRate = 20\ndilithiumTransferRate = 30\nmaxHealth = oops\n",
         ),
         ("moon", "[GameObjectClass]\nclassLabel = \"latinum\"\nunitName = \"Latinum\"\nresource = \"latinum\"\n"),
-        ("cloakless", "[GameObjectClass]\nclassLabel = \"craft\"\nphysicsFile = \"missing_phys.odf\"\n#include \"nowhere.odf\"\n"),
+        ("cloakless", "[GameObjectClass]\nclassLabel = \"wingman\"\nphysicsFile = \"missing_phys.odf\"\n#include \"nowhere.odf\"\n"),
         (
             "fphaser",
             "[WeaponClass]\nclassLabel = \"cannon\"\nwpnName = \"Phaser\"\nordName = \"fphaser_ord\"\nrange = 600\nshotDelay = 1.5\nrestrictFireArc = 1\nfireArc = 1.5707963\nfireSound = \"phaser.wav\"\n",
@@ -1404,9 +1438,9 @@ mod tests {
     #[test]
     fn explosion_sound_comes_from_the_fireball_odf() {
         let files = [
-            ("ship.odf", "classLabel = \"craft\"\nunitName = \"Ship\"\nfireball = \"boom\"\n"),
-            ("quiet.odf", "classLabel = \"craft\"\nunitName = \"Quiet\"\nfireball = \"silent\"\n"),
-            ("lost.odf", "classLabel = \"craft\"\nunitName = \"Lost\"\nfireball = \"nowhere\"\n"),
+            ("ship.odf", "classLabel = \"wingman\"\nunitName = \"Ship\"\nfireball = \"boom\"\n"),
+            ("quiet.odf", "classLabel = \"wingman\"\nunitName = \"Quiet\"\nfireball = \"silent\"\n"),
+            ("lost.odf", "classLabel = \"wingman\"\nunitName = \"Lost\"\nfireball = \"nowhere\"\n"),
             ("boom.odf", "classLabel = \"fireballexplode\"\nexplSound = \"big_bang.wav\"\n"),
             ("silent.odf", "classLabel = \"fireballexplode\"\n"),
         ];
@@ -1430,8 +1464,8 @@ mod tests {
             ("dock.odf", "#include \"frame.odf\"\nclassLabel = \"starbase\"\nbuildItem0 = \"zapper\"\nbuildItem1 = \"NULL\"\nbuildItem1Availability = 2\n\
                 buildItem2 = \"hauler\"\nbuildItem3 = \"phantom\"\nbuildItem4 = \"zapper\"\nbuildItem4Availability = -1\n\
                 buildItem4AvailabilityParent = 4\nbuildItem5 = \"hauler\"\nbuildItem5Availability = 8\nbuildItem5AvailabilityParent = 3\n"),
-            ("zapper.odf", "classLabel = \"craft\"\nrace = \"hivefolk\"\nrequiredAlliedRace = \"Starfarers\"\nbuildableByOwnerRaceOnly = 1\n"),
-            ("hauler.odf", "classLabel = \"craft\"\nrace = \"hivefolk\"\n"),
+            ("zapper.odf", "classLabel = \"wingman\"\nrace = \"hivefolk\"\nrequiredAlliedRace = \"Starfarers\"\nbuildableByOwnerRaceOnly = 1\n"),
+            ("hauler.odf", "classLabel = \"wingman\"\nrace = \"hivefolk\"\n"),
             ("plain.odf", "classLabel = \"starbase\"\nbuildItem0 = \"zapper\"\n"),
         ];
         let stems: Vec<String> = ["dock", "zapper", "hauler", "plain"].map(String::from).to_vec();
@@ -1469,10 +1503,10 @@ mod tests {
     #[test]
     fn explosion_chunks_off_is_read_and_inherited() {
         let files = [
-            ("plain.odf", "classLabel = \"craft\"\nunitName = \"Plain\"\n"),
-            ("off.odf", "classLabel = \"craft\"\nunitName = \"Off\"\nexplosionChunks = 0\n"),
+            ("plain.odf", "classLabel = \"wingman\"\nunitName = \"Plain\"\n"),
+            ("off.odf", "classLabel = \"wingman\"\nunitName = \"Off\"\nexplosionChunks = 0\n"),
             ("child.odf", "#include \"off.odf\"\nunitName = \"Child\"\n"),
-            ("on.odf", "classLabel = \"craft\"\nunitName = \"On\"\nexplosionChunks = 1\n"),
+            ("on.odf", "classLabel = \"wingman\"\nunitName = \"On\"\nexplosionChunks = 1\n"),
         ];
         let stems: Vec<String> = ["plain", "off", "child", "on"].map(String::from).to_vec();
         let (db, _) = load_with(Profile::Fo3, &Overrides::default(), &stems, &mut |name, _| {
@@ -1485,7 +1519,7 @@ mod tests {
     #[test]
     fn missing_resolved_references_name_owner_command_and_target() {
         let files = [
-            ("ship.odf", "classLabel = craft\n#include \"lost_base.odf\"\n"),
+            ("ship.odf", "classLabel = wingman\n#include \"lost_base.odf\"\n"),
             ("gun.odf", "classLabel = cannon\nordName = \"lost_ord.odf\"\n"),
             ("swap.odf", "classLabel = replaceweapon\nreplacement0class0 = \"lost_unit.odf\"\nreplacement0class1 = \"\"\n"),
         ];
@@ -1507,7 +1541,7 @@ mod tests {
     #[test]
     fn kinds() {
         let o = |t: &str| sta_odf::resolve("x", &mut |_| Some(t.to_owned())).unwrap();
-        assert_eq!(kind_of(&o("classLabel = \"craft\"")), Kind::Unit);
+        assert_eq!(kind_of(&o("classLabel = \"wingman\"")), Kind::Unit);
         assert_eq!(kind_of(&o("classLabel = \"Weird\"\nunitName = \"x\"")), Kind::Unit);
         assert_eq!(kind_of(&o("classLabel = \"weird\"\nwpnName = \"x\"")), Kind::Weapon);
         assert_eq!(kind_of(&o("classLabel = \"replaceweapon\"")), Kind::Weapon);
@@ -1519,7 +1553,7 @@ mod tests {
     fn units_come_out_typed() {
         let (db, _) = fixture_db();
         let c = db.unit(db.key("FCruiser").unwrap()).unwrap();
-        assert_eq!((c.class.0.as_str(), c.race.as_str(), c.model.as_str()), ("craft", "unitedfederation", "fed_cruiser"));
+        assert_eq!((c.class.0.as_str(), c.race.as_str(), c.model.as_str()), ("wingman", "unitedfederation", "fed_cruiser"));
         assert!(near(c.scale, 1.5) && near(c.hull, 4000.0) && near(c.shields.max, 2000.0) && near(c.crew, 250.0) && near(c.sensor, 900.0));
         assert!(near(c.shields.recharge, 3.0 / sta_core::TICK_HZ as f64));
         // `brake_accel` mirrors the unit's feature (on for the fixture's profile).
@@ -1627,8 +1661,8 @@ mod tests {
     #[test]
     fn odf_keys_override_one_defs_feature() {
         let fixtures: &[(&str, &str)] = &[
-            ("plain", "[GameObjectClass]\nclassLabel = \"craft\"\nunitName = \"A\"\n"),
-            ("noarcs", "[GameObjectClass]\nclassLabel = \"craft\"\nunitName = \"B\"\nFeature_fire_arcs = 0\nFeature_bogus = 1\n"),
+            ("plain", "[GameObjectClass]\nclassLabel = \"wingman\"\nunitName = \"A\"\n"),
+            ("noarcs", "[GameObjectClass]\nclassLabel = \"wingman\"\nunitName = \"B\"\nFeature_fire_arcs = 0\nFeature_bogus = 1\n"),
             ("pd", "[WeaponClass]\nclassLabel = \"cannon\"\nwpnName = \"PD\"\nFeature_a1_compat = 1\nFeature_turrets = 0\n"),
             ("gun", "[WeaponClass]\nclassLabel = \"cannon\"\nwpnName = \"Gun\"\n"),
         ];

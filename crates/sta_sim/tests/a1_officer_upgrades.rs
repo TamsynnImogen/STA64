@@ -40,7 +40,7 @@ fn test_content() -> Arc<ContentDb> {
         ("base", "classLabel = \"starbase\"\nrace = \"federation\"\nmaxHealth = 100\nmaximumUpgrades = 2\nofficerGain = 20\nbuildItem1 = \"quarters\"\nbuildItem2 = \"enemy\"\nbuildItem3 = \"ship\""),
         ("quarters", "classLabel = \"upgrade\"\nofficerGain = 15\ncrewCost = 4\ndilithiumCost = 10\nbuildTime = 1.0"),
         ("enemy", "classLabel = \"upgrade\"\nofficerGain = 90\nbuildTime = 1.0"),
-        ("ship", "classLabel = \"craft\"\nmaxHealth = 100\nofficerCost = 25\nbuildTime = 1.0"),
+        ("ship", "classLabel = \"wingman\"\nmaxHealth = 100\nofficerCost = 25\nbuildTime = 1.0"),
     ];
     let stems = files.iter().map(|(k, _)| (*k).to_owned()).collect::<Vec<_>>();
     let (db, _) = sta_content::odf::load_with(Profile::Sta1Classic, &Default::default(), &stems, &mut |name, version| {

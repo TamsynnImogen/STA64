@@ -1,6 +1,6 @@
 use sta_content::{ContentDb, Overrides, Profile, UnitDef, Warning, odf::load_with};
 
-const CRAFT: &str = "classLabel = \"craft\"\nunitName = \"Craft\"\n";
+const CRAFT: &str = "classLabel = \"wingman\"\nunitName = \"Craft\"\n";
 const STATION: &str = "classLabel = \"starbase\"\nunitName = \"Station\"\n";
 const WEAPON: &str = "classLabel = \"cannon\"\nwpnName = \"Weapon\"\n";
 
@@ -199,7 +199,7 @@ fn actor_class_does_not_infer_flag_and_weapon_key_is_ignored() {
     assert!(craft_flag(&plain));
     assert_eq!(
         plain.unit(plain.key("craft").unwrap()).unwrap().class.0,
-        "craft"
+        "wingman"
     );
     assert!(
         !plain

@@ -2,7 +2,7 @@ use sta_content::{ContentDb, Overrides, PlanetRole, Profile, UnitDef, Warning, o
 
 const BACKGROUND: &str = "classLabel = \"planet_obj\"\n";
 const PLANET: &str = "classLabel = \"planet\"\n";
-const CRAFT: &str = "classLabel = \"craft\"\nunitName = \"Ship\"\n";
+const CRAFT: &str = "classLabel = \"wingman\"\nunitName = \"Ship\"\n";
 const WEAPON: &str = "classLabel = \"cannon\"\nwpnName = \"Gun\"\n";
 
 fn load(
@@ -28,6 +28,11 @@ fn load(
     .unwrap()
 }
 
+/// The warnings apart from the one for the planet file, which Armada I has no class for.
+fn other_warnings(warnings: &[Warning]) -> Vec<&Warning> {
+    warnings.iter().filter(|w| !(w.file == "planet" && w.message.contains("does not exist in Armada I"))).collect()
+}
+
 fn role(db: &ContentDb, name: &str) -> Option<PlanetRole> {
     db.unit(db.key(name).unwrap()).unwrap().planet_role
 }
@@ -45,9 +50,13 @@ fn all_profile_class_defaults_and_unit_name_free_admission() {
         (Profile::Native, None, None),
     ] {
         let (db, warnings) = load(profile, BACKGROUND, None, PLANET, CRAFT, WEAPON);
-        assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
+        assert!(other_warnings(&warnings).is_empty(), "{profile:?}: {warnings:?}");
         assert_eq!(role(&db, "background"), background, "{profile:?}");
-        assert_eq!(role(&db, "planet"), planet, "{profile:?}");
+        if profile == Profile::Sta1Classic {
+            assert!(db.key("planet").is_none(), "Armada I has no planet class");
+        } else {
+            assert_eq!(role(&db, "planet"), planet, "{profile:?}");
+        }
         assert_eq!(role(&db, "craft"), None, "{profile:?}");
         assert!(
             db.unit(db.key("background").unwrap()).is_some(),
@@ -206,7 +215,7 @@ fn unsupported_unit_class_warns_and_weapon_key_is_not_read() {
     assert!(
         warnings
             .iter()
-            .any(|w| w.file == "craft.odf" && w.message.contains("STA64_planetRole") && w.message.contains("craft")),
+            .any(|w| w.file == "craft.odf" && w.message.contains("STA64_planetRole") && w.message.contains("wingman")),
         "{warnings:?}"
     );
     assert!(!warnings.iter().any(|w| w.file == "weapon.odf"), "{warnings:?}");
@@ -251,7 +260,7 @@ fn effective_hash_records_ignore_noops_and_preserve_native_fake_identity() {
             CRAFT,
             WEAPON,
         );
-        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(other_warnings(&warnings).is_empty(), "{warnings:?}");
         assert_eq!(same.hash(), absent.hash(), "{profile:?} effective no-op");
         let changed = if default == "background" {
             "producer"

@@ -1,6 +1,6 @@
 use sta_content::{ContentDb, Overrides, Profile, Warning, odf::load_with};
 
-const SHIP: &str = "classLabel = \"craft\"\nunitName = \"Ship\"\n";
+const SHIP: &str = "classLabel = \"wingman\"\nunitName = \"Ship\"\n";
 const GUN: &str = "classLabel = \"cannon\"\nwpnName = \"Gun\"\n";
 
 fn load(

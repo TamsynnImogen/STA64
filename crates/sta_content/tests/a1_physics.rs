@@ -22,11 +22,11 @@ fn fixtures(play: &str) -> Vec<(String, String)> {
         f("plainphys", "[GameObjectClass]\nclassLabel = \"physics\"\nimpulseSpeed = 15\nwarpSpeed = 40\n"),
         f("hivephys", "[GameObjectClass]\nclassLabel = \"physics\"\nimpulseSpeed = 14\nborgPhysics = 1\nmaxRotationSpeed = 0.5\nrotationAcceleration = 3\nrotationStiffness = 1.5\ntooSlowToTurn = 4\n"),
         f("bareborg", "[GameObjectClass]\nclassLabel = \"physics\"\nimpulseSpeed = 14\nborgPhysics = 1\n"),
-        f("hull", "[GameObjectClass]\nclassLabel = \"craft\"\nunitName = \"Base\"\nphysicsFile = \"plainphys.odf\"\n"),
+        f("hull", "[GameObjectClass]\nclassLabel = \"wingman\"\nunitName = \"Base\"\nphysicsFile = \"plainphys.odf\"\n"),
         f("ship_a", "[GameObjectClass]\n#include \"hull.odf\"\nunitName = \"A\"\n"),
         f("ship_b", "[GameObjectClass]\n#include \"hull.odf\"\nunitName = \"B\"\n"),
-        f("drone", "[GameObjectClass]\nclassLabel = \"craft\"\nunitName = \"D\"\nphysicsFile = \"hivephys.odf\"\n"),
-        f("drone2", "[GameObjectClass]\nclassLabel = \"craft\"\nunitName = \"D2\"\nphysicsFile = \"bareborg.odf\"\n"),
+        f("drone", "[GameObjectClass]\nclassLabel = \"wingman\"\nunitName = \"D\"\nphysicsFile = \"hivephys.odf\"\n"),
+        f("drone2", "[GameObjectClass]\nclassLabel = \"wingman\"\nunitName = \"D2\"\nphysicsFile = \"bareborg.odf\"\n"),
         f("yard", "[GameObjectClass]\nclassLabel = \"shipyard\"\nunitName = \"Y\"\n"),
     ]
 }
@@ -113,7 +113,7 @@ fn an_unusable_play_block_leaves_the_model_off_without_failing_the_load() {
 fn a_nonsense_borg_key_falls_back_to_its_default() {
     let mut files = fixtures(PLAY);
     files.push(("junkborg".into(), "[GameObjectClass]\nclassLabel = \"physics\"\nimpulseSpeed = 14\nborgPhysics = 1\nmaxRotationSpeed = abc\n".into()));
-    files.push(("junk".into(), "[GameObjectClass]\nclassLabel = \"craft\"\nunitName = \"J\"\nphysicsFile = \"junkborg.odf\"\n".into()));
+    files.push(("junk".into(), "[GameObjectClass]\nclassLabel = \"wingman\"\nunitName = \"J\"\nphysicsFile = \"junkborg.odf\"\n".into()));
     let (db, warnings) = load(Profile::Sta1Classic, &files, &["junk"]);
     let b = db.unit(db.key("junk").unwrap()).unwrap().a1_borg.expect("borg");
     assert!(near(b.max_rotation_speed, 0.25));

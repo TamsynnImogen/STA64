@@ -7,5 +7,5 @@ purpose = "Selects the ODF class that parses the file"
 
 [support]
 status = "yes"
-note = "Same rule in every profile; read from the executable (static). The Fleet Operations builds leave the stock routine unchanged (derived)."
+note = "Same rule in every profile; read from the executable (static). The Fleet Operations builds leave the stock routine unchanged (derived). Armada I: a label Armada I registers no object class for creates no object, with or without unitName; STA64 skips the file with a load warning (read from the executable, static)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

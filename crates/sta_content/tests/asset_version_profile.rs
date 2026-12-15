@@ -114,7 +114,7 @@ fn asset_version_is_read_with_bom_crlf_quotes_case_and_inline_comments() {
 #[test]
 fn a_child_inherits_the_asset_version_of_its_mod_parent_and_the_top_most_value_decides() {
     let t = Tmp::new();
-    t.file("Data/odf/x.odf", "classLabel=\"craft\"\n");
+    t.file("Data/odf/x.odf", "classLabel=\"wingman\"\n");
     mod_with(&t, "Parent", "[mod]\nName=Parent\nstandalone=1\nAssetVersion=50000\n");
     mod_with(&t, "Child", "[mod]\nName=Child\nParentMod=Parent\n");
     let d = t.detect(Some("Child"));
@@ -183,7 +183,7 @@ fn zfs_is_a_fallback_when_the_mount_does_not_declare_a_profile() {
 fn host_base_info_names_roots_for_a_mod_without_asset_version_and_is_not_mounted() {
     let t = Tmp::new();
     t.file("Data/info.ini", "[mod]\nName=Fleet Operations: Roots\n[Features]\nextra_resources=0\n");
-    t.file("Data/odf/only_in_base.odf", "classLabel=\"craft\"\n");
+    t.file("Data/odf/only_in_base.odf", "classLabel=\"wingman\"\n");
     mod_with(&t, "M", "[mod]\nName=Plain Standalone\nstandalone=1\n");
 
     let vfs = t.mount(Some("M"));
@@ -208,7 +208,7 @@ fn host_base_info_names_roots_for_a_mod_without_asset_version_and_is_not_mounted
 fn host_base_info_not_naming_fo_changes_nothing() {
     let t = Tmp::new();
     t.file("Data/info.ini", "[mod]\nName=Stock Armada II\n");
-    t.file("Data/odf/x.odf", "classLabel=\"craft\"\n");
+    t.file("Data/odf/x.odf", "classLabel=\"wingman\"\n");
     mod_with(&t, "Addon", "[mod]\nName=Plain Addon\n");
     let d = t.detect(Some("Addon"));
     assert_eq!((d.profile, d.step), (Profile::Sta2Classic, DetectStep::Heuristic));
@@ -218,7 +218,7 @@ fn host_base_info_not_naming_fo_changes_nothing() {
 fn fo3_declared_under_a_roots_host_works_in_standalone_and_layered_mods() {
     let t = Tmp::new();
     t.file("Data/info.ini", ROOTS_BASE);
-    t.file("Data/odf/ship.odf", "classLabel=\"craft\"\nunitName=\"Ship\"\n");
+    t.file("Data/odf/ship.odf", "classLabel=\"wingman\"\nunitName=\"Ship\"\n");
     for standalone in [0, 1] {
         mod_with(&t, "Old", &format!("[mod]\nAssetVersion=30205\nstandalone={standalone}\n"));
         let vfs = t.mount(Some("Old"));
@@ -235,7 +235,7 @@ fn fo3_declared_under_a_roots_host_works_in_standalone_and_layered_mods() {
 fn armada_i_can_opt_into_features_at_mod_and_odf_level() {
     let t = Tmp::new();
     mod_with(&t, "M", "[mod]\nAssetVersion=10000\n[Features]\npoint_defense_cycles=1\n");
-    t.file("Data/Mods/M/odf/ship.odf", "classLabel=\"craft\"\nunitName=\"Ship\"\nFeature_directional_shields=1\nFeature_point_defense_cycles=0\n");
+    t.file("Data/Mods/M/odf/ship.odf", "classLabel=\"wingman\"\nunitName=\"Ship\"\nFeature_directional_shields=1\nFeature_point_defense_cycles=0\n");
     let vfs = t.mount(Some("M"));
     let (index, _) = OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
@@ -275,7 +275,7 @@ fn a_packed_mod_selects_its_profile_and_feature_overrides() {
 #[test]
 fn changing_from_fleet_operations_4_to_jan_b_changes_the_content_hash() {
     let t = Tmp::new();
-    t.file("Data/odf/ship.odf", "classLabel=\"craft\"\nunitName=\"Ship\"\n");
+    t.file("Data/odf/ship.odf", "classLabel=\"wingman\"\nunitName=\"Ship\"\n");
     let load = |version| {
         t.file("Data/info.ini", format!("[mod]\nAssetVersion={version}\n"));
         let vfs = t.mount(None);
@@ -321,7 +321,7 @@ fn an_older_asset_version_with_an_explicit_roots_profile_warns_but_loads() {
 fn a_malformed_asset_version_is_ignored_with_a_warning() {
     for bad in ["abc", "-50000", "5.0", "99999999999999999999", "0x50000", "50 000"] {
         let t = Tmp::new();
-        t.file("Data/odf/x.odf", "classLabel=\"craft\"\n");
+        t.file("Data/odf/x.odf", "classLabel=\"wingman\"\n");
         mod_with(&t, "M", &format!("[mod]\nName=Some Mod\nAssetVersion={bad}\n"));
         let d = t.detect(Some("M"));
         assert_eq!((d.profile, d.step), (Profile::Sta2Classic, DetectStep::Heuristic), "{bad}");
@@ -341,7 +341,7 @@ fn a_malformed_asset_version_is_ignored_with_a_warning() {
 #[test]
 fn packages_ini_version_3_selects_the_fo3_lineage() {
     let t = Tmp::new();
-    t.file("Data/odf/x.odf", "classLabel=\"craft\"\n");
+    t.file("Data/odf/x.odf", "classLabel=\"wingman\"\n");
     t.file("Data/Packages.INI", "[FleetOps]\r\nVersion=3.2.7\r\nMMpack=false\r\n");
     let d = t.detect(None);
     assert_eq!(d.fleetops_version.as_deref(), Some("3.2.7"));
@@ -363,13 +363,13 @@ fn packages_ini_version_3_selects_the_fo3_lineage() {
 fn only_a_major_of_3_selects_fo3_and_the_steps_before_it_still_win() {
     for (v, want) in [("4.0.0", Profile::Sta2Classic), ("5.1.0", Profile::Sta2Classic), ("30.2", Profile::Sta2Classic), ("3", Profile::Fo3), ("3.0", Profile::Fo3)] {
         let t = Tmp::new();
-        t.file("Data/odf/x.odf", "classLabel=\"craft\"\n");
+        t.file("Data/odf/x.odf", "classLabel=\"wingman\"\n");
         t.file("Data/packages.ini", format!("[FleetOps]\nVersion={v}\n"));
         assert_eq!(t.detect(None).profile, want, "{v}");
     }
     let t = Tmp::new();
     t.file("Data/packages.ini", "[FleetOps]\nVersion=3.2.7\n");
-    t.file("Data/odf/x.odf", "classLabel=\"craft\"\n");
+    t.file("Data/odf/x.odf", "classLabel=\"wingman\"\n");
     // Explicit Profile= wins; a Roots AssetVersion wins; the A1 ZFS rule wins (see above).
     mod_with(&t, "E", "[mod]\nProfile=Sta2Classic\n");
     assert_eq!(t.detect(Some("E")).profile, Profile::Sta2Classic);
@@ -384,7 +384,7 @@ fn only_a_major_of_3_selects_fo3_and_the_steps_before_it_still_win() {
 #[test]
 fn missing_or_unparsable_packages_ini_is_ignored() {
     let t = Tmp::new();
-    t.file("Data/odf/x.odf", "classLabel=\"craft\"\n");
+    t.file("Data/odf/x.odf", "classLabel=\"wingman\"\n");
     assert_eq!(t.detect(None).fleetops_version, None, "missing");
     for body in [&b"\xff\xfe\x00garbage"[..], b"[FleetOps]\nVersion=\n", b"[FleetOps]\nVersion=abc\n", b"[Other]\nVersion=3.2.7\n", b"not an ini"] {
         t.file("Data/packages.ini", body);
@@ -400,7 +400,7 @@ fn missing_or_unparsable_packages_ini_is_ignored() {
 #[test]
 fn a_modules_section_is_ignored_without_warnings() {
     let t = Tmp::new();
-    t.file("Data/odf/ship.odf", "classLabel=\"craft\"\nunitName=\"Ship\"\n");
+    t.file("Data/odf/ship.odf", "classLabel=\"wingman\"\nunitName=\"Ship\"\n");
     mod_with(&t, "M", "[mod]\nName=Fleet Operations\nstandalone=1\nAssetVersion=50000\n[modules]\nactive0=\"A2FOFeaturePack\"\nrequired0=\"Missing\"\n");
     let vfs = t.mount(Some("M"));
     let d = Profile::detect_with_source(&vfs);
@@ -413,7 +413,7 @@ fn a_modules_section_is_ignored_without_warnings() {
 #[test]
 fn without_any_new_data_the_old_heuristics_decide_as_before() {
     let t = Tmp::new();
-    t.file("Data/odf/x.odf", "classLabel=\"craft\"\n");
+    t.file("Data/odf/x.odf", "classLabel=\"wingman\"\n");
     let d = t.detect(None);
     assert_eq!((d.profile, d.step, d.file), (Profile::Sta2Classic, DetectStep::Heuristic, None));
     let d = Profile::detect_with_source(&Vfs::default());

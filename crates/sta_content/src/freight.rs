@@ -107,7 +107,7 @@ mod tests {
         assert!(!rule(Profile::FleetOps4, &marker).unwrap().stop_resumes_mining);
         assert!(!rule(Profile::Fo4, "explosionUnitsPerLatinum = 0.5\n").unwrap().stop_resumes_mining);
         // Not a freighter class: the freighter rules do not apply.
-        let ship = load(Profile::Sta2Classic, &[("boat", "classLabel = \"craft\"\nexplosionUnitsPerLatinum = 5\n".to_owned())]);
+        let ship = load(Profile::Sta2Classic, &[("boat", "classLabel = \"wingman\"\nexplosionUnitsPerLatinum = 5\n".to_owned())]);
         assert_eq!(unit(&ship, "boat").latinum_freighter, None);
     }
 
@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn destroyed_costs_are_read_by_fleet_operations_only() {
-        let body = "classLabel = \"craft\"\ndestroyedDilithiumCost = -20\ndestroyedBiomatterCost = 7.5\ndestroyedCrewCost = 3\n";
+        let body = "classLabel = \"wingman\"\ndestroyedDilithiumCost = -20\ndestroyedBiomatterCost = 7.5\ndestroyedCrewCost = 3\n";
         let cost = |profile| unit(&load(profile, &[("boat", body.to_owned())]), "boat").destroyed_cost;
         let want = DestroyedCost {
             resources: [Fixed::from_int(-20), Fixed::ZERO, Fixed::ZERO, Fixed::from_f64(7.5)],

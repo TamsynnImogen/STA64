@@ -253,8 +253,8 @@ Module2Group = 2
 buildItem0code = "+7"
 buildItem1code = "77""#,
             ),
-            ("pair", "classLabel = \"craft\"\nmaxHealth = 50"),
-            ("twins", "classLabel = \"craft\"\nmaxHealth = 60"),
+            ("pair", "classLabel = \"wingman\"\nmaxHealth = 50"),
+            ("twins", "classLabel = \"wingman\"\nmaxHealth = 60"),
         ];
         let names: Vec<_> = definitions
             .iter()
@@ -269,6 +269,10 @@ buildItem1code = "77""#,
                         .map(|(_, text)| (*text).to_owned())
                 })
                 .unwrap();
+            if profile == Profile::Sta1Classic {
+                assert!(db.key("workshop").is_none(), "Armada I has no build yard class");
+                continue;
+            }
             let yard = db.unit(db.key("workshop").unwrap()).unwrap();
             let modules = db.build_modules(yard);
             if !matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4) {
@@ -294,13 +298,17 @@ buildItem1code = "77""#,
         let definitions = [
             ("yard", "classLabel = \"buildyard\"\nmaxHealth = 100\nmoduleConf = \"choices\"\nbuildItem0 = \"scout\""),
             ("choices", "numberOfModules = 1\nModule0Type = \"a\"\naTypeAllowed = 1\nbuildItem0code = \"a\""),
-            ("scout", "classLabel = \"craft\"\nmaxHealth = 100"),
+            ("scout", "classLabel = \"wingman\"\nmaxHealth = 100"),
         ];
         let names: Vec<_> = definitions.iter().map(|(name, _)| name.to_string()).collect();
         for profile in Profile::ALL {
             let (db, _) = crate::odf::load_with(profile, &Overrides::default(), &names, &mut |key, _| {
                 definitions.iter().find(|(name, _)| *name == key.trim_end_matches(".odf")).map(|(_, text)| (*text).to_owned())
             }).unwrap();
+            if profile == Profile::Sta1Classic {
+                assert!(db.key("yard").is_none(), "Armada I has no build yard class");
+                continue;
+            }
             let yard = db.unit(db.key("yard").unwrap()).unwrap();
             let fo = profile.has_fo_hook();
             assert_eq!(db.is_single_use_yard(yard), fo, "{profile:?}");

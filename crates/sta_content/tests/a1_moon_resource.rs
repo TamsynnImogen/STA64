@@ -38,7 +38,11 @@ fn only_the_armada_i_profile_reads_a_moon_without_a_resource_key() {
         let a1 = profile == Profile::Sta1Classic;
         assert_eq!(resource(&db, "moon"), a1.then_some(0), "{profile:?}");
         assert_eq!(resource(&db, "debris"), None, "{profile:?}: scrap pieces stay props");
-        assert_eq!(resource(&db, "rock"), None, "{profile:?}");
+        if a1 {
+            assert!(db.key("rock").is_none(), "Armada I has no asteroid class");
+        } else {
+            assert_eq!(resource(&db, "rock"), None, "{profile:?}");
+        }
         // An authored `resource` key is never overridden.
         assert_eq!(resource(&db, "keyed"), Some(1), "{profile:?}");
     }

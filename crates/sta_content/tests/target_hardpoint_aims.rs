@@ -75,7 +75,7 @@ fn sod() -> Vec<u8> {
     bytes
 }
 
-const ODF: &str = "classLabel = craft\nunitName = Ship\nbasename = fx_ship\nScaleSOD = 1\n\
+const ODF: &str = "classLabel = wingman\nunitName = Ship\nbasename = fx_ship\nScaleSOD = 1\n\
     enginesTargetHardpoints = \"eng_far\" \"eng_near\"\n\
     weaponsTargetHardpoints = \"no_such_node\"\n\
     hullTargetHardpoints = \"crew_pt\"\n\
@@ -122,7 +122,7 @@ fn armada_one_beams_aim_at_system_nodes_only() {
     assert_eq!(ship.mine_aim, None);
     assert_eq!(ship.a1_beam_hardpoints.systems[0], [v([0.0, 0.0, -60.0]), v([0.0, 0.0, -30.0])]);
     assert!(ship.a1_beam_hardpoints.systems[1].is_empty());
-    let hull_only = Fixture::new("classLabel = craft\nunitName = Ship\nbasename = fx_ship\n\
+    let hull_only = Fixture::new("classLabel = wingman\nunitName = Ship\nbasename = fx_ship\n\
         hullTargetHardpoints = \"crew_pt\"\ncriticalTargetHardpoints = \"hull_pt\"\n");
     let db = hull_only.load(Profile::Sta1Classic);
     assert!(unit(&db).a1_beam_hardpoints.systems.iter().all(Vec::is_empty), "no effect in Armada I");
