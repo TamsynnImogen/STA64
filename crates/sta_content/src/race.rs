@@ -1629,6 +1629,8 @@ mod tests {
         let db = crate::fake::db().with_race_script_values(rows.clone());
         assert_eq!(db.race_script_values("ALPHA"), Some(&rows[0]));
         assert_eq!(db.race_script_values("nosuchrace"), None);
+        // Presentation and script lookups only: the content digest does not see them.
+        assert_eq!(db.digest(), crate::fake::db().digest());
     }
 
     #[test]

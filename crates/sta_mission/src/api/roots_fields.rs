@@ -10,7 +10,7 @@
 //!   executable, static) with `Craft.AlertState` numbers, `shieldsValue` the absolute shields;
 //! - wormhole `owner` is the gate's team (not the unit owner), `deleteOnTransport` the
 //!   delete-on-transport switch and `status` the gate state (`Wormhole.State`);
-//! - `Debug.commandLine` is "" (see [`install`]);
+//! - `Debug.commandLine` is "" (in `ignored.rs`, with the rest of `Debug`);
 //! - `Game.updateTime`: seconds between the loader's update passes (timers, condition monitors,
 //!   registered callbacks and mission objects), 0 for every tick.
 //!
@@ -355,19 +355,6 @@ pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
         t.set_metatable(Some(meta))?;
         g.raw_set(global, t)?;
     }
-    // `Debug.commandLine`: the loader answers `mods/<name>/` from a `/mod "<name>"` switch on the
-    // game's command line, else "". STA64 mounts a mod's files into the one game tree, so a path
-    // the script builds from it needs no prefix: "" always.
-    let debug = lua.create_table()?;
-    let meta = lua.create_table()?;
-    meta.raw_set("__index", lua.create_function(|lua, (_, k): (Value, Value)| {
-        if matches!(&k, Value::String(s) if s.to_string_lossy() == "commandLine") {
-            return name(lua, "");
-        }
-        super::stub_member(lua, "Debug", k)
-    })?)?;
-    debug.set_metatable(Some(meta))?;
-    g.raw_set("Debug", debug)?;
     let player: mlua::Table = g.raw_get("Player")?;
     player.raw_set("TradeDirection", table(&[("To", 0), ("From", 1)])?)?;
     Ok(())
