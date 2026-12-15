@@ -45,6 +45,11 @@ def smoke(binary, private_key):
         scoped = root / "installations" / hashlib.sha256(os.fsencode(bootstrap.resolve())).hexdigest()
         scoped.mkdir(parents=True)
         version = subprocess.check_output([bootstrap, "--version"], env=env, text=True).strip()
+        # A blocked UI cache must not decide whether a trial is committed
+        # or whether the previous engine can be relaunched.
+        (scoped / "status.json").mkdir()
+        sentinel = root / "save"
+        sentinel.write_bytes(b"keep")
         working = "base"
         def queue(target, previous):
             (scoped / "next.json").write_text(json.dumps(dict(id=target, queued=int(time.time()), **{"from":previous})))
@@ -71,7 +76,16 @@ def smoke(binary, private_key):
         assert json.loads((scoped / "versions.json").read_bytes())[0] == "base"
         trace = (root / "trace").read_text().splitlines()
         assert trace == ["original","working","working","broken","working","working","mismatch","working","working","original"], trace
-        print("PASS: working trial, startup failure, automatic fallback and manual rollback")
+        queue(working, "base")
+        run()
+        assert json.loads((scoped / "versions.json").read_bytes())[0] == working
+        # Keep the signed bytes valid but make the selected helper unlaunchable.
+        (scoped / working / bootstrap.name).chmod(0o600)
+        run()
+        assert json.loads((scoped / "versions.json").read_bytes())[0] == "base"
+        assert (root / "trace").read_text().splitlines() == trace + ["original", "working", "original"]
+        assert sentinel.read_bytes() == b"keep"
+        print("PASS: blocked status, startup failure, rollback and unavailable helper")
 
 
 if __name__ == "__main__":

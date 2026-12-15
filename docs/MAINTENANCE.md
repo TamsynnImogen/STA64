@@ -144,6 +144,10 @@ Keep saves and multiplayer peers on the same versions until tested.
    its helper. They must agree and a staged version must match the signed feed.
    Only then is versions.json replaced. A failed trial relaunches the
    prior pair. This does not prove that a match can finish.
+   A broken status cache cannot veto the history change or block a fallback.
+   If the OS cannot start a verified active helper, the bootstrap tries the
+   bundled game. Once the helper starts, its exit status is final to avoid
+   launching a second game after a crash.
 4. Restore previous version queues the previous pointer. If an interrupted
    operation prevents startup, close every instance, move next.json and
    versions.json aside in the affected maintenance/installations/<hash> folder
