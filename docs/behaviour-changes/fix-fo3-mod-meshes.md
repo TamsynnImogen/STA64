@@ -1,4 +1,4 @@
-# PR #0000: SOD texture alpha cuts a hull only under an alpha-tested texture material
+# PR #2128: SOD texture alpha cuts a hull only under an alpha-tested texture material
 
 Evidence grade: read from the executable, static.
 
