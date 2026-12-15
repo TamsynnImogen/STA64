@@ -66,12 +66,12 @@ fn welder(c: &Ctx, site: EntityId) -> Option<EntityId> {
 }
 
 /// Whether a name applies to this live unit: `(ctx, id, class label)`.
-type Applies = fn(&Ctx, EntityId, &str) -> bool;
-type Read = fn(&Lua, &Entity, &Ctx, EntityId, Option<&ProducerRow>) -> mlua::Result<Value>;
+pub(super) type Applies = fn(&Ctx, EntityId, &str) -> bool;
+pub(super) type Read = fn(&Lua, &Entity, &Ctx, EntityId, Option<&ProducerRow>) -> mlua::Result<Value>;
 
 /// A read-only name: `read` on a live unit it applies to, the stored value or the counted stub on
 /// one it does not, nil on a dead handle.
-fn getter<F: UserDataFields<Entity>>(f: &mut F, key: &'static str, applies: Applies, read: Read) {
+pub(super) fn getter<F: UserDataFields<Entity>>(f: &mut F, key: &'static str, applies: Applies, read: Read) {
     f.add_field_function_get(key, move |lua, this| {
         let e = this.borrow::<Entity>()?;
         let found = e.with(|c, u| u.map(|u| (u.id, c.def(u).map(|d| d.class.0.to_ascii_lowercase()).unwrap_or_default())));
@@ -86,7 +86,7 @@ fn getter<F: UserDataFields<Entity>>(f: &mut F, key: &'static str, applies: Appl
     });
 }
 
-fn entity_or_nil(lua: &Lua, e: &Entity, c: &Ctx, id: Option<EntityId>) -> mlua::Result<Value> {
+pub(super) fn entity_or_nil(lua: &Lua, e: &Entity, c: &Ctx, id: Option<EntityId>) -> mlua::Result<Value> {
     match id.filter(|&id| c.alive(id).is_some()) {
         Some(id) => Ok(Value::UserData(handle(lua, &e.ctx, id)?)),
         None => Ok(Value::Nil),

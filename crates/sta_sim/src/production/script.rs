@@ -15,7 +15,17 @@
 //!   STA64's production step does every tick anyway.
 //!
 //! An accepted edit that finds nothing to change is not rejected: the engine's routines return
-//! quietly too. Only an entity that is no producer (and welds nothing) is rejected.
+//! quietly too (an idle rig, an evolver that is not evolving, a push the queue does not take).
+//! Only an entity of a class without a build queue is rejected.
+//!
+//! The station rows ([`crate::Sim::producer_rows`]) add the berth and repair parts, and two more
+//! script edits act on stations and repair ships:
+//!
+//! - `BuildFreighter`: the free-freighter routine on demand ([`super::free_unit`]): no cost, no
+//!   build time, no cap, its crew taken from the station; a station class without a
+//!   `freighterName` unit makes nothing.
+//! - `RepairTarget`: the repair ship gives one update's beam work to that craft, whatever the
+//!   range or its owner, as the engine's one-shot repair pointer does.
 
 use std::collections::BTreeMap;
 
@@ -28,19 +38,16 @@ use crate::economy::Economy;
 use crate::view::ProducerRow;
 use crate::world::{Entities, EntityKind};
 
-fn row(rows: &mut BTreeMap<EntityId, ProducerRow>, id: EntityId) -> &mut ProducerRow {
-    rows.entry(id).or_insert_with(|| ProducerRow { id, ..ProducerRow::default() })
-}
+use ProducerRow as Row;
 
 impl Production {
-    /// [`crate::view::WorldView::producer_rows`].
-    pub(crate) fn producer_rows(&self, db: &ContentDb, units: &Entities) -> Vec<ProducerRow> {
-        let mut rows = BTreeMap::new();
+    /// The queue, weld, pod and rally parts of [`crate::view::WorldView::producer_rows`].
+    fn fill_producer_rows(&self, db: &ContentDb, units: &Entities, rows: &mut BTreeMap<EntityId, ProducerRow>) {
         for (yard, queue) in self.queues.iter() {
             if !units.contains(yard) || queue.is_empty() {
                 continue;
             }
-            let r = row(&mut rows, yard);
+            let r = Row::entry(rows, yard);
             r.queue = queue.iter().map(|job| job.def).collect();
             r.building = queue.first().filter(|job| job.started).map(|job| {
                 let ticks = ticks_of(db, job.def);
@@ -49,7 +56,7 @@ impl Production {
         }
         for (site, weld) in self.welds.iter() {
             if units.contains(site) && units.contains(weld.builder) {
-                let r = row(&mut rows, weld.builder);
+                let r = Row::entry(rows, weld.builder);
                 r.welding = Some(site);
                 r.building = Some([weld.done.min(weld.ticks), weld.ticks]);
             }
@@ -60,20 +67,23 @@ impl Production {
             .collect();
         pods.sort_unstable();
         for (station, _, pod) in pods {
-            row(&mut rows, station).pods.push(pod);
+            Row::entry(rows, station).pods.push(pod);
         }
         for id in self.rallies.builders() {
             if let Some(at) = units.get(id).and_then(|u| self.rallies.destination(id, u.owner, units)) {
-                row(&mut rows, id).rally = Some(at);
+                Row::entry(rows, id).rally = Some(at);
             }
         }
-        rows.into_values().collect()
     }
 
     fn script_edit(&mut self, db: &ContentDb, units: &Entities, eco: &mut Economy, id: EntityId, edit: BuildQueueEdit) -> bool {
         let Some(builder) = units.get(id) else { return false };
-        let welding = self.welds.iter().any(|(_, w)| w.builder == id);
-        if !welding && !(finished(builder) && db.unit(builder.def).is_some_and(EntityKind::producer_def)) {
+        // The loader gives every producer class a build queue: stations, planets that produce,
+        // evolvers (their one-item queue) and construction rigs, welding or not.
+        let bound = db.unit(builder.def).is_some_and(|d| {
+            d.class.0 == "constructionrig" || finished(builder) && (EntityKind::producer_def(d) || d.is_evolver())
+        });
+        if !bound && !self.welds.iter().any(|(_, w)| w.builder == id) {
             return false;
         }
         match edit {
@@ -112,6 +122,48 @@ impl Production {
 }
 
 impl crate::Sim {
+    /// [`crate::view::WorldView::producer_rows`].
+    pub(crate) fn producer_rows(&self) -> Vec<ProducerRow> {
+        let Some(db) = self.content.as_deref() else { return Vec::new() };
+        let mut rows = BTreeMap::new();
+        self.production.fill_producer_rows(db, &self.units, &mut rows);
+        self.economy.fill_berth_rows(&self.units, &mut rows);
+        self.fill_repair_rows(db, &mut rows);
+        rows.into_values().collect()
+    }
+
+    /// [`crate::command::Edit::BuildFreighter`]: a live mining or trading station's free
+    /// freighter, made now; the receipt names it.
+    pub(crate) fn script_build_freighter(&mut self, request: u64, station: EntityId) -> bool {
+        let Some(db) = self.content.clone() else { return false };
+        let class = self.units.get(station).and_then(|s| db.unit(s.def)).map(|d| d.class.0.as_str());
+        if !matches!(class, Some("mining" | "trading_station")) {
+            return false;
+        }
+        let Some(id) = super::free_unit::spawn(&mut self.units, &db, &mut self.economy, station, &mut self.confinement, &mut self.events) else {
+            return false;
+        };
+        // As a free freighter after a weld: the class defaults, then the station's settings. It
+        // also takes the station's race override.
+        if let Some(unit) = self.units.get(id) {
+            self.ferengi.register(&db, unit);
+        }
+        self.default_autonomy(id);
+        self.default_alert(id);
+        self.register_fleet_cloak(id);
+        self.register_fleet_perception(id);
+        let from = self.events.len();
+        self.inherit_builder_ai(from, vec![(station, id)]);
+        if let Some(race) = self.unit_race(station).map(str::to_owned)
+            && !race.trim().is_empty()
+            && db.unit(self.units.get(id).expect("spawned").def).is_some_and(|d| !race.trim().eq_ignore_ascii_case(d.race.trim()))
+        {
+            self.attrs.set_race(id, &race);
+        }
+        self.events.push(crate::SimEvent::ScriptSpawned { request, id });
+        true
+    }
+
     /// [`crate::command::Edit::BuildQueue`].
     pub(crate) fn edit_build_queue(&mut self, id: EntityId, edit: BuildQueueEdit) -> bool {
         let Some(db) = self.content.as_deref() else { return false };

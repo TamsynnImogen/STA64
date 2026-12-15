@@ -565,6 +565,15 @@ pub enum Edit {
     /// rules in [`crate::production`] (`script`). Rejected for an entity with nothing to change.
     /// SCRIPT/BENCH only. Appended tag 64.
     BuildQueue(EntityId, BuildQueueEdit),
+    /// A mission's `buildFreighter` on a mining or trading station (the Roots loader): its free
+    /// freighter, made at once ([`crate::production`], `script`); `ScriptSpawned` names it.
+    /// Rejected for another class or one without a `freighterName` unit. SCRIPT only. Appended
+    /// tag 65.
+    BuildFreighter { request: u64, station: EntityId },
+    /// A mission's write of a repair ship's `repairTarget` (the Roots loader): one update's beam
+    /// work on that craft, without the order's checks ([`crate::repair`], `ship`). Rejected
+    /// unless both are live and the first is a repair ship. SCRIPT/BENCH only. Appended tag 66.
+    RepairTarget(EntityId, EntityId),
 }
 
 /// What an [`Edit::BuildQueue`] does (appended variants only).
@@ -936,6 +945,15 @@ mod tests {
             assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes, "{edit:?}");
             assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
         }
+    }
+
+    #[test]
+    fn station_script_edits_append_tags_65_and_66() {
+        let edit = Edit::BuildFreighter { request: 2, station: EntityId(3) };
+        assert_eq!(postcard::to_allocvec(&edit).unwrap(), [65, 2, 3]);
+        let edit = Edit::RepairTarget(EntityId(3), EntityId(4));
+        assert_eq!(postcard::to_allocvec(&edit).unwrap(), [66, 3, 4]);
+        assert_eq!(postcard::from_bytes::<Edit>(&[66, 3, 4]).unwrap(), edit);
     }
 
     #[test]
