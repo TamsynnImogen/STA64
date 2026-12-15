@@ -177,7 +177,7 @@ fn the_whole_step_regenerates_the_hull_and_a_damaged_state_digest_is_pinned() {
 /// The authored content includes the Armada I profile's gameplay defaults. Re-pinned for bench
 /// batch 5: the damaged weapons now mend passively each tick (Armada I passive repair), and
 /// Armada I's feature set (in the content digest) gains `shield_zero_hold`.
-const PINNED: u64 = 0xd4ba_c8ad_f2bf_ea3b;
+const PINNED: u64 = 0x4a9a_dcd7_9f9f_dc3d;
 
 /// Bench batch 5 (Armada I, measured): a hit that empties the pool holds regeneration for
 /// `shieldDelay`, each later hit at empty restarts the wait, and a hit that leaves it above zero
