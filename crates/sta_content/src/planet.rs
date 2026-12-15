@@ -69,6 +69,10 @@ pub(crate) fn resolve_crew_gain(
         return 0;
     }
     let fallback = if profile.is_armada2() { 10_000 } else { 0 };
+    // Armada I has no such key (read from the executable, static).
+    if profile == Profile::Sta1Classic {
+        return fallback;
+    }
     let Some(raw) = odf.str("maxCrewGain") else { return fallback };
     match raw.trim().parse::<i32>() {
         Ok(value) => value,

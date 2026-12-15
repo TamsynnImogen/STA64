@@ -465,8 +465,11 @@ impl ContentDb {
                 .into_iter()
                 .map(|(i, raw)| (i as usize, raw))
                 .collect();
+            // Armada I has no `secondaryBuildItem#` (read from the executable, static).
+            let reads_secondary = self.profile != Profile::Sta1Classic;
             let secondary: BTreeMap<usize, &str> = crate::odf::numbered(odf, "secondarybuilditem")
                 .into_iter()
+                .filter(|_| reads_secondary)
                 .map(|(i, raw)| (i as usize, raw))
                 .collect();
             let mut extended = BTreeMap::<(u32, usize), &str>::new();

@@ -1040,9 +1040,6 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
                     rate: o.fixed("specialValue").max(Fixed::ZERO),
                     attack_range: o.fixed("attackRange"),
                 };
-                if data.flight == 0 {
-                    data.flight = o.ticks("duration");
-                }
             }
             A2Effect::ShieldProjector(_) => data.effect = A2Effect::ShieldProjector(o.fixed("specialValue").max(Fixed::ZERO)),
             A2Effect::ShieldInversion(_) => {
@@ -1061,8 +1058,13 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
                 let seconds = o.num(time_key).filter(|s| *s > 0.0).unwrap_or(0.0);
                 data.duration = sta_core::seconds_to_ticks(seconds);
                 let total = o.num(total_key).unwrap_or(0.0).max(0.0);
+                // Armada II family: 0 hurts the hull, 1 drains special energy, and any other value
+                // takes the parent class's choice, special energy (read from the executable, static).
                 let system = if a1 { 9 } else {
-                    o.num("affectedSystem").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32)
+                    match o.num("affectedSystem").map(f64::trunc) {
+                        None | Some(0.0) => 0,
+                        Some(_) => 1,
+                    }
                 };
                 data.effect = A2Effect::MicroDrain {
                     system,
@@ -1925,12 +1927,70 @@ mod look_tests {
         let ordnance = sta_odf::resolve("shot", &mut |_| Some(
             "classLabel = \"micro\"\nspecialEnergyDelay = 4\nspecialEnergyDrainRate = 40\nDrainTime = 5\nDrainRate = 100\naffectedSystem = 7\n".to_owned()
         )).unwrap();
-        for (a1, seconds, system, rate) in [(true, 4.0, 9, 10), (false, 5.0, 7, 20)] {
+        for (a1, seconds, system, rate) in [(true, 4.0, 9, 10), (false, 5.0, 1, 20)] {
             let profile = if a1 { crate::Profile::Sta1Classic } else { crate::Profile::Sta2Classic };
             let (weapon, _) = weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new());
             let rule = weapon.a2_special.unwrap();
             assert_eq!(rule.duration, sta_core::seconds_to_ticks(seconds));
             assert_eq!(rule.effect, A2Effect::MicroDrain { system, per_second: Fixed::from_int(rate) });
+        }
+    }
+
+    /// The Armada II family reads `affectedSystem` as 0 (hull) or 1 (special energy); any other value takes
+    /// the parent class's choice, special energy. No value reaches the crew or shield drains.
+    #[test]
+    fn micro_drain_other_affected_systems_drain_special_energy() {
+        let launcher = sta_odf::resolve("fixture", &mut |_| Some("classLabel = \"areamissile\"\nspecial = 1\n".to_owned())).unwrap();
+        for (value, system) in [(None, 0), (Some("0"), 0), (Some("1"), 1), (Some("7"), 1), (Some("8"), 1), (Some("10"), 1), (Some("-1"), 1)] {
+            let text = format!("classLabel = \"micro\"\nDrainTime = 5\nDrainRate = 100\n{}", value.map_or(String::new(), |v| format!("affectedSystem = {v}\n")));
+            let ordnance = sta_odf::resolve("shot", &mut |_| Some(text.clone())).unwrap();
+            for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+                let (weapon, _) = weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new());
+                let Some(A2Effect::MicroDrain { system: read, .. }) = weapon.a2_special.map(|rule| rule.effect) else { panic!("{profile:?}: no drain") };
+                assert_eq!(read, system, "{profile:?} affectedSystem = {value:?}");
+            }
+        }
+    }
+
+    /// No game reads `duration` for the borg bore: without a life span its flight stays zero.
+    #[test]
+    fn borg_bore_flight_reads_no_duration() {
+        let launcher = sta_odf::resolve("bore", &mut |_| Some("classLabel = \"toggleweapon\"\nspecial = 1\nordName = \"bore_shot\"\n".to_owned())).unwrap();
+        for (lifespan, flight) in [(None, 0), (Some(2.0), sta_core::seconds_to_ticks(2.0))] {
+            let text = format!("classLabel = \"borgbore\"\nduration = 9\nspecialValue = 1\n{}", lifespan.map_or(String::new(), |s| format!("lifeSpan = {s}\n")));
+            let ordnance = sta_odf::resolve("bore_shot", &mut |_| Some(text.clone())).unwrap();
+            for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo4] {
+                let (weapon, _) = weapon_def_for_profile("bore", &launcher, Some(&ordnance), profile, false, &mut Vec::new());
+                let rule = weapon.a2_special.unwrap();
+                assert!(matches!(rule.effect, A2Effect::AutoAssimilator { .. }), "{profile:?}");
+                assert_eq!(rule.flight, flight, "{profile:?} lifeSpan {lifespan:?}");
+            }
+        }
+    }
+
+    /// Of the stock beam classes only the tech assimilation beam reads `targetRange`; the others keep no
+    /// reach of their own (read from the executable, static).
+    #[test]
+    fn only_the_tech_assimilation_beam_reads_target_range() {
+        use crate::stock_special::{Beam, StockSpecial};
+        for (launcher, ord_class, reads) in [
+            ("toggleweapon", "tech_assim_beam", true),
+            ("toggleweapon", "shield_disruptor", false),
+            ("toggleweapon", "psidisrupt", false),
+            ("toggleweapon", "accelcannon", false),
+            ("toggleweapon", "resourceextractionbeam", false),
+            ("cannon", "colonybm", false),
+        ] {
+            let gun = sta_odf::resolve("gun", &mut |_| Some(format!("classLabel = \"{launcher}\"\nspecial = 1\nordName = \"ray\"\n"))).unwrap();
+            let ray = sta_odf::resolve("ray", &mut |_| Some(format!("classLabel = \"{ord_class}\"\ntargetRange = 250\nlifeSpan = 1\n"))).unwrap();
+            for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::Fo4] {
+                let (weapon, _) = weapon_def_for_profile("gun", &gun, Some(&ray), profile, false, &mut Vec::new());
+                let Some(A2Effect::Stock(StockSpecial::Beam { reach, effect, .. })) = weapon.a2_special.map(|rule| rule.effect) else {
+                    panic!("{profile:?} {ord_class}: no stock beam");
+                };
+                assert_eq!(matches!(effect, Beam::TechAssimilation { .. }), reads);
+                assert_eq!(reach, if reads { Fixed::from_int(250) } else { Fixed::ZERO }, "{profile:?} {ord_class}");
+            }
         }
     }
 

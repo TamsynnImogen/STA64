@@ -75,18 +75,22 @@ fn entity_initialization_preserves_partial_zero_and_directional_strengths() {
     }
 }
 
-/// Starting values below the maxima: only STA64's own profile reads them (no game does).
+/// Starting values below the maxima. Only STA64's own profile reads the shield current from an ODF (no
+/// game does); no profile reads `curHealth`, so the starting hull is set in code.
 fn partial_start(initial: i32) -> Arc<ContentDb> {
-    let text = format!("classLabel = \"craft\"\nmaxHealth = 150\ncurHealth = {initial}\nmaxShields = 150\ncurShields = 75\n");
+    let text = "classLabel = \"craft\"\nmaxHealth = 150\nmaxShields = 150\ncurShields = 75\n";
     let (db, warnings) = sta_content::odf::load_with(
         Profile::Native,
         &Overrides::default(),
         &["partial".into()],
-        &mut |_, _| Some(text.clone()),
+        &mut |_, _| Some(text.to_owned()),
     )
     .unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
-    Arc::new(db)
+    let mut def = db.unit(db.key("partial").unwrap()).unwrap().clone();
+    def.initial_hull = Some(n(initial));
+    let builder = ContentDb::builder().profile(db.profile()).features(db.features().clone()).unit(def);
+    Arc::new(builder.build().unwrap())
 }
 
 #[test]

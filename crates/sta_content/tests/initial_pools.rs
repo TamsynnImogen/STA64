@@ -37,8 +37,21 @@ fn pools(db: &ContentDb) -> (Fixed, Fixed, Fixed, Fixed) {
     )
 }
 
+/// `curHealth` is a save-file label no game reads from an ODF: every profile, STA64's own included,
+/// starts the hull at `maxHealth` (read from the executables and hooks, static).
 #[test]
-fn explicit_and_partial_currents_resolve_in_the_native_profile() {
+fn no_profile_reads_cur_health() {
+    for profile in Profile::ALL {
+        let (db, warnings) = load(profile, &format!("{CRAFT}maxHealth = 120\ncurHealth = 35\n"), None);
+        assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
+        assert_eq!((ship(&db).hull, ship(&db).initial_hull), (f(120), None), "{profile:?}");
+        let (full, _) = load(profile, &format!("{CRAFT}maxHealth = 120\n"), None);
+        assert_eq!(db.hash(), full.hash(), "{profile:?}: an ignored key stays out of the digest");
+    }
+}
+
+#[test]
+fn explicit_and_partial_shield_currents_resolve_in_the_native_profile() {
     let profile = Profile::Native;
     let (db, warnings) = load(
         profile,
@@ -46,7 +59,7 @@ fn explicit_and_partial_currents_resolve_in_the_native_profile() {
         None,
     );
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(pools(&db), (f(120), f(35), f(90), f(20)));
+    assert_eq!(pools(&db), (f(120), f(120), f(90), f(20)));
 
     let (db, warnings) = load(
         profile,
@@ -115,7 +128,7 @@ fn absent_shields_follow_profile_even_when_recharge_is_authored() {
     }
     let (db, warnings) = load(Profile::Native, &odf, None);
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(pools(&db), (f(120), f(35), f(0), f(0)));
+    assert_eq!(pools(&db), (f(120), f(120), f(0), f(0)));
     let (db, warnings) = load(Profile::Sta1Classic, &odf, None);
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(pools(&db), (f(120), f(120), f(0), f(0)));
@@ -127,7 +140,7 @@ fn inherited_currents_and_explicit_zero_override_resolve_before_loading() {
         format!("{CRAFT}maxHealth = 120\ncurHealth = 35\nmaxShields = 90\ncurShield = 25\n");
     let (inherited, warnings) = load(Profile::Native, "#include \"ship.odf\"\n", Some(&parent));
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(pools(&inherited), (f(120), f(35), f(90), f(25)));
+    assert_eq!(pools(&inherited), (f(120), f(120), f(90), f(25)));
 
     let (overridden, warnings) = load(
         Profile::Native,
@@ -135,7 +148,7 @@ fn inherited_currents_and_explicit_zero_override_resolve_before_loading() {
         Some(&parent),
     );
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(pools(&overridden), (f(120), f(0), f(90), f(0)));
+    assert_eq!(pools(&overridden), (f(120), f(120), f(90), f(0)));
     assert_ne!(inherited.hash(), overridden.hash());
 }
 
@@ -148,8 +161,9 @@ fn malformed_selected_numbers_keep_reader_warnings() {
         ),
         None,
     );
-    assert_eq!(pools(&db), (f(100), f(0), f(0), f(0)));
-    for key in ["curHealth", "maxShields", "curShield"] {
+    assert_eq!(pools(&db), (f(100), f(100), f(0), f(0)));
+    assert!(!warnings.iter().any(|w| w.message.contains("curHealth")), "an unread key does not warn: {warnings:?}");
+    for key in ["maxShields", "curShield"] {
         assert!(
             warnings.iter().any(|w| w.file == "ship.odf"
                 && w.message.contains(key)
@@ -189,7 +203,7 @@ fn digest_uses_effective_initial_values_and_aliases() {
         &format!("{base}curHealth = 35\ncurShield = 19\n"),
         None,
     );
-    assert_ne!(partial.hash(), other_hull.hash());
+    assert_eq!(partial.hash(), other_hull.hash(), "`curHealth` is read in no profile");
     assert_ne!(partial.hash(), other_shields.hash());
 
     let (plural, warnings) = load(

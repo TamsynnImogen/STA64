@@ -757,7 +757,9 @@ pub(crate) fn parse(
             } else {
                 ord.fixed("specialEnergyCost")
             };
-            let reach = ord.fixed("targetRange");
+            // Of these beams only the tech assimilation class reads `targetRange`; the others never
+            // read it (read from the executable, static), so they keep no reach of their own.
+            let reach = if matches!(beam, Beam::TechAssimilation { .. }) { ord.fixed("targetRange") } else { Fixed::ZERO };
             let duration = match beam {
                 Beam::Colony { .. } => ord.ticks("transferTime").max(1),
                 Beam::PlasmaCannon { .. } => sta_core::seconds_to_ticks(5.0),

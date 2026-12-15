@@ -43,10 +43,13 @@ Part of [ODF files](../). The key table is on that page.
 - **Tractor beam** (Armada II family). `targetRange` is read only by the
   holding, tech assimilation and tractor beam classes, and only the tractor
   beam uses it: it tows the target towards the owner at the excess distance per
-  second and breaks at a multiple of the weapon range. STA64 does not follow
-  this exactly yet, and still applies the key to other beam classes (interim).
-- **Borg bore.** `duration` has no effect in any game; STA64 uses it only as a
-  flight time when the life span is absent (interim).
+  second and breaks at a multiple of the weapon range. STA64 reads the key only
+  for the tech assimilation and tractor beams; the other beam classes keep no
+  reach of their own. The tow and the break do not follow the original exactly
+  yet (interim).
+- **Borg bore.** `duration` has no effect in any game, and STA64 ignores it too.
+- **Micro-organism** (`micro` ordnance, Armada II family). `affectedSystem = 0`
+  damages the hull; any other value drains special energy.
 - **Nebula creator** (`nebcreator` ordnance, Armada II family). The cloud grows
   to `maxSize` over `growTime` seconds, holds for `stableTime` and shrinks over
   `shrinkTime`. The casting ship's engines are off while the cloud grows.

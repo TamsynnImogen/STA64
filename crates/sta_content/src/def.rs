@@ -919,7 +919,8 @@ pub struct UnitDef {
     pub shield_facings: Option<[Fixed; 4]>,
     /// Draw this capacity as physical armour, without energy effects.
     pub shields_as_armour: bool,
-    /// Authored starting hull; `None` starts at the hull maximum.
+    /// Starting hull below the maximum, set by code only (no profile reads `curHealth`, a save-file
+    /// label, from an ODF); `None` starts at the hull maximum.
     pub initial_hull: Option<Fixed>,
     /// Authored starting shield strength per pool; `None` starts at maximum.
     pub initial_shields: Option<Fixed>,

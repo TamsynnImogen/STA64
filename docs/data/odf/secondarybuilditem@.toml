@@ -7,6 +7,6 @@ purpose = "Object that replaces buildItem# after it is built, used for second-ti
 
 [support]
 status = "partial"
-note = "Armada II family: further pod slots; the build button swaps after the primary pod. The Fleet Operations hook raises the slot count (read from the executable and hooks, static). Armada I has no such string, but STA64 still reads it in every profile."
+note = "Armada II family: further pod slots; the build button swaps after the primary pod. The Fleet Operations hook raises the slot count (read from the executable and hooks, static). Armada I has no such string; its profile ignores the key."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
