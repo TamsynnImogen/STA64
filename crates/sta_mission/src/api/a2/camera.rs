@@ -9,7 +9,7 @@
 //! `CineractiveCameraOffset(x, y, z, true)` (read from `mmm_loader.dll`, static).
 //! `active = true` makes the cineractive skippable again (same source).
 
-use mlua::{Lua, MetaMethod, UserData, UserDataFields, UserDataMethods, Value, Variadic};
+use mlua::{FromLua, Lua, MetaMethod, UserData, UserDataFields, UserDataMethods, Value, Variadic};
 use sta_core::{Fixed, Vec3};
 use sta_sim::command::Edit;
 use sta_sim::present::{Arg, Presentation};
@@ -165,9 +165,12 @@ impl Cineractive {
         // off request is sent only when one was running (LUA-27).
         if self.active {
             self.mode(false);
-            if sound_dampening(&self.ctx).is_some() {
-                self.mute(Fixed::ONE);
-            }
+        }
+        // The Roots engine's end sets full volume again whether or not a cineractive ran: only
+        // the cineractive's deletion is skipped when none exists, the rest of the end (with the
+        // added `MuteSounds(1)`) always runs (read from the executable, static).
+        if sound_dampening(&self.ctx).is_some() {
+            self.mute(Fixed::ONE);
         }
     }
 
@@ -275,22 +278,25 @@ pub(crate) fn finish(singleton: &mlua::AnyUserData, forced: bool) -> mlua::Resul
     Ok(())
 }
 
+/// `Cineractive.active = on`: a start calls each mission object's `cineractiveBegin`, an end
+/// its `cineractiveFinish` (see [`finish`]).
+fn set_active(this: &mlua::AnyUserData, on: bool) -> mlua::Result<()> {
+    if !on {
+        return finish(this, false);
+    }
+    let ctx = {
+        let mut c = this.borrow_mut::<Cineractive>()?;
+        c.start();
+        c.ctx.clone()
+    };
+    call_mission_objects(&ctx, "cineractiveBegin", None);
+    Ok(())
+}
+
 impl UserData for Cineractive {
     fn add_fields<F: UserDataFields<Self>>(f: &mut F) {
         f.add_field_method_get("active", |_, c| Ok(c.active));
         f.add_field_method_get("skippable", |_, c| Ok(c.skippable));
-        f.add_field_function_set("active", |_, this: mlua::AnyUserData, on: bool| {
-            if !on {
-                return finish(&this, false);
-            }
-            let ctx = {
-                let mut c = this.borrow_mut::<Cineractive>()?;
-                c.start();
-                c.ctx.clone()
-            };
-            call_mission_objects(&ctx, "cineractiveBegin", None);
-            Ok(())
-        });
         f.add_field_method_set("skippable", |_, c, on: bool| {
             c.skippable = on;
             // While none runs this would be an off request (see `active`).
@@ -302,6 +308,15 @@ impl UserData for Cineractive {
     }
 
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
+        // `active` is set through `__newindex`, not a field setter: mlua's field setters are not
+        // reentrant, and `cineractiveBegin` / `cineractiveFinish` run inside the assignment and
+        // may set `Cineractive.active` again.
+        m.add_meta_function(MetaMethod::NewIndex, |lua, (this, key, value): (mlua::AnyUserData, String, Value)| {
+            if key != "active" {
+                return Err(mlua::Error::runtime(format!("attempt to set an unknown field '{key}'")));
+            }
+            set_active(&this, bool::from_lua(value, lua)?)
+        });
         m.add_meta_method(MetaMethod::Index, |lua, c, name: String| {
             c.ctx.borrow_mut().unsupported(&format!("Cineractive.{name}"));
             crate::api::stub(lua)
@@ -713,7 +728,8 @@ mod tests {
         let on = Presentation::Cineractive { on: true, skippable: true };
         assert_eq!(presentations(&mut roots), vec![
             mute(0.25), on.clone(), mute(0.25), on,
-            Presentation::Cineractive { on: false, skippable: true }, mute(1.0),
+            // The repeated end sends full volume again: the engine's end always does.
+            Presentation::Cineractive { on: false, skippable: true }, mute(1.0), mute(1.0),
         ]);
         // Another engine has no such rule, whatever its header says; Roots content without the
         // key does nothing.
