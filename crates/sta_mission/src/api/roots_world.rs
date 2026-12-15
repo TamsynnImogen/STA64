@@ -17,9 +17,9 @@
 //!   every game object has them and anything but a node dereferences a null interface (the
 //!   original crashes): STA64 answers nil and counts the call, as for `resources`;
 //! - planets: `oldRace` and `hasShields` (read only);
-//! - orbital stations: `orbitalOmega` (the bearing round the planet in radians; a write moves the
-//!   station there on its orbit) and `numberOfHoldingBeams` (the holding beams on it; a write sets
-//!   the count raw, and later beams add to and leave it);
+//! - orbital stations: `orbitalOmega` (the bearing round the planet in radians, -pi to pi; a
+//!   write moves the station there on its orbit) and `numberOfHoldingBeams` (the holding beams on
+//!   it; a write sets the count raw, and later beams add to and leave it);
 //! - ion storms: `state` (`IonStorm.State`: Closed 0, Closing 1, Open 2, Opening 3) and
 //!   `timeLeft` (the seconds left of its hold; a write sets them while it grows or holds); utritium
 //!   balls: `timeLeft` (its life left; a write at or below zero ends it at the next update);
@@ -30,14 +30,13 @@
 //! `Mine.State` (Deploy 0, Detect 1, Chase 2) is bound; a mine is a shot in STA64, so no handle
 //! names one and `Mine.state` has no object to answer on.
 //!
-//! A write reads back at once (as the sim will keep it), before the sim's view shows it.
-
-use std::collections::BTreeMap;
+//! Every write is a sim edit, saved with the match; it reads back at once (as the sim will keep
+//! it), before the sim's view shows it.
 
 use mlua::{AnyUserData, Lua, UserDataFields, Value};
 use sta_core::{EntityId, Fixed};
-use sta_sim::command::{Edit, FreighterHold};
-use sta_sim::mission_objects::FreighterRow;
+use sta_sim::command::{Edit, FreighterHold, ScriptObjectWrite};
+use sta_sim::mission_objects::{FreighterRow, GATE_NAME_BYTES};
 use sta_sim::world::EntityKind;
 
 use super::entity::Entity;
@@ -45,19 +44,6 @@ use super::entity_ref::EntityRef;
 use super::roots_fields::{fixed, name};
 use super::roots_production::{entity_or_nil, getter};
 use super::{spawn, Ctx};
-
-/// What scripts wrote that has no sim state: gate names, holding beam counts and nebula
-/// building switches, by unit.
-#[derive(Default)]
-pub(crate) struct Store {
-    gate_names: BTreeMap<EntityId, String>,
-    /// The written count less the live beams at the write.
-    beam_offsets: BTreeMap<EntityId, i64>,
-    nebula_build: BTreeMap<EntityId, bool>,
-}
-
-/// The longest gate name the engine's buffer keeps, bytes.
-const NAME_BYTES: usize = 127;
 
 fn num(x: Fixed) -> f64 {
     f64::from(x.to_f32())
@@ -231,18 +217,21 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
             c.unsupported("PlanetMiningBase.orbitalOmega = x on a station that is not on a planet's orbit");
             return Ok(());
         }
-        hold(c, id, "PlanetMiningBase.orbitalOmega", a);
+        // Read back as the sim keeps it: the same bearing, -pi to pi.
+        let tau = std::f64::consts::TAU;
+        let turned = a.rem_euclid(tau);
+        hold(c, id, "PlanetMiningBase.orbitalOmega", if turned > std::f64::consts::PI { turned - tau } else { turned });
         c.edit(Edit::OrbitBearing(id, fixed(a)));
         Ok(())
     });
     getter(f, "numberOfHoldingBeams", |c, id, _| is_orbital(c, id), |_, _, c, id, _| {
-        let live = i64::from(c.view.mission_objects.holding_beams(id));
-        Ok(Value::Integer(live + c.roots_world.beam_offsets.get(&id).copied().unwrap_or(0)))
+        let view = c.view.mission_objects.holding_beams(id);
+        Ok(Value::Integer(held(c, id, "PlanetMiningBase.numberOfHoldingBeams").map_or(view, |v| v as i64)))
     });
     setter(f, "numberOfHoldingBeams", is_orbital, |c, id, v| {
         let n = number("PlanetMiningBase.numberOfHoldingBeams", v)?.trunc().clamp(-1e9, 1e9) as i64;
-        let live = i64::from(c.view.mission_objects.holding_beams(id));
-        c.roots_world.beam_offsets.insert(id, n - live);
+        hold(c, id, "PlanetMiningBase.numberOfHoldingBeams", n as f64);
+        c.edit(Edit::ScriptObject(id, ScriptObjectWrite::HoldingBeams(n)));
         Ok(())
     });
 
@@ -266,7 +255,8 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
             None => c.unsupported("timeLeft = x on a storm or ball no special weapon made (STA64 keeps no life for it)"),
             Some(r) if r.state == 1 => c.unsupported("IonStorm.timeLeft = x on a shrinking storm (the engine no longer reads it)"),
             Some(_) => {
-                hold(c, id, "IonStorm.timeLeft", t.clamp(-1e9, 1e9));
+                // Read back as the sim keeps it: none left below zero.
+                hold(c, id, "IonStorm.timeLeft", t.clamp(0.0, 1e9));
                 c.edit(Edit::FieldTimeLeft(id, fixed(t)));
             }
         }
@@ -276,10 +266,13 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
     let nebulae = |_: &Ctx, _: EntityId, l: &str| l == "nebula_obj";
     getter(f, "allowConstruction", nebulae, |_, _, c, id, _| {
         let data = c.alive(id).and_then(|u| c.def(u)).and_then(|d| d.nebula_pathing).is_some_and(|p| p.build_inside);
-        Ok(Value::Boolean(c.roots_world.nebula_build.get(&id).copied().unwrap_or(data)))
+        let written = held(c, id, "Nebula.allowConstruction").map(|v| v != 0.0).or_else(|| c.view.mission_objects.nebula_build(id));
+        Ok(Value::Boolean(written.unwrap_or(data)))
     });
     setter(f, "allowConstruction", |c, id| label_of(c, id).as_deref() == Some("nebula_obj"), |c, id, v| {
-        c.roots_world.nebula_build.insert(id, !matches!(v, Value::Nil | Value::Boolean(false)));
+        let on = !matches!(v, Value::Nil | Value::Boolean(false));
+        hold(c, id, "Nebula.allowConstruction", f64::from(u8::from(on)));
+        c.edit(Edit::ScriptObject(id, ScriptObjectWrite::AllowConstruction(on)));
         Ok(())
     });
 }
@@ -292,7 +285,10 @@ pub(crate) fn freighter_station(c: &Ctx, id: EntityId) -> Option<Option<EntityId
 /// A wormhole's `name` (its display name, "" before a script writes one); `None` for anything else.
 pub(crate) fn gate_name(c: &Ctx, e: &Entity) -> Option<String> {
     let id = e.key.id().filter(|&id| label_of(c, id).as_deref() == Some("wormhole_obj"))?;
-    Some(c.roots_world.gate_names.get(&id).cloned().unwrap_or_default())
+    if let Some(spawn::Overlay::Text(t)) = spawn::overlay_get(c, &EntityRef::Existing(id), "Wormhole.name") {
+        return Some(t);
+    }
+    Some(c.view.mission_objects.gate_name(id).unwrap_or_default().to_owned())
 }
 
 /// `name = s` on a wormhole: its display name (the engine's buffer keeps 127 bytes). False for
@@ -301,12 +297,9 @@ pub(crate) fn set_gate_name(c: &mut Ctx, e: &Entity, v: &Value) -> bool {
     let Some(id) = e.key.id().filter(|&id| label_of(c, id).as_deref() == Some("wormhole_obj")) else { return false };
     match v {
         Value::String(s) => {
-            let mut text = s.to_string_lossy().to_string();
-            if text.len() > NAME_BYTES {
-                let cut = (0..=NAME_BYTES).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
-                text.truncate(cut);
-            }
-            c.roots_world.gate_names.insert(id, text);
+            let text = sta_sim::mission_objects::cut_to(s.to_string_lossy().to_string(), GATE_NAME_BYTES);
+            spawn::overlay_set(c, &EntityRef::Existing(id), "Wormhole.name", spawn::Overlay::Text(text.clone()));
+            c.edit(Edit::ScriptObject(id, ScriptObjectWrite::GateName(text)));
         }
         _ => c.unsupported("Wormhole.name = non-string"),
     }

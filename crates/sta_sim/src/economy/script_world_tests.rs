@@ -124,3 +124,89 @@ fn a_script_fills_an_idle_freighters_hold_and_it_delivers_it() {
     }
     panic!("the written load was never unloaded");
 }
+
+/// A planet with dilithium and latinum, and a freighter that carries dilithium only.
+fn two_resource_world() -> sta_content::ContentDb {
+    let base = sta_content::fake::db();
+    let mut builder = sta_content::ContentDb::builder().profile(sta_content::Profile::Native).features(base.features().clone());
+    for unit in base.units() {
+        builder = builder.unit(unit.clone());
+    }
+    for weapon in base.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    let mut planet = UnitDef::new("fx_world", "planet");
+    planet.resource = Some(0);
+    let amounts = [Some(Fixed::from_int(200)), Some(Fixed::from_int(200)), None, None];
+    planet.node_income = Some(NodeIncome { amounts, ..NodeIncome::default() });
+    let mut hauler = base.units().find(|u| u.odf == "fx_miner").unwrap().clone();
+    hauler.odf = "fx_dhauler".into();
+    hauler.holds = Some([Fixed::from_int(50), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+    builder.unit(planet).unit(hauler).build().unwrap()
+}
+
+#[test]
+fn a_written_resource_the_freighter_cannot_carry_sends_its_load_home_and_takes_nothing_back() {
+    let mut sim = game_with_content(two_resource_world());
+    let node = spawn(&mut sim, "fx_world", NEUTRAL, v(0, 0));
+    spawn(&mut sim, "fx_station", PlayerId(0), v(3000, 0));
+    let m = spawn(&mut sim, "fx_dhauler", PlayerId(0), v(0, 0));
+    assert!(mine(&mut sim, 0, m, node));
+    let row = |sim: &Sim| sim.view().mission_objects.freighter(m).copied().unwrap();
+    for _ in 0..600 {
+        sim.step(&[]);
+        if row(&sim).amount > Fixed::ZERO {
+            break;
+        }
+    }
+    let loaded = row(&sim);
+    assert!(loaded.amount > Fixed::ZERO && !loaded.dropping_off, "mining: {loaded:?}");
+    assert!(edit(&mut sim, PlayerId::SCRIPT, Edit::FreighterHold(m, FreighterHold::Resource(1))));
+    let latinum = |sim: &Sim| sim.economy.left_of(sim.content().unwrap(), node, sim.unit(node).unwrap().def, 1);
+    let before = latinum(&sim);
+    for _ in 0..5 {
+        sim.step(&[]);
+        assert!(row(&sim).amount >= loaded.amount, "the load never flows back: {:?}", row(&sim));
+    }
+    assert_eq!(latinum(&sim), before, "the node gains nothing");
+    assert!(row(&sim).dropping_off, "a load with no hold for it is a full hold: it goes to unload");
+}
+
+#[test]
+fn a_written_resource_on_an_idle_empty_freighter_stays() {
+    let mut sim = game_with_content(world());
+    let m = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
+    assert!(edit(&mut sim, PlayerId::SCRIPT, Edit::FreighterHold(m, FreighterHold::Resource(2))));
+    for _ in 0..5 {
+        sim.step(&[]);
+    }
+    let sim = reload(&sim);
+    let row = sim.view().mission_objects.freighter(m).copied().unwrap();
+    assert_eq!((row.resource, row.amount), (2, Fixed::ZERO), "kept, and saved");
+}
+
+#[test]
+fn a_snapshot_with_a_node_flag_on_anything_but_a_node_is_refused() {
+    let mut sim = game_with_content(world());
+    let node = spawn(&mut sim, "fx_world", NEUTRAL, v(0, 0));
+    let m = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
+    assert!(edit(&mut sim, PlayerId::SCRIPT, Edit::NodeInfinite(node, true)));
+    reload(&sim);
+    sim.economy.infinite.insert(m, true);
+    assert!(matches!(Sim::from_snapshot(&sim.snapshot(), sim.content.clone()), Err(crate::snapshot::SnapshotError::Corrupt(_))));
+    sim.economy.infinite.remove(&m);
+    sim.economy.infinite.insert(EntityId(9999), true);
+    assert!(Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).is_err(), "nor of a unit that is gone");
+}
+
+#[test]
+fn a_removed_node_takes_its_flag_with_it() {
+    let mut sim = game_with_content(world());
+    let node = spawn(&mut sim, "fx_world", NEUTRAL, v(0, 0));
+    assert!(edit(&mut sim, PlayerId::SCRIPT, Edit::NodeInfinite(node, true)));
+    let before = sim.digest();
+    assert!(edit(&mut sim, PlayerId::BENCH, Edit::Remove(node)));
+    assert!(sim.economy.infinite.is_empty());
+    assert_ne!(sim.digest(), before);
+    reload(&sim);
+}

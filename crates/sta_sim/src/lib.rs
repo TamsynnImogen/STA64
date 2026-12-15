@@ -317,6 +317,9 @@ pub struct Sim {
     belts: belts::Belts,
     /// Armada II family mine arrays (`mine_array`); saved, and in the digest once any exists.
     mine_arrays: mine_array::MineArrays,
+    /// Engine fields missions wrote that no rule reads yet (`mission_objects`); saved, and in the
+    /// digest once any is written.
+    script_objects: mission_objects::ScriptObjects,
 }
 
 impl Sim {
@@ -404,6 +407,7 @@ impl Sim {
             wormhole_transit: Default::default(),
             belts: Default::default(),
             mine_arrays: Default::default(),
+            script_objects: Default::default(),
         }
     }
 
@@ -1372,6 +1376,8 @@ impl Sim {
         self.belts.hash_into(&mut h, &self.regions);
         // #2004: Armada II family mine arrays (nothing is hashed without one).
         self.mine_arrays.hash_into(&mut h);
+        // #2028: engine fields missions wrote (nothing is hashed before one is).
+        self.script_objects.hash_into(&mut h);
         h.0
     }
 }

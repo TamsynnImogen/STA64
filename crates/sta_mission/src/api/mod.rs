@@ -428,7 +428,6 @@ pub(crate) struct Ctx {
     pub(crate) motion: roots_objects::Store,
     /// The unit each producer last finished ([`roots_production`]).
     pub(crate) production: roots_production::Store,
-    pub(crate) roots_world: roots_world::Store,
     /// Which unit replaced which, for `GetReplacementChild` (Fleet Operations hook profiles).
     pub(crate) replacements: a2::Replacements,
 }
@@ -541,7 +540,6 @@ impl Ctx {
             roots: roots_fields::Store::default(),
             motion: roots_objects::Store::default(),
             production: roots_production::Store::default(),
-            roots_world: roots_world::Store::default(),
             replacements: a2::Replacements::default(),
         }
     }

@@ -720,13 +720,13 @@ fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
     run(&mut live, &[cloak(1, c, true)], 40);
     let mut bytes = live.snapshot();
     bytes.truncate(bytes.len() - crate::fingerprint::LEN);
-    // The development format's special energy maximums and resource node flags are last (two
-    // empty lists), the format-127 mine arrays before them (an empty list), the format-126
+    // The development format's special energy maximums, resource node flags and script-written
+    // objects are last (five empty lists), the format-127 mine arrays before them (an empty list), the format-126
     // attitudes before those (an empty list), the format-125 aim nodes before those (an empty
     // list), the format-123 hit locations before those (two empty lists), the format-122 section
     // before those: no pending request and no timer, two empty lists.
-    assert_eq!(bytes[bytes.len() - 9..], [0; 9]);
-    bytes.truncate(bytes.len() - 9);
+    assert_eq!(bytes[bytes.len() - 12..], [0; 12]);
+    bytes.truncate(bytes.len() - 12);
     bytes[4..6].copy_from_slice(&121u16.to_le_bytes());
     let (restored, recorded) =
         Sim::from_snapshot_with_digest(&bytes, live.content().cloned()).unwrap();

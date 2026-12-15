@@ -633,6 +633,22 @@ pub enum Edit {
     /// orbit ([`crate::production`], `orbit`). Rejected for anything but a live orbital station
     /// on a planet's orbit. SCRIPT/BENCH only. Appended tag 74.
     OrbitBearing(EntityId, Fixed),
+    /// A mission's write of an engine field no STA64 rule reads yet (the Roots loader's
+    /// `Wormhole.name`, `PlanetMiningBase.numberOfHoldingBeams` and `Nebula.allowConstruction`),
+    /// kept, saved and read back ([`crate::mission_objects`]). Rejected for a unit of another
+    /// class and for anything gone or dying. SCRIPT/BENCH only. Appended tag 75.
+    ScriptObject(EntityId, ScriptObjectWrite),
+}
+
+/// What an [`Edit::ScriptObject`] writes (appended variants only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScriptObjectWrite {
+    /// A wormhole's display name; the sim keeps what the engine's buffer keeps.
+    GateName(String),
+    /// An orbital station's holding beam count; later beams add to and leave it.
+    HoldingBeams(i64),
+    /// A nebula's building switch.
+    AllowConstruction(bool),
 }
 
 /// Which counter an [`Edit::ColonyShip`] writes (appended variants only).
@@ -1073,13 +1089,15 @@ mod tests {
     }
 
     #[test]
-    fn roots_world_edits_append_tags_71_to_74() {
+    fn roots_world_edits_append_tags_71_to_75() {
         let edits = [
             (Edit::FreighterHold(EntityId(3), FreighterHold::Amount(Fixed::ONE)), 71),
             (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(2)), 71),
             (Edit::NodeInfinite(EntityId(3), false), 72),
             (Edit::FieldTimeLeft(EntityId(3), Fixed::ONE), 73),
             (Edit::OrbitBearing(EntityId(3), -Fixed::ONE), 74),
+            (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::GateName("Far".into())), 75),
+            (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::HoldingBeams(-2)), 75),
         ];
         for (edit, tag) in edits {
             let bytes = postcard::to_allocvec(&edit).unwrap();
@@ -1106,7 +1124,7 @@ mod tests {
         tags.dedup();
         assert_eq!(tags.len(), n, "an edit tag is documented twice");
         // The newest ones encode as documented.
-        for (edit, tag) in [(Edit::ImmediateCloak(EntityId(3)), 63u8), (Edit::BuildQueue(EntityId(3), BuildQueueEdit::Pop), 64), (Edit::BuildFreighter { request: 1, station: EntityId(3) }, 65), (Edit::RepairTarget(EntityId(3), EntityId(4)), 66), (Edit::ScriptFleet { units: vec![EntityId(3)] }, 67), (Edit::MaxSpecialEnergy(EntityId(3), Fixed::ONE), 68), (Edit::NodeAmount(EntityId(3), 0, Fixed::ONE), 69), (Edit::ColonyShip(EntityId(3), ColonyCounter::Colonists, Fixed::ONE), 70), (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(1)), 71), (Edit::NodeInfinite(EntityId(3), true), 72), (Edit::FieldTimeLeft(EntityId(3), Fixed::ONE), 73), (Edit::OrbitBearing(EntityId(3), Fixed::ONE), 74)] {
+        for (edit, tag) in [(Edit::ImmediateCloak(EntityId(3)), 63u8), (Edit::BuildQueue(EntityId(3), BuildQueueEdit::Pop), 64), (Edit::BuildFreighter { request: 1, station: EntityId(3) }, 65), (Edit::RepairTarget(EntityId(3), EntityId(4)), 66), (Edit::ScriptFleet { units: vec![EntityId(3)] }, 67), (Edit::MaxSpecialEnergy(EntityId(3), Fixed::ONE), 68), (Edit::NodeAmount(EntityId(3), 0, Fixed::ONE), 69), (Edit::ColonyShip(EntityId(3), ColonyCounter::Colonists, Fixed::ONE), 70), (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(1)), 71), (Edit::NodeInfinite(EntityId(3), true), 72), (Edit::FieldTimeLeft(EntityId(3), Fixed::ONE), 73), (Edit::OrbitBearing(EntityId(3), Fixed::ONE), 74), (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::AllowConstruction(true)), 75)] {
             assert_eq!(postcard::to_allocvec(&edit).unwrap()[0], tag, "{edit:?}");
         }
     }

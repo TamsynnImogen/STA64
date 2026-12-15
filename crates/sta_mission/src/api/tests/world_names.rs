@@ -6,7 +6,7 @@
 
 use sta_content::stock_special::Hazard;
 use sta_content::{ContentDb, MapDef, NebulaPathing, Profile, UnitDef};
-use sta_sim::command::FreighterHold;
+use sta_sim::command::{FreighterHold, ScriptObjectWrite};
 use sta_sim::mission_objects::{FieldKind, FieldRow, FreighterRow, NodeRow, OrbitalRow};
 
 use super::*;
@@ -27,6 +27,11 @@ fn unit(name: &str, class: &str) -> UnitDef {
 }
 
 fn scene(owner_of_globe: PlayerId) -> Scene {
+    scene_with(owner_of_globe, false)
+}
+
+/// `written`: the view carries a gate name and a nebula switch the sim kept from earlier writes.
+fn scene_with(owner_of_globe: PlayerId, written: bool) -> Scene {
     let mut rock = unit("w_rock", "moon");
     rock.resource = Some(0);
     let mut globe = unit("w_globe", "planet");
@@ -55,7 +60,7 @@ fn scene(owner_of_globe: PlayerId) -> Scene {
         };
         sim.spawn_def(key, owner, Vec3::from_f32([key.0 as f32 * 500.0, 0.0, 0.0]), (Fixed::ONE, Fixed::ZERO)).unwrap()
     });
-    let [hauler, rock, globe, ring, storm, ball, ..] = ids;
+    let [hauler, rock, globe, ring, storm, ball, cloud, gate] = ids;
     let mut view = (*sim.view()).clone();
     // A planet spawns neutral; a colony's owner is the planet unit's.
     view.units.iter_mut().find(|u| u.id == globe).unwrap().owner = owner_of_globe;
@@ -77,6 +82,10 @@ fn scene(owner_of_globe: PlayerId) -> Scene {
     ];
     o.orbitals = vec![OrbitalRow { id: ring, planet: globe, bearing: Fixed::from_f64(0.5) }];
     o.holding_beams = vec![(ring, 2)];
+    if written {
+        o.gate_names = vec![(gate, "Old Gate".into())];
+        o.nebula_build = vec![(cloud, false)];
+    }
     let cfg = MissionConfig { content: Some(db), view: Some(view), ..MissionConfig::default() };
     let rt = MissionRuntime::from_source_with(
         "missions/T.lua",
@@ -170,7 +179,12 @@ fn an_orbital_station_reads_and_writes_its_bearing_and_holding_beams() {
     assert_eq!(read, (f64::from(Fixed::from_f64(0.5).to_f32()), 2));
     let back: (f64, i64) = s.rt.eval("local o = U('w_ring'); o.orbitalOmega = 2; o.numberOfHoldingBeams = 5; return o.orbitalOmega, o.numberOfHoldingBeams").unwrap();
     assert_eq!(back, (2.0, 5));
-    assert_eq!(edits(&mut s.rt), [CommandKind::Edit(Edit::OrbitBearing(ring, Fixed::from_int(2)))]);
+    assert_eq!(edits(&mut s.rt), [
+        CommandKind::Edit(Edit::OrbitBearing(ring, Fixed::from_int(2))),
+        CommandKind::Edit(Edit::ScriptObject(ring, ScriptObjectWrite::HoldingBeams(5))),
+    ]);
+    let turned: f64 = s.rt.eval("local o = U('w_ring'); o.orbitalOmega = 7; return o.orbitalOmega").unwrap();
+    assert!((turned - (7.0 - std::f64::consts::TAU)).abs() < 1e-9, "read back as the sim keeps it, -pi to pi: {turned}");
     s.rt.eval::<()>("local _ = U('w_hauler').orbitalOmega").unwrap();
     assert!(counted(&s.rt, "orbitalOmega"), "a freighter has no such name");
 }
@@ -187,30 +201,47 @@ fn storms_and_balls_read_their_phase_and_time_left_and_take_a_write() {
         "local i, m = IonStorm.State, Mine.State; return i.Closed, i.Closing, i.Open, i.Opening, m.Deploy, m.Detect, m.Chase",
     ).unwrap();
     assert_eq!(states, (0, 1, 2, 3, 0, 1, 2));
-    let back: f64 = s.rt.eval("local t = U('w_storm'); t.timeLeft = 9; U('w_ball').timeLeft = 0; return t.timeLeft").unwrap();
-    assert_eq!(back, 9.0);
+    let back: (f64, f64) = s.rt.eval("local t = U('w_storm'); t.timeLeft = 9; local b = U('w_ball'); b.timeLeft = -3; return t.timeLeft, b.timeLeft").unwrap();
+    assert_eq!(back, (9.0, 0.0), "none left below zero, as the sim keeps it");
     assert_eq!(edits(&mut s.rt), [
         CommandKind::Edit(Edit::FieldTimeLeft(storm, Fixed::from_int(9))),
-        CommandKind::Edit(Edit::FieldTimeLeft(ball, Fixed::ZERO)),
+        CommandKind::Edit(Edit::FieldTimeLeft(ball, Fixed::from_int(-3))),
     ]);
     assert!(s.rt.unsupported().is_empty(), "{:?}", s.rt.unsupported());
 }
 
 #[test]
 fn a_nebula_allows_construction_from_its_class_until_a_script_writes_it() {
+    let mut s = scene_with(PlayerId(0), true);
+    let cloud = s.ids[6];
+    // The view row is a write the sim kept; written again, the value reads back at once.
+    let read: (bool, bool) = s.rt.eval("local n = U('w_cloud'); local a = n.allowConstruction; n.allowConstruction = true; return a, n.allowConstruction").unwrap();
+    assert_eq!(read, (false, true));
+    assert_eq!(edits(&mut s.rt), [CommandKind::Edit(Edit::ScriptObject(cloud, ScriptObjectWrite::AllowConstruction(true)))]);
+}
+
+#[test]
+fn a_nebula_no_script_wrote_reads_its_class() {
     let s = scene(PlayerId(0));
-    let read: (bool, bool) = s.rt.eval("local n = U('w_cloud'); local a = n.allowConstruction; n.allowConstruction = false; return a, n.allowConstruction").unwrap();
-    assert_eq!(read, (true, false));
+    let read: bool = s.rt.eval("return U('w_cloud').allowConstruction").unwrap();
+    assert!(read, "the class's canWeBuildInHere");
 }
 
 #[test]
 fn a_wormhole_name_is_its_display_name() {
-    let mut s = scene(PlayerId(0));
+    let s = scene(PlayerId(0));
+    let gate = s.ids[7];
+    let fresh: String = s.rt.eval("return U('w_gate').name").unwrap();
+    assert_eq!(fresh, "", "no name before a script writes one");
+    let mut s = scene_with(PlayerId(0), true);
     let read: (String, String) = s.rt.eval(
         "local g = U('w_gate'); local before = g.name; g.name = 'Far Gate'; return before, g.name",
     ).unwrap();
-    assert_eq!(read, (String::new(), "Far Gate".into()));
+    assert_eq!(read, ("Old Gate".into(), "Far Gate".into()));
     let long: i64 = s.rt.eval("local g = U('w_gate'); g.name = string.rep('x', 200); return #g.name").unwrap();
     assert_eq!(long, 127, "the engine keeps 127 characters");
-    assert!(edits(&mut s.rt).is_empty(), "a gate's name is no unit name edit");
+    assert_eq!(edits(&mut s.rt), [
+        CommandKind::Edit(Edit::ScriptObject(gate, ScriptObjectWrite::GateName("Far Gate".into()))),
+        CommandKind::Edit(Edit::ScriptObject(gate, ScriptObjectWrite::GateName("x".repeat(127)))),
+    ], "a gate's name is no unit name edit");
 }

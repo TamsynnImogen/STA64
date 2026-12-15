@@ -4,8 +4,9 @@
 //! records and node state the economy keeps:
 //!
 //! - a freighter's `amount` and `resource` are its miner record's cargo and slot. A write sets
-//!   them raw, as the loader's setters do; a freighter with no job gets an idle record holding
-//!   the write (an empty idle record goes at the next step, as any does);
+//!   them raw, as the loader's setters do (the amount kept within 0..1e9); a freighter with no
+//!   job gets an idle record with no node holding the write, which stays while it holds a load
+//!   or a resource other than the freighter's first;
 //! - `source` is the node of its job, `station` the station its berth ticket names, and
 //!   `droppingOff` is set while it heads for a station to unload until it joins the station's
 //!   line (the engine sets the flag while the freighter moves to the station and clears it when
@@ -30,7 +31,7 @@ use crate::Sim;
 const LIMIT: i32 = 1_000_000_000;
 
 /// The slot an empty freighter of `def` counts as: its first hold, else dilithium.
-fn default_slot(db: &ContentDb, def: ContentKey) -> u8 {
+pub(super) fn default_slot(db: &ContentDb, def: ContentKey) -> u8 {
     db.unit(def)
         .and_then(|d| d.holds)
         .and_then(|holds| holds.iter().position(|h| *h > Fixed::ZERO))
@@ -48,13 +49,20 @@ impl Economy {
         self.infinite.iter().map(|(&id, &on)| (id, on)).collect()
     }
 
-    /// Restore [`Economy::infinite_rows`]; `None` for rows out of order.
-    pub(crate) fn restore_infinite(&mut self, rows: Vec<(EntityId, bool)>) -> Option<()> {
-        if rows.windows(2).any(|w| w[0].0 >= w[1].0) {
+    /// Restore [`Economy::infinite_rows`]; `None` for rows out of order or of anything but a
+    /// resource node.
+    pub(crate) fn restore_infinite(&mut self, rows: Vec<(EntityId, bool)>, units: &Entities, db: Option<&ContentDb>) -> Option<()> {
+        let node = |id: EntityId| units.get(id).zip(db).is_some_and(|(u, db)| db.unit(u.def).is_some_and(EntityKind::mineable_def));
+        if rows.windows(2).any(|w| w[0].0 >= w[1].0) || !rows.iter().all(|r| node(r.0)) {
             return None;
         }
         self.infinite = rows.into_iter().collect::<BTreeMap<_, _>>();
         Some(())
+    }
+
+    /// The flag of a node that is removed goes with it.
+    pub(crate) fn forget_infinite(&mut self, id: EntityId) {
+        self.infinite.remove(&id);
     }
 
     /// Every mining freighter's hold and job, ascending id.
@@ -108,7 +116,13 @@ impl Economy {
         });
         match hold {
             FreighterHold::Amount(amount) => m.cargo = amount.max(Fixed::ZERO).min(Fixed::from_int(LIMIT)),
-            FreighterHold::Resource(slot) => m.res = slot,
+            FreighterHold::Resource(slot) => {
+                m.res = slot;
+                // An idle record keeps a written resource only without a node (see the step).
+                if m.phase == Phase::Idle {
+                    m.node = EntityId::NONE;
+                }
+            }
         }
         self.miners.insert(id, m);
     }
