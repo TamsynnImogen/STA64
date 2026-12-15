@@ -7,5 +7,5 @@ purpose = "Hit-chance adjustment applied when the owner is stationary"
 
 [support]
 status = "partial"
-note = "Hit roll term for the shooter's stopped share. STA64 implements the Armada II speed-share rule; the Armada I (binary stopped state) and Roots (rewritten roll) variants are not implemented, and the key is unused in those profiles."
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }
+note = "Hit roll term for the shooter's stopped share. STA64 implements the Armada II speed-share rule, which Roots keeps inside its rewritten roll (STA64's Roots profile has that roll); the Armada I variant (binary stopped state) is not implemented, and the key is unused there. Roots and Armada II family rule (executable, static): Shooter term of the hit roll: one minus the shooter's speed share, times the value, added when the shooter's object allows modifiers. Unchanged inside Roots' rewritten roll. Stock A2, FO 3.x, FO 4: same as Roots. Armada I (paused): added only when the shooter is in the stopped state (two-state reading, no share). STA64: none for the Armada II family: STA64 matches for Sta2Classic, Fo3, FleetOps4, Fo4 (grade yes). Sta1Classic: the two-state variant stays open (paused). Tracked: items: odf-verdicts-d5-weapons.md:13."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

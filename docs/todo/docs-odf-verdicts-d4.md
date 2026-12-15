@@ -3,7 +3,7 @@
 Verdicts are from the static re-audit of flight/physics and of stations, construction and research. Evidence grade: read from the executable or hook, static; "derived" where the Armada II routine is unchanged in that engine. Code was not changed.
 
 - [ ] `saucerFormation` (must-stop, dormant): no reader of the field found in the Armada II family executable (a few unnamed code sites unchecked); STA64 gates the fusing-weapon integrate rule on it. Remove the gate or keep it as an explicit STA64 data flag, after the unnamed-site check.
-- [ ] `impulseToHitModifier`, `toHitImpulseModifier` (Roots): the original rewrites the hit roll; STA64's Roots profile has no such roll (dormant, Roots data sets the keys to zero). Combat, #883.
+- [x] `impulseToHitModifier`, `toHitImpulseModifier` (Roots): the original rewrites the hit roll; STA64's Roots profile has no such roll (dormant, Roots data sets the keys to zero). Combat, #883. (done: the Roots hit roll is on main and applies both terms; the engine-system case of `toHitImpulseModifier` goes with the `hitChance` item in odf-m2-combat-economy.md. Read from the executable, static)
 - [x] `turnControlSquared`: the original parses the bool as true, false, else integer non-zero, so a fractional value reads as false; STA64 treats any non-zero number as true (size XS, dormant). (accepted: turnControlSquared fractional bool edge; dormant)
 - [ ] `impulseSpeed`, `tooCloseToTurn`, `pathLeadDistance`: when absent, the original inherits the parent class's value; STA64 uses its own defaults (mod-only, shipped data sets all of them).
 - [ ] `leftRightInertia` (Armada I): the play file's lateral skid lag is not modelled by the plain-move model (small).
