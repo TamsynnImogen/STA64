@@ -71,11 +71,22 @@ fn game_with_hub() -> (Game, sta_ai::MissionAiHub, Box<dyn Controller>) {
 }
 
 #[test]
+fn a_stock_ai_switch_after_is_ai_false_answers_as_the_hub_will_apply_it() {
+    let (g, hub, _ai) = game_with_hub();
+    let ai_flag = |g: &Game| g.rt.eval::<bool>("return EntityFinder():findOne('foe').aiControlled").unwrap();
+    g.rt.eval::<()>("Player(1).isAI = false; A2.SetIsAITeam(1, true)").unwrap();
+    assert!(ai_flag(&g), "the seat is human in the lobby now: the switch sets its flag, no flag-back");
+    hub.submit_requests(g.rt.take_ai_requests());
+    assert!(ai_flag(&g) && hub.is_ai(PlayerId(1)), "the same once applied");
+    g.rt.eval::<()>("A2.SetIsAITeam(1, false)").unwrap();
+    assert!(!ai_flag(&g), "an applied human lobby kind counts too");
+}
+
+#[test]
 fn is_ai_is_an_enabled_ai_seat_and_setting_it_switches_both_flags() {
     let (g, hub, _ai) = game_with_hub();
     let read = |g: &Game| g.rt.eval::<(bool, bool)>("return Player(0).isAI, Player(1).isAI").unwrap();
     assert_eq!(read(&g), (false, false), "an AI seat whose AI is not switched on yet is not AI");
-    g.rt.eval::<()>("A2.EnableTeam(1)").ok();
     hub.submit_requests([sta_ai::AiRequest::Enable(PlayerId(1))]);
     assert_eq!(read(&g), (false, true));
 

@@ -261,8 +261,11 @@ impl SlotKind {
     /// The kind of a seat run by `control`. A human seat on this or another peer is human; a
     /// computer seat takes its level from the AI it names. A seat nobody plays in the lobby
     /// ([`Control::Idle`]) is the one a mission's own AI runs: it reads as a normal computer
-    /// seat, the kind the loader itself writes for a computer seat (INTERIM: the kind the
-    /// original gives a scripted mission's computer teams is not read).
+    /// seat, the value the engine writes for a computer seat both in its default game setup and
+    /// in the AI takeover (read from the executable, static). INTERIM: what a scripted mission's
+    /// own computer teams end up with is not read. The loader's internal slot enum, which its
+    /// `isAI` setter writes, is one lower than these numbers for the computer levels; its public
+    /// `SlotType` constants match them.
     ///
     /// [`Control::Idle`]: sta_sim::setup::Control::Idle
     pub fn of(control: &sta_sim::setup::Control) -> SlotKind {

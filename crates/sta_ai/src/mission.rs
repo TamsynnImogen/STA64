@@ -313,6 +313,12 @@ impl MissionAiHub {
         lock(&self.shared).seats.get(&seat).and_then(|s| s.flags).is_some_and(|f| f.ai)
     }
 
+    /// Whether a script made the seat's lobby kind human ([`AiRequest::SeatAi`] with false), so
+    /// `SetAi` sets its AI flag as given.
+    pub fn is_lobby_human(&self, seat: PlayerId) -> bool {
+        lock(&self.shared).seats.get(&seat).is_some_and(|s| s.lobby_human)
+    }
+
     /// Whether the hub runs an AI for `seat` (a computer seat of the setup), whatever its flags.
     pub fn runs(&self, seat: PlayerId) -> bool {
         lock(&self.shared).seats.get(&seat).is_some_and(|s| s.flags.is_some())
@@ -342,7 +348,7 @@ impl MissionAiHub {
                 // up from 1 for the same player, so a rejection is never
                 // credited to the wrong sender.
                 ai.set_seq_base(AI_SEQ_BASE);
-                Box::new(ScriptedAi { seat, hub: self.clone(), params: cfg.params, ai, loaded: false })
+                Box::new(ScriptedAi { seat, hub: self.clone(), params: cfg.params, ai, loaded: false, replan: false })
             }
             None => Box::new(crate::IdleController),
         }
@@ -357,6 +363,9 @@ pub struct ScriptedAi {
     params: Params,
     ai: SkirmishController,
     loaded: bool,
+    /// A strategy reset taken from the hub while the seat was no AI team, kept for when it is one
+    /// again.
+    replan: bool,
 }
 
 impl ScriptedAi {
@@ -396,8 +405,10 @@ impl ScriptedAi {
 impl Controller for ScriptedAi {
     fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
         let (flags, replan) = self.take_requests();
+        let replan = std::mem::take(&mut self.replan) || replan;
         // A seat a script took off the AI (`SeatAi` false) is not an AI team: nothing runs for it.
         if !flags.ai {
+            self.replan = replan;
             return;
         }
         let enabled = flags.enabled;

@@ -115,9 +115,15 @@ pub(crate) fn ai_state(c: &Ctx, seat: PlayerId) -> Option<(bool, bool)> {
     let mut ai = hub.is_ai(seat);
     let mut enabled = hub.is_enabled(seat);
     let computer = hub.runs(seat);
+    let mut lobby_human = hub.is_lobby_human(seat);
     for request in &c.ai_requests[c.ai_requests_taken.min(c.ai_requests.len())..] {
         match request {
-            AiRequest::SeatAi(t, on) if *t == seat && computer => (ai, enabled) = (*on, *on),
+            AiRequest::SeatAi(t, on) if *t == seat && computer => {
+                (ai, enabled) = (*on, *on);
+                lobby_human = !on;
+            }
+            // Only a seat whose lobby kind a script made human keeps what `SetAi` gives it.
+            AiRequest::SetAi(t, on) if *t == seat && lobby_human => ai = *on,
             AiRequest::Enable(t) | AiRequest::Load(t, _) if *t == seat => enabled = true,
             AiRequest::Disable(t) if *t == seat => enabled = false,
             AiRequest::EnableAll => enabled = true,

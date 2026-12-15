@@ -250,8 +250,9 @@ pub struct Rules {
 /// value is read from data). Presentation only: not digested and not in [`TYPED_CFG_KEYS`].
 pub const CINE_SOUND_DAMPENING_KEY: &str = "CINE_SOUND_DAMPENING";
 
-/// The Roots engine's default game-speed setting and the speed factor per setting step. Session
-/// settings, not rules: not digested and not in [`TYPED_CFG_KEYS`]. See [`Rules::game_speed`].
+/// The Roots engine's default game-speed setting and the speed factor per setting step. Mission
+/// Lua reads the setting, so both are digested (when they differ from the compiled values); not
+/// in [`TYPED_CFG_KEYS`]. See [`Rules::game_speed`].
 pub const DEFAULT_GAMESPEED_KEY: &str = "cfgDEFAULT_GAMESPEED";
 pub const GAMESPEED_SCALING_KEY: &str = "GAMESPEED_SCALING";
 
@@ -1571,7 +1572,7 @@ impl Rules {
     /// The game-speed setting a session of `profile` starts at and the speed factor per setting.
     /// The Roots engine reads both from the header, with the compiled value where the header
     /// leaves a key out; the other engines have no reader and always use the compiled values (read
-    /// from the executable, static). Session settings, not simulation rules.
+    /// from the executable, static).
     pub fn game_speed(&self, profile: crate::Profile) -> GameSpeed {
         let compiled = GameSpeed::compiled();
         match profile {
@@ -2017,6 +2018,15 @@ impl Rules {
         if self.ferengi_visit_ticks() != DEFAULT_FERENGI_VISIT {
             out.push(DigestEntry::new(format!("RTS_CFG.h:{FERENGI_VISIT_KEY}"), self.ferengi_visit_ticks().to_string()));
         }
+        // Mission Lua reads the speed setting (`Game.gameSpeed`), so peers must agree on it.
+        let speed = self.game_speed(crate::Profile::Fo4);
+        let compiled = GameSpeed::compiled();
+        if speed.default_setting != compiled.default_setting {
+            out.push(DigestEntry::new(format!("RTS_CFG.h:{DEFAULT_GAMESPEED_KEY}"), speed.default_setting.to_string()));
+        }
+        if speed.scaling != compiled.scaling {
+            out.push(DigestEntry::new(format!("RTS_CFG.h:{GAMESPEED_SCALING_KEY}"), crate::digest::fixed_text(speed.scaling)));
+        }
         if self.upgrade_pod_maximum_tier() != 6 {
             out.push(DigestEntry::new("RTS_CFG.h:upgradePodMaximumTier", self.upgrade_pod_maximum_tier().to_string()));
         }
@@ -2287,7 +2297,7 @@ mod shot_cfg_tests {
     }
 
     #[test]
-    fn game_speed_keys_are_read_on_roots_only_and_stay_out_of_the_digest() {
+    fn game_speed_keys_are_read_on_roots_only_and_digested() {
         use crate::Profile;
         let (rules, warnings) = Rules::from_header("int cfgDEFAULT_GAMESPEED = 6;\nfloat GAMESPEED_SCALING = 0.5;\n");
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -2297,7 +2307,10 @@ mod shot_cfg_tests {
         }
         let half = Rules::from_header("int cfgDEFAULT_GAMESPEED = 6;\n").0;
         assert_eq!(half.game_speed(Profile::Fo4), GameSpeed { default_setting: 6, ..GameSpeed::compiled() }, "the compiled scaling where unset");
-        assert_eq!(rules.digest_entries(), Rules::default().digest_entries(), "session settings, not rules");
+        assert_ne!(rules.digest_entries(), Rules::default().digest_entries(), "mission Lua reads them: peers must agree");
+        assert_ne!(rules.digest_entries(), half.digest_entries(), "each key moves the digest");
+        let compiled = Rules::from_header("int cfgDEFAULT_GAMESPEED = 3;\n").0;
+        assert_eq!(compiled.digest_entries(), Rules::default().digest_entries(), "the compiled value adds no entry");
         assert!(!TYPED_CFG_KEYS.contains(&DEFAULT_GAMESPEED_KEY) && !TYPED_CFG_KEYS.contains(&GAMESPEED_SCALING_KEY));
         let (bad, warnings) = Rules::from_header("int cfgDEFAULT_GAMESPEED = 0;\nfloat GAMESPEED_SCALING = -1;\n");
         assert_eq!((bad.game_speed(Profile::Fo4), warnings.len()), (GameSpeed::compiled(), 2));

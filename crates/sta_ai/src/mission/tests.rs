@@ -147,6 +147,7 @@ fn a_loaded_file_overlays_and_a_list_replaces_only_when_present() {
         params: SkirmishConfig::from_setup(&s, P0).unwrap().params,
         ai: SkirmishController::new(SkirmishConfig::from_setup(&s, P0).unwrap()),
         loaded: false,
+        replan: false,
     };
     let view = world(&s).view();
     lock(&hub.shared).seats.entry(P0).or_default().flags = Some(Flags { ai: true, enabled: false });
@@ -357,6 +358,19 @@ fn replan_only_moves_the_next_plan_earlier() {
     let (once, _) = run_requests(&[(20, load("build.aip")), (20, AiRequest::Replan)], 21);
     let (again, _) = run_requests(&[(20, load("build.aip")), (20, AiRequest::Replan)], 29);
     assert_eq!(once.len(), again.len(), "no further off-period plan after the reset's own");
+}
+
+#[test]
+fn a_reset_while_the_seat_is_off_waits_for_it_to_be_on_again() {
+    // Off from the start with a plan loaded; the reset at 10 comes while it is off, and the seat is
+    // switched on at 20, which is no period tick: kept, the reset plans at 20, else at 29.
+    let off = [(0, load("build.aip")), (0, AiRequest::SeatAi(P0, false)), (20, AiRequest::SeatAi(P0, true))];
+    let (plain, _) = run_requests(&off, 400);
+    let mut with_reset = off.to_vec();
+    with_reset.push((10, AiRequest::Replan));
+    let (kept, _) = run_requests(&with_reset, 400);
+    assert_eq!(plain.first().map(|(t, _)| *t), Some(29));
+    assert_eq!(kept.first().map(|(t, _)| *t), Some(20));
 }
 
 #[test]
@@ -608,4 +622,27 @@ fn a_mission_seat_sends_its_wave_together_once_it_has_gathered() {
             assert!(d <= 800.0, "{profile:?}: {id:?} was sent at the enemy {d} from the rally point");
         }
     }
+}
+
+/// Mission saves keep the script's AI requests in the controller trace, postcard-encoded, where a
+/// variant is its index: new variants go last and existing ones never move.
+#[test]
+fn ai_request_tags_are_pinned_for_saved_traces() {
+    let tags: Vec<u8> = [
+        AiRequest::Load(P0, String::new()),
+        AiRequest::Enable(P0),
+        AiRequest::Disable(P0),
+        AiRequest::EnableAll,
+        AiRequest::DisableAll,
+        AiRequest::SetAi(P0, true),
+        AiRequest::Replan,
+        AiRequest::DistressRange(P0, Fixed::ONE),
+        AiRequest::SeatAi(P0, false),
+    ]
+    .iter()
+    .map(|r| postcard::to_allocvec(r).unwrap()[0])
+    .collect();
+    assert_eq!(tags, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    let back: AiRequest = postcard::from_bytes(&postcard::to_allocvec(&AiRequest::SeatAi(P1, true)).unwrap()).unwrap();
+    assert_eq!(back, AiRequest::SeatAi(P1, true));
 }
