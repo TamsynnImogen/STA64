@@ -9,8 +9,8 @@ const CAP: &str = "fleetCapClass0 = \"cruiser\"\nfleetCapClass0capValue = 2\nfle
 fn load_as(profile: Profile, cap: &str) -> ContentDb {
     let files = [
         ("yard", "classLabel = \"shipyard\"\nbuildItem0 = \"cruiser\"\nbuildItem1 = \"frigate\"\n".to_owned()),
-        ("cruiser", "classLabel = \"craft\"\nfleetCapFile = \"capfile.odf\"\n".to_owned()),
-        ("frigate", "classLabel = \"craft\"\nfleetCapFile = \"capfile.odf\"\n".to_owned()),
+        ("cruiser", "classLabel = \"wingman\"\nfleetCapFile = \"capfile.odf\"\n".to_owned()),
+        ("frigate", "classLabel = \"wingman\"\nfleetCapFile = \"capfile.odf\"\n".to_owned()),
         ("capfile", cap.to_owned()),
     ];
     let stems: Vec<String> = ["yard", "cruiser", "frigate"].iter().map(|s| s.to_string()).collect();

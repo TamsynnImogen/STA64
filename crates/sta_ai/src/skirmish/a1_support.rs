@@ -76,7 +76,7 @@ mod tests {
     fn the_aip_limits_support_goals_and_reserves_ships_from_waves() {
         let (defs, _) = sta_content::odf::load_with(
             Profile::Sta1Classic, &Default::default(), &["scout".into()],
-            &mut |_, layer| (layer == 0).then(|| "classLabel = \"craft\"\nunitName = \"Scout\"\nscout = 1".into()),
+            &mut |_, layer| (layer == 0).then(|| "classLabel = \"wingman\"\nunitName = \"Scout\"\nscout = 1".into()),
         ).unwrap();
         let scout = defs.units().next().unwrap().clone();
         let db = Arc::new(ContentDb::builder().profile(Profile::Sta1Classic)

@@ -397,7 +397,7 @@ fn either_craft_can_opt_out_of_separation_in_the_armada_two_family() {
                 ("right.odf", 0) => right,
                 _ => return None,
             };
-            Some(format!("classLabel = \"craft\"\nmaxHealth = 100\n{key}\n"))
+            Some(format!("classLabel = \"wingman\"\nmaxHealth = 100\n{key}\n"))
         }).unwrap();
         let mut builder = ContentDb::builder().profile(profile);
         for mut unit in loaded.units().cloned() {

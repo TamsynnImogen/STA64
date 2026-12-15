@@ -38,6 +38,10 @@ fn per_profile_fallback_table() {
         assert_eq!(d.planet_crew_modifier, if d.planet_role.is_some() { crew } else { None }, "{profile:?}");
         assert!(!d.planet_colonizable);
         let (db, warnings) = load(profile, PLANET, None);
+        if profile == Profile::Sta1Classic {
+            assert!(db.key("target").is_none(), "Armada I has no planet class: {warnings:?}");
+            continue;
+        }
         assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
         let d = def(&db);
         assert_eq!(d.planet_crew_modifier, None, "{profile:?}: producers carry no crewModifier");
@@ -144,12 +148,14 @@ fn hash_tracks_effective_values_and_keeps_native_fake_identity() {
 #[test]
 fn explicit_opt_in_roles_use_the_conservative_fallbacks_on_every_profile() {
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo4, Profile::Native] {
-        let (db, w) = load(profile, &format!("{PLANET}STA64_planetRole = \"producer\"\n"), None);
+        // Armada I has no planet class; its planet object class takes the opt-in instead.
+        let planet = if profile == Profile::Sta1Classic { BACKGROUND } else { PLANET };
+        let (db, w) = load(profile, &format!("{planet}STA64_planetRole = \"producer\"\n"), None);
         assert!(w.is_empty(), "{profile:?}: {w:?}");
         let a2 = matches!(profile, Profile::Sta2Classic | Profile::Fo4);
         assert_eq!(def(&db).planet_colonizable, a2, "{profile:?}");
         assert_eq!(def(&db).planet_civilian_population_modifier, if a2 { Fixed::ONE } else { Fixed::ZERO });
-        let (db, _) = load(profile, &format!("{PLANET}STA64_planetRole = \"producer\"\nisColonizable = 1\ncivilianPopulationModifier = 2\n"), None);
+        let (db, _) = load(profile, &format!("{planet}STA64_planetRole = \"producer\"\nisColonizable = 1\ncivilianPopulationModifier = 2\n"), None);
         assert!(def(&db).planet_colonizable, "{profile:?}");
         assert_eq!(def(&db).planet_civilian_population_modifier, fx(2.0));
         let (db, _) = load(profile, &format!("{BACKGROUND}STA64_planetRole = \"background\"\n"), None);

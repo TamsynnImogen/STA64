@@ -574,7 +574,7 @@ mod tests {
                 ("01234567890123éx", "01234567890123é"),
             ] {
                 let files = [
-                    ("ship", "classLabel = \"craft\"\nunitName = \"Ship\"\nfireball = \"burst\"\n".to_owned()),
+                    ("ship", "classLabel = \"wingman\"\nunitName = \"Ship\"\nfireball = \"burst\"\n".to_owned()),
                     ("base", format!("explSound = \"{name}\"\n")),
                     ("burst", "#include \"base.odf\"\nclassLabel = \"fireballexplode\"\nshockwave = \"ring\"\n".to_owned()),
                     ("ring", format!("classLabel = \"shockwavexplode\"\nexplSound = \"{name}\"\n")),
@@ -596,8 +596,8 @@ mod tests {
 
     fn loaded(length: &str) -> crate::ContentDb {
         let files = [
-            ("ship", "classLabel = \"craft\"\nunitName = \"Ship\"\nfireball = \"boom\"\nselfDestruct = \"selfboom\"\n".to_owned()),
-            ("bare", "classLabel = \"craft\"\nunitName = \"Bare\"\n".to_owned()),
+            ("ship", "classLabel = \"wingman\"\nunitName = \"Ship\"\nfireball = \"boom\"\nselfDestruct = \"selfboom\"\n".to_owned()),
+            ("bare", "classLabel = \"wingman\"\nunitName = \"Bare\"\n".to_owned()),
             ("boom", format!("classLabel = \"fireballexplode\"\nlength = {length}\nshockwave = \"ring\"\n")),
             ("selfboom", "classLabel = \"fireballexplode\"\n".to_owned()),
             ("ring", "classLabel = \"shockwavexplode\"\nrays = 4\n".to_owned()),
@@ -651,7 +651,7 @@ mod tests {
     #[test]
     fn the_database_loads_the_waves_special_weapons_build() {
         let files = [
-            ("ship", "classLabel = \"craft\"\nunitName = \"Ship\"\nweapon0 = \"pulser\"\nweapon1 = \"pusher\"\n"),
+            ("ship", "classLabel = \"wingman\"\nunitName = \"Ship\"\nweapon0 = \"pulser\"\nweapon1 = \"pusher\"\n"),
             ("pulser", "classLabel = \"areacannon\"\nspecial = 1\nrange = 500\nwaveEffect = 1\nwaveName = \"pulse\"\n"),
             ("pusher", "classLabel = \"cannon\"\nspecial = 1\nrange = 500\nordName = \"pushord\"\n"),
             ("pushord", "classLabel = \"repulsionwave\"\nexplosionRadius = 800\n"),

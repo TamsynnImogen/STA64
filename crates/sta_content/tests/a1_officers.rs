@@ -8,7 +8,7 @@ fn load(profile: Profile, compat: bool, race_metadata: bool, base_list: &str) ->
         ("fedoff.odf", "classLabel = \"upgrade\"\nofficerGain = 25\n".to_owned()),
         ("romoff.odf", "classLabel = \"upgrade\"\nofficerGain = 17\n".to_owned()),
         ("fbase.odf", format!("classLabel = \"starbase\"\nrace = \"federation\"\nunitName = \"Base\"\nofficerGain = 30\nmaximumUpgrades = 4\n{base_list}")),
-        ("fship.odf", "classLabel = \"craft\"\nunitName = \"Ship\"\n".to_owned()),
+        ("fship.odf", "classLabel = \"wingman\"\nunitName = \"Ship\"\n".to_owned()),
     ]);
     let mut stems = vec!["fedoff", "romoff", "fbase", "fship"];
     if race_metadata { stems.push("fed"); }

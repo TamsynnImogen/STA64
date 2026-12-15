@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use sta_content::{ContentDb, Fixed, Overrides, Profile, UnitDef, Warning, odf::load_with};
 
-const CRAFT: &str = "classLabel = \"craft\"\nunitName = \"Ship\"\n";
+const CRAFT: &str = "classLabel = \"wingman\"\nunitName = \"Ship\"\n";
 
 fn load(profile: Profile, child: &str, parent: Option<&str>) -> (ContentDb, Vec<Warning>) {
     let stems = vec!["ship".to_owned()];
@@ -220,7 +220,7 @@ fn cloned_definition_raw_metadata_is_not_a_digest_input() {
     let mut changed_raw = original.clone();
     changed_raw.raw = Arc::new(
         sta_odf::resolve("ship", &mut |_| {
-            Some("classLabel = \"craft\"\nunitName = \"Different raw only\"\n".to_owned())
+            Some("classLabel = \"wingman\"\nunitName = \"Different raw only\"\n".to_owned())
         })
         .unwrap(),
     );

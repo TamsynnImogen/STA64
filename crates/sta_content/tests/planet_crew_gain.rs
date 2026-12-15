@@ -27,8 +27,9 @@ fn role(db: &ContentDb) -> Option<PlanetRole> {
 
 #[test]
 fn producer_profile_fallbacks_and_native_opt_in() {
+    let (db, _) = load(Profile::Sta1Classic, PLANET, None);
+    assert!(db.key("target").is_none(), "Armada I has no planet class");
     for (profile, expected_role, expected_gain) in [
-        (Profile::Sta1Classic, None, 0),
         (Profile::Sta2Classic, Some(PlanetRole::Producer), 10_000),
         (Profile::Fo4, Some(PlanetRole::Producer), 10_000),
         (Profile::Native, None, 0),
@@ -39,7 +40,9 @@ fn producer_profile_fallbacks_and_native_opt_in() {
         assert_eq!(gain(&db), expected_gain);
     }
     for profile in [Profile::Sta1Classic, Profile::Native] {
-        let (db, warnings) = load(profile, &format!("{PLANET}STA64_planetRole = \"producer\"\n"), None);
+        // Armada I has no planet class; its planet object class takes the opt-in instead.
+        let planet = if profile == Profile::Sta1Classic { BACKGROUND } else { PLANET };
+        let (db, warnings) = load(profile, &format!("{planet}STA64_planetRole = \"producer\"\n"), None);
         assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
         assert_eq!(role(&db), Some(PlanetRole::Producer));
         assert_eq!(gain(&db), 0);

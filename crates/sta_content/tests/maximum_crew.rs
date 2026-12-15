@@ -1,6 +1,6 @@
 use sta_content::{ContentDb, Fixed, Overrides, Profile, UnitDef, Warning, odf::load_with};
 
-const CRAFT: &str = "classLabel = \"craft\"\nunitName = \"Ship\"\n";
+const CRAFT: &str = "classLabel = \"wingman\"\nunitName = \"Ship\"\n";
 
 fn f(value: i32) -> Fixed {
     Fixed::from_int(value)

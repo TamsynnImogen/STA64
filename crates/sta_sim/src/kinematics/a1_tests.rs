@@ -955,9 +955,9 @@ mod from_content {
 
     const FILES: [(&str, &str); 6] = [
         ("fastphys.odf", "classLabel = \"physics\"\nimpulseSpeed = 20\nfrontBackInertia = 8\nmaxReverseSpeed = 0.5\nturnRadius = 9\nvelocCoeffStill = 0.25\nvelocWhenCoeffHalf = 0.6\nbraccelControlStiffness = 2\nsy_yawAngleCoeff = 1.2\nsy_yawVelocCoeff = 0.2\nrollRotationSpeed = 0.6\n"),
-        ("ship.odf", "[GameObjectClass]\nclassLabel = \"craft\"\nunitName = \"S\"\nphysicsFile = \"shipphys.odf\"\n"),
+        ("ship.odf", "[GameObjectClass]\nclassLabel = \"wingman\"\nunitName = \"S\"\nphysicsFile = \"shipphys.odf\"\n"),
         ("shipphys.odf", "classLabel = \"physics\"\nimpulseSpeed = 20\nwarpSpeed = 60\ntooCloseToTurn = 40\npathLeadDistance = 120\n"),
-        ("drone.odf", "[GameObjectClass]\nclassLabel = \"craft\"\nunitName = \"D\"\nphysicsFile = \"dronephys.odf\"\n"),
+        ("drone.odf", "[GameObjectClass]\nclassLabel = \"wingman\"\nunitName = \"D\"\nphysicsFile = \"dronephys.odf\"\n"),
         ("dronephys.odf", "classLabel = \"physics\"\nimpulseSpeed = 20\nborgPhysics = 1\nmaxRotationSpeed = 0.4\n"),
         ("yard.odf", "[GameObjectClass]\nclassLabel = \"shipyard\"\nunitName = \"Y\"\n"),
     ];

@@ -5,7 +5,7 @@ use sta_content::{Fixed, Overrides, Profile, Races, odf::load_with};
 fn only_a1_types_first_prefix_values_and_hashes_the_effective_result() {
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::Native] {
         let load = |extra: &str| load_with(profile, &Overrides::default(), &["ship".into()], &mut |name, version| {
-            (name == "ship.odf" && version == 0).then(|| format!("classLabel=craft\nunitName=Test\nmaxHealthExtra={extra}\nmaxHealth=200\nmaxHealth=300\n"))
+            (name == "ship.odf" && version == 0).then(|| format!("classLabel=wingman\nunitName=Test\nmaxHealthExtra={extra}\nmaxHealth=200\nmaxHealth=300\n"))
         }).unwrap().0;
         let db = load("100");
         let def = db.unit(db.key("ship").unwrap()).unwrap();
@@ -18,7 +18,7 @@ fn only_a1_types_first_prefix_values_and_hashes_the_effective_result() {
 #[test]
 fn a2_digest_tracks_first_typed_value_but_ignores_shadowed_duplicate() {
     let load = |first: i32, second: i32| load_with(Profile::Sta2Classic, &Overrides::default(), &["ship".into()], &mut |name, version| {
-        (name == "ship.odf" && version == 0).then(|| format!("classLabel=craft\nunitName=Test\nmaxHealth={first}\nMAXHEALTH={second}\n"))
+        (name == "ship.odf" && version == 0).then(|| format!("classLabel=wingman\nunitName=Test\nmaxHealth={first}\nMAXHEALTH={second}\n"))
     }).unwrap().0;
     let original = load(200, 300);
     assert_eq!(original.unit(original.key("ship").unwrap()).unwrap().hull, Fixed::from_int(200));
@@ -53,8 +53,8 @@ fn a1_alias_only_numbered_keys_are_visited_without_exact_assignments() {
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(races.iter().next().unwrap().name, "first");
     let (db, warnings) = load_with(Profile::Sta1Classic, &Overrides::default(), &["ship".into(), "built".into()], &mut |name, _| match name {
-        "ship.odf" => Some("classLabel=craft\nunitName=Ship\nbuildItem10Extra=built\n".into()),
-        "built.odf" => Some("classLabel=craft\nunitName=Built\n".into()),
+        "ship.odf" => Some("classLabel=wingman\nunitName=Ship\nbuildItem10Extra=built\n".into()),
+        "built.odf" => Some("classLabel=wingman\nunitName=Built\n".into()),
         _ => None,
     }).unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");

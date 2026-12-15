@@ -51,7 +51,7 @@ mod tests {
         let text = format!("classLabel = \"{class}\"\n{body}");
         let mut read = |name: &str, _| (name == "mine.odf").then(|| text.clone());
         let db: ContentDb = crate::odf::load_with(profile, &Overrides::default(), &["mine".to_owned()], &mut read).unwrap().0;
-        db.unit(db.key("mine").unwrap()).unwrap().mine_array
+        db.key("mine").and_then(|key| db.unit(key)).and_then(|unit| unit.mine_array)
     }
 
     #[test]
@@ -78,6 +78,7 @@ mod tests {
 
     #[test]
     fn armada_one_and_other_classes_have_no_mine_array() {
+        // Armada I has no mine array class: the file creates no object at all.
         assert_eq!(mine(Profile::Sta1Classic, "minearray", "acceleration = 5\n"), None);
         assert_eq!(mine(Profile::Sta2Classic, "craft", "acceleration = 5\nreturnSpeed = 9\n"), None);
     }
