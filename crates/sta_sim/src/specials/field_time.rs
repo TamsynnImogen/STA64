@@ -69,15 +69,36 @@ impl Specials {
                         } else {
                             (1, 0)
                         };
-                        FieldRow { id: e.target, kind: RowKind::IonStorm, state, time_left: seconds(left) }
+                        FieldRow { id: e.target, kind: RowKind::IonStorm, state, time_left: seconds(left), owner: None }
                     }
-                    None => FieldRow { id: e.target, kind: RowKind::UtritiumBall, state: 0, time_left: seconds(e.until.saturating_sub(now)) },
+                    None => FieldRow {
+                        id: e.target,
+                        kind: RowKind::UtritiumBall,
+                        state: 0,
+                        time_left: seconds(e.until.saturating_sub(now)),
+                        owner: self.ball_owner(db, units, e.source),
+                    },
                 })
             })
             .collect();
         rows.sort_unstable_by_key(|r| r.id);
         rows.dedup_by_key(|r| r.id);
         rows
+    }
+
+    /// The ship behind a ball's `source`: a ball's weapon reports the owner of the ball that fired
+    /// it, so the chain is followed back to a ship (read from the executable, static). `None` when
+    /// that ship is gone.
+    fn ball_owner(&self, db: &ContentDb, units: &Entities, mut source: EntityId) -> Option<EntityId> {
+        // Each step goes to an older effect; the bound only guards against a malformed chain.
+        for _ in 0..=self.a2.effects.len() {
+            let made_by = self.a2.effects.iter().find(|e| e.target == source && matches!(field(db, e), Some((FieldKind::Ultritium, _))));
+            match made_by {
+                Some(ball) => source = ball.source,
+                None => return units.contains(source).then_some(source),
+            }
+        }
+        None
     }
 
     /// How many holding beams hold each live unit, ascending id.

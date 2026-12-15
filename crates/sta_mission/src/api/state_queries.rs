@@ -134,6 +134,24 @@ pub(crate) fn ai_state(c: &Ctx, seat: PlayerId) -> Option<(bool, bool)> {
     Some((ai, ai && enabled))
 }
 
+/// Whether the original's AI step would force `seat`'s AI flag back on next tick (a computer
+/// seat a script has not made human), with the switches this tick queued applied as in
+/// [`ai_state`]. False without a hub.
+pub(crate) fn flag_forced_back(c: &Ctx, seat: PlayerId) -> bool {
+    use sta_ai::AiRequest;
+    let Some(hub) = c.ai_hub.as_ref() else { return false };
+    if !hub.runs(seat) {
+        return false;
+    }
+    let mut lobby_human = hub.is_lobby_human(seat);
+    for request in &c.ai_requests[c.ai_requests_taken.min(c.ai_requests.len())..] {
+        if let AiRequest::SeatAi(t, on) = request && *t == seat {
+            lobby_human = !on;
+        }
+    }
+    !lobby_human
+}
+
 /// `IsAITeam(seat)` for the Roots field that asks it (`entity.aiControlled`): the
 /// hub's answer, else false, counted as `what` (no hub attached).
 pub(crate) fn is_ai_team(c: &mut Ctx, seat: PlayerId, what: &str) -> bool {

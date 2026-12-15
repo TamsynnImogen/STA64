@@ -245,6 +245,30 @@ impl Sim {
         Some(new)
     }
 
+    /// `Edit::ScriptReplace`: the Fleet Operations hook's `ReplaceObject`. The new unit stands where
+    /// the old one stood, for its owner, with its race and label and a replacement link from it;
+    /// nothing else carries over and nothing is selected. The old unit goes silently.
+    pub(crate) fn script_replace(&mut self, request: u64, old: EntityId, odf: ContentKey) -> bool {
+        let Some(db) = self.content.clone().filter(|db| db.profile().has_fo_hook()) else { return false };
+        let Some(source) = self.units.get(old).filter(|u| !u.flags.contains(UnitFlags::DYING)).cloned() else { return false };
+        if db.unit(odf).is_none() {
+            return false;
+        }
+        let Some(new) = self.spawn_def(odf, source.owner, source.pos, source.heading) else { return false };
+        if let Some(race) = self.attrs.race(old).map(str::to_owned) {
+            self.attrs.set_race(new, &race);
+        }
+        if let Some(label) = self.labels.get(old).cloned() {
+            self.labels.insert(new, label);
+        }
+        let original = self.replacements.0.get(old).and_then(|actor| actor.original).unwrap_or(source.def);
+        self.replacements.0.insert(new, Actor { parent: Some(source.def), original: Some(original), mounts: Vec::new() });
+        self.retire(old);
+        self.events.push(SimEvent::Replaced { old, new, select: false });
+        self.events.push(SimEvent::ScriptSpawned { request, id: new });
+        true
+    }
+
     pub(crate) fn order_replacements(
         &mut self, db: &ContentDb, player: PlayerId, ids: &[EntityId], slot: u8, target: Target,
     ) -> bool {
@@ -1047,6 +1071,42 @@ mod tests {
             let (now, max) = shield_of(&sim, new);
             assert!((now - n(30)).abs() < Fixed::from_f64(0.000_001) && max == n(150), "{now:?}");
             sim.step(&[]);
+        }
+    }
+    /// #2028 S1: `entity:replace(odf)` on the Fleet Operations hook profiles: the new unit takes the
+    /// old one's place, owner, race and label and a replacement link; nothing else carries over.
+    #[test]
+    fn a_script_replace_follows_the_fleet_operations_hook() {
+        let script = |edit| Command { player: PlayerId::SCRIPT, seq: 3, kind: CommandKind::Edit(edit) };
+        for (profile, hooked) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::Fo3, true), (sta_content::Profile::Sta2Classic, false)] {
+            let (mut sim, _, old_def, new_def) = fixture_in(Some(profile), "");
+            let old = sim.spawn_def(old_def, OWNER, Vec3::from_f32([120.0, 0.0, -40.0]), HEADING).unwrap();
+            sim.attrs.set_race(old, "made_up");
+            sim.labels.insert(old, "anchor".into());
+            sim.units.get_mut(old).unwrap().hull[0] = Fixed::from_int(10);
+            use crate::command::Edit;
+            let out = sim.step(&[script(Edit::ScriptReplace { request: 5, old, odf: new_def })]);
+            if !hooked {
+                assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
+                assert!(sim.units.contains(old));
+                continue;
+            }
+            let new = out.events.iter().find_map(|e| match *e {
+                SimEvent::ScriptSpawned { request: 5, id } => Some(id),
+                _ => None,
+            }).expect("a receipt");
+            assert!(out.events.contains(&SimEvent::Replaced { old, new, select: false }), "{profile:?}");
+            assert!(!sim.units.contains(old), "gone silently");
+            assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Destroyed { .. })));
+            let unit = sim.units.get(new).unwrap();
+            assert_eq!((unit.def, unit.owner, unit.pos), (new_def, OWNER, Vec3::from_f32([120.0, 0.0, -40.0])));
+            assert_eq!(unit.hull[0], Fixed::from_int(200), "its own stats, not the old one's");
+            assert_eq!((sim.attrs.race(new), sim.labels.get(new).map(String::as_str)), (Some("made_up"), Some("anchor")));
+            assert_eq!(sim.replacements.0.get(new).and_then(|a| a.parent), Some(old_def), "the replacement link");
+            // A unit gone or dying, or a key that is no unit, is refused.
+            assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 6, old, odf: new_def }));
+            assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 6, old: new, odf: ContentKey(9_999) }));
+            assert!(!sim.apply_edit(PlayerId::BENCH, &Edit::ScriptReplace { request: 6, old: new, odf: old_def }), "scripts only");
         }
     }
 }

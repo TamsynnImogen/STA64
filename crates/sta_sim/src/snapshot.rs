@@ -907,6 +907,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.specials.max_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.infinite_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.script_objects.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.economy.crew_traded_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.craft_systems.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1425,6 +1427,18 @@ impl Sim {
         } else {
             (Default::default(), rest)
         };
+        // Appended in the development format: the crew each team's cargo ships delivered.
+        let (crew_traded_rows, rest): (Vec<(PlayerId, PlayerId, Fixed)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        // Appended in the development format: the craft-system fields missions wrote.
+        let (craft_system_rows, rest): (Vec<(EntityId, crate::craft_systems::Row)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1750,8 +1764,10 @@ impl Sim {
         economy.restore_personnel(personnel_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         economy.restore_adjust(adjust_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         economy.restore_latinum_traded(latinum_traded).map_err(|why| SnapshotError::Corrupt(why.into()))?;
-        economy.restore_trade_display(trade_display, content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic))
+        let armada2 = content.as_deref().is_some_and(|db| db.profile().is_armada2());
+        economy.restore_trade_display(trade_display, content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic), armada2)
             .ok_or_else(|| corrupt("invalid trade display state"))?;
+        economy.restore_crew_traded(crew_traded_rows, armada2).ok_or_else(|| corrupt("crew trade rows"))?;
         let replacements = crate::replacement::Replacements::restore(replacement_rec, &units)
             .ok_or_else(|| corrupt("replacement weapon state"))?;
         let ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
@@ -1845,6 +1861,7 @@ impl Sim {
             belts: Default::default(),
             mine_arrays: Default::default(),
             script_objects: Default::default(),
+            craft_systems: Default::default(),
         };
         if armada_one_victory.is_some_and(|mode: crate::victory::ArmadaOneVictory| !mode.valid(&sim)) {
             return Err(corrupt("invalid Armada I multiplayer victory state"));
@@ -1881,6 +1898,8 @@ impl Sim {
         sim.mine_arrays = crate::mine_array::MineArrays::restore(mine_rows).ok_or_else(|| corrupt("unordered mine array rows"))?;
         sim.script_objects = crate::mission_objects::ScriptObjects::restore(script_object_rows, &sim.units, sim.content.as_deref())
             .ok_or_else(|| corrupt("script-written object rows"))?;
+        sim.craft_systems = crate::craft_systems::CraftSystems::restore(craft_system_rows, &sim.units)
+            .ok_or_else(|| corrupt("script-written craft system rows"))?;
         if let Some(record) = region_states {
             sim.region_states = crate::regions::state::RegionStates::from_rec(record, &sim.regions).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         }
@@ -2511,10 +2530,10 @@ mod tests {
 
         // No trailer is damage, not another build; the last numbered format had none and loads.
         assert!(matches!(Sim::from_snapshot(body, sim.content.clone()), Err(SnapshotError::Corrupt(_))));
-        // Format 127 ends before the records appended in the development format (here the special
-        // energy maximums, the resource node flags and the script-written objects missions wrote:
-        // two empty lists, then three).
-        let mut numbered = body[..body.len() - 5].to_vec();
+        // Format 127 ends before the records appended in the development format, here seven empty
+        // lists: the special energy maximums, the resource node flags, the script-written objects
+        // (three lists), the crew trade tally and the craft-system fields.
+        let mut numbered = body[..body.len() - 7].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

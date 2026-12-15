@@ -23,6 +23,9 @@
 //! - ion storms: `state` (`IonStorm.State`: Closed 0, Closing 1, Open 2, Opening 3) and
 //!   `timeLeft` (the seconds left of its hold; a write sets them while it grows or holds); utritium
 //!   balls: `timeLeft` (its life left; a write at or below zero ends it at the next update);
+//! - utritium balls: `owner` (read only) is the ship whose weapon made the ball, traced back
+//!   through balls, nil for a ball no weapon made or when that ship is gone; a ship, not a shot
+//!   (shots have no handles in v1, #2124);
 //! - nebulae: `allowConstruction`, the class's `canWeBuildInHere` until a script writes it;
 //! - wormholes: `name`, the gate's display name, "" until a script writes it (the engine keeps
 //!   127 characters).
@@ -64,6 +67,14 @@ fn hold(c: &mut Ctx, id: EntityId, label: &'static str, v: f64) {
 
 fn held(c: &Ctx, id: EntityId, label: &'static str) -> Option<f64> {
     spawn::overlay_num(c, &EntityRef::Existing(id), label)
+}
+
+/// `owner` of a utritium ball: the craft handle, or nil. `None` for anything that is no ball.
+pub(super) fn ball_owner(lua: &Lua, e: &Entity) -> Option<mlua::Result<Value>> {
+    let c = e.ctx.borrow();
+    let id = e.key.id().filter(|&id| label_of(&c, id).as_deref() == Some("u_ball_obj"))?;
+    let owner = c.view.mission_objects.field(id).and_then(|r| r.owner);
+    Some(entity_or_nil(lua, e, &c, owner))
 }
 
 /// The class label of a live unit.

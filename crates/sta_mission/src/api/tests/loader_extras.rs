@@ -59,8 +59,12 @@ fn entity_hide_impulse_speed_and_alert_use_the_existing_edits() {
         Edit::MaxSpeed(HERO, Some(Fixed::from_int(50))),
         Edit::Alert(HERO, AlertState::Yellow),
     ]);
+    // The edits above were taken, so the sim never saw them: after the tick the read is the sim's.
     g.run(2);
-    assert!(g.rt.eval::<bool>("return EntityFinder():findOne('hero').hide").unwrap(), "kept after the tick");
+    assert!(!g.rt.eval::<bool>("return EntityFinder():findOne('hero').hide").unwrap(), "the sim's flag");
+    g.rt.eval::<()>("EntityFinder():findOne('hero').hide = true").unwrap();
+    g.run(2);
+    assert!(g.rt.eval::<bool>("return EntityFinder():findOne('hero').hide").unwrap(), "kept by the sim after the tick");
     assert!(g.rt.eval::<()>("EntityFinder():findOne('hero').hide = 1").is_err());
     g.rt.eval::<()>("EntityFinder():findOne('hero').alert = 9").unwrap();
     assert!(g.rt.unsupported().iter().any(|(k, _)| k.contains("Craft.alert")), "{:?}", g.rt.unsupported());
@@ -124,7 +128,8 @@ fn wormhole_owner_delete_on_transport_and_status() {
         "W = EntityFinder():find({ odf = 'gateway' })[1]; return W.owner == nil, W.deleteOnTransport, W.status, Wormhole.State.Opening",
     ).unwrap();
     assert!(read.0, "no gate team yet, not the unit owner");
-    assert_eq!((read.1, read.2, read.3), (false, 2, 3));
+    // No crossing has animated the gate yet: it is in its first state, Closed.
+    assert_eq!((read.1, read.2, read.3), (false, 0, 3));
     rt.eval::<()>("W.owner = Player(1); W.deleteOnTransport = true").unwrap();
     assert_eq!(edits(&mut rt), [
         Edit::Wormhole(WormholeEdit::Team(gate, Some(PlayerId(1)))),
@@ -141,12 +146,14 @@ fn player_resource_aliases_and_amount_traded() {
     view.attrs.latinum_traded = vec![(PlayerId(0), PlayerId(1), Fixed::from_int(30)), (PlayerId(1), PlayerId(0), Fixed::from_int(7))];
     let cfg = MissionConfig { view: Some(view), ..MissionConfig::default() };
     let mut rt = MissionRuntime::from_source_with("missions/T.lua", "", 1, cfg);
-    let traded: (f64, f64, f64) = rt.eval(
+    let traded: (f64, f64, f64, f64) = rt.eval(
         "local p, o = Player(0), Player(1); local L = Container.Type.Tritanium; \
          return p:getAmountTraded(L, Player.TradeDirection.To, o), p:getAmountTraded(L, Player.TradeDirection.From, o), \
-         p:getAmountTraded(Container.Type.Biomatter, Player.TradeDirection.To, o)",
+         p:getAmountTraded(L, Player.TradeDirection.From, p), p:getAmountTraded(Container.Type.Biomatter, Player.TradeDirection.To, o)",
     ).unwrap();
-    assert_eq!(traded, (30.0, 7.0, 0.0));
+    // `From` reads the row the engine fills at the sender's own index only: this seat's own
+    // deliveries when asked about itself, nothing for another seat.
+    assert_eq!(traded, (30.0, 0.0, 30.0, 0.0));
     assert!(rt.eval::<()>("return Player(0):getAmountTraded(3, 0, nil)").is_err());
     rt.eval::<()>("local r = Player(0).resources; r.supply = 5; r.tritanium = 6; r.collectiveConnections = 7").unwrap();
     assert_eq!(edits(&mut rt), [
@@ -175,7 +182,8 @@ fn race_fields_read_the_race_odf() {
     let read: (f64, String, f64, i64) = rt.eval(
         "local r = Race.find('fx'); return r.boardingStrength, r.displayName, r.repairStrength, r.instantActionSlot",
     ).unwrap();
-    assert_eq!(read, (1.5, "MADE_UP_KEY".into(), 0.0, 2));
+    // No `repairStrength` in the race ODF: the engine's default of one.
+    assert_eq!(read, (1.5, "MADE_UP_KEY".into(), 1.0, 2));
     assert_eq!(rt.eval::<i64>("return Race.find('fx').number").unwrap(), 3);
     assert_eq!(rt.eval::<i64>("return Race.find(0).instantActionSlot").unwrap(), -1, "no slot in the race ODF");
     // `Race.find(number)` takes the number `number` gives.

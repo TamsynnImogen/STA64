@@ -123,6 +123,11 @@ impl WormholeLinks {
         true
     }
 
+    /// The team `SetWormholeTeam` gave `gate`, if any.
+    pub(crate) fn owner(&self, gate: EntityId) -> Option<PlayerId> {
+        self.gates.get(&gate).and_then(|g| g.owner)
+    }
+
     pub(crate) fn owner_allows(&self, gate: EntityId, player: PlayerId) -> bool {
         self.gates.get(&gate).and_then(|gate| gate.owner).is_none_or(|owner| owner == player)
     }
@@ -194,6 +199,11 @@ impl WormholeLinks {
     /// Whether `team` may route through gate pairs (off until a script turns it on).
     pub(crate) fn travel_on(&self, team: PlayerId) -> bool {
         self.travel.get(&team).copied().unwrap_or(false)
+    }
+
+    /// Every travel switch set, ascending team.
+    pub(crate) fn travel_rows(&self) -> Vec<(PlayerId, bool)> {
+        self.travel.iter().map(|(&t, &on)| (t, on)).collect()
     }
 
     #[cfg(test)]

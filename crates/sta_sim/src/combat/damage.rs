@@ -571,7 +571,7 @@ impl Subsystems {
         self.rows.get(id).copied()
     }
 
-    pub(super) fn edit(&mut self, id: EntityId, f: impl FnOnce(&mut SubsystemRow)) {
+    pub(crate) fn edit(&mut self, id: EntityId, f: impl FnOnce(&mut SubsystemRow)) {
         let mut row = self.get(id).unwrap_or_default();
         f(&mut row);
         if row == SubsystemRow::default() {

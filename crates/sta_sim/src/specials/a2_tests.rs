@@ -1995,3 +1995,29 @@ fn a_script_reads_and_ends_a_utritium_balls_life() {
     }
     assert!(sim.unit(id).is_none_or(|u| u.flags.contains(crate::view::UnitFlags::DYING)), "gone at the next step");
 }
+
+/// #2028 S1: a utritium ball's owner as scripts read it is the ship whose weapon made it, and none
+/// once that ship is gone. Invented values.
+#[test]
+fn a_utritium_balls_owner_is_the_ship_that_made_it() {
+    use sta_content::stock_special::{FieldKind, Hazard, StockSpecial};
+    let mut project = special("launch_ball", A2Effect::Stock(StockSpecial::Field {
+        kind: FieldKind::Ultritium, growth: 0, shrink: 0, scale: Fixed::ONE,
+    }), A2Target::Point, false);
+    project.stock_object = Some("ball_fixture".into());
+    let mut field = UnitDef::new("ball_fixture", "u_ball_obj");
+    field.special_hazard = Some(Hazard { radius: fixed(75), damage: fixed(1), lifetime: 300, storm: None });
+    let db = ContentDb::builder().profile(Profile::Fo4)
+        .unit(ship("caster", &["launch_ball"])).unit(field)
+        .weapon(project).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let ball = sim.content().unwrap().key("ball_fixture").unwrap();
+    sim.step(&[cast(0, caster, 0, Target::Point(pos(100)))]);
+    let id = (0..10).find_map(|_| sim.step(&[]).view.units.iter().find(|u| u.def == ball).map(|u| u.id)).unwrap();
+    let owner = |sim: &Sim| sim.view().mission_objects.field(id).map(|r| r.owner);
+    assert_eq!(owner(&sim), Some(Some(caster)));
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Remove(caster)));
+    sim.step(&[]);
+    assert_eq!(owner(&sim), Some(None), "the ship is gone; the ball stays");
+}

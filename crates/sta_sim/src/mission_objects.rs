@@ -216,6 +216,11 @@ pub struct FieldRow {
     pub state: u8,
     /// Seconds left: a storm's hold (all of it while it grows, 0 once it shrinks), a ball's life.
     pub time_left: Fixed,
+    /// A ball's owner: the live ship whose weapon made it, traced back through balls (the Roots
+    /// loader's `UtritiumBall.owner`; read from the executable, static). `None` for a storm, and
+    /// when that ship is gone.
+    #[serde(default)]
+    pub owner: Option<EntityId>,
 }
 
 /// A finished orbital station on its planet's orbit (`PlanetMiningBase`).

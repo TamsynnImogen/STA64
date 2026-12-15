@@ -351,8 +351,13 @@ pub struct Economy {
     /// Latinum each team's cargo ships unloaded at each team's stations, `((from, to), amount)`
     /// ascending (#1445, `GetLatinumTraded`); saved, and hashed once any row exists.
     latinum_traded: Vec<((PlayerId, PlayerId), Fixed)>,
-    /// Dilithium and metal shipped in stock Armada II. Latinum has its own legacy record.
+    /// Dilithium and metal each team's cargo ships unloaded at each team's stations in the Armada II
+    /// family, `((from, to), [dilithium, metal])` ascending: the stock trade panel and the Roots
+    /// loader's `getAmountTraded`. Latinum has its own legacy record.
     other_traded: Vec<((PlayerId, PlayerId), [Fixed; 2])>,
+    /// Crew the same way (`getAmountTraded` only), `((from, to), amount)` ascending; saved, and
+    /// hashed once any row exists.
+    crew_traded: Vec<((PlayerId, PlayerId), Fixed)>,
     trade_display_to: Option<PlayerId>,
     /// Armada I per-team dilithium limits loaded from a campaign map.
     a1_dilithium_caps: Vec<(PlayerId, Fixed)>,

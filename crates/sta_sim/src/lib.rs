@@ -30,6 +30,7 @@ pub mod colony;
 pub mod command;
 pub mod context;
 pub mod craft_names;
+pub mod craft_systems;
 pub mod digest;
 pub mod economy;
 mod ferengi;
@@ -76,6 +77,7 @@ pub mod orders;
 #[cfg(test)]
 #[path = "orders/tests.rs"]
 mod orders_tests;
+pub mod script_reads;
 pub mod switches;
 pub mod replay;
 pub mod repair;
@@ -320,6 +322,8 @@ pub struct Sim {
     /// Engine fields missions wrote that no rule reads yet (`mission_objects`); saved, and in the
     /// digest once any is written.
     script_objects: mission_objects::ScriptObjects,
+    /// The craft-system fields missions wrote (#2028 S1).
+    craft_systems: craft_systems::CraftSystems,
 }
 
 impl Sim {
@@ -408,6 +412,7 @@ impl Sim {
             belts: Default::default(),
             mine_arrays: Default::default(),
             script_objects: Default::default(),
+            craft_systems: Default::default(),
         }
     }
 
@@ -1203,7 +1208,7 @@ impl Sim {
         let aura_rows = self.content.as_deref().map(|db| {
             self.specials.aura_rows(db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations))
         }).unwrap_or_default();
-        let mut view = WorldView { armada_one_victory: self.victory.armada_one, mission_cargo: self.mission_cargo_view(), mission_objects: self.mission_objects_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), assault: self.assault.clone(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), ..self.attrs.view() }, active_point_defence, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows() };
+        let mut view = WorldView { armada_one_victory: self.victory.armada_one, mission_cargo: self.mission_cargo_view(), mission_objects: self.mission_objects_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), assault: self.assault.clone(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), ..self.attrs.view() }, active_point_defence, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows(), script_reads: self.script_reads_view() };
         self.to_view_time(&mut view);
         view
     }
@@ -1381,6 +1386,7 @@ impl Sim {
         self.mine_arrays.hash_into(&mut h);
         // #2028: engine fields missions wrote (nothing is hashed before one is).
         self.script_objects.hash_into(&mut h);
+        self.craft_systems.hash_into(&mut h);
         h.0
     }
 }
@@ -1453,6 +1459,8 @@ impl WorldSource for Sim {
     /// caller's order cannot matter), then advances. Rejected commands come
     /// out as [`SimEvent::Rejected`], in batch order.
     fn step(&mut self, commands: &[command::Command]) -> TickOutput {
+        // #2028 S1: systems a script took offline come back first, before this step's commands.
+        self.step_craft_systems();
         // Before the orders: a cloak order may start a recloak wait the crew factor scales.
         let crew_delay = self.content.clone().map(|db| self.crew_weapon_delays(&db)).unwrap_or_default();
         self.specials.set_crew_delay(crew_delay);

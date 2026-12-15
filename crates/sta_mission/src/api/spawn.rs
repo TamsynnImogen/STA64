@@ -200,9 +200,17 @@ pub(super) fn queue_spawn_any_class(c: &mut Ctx, odf: ContentKey, owner: PlayerI
     queue_spawn_at(c, odf, owner, pos, (Fixed::ZERO, Fixed::ONE), None)
 }
 
+/// `ReplaceObject`: on the Fleet Operations hook profiles the hook's replacement
+/// ([`Edit::ScriptReplace`]: the label and a replacement link carry over, other handles follow),
+/// elsewhere the stock removal and spawn ([`Edit::A1ReplaceRequest`]).
 pub(super) fn queue_replacement(c: &mut Ctx, odf: ContentKey, old: EntityId) -> Result<EntityRef, &'static str> {
     let unit = c.alive(old).ok_or("replacement requires a live object")?;
     queue_spawn_at(c, odf, unit.owner, c.placed(old, unit.pos), unit.heading, Some(old))
+}
+
+/// Whether `ReplaceObject` is the Fleet Operations hook's ([`queue_replacement`]).
+pub(super) fn hook_replaces(c: &Ctx) -> bool {
+    c.content.as_ref().is_some_and(|db| db.profile().has_fo_hook())
 }
 
 fn queue_spawn_at(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, heading: (Fixed, Fixed), replace: Option<EntityId>) -> Result<EntityRef, &'static str> {
@@ -216,7 +224,9 @@ fn queue_spawn_at(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, head
     let hint = sta_sim::world::Entity::from_def(def, content.features(), owner, pos, heading).view();
     let class_label = def.stats.label.clone();
     let request = c.spawns.next.checked_add(1).ok_or("spawn request ids exhausted")?;
+    let hooked = hook_replaces(c);
     let edit = match replace {
+        Some(old) if hooked => Edit::ScriptReplace { request, old, odf },
         Some(old) => Edit::A1ReplaceRequest { request, old, odf },
         None => Edit::SpawnRequest { request, odf, player: owner, pos, heading },
     };
@@ -238,6 +248,9 @@ fn queue_spawn_at(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, head
             // Else the class `label`, as every object made without a label takes it (read from
             // the executables, static, Armada I and II). The old id is none: nothing to move.
             .or_else(|| class_label.map(|label| (EntityId::NONE, label)))
+    } else if hooked {
+        // The hook's replacement takes the old object's label.
+        replace.and_then(|old| c.labels.get(&old).map(|label| (old, label.clone())))
     } else {
         None
     };
@@ -274,12 +287,15 @@ pub(super) fn queue_freighter(c: &mut Ctx, station: EntityId, odf: ContentKey) -
 /// Mark only requests actually drained to the host as submitted. A queued
 /// handle cannot accidentally consume a receipt that predates its command.
 pub(super) fn drain(c: &mut Ctx) -> Vec<Command> {
+    for seat in c.roots.take_forced_travel() {
+        c.edit(Edit::Wormhole(sta_sim::command::WormholeEdit::Travel(seat, true)));
+    }
     let commands = std::mem::take(&mut c.commands);
     for command in &commands {
         if command.player != PlayerId::SCRIPT {
             continue;
         }
-        let CommandKind::Edit(Edit::SpawnRequest { request, .. } | Edit::A1ReplaceRequest { request, .. } | Edit::BuildFreighter { request, .. }) = &command.kind else {
+        let CommandKind::Edit(Edit::SpawnRequest { request, .. } | Edit::A1ReplaceRequest { request, .. } | Edit::ScriptReplace { request, .. } | Edit::BuildFreighter { request, .. }) = &command.kind else {
             continue;
         };
         if let Some(handle) = c.spawns.outstanding.get(request)

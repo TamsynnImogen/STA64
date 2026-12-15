@@ -77,8 +77,8 @@ fn scene_with(owner_of_globe: PlayerId, written: bool) -> Scene {
     o.nodes = vec![NodeRow { id: rock, infinite: false, miner: Some(hauler), orbital: None }, NodeRow { id: globe, infinite: true, miner: None, orbital: Some(ring) }];
     o.nodes.sort_by_key(|r| r.id);
     o.fields = vec![
-        FieldRow { id: storm, kind: FieldKind::IonStorm, state: 3, time_left: Fixed::from_int(4) },
-        FieldRow { id: ball, kind: FieldKind::UtritiumBall, state: 0, time_left: Fixed::from_int(7) },
+        FieldRow { id: storm, kind: FieldKind::IonStorm, state: 3, time_left: Fixed::from_int(4), owner: None },
+        FieldRow { id: ball, kind: FieldKind::UtritiumBall, state: 0, time_left: Fixed::from_int(7), owner: None },
     ];
     o.orbitals = vec![OrbitalRow { id: ring, planet: globe, bearing: Fixed::from_f64(0.5) }];
     o.holding_beams = vec![(ring, 2)];

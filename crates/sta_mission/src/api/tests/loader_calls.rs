@@ -2,7 +2,7 @@
 //! (`mmm_loader.dll`, read from its source and binary, static).
 
 use super::*;
-use sta_sim::command::{AlertState, AutonomyKind, AutonomyLevel, MissionSwitch, Subsystem};
+use sta_sim::command::{AlertState, AutonomyKind, AutonomyLevel, MissionSwitch, Subsystem, SystemField};
 
 fn orders(commands: Vec<sta_sim::command::Command>) -> Vec<(PlayerId, Order)> {
     commands.into_iter().filter_map(|c| match c.kind {
@@ -49,22 +49,47 @@ fn craft_autonomy_properties_set_the_level_without_a_stop_for_any_owner() {
     assert_eq!(g.rt.eval::<i64>("return EntityFinder():findOne('hero').movementAutonomy").unwrap(), 2);
 }
 
+/// `fake::db()`'s units and weapons on the Roots profile, every craft and station with 50 hit
+/// points a system.
+fn roots_db() -> Arc<sta_content::ContentDb> {
+    let base = sta_content::fake::db();
+    let mut b = sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).features(base.features().clone());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        u.system_hit_points = [Fixed::from_int(50); 5];
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
 #[test]
-fn craft_systems_switch_and_read_a_system() {
-    let mut g = game("SYS = EntityFinder():findOne('hero').systems; SYS.engines.permanentDisable = true");
+fn craft_systems_have_two_flags_and_a_maximum() {
+    let mut g = game_in("SYS = EntityFinder():findOne('hero').systems; SYS.engines.permanentDisable = true", false, roots_db());
     let sent = g.rt.take_commands();
-    assert_eq!(edits(&sent), [Edit::Subsystem(HERO, Subsystem::Engines, false)]);
+    assert_eq!(edits(&sent), [Edit::CraftSystem(HERO, Subsystem::Engines, SystemField::PermanentDisable(true))]);
     step(&mut g, &sent);
     g.run(1);
-    let read: (bool, bool, bool) = g.rt.eval(
-        "local s = EntityFinder():findOne('hero').systems; return s.engines.permanentDisable, s.engines.active, s.weapons.permanentDisable",
+    let read = |g: &Game| g.rt.eval::<(bool, bool, bool, bool)>(
+        "local s = EntityFinder():findOne('hero').systems; return s.engines.permanentDisable, s.engines.active, s.weapons.permanentDisable, s.weapons.active",
     ).unwrap();
-    assert_eq!(read, (true, false, false));
-    g.rt.eval::<()>("local s = EntityFinder():findOne('hero').systems; s.engines.active = true; s.weapons.active = false").unwrap();
-    assert_eq!(edits(&g.rt.take_commands()), [
-        Edit::Subsystem(HERO, Subsystem::Engines, true),
-        Edit::Subsystem(HERO, Subsystem::Weapons, false),
+    assert_eq!(read(&g), (true, true, false, true), "the flag alone takes nothing offline");
+    g.rt.eval::<()>("local s = EntityFinder():findOne('hero').systems; s.engines.active = false; s.weapons.active = false; s.sensors.maxHitpoints = 80").unwrap();
+    let sent = g.rt.take_commands();
+    assert_eq!(edits(&sent), [
+        Edit::CraftSystem(HERO, Subsystem::Engines, SystemField::Active(false)),
+        Edit::CraftSystem(HERO, Subsystem::Weapons, SystemField::Active(false)),
+        Edit::CraftSystem(HERO, Subsystem::Sensors, SystemField::MaxHitpoints(80)),
     ]);
+    step(&mut g, &sent);
+    g.run(1);
+    assert_eq!(read(&g), (true, false, false, false), "both off for the step");
+    g.run(1);
+    assert_eq!(read(&g), (true, false, false, true), "the whole one is back; the permanent one stays off");
+    let sensors: (i64, f64, f64) = g.rt.eval("local s = EntityFinder():findOne('hero').systems.sensors; return s.maxHitpoints, s.hitpoints, s.health").unwrap();
+    assert_eq!(sensors, (80, 50.0, 50.0 / 80.0), "the craft's own maximum");
     // A planet is a craft too (the engine's planet class is built on its craft class): it has `systems`.
     assert!(g.rt.eval::<bool>("return EntityFinder():findOne(function(e) return e.class.label == 'planet' end).systems ~= nil").unwrap());
 }
@@ -86,12 +111,44 @@ fn replace_builds_the_new_object_and_moves_only_this_handle() {
     let (new_id, odf, old_valid): (Option<u32>, String, bool) = g.rt.eval("return H.id, H.odf, OLD.valid").unwrap();
     assert!(new_id.is_some_and(|id| id != HERO.0), "{new_id:?}");
     assert_eq!(odf, "fx_frigate.odf");
-    assert!(!old_valid);
+    assert!(!old_valid, "outside the Fleet Operations hook profiles the other handles keep the old object");
     // An ODF the content lacks keeps the object and the handle, and is counted.
     g.rt.eval::<()>("H:replace('no_such_ship')").unwrap();
     assert!(g.rt.take_commands().is_empty());
     assert_eq!(g.rt.eval::<Option<u32>>("return H.id").unwrap(), new_id);
     assert!(g.rt.unsupported().iter().any(|(n, _)| n.contains("Entity:replace")));
+}
+
+/// On the Fleet Operations hook profiles `replace` is the hook's: the label and a replacement link
+/// carry over, the `OnReplace` hooks run with the new object, and an unknown ODF leaves the handle
+/// naming nothing.
+#[test]
+fn replace_on_the_hook_profiles_is_the_hooks_replacement() {
+    let mut g = game_in(
+        r#"
+        LOG = {}
+        H = EntityFinder():findOne('hero')
+        H:hook('r', EntityHook.Type.OnReplace, nil, function(e, hook) LOG[#LOG+1] = e.odf end, nil)
+        H:replace('fx_frigate')
+        "#,
+        false,
+        roots_db(),
+    );
+    let sent = g.rt.take_commands();
+    assert!(matches!(edits(&sent)[..], [Edit::ScriptReplace { old: HERO, .. }]), "{sent:?}");
+    step(&mut g, &sent);
+    g.run(2);
+    let (new_id, odf, log): (Option<u32>, String, Vec<String>) = g.rt.eval("return H.id, H.odf, LOG").unwrap();
+    let new_id = new_id.expect("the new object");
+    assert_ne!(new_id, HERO.0);
+    assert_eq!((odf.as_str(), log), ("fx_frigate.odf", vec!["fx_frigate.odf".to_owned()]));
+    assert!(g.rt.labels().contains(&(EntityId(new_id), "hero".to_owned())), "the label moved with it");
+    assert_eq!(g.rt.eval::<Option<u32>>("return EntityFinder():findOne('hero').id").unwrap(), Some(new_id));
+    // An unknown ODF keeps the object; the handle names nothing.
+    g.rt.eval::<()>("W = EntityFinder():findOne('wing'); W:replace('no_such_ship')").unwrap();
+    assert!(g.rt.take_commands().is_empty());
+    assert!(!g.rt.eval::<bool>("return W.valid").unwrap());
+    assert!(g.rt.eval::<bool>("return EntityFinder():findOne('wing').valid").unwrap(), "the object stays");
 }
 
 #[test]

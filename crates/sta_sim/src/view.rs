@@ -167,6 +167,10 @@ pub struct WorldView {
     /// of them (the Roots loader's producer, station and repair ship fields).
     #[serde(default)]
     pub producer_rows: Vec<ProducerRow>,
+    /// What mission scripts read back of simulation state no other row shows: turn rates, hidden
+    /// units, wormhole links, travel switches and trade tallies (#2028 batch S1).
+    #[serde(default)]
+    pub script_reads: crate::script_reads::ScriptReadsView,
 }
 
 /// One producer as mission scripts read it ([`WorldView::producer_rows`]).

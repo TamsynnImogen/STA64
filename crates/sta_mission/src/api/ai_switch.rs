@@ -50,12 +50,22 @@ pub(crate) fn enable_all(c: &mut Ctx, on: bool) {
     c.ai_requests.push(if on { AiRequest::EnableAll } else { AiRequest::DisableAll });
 }
 
+/// `SetIsAITeam(team, ai)`. In the Armada II family the AI step that forces a computer seat's
+/// flag back also switches that seat's wormhole travel on (read from the executable, static; the
+/// hooks do not patch it), so a `false` there switches it on after the script's other commands
+/// of the tick (a travel write of the same tick does not outlast it, as in the original).
 pub(crate) fn set_is_ai(c: &mut Ctx, call: &str, team: Option<PlayerId>, ai: bool) {
     let Some(t) = team else { return };
     if ai && t == c.seat {
         c.unsupported(&format!("{call}: handing the human seat to the AI"));
     }
+    let travel = !ai
+        && c.content.as_ref().is_some_and(|db| db.profile().is_armada2())
+        && super::state_queries::flag_forced_back(c, t);
     c.ai_requests.push(AiRequest::SetAi(t, ai));
+    if travel {
+        c.roots.force_travel(t);
+    }
 }
 
 pub(crate) fn replan(c: &mut Ctx) {

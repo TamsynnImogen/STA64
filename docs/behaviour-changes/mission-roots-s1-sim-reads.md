@@ -1,0 +1,13 @@
+# PR #0000: Roots mission API batch S1: getters read the simulation, script replace and system flags
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| `wormhole.link`, `expireOnClose`, `owner`, `deleteOnTransport`, `player.useWormholes`, `entity.hide` | all with mission Lua | Read back the value last written on the handle | Read the simulation's state, so values set by Armada II calls or the map read back too; an unpaired gate's `link` is an invalid wormhole handle (loader source and executable, static) | The loader reads the engine's fields |
+| `wormhole.status` of a gate no craft crossed yet | all with mission Lua | Open | Closed, the simulation's initial gate state | Follows the sim's gate model |
+| `Player:getAmountTraded` | Armada II family | Latinum only; `From` answered `other`'s deliveries to this seat | Crew, dilithium, latinum and metal; `From` answers the seat's own total deliveries when `other` is the seat itself, else 0 (executable, static) | Engine tally and its quirk |
+| Dilithium, metal and crew delivery tally | Fo3, Fo4, FleetOps4 | Kept in stock Armada II only | Kept in every Armada II family profile (moves match digests once a cargo ship unloads) | Same routines in every Armada II family game (executable and hook, static) |
+| `Race.repairStrength` without the ODF key | all with mission Lua | 0 | 1, the engine default (executable, static) | Engine default |
+| `SetIsAITeam(computer seat, false)` | Armada II family | Seat's wormhole travel unchanged | The engine's restore of the AI flag also turns the seat's wormhole travel on | Executable, static |
+| `entity:replace(odf)` | Fo3, Fo4, FleetOps4 | Stock removal and spawn; other handles kept the old object; unknown ODF kept the handle | Fleet Operations hook replacement: race, label and replacement link carry over, every handle follows with `OnReplace`; unknown ODF leaves the calling handle naming nothing (executable and hook, static) | The hook replaces `ReplaceObject` there |
+| `craft.systems.*.active` / `permanentDisable` | all with mission Lua | Both were the Armada II `Disable*` switch (with its side effects) | Two raw flags: `active = false` lasts until the next step unless permanent, timed, damaged or without a maximum; `permanentDisable` alone takes nothing offline; no side effects of the `Disable*` routine (loader source and executable, static) | The loader writes the raw fields |
+| `craft.systems.*.maxHitpoints = n` | all with mission Lua | Counted, no effect | Sets that system's maximum for this craft, used by `health` and the return to service | Loader writes the raw field |

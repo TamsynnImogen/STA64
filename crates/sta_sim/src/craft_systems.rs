@@ -1,0 +1,210 @@
+//! The raw craft-system fields the Roots loader writes (`craft.systems.*`, #2028 batch S1).
+//!
+//! Rule (read from the loader source and the executable, static; the Armada II family engines
+//! alike): a system has two flags, online and permanently disabled, and a maximum. The loader's
+//! `active` and `permanentDisable` write the flags raw, `maxHitpoints` the maximum. Every step the
+//! engine puts an offline system back online unless it is permanently disabled, a timed disable
+//! still runs, its hit points are below its maximum or the maximum is zero. So `active = false` on
+//! a whole system lasts one step, and `permanentDisable = true` alone takes nothing offline. The
+//! health the loader reads is hit points over that maximum.
+//!
+//! STA64 keeps the switches as before (the engine and weapon switch bits, the system switch
+//! bits) and, per craft, which systems a script took offline that the rule brings back, the
+//! permanent flags and the maxima a script wrote. A raw write has none of the side effects of the
+//! Armada II `Disable*` calls (an engine stop, emptied shields). A system switched off another way
+//! (an Armada II call, a special weapon) is not brought back by this rule; it reads as
+//! permanently disabled while its switch holds. Saved, and hashed once any row exists.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use sta_core::{EntityId, Fixed};
+
+use crate::command::{Subsystem, SystemField};
+use crate::view::UnitFlags;
+use crate::world::{Entities, EntityKind, Fnv};
+use crate::Sim;
+
+const SYSTEMS: [Subsystem; 5] = [Subsystem::Engines, Subsystem::Weapons, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors];
+
+/// One craft's script-written system fields; the default row is never stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub(crate) struct Row {
+    /// Bit `n`: system `n` was taken offline by `active = false` and comes back when it may.
+    pub returning: u8,
+    /// Bit `n`: system `n` is permanently disabled.
+    pub permanent: u8,
+    /// System `n`'s maximum for this craft, in whole points, once written.
+    pub max: [Option<i32>; 5],
+}
+
+/// Every craft's rows, ascending id.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CraftSystems(BTreeMap<EntityId, Row>);
+
+/// What scripts read of one craft's systems ([`crate::script_reads::ScriptReadsView::systems`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemRow {
+    pub id: EntityId,
+    /// Bit `n`: system `n` reads as permanently disabled (the flag, or a switch the step rule
+    /// does not bring back).
+    pub permanent: u8,
+    /// System `n`'s maximum written for this craft.
+    pub max: [Option<i32>; 5],
+}
+
+impl CraftSystems {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn edit(&mut self, id: EntityId, f: impl FnOnce(&mut Row)) {
+        let mut row = self.0.remove(&id).unwrap_or_default();
+        f(&mut row);
+        if row != Row::default() {
+            self.0.insert(id, row);
+        }
+    }
+
+    pub(crate) fn get(&self, id: EntityId) -> Row {
+        self.0.get(&id).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn forget(&mut self, id: EntityId) {
+        self.0.remove(&id);
+    }
+
+    pub(crate) fn rows(&self) -> Vec<(EntityId, Row)> {
+        self.0.iter().map(|(&id, &r)| (id, r)).collect()
+    }
+
+    /// Rows out of order, of anything but a live craft or station, or default are refused.
+    pub(crate) fn restore(rows: Vec<(EntityId, Row)>, units: &Entities) -> Option<Self> {
+        let vessel = |id: EntityId| units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station));
+        if rows.windows(2).any(|w| w[0].0 >= w[1].0) || rows.iter().any(|&(id, r)| !vessel(id) || r == Row::default() || (r.returning | r.permanent) & !0b1_1111 != 0) {
+            return None;
+        }
+        Some(Self(rows.into_iter().collect()))
+    }
+
+    /// Nothing is hashed while empty.
+    pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        if self.is_empty() {
+            return;
+        }
+        h.str("craft-systems-v1");
+        for (&id, r) in &self.0 {
+            h.u64(u64::from(id.0));
+            h.u64(u64::from(r.returning) | u64::from(r.permanent) << 8);
+            for max in r.max {
+                h.u64(max.map_or(0, |m| (i64::from(m) as u64) << 1 | 1));
+            }
+        }
+    }
+}
+
+impl Sim {
+    fn system_switched_off(&self, id: EntityId, n: usize) -> bool {
+        let Some(u) = self.units.get(id) else { return false };
+        match SYSTEMS[n] {
+            Subsystem::Engines => u.flags.contains(UnitFlags::ENGINES_OFF),
+            Subsystem::Weapons => u.flags.contains(UnitFlags::WEAPONS_OFF),
+            _ => self.subsystems.get(id).is_some_and(|r| r.off & (1 << n) != 0),
+        }
+    }
+
+    /// The switch alone, raw: no engine stop, no emptied shields.
+    fn set_system_switch(&mut self, id: EntityId, n: usize, off: bool) {
+        match SYSTEMS[n] {
+            Subsystem::Engines => { self.set_flag(id, UnitFlags::ENGINES_OFF, off); }
+            Subsystem::Weapons => { self.set_flag(id, UnitFlags::WEAPONS_OFF, off); }
+            _ => self.subsystems.edit(id, |r| r.off = if off { r.off | 1 << n } else { r.off & !(1 << n) }),
+        }
+    }
+
+    /// `Edit::CraftSystem`.
+    pub(crate) fn edit_craft_system(&mut self, id: EntityId, sub: Subsystem, field: SystemField) -> bool {
+        let live = self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station) && !u.flags.contains(UnitFlags::DYING));
+        if !live {
+            return false;
+        }
+        let n = crate::combat::damage::system(sub);
+        let bit = 1u8 << n;
+        match field {
+            SystemField::Active(on) => {
+                self.set_system_switch(id, n, !on);
+                self.craft_systems.edit(id, |r| r.returning = if on { r.returning & !bit } else { r.returning | bit });
+            }
+            SystemField::PermanentDisable(on) => {
+                // Cleared on a system that is off: the step rule may bring it back now.
+                let off = self.system_switched_off(id, n);
+                self.craft_systems.edit(id, |r| {
+                    r.permanent = if on { r.permanent | bit } else { r.permanent & !bit };
+                    if !on && off {
+                        r.returning |= bit;
+                    }
+                });
+            }
+            SystemField::MaxHitpoints(max) => self.craft_systems.edit(id, |r| r.max[n] = Some(max)),
+        }
+        true
+    }
+
+    /// System `n`'s hit points and maximum for this craft: `[now, maximum]` in whole points.
+    fn system_points(&self, id: EntityId, n: usize) -> Option<[Fixed; 2]> {
+        let u = self.units.get(id)?;
+        let def = self.content.as_deref()?.unit(u.def)?;
+        let full = def.system_hit_points[n];
+        let damage = Fixed::from_bits(self.subsystems.get(id).map_or(0, |r| r.damage[n]));
+        let max = self.craft_systems.get(id).max[n].map_or(full, Fixed::from_int);
+        Some([(full - damage).max(Fixed::ZERO), max])
+    }
+
+    /// The step rule: each system a script took offline comes back on unless it is permanently
+    /// disabled, a timed disable runs, it is below its maximum or the maximum is zero. Run before
+    /// the step's commands, so a system switched off by a command stays off for that step.
+    pub(crate) fn step_craft_systems(&mut self) {
+        if self.craft_systems.is_empty() {
+            return;
+        }
+        for (id, row) in self.craft_systems.rows() {
+            for n in (0..5).filter(|&n| row.returning & (1 << n) != 0 && row.permanent & (1 << n) == 0) {
+                let timed = match SYSTEMS[n] {
+                    Subsystem::Engines => self.specials.engines_held(id, self.clock),
+                    Subsystem::Shields => self.specials.shields_held(id, self.clock),
+                    sub => self.specials.a2_held(id, sub, self.clock),
+                };
+                let destroyed = self.subsystems.get(id).is_some_and(|r| r.destroyed(n));
+                let Some([now, max]) = self.system_points(id, n) else { continue };
+                if timed || destroyed || now < max || max <= Fixed::ZERO {
+                    continue;
+                }
+                self.set_system_switch(id, n, false);
+                self.craft_systems.edit(id, |r| r.returning &= !(1 << n));
+            }
+        }
+    }
+
+    /// What scripts read of each craft's systems, ascending id: every craft with a row or a
+    /// system switched off.
+    pub(crate) fn craft_system_rows(&self) -> Vec<SystemRow> {
+        let mut ids: Vec<EntityId> = self.craft_systems.0.keys().copied().collect();
+        ids.extend(self.units.iter().filter(|u| u.flags.contains(UnitFlags::ENGINES_OFF) || u.flags.contains(UnitFlags::WEAPONS_OFF)).map(|u| u.id));
+        ids.extend(self.subsystems.to_rows().into_iter().filter(|(_, r)| r.switches() != 0).map(|(id, _)| id));
+        ids.sort_unstable();
+        ids.dedup();
+        ids.into_iter()
+            .filter(|&id| self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station)))
+            .filter_map(|id| {
+                let row = self.craft_systems.get(id);
+                let switched = (0..5).filter(|&n| self.system_switched_off(id, n)).fold(0u8, |bits, n| bits | 1 << n);
+                let permanent = row.permanent | (switched & !row.returning);
+                (permanent != 0 || row.max.iter().any(Option::is_some)).then_some(SystemRow { id, permanent, max: row.max })
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+#[path = "craft_systems_tests.rs"]
+mod tests;
