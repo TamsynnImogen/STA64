@@ -19,12 +19,12 @@ pub const CATEGORIES: [&str; 10] = [
 
 pub fn clean(text: &str) -> String {
     static SECRET: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)authorization|bearer |password|passwd|token|cookie|secret|credential|api[_ -]?key|gh[pousr]_|github_pat_|private key").unwrap()
+        Regex::new(r"(?i)authorization|bearer|password|passwd|token|cookie|secret|credential|api[_ -]?key|gh[pousr]_|github_pat_|private key").unwrap()
     });
     static PRIVATE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?ix)
- (?:[a-z]:[\\/]|/|\\\\|https?://)[^\r\n]* |
+ (?:[a-z]:[\\/]|[\\/]|https?://)[^\r\n]* |
  \b[\w.+-]+@[\w.-]+ |
  \b(?:\d{1,3}\.){3}\d{1,3}(:\d+)?\b |
  (?:[a-f0-9]{0,4}:){2,}[a-f0-9:]+ |
@@ -32,12 +32,14 @@ pub fn clean(text: &str) -> String {
         )
         .unwrap()
     });
+    static INVISIBLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{Cc}\p{Cf}]").unwrap());
     text.lines()
         .map(|line| {
-            if SECRET.is_match(line) {
+            let line = INVISIBLE.replace_all(line, "");
+            if SECRET.is_match(&line) {
                 return "[sensitive line removed]".into();
             }
-            let mut s = PRIVATE.replace_all(line, "[private]").into_owned();
+            let mut s = PRIVATE.replace_all(&line, "[private]").into_owned();
             static USERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
                 ["USER", "USERNAME"]
                     .into_iter()
@@ -54,7 +56,7 @@ pub fn clean(text: &str) -> String {
             for user in USERS.iter() {
                 s = user.replace_all(&s, "[user]").into_owned();
             }
-            s.chars().filter(|c| !c.is_control()).collect::<String>()
+            s
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -126,9 +128,16 @@ impl Preview {
                 .collect(),
         );
         let context = read(&dir.join("context.json"));
-        let mut session = read(&dir.join("session.json"));
-        if session.is_null() {
-            session = json!({"version":version()})
+        // Only launch metadata belongs here. Optional diagnostics must
+        // come from the explicit selections below, even on old sessions.
+        let stored = read(&dir.join("session.json"));
+        let mut session = json!({"version":version()});
+        for key in ["version", "commit", "channel", "started", "build_epoch"] {
+            if let Some(v) = stored.get(key)
+                && (v.is_string() || v.is_number() || v.is_null())
+            {
+                session[key] = v.clone();
+            }
         }
         session["duration_seconds"] =
             json!(now().saturating_sub(session["started"].as_u64().unwrap_or(now())));
@@ -194,16 +203,19 @@ impl Preview {
             {
                 let log = source == "engine.log";
                 let bound = if log && f.extended { 262144 } else { 65536 };
+                // Match whole lines before clipping a marker off either end.
+                let raw_len = s.len();
+                let s = clean(&s);
                 let mut start = s.len().saturating_sub(bound);
                 while !s.is_char_boundary(start) {
                     start += 1;
                 }
-                let mut text = clean(if log {
-                    &s[start..]
+                let mut text = if log {
+                    s[start..].to_owned()
                 } else {
-                    &s[..s.floor_char_boundary(bound.min(s.len()))]
-                });
-                if start > 0 || log && dir.join("log-truncated").exists() {
+                    s[..s.floor_char_boundary(bound.min(s.len()))].to_owned()
+                };
+                if raw_len > bound || start > 0 || log && dir.join("log-truncated").exists() {
                     text.insert_str(
                         0,
                         if log {
@@ -319,6 +331,30 @@ pub fn folder(root: &Path, dir: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sensitive_lines_are_removed_before_clipping_or_export() {
+        let base = Fixture::new();
+        let dir = &base.0;
+        let log = format!("password={}hidden-value\nvisible", "x".repeat(66000));
+        fs::write(dir.join("engine.log"), log).unwrap();
+        save(
+            &dir.join("session.json"),
+            json!({"commit":"abc","private":"hidden-field","profile":{"lineage":"hidden-profile"}}),
+        )
+        .unwrap();
+        let p = Preview::make(dir, Form {
+            title: "Test".into(),
+            category: "Crash".into(),
+            logs: true,
+            description: "to\u{200b}ken=hidden-invisible\napi\tkey=hidden-key\n\\Users\\hidden-name\\notes".into(),
+            ..Default::default()
+        }).unwrap();
+        assert!(p.files["logs/sta64.log"].contains("visible"));
+        assert!(p.files["session.json"].contains("abc"));
+        assert!(!p.files.values().any(|v| v.contains("hidden-")));
+        assert!(!p.remote.to_string().contains("hidden-"));
+    }
+
     #[test]
     fn log_limits_and_public_preview_are_explicit() {
         let base = Fixture::new();

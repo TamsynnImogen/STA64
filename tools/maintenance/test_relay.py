@@ -17,6 +17,12 @@ class Reports(unittest.TestCase):
                         "version":"1.2.3", "commit":"a"*40, "profile":"sta1classic"}
         self.payload["report"].update(category="Crash", title="Example @owner", description="/" + "home" + "/synthetic")
 
+    def test_relative_windows_paths_and_split_credentials(self):
+        self.payload["diagnostics"] = "api\tkey=hidden-value\n\\Users\\hidden-user\\data\nuseful"
+        body = relay.issue(self.payload)["body"]
+        self.assertIn("useful", body)
+        self.assertNotIn("hidden-", body)
+
     def test_retry_and_redaction(self):
         sent = []
         for _ in range(2):
