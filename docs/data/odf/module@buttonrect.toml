@@ -7,5 +7,6 @@ purpose = "Button position and size for the module"
 
 [support]
 status = "yes"
+note = "The Fleet Operations stock HUD places each valid rectangle independently. A missing or invalid rectangle leaves just that slot in the command grid."
 ignored = ["A1", "A2"]
 verified = { FO3 = "exe", FO4 = "exe", Roots = "exe" }

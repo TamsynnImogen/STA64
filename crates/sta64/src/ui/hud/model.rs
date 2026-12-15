@@ -971,7 +971,7 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
     let caps = commands::shared(feed);
     let builder = build_enabled(feed, &caps).then(|| builder(feed)).flatten();
     if let Page::Modules(page) = page {
-        return module_yard::buttons(feed, page, capacity);
+        return module_yard::buttons(feed, page, capacity, stock);
     }
     if page == Page::Formations && caps.move_order {
         if feed.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic) {
