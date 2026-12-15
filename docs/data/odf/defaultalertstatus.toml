@@ -6,6 +6,7 @@ kind = "enum"
 purpose = "Per-craft default alert status override (0-3), -1 inherits from producer"
 
 [support]
+note = "Original rule (executable, static; STA64 differs): Evolution and Roots hooks: when a craft is created, after the `defaultGreenAlert` defaults, `defaultAlertStatus`, unless left at its inherit value, sets its starting alert status; computer-player units are later overwritten by the stock AI set-up. FO3 has no such key. STA64 does not read it."
 status = "no"
 ignored = ["A1", "A2", "FO3"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

@@ -7,6 +7,6 @@ purpose = "Weapon used for a self-destructing missile-like attack; changes attac
 
 [support]
 status = "partial"
-note = "An attack order closes to this weapon's range and fires it; the attack cursor is offered without a regular weapon. Not yet: no collision avoidance of the weapon's target. Armada I has no such key: ignored there."
+note = "An attack order closes to this weapon's range and fires it; the attack cursor is offered without a regular weapon. Not yet: no collision avoidance of the weapon's target. Armada I has no such key: ignored there. Original rule (executable, static; STA64 differs): A craft whose `missileDetonator` names a weapon closes on an attack target to that weapon's range and fires it, and is offered the attack cursor without a regular weapon (STA64 matches); the original also reads it when keeping the craft from colliding with map objects, which STA64 does not do yet. A2 family and FO; Armada I has no such key."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe" }

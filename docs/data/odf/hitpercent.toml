@@ -7,6 +7,6 @@ purpose = "Undocumented percentage value of the planet shield"
 
 [support]
 status = "no"
-note = "planet_shield (Armada II family): the planet's shield generator hit percent once the shield is built. Not applied yet."
+note = "planet_shield (Armada II family): the planet's shield generator hit percent once the shield is built. Not applied yet. Original rule (executable, static; STA64 differs): Format pattern for the per-subsystem keys (enginesHitPercent and so on): the hit-location weight. Open gaps are those in the per-subsystem key files (timed-off systems keep their weight, whole-number truncation, integer roll)."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe" }

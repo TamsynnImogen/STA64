@@ -7,6 +7,6 @@ purpose = "Uses a hardcoded formation suited to saucer/stardrive merging"
 
 [support]
 status = "partial"
-note = "Fusing fleet formation choice: a fusing weapon class with the key set forms the saucer-type formation, otherwise the cube-type one (read from the executable, static; Fleet Operations engines the same). STA64 gates its integrate rule on the key plus the class shape, so a mod that sets it differently from the stock pairing differs. Dormant in stock data."
+note = "Fusing fleet formation choice: a fusing weapon class with the key set forms the saucer-type formation, otherwise the cube-type one (read from the executable, static; Fleet Operations engines the same). STA64 gates its integrate rule on the key plus the class shape, so a mod that sets it differently from the stock pairing differs. Dormant in stock data. Original rule (executable, static; STA64 differs): A fusing weapon builds its fused fleet in the saucer-type formation when `saucerFormation` is set and in the cube-type formation otherwise, spaced by `initialDistance`; nothing else depends on it (A2 and FO engines alike, dormant in stock data). STA64 also requires the stock class shape before it treats the weapon as a saucer merge, so a mod that sets the key on another fusing weapon differs; the formation choice should follow the key alone."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe" }

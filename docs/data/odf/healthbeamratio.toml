@@ -6,6 +6,7 @@ kind = "float"
 purpose = "Hull fraction that must remain before boarding may start (shields must be zero)"
 
 [support]
+note = "Original rule (executable, static; STA64 differs): Evolution and Roots hooks: a boarding beam can target an enemy only if `healthBeamRatio` is at its default (no limit) or the target's hull fraction is at or below the ratio. FO3 has no such key. STA64 does not read it."
 status = "no"
 ignored = ["A1", "A2", "FO3"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

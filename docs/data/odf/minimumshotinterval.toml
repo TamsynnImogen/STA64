@@ -4,3 +4,8 @@ key = "minimumShotInterval"
 engine = "A2"
 kind = "float"
 purpose = "Seconds between banked shots"
+
+[support]
+note = "Original rule (executable, static; STA64 differs): For a `saveFire` cannon, the shortest gap in seconds between banked shots, restarted on every fire and miss (a fixed short gap by default); a shot is ready only when both the reload and this gap have run out. Scales with the owner's time factor. Same in all five games. STA64 does not read it."
+status = "no"
+verified = { A1 = "exe", A2 = "exe" }

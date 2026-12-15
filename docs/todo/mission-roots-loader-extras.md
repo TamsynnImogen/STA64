@@ -10,5 +10,5 @@
 - [ ] `Wormhole.owner` and `deleteOnTransport` read back what a Roots script wrote; the gate team and switch set by Armada II calls are not in the view. `status` of a gate STA64 does not animate reads Open (not measured) (#2028).
 - [ ] `Entity.hide` reads back what a Roots script wrote; the sim's hidden flag is not in the view (#2028).
 - [ ] `Game.updateTime` gates timers, condition monitors and the registered callbacks. Entity hooks, event monitors and text input still run every tick, because they read that tick's events; the loader gates them too (#2028).
-- [ ] `Race.repairStrength` of a race ODF without the key reads 0, and `instantActionSlot` of a race with no place in the setup list reads -1; the engine's defaults are not measured. The race values are not in the content digest (#2028).
+- [ ] `Race.repairStrength`: answer the engine's built-in default (a named constant, read from the executable, static) for a race ODF without the key, not 0. Still open: whether the Roots hook's race constructor keeps that default. (fix: A race ODF without `repairStrength` gets the engine's built-in default (not zero). `instantActionSlot` reads the race ODF key with the engine's default for an absent key, which STA64 already follows; read from the executable, static)
 - [ ] `Debug.commandLine` is always `""`; a script that detects its mod through it sees none (#2028).

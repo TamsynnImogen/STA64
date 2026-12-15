@@ -6,6 +6,7 @@ kind = "bool"
 purpose = "If set, the exploding object is credited for kills caused in the admiral's log"
 
 [support]
+note = "Original rule (executable, static; STA64 differs): Same gate as `blameTheShooter` but on the explosion class (A2 family, default false): when set, shockwave kills are credited to the exploding unit's source. STA64 has no shockwave damage in the sim yet."
 status = "no"
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe" }
