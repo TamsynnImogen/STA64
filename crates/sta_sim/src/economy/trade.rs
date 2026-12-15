@@ -234,8 +234,14 @@ impl Sim {
     pub(crate) fn mission_cargo_view(&self) -> MissionCargoView {
         let Some(db) = self.content.as_deref() else { return MissionCargoView::default() };
         let a2 = db.profile().is_armada2();
-        if !a2 && !db.features().a1_compat { return MissionCargoView::default(); }
-        let mut view = MissionCargoView { holds: self.cargo_view(), ..Default::default() };
+        let script_rows = MissionCargoView {
+            nodes: self.economy.node_amounts(db, &self.units),
+            cargo_ships: self.economy.cargo_ship_rows(db, &self.units),
+            colony_ships: self.colonies.ship_views(),
+            ..Default::default()
+        };
+        if !a2 && !db.features().a1_compat { return script_rows; }
+        let mut view = MissionCargoView { holds: self.cargo_view(), ..script_rows };
         if a2 {
             for row in &view.holds {
                 let id = row.entity;
@@ -558,6 +564,34 @@ impl Economy {
 
     pub(crate) fn trading(&self, id: EntityId) -> bool {
         self.traders.get(id).is_some_and(|trader| trader.route.is_some() || trader.dock.is_some())
+    }
+
+    /// Every cargo ship's route and hold, ascending id (mission scripts).
+    pub(crate) fn cargo_ship_rows(&self, db: &ContentDb, units: &Entities) -> Vec<crate::view::CargoShipRow> {
+        units.iter().filter(|u| db.unit(u.def).is_some_and(|d| d.class.0 == "cargo_ship")).map(|u| {
+            let m = self.traders.get(u.id).copied().unwrap_or_default();
+            crate::view::CargoShipRow {
+                id: u.id,
+                start: m.source,
+                goal: m.destination,
+                trading: m.route == Some(Route::Goods),
+                next: match m.route {
+                    Some(Route::Loading(r) | Route::Shipping(r)) => Some(r),
+                    _ => None,
+                },
+                hold: m.hold.map(|h| crate::view::CargoHoldRow {
+                    amount: h.amount,
+                    resource: match h.cargo {
+                        Cargo::Resource(r) => Some(r),
+                        Cargo::Goods { .. } => None,
+                    },
+                    goods: match h.cargo {
+                        Cargo::Goods { station, value, .. } => Some((station, value)),
+                        Cargo::Resource(_) => None,
+                    },
+                }),
+            }
+        }).collect()
     }
 
     pub(crate) fn ferengi_visiting(&self, station: EntityId) -> bool {

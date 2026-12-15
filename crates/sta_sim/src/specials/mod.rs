@@ -246,6 +246,8 @@ pub enum CloakState {
 pub struct Specials {
     /// Special energy of units that have a pool.
     energy: Table<Fixed>,
+    /// Pool maximums a mission wrote (`Edit::MaxSpecialEnergy`); the definition's otherwise.
+    max: Table<Fixed>,
     cloak: Table<CloakState>,
     /// Fleet Operations cloaks asked to engage with too little special energy: the request stays
     /// and engages once the pool holds the cost (the hooks keep the trigger; stock drops it).
@@ -307,11 +309,50 @@ impl Specials {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.energy.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty()
+        self.energy.is_empty() && self.max.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty()
     }
 
     pub fn energy_of(&self, id: EntityId) -> Option<Fixed> {
         self.energy.get(id).copied()
+    }
+
+    /// The unit's maximum special energy: the one a mission wrote, else its definition's.
+    pub fn max_energy(&self, id: EntityId, def: &UnitDef) -> Fixed {
+        self.max.get(id).copied().unwrap_or(def.special_energy_max)
+    }
+
+    /// The unit's pool limits: [`energy_def`] with the maximum a mission wrote.
+    pub fn pool(&self, id: EntityId, def: &UnitDef) -> Option<EnergyDef> {
+        energy_def(def).map(|e| EnergyDef { max: self.max_energy(id, def), ..e })
+    }
+
+    /// `Edit::MaxSpecialEnergy`: the unit's maximum, kept within 0..1e9 (STA64's bounds; the
+    /// loader writes the raw field). The current energy is cut to it, never raised. False for a
+    /// unit with no pool.
+    pub(crate) fn set_max_energy(&mut self, units: &Entities, db: &ContentDb, id: EntityId, to: Fixed) -> bool {
+        let Some(def) = units.get(id).filter(|unit| unit.hull[0] > Fixed::ZERO).and_then(|unit| db.unit(unit.def)) else {
+            return false;
+        };
+        let Some(pool) = self.pool(id, def) else { return false };
+        let max = to.max(Fixed::ZERO).min(Fixed::from_int(1_000_000_000));
+        let now = self.energy.get(id).copied().unwrap_or(pool.max);
+        self.energy.insert(id, now.min(max));
+        self.max.insert(id, max);
+        true
+    }
+
+    /// The written maximums, ascending id, for the snapshot.
+    pub(crate) fn max_rows(&self) -> Vec<(EntityId, Fixed)> {
+        self.max.iter().map(|(i, m)| (i, *m)).collect()
+    }
+
+    /// Restore [`Specials::max_rows`]; `None` for rows out of order or a negative maximum.
+    pub(crate) fn restore_max(&mut self, rows: Vec<(EntityId, Fixed)>) -> Option<()> {
+        if rows.iter().any(|r| r.1 < Fixed::ZERO) {
+            return None;
+        }
+        self.max = Table::from_rows(rows)?;
+        Some(())
     }
 
     pub(crate) fn set_energy(&mut self, units: &Entities, db: &ContentDb, id: EntityId, to: Fixed) -> bool {
@@ -319,7 +360,7 @@ impl Specials {
             .get(id)
             .filter(|unit| unit.hull[0] > Fixed::ZERO)
             .and_then(|unit| db.unit(unit.def))
-            .and_then(energy_def)
+            .and_then(|d| self.pool(id, d))
         else {
             return false;
         };
@@ -414,6 +455,14 @@ impl Specials {
         }
         self.a1.hash_into(h);
         self.a2.hash_into(h);
+        // Absent until a mission writes one, so digests without any stay as they were.
+        if !self.max.is_empty() {
+            h.u64(self.max.len() as u64);
+            for (id, m) in self.max.iter() {
+                h.u64(id.0 as u64);
+                h.fixed(*m);
+            }
+        }
     }
 
     pub(crate) fn to_rec(&self) -> SpecialsRec {
@@ -436,6 +485,7 @@ impl Specials {
             pending: Table::from_rows(r.pending.into_iter().map(|i| (i, ())).collect())?,
             recloak: Table::from_rows(r.recloak)?,
             muted: Table::from_rows(r.muted.into_iter().map(|i| (i, ())).collect())?,
+            max: Table::default(),
             started: Vec::new(),
             crew_delay: Vec::new(),
             a1: a1::State::from_rec(r.a1)?,
@@ -658,6 +708,7 @@ impl Specials {
             .energy
             .iter()
             .map(|r| r.0)
+            .chain(self.max.iter().map(|r| r.0))
             .chain(self.cloak.iter().map(|r| r.0))
             .chain(self.muted.iter().map(|r| r.0))
             .chain(self.pending.iter().map(|r| r.0))
@@ -666,6 +717,7 @@ impl Specials {
             .collect();
         for id in gone {
             self.energy.remove(id);
+            self.max.remove(id);
             self.cloak.remove(id);
             self.muted.remove(id);
             self.pending.remove(id);
@@ -686,7 +738,7 @@ impl Specials {
             let Some(e) = units
                 .get(id)
                 .and_then(|u| db.unit(u.def))
-                .and_then(energy_def)
+                .and_then(|d| self.pool(id, d))
             else {
                 continue;
             };

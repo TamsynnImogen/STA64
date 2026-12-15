@@ -597,6 +597,32 @@ pub enum Edit {
     /// the mission host right after a fleet's group move; groups a player makes keep ADR 0011
     /// G7. False when none of the craft is in a group. SCRIPT/BENCH only. Appended tag 67.
     ScriptFleet { units: Vec<EntityId> },
+    /// A mission's write of a unit's maximum special energy (the Roots loader's `maxSpecialEnergy`,
+    /// and its `specialEnergyValue` setter, which writes the maximum): kept within 0..1e9 and
+    /// written raw; the refill and the energy edits clamp to it ([`crate::specials`]). Rejected
+    /// for a unit with no special energy pool or one that is dying. SCRIPT/BENCH only. Appended
+    /// tag 68.
+    MaxSpecialEnergy(EntityId, Fixed),
+    /// A mission's write of what is left of one resource in a resource node (the Roots loader's
+    /// `resources`), by stock slot (dilithium 0, latinum 1, metal 2, biomatter 3), kept within
+    /// 0..1e9 ([`crate::economy`]). Rejected for anything but a live resource node and a slot
+    /// outside the stock. SCRIPT/BENCH only. Appended tag 69.
+    NodeAmount(EntityId, u8, Fixed),
+    /// A mission's write of a colony ship's order counter (the Roots loader's `Colony`), with the
+    /// rules in [`crate::colony`]. Rejected for a ship with no colonize order. SCRIPT/BENCH only.
+    /// Appended tag 70.
+    ColonyShip(EntityId, ColonyCounter, Fixed),
+}
+
+/// Which counter an [`Edit::ColonyShip`] writes (appended variants only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColonyCounter {
+    /// The colonists still aboard (`colonists`).
+    Colonists,
+    /// The colonists aboard when the order began (`initialColonists`).
+    InitialColonists,
+    /// The planet's population when the order began (`initialPopulation`).
+    InitialPopulation,
 }
 
 /// What an [`Edit::BuildQueue`] does (appended variants only).
@@ -977,6 +1003,20 @@ mod tests {
         let edit = Edit::RepairTarget(EntityId(3), EntityId(4));
         assert_eq!(postcard::to_allocvec(&edit).unwrap(), [66, 3, 4]);
         assert_eq!(postcard::from_bytes::<Edit>(&[66, 3, 4]).unwrap(), edit);
+    }
+
+    #[test]
+    fn roots_economy_edits_append_tags_68_to_70() {
+        let edits = [
+            (Edit::MaxSpecialEnergy(EntityId(3), Fixed::ONE), 68),
+            (Edit::NodeAmount(EntityId(3), 2, Fixed::ONE), 69),
+            (Edit::ColonyShip(EntityId(3), ColonyCounter::InitialPopulation, Fixed::ONE), 70),
+        ];
+        for (edit, tag) in edits {
+            let bytes = postcard::to_allocvec(&edit).unwrap();
+            assert_eq!(bytes[0], tag, "{edit:?}");
+            assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
+        }
     }
 
     #[test]

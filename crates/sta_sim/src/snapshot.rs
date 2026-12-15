@@ -904,6 +904,7 @@ impl Sim {
         let attitudes: Vec<_> = self.units.iter().filter_map(|unit| unit.attitude.map(|a| (unit.id, a))).collect();
         out.extend(postcard::to_allocvec(&attitudes).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(self.mine_arrays.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.specials.max_rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1404,6 +1405,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the special energy maximums missions wrote.
+        let (energy_max_rows, rest): (Vec<(EntityId, Fixed)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1679,6 +1686,7 @@ impl Sim {
             .filter(|s| s.a1.valid(clock, &units, content.as_deref(), s) && s.a2.valid(clock, &units, content.as_deref()))
             .ok_or_else(|| corrupt("specials"))?;
         specials.restore_fleet_cloak(fleet_cloak_rows).ok_or_else(|| corrupt("Fleet Operations cloak rows"))?;
+        specials.restore_max(energy_max_rows).ok_or_else(|| corrupt("special energy maximum rows"))?;
         specials.a1.restore_mines(stock_mine_rows, content.as_deref(), clock)
             .ok_or_else(|| corrupt("stock anti-matter mine flight rows"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))
@@ -2485,7 +2493,9 @@ mod tests {
 
         // No trailer is damage, not another build; the last numbered format had none and loads.
         assert!(matches!(Sim::from_snapshot(body, sim.content.clone()), Err(SnapshotError::Corrupt(_))));
-        let mut numbered = body.to_vec();
+        // Format 127 ends before the records appended in the development format (here the special
+        // energy maximums, an empty list).
+        let mut numbered = body[..body.len() - 1].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

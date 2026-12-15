@@ -1423,8 +1423,9 @@ impl Sim {
             A2Effect::RestoreEnergy(amount) => {
                 if let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) {
                     self.specials.ensure_pool(id, def);
+                    let max = self.specials.max_energy(id, def);
                     if let Some(energy) = self.specials.energy_mut(id) {
-                        *energy = add_capped(*energy, amount, def.special_energy_max);
+                        *energy = add_capped(*energy, amount, max);
                     }
                 }
                 None

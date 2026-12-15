@@ -214,10 +214,11 @@ impl Sim {
         {
             return false;
         }
-        let energy = self.specials.energy_of(unit.id).unwrap_or(def.special_energy_max);
+        let max = self.specials.max_energy(unit.id, def);
+        let energy = self.specials.energy_of(unit.id).unwrap_or(max);
         match self.autonomy.levels(unit.id)[1] {
             2 => true,
-            1 => energy * Fixed::from_int(2) > def.special_energy_max,
+            1 => energy * Fixed::from_int(2) > max,
             _ => false,
         }
     }

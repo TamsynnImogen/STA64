@@ -199,3 +199,26 @@ fn energy_edit_snapshot_and_recorded_replay_continue_identically() {
     let replay = Replay::decode(&recorder.finish().encode()).unwrap();
     assert_eq!(replay.play(db).unwrap().digest(), digest);
 }
+
+#[test]
+fn a_max_energy_edit_cuts_the_pool_caps_the_refill_and_is_saved() {
+    let (mut sim, id, no_pool, _) = scene("fx_cloaker", 2000);
+    let before = sim.digest();
+    assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::MaxSpecialEnergy(no_pool, Fixed::ONE)), "no pool");
+    assert!(!sim.apply_edit(PlayerId(1), &Edit::MaxSpecialEnergy(id, Fixed::ONE)));
+    assert_eq!(sim.digest(), before);
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::MaxSpecialEnergy(id, Fixed::from_int(100))));
+    assert_eq!(sim.specials.energy_of(id), Some(Fixed::from_int(100)), "a full pool is cut to the new maximum");
+    for _ in 0..30 {
+        sim.step(&[]);
+    }
+    let view = sim.step(&[]).view;
+    assert_eq!(view.units.iter().find(|u| u.id == id).unwrap().energy, Some([Fixed::from_int(100); 2]), "no refill past it");
+    assert!(sim.apply_edit(PlayerId::BENCH, &Edit::SetEnergy(id, Fixed::from_int(500))));
+    assert_eq!(sim.specials.energy_of(id), Some(Fixed::from_int(100)), "energy edits clamp to it");
+    let loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert_eq!(loaded.specials.max_energy(id, sim.content().unwrap().unit(sim.unit(id).unwrap().def).unwrap()), Fixed::from_int(100));
+    assert_eq!(loaded.digest(), sim.digest());
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::MaxSpecialEnergy(id, Fixed::from_int(-3))));
+    assert_eq!(sim.specials.energy_of(id), Some(Fixed::ZERO), "a negative maximum is kept at 0");
+}

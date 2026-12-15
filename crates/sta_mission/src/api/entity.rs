@@ -274,6 +274,7 @@ impl UserData for Entity {
         super::roots_objects::add_entity_fields(f);
         super::roots_production::add_entity_fields(f);
         super::roots_docks::add_entity_fields(f);
+        super::roots_economy::add_entity_fields(f);
         f.add_field_function_set("owner", |lua, this: AnyUserData, value: Value| {
             if super::roots_fields::set_gate_owner(&*this.borrow::<Entity>()?, &value)? {
                 return Ok(());

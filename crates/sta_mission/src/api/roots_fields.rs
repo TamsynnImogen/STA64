@@ -4,7 +4,8 @@
 //! - entity `hide` is the render-off flag (Armada II's `HideObject`); `underAttack` is
 //!   `UnderAttack(h, 5)`; `specialEnergy` reads the raw energy and writes a fraction of the maximum
 //!   (asymmetric in the loader too); `specialEnergyValue` reads `energy * maximum` (the loader's
-//!   getter multiplies the raw value; its setter, which writes the maximum, is not bound yet);
+//!   getter multiplies the raw value; its setter writes the maximum, as the loader's does);
+//!   `maxSpecialEnergy` is the pool's maximum, read and written raw (batch R3);
 //! - craft `impulseSpeed` is `GetImpulseSpeed` / `SetImpulseSpeed`, `alert` the engine's alert
 //!   setter (the one the Armada II alert calls use, without their live-craft guard; read from the
 //!   executable, static) with `Craft.AlertState` numbers, `shieldsValue` the absolute shields;
@@ -170,8 +171,23 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
         let [now, max] = energy(c, u);
         now * max
     }))));
-    f.add_field_method_set("specialEnergyValue", |_, e, _: Value| {
-        e.ctx.borrow_mut().unsupported("Entity.specialEnergyValue = x (needs a maximum special energy edit)");
+    // The loader's setter writes the maximum, not the energy (bug-compatible; docs/behaviour-changes).
+    f.add_field_method_set("specialEnergyValue", |_, e, v: Value| {
+        let max = number("Entity.specialEnergyValue", &v)?;
+        spawn::assign(&mut e.ctx.borrow_mut(), &e.key, AttrEdit::MaxSpecialEnergy(max));
+        Ok(())
+    });
+    f.add_field_method_get("maxSpecialEnergy", |_, e| {
+        let c = e.ctx.borrow();
+        if let Some(v) = spawn::overlay_num(&c, &e.key, "Entity.maxSpecialEnergy") {
+            return Ok(v);
+        }
+        let u = e.key.id().and_then(|id| c.alive(id)).or_else(|| e.key.hint());
+        Ok(u.map_or(0.0, |u| energy(&c, u)[1]))
+    });
+    f.add_field_method_set("maxSpecialEnergy", |_, e, v: Value| {
+        let max = number("Entity.maxSpecialEnergy", &v)?;
+        spawn::assign(&mut e.ctx.borrow_mut(), &e.key, AttrEdit::MaxSpecialEnergy(max));
         Ok(())
     });
     f.add_field_function_get("impulseSpeed", |lua, this| {

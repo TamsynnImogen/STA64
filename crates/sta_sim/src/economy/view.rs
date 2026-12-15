@@ -47,6 +47,16 @@ pub(super) fn node_rows(economy: &Economy, db: &ContentDb, units: &Entities) -> 
         .collect()
 }
 
+/// What is left of each stock resource in every resource node, ascending id (the Roots loader's
+/// `resources` on a node). A slot the node does not give reads 0 until a mission writes it.
+pub(super) fn node_amounts(economy: &Economy, db: &ContentDb, units: &Entities) -> Vec<(EntityId, [Fixed; super::RESOURCES])> {
+    units
+        .iter()
+        .filter(|u| db.unit(u.def).is_some_and(EntityKind::mineable_def))
+        .map(|u| (u.id, std::array::from_fn(|slot| economy.left_of(db, u.id, u.def, slot as u8))))
+        .collect()
+}
+
 pub(super) fn rows(economy: &Economy, db: &ContentDb, units: &Entities) -> Vec<CargoView> {
     units
         .iter()
@@ -280,5 +290,25 @@ mod tests {
         }
         let left = sim.node_view().into_iter().find(|r| r.entity == moon).unwrap();
         assert!(left.amount < left.start, "{left:?}");
+    }
+
+    #[test]
+    fn a_script_writes_what_is_left_of_each_resource_of_a_node() {
+        let mut sim = game();
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL);
+        let ship = spawn_at(&mut sim, "fx_miner", PlayerId(0), Vec3 { x: Fixed::from_int(300), ..Vec3::ZERO });
+        let start = sim.view().mission_cargo.node(moon).copied().unwrap();
+        assert!(start[0] > Fixed::ZERO, "the moon's own resource starts full");
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::NodeAmount(moon, 0, Fixed::from_int(7))));
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::NodeAmount(moon, 2, Fixed::from_int(9))));
+        assert!(sim.apply_edit(PlayerId::BENCH, &Edit::NodeAmount(moon, 3, Fixed::from_int(-5))));
+        assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::NodeAmount(moon, 4, Fixed::ONE)), "no such stock slot");
+        assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::NodeAmount(ship, 0, Fixed::ONE)), "no node");
+        assert!(!sim.apply_edit(PlayerId(0), &Edit::NodeAmount(moon, 0, Fixed::ONE)), "scripts and the bench only");
+        let left = sim.view().mission_cargo.node(moon).copied().unwrap();
+        assert_eq!(left, [Fixed::from_int(7), start[1], Fixed::from_int(9), Fixed::ZERO], "a negative amount is kept at 0");
+        let loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        assert_eq!(loaded.view().mission_cargo.node(moon).copied(), Some(left));
+        assert_eq!(loaded.digest(), sim.digest());
     }
 }
