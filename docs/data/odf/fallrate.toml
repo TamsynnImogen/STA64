@@ -4,3 +4,8 @@ key = "fallRate"
 engine = "A2"
 kind = "float"
 purpose = "Speed at which the ordnance drops away from the target"
+
+[support]
+status = "partial"
+note = "Commando team (every game): world units per second its model falls straight down after the stay. Absent is 0 (INTERIM, as stayDuration)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

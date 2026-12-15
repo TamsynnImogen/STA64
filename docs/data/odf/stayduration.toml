@@ -4,3 +4,8 @@ key = "stayDuration"
 engine = "A2"
 kind = "float"
 purpose = "Seconds the ordnance appears attached to the target after impact"
+
+[support]
+status = "partial"
+note = "Commando team (every game): seconds its shotGeometry model stays on the target after the hit, moved with it. Absent is 0 (INTERIM: the root default is not traced; Fleet Operations data sets none). Placed on the target's selection sphere toward the shooter (INTERIM); in flight the team is still a plain bolt."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

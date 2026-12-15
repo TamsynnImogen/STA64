@@ -113,6 +113,7 @@ pub use def::NebulaPathing;
 pub use def::OrdnanceCrewLoss;
 pub use def::OverridePhase;
 pub use def::OverrideVisual;
+pub use def::{CommandoFall, CommandoPhase};
 pub use def::PitchServo;
 pub use def::RepairDef;
 pub use def::ResourceWeaponDef;

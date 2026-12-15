@@ -51,7 +51,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [ ] [A1 A2] nebula (8): `blue_glow_range`, `green_glow_range`, `one_in_n_chance_of_light_source`, `red_glow_range`, `min_speed_change`, `speed_change_period_divisor`, `speed_change_range`, `clearEffects` (SIM-75 reads the effect keys; `disableSensors` is read, not applied; `hideContents` applied to fire, #1483)
 - [ ] [A2] nebula (2): `canWeBuildInHere`, `nebulaType`
 - [ ] [A1] shipyard (1): `dockingBuffer`
-- [ ] [A1 A2] shipyard (1): `buildAnimation`
+- [x] [A1 A2] shipyard (1): `buildAnimation` (sweep M3)
 - [ ] [A2] shipyard (7): `decommissionFacility`, `repairAnimation`, `alwaysRecomputeRallyPoint`, `dilithiumRecyclingFraction`, `metalRecyclingFraction`, `recycleExchangeRate`, `fix`
 - [ ] [FO] shipyard (1): `alliedRepairUpgrade`
 - [ ] [A1 A2] tractor beam (5): `lengthScale`, `radiusScale`, `targetRange`, `omegaType`, `targetSpeed`
@@ -87,7 +87,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [ ] [A1 A2] hover (7): `maxRoll`, `leftRightInertia`, `maxPitch`, `pitchRotationSpeed`, `sp_pitchAngleCoeff`, `sp_velocAngleCoeff`, `upDownInertia`
 - [ ] [A1 A2] death chant (6): `SpeedModifier`, `DamageModifier`, `FireModifier`, `HitModifier`, `RepairModifier`, `TurnModifier`
 - [ ] [A1 A2] plasma overdrive (6): `SpeedModifier`, `DamageModifier`, `FireModifier`, `HitModifier`, `RepairModifier`, `TurnModifier`
-- [ ] [A1 A2] nanites (7): `rollRate`, `effectTexture`, `maxTime`, `minTime`, `movementSpeed`, `startReturnTime`, `AIeffectTime`
+- [ ] [A1 A2] nanites (6; `rollRate` read in sweep M3): `effectTexture`, `maxTime`, `minTime`, `movementSpeed`, `startReturnTime`, `AIeffectTime`
 - [ ] [A2] nanites (1): `wphoton`
 - [ ] [A2] technology tree (1): `isShipUpgrade`
 - [ ] [A1 A2] explosion (1): `explSound`

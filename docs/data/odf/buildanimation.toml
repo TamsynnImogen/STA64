@@ -4,3 +4,8 @@ key = "buildAnimation"
 engine = "A2"
 kind = "bool"
 purpose = "Whether the shipyard plays an animation while constructing"
+
+[support]
+status = "partial"
+note = "Class shipyard (every game; default off; any non-zero number on): the whole model goes to its last key while idle and its first while building (Armada II family, every update; building outranks the repair dock), or on build events only in Armada I (shut until the first build ends). Moves from the current pose (INTERIM). Starbases that set it are not animated by it yet (their own update is not traced)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

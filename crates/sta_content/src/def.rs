@@ -1378,6 +1378,13 @@ impl UnitDef {
             && self.raw.bool("repairAnimation") != Some(false)
     }
 
+    /// Whether a shipyard's model follows its building (`buildAnimation`, class `shipyard`, every game; default off;
+    /// read from the executables, static). The value is read as a number, any non-zero value on.
+    pub fn animates_builds(&self) -> bool {
+        self.class.0 == "shipyard"
+            && self.raw.i64("buildAnimation").map(|v| v != 0).or_else(|| self.raw.bool("buildAnimation")).unwrap_or(false)
+    }
+
     /// Legacy ShipyardClass enables repairs by default. An authored flag
     /// overrides that default, including on other station classes.
     pub fn is_repair_facility(&self, profile: crate::Profile) -> bool {
@@ -1931,6 +1938,60 @@ pub struct ShotLook {
     pub impact_duration: Option<f32>,
     /// The computer override's visual (ordnance class `override`, every profile); `None` for other classes.
     pub override_visual: Option<OverrideVisual>,
+    /// How a commando team stays on its target and falls away (ordnance class `klingoncommandoteam`, every
+    /// profile); `None` for other classes.
+    pub commando_fall: Option<CommandoFall>,
+    /// `rollRate`, radians per second (ordnance class `nanitesordnance`, every profile; else
+    /// [`ShotLook::DEFAULT_ROLL_RATE`]); `None` for other classes, which do not read the key.
+    pub roll_rate: Option<f32>,
+    /// `shieldGeometryName`, as written (every ordnance class, every profile); `None` when absent. It picks the
+    /// shield-hit type the ordnance's hits draw (`render/fx/stock_shield_hits.rs`).
+    pub shield_geometry: Option<String>,
+}
+
+/// A commando team after its hit (read from the executables, static; Armada I and the Armada II family alike): it
+/// stays on the target, moved with it, for `stayDuration` seconds, then falls for `fallDuration` seconds, `fallRate`
+/// world units per second straight down, its pitch turned by `rotationRate` radians once per game update (the
+/// original does not scale this step by the frame time), and is gone. A key the ordnance does not set is 0 here
+/// (INTERIM: the class takes its parent's value and the root value is not traced; Fleet Operations data sets none).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CommandoFall {
+    /// `stayDuration`, seconds.
+    pub stay: f32,
+    /// `fallDuration`, seconds.
+    pub fall: f32,
+    /// `fallRate`, world units per second.
+    pub fall_rate: f32,
+    /// `rotationRate`, radians per game update.
+    pub rotation_rate: f32,
+}
+
+/// Where a commando team is a time after its hit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum CommandoPhase {
+    /// On its target, moved with it.
+    Stay,
+    /// Falling: this far below where it left the target, its pitch turned this many radians.
+    Fall { drop: f32, pitch: f32 },
+    /// Gone.
+    Done,
+}
+
+impl CommandoFall {
+    /// The phase `age` seconds after the hit, with `updates_per_second` game updates a second (the pitch step is per
+    /// update).
+    pub fn phase(&self, age: f32, updates_per_second: f32) -> CommandoPhase {
+        let stay = self.stay.max(0.0);
+        if age < stay {
+            return CommandoPhase::Stay;
+        }
+        let t = age - stay;
+        if t >= self.fall.max(0.0) {
+            return CommandoPhase::Done;
+        }
+        let updates = (t * updates_per_second).floor();
+        CommandoPhase::Fall { drop: self.fall_rate * t, pitch: -self.rotation_rate * updates }
+    }
 }
 
 /// The computer override's visual sequence (read from the executables, static; every game alike): after the hit the
@@ -1987,6 +2048,24 @@ impl ShotLook {
     pub const DEFAULT_IMPACT_SIZE_FACTOR: f32 = 1.0;
     /// `explosionDuration` when the key is absent (read from the hooks, static).
     pub const DEFAULT_IMPACT_DURATION: f32 = 1.0;
+    /// `rollRate` of a nanite ordnance when the key is absent (read from the executable, static).
+    pub const DEFAULT_ROLL_RATE: f32 = 1.0;
+
+    /// A nanite shot's roll `age` seconds into its flight, radians, with `updates_per_second` game updates a second
+    /// (read from the executables, static): each update adds `rollRate` times the update's time to a stored angle and
+    /// turns the shot by that whole angle again, so the turn per update grows and the spin speeds up over the flight.
+    /// Taken over continuous time: the sum of `rate x dt x k` for the updates `k` so far. `None` for a shot that does
+    /// not roll.
+    pub fn roll(&self, age: f32, updates_per_second: f32) -> Option<f32> {
+        self.roll_rate.map(|rate| Self::roll_at(rate, age, updates_per_second))
+    }
+
+    /// [`ShotLook::roll`] for a `rollRate` of `rate`.
+    pub fn roll_at(rate: f32, age: f32, updates_per_second: f32) -> f32 {
+        let n = (age.max(0.0) * updates_per_second).max(0.0);
+        let dt = 1.0 / updates_per_second.max(1e-3);
+        rate * dt * n * (n + 1.0) * 0.5
+    }
 }
 
 /// A phaser's muzzle flare: `flareSprite` and `flareRadiusMultiplier` of the ordnance ODF.

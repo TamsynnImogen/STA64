@@ -357,8 +357,8 @@ to match run "<scenario>"`, `Expect mark "fire.start obj=shooter" by tick 90`,
   toward +x, as a scene's `Heading=` writes them.
 - **Specials.** `cloak <name> on|off|now` is `Order::Cloak` (`now` is `on`:
   the engage time is the cloaking device's `effectTimer`); `special <name>
-  <weapon>` is `Order::Special` for the named special weapon of the unit
-  (toggles a cloak; no target yet). Check them with `Expect mark "cloak
+  <weapon> [<target>]` is `Order::Special` for the named special weapon of the unit
+  (toggles a cloak; fired at the named unit when one is given). Check them with `Expect mark "cloak
   obj=NAME on=1|0"` and `Expect player P sees | does not see "NAME"`; see
   `bench/scenarios/cloak.md`.
 - **Build.** The start (`Map=` from `RunConfig::maps`, `Start=snapshot:`,
