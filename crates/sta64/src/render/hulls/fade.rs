@@ -35,6 +35,7 @@ pub const FADE_SLOTS: usize = 1024;
 pub const SLOT_VEC4S: usize = 1 + 2 * MAX_WAVES;
 
 /// The slot `params` names in the fade buffer, if it is a faded or wave-lit unit's copy.
+#[cfg(test)]
 pub(crate) fn slot_of(params: &HullParams) -> Option<u32> {
     (params.uv.w.abs() > 0.5).then(|| params.uv.w.abs() as u32 - 1)
 }
@@ -158,6 +159,8 @@ type Part = (&'static mut HullSource, Option<&'static mut MeshMaterial3d<HullMat
 
 /// A unit whose hull carries a fade or a wave light.
 type Root = (Entity, Option<Ref<'static, UnitFade>>, Option<Ref<'static, UnitWaves>>);
+/// Units with either.
+type RootFilter = Or<(With<UnitFade>, With<UnitWaves>)>;
 
 /// Write each unit's [`UnitFade`] and [`UnitWaves`] into its hull-lit parts: its own copies of their materials (blended
 /// while the fade is below 1) and its slot in the shared fade buffer, the shared materials again at full opacity with
@@ -170,7 +173,7 @@ pub(crate) fn apply(
     materials: Option<ResMut<Assets<HullMaterial>>>,
     buffers: Option<ResMut<Assets<ShaderBuffer>>>,
     clock: Option<Res<crate::clock::AnimClock>>,
-    roots: Query<Root, Or<(With<UnitFade>, With<UnitWaves>)>>,
+    roots: Query<Root, RootFilter>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     faded_parts: Query<(Entity, &FadedHull)>,
@@ -506,5 +509,46 @@ mod tests {
         app.update();
         assert!(!app.world().resource::<HullFades>().has_slot(a));
         assert!(app.world().resource::<HullFades>().copies.is_empty());
+    }
+
+    /// The lanes of the slot a material names.
+    fn lanes(app: &App, m: &HullMaterial) -> [[f32; 4]; SLOT_VEC4S] {
+        let slot = slot_of(&m.params).expect("a slot");
+        let view = app.world().resource::<HullView>();
+        app.world().resource::<Assets<ShaderBuffer>>().get(&view.fade_buffer).unwrap().cast_slice::<[[f32; 4]; SLOT_VEC4S]>().unwrap()[slot as usize]
+    }
+
+    #[test]
+    fn a_wave_lit_unit_draws_opaque_copies_that_name_its_waves() {
+        use crate::render::stock::wave_lights::{WaveLight, ENHANCER, SCRAMBLER};
+        let mut app = app();
+        let mat = hull_std(&mut app);
+        let u = unit(&mut app, OPAQUE);
+        let p = part(&mut app, u, &mat);
+        app.update();
+        let shared = app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0.clone();
+        // Invented colours.
+        let waves = vec![WaveLight { colour: Vec3::new(0.2, 0.4, 0.6), shape: ENHANCER }, WaveLight { colour: Vec3::Y, shape: SCRAMBLER }];
+        app.world_mut().entity_mut(u).insert(UnitWaves(waves.clone()));
+        app.update();
+        let m = drawn(&app, p).unwrap();
+        assert_ne!(app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0, shared, "its own copy");
+        assert_eq!(m.alpha_mode(), AlphaMode::Opaque, "a wave light alone does not blend");
+        let l = lanes(&app, &m);
+        assert_eq!((l[0][0], l[0][1]), (1.0, 2.0), "full opacity, two waves");
+        assert_eq!((l[1], l[2]), waves[0].lanes());
+        assert_eq!((l[3], l[4]), waves[1].lanes());
+        // A cloak on top: the same copy, now blended.
+        set(&mut app, u, CLOAKED);
+        app.update();
+        let m = drawn(&app, p).unwrap();
+        assert_eq!(m.alpha_mode(), AlphaMode::Blend);
+        assert!((opacity(&app, &m) - 0.2).abs() < 1e-6);
+        // Decloaked, the light gone: the shared material again.
+        set(&mut app, u, OPAQUE);
+        app.world_mut().entity_mut(u).remove::<UnitWaves>();
+        app.update();
+        assert_eq!(app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0, shared);
+        assert!(!app.world().resource::<HullFades>().has_slot(u));
     }
 }

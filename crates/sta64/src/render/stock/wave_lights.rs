@@ -80,6 +80,7 @@ impl WaveLight {
     }
 
     /// What it adds to the lit colour at `p` (mesh space, engine axes) at clock `t`: a CPU copy of the shader's term.
+    #[cfg(test)]
     pub fn term(&self, p: Vec3, t: f32) -> Vec3 {
         let (a, d) = self.lanes();
         let phase = p.dot(Vec3::new(d[0], d[1], d[2])) + a[3] * t;
