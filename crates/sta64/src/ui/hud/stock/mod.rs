@@ -595,9 +595,9 @@ fn special_lit(feed: &HudFeed, slot: u8) -> bool {
     })
 }
 
-/// The Fleet Operations hooks copy `isToggledOn` into the weapon's toggle state as they build it. STA64 keeps no
-/// toggle state for those weapons, so the start state stays (INTERIM: whether the original's state changes later,
-/// and whether such a weapon acts at once, is not traced; bench question on #1772).
+/// The Fleet Operations hooks copy `isToggledOn` into the weapon's toggle state as they build it. In the hooks the
+/// state only lights the button: the weapon does not act on it, and nothing turns it off later (read from the
+/// hooks, static), so STA64 keeps no toggle state for those weapons and the start state stays.
 fn starts_toggled_on(feed: &HudFeed, id: sta_sim::EntityId, slot: u8) -> bool {
     let Some(db) = feed.content.as_deref() else { return false };
     feed.view.unit(id).and_then(|u| db.unit(u.def)).and_then(|d| sta_sim::specials::specials_indexed_in_view(db, d, &feed.view, id).nth(usize::from(slot)))

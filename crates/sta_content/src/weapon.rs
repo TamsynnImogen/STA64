@@ -478,10 +478,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             ..Default::default()
         };
     }
-    // `isToggledOn`: the Fleet Operations hooks' replacement-weapon and linked-weapon classes copy it into the
-    // weapon's toggle state as they build it, so it starts toggled on; no Armada I or stock Armada II reader
-    // (read from the executable and the hooks, static). Native keeps it.
-    if (fo_hook || profile == crate::Profile::Native) && own == "replaceweapon" {
+    // `isToggledOn`: the Fleet Operations hooks' replacement-weapon and utility-weapon (the class that also
+    // carries `linkWeapon`) classes copy it into the weapon's toggle state as they build it, so it starts
+    // toggled on. The state only lights the button: neither class acts on it, and nothing turns it off later.
+    // No Armada I or stock Armada II reader (read from the executable and the hooks, static). Native keeps it.
+    if (fo_hook || profile == crate::Profile::Native) && matches!(own.as_str(), "replaceweapon" | "utilityweapon") {
         d.starts_toggled_on = r.flag("isToggledOn").unwrap_or(false);
     }
     if fo_hook && own == "replaceweapon" {
@@ -1473,10 +1474,10 @@ mod tests {
         }
     }
 
-    /// #2021: `isToggledOn` starts a replacement weapon toggled on under the Fleet Operations hooks (and Native);
-    /// Armada I and stock Armada II have no reader, and no other class takes it.
+    /// #2021: `isToggledOn` starts a replacement or utility weapon toggled on under the Fleet Operations hooks
+    /// (and Native); Armada I and stock Armada II have no reader, and no other class takes it.
     #[test]
-    fn only_the_fleet_operations_replacement_weapon_starts_toggled_on() {
+    fn only_the_fleet_operations_replacement_and_utility_weapons_start_toggled_on() {
         let read = |text: &str, profile| {
             let odf = sta_odf::resolve("w", &mut |_| Some(text.to_owned())).unwrap();
             weapon_def_for_profile("w", &odf, None, profile, false, &mut Vec::new()).0.starts_toggled_on
@@ -1486,6 +1487,8 @@ mod tests {
             let reads = profile.has_fo_hook() || profile == crate::Profile::Native;
             assert_eq!(read(swap, profile), reads, "{profile:?}");
             assert!(!read("classLabel = \"replaceweapon\"\nreplacement0class0 = \"other\"\n", profile), "absent: off, {profile:?}");
+            assert_eq!(read("classLabel = \"UtilityWeapon\"\nisToggledOn = 1\n", profile), reads, "utility, {profile:?}");
+            assert!(!read("classLabel = \"UtilityWeapon\"\nlinkWeapon = 2\n", profile), "utility absent: off, {profile:?}");
             assert!(!read("classLabel = \"launcher\"\nisToggledOn = 1\n", profile), "another class, {profile:?}");
         }
     }
