@@ -1,4 +1,5 @@
-//! Public mission/runtime regressions for absolute hull writes.
+//! Public mission/runtime regressions for absolute hull writes. Roots `Entity.hull` is a fraction
+//! of the maximum (800 for the fake cruiser) that becomes an absolute hit-point write.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -100,15 +101,16 @@ fn repeated_hull_writes_apply_last_absolute_value_and_allow_partial_repair() {
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
     rt.eval::<()>(
         r#"
-        a.hull = 500
-        a.hull = 800 -- equal to the cached view, but must overwrite the prior write
-        b.hull = 350 -- partial repair above its current 200 hull
+        a.hull = 0.625
+        a.hull = 1.0 -- equal to the cached view, but must overwrite the prior write
+        b.hull = 0.4375 -- partial repair above its current 200 hull
         "#,
     )
     .unwrap();
     assert_eq!(
         rt.eval::<(f64, f64)>("return a.hull, b.hull").unwrap(),
-        (800.0, 200.0)
+        (1.0, 0.4375),
+        "read back at once"
     );
 
     let commands = rt.take_commands();
@@ -122,15 +124,15 @@ fn repeated_hull_writes_apply_last_absolute_value_and_allow_partial_repair() {
     );
     assert_eq!(
         commands[0].kind,
-        CommandKind::Edit(Edit::Hull(a, Fixed::from_int(500)))
+        CommandKind::Edit(Edit::HullValue(a, Fixed::from_int(500)))
     );
     assert_eq!(
         commands[1].kind,
-        CommandKind::Edit(Edit::Hull(a, Fixed::from_int(800)))
+        CommandKind::Edit(Edit::HullValue(a, Fixed::from_int(800)))
     );
     assert_eq!(
         commands[2].kind,
-        CommandKind::Edit(Edit::Hull(b, Fixed::from_int(350)))
+        CommandKind::Edit(Edit::HullValue(b, Fixed::from_int(350)))
     );
     let out = sim.step(&commands);
     assert!(
@@ -145,7 +147,7 @@ fn repeated_hull_writes_apply_last_absolute_value_and_allow_partial_repair() {
     rt.think(&out.view, &out.events, &mut Vec::new());
     assert_eq!(
         rt.eval::<(f64, f64)>("return a.hull, b.hull").unwrap(),
-        (800.0, 350.0)
+        (1.0, 0.4375)
     );
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
 }
@@ -158,8 +160,8 @@ fn pending_hull_writes_wait_for_receipt_and_apply_to_the_actual_id() {
         content,
         r#"
         pending = Entity.add('fx_cruiser', 0, Vector(2500,0,0))
-        pending.hull = 300
-        pending.hull = 450
+        pending.hull = 0.375
+        pending.hull = 0.5625
         "#,
     );
     assert_eq!(
@@ -190,11 +192,11 @@ fn pending_hull_writes_wait_for_receipt_and_apply_to_the_actual_id() {
     assert_eq!(deferred.len(), 2);
     assert_eq!(
         deferred[0].kind,
-        CommandKind::Edit(Edit::Hull(id, Fixed::from_int(300)))
+        CommandKind::Edit(Edit::HullValue(id, Fixed::from_int(300)))
     );
     assert_eq!(
         deferred[1].kind,
-        CommandKind::Edit(Edit::Hull(id, Fixed::from_int(450)))
+        CommandKind::Edit(Edit::HullValue(id, Fixed::from_int(450)))
     );
     assert_eq!(rt.eval::<u32>("return pending.id").unwrap(), id.0);
 
@@ -209,7 +211,7 @@ fn pending_hull_writes_wait_for_receipt_and_apply_to_the_actual_id() {
     let mut later = Vec::new();
     rt.think(&applied.view, &applied.events, &mut later);
     assert!(later.is_empty());
-    assert_eq!(rt.eval::<f64>("return pending.hull").unwrap(), 450.0);
+    assert_eq!(rt.eval::<f64>("return pending.hull").unwrap(), 0.5625);
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
     assert!(rt.unsupported().is_empty());
 }

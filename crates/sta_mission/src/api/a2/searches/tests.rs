@@ -77,7 +77,9 @@ fn nearest_object_and_vehicle_skip_nothing_but_the_centre_and_dead_centres_answe
     derelict(&mut view, ids[2]);
     let rt = runtime(db, view, &ids, &[[100.0, 0.0, 0.0], [70.0, 0.0, 0.0]]);
     assert_eq!(int(&rt, "A2.GetNearestObject(u1)"), int(&rt, "u5"), "any type");
-    assert_eq!(int(&rt, "A2.GetNearestVehicle(u1)"), int(&rt, "u3"), "a ship, derelict included, ground plane");
+    assert_eq!(int(&rt, "A2.GetNearestVehicle(u1)"), int(&rt, "u2"), "a station carries the craft bit too");
+    assert_eq!(int(&rt, "A2.GetNearestVehicle(u2)"), int(&rt, "u1"), "not the moon");
+    assert_eq!(int(&rt, "A2.GetNearestVehicle(u4)"), int(&rt, "u3"), "derelict included, ground plane");
     assert_eq!(int(&rt, "A2.GetNearestObject(u5)"), 0, "a moon is no centre");
     assert_eq!(int(&rt, "A2.GetNearestVehicle(123456)"), 0, "the original crashes here");
     assert_eq!(int(&rt, "A2.GetNearestVehicle('P', 0)"), int(&rt, "u4"));
@@ -109,6 +111,21 @@ fn nearest_starbase_is_3d_and_nearest_repair_facility_needs_sight_and_a_team() {
     assert_eq!(int(&rt, "A2.GetNearestRepairFacility(u1, 1)"), 0);
 }
 
+/// The repair search's list holds the starbases: one whose ODF makes it repair is found, a plain
+/// one is not.
+#[test]
+fn a_starbase_that_repairs_is_a_repair_facility() {
+    let (db, mut view, ids) = world(&[
+        ("boat", 0, [0.0, 0.0, 0.0]),
+        ("base", 0, [5.0, 0.0, 0.0]),
+        ("drydock", 0, [10.0, 0.0, 0.0]),
+        ("yard", 0, [20.0, 0.0, 0.0]),
+    ]);
+    view.scanned = vec![(PlayerId(0), ids.clone())];
+    let rt = runtime(db, view, &ids, &[]);
+    assert_eq!(int(&rt, "A2.GetNearestRepairFacility(u1, 0)"), int(&rt, "u3"));
+}
+
 #[test]
 fn find_game_event_answers_zero_for_a_miss_and_for_the_first_event() {
     let (db, view, ids) = world(&[]);
@@ -118,6 +135,18 @@ fn find_game_event_answers_zero_for_a_miss_and_for_the_first_event() {
     assert_eq!(int(&rt, "A2.FindGameEvent('alpha')"), 0, "case counts");
     assert_eq!(int(&rt, "A2.FindGameEvent('none')"), 0);
     assert_eq!(int(&rt, "A2.FindGameEvent(nil)"), 0);
+}
+
+/// A name repeated in the events file answers its first block, and every later block keeps its
+/// own number: the repeat is counted.
+#[test]
+fn find_game_event_counts_every_block_of_the_file() {
+    let (_, view, ids) = world(&[]);
+    let db = std::sync::Arc::new(crate::api::area_search::test_world::db().with_game_events(
+        ["Quiet", "Alpha", "Quiet", "Beta"].map(String::from).to_vec(),
+    ));
+    let rt = runtime(db, view, &ids, &[]);
+    assert_eq!((int(&rt, "A2.FindGameEvent('Quiet')"), int(&rt, "A2.FindGameEvent('Beta')")), (0, 3));
 }
 
 #[test]
@@ -130,4 +159,29 @@ fn input_control_pointer_reads_the_hosts_current_value() {
     assert_eq!((int(&rt, "held()"), int(&rt, "other()")), (1, 0), "read at each call; an unknown control reads 0");
     rt.eval::<()>("A2.inputControls.fire = nil").unwrap();
     assert_eq!(int(&rt, "held()"), 0);
+}
+
+/// `CountVisibleUnitsNearObject`: round the object in the ground plane, edges included, what its
+/// team scans, the object itself included, no derelicts; `perceived` adds the perceived team.
+#[test]
+fn visible_units_near_an_object_are_what_its_team_scans_round_it() {
+    let (db, mut view, ids) = world(&[
+        ("boat", 0, [0.0, 0.0, 0.0]),
+        ("boat", 1, [100.0, 900.0, 0.0]),
+        ("boat", 1, [0.0, 0.0, 50.0]),
+        ("boat", 1, [0.0, 0.0, 60.0]),
+        ("base", 1, [30.0, 0.0, 0.0]),
+        ("boat", 1, [5000.0, 0.0, 0.0]),
+    ]);
+    derelict(&mut view, ids[3]);
+    view.scanned = vec![(PlayerId(0), ids[..5].to_vec())];
+    view.perceived_owners = vec![(ids[2], PlayerId(0))];
+    let rt = runtime(db, view, &ids, &[]);
+    assert_eq!(int(&rt, "A2.CountVisibleUnitsNearObject(u1, 100, 1, false, nil)"), 3, "at the edge, height ignored; the derelict left out");
+    assert_eq!(int(&rt, "A2.CountVisibleUnitsNearObject(u1, 100, -1, false, nil)"), 4, "the object itself counts");
+    assert_eq!(int(&rt, "A2.CountVisibleUnitsNearObject(u1, -1, 1, false, nil)"), 3, "any distance, but only what team 0 scans");
+    assert_eq!(int(&rt, "A2.CountVisibleUnitsNearObject(u1, 100, 1, false, 'base')"), 1, "a station too");
+    assert_eq!(int(&rt, "A2.CountVisibleUnitsNearObject(u1, 100, 1, true, nil)"), 2, "the one perceived as team 0 drops out");
+    assert_eq!(int(&rt, "A2.CountVisibleUnitsNearObject(u1, 100, 0, true, nil)"), 1, "real team 0 and perceived team 0: only u1");
+    assert_eq!(int(&rt, "A2.CountVisibleUnitsNearObject(0, 100, -1, false, nil)"), 0);
 }

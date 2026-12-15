@@ -320,6 +320,10 @@ impl Event {
 pub struct Events {
     events: Vec<Event>,
     index: HashMap<String, usize>,
+    /// The name of every block in file order, a repeated name included: the engine numbers the
+    /// blocks as it reads them, so the place in this list is the number a script's
+    /// `FindGameEvent` answers (read from the executable, static).
+    blocks: Vec<String>,
 }
 
 /// Cut a `#` or `//` comment off a line, outside quotes.
@@ -391,12 +395,12 @@ impl Events {
                     _ => {}
                 }
             }
-            if closes
-                && let Some(e) = cur.take()
-                && !ev.index.contains_key(&e.name)
-            {
-                ev.index.insert(e.name.clone(), ev.events.len());
-                ev.events.push(e);
+            if closes && let Some(e) = cur.take() {
+                ev.blocks.push(e.name.clone());
+                if !ev.index.contains_key(&e.name) {
+                    ev.index.insert(e.name.clone(), ev.events.len());
+                    ev.events.push(e);
+                }
             }
         }
         ev
@@ -438,6 +442,11 @@ impl Events {
 
     pub fn iter(&self) -> impl Iterator<Item = &Event> {
         self.events.iter()
+    }
+
+    /// Every block's name in file order, a repeated name as often as it appears (see `blocks`).
+    pub fn block_names(&self) -> &[String] {
+        &self.blocks
     }
 
     /// The sounds event `name` may play for `race`, as the engine builds them (read from the
@@ -736,6 +745,16 @@ CANNOTREPAIR{
         assert_eq!(ev.get("OneLine").unwrap().sounds.len(), 1);
         assert!(ev.get("InvalidEvent").unwrap().sounds.is_empty());
         assert_eq!((ev.id("InvalidEvent"), ev.id("CANNOTREPAIR")), (Some(0), Some(4)));
+    }
+
+    /// A repeated name keeps its first block for playback, but every block takes a number, so the
+    /// blocks after it are numbered as the engine numbers them.
+    #[test]
+    fn a_repeated_event_name_still_takes_a_block_number() {
+        let ev = Events::parse("A{\nSound \"a.wav\"\n}\nB{\n}\nA{\nSound \"other.wav\"\n}\nC{\n}\n");
+        assert_eq!(ev.len(), 3);
+        assert_eq!(ev.get("A").unwrap().sounds[0].file, "a.wav", "the first wins");
+        assert_eq!(ev.block_names(), ["A", "B", "A", "C"]);
     }
 
     #[test]

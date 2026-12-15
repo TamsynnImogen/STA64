@@ -13,10 +13,13 @@
 //!   counted. With a viewing team the object must be in that team's own scan; with the
 //!   `perceived` flag and a team, the perceived team must match as well as the real one.
 //! - The **nearest object** and **nearest vehicle** searches measure in the ground plane and
-//!   have no team, ODF, sight or derelict filter; a vehicle is a ship (not a station).
+//!   have no team, ODF, sight or derelict filter. A vehicle carries the engine's craft type
+//!   bit: in Armada II every Craft (ships, stations, `planet`-class planets, mine arrays); in
+//!   Armada I a ship (the bit's members are not read there).
 //! - The **nearest starbase** and **nearest yard** searches measure in 3D. The yard search
 //!   needs the team (it is also the viewing team: a negative team finds nothing), skips
-//!   derelicts unless asked not to, and the repair form keeps yards whose class repairs ships.
+//!   derelicts unless asked not to, and the repair form keeps yards whose class repairs ships
+//!   (in the Armada II family starbases too, when their ODF makes them repair).
 
 use std::collections::BTreeSet;
 
@@ -77,7 +80,7 @@ pub(crate) fn crewed(c: &Ctx, u: &UnitView) -> bool {
 }
 
 /// A ship (with no content, a unit counts as one).
-fn ship(c: &Ctx, u: &UnitView) -> bool {
+pub(crate) fn ship(c: &Ctx, u: &UnitView) -> bool {
     c.def(u).is_none_or(|d| EntityKind::of_def(d) == EntityKind::Craft)
 }
 
@@ -117,10 +120,10 @@ fn first_nearest<'c>(units: impl Iterator<Item = &'c UnitView>, measure: impl Fn
         .map(|(_, id)| id)
 }
 
-/// `GetNearestObject` (`ships_only` false) and `GetNearestVehicle` (true) round `at`, leaving
-/// out `exclude`: ground-plane distance, no team, ODF, sight or derelict filter.
-pub(crate) fn nearest_object(c: &Ctx, at: (f64, f64, f64), exclude: EntityId, ships_only: bool) -> Option<EntityId> {
-    let units = c.view.units.iter().filter(|u| u.id != exclude && c.alive(u.id).is_some() && (!ships_only || ship(c, u)));
+/// `GetNearestObject` and `GetNearestVehicle` round `at`, among the objects `keep` accepts,
+/// leaving out `exclude`: ground-plane distance, no team, ODF, sight or derelict filter.
+pub(crate) fn nearest_object(c: &Ctx, at: (f64, f64, f64), exclude: EntityId, keep: impl Fn(&UnitView) -> bool) -> Option<EntityId> {
+    let units = c.view.units.iter().filter(|u| u.id != exclude && c.alive(u.id).is_some() && keep(u));
     first_nearest(units, |u| ground_dist(at, pos_f64(u.pos)))
 }
 
@@ -139,9 +142,13 @@ pub(crate) fn nearest_starbase(c: &Ctx, at: (f64, f64, f64), team: Option<Player
 /// The nearest yard (`GetNearestShipyard` / `GetNearestRepairFacility`) in 3D: of `team`, in
 /// `team`'s own scan (`team` `None`: nothing is found, as the engine tests a sight bit no team
 /// sets), a derelict only with `derelict_ok`, and with `repair_only` a class that repairs ships.
+/// In the Armada II family the repair search's list holds the starbases too, which repair only
+/// when their ODF says so (read from the executable, static); Armada I's list is not read for
+/// starbases, so it keeps the yards.
 pub(crate) fn nearest_yard(c: &Ctx, at: (f64, f64, f64), team: Option<PlayerId>, repair_only: bool, derelict_ok: bool) -> Option<EntityId> {
     let team = team?;
     let (db, seen) = (c.content.as_deref()?, c.scanned_ids(team));
+    let starbases = repair_only && db.profile() != sta_content::Profile::Sta1Classic;
     let units = c
         .view
         .units
@@ -150,14 +157,16 @@ pub(crate) fn nearest_yard(c: &Ctx, at: (f64, f64, f64), team: Option<PlayerId>,
         .filter(|u| derelict_ok || !derelict::latched(u))
         .filter(|u| {
             c.def(u).is_some_and(|d| {
-                matches!(d.class.0.as_str(), "shipyard" | "buildyard") && (!repair_only || d.is_repair_facility(db.profile()))
+                (matches!(d.class.0.as_str(), "shipyard" | "buildyard") || (starbases && d.class.0 == "starbase"))
+                    && (!repair_only || d.is_repair_facility(db.profile()))
             })
         });
     first_nearest(units, |u| dist(at, pos_f64(u.pos)))
 }
 
-/// `FindGameEvent(name)`: the event's id (its place in the install's events file), or 0 for a
-/// null, empty or unknown name, which is also the first event's id.
+/// `FindGameEvent(name)`: the event's id (the number of its first block in the install's events
+/// file, every block counted), or 0 for a null, empty or unknown name, which is also the first
+/// event's id.
 pub(crate) fn game_event(c: &Ctx, name: Option<&str>) -> i64 {
     name.zip(c.content.as_deref()).and_then(|(name, db)| db.game_event_id(name)).map_or(0, |id| id as i64)
 }
@@ -177,7 +186,7 @@ pub(crate) mod test_world {
     use crate::runtime::MissionRuntime;
 
     /// Content: `boat` (a ship), `base` (a starbase), `yard` (a shipyard that repairs),
-    /// `dock` (a shipyard that does not), `rock` (a moon), and the game events `Quiet`, `Alpha`.
+    /// `dock` (a shipyard that does not), `drydock` (a starbase that repairs), `rock` (a moon), `orb` (a `planet`-class Craft), and the game events `Quiet`, `Alpha`.
     pub(crate) fn db() -> ContentDb {
         let crewed = |name: &str, class: &str| {
             let mut d = UnitDef::new(name, class);
@@ -187,13 +196,17 @@ pub(crate) mod test_world {
         };
         let mut dock = crewed("dock", "shipyard");
         dock.repair.repair_facility = Some(false);
+        let mut drydock = crewed("drydock", "starbase");
+        drydock.repair.repair_facility = Some(true);
         ContentDb::builder()
             .profile(Profile::Sta2Classic)
             .unit(crewed("boat", "craft"))
             .unit(crewed("base", "starbase"))
             .unit(crewed("yard", "shipyard"))
             .unit(dock)
+            .unit(drydock)
             .unit(UnitDef::new("rock", "moon"))
+            .unit(crewed("orb", "planet"))
             .build()
             .unwrap()
             .with_game_events(vec!["Quiet".into(), "Alpha".into()])

@@ -119,6 +119,21 @@ fn ai_switches_apply_on_the_tick_the_script_throws_them() {
     assert!(a.runtime().unsupported().is_empty(), "{:?}", a.runtime().unsupported());
 }
 
+/// The campaign host passes the map's bounds, so the calls that need them answer instead of
+/// raising (`GetMainEnemyBaseLocation`, `IsShipAliveAndOffMap`).
+#[test]
+fn a_campaign_mission_gets_the_maps_bounds() {
+    let script = "local v = A2.GetMainEnemyBaseLocation(1)\nOFF = A2.IsShipAliveAndOffMap(0)\nX = v.x\nMMM.register(function(t) if t >= 1 then Mission:finish(true, 0) end end)\n";
+    let src = Arc::new(source().with("missions/syn_fed01.lua", script));
+    let book = CampaignBook::load(&*src, ShellLayout::Armada2);
+    let host = FakeHost(src);
+    let mut r = CampaignRunner::new(book);
+    let a = r.start(&host, "federation", 0, 1).unwrap();
+    assert!(a.runtime().errors().is_empty(), "{:?}", a.runtime().errors());
+    assert!(!a.runtime().eval::<bool>("return OFF").unwrap());
+    assert!(a.runtime().eval::<f64>("return X").unwrap().is_finite());
+}
+
 #[test]
 fn mshell_groups_per_layout() {
     assert_eq!(

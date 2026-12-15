@@ -61,7 +61,9 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
                 let Some(at) = centre(e, name, a[0].id())? else { return Ok(e.handle_value(None)) };
                 (at, a[0].id())
             };
-            let found = area_search::nearest_object(&e.ctx.borrow(), at, exclude, ships_only);
+            let c = e.ctx.borrow();
+            let found = area_search::nearest_object(&c, at, exclude, |u| !ships_only || area_search::ship(&c, u));
+            drop(c);
             Ok(e.handle_value(found))
         })?)?;
     }

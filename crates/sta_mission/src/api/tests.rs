@@ -201,7 +201,7 @@ fn entity_properties_read_the_view_and_content() {
     assert_eq!(g.global::<u8>("OWNER"), 0);
     assert_eq!(g.global::<String>("LABEL"), "hero");
     assert!(g.global::<bool>("VALID"));
-    assert_eq!(g.global::<f64>("HULL"), 800.0);
+    assert_eq!(g.global::<f64>("HULL"), 1.0, "a fraction of the maximum");
     assert_eq!(g.global::<f64>("MAXHULL"), 800.0);
     assert_eq!(g.global::<f64>("X"), -1000.0);
     assert!(g.global::<bool>("ISCRAFT") && g.global::<bool>("ISENT") && g.global::<bool>("ISGO"));
@@ -1218,9 +1218,9 @@ fn a_call_on_an_object_that_is_already_gone_blocks_no_win() {
 fn only_the_removal_of_a_gone_object_is_skipped_every_other_call_naming_it_still_taints() {
     // The allow list is closed (`GONE_OBJECT_OK`): an edit, a call this code does not know, or an attack naming the
     // gone object holds back a team-wide count, by default.
-    // (The cloak calls and the plain setters such as `SetRealTeam` return silently on a gone
-    // object, as the engine's do, so they no longer serve as the raising edit here.)
-    for call in ["pcall(A2.SetSpecialEnergy, 4, 1)", "A2.NoteGap('SomeCallNobodyKnows', 4)", "A2.NoteGap('SetCurrentHealth', 4, 1)", "A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')"] {
+    // (The cloak calls and the plain setters such as `SetRealTeam` and `SetSpecialEnergy` return
+    // silently on a gone object, as the engine's do, so they no longer serve as the raising edit here.)
+    for call in ["A2.NoteGap('SomeCallNobodyKnows', 4)", "A2.NoteGap('SetCurrentHealth', 4, 1)", "A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')"] {
         let after = format!("{call}\n{COUNT_WIN}");
         assert!(matches!(end_state_after_removal("", &after), MissionEndState::HeldWin(_)), "{call}");
     }
@@ -1447,6 +1447,32 @@ fn a_dead_handle_reads_minus_one_for_hull_value_and_max_hull() {
     assert_eq!(read, (-1.0, -1.0));
     let live: (f64, f64) = g.rt.eval("local h = EntityFinder():findOne('hero'); return h.hullValue, h.maxHull").unwrap();
     assert_eq!(live, (800.0, 800.0));
+    assert_eq!(g.rt.eval::<f64>("return H.hull").unwrap(), 1.0, "-1 / -1, no guard");
+    g.rt.eval::<()>("H.hull = 0.5").unwrap();
+    assert!(g.rt.take_commands().is_empty(), "nothing to set on a dead handle");
+}
+
+/// Roots `hull` is `hullValue / maxHull`, and `hull = v` sets `hullValue` to `v * maxHull`
+/// through the same setter (no destroy at 0, no upper clamp; read from the loader's source).
+#[test]
+fn hull_is_the_fraction_of_the_maximum_both_ways() {
+    let mut g = game("MMM.register(function()
+            if DONE == true then return end
+            local h = EntityFinder():findOne('hero')
+            h.hull = 0.25
+            QUARTER = h.hull
+            DONE = true
+        end)");
+    g.run(3);
+    assert_eq!(g.global::<f64>("QUARTER"), 0.25, "reads back at once");
+    assert_eq!(g.sim.units.get(HERO).unwrap().hull, [Fixed::from_int(200), Fixed::from_int(800)]);
+    g.rt.eval::<()>("local h = EntityFinder():findOne('hero'); h.hull = 1.5").unwrap();
+    g.run(2);
+    assert_eq!(g.sim.units.get(HERO).unwrap().hull[0], Fixed::from_int(1200), "above the maximum is kept");
+    g.rt.eval::<()>("local h = EntityFinder():findOne('hero'); h.hull = 0").unwrap();
+    g.run(2);
+    assert!(g.sim.units.get(HERO).is_some_and(|u| u.hull[0] > Fixed::ZERO), "0 does not destroy it");
+    assert!(g.rt.unsupported().iter().all(|(n, _)| !n.contains("hull")), "{:?}", g.rt.unsupported());
 }
 
 mod loader_calls;

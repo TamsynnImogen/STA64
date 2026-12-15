@@ -355,6 +355,11 @@ fn is_ship_alive_and_off_map_reads_the_map_bounds_the_host_passes() {
     assert!(eval::<bool>(&rt, "return A2.IsShipAliveAndOffMap(far)"), "a craft at x 5000, outside");
     assert!(!eval::<bool>(&rt, "return A2.IsShipAliveAndOffMap(999999)"), "no such object");
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+    // The map's west edge through the craft at x 0: on the edge is off the map.
+    let edge = (Vec3::from_f32([0.0, -1000.0, -1000.0]), Vec3::from_f32([1000.0, 1000.0, 1000.0]));
+    let cfg = MissionConfig { content: Some(s.db.clone()), view: Some(s.view.clone()), map_bounds: Some(edge), ..MissionConfig::default() };
+    let rt = MissionRuntime::from_source_with("cond.lua", "", 3, cfg);
+    assert!(eval::<bool>(&rt, &format!("return A2.IsShipAliveAndOffMap({})", s.ids[0].0)), "strictly inside only");
 }
 
 #[test]

@@ -21,6 +21,7 @@ mod dll_objects;
 pub(super) use dll_objects::replay_spawn_orders;
 mod controls;
 mod handles;
+mod input_controls;
 mod media;
 mod mission_end;
 mod mod_actions;
@@ -112,6 +113,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     switch_calls::install(lua, ctx, &a2)?;
     // After `dll_objects` (GetNearestObjectNearPosition).
     searches::install(lua, ctx, &a2)?;
+    input_controls::install(lua, &a2)?;
     team_pool::install(lua, ctx, &a2)?;
     // After `stock_bindings` (CommandAllShips), `orders` (Goto, Patrol) and `native_presentation`.
     mod_actions::install(lua, ctx, &a2)?;

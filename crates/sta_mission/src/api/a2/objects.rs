@@ -4,7 +4,6 @@
 use mlua::{Lua, MultiValue, Table, Value};
 use sta_core::{EntityId, Fixed};
 use sta_sim::command::{Edit, Order};
-use sta_sim::world::EntityKind;
 
 use crate::api::{PENDING_TOKEN_BASE, Shared, entity_action::EntityAction, entity_ref::EntityRef, pos_f64, spawn, vector};
 
@@ -66,7 +65,8 @@ pub(super) fn live(ctx: &Shared, name: &str, id: EntityId) -> mlua::Result<()> {
 
 /// The live craft or station `id` names, for the calls that do nothing on any other handle:
 /// `CraftCannotDie`, `SetCurrentHealth`, `DestroyCritical` and `SetCanBeDecommissioned` resolve
-/// the handle, require a craft (the engine's stations are crafts) that is not destroyed, and
+/// the handle, require a Craft (`queries::engine_craft`: ships, stations, `planet`-class planets
+/// and mine arrays) that is not destroyed, and
 /// otherwise return silently (read from the executable, static). A `BuildObject` token that
 /// never reached an entity id still raises, as in `Ctx::dead_handle`.
 pub(super) fn live_craft(ctx: &Shared, name: &str, id: EntityId) -> mlua::Result<Option<EntityId>> {
@@ -74,9 +74,7 @@ pub(super) fn live_craft(ctx: &Shared, name: &str, id: EntityId) -> mlua::Result
         return Err(mlua::Error::runtime(format!("A2.{name}: object {} is not alive", id.0)));
     }
     let c = ctx.borrow();
-    let craft = c.alive(id).is_some_and(|u| {
-        c.def(u).is_none_or(|d| matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station))
-    });
+    let craft = c.alive(id).is_some_and(|u| super::queries::engine_craft(&c, u));
     Ok(craft.then_some(id))
 }
 
@@ -153,9 +151,13 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         lua.create_function(move |_, args: MultiValue| {
             let id = handle("GetRealTeam", &args, 1)?;
             let c = c.borrow();
-            c.alive(id).map(|u| c.player_numbering.encode(u.owner)).ok_or_else(|| {
-                mlua::Error::runtime(format!("A2.GetRealTeam: object {} is not alive", id.0))
-            })
+            // A handle naming nothing live (gone, destroyed or dying): team 0 (read from the
+            // executable, static; Fleet Operations, Evolution and Roots run the stock routine).
+            let Some(u) = c.alive(id) else {
+                c.dead_handle("A2", "GetRealTeam", id)?;
+                return Ok(Some(0));
+            };
+            Ok(c.player_numbering.encode(u.owner))
         })?,
     )?;
 
@@ -196,16 +198,15 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             let id = handle("SetSpecialEnergy", &args, 2)?;
             let energy = finite_amount("SetSpecialEnergy", "energy", &args[1])?;
             {
-                let c = c.borrow();
-                let unit = c.alive(id)
-                    .filter(|unit| unit.hull[0] > Fixed::ZERO)
-                    .ok_or_else(|| mlua::Error::runtime(format!(
-                        "A2.SetSpecialEnergy: object {} is not a live positive-hull unit", id.0
-                    )))?;
+                let mut c = c.borrow_mut();
+                // A handle naming no live craft (gone, destroyed or dying) changes nothing (read
+                // from the executable, static).
+                let Some(unit) = c.alive(id) else {
+                    return c.dead_handle("A2", "SetSpecialEnergy", id);
+                };
                 if c.def(unit).and_then(sta_sim::specials::energy_def).is_none() {
-                    return Err(mlua::Error::runtime(format!(
-                        "A2.SetSpecialEnergy: object {} has no defined energy pool", id.0
-                    )));
+                    c.unsupported("A2.SetSpecialEnergy: the unit has no special energy pool");
+                    return Ok(());
                 }
             }
             c.borrow_mut().edit(Edit::SetEnergy(id, energy));

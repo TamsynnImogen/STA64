@@ -228,27 +228,29 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             .count();
         Ok(n as i64)
     })?)?;
-    // Units near the object that the object's owner can see (reading not measured; the bool is
-    // ignored: this call's body has not been read).
+    // `CountVisibleUnitsNearObject(h, r, team, perceived, odf)` (read from the executable,
+    // static; Fleet Operations, Evolution and Roots run the stock routine): the objects of any
+    // type within `r` of `h` in the ground plane (edges included, a negative `r` any distance)
+    // that `h`'s real team sees, of real team `team` (negative: any) and, with `perceived`, of
+    // perceived team `team` as well; derelicts are not counted, and `h` itself may be.
     table.set("CountVisibleUnitsNearObject", query(lua, ctx, "CountVisibleUnitsNearObject", 5, |c, a| {
         let name = "CountVisibleUnitsNearObject";
         let id = handle(name, a, 0)?;
         c.note_query(id, name);
-        boolean(name, a, 3)?;
+        let perceived = boolean(name, a, 3)?;
         let odf = text(name, a, 4)?;
         let radius = num(name, a, 1)?;
         let owner = team_filter(c, name, int(name, a, 2)?)?;
         let Some(centre) = centre(c, name, id)? else { return Ok(0) };
-        let q = Query {
-            center: pos_f64(centre.pos),
-            radius,
-            owner,
-            odf: odf.as_deref(),
-            exclude: centre.id,
-            seen_by: Some(Seen::OwnScan(centre.owner)),
-            unfinished_named: true,
+        let seen = c.scanned_ids(centre.owner);
+        let q = crate::api::area_search::Count {
+            area: crate::api::area_search::Area::Circle { centre: pos_f64(centre.pos), radius },
+            team: owner,
+            odf: crate::api::area_search::OdfTest::Is(odf.as_deref()),
+            seen: Some(&seen),
+            perceived,
         };
-        Ok(near(c, &q).len() as i64)
+        Ok(crate::api::area_search::count(c, &q) as i64)
     })?)?;
 
     // `CountStations(team)` (read from the executable, static): the live stations whose real
@@ -357,10 +359,11 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         Ok(fixture || derelict || owner != Some(team))
     })?)?;
     derelict::install(lua, ctx, table)?;
-    // IsShipAliveAndOffMap(object): a live craft whose x or z lies outside the map's
-    // bounds (read from the executable, static; nothing measured). STA64's class
-    // mapping stands in for the engine's craft flag (no content: a craft). Without the
-    // map's bounds from the host the call raises, as before.
+    // IsShipAliveAndOffMap(object): a live craft whose x or z is not strictly inside the
+    // map's bounds, so a craft exactly on an edge is off the map (read from the executable,
+    // static; nothing measured). STA64's class mapping stands in for the engine's craft flag
+    // (no content: a craft). The campaign host always passes the bounds; a host that passes
+    // none makes the call raise.
     let known = query(lua, ctx, "IsShipAliveAndOffMap", 1, |c, a| {
         let id = handle("IsShipAliveAndOffMap", a, 0)?;
         let Some((lo, hi)) = c.map_bounds else { return Ok(false) };
@@ -368,7 +371,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         let Some(u) = c.alive(id) else { return Ok(false) };
         let craft = c.def(u).is_none_or(|d| EntityKind::of_def(d) == EntityKind::Craft);
         let p = u.pos;
-        Ok(craft && (p.x < lo.x || p.x > hi.x || p.z < lo.z || p.z > hi.z))
+        Ok(craft && (p.x <= lo.x || p.x >= hi.x || p.z <= lo.z || p.z >= hi.z))
     })?;
     let unknown = no_data_fn(lua, ctx, "IsShipAliveAndOffMap", "the host passed no map bounds")?;
     let c = ctx.clone();

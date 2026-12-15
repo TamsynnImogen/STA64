@@ -610,9 +610,12 @@ fn get_attack_location_is_the_point_on_the_bounding_sphere_toward_the_other_obje
     let up: (f64, f64, f64) =
         rt.eval(&format!("local v = A2.GetAttackLocation({}, {}); return v.x, v.y, v.z", a.0, s.ids[2].0)).unwrap();
     assert_eq!(up, (-10.0, 0.0, 0.0));
-    // No first object, or no radius in the content: counted, never guessed.
-    let err = rt.eval::<()>("A2.GetAttackLocation(0, 0)").unwrap_err().to_string();
-    assert!(err.contains("absent"), "{err}");
+    // No first object: the engine's zero vector, whatever the second.
+    let absent: (f64, f64, f64) =
+        rt.eval(&format!("local v = A2.GetAttackLocation(0, {}); return v.x, v.y, v.z", b.0)).unwrap();
+    assert_eq!(absent, (0.0, 0.0, 0.0));
+    assert!(!counted(&rt, "A2.GetAttackLocation"), "not a gap");
+    // No radius in the content: counted, never guessed.
     let plain = scene();
     let (rt, err) = fails(&plain, "A2.GetAttackLocation(a, b)");
     assert!(err.contains("bounding radius"), "{err}");
@@ -699,8 +702,9 @@ fn other_a2_calls_still_work_and_keep_their_errors() {
     let s = scene();
     let (rt, commands) = run(&s, "assert(A2.GetRealTeam(a) == 0 and A2.GetRealTeam(b) == 1)");
     assert!(commands.is_empty());
-    let err = rt.eval::<()>("A2.GetRealTeam(9999)").unwrap_err().to_string();
-    assert!(err.contains("A2.GetRealTeam") && err.contains("not alive"), "{err}");
+    assert_eq!(rt.eval::<i64>("return A2.GetRealTeam(9999)").unwrap(), 0, "the engine's dead-handle team");
+    let err = rt.eval::<()>("A2.GetRealTeam()").unwrap_err().to_string();
+    assert!(err.contains("A2.GetRealTeam"), "{err}");
     // An integer that is not a pending handle is passed through untouched.
     rt.eval::<()>("assert(not A2.Exists(0x7ffffff0))").unwrap();
 }

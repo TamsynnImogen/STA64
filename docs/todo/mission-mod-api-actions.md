@@ -4,7 +4,7 @@
 
 - [ ] `SetVelocity(object, v)` (A2) is counted and does nothing: the sim has no script-set linear velocity, and whether a driven craft keeps it is not established (#2028).
 - [ ] `SetCombatSpeed(craft, v)` (A2) is counted and does nothing: needs a combat-speed override the attack approach reads, reset at the end of a cineractive; changes sim rules beyond the call (#2028).
-- [ ] `MonitorInputControls(fn)` (A2) is counted and does nothing: needs a per-frame callback on the local client outside the deterministic sim (with `GetInputControlPointer`, B7a) (#2028).
+- [x] `MonitorInputControls(fn)` (A2) is counted and does nothing: needs a per-frame callback on the local client outside the deterministic sim (with `GetInputControlPointer`, B7a) (#2028). Done in #2028 C7/C8 (`mission/query-fidelity-host-feeds`). Accepted and never called by rule (deterministic mission Lua).
 - [ ] `ReplaceObject` (A2) under the Fleet Operations hook (FO 3.2.7, Evolution, Roots): the carry-over of label, cloak state, motion, freighter cargo, ordnance retargeting and experience, and `GetReplacementChild`, need a sim replacement edit; today every profile gets the stock replacement, with an unknown ODF returning 0 and keeping the object (#2028).
 - [ ] Special flags in Armada II profiles: the player's own flag transport is still gated to Armada I in `sta_sim::a1_hero_flags`; opening it changes sim rules beyond the script calls. A flag also needs a craft or station carrier here, where the original takes any object (#2028).
 - [ ] Path types: a unit already flying a path does not stop looping when a later `SetPathType` makes the path one-way (the engines read the type every tick); `Goto` with warp along a looping path patrols without the warp leg (#2028).

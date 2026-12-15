@@ -139,8 +139,10 @@ exists. `IsAlive` returns false for absent or dying units, while a represented
 zero-hull unit without the dying flag is alive under this bridge's policy.
 These three queries return booleans and emit no commands. `CraftCannotDie`,
 `SetCurrentHealth`, `DestroyCritical` and `SetCanBeDecommissioned` do nothing,
-silently, on a handle that names no live craft or station (read from the
-executable, static). The other calls
+silently, on a handle that names no live Craft (the engine's class tree: ships,
+stations, `planet`-class planets, mine arrays; read from the executable,
+static). `GetRealTeam` answers team 0 for a handle that names nothing live, as
+the engine does. The other calls
 return Lua errors for absent or dying units. These are explicit bridge policies,
 not verified native error or sentinel conventions. `CraftCannotDie` requires
 a boolean, and a nil or 0 handle is a silent no-op (LUA-23; the engine's guard, read from the
@@ -200,8 +202,8 @@ This is the documented bridge parser/path policy, not native ABI or save parity.
 
 `A2.SetCurrentHealth(id, hull)` takes exactly one unsigned integral live ID
 and one finite Lua number; malformed arguments raise errors, and a missing or
-dying object is a silent no-op, both without commands. It queues the same absolute SCRIPT hull edit as
-`Entity.hull = value`. Each assignment applies in command order, without using
+dying object is a silent no-op, both without commands. It queues an absolute SCRIPT hull edit
+(Roots `Entity.hull` is a fraction and goes through `hullValue` instead). Each assignment applies in command order, without using
 a damage delta from a stale snapshot or restoring shields. The sim clamps the
 fixed-point value to zero through maximum hull, with an immortal floor of one
 bounded by maximum hull. Finite values beyond the fixed-point range saturate
@@ -209,8 +211,9 @@ before clamping; non-finite values are rejected. Reads see the old snapshot
 until the host advances. Native invalid-input and float ABI parity are unverified.
 
 `A2.SetSpecialEnergy(id, energy)` requires exactly two arguments: an unsigned
-live positive-hull ID with a content-defined energy pool and a finite Lua
-number. Invalid arguments or ineligible targets raise errors before queuing.
+integral ID and a finite Lua number; invalid arguments raise. A handle naming
+nothing live does nothing (the engine's guard, read from the executable,
+static); a unit with no content-defined energy pool is counted as unsupported.
 It queues an absolute SCRIPT `Edit::SetEnergy`; finite values saturate at the
 fixed-point boundary and the sim clamps to zero through the configured maximum.
 Normal regeneration and cloak cost/drain still run in their usual tick phases.
@@ -350,7 +353,15 @@ complete mission play. See [mission conventions](../../../../../docs/MISSIONS.md
 for the numbering mode, bounded static Craft ancestry, absolute hull writes,
 and DLL-shaped health, definition-race, distance and visibility queries. Definition
 race is the available data source; mutable SetRace/assimilation overrides are
-not modeled. GetOriginalRace returns owned definition data, not a native pointer.
+not modeled. GetOriginalRace returns owned definition data, not a native pointer, and nil
+(the engine's null) for a handle that names nothing live.
+
+## Resource writes and input calls (#2028, C7 and C8)
+
+`SetMetal`/`AddMetal` and the dilithium, latinum and biomatter pairs clamp to 0 and to the
+`RTS_CFG.h` maximum of the resource (`resource_calls.rs`). `GetInputControlPointer` reads 0 for
+every control and `MonitorInputControls` never calls its callback: per-client input stays out of
+lockstep mission Lua, a deliberate deviation (`input_controls.rs`).
 
 Named condition monitors now support the converted UI tutorial's observed
 five-argument constructor and OnTrue hook form. The early ignored probe

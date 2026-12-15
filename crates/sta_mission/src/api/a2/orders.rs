@@ -391,20 +391,15 @@ fn name_label(name: &str) -> &'static str {
 fn attack_location(env: &Env, lua: &Lua, a: &[P]) -> mlua::Result<Value> {
     let name = "GetAttackLocation";
     let native_a1 = env.ctx.borrow().content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
+    // Both games test only that each object exists (a dying one counts), and answer a zero vector
+    // their executables initialize for an absent first object (read from the executables, static;
+    // Fleet Operations, Evolution and Roots run the stock routine).
     let object = |id| {
-        if native_a1 {
-            let c = env.ctx.borrow();
-            c.unit(id).filter(|_| !crate::api::special_forces::removed_this_tick(&c, id)).cloned()
-        } else {
-            env.alive(id)
-        }
+        let c = env.ctx.borrow();
+        c.unit(id).filter(|_| !crate::api::special_forces::removed_this_tick(&c, id)).cloned()
     };
     let Some(from) = object(a[0].id()) else {
-        if native_a1 {
-            // Armada.exe initializes its missing-object attack vector to zero.
-            return Ok(Value::Table(vector(lua, (0.0, 0.0, 0.0))?));
-        }
-        return Err(env.gap(name, "the first object is absent (the engine returns a global constant vector)"));
+        return Ok(Value::Table(vector(lua, (0.0, 0.0, 0.0))?));
     };
     let radius = {
         let c = env.ctx.borrow();

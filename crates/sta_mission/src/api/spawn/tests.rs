@@ -722,16 +722,17 @@ fn pending_edits_use_allocated_ids_and_keep_no_actions_after_their_first_dispatc
     assert_eq!(edits[0].kind, CommandKind::Edit(Edit::Immortal(survivor, true)));
     assert_eq!(
         edits[1].kind,
-        CommandKind::Edit(Edit::Hull(
+        CommandKind::Edit(Edit::HullValue(
             survivor,
             output.view.unit(survivor).unwrap().hull[1] / sta_core::Fixed::from_int(2),
         )),
+        "`hull` is a fraction: half of the maximum, through the engine's hit-point setter",
     );
     assert_eq!(edits[2].kind, CommandKind::Edit(Edit::Remove(removed)));
     let output = sim.step(&edits);
     let unit = output.view.unit(survivor).unwrap();
     assert!(unit.flags.contains(sta_sim::view::UnitFlags::IMMORTAL));
-    assert_eq!(unit.hull[0], unit.hull[1] / sta_core::Fixed::from_int(2));
+    assert_eq!(unit.hull[0], unit.hull[1], "an invincible unit ignores a lower hit-point value");
     assert!(output.view.unit(removed).is_none());
     assert!(!output.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
     let mut later = Vec::new();

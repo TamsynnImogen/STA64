@@ -639,11 +639,12 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     )?;
 
     // int GetFirstCraft(void): the first Craft of the world (exe: the first
-    // element of the craft list; its order is taken as creation order, not
-    // measured), 0 when there is none. A dying craft is not skipped: the engine's
-    // walk has no such test, and its other walks of the same list test the dying
-    // byte themselves (read from the executable, static). Unfinished buildings are
-    // left out (not measured).
+    // element of the craft list, which every Craft joins in its constructor and
+    // leaves in its destructor: ships, stations, `planet`-class planets, mine arrays;
+    // its order is taken as creation order, not measured), 0 when there is none. A
+    // dying craft is not skipped: the engine's walk has no such test. A building
+    // under construction is a separate placeholder object, not a Craft, so it is
+    // left out until it is finished (read from the executable, static).
     let c = ctx.clone();
     table.set(
         "GetFirstCraft",

@@ -239,7 +239,9 @@ labelled nebulae; `RemoveObject` and `SetPosition` on a nebula's handle send `Ed
 
 `GetNearestObject`, `GetNearestVehicle` (handle and path forms), `GetNearestShipyard`,
 `GetNearestRepairFacility`, `CountUnitsInRectangle`, `CountVisibleUnitsNearPoint` and `FindGameEvent`
-follow the executable (read, static); no stock mission imports them. Rules in `searches.rs` and the
+follow the executable (read, static); no stock mission imports them. `FindGameEvent` numbers every
+block of the events file, a repeated name too; `GetNearestVehicle` keeps ships only (Armada I's craft
+bit members are not read). Rules in `searches.rs` and the
 shared `api/area_search.rs`. The nearest-object calls answer 0 for a dead centre where the original
 crashes (a deliberate deviation). `strength_team_1/2` called as functions answer the team's summed pool
 maximum at the call; the converted missions read the engine variables (`a2/team_strength.rs`, now also

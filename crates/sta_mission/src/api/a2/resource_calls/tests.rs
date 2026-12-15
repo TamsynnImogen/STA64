@@ -161,6 +161,25 @@ fn upper_clamp_fraction_and_add_then_set() {
     assert_eq!(stock(&view, 1)[0], 10);
 }
 
+/// The header's `MAX_*` caps each resource, a mod's smaller cap included; a resource the header
+/// leaves out keeps the 1e9 stand-in.
+#[test]
+fn writes_stop_at_the_headers_maximum_of_each_resource() {
+    let (mut sim, mut view, _) = world();
+    let header = "int MAX_DILITHIUM = 900;\nint MAX_LATINUM = 80;\nint MAX_METAL = 700;\nint MAX_BIOMATTER = 60;\n";
+    let capped = Arc::new(fake::db().with_rules(sta_content::Rules::from_header(header).0));
+    run(&mut sim, &mut view, &capped, "A2.SetDilithium(0, 5000); A2.SetLatinum(0, 81); A2.SetMetal(1, 650); A2.AddBiomatter(1, 75)");
+    assert_eq!(stock(&view, 0)[..2], [900, 80], "a set stops at the cap");
+    assert_eq!(stock(&view, 1)[3], 60, "an add from 0 stops at the cap");
+    run(&mut sim, &mut view, &capped, "A2.AddMetal(1, 100); A2.AddMetal(1, -1000); A2.AddMetal(1, 30)");
+    assert_eq!(stock(&view, 1)[2], 30, "the floor and the cap hold within one tick");
+    run(&mut sim, &mut view, &capped, "A2.AddMetal(1, 2000)");
+    assert_eq!(stock(&view, 1)[2], 700);
+    let partial = Arc::new(fake::db().with_rules(sta_content::Rules::from_header("int MAX_METAL = 10;\n").0));
+    run(&mut sim, &mut view, &partial, "A2.SetMetal(0, 50); A2.SetLatinum(0, 5000)");
+    assert_eq!(stock(&view, 0)[1..3], [5000, 10], "no MAX_LATINUM in the header: not capped");
+}
+
 #[test]
 fn a_failed_resource_write_taints_no_entity_named_by_its_amount() {
     let (mut sim, _, db) = world();
