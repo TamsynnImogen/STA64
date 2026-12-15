@@ -13,7 +13,7 @@
 - [x] `techFile#`: the original uses the tech-level tree in skirmish and network games and ignores the map's tree there; STA64 has no tech-level choice (the rule is in; the set-up control is a follow-up in `docs/todo/odf-r3-tech-level.md`).
 - [x] `label`: script-created objects of a class with a label must get that label (built objects: `docs/todo/odf-r3-tech-level.md`).
 - [ ] `superUnits#`: the Armada I super start mode is missing.
-- [ ] `module#ButtonTooltip`: string-table references are shown as raw text.
+- [ ] `module#ButtonTooltip`: resolve the value through the string table (including the hook's automatic tooltip names) before showing it; raw text only when no entry exists. (build-ready: FO 3.x, FO 4, Roots: the build box looks the tooltip up through the hotkey-tooltip localiser, a string-table lookup (executable, static). A1, A2: key not read)
 - [x] `directorRadiusScale`, `nebulaID`: Armada I has no reader for these; STA64 has no profile gate for it yet, so the key files do not list Armada I as ignored. (`forwardControlDistance` and `backwardAccel` list it since odf/i3-flight-model: Armada I flies a model that reads neither.) (accepted: key files lack A1 ignored grade only; no profile gate yet; no visible effect)
 - [ ] `eventSelectAfterCombat`: the after-combat timer starts on firing too, is not reset by cloaking, and enemies around the unit are not tracked.
 - [ ] `systemicon_default` and `curSpecialEnergy` need a bench check: the first as a fallback name in the hooks' interface config, the second for a consumer.
