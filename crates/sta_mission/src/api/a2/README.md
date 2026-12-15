@@ -229,7 +229,12 @@ calls in the converted A2 ports. `Move` explicitly aliases the existing `Go`
 value. This spelling occurs at 17 observed calls across eight ports with vector
 or entity targets. It inherits Go's point conversion at the time of the Lua call and
 optional queue flag; it does not follow a moving target. Raw string `"Move"`,
-path overloads, Colonize and other unimplemented orders remain separate gaps.
+Colonize and other unimplemented orders remain separate gaps. `Go`, `GoWarp` and
+`Patrol` take a `Path(name)` (#2028 C2): the path's points in order as `Goto`, or a
+patrol; `GoWarp` to a point asks for warp; `Attack` toward a `Vector` is a point
+attack; `Scout`, `SearchAndDestroy`, `Repair`, the alerts and the autonomy levels
+ignore their target, as the engine's command handler does (MMM hands the engine the
+unit itself as the object when no target is given; MMM loader source, read).
 This is a STA64 port-compatibility policy, not native Go/Move equivalence.
 
 `Entity:giveOrder(Order.Mine)` (also with an explicit nil target) selects
@@ -635,8 +640,14 @@ constants. Orders are sent as the unit's owner; edits are SCRIPT edits.
   (`near_mask.rs`). That, `IsVisibleToTeam` and `CountVisibleUnits*` read the team's own scan
   (its units, their sensors, borrowed intel sight), never a confirmed ally's (#1438; read from
   the executable, static). `GetDistance(object, path, point)` answers 1e30 for a dead handle or a
-  path the map lacks and clamps the point index. `SetCommandWhatWhoVO` toward a GUARD (23) or
-  with a parameter still has no order in the sim.
+  path the map lacks and clamps the point index.
+- #2028 C2 (read from the executable, static): the commands the engine's craft command handler
+  carries out without reading a target (STOP, GET_REPAIR, SEARCH_AND_DESTROY, SCOUT, the three
+  alerts, the six autonomy levels) are one table, `api/engine_command.rs`, shared by
+  `CommandAllShips`, `SetCommandWhatWhoVO`, `SetCommandWhatWhoParamVO` and Roots' `giveOrder`.
+  `SetCommandWhatWhoVO` also takes GO_SINGLE (as GO) and GO_WARP / GO_WARP_SINGLE (a move to the
+  object that asks for warp, as `Goto(unit, object, true)`). Other commands still raise and are
+  counted; the list is in `docs/todo/mission-script-commands.md`.
 
 `GetMainEnemyBaseLocation(team)` returns the centre of the strategic grid cell
 with the most enemy stations. `AttackMainEnemyBase(craft, bool)` sends a point

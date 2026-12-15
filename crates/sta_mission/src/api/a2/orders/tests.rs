@@ -648,10 +648,10 @@ fn command_calls_map_the_supported_commands_to_orders() {
     let (rt, commands) = run(&s, "A2.SetCommandWhatWhoVO(a, 46, 0, false); A2.SetCommandWhatWhoParamVO(a, 37, 0, 4, false)");
     assert!(commands.is_empty() && rt.unsupported().is_empty());
     // Other commands have no order.
-    let (rt, _) = fails(&s, "A2.SetCommandWhatWhoVO(a, 46, b, false)");
-    assert!(counted(&rt, "A2.SetCommandWhatWhoVO: command 46"));
-    let (rt, _) = fails(&s, "A2.SetCommandWhatWhoParamVO(a, 46, b, 4, false)");
-    assert!(counted(&rt, "A2.SetCommandWhatWhoParamVO: command 46"));
+    let (rt, _) = fails(&s, "A2.SetCommandWhatWhoVO(a, 7, b, false)");
+    assert!(counted(&rt, "A2.SetCommandWhatWhoVO: command 7"));
+    let (rt, _) = fails(&s, "A2.SetCommandWhatWhoParamVO(a, 4, b, 4, false)");
+    assert!(counted(&rt, "A2.SetCommandWhatWhoParamVO: GO with a parameter"));
     let (rt, _) = fails(&s, "A2.SetCommandWhatWhoWhereVO(a, 4, 'fx_station', {x=1,y=0,z=1}, false)");
     assert!(counted(&rt, "A2.SetCommandWhatWhoWhereVO: GO at a position"));
     let (_, err) = fails(&s, "A2.SetCommandWhatWhoVO(a, 57, b, false)");
@@ -659,6 +659,39 @@ fn command_calls_map_the_supported_commands_to_orders() {
     // A class the engine does not find: nothing, silently (read from the executable, static).
     let (rt, commands) = run(&s, "A2.SetCommandWhatWhoWhereVO(a, 25, 'no_such', {x=1,y=0,z=1}, false)");
     assert!(commands.is_empty() && rt.unsupported().is_empty(), "{commands:?}");
+}
+
+/// The commands the engine carries out without reading the target are given whatever the object
+/// (it must still be live); GO_WARP toward an object is `Goto(unit, object, true)`.
+#[test]
+fn command_calls_give_the_commands_that_ignore_their_target() {
+    use sta_sim::command::{AlertState, AutonomyKind, AutonomyLevel};
+    let s = scene();
+    let a = s.ids[0];
+    // 3 STOP, 24 SCOUT, 22 SEARCH_AND_DESTROY, 17 GET_REPAIR, 28 YELLOW_ALERT, 43 GO_WARP,
+    // and through the parameter form 48 SPECIAL_WEAPON_AUTONOMY_HIGH (values read from the executable).
+    let (rt, commands) = run(
+        &s,
+        "A2.SetCommandWhatWhoVO(a, 3, b, false); A2.SetCommandWhatWhoVO(a, 24, b, false); \
+         A2.SetCommandWhatWhoVO(a, 22, a, false); A2.SetCommandWhatWhoVO(a, 17, b, false); \
+         A2.SetCommandWhatWhoVO(a, 28, b, false); A2.SetCommandWhatWhoVO(a, 43, b, false); \
+         A2.SetCommandWhatWhoParamVO(a, 48, a, 0, false)",
+    );
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+    let p0 = |o| (PlayerId(0), o);
+    assert_eq!(
+        orders(&commands),
+        vec![
+            p0(Order::Stop { units: vec![a] }),
+            p0(Order::Scout { units: vec![a] }),
+            p0(Order::SearchAndDestroy { units: vec![a] }),
+            p0(Order::Repair { units: vec![a], yard: None }),
+            p0(Order::Alert { units: vec![a], level: AlertState::Yellow }),
+            p0(Order::MoveWarp { units: vec![a], to: at(100), queue: false }),
+            p0(Order::Autonomy { units: vec![a], kind: AutonomyKind::SpecialWeapon, level: AutonomyLevel::High }),
+            p0(Order::Stop { units: vec![a] }),
+        ]
+    );
 }
 
 #[test]

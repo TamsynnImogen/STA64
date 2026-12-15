@@ -19,17 +19,23 @@ pub(crate) enum TargetRef {
 #[derive(Debug, Clone)]
 pub(crate) enum OrderIntent {
     Move { to: Vec3, queue: bool },
+    /// GO_WARP to a point: a move that asks for warp.
+    MoveWarp { to: Vec3, queue: bool },
+    /// GO (GO_WARP: `warp`) along a path: one leg per point, the first asking for warp.
+    Path { points: Vec<Vec3>, warp: bool },
+    Patrol { points: Vec<Vec3> },
     Stop,
     Attack { target: EntityRef },
+    /// ATTACK at a point (`AI_Attack(unit, Vector3)`).
+    AttackPoint { at: Vec3 },
     Mine { node: EntityRef },
     Special { slot: u8, target: TargetRef },
-    /// The movement or special-weapon autonomy orders: the level, then Stop.
-    Autonomy { kind: sta_sim::command::AutonomyKind, level: sta_sim::command::AutonomyLevel },
+    /// A command the engine carries out without reading its target (`engine_command`): scout,
+    /// search and destroy, repair, the alerts, and the autonomy levels (the level, then Stop).
+    Engine(super::engine_command::Untargeted),
     /// MMM's `movementAutonomy` / `specialWeaponAutonomy` setters: the engine's level setter, with
     /// no Stop, on any craft whatever its owner.
     SetAutonomy { kind: sta_sim::command::AutonomyKind, level: sta_sim::command::AutonomyLevel },
-    /// The red, yellow and green alert orders.
-    Alert(sta_sim::command::AlertState),
 }
 
 #[derive(Debug, Clone)]
@@ -139,11 +145,14 @@ impl EntityAction {
             }) => vec![target],
             Self::Order(
                 OrderIntent::Move { .. }
+                | OrderIntent::MoveWarp { .. }
+                | OrderIntent::Path { .. }
+                | OrderIntent::Patrol { .. }
                 | OrderIntent::Stop
+                | OrderIntent::AttackPoint { .. }
                 | OrderIntent::Special { .. }
-                | OrderIntent::Autonomy { .. }
-                | OrderIntent::SetAutonomy { .. }
-                | OrderIntent::Alert(_),
+                | OrderIntent::Engine(_)
+                | OrderIntent::SetAutonomy { .. },
             )
             | Self::Remove
             | Self::Immortal(_)
@@ -173,9 +182,20 @@ pub(crate) fn parse_order(ctx: &Shared, actor: &EntityRef, args: &MultiValue) ->
         _ => None,
     };
 
+    // MMM hands the engine's command setter the point, object or path as it is, and with no
+    // target the unit itself as the object (MMM loader source, read); the engine's command handler
+    // decides what the target means (read from the executable, static; `engine_command`).
+    let warp = matches!(name.as_str(), "GoWarp" | "GoWarpSingle");
     match name.as_str() {
-        "Go" | "GoSingle" | "GoWarp" | "GoWarpSingle" | "Scout" => {
+        "Go" | "GoSingle" | "GoWarp" | "GoWarpSingle" => {
+            if let Some(points) = super::a2::path_points(ctx, &target) {
+                if points.is_empty() {
+                    return Err("giveOrder Go: path without points".into());
+                }
+                return Ok(OrderIntent::Path { points, warp });
+            }
             match point_of(ctx, &target) {
+                Some((x, y, z)) if warp => Ok(OrderIntent::MoveWarp { to: to_vec3(x, y, z), queue }),
                 Some((x, y, z)) => Ok(OrderIntent::Move {
                     to: to_vec3(x, y, z),
                     queue,
@@ -183,10 +203,16 @@ pub(crate) fn parse_order(ctx: &Shared, actor: &EntityRef, args: &MultiValue) ->
                 None => Err("giveOrder Go: no point".into()),
             }
         }
+        "Patrol" => match super::a2::path_points(ctx, &target) {
+            Some(points) if !points.is_empty() => Ok(OrderIntent::Patrol { points }),
+            _ => Err("giveOrder Patrol".into()),
+        },
         "Stop" | "None" | "Default" => Ok(OrderIntent::Stop),
-        "Attack" | "SearchAndDestroy" | "AnchoredAttack" => target_entity(&target)
-            .map(|target| OrderIntent::Attack { target })
-            .ok_or_else(|| "giveOrder Attack: no target entity".into()),
+        "Attack" | "AnchoredAttack" => match (target_entity(&target), point_of(ctx, &target)) {
+            (Some(target), _) => Ok(OrderIntent::Attack { target }),
+            (None, Some((x, y, z))) if name == "Attack" => Ok(OrderIntent::AttackPoint { at: to_vec3(x, y, z) }),
+            _ => Err("giveOrder Attack: no target entity".into()),
+        },
         "Mine" => {
             let node = if matches!(target, Value::Nil) {
                 super::spawn::default_mine_node(&ctx.borrow(), actor)
@@ -196,36 +222,36 @@ pub(crate) fn parse_order(ctx: &Shared, actor: &EntityRef, args: &MultiValue) ->
             };
             Ok(OrderIntent::Mine { node })
         }
-        // The engine's autonomy commands set the level and then stop the unit; they are not moves
-        // or special attacks (read from the executable, static).
-        "MoveLow" | "MoveMedium" | "MoveHigh" | "SpecialWeaponNone" | "SpecialWeaponMedium" | "SpecialWeaponHigh" => {
-            use sta_sim::command::{AutonomyKind, AutonomyLevel};
-            let kind = if name.starts_with("Move") { AutonomyKind::Movement } else { AutonomyKind::SpecialWeapon };
-            let level = match name.as_str() {
-                "MoveLow" | "SpecialWeaponNone" => AutonomyLevel::Low,
-                "MoveMedium" | "SpecialWeaponMedium" => AutonomyLevel::Medium,
-                _ => AutonomyLevel::High,
+        // The engine ignores the target of these (the autonomy commands set the level and then
+        // stop the unit; the alerts set the alert as the player's buttons do).
+        other => {
+            use super::engine_command::{Untargeted, cmd};
+            let command = match other {
+                "Scout" => cmd::SCOUT,
+                "SearchAndDestroy" => cmd::SEARCH_AND_DESTROY,
+                "Repair" => cmd::GET_REPAIR,
+                "RedAlert" => cmd::RED_ALERT,
+                "YellowAlert" => cmd::YELLOW_ALERT,
+                "GreenAlert" => cmd::GREEN_ALERT,
+                "SpecialWeaponNone" => cmd::SPECIAL_WEAPON_NONE,
+                "SpecialWeaponMedium" => cmd::SPECIAL_WEAPON_MED,
+                "SpecialWeaponHigh" => cmd::SPECIAL_WEAPON_HIGH,
+                "MoveLow" => cmd::MOVE_LOW,
+                "MoveMedium" => cmd::MOVE_MED,
+                "MoveHigh" => cmd::MOVE_HIGH,
+                "SpecialAttack" => return Ok(special_attack(ctx, &target, target_entity(&target))),
+                _ => return Err(format!("giveOrder {other}")),
             };
-            Ok(OrderIntent::Autonomy { kind, level })
+            Untargeted::of(command).map(OrderIntent::Engine).ok_or_else(|| format!("giveOrder {other}"))
         }
-        // MMM's order with no argument goes through the engine's command call for the unit itself
-        // (`mmm_loader.dll`, static); the alert commands set the alert as the player's buttons do.
-        "RedAlert" | "YellowAlert" | "GreenAlert" => {
-            use sta_sim::command::AlertState;
-            Ok(OrderIntent::Alert(match name.as_str() {
-                "RedAlert" => AlertState::Red,
-                "YellowAlert" => AlertState::Yellow,
-                _ => AlertState::Green,
-            }))
-        }
-        "SpecialAttack" => {
-            let target = match (target_entity(&target), point_of(ctx, &target)) {
-                (Some(entity), _) => TargetRef::Entity(entity),
-                (None, Some((x, y, z))) => TargetRef::Point(to_vec3(x, y, z)),
-                _ => TargetRef::None,
-            };
-            Ok(OrderIntent::Special { slot: 0, target })
-        }
-        other => Err(format!("giveOrder {other}")),
     }
+}
+
+fn special_attack(ctx: &Shared, target: &Value, entity: Option<EntityRef>) -> OrderIntent {
+    let target = match (entity, point_of(ctx, target)) {
+        (Some(entity), _) => TargetRef::Entity(entity),
+        (None, Some((x, y, z))) => TargetRef::Point(to_vec3(x, y, z)),
+        _ => TargetRef::None,
+    };
+    OrderIntent::Special { slot: 0, target }
 }

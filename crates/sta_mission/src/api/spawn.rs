@@ -479,6 +479,19 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
         }
         EntityAction::Order(intent) => match intent {
             OrderIntent::Move { to, queue } => c.order(id, |units| Order::Move { units, to, queue, mode: None }),
+            OrderIntent::MoveWarp { to, queue } => c.order(id, |units| Order::MoveWarp { units, to, queue }),
+            // As `Goto` along a path: the first leg asks for warp under GO_WARP, the rest queue.
+            OrderIntent::Path { points, warp } => points.into_iter().enumerate().all(|(n, to)| {
+                if warp && n == 0 {
+                    c.order(id, |units| Order::MoveWarp { units, to, queue: false })
+                } else {
+                    c.order(id, |units| Order::Move { units, to, queue: n > 0, mode: None })
+                }
+            }),
+            OrderIntent::Patrol { points } => c.order(id, |units| Order::Patrol { units, points }),
+            OrderIntent::AttackPoint { at } => c.order(id, |units| Order::AttackPoint { units, at }),
+            // STA64 has no auto-special match option: its setup always allows the special-weapon level.
+            OrderIntent::Engine(command) => command.orders(id).into_iter().all(|order| c.order(id, |_| order)),
             OrderIntent::Stop => c.order(id, |units| Order::Stop { units }),
             OrderIntent::Attack { target } => match target.id() {
                 Some(target) => c.order(id, |units| Order::Attack { units, target }),
@@ -499,10 +512,6 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
                 };
                 c.order(id, |units| Order::Special { units, slot, target })
             }
-            // STA64 has no auto-special match option: its setup always allows the special-weapon level.
-            OrderIntent::Autonomy { kind, level } => {
-                c.order(id, |units| Order::Autonomy { units, kind, level }) && c.order(id, |units| Order::Stop { units })
-            }
             // The engine's setter, called directly: no owner check and no Stop.
             OrderIntent::SetAutonomy { kind, level } => {
                 let order = Order::Autonomy { units: vec![id], kind, level };
@@ -514,7 +523,6 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
                     }
                 }
             }
-            OrderIntent::Alert(level) => c.order(id, |units| Order::Alert { units, level }),
         },
     }
 }

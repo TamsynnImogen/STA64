@@ -206,6 +206,48 @@ fn command_all_ships_attack_without_a_target_is_attack_any() {
     );
 }
 
+/// The commands the engine carries out without reading a target: scout, search and destroy,
+/// repair, the alerts, and the autonomy levels (which then stop the craft).
+#[test]
+fn command_all_ships_gives_the_commands_that_need_no_target() {
+    use sta_sim::command::{AlertState, AutonomyKind, AutonomyLevel};
+    let s = scene();
+    let mut rt = runtime(&s);
+    let p1 = |order| (PlayerId(1), order);
+    let (a, b) = (s.ids[1], s.ids[3]);
+    for (command, each) in [
+        (24, vec![Order::Scout { units: vec![a] }]),
+        (22, vec![Order::SearchAndDestroy { units: vec![a] }]),
+        (17, vec![Order::Repair { units: vec![a], yard: None }]),
+        (29, vec![Order::Alert { units: vec![a], level: AlertState::Green }]),
+        (
+            49,
+            vec![
+                Order::Autonomy { units: vec![a], kind: AutonomyKind::Movement, level: AutonomyLevel::Low },
+                Order::Stop { units: vec![a] },
+            ],
+        ),
+    ] {
+        rt.eval::<()>(&format!("A2.CommandAllShips({command}, 1, nil, false, false)")).unwrap();
+        let swap = |o: &Order| -> Order {
+            let mut o = o.clone();
+            match &mut o {
+                Order::Scout { units }
+                | Order::SearchAndDestroy { units }
+                | Order::Repair { units, .. }
+                | Order::Alert { units, .. }
+                | Order::Autonomy { units, .. }
+                | Order::Stop { units } => units[0] = b,
+                other => panic!("{other:?}"),
+            }
+            o
+        };
+        let want: Vec<_> = each.iter().cloned().map(p1).chain(each.iter().map(swap).map(p1)).collect();
+        assert_eq!(stops(&rt.take_commands()), want, "command {command}");
+    }
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+}
+
 #[test]
 fn command_all_ships_raises_and_counts_what_it_cannot_serve_before_queueing() {
     let s = scene();
