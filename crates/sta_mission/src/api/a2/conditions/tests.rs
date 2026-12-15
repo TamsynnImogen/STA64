@@ -30,6 +30,8 @@ fn scene() -> Scene {
         unit.is_starbase |= unit.odf == "fx_station";
         builder = builder.unit(unit);
     }
+    // A map fixture outside the engine's Craft class tree.
+    builder = builder.unit(sta_content::UnitDef::new("fx_backdrop", "background_obj"));
     for weapon in fake_db.weapons() {
         builder = builder.weapon(weapon.clone());
     }
@@ -184,7 +186,7 @@ fn path_distance_reads_host_paths_and_reports_a_missing_one() {
     // The map lacks the path: the engine's lookup is null and the answer is the far constant (LUA-36).
     assert_eq!(eval::<f64>(&rt, "return A2.GetDistance(a, 'P', 0)"), crate::api::ABSENT_DISTANCE);
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
-    eval::<()>(&rt, "A2.paths.P = { {x=30,y=0,z=0}, {x=0,y=40,z=0} }");
+    eval::<()>(&rt, "A2.paths.P = { {x=30,y=0,z=0}, {x=0,y=0,z=40} }");
     assert_eq!(eval::<f64>(&rt, "return A2.GetDistance(a, 'P', 0)"), 30.0);
     assert_eq!(eval::<f64>(&rt, "return A2.GetDistance(a, 'P', 1)"), 40.0);
     assert_eq!(eval::<f64>(&rt, "return A2.GetDistance(a, 'P', 2)"), 40.0, "the index is clamped (LUA-36)");
@@ -403,4 +405,123 @@ fn a_building_under_construction_is_not_counted_by_name_until_complete() {
     assert_eq!(eval::<i64>(&rt, "return A2.CountUnits(0, 'fx_station')"), 1);
     assert_eq!(eval::<i64>(&rt, "return A2.CountUnitsNearObject(a, 400, 0, 'fx_station')"), 1);
     assert_eq!(eval::<i64>(&rt, "return A2.CountStations(0)"), 1);
+}
+
+// Query fidelity (#2028). Every rule below is read from the Armada II executable, static.
+
+fn with_unit(s: &mut Scene, i: usize, f: impl FnOnce(&mut sta_sim::view::UnitView)) {
+    let id = s.ids[i];
+    f(s.view.units.iter_mut().find(|u| u.id == id).unwrap());
+}
+
+fn derelict(u: &mut sta_sim::view::UnitView) {
+    u.crew = Some([Fixed::ZERO, Fixed::from_int(10)]);
+}
+
+#[test]
+fn has_time_elapsed_is_strictly_past_the_time() {
+    let rt = runtime(&scene());
+    let now: f64 = eval(&rt, "return A2.GetTime()");
+    assert!(!eval::<bool>(&rt, &format!("return A2.HasTimeElapsed({now})")), "exactly now has not elapsed");
+    assert!(eval::<bool>(&rt, &format!("return A2.HasTimeElapsed({})", now / 2.0)));
+}
+
+#[test]
+fn get_distance_ignores_height_in_both_forms() {
+    let mut s = scene();
+    with_unit(&mut s, 1, |u| u.pos = Vec3::from_f32([100.0, 50.0, 0.0]));
+    let rt = runtime(&s);
+    assert_eq!(eval::<f64>(&rt, "return A2.GetDistance(a, b)"), 100.0);
+    eval::<()>(&rt, "A2.paths.Q = { {x=30,y=40,z=0} }");
+    assert_eq!(eval::<f64>(&rt, "return A2.GetDistance(a, 'Q', 0)"), 30.0);
+}
+
+#[test]
+fn count_visible_units_reads_the_real_or_perceived_team_and_skips_derelicts() {
+    let mut s = scene();
+    s.view.perceived_owners = vec![(s.ids[1], PlayerId(0))];
+    let rt = runtime(&s);
+    assert_eq!(eval::<i64>(&rt, "return A2.CountVisibleUnits(0, 1, false, nil)"), 1, "real team");
+    assert_eq!(eval::<i64>(&rt, "return A2.CountVisibleUnits(0, 1, true, nil)"), 0, "it poses as team 0");
+    assert_eq!(eval::<i64>(&rt, "return A2.CountVisibleUnits(0, 0, true, 'fx_cruiser')"), 2);
+    s.view.perceived_owners.clear();
+    with_unit(&mut s, 1, derelict);
+    let rt = runtime(&s);
+    assert_eq!(eval::<i64>(&rt, "return A2.CountVisibleUnits(0, 1, false, nil)"), 0, "a derelict is not counted");
+}
+
+#[test]
+fn count_stations_compares_the_team_exactly_and_skips_derelicts() {
+    let mut s = scene();
+    let rt = runtime(&s);
+    assert_eq!(eval::<i64>(&rt, "return A2.CountStations(-1)"), 0, "-1 is no team");
+    assert!(eval::<bool>(&rt, "return A2.AllStationsDestroyed(-1)"));
+    with_unit(&mut s, 2, derelict);
+    let rt = runtime(&s);
+    assert_eq!(eval::<i64>(&rt, "return A2.CountStations(0)"), 0, "a derelict station");
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+}
+
+#[test]
+fn nearest_object_searches_skip_derelict_craft() {
+    let mut s = scene();
+    with_unit(&mut s, 1, derelict);
+    let rt = runtime(&s);
+    let far = i64::from(s.ids[3].0);
+    assert_eq!(eval::<i64>(&rt, "return A2.GetNearestObjectNearMe(a, -1, 1, nil, -1, false)"), far);
+    assert_eq!(eval::<i64>(&rt, "return A2.GetNearestObjectNearPosition(Vector(100, 0, 0), -1, 1, nil, -1, false, 0)"), far);
+}
+
+#[test]
+fn the_craft_walk_does_not_skip_a_dying_craft() {
+    let mut s = scene();
+    with_unit(&mut s, 0, |u| u.flags = u.flags.with(sta_sim::view::UnitFlags::DYING, true));
+    with_unit(&mut s, 1, |u| u.flags = u.flags.with(sta_sim::view::UnitFlags::DYING, true));
+    let rt = runtime(&s);
+    let mut ids = s.ids;
+    ids.sort();
+    assert_eq!(eval::<i64>(&rt, "return A2.GetFirstCraft()"), i64::from(ids[0].0));
+    assert_eq!(eval::<i64>(&rt, "return A2.GetNextCraft()"), i64::from(ids[1].0));
+}
+
+/// `ExplodeNow` and `GetNearestEnemy` test the engine's craft type bit (read from the executable,
+/// static): every class of the Craft tree has it, stations and the `planet` class included; a
+/// background object does not.
+#[test]
+fn explode_now_and_nearest_enemy_take_craft_only() {
+    let mut s = scene();
+    let backdrop = s.db.key("fx_backdrop").expect("test backdrop");
+    with_unit(&mut s, 1, |u| u.def = backdrop);
+    let mut rt = runtime(&s);
+    rt.eval::<()>("A2.ExplodeNow(b)").unwrap();
+    assert!(rt.take_commands().is_empty(), "a background object is not exploded");
+    assert_ne!(eval::<i64>(&rt, "return A2.GetNearestEnemy(a, 10000)"), i64::from(s.ids[1].0), "a background object is no enemy craft");
+    rt.eval::<()>("A2.ExplodeNow(s)").unwrap();
+    assert_eq!(rt.take_commands().len(), 1, "a station is a craft");
+
+    let mut s = scene();
+    let moon = s.db.key("fx_moon").expect("fake moon");
+    with_unit(&mut s, 1, |u| u.def = moon);
+    let mut rt = runtime(&s);
+    assert_eq!(eval::<i64>(&rt, "return A2.GetNearestEnemy(a, 10000)"), i64::from(s.ids[1].0), "a planet-class object is a craft");
+    rt.eval::<()>("A2.ExplodeNow(b)").unwrap();
+    assert_eq!(rt.take_commands().len(), 1, "a planet-class object is a craft");
+}
+
+#[test]
+fn setters_on_a_handle_that_names_nothing_live_do_nothing() {
+    let s = scene();
+    let mut rt = runtime(&s);
+    for call in [
+        "A2.SetShieldPercent(999999, 0.5)",
+        "A2.SetMaxShields(999999, 10)",
+        "A2.DamageEngines(999999, 5)",
+        "A2.DisableSensors(999999, true)",
+        "A2.SetRealTeam(999999, 1)",
+        "A2.SetForceOntoMap(999999, true)",
+    ] {
+        rt.eval::<()>(call).unwrap_or_else(|e| panic!("{call}: {e}"));
+    }
+    assert!(rt.take_commands().is_empty());
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }

@@ -40,6 +40,19 @@ pub(super) fn nullable_handle(name: &str, value: &Value) -> mlua::Result<EntityI
     }
 }
 
+/// Whether a setter acts on `id`: true for a live object. A handle that names nothing live
+/// (absent, removed, dying) makes the setter do nothing, silently: the engine's object guard
+/// returns before the write (read from the executable, static). A `BuildObject` token that never
+/// reached an entity id still raises, as in `Ctx::dead_handle`, so the gap is tainted.
+pub(super) fn settable(ctx: &Shared, name: &'static str, id: EntityId) -> mlua::Result<bool> {
+    let c = ctx.borrow();
+    if c.alive(id).is_some() {
+        return Ok(true);
+    }
+    c.dead_handle("A2", name, id)?;
+    Ok(false)
+}
+
 pub(super) fn live(ctx: &Shared, name: &str, id: EntityId) -> mlua::Result<()> {
     if ctx.borrow().alive(id).is_some() {
         Ok(())

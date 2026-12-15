@@ -9,17 +9,19 @@
 //! - `AllStationsDestroyed(team)` is `CountStations(team) == 0`: the engine
 //!   method calls its own `CountStations` and tests the result for zero. It
 //!   therefore shares that call's classification here (`IsStation`), and its
-//!   team handling (an unknown team raises).
+//!   team handling (an exact compare: -1, or a number no seat has, counts no
+//!   station, so the call answers true).
 //! - `GetFirstCraft()` / `GetNextCraft()` walk one list with one cursor that
 //!   lives in the script interface, not in the script: `GetFirstCraft` puts
 //!   the cursor on the first element, `GetNextCraft` moves it on by one and
 //!   returns the handle there, or 0 once it is past the last. The list is the
 //!   engine's craft list in its insertion order; STA64 takes it as the world
-//!   view's order (ascending id) and its membership from `GetFirstCraft` (live,
-//!   complete, not a planet-like object). Not measured: the list's membership
-//!   for dying or unfinished objects (the engine does not skip them), and what
-//!   the engine does after the end or with no `GetFirstCraft` before it (its
-//!   cursor is then stale): here both return 0.
+//!   view's order (ascending id) and its membership from `GetFirstCraft`
+//!   (present, complete, not a planet-like object). A dying craft is listed:
+//!   the walk does not skip it, and the engine's other walks of the list test
+//!   the dying byte themselves. Not measured: whether unfinished buildings are
+//!   in the list, and what the engine does after the end or with no
+//!   `GetFirstCraft` before it (its cursor is then stale): here both return 0.
 //! - `CommandAllShips(command, team, odf, flag_a, flag_b)` issues the command
 //!   to every craft of the list that is not dying and not a derelict, whose
 //!   real team is `team` (-1: any), whose class is `odf` (null: any), that is
@@ -117,10 +119,9 @@ fn text(name: &str, args: &MultiValue, i: usize) -> mlua::Result<Option<String>>
 }
 
 /// A member of the craft list: what `GetFirstCraft` returns (keep in step
-/// with it; not measured for dying or unfinished objects).
+/// with it; dying craft included, unfinished buildings not measured).
 fn listed(c: &Ctx, u: &UnitView) -> bool {
-    !u.flags.contains(UnitFlags::DYING)
-        && u.progress.is_none()
+    u.progress.is_none()
         && c.def(u).is_none_or(|d| craft_family(&d.class.0) != Some(false))
 }
 
@@ -225,7 +226,7 @@ fn command_all_ships(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()>
                 b.view
                     .units
                     .iter()
-                    .filter(|u| listed(&b, u) && !derelict(u) && u.owner.is_player())
+                    .filter(|u| listed(&b, u) && !u.flags.contains(UnitFlags::DYING) && !derelict(u) && u.owner.is_player())
                     .filter(|u| owner.is_none_or(|o| u.owner == o))
                     .filter(|u| odf_ok(&b, u, odf.as_deref()))
                     // The fourth argument keeps only special-forces craft (LUA-28).

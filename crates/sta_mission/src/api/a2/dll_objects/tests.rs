@@ -269,8 +269,9 @@ fn build_object_edge_cases() {
     assert_eq!(rt.eval::<i64>("return A2.BuildObject('fx_cruiser', 0, 'NOPE', 0)").unwrap(), 0);
     assert_eq!(unsupported(&rt, "not in A2.paths"), 0);
     assert!(rt.take_commands().is_empty());
-    // Path names also match without case.
-    assert!(rt.eval::<i64>("return A2.BuildObject('fx_cruiser', 0, 'p', 0)").unwrap() >= i64::from(super::TOKEN_BASE));
+    // Path names match exactly: a name that differs in case finds nothing (read from the
+    // executable, static).
+    assert_eq!(rt.eval::<i64>("return A2.BuildObject('fx_cruiser', 0, 'p', 0)").unwrap(), 0);
     // Object form: at the object's position; an offset is not measured.
     rt.take_commands();
     assert!(rt.eval::<i64>("return A2.BuildObject('fx_cruiser', 1, b, 0, 0, 0)").unwrap() >= i64::from(super::TOKEN_BASE));
@@ -373,13 +374,15 @@ fn path_locations_read_the_host_path_table() {
     let noted: Vec<String> = rt.absent_paths().into_iter().map(|(k, _)| k).collect();
     assert!(noted.contains(&"absent path 'NOPE' (A2.GetLocation)".to_owned()), "{noted:?}");
     assert!(noted.contains(&"path 'P' point 2 out of range (A2.GetLocation)".to_owned()), "{noted:?}");
-    // a path of no points is still a host gap
+    // A path of no points has no point at any index: the default vector, not a gap (read from
+    // the executable, static).
     rt.eval::<()>("A2.paths.E = {}").unwrap();
-    assert!(rt.eval::<()>("A2.GetLocation('E', 0)").is_err());
-    assert_eq!(unsupported(&rt, "has no points"), 1);
+    let v: (f64, f64, f64) = rt.eval("local p = A2.GetLocation('E', 0); return p.x, p.y, p.z").unwrap();
+    assert_eq!(v, (0.0, 0.0, 0.0));
+    assert_eq!(unsupported(&rt, "has no points"), 0);
     // BuildObject treats it like any index out of range: 0, as before LUA-18.
     assert_eq!(rt.eval::<i64>("return A2.BuildObject('fx_cruiser', 0, 'E', 0)").unwrap(), 0);
-    assert_eq!(unsupported(&rt, "has no points"), 1);
+    assert_eq!(unsupported(&rt, "has no points"), 0);
     // A point entry that is not a table is malformed, not out of range.
     rt.eval::<()>("A2.paths.M = { 5 }").unwrap();
     assert!(rt.eval::<()>("A2.GetLocation('M', 0)").is_err());
@@ -754,22 +757,20 @@ fn an_order_held_for_a_failed_spawn_is_dropped() {
     assert!(rt.take_commands().is_empty(), "no order for an object that was never built");
 }
 
+/// The engine's path lookup is exact and case-sensitive (read from the executable, static): a
+/// name that differs only in case finds nothing.
 #[test]
-fn path_lookup_prefers_exact_then_a_unique_case_insensitive_match() {
+fn path_lookup_is_exact_and_case_sensitive() {
     let s = scene();
     let rt = runtime(&s);
     rt.eval::<()>("A2.paths.Ab = { {x=1,y=0,z=0} }; A2.paths.aB = { {x=2,y=0,z=0} }; A2.paths.Solo = { {x=3,y=0,z=0} }").unwrap();
-    // Exact name wins even when another key differs only by case.
     assert_eq!(rt.eval::<f64>("return A2.GetLocation('Ab', 0).x").unwrap(), 1.0);
     assert_eq!(rt.eval::<f64>("return A2.GetLocation('aB', 0).x").unwrap(), 2.0);
-    // One case-insensitive match is used, in both the order and object calls.
-    assert_eq!(rt.eval::<f64>("return A2.GetLocation('solo', 0).x").unwrap(), 3.0);
-    rt.eval::<()>("A2.SetSpecialForcesFlag(a, true); A2.Goto(a, 'solo', false, 0)").unwrap();
-    // Two case-insensitive matches and no exact one: an error, deterministically.
-    let err = rt.eval::<()>("A2.GetLocation('AB', 0)").expect_err("ambiguous").to_string();
-    assert!(err.contains("ambiguous"), "{err}");
-    let err = rt.eval::<()>("A2.Goto(a, 'AB', false, 0)").expect_err("ambiguous").to_string();
-    assert!(err.contains("ambiguous"), "{err}");
+    assert_eq!(rt.eval::<f64>("return A2.GetLocation('solo', 0).x").unwrap(), 0.0, "the default vector");
+    assert_eq!(rt.eval::<f64>("return A2.GetLocation('AB', 0).x").unwrap(), 0.0, "no error, no match");
+    assert_eq!(rt.eval::<i64>("return A2.BuildObject('fx_cruiser', 0, 'solo', 0)").unwrap(), 0);
+    assert!(rt.eval::<i64>("return A2.BuildObject('fx_cruiser', 0, 'Solo', 0)").unwrap() >= i64::from(super::TOKEN_BASE));
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }
 
 /// SIM-54: `SetName` and `SetRace` are per-unit sim edits.

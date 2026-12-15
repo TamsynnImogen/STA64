@@ -606,8 +606,9 @@ impl Ctx {
 pub(crate) const PENDING_TOKEN_BASE: u32 = 0x4000_0000;
 
 /// `GetLocation(path, index)` on a path the map does not have, or a point it
-/// does not have: the engine returns a fixed default vector (LUA-18). Its value
-/// was not read from the executable (not measured); the zero vector is used.
+/// does not have: the engine returns a fixed default vector (LUA-18), the same
+/// global the dead-handle `GetLocation(object)` returns, which only the start-up
+/// initialiser writes: the zero vector (read from the executable, static).
 pub(crate) const ABSENT_PATH_LOCATION: (f64, f64, f64) = (0.0, 0.0, 0.0);
 
 /// Dead-handle answers (LUA-21). The engine's object guard (handle to object,
@@ -636,6 +637,12 @@ pub(crate) fn to_vec3(x: f64, y: f64, z: f64) -> Vec3 {
 
 pub(crate) fn dist(a: (f64, f64, f64), b: (f64, f64, f64)) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2) + (a.2 - b.2).powi(2)).sqrt()
+}
+
+/// The distance in the ground plane (x and z; height ignored), as the executables'
+/// `GetDistance` measures it in Armada I and II (read from the executable, static).
+pub(crate) fn ground_dist(a: (f64, f64, f64), b: (f64, f64, f64)) -> f64 {
+    ((a.0 - b.0).powi(2) + (a.2 - b.2).powi(2)).sqrt()
 }
 
 /// A point from a `Vector`-like table or an entity handle.

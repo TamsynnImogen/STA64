@@ -46,7 +46,7 @@ use sta_core::{EntityId, Fixed, Vec3};
 use sta_sim::command::{Edit, Subsystem, TradeResource, WormholeEdit};
 use sta_sim::view::UnitFlags;
 
-use super::objects::{handle, integer, live, live_craft};
+use super::objects::{handle, integer, live_craft, settable};
 use super::queries::craft_family;
 use crate::api::PENDING_TOKEN_BASE;
 use crate::api::entity_ref::{EntityRef, SpawnHandle, SpawnStatus};
@@ -304,7 +304,9 @@ fn float_edit(lua: &Lua, ctx: &Shared, name: &'static str, label: &'static str, 
             return Err(bad(name, 1, "a finite number"));
         }
         let id = EntityId(integer(name, &args[0])?);
-        live(&c, name, id)?;
+        if !settable(&c, name, id)? {
+            return Ok(());
+        }
         edit_feedback::queue(&mut c.borrow_mut(), label, make(id, Fixed::from_f64(value)))
     })
 }
@@ -330,55 +332,28 @@ fn path_error(c: &Shared, name: &str, why: String) -> mlua::Error {
     mlua::Error::runtime(why)
 }
 
-/// The table of `A2.paths[path]`: an exact name first, else the one key that
-/// matches ignoring ASCII case. `Ok(Err(why))` when several keys match
-/// case-insensitively (no deterministic winner), `Ok(Ok(None))` when none does.
-pub(super) fn lookup_path(paths: &Table, path: &str) -> mlua::Result<Result<Option<Table>, String>> {
-    if let Value::Table(t) = paths.raw_get::<Value>(path)? {
-        return Ok(Ok(Some(t)));
-    }
-    let mut found: Vec<(String, Table)> = Vec::new();
-    for pair in paths.pairs::<Value, Value>() {
-        if let (Value::String(k), Value::Table(t)) = pair?
-            && let Ok(k) = k.to_str()
-            && k.eq_ignore_ascii_case(path)
-        {
-            found.push((k.to_string(), t));
-        }
-    }
-    match found.len() {
-        0 => Ok(Ok(None)),
-        1 => Ok(Ok(found.pop().map(|(_, t)| t))),
-        _ => {
-            let mut names: Vec<String> = found.into_iter().map(|(k, _)| k).collect();
-            names.sort();
-            Ok(Err(format!("path '{path}' is ambiguous: A2.paths has {}", names.join(", "))))
-        }
+/// The table of `A2.paths[path]`. The engine's path lookup is exact and case-sensitive (read
+/// from the executable, static), so a name that differs only in case finds nothing.
+pub(super) fn lookup_path(paths: &Table, path: &str) -> mlua::Result<Option<Table>> {
+    match paths.raw_get::<Value>(path)? {
+        Value::Table(t) => Ok(Some(t)),
+        _ => Ok(None),
     }
 }
 
 /// Point `index` (0-based) of `A2.paths[path]`, a table the host fills from
 /// the map. `Ok(None)` when the map has no such path (the engine's lookup is
 /// null: `BuildObject` returns 0, `GetLocation` a default vector) or the path
-/// has no such point. A path of no points is a host gap for `GetLocation`
-/// (`empty_is_gap`); `BuildObject` treats it as any index out of range (returns 0).
-fn path_point(lua: &Lua, ctx: &Shared, name: &str, path: &str, index: i64, empty_is_gap: bool) -> mlua::Result<Option<(f64, f64, f64)>> {
+/// has no such point; a path of no points has no point at any index.
+fn path_point(lua: &Lua, ctx: &Shared, name: &str, path: &str, index: i64) -> mlua::Result<Option<(f64, f64, f64)>> {
     let a2: Table = lua.globals().raw_get("A2")?;
     let Value::Table(paths) = a2.raw_get::<Value>("paths")? else {
         return Err(path_error(ctx, name, "A2.paths is missing".into()));
     };
-    let points = match lookup_path(&paths, path)? {
-        Ok(Some(t)) => Value::Table(t),
-        Ok(None) => Value::Nil,
-        Err(why) => return Err(path_error(ctx, name, why)),
-    };
-    let Value::Table(points) = points else {
+    let Some(points) = lookup_path(&paths, path)? else {
         ctx.borrow_mut().note_absent_path(format!("absent path '{path}' (A2.{name})"));
         return Ok(None);
     };
-    if empty_is_gap && points.raw_len() == 0 {
-        return Err(path_error(ctx, name, format!("path '{path}' has no points")));
-    }
     let slot = usize::try_from(index).ok();
     let entry = slot.map(|s| points.raw_get::<Value>(s + 1)).transpose()?.unwrap_or(Value::Nil);
     let p = match entry {
@@ -418,14 +393,14 @@ struct Search<'a> {
 /// The nearest live unit (exe: GetNearestObjectNearPosition). Squared XZ
 /// distance, limit inclusive, and a tie goes to the later unit in the view
 /// (the executable replaces on `<=`; its list order is taken as ascending id,
-/// not measured). The executable also skips derelict crafts and, for a
-/// non-negative mask argument, tests a bit of a class field: the view has no
-/// derelict state; the mask is `near_mask`.
+/// not measured). A derelict craft is skipped (read from the executable, static;
+/// the view's crew pair stands in for the engine's latch, `derelict::latched`);
+/// a non-negative mask argument is `near_mask`.
 fn nearest(c: &Ctx, q: &Search) -> Option<EntityId> {
     let mut best = if q.radius >= 0.0 { q.radius * q.radius } else { f64::INFINITY };
     let mut found = None;
     for u in &c.view.units {
-        if u.flags.contains(UnitFlags::DYING) || q.exclude == Some(u.id) {
+        if u.flags.contains(UnitFlags::DYING) || q.exclude == Some(u.id) || super::conditions::derelict::latched(u) {
             continue;
         }
         if q.visible.is_some_and(|v| !v.contains(&u.id)) {
@@ -501,7 +476,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             let (pos, heading) = if args.len() == 4 {
                 let path = text(name, &args, 2)?.ok_or_else(|| bad(name, 2, "a path name"))?;
                 let index = signed(name, &args, 3)?;
-                match path_point(lua, &c, name, &path, index, false)? {
+                match path_point(lua, &c, name, &path, index)? {
                     Some((x, y, z)) => (to_vec3(x, y, z), (Fixed::ZERO, Fixed::ONE)),
                     None => return Ok(Value::Integer(0)),
                 }
@@ -648,7 +623,10 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
 
     // int GetFirstCraft(void): the first Craft of the world (exe: the first
     // element of the craft list; its order is taken as creation order, not
-    // measured), 0 when there is none.
+    // measured), 0 when there is none. A dying craft is not skipped: the engine's
+    // walk has no such test, and its other walks of the same list test the dying
+    // byte themselves (read from the executable, static). Unfinished buildings are
+    // left out (not measured).
     let c = ctx.clone();
     table.set(
         "GetFirstCraft",
@@ -659,7 +637,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
                 .view
                 .units
                 .iter()
-                .filter(|u| !u.flags.contains(UnitFlags::DYING) && u.progress.is_none())
+                .filter(|u| u.progress.is_none())
                 .find(|u| c.def(u).is_none_or(|d| craft_family(&d.class.0) != Some(false)))
                 .map(|u| u.id);
             Ok(id_value(first))
@@ -683,8 +661,12 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     // Queued as a SCRIPT Kill (the sim's only destroy edit; the Destroyed event
     // carries no explosion/removal difference, so this equals RemoveObject).
     // Measured: a craft already dying is gone within a frame (its dying phase
-    // ends), and a handle naming nothing does nothing. A `BuildObject` token
-    // that never reached an entity id still raises.
+    // ends), and a handle naming nothing does nothing. The engine tests the
+    // craft type bit only, with no dying test (read from the executable,
+    // static): ships, stations, `planet`-class planets and mine arrays are
+    // crafts; any other object (a background planet, an asteroid field, a
+    // wormhole) is left alone. A `BuildObject` token that never reached an
+    // entity id still raises.
     let c = ctx.clone();
     table.set(
         "ExplodeNow",
@@ -693,7 +675,11 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             if id.0 >= PENDING_TOKEN_BASE {
                 return Err(mlua::Error::runtime(format!("A2.ExplodeNow: object {} is not alive", id.0)));
             }
-            if c.borrow().unit(id).is_none() {
+            let craft = {
+                let c = c.borrow();
+                c.unit(id).is_some_and(|u| super::queries::engine_craft(&c, u))
+            };
+            if !craft {
                 return Ok(());
             }
             edit_feedback::queue(&mut c.borrow_mut(), "A2.ExplodeNow", Edit::Kill(id))
@@ -732,7 +718,9 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
                 arity(name, &args, 2)?;
                 let disabled = boolean(name, &args, 1)?;
                 let id = EntityId(integer(name, &args[0])?);
-                live(&c, name, id)?;
+                if !settable(&c, name, id)? {
+                    return Ok(());
+                }
                 edit_feedback::queue(&mut c.borrow_mut(), label, Edit::Subsystem(id, sub, !disabled))
             })?,
         )?;
@@ -752,8 +740,9 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
             let name = "GetLocation";
             let path = text(name, &args, 0)?.ok_or_else(|| bad(name, 0, "a path name"))?;
             let index = signed(name, &args, 1)?;
-            // An absent path or point: the engine returns a fixed default vector (not measured: zero).
-            let p = path_point(lua, &c, name, &path, index, true)?.unwrap_or(crate::api::ABSENT_PATH_LOCATION);
+            // An absent path or point (a path of no points included): the engine returns a fixed
+            // default vector (read from the executable, static: the zero vector).
+            let p = path_point(lua, &c, name, &path, index)?.unwrap_or(crate::api::ABSENT_PATH_LOCATION);
             Ok(Value::Table(vector(lua, p)?))
         })?,
     )?;

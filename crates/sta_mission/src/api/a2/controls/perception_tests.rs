@@ -286,7 +286,8 @@ fn stale_missing_and_dying_handles_do_not_mutate_or_expose_perception() {
     rt.think(&out.view, &out.events, &mut Vec::new());
     assert!(rt.eval::<bool>("return actor.perceivedTeam == nil").unwrap());
     assert!(rt.eval::<()>(&format!("A2.GetPerceivedTeam({})", own.0)).is_err());
-    assert!(rt.eval::<()>(&format!("A2.SetPerceivedTeam({},1)", own.0)).is_err());
+    // A dying object: the setter does nothing, silently (the engine's object guard).
+    assert!(rt.eval::<()>(&format!("A2.SetPerceivedTeam({},1)", own.0)).is_ok());
     assert!(rt.eval::<()>("actor.perceivedTeam=1").is_err());
     assert!(rt.take_commands().is_empty());
 }

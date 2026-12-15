@@ -119,14 +119,18 @@ fn invalid_arguments_and_dead_handles_do_not_queue_partly() {
         "A2.DisableWeapons('1', true)",
         "A2.DisableEngines(1, 1)",
         "A2.DisableWeapons(1, nil)",
-        "A2.DisableEngines(99999, true)",
-        "A2.DisableWeapons(99999, true)",
     ] {
         assert!(rt.eval::<()>(script).is_err(), "{script}");
         assert!(
             rt.take_commands().is_empty(),
             "{script} partly queued an edit"
         );
+    }
+    // A handle that names nothing live: the engine's object guard returns, silently (read from
+    // the executable, static).
+    for script in ["A2.DisableEngines(99999, true)", "A2.DisableWeapons(99999, true)"] {
+        assert!(rt.eval::<()>(script).is_ok(), "{script}");
+        assert!(rt.take_commands().is_empty(), "{script} queued an edit");
     }
     let mut dying = (*sim.view()).clone();
     dying.units.iter_mut().find(|u| u.id == id).unwrap().flags = UnitFlags::DYING;
@@ -137,11 +141,12 @@ fn invalid_arguments_and_dead_handles_do_not_queue_partly() {
     let mut rt = MissionRuntime::from_source_with("dying-switch.lua", "", 17, cfg);
     assert!(
         rt.eval::<()>(&format!("A2.DisableEngines({}, true)", id.0))
-            .is_err()
+            .is_ok()
     );
     assert!(
         rt.eval::<()>(&format!("A2.DisableWeapons({}, true)", id.0))
-            .is_err()
+            .is_ok()
     );
     assert!(rt.take_commands().is_empty());
+    assert!(rt.unsupported().is_empty());
 }

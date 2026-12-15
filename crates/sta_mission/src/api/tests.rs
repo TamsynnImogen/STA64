@@ -1141,9 +1141,9 @@ fn a_call_on_an_object_that_is_already_gone_blocks_no_win() {
 fn only_the_removal_of_a_gone_object_is_skipped_every_other_call_naming_it_still_taints() {
     // The allow list is closed (`GONE_OBJECT_OK`): an edit, a call this code does not know, or an attack naming the
     // gone object holds back a team-wide count, by default.
-    // (The cloak calls return silently on a gone object, as the engine's do, so they no longer
-    // serve as the raising edit here.)
-    for call in ["pcall(A2.SetRealTeam, 4, 1)", "A2.NoteGap('SomeCallNobodyKnows', 4)", "A2.NoteGap('SetCurrentHealth', 4, 1)", "A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')"] {
+    // (The cloak calls and the plain setters such as `SetRealTeam` return silently on a gone
+    // object, as the engine's do, so they no longer serve as the raising edit here.)
+    for call in ["pcall(A2.SetSpecialEnergy, 4, 1)", "A2.NoteGap('SomeCallNobodyKnows', 4)", "A2.NoteGap('SetCurrentHealth', 4, 1)", "A2.NoteGap('Special_Attack', 4, 5, 'gtracbm')"] {
         let after = format!("{call}\n{COUNT_WIN}");
         assert!(matches!(end_state_after_removal("", &after), MissionEndState::HeldWin(_)), "{call}");
     }
@@ -1354,4 +1354,17 @@ fn color_is_a_bound_value_not_a_stub() {
     assert!(!g.global::<bool>("BAD"));
     let names: Vec<String> = g.rt.unsupported().into_iter().map(|(n, _)| n).collect();
     assert!(!names.iter().any(|n| n.contains("Color")), "{names:?}");
+}
+
+/// Roots: `hullValue` and `maxHull` of a handle that names nothing live read -1.0 (read from the
+/// executable, static); a live one reads the view.
+#[test]
+fn a_dead_handle_reads_minus_one_for_hull_value_and_max_hull() {
+    let mut g = game("H = EntityFinder():findOne('foe'); Entity.remove(H)");
+    g.run(5);
+    assert!(g.view.unit(FOE).is_none(), "the foe was removed");
+    let read: (f64, f64) = g.rt.eval("return H.hullValue, H.maxHull").unwrap();
+    assert_eq!(read, (-1.0, -1.0));
+    let live: (f64, f64) = g.rt.eval("local h = EntityFinder():findOne('hero'); return h.hullValue, h.maxHull").unwrap();
+    assert_eq!(live, (800.0, 800.0));
 }

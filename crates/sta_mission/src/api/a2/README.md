@@ -542,8 +542,14 @@ true for a failed or unknown token and raises only for a pending one. Read from 
 
 Evidence: signatures and argument constants read from the executable and the
 rule DLLs, static. The team / radius / ODF-filter readings follow the `A1`
-bindings and are not measured; the `UnderAttack` and `HasTimeElapsed` meanings
-are not measured.
+bindings and are not measured; the `UnderAttack` meaning is not measured.
+Read from the executable, static (#2028): `HasTimeElapsed(t)` is mission time
+strictly past `t`; `GetDistance` (both forms) is the ground-plane distance (x
+and z); `CountVisibleUnits` compares the real team when its bool is false and
+the perceived team when it is true, and skips derelicts; `CountStations` (and
+so `AllStationsDestroyed`) compares the team exactly (-1 or a number no seat
+has counts nothing) and skips derelicts. `CountVisibleUnitsNearObject` still
+ignores its bool (its body was not read).
 
 ## Orders, AI, crew and team calls (`orders.rs`)
 
@@ -593,16 +599,17 @@ constants. Orders are sent as the unit's owner; edits are SCRIPT edits.
   built; use it after the next tick` / `handle names no object: spawn
   failed`); an absent or dead real handle stays a silent no-op as in the
   engine.
-- Path names are looked up exactly first, else by the one key that matches
-  ignoring case; two such keys are an error (`dll_objects::lookup_path`).
+- Path names are looked up exactly, case included, as the engine's lookup is
+  (read from the executable, static; `dll_objects::lookup_path`).
   A name the map does not have (stock scripts name paths of other maps; read
   from data) is the engine's null lookup (read from the executable, static):
-  `Goto`, `Patrol` and `PointAt` do nothing, `BuildObject` returns 0 and
-  `GetLocation(path, i)` returns the default vector (also for a point out of
-  range; the vector's value is not measured, `ABSENT_PATH_LOCATION`, zero). None
-  of these is counted. Other path calls keep raising and counting (LUA-18).
-- `GetNearestEnemy(unit, r)`: nearest enemy by XZ distance inside the square
-  of half side `r` that can see the unit; 0 if none. `GetAttackLocation(a, b)`:
+  `Goto`, `Patrol`, `PointAt` and `SetPosition` do nothing, `BuildObject`
+  returns 0 and `GetLocation(path, i)` returns the default vector (also for a
+  point out of range and a path of no points; `ABSENT_PATH_LOCATION`, the zero
+  vector, read from the executable, static). None of these is counted.
+- `GetNearestEnemy(unit, r)`: nearest enemy craft (`queries::engine_craft`: the Craft class tree,
+  stations, `planet`-class planets and mine arrays included) by XZ distance
+  inside the square of half side `r` that can see the unit; 0 if none. `GetAttackLocation(a, b)`:
   the point of `a`'s bounding sphere (`UnitDef::radius`) toward `b`, or one
   radius along +x without `b`; raises when the radius is not in the content.
 - `SetCommandWhat...VO` (bound here, not in `native_text.rs`): `WhatWhoVO` maps
@@ -671,11 +678,12 @@ from the stock scripts' constants; not measured otherwise.
   accepts only a zero offset (rotation convention not measured).
 - `A2.GetNearestObjectNearPosition` / `NearMe`: exe filters (radius < 0
   unlimited, team < 0 any, perceived flag, exclude handle); squared XZ
-  distance, ties to the later unit. Mask other than -1 raises (not measured);
-  derelict crafts are not skipped (no derelict state in the view).
+  distance, ties to the later unit; derelict craft skipped (the view's crew
+  pair, `derelict::latched`). The mask is `near_mask.rs`.
 - `A2.GetFirstCraft`, `A2.GetLocation(path, index)` (0-based, `A2.paths`).
 - `DestroyCritical` queues a lethal `Damage`, `ExplodeNow` a `Kill` (also for a dying craft, which the original
-  removes at once; a gone handle does nothing; measured),
+  removes at once; a gone handle does nothing; measured; a non-craft (outside the Craft class tree, `queries::engine_craft`) does nothing, read from
+  the executable, static),
   `SetCanBeDecommissioned` the typed edit the sim stores as a switch bit (LUA-32); `DisableShieldGenerator`, `SetShieldPercent`,
   `SetMaxShields` and `Damage<System>` are applied by the sim (SIM-55).
 - Calls with no sim seam (position, per-team targeting, hidden/name/population/wormhole/cargo/fleet state) raise
@@ -728,7 +736,12 @@ counter reset on mission load, movie `int` (1 in every stock call).
 
 `GetDistance(a, b)`, `GetCrew`, `GetCurrentHealth`, `GetMaxHealth` and `GetLocation(handle)` answer the
 executable's constants for a handle that names nothing live (1e30, -1.0, the zero vector) instead of
-raising. Read from the executable, static; not measured. `GetDistance(object, path, i)` was not read and
-still raises, as does a pending `BuildObject` token (the original's handle is usable at once). The absent
+raising. Read from the executable, static; not measured. `GetDistance(object, path, i)` answers 1e30 too
+(LUA-36). A pending `BuildObject` token still raises (the original's handle is usable at once). The plain
+setters (`SetForceOntoMap`, `SetRealTeam`, `SetPerceivedTeam`, `DisableEngines`/`Weapons`,
+`Disable{ShieldGenerator,LifeSupport,Sensors}`, `SetShieldPercent`, `SetMaxShields`, `Damage<System>`,
+`SetPlanetCivPop`) do nothing for such a handle (`objects::settable`; the engine's object guard, read from
+the executable, static). `GetRealTeam`, `GetOriginalRace` and `SetSpecialEnergy` still raise: their
+dead-handle answers were not read. The absent
 branches note a tainted read (LUA-13) for a handle an earlier failed call named or that never existed because of a
 gap; a formerly live, destroyed object answers cleanly. `GetRealShieldPercent` and `InQueue` are unbound on A2.

@@ -327,7 +327,7 @@ fn distance_scene() -> (Sim, Arc<ContentDb>, EntityId, EntityId) {
 }
 
 #[test]
-fn get_distance_uses_three_axes_and_waits_for_the_latest_snapshot() {
+fn get_distance_uses_the_ground_plane_and_waits_for_the_latest_snapshot() {
     let (sim, db, first, second) = distance_scene();
     let mut rt = runtime(&sim, Some(db));
     let query = format!(
@@ -335,11 +335,10 @@ fn get_distance_uses_three_axes_and_waits_for_the_latest_snapshot() {
         first.0, second.0, second.0, first.0, first.0, first.0
     );
     let values: (f64, f64, f64) = rt.eval(&query).unwrap();
-    assert_eq!(
-        values,
-        (13.0, 13.0, 0.0),
-        "negative and fractional coordinates still use 3D distance"
-    );
+    // x and z only (read from the executable, static): dx 3, dz 12; the height difference of 4
+    // does not count.
+    let ground = 153f64.sqrt();
+    assert_eq!(values, (ground, ground, 0.0), "negative and fractional coordinates, height ignored");
     let mut fresh = (*sim.view()).clone();
     let new_pos = fresh.unit(second).unwrap().pos;
     fresh.units.iter_mut().find(|u| u.id == first).unwrap().pos = new_pos;
@@ -347,7 +346,7 @@ fn get_distance_uses_three_axes_and_waits_for_the_latest_snapshot() {
     assert_eq!(
         rt.eval::<f64>(&format!("return A2.GetDistance({},{})", first.0, second.0))
             .unwrap(),
-        13.0
+        ground
     );
     let mut commands = Vec::new();
     rt.think(&fresh, &[], &mut commands);
@@ -461,26 +460,30 @@ fn is_visible_to_team_uses_configured_player_numbers_and_snapshot_membership() {
     }
 }
 
+/// The team argument is any 32-bit integer: the engine tests bit `team` modulo 32 of the object's
+/// visible-to mask (read from the executable, static), so a number no seat has answers false and
+/// never raises; only a value that is not an integer raises.
 #[test]
-fn is_visible_to_team_rejects_invalid_player_numbers_before_missing_entity_check() {
+fn is_visible_to_team_takes_any_team_number_modulo_32() {
     let (sim, _, id) = scene();
     let view = (*sim.view()).clone();
-    for (numbering, valid, invalid) in [
-        (PlayerNumbering::Slots, 0, vec!["8", "253", "254", "255"]),
-        (PlayerNumbering::ArmadaTeams, 1, vec!["0", "9", "253", "254", "255"]),
+    for (numbering, valid, unseated) in [
+        (PlayerNumbering::Slots, 0, vec!["8", "253", "254", "255", "-1"]),
+        (PlayerNumbering::ArmadaTeams, 1, vec!["0", "9", "253", "254", "255", "-1"]),
     ] {
         let mut rt = visible_runtime(view.clone(), numbering);
-        for bad in invalid.into_iter().chain([
-            "256",
-            "-1",
-            "1.5",
-            "'1'",
-            "0/0",
-            "math.huge",
-            "4294967296",
-            "true",
-            "nil",
-        ]) {
+        for team in unseated {
+            for object in [id.0, 99999] {
+                let script = format!("return A2.IsVisibleToTeam({object},{team})");
+                assert!(!rt.eval::<bool>(&script).unwrap_or_else(|e| panic!("{script}: {e}")), "{script}");
+            }
+        }
+        let seen: bool = rt.eval(&format!("return A2.IsVisibleToTeam({},{valid})", id.0)).unwrap();
+        for wrapped in [valid + 32, valid + 256, valid - 32] {
+            let script = format!("return A2.IsVisibleToTeam({},{wrapped})", id.0);
+            assert_eq!(rt.eval::<bool>(&script).unwrap(), seen, "{script}");
+        }
+        for bad in ["1.5", "'1'", "0/0", "math.huge", "4294967296", "true", "nil"] {
             for object in [id.0, 99999] {
                 let script = format!("A2.IsVisibleToTeam({object},{bad})");
                 assert!(rt.eval::<()>(&script).is_err(), "{script}");
