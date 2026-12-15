@@ -1,4 +1,4 @@
-# PR #NNNN: Lights follow each game
+# PR #2066: Lights follow each game
 
 Evidence grade: read from the executable, static.
 
