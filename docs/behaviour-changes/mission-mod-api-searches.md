@@ -1,4 +1,4 @@
-# PR #0000: Armada I team strength variables are computed; dead-centre searches answer 0
+# PR #2041: Armada I team strength variables are computed; dead-centre searches answer 0
 
 Evidence grade: read from the executable, static.
 
