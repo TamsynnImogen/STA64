@@ -309,6 +309,9 @@ pub(crate) struct Ctx {
     pub cine: crate::cineractive::Cineractive,
     /// The start-value edits queued at load, still to be shown in the view of the first think.
     pub start_view: Vec<Edit>,
+    /// The mission objects `MMM.register` holds, by registration id: `Cineractive.active = true`
+    /// calls their `cineractiveBegin`.
+    pub mission_objects: Vec<(u64, mlua::Table)>,
 }
 
 /// A requested mission end: `SucceedMission(seconds, text)` /
@@ -407,6 +410,7 @@ impl Ctx {
             delayed: Vec::new(),
             cine: crate::cineractive::Cineractive::default(),
             start_view: Vec::new(),
+            mission_objects: Vec::new(),
         }
     }
 
@@ -690,6 +694,23 @@ Vector = setmetatable({}, { __call = function(_, x, y, z) return new(x, y, z) en
 return new
 "#;
 
+/// MMM's `Color(r, g, b)` (a global class of `mmm_loader.dll`, static: name only). It keeps
+/// the three components as given; their range and how the loader packs them are not
+/// established, and the calls that take a colour (`Player.color`, `UI:addMessage`) have no
+/// effect yet.
+const COLOR: &str = r#"
+local C = {}
+C.__index = C
+C.__eq = function(a, b) return a.r == b.r and a.g == b.g and a.b == b.b end
+C.__tostring = function(c) return "Color(" .. c.r .. ", " .. c.g .. ", " .. c.b .. ")" end
+Color = setmetatable({}, { __index = C, __call = function(_, r, g, b, extra)
+  if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" or extra ~= nil then
+    error("Color expects three numbers (r, g, b); other overloads are not implemented", 2)
+  end
+  return setmetatable({ r = r, g = g, b = b }, C)
+end })
+"#;
+
 fn enum_table(lua: &Lua, names: &[&str]) -> mlua::Result<mlua::Table> {
     let t = lua.create_table()?;
     for n in names {
@@ -750,6 +771,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     let g = lua.globals();
     let new_vec: mlua::Function = lua.load(VECTOR).set_name("=vector").eval()?;
     g.raw_set("__vector", new_vec)?;
+    lua.load(COLOR).set_name("=color").exec()?;
 
     let entity_t = lua.create_table()?;
     entity_t.set("Type", enum_table(lua, ENTITY_TYPES)?)?;

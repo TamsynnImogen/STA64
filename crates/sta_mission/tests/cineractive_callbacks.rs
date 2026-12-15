@@ -238,3 +238,64 @@ fn repeated_normal_update_errors_exhaust_budget_before_pending_finish() {
     assert_eq!(rt.errors().len(), 5);
     assert!(rt.errors().iter().all(|e| e.contains("normal update failed")));
 }
+
+#[test]
+fn begin_runs_inside_each_active_true_and_sees_it_active() {
+    let mut rt = runtime(
+        r#"
+        LOG={}
+        MMM.register({
+            setup=function()
+                Cineractive.active=true
+                LOG[#LOG+1]='after-set'
+                Cineractive.active=false
+            end,
+            update=function() end,
+            cineractiveBegin=function(self)
+                LOG[#LOG+1]='begin:'..tostring(Cineractive.active)..':'..tostring(Cineractive.skippable)
+            end,
+        })
+        -- A function callback has no begin; an unregistered object gets none.
+        local gone = MMM.register({ update=function() end, cineractiveBegin=function() LOG[#LOG+1]='gone' end })
+        MMM.unregister(gone)
+    "#,
+    );
+    tick(&mut rt, 0);
+    assert_eq!(
+        rt.eval::<String>("return table.concat(LOG, ',')").unwrap(),
+        "begin:true:true,after-set"
+    );
+    rt.eval::<()>("Cineractive.active=true; Cineractive.active=true").unwrap();
+    assert_eq!(
+        rt.eval::<String>("return table.concat(LOG, ',')").unwrap(),
+        "begin:true:true,after-set,begin:true:true,begin:true:true"
+    );
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+}
+
+#[test]
+fn begin_error_is_logged_and_the_setting_script_goes_on() {
+    let mut rt = runtime(
+        r#"
+        REACHED=false
+        MMM.register({
+            setup=function() Cineractive.active=true; REACHED=true end,
+            cineractiveBegin=function() error('begin boom') end,
+        })
+    "#,
+    );
+    tick(&mut rt, 0);
+    assert!(rt.eval::<bool>("return REACHED and Cineractive.active").unwrap());
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    assert!(rt.log().iter().any(|l| l.starts_with("Error in cineractiveBegin") && l.contains("begin boom")), "{:?}", rt.log());
+}
+
+#[test]
+fn begin_must_be_a_function_or_nil() {
+    let rt = runtime(
+        r#"
+        BAD=pcall(function() MMM.register({ setup=function() end, cineractiveBegin=3 }) end)
+    "#,
+    );
+    assert!(!rt.eval::<bool>("return BAD").unwrap());
+}

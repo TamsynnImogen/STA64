@@ -28,8 +28,9 @@
 //! registrations keep their original ordering and signature. These are
 //! bridge lifecycle rules: optional `cineractiveUpdate(self)` runs while active,
 //! followed by `cineractiveFinish(self, false)` once an observed active level ends.
-//! Their method handles are selected before each normal update; forced skips
-//! and native immediate timing are not implemented.
+//! Their method handles are selected before each normal update; native immediate
+//! timing is not implemented. `cineractiveBegin(self)` is called at once, from
+//! inside each `Cineractive.active = true` (as MMM does), not by this poll.
 //!
 //! # Error isolation
 //!
@@ -206,7 +207,7 @@ fn object_callback(lua: &Lua, object: Table, ctx: ApiShared) -> mlua::Result<Fun
             _ => return Err(mlua::Error::runtime(format!("mission object {name} must be a function or nil"))),
         }
     }
-    for name in ["cineractiveUpdate", "cineractiveFinish"] {
+    for name in ["cineractiveBegin", "cineractiveUpdate", "cineractiveFinish"] {
         match object.get::<Value>(name)? {
             Value::Nil | Value::Function(_) => {},
             _ => return Err(mlua::Error::runtime(format!("mission object {name} must be a function or nil"))),
@@ -510,23 +511,28 @@ impl MissionRuntime {
         mmm.set(
             "register",
             lua.create_function(move |lua, value: Value| {
-                let f = match value {
-                    Value::Function(f) => f,
-                    Value::Table(t) => object_callback(lua, t, c.clone())?,
+                let (f, object) = match value {
+                    Value::Function(f) => (f, None),
+                    Value::Table(t) => (object_callback(lua, t.clone(), c.clone())?, Some(t)),
                     _ => return Err(mlua::Error::runtime("MMM.register expects a function or mission object")),
                 };
                 let mut s = sh.borrow_mut();
                 s.next_id = s.next_id.checked_add(1).ok_or_else(|| mlua::Error::runtime("mission callback ids exhausted"))?;
                 let id = s.next_id;
                 s.added.push((id, f));
+                if let Some(object) = object {
+                    c.borrow_mut().mission_objects.push((id, object));
+                }
                 Ok(id)
             })?,
         )?;
         let sh = shared.clone();
+        let c = ctx.clone();
         mmm.set(
             "unregister",
             lua.create_function(move |_, id: u64| {
                 sh.borrow_mut().removed.push(id);
+                c.borrow_mut().mission_objects.retain(|(held, _)| *held != id);
                 Ok(())
             })?,
         )?;

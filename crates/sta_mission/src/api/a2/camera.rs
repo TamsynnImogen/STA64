@@ -123,6 +123,31 @@ pub(super) fn active(lua: &Lua) -> mlua::Result<bool> {
 }
 
 impl Cineractive {
+    /// `Cineractive.active = on`, without the mission callback (see [`begin`]).
+    fn set_active(&mut self, on: bool) {
+        // Starting one makes it skippable (MMM resets the flag on `active = true`, and
+        // the A1/A2 skip key always works there: read from the executables, static);
+        // a script that wants it otherwise sets `skippable` afterwards.
+        if on {
+            self.skippable = true;
+        }
+        let was = std::mem::replace(&mut self.active, on);
+        if !on {
+            camera_intent::clear(&mut self.ctx.borrow_mut());
+            // A subsequent lookAt must not resurrect a canceled pending source.
+            // Preserve the previous behavior of already resolved sources.
+            if self.from.as_ref().is_some_and(SpotRef::unresolved) {
+                self.from = None;
+                self.from_typed = false;
+            }
+        }
+        // The end of a cineractive resets every craft's impulse speed in the sim, so the
+        // off request is sent only when one was running (LUA-27).
+        if on || was {
+            self.mode();
+        }
+    }
+
     fn emit(&self, p: Presentation) {
         self.ctx.borrow_mut().edit(Edit::Present(p));
     }
@@ -176,27 +201,14 @@ impl UserData for Cineractive {
     fn add_fields<F: UserDataFields<Self>>(f: &mut F) {
         f.add_field_method_get("active", |_, c| Ok(c.active));
         f.add_field_method_get("skippable", |_, c| Ok(c.skippable));
-        f.add_field_method_set("active", |_, c, on: bool| {
-            // Starting one makes it skippable (MMM resets the flag on `active = true`, and
-            // the A1/A2 skip key always works there: read from the executables, static);
-            // a script that wants it otherwise sets `skippable` afterwards.
+        f.add_field_function_set("active", |_, this: mlua::AnyUserData, on: bool| {
+            let ctx = {
+                let mut c = this.borrow_mut::<Cineractive>()?;
+                c.set_active(on);
+                c.ctx.clone()
+            };
             if on {
-                c.skippable = true;
-            }
-            let was = std::mem::replace(&mut c.active, on);
-            if !on {
-                camera_intent::clear(&mut c.ctx.borrow_mut());
-                // A subsequent lookAt must not resurrect a canceled pending source.
-                // Preserve the previous behavior of already resolved sources.
-                if c.from.as_ref().is_some_and(SpotRef::unresolved) {
-                    c.from = None;
-                    c.from_typed = false;
-                }
-            }
-            // The end of a cineractive resets every craft's impulse speed in the sim, so the
-            // off request is sent only when one was running (LUA-27).
-            if on || was {
-                c.mode();
+                begin(&ctx);
             }
             Ok(())
         });
@@ -248,6 +260,27 @@ impl UserData for Cineractive {
                 });
                 Ok(())
             });
+        }
+    }
+}
+
+/// MMM calls the mission's `cineractiveBegin()` from inside every `Cineractive.active = true`,
+/// after the start, so the method sees the cineractive active; an error in it is logged
+/// ("Error in cineractiveBegin") and does not reach the script that set the flag
+/// (`mmm_loader.dll`, static). Each registered mission object that defines the method is
+/// called, in registration order.
+fn begin(ctx: &Shared) {
+    let objects = ctx.borrow().mission_objects.clone();
+    for (_, object) in objects {
+        let result = object.get::<Option<mlua::Function>>("cineractiveBegin").and_then(|begin| match begin {
+            Some(begin) => begin.call::<()>(object.clone()),
+            None => Ok(()),
+        });
+        if let Err(e) = result {
+            let mut c = ctx.borrow_mut();
+            if c.log.len() < 1000 {
+                c.log.push(format!("Error in cineractiveBegin : {e}"));
+            }
         }
     }
 }

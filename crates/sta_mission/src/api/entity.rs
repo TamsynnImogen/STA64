@@ -239,9 +239,17 @@ impl UserData for Entity {
         // Other installed-mission assignments with no sim edit behind them yet
         // (autonomy, names): accepted and
         // recorded so the callback keeps running; the report names each.
+        // The wormhole and nebula fields MMM's loader defines (`mmm_loader.dll`, static: names
+        // only; what each does there is not established): a write is a property write in the
+        // original, not an error, so it no longer aborts the script's hook.
         for (name, need) in [
             ("movementAutonomy", "a sim autonomy edit"),
             ("specialWeaponAutonomy", "a sim autonomy edit"),
+            ("link", "a wormhole partner edit"),
+            ("expireOnClose", "a wormhole expiry edit"),
+            ("deltaRoll", "a nebula spin edit"),
+            ("deltaYaw", "a nebula spin edit"),
+            ("deltaPitch", "a nebula spin edit"),
         ] {
             f.add_field_method_set(name, move |_, e, _: Value| {
                 e.ctx.borrow_mut().unsupported(&format!("Entity.{name} = x (needs {need})"));
@@ -602,7 +610,15 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
             let predicate = match args.get(1) {
                 None | Some(Value::Nil) => None,
                 Some(Value::Function(f)) => Some(f.clone()),
-                _ => return Err(mlua::Error::runtime("EntityFinder predicate must be a function")),
+                // A finder object: MMM calls its `evaluate(self, entity)` method for each
+                // candidate (`mmm_loader.dll`, static: the method name and its error text). The
+                // method is looked up at each call, as a Lua method call does.
+                Some(object @ (Value::Table(_) | Value::UserData(_))) => Some(
+                    lua.load("local o = ...; return function(e) return o:evaluate(e) end")
+                        .set_name("=EntityFinder evaluate")
+                        .call::<mlua::Function>(object.clone())?,
+                ),
+                _ => return Err(mlua::Error::runtime("EntityFinder predicate must be a function or an object with evaluate")),
             };
             let o = lua.create_table()?;
             let omt = lua.create_table()?;
