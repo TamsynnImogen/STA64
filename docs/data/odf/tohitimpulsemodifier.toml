@@ -7,6 +7,6 @@ purpose = "Hit-chance adjustment applied when the target moves at impulse or war
 
 [support]
 status = "partial"
-note = "Armada II family hit roll, target term: speed share times the value; applied (including Fleet Operations). Roots rewrites the roll and STA64's Roots profile does not implement that roll, so the key is not applied there (dormant in Roots data). Armada I has no such key."
+note = "Armada II family hit roll, target term: speed share times the value; applied (including Fleet Operations). Roots rewrites the roll; STA64's Roots profile has that roll and applies the term, except the case of a target without an engine system (dormant in Roots data). Armada I has no such key. Roots and Armada II family rule (executable, static): Target term of the hit roll: the target's speed share times the value, added when the target's object allows modifiers. In Roots, with hitChanceMod 1 or 2 a target without an engine system gets no target term at all (this one and toHitStopModifier). Stock A2, FO 3.x, FO 4: same share rule; a target without an engine system is always hit, so the term never applies to it. Armada I: no such key. STA64: Fo4: give a target without an engine system no target term under mode 1 or 2 (today STA64 reads no top speed as stopped); covered by the hitChance change. Sta2Classic, Fo3, FleetOps4: none, STA64 matches (grade yes). Tracked: items: odf-m2-combat-economy.md:19; docs-odf-verdicts-d4.md:6."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

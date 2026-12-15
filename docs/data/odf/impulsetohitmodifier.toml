@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Hit-chance adjustment applied when the owner moves at impulse or warp"
 
 [support]
-status = "partial"
-note = "Armada II family hit roll, shooter term: speed share times the value; applied (including Fleet Operations). Roots rewrites the roll and STA64's Roots profile does not implement that roll, so the key is not applied there (dormant in Roots data). Armada I has no such key."
+status = "yes"
+note = "Armada II family hit roll, shooter term: speed share times the value; applied (including Fleet Operations). Roots rewrites the roll; STA64's Roots profile has that roll and applies the term (dormant in Roots data). Armada I has no such key. Roots and Armada II family rule (executable, static): Shooter term of the hit roll: the shooter's speed as a share of its top speed (capped at one) times the value, added to the chance when the shooter's object allows modifiers. Roots keeps this term unchanged inside its rewritten roll. Stock A2, FO 3.x, FO 4: same as Roots. Armada I: no such key. STA64: none: STA64 matches for Sta2Classic, Fo3, FleetOps4 and now Fo4 (weapon_hit_roll is on for fo4 and the term is applied; grade yes for all four). Roots data sets it to zero (dormant). Tracked: items: docs-odf-verdicts-d4.md:6."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
