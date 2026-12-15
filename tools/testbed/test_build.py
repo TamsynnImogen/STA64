@@ -59,7 +59,14 @@ class BundleChecks(unittest.TestCase):
         for suffix in ("", ".exe"):
             with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
-                (root / "build/check/Data/Mods/STA64Testbed").mkdir(parents=True)
+                mods = root / "build/check/Data/Mods"
+                for suffix_name in ("", "_Combat", "_Defence", "_Behaviour", "_Economy",
+                                    "_Production", "_Fleet", "_Sandbox"):
+                    folder = mods / ("STA64Testbed" + suffix_name)
+                    folder.mkdir(parents=True)
+                    (folder / "info.ini").write_bytes(b"fixture")
+                    (folder / (folder.name + ".sta")).write_bytes(b"archive")
+                (mods / "unexpected").write_bytes(b"omit")
                 (root / "CREDITS.md").write_text("Fixture", encoding="utf-8")
                 engine = root / ("sta64" + suffix)
                 engine.write_bytes(b"game")
@@ -69,9 +76,23 @@ class BundleChecks(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(helper.name, result.stderr)
                 helper.write_bytes(b"helper")
+                child = mods / "STA64Testbed_Combat/STA64Testbed_Combat.sta"
+                child.unlink()
+                for missing in (child, mods / "STA64Testbed/info.ini"):
+                    missing.unlink(missing_ok=True)
+                    for empty in (False, True):
+                        if empty:
+                            missing.touch()
+                        failed = subprocess.run(args, capture_output=True, text=True)
+                        self.assertNotEqual(failed.returncode, 0)
+                        self.assertIn(missing.name, failed.stderr)
+                        self.assertFalse((root / "dist").exists())
+                    missing.write_bytes(b"fixture")
                 subprocess.run(args, check=True, capture_output=True)
                 archive, = (root / "dist").glob("*.zip")
                 with zipfile.ZipFile(archive) as bundle:
+                    self.assertEqual(sum(f.endswith(".sta") for f in bundle.namelist()), 8)
+                    self.assertFalse(any(f.endswith("/unexpected") for f in bundle.namelist()))
                     checks = bundle.read(archive.stem + "/SHA256SUMS").decode()
                     for path in (engine, helper):
                         name = archive.stem + "/" + path.name
@@ -80,3 +101,22 @@ class BundleChecks(unittest.TestCase):
                         self.assertIn(hashlib.sha256(data).hexdigest() + "  ./" + path.name, checks)
                         if not suffix:
                             self.assertTrue((bundle.getinfo(name).external_attr >> 16) & 0o111)
+
+                if not suffix:
+                    stage = root / "dist" / archive.stem
+                    program = stage / "sta64"
+                    program.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+                    launcher = stage / "run-testbed.sh"
+                    for group in ("Combat", "Defence", "Behaviour", "Economy",
+                                  "Production", "Fleet", "Sandbox"):
+                        launch = [launcher] + ([] if group == "Sandbox" else [group])
+                        output = subprocess.check_output(launch, text=True)
+                        self.assertIn("STA64Testbed_" + group, output.splitlines())
+                    for relative in (child, mods / "STA64Testbed/info.ini"):
+                        file = stage / relative.relative_to(root / "build/check")
+                        file.unlink()
+                        result = subprocess.run([launcher, "Combat"], capture_output=True, text=True)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn(file.name, result.stderr)
+                        self.assertFalse(result.stdout)
+                        file.write_bytes(b"fixture")
