@@ -98,15 +98,23 @@ impl UserData for Player {
         for (name, need) in [
             ("color", "a player-colour setting in the game setup"),
             ("name", "a player-name setting in the game setup"),
-            // A player field of MMM's loader (`mmm_loader.dll`, static: name only); its effect
-            // there is not established.
-            ("useWormholes", "a per-player wormhole travel switch"),
         ] {
             f.add_field_method_set(name, move |_, p, _: Value| {
                 p.ctx.borrow_mut().unsupported(&format!("Player.{name} = x (needs {need})"));
                 Ok(())
             });
         }
+        // MMM's `useWormholes = b` writes the same team switch as Armada II's
+        // `EnableWormholeTravel(team, b)` (`mmm_loader.dll` and the Armada II engine, static); it
+        // reads back what was written on this handle.
+        f.add_field_function_set("useWormholes", |lua, this: mlua::AnyUserData, value: Value| {
+            if let Value::Boolean(on) = value {
+                let p = this.borrow::<Player>()?;
+                let mut c = p.ctx.borrow_mut();
+                super::edit_feedback::queue(&mut c, "Player.useWormholes", Edit::Wormhole(sta_sim::command::WormholeEdit::Travel(p.id, on)))?;
+            }
+            super::handle_fields::store(lua, &this, Value::String(lua.create_string("useWormholes")?), value)
+        });
         // `Player.race = Race.find(...)` (SIM-54): the seat's race, kept and shown by the sim; the sim
         // refuses a name no unit carries. Rules that read a seat's race (build interface, forced
         // setup race of the local seat) are not modelled: not measured beyond the executable, static.
@@ -185,7 +193,7 @@ impl UserData for Player {
         });
         m.add_meta_method(MetaMethod::Eq, |_, p, o: UserDataRef<Player>| Ok(p.id == o.id));
         m.add_meta_method(MetaMethod::ToString, |_, p, ()| Ok(format!("Player#{}", p.id.0)));
-        m.add_meta_method(MetaMethod::Index, |lua, _, key: Value| super::stub_member(lua, "player", key));
+        super::handle_fields::add(m, "player");
     }
 }
 
@@ -318,7 +326,9 @@ impl UserData for Objectives {
                 _ => Err(mlua::Error::runtime("Objectives.load expects a file name")),
             }
         });
-        m.add_meta_method(MetaMethod::Index, |lua, _, key: Value| super::stub_member(lua, "Objectives", key));
+        // `Objectives.show = b` (not a property of the loader's class) is stored, as any unknown
+        // field is, and changes nothing.
+        super::handle_fields::add(m, "Objectives");
     }
 }
 

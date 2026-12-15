@@ -9,6 +9,7 @@ sources:
   - crates/sta_mission/src/api/entity.rs
   - crates/sta_mission/src/api/player.rs
   - crates/sta_mission/src/api/timer.rs
+  - crates/sta_mission/src/api/handle_fields.rs
   - crates/sta_mission/src/api/a2/objects.rs
   - crates/sta_mission/src/api/a2/conditions.rs
   - crates/sta_mission/src/api/a2/queries.rs
@@ -59,14 +60,15 @@ end)
 | Vectors | `Vector(x, y, z)` with `+ - *`, `length`, `distance` |
 | Enums | `Entity.Type.*`, `Order.*` (also under `GameObject.Order`), `Relation.*`, `SlotType.*` |
 | Entities | handle fields `id`, `valid`, `pending`, `destroyed`, `position`, `forward`, `velocity`, `hull`, `maxHull`, `shields`, `maxShields`, `crew`, `maxCrew`, `player`, `owner`, `race`, `odf`, `class`, `label`, `cloaked`, `canCloak`, `invincible`; methods `isType`, `giveOrder`, `cloak`, `decloak`, `immediateCloak`, `explode`, `remove`, `canPlayerSee` |
-| Finding | `EntityFinder():find(filter)` and `:findOne(filter)`. A filter is a label or ODF name, or a table with `label`, `odf`, `class`, `type`, `player`, `center`, `radius`. Results ascend by id. `EntityFinder(fn)` keeps the entities `fn(e)` accepts; `EntityFinder(object)` asks `object:evaluate(e)` |
+| Finding | `EntityFinder():find(filter)` and `:findOne(filter)`. A filter is a label or ODF name, or a table with `label`, `odf`, `class`, `type`, `player`, `center`, `radius`. Results ascend by id. `EntityFinder(fn)` keeps the entities `fn(e)` accepts; `EntityFinder(object)` asks `object:evaluate(e)`. A filter that raises counts as passed: the error is logged and the other filters still decide |
 | Spawning | `Entity.add(odf, player, Vector)` returns a queued handle, or `nil` when the ODF is not found |
 | Players | `Player(n)`, `Player.get(n)`, `Game.localPlayer`: `number`, `name`, `race`, `color`, `isAI`, `slotType`, `maxOfficers`, `maxCrew`, `resources`, `getRelation`, `setRelation`, `loadAIP` |
-| Objectives | `Objectives.objectives:add(title \| {title, description})` returns an objective with `state`, `title`, `description`, `id`, `:complete()`, `:fail()`; `Objectives.visible`, `Objectives.count` |
+| Objectives | `Objectives.objectives:add(title \| {title, description})` returns an objective with `state`, `title`, `description`, `id`, `:complete()`, `:fail()`; `Objectives.visible`, `Objectives.count`. `Objectives.show` is not a field of the original either: a write is stored and changes nothing |
 | Monitors | `Monitor()` with `:hook(kind, ...)`; condition monitors |
-| Timers | named, tick-based `Timer`; `:hook(id, receiver, callback, argument)` with a receiver object or nil (the callback gets the timer and the hook object either way) |
-| Colours | `Color(r, g, b)`: a value with `r`, `g`, `b`; no call uses it yet |
-| Fields without an effect yet | `entity.link`, `entity.expireOnClose`, `entity.deltaRoll`, `entity.deltaYaw`, `entity.deltaPitch`, `player.useWormholes`: accepted and counted as unsupported |
+| Timers | named, tick-based `Timer`. Every `Timer(id, ...)` is a new, independent timer, even while another with the same id runs; `Timer.find(id)` returns the first running one. `:hook(id, receiver, callback, argument)` calls `callback(receiver, timer, hook)` when the receiver is not nil or false, else `callback(timer, hook)`; `hook.argument` is the argument as given (nil stays nil). A hook id the timer already has: `hook` returns false and the first hook stays. `unhook` returns whether it removed one |
+| Colours | `Color()` (black), `Color(r, g, b)` and `Color(0xRRGGBB)` (each byte / 255): a value with settable `r`, `g`, `b`, never clamped; `+` and `-` per channel, `*` and `/` by a number, `Color.lerp(a, b, t)`, `tostring` gives `r,g,b`. No call uses a colour yet |
+| Wormhole and nebula fields | `wormhole.link = other` links two wormholes (anything else does nothing); `wormhole.expireOnClose = b` makes the gate expire when it closes, whatever `b`; `player.useWormholes = b` is the team's wormhole travel switch. `nebula.deltaRoll`, `deltaYaw`, `deltaPitch` (the spin weights) are stored; a value other than 0 is counted as unsupported |
+| Other fields | a field the handle's class does not have is stored on that handle (entity, player, `Objectives`, timer) and reads back; another handle of the same unit does not see it. Nothing raises |
 | Text input | `TextInput:hook(id, receiver, callback, argument, pattern)` for mission seats |
 | Game | `Game.time`, `localSlot`, `localPlayer`, `seed`, `isHost`, `gameSpeed`, `allowSave`; `Mission.finish`; `print` |
 | Registration | `MMM.register(fn)` or `MMM.register(object)`, `State`, `include(name)`. An object may define `setup`, `update`, `cineractiveBegin` (called inside every `Cineractive.active = true`), `cineractiveUpdate` and `cineractiveFinish(forced)` |

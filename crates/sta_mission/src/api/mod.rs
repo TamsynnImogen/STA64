@@ -62,6 +62,7 @@ mod alert;
 mod strategic_base;
 pub(crate) use a2::team_strength;
 mod entity;
+mod handle_fields;
 mod edit_feedback;
 pub(crate) mod set_relation;
 pub(crate) mod ai_switch;
@@ -701,20 +702,40 @@ Vector = setmetatable({}, { __call = function(_, x, y, z) return new(x, y, z) en
 return new
 "#;
 
-/// MMM's `Color(r, g, b)` (a global class of `mmm_loader.dll`, static: name only). It keeps
-/// the three components as given; their range and how the loader packs them are not
-/// established, and the calls that take a colour (`Player.color`, `UI:addMessage`) have no
-/// effect yet.
+/// MMM's `Color` (the loader's colour class, `mmm_loader.dll`, static): three numbers `r`, `g`,
+/// `b`, no alpha and no clamping. `Color()` is black, `Color(r, g, b)` keeps the values as
+/// given, `Color(u)` unpacks `0xRRGGBB` (each byte / 255, higher bits ignored). `+` and `-` work
+/// per channel, `*` and `/` by a number; `Color.lerp(a, b, t)`; `tostring` is `r,g,b`. The calls
+/// that take a colour (`Player.color`, `UI:addMessage`) have no effect yet.
 const COLOR: &str = r#"
 local C = {}
 C.__index = C
+local function new(r, g, b) return setmetatable({ r = r, g = g, b = b }, C) end
+local function num(x) return type(x) == "number" end
 C.__eq = function(a, b) return a.r == b.r and a.g == b.g and a.b == b.b end
-C.__tostring = function(c) return "Color(" .. c.r .. ", " .. c.g .. ", " .. c.b .. ")" end
-Color = setmetatable({}, { __index = C, __call = function(_, r, g, b, extra)
-  if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" or extra ~= nil then
-    error("Color expects three numbers (r, g, b); other overloads are not implemented", 2)
+C.__tostring = function(c) return string.format("%g,%g,%g", c.r, c.g, c.b) end
+C.__add = function(a, b) return new(a.r + b.r, a.g + b.g, a.b + b.b) end
+C.__sub = function(a, b) return new(a.r - b.r, a.g - b.g, a.b - b.b) end
+C.__mul = function(a, b)
+  if num(a) then a, b = b, a end
+  if not num(b) then error("Color can be multiplied by a number only", 2) end
+  return new(a.r * b, a.g * b, a.b * b)
+end
+C.__div = function(a, b)
+  if not num(b) then error("Color can be divided by a number only", 2) end
+  return new(a.r / b, a.g / b, a.b / b)
+end
+function C.lerp(a, b, t) return new(a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t) end
+Color = setmetatable({ lerp = C.lerp }, { __index = C, __call = function(_, r, g, b, extra)
+  if r == nil and g == nil and b == nil then return new(0, 0, 0) end
+  if g == nil and b == nil and extra == nil and math.tointeger(r) then
+    local u = math.tointeger(r) & 0xFFFFFF
+    return new(((u >> 16) & 0xFF) / 255, ((u >> 8) & 0xFF) / 255, (u & 0xFF) / 255)
   end
-  return setmetatable({ r = r, g = g, b = b }, C)
+  if not num(r) or not num(g) or not num(b) or extra ~= nil then
+    error("Color takes (), (r, g, b) or one packed 0xRRGGBB number", 2)
+  end
+  return new(r, g, b)
 end })
 "#;
 

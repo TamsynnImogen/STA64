@@ -247,23 +247,45 @@ impl UserData for Entity {
             });
         }
         // Other installed-mission assignments with no sim edit behind them yet
-        // (autonomy, names): accepted and
-        // recorded so the callback keeps running; the report names each.
-        // The wormhole and nebula fields MMM's loader defines (`mmm_loader.dll`, static: names
-        // only; what each does there is not established): a write is a property write in the
-        // original, not an error, so it no longer aborts the script's hook.
+        // (autonomy): accepted and recorded so the callback keeps running; the report names each.
         for (name, need) in [
             ("movementAutonomy", "a sim autonomy edit"),
             ("specialWeaponAutonomy", "a sim autonomy edit"),
-            ("link", "a wormhole partner edit"),
-            ("expireOnClose", "a wormhole expiry edit"),
-            ("deltaRoll", "a nebula spin edit"),
-            ("deltaYaw", "a nebula spin edit"),
-            ("deltaPitch", "a nebula spin edit"),
         ] {
             f.add_field_method_set(name, move |_, e, _: Value| {
                 e.ctx.borrow_mut().unsupported(&format!("Entity.{name} = x (needs {need})"));
                 Ok(())
+            });
+        }
+        // MMM's wormhole `link = w`: the engine's partner setter when `w` is a wormhole, nothing
+        // otherwise; `expireOnClose = b` arms the gate's expiry whatever `b` is (the engine's
+        // setter writes 1). Both read back what was written on this handle (`mmm_loader.dll` and
+        // the Armada II engine, static).
+        f.add_field_function_set("link", |lua, this: AnyUserData, value: Value| {
+            if let Value::UserData(other) = &value
+                && let Ok(other) = other.borrow::<Entity>()
+            {
+                let e = this.borrow::<Entity>()?;
+                spawn::queue_action(&mut e.ctx.borrow_mut(), e.key.clone(), EntityAction::WormholeLink(other.key.clone()));
+            }
+            super::handle_fields::store(lua, &this, Value::String(lua.create_string("link")?), value)
+        });
+        f.add_field_function_set("expireOnClose", |lua, this: AnyUserData, value: Value| {
+            {
+                let e = this.borrow::<Entity>()?;
+                spawn::queue_action(&mut e.ctx.borrow_mut(), e.key.clone(), EntityAction::WormholeExpireOnClose);
+            }
+            super::handle_fields::store(lua, &this, Value::String(lua.create_string("expireOnClose")?), value)
+        });
+        // MMM's nebula spin weights: cosmetic, and zeroed by MMM on every nebula at mission start,
+        // which the Roots nebulae already have (`mmm_loader.dll`, static). A zero is what the
+        // nebula has; another value is listed until a nebula spin edit exists.
+        for name in ["deltaRoll", "deltaYaw", "deltaPitch"] {
+            f.add_field_function_set(name, move |lua, this: AnyUserData, value: Value| {
+                if !matches!(value, Value::Integer(0)) && !matches!(value, Value::Number(n) if n == 0.0) {
+                    this.borrow::<Entity>()?.ctx.borrow_mut().unsupported(&format!("Entity.{name} = nonzero (needs a nebula spin edit)"));
+                }
+                super::handle_fields::store(lua, &this, Value::String(lua.create_string(name)?), value)
             });
         }
         // `odf` is the ODF name as a string (the real binding may return a
@@ -396,7 +418,7 @@ impl UserData for Entity {
             Some(id) => format!("Entity#{}", id.0),
             None => format!("Entity<{}>", if e.key.pending() { "pending" } else { "invalid" }),
         }));
-        m.add_meta_method(MetaMethod::Index, |lua, _, key: Value| super::stub_member(lua, "entity", key));
+        super::handle_fields::add(m, "entity");
     }
 }
 
@@ -512,9 +534,22 @@ fn find(lua: &Lua, ctx: &Shared, filter: &Value, predicate: Option<&mlua::Functi
         let entity = entity_ref_value(lua, ctx, key.clone())?;
         let mut keep = true;
         for predicate in [predicate, filter.as_function()].into_iter().flatten() {
-            if !predicate.call::<bool>(entity.clone())? {
-                keep = false;
-                break;
+            match predicate.call::<bool>(entity.clone()) {
+                Ok(true) => {}
+                Ok(false) => {
+                    keep = false;
+                    break;
+                }
+                // MMM logs a filter's error and counts the filter as passed: the other filters
+                // still run and the candidate stays unless one of them rejects it
+                // (`mmm_loader.dll`, static). It then stops the mission script; STA64 goes on.
+                Err(e) => {
+                    let mut c = ctx.borrow_mut();
+                    if c.log.len() < 1000 {
+                        c.log.push(format!("EntityFinder filter failed: {e}"));
+                    }
+                    c.unsupported("EntityFinder filter error (counted as passed)");
+                }
             }
         }
         if keep { matched.push(key); }
