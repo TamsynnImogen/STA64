@@ -4,7 +4,7 @@ Verdicts are from the static re-audit (executables and hooks, read as static str
 
 - [ ] Cedric to confirm: extension keys stay active in stock profiles when a mod sets them (list in #1763 comment).
 - [x] Gated as intended, no action: weapon damage controls, directional shields, `activateOnTeamChange`, module technology entries, the `SHOWMETHEMONEY_*` entries. (accepted: gated as intended no action)
-- [ ] `weaponIconColor` (Roots): the executable loads it, no consumer was found, so the Roots cell is ungraded; trace it, and the weapon icon colour rule for passive weapons.
+- [ ] `weaponIconColor` (Roots): The stock colour rule for the icons of passive weapons (which colour they take, by what state) is not traced. (settled: In Roots `weaponIconColor` is not an ODF key at all: the engine reads it, with the other new HUD icon colours, from the interface profile, and nothing in the engine or its hook ever reads the stored colour back (the officer and system icon colours loaded next to it are used by the repair icon; this one is not). So it has no effect in Roots: mark the Roots cell ignored; read from the executable, static)
 - [ ] `infoSingleCaptainTextArea`: stock shows planet population there; STA64 shows the captain row and the rig job. Where the original draws the rig job text was not traced (bench question).
 - [x] `DefaultGameSpeed`, `SettingsDirectory`: parsed into the mod record, nothing applies them; ignored in every profile. (accepted: parsed but unused mod keys; ignored in every profile)
 - [ ] The string census (C0) settles any cell still open; re-check the `ignored` cells of this slice against it.
