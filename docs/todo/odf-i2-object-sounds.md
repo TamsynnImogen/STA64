@@ -16,7 +16,7 @@
 - [ ] A special-weapon order that switches a weapon off says `eventAcknowledge` in the original; STA64 treats every special order as switching on.
 - [ ] Ambient loops on nebula areas and other map regions that are not map objects in the sim.
 - [ ] Doppler shift (`distanceFactor`, `dopplerFactor`) is not modelled; `sampleRate`, `bitsPerSample` and the stream buffer keys stay unapplied in every game (no audible effect in STA64).
-- [ ] Whether a craft whose only weapons are specials runs this assessment at all (who calls it, and under which weapon test) is not traced. (settled: The combat situation is the stock engine's (the hooks only add a helper): it counts every live, visible, not-destroyed craft-type object in range around the unit, and stations are craft-type objects there, so stations count as STA64 counts them. Enemies add to the count and to the enemy attack power by their class's attack power; read from the executable, static)
+- [ ] Fleet Operations combat situation: Whether a craft whose only weapons are specials runs this assessment at all (who calls it, and under which weapon test) is not traced. (settled: The combat situation is the stock engine's (the hooks only add a helper): it counts every live, visible, not-destroyed craft-type object in range around the unit, and stations are craft-type objects there, so stations count as STA64 counts them. Enemies add to the count and to the enemy attack power by their class's attack power; read from the executable, static)
 
 ## Review findings (#1962)
 
