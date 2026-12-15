@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "GAMESPEED_SCALING"
+status = "parsed"
+note = "Read on the Roots profile only (other profiles use the compiled default), with the engine's compiled default where the header leaves it out: the speed factor of one speed setting. Read for converting the session speed into Game.gameSpeed's setting units once the session speed reaches mission Lua."
+ignored = ["A2"]
+verified = { A2 = "exe", Roots = "exe" }

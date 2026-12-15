@@ -1064,6 +1064,7 @@ pub fn launch_runtime_with_bridge_mode(
         map_bounds: Some(setup.map.bounds),
         view: Some((*sim.view()).clone()),
         legacy_bridge_movies,
+        slot_kinds: crate::api::slot_kinds(setup),
     };
     let runtime = MissionRuntime::load_with_start(path, seed, cfg, label_gaps, start_stock, move |p| reader(p));
     if let Some(e) = runtime.errors().first() {

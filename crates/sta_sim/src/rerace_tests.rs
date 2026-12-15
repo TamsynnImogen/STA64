@@ -114,6 +114,19 @@ fn the_officer_cap_follows_the_seat_race() {
 }
 
 #[test]
+fn a_negative_limit_is_kept_as_written_and_caps_at_zero() {
+    let mut sim = game(None);
+    assert!(script(&mut sim, Edit::MaxOfficers(P0, n(-12))));
+    assert_eq!(sim.economy.officer_base(P0), Some(n(-12)), "the raw write is kept");
+    assert_eq!(sim.build_view().attrs.seats[0].officer_limit, Some(n(-12)), "and reads back");
+    assert_eq!(sim.build_view().players[0].officers[1], Fixed::ZERO, "the cap is zero");
+    let back = Sim::from_snapshot(&sim.snapshot(), sim.content().cloned()).unwrap();
+    assert_eq!((back.economy.officer_base(P0), back.digest()), (Some(n(-12)), sim.digest()));
+    assert!(script(&mut sim, Edit::PlayerRace(P0, "alt".into())));
+    assert_eq!(sim.build_view().players[0].officers[1], Fixed::ZERO, "under a race multiplier too");
+}
+
+#[test]
 fn the_cap_survives_a_snapshot() {
     let mut sim = game(None);
     script(&mut sim, Edit::PlayerRace(P0, "alt".into()));

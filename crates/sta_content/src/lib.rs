@@ -195,6 +195,7 @@ pub use rules::CfgRules;
 pub use rules::CrewRules;
 pub use rules::TeamCaps;
 pub use rules::FieldCfg;
+pub use rules::GameSpeed;
 pub use rules::GroupCfg;
 pub use rules::GroupRules;
 pub use rules::LegacyStart;

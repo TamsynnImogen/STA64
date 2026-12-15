@@ -42,11 +42,14 @@ fn ai_controlled_and_player_is_ai_ask_the_ai_team_test() {
         options: GameOptions::default(),
     };
     let _ai = hub.controller(&setup, PlayerId(1));
-    g.rt.attach_ai_hub(hub);
-    let read: (bool, bool, bool, bool) = g.rt.eval(
+    g.rt.attach_ai_hub(hub.clone());
+    let read = || g.rt.eval::<(bool, bool, bool, bool)>(
         "return EntityFinder():findOne('foe').aiControlled, EntityFinder():findOne('hero').aiControlled, Player(1).isAI, Player(0).isAI",
     ).unwrap();
-    assert_eq!(read, (true, false, true, false));
+    // `Player.isAI` also asks that the seat's AI is switched on (batch L2).
+    assert_eq!(read(), (true, false, false, false));
+    hub.submit_requests([sta_ai::AiRequest::Enable(PlayerId(1))]);
+    assert_eq!(read(), (true, false, true, false));
 }
 
 #[test]
@@ -66,7 +69,8 @@ fn map_bounds_and_resource_types() {
     let cfg = MissionConfig { map_bounds: Some((lo, hi)), ..MissionConfig::default() };
     let rt = MissionRuntime::from_source_with("missions/T.lua", "", 1, cfg);
     let read: (f64, f64, f64, f64) = rt.eval("return Map.min.x, Map.min.z, Map.max.x, Map.max.y").unwrap();
-    assert_eq!(read, (-800.0, -600.0, 900.0, 50.0));
+    // y is the combat ceiling, the engine's default without a header (batch L2).
+    assert_eq!(read, (-800.0, -600.0, 900.0, 80.0));
     rt.eval::<()>("Map.min = Vector(1, 2, 3)").unwrap();
     assert_eq!(rt.eval::<f64>("return Map.min.x").unwrap(), -800.0, "the setter waits on a ruling");
     assert!(rt.unsupported().iter().any(|(k, _)| k.contains("Map.min =")), "{:?}", rt.unsupported());

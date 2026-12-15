@@ -33,7 +33,12 @@
 //! - `EnableAll` / `DisableAll`: every `ai` seat; the human seat is untouched.
 //! - `SetAi`: the original forces the flag back to true on the next tick for
 //!   every non-human seat, so on a seat here it changes nothing at all (the hub does not even
-//!   record it). The original is not quite as inert: a `SetIsAITeam(computer, false)` followed
+//!   record it), unless a `SeatAi` made the seat's lobby kind human.
+//! - `SeatAi` (MMM's `Player.isAI = b`, read from the loader's source): both flags to `b`, and
+//!   the seat's lobby kind to a computer or a human seat. A seat set to false is no AI team
+//!   any more: the flag-back leaves it alone and nothing of its AI runs, distress answers
+//!   included, until a `SeatAi` true. On the human seat (no controller here) it changes
+//!   nothing; the script binding counts `isAI = true` there as unsupported. The original is not quite as inert: a `SetIsAITeam(computer, false)` followed
 //!   in the same tick by `EnableTeam` / `DisableTeam` would see the flag false and have them
 //!   ignored until the next tick forces it back; here they apply. On the human
 //!   seat it would hand the player's units to the AI; that is not supported
@@ -186,6 +191,10 @@ pub enum AiRequest {
     Replan,
     /// `SetTeamDistressCallRange`, or the default range for a nonpositive value.
     DistressRange(PlayerId, Fixed),
+    /// MMM's `Player.isAI = b`: both flags of the seat to `b`, and its lobby kind to a computer
+    /// seat (true) or a human one (false), so the flag-back of non-human seats keeps a seat
+    /// switched off.
+    SeatAi(PlayerId, bool),
 }
 
 /// The two flags of a seat's AI team (module docs).
@@ -203,6 +212,9 @@ struct Seat {
     plans: Vec<Arc<Aip>>,
     replan: bool,
     distress_range: Option<Fixed>,
+    /// A script set the seat's lobby kind to human ([`AiRequest::SeatAi`] with false): the
+    /// flag-back no longer applies to it.
+    lobby_human: bool,
 }
 
 #[derive(Debug, Default)]
@@ -271,8 +283,19 @@ impl MissionAiHub {
                         f.enabled = r == AiRequest::EnableAll;
                     }
                 }
-                // The original forces the flag back for every non-human seat on its next tick.
-                AiRequest::SetAi(..) => {}
+                // The original forces the flag back for every non-human seat on its next tick, so
+                // only a seat whose lobby kind a script made human keeps what it is given.
+                AiRequest::SetAi(p, on) => {
+                    if let Some(f) = s.seats.get_mut(&p).filter(|seat| seat.lobby_human).and_then(|seat| seat.flags.as_mut()) {
+                        f.ai = on;
+                    }
+                }
+                AiRequest::SeatAi(p, on) => {
+                    if let Some(seat) = s.seats.get_mut(&p).filter(|seat| seat.flags.is_some()) {
+                        seat.flags = Some(Flags { ai: on, enabled: on });
+                        seat.lobby_human = !on;
+                    }
+                }
                 AiRequest::Replan => {
                     for seat in s.seats.values_mut() {
                         seat.replan = true;
@@ -288,6 +311,17 @@ impl MissionAiHub {
     /// Whether `seat` has an AI team here (`AI::IsAITeam`).
     pub fn is_ai(&self, seat: PlayerId) -> bool {
         lock(&self.shared).seats.get(&seat).and_then(|s| s.flags).is_some_and(|f| f.ai)
+    }
+
+    /// Whether a script made the seat's lobby kind human ([`AiRequest::SeatAi`] with false), so
+    /// `SetAi` sets its AI flag as given.
+    pub fn is_lobby_human(&self, seat: PlayerId) -> bool {
+        lock(&self.shared).seats.get(&seat).is_some_and(|s| s.lobby_human)
+    }
+
+    /// Whether the hub runs an AI for `seat` (a computer seat of the setup), whatever its flags.
+    pub fn runs(&self, seat: PlayerId) -> bool {
+        lock(&self.shared).seats.get(&seat).is_some_and(|s| s.flags.is_some())
     }
 
     /// Whether the seat's strategic AI is switched on (`AI::IsEnabled`: `ai` and `enabled`).
@@ -314,7 +348,7 @@ impl MissionAiHub {
                 // up from 1 for the same player, so a rejection is never
                 // credited to the wrong sender.
                 ai.set_seq_base(AI_SEQ_BASE);
-                Box::new(ScriptedAi { seat, hub: self.clone(), params: cfg.params, ai, loaded: false })
+                Box::new(ScriptedAi { seat, hub: self.clone(), params: cfg.params, ai, loaded: false, replan: false })
             }
             None => Box::new(crate::IdleController),
         }
@@ -329,6 +363,9 @@ pub struct ScriptedAi {
     params: Params,
     ai: SkirmishController,
     loaded: bool,
+    /// A strategy reset taken from the hub while the seat was no AI team, kept for when it is one
+    /// again.
+    replan: bool,
 }
 
 impl ScriptedAi {
@@ -343,14 +380,15 @@ impl ScriptedAi {
     }
 
     /// Take what the hub holds for the seat: plans (overlaid in order), the replan flag, and the
-    /// enabled flag as it stands.
-    fn take_requests(&mut self) -> (bool, bool) {
+    /// flags as they stand.
+    fn take_requests(&mut self) -> (Flags, bool) {
         let mut s = lock(&self.hub.shared);
-        let Some(seat) = s.seats.get_mut(&self.seat) else { return (false, false) };
+        let off = Flags { ai: false, enabled: false };
+        let Some(seat) = s.seats.get_mut(&self.seat) else { return (off, false) };
         let plans = std::mem::take(&mut seat.plans);
         let replan = std::mem::take(&mut seat.replan);
         let distress_range = seat.distress_range.take();
-        let enabled = seat.flags.is_some_and(|f| f.enabled);
+        let flags = seat.flags.unwrap_or(off);
         drop(s);
         if let Some(range) = distress_range { self.ai.set_distress_range(range); }
         if !plans.is_empty() {
@@ -360,13 +398,20 @@ impl ScriptedAi {
             self.ai.set_params(self.params.clone());
             self.loaded = true;
         }
-        (enabled, replan)
+        (flags, replan)
     }
 }
 
 impl Controller for ScriptedAi {
     fn think(&mut self, view: &WorldView, events: &[SimEvent], out: &mut Vec<Command>) {
-        let (enabled, replan) = self.take_requests();
+        let (flags, replan) = self.take_requests();
+        let replan = std::mem::take(&mut self.replan) || replan;
+        // A seat a script took off the AI (`SeatAi` false) is not an AI team: nothing runs for it.
+        if !flags.ai {
+            self.replan = replan;
+            return;
+        }
+        let enabled = flags.enabled;
         let immediate = replan && !self.ai.reset_a1_strategy_cycle(view.clock);
         if self.loaded {
             let mode = match (enabled, immediate) {

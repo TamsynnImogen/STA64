@@ -217,6 +217,8 @@ pub struct Rules {
     pub shots: ShotCfg,
     /// [`CINE_SOUND_DAMPENING_KEY`], when the header sets it: see [`Rules::cine_sound_dampening`].
     cine_sound_dampening: Option<Fixed>,
+    /// The game-speed keys as the header sets them: see [`Rules::game_speed`].
+    game_speed: (Option<i64>, Option<Fixed>),
     /// The keys of the order point and its height (client input only, not digested).
     pub overview: OverviewCfg,
     /// Warp-suppression multipliers shared by the minimap and simulation.
@@ -247,6 +249,28 @@ pub struct Rules {
 /// the other engines call `NEBULAE_PATHING_COST`, renamed (read from the executable, static; the
 /// value is read from data). Presentation only: not digested and not in [`TYPED_CFG_KEYS`].
 pub const CINE_SOUND_DAMPENING_KEY: &str = "CINE_SOUND_DAMPENING";
+
+/// The Roots engine's default game-speed setting and the speed factor per setting step. Mission
+/// Lua reads the setting, so both are digested (when they differ from the compiled values); not
+/// in [`TYPED_CFG_KEYS`]. See [`Rules::game_speed`].
+pub const DEFAULT_GAMESPEED_KEY: &str = "cfgDEFAULT_GAMESPEED";
+pub const GAMESPEED_SCALING_KEY: &str = "GAMESPEED_SCALING";
+
+/// The game-speed setting a profile starts a session at, and the speed factor of one setting
+/// step: setting times scaling is the speed relative to real time ([`Rules::game_speed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GameSpeed {
+    pub default_setting: i64,
+    pub scaling: Fixed,
+}
+
+impl GameSpeed {
+    /// The engine's compiled values, which every profile but Roots always uses (read from the
+    /// executable, static).
+    pub fn compiled() -> GameSpeed {
+        GameSpeed { default_setting: 3, scaling: Fixed::from_f64(f64::from(1.0f32 / 3.0)) }
+    }
+}
 
 const FERENGI_VISIT_KEY: &str = "cfgTSTATION_TIME_BETWEEN_FERENGI";
 const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core::Tick;
@@ -1479,6 +1503,18 @@ impl Rules {
                 None => warnings.push(Warning::new("RTS_CFG.h", format!("{CINE_SOUND_DAMPENING_KEY} is not a number; treated as unset"))),
             }
         }
+        if cfg.raw(DEFAULT_GAMESPEED_KEY).is_some() {
+            match cfg.i64(DEFAULT_GAMESPEED_KEY).filter(|v| (1..=1_000).contains(v)) {
+                Some(v) => rules.game_speed.0 = Some(v),
+                None => warnings.push(Warning::new("RTS_CFG.h", format!("{DEFAULT_GAMESPEED_KEY} is not a whole number from 1 to 1000; treated as unset"))),
+            }
+        }
+        if cfg.raw(GAMESPEED_SCALING_KEY).is_some() {
+            match cfg.f32(GAMESPEED_SCALING_KEY).filter(|v| v.is_finite() && *v > 0.0 && *v <= 1.0e3) {
+                Some(v) => rules.game_speed.1 = Some(Fixed::from_f64(f64::from(v))),
+                None => warnings.push(Warning::new("RTS_CFG.h", format!("{GAMESPEED_SCALING_KEY} is not a positive number; treated as unset"))),
+            }
+        }
         rules.overview = OverviewCfg::from_cfg(&cfg, &mut warnings);
         rules.fields = FieldCfg::from_cfg(&cfg, &mut warnings);
         rules.group = GroupCfg::from_cfg(&cfg, &mut warnings);
@@ -1531,6 +1567,21 @@ impl Rules {
     /// static). `None` where the header does not set the key; only the Roots engine reads it.
     pub fn cine_sound_dampening(&self) -> Option<Fixed> {
         self.cine_sound_dampening
+    }
+
+    /// The game-speed setting a session of `profile` starts at and the speed factor per setting.
+    /// The Roots engine reads both from the header, with the compiled value where the header
+    /// leaves a key out; the other engines have no reader and always use the compiled values (read
+    /// from the executable, static).
+    pub fn game_speed(&self, profile: crate::Profile) -> GameSpeed {
+        let compiled = GameSpeed::compiled();
+        match profile {
+            crate::Profile::Fo4 => GameSpeed {
+                default_setting: self.game_speed.0.unwrap_or(compiled.default_setting),
+                scaling: self.game_speed.1.unwrap_or(compiled.scaling),
+            },
+            _ => compiled,
+        }
     }
 
     /// The path planner's rules: the header's, else the stock values.
@@ -1967,6 +2018,15 @@ impl Rules {
         if self.ferengi_visit_ticks() != DEFAULT_FERENGI_VISIT {
             out.push(DigestEntry::new(format!("RTS_CFG.h:{FERENGI_VISIT_KEY}"), self.ferengi_visit_ticks().to_string()));
         }
+        // Mission Lua reads the speed setting (`Game.gameSpeed`), so peers must agree on it.
+        let speed = self.game_speed(crate::Profile::Fo4);
+        let compiled = GameSpeed::compiled();
+        if speed.default_setting != compiled.default_setting {
+            out.push(DigestEntry::new(format!("RTS_CFG.h:{DEFAULT_GAMESPEED_KEY}"), speed.default_setting.to_string()));
+        }
+        if speed.scaling != compiled.scaling {
+            out.push(DigestEntry::new(format!("RTS_CFG.h:{GAMESPEED_SCALING_KEY}"), crate::digest::fixed_text(speed.scaling)));
+        }
         if self.upgrade_pod_maximum_tier() != 6 {
             out.push(DigestEntry::new("RTS_CFG.h:upgradePodMaximumTier", self.upgrade_pod_maximum_tier().to_string()));
         }
@@ -2234,6 +2294,26 @@ mod shot_cfg_tests {
         assert_eq!(Rules::from_header("float NEBULAE_PATHING_COST = 0.25;\n").0.cine_sound_dampening(), None);
         let (bad, warnings) = Rules::from_header("float CINE_SOUND_DAMPENING = loud;\n");
         assert_eq!((bad.cine_sound_dampening(), warnings.len()), (None, 1));
+    }
+
+    #[test]
+    fn game_speed_keys_are_read_on_roots_only_and_digested() {
+        use crate::Profile;
+        let (rules, warnings) = Rules::from_header("int cfgDEFAULT_GAMESPEED = 6;\nfloat GAMESPEED_SCALING = 0.5;\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(rules.game_speed(Profile::Fo4), GameSpeed { default_setting: 6, scaling: Fixed::from_f64(0.5) });
+        for other in [Profile::Native, Profile::Fo3, Profile::Sta2Classic, Profile::Sta1Classic, Profile::FleetOps4] {
+            assert_eq!(rules.game_speed(other), GameSpeed::compiled(), "{other:?} has no reader");
+        }
+        let half = Rules::from_header("int cfgDEFAULT_GAMESPEED = 6;\n").0;
+        assert_eq!(half.game_speed(Profile::Fo4), GameSpeed { default_setting: 6, ..GameSpeed::compiled() }, "the compiled scaling where unset");
+        assert_ne!(rules.digest_entries(), Rules::default().digest_entries(), "mission Lua reads them: peers must agree");
+        assert_ne!(rules.digest_entries(), half.digest_entries(), "each key moves the digest");
+        let compiled = Rules::from_header("int cfgDEFAULT_GAMESPEED = 3;\n").0;
+        assert_eq!(compiled.digest_entries(), Rules::default().digest_entries(), "the compiled value adds no entry");
+        assert!(!TYPED_CFG_KEYS.contains(&DEFAULT_GAMESPEED_KEY) && !TYPED_CFG_KEYS.contains(&GAMESPEED_SCALING_KEY));
+        let (bad, warnings) = Rules::from_header("int cfgDEFAULT_GAMESPEED = 0;\nfloat GAMESPEED_SCALING = -1;\n");
+        assert_eq!((bad.game_speed(Profile::Fo4), warnings.len()), (GameSpeed::compiled(), 2));
     }
 }
 

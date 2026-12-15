@@ -307,6 +307,7 @@ fn untaken_name(r: &sta_ai::AiRequest) -> &'static str {
         R::SetAi(..) => "AI.SetIsAITeam",
         R::Replan => "AI.ResetStrategyCycle",
         R::DistressRange(..) => "AI.SetTeamDistressCallRange",
+        R::SeatAi(..) => "Player.isAI = b",
     }
 }
 

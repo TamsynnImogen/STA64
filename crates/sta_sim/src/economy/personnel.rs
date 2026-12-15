@@ -36,8 +36,9 @@ impl Economy {
     /// The officer cap: `floor(maxOfficerMultiplier * limit)` of the seat's
     /// current race (read from the executable, static;
     /// the multiplier is 1 unless the race ODF sets it), so a re-race takes effect at once.
+    /// A negative limit a script wrote caps at zero.
     pub fn officer_limit(&self, player: PlayerId) -> Option<Fixed> {
-        let base = self.officer_base(player)?;
+        let base = self.officer_base(player)?.max(Fixed::ZERO);
         let m = self.seat_rule(player).officer_multiplier;
         if m == Fixed::ONE {
             return Some(base);
@@ -48,9 +49,10 @@ impl Economy {
 
     /// `Edit::MaxOfficers` for a seat: the original writes the field raw
     /// (read from the executable, static), so a seat whose data gave no limit
-    /// takes the script's value as its limit.
+    /// takes the script's value as its limit, and a negative value is kept as
+    /// written ([`Economy::officer_limit`] caps it at zero).
     pub(crate) fn edit_officer_limit(&mut self, player: PlayerId, value: Fixed) -> bool {
-        let value = value.max(Fixed::ZERO).min(Fixed::from_int(1_000_000_000));
+        let value = value.max(Fixed::from_int(-1_000_000_000)).min(Fixed::from_int(1_000_000_000));
         match self.personnel.binary_search_by_key(&player, |r| r.0) {
             Ok(i) => self.personnel[i].2 = Some(value),
             Err(i) => self.personnel.insert(i, (player, None, Some(value))),
@@ -115,8 +117,8 @@ impl Economy {
         if rows.iter().any(|(player, crew, limit)| {
             !players.iter().any(|p| p.0 == *player)
                 || (crew.is_none() && limit.is_none())
-                // The team pool has no floor at 0 (SIM-54), the limit does.
-                || limit.is_some_and(|v| v < 0)
+                // Neither the team pool (SIM-54) nor a script's limit has a floor at 0.
+                || limit.is_some_and(|v| v < -(1_000_000_000i64 << 32))
                 || crew.is_some_and(|v| v < -(1_000_000_000i64 << 32))
         }) {
             return Err("invalid personnel player/value");

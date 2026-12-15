@@ -164,16 +164,25 @@ pub(crate) fn class_value(lua: &Lua, ctx: &Shared, def: ContentKey) -> mlua::Res
     }
 }
 
-/// `Map`: the map's bounds.
+/// `Map`: the map's corners. x and z are the map's own bounds; y is the match's combat floor
+/// (`min`) and ceiling (`max`), which a scripted mission always takes from the header's plain
+/// pair (read from the executable, static; [`sta_content::OverviewCfg::height_bounds`]).
 struct Map(Shared);
 
 impl UserData for Map {
     fn add_fields<F: UserDataFields<Self>>(f: &mut F) {
         for (name, max) in [("min", false), ("max", true)] {
             f.add_field_method_get(name, move |lua, m| {
-                let bounds = m.0.borrow().map_bounds;
+                let (bounds, heights) = {
+                    let c = m.0.borrow();
+                    let heights = c.content.as_ref().map_or_else(|| sta_content::OverviewCfg::default().height_bounds(), |db| db.rules().overview.height_bounds());
+                    (c.map_bounds, heights)
+                };
                 let p = match bounds {
-                    Some((lo, hi)) => super::pos_f64(if max { hi } else { lo }),
+                    Some((lo, hi)) => {
+                        let (x, _, z) = super::pos_f64(if max { hi } else { lo });
+                        (x, f64::from(if max { heights.1 } else { heights.0 }), z)
+                    }
                     None => {
                         m.0.borrow_mut().unsupported(&format!("Map.{name}: the host passed no map bounds"));
                         (0.0, 0.0, 0.0)

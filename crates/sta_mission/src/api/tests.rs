@@ -1482,3 +1482,4 @@ mod class_objects;
 mod producers;
 mod docks;
 mod economy_names;
+mod seats_session;
