@@ -368,3 +368,20 @@ fn all_stations_destroyed_and_next_craft_under_armada_teams() {
     assert_eq!(n, 4);
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }
+
+/// The craft list holds finished objects only (a building under construction is a separate
+/// placeholder in the engine) and keeps a dying craft until it is gone.
+#[test]
+fn the_craft_walk_keeps_dying_craft_and_leaves_out_unfinished_buildings() {
+    let mut s = scene();
+    let [a, b, st, _] = s.ids;
+    let u = unit(&mut s, b);
+    u.flags = u.flags.with(sta_sim::view::UnitFlags::DYING, true);
+    unit(&mut s, st).progress = Some(Fixed::from_int(1) / Fixed::from_int(2));
+    let rt = armada(&s);
+    let walk = "local t = {}; local h = A2.GetFirstCraft(); while h ~= 0 do t[#t + 1] = h; h = A2.GetNextCraft() end; return table.concat(t, ',')";
+    let seen: Vec<u32> = rt.eval::<String>(walk).unwrap().split(',').map(|n| n.parse().unwrap()).collect();
+    assert!(seen.contains(&a.0) && seen.contains(&b.0), "{seen:?}");
+    assert!(!seen.contains(&st.0), "unfinished: {seen:?}");
+    assert_eq!(seen.len(), 3);
+}

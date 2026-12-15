@@ -494,3 +494,15 @@ fn cloak_orders_require_a_listed_available_device_but_immediate_cloak_bypasses_r
         }
     }
 }
+
+/// The setters that need a craft take the engine's Craft class tree: a `planet`-class planet is
+/// one, a moon is not.
+#[test]
+fn craft_setters_reach_a_planet_class_craft_and_skip_a_moon() {
+    use crate::api::area_search::test_world::{runtime, world};
+    let (db, view, ids) = world(&[("orb", 0, [0.0, 0.0, 0.0]), ("rock", 0, [500.0, 0.0, 0.0])]);
+    let mut rt = runtime(db, view, &ids, &[]);
+    rt.eval::<()>("A2.CraftCannotDie(u1, true); A2.CraftCannotDie(u2, true)").unwrap();
+    let edits: Vec<_> = rt.take_commands().into_iter().map(|c| c.kind).collect();
+    assert_eq!(edits, [CommandKind::Edit(Edit::Immortal(ids[0], true))]);
+}

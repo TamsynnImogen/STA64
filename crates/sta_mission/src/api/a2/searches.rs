@@ -13,10 +13,11 @@
 //! - `GetNearestObjectNearPath(path, r, team, odf, mask, perceived)`:
 //!   `GetNearestObjectNearPosition` round the path's **first** point (no index argument); an
 //!   unknown path finds nothing.
-//! - `GetNearestObject(h)`, `GetNearestVehicle(h)`: the nearest other object (a ship for the
-//!   vehicle form) in the ground plane. The original crashes on a handle naming no live craft
-//!   or station; STA64 answers 0 (a deliberate deviation).
-//! - `GetNearestVehicle(path, n)`: the nearest ship to point `n`, `n` clamped into the path; an
+//! - `GetNearestObject(h)`, `GetNearestVehicle(h)`: the nearest other object (a Craft for the
+//!   vehicle form: a ship, a station, a `planet`-class planet or a mine array) in the ground
+//!   plane. The original crashes on a handle naming no live craft or station; STA64 answers 0
+//!   (a deliberate deviation).
+//! - `GetNearestVehicle(path, n)`: the nearest Craft to point `n`, `n` clamped into the path; an
 //!   unknown or empty path finds nothing.
 //! - `GetNearestStarbase(h, team)`, `GetNearestRepairFacility(h, team)`: 3D. A handle naming no
 //!   live craft or station answers 0. The repair-facility team is also the viewing team, so a
@@ -33,6 +34,7 @@ use sta_core::EntityId;
 
 use super::conditions::{arity, handle, int, query, team, text};
 use super::dll_objects::lookup_path;
+use super::queries::engine_craft;
 use crate::api::area_search::{self, Area, Count, OdfTest, crewed};
 use crate::api::{Ctx, Shared, pos_f64, vector};
 
@@ -163,19 +165,20 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     for (name, ships_only) in [("GetNearestObject", false), ("GetNearestVehicle", true)] {
         let c = ctx.clone();
         table.set(name, lua.create_function(move |lua, args: MultiValue| {
-            // `GetNearestVehicle(path, n)`: the nearest ship to point `n`, clamped into the path.
+            // `GetNearestVehicle(path, n)`: the nearest Craft to point `n`, clamped into the path.
             if ships_only && args.len() == 2 {
                 let n = int(name, &args, 1)?;
                 let points = path_points(lua, &c, name, text(name, &args, 0)?.as_deref())?.unwrap_or_default();
                 let Some(last) = points.len().checked_sub(1) else { return Ok(0) };
                 let at = points[usize::try_from(n).unwrap_or(0).min(last)];
-                return Ok(found(area_search::nearest_object(&c.borrow(), at, EntityId::NONE, true)));
+                let c = c.borrow();
+                return Ok(found(area_search::nearest_object(&c, at, EntityId::NONE, |u| engine_craft(&c, u))));
             }
             arity(name, &args, 1)?;
             let id = handle(name, &args, 0)?;
             let c = c.borrow();
             let Some(at) = centre(&c, name, id)? else { return Ok(0) };
-            Ok(found(area_search::nearest_object(&c, at, id, ships_only)))
+            Ok(found(area_search::nearest_object(&c, at, id, |u| !ships_only || engine_craft(&c, u))))
         })?)?;
     }
 

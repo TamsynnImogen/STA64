@@ -4,7 +4,6 @@
 use mlua::{Lua, MultiValue, Table, Value};
 use sta_core::{EntityId, Fixed};
 use sta_sim::command::{Edit, Order};
-use sta_sim::world::EntityKind;
 
 use crate::api::{PENDING_TOKEN_BASE, Shared, entity_action::EntityAction, entity_ref::EntityRef, pos_f64, spawn, vector};
 
@@ -66,7 +65,8 @@ pub(super) fn live(ctx: &Shared, name: &str, id: EntityId) -> mlua::Result<()> {
 
 /// The live craft or station `id` names, for the calls that do nothing on any other handle:
 /// `CraftCannotDie`, `SetCurrentHealth`, `DestroyCritical` and `SetCanBeDecommissioned` resolve
-/// the handle, require a craft (the engine's stations are crafts) that is not destroyed, and
+/// the handle, require a Craft (`queries::engine_craft`: ships, stations, `planet`-class planets
+/// and mine arrays) that is not destroyed, and
 /// otherwise return silently (read from the executable, static). A `BuildObject` token that
 /// never reached an entity id still raises, as in `Ctx::dead_handle`.
 pub(super) fn live_craft(ctx: &Shared, name: &str, id: EntityId) -> mlua::Result<Option<EntityId>> {
@@ -74,9 +74,7 @@ pub(super) fn live_craft(ctx: &Shared, name: &str, id: EntityId) -> mlua::Result
         return Err(mlua::Error::runtime(format!("A2.{name}: object {} is not alive", id.0)));
     }
     let c = ctx.borrow();
-    let craft = c.alive(id).is_some_and(|u| {
-        c.def(u).is_none_or(|d| matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station))
-    });
+    let craft = c.alive(id).is_some_and(|u| super::queries::engine_craft(&c, u));
     Ok(craft.then_some(id))
 }
 

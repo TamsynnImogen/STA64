@@ -158,8 +158,9 @@ impl ContentDb {
         self
     }
 
-    /// The id of the game event named exactly `name` (case counts): its place in the events file,
-    /// from 0; `None` for no such event.
+    /// The id of the game event named exactly `name` (case counts): the number of its first block
+    /// in the events file, from 0, every block counted (a repeated name too); `None` for no such
+    /// event.
     pub fn game_event_id(&self, name: &str) -> Option<usize> {
         self.game_events.iter().position(|event| event == name)
     }
@@ -306,7 +307,7 @@ impl ContentDb {
         db.race_officer_text = Arc::from(races.officer_texts());
         db.race_log_labels = Arc::from(races.log_label_table());
         db.race_officer_events = Arc::from(races.officer_event_table());
-        db.game_events = sta_assets::audio::Events::load(vfs).iter().map(|event| event.name.clone()).collect();
+        db.game_events = sta_assets::audio::Events::load(vfs).block_names().iter().cloned().collect();
         if profile.has_fo_hook() {
             db.xp_denied = Arc::from(races.xp_denied_races());
             db.gift_denied = Arc::from(races.gift_denied());
