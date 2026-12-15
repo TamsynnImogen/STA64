@@ -7,5 +7,5 @@ purpose = "Gives a mining cursor on enemy craft and selects the weapon used agai
 
 [support]
 status = "partial"
-note = "Armada II engine: a freighter's Mine order on an enemy craft or station attacks it with the named weapon (zero-based), and the right-click and Mine button offer it. Armada I is not compared yet and ignores it."
+note = "Armada II engine: a freighter's Mine order on an enemy craft or station attacks it with the named weapon (zero-based), and the right-click and Mine button offer it. Armada I reads no such key (executable, static); STA64 ignores it there and under the Armada I compatibility feature."
 verified = { A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

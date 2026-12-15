@@ -21,7 +21,7 @@
 //! | `colonize` | ordnance class `ColonizerPod`: `partySize` (default 100), `orbitRange` (SIM-30) |
 //! | `base` (CON-54) | weapon: `hitChance` (+ rows), `stopToHitModifier`, `toHitStopModifier`, `impulseToHitModifier`, `toHitImpulseModifier`, `warpToHitModifier`, `toHitWarpModifier`, `slowToHitModifier`, `toHitSlowModifier`, `targetEnemyCraft`, `targetEnemyBuildings`, `targetAlliedCraft`, `targetAlliedBuildings`, `targetEnemyPlanets`, `targetEnemyPlanetsOnly`, `targetLocation`, `AItargetLocation`, `needTarget`, `beneficial`, `switchToAttack`, `cloakEnable`, `warpEnable`, `crewAffectsWeaponDelay`, `ignoreValidAsTarget`, `regularWeaponDelay`; ordnance: rows of `damageBase`, `damageVariance`, `damageThreshold`, `shieldCrewModifier`, `hullCrewModifier`, and `ignoreShield`, `forceInvalidateTarget`, `canAttackStations`, `specialValue`, `shieldDuration`, `omegaTurn`, `seekTime`, `lifeSpan` (torpedo classes only; seconds, the sim reads it under `ordnance_flight`), `shotAccel`, `detectRadius`, `travelTimeFraction` |
 //! | `look` | render data ([`ShotLook`]). Only the resolved Roots direct-credit rule enters the digest: ordnance `Sprite`, `spriteDuration`, `Radius`, `Length`, `lifeSpan` (every class), `travelTimeFraction` (beam classes, default 0.1), `flareSprite` / `flareRadiusMultiplier` (class `phaser`, defaults `pflare` / 1.4), `lightColor` with `lightFalloffStart` / `lightFalloffRange` (defaults 100 / 5) |
-//! | hardpoint arc | `restrictFireArc = 1` with `fireArc` as the half-width in radians; in Armada I the fixed bow wedge [`A1_RESTRICTED_ARC_SLOPE`] (no `fireArc` key) |
+//! | hardpoint arc | `restrictFireArc = 1` with `fireArc` as the half-width in radians (absent: [`A2_FIRE_ARC_DEFAULT`]; zero or less: never fires); in Armada I the fixed bow wedge [`A1_RESTRICTED_ARC_SLOPE`] (no `fireArc` key) |
 //! | A1 specials | A1-provenance launch/ordnance classes and their class-specific keys, decoded in [`a1_special`]; launch `specialEnergyCost` precedes ordnance |
 
 mod muzzle_flash;
@@ -83,8 +83,9 @@ enum ToggleClass {
 }
 
 impl ToggleClass {
-    /// The Armada II family's classes (read from the executables, static). Armada I forces it on
-    /// several classes too; that list is not resolved, so INTERIM it takes this one.
+    /// The Armada II family's classes (read from the executables, static). Armada I's list is the
+    /// same without `rangedobjectaffector`, `speed_boost` and `hologen_weapon`, classes it does not
+    /// have, so one list serves every game (read from the executable, static).
     fn of(class: &str) -> ToggleClass {
         match class {
             "wormholegen" => ToggleClass::ReadDefaultOn,
@@ -112,6 +113,21 @@ const CLOAK_EFFECT_TIMER_DEFAULT: f64 = 10.0;
 /// engine value, not read from data; Armada I has no `fireArc` key (read from the
 /// executable, static).
 pub(crate) const A1_RESTRICTED_ARC_SLOPE: f64 = 0.58;
+
+/// Shield points per second a shield-inversion ordnance drains when its ODF sets no
+/// `drainRate`: the class reader's literal default in every engine (read from the
+/// executable, static).
+const SHIELD_INVERSION_DRAIN_DEFAULT: f64 = 10.0;
+
+/// Half-width in radians of a restricted arc whose ODF sets no `fireArc`, in the Armada II
+/// engines (stock, Fleet Operations, Roots): the weapon class reader's literal default,
+/// not inherited from the parent class (read from the executable, static).
+pub(crate) const A2_FIRE_ARC_DEFAULT: f64 = 0.58;
+
+/// An arc no target passes: an authored `fireArc` of zero or less (or one that is not a
+/// number, which the engines read as zero) never fires, because the engines' arc test is a
+/// strict `angle < fireArc` (read from the executable, static). A dot product never exceeds one.
+pub(crate) const CLOSED_ARC: FireArc = FireArc { dir: (Fixed::ZERO, Fixed::ONE), min_dot: Fixed::from_int(2) };
 
 /// Armada I's restricted arc: `cos(atan(slope)) = 1 / sqrt(1 + slope^2)`. Only correctly
 /// rounded operations (multiply, add, square root, divide), so every platform gets the same
@@ -598,7 +614,14 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     let arc = match r.flag("restrictFireArc") {
         // Armada I reads no `fireArc`: a restricted weapon fires inside its fixed bow wedge.
         Some(true) if profile == crate::Profile::Sta1Classic => Some(a1_restricted_arc()),
-        Some(true) => r.num("fireArc").filter(|a| *a > 0.0).map(fire_arc),
+        // The Armada II engines read `fireArc` with a fixed default of their own, not the parent
+        // class's, and test `angle < fireArc`: zero or less never passes. Native keeps its open
+        // arc for an absent or non-positive value.
+        Some(true) if profile == crate::Profile::Native => r.num("fireArc").filter(|a| *a > 0.0).map(fire_arc),
+        Some(true) => match if r.odf.raw("fireArc").is_some() { r.num("fireArc").unwrap_or(0.0) } else { A2_FIRE_ARC_DEFAULT } {
+            half if half > 0.0 => Some(fire_arc(half)),
+            _ => Some(CLOSED_ARC),
+        },
         _ => None,
     };
 
@@ -1022,7 +1045,10 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
                 }
             }
             A2Effect::ShieldProjector(_) => data.effect = A2Effect::ShieldProjector(o.fixed("specialValue").max(Fixed::ZERO)),
-            A2Effect::ShieldInversion(_) => data.effect = A2Effect::ShieldInversion(o.fixed("drainRate").max(Fixed::ZERO)),
+            A2Effect::ShieldInversion(_) => {
+                let rate = o.num("drainRate").unwrap_or(SHIELD_INVERSION_DRAIN_DEFAULT).max(0.0);
+                data.effect = A2Effect::ShieldInversion(Fixed::from_f64(rate));
+            }
             A2Effect::MicroDrain { .. } => {
                 // Armada I passes special energy as the system and reads its
                 // own duration and total. Armada II chooses the system in ODF.
@@ -2054,6 +2080,22 @@ mod look_tests {
         match special_for(crate::Profile::Sta2Classic, toggle, ordnance).1.effect {
             A2Effect::Stock(StockSpecial::Beam { effect: Beam::ResourceExtraction { interval, .. }, .. }) => assert_eq!(interval, 1),
             other => panic!("{other:?}"),
+        }
+    }
+
+    /// #1770: a shield-inversion ordnance with no `drainRate` drains at the engines' default
+    /// rate; an authored zero stays zero. Invented values.
+    #[test]
+    fn shield_inversion_drain_defaults_when_absent() {
+        let toggle = "classLabel = \"toggleweapon\"\nspecial = 1\nordName = \"o\"\n";
+        for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let rate = |ordnance: &str| match special_for(profile, toggle, ordnance).1.effect {
+                A2Effect::ShieldInversion(rate) => rate,
+                other => panic!("{profile:?}: {other:?}"),
+            };
+            assert_eq!(rate("classLabel = \"shieldinv\"\n"), Fixed::from_int(10), "{profile:?}");
+            assert_eq!(rate("classLabel = \"shieldinv\"\ndrainRate = 0\n"), Fixed::ZERO, "{profile:?}");
+            assert_eq!(rate("classLabel = \"shieldinv\"\ndrainRate = 3\n"), Fixed::from_int(3), "{profile:?}");
         }
     }
 

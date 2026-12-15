@@ -203,9 +203,16 @@ const LIMIT: f64 = 1.0e9;
 
 impl Reader<'_> {
     /// The key's number, `None` if absent or not a finite number (the latter
-    /// with a warning).
+    /// with a warning). Under the classic value rules a present value without a leading number
+    /// (a word, a quoted number) is zero, with a warning, and text after the number is ignored.
     pub fn num(&mut self, key: &str) -> Option<f64> {
         let raw = self.odf.raw(key)?;
+        if self.odf.value_rules() == sta_odf::ValueRules::Classic {
+            if sta_odf::leading_number(raw).is_none() {
+                self.warnings.push(Warning::new(self.file, format!("{key} = {raw} is not a number; the engines read it as 0")));
+            }
+            return self.odf.number(key).filter(|v| v.is_finite()).map(|v| v.clamp(-LIMIT, LIMIT));
+        }
         match self.odf.f32(key) {
             Some(v) if v.is_finite() => Some((v as f64).clamp(-LIMIT, LIMIT)),
             _ => {
@@ -227,8 +234,28 @@ impl Reader<'_> {
         sta_core::seconds_to_ticks(self.num(key).unwrap_or(0.0).max(0.0))
     }
 
+    /// A Boolean key. Under the classic value rules: Armada II and the Fleet Operations engines
+    /// take the whole value `true` or `false` (any case), else its whole-number prefix, non-zero
+    /// for true (a word reads false); Armada I reads only the whole-number prefix and keeps its
+    /// default without one (read from the executables, static).
     pub fn flag(&mut self, key: &str) -> Option<bool> {
         let raw = self.odf.raw(key)?;
+        if self.odf.value_rules() == sta_odf::ValueRules::Classic {
+            let value = raw.trim();
+            let a1 = self.odf.lookup_policy() == sta_odf::LookupPolicy::PrefixFirst;
+            if !a1 && value.eq_ignore_ascii_case("true") {
+                return Some(true);
+            }
+            if !a1 && value.eq_ignore_ascii_case("false") {
+                return Some(false);
+            }
+            let digits = value.trim_start_matches(['+', '-']).starts_with(|c: char| c.is_ascii_digit());
+            if !digits {
+                self.warnings.push(Warning::new(self.file, format!("{key} = {raw} is not a flag; the engines read it as {}", if a1 { "absent" } else { "false" })));
+                return (!a1).then_some(false);
+            }
+            return Some(atoi(value) != 0);
+        }
         let b = self.odf.bool(key);
         if b.is_none() {
             self.warnings.push(Warning::new(self.file, format!("{key} = {raw} is not a flag")));
@@ -236,10 +263,31 @@ impl Reader<'_> {
         b
     }
 
-    /// Text without quotes; `None` if absent or empty.
-    pub fn text(&self, key: &str) -> Option<String> {
-        self.odf.str(key).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+    /// Text without quotes; `None` if absent or empty. Under the classic value rules only the
+    /// text between the first two quotes counts, and a value without them is absent (with a
+    /// warning), as the engines keep their default then.
+    pub fn text(&mut self, key: &str) -> Option<String> {
+        let text = self.odf.quoted(key);
+        if text.is_none() && let Some(raw) = self.odf.raw(key) && !raw.trim().is_empty() {
+            self.warnings.push(Warning::new(self.file, format!("{key} = {raw} is not quoted; the engines ignore it")));
+        }
+        text.map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
     }
+}
+
+/// The engines' whole-number read (C `atoi`): leading blanks, an optional sign, then decimal
+/// digits up to the first other character; no digits is zero. Quotes are not removed, so a
+/// quoted number is zero too (read from the executable, static). Saturates instead of wrapping.
+pub(crate) fn atoi(raw: &str) -> i64 {
+    let s = raw.trim_start();
+    let (negative, rest) = match s.as_bytes().first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let magnitude = rest.bytes().take_while(u8::is_ascii_digit)
+        .fold(0i64, |n, d| n.saturating_mul(10).saturating_add(i64::from(d - b'0')));
+    if negative { -magnitude } else { magnitude }
 }
 
 /// Canonical numbered queries that can match an authored key under A1
@@ -353,9 +401,16 @@ fn unit_flag(file: &str, odf: &Odf, key: &str, profile: Profile, warnings: &mut 
 /// One profile hand-over for all content-side ODF consumers (ADR 0004 D4/D5).
 pub(crate) fn resolve_for_profile(name: &str, profile: Profile, loader: &mut Loader<'_>) -> std::result::Result<Odf, sta_odf::OdfError> {
     if profile == Profile::Sta1Classic {
-        return sta_odf::resolve_layered_with_policy(name, sta_odf::LookupPolicy::PrefixFirst, loader);
+        return sta_odf::resolve_layered_with_policy(name, sta_odf::LookupPolicy::PrefixFirst, loader)
+            .map(|odf| odf.with_value_rules(value_rules(profile)));
     }
     resolve_exact_for_profile(name, profile, loader)
+}
+
+/// Every classic engine reads strings between quotes and numbers as their leading number
+/// ([`sta_odf::ValueRules::Classic`]; read from the executables, static); Native is lenient.
+pub(crate) fn value_rules(profile: Profile) -> sta_odf::ValueRules {
+    if profile == Profile::Native { sta_odf::ValueRules::Lenient } else { sta_odf::ValueRules::Classic }
 }
 
 /// Resolve a whole-key consumer's definition with the mounted profile's
@@ -367,7 +422,7 @@ pub fn resolve_exact_for_profile(name: &str, profile: Profile, loader: &mut Load
         Profile::FleetOps4 => sta_odf::LookupPolicy::FirstDefinition,
         _ => sta_odf::LookupPolicy::Exact,
     };
-    sta_odf::resolve_layered_with_policy(name, policy, loader)
+    sta_odf::resolve_layered_with_policy(name, policy, loader).map(|odf| odf.with_value_rules(value_rules(profile)))
 }
 
 /// Build the database from ODFs found by `stems`. [`load`] is this over an
@@ -637,7 +692,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             // none of them (`isInfinite`, `trickle*`, `miningRate`, `amt<R>`): its moons read
             // `infinite` instead, below (read from the executable, static).
             let stock_planet = profile == Profile::Sta2Classic && def.class.0 == "planet";
-            def.node_income = node.as_ref().filter(|_| profile != Profile::Sta1Classic).and_then(|n| {
+            def.node_income = node.as_ref().filter(|_| profile != Profile::Sta1Classic && !a1_features).and_then(|n| {
                 crate::orbital_income::resolve_node(&format!("{}.odf", stem(text)), n, stock_planet, &mut warnings)
             });
         }
@@ -1023,7 +1078,7 @@ mod tests {
                     return Some(format!("{header}\nrepulsionForce=23\nwaveArc=48\ndisableTime=7\n"));
                 }
                 match name {
-                    "pulse.odf" => Some("classLabel=cannon\nspecial=1\nordName=cone\n".into()),
+                    "pulse.odf" => Some("classLabel=cannon\nspecial=1\nordName=\"cone\"\n".into()),
                     "cone.odf" => Some("classLabel=repulsionwave\n".into()),
                     _ => None,
                 }
@@ -1042,15 +1097,15 @@ mod tests {
     #[test]
     fn self_destruct_art_uses_the_same_default_as_the_blast() {
         let files = [
-            ("scout", "classLabel = wingman\nweapon1 = pulse\nfireball = normal\n"),
+            ("scout", "classLabel = wingman\nweapon1 = \"pulse\"\nfireball = \"normal\"\n"),
             ("pulse", "classLabel = selfdestruct\nspecial = 1\n"),
             ("plain", "classLabel = wingman\n"),
-            ("disabled", "#include \"scout.odf\"\nselfDestruct = null\n"),
-            ("child", "#include \"disabled.odf\"\nunitName = Child\n"),
-            ("custom", "#include \"scout.odf\"\nselfDestruct = other\n"),
-            ("xselfbal", "classLabel = fireballexplode\ndbName = flash\n"),
-            ("normal", "classLabel = fireballexplode\ndbName = spark\n"),
-            ("other", "classLabel = fireballexplode\ndbName = flare\n"),
+            ("disabled", "#include \"scout.odf\"\nselfDestruct = \"null\"\n"),
+            ("child", "#include \"disabled.odf\"\nunitName = \"Child\"\n"),
+            ("custom", "#include \"scout.odf\"\nselfDestruct = \"other\"\n"),
+            ("xselfbal", "classLabel = fireballexplode\ndbName = \"flash\"\n"),
+            ("normal", "classLabel = fireballexplode\ndbName = \"spark\"\n"),
+            ("other", "classLabel = fireballexplode\ndbName = \"flare\"\n"),
         ];
         let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
         let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
@@ -1209,10 +1264,42 @@ mod tests {
                 assert_eq!(arcs[2], None);
                 assert_eq!(enabled, [true, true, false]);
             } else {
-                assert_eq!(arcs[0], None, "{profile:?}");
+                // No `fireArc`: the engines' fixed default half-width.
+                assert!((arcs[0].unwrap() - crate::weapon::A2_FIRE_ARC_DEFAULT.cos()).abs() < 1e-4, "{profile:?}");
                 assert!((arcs[1].unwrap() - 1.5f64.cos()).abs() < 1e-4, "{profile:?}");
                 assert_eq!(enabled, [false, false, false], "{profile:?}");
             }
+        }
+    }
+
+    /// The Armada II family (#1770, #1793): a restricted weapon with no `fireArc` takes the
+    /// engines' fixed default half-width; zero, a negative value or a word gives an arc no
+    /// target passes; no `restrictFireArc` fires all round. Native keeps its open arc for
+    /// the first three. Invented values.
+    #[test]
+    fn armada_two_fire_arc_defaults_and_closed_arcs() {
+        let files = [
+            ("ship", "classLabel = \"craft\"\nweapon1 = \"bare\"\nweaponHardPoints1 = \"hp01\"\nweapon2 = \"zero\"\nweaponHardPoints2 = \"hp02\"\nweapon3 = \"word\"\nweaponHardPoints3 = \"hp03\"\nweapon4 = \"free\"\nweaponHardPoints4 = \"hp04\"\n"),
+            ("bare", "classLabel = \"cannon\"\nwpnName = \"B\"\nrestrictFireArc = 1\n"),
+            ("zero", "classLabel = \"cannon\"\nwpnName = \"Z\"\nrestrictFireArc = 1\nfireArc = 0\n"),
+            ("word", "classLabel = \"cannon\"\nwpnName = \"W\"\nrestrictFireArc = 1\nfireArc = wide\n"),
+            ("free", "classLabel = \"cannon\"\nwpnName = \"F\"\nfireArc = 0.2\n"),
+        ];
+        let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+            let (db, _) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
+            let ship = db.unit(db.key("ship").unwrap()).unwrap();
+            let arcs: Vec<_> = ship.hardpoints.iter().map(|h| h.arc).collect();
+            if profile == Profile::Native {
+                assert_eq!(arcs, [None, None, None, None]);
+                continue;
+            }
+            let default = arcs[0].expect("default arc");
+            assert!((default.min_dot.to_f32() as f64 - 0.58f64.cos()).abs() < 1e-4, "{profile:?}");
+            assert_eq!(arcs[1], Some(crate::weapon::CLOSED_ARC), "{profile:?}");
+            assert_eq!(arcs[2], Some(crate::weapon::CLOSED_ARC), "{profile:?}");
+            assert_eq!(arcs[3], None, "{profile:?}");
         }
     }
 
@@ -1433,6 +1520,11 @@ mod tests {
                 assert_eq!(income.and_then(|n| n.infinite), Some(true), "{profile:?}");
             }
         }
+        // #1763: the Armada I compatibility feature reads none of them either.
+        let mut global = Overrides::default();
+        global.insert("a1_compat", true);
+        let (db, _) = load_with(Profile::Sta2Classic, &global, &["moon".into()], &mut { read }).unwrap();
+        assert_eq!(db.unit(db.key("moon").unwrap()).unwrap().node_income, None);
     }
 
     #[test]
@@ -1557,7 +1649,13 @@ mod tests {
         assert!(near(c.scale, 1.5) && near(c.hull, 4000.0) && near(c.shields.max, 2000.0) && near(c.crew, 250.0) && near(c.sensor, 900.0));
         assert!(near(c.shields.recharge, 3.0 / sta_core::TICK_HZ as f64));
         // `brake_accel` mirrors the unit's feature (on for the fixture's profile).
-        assert_eq!(c.movement, crate::MoveStats { brake_accel: db.profile().features().brake_accel, ..crate::MoveStats::from_f32(140.0, 2.0, 1.2, 0.8, 0.3) });
+        // The fixture's physics file sets neither key: the Armada II family's craft root values.
+        assert_eq!(c.movement, crate::MoveStats {
+            brake_accel: db.profile().features().brake_accel,
+            too_close_to_turn: Fixed::from_int(25),
+            path_lead: Fixed::from_f64(f64::from(30f32.sqrt())),
+            ..crate::MoveStats::from_f32(140.0, 2.0, 1.2, 0.8, 0.3)
+        });
         assert_eq!(c.build.ticks, sta_core::seconds_to_ticks(30.0));
         assert!(near(c.build.officers, 4.0));
         assert_eq!(c.build.cost.iter().map(|f| f.to_f32()).collect::<Vec<_>>(), vec![600.0, 100.0, 0.0, 5.0]);

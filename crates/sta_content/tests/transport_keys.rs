@@ -72,11 +72,12 @@ fn keys_the_sim_reads_move_the_content_hash_only_when_set() {
 }
 
 #[test]
-fn bad_values_keep_the_defaults() {
+/// Classic value rules (#1728): a word reads as zero, a word flag as off.
+fn bad_values_read_as_the_engines_do() {
     let db = load(&[("u_a.odf", "unitName = \"x\"\nclassLabel = \"craft\"\nboardingPartyStrength = lots\ndisableShieldsOnTransport = maybe\nshieldDelay = -2\n")]);
     let t = &def(&db, "u_a").transport;
-    assert_eq!(t.boarding_party_strength, Fixed::ONE);
-    assert!(t.disable_shields_on_transport);
+    assert_eq!(t.boarding_party_strength, Fixed::ZERO);
+    assert!(!t.disable_shields_on_transport);
     assert_eq!(t.shield_delay, Some(Fixed::ZERO), "negative seconds read as zero");
 }
 

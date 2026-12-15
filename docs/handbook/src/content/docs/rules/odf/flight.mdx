@@ -3,6 +3,7 @@ title: Flight control and craft separation
 description: Physics files and how craft separate.
 status: works
 sources:
+  - crates/sta_content/src/unit.rs
   - crates/sta_sim/src/kinematics/attitude.rs
   - crates/sta_sim/src/context.rs
   - crates/sta_sim/src/kinematics/borg.rs
@@ -37,7 +38,10 @@ affect separation.
 
 Under the Armada II and Fleet Operations profiles a craft's `physicsFile`
 counts only when it sets a positive `combatSpeed`. Without one the craft never
-moves, whatever its `impulseSpeed`, as in the original engine.
+moves, whatever its `impulseSpeed`, as in the original engine. With one, a
+physics file that leaves out `impulseSpeed`, `tooCloseToTurn` or
+`pathLeadDistance` gets the original engine's own value for each, so the craft
+moves; a negative `pathLeadDistance` counts by its size.
 
 The physics file's `physics` key picks the flight control by the start of its
 value, in any case: `smooth`, `borg` or `hover`. An absent or unknown value

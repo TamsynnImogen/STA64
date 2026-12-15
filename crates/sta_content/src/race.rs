@@ -440,7 +440,10 @@ impl Races {
         let mut warnings = Vec::new();
         let root = loader("races.odf", 0);
         let authoritative = root.is_some() || profile != Profile::Native;
-        let stock_slots = profile == Profile::Sta1Classic || (profile == Profile::Sta2Classic && !a1_menu);
+        // The Fleet Operations engines keep the stock race reader and no hook reads the start
+        // lists, so they query the same nine slots (read from the executables and hooks, static).
+        let stock_slots = profile == Profile::Sta1Classic || (profile == Profile::Sta2Classic && !a1_menu)
+            || profile.has_fo_hook();
         let list = match crate::odf::resolve_for_profile("races", profile, &mut |name, version| {
             if version == 0 && stem(name) == "races" {
                 root.clone()
@@ -459,11 +462,12 @@ impl Races {
             warnings.push(Warning::new("races.odf", "numberOfRaces must be a nonnegative integer"));
             return (Races { races: Vec::new(), crew: Vec::new(), seat: Vec::new(), repair: Vec::new(), repair_names: Vec::new(), boarding: Vec::new(), trade_denied: Vec::new(), collect_latinum_denied: Vec::new(), ctf_denied: Vec::new(), colonize_denied: Vec::new(), ctf_units: Vec::new(), xp_denied: Vec::new(), officer_text: Vec::new(), log_labels: Vec::new(), officer_events: Vec::new(), gift_denied: Vec::new(), mining: Vec::new(), tracks: track_rule(profile), authoritative }, warnings);
         }
-        // Both stock loaders initialise the count to zero before reading it
-        // (read from the executables, static). Keep implicit lists in other profiles.
+        // Both stock loaders initialise the count to zero before reading it, and the Fleet
+        // Operations engines run the stock loader (read from the executables, static). Native
+        // keeps an implicit list.
         let declared = match profile {
-            Profile::Sta1Classic | Profile::Sta2Classic => Some(declared.unwrap_or(0)),
-            _ => declared,
+            Profile::Native => declared,
+            _ => Some(declared.unwrap_or(0)),
         };
         // Walk authored keys rather than an arbitrary fixed cap or a potentially
         // enormous declared count. Inherited trailing keys are inactive when a
@@ -1163,7 +1167,8 @@ mod tests {
         };
         for profile in Profile::ALL {
             let implicit = list(profile, "race0=sun");
-            if matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic) {
+            // #1793: the Fleet Operations engines run the stock loader too; Native alone infers.
+            if profile != Profile::Native {
                 assert!(implicit.is_empty(), "{profile:?}");
             } else {
                 assert_eq!(implicit, ["sun"], "{profile:?}");
@@ -1176,7 +1181,7 @@ mod tests {
     #[test]
     fn compat_start_defaults_are_per_field_and_keep_authored_zero() {
         let (races, warnings) = Races::load_internal(Profile::Fo4, true, Some([21, 31, 41]), &mut loader(&[
-            ("races", "race0=child"),
+            ("races", "numberOfRaces=1\nrace0=child"),
             ("base", "name=fx\ninterfaceConfiguration=layout.cfg\nnormalCrew=0\nnormalLatinum=9"),
             ("child", "#include \"base.odf\"\nlotsDilithium=7\nlotsBiomatter=3"),
         ]));
@@ -1288,7 +1293,7 @@ mod tests {
     #[test]
     fn a1_display_name_is_a_caption_fallback_without_changing_race_ids() {
         let (races, warnings) = Races::load_with_policy(Profile::Fo4, true, &mut loader(&[
-            ("races", "race0=fed\nrace1=borg\nrace2=blank"),
+            ("races", "numberOfRaces=3\nrace0=fed\nrace1=borg\nrace2=blank"),
             ("fed", "name=federation\ndisplayName=\"Federation\"\ninterfaceConfiguration=gui_fed.cfg"),
             ("borg", "name=borg\ndisplayName=\"Borg Collective\"\ndisplayKey=GUI_RD_BORG\ninterfaceConfiguration=gui_bor.cfg"),
             ("blank", "name=blank\ndisplayName=\" \"\ninterfaceConfiguration=gui_blank.cfg"),
@@ -1299,7 +1304,7 @@ mod tests {
         assert_eq!(races.get_playable("borg").unwrap().display_key.as_deref(), Some("GUI_RD_BORG"));
         assert_eq!(races.get_playable("blank").unwrap().display_key, None);
         let (modern, _) = Races::load_with_profile(Profile::Fo4, &mut loader(&[
-            ("races", "race0=fed"),
+            ("races", "numberOfRaces=1\nrace0=fed"),
             ("fed", "name=federation\ndisplayName=\"Federation\"\ninstantActionSlot=0"),
         ]));
         assert_eq!(modern.get_playable("federation").unwrap().display_key, None);
@@ -1503,13 +1508,14 @@ mod tests {
             ("races", "numberOfRaces=1\nrace0=sample"),
             ("sample", "name=sample\nstandardUnits0=zero\nstandardUnits1=base\nstandardUnits4=yard\nstandardUnits9=base\nstandardUnits10=extra\nminimalUnits1=probe\nminimalUnits9=tug\nminimalUnits10=extra"),
         ];
-        for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        // #1793: the Fleet Operations engines query the same nine slots.
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
             let (races, _) = Races::load_with_profile(profile, &mut loader(FILES));
             let race = races.get("sample").unwrap();
-            assert_eq!(race.standard_units, ["base", "yard", "base"]);
-            assert_eq!(race.minimal_units, ["probe", "tug"]);
+            assert_eq!(race.standard_units, ["base", "yard", "base"], "{profile:?}");
+            assert_eq!(race.minimal_units, ["probe", "tug"], "{profile:?}");
         }
-        for profile in [Profile::Native, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Sta2Classic] {
+        for profile in [Profile::Native, Profile::Sta2Classic] {
             let compat = profile == Profile::Sta2Classic;
             let (races, _) = Races::load_with_policy(profile, compat, &mut loader(FILES));
             let race = races.get("sample").unwrap();

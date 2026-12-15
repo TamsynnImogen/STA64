@@ -7,5 +7,5 @@ purpose = "Minimum move distance below which the craft refuses to move"
 
 [support]
 status = "partial"
-note = "Stop and steer radius. Armada I: STA64 matches. Armada II family: absent means inherit the parent class's value; STA64 uses a different default when absent (shipped data sets it)."
+note = "Stop and steer radius. Armada I: STA64 matches. Armada II family: read only with a positive combatSpeed; absent takes the craft root class value, which STA64 uses; Native keeps STA64's own default."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

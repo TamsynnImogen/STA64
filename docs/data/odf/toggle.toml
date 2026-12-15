@@ -7,5 +7,5 @@ purpose = "Whether a repeated special order switches an active weapon off (Armad
 
 [support]
 status = "partial"
-note = "Read in every profile: off unless the chain sets it, on by default for wormhole generators, forced on for the cloak, cloak-detection, reflection, regeneration, speed-boost, area-effect, hologram and toggled-beam classes. Applied to point defence: a repeated order switches it off only when the key is set. Other specials keep STA64's own switch rules (see the TODO file)."
+note = "Read in every profile: off unless the chain sets it, on by default for wormhole generators, forced on for the cloak, cloak-detection, reflection, regeneration, speed-boost, area-effect, hologram and toggled-beam classes. Applied to point defence: a repeated order switches it off only when the key is set. Other specials keep STA64's own switch rules (see the TODO file). Armada I forces the same classes on, less the three it does not have (speed boost, area effect, hologram); executable, static."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

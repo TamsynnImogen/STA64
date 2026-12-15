@@ -262,9 +262,13 @@ pub(super) struct Effectiveness {
     pub versus: Vec<(String, u32, u32)>,
 }
 
+/// Ships (0) or stations (1). A Roots producer with a build hardpoint is a ship
+/// (`UnitDef::roots_yard_as_ship`).
 fn bucket(db: &ContentDb, unit: &UnitView) -> Option<usize> {
-    match EntityKind::of_def(db.unit(unit.def)?) {
+    let def = db.unit(unit.def)?;
+    match EntityKind::of_def(def) {
         EntityKind::Craft => Some(0),
+        EntityKind::Station if def.roots_yard_as_ship(db.profile()) => Some(0),
         EntityKind::Station => Some(1),
         _ => None,
     }
@@ -471,9 +475,8 @@ impl Report {
 
     /// Starts the record of a ship or station. Anything but a craft or a station is not part of the log.
     fn track(&mut self, db: &ContentDb, unit: &UnitView, built: bool, tick: u64) {
-        let Some(group) = bucket(db, unit) else { return };
-        let word = db.unit(unit.def).and_then(|d| d.raw.str("shipClass"));
-        let class = ShipClass::of_craft(word, group == 1);
+        let Some(def) = db.unit(unit.def).filter(|_| bucket(db, unit).is_some()) else { return };
+        let class = ShipClass::of_def(def, db.profile(), EntityKind::of_def(def) == EntityKind::Station);
         if self.ships.len() >= SHIP_LIMIT
             && let Some(old) = self.ships.iter().find(|(_, s)| s.end.is_some()).map(|(&id, _)| id)
         {

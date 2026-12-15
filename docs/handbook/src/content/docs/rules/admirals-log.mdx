@@ -134,7 +134,9 @@ screen's own `*ArrowUpRect`, `*ArrowDownRect` and `*ScrollAreaRect`, the art fro
 | Tally | five columns from the header rectangles (the kills header key is spelled `tallyKillsHeaderRet`), rows from the y and height of `tally1Data`, the effectiveness texts in `tallyEffectivenessRect` |
 
 The Ships filter reads each craft ODF's `shipClass`. An absent word counts as the smallest
-craft, a starbase is always the station class, and an unknown word gives the same default. The
+craft, a starbase is always the station class, and an unknown word gives the same default. In
+Roots a yard or starbase that names a `buildHardpoint` counts as a repair ship, so it is listed
+and tallied with the ships, as Roots does. The
 first filter button shows everything, each of the next four covers one or two classes, and the
 last takes every class left over. The race ODF's `creationLabel` and `recycledLabel` name the
 text lines for a ship that was built or recycled. An invented layout that gives the lists more

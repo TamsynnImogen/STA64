@@ -7,5 +7,5 @@ purpose = "Hull points drained from the target per second"
 
 [support]
 status = "yes"
-note = "For wormhole generators in Armada I, Armada II and Fleet Operations this is the open gate’s special energy cost per second. The gate closes when the pool cannot pay. The A1 compatibility override outside Sta1Classic keeps its timed gate."
+note = "For wormhole generators in Armada I, Armada II and Fleet Operations this is the open gate’s special energy cost per second. The gate closes when the pool cannot pay. The A1 compatibility override outside Sta1Classic keeps its timed gate. For a shield-inversion ordnance (read from the ordnance ODF) it is the shield points drained per second; absent takes the class reader's own fixed default in every game, which STA64 follows (an authored zero stays zero). The original drains only while the target's shields cover the whole tick's amount; STA64 drains what is left (interim)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

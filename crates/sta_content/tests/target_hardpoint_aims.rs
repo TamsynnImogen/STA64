@@ -75,7 +75,7 @@ fn sod() -> Vec<u8> {
     bytes
 }
 
-const ODF: &str = "classLabel = wingman\nunitName = Ship\nbasename = fx_ship\nScaleSOD = 1\n\
+const ODF: &str = "classLabel = wingman\nunitName = \"Ship\"\nbasename = \"fx_ship\"\nScaleSOD = 1\n\
     enginesTargetHardpoints = \"eng_far\" \"eng_near\"\n\
     weaponsTargetHardpoints = \"no_such_node\"\n\
     hullTargetHardpoints = \"crew_pt\"\n\

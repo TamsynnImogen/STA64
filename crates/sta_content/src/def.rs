@@ -1332,10 +1332,12 @@ impl UnitDef {
             && self.raw.i64("buildAnimation").map(|v| v != 0).or_else(|| self.raw.bool("buildAnimation")).unwrap_or(false)
     }
 
-    /// Legacy ShipyardClass enables repairs by default. An authored flag
-    /// overrides that default, including on other station classes.
+    /// Legacy ShipyardClass enables repairs by default, and so does the Fleet Operations
+    /// `buildyard`, which the hooks build on it (read from the hooks, static). An authored
+    /// flag overrides that default, including on other station classes.
     pub fn is_repair_facility(&self, profile: crate::Profile) -> bool {
-        self.repair.repair_facility.unwrap_or(profile != crate::Profile::Native && self.class.0 == "shipyard")
+        self.repair.repair_facility.unwrap_or(profile != crate::Profile::Native
+            && (self.class.0 == "shipyard" || self.class.0 == "buildyard" && profile.has_fo_hook()))
     }
 
     /// Armada II creates a freighter transfer interface for these classes.
@@ -1356,6 +1358,18 @@ impl UnitDef {
     pub fn wormhole_open_ticks(&self) -> u64 {
         let seconds = self.raw.f32("AnimationTime").filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(2.0);
         ((f64::from(seconds) * f64::from(sta_core::TICK_HZ)).round() as u64).max(1)
+    }
+
+    /// Roots (`Fo4`): the patched engine forces the `shipClass` of every producer class (those
+    /// built on the engine's producer class) whose ODF names a `buildHardpoint` to the repair
+    /// word, and the Roots hook's selection asks that word, not the station flag. Such a yard
+    /// or starbase selects like a ship and the Admiral's Log lists it as one (read from the
+    /// executable and hook, static). The other engines keep the station flag.
+    pub fn roots_yard_as_ship(&self, profile: crate::Profile) -> bool {
+        profile == crate::Profile::Fo4
+            && matches!(self.class.0.as_str(),
+                "shipyard" | "starbase" | "buildyard" | "constructionrig" | "evolver" | "mining" | "research" | "planet" | "producer")
+            && self.raw.str("buildHardpoint").is_some_and(|node| !node.trim().is_empty())
     }
 
     /// Armada II's embryo producer, consumed when its product finishes.
