@@ -16,3 +16,4 @@
 - [ ] Armada I nebula light: a nebula whose `one_in_n_chance_of_light_source` is 0 or below, with the switch on, makes the original divide by zero; STA64 gives it its light (#1785).
 - [ ] Special ordnance lights: the fields (stasis and the like) and reflector shells the tracked special weapons leave carry no light; whether the original's field objects are ordnance that carry `lightColor` is not traced (#1989).
 - [ ] Ghost lighting keys (`ghostAmbient`, `ghostDiffuse`, `ghostSpecular`, #2054): how the engine lights its out-of-sight copies with them is not traced yet; measure before drawing them.
+- [ ] Wave lights: a wave-lit unit's slot takes the wave clock every frame, so the whole shared fade buffer is uploaded every frame while any wave light is drawn; sending the clock once (a uniform) would keep the buffer still (review nit, #2066).

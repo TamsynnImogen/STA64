@@ -2,4 +2,5 @@ file = "RTS_CFG.h"
 entry = "ST3D_SHOW_LIGHT_SOURCE_INFO"
 status = "yes"
 note = "Armada I: a nebula has its light only while this is above 0 (absent: on) and a draw against one_in_n_chance_of_light_source comes out 0 (render/stock/nebula_light.rs). The Armada II family gives every nebula its light without this test."
+ignored = ["A2"]
 verified = { A1 = "exe", A2 = "exe" }
