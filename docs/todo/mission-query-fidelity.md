@@ -1,4 +1,4 @@
-# Mission query fidelity, batch B4 of #2028 (#NNNN)
+# Mission query fidelity, batch B4 of #2028 (#2031)
 
 ## Follow-ups
 

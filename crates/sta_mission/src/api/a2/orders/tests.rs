@@ -713,13 +713,11 @@ fn placement_and_facing_calls_queue_typed_script_edits() {
 #[test]
 fn placement_and_facing_calls_reject_bad_input_without_queuing() {
     let s = scene();
-    for (script, key) in [
-        ("A2.SetPosition(a, 'P', 3)", "A2.SetPosition"),
-    ] {
-        let (rt, err) = fails(&s, script);
-        assert!(err.contains("is not available"), "{script}: {err}");
-        assert!(counted(&rt, key), "{script}");
-    }
+    // A point the path does not have still raises and is counted (only an absent path is a no-op).
+    let script = "A2.SetPosition(a, 'P', 3)";
+    let (rt, err) = fails(&s, script);
+    assert!(err.contains("is not available"), "{script}: {err}");
+    assert!(counted(&rt, "A2.SetPosition"), "{script}");
     for script in [
         "A2.SetPosition(a)", "A2.SetPosition(a, 5)", "A2.SetPosition(a, 'P', 1.5)", "A2.PointAt(a, nil)",
         "A2.SetAngularVelocity(a, 1)", "A2.SetAngularVelocity(a, Vector(0, 1/0, 0))",

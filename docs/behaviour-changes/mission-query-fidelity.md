@@ -1,4 +1,4 @@
-# PR #NNNN: mission query calls follow each game (counts, distances, timers, no-op calls)
+# PR #2031: mission query calls follow each game (counts, distances, timers, no-op calls)
 
 Evidence grade for every row: read from the executable, static (stock Armada II for the
 `A2` rows, which Fleet Operations and the Roots mission DLL host run unchanged; the Roots
