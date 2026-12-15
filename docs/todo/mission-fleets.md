@@ -16,3 +16,5 @@
 - [ ] Mission fleets: the leader of a stay-in-formation move that dies is replaced by the sim's group takeover (ADR 0011 G9); the original halts the fleet until its time-out (inferred, bench K1).
 - [ ] Mission fleets: the fleet's leader speed cap applies to every group leader in the sim, the original's only to fleet leaders (same effect for fleet moves).
 - [ ] Mission fleets: the converter does not name the defend fleet class's methods, so a mod DLL's calls on one are not converted.
+- [ ] Mission fleets: fleet weeding keeps derelict (uncrewed) members; the engine drops them. Use `derelict::latched` when weeding.
+- [ ] Mission fleets: the defend fleet's random point moves in 3D with height unclamped; the engine keeps it on the terrain.
