@@ -132,6 +132,12 @@ pub(crate) fn cineractive_skippable(lua: &Lua) -> mlua::Result<bool> {
     lua.globals().raw_get::<mlua::AnyUserData>("Cineractive")?.get("skippable")
 }
 
+/// The player's skip of a skippable cineractive: ended as `Cineractive.active = false` is, with
+/// `cineractiveFinish(true)` (`mmm_loader.dll`, static).
+pub(crate) fn skip_cineractive(lua: &Lua) -> mlua::Result<()> {
+    a2::end_cineractive(lua, true)
+}
+
 /// Set `Cineractive.active` as a script would (raising the presentation request).
 pub(crate) fn set_cineractive_active(lua: &Lua, on: bool) -> mlua::Result<()> {
     use mlua::ObjectLike;

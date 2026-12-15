@@ -52,6 +52,12 @@ pub(super) fn cineractive_active(lua: &Lua) -> mlua::Result<bool> {
     camera::active(lua)
 }
 
+/// End the cineractive as `Cineractive.active = false` does, telling the mission's
+/// `cineractiveFinish` whether the player skipped it (`forced`).
+pub(super) fn end_cineractive(lua: &Lua, forced: bool) -> mlua::Result<()> {
+    camera::finish(&lua.globals().raw_get::<mlua::AnyUserData>("Cineractive")?, forced)
+}
+
 pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     camera::install(lua, ctx)?;
     media::install(lua, ctx)?;

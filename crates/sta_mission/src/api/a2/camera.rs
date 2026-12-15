@@ -9,7 +9,7 @@
 //! `CineractiveCameraOffset(x, y, z, true)` (read from `mmm_loader.dll`, static).
 //! `active = true` makes the cineractive skippable again (same source).
 
-use mlua::{Lua, MetaMethod, UserData, UserDataFields, UserDataMethods, Value, Variadic};
+use mlua::{FromLua, Lua, MetaMethod, UserData, UserDataFields, UserDataMethods, Value, Variadic};
 use sta_core::{Fixed, Vec3};
 use sta_sim::command::Edit;
 use sta_sim::present::{Arg, Presentation};
@@ -113,6 +113,11 @@ struct Cineractive {
     skippable: bool,
     from: Option<SpotRef>,
     from_typed: bool,
+    /// Set while the mission's `cineractiveFinish` runs: the engine's cineractive has ended, so
+    /// shots and offsets do nothing; fades still work (`mmm_loader.dll`, static).
+    finishing: bool,
+    /// Bumped by every `active = true`, so a start made from inside `cineractiveFinish` survives it.
+    starts: u64,
 }
 
 /// Copy the existing singleton's state without calling Lua or exporting a VM handle.
@@ -122,29 +127,50 @@ pub(super) fn active(lua: &Lua) -> mlua::Result<bool> {
     Ok(active)
 }
 
+/// The Roots engine's sound multiplier while a cineractive runs: `MuteSounds` with the
+/// header's `CINE_SOUND_DAMPENING` at every start, `MuteSounds(1)` at the end (read from the
+/// executable, static). Only that engine has the rule; content without the key does nothing.
+fn sound_dampening(ctx: &Shared) -> Option<Fixed> {
+    let c = ctx.borrow();
+    let db = c.content.as_deref()?;
+    (db.profile() == sta_content::Profile::Fo4).then(|| db.rules().cine_sound_dampening()).flatten()
+}
+
 impl Cineractive {
-    /// `Cineractive.active = on`, without the mission callback (see [`begin`]).
-    fn set_active(&mut self, on: bool) {
-        // Starting one makes it skippable (MMM resets the flag on `active = true`, and
-        // the A1/A2 skip key always works there: read from the executables, static);
-        // a script that wants it otherwise sets `skippable` afterwards.
-        if on {
-            self.skippable = true;
+    /// The engine's `CineractiveStart`: skippable again (MMM resets the flag on `active = true`,
+    /// and the A1/A2 skip key always works there: read from the executables, static; a script
+    /// that wants it otherwise sets `skippable` afterwards), the Roots sound dampening, then the
+    /// mode request. Repeated while one runs, as MMM repeats it.
+    fn start(&mut self) {
+        self.skippable = true;
+        self.active = true;
+        self.starts += 1;
+        if let Some(level) = sound_dampening(&self.ctx) {
+            self.mute(level);
         }
-        let was = std::mem::replace(&mut self.active, on);
-        if !on {
-            camera_intent::clear(&mut self.ctx.borrow_mut());
-            // A subsequent lookAt must not resurrect a canceled pending source.
-            // Preserve the previous behavior of already resolved sources.
-            if self.from.as_ref().is_some_and(SpotRef::unresolved) {
-                self.from = None;
-                self.from_typed = false;
-            }
+        self.mode(true);
+    }
+
+    /// The engine's `CineractiveEnd`, before the mission's `cineractiveFinish`: `active` keeps
+    /// reading what it read until the finish has run (see [`finish`]).
+    fn engine_end(&mut self) {
+        camera_intent::clear(&mut self.ctx.borrow_mut());
+        // A subsequent lookAt must not resurrect a canceled pending source.
+        // Preserve the previous behavior of already resolved sources.
+        if self.from.as_ref().is_some_and(SpotRef::unresolved) {
+            self.from = None;
+            self.from_typed = false;
         }
         // The end of a cineractive resets every craft's impulse speed in the sim, so the
         // off request is sent only when one was running (LUA-27).
-        if on || was {
-            self.mode();
+        if self.active {
+            self.mode(false);
+        }
+        // The Roots engine's end sets full volume again whether or not a cineractive ran: only
+        // the cineractive's deletion is skipped when none exists, the rest of the end (with the
+        // added `MuteSounds(1)`) always runs (read from the executable, static).
+        if sound_dampening(&self.ctx).is_some() {
+            self.mute(Fixed::ONE);
         }
     }
 
@@ -152,35 +178,64 @@ impl Cineractive {
         self.ctx.borrow_mut().edit(Edit::Present(p));
     }
 
-    fn mode(&self) {
-        self.emit(Presentation::Cineractive {
-            on: self.active,
-            skippable: self.skippable,
-        });
+    fn mute(&self, level: Fixed) {
+        self.emit(Presentation::Call { name: "A2.MuteSounds".into(), args: vec![Arg::Num(level)] });
     }
 
+    fn mode(&self, on: bool) {
+        self.emit(Presentation::Cineractive { on, skippable: self.skippable });
+    }
+
+    /// MMM checks its cineractive flag first in every camera method: outside a cineractive (and
+    /// inside `cineractiveFinish`, where the engine's cineractive is gone) they do nothing.
+    fn camera_ready(&self) -> bool {
+        self.active && !self.finishing
+    }
+
+    /// An argument shape MMM's binding has no overload for: luabind raises there (which stops
+    /// the whole mission script); STA64 ignores the call and lists it.
+    fn no_overload(&self, call: &str) -> mlua::Result<()> {
+        self.ctx.borrow_mut().unsupported(&format!("Cineractive:{call}(no matching overload)"));
+        Ok(())
+    }
+
+    /// `lookAt(entity | Vector)`, `lookFrom(entity | Vector)` and `lookFrom(Path, speed)`.
     fn look(&mut self, from: bool, values: Variadic<Value>) -> mlua::Result<()> {
-        let Some(first) = values.first() else {
-            return Err(mlua::Error::runtime("camera spot is required"));
+        let call = if from { "lookFrom" } else { "lookAt" };
+        let spot_of = |v: &Value| match v {
+            Value::UserData(u) if u.is::<Entity>() || u.is::<PathRef>() => true,
+            Value::Table(_) => true,
+            _ => false,
         };
-        let s = spot(first)?;
+        let shape_ok = match values.as_slice() {
+            [Value::UserData(u)] if u.is::<PathRef>() => false,
+            [first] => spot_of(first),
+            [Value::UserData(u), Value::Integer(_) | Value::Number(_)] => from && u.is::<PathRef>(),
+            _ => false,
+        };
+        if !shape_ok {
+            return self.no_overload(call);
+        }
+        if !self.camera_ready() {
+            return Ok(());
+        }
+        let s = spot(&values[0])?;
         // Validate every extra before mutating state or emitting anything.
         let mut args = vec![ArgRef::Spot(s.clone())];
         for v in values.iter().skip(1) {
             args.push(arg(v)?);
         }
-        let simple = args.len() == 1 && !matches!(&s, SpotRef::Path(_));
+        let simple = args.len() == 1;
         if from {
             self.from = Some(s.clone());
             self.from_typed = simple;
             camera_intent::clear(&mut self.ctx.borrow_mut());
-        } else if simple
-            && self.from_typed
+        } else if self.from_typed
             && let Some(source) = &self.from
         {
             // Complete the pair only here: a new source must not produce a
-            // transient shot toward an earlier scene's target. Parameterized
-            // paths remain generic instead of adding an approximate Shot.
+            // transient shot toward an earlier scene's target. A path shot
+            // (`lookFrom(Path, speed)`) stays a call: the reducer cuts to it.
             return camera_intent::submit(&mut self.ctx.borrow_mut(), Intent::Shot {
                 from: source.clone(),
                 at: s,
@@ -197,32 +252,71 @@ impl Cineractive {
     }
 }
 
+/// `Cineractive.active = false` (and the skip, `forced`): the engine's end first, then each
+/// mission object's `cineractiveFinish(self, forced)` while `active` still reads as before, then
+/// the flag off. MMM does this on every assignment, a redundant one included (`mmm_loader.dll`,
+/// static). A finish that starts a new cineractive keeps it running (STA64's choice: MMM would
+/// clear its flag under the new one). A finish error is logged, as `cineractiveBegin`'s.
+pub(crate) fn finish(singleton: &mlua::AnyUserData, forced: bool) -> mlua::Result<()> {
+    let (ctx, starts) = {
+        let mut c = singleton.borrow_mut::<Cineractive>()?;
+        c.engine_end();
+        if c.finishing {
+            // `active = false` from inside the finish: the engine's end only.
+            c.active = false;
+            return Ok(());
+        }
+        c.finishing = true;
+        (c.ctx.clone(), c.starts)
+    };
+    call_mission_objects(&ctx, "cineractiveFinish", Some(forced));
+    let mut c = singleton.borrow_mut::<Cineractive>()?;
+    c.finishing = false;
+    if c.starts == starts {
+        c.active = false;
+    }
+    Ok(())
+}
+
+/// `Cineractive.active = on`: a start calls each mission object's `cineractiveBegin`, an end
+/// its `cineractiveFinish` (see [`finish`]).
+fn set_active(this: &mlua::AnyUserData, on: bool) -> mlua::Result<()> {
+    if !on {
+        return finish(this, false);
+    }
+    let ctx = {
+        let mut c = this.borrow_mut::<Cineractive>()?;
+        c.start();
+        c.ctx.clone()
+    };
+    call_mission_objects(&ctx, "cineractiveBegin", None);
+    Ok(())
+}
+
 impl UserData for Cineractive {
     fn add_fields<F: UserDataFields<Self>>(f: &mut F) {
         f.add_field_method_get("active", |_, c| Ok(c.active));
         f.add_field_method_get("skippable", |_, c| Ok(c.skippable));
-        f.add_field_function_set("active", |_, this: mlua::AnyUserData, on: bool| {
-            let ctx = {
-                let mut c = this.borrow_mut::<Cineractive>()?;
-                c.set_active(on);
-                c.ctx.clone()
-            };
-            if on {
-                begin(&ctx);
-            }
-            Ok(())
-        });
         f.add_field_method_set("skippable", |_, c, on: bool| {
             c.skippable = on;
             // While none runs this would be an off request (see `active`).
             if c.active {
-                c.mode();
+                c.mode(true);
             }
             Ok(())
         });
     }
 
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
+        // `active` is set through `__newindex`, not a field setter: mlua's field setters are not
+        // reentrant, and `cineractiveBegin` / `cineractiveFinish` run inside the assignment and
+        // may set `Cineractive.active` again.
+        m.add_meta_function(MetaMethod::NewIndex, |lua, (this, key, value): (mlua::AnyUserData, String, Value)| {
+            if key != "active" {
+                return Err(mlua::Error::runtime(format!("attempt to set an unknown field '{key}'")));
+            }
+            set_active(&this, bool::from_lua(value, lua)?)
+        });
         m.add_meta_method(MetaMethod::Index, |lua, c, name: String| {
             c.ctx.borrow_mut().unsupported(&format!("Cineractive.{name}"));
             crate::api::stub(lua)
@@ -231,10 +325,11 @@ impl UserData for Cineractive {
         m.add_method_mut("lookAt", |_, c, args: Variadic<Value>| c.look(false, args));
         m.add_method("setCameraOffset", |_, c, args: Variadic<Value>| {
             let [Value::Table(t)] = args.as_slice() else {
-                return Err(mlua::Error::runtime(
-                    "setCameraOffset expects one Vector; other overloads are not implemented",
-                ));
+                return c.no_overload("setCameraOffset");
             };
+            if !c.camera_ready() {
+                return Ok(());
+            }
             // `CineractiveCameraOffset(x, y, z, true)`: in the eye track's frame (static).
             c.emit(Presentation::CameraOffset {
                 offset: position(t)?,
@@ -243,13 +338,17 @@ impl UserData for Cineractive {
             Ok(())
         });
         for (name, out) in [("fadeIn", false), ("fadeOut", true)] {
-            m.add_method(name, move |_, c, args: Variadic<f64>| {
-                let [n] = args.as_slice() else {
-                    return Err(mlua::Error::runtime(
-                        "fade expects one duration; colour overloads are not implemented",
-                    ));
+            m.add_method(name, move |_, c, args: Variadic<Value>| {
+                let seconds = match args.as_slice() {
+                    [Value::Integer(n)] => *n as f64,
+                    [Value::Number(n)] => *n,
+                    _ => return c.no_overload(name),
                 };
-                let seconds = fixed(*n)?;
+                // Fades pass the gate inside `cineractiveFinish` (the engine fades on its own).
+                if !c.active {
+                    return Ok(());
+                }
+                let seconds = fixed(seconds)?;
                 if seconds < Fixed::ZERO {
                     return Err(mlua::Error::runtime("fade duration must be nonnegative"));
                 }
@@ -265,21 +364,23 @@ impl UserData for Cineractive {
 }
 
 /// MMM calls the mission's `cineractiveBegin()` from inside every `Cineractive.active = true`,
-/// after the start, so the method sees the cineractive active; an error in it is logged
-/// ("cineractiveBegin callback failed: ...") and does not reach the script that set the flag
-/// (`mmm_loader.dll`, static). Each registered mission object that defines the method is
-/// called, in registration order.
-fn begin(ctx: &Shared) {
+/// after the start, so the method sees the cineractive active, and `cineractiveFinish(forced)`
+/// from inside every end (see [`finish`]); an error in either is logged ("cineractiveBegin
+/// callback failed: ...") and does not reach the script that set the flag (`mmm_loader.dll`,
+/// static). Each registered mission object that defines the method is called, in registration
+/// order.
+fn call_mission_objects(ctx: &Shared, method: &str, forced: Option<bool>) {
     let objects = ctx.borrow().mission_objects.clone();
     for (_, object) in objects {
-        let result = object.get::<Option<mlua::Function>>("cineractiveBegin").and_then(|begin| match begin {
-            Some(begin) => begin.call::<()>(object.clone()),
-            None => Ok(()),
+        let result = object.get::<Option<mlua::Function>>(method).and_then(|callback| match (callback, forced) {
+            (Some(callback), Some(forced)) => callback.call::<()>((object.clone(), forced)),
+            (Some(callback), None) => callback.call::<()>(object.clone()),
+            (None, _) => Ok(()),
         });
         if let Err(e) = result {
             let mut c = ctx.borrow_mut();
             if c.log.len() < 1000 {
-                c.log.push(format!("cineractiveBegin callback failed: {e}"));
+                c.log.push(format!("{method} callback failed: {e}"));
             }
         }
     }
@@ -340,6 +441,8 @@ pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
             skippable: false,
             from: None,
             from_typed: false,
+            finishing: false,
+            starts: 0,
         })?,
     )?;
     let path = lua.create_table()?;
@@ -480,24 +583,65 @@ mod tests {
     fn named_paths_keep_extra_parameters_and_state_is_per_runtime() {
         let mut rt = MissionRuntime::from_source(
             "T.lua",
-            "Cineractive:lookFrom(Path('opening'), 0.14); Cineractive:lookAt(Vector(1,2,3))",
+            "Cineractive.active = true; Cineractive:lookFrom(Path('opening'), 0.14); Cineractive:lookAt(Vector(1,2,3))",
             1,
         );
         assert!(rt.errors().is_empty(), "{:?}", rt.errors());
         let p = presentations(&mut rt);
         assert_eq!(
-            p[0],
+            p[1],
             Presentation::Call {
                 name: "Cineractive.lookFrom".into(),
                 args: vec![Arg::Text("opening".into()), Arg::Num(Fixed::from_f64(0.14))]
             }
         );
-        assert!(matches!(&p[1], Presentation::Call { name, .. } if name == "Cineractive.lookAt"));
-        let mut fresh = MissionRuntime::from_source("T.lua", "Cineractive:lookAt(Vector(1,2,3))", 1);
+        assert!(matches!(&p[2], Presentation::Call { name, .. } if name == "Cineractive.lookAt"));
+        let mut fresh = MissionRuntime::from_source("T.lua", "Cineractive.active = true; Cineractive:lookAt(Vector(1,2,3))", 1);
         assert!(matches!(
             presentations(&mut fresh).as_slice(),
-            [Presentation::Call { .. }]
+            [Presentation::Cineractive { .. }, Presentation::Call { .. }]
         ));
+    }
+
+    #[test]
+    fn camera_methods_do_nothing_outside_a_cineractive() {
+        // MMM checks its cineractive flag first in every camera method (`mmm_loader.dll`, static).
+        let mut rt = MissionRuntime::from_source(
+            "T.lua",
+            r#"
+            Cineractive:lookFrom(Vector(1,2,3)); Cineractive:lookAt(Vector(4,5,6))
+            Cineractive:lookFrom(Path('opening'), 0.5)
+            Cineractive:setCameraOffset(Vector(1,0,0)); Cineractive:fadeIn(1); Cineractive:fadeOut(1)
+        "#,
+            1,
+        );
+        assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+        assert!(presentations(&mut rt).is_empty());
+        assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+    }
+
+    #[test]
+    fn camera_calls_inside_the_finish_keep_only_fades() {
+        let mut rt = MissionRuntime::from_source(
+            "T.lua",
+            r#"
+            MMM.register({
+                update = function() end,
+                cineractiveFinish = function()
+                    Cineractive:lookFrom(Vector(1,2,3)); Cineractive:lookAt(Vector(4,5,6))
+                    Cineractive:setCameraOffset(Vector(1,0,0)); Cineractive:fadeIn(2)
+                end,
+            })
+            Cineractive.active = true
+            Cineractive.active = false
+        "#,
+            1,
+        );
+        assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+        let p = presentations(&mut rt);
+        assert_eq!(p.len(), 3, "{p:?}");
+        assert!(matches!(p[1], Presentation::Cineractive { on: false, .. }));
+        assert!(matches!(p[2], Presentation::Fade { out: false, .. }));
     }
 
     #[test]
@@ -505,6 +649,7 @@ mod tests {
         let mut rt = MissionRuntime::from_source(
             "T.lua",
             r#"
+            Cineractive.active = true
             Cineractive:lookFrom(Vector(1,0,0)); Cineractive:lookAt(Vector(2,0,0))
             Cineractive:lookFrom(Vector(3,0,0)); Cineractive:lookAt(Vector(4,0,0))
             Cineractive:lookFrom(Path('next'), 0.14); Cineractive:lookAt(Vector(5,0,0))
@@ -513,8 +658,8 @@ mod tests {
         );
         assert!(rt.errors().is_empty(), "{:?}", rt.errors());
         let p = presentations(&mut rt);
-        assert_eq!(p.len(), 6);
-        assert!(matches!(&p[2], Presentation::Call { name, .. } if name == "Cineractive.lookFrom"));
+        assert_eq!(p.len(), 7);
+        assert!(matches!(&p[3], Presentation::Call { name, .. } if name == "Cineractive.lookFrom"));
         let shots: Vec<_> = p
             .iter()
             .filter_map(|p| match p {
@@ -535,27 +680,90 @@ mod tests {
                 ),
             ]
         );
-        assert!(matches!(&p[4], Presentation::Call { name, .. } if name == "Cineractive.lookFrom"));
-        assert!(matches!(&p[5], Presentation::Call { name, .. } if name == "Cineractive.lookAt"));
+        assert!(matches!(&p[5], Presentation::Call { name, .. } if name == "Cineractive.lookFrom"));
+        assert!(matches!(&p[6], Presentation::Call { name, .. } if name == "Cineractive.lookAt"));
     }
 
     #[test]
-    fn malformed_arguments_do_not_emit_or_change_camera_state() {
+    fn shapes_without_an_overload_are_ignored_and_listed() {
+        // luabind raises "no matching overload" there, which stops the whole mission script;
+        // STA64 ignores the call. Bad numbers still raise.
         let mut rt = MissionRuntime::from_source(
             "T.lua",
             r#"
+            Cineractive.active = true
+            Cineractive:fadeIn(1, 2); Cineractive:fadeOut('slow')
+            Cineractive:setCameraOffset(Vector(1,2,3), true)
+            Cineractive:lookFrom(Vector(1,2,3), function() end)
+            Cineractive:lookAt(nil); Cineractive:lookAt(Path('opening')); Cineractive:lookAt(Vector(1,2,3), 4)
+            Cineractive:lookFrom(Path('opening'))
             assert(not pcall(function() Cineractive:fadeIn(-1) end))
             assert(not pcall(function() Cineractive:fadeIn(0/0) end))
-            assert(not pcall(function() Cineractive:fadeIn(1, 2) end))
-            assert(not pcall(function() Cineractive:setCameraOffset(Vector(1,2,3), true) end))
-            assert(not pcall(function() Cineractive:lookFrom(Vector(1,2,3), function() end) end))
             assert(not pcall(function() Cineractive:lookAt(Vector(math.huge,0,0)) end))
             Cineractive:lookAt(Vector(4,5,6))
         "#,
             1,
         );
         assert!(rt.errors().is_empty(), "{:?}", rt.errors());
-        assert!(matches!(presentations(&mut rt).as_slice(), [Presentation::Call { .. }]));
+        assert!(matches!(
+            presentations(&mut rt).as_slice(),
+            [Presentation::Cineractive { .. }, Presentation::Call { .. }]
+        ));
+        let listed: u32 = rt.unsupported().iter().filter(|(n, _)| n.contains("no matching overload")).map(|(_, n)| n).sum();
+        assert_eq!(listed, 8, "{:?}", rt.unsupported());
+    }
+
+    fn content(header: &str, profile: sta_content::Profile) -> crate::api::MissionConfig {
+        let db = sta_content::ContentDb::builder().profile(profile).build().unwrap()
+            .with_rules(sta_content::Rules::from_header(header).0);
+        crate::api::MissionConfig { content: Some(std::sync::Arc::new(db)), ..Default::default() }
+    }
+
+    #[test]
+    fn the_roots_engine_damps_sounds_for_each_cineractive() {
+        let script = "Cineractive.active = true; Cineractive.active = true; Cineractive.active = false; Cineractive.active = false";
+        let mute = |level: f64| Presentation::Call { name: "A2.MuteSounds".into(), args: vec![Arg::Num(Fixed::from_f64(level))] };
+        let header = "float CINE_SOUND_DAMPENING = 0.25;\n";
+        let mut roots = MissionRuntime::from_source_with("T.lua", script, 1, content(header, sta_content::Profile::Fo4));
+        let on = Presentation::Cineractive { on: true, skippable: true };
+        assert_eq!(presentations(&mut roots), vec![
+            mute(0.25), on.clone(), mute(0.25), on,
+            // The repeated end sends full volume again: the engine's end always does.
+            Presentation::Cineractive { on: false, skippable: true }, mute(1.0), mute(1.0),
+        ]);
+        // Another engine has no such rule, whatever its header says; Roots content without the
+        // key does nothing.
+        for (header, profile) in [(header, sta_content::Profile::Sta2Classic), ("", sta_content::Profile::Fo4)] {
+            let mut other = MissionRuntime::from_source_with("T.lua", script, 1, content(header, profile));
+            assert!(!presentations(&mut other).iter().any(|p| matches!(p, Presentation::Call { .. })));
+        }
+    }
+
+    #[test]
+    fn a_path_shot_drops_the_target_and_resets_the_offset() {
+        let cfg = crate::api::MissionConfig {
+            paths: vec![("RUN".into(), vec![[0., 0., 0.], [100., 0., 0.], [200., 0., 0.]])],
+            ..Default::default()
+        };
+        let rt = MissionRuntime::from_source_with(
+            "T.lua",
+            r#"
+            Cineractive.active = true
+            Cineractive:lookFrom(Vector(1,2,3)); Cineractive:lookAt(Vector(4,5,6))
+            Cineractive:setCameraOffset(Vector(0,50,0))
+            Cineractive:lookFrom(Path('RUN'), 0.5)
+        "#,
+            1,
+            cfg,
+        );
+        assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+        let shot = rt.cineractive().shot.unwrap();
+        assert!(shot.target.is_none());
+        assert_eq!(shot.offset.what, crate::cineractive::Offset::Fixed([0.0; 3]));
+        assert!(!shot.constant_speed);
+        assert!(matches!(shot.eye.what, crate::cineractive::Track::Path(_)));
+        rt.eval::<()>("Cineractive:lookAt(Vector(7,8,9))").unwrap();
+        assert_eq!(rt.cineractive().shot.unwrap().target.map(|t| t.what), Some(crate::cineractive::Track::Fixed([7.0, 8.0, 9.0])));
     }
 
     #[test]

@@ -1,0 +1,14 @@
+# PR #2036: Mission cineractives follow the Roots Lua loader's rules
+
+Evidence grade: read from the executable, static (the Roots Lua mission loader and the Roots engine's
+cineractive start and end); the value of the sound key is read from data.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| mission object `update` / `cineractiveUpdate` | every Lua mission (MMM); converted Armada I / II objects keep `update` | `update(self, time)` every tick, then `cineractiveUpdate(self)` after it while a cineractive ran | `cineractiveUpdate(self)` instead of `update` while `Cineractive.active` is set, never both | the loader's tick calls one or the other |
+| `cineractiveFinish(self, forced)` | every Lua mission (MMM), and every end of a cineractive (Armada II `CineractiveEnd`, the host's release) | called at the next tick once an observed active level had ended; never for an `active = false` while none ran; an error counted in the object's error budget | called at once, inside `Cineractive.active = false` (and the skip), after the cineractive's end and while `Cineractive.active` still reads as before; called again on a repeated `active = false`; an error is logged as `cineractiveBegin`'s is; a host's release of a cineractive that is not running calls nothing | the loader calls the finish from inside the assignment, with no edge check |
+| `Cineractive:lookAt`, `lookFrom`, `setCameraOffset`, `fadeIn`, `fadeOut` outside a cineractive | every Lua mission (MMM) | sent to the camera | do nothing; inside `cineractiveFinish` only the fades work | the loader checks its cineractive flag first in every camera method |
+| `Cineractive:lookAt(Path)`, `lookAt` / `lookFrom` with extra arguments, `lookFrom(Path)` without a speed, nil, other shapes | every Lua mission (MMM) | sent on as a generic camera call; nil and unknown shapes raised | ignored and listed as unsupported | the loader has no such overloads (it raises there, which ends the whole mission script; STA64 does not copy that) |
+| `setCameraOffset` / `fadeIn` / `fadeOut` with another argument shape | every Lua mission (MMM) | raised | ignored and listed as unsupported | as above |
+| Sound volume while a cineractive runs | Roots (`Fo4` profile), when `RTS_CFG.h` sets `CINE_SOUND_DAMPENING` | unchanged | every start scales every sound by the key's value; the end sets full volume again (a script's own `MuteSounds` before the cineractive is lost at its end) | the Roots engine's cineractive start and end do this; the other engines do not |
+| First script error of a mission | every Lua mission (MMM) | the failing callback is retried next tick, disabled after five errors; the others run on | unchanged: a deliberate deviation | the original loader stops every timer, monitor and update of the mission at its first script error, for good. STA64 keeps the mission playable (one gap in STA64 must not end a mission) and logs every error as a debugging aid |

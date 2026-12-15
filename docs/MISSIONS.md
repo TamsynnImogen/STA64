@@ -203,27 +203,27 @@ Registered mission objects may also define `cineractiveBegin(self)`,
 `cineractiveUpdate(self)` and `cineractiveFinish(self, forced)`. As in MMM,
 every `Cineractive.active = true` calls `cineractiveBegin` of each registered
 object at once, inside the assignment and after the start (so it reads the
-cineractive active); an error in it goes to the mission log ("Error in
-cineractiveBegin") and does not reach the script that set the flag. The runtime keeps its existing setup/update
-rules and selects these optional method handles before each normal update.
-It then runs the cinematic update while the actual `Cineractive.active`
-singleton is true. When an observed active level ends, it calls finish once
-with `forced=false`, consuming that notification before calling Lua. A skip
-of a skippable cineractive (Space, `MissionRuntime::skip_cineractive`) ends it
-and calls finish once with `forced=true`, as MMM does (UI-36). A finish
-error is recorded without repeating the same finish on the next tick. These
-phases share the existing five-error budget for their object. A failed phase
-aborts its remaining phases for that poll; pending finish detection requires
-a later successful poll and stops if that object exhausts its budget. Other
-registered objects and function callbacks continue independently.
+cineractive active). Every `Cineractive.active = false`, a repeated one
+included, ends the cineractive and then calls `cineractiveFinish(self, false)`
+inside the assignment, while `Cineractive.active` still reads as before; a
+skip of a skippable cineractive (Space, `MissionRuntime::skip_cineractive`)
+does the same with `forced=true` at the next poll (UI-36). An error in begin or
+finish goes to the mission log and does not reach the script that set the flag.
+Inside the finish the camera calls do nothing but fade. A finish may start a
+new cineractive, which then keeps running.
 
-A finish can start another cinematic; its cinematic update begins on the
-next poll. The active flag is copied directly from the existing singleton,
-without duplicating its state or retaining a userdata borrow during callbacks.
-This is a polling bridge convention, not native immediate timing. Forced skips,
-incoming input and cinematic transitions entirely between observed polls are
-outside this subset. Objects still require setup or update; function-only
-registrations retain their existing behavior.
+Each poll calls `cineractiveUpdate(self)` instead of `update` while the
+cineractive runs, never both, as MMM's tick does. A converted Armada I / II
+object (one with engine variables) keeps its `update` through a cineractive,
+since its rules wait on `isCineractiveDone`. Phase errors share the existing
+five-error budget for their object; other registered objects and function
+callbacks continue independently.
+
+The camera methods (`lookAt`, `lookFrom`, `setCameraOffset`, `fadeIn`,
+`fadeOut`) do nothing unless a cineractive runs. Argument shapes MMM has no
+overload for are ignored and listed as unsupported. On the Roots profile,
+every start scales the game's sound by `RTS_CFG.h`'s `CINE_SOUND_DAMPENING`
+and the end restores full volume, for every mission kind.
 
 ## Permissive fallback diagnostics
 
