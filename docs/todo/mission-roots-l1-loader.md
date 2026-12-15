@@ -1,4 +1,4 @@
-# Roots mission API batch L1 and the v1 shot-handle rule (#NNNN)
+# Roots mission API batch L1 and the v1 shot-handle rule (#2126)
 
 ## Follow-ups
 
