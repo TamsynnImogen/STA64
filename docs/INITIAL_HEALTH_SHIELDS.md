@@ -20,8 +20,9 @@ shield strength keys. The rest of this contract describes the Native rule and
 the A2/FO health fallback for an absent maximum.
 
 Read maxHealth as maximum hull and curHealth as starting hull. Accept singular
-maxShield/curShield as well as the existing plural maxShields/curShields.
-When both spellings exist, singular takes precedence for that value. Missing
+curShield as well as the plural curShields; when both exist, the singular takes
+precedence. Only the plural maxShields sets the shield maximum: no game reads a
+singular maxShield (read from the executables and hooks, static; #2059). Missing
 current strength uses its maximum. Preserve explicit zero, including a zero
 shield maximum; presence is checked independently of numeric truthiness.
 Retain the existing current-only shield rule: if only shield current is
@@ -31,7 +32,7 @@ For Sta2Classic and Fo4 lineages, when neither shield current nor maximum is
 authored, copy the resolved health pair into shields. shieldRate alone does
 not define a strength. A1 and Native retain their existing absent-shield rule;
 this change does not assert unverified A1 defaults. Explicit starting values
-and both spellings are accepted by the common ODF reader in all profiles.
+and both curShield spellings are accepted by the common ODF reader in all profiles.
 Resolved ODF inheritance remains authoritative; no new rules file or setting.
 
 Starting values join the canonical content digest when they change effective
@@ -42,7 +43,7 @@ a save preserves its serialized current values rather than rerunning spawn
 defaults. Changed legacy content rules are rejected by existing content-hash
 admission; do not weaken those checks or fabricate a migration.
 
-Tests must cover partial currents, singular/plural spellings and precedence,
+Tests must cover partial currents, singular/plural curShield spellings and precedence,
 inherited values and zero overrides, the A2/FO health fallback and Native/A1
 isolation, effective/no-op content hashes, shared spawning (including
 directional shields), production and save continuation. Run relevant shared

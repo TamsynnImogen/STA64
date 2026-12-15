@@ -434,6 +434,14 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
                 ambiguous_races.insert(race);
             }
         }
+        // Armada I has no cargo ship class and no default class (read from the executable, static):
+        // the file creates no object, whatever `unitName` says.
+        let a1_cargo = profile == Profile::Sta1Classic
+            && odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case("cargo_ship"));
+        if a1_cargo {
+            warnings.push(Warning::new(s, "class cargo_ship does not exist in Armada I; file skipped"));
+            continue;
+        }
         match kind_of(&odf) {
             Kind::Unit => units.push((s.clone(), odf)),
             Kind::Weapon => weapons.push((s.clone(), odf)),
