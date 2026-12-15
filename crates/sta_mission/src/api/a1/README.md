@@ -157,7 +157,7 @@ as the A2 calls do. An invalid team number raises, as everywhere in A1 (A2 treat
 switches in `unsupported()` as `AI.<call>`. `ResetStrategyCycle` is not exported by
 Armada I.
 
-Queries raise an error naming the missing data: `strength_team_1`, `strength_team_2`, `hot_float_value`.
+Queries raise an error naming the missing data (`hot_float_value`).
 `InQueue`, `UnderAttack`, `GetAllyShipAttacks`, `GetAllyStationAttacks` and
 `IsThereARomulanSpyOnShip` read the view (see above and `seams.rs`).
 
@@ -213,6 +213,16 @@ a team that must see the object; each answers 0 for a handle naming nothing live
 `proximity.rs`. `GetHandle` compares labels exactly, case included, units first, then the map's
 labelled nebulae; `RemoveObject` and `SetPosition` on a nebula's handle send `Edit::Region`, and
 `RemoveObject`/`SetPosition` on a handle naming nothing live do nothing (`regions.rs`).
+
+## Searches and counts for mods (#2028, B7a)
+
+`GetNearestObject`, `GetNearestVehicle` (handle and path forms), `GetNearestShipyard`,
+`GetNearestRepairFacility`, `CountUnitsInRectangle`, `CountVisibleUnitsNearPoint` and `FindGameEvent`
+follow the executable (read, static); no stock mission imports them. Rules in `searches.rs` and the
+shared `api/area_search.rs`. The nearest-object calls answer 0 for a dead centre where the original
+crashes (a deliberate deviation). `strength_team_1/2` called as functions answer the team's summed pool
+maximum at the call; the converted missions read the engine variables (`a2/team_strength.rs`, now also
+for Armada I).
 
 ## Script pause
 

@@ -211,9 +211,13 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         members.insert(a[0].int());
         Ok(Value::Nil)
     })?)?;
-    // Team strength variables: no strength metric in the world view.
-    table.set("strength_team_1", no_data(lua, env, "strength_team_1", &[""], "no team strength metric in the world view")?)?;
-    table.set("strength_team_2", no_data(lua, env, "strength_team_2", &[""], "no team strength metric in the world view")?)?;
+    // Team strength variables, called as functions: the sum now (`a2::team_strength`; the
+    // converted missions read the engine variables, recomputed every 20 s).
+    for (name, team) in [("strength_team_1", 0), ("strength_team_2", 1)] {
+        table.set(name, def(lua, env, name, &[""], move |_, e, _, _| {
+            Ok(Value::Number(crate::api::a2::team_strength::sums(&e.ctx.borrow(), true)[team].unwrap_or(0.0)))
+        })?)?;
+    }
     table.set("hot_float_value", no_data(lua, env, "hot_float_value", &[""], "no team strength metric in the world view")?)?;
 
     table.set("IsThereARomulanSpyOnShip", def(lua, env, "IsThereARomulanSpyOnShip", &["h"], |_, e, _, a| {

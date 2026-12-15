@@ -59,6 +59,7 @@ mod a2;
 pub(crate) use a2::awaiting_player as awaits_presentation;
 pub(crate) use a2::awaiting_enter;
 mod alert;
+mod area_search;
 mod strategic_base;
 pub(crate) use a2::team_strength;
 mod entity;

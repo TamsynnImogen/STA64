@@ -67,6 +67,9 @@ pub struct ContentDb {
     race_log_labels: Arc<[(String, crate::RaceLogLabels)]>,
     /// `insufficientOfficersEvent` by race key and ODF stem (presentation only: never in the digest).
     race_officer_events: Arc<[(String, String)]>,
+    /// The install's game event names in file order (`events.dat`, else `events.odf`): an event's
+    /// id is its place here. Presentation and mod-script lookups only: never in the digest.
+    game_events: Arc<[String]>,
     gift_denied: Arc<[(String, u8)]>,
     /// Explosion definitions the units name and the `ART_CFG.h` chunk settings (#1153).
     /// Presentation only: never in the digest.
@@ -152,6 +155,18 @@ impl ContentDb {
     /// This database with these race `insufficientOfficersEvent` names, as the race ODFs would give them.
     pub fn with_race_officer_events(mut self, events: Vec<(String, String)>) -> Self {
         self.race_officer_events = Arc::from(events);
+        self
+    }
+
+    /// The id of the game event named exactly `name` (case counts): its place in the events file,
+    /// from 0; `None` for no such event.
+    pub fn game_event_id(&self, name: &str) -> Option<usize> {
+        self.game_events.iter().position(|event| event == name)
+    }
+
+    /// This database with these game event names, in file order, as the events file would give them.
+    pub fn with_game_events(mut self, names: Vec<String>) -> Self {
+        self.game_events = Arc::from(names);
         self
     }
 
@@ -291,6 +306,7 @@ impl ContentDb {
         db.race_officer_text = Arc::from(races.officer_texts());
         db.race_log_labels = Arc::from(races.log_label_table());
         db.race_officer_events = Arc::from(races.officer_event_table());
+        db.game_events = sta_assets::audio::Events::load(vfs).iter().map(|event| event.name.clone()).collect();
         if profile.has_fo_hook() {
             db.xp_denied = Arc::from(races.xp_denied_races());
             db.gift_denied = Arc::from(races.gift_denied());
@@ -1287,6 +1303,7 @@ impl ContentBuilder {
             race_officer_text: Arc::default(),
             race_log_labels: Arc::default(),
             race_officer_events: Arc::default(),
+            game_events: Arc::default(),
             gift_denied: Arc::default(),
             digest: ContentDigest::default(),
         };
@@ -2894,6 +2911,20 @@ mod tests {
         u.build.list.push(DefRef::new("ghost"));
         let dangling = ContentDb::builder().unit(u).build();
         assert!(matches!(dangling, Err(ContentError::Dangling { .. })));
+    }
+
+    #[test]
+    fn game_event_names_are_read_in_file_order_and_not_digested() {
+        let dir = std::env::temp_dir().join(format!("sta_content_events_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("events.dat"), "Quiet{\n}\nAlpha{\nSound \"a.wav\"\n}\nBeta{\n}\n").unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&dir, None).unwrap();
+        let (db, _) = ContentDb::load_as(&vfs, Profile::Fo4, &OdfIndex::default()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((db.game_event_id("Quiet"), db.game_event_id("Beta")), (Some(0), Some(2)));
+        assert_eq!(db.game_event_id("beta"), None, "names are matched exactly");
+        let bare = crate::fake::db();
+        assert_eq!(bare.clone().with_game_events(vec!["Alpha".into()]).digest(), bare.digest());
     }
 
     #[test]

@@ -56,6 +56,7 @@ mod orders;
 mod pool;
 mod presentation;
 mod replace_object;
+mod searches;
 mod seams;
 mod subsystems;
 mod proximity;
@@ -585,6 +586,8 @@ pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     // GetAttackLocation: shared geometry with Armada I's missing-object and placement rules.
     table.set("GetAttackLocation", alias(lua, &env, &a2, "GetAttackLocation")?)?;
     replace_object::install(lua, &env, &table)?;
+    // B7a: the searches and counts no stock mission imports.
+    searches::install(lua, &env, &table)?;
     warp::install(lua, &env, &a2, &table)?;
     wormholes::install(lua, &env, &table)?;
     // SIM-68: the shield-percent calls on the Armada I pool (before `hold` wraps the table).
