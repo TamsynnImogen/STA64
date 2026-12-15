@@ -68,16 +68,31 @@ pub(crate) struct Ran {
     stderr: String,
 }
 
+/// Apply the bench's explicit developer opt-in to STA64 launches only. On Unix
+/// the program can be the priority wrapper that immediately execs STA64.
+/// Never change the parent environment or pass this choice to the oracle.
+pub(super) fn sta64_command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+    use sta_sim::fingerprint::{ALLOW_ENV, other_build_allowed};
+
+    let mut child = Command::new(program);
+    if other_build_allowed() {
+        child.env(ALLOW_ENV, "1");
+    } else {
+        child.env_remove(ALLOW_ENV);
+    }
+    child
+}
+
 /// `sta64` as a child at the lowest priority: on Unix through `sh`, which
 /// renices itself and then becomes the binary (same pid, so a timeout kill
 /// still reaches it).
 pub(crate) fn low_priority(bin: &Path, args: &[String]) -> Command {
     if cfg!(unix) {
-        let mut c = Command::new("sh");
+        let mut c = sta64_command("sh");
         c.args(["-c", "renice -n 19 -p $$ >/dev/null 2>&1; exec \"$0\" \"$@\""]).arg(bin).args(args);
         c
     } else {
-        let mut c = Command::new(bin);
+        let mut c = sta64_command(bin);
         c.args(args);
         c
     }
@@ -236,5 +251,32 @@ pub(crate) fn adopt_frames(staged: &Path, report: &Path, cases: &[CaseResult]) {
             }
         }
         let _ = fs::copy(from.join("scene.ini"), report.join(&c.name).join("scene.ini"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sta_sim::fingerprint::{allow_other_build_from, with_other_build_allowed};
+
+    #[test]
+    fn only_an_opted_in_sta64_child_can_load_other_builds() {
+        // Use this test binary as a stand-in engine. Exercise the actual launcher,
+        // including its Unix priority wrapper, without a game or graphics device.
+        const PROBE: &str = "STA64_BENCH_TEST_CHILD_POLICY";
+        if let Ok(expected) = std::env::var(PROBE) {
+            assert_eq!(allow_other_build_from(false), expected == "allow");
+            println!("child checked {expected}");
+            return;
+        }
+        let binary = std::env::current_exe().unwrap();
+        let args = ["only_an_opted_in_sta64_child_can_load_other_builds", "--nocapture"].map(str::to_owned);
+        for (allow, expected) in [(false, "deny"), (true, "allow"), (false, "deny")] {
+            let mut child = with_other_build_allowed(allow, || low_priority(&binary, &args));
+            let output = child.env(PROBE, expected).output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success(), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+            assert!(stdout.contains(&format!("child checked {expected}")), "{stdout}");
+        }
     }
 }

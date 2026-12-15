@@ -100,7 +100,7 @@ fn sta64_frames(o: &Opts, desc: &PairDesc, sched: &[pair::Timed], times: &[f64],
     }
     let bin = sta64_path(o);
     let list = ticks.iter().map(u64::to_string).collect::<Vec<_>>().join(",");
-    let mut cmd = Command::new(&bin);
+    let mut cmd = super::tier2::sta64_command(&bin);
     cmd.args(["--headless", "--clock", "bench", "--control", "stdio", "--ticks"])
         .arg(end.max(ticks.iter().copied().max().unwrap_or(0)).to_string())
         .arg("--scene")

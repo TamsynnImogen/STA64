@@ -835,7 +835,11 @@ tests makes, refused by its sim fingerprint) it says ERROR and exits 3, which
 is not a desync. In the last case `capture.json` and `capture.md` are still
 plain text for a person to read, though `Capture::load` refuses the folder; to
 replay it anyway on a nearby build, add `--allow-other-build` (any `sta-bench`
-command, and `sta64`; `STA64_ALLOW_OTHER_BUILD=1` for tooling). The load then
+command, and `sta64`; `STA64_ALLOW_OTHER_BUILD=1` for tooling). The bench
+passes this opt-in to the STA64 processes it starts for tier 2, sessions,
+performance runs and its own paired frames. It never sets the switch on
+the original-game runner. Existing sessions keep their launch policy.
+The load then
 warns with both fingerprints, and a FAIL may be the rules that changed between
 the builds rather than the bug. The file must still be in this build's format.
 
