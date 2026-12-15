@@ -837,11 +837,12 @@ impl Bench {
                 "ok".into()
             }
             C::Special { name, weapon, target } => {
-                // The weapon's name picks the slot among the unit's specials.
-                if target.is_some() {
-                    return Err("unsupported: special with a target (cloak is the only special)".into());
-                }
+                // The weapon's name picks the slot among the unit's specials; a named target is the unit it is fired at.
                 let id = self.living(name)?;
+                let at = match target {
+                    Some(t) => sta_sim::command::Target::Entity(self.living(t)?),
+                    None => sta_sim::command::Target::None,
+                };
                 let content = &self.cfg.content;
                 let def = self.sim.unit(id).and_then(|u| content.unit(u.def));
                 let slot = def
@@ -855,7 +856,7 @@ impl Bench {
                     Order::Special {
                         units: vec![id],
                         slot: slot as u8,
-                        target: sta_sim::command::Target::None,
+                        target: at,
                     },
                     format!("special {name} {weapon}"),
                 );
@@ -1221,5 +1222,18 @@ mod tests {
         from_sim.advance();
 
         assert_eq!(from_sim.sim.digest(), built.sim.digest());
+    }
+
+    /// A special may be fired at a named unit: the target is resolved, not refused.
+    #[test]
+    fn a_special_takes_a_named_target() {
+        let cfg = Arc::new(RunConfig::fake());
+        let scene = SceneFile::parse(SCENE).unwrap();
+        let mut bench = Bench::build(cfg, &scene).unwrap();
+        let special = |weapon: &str, target: Option<&str>| BenchCommand::Special { name: "a".into(), weapon: weapon.into(), target: target.map(Into::into) };
+        let answer = bench.exec(&special("nothing", Some("b")));
+        assert!(answer.contains("has no special"), "{answer}");
+        let answer = bench.exec(&special("nothing", Some("ghost")));
+        assert!(answer.contains("ghost"), "{answer}");
     }
 }
