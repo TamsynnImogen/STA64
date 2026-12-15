@@ -10,7 +10,12 @@
 //! Also from the loader's source: monitor ids need not be unique (each constructor makes its own
 //! monitor; `Monitor.find` answers the first running one). A non-nil condition table is passed
 //! first to the condition, `fn(table, monitor, argument)`, and a truthy hook table first to its
-//! hook, `fn(table, monitor, hook)`. A second hook with an id the monitor already has is dropped
+//! hook, `fn(table, monitor, hook)`. The loader keeps a monitor's hooks in a map by hook id and
+//! runs the hooks of the selected kind in id order, not in the order they were added (read from
+//! the loader source, static; the ids are strings and compared byte by byte, which is the
+//! natural string order and not measured further). The hooks are kept sorted by id here. The set
+//! of hooks a poll calls is fixed when the poll starts, so a hook added by a hook of the same
+//! poll first runs at the next one (STA64's own policy; not read from the loader). A second hook with an id the monitor already has is dropped
 //! silently and the first stays. `unhook(id | hook)` answers whether it removed one; `hooks` is a
 //! table of the hook objects by id; every `stop()` call runs the `OnStop` hooks, a monitor that
 //! has already stopped included.
@@ -210,7 +215,10 @@ impl UserData for Monitor {
                 .next_hook
                 .checked_add(1)
                 .ok_or_else(|| bad("hook ids exhausted"))?;
-            c.conditions.monitors[m.0].hooks.push(Hook {
+            // Kept in id order (byte order of the id), which is the order polls and `stop()` run them in.
+            let hooks = &mut c.conditions.monitors[m.0].hooks;
+            let at = hooks.partition_point(|h| h.id < id);
+            hooks.insert(at, Hook {
                 serial,
                 kind,
                 id,
