@@ -1,4 +1,4 @@
-# Roots mission Lua: the remaining calls made build-ready (#PRNUM, part of #2028)
+# Roots mission Lua: the remaining calls made build-ready (#2121, part of #2028)
 
 The Roots mission Lua calls that are not yet followed or ignored on purpose, outside batch R3 (#2097 and its part 2) and
 batch R6 (script save data, waits for ADR 0010). Each line gives the rule STA64 should follow and its evidence grade.
