@@ -82,7 +82,24 @@ fn resources(lua: &Lua, p: &Player) -> mlua::Result<mlua::Table> {
 impl UserData for Player {
     fn add_fields<F: UserDataFields<Self>>(f: &mut F) {
         f.add_field_method_get("number", |_, p| Ok(p.ctx.borrow().player_numbering.encode(p.id)));
-        f.add_field_method_get("name", |_, p| Ok(format!("Player {}", p.ctx.borrow().player_numbering.encode(p.id).unwrap_or(p.id.0))));
+        // MMM's `name` is the team's name, a team value every handle sees; `name = s` sets it and the
+        // name the debriefing shows (`mmm_loader.dll`, static). STA64's debriefing does not list
+        // team names; a seat no script named reads `Player <n>`.
+        f.add_field_method_get("name", |_, p| {
+            let c = p.ctx.borrow();
+            Ok(c.player_names.get(&p.id).cloned()
+                .unwrap_or_else(|| format!("Player {}", c.player_numbering.encode(p.id).unwrap_or(p.id.0))))
+        });
+        f.add_field_method_set("name", |_, p, name: Value| {
+            let mut c = p.ctx.borrow_mut();
+            match name {
+                Value::String(s) => {
+                    c.player_names.insert(p.id, s.to_str()?.to_owned());
+                }
+                _ => return Err(mlua::Error::runtime("Player.name requires a string")),
+            }
+            Ok(())
+        });
         f.add_field_method_get("race", |_, p| {
             // The race of the player's first unit that has one.
             let c = p.ctx.borrow();
@@ -95,15 +112,10 @@ impl UserData for Player {
         });
         // Cosmetic or rule-level player settings with no sim state: accepted and
         // recorded (a seat's race and display data come from the game setup).
-        for (name, need) in [
-            ("color", "a player-colour setting in the game setup"),
-            ("name", "a player-name setting in the game setup"),
-        ] {
-            f.add_field_method_set(name, move |_, p, _: Value| {
-                p.ctx.borrow_mut().unsupported(&format!("Player.{name} = x (needs {need})"));
-                Ok(())
-            });
-        }
+        f.add_field_method_set("color", |_, p, _: Value| {
+            p.ctx.borrow_mut().unsupported("Player.color = x (needs a player-colour setting in the game setup)");
+            Ok(())
+        });
         // MMM's `useWormholes = b` writes the same team switch as Armada II's
         // `EnableWormholeTravel(team, b)` (`mmm_loader.dll` and the Armada II engine, static); it
         // reads back what was written on this handle.
@@ -183,6 +195,21 @@ impl UserData for Player {
             };
             if let Some(o) = player_of(&c, &other) {
                 super::set_relation::queue(&mut c, "Player.setRelation", p.id, o, rel)?;
+            }
+            Ok(())
+        });
+        // Roots' loader also binds `racePostLoad(race)`: the race write of `race = r` (the team's race,
+        // the debriefing's and, for a human seat, the mission race and the game setup's) without
+        // rebuilding the interface; nil does nothing (`mmm_loader.dll`, read from the executable,
+        // static). STA64 does not rebuild the interface on `race = r` either.
+        m.add_method("racePostLoad", |_, p, race: Value| {
+            if race.is_nil() {
+                return Ok(());
+            }
+            let mut c = p.ctx.borrow_mut();
+            match super::race::race_name(&race) {
+                Some(name) => super::edit_feedback::queue(&mut c, "Player.racePostLoad", Edit::PlayerRace(p.id, name))?,
+                None => return Err(mlua::Error::runtime("Player:racePostLoad requires a Race")),
             }
             Ok(())
         });
@@ -371,13 +398,56 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
                     Value::UserData(lua.create_userdata(Player { id, ctx: c.clone() })?)
                 }
                 "seed" => Value::Integer(b.seed as i64),
-                "isHost" | "allowSave" => Value::Boolean(true),
+                "isHost" => Value::Boolean(true),
+                // The loader's getter answers false whatever the setting (`mmm_loader.dll`, static).
+                "allowSave" => Value::Boolean(false),
+                "allowWarp" => Value::Boolean(b.game_switches[0]),
+                "ferengiCanSteal" => Value::Boolean(b.game_switches[1]),
+                "ferengiCanTrade" => Value::Boolean(b.game_switches[2]),
                 "gameSpeed" => Value::Number(1.0),
                 _ => {
                     drop(b);
                     super::stub_member(lua, "Game", Value::String(lua.create_string(&k)?))?
                 }
             })
+        })?,
+    )?;
+    // The loader's settable `Game` properties: `allowSave` is Armada II's `EnableSave` /
+    // `DisableSave`, `allowWarp` writes the global `AllowWarp` sets, and the two Ferengi switches
+    // are Armada II's `FerengiCanSteal` / `FerengiCanTrade` (`mmm_loader.dll`, static). Any other
+    // name is stored on the table, as the loader stores an unknown field on its instance.
+    let c = ctx.clone();
+    gmt.set(
+        "__newindex",
+        lua.create_function(move |_, (t, k, v): (mlua::Table, Value, Value)| {
+            use sta_sim::command::MissionSwitch;
+            let name = match &k {
+                Value::String(s) => s.to_str()?.to_owned(),
+                _ => return t.raw_set(k, v),
+            };
+            let switch = match name.as_str() {
+                "allowSave" => None,
+                "allowWarp" => Some((0, "Game.allowWarp", MissionSwitch::AllowWarp)),
+                "ferengiCanSteal" => Some((1, "Game.ferengiCanSteal", MissionSwitch::FerengiSteal)),
+                "ferengiCanTrade" => Some((2, "Game.ferengiCanTrade", MissionSwitch::FerengiTrade)),
+                "time" | "localSlot" | "localPlayer" | "seed" | "isHost" | "gameSpeed" => {
+                    c.borrow_mut().unsupported(&format!("Game.{name} = x (read-only here)"));
+                    return Ok(());
+                }
+                _ => return t.raw_set(k, v),
+            };
+            let Value::Boolean(on) = v else {
+                return Err(mlua::Error::runtime(format!("Game.{name} requires a boolean")));
+            };
+            let mut c = c.borrow_mut();
+            match switch {
+                None => c.save_enabled = on,
+                Some((i, label, which)) => {
+                    super::edit_feedback::queue(&mut c, label, Edit::MissionSwitch(which, on))?;
+                    c.game_switches[i] = on;
+                }
+            }
+            Ok(())
         })?,
     )?;
     game.set_metatable(Some(gmt))?;

@@ -10,6 +10,9 @@ sources:
   - crates/sta_mission/src/api/player.rs
   - crates/sta_mission/src/api/timer.rs
   - crates/sta_mission/src/api/handle_fields.rs
+  - crates/sta_mission/src/api/craft.rs
+  - crates/sta_mission/src/api/entity_hook.rs
+  - crates/sta_mission/src/api/condition_monitor.rs
   - crates/sta_mission/src/api/a2/objects.rs
   - crates/sta_mission/src/api/a2/conditions.rs
   - crates/sta_mission/src/api/a2/queries.rs
@@ -72,18 +75,22 @@ end)
 |---|---|
 | Vectors | `Vector(x, y, z)` with `+ - *`, `length`, `distance` |
 | Enums | `Entity.Type.*`, `Order.*` (also under `GameObject.Order`), `Relation.*`, `SlotType.*` |
-| Entities | handle fields `id`, `valid`, `pending`, `destroyed`, `position`, `forward`, `velocity`, `hull`, `maxHull`, `shields`, `maxShields`, `crew`, `maxCrew`, `player`, `owner`, `race`, `odf`, `class`, `label`, `cloaked`, `canCloak`, `invincible`; methods `isType`, `giveOrder`, `cloak`, `decloak`, `immediateCloak`, `explode`, `remove`, `canPlayerSee` |
-| Finding | `EntityFinder():find(filter)` and `:findOne(filter)`. A filter is a label or ODF name, or a table with `label`, `odf`, `class`, `type`, `player`, `center`, `radius`. Results ascend by id. `EntityFinder(fn)` keeps the entities `fn(e)` accepts; `EntityFinder(object)` asks `object:evaluate(e)`. A filter that raises counts as passed: the error is logged and the other filters still decide |
+| Entities | handle fields `id`, `valid`, `pending`, `destroyed`, `position`, `forward`, `velocity`, `hull`, `maxHull`, `shields`, `maxShields`, `crew`, `maxCrew`, `player`, `owner`, `race`, `odf`, `class`, `label`, `cloaked`, `canCloak`, `invincible`, `hooks`; methods `isType`, `giveOrder`, `cloak`, `decloak`, `immediateCloak`, `explode`, `remove`, `canPlayerSee`, `replace`, `hook`, `unhook`. `entity:replace(odf)` removes the object silently and builds `odf` in its place for its owner; this handle then names the new object, other handles still name the old one |
+| Craft | `Craft.MovementAutonomy.Low/Medium/High`, `Craft.WeaponAutonomy.None/Medium/High`, `Craft.AlertState.*`, `Craft.System.*` are numbers. `craft.movementAutonomy` and `craft.specialWeaponAutonomy` read and set the level; setting one works on any craft, whoever owns it, and does not stop it. `craft.systems` is a table `{shields, engines, weapons, lifeSupport, sensors}`, each with `active`, `permanentDisable`, `hitpoints`, `health` and `maxHitpoints`: `active = false` or `permanentDisable = true` switches the system off as the Armada II `Disable*` calls do, the other value switches it on, and a hit point write damages or repairs the system to that value. `maxHitpoints` cannot be set yet (counted). An entity that is no craft has no `systems` |
+| Entity hooks | `entity:hook(id, EntityHook.Type.OnDestroy, receiver, fn, argument)`: the hook belongs to the unit, every handle sees it. When the unit is gone, `fn(receiver, nil, hook)` (or `fn(nil, hook)` without a receiver) runs once and the unit's hooks are dropped; when the engine replaces the unit (an upgrade, a separation), `OnReplace` hooks run with the successor and the hooks follow it. `hook` returns false when the unit already has that id; `unhook(id \| hook)` returns whether it removed one; `entity.hooks` lists them by id |
+| Finding | `EntityFinder():find(filter)` and `:findOne(filter)`. A filter is a label or ODF name, or a table with `label`, `odf`, `class`, `type`, `player`, `center`, `radius`. Results ascend by id. `EntityFinder(fn)` keeps the entities `fn(e)` accepts; `EntityFinder(object)` (an instance of a `class`) asks `object:evaluate(e)`; a plain table is a list of such filters, all of which must accept. Anything else, or an object without `evaluate`, filters nothing. A filter that raises counts as passed: the error is logged and the other filters still decide |
 | Spawning | `Entity.add(odf, player, Vector)` returns a queued handle, or `nil` when the ODF is not found |
-| Players | `Player(n)`, `Player.get(n)`, `Game.localPlayer`: `number`, `name`, `race`, `color`, `isAI`, `slotType`, `maxOfficers`, `maxCrew`, `resources`, `getRelation`, `setRelation`, `loadAIP` |
+| Players | `Player(n)`, `Player.get(n)`, `Game.localPlayer`: `number`, `name`, `race`, `color`, `isAI`, `slotType`, `maxOfficers`, `maxCrew`, `resources`, `getRelation`, `setRelation`, `loadAIP`, `racePostLoad(race)`. `name = s` names the seat for every handle. `racePostLoad(race)` sets the seat's race as `race = r` does; nil does nothing |
 | Objectives | `Objectives.objectives:add(title \| {title, description})` returns an objective with `state`, `title`, `description`, `id`, `:complete()`, `:fail()`; `Objectives.visible`, `Objectives.count`. `Objectives.show` is not a field of the original either: a write is stored and changes nothing |
-| Monitors | `Monitor()` with `:hook(kind, ...)`; condition monitors |
+| Monitors | `Monitor()` with `:hook(kind, ...)`; condition monitors `Monitor(id, state, nil, fn, argument)` with `:hook(id, MonitorHook.Type.*, nil, fn, argument)`. Each poll runs the hooks of one kind: `OnTrue` when the condition turns true, `OnFalse` when it turns false, `WhileTrue` or `WhileFalse` when it stays so. `:stop()` runs the `OnStop` hooks first; `Monitor.stopAll()` runs none. A condition that raises counts as false |
 | Timers | named, tick-based `Timer`. Every `Timer(id, ...)` is a new, independent timer, even while another with the same id runs; `Timer.find(id)` returns the first running one. `:hook(id, receiver, callback, argument)` calls `callback(receiver, timer, hook)` when the receiver is not nil or false, else `callback(timer, hook)`; `hook.argument` is the argument as given (nil stays nil). A hook id the timer already has: `hook` returns false and the first hook stays. `unhook` returns whether it removed one |
 | Colours | `Color()` (black), `Color(r, g, b)` and `Color(0xRRGGBB)` (each byte / 255): a value with settable `r`, `g`, `b`, never clamped; `+` and `-` per channel, `*` and `/` by a number, `Color.lerp(a, b, t)`, `tostring` gives `r,g,b`. No call uses a colour yet |
 | Wormhole and nebula fields | `wormhole.link = other` links two wormholes (anything else does nothing); `wormhole.expireOnClose = b` makes the gate expire when it closes, whatever `b`; `player.useWormholes = b` is the team's wormhole travel switch. `nebula.deltaRoll`, `deltaYaw`, `deltaPitch` (the spin weights) are stored; a value other than 0 is counted as unsupported |
 | Other fields | a field the handle's class does not have is stored on that handle (entity, player, `Objectives`, timer) and reads back; another handle of the same unit does not see it. Nothing raises |
 | Text input | `TextInput:hook(id, receiver, callback, argument, pattern)` for mission seats |
-| Game | `Game.time`, `localSlot`, `localPlayer`, `seed`, `isHost`, `gameSpeed`, `allowSave`; `Mission.finish`; `print` |
+| Game | `Game.time`, `localSlot`, `localPlayer`, `seed`, `isHost`, `gameSpeed`, `allowSave`, `allowWarp`, `ferengiCanSteal`, `ferengiCanTrade`; `Mission.finish`; `print`. `allowSave = b` allows or forbids saving; reading it always gives false, as in the original. `allowWarp`, `ferengiCanSteal` and `ferengiCanTrade` are the switches the Armada II calls of those names set |
+| Matrices and paths | `Matrix()` (identity), `Matrix.rotationX/Y/Z(angle)`, `rotation(x, y, z)`, `translation(...)`, `scaling(...)`; `m * n`, `m * Vector`, `get(row, column)`, `set(row, column, value)`, `transpose()`. `Path(name)` names a map path; `path:append(Vector)`, `prepend(Vector)` and `set(i, Vector)` change its points, and a name the map lacks becomes a path with its first point, which `Cineractive:lookFrom(path, speed)` can fly |
+| Text | `UI.Justify.*` are the loader's numbers for `UI:addMessage`, which shows nothing yet |
 | Registration | `MMM.register(fn)` or `MMM.register(object)`, `State`, `include(name)`. An object may define `setup`, `update`, `cineractiveBegin` (called inside every `Cineractive.active = true`), `cineractiveUpdate` (called instead of `update` while a cineractive runs) and `cineractiveFinish(forced)` (called inside every `Cineractive.active = false`, a repeated one included, while `Cineractive.active` still reads as before; `forced` is true when the player skipped) |
 | Cineractives | `Cineractive.active`, `skippable`; `lookAt(entity \| Vector)`, `lookFrom(entity \| Vector)`, `lookFrom(Path(name), speed)`, `setCameraOffset(Vector)`, `fadeIn(seconds)`, `fadeOut(seconds)`. The camera calls do nothing unless a cineractive runs; inside `cineractiveFinish` only the fades work. `lookFrom(Path(name), speed)` flies the path at `speed` segments per second with no target and resets the offset; a later `lookAt` sets a target again. Another argument shape is ignored and listed as unsupported |
 
@@ -94,7 +101,8 @@ player's input would. This keeps scripts deterministic in lockstep.
 `giveOrder` with `Order.MoveLow`, `MoveMedium` or `MoveHigh` sets the unit's
 movement autonomy, and with `Order.SpecialWeaponNone`, `SpecialWeaponMedium` or
 `SpecialWeaponHigh` its special-weapon autonomy; the unit then stops. Neither
-is a move or a special attack.
+is a move or a special attack. `Order.RedAlert`, `YellowAlert` and `GreenAlert`
+set the unit's alert as the player's buttons do.
 
 ### Other areas the host implements
 

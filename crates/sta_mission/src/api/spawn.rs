@@ -503,6 +503,18 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
             OrderIntent::Autonomy { kind, level } => {
                 c.order(id, |units| Order::Autonomy { units, kind, level }) && c.order(id, |units| Order::Stop { units })
             }
+            // The engine's setter, called directly: no owner check and no Stop.
+            OrderIntent::SetAutonomy { kind, level } => {
+                let order = Order::Autonomy { units: vec![id], kind, level };
+                match c.try_push(PlayerId::SCRIPT, CommandKind::Order(order)) {
+                    Ok(_) => true,
+                    Err(reason) => {
+                        c.unsupported(reason);
+                        false
+                    }
+                }
+            }
+            OrderIntent::Alert(level) => c.order(id, |units| Order::Alert { units, level }),
         },
     }
 }

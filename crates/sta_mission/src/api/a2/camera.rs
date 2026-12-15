@@ -8,6 +8,13 @@
 //! track (`relative=true`), as MMM's `setCameraOffset` calls
 //! `CineractiveCameraOffset(x, y, z, true)` (read from `mmm_loader.dll`, static).
 //! `active = true` makes the cineractive skippable again (same source).
+//!
+//! MMM's `Path(name)` finds the named path, or makes an empty one by that name that every later
+//! lookup finds (a cineractive shot, `Path(name)` again); `path:append(Vector)` and
+//! `path:prepend(Vector)` add a point at the end or the start, `path:set(i, Vector)` replaces
+//! point `i` (from 1) and returns whether it was in range (`mmm_loader.dll`, static). Here a name
+//! the map lacks is made by its first point, so STA64's own `Path.exists` stays false for a path
+//! that has none.
 
 use mlua::{FromLua, Lua, MetaMethod, UserData, UserDataFields, UserDataMethods, Value, Variadic};
 use sta_core::{Fixed, Vec3};
@@ -58,10 +65,45 @@ impl UserData for PathRef {
     }
 
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
+        m.add_method("append", |_, p, point: Value| p.edit(&point, |points, q| { points.push(q); true }));
+        m.add_method("prepend", |_, p, point: Value| p.edit(&point, |points, q| { points.insert(0, q); true }));
+        m.add_method("set", |_, p, (index, point): (Value, Value)| {
+            let index = match index {
+                Value::Integer(i) => i,
+                Value::Number(n) if n.fract() == 0.0 && n.abs() < 1e15 => n as i64,
+                _ => return Err(mlua::Error::runtime("Path:set requires a point number")),
+            };
+            p.edit(&point, |points, q| match usize::try_from(index).ok().filter(|i| (1..=points.len()).contains(i)) {
+                Some(i) => { points[i - 1] = q; true }
+                None => false,
+            })
+        });
         m.add_meta_method(MetaMethod::Index, |lua, p, name: String| {
             p.ctx.borrow_mut().unsupported(&format!("Path.{name}"));
             crate::api::stub(lua)
         });
+    }
+}
+
+impl PathRef {
+    /// Change this path's points with a point from a `Vector`; the path exists (`Path(name)` made it).
+    fn edit(&self, point: &Value, f: impl FnOnce(&mut Vec<[f32; 3]>, [f32; 3]) -> bool) -> mlua::Result<bool> {
+        let Value::Table(t) = point else { return Err(mlua::Error::runtime("Path point must be a Vector")) };
+        let (x, y, z): (f64, Option<f64>, f64) = (t.get("x")?, t.get("y")?, t.get("z")?);
+        let q = [x as f32, y.unwrap_or(0.0) as f32, z as f32];
+        let mut c = self.ctx.borrow_mut();
+        let i = match c.paths.iter().position(|(name, _)| name.eq_ignore_ascii_case(&self.name)) {
+            Some(i) => i,
+            None => {
+                let mut points = Vec::new();
+                if !f(&mut points, q) {
+                    return Ok(false);
+                }
+                c.paths.push((self.name.clone(), points));
+                return Ok(true);
+            }
+        };
+        Ok(f(&mut c.paths[i].1, q))
     }
 }
 

@@ -735,7 +735,8 @@ fn finder_predicates_are_isolated_and_errors_remain_visible() {
     assert_eq!(g.global::<u32>("B"), FOE.0);
     // A raising filter counts as passed (MMM's rule): the search completes.
     assert!(g.global::<bool>("OK"));
-    assert!(!g.global::<bool>("INVALID"));
+    // A number is no filter: every entity passes (MMM's constructor, #2028 C5).
+    assert!(g.global::<bool>("INVALID"));
     assert_eq!(g.global::<u32>("AGAIN"), HERO.0);
 }
 
@@ -903,11 +904,10 @@ fn recorded_assignments_keep_the_callback_running_and_name_each_gap() {
     g.run(2);
     assert!(g.global::<bool>("DONE"));
     let names: Vec<String> = g.rt.unsupported().into_iter().map(|(n, _)| n).collect();
-    for want in ["Player.color", "Player.name", "Entity.movementAutonomy", "Entity.specialWeaponAutonomy"] {
-        assert!(names.iter().any(|n| n.starts_with(want)), "{want} in {names:?}");
-    }
-    // SIM-54: race and name are applied, not counted, and read back.
-    assert!(!names.iter().any(|n| n.contains("race") || n.contains("Entity.name")), "{names:?}");
+    assert!(names.iter().any(|n| n.starts_with("Player.color")), "{names:?}");
+    // SIM-54: race and name are applied, not counted, and read back; so are the seat's name and
+    // the autonomy levels (#2028 C5).
+    assert!(!names.iter().any(|n| n.contains("race") || n.contains("name") || n.contains("Autonomy")), "{names:?}");
 }
 
 #[test]
@@ -1337,15 +1337,14 @@ fn finder_object_with_evaluate_selects_through_its_method() {
         function ByLabel:__init(label) self.label = label end
         function ByLabel:evaluate(e) return e.label == self.label end
         FOUND = EntityFinder(ByLabel('foe')):findOne().id
-        local plain = { want = 'hero' }
-        function plain:evaluate(e) return e.label == self.want end
-        PLAIN = EntityFinder(plain):findOne().id
+        -- A plain table is a list of filters (#2028 C5): here one object filter.
+        LISTED = EntityFinder({ ByLabel('hero') }):findOne().id
         NO_METHOD = pcall(function() EntityFinder({}):find() end)
     "#);
     assert!(g.rt.errors().is_empty(), "{:?}", g.rt.errors());
     assert_eq!(g.global::<u32>("FOUND"), FOE.0);
-    assert_eq!(g.global::<u32>("PLAIN"), HERO.0);
-    // An object without `evaluate`: its error counts as passed, so every entity matches.
+    assert_eq!(g.global::<u32>("LISTED"), HERO.0);
+    // An empty list: no filter, so every entity matches.
     assert!(g.global::<bool>("NO_METHOD"));
 }
 
@@ -1405,3 +1404,5 @@ fn a_dead_handle_reads_minus_one_for_hull_value_and_max_hull() {
     let live: (f64, f64) = g.rt.eval("local h = EntityFinder():findOne('hero'); return h.hullValue, h.maxHull").unwrap();
     assert_eq!(live, (800.0, 800.0));
 }
+
+mod loader_calls;

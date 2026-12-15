@@ -86,7 +86,25 @@ fn add(ui: &Ui, args: MultiValue, subtitle: bool) -> mlua::Result<()> {
     Ok(())
 }
 
+/// MMM's `UI.Justify` numbers (`mmm_loader.dll`, static), for `UI:addMessage`.
+const JUSTIFY: [(&str, i64); 18] = [
+    ("TopLeft", 0), ("TopRight", 1), ("TopCenter", 2), ("BottomLeft", 4), ("BottomRight", 5), ("BottomCenter", 6),
+    ("CenterLeft", 8), ("CenterRight", 9), ("Center", 10), ("TopLeftByLine", 16), ("TopRightByLine", 17),
+    ("TopCenterByLine", 18), ("BottomLeftByLine", 20), ("BottomRightByLine", 21), ("BottomCenterByLine", 22),
+    ("CenterLeftByLine", 24), ("CenterRightByLine", 25), ("CenterByLine", 26),
+];
+
 impl UserData for Ui {
+    fn add_fields<F: mlua::UserDataFields<Self>>(f: &mut F) {
+        f.add_field_function_get("Justify", |lua, _| {
+            let t = lua.create_table()?;
+            for (name, value) in JUSTIFY {
+                t.raw_set(name, value)?;
+            }
+            Ok(t)
+        });
+    }
+
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
         m.add_method("addTitle", |_, ui, args: MultiValue| add(ui, args, false));
         m.add_method("addSubtitle", |_, ui, args: MultiValue| add(ui, args, true));

@@ -246,17 +246,19 @@ impl UserData for Entity {
                 Ok(())
             });
         }
-        // Other installed-mission assignments with no sim edit behind them yet
-        // (autonomy): accepted and recorded so the callback keeps running; the report names each.
-        for (name, need) in [
-            ("movementAutonomy", "a sim autonomy edit"),
-            ("specialWeaponAutonomy", "a sim autonomy edit"),
+        // MMM's craft autonomy properties and `systems` table (`craft`).
+        for (name, kind) in [
+            ("movementAutonomy", sta_sim::command::AutonomyKind::Movement),
+            ("specialWeaponAutonomy", sta_sim::command::AutonomyKind::SpecialWeapon),
         ] {
-            f.add_field_method_set(name, move |_, e, _: Value| {
-                e.ctx.borrow_mut().unsupported(&format!("Entity.{name} = x (needs {need})"));
+            f.add_field_method_get(name, move |_, e| Ok(super::craft::autonomy(e, kind)));
+            f.add_field_method_set(name, move |_, e, value: Value| {
+                super::craft::set_autonomy(e, kind, &value);
                 Ok(())
             });
         }
+        f.add_field_method_get("systems", super::craft::systems);
+        f.add_field_method_get("hooks", |lua, e| super::entity_hook::hooks(lua, &e.ctx, &e.key));
         // MMM's wormhole `link = w`: the engine's partner setter when `w` is a wormhole, nothing
         // otherwise; `expireOnClose = b` arms the gate's expiry whatever `b` is (the engine's
         // setter writes 1). Both read back what was written on this handle (`mmm_loader.dll` and
@@ -409,6 +411,37 @@ impl UserData for Entity {
             spawn::queue_action(&mut e.ctx.borrow_mut(), e.key.clone(), EntityAction::Explode);
             Ok(())
         });
+        // MMM's entity hooks (`entity_hook`).
+        m.add_method("hook", |_, e, args: MultiValue| super::entity_hook::hook(&e.ctx, &e.key, &args.into_vec()));
+        m.add_method("unhook", |_, e, which: Value| super::entity_hook::unhook(&e.ctx, &e.key, &which));
+        // `entity:replace(odf)`: Armada II's `ReplaceObject` as the Fleet Operations hook has it (the
+        // object goes silently and `odf` is built in its place, for its owner), and this handle then
+        // names the new object; other handles keep naming the old one (`mmm_loader.dll`, static). A
+        // dead handle does nothing; an ODF the content lacks keeps the object and is counted.
+        m.add_function("replace", |_, (this, odf): (AnyUserData, Value)| {
+            let Value::String(odf) = odf else {
+                return Err(mlua::Error::runtime("Entity:replace requires an ODF name"));
+            };
+            let odf = odf.to_str()?.to_owned();
+            let ctx = this.borrow::<Entity>()?.ctx.clone();
+            let Some(id) = this.borrow::<Entity>()?.key.id() else { return Ok(()) };
+            let replacement = {
+                let mut c = ctx.borrow_mut();
+                if c.alive(id).is_none() {
+                    return Ok(());
+                }
+                let key = c.content.as_ref().and_then(|db| db.key(odf_stem(&odf)).filter(|k| db.unit(*k).is_some()));
+                let Some(key) = key else {
+                    c.unsupported(&format!("Entity:replace: ODF '{odf}' not found"));
+                    return Ok(());
+                };
+                let replacement = spawn::queue_replacement(&mut c, key, id).map_err(mlua::Error::runtime)?;
+                spawn::note_removed(&mut c, id);
+                replacement
+            };
+            this.borrow_mut::<Entity>()?.key = replacement;
+            Ok(())
+        });
         m.add_method("giveOrder", |_, e, args: MultiValue| {
             give_order(&e.ctx, e.key.clone(), &args);
             Ok(())
@@ -455,7 +488,7 @@ fn validate_owner_filter(ctx: &Shared, value: &Value, owner: Option<sta_core::Pl
     Ok(())
 }
 
-fn find(lua: &Lua, ctx: &Shared, filter: &Value, predicate: Option<&mlua::Function>) -> mlua::Result<Vec<EntityRef>> {
+fn find(lua: &Lua, ctx: &Shared, filter: &Value, predicates: &[mlua::Function]) -> mlua::Result<Vec<EntityRef>> {
     let ci = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
     let (mut label, mut odf, mut class, mut ty, mut owner) = (None, None, None, None, None);
     let mut any_name: Option<String> = None;
@@ -526,14 +559,14 @@ fn find(lua: &Lua, ctx: &Shared, filter: &Value, predicate: Option<&mlua::Functi
         }
     }
     drop(c);
-    if predicate.is_none() && filter.as_function().is_none() { return Ok(out); }
+    if predicates.is_empty() && filter.as_function().is_none() { return Ok(out); }
     // Lua predicates may query entities or queue commands. Never retain a
     // context borrow while calling them, and snapshot candidate IDs first.
     let mut matched = Vec::new();
     for key in out {
         let entity = entity_ref_value(lua, ctx, key.clone())?;
         let mut keep = true;
-        for predicate in [predicate, filter.as_function()].into_iter().flatten() {
+        for predicate in predicates.iter().chain(filter.as_function()) {
             match predicate.call::<bool>(entity.clone()) {
                 Ok(true) => {}
                 Ok(false) => {
@@ -566,14 +599,14 @@ fn filter_arg(args: &MultiValue) -> Value {
     }
 }
 
-fn finder_methods(lua: &Lua, ctx: &Shared, predicate: Option<mlua::Function>) -> mlua::Result<mlua::Table> {
+fn finder_methods(lua: &Lua, ctx: &Shared, predicates: Vec<mlua::Function>) -> mlua::Result<mlua::Table> {
     let finder = lua.create_table()?;
     let c = ctx.clone();
-    let pred = predicate.clone();
+    let pred = predicates.clone();
     finder.set(
         "find",
         lua.create_function(move |lua, args: MultiValue| {
-            let found = find(lua, &c, &filter_arg(&args), pred.as_ref())?;
+            let found = find(lua, &c, &filter_arg(&args), &pred)?;
             let t = lua.create_table()?;
             for (i, key) in found.into_iter().enumerate() {
                 t.set(i + 1, entity_ref_value(lua, &c, key)?)?;
@@ -584,12 +617,54 @@ fn finder_methods(lua: &Lua, ctx: &Shared, predicate: Option<mlua::Function>) ->
     let c = ctx.clone();
     finder.set(
         "findOne",
-        lua.create_function(move |lua, args: MultiValue| match find(lua, &c, &filter_arg(&args), predicate.as_ref())?.into_iter().next() {
+        lua.create_function(move |lua, args: MultiValue| match find(lua, &c, &filter_arg(&args), &predicates)?.into_iter().next() {
             Some(key) => entity_ref_value(lua, &c, key),
             None => Ok(Value::Nil),
         })?,
     )?;
     Ok(finder)
+}
+
+/// Whether `t` is an instance of a script's luabind class (`class 'Name'`): a userdata in the
+/// loader, a table whose metatable is the class here.
+fn class_instance(t: &mlua::Table) -> bool {
+    t.metatable().is_some_and(|mt| matches!(mt.raw_get::<Value>("__name"), Ok(Value::String(_))))
+}
+
+/// An object filter: its `evaluate(self, entity)`, looked up at each call as a Lua method call
+/// does; `None` when it has no `evaluate`.
+fn object_filter(lua: &Lua, object: &mlua::Table) -> mlua::Result<Option<mlua::Function>> {
+    if !matches!(object.get::<Value>("evaluate")?, Value::Function(_)) {
+        return Ok(None);
+    }
+    lua.load("local o = ...; return function(e) return o:evaluate(e) end")
+        .set_name("=EntityFinder evaluate")
+        .call::<mlua::Function>(object.clone())
+        .map(Some)
+}
+
+/// The filters of `EntityFinder(x)`, as MMM's constructor reads them (`mmm_loader.dll`, static):
+/// a function is one filter; an object (a class instance) with `evaluate` is one object filter; a
+/// plain table is a list, whose function values are filters, whose objects with `evaluate` are
+/// object filters and whose other values are skipped; anything else, or an object without
+/// `evaluate`, gives no filter, which every entity passes.
+fn finder_filters(lua: &Lua, x: &Value) -> mlua::Result<Vec<mlua::Function>> {
+    Ok(match x {
+        Value::Function(f) => vec![f.clone()],
+        Value::Table(t) if class_instance(t) => object_filter(lua, t)?.into_iter().collect(),
+        Value::Table(t) => {
+            let mut out = Vec::new();
+            for pair in t.pairs::<Value, Value>() {
+                match pair?.1 {
+                    Value::Function(f) => out.push(f),
+                    Value::Table(o) if class_instance(&o) => out.extend(object_filter(lua, &o)?),
+                    _ => {}
+                }
+            }
+            out
+        }
+        _ => Vec::new(),
+    })
 }
 
 pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
@@ -652,7 +727,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     // `EntityFinder()` makes an object with the same methods; the methods
     // ignore `self`, so `EntityFinder.find(f)` works too.
     let class = lua.create_table()?;
-    let methods = finder_methods(lua, ctx, None)?;
+    let methods = finder_methods(lua, ctx, Vec::new())?;
     let class_mt = lua.create_table()?;
     let c = ctx.clone();
     class_mt.set(
@@ -661,22 +736,10 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
             if args.len() > 2 {
                 return Err(mlua::Error::runtime("EntityFinder expects at most one predicate"));
             }
-            let predicate = match args.get(1) {
-                None | Some(Value::Nil) => None,
-                Some(Value::Function(f)) => Some(f.clone()),
-                // A finder object: MMM calls its `evaluate(self, entity)` method for each
-                // candidate (`mmm_loader.dll`, static: the method name). The
-                // method is looked up at each call, as a Lua method call does.
-                Some(object @ (Value::Table(_) | Value::UserData(_))) => Some(
-                    lua.load("local o = ...; return function(e) return o:evaluate(e) end")
-                        .set_name("=EntityFinder evaluate")
-                        .call::<mlua::Function>(object.clone())?,
-                ),
-                _ => return Err(mlua::Error::runtime("EntityFinder predicate must be a function or an object with evaluate")),
-            };
+            let predicates = finder_filters(lua, args.get(1).unwrap_or(&Value::Nil))?;
             let o = lua.create_table()?;
             let omt = lua.create_table()?;
-            omt.set("__index", finder_methods(lua, &c, predicate)?)?;
+            omt.set("__index", finder_methods(lua, &c, predicates)?)?;
             o.set_metatable(Some(omt))?;
             Ok(o)
         })?,
