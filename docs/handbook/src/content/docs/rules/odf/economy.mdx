@@ -35,6 +35,10 @@ Each profile reads the freighter and economy keys its original game reads:
   family a hold of `0`, or no key at all (after `#include`), means the
   freighter cannot carry that resource: it is not offered the node and a
   Mine order on a node that gives nothing else is refused.
+- **Starbase unloading** (Armada II family). Set `dockingHardpoint` to
+  choose a separate freight berth. If you omit it, the starbase uses
+  `buildHardpoint` even without a production list. A missing named node
+  uses the model origin. Mining stations keep their own default.
 - **Mining rate** (Armada II family). A freighter mines at the resource node's
   `miningRate` (the node ODF its moon, planet or nebula names in `resource`;
   `10` when the node has none) times its race's `miningRateModifier` (`1`
