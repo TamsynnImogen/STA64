@@ -742,7 +742,7 @@ mod tests {
             ("ship", "classLabel = \"wingman\"\nunitName = \"Ship\"\nweapon0 = \"pulser\"\nweapon1 = \"pusher\"\n"),
             ("pulser", "classLabel = \"areacannon\"\nspecial = 1\nrange = 500\nwaveEffect = 1\nwaveName = \"pulse\"\n"),
             ("pusher", "classLabel = \"cannon\"\nspecial = 1\nrange = 500\nordName = \"pushord\"\n"),
-            ("pushord", "classLabel = \"repulsionwave\"\nexplosionRadius = 800\n"),
+            ("pushord", "classLabel = \"repulsionwave\"\nexplosionRadius = 800\nsegments = 4\n"),
             ("pulse", "classLabel = \"shockwavexplode\"\nrays = 8\n"),
             ("wrwave", "classLabel = \"shockwavecannon\"\nwaveArc = 60\n"),
         ];

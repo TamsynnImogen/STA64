@@ -73,8 +73,9 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
         };
     }
     let mobile = can_move(def, u);
-    // This is the resolved ODF's command-panel flag, not a raw sim rule.
-    let attack = def.raw.bool("canAttack").unwrap_or(true)
+    // `canAttack = 0` hides the button in Native only: no original game reads the key for its
+    // command palette (read from the executables and hooks, static; #1766).
+    let attack = (db.profile() != sta_content::Profile::Native || def.raw.bool("canAttack").unwrap_or(true))
         && !u.flags.contains(UnitFlags::WEAPONS_OFF)
         && def.hardpoints.iter().any(|h| {
             db.weapon(h.weapon.key)
@@ -538,6 +539,17 @@ mod tests {
         });
         assert!(cap("normal").attack && cap("enabled").attack);
         assert!(!cap("disabled").attack && !cap("pd_only").attack && !cap("special_only").attack);
+        // #1766: in a game profile `canAttack = 0` leaves the button.
+        let mut game = ContentDb::builder().profile(sta_content::Profile::Sta2Classic);
+        for w in db.weapons().cloned() { game = game.weapon(w); }
+        for u in db.units().cloned() { game = game.unit(u); }
+        let game = game.build().unwrap();
+        let view = UnitView {
+            id:EntityId(1),def:game.key("disabled").unwrap(),owner:PlayerId(0),pos:Vec3::ZERO,
+            heading:(Fixed::ZERO,Fixed::ONE),speed:Fixed::ZERO,hull:[Fixed::ONE;2],
+            shields:[[Fixed::ZERO;2];4],crew:None,energy: None, autonomy: None,flags:UnitFlags::SELECTABLE,progress:None,
+        };
+        assert!(one(&game, &Default::default(), &view).attack);
         assert!(cap("builder").build && !cap("builder").rally);
         assert!(cap("yard").build && cap("yard").rally);
     }

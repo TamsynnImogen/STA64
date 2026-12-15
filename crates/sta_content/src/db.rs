@@ -331,6 +331,14 @@ impl ContentDb {
         // quiet fallback while reporting malformed authored race metadata.
         if index.get("races").is_some() {
             warnings.extend(race_warnings);
+            // #1763: a `race` that matches a race only when letter case is ignored.
+            for unit in db.units() {
+                if let Some(name) = races.case_mismatch(&unit.race) {
+                    warnings.push(Warning::new(format!("{}.odf", unit.odf), format!(
+                        "race \"{}\" matches race \"{name}\" only when letter case is ignored; the original games find no race for it and stop when such a unit is built; STA64 plays it as that race",
+                        unit.race.trim())));
+                }
+            }
         }
         let (rules, rule_warnings) = crate::Rules::load(vfs, &races)?;
         let rules = rules

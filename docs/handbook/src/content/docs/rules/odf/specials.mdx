@@ -3,6 +3,7 @@ title: Special weapons and abilities
 description: Special weapons, cloaking devices and their effect on orders.
 status: works
 sources:
+  - crates/sta_content/src/special_wave.rs
   - crates/sta_sim/src/kinematics/attitude.rs
   - crates/sta_sim/src/orders/flow.rs
   - crates/sta_content/src/stock_special.rs
@@ -41,6 +42,9 @@ Part of [ODF files](../). The key table is on that page.
   pushed. STA64 warns when the explosion has no class or a different class
   and continues to read the resolved keys. If the explosion file is missing,
   STA64 warns and uses class defaults. These fallbacks are interim.
+  The ordnance also needs `segments` (a whole number, not zero) and `rays`
+  other than 1: the original games divide by them as the carrier is built and
+  stop without them. STA64 plays on and warns at load.
 - **Tractor beam** (Armada II family). `targetRange` is read only by the
   holding, tech assimilation and tractor beam classes, and only the tractor
   beam uses it: it tows the target towards the owner at the excess distance per

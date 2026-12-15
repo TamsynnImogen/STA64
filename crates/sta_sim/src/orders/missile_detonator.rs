@@ -37,10 +37,10 @@ pub(crate) fn attack_order_range(db: &ContentDb, def: &UnitDef) -> Option<Fixed>
 }
 
 /// May a player order `def` to attack (the attack cursor): armed, or carrying a detonator,
-/// and not a class with `canAttack = 0`.
+/// and not refused by its class ([`crate::combat::weapons::class_refuses_attack_order`]).
 pub(crate) fn can_order_attack(db: &ContentDb, def: &UnitDef) -> bool {
     crate::combat::weapons::can_attack(db, def)
-        || detonator(db, def).is_some() && crate::movement::approach::class_may_attack(def)
+        || detonator(db, def).is_some() && !crate::combat::weapons::class_refuses_attack_order(db, def)
 }
 
 /// Does `id` take an attack order on `target` through its detonator alone (an unarmed craft
@@ -50,7 +50,7 @@ pub(crate) fn takes_attack(db: &ContentDb, units: &Entities, player: PlayerId, i
         !u.is_unfinished()
             && (!player.is_player() || u.owner == player)
             && db.unit(u.def).is_some_and(|d| detonator(db, d).is_some()
-                && (!player.is_player() || crate::movement::approach::class_may_attack(d)))
+                && (!player.is_player() || !crate::combat::weapons::class_refuses_attack_order(db, d)))
     })
 }
 

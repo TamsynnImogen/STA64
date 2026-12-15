@@ -3,6 +3,7 @@ title: Weapons, shields and hits
 description: Turrets, shields, explosions, hit placement and firing rules.
 status: works
 sources:
+  - crates/sta64/src/ui/hud/commands.rs
   - crates/sta_content/src/target_hardpoints.rs
   - crates/sta_sim/src/combat/casualty.rs
   - crates/sta_sim/src/combat/pd.rs
@@ -245,6 +246,15 @@ the entry strength immediately after that check. If the key is missing, STA64
 keeps its interim four-second total for a healthy generator. Native keeps the
 fixed wait and Armada I recharges from zero. The delay rule comes from static
 evidence, with runtime timing checks still pending.
+
+## Craft that do not seek a fight
+
+`canAttack = 0` keeps an armed craft from picking a fight on its own: it does
+not chase enemies or help allies when idle. In every original game it still
+shows the attack button and takes the player's attack order, closes in and
+fires, and it still fires at enemies in reach. STA64 follows that in every
+game profile. Under Native rules the key also hides the attack button and
+refuses the player's order.
 
 ## Weapon delays, hit chance and impact explosions
 
