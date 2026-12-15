@@ -80,6 +80,7 @@ mod search;
 mod state_queries;
 mod condition_monitor;
 mod player;
+mod ignored;
 mod taint;
 mod label_gap;
 mod timer;
@@ -921,6 +922,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     entity_hook::install(lua)?;
     craft::install(lua)?;
     player::install(lua, ctx)?;
+    ignored::install(lua)?;
     race::install(lua, ctx)?;
     monitor::install(lua, ctx)?;
     text_input::install(lua, ctx)?;

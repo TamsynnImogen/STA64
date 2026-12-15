@@ -183,6 +183,9 @@ fn new_fleet(lua: &Lua, ctx: &Shared, kind: Kind) -> mlua::Result<Table> {
         ("ReplaceLeader", nothing),
         ("IsFusingFleet", no),
         ("IsBiopulseFleet", no),
+        // The engine runs each fleet's step once per AI tick itself, as STA64 does; accepted, no
+        // effect, uncounted (`Armada2.exe`, read from the executable, static).
+        ("ProcessFleetAI", nothing),
     ];
     // Only the move fleet's class has the formation slot; the others always use their own.
     if kind == Kind::Move {

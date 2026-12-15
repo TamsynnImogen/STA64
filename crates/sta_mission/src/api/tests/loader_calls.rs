@@ -267,3 +267,22 @@ fn entity_on_replace_hooks_get_the_successor_and_follow_it() {
     assert_eq!(g.rt.eval::<i64>("local n = 0; for _ in pairs(EntityFinder():findOne('hero').hooks) do n = n + 1 end; return n").unwrap(), 2);
     assert!(g.rt.errors().is_empty(), "{:?}", g.rt.errors());
 }
+
+#[test]
+fn engine_plumbing_names_are_accepted_and_ignored_without_a_count() {
+    let mut g = game(
+        r#"
+        Debug.debugDraw(true); Debug.createConsole(); Debug.circle(1, 2, 3)
+        Debug.connect('h', 1); Debug.disconnect()
+        KEY = Debug.getKeyState('a')
+        local e = EntityFinder():findOne('hero')
+        NILS = { e.type == nil, e.dropping == nil, e.soundPlayed == nil }
+        e.type = 3
+        T2 = e.type
+        "#,
+    );
+    let (key, nils, t2): (bool, Vec<bool>, i64) = g.rt.eval("return KEY, NILS, T2").unwrap();
+    assert_eq!((key, nils, t2), (false, vec![true; 3], 3));
+    assert!(g.rt.take_commands().is_empty());
+    assert!(g.rt.unsupported().is_empty(), "{:?}", g.rt.unsupported());
+}
