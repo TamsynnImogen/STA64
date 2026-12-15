@@ -11,8 +11,9 @@
 //
 // RND-15 adds the Key's shadow map (`map_shadow`). A unit's cloak or build fade scales the
 // alpha out (`unit_fade`, hulls/fade.rs); the material is then drawn blended.
+// A cloak's ripple (`shimmer`, fx/stock_cloak.rs) varies that alpha over the part.
 // Not ported (see TODO.md): planet shadows, the clustered point
-// lights, near/far fade, the cloak's shimmer and cloaked texture, holograms,
+// lights, near/far fade, the cloaked texture, holograms,
 // the build ghost and the sprite pass; the vertex stage is Bevy's own.
 
 // The camera of the view being drawn (Bevy's view uniform), not a material value: its world position is the eye.
@@ -41,6 +42,8 @@ struct HullParams {
     emission_a: vec4<f32>,
     emission_b: vec4<f32>, // xy: sensors and weapons; zw: warp and impulse bloom boost
     nmod: vec4<f32>,  // x: the part's SOD lighting model (Stock), which picks how the nebula lights reach it
+    bmin: vec4<f32>,  // a faded unit's part (hulls/fade.rs): its bounding box's lowest corner in its own space; w: 1 when known
+    bsize: vec4<f32>, // the box's size
 };
 
 // The Stock look's point lights, nebulae, shots and objects (render/stock/nebula_light.rs): one buffer every hull
@@ -66,9 +69,10 @@ struct NebulaLights {
 @group(constants::MATERIAL_BIND_GROUP) @binding(10) var<storage, read> nebula: NebulaLights;
 // The units' fades and wave lights (hulls/fade.rs): one buffer every hull material binds, so a fade rewrites no
 // material. Each slot is `SLOT_VEC4S` lanes: [opacity, wave count, wave clock, 0], then per wave its colour with its
-// angular speed, and its direction (engine axes) times the wave number.
+// angular speed, and its direction (engine axes) times the wave number, then the cloak ripple's lane: the cloak's and
+// the construction's opacity, the ripple's phase and its rule (0 none, 1 the engine's, 2 Roots').
 @group(constants::MATERIAL_BIND_GROUP) @binding(11) var<storage, read> fades: array<vec4<f32>>;
-const SLOT_VEC4S: u32 = 5u;
+const SLOT_VEC4S: u32 = 6u;
 const MAX_WAVES: i32 = 2;
 
 // The first lane of the unit's slot (`uv.w`, its sign says blended or opaque), if it has one.
@@ -103,6 +107,47 @@ fn unit_waves(local: vec3<f32>) -> vec3<f32> {
 
 // This fragment's wave light sum, set by the colour pass before it shades (0 elsewhere).
 var<private> wave_sum: vec3<f32> = vec3<f32>(0.0);
+
+// The cloak's ripple (fx/stock_cloak.rs `shimmer_alpha`, read from the executables, static): the opacity `a` at the
+// point `n` (0..1 in the part's bounding box, on the engine's axes) of a box of `size`, at the wave's `phase`.
+fn shimmer(rule: f32, a: f32, phase: f32, n: vec3<f32>, size: vec3<f32>) -> f32 {
+    let len = length(size);
+    if rule < 0.5 || len <= 0.0 {
+        return a;
+    }
+    let pi = 3.14159265;
+    let gx = n.x * 0.8 * pi + phase * 1.1 + 1.0;
+    let gy = n.y * 0.4 * pi + phase * 0.5 + 1.0;
+    let sz = sin(n.z * 2.0 * pi + phase * 0.3 + 1.0);
+    // Roots' engine uses the first two terms without their sines.
+    let roots = rule > 1.5;
+    let sx = select(sin(gx), gx, roots);
+    let sy = select(sin(gy), gy, roots);
+    let v = size * vec3<f32>(0.4 * sx + n.x, 0.5 * sy + n.y, 0.8 * sz + n.z);
+    let w = length(v) / len * 2.0 * pi + phase * 0.7;
+    return a + sin(w) * (0.5 - abs(a - 0.5));
+}
+
+// The unit's opacity at mesh-space point `local` of this part: with a ripple running, the cloak's (rippled) times the
+// construction's; otherwise the slot's opacity.
+fn unit_fade_at(local: vec3<f32>) -> f32 {
+    if abs(k.uv.w) < 0.5 {
+        return 1.0;
+    }
+    let base = unit_slot();
+    let r = fades[base + SLOT_VEC4S - 1u];
+    if r.w < 0.5 || k.bmin.w < 0.5 {
+        return fades[base].x;
+    }
+    let size = max(k.bsize.xyz, vec3<f32>(1e-6));
+    var n = clamp((local - k.bmin.xyz) / size, vec3<f32>(0.0), vec3<f32>(1.0));
+    // STA64 mirrors the models' z (model_scene.rs): the engine's axis runs the other way.
+    n.z = 1.0 - n.z;
+    return clamp(shimmer(r.w, r.x, r.z, n, k.bsize.xyz), 0.0, 1.0) * r.y;
+}
+
+// This fragment's unit opacity, set by the colour pass before it shades (the slot's elsewhere).
+var<private> fade_here: f32 = 1.0;
 
 struct FragIn {
     @builtin(position) position: vec4<f32>,
@@ -315,7 +360,7 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
         lit = ts * clamp(amb_only + to_srgb(tint()) * dif, vec3<f32>(0.0), vec3<f32>(1.0)) + highlight;
     }
     let c = clamp(mix(lit, ts * max(k.amb.a, 1.0), saturate(t.a * min(k.amb.a, 1.0))), vec3<f32>(0.0), vec3<f32>(1.0));
-    return vec4<f32>(add_emissive(from_srgb(c), em), k.misc.x * unit_fade());
+    return vec4<f32>(add_emissive(from_srgb(c), em), k.misc.x * fade_here);
 }
 
 // Everything after the normal: the lights, the texture, the night lights.
@@ -342,7 +387,7 @@ fn shade(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec3<f32>
     let lit = t.rgb * tint() * max(sum, vec3<f32>(0.0)) + highlight;
     let glow = t.rgb * max(k.amb.a, 1.0);
     let c = shoulder(mix(lit, glow, saturate(t.a * min(k.amb.a, 1.0))), k.cut.z);
-    return vec4<f32>(add_emissive(c, em), k.misc.x * unit_fade());
+    return vec4<f32>(add_emissive(c, em), k.misc.x * fade_here);
 }
 
 // A2FO's channels use the brightest component, with intensity applied to display bytes.
@@ -424,8 +469,12 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
         }
     }
     team_scale = select(1.0, k.uv.z, get_tag(i.instance_index) != 0u && k.tint.w > 0.5);
-    if k.mamb.a > 0.5 && abs(k.uv.w) > 0.5 {
-        wave_sum = unit_waves((get_local_from_world(i.instance_index) * vec4<f32>(wp, 1.0)).xyz);
+    if abs(k.uv.w) > 0.5 {
+        let local = (get_local_from_world(i.instance_index) * vec4<f32>(wp, 1.0)).xyz;
+        if k.mamb.a > 0.5 {
+            wave_sum = unit_waves(local);
+        }
+        fade_here = unit_fade_at(local);
     }
     let c = shade(n, wp, t, sm, em);
     return vec4<f32>(c.rgb * ghost_light(i.instance_index), c.a);

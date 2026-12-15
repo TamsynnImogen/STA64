@@ -28,7 +28,8 @@
 //!   turns a fixed angle per rendered frame about a random axis, so the turn depends on the frame rate
 //!   (read from the executable, static; measured as movement). A sprite node plays its node animation once from
 //!   the explosion's creation and holds the last key (read from the executable, static; [`node_look`]): a colour
-//!   value multiplies the node's colour, black draws nothing, a draw value of false hides the node. No light, no camera shake (read from the executable, static). The cluster is built in the
+//!   value multiplies the node's colour, black draws nothing, a draw value of false hides the node. No light, no camera shake (read from the executable, static), except
+//!   a Fleet Operations rumble explosion's (`stock_rumble.rs`). The cluster is built in the
 //!   unit's frame, so its nodes' offsets turn with the unit (read from the executable, static): here from the
 //!   last seen heading (INTERIM: the view has no pitch or roll). A sprite with neither a flipbook nor a node
 //!   animation stays for the fireball's whole life (INTERIM: STA64's choice, not in the evidence).
@@ -411,6 +412,9 @@ fn spawn_explosions(mut cmds: Commands, mut queue: ResMut<ExplosionQueue>) {
         let axis = Vec3::new(a(60), a(61), a(62)).try_normalize().unwrap_or(Vec3::Y);
         // Built in the unit's frame: the last seen heading (INTERIM: no pitch or roll in the view).
         let frame = Transform::IDENTITY.looking_to(r.heading, Vec3::Y).rotation;
+        // A Fleet Operations rumble explosion also shakes the camera, for its own duration (`stock_rumble.rs`).
+        let seed = u64::from(r.unit.0).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ r.born.to_bits().rotate_left(17);
+        super::stock_rumble::spawn_rumble(&mut cmds, r.explosion.rumble.as_ref(), r.at, r.born, seed);
         cmds.spawn((
             StockExplosion { unit: r.unit, born: r.born, radius: r.radius, explosion: r.explosion, wave: r.wave, ring_made: false, axis, visuals: false },
             Transform::from_translation(r.at).with_rotation(frame),
@@ -499,14 +503,10 @@ fn node_scale(n: &ClusterNode) -> Vec3 {
     if n.billboard { Vec3::new(n.size.x * 2.0, n.size.y * 2.0, 1.0) } else { Vec3::new(n.size.x, n.size.y, 1.0) }
 }
 
-/// Spawn the cluster's sprite quads under `parent`; the seconds its longest flipbook lasts.
-fn spawn_cluster(cmds: &mut Commands, parent: Entity, nodes: &[ClusterNode], quad: &Handle<Mesh>, table: &SpriteTable, mats: &mut Assets<StockShotMaterial>) -> f32 {
-    let mut end = 0.0f32;
+/// Spawn the cluster's sprite quads under `parent`. Each quad plays its own flipbook (`animate_sprites`).
+fn spawn_cluster(cmds: &mut Commands, parent: Entity, nodes: &[ClusterNode], quad: &Handle<Mesh>, mats: &mut Assets<StockShotMaterial>) {
     for n in nodes {
         let Some(texture) = n.texture.clone() else { continue };
-        if let Some(sprite) = table.sprite(&n.sprite) {
-            end = end.max(flipbook_end(table, sprite).unwrap_or(0.0));
-        }
         let params = ShotParams { rect: Vec4::ZERO, flags: Vec4::ZERO, tint: n.colour.extend(1.0) };
         let mut c = cmds.spawn((
             ExplosionSprite { sprite: n.sprite.clone(), colour: n.colour, animation: n.animation.clone() },
@@ -522,7 +522,6 @@ fn spawn_cluster(cmds: &mut Commands, parent: Entity, nodes: &[ClusterNode], qua
             c.insert(Billboard);
         }
     }
-    end
 }
 
 /// The ring's colour factor: `color` (else the engine's default) times the gain times the fade.
@@ -563,7 +562,7 @@ fn attach_visuals(
         }
         let Some(nodes) = assets.clusters[&key].clone() else { continue };
         let quad = assets.quad.get_or_insert_with(|| meshes.add(cluster_quad())).clone();
-        spawn_cluster(&mut cmds, e, &nodes, &quad, &tables.0, &mut mats);
+        spawn_cluster(&mut cmds, e, &nodes, &quad, &mut mats);
     }
     for (e, mut ring) in &mut rings {
         if ring.visuals {
@@ -654,6 +653,7 @@ impl Plugin for StockExplosionsPlugin {
                 (attach_visuals, animate_sprites).chain().run_if(visuals_ready),
                 skip_visuals.run_if(not(visuals_ready)),
                 update_rings,
+                super::stock_rumble::shake_camera,
             )
                 .chain()
                 .after(super::impacts::spawn_impacts)

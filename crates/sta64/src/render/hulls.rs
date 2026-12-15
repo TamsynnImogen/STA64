@@ -198,6 +198,11 @@ pub struct HullParams {
     pub emission_b: Vec4,
     /// x the SOD lighting model of the part (Stock look), which picks how the nebula lights reach it.
     pub nmod: Vec4,
+    /// A faded unit's part ([`fade`]): its bounding box in its own space, which the cloak's ripple runs over
+    /// (`fx/stock_cloak.rs`): xyz the corner with the lowest coordinates, w 1 once the box is known.
+    pub bmin: Vec4,
+    /// The box's size.
+    pub bsize: Vec4,
 }
 
 #[derive(Asset, TypePath, AsBindGroup, Clone, Debug)]

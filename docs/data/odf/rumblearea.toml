@@ -6,6 +6,7 @@ kind = "float"
 purpose = "Radius around the exploded object within which the shake is felt"
 
 [support]
-status = "no"
+status = "yes"
+note = "Fleet Operations rumble explosion (class rumbleexplode): the shake falls linearly to nothing over this distance from the camera on each map axis. Presentation only, client-side random numbers. A value of zero or below shakes nothing in STA64 (the hook divides by it; not traced)."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

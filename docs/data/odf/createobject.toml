@@ -7,5 +7,6 @@ purpose = "ODF of an object spawned when the explosion occurs"
 
 [support]
 status = "no"
+note = "Fleet Operations rumble explosion: the hook builds this object at the explosion on its first frame. It is a game object with its own weapons, so it belongs to the sim; not read yet."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

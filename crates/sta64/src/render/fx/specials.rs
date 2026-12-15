@@ -165,13 +165,24 @@ impl UnitFade {
     }
 }
 
-/// The cloak events the look follows: units whose engage the client saw start, and units an
-/// immediate cloak hid since the last fade step, which [`fade_units`] gives the cloaked opacity at
-/// once instead of ramping to it.
+/// The cloak events the look follows: units whose engage the client saw start (the tick it started and its length
+/// in ticks), and units an immediate cloak hid since the last fade step, which [`fade_units`] gives the cloaked
+/// opacity at once instead of ramping to it.
 #[derive(Resource, Default)]
 struct CloakEvents {
-    engaging: BTreeSet<EntityId>,
+    engaging: BTreeMap<EntityId, (Tick, Tick)>,
     immediate: BTreeSet<EntityId>,
+}
+
+/// Whether a cloak that just completed ran its engage to the end, rather than an immediate cloak cutting it short (or
+/// coming with no engage at all), which skips the completion's look (read from the executable, static: the immediate
+/// cloak sets the cloaked look in the same step). `before` is the unit's cloak row in the view before the change;
+/// `started` the engage the client saw start, if any, and `now` the tick the change was read at.
+fn engage_ran_out(before: Option<&sta_sim::view::CloakRow>, started: Option<(Tick, Tick)>, now: Tick) -> bool {
+    match before {
+        Some(r) if r.phase == sta_sim::view::CloakPhase::Engaging => r.left <= 1,
+        _ => started.is_some_and(|(at, ticks)| now.saturating_sub(at) + 1 >= ticks),
+    }
 }
 
 /// The unit's [`UnitFade`] is somebody else's to set (the front end's scene decloaks its
@@ -444,24 +455,25 @@ fn read_events(
                     ));
                 }
             }
-            SimEvent::CloakStarted { id, on, .. } => {
+            SimEvent::CloakStarted { id, on, ticks, .. } => {
                 immediately_started = None;
                 if *on {
-                    cloaks.engaging.insert(*id);
+                    cloaks.engaging.insert(*id, (clock.tick(), *ticks));
                 } else {
                     cloaks.engaging.remove(id);
                 }
             }
             SimEvent::CloakChanged { id, on } => {
                 immediately_started = None;
-                // An engage the client saw start, or one already under way in the view before.
-                let engaged = cloaks.engaging.remove(id)
-                    || link.prev().cloak_of(*id).is_some_and(|r| r.phase == sta_sim::view::CloakPhase::Engaging);
+                // An engage the client saw start, or one already under way in the view before, that ran to its end:
+                // one an immediate cloak cut short shows the cloaked look at once, as an immediate cloak does.
+                let started = cloaks.engaging.remove(id);
+                let completed = engage_ran_out(link.prev().cloak_of(*id), started, clock.tick());
                 // The stock look has no bands or front: its opacity ramp is `stock_cloak`'s.
                 if stock_cloak {
                     continue;
                 }
-                if *on && !engaged {
+                if *on && !completed {
                     cloaks.immediate.insert(*id);
                     continue;
                 }
@@ -1366,8 +1378,12 @@ mod tests {
     }
 
     fn run_with(engage: bool) -> Vec<Frame> {
+        run_timeline(|db| timeline(db, engage))
+    }
+
+    fn run_timeline(script: impl Fn(&sta_content::ContentDb) -> String) -> Vec<Frame> {
         let db = sta_content::fake::db();
-        let src = Patched(ScriptedSource::from_json5(&timeline(&db, engage), &db).unwrap());
+        let src = Patched(ScriptedSource::from_json5(&script(&db), &db).unwrap());
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(1.0 / 45.0)))
@@ -1566,6 +1582,27 @@ mod tests {
         assert!(lo > 0 && cloak[lo - 1] == 1.0, "straight from opaque to cloaked: {:?}", &cloak[lo.saturating_sub(3)..=lo]);
         // The decloak still ramps back.
         assert!(cloak.iter().any(|&x| x > CLOAKED_ALPHA && x < 1.0));
+    }
+
+    /// #1973: an engage an immediate cloak cuts short (the engage had 30 ticks, the cloak completes after 10) shows the
+    /// cloaked look at once without the completion bands, as an immediate cloak with no engage does.
+    #[test]
+    fn an_engage_cut_short_by_an_immediate_cloak_skips_the_completion_bands() {
+        let frames = run_timeline(|db| timeline(db, true).replace("ticks: 10", "ticks: 30"));
+        let shimmers: std::collections::BTreeSet<Tick> = frames.iter().flat_map(|f| &f.0)
+            .filter(|r| r.0.1 == SpecialKind::Shimmer).map(|r| r.0.2).collect();
+        assert_eq!(shimmers.len(), 1, "only the decloak's bands: {shimmers:?}");
+        assert!(shimmers.iter().all(|&t| t >= 240), "{shimmers:?}");
+        let cloak: Vec<f32> = frames.iter().map(|f| f32::from_bits(f.1)).collect();
+        let lo = cloak.iter().position(|&x| x == CLOAKED_ALPHA).expect("cloaked");
+        assert!(lo > 0 && cloak[lo - 1] == 1.0, "straight from opaque to cloaked: {:?}", &cloak[lo.saturating_sub(3)..=lo]);
+        // The engage that ran its whole length still shows its bands (`specials_timeline_is_identical_across_runs_and_expires`).
+        assert!(super::engage_ran_out(None, Some((140, 10)), 150));
+        assert!(!super::engage_ran_out(None, Some((140, 30)), 150));
+        assert!(!super::engage_ran_out(None, None, 150), "no engage seen: immediate");
+        let row = |left| sta_sim::view::CloakRow { id: EntityId(1), phase: sta_sim::view::CloakPhase::Engaging, left, total: 30 };
+        assert!(super::engage_ran_out(Some(&row(1)), None, 0), "the view before had the last engage tick");
+        assert!(!super::engage_ran_out(Some(&row(12)), Some((0, 30)), 99), "the view wins: 12 ticks were left");
     }
 
     #[test]

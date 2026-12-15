@@ -143,6 +143,7 @@ pub use explosion::ChunkCfg;
 pub use explosion::ExplosionDef;
 pub use explosion::ExplosionTable;
 pub use explosion::RingShape;
+pub use explosion::RumbleDef;
 pub use explosion::ShockwaveDef;
 pub use features::Features;
 pub use features::Profile;

@@ -14,7 +14,10 @@
 //!
 //! The same slot carries the unit's wave lights ([`UnitWaves`], `render/stock/wave_lights.rs`): a unit with a wave
 //! light and no fade holds a slot too, its copies drawn opaque (`uv.w` negative names an opaque slot). Each slot is
-//! [`SLOT_VEC4S`] lanes of four floats: the opacity, the wave count and the wave clock, then two lanes per wave.
+//! [`SLOT_VEC4S`] lanes of four floats: the opacity, the wave count and the wave clock, then two lanes per wave, then
+//! the cloak ripple's lane: the cloak's and the construction's opacity and the ripple's phase and rule
+//! ([`CloakShimmer`]). The ripple runs over each part's own bounding box, so each part draws its own copy, which holds
+//! that box ([`HullParams::bmin`]).
 
 use std::collections::HashMap;
 
@@ -23,16 +26,37 @@ use bevy::prelude::*;
 use bevy::render::render_resource::BufferUsages;
 use bevy::render::storage::ShaderBuffer;
 
+use bevy::camera::primitives::Aabb;
+
 use super::{HullMaterial, HullParams, HullSource, HullView};
 use crate::render::fx::specials::UnitFade;
+use crate::render::fx::stock_cloak::CloakShimmer;
 use crate::render::stock::wave_lights::{UnitWaves, MAX_WAVES};
 
 /// Units that can be faded on hull-lit parts at once; a unit beyond them stays opaque (and is logged).
 pub const FADE_SLOTS: usize = 1024;
 
 /// Lanes of four floats per slot: `[opacity, wave count, wave clock, 0]`, then per wave its colour and angular speed,
-/// then its direction scaled by the wave number (`hulls.wesl`, `unit_waves`).
-pub const SLOT_VEC4S: usize = 1 + 2 * MAX_WAVES;
+/// then its direction scaled by the wave number (`hulls.wesl`, `unit_waves`), then the cloak ripple's lane.
+pub const SLOT_VEC4S: usize = 2 + 2 * MAX_WAVES;
+
+/// The cloak ripple's lane in a slot: `[cloak opacity, construction opacity, ripple phase, ripple rule]`.
+const RIPPLE_LANE: usize = SLOT_VEC4S - 1;
+
+/// The ripple lane of a unit with `fade` and `shimmer` (none of either: opaque, no ripple).
+fn ripple_lane(fade: Option<&UnitFade>, shimmer: Option<&CloakShimmer>) -> [f32; 4] {
+    let (cloak, build) = fade.map_or((1.0, 1.0), |f| (f.cloak, f.build));
+    let (phase, rule) = shimmer.map_or((0.0, 0.0), |s| (s.phase, s.rule.code()));
+    [cloak, build, phase, rule]
+}
+
+/// The box `params` holds for a part with bounds `aabb` (none known: w 0).
+fn box_params(aabb: Option<&Aabb>) -> (Vec4, Vec4) {
+    match aabb {
+        Some(b) => (Vec3::from(b.min()).extend(1.0), (Vec3::from(b.half_extents) * 2.0).extend(0.0)),
+        None => (Vec4::ZERO, Vec4::ZERO),
+    }
+}
 
 /// The slot `params` names in the fade buffer, if it is a faded or wave-lit unit's copy.
 #[cfg(test)]
@@ -51,9 +75,10 @@ fn mark(slot: u32, blend: bool) -> f32 {
     if blend { m } else { -m }
 }
 
-/// One slot's lanes: the opacity and the waves at clock `t` (seconds).
+/// One slot's lanes: the opacity and the waves at clock `t` (seconds); the ripple lane opaque and still.
 fn slot_lanes(alpha: f32, waves: &[crate::render::stock::wave_lights::WaveLight], t: f32) -> [[f32; 4]; SLOT_VEC4S] {
     let mut out = [[0.0; 4]; SLOT_VEC4S];
+    out[RIPPLE_LANE] = ripple_lane(None, None);
     let n = waves.len().min(MAX_WAVES);
     out[0] = [alpha, n as f32, t, 0.0];
     for (i, w) in waves.iter().take(MAX_WAVES).enumerate() {
@@ -80,8 +105,8 @@ pub(crate) struct HullFades {
     next: u32,
     /// The buffer's values as last written.
     values: Vec<[[f32; 4]; SLOT_VEC4S]>,
-    /// A faded unit's copy of each shared hull material its parts draw.
-    copies: HashMap<(Entity, AssetId<HullMaterial>), Handle<HullMaterial>>,
+    /// A faded unit's part's copy of the shared hull material it draws, by unit, part and shared material.
+    copies: HashMap<(Entity, Entity, AssetId<HullMaterial>), Handle<HullMaterial>>,
 }
 
 impl Default for HullFades {
@@ -109,7 +134,7 @@ impl HullFades {
 
     /// Free `unit`'s slot and copies; `true` if it had a slot.
     fn release(&mut self, unit: Entity) -> bool {
-        self.copies.retain(|(u, _), _| *u != unit);
+        self.copies.retain(|(u, _, _), _| *u != unit);
         match self.slots.remove(&unit) {
             Some(s) => {
                 self.values[s as usize] = slot_lanes(1.0, &[], 0.0);
@@ -155,10 +180,10 @@ fn restore(cmds: &mut Commands, part: Entity, source: &mut HullSource, shown: Op
     cmds.entity(part).try_remove::<FadedHull>();
 }
 
-type Part = (&'static mut HullSource, Option<&'static mut MeshMaterial3d<HullMaterial>>, Option<&'static FadedHull>);
+type Part = (&'static mut HullSource, Option<&'static mut MeshMaterial3d<HullMaterial>>, Option<&'static FadedHull>, Option<&'static Aabb>);
 
 /// A unit whose hull carries a fade or a wave light.
-type Root = (Entity, Option<Ref<'static, UnitFade>>, Option<Ref<'static, UnitWaves>>);
+type Root = (Entity, Option<Ref<'static, UnitFade>>, Option<Ref<'static, UnitWaves>>, Option<&'static CloakShimmer>);
 /// Units with either.
 type RootFilter = Or<(With<UnitFade>, With<UnitWaves>)>;
 
@@ -198,7 +223,7 @@ pub(crate) fn apply(
         if parents.iter_ancestors(d).any(|a| a == faded.unit) {
             continue;
         }
-        if let Ok((mut source, shown, _)) = parts.get_mut(d) {
+        if let Ok((mut source, shown, _, _)) = parts.get_mut(d) {
             restore(&mut cmds, d, &mut source, shown, faded);
         }
     }
@@ -208,7 +233,7 @@ pub(crate) fn apply(
         dirty |= fades.release(u);
     }
     let now = clock.as_deref().map_or(0.0, crate::clock::AnimClock::now) as f32;
-    for (root, fade, waves) in &roots {
+    for (root, fade, waves, shimmer) in &roots {
         let a = fade.as_ref().map_or(1.0, |f| f.alpha());
         let lit: &[_] = waves.as_ref().map_or(&[], |w| w.0.as_slice());
         let changed = fade.as_ref().is_some_and(|f| f.is_changed()) || waves.as_ref().is_some_and(|w| w.is_changed());
@@ -217,7 +242,7 @@ pub(crate) fn apply(
                 continue;
             }
             for d in children.iter_descendants(root) {
-                let Ok((mut source, shown, Some(faded))) = parts.get_mut(d) else { continue };
+                let Ok((mut source, shown, Some(faded), _)) = parts.get_mut(d) else { continue };
                 restore(&mut cmds, d, &mut source, shown, faded);
             }
             dirty |= fades.release(root);
@@ -229,35 +254,40 @@ pub(crate) fn apply(
         };
         let blend = a < 1.0;
         // The wave clock runs only while there is a wave: a fade alone rewrites nothing while it holds.
-        let lanes = slot_lanes(a, lit, if lit.is_empty() { 0.0 } else { now });
+        let mut lanes = slot_lanes(a, lit, if lit.is_empty() { 0.0 } else { now });
+        lanes[RIPPLE_LANE] = ripple_lane(fade.as_deref(), shimmer);
         if fades.values[slot as usize] != lanes {
             fades.values[slot as usize] = lanes;
             dirty = true;
         }
         for d in children.iter_descendants(root) {
             // A part on Bevy's PBR (hull lighting off) is faded by `specials::apply_fade`.
-            let Ok((mut source, Some(mut shown), faded)) = parts.get_mut(d) else { continue };
+            let Ok((mut source, Some(mut shown), faded, aabb)) = parts.get_mut(d) else { continue };
+            let (bmin, bsize) = box_params(aabb);
             if let Some(faded) = faded
                 && shown.0 == faded.copy
                 && source.hull == faded.copy
             {
                 // A profile switch rebuilds the material from its source, and a fade that starts or ends on a wave-lit
-                // unit changes how the copy is drawn: name the slot again.
-                if materials.get(&faded.copy).is_some_and(|m| m.params.uv.w != mark(slot, blend))
+                // unit changes how the copy is drawn: name the slot again. A part's bounds come a frame after its mesh:
+                // the box follows them.
+                if materials.get(&faded.copy).is_some_and(|m| m.params.uv.w != mark(slot, blend) || m.params.bmin != bmin || m.params.bsize != bsize)
                     && let Some(mut m) = materials.get_mut(&faded.copy)
                 {
                     m.params.uv.w = mark(slot, blend);
+                    (m.params.bmin, m.params.bsize) = (bmin, bsize);
                 }
                 continue;
             }
             // A part not faded yet, or one whose material was rebound since (a capture): copy what it draws now.
             let shared = shown.0.clone();
-            let key = (root, shared.id());
+            let key = (root, d, shared.id());
             let copy = match fades.copies.get(&key) {
                 Some(c) if materials.contains(c) => c.clone(),
                 _ => {
                     let Some(mut m) = materials.get(&shared).cloned() else { continue };
                     m.params.uv.w = mark(slot, blend);
+                    (m.params.bmin, m.params.bsize) = (bmin, bsize);
                     let c = materials.add(m);
                     fades.copies.insert(key, c.clone());
                     c
@@ -550,5 +580,40 @@ mod tests {
         app.update();
         assert_eq!(app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0, shared);
         assert!(!app.world().resource::<HullFades>().has_slot(u));
+    }
+
+    /// The cloak's ripple reaches the shader through the unit's slot (phase and rule), and each part's copy holds that
+    /// part's own bounding box, which follows the part's bounds when they come later.
+    #[test]
+    fn a_rippling_unit_names_its_phase_in_the_slot_and_each_part_its_own_box() {
+        use crate::render::fx::stock_cloak::ShimmerRule;
+        let mut app = app();
+        let mat = hull_std(&mut app);
+        let cloaker = unit(&mut app, UnitFade { cloak: 0.5, build: 1.0 });
+        let (p, q) = (part(&mut app, cloaker, &mat), part(&mut app, cloaker, &mat));
+        app.world_mut().entity_mut(p).insert(Aabb::from_min_max(Vec3::new(-1.0, 0.0, -2.0), Vec3::new(3.0, 1.0, 2.0)));
+        app.world_mut().entity_mut(cloaker).insert(CloakShimmer { phase: -1.5, rule: ShimmerRule::Roots });
+        app.update();
+        app.update();
+        let (mp, mq) = (drawn(&app, p).unwrap(), drawn(&app, q).unwrap());
+        assert_ne!(app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0, app.world().get::<MeshMaterial3d<HullMaterial>>(q).unwrap().0, "a copy per part");
+        assert_eq!((mp.params.bmin, mp.params.bsize), (Vec4::new(-1.0, 0.0, -2.0, 1.0), Vec4::new(4.0, 1.0, 4.0, 0.0)));
+        assert_eq!(mq.params.bmin.w, 0.0, "no bounds yet: no box");
+        assert_eq!(slot_of(&mq.params), slot_of(&mp.params), "one slot per unit");
+        assert_eq!(lanes(&app, &mp)[RIPPLE_LANE], [0.5, 1.0, -1.5, ShimmerRule::Roots.code()]);
+        // The second part's bounds arrive: its copy takes them.
+        app.world_mut().entity_mut(q).insert(Aabb::from_min_max(Vec3::ZERO, Vec3::splat(2.0)));
+        app.update();
+        assert_eq!(drawn(&app, q).unwrap().params.bmin, Vec4::new(0.0, 0.0, 0.0, 1.0));
+        // The ripple stops: the slot says so.
+        app.world_mut().entity_mut(cloaker).remove::<CloakShimmer>();
+        app.update();
+        assert_eq!(lanes(&app, &drawn(&app, p).unwrap())[RIPPLE_LANE][3], 0.0);
+    }
+
+    #[test]
+    fn the_shader_reads_slots_of_the_same_size() {
+        let src = include_str!("../hulls.wesl");
+        assert!(src.contains(&format!("const SLOT_VEC4S: u32 = {SLOT_VEC4S}u;")), "hulls.wesl's SLOT_VEC4S matches");
     }
 }

@@ -6,6 +6,7 @@ kind = "int"
 purpose = "Intensity of the screen shake"
 
 [support]
-status = "no"
+status = "yes"
+note = "Fleet Operations rumble explosion: each frame the camera scrolls on each map axis by a whole number drawn from 0..strength minus half the strength, times the frame time, the area falloff and the fade. Zero or below means no shake. Whether the scroll follows the map or the view axes is not traced (STA64: map axes)."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
