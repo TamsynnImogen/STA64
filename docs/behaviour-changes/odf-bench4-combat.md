@@ -1,4 +1,4 @@
-# PR #0: Bench batch 4 combat rules: firing reach, special order approach, attack decloak, nebula shields
+# PR #2096: Bench batch 4 combat rules: firing reach, special order approach, attack decloak, nebula shields
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
