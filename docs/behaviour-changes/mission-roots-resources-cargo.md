@@ -1,4 +1,4 @@
-# PR #0000: Roots loader for mods: resource nodes, cargo ships, planets, colony ships and special energy
+# PR #2097: Roots loader for mods: resource nodes, cargo ships, planets, colony ships and special energy
 
 Evidence grade: read from the loader source and binary, static (the Roots Lua mission loader);
 the engine fields it reads are named in the loader source.
