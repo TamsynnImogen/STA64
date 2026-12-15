@@ -41,6 +41,23 @@ pub enum CommandKind {
     MissionText { text: String },
     /// The local mission player's presentation response.
     MissionReply(crate::present::MissionReply),
+    /// An order a mission script gives in a player seat's name (the seat's craft obey it as
+    /// the seat's own). Applied exactly as [`CommandKind::Order`]; only
+    /// [`SimEvent::Ordered`](crate::SimEvent::Ordered) tells it apart (`by_script`), so a mission
+    /// host can tell its own orders from the seat's player's, who numbers commands for the same
+    /// seat with a counter of its own. Only the host sends it. Appended to preserve existing
+    /// postcard command tags.
+    ScriptOrder(Order),
+}
+
+impl CommandKind {
+    /// The order this command gives, whether the seat's own or a script's in its name.
+    pub fn order(&self) -> Option<&Order> {
+        match self {
+            CommandKind::Order(o) | CommandKind::ScriptOrder(o) => Some(o),
+            _ => None,
+        }
+    }
 }
 
 /// Maximum UTF-8 byte length of a single mission-text command.
@@ -574,6 +591,12 @@ pub enum Edit {
     /// work on that craft, without the order's checks ([`crate::repair`], `ship`). Rejected
     /// unless both are live and the first is a repair ship. SCRIPT/BENCH only. Appended tag 66.
     RepairTarget(EntityId, EntityId),
+    /// The movement groups these craft are in move as a mission script fleet's (B1b): their
+    /// followers leave warp each by its own distance to its own end point instead of being held
+    /// to the leader's pace (Armada II's fleet move, read from the executable, static). Sent by
+    /// the mission host right after a fleet's group move; groups a player makes keep ADR 0011
+    /// G7. False when none of the craft is in a group. SCRIPT/BENCH only. Appended tag 67.
+    ScriptFleet { units: Vec<EntityId> },
 }
 
 /// What an [`Edit::BuildQueue`] does (appended variants only).
@@ -968,6 +991,45 @@ mod tests {
         let edit = Edit::ImmediateCloak(EntityId(3));
         assert_eq!(postcard::to_allocvec(&edit).unwrap(), [63, 3]);
         assert_eq!(postcard::from_bytes::<Edit>(&[63, 3]).unwrap(), edit);
+    }
+
+    #[test]
+    fn script_order_appends_command_tag_4() {
+        let kind = CommandKind::ScriptOrder(Order::Stop { units: vec![EntityId(3)] });
+        let bytes = postcard::to_allocvec(&kind).unwrap();
+        assert_eq!(bytes[0], 4);
+        assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
+        assert_eq!(kind.order(), Some(&Order::Stop { units: vec![EntityId(3)] }));
+    }
+
+    /// Two branches appending an edit each must not both document the same tag (postcard
+    /// numbers variants by position, so the one merged second really has the next tag).
+    #[test]
+    fn documented_edit_tags_are_unique() {
+        let src = include_str!("command.rs");
+        let start = src.find("pub enum Edit {").unwrap();
+        let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
+        let text = body.lines().map(|l| l.trim().trim_start_matches("///").trim()).collect::<Vec<_>>().join(" ");
+        let mut tags: Vec<u32> = text
+            .split("Appended tag ")
+            .skip(1)
+            .map(|rest| rest.chars().take_while(char::is_ascii_digit).collect::<String>().parse().unwrap())
+            .collect();
+        let n = tags.len();
+        tags.sort_unstable();
+        tags.dedup();
+        assert_eq!(tags.len(), n, "an edit tag is documented twice");
+        // The newest ones encode as documented.
+        for (edit, tag) in [(Edit::ImmediateCloak(EntityId(3)), 63u8), (Edit::BuildQueue(EntityId(3), BuildQueueEdit::Pop), 64), (Edit::BuildFreighter { request: 1, station: EntityId(3) }, 65), (Edit::RepairTarget(EntityId(3), EntityId(4)), 66), (Edit::ScriptFleet { units: vec![EntityId(3)] }, 67)] {
+            assert_eq!(postcard::to_allocvec(&edit).unwrap()[0], tag, "{edit:?}");
+        }
+    }
+
+    #[test]
+    fn script_fleet_edit_appends_tag_67() {
+        let edit = Edit::ScriptFleet { units: vec![EntityId(3)] };
+        assert_eq!(postcard::to_allocvec(&edit).unwrap(), [67, 1, 3]);
+        assert_eq!(postcard::from_bytes::<Edit>(&[67, 1, 3]).unwrap(), edit);
     }
 
     #[test]

@@ -96,6 +96,33 @@ pub struct AttrsView {
     /// Units committed to finish a priority repair, sorted by unit ID.
     #[serde(default)]
     pub priority_repairs: Vec<EntityId>,
+    /// What other units' orders a mission's script fleets read (B1b): each craft in a movement
+    /// group, with an attack order or on a repair job, ascending id. Derived each tick
+    /// (`Sim::order_rows`); not saved.
+    #[serde(default)]
+    pub order_rows: Vec<OrderRow>,
+}
+
+/// One craft's row in [`AttrsView::order_rows`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct OrderRow {
+    pub unit: EntityId,
+    /// The leader of the movement group it is in (itself for the leader; ADR 0011 G2).
+    pub leader: Option<EntityId>,
+    /// The unit it was ordered to attack.
+    pub attack: Option<EntityId>,
+    pub repair: RepairJob,
+}
+
+/// A craft's repair job, as [`OrderRow::repair`] shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum RepairJob {
+    #[default]
+    None,
+    /// A repair ship repairing another craft.
+    RepairingOther,
+    /// Queued at, on its way to or docked at a yard for its own repair.
+    GettingRepaired,
 }
 
 /// One seat's derived team numbers.
@@ -171,6 +198,7 @@ impl Attrs {
             mission_switches: Default::default(),
             match_warp_off: false,
             move_modes: Vec::new(),
+            order_rows: Vec::new(),
             group_targets: Vec::new(),
             latinum_traded: Vec::new(),
             attack_modes: Vec::new(),

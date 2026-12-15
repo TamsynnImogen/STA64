@@ -464,7 +464,7 @@ fn mine_targets_a_freighter_and_keeps_the_null_target() {
     assert_eq!(commands.len(), 2, "{commands:?}");
     for (command, node) in commands.iter().zip([EntityId::NONE, moon]) {
         assert_eq!(command.player, PlayerId(1));
-        assert_eq!(command.kind, CommandKind::Order(Order::Mine { units: vec![miner], node }));
+        assert_eq!(command.kind, CommandKind::ScriptOrder(Order::Mine { units: vec![miner], node }));
     }
 }
 
@@ -743,7 +743,7 @@ fn object_calls_reuse_the_a2_commands() {
             CommandKind::Edit(Edit::Remove(b)),
             CommandKind::Edit(Edit::Immortal(a, true)),
             CommandKind::Edit(Edit::Engines(a, false)),
-            CommandKind::Order(Order::Cloak { units: vec![a], on: true }),
+            CommandKind::ScriptOrder(Order::Cloak { units: vec![a], on: true }),
         ]
     );
 }
@@ -815,7 +815,7 @@ fn orders_are_sent_as_the_owner() {
     let orders: Vec<_> = commands
         .iter()
         .map(|c| match &c.kind {
-            CommandKind::Order(o) => (c.player, o.clone()),
+            CommandKind::Order(o) | CommandKind::ScriptOrder(o) => (c.player, o.clone()),
             other => panic!("{other:?}"),
         })
         .collect();
@@ -839,7 +839,7 @@ fn ai_attack_on_a_handle_queues_the_tactical_order() {
     let s = scene();
     let (_, commands) = run(&s, "A1.AI_Attack(a, b)");
     assert_eq!(commands.len(), 1);
-    assert_eq!(commands[0].kind, CommandKind::Order(Order::TacticalAttack {
+    assert_eq!(commands[0].kind, CommandKind::ScriptOrder(Order::TacticalAttack {
         units: vec![s.ids[0]], target: s.ids[1],
     }));
 }
@@ -887,7 +887,7 @@ fn goto_and_attack_on_a_destroyed_ship_follow_the_original() {
     let (rt, commands) = run(&s, "A1.Attack(a, b, 1); A1.Goto(a, b, 1)");
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
     assert_eq!(commands.len(), 1, "{commands:?}");
-    assert!(matches!(&commands[0].kind, CommandKind::Order(Order::Stop { units }) if units == &vec![s.ids[0]]), "{commands:?}");
+    assert!(matches!(&commands[0].kind, CommandKind::ScriptOrder(Order::Stop { units }) if units == &vec![s.ids[0]]), "{commands:?}");
 }
 
 #[test]
@@ -898,7 +898,7 @@ fn stop_all_ships_stops_the_team_and_filters_by_odf() {
         commands
             .iter()
             .flat_map(|c| match &c.kind {
-                CommandKind::Order(Order::Stop { units }) => units.clone(),
+                CommandKind::ScriptOrder(Order::Stop { units }) => units.clone(),
                 other => panic!("{other:?}"),
             })
             .collect()
@@ -1209,7 +1209,7 @@ fn armada_one_orders_report_stop_and_attack_before_a_shot_is_fired() {
     rt.eval::<()>("A1.SetSpecialForcesFlag(a, true); A1.Attack(a, b, 1)").unwrap();
     let issued = rt.take_commands();
     assert!(issued.iter().any(|command| matches!(&command.kind,
-        CommandKind::Order(Order::Attack { units, target }) if units == &[a] && *target == b)), "{issued:?}");
+        CommandKind::ScriptOrder(Order::Attack { units, target }) if units == &[a] && *target == b)), "{issued:?}");
     let attack = sim.step(&issued);
     assert!(!attack.events.iter().any(|event| matches!(event, SimEvent::Fired { .. })));
     assert!(attack.view.attrs.a1_order_modes.contains(&(a, sta_sim::orders::A1OrderMode::Attack)), "modes {:?} events {:?}", attack.view.attrs.a1_order_modes, attack.events);
@@ -1285,7 +1285,7 @@ fn special_flag_queries_follow_the_player_transport_after_scripted_odf_restricti
     commands.clear();
     rt.think(&out.view, &out.events, &mut commands);
     assert_eq!(rt.eval::<u32>("return A1.GetLocationOfFlag(f)").unwrap(), source.0);
-    let order = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::TransportHero { source, destination }) };
+    let order = Command { player: PlayerId(0), seq: 0, kind: CommandKind::ScriptOrder(Order::TransportHero { source, destination }) };
     let out = sim.step(&[order]);
     rt.think(&out.view, &out.events, &mut commands);
     assert_eq!(rt.eval::<u32>("return A1.GetLocationOfFlag(f)").unwrap(), destination.0);
@@ -1324,7 +1324,7 @@ fn a_flag_restriction_and_carrier_query_keep_the_handle_of_a_new_ship() {
 
     for (seq, destination) in [decoy, receiver].into_iter().enumerate() {
         let out = sim.step(&[Command { player: PlayerId(0), seq: seq as u32,
-            kind: CommandKind::Order(Order::TransportHero { source, destination }) }]);
+            kind: CommandKind::ScriptOrder(Order::TransportHero { source, destination }) }]);
         rt.think(&out.view, &out.events, &mut commands);
         let carrier = if destination == decoy { source } else { receiver };
         assert_eq!(out.view.a1_hero_flags.flag(1).unwrap().carrier, Some(carrier));
@@ -1369,7 +1369,7 @@ fn build_object_handles_resolve_after_the_receipt() {
     assert!(rt.take_commands().is_empty());
     let held = later;
     assert_eq!(held.iter().filter(|c| c.kind == CommandKind::Edit(Edit::PerceivedTeam(id, PlayerId(0)))).count(), 1);
-    assert_eq!(held.iter().filter(|c| c.kind == CommandKind::Order(Order::Stop { units: vec![id] })).count(), 1, "{held:?}");
+    assert_eq!(held.iter().filter(|c| c.kind == CommandKind::ScriptOrder(Order::Stop { units: vec![id] })).count(), 1, "{held:?}");
     for state in [AlertState::Red, AlertState::Green, AlertState::Yellow] {
         assert_eq!(held.iter().filter(|c| c.kind == CommandKind::Edit(Edit::Alert(id, state))).count(), 1, "{state:?}: {held:?}");
     }
@@ -1377,7 +1377,7 @@ fn build_object_handles_resolve_after_the_receipt() {
     // The sim has not seen the flag edit yet: flag again in the same tick, as a script would.
     rt.eval::<()>("A1.SetSpecialForcesFlag(h, true); A1.Stop(h, 1)").unwrap();
     let commands = rt.take_commands();
-    assert_eq!(commands[1].kind, CommandKind::Order(Order::Stop { units: vec![id] }));
+    assert_eq!(commands[1].kind, CommandKind::ScriptOrder(Order::Stop { units: vec![id] }));
     assert_eq!(commands[1].player, PlayerId(1));
 }
 
@@ -1388,8 +1388,8 @@ fn orders_for_an_eliminated_seat_are_sent_as_the_scripts() {
     let mut s = scene();
     let [a, b, ..] = s.ids;
     let (_, commands) = run(&s, "A1.SetSpecialForcesFlag(b, true); A1.Stop(b, 1); A1.Stop(a, 1)");
-    let stop = |id: EntityId| Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Stop { units: vec![id] }) };
-    let player_of = |commands: &[Command], id: EntityId| commands.iter().find(|c| c.kind == stop(id).kind).map(|c| c.player);
+    let stop = |id: EntityId| Command { player: PlayerId(0), seq: 0, kind: CommandKind::ScriptOrder(Order::Stop { units: vec![id] }) };
+    let player_of = |commands: &[Command], id: EntityId| commands.iter().find(|c| c.kind.order() == stop(id).kind.order()).map(|c| c.player);
     assert_eq!(player_of(&commands, b), Some(PlayerId(1)));
     for p in &mut s.view.players {
         p.eliminated = p.id == PlayerId(1);
@@ -1579,14 +1579,14 @@ fn held_calls_keep_the_script_order() {
     let mut rt = MissionRuntime::from_source_with("order.lua", &src, 3, cfg);
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
     let first = rt.take_commands();
-    assert!(!first.iter().any(|c| matches!(c.kind, CommandKind::Order(_))), "nothing ordered before the receipt: {first:?}");
+    assert!(!first.iter().any(|c| c.kind.order().is_some()), "nothing ordered before the receipt: {first:?}");
     assert!(!presented_any(&first).contains(&Presentation::Cineractive { on: false, skippable: true }), "the end waits too");
     let out = sim.step(&first);
     let mut resumed = Vec::new();
     rt.think(&out.view, &out.events, &mut resumed);
     let kinds: Vec<CommandKind> = resumed.into_iter().map(|c| c.kind).collect();
-    let attack = kinds.iter().position(|k| matches!(k, CommandKind::Order(Order::Attack { .. }))).expect("attack");
-    let goto = kinds.iter().position(|k| matches!(k, CommandKind::Order(Order::Move { .. }))).expect("goto");
+    let attack = kinds.iter().position(|k| matches!(k, CommandKind::ScriptOrder(Order::Attack { .. }))).expect("attack");
+    let goto = kinds.iter().position(|k| matches!(k, CommandKind::ScriptOrder(Order::Move { .. }))).expect("goto");
     let end = kinds.iter().position(|k| matches!(k, CommandKind::Edit(Edit::Present(Presentation::Cineractive { on: false, .. })))).expect("end");
     assert!(attack < goto && goto < end, "{kinds:?}");
 }

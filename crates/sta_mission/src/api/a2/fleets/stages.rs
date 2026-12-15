@@ -280,12 +280,12 @@ fn answer_attacks(t: &mut Turn<'_>, f: &mut Fleet, victims: Vec<EntityId>, windo
         if f.defended.is_some_and(|(v, at)| v == victim && !t.elapsed(at, t.rules.defender_throttle)) {
             return;
         }
-        // INTERIM (B1b): the engine also skips defenders repairing another ship (and, under the
-        // Fleet Operations hook, ones on their way to repair or warping alone); the view does not
-        // show a craft's current order.
+        // A defender repairing another ship is skipped (under the Fleet Operations hook also one
+        // on its way to repair). The hook's skip of a ship warping alone on the player's order
+        // needs no rule: that order took it out of the fleet.
         let units: Vec<EntityId> = defenders
             .iter()
-            .filter(|l| l.autonomy != 0 && t.relation(team, owner) == Relation::Enemy)
+            .filter(|l| l.autonomy != 0 && t.relation(team, owner) == Relation::Enemy && !super::store::repair_busy(t, l.id))
             .map(|l| l.id)
             .collect();
         if !units.is_empty() {

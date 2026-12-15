@@ -94,7 +94,7 @@ fn move_alias_matches_go_for_vectors_and_latest_entity_target_position() {
     let travel = Command {
         player: PlayerId(1),
         seq: 1,
-        kind: CommandKind::Order(Order::Move {
+        kind: CommandKind::ScriptOrder(Order::Move {
             units: vec![target],
             to: point(3000, 0),
             queue: false,
@@ -130,7 +130,7 @@ fn move_alias_matches_go_for_vectors_and_latest_entity_target_position() {
     assert!(commands.iter().all(|command| command.player == PlayerId(0)));
     assert_eq!(
         commands[0].kind,
-        CommandKind::Order(Order::Move {
+        CommandKind::ScriptOrder(Order::Move {
             units: vec![actor],
             to: point(100, 200),
             queue: false,
@@ -139,7 +139,7 @@ fn move_alias_matches_go_for_vectors_and_latest_entity_target_position() {
     );
     assert_eq!(
         commands[1].kind,
-        CommandKind::Order(Order::Move {
+        CommandKind::ScriptOrder(Order::Move {
             units: vec![actor],
             to: point(300, 400),
             queue: false,
@@ -148,7 +148,7 @@ fn move_alias_matches_go_for_vectors_and_latest_entity_target_position() {
     );
     assert_eq!(
         commands[2].kind,
-        CommandKind::Order(Order::Move {
+        CommandKind::ScriptOrder(Order::Move {
             units: vec![actor],
             to: expected_target_pos,
             queue: false,
@@ -221,7 +221,7 @@ fn pending_move_alias_waits_for_the_spawn_receipt_and_uses_its_actual_id() {
     assert_eq!(deferred.len(), 1);
     assert_eq!(
         deferred[0].kind,
-        CommandKind::Order(Order::Move {
+        CommandKind::ScriptOrder(Order::Move {
             units: vec![actual_id],
             to: point(1300, 100),
             queue: false,

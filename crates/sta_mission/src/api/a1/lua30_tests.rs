@@ -200,7 +200,7 @@ fn attack_at_a_point_is_an_attack_point_order_from_the_owner() {
     let commands = s.rt.take_commands();
     assert_eq!(commands.len(), 1);
     assert_eq!(commands[0].player, PlayerId(0));
-    let CommandKind::Order(Order::AttackPoint { units, at }) = &commands[0].kind else { panic!("{:?}", commands[0]) };
+    let CommandKind::ScriptOrder(Order::AttackPoint { units, at }) = &commands[0].kind else { panic!("{:?}", commands[0]) };
     assert_eq!(units, &vec![s.ids[0]]);
     assert_eq!(*at, Vec3::from_f32([1.0, 2.0, 3.0]));
 }
@@ -212,7 +212,7 @@ fn ai_attack_at_a_point_uses_the_tactical_order() {
     let commands = s.rt.take_commands();
     assert_eq!(commands.len(), 1);
     assert_eq!(commands[0].player, PlayerId(0));
-    assert_eq!(commands[0].kind, CommandKind::Order(Order::TacticalAttackPoint {
+    assert_eq!(commands[0].kind, CommandKind::ScriptOrder(Order::TacticalAttackPoint {
         units: vec![s.ids[0]], at: Vec3::from_f32([1.0, 2.0, 3.0]),
     }));
 }

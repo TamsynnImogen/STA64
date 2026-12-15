@@ -142,7 +142,7 @@ fn armada_team_numbers_round_trip_find_players_neutral_and_spawn_owner() {
     assert_eq!(deferred[0].player, PlayerId(7));
     assert_eq!(
         deferred[0].kind,
-        CommandKind::Order(Order::Move {
+        CommandKind::ScriptOrder(Order::Move {
             units: vec![born],
             to: Vec3::from_f32([950.0, 0.0, 0.0]),
             queue: false,

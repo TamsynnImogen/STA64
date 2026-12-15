@@ -129,7 +129,7 @@ fn two_pending_handles_resolve_before_callback_and_deferred_orders_replay() {
     assert_eq!(deferred.len(), 2);
     assert_eq!(
         deferred[0].kind,
-        CommandKind::Order(Order::Move {
+        CommandKind::ScriptOrder(Order::Move {
             units: vec![ids[0]],
             to: Vec3::from_f32([1100.0, 0.0, 0.0]),
             queue: false,
@@ -138,7 +138,7 @@ fn two_pending_handles_resolve_before_callback_and_deferred_orders_replay() {
     );
     assert_eq!(
         deferred[1].kind,
-        CommandKind::Order(Order::Stop { units: vec![ids[1]] })
+        CommandKind::ScriptOrder(Order::Stop { units: vec![ids[1]] })
     );
     assert_eq!((deferred[0].player, deferred[1].player), (PlayerId(0), PlayerId(1)));
     let out = sim.step(&deferred);
@@ -675,13 +675,13 @@ fn existing_actor_keeps_attack_then_stop_order_while_waiting_for_a_pending_targe
     assert_eq!(commands[0].player, PlayerId(0));
     assert_eq!(
         commands[0].kind,
-        CommandKind::Order(Order::Attack {
+        CommandKind::ScriptOrder(Order::Attack {
             units: vec![hero],
             target: id
         })
     );
     assert_eq!(commands[1].player, PlayerId(0));
-    assert_eq!(commands[1].kind, CommandKind::Order(Order::Stop { units: vec![hero] }));
+    assert_eq!(commands[1].kind, CommandKind::ScriptOrder(Order::Stop { units: vec![hero] }));
     let output = sim.step(&commands);
     assert!(!output.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
     assert!(

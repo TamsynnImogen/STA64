@@ -6,7 +6,7 @@ use sta_sim::command::{AlertState, AutonomyKind, AutonomyLevel, MissionSwitch, S
 
 fn orders(commands: Vec<sta_sim::command::Command>) -> Vec<(PlayerId, Order)> {
     commands.into_iter().filter_map(|c| match c.kind {
-        CommandKind::Order(o) => Some((c.player, o)),
+        CommandKind::Order(o) | CommandKind::ScriptOrder(o) => Some((c.player, o)),
         _ => None,
     }).collect()
 }

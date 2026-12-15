@@ -211,6 +211,10 @@ pub struct Group {
     /// Minimum warp speed (`warp_speed`) across current members (G7); zero if
     /// any member cannot warp.
     pub min_warp_speed: Fixed,
+    /// A mission script fleet's move ([`crate::command::Edit::ScriptFleet`]): followers at warp
+    /// are paced by the group's warp minimum alone and leave warp each on its own (B1b), where
+    /// a player's group keeps G7's leader-relative pace.
+    pub script_fleet: bool,
 }
 
 impl Group {
@@ -465,6 +469,18 @@ impl Groups {
         group.recompute_pace(units);
     }
 
+    /// Mark the groups holding any of `units` as a script fleet's move; false when none does.
+    pub(crate) fn mark_script_fleet(&mut self, units: &[EntityId]) -> bool {
+        let mut any = false;
+        for g in &mut self.groups {
+            if units.iter().any(|&id| g.contains(id)) {
+                g.script_fleet = true;
+                any = true;
+            }
+        }
+        any
+    }
+
     pub(crate) fn to_rec(&self) -> GroupsRec {
         GroupsRec {
             version: 2,
@@ -537,6 +553,7 @@ impl Groups {
                     mode: g.mode,
                     min_cruise_speed: g.min_cruise_speed,
                     min_warp_speed: g.min_warp_speed,
+                    script_fleet: false,
                 })
                 .collect(),
         };
@@ -645,6 +662,9 @@ impl Groups {
                 g.min_warp_speed,
             ] {
                 h.fixed(f);
+            }
+            if g.script_fleet {
+                h.str("script-fleet");
             }
             h.u64(g.members.len() as u64);
             for m in &g.members {
@@ -1353,6 +1373,7 @@ impl Sim {
                     mode: resolved_mode,
                     min_cruise_speed: Fixed::ZERO,
                     min_warp_speed: Fixed::ZERO,
+                    script_fleet: false,
                 };
                 group.recompute_pace(&self.units);
                 self.groups.groups.push(group);
@@ -1416,6 +1437,49 @@ impl Sim {
                 self.leave_group(id);
             }
         }
+    }
+
+    /// The rows of [`crate::attrs::AttrsView::order_rows`]: each craft in a movement group, with
+    /// an ordered attack target or on a repair job, ascending id.
+    pub(crate) fn order_rows(&self) -> Vec<crate::attrs::OrderRow> {
+        use crate::attrs::{OrderRow, RepairJob};
+        let mut rows: Vec<OrderRow> = Vec::new();
+        for u in self.units.iter() {
+            let leader = self.groups.of_entity(u.id).map(|g| g.leader);
+            let attack = self.weapons.attack_of(u.id);
+            let repair = if self.repairs.beam_of(u.id).is_some() {
+                RepairJob::RepairingOther
+            } else if self.repairs.yard_of(u.id).is_some() || self.repairs.is_priority(u.id) {
+                RepairJob::GettingRepaired
+            } else {
+                RepairJob::None
+            };
+            if leader.is_some() || attack.is_some() || repair != RepairJob::None {
+                rows.push(OrderRow { unit: u.id, leader, attack, repair });
+            }
+        }
+        rows.sort_by_key(|r| r.unit);
+        rows
+    }
+
+    /// Raise [`SimEvent::Ordered`](crate::SimEvent) for an accepted order a mission's script
+    /// fleets react to (B1b): a move or warp move of one unit, and the build, mine, colonize,
+    /// repair, search-and-destroy and scout orders. The mission host applies each game's rule.
+    /// `by_script`: a mission script gave it in the seat's name.
+    pub(crate) fn report_fleet_order(&mut self, c: &crate::command::Command, order: &Order, by_script: bool) {
+        use crate::event::OrderedKind as K;
+        let (units, kind): (&[EntityId], K) = match order {
+            Order::Move { units, .. } if units.len() == 1 => (units, K::Move),
+            Order::MoveWarp { units, .. } if units.len() == 1 => (units, K::MoveWarp),
+            Order::Build { builder, .. } | Order::BuildFacing { builder, .. } => (std::slice::from_ref(builder), K::Build),
+            Order::Mine { units, .. } => (units, K::Mine),
+            Order::Colonize { units, .. } => (units, K::Colonize),
+            Order::Repair { units, .. } | Order::PriorityRepair { units, .. } => (units, K::Repair),
+            Order::SearchAndDestroy { units } => (units, K::SearchAndDestroy),
+            Order::Scout { units } => (units, K::Scout),
+            _ => return,
+        };
+        self.events.push(crate::SimEvent::Ordered { units: units.to_vec(), player: c.player, seq: c.seq, kind, by_script });
     }
 
     /// Drop members that are gone or dying, and dissolve groups once the

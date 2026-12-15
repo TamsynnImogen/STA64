@@ -42,6 +42,13 @@ impl Sim {
     ///   where `f` falls linearly from `1` at the slot to `0` one leader lead
     ///   (`path_lead.max(arrive_distance)`) ahead of it.
     /// - In `MoveMode::Group`, followers are not paced (inferred).
+    /// - A mission script fleet's group (`Group::script_fleet`, B1b): a follower at warp is
+    ///   capped at the group's warp pace alone, not at the leader-relative factor, so one that
+    ///   passes its slot keeps warping toward its own end point and leaves warp by its own
+    ///   distance to it, whatever the leader does. Armada II's fleet followers fly the group's
+    ///   slowest warp speed × `FORMATION_LEADER_SLOWDOWN` while warping, and each one's warp
+    ///   ends by its own end-point test (read from the executable, static; the overshoot matches
+    ///   bench K1). Player groups keep the rule above (ADR 0011 G7, the cohesion decision).
     pub(crate) fn group_pace_caps(
         &self,
         nebula_caps: &[(EntityId, (Fixed, Fixed))],
@@ -103,6 +110,13 @@ impl Sim {
                     y: leader_u.pos.y + rot.y,
                     z: leader_u.pos.z + rot.z,
                 };
+                if g.script_fleet && self.is_group_member_warping(u) {
+                    let in_warp = self.approach_warp.phase(u.id) == Some(crate::movement::approach::IN_WARP);
+                    if in_warp && g.min_warp_speed > Fixed::ZERO {
+                        out.push((m.entity, PaceCap::MaxSpeeds { impulse: None, warp: Some(warp_group_cap) }));
+                    }
+                    continue;
+                }
                 let dx = u.pos.x - slot_now.x;
                 let dz = u.pos.z - slot_now.z;
                 let ahead = dx * fwd.0 + dz * fwd.1;
@@ -128,5 +142,140 @@ impl Sim {
         }
         out.sort_by_key(|(id, _)| *id);
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! A mission script fleet's followers leave warp each on its own (B1b); a player's group keeps
+    //! G7's leader-relative pace. On the approach scene's warp ships; nothing here is game data.
+
+    use sta_content::Profile;
+    use sta_core::{EntityId, Fixed, PlayerId, Vec3};
+
+    use super::PaceCap;
+    use crate::WorldSource;
+    use crate::command::{Command, CommandKind, MoveMode, Order};
+    use crate::movement::approach::IN_WARP;
+    use crate::movement::approach_tests;
+
+    fn v(x: i32, z: i32) -> Vec3 {
+        Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) }
+    }
+
+    /// Three warp ships of player 1 sent far by one warp move in formation, run until every one
+    /// is at warp; then the first follower is put well ahead of its slot (it has passed it, as
+    /// the original's followers do when the leader leaves warp first). Its warp cap, as a player
+    /// group and as a script fleet's.
+    fn follower_warp_cap() -> (Fixed, Fixed, Fixed) {
+        let db = std::sync::Arc::new(approach_tests::db(Profile::Sta2Classic, Some(1100)));
+        let mut sim = approach_tests::sim_with(db.clone());
+        let ship = db.key("st_destroy").unwrap();
+        let ids: Vec<EntityId> = (0..3).map(|i| sim.spawn_def(ship, PlayerId(1), v(i * 150, 0), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
+        let order = Order::MoveWarp { units: ids.clone(), to: v(0, 60_000), queue: false };
+        sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(order) }]);
+        for g in &mut sim.groups.groups {
+            g.mode = MoveMode::Formation;
+        }
+        for _ in 0..1200 {
+            if ids.iter().all(|id| sim.approach_warp.phase(*id) == Some(IN_WARP)) {
+                break;
+            }
+            sim.step(&[]);
+        }
+        assert!(ids.iter().all(|id| sim.approach_warp.phase(*id) == Some(IN_WARP)), "all three reach warp");
+        let g = sim.groups.of_entity(ids[0]).expect("one group").clone();
+        let follower = g.members.iter().map(|m| m.entity).find(|id| *id != g.leader).unwrap();
+        let leader_pos = sim.units.get(g.leader).unwrap().pos;
+        sim.units.get_mut(follower).unwrap().pos = Vec3 { z: leader_pos.z + Fixed::from_int(3000), ..leader_pos };
+        let cap = |sim: &crate::Sim| {
+            sim.group_pace_caps(&[]).into_iter().find(|(id, _)| *id == follower).and_then(|(_, c)| match c {
+                PaceCap::MaxSpeeds { warp, .. } => warp,
+                _ => None,
+            })
+        };
+        let player = cap(&sim).expect("a player follower ahead of its slot is paced");
+        assert!(sim.groups.mark_script_fleet(&ids));
+        let fleet = cap(&sim).expect("a script fleet follower at warp keeps the group's warp pace");
+        (player, fleet, g.min_warp_speed * sim.group_rules().leader_slowdown)
+    }
+
+    #[test]
+    fn a_script_fleet_follower_past_its_slot_keeps_the_fleet_warp_pace_and_a_player_follower_is_held() {
+        let (player, fleet, pace) = follower_warp_cap();
+        assert_eq!(fleet, pace, "script fleet: the group's warp minimum times the slowdown, nothing leader-relative");
+        assert!(player < pace, "player group (G7): held near the leader, {player:?} under {pace:?}");
+    }
+
+    /// Three warp ships, staggered, sent far by one warp move in formation and run to the end, as
+    /// a player group or a script fleet: the leader, and per ship the tick its warp ended.
+    fn warp_exits(script_fleet: bool) -> (EntityId, Vec<(EntityId, u64)>) {
+        let db = std::sync::Arc::new(approach_tests::db(Profile::Sta2Classic, Some(1100)));
+        let mut sim = approach_tests::sim_with(db.clone());
+        let ship = db.key("st_destroy").unwrap();
+        let ids: Vec<EntityId> = (0..3).map(|i| sim.spawn_def(ship, PlayerId(1), v(i * 150, -i * 400), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
+        let order = Order::MoveWarp { units: ids.clone(), to: v(0, 60_000), queue: false };
+        sim.step(&[Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(order) }]);
+        for g in &mut sim.groups.groups {
+            g.mode = MoveMode::Formation;
+        }
+        if script_fleet {
+            assert!(sim.groups.mark_script_fleet(&ids));
+        }
+        let leader = sim.groups.of_entity(ids[0]).expect("one group").leader;
+        let mut warped = [false; 3];
+        let mut exits: [Option<u64>; 3] = [None; 3];
+        for t in 0..4000u64 {
+            sim.step(&[]);
+            for (i, id) in ids.iter().enumerate() {
+                let in_warp = sim.approach_warp.phase(*id) == Some(IN_WARP);
+                if in_warp {
+                    warped[i] = true;
+                } else if warped[i] && exits[i].is_none() {
+                    exits[i] = Some(t);
+                }
+            }
+            if exits.iter().all(Option::is_some) {
+                break;
+            }
+        }
+        let rows = ids.iter().zip(exits).map(|(id, exit)| (*id, exit.expect("every ship warps and leaves warp"))).collect();
+        (leader, rows)
+    }
+
+    #[test]
+    fn a_script_fleet_warp_move_run_to_its_end_ends_each_ships_warp_on_its_own() {
+        let exit = |rows: &[(EntityId, u64)], id: EntityId| rows.iter().find(|r| r.0 == id).unwrap().1;
+        let (leader, player) = warp_exits(false);
+        let (fleet_leader, fleet) = warp_exits(true);
+        assert_eq!(leader, fleet_leader);
+        let ahead = player.iter().map(|r| r.0).find(|id| *id != leader && exit(&player, *id) == exit(&player, leader));
+        let ahead = ahead.expect("player group (G7): a follower near its slot is held to the leader and leaves warp with it");
+        assert!(exit(&fleet, ahead) < exit(&fleet, leader), "script fleet: that follower leaves warp on its own, before the leader: {fleet:?}");
+        let ticks: std::collections::BTreeSet<u64> = fleet.iter().map(|r| r.1).collect();
+        assert_eq!(ticks.len(), 3, "script fleet: each ship's warp ends at its own tick: {fleet:?}");
+    }
+
+    #[test]
+    fn the_sim_reports_one_ship_moves_and_shows_group_leaders_and_attack_orders() {
+        let db = std::sync::Arc::new(approach_tests::db(Profile::Sta2Classic, Some(1100)));
+        let mut sim = approach_tests::sim_with(db.clone());
+        let ship = db.key("st_destroy").unwrap();
+        let ids: Vec<EntityId> = (0..3).map(|i| sim.spawn_def(ship, PlayerId(1), v(i * 150, 0), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
+        let foe = sim.spawn_def(ship, PlayerId(2), v(0, 900), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let cmd = |seq, o| Command { player: PlayerId(1), seq, kind: CommandKind::Order(o) };
+        let out = sim.step(&[
+            cmd(1, Order::Move { units: ids[..2].to_vec(), to: v(0, 5000), queue: false, mode: None }),
+            cmd(2, Order::MoveWarp { units: vec![ids[2]], to: v(0, 9000), queue: false }),
+        ]);
+        let ordered: Vec<_> = out.events.iter().filter(|e| matches!(e, crate::SimEvent::Ordered { .. })).collect();
+        assert_eq!(ordered, [&crate::SimEvent::Ordered { units: vec![ids[2]], player: PlayerId(1), seq: 2, kind: crate::OrderedKind::MoveWarp, by_script: false }], "a group move raises nothing");
+        // The same seat and seq again, this time a script's move in the seat's name: told apart.
+        let out = sim.step(&[Command { player: PlayerId(1), seq: 2, kind: CommandKind::ScriptOrder(Order::MoveWarp { units: vec![ids[2]], to: v(0, 9500), queue: false }) }]);
+        assert!(out.events.contains(&crate::SimEvent::Ordered { units: vec![ids[2]], player: PlayerId(1), seq: 2, kind: crate::OrderedKind::MoveWarp, by_script: true }));
+        let leader = sim.groups.of_entity(ids[0]).unwrap().leader;
+        let out = sim.step(&[cmd(3, Order::Attack { units: vec![ids[2]], target: foe })]);
+        let rows = &out.view.attrs.order_rows;
+        assert_eq!(rows.iter().map(|r| (r.unit, r.leader, r.attack)).collect::<Vec<_>>(), [(ids[0], Some(leader), None), (ids[1], Some(leader), None), (ids[2], None, Some(foe))]);
     }
 }

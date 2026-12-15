@@ -90,10 +90,10 @@ fn command_all_ships_takes_armada_one_command_numbers() {
     let mut rt = runtime(&s);
     rt.eval::<()>("A1.CommandAllShips(2, 1, nil, false, false)").unwrap();
     let sent = kinds(&mut rt);
-    assert!(matches!(sent.as_slice(), [CommandKind::Order(Order::Stop { units })] if *units == [s.ids[1]]), "{sent:?}");
+    assert!(matches!(sent.as_slice(), [CommandKind::ScriptOrder(Order::Stop { units })] if *units == [s.ids[1]]), "{sent:?}");
     rt.eval::<()>("A1.CommandAllShips(7, 0, 'fx_cruiser', false, false)").unwrap();
     let sent = kinds(&mut rt);
-    assert!(matches!(sent.as_slice(), [CommandKind::Order(Order::AttackAny { units })] if *units == [s.ids[0]]), "{sent:?}");
+    assert!(matches!(sent.as_slice(), [CommandKind::ScriptOrder(Order::AttackAny { units })] if *units == [s.ids[0]]), "{sent:?}");
     // Armada II's STOP number is Armada I's GO: no order without a target.
     let err = rt.eval::<()>("A1.CommandAllShips(3, 1, nil, false, false)").unwrap_err().to_string();
     assert!(err.contains("A1.CommandAllShips"), "{err}");
@@ -110,8 +110,8 @@ fn subsystem_switches_repair_scout_and_hide_reuse_the_armada_two_calls() {
     let a = s.ids[0];
     assert!(matches!(sent[0], CommandKind::Edit(Edit::Subsystem(id, Subsystem::LifeSupport, false)) if id == a), "{sent:?}");
     assert!(matches!(sent[1], CommandKind::Edit(Edit::Subsystem(id, Subsystem::Sensors, false)) if id == a));
-    assert!(matches!(&sent[2], CommandKind::Order(Order::Repair { units, yard: None }) if *units == [a]));
-    assert!(matches!(&sent[3], CommandKind::Order(Order::Scout { units }) if *units == [a]));
+    assert!(matches!(&sent[2], CommandKind::ScriptOrder(Order::Repair { units, yard: None }) if *units == [a]));
+    assert!(matches!(&sent[3], CommandKind::ScriptOrder(Order::Scout { units }) if *units == [a]));
     assert!(matches!(sent[4], CommandKind::Edit(Edit::Hidden(id, true)) if id == a));
     assert_eq!(sent.len(), 5);
 }
@@ -121,12 +121,12 @@ fn a_looping_path_makes_goto_a_patrol() {
     let s = scene();
     let mut rt = runtime(&s);
     rt.eval::<()>("A1.SetPathType('P', 2); A1.Goto(a, 'P', 0)").unwrap();
-    assert!(matches!(kinds(&mut rt).as_slice(), [CommandKind::Order(Order::Patrol { .. })]));
+    assert!(matches!(kinds(&mut rt).as_slice(), [CommandKind::ScriptOrder(Order::Patrol { .. })]));
     rt.eval::<()>("A1.SetPathType('P', 1); A1.Goto(a, 'P', 0)").unwrap();
-    assert!(kinds(&mut rt).iter().all(|k| matches!(k, CommandKind::Order(Order::Move { .. }))));
+    assert!(kinds(&mut rt).iter().all(|k| matches!(k, CommandKind::ScriptOrder(Order::Move { .. }))));
     // `Patrol` makes the path loop before it looks at its unit.
     rt.eval::<()>("pcall(A1.Patrol, 99999, 'P'); A1.Goto(a, 'P', 0)").unwrap();
-    assert!(matches!(kinds(&mut rt).as_slice(), [CommandKind::Order(Order::Patrol { .. })]));
+    assert!(matches!(kinds(&mut rt).as_slice(), [CommandKind::ScriptOrder(Order::Patrol { .. })]));
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn stopped(rt: &mut MissionRuntime) -> Vec<EntityId> {
     let mut ids: Vec<EntityId> = kinds(rt)
         .into_iter()
         .flat_map(|k| match k {
-            CommandKind::Order(Order::Stop { units }) => units,
+            CommandKind::ScriptOrder(Order::Stop { units }) => units,
             other => panic!("{other:?}"),
         })
         .collect();

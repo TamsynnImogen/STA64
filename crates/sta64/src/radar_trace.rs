@@ -112,7 +112,7 @@ fn after_camera(mut trace: ResMut<Trace>, camera: CameraState) {
 impl Trace {
     pub(super) fn commands(&mut self, link: &mut SimLink, batch: &[Command]) {
         for command in batch.iter().filter(|c| c.player == link.player) {
-            let CommandKind::Order(order) = &command.kind else {
+            let Some(order) = command.kind.order() else {
                 continue;
             };
             let (Order::Move {
