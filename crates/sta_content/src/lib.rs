@@ -191,6 +191,7 @@ pub use rules::ApproachRules;
 pub use rules::AutonomyRules;
 pub use rules::CfgRules;
 pub use rules::CrewRules;
+pub use rules::TeamCaps;
 pub use rules::FieldCfg;
 pub use rules::GroupCfg;
 pub use rules::GroupRules;

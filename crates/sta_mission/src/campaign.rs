@@ -1255,6 +1255,7 @@ impl CampaignRunner {
         let gaps = host.map_label_gaps(c, m, &carried);
         let runtime = launch_runtime_with_start(&path, reader, seed, host.seat(), &setup, &sim, host.map_paths(c, m), gaps, host.start_stock(c, m))?;
         let ai_hub = sta_ai::MissionAiHub::new(host.aip_library());
+        runtime.attach_ai_hub(ai_hub.clone());
         self.active = Some(ActiveMission {
             campaign: campaign.to_owned(),
             mission,

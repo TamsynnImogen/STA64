@@ -47,6 +47,7 @@ mod tests;
 #[cfg(test)]
 mod lua36_tests;
 mod titles;
+mod unit_state;
 
 pub(super) fn cineractive_active(lua: &Lua) -> mlua::Result<bool> {
     camera::active(lua)
@@ -97,6 +98,8 @@ pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     dll_objects::install(lua, ctx, &a2)?;
     // After `conditions` (CountStations, IsStation) and `dll_objects` (GetFirstCraft).
     stock_bindings::install(lua, ctx, &a2)?;
+    // After `conditions` (CountCapitalShips).
+    unit_state::install(lua, ctx, &a2)?;
     handles::install(lua, ctx, &a2)?;
     shared_calls::install(lua, ctx, &a2)?;
     resource_calls::install(lua, ctx, &a2)?;

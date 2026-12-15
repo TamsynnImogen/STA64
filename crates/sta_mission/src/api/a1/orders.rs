@@ -2,8 +2,8 @@
 //! player's input; calls with no order or AI seam in the simulation are
 //! retained as `A1.<Name>` calls and counted (see `seams.rs`).
 //!
-//! The trailing `int` of `Goto` and `Stop` is validated and ignored: its
-//! meaning is not measured.
+//! The trailing `int` of `Goto` (both forms), `Stop` and `Attack(unit, target, int)` is
+//! validated and ignored: the engine's bodies never read it (read from the executable, static).
 
 use mlua::{Lua, Table, Value};
 use sta_core::{EntityId, PlayerId};

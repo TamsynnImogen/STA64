@@ -220,6 +220,8 @@ pub struct Rules {
     pub fields: FieldCfg,
     /// Armada I's header-level start (`cfgStarting*`), see [`LegacyStart`].
     legacy_start: LegacyStart,
+    /// The Armada II family's team resource maxima, see [`TeamCaps`].
+    team_caps: TeamCaps,
     /// Explicit `cfgMaxOfficers`, independently of the A2 officer limit keys.
     a1_max_officers: Option<i32>,
     a1_dogfight: A1DogfightRules,
@@ -824,6 +826,37 @@ impl TransporterRules {
     }
 }
 
+/// The team resource maxima of the Armada II family's `RTS_CFG.h`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TeamCaps {
+    /// `MAX_DILITHIUM`.
+    pub dilithium: Option<i64>,
+    /// `MAX_METAL`.
+    pub metal: Option<i64>,
+    /// `MAX_LATINUM`.
+    pub latinum: Option<i64>,
+}
+
+impl TeamCaps {
+    const KEYS: [&'static str; 3] = ["MAX_DILITHIUM", "MAX_METAL", "MAX_LATINUM"];
+
+    /// Read for the mission queries `GetMaxDilithium`, `GetMaxMetal` and `GetMaxLatinum`, which
+    /// answer the header's value for every team (read from the executable, static). Not
+    /// digested: no simulation rule reads them yet.
+    fn from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> TeamCaps {
+        let mut read = |key: &str| {
+            cfg.raw(key)?;
+            let v = cfg.f32(key).filter(|v| v.is_finite()).map(|v| (v as f64).clamp(-1.0e9, 1.0e9).trunc() as i64);
+            if v.is_none() {
+                warnings.push(Warning::new("RTS_CFG.h", format!("{key} is not a number; treated as unset")));
+            }
+            v
+        };
+        let [dilithium, metal, latinum] = Self::KEYS.map(&mut read);
+        TeamCaps { dilithium, metal, latinum }
+    }
+}
+
 /// What a seat starts with when its race ODF authors no start (`normal*`,
 /// `lots*`): Armada I's `RTS_CFG.h` carries one start for every race,
 /// `cfgStartingDilithium` and `cfgStartingCrew`, and its officer maximum,
@@ -1382,6 +1415,7 @@ impl Rules {
             }
         }
         rules.legacy_start = LegacyStart::from_cfg(&cfg, &mut warnings);
+        rules.team_caps = TeamCaps::from_cfg(&cfg, &mut warnings);
         let mut dogfight = A1DogfightRules::default();
         if cfg.raw(A1DogfightRules::KEYS[0]).is_some() {
             match A1DogfightRules::pursuit_angle(&cfg).filter(|v| *v >= 0.0) {
@@ -1843,6 +1877,11 @@ impl Rules {
     /// Armada I's header-level start, for a race that authors none.
     pub fn legacy_start(&self) -> LegacyStart {
         self.legacy_start
+    }
+
+    /// The header's team resource maxima (`MAX_DILITHIUM`, `MAX_METAL`, `MAX_LATINUM`).
+    pub fn team_caps(&self) -> TeamCaps {
+        self.team_caps
     }
 
     /// Explicit `cfgMaxOfficers`; an inherited A2 cap is not used here.
@@ -2720,6 +2759,18 @@ mod legacy_start_tests {
         let d = ContentDigest::from_entries(r.digest_entries());
         assert_eq!(d.get("RTS_CFG.h:cfgStartingDilithium"), Some("1234"));
         assert_eq!(d.get("RTS_CFG.h:cfgStartingCrew"), Some("2345"));
+    }
+
+    #[test]
+    fn team_resource_maxima_are_read_and_not_digested() {
+        let text = "int MAX_DILITHIUM = 4321;\nint MAX_METAL =\t 765;\nint MAX_LATINUM = 12.9;\n";
+        let (r, w) = Rules::from_header(text);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(r.team_caps(), TeamCaps { dilithium: Some(4321), metal: Some(765), latinum: Some(12) });
+        assert_eq!(Rules::from_header("").0.team_caps(), TeamCaps::default());
+        assert_eq!(r.digest_entries(), Rules::default().digest_entries());
+        let (bad, w) = Rules::from_header("int MAX_METAL = lots;\n");
+        assert_eq!((bad.team_caps().metal, w.len()), (None, 1));
     }
 
     #[test]

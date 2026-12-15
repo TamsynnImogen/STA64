@@ -89,6 +89,10 @@ pub struct SpecialView {
     pub scrambled: Vec<ScrambleView>,
     #[serde(default)]
     pub romulan_spies: Vec<EntityId>,
+    /// Units carrying a line-of-sight effect (a spy, a clairvoyance target or a clairvoyant
+    /// link's target), in entity order: the Armada II `IsThereARomulanSpyOnShip` answer.
+    #[serde(default)]
+    pub line_of_sight: Vec<EntityId>,
     /// Craft whose weapons are held only by their own cloak, in entity order.
     #[serde(default)]
     pub cloak_weapon_holds: Vec<EntityId>,
@@ -559,6 +563,7 @@ impl State {
             assimilated: Vec::new(),
             scrambled: Vec::new(),
             romulan_spies: Vec::new(),
+            line_of_sight: Vec::new(),
             cloak_weapon_holds: Vec::new(),
             transwarp_exits: Vec::new(),
             transwarp_entries: Vec::new(),

@@ -561,6 +561,14 @@ impl State {
             }));
             view.romulan_spies.sort_unstable();
             view.romulan_spies.dedup();
+            // The original's spy, clairvoyance and clairvoyant link all attach the same
+            // line-of-sight effect (read from the executable, static).
+            view.line_of_sight.extend(self.effects.iter().filter_map(|e| {
+                (e.until > tick && matches!(e.status, Status::Fleet(fleet_ops4::Status::Spy(_)) | Status::Stock(stock::Status::Intel { .. })))
+                    .then_some(e.target)
+            }));
+            view.line_of_sight.sort_unstable();
+            view.line_of_sight.dedup();
         }
         view.active.sort_unstable();
     }

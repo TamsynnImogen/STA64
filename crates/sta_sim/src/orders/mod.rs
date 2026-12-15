@@ -152,7 +152,7 @@ pub enum Job {
     A1Scout(A1Scout),
 }
 
-/// Active Armada I process modes queried by campaign scripts.
+/// Active process modes queried by mission scripts (Armada I and II).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum A1OrderMode {
     Stop,
@@ -163,10 +163,9 @@ pub enum A1OrderMode {
 }
 
 impl Sim {
+    /// Every profile: the Armada II mode queries (`InStopMode`, `InAttackMode`,
+    /// `OutOfSpecialAttackMode`, `GetCurrentCommand`) read the same process state.
     pub(crate) fn a1_order_modes(&self) -> Vec<(EntityId, A1OrderMode)> {
-        if !crate::group::a1::is_a1_profile(self.content.as_deref()) {
-            return Vec::new();
-        }
         self.units.iter().filter_map(|unit| {
             let id = unit.id;
             if !matches!(unit.kind, EntityKind::Craft | EntityKind::Station) || unit.hull[0] <= Fixed::ZERO

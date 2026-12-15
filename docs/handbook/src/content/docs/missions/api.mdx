@@ -17,6 +17,9 @@ sources:
   - crates/sta_mission/src/api/a2/orders.rs
   - crates/sta_mission/src/api/a2/stock_bindings.rs
   - crates/sta_mission/src/api/a2/camera.rs
+  - crates/sta_mission/src/api/a2/unit_state.rs
+  - crates/sta_mission/src/api/a1/unit_state.rs
+  - crates/sta_mission/src/api/state_queries.rs
   - crates/sta_mission/src/runtime.rs
   - crates/sta_mission/src/sandbox.rs
   - docs/MMM_API.md
@@ -151,6 +154,52 @@ host) answer as the original engine does, read from its executable:
   does), `SetCommandWhatWhoWhereVO` with an unknown ODF does nothing, and
   `IsVisibleToTeam` takes any team number (modulo 32): a number no seat has
   answers false.
+
+### State queries for mods (Armada I and II)
+
+No stock mission calls these; they answer as the original engines do, read
+from their executables. Several names say less than the call does:
+
+- `<System>Active`, `<System>Disabled` and `<System>Destroyed` for `Engines`,
+  `Weapons`, `ShieldGenerator`, `LifeSupport` and `Sensors` take a live craft
+  or station; anything else answers false. *Active*: online and the craft not
+  derelict. *Disabled*: a `Disable<System>` switch or a timed effect holds it
+  off. *Destroyed*: offline and below its full hit points, so a system held off
+  at full strength is not destroyed, and a damaged system that still works is
+  not either.
+- `IsUnconfirmedAlly/Neutral/Enemy(a, b)` read team a's own view of b.
+  `IsConfirmed...(a, b)` take the lower of the two views, so one side at enemy
+  makes the pair confirmed enemies. A team is its own ally.
+- `IsAITeam(t)` and `IsEnabled(t)` (both games): `IsEnabled` is true only for
+  an AI team that is switched on, so a human team is never enabled. A switch
+  thrown earlier in the same script call counts at once.
+- `GetLocationOfFlag(flag)` (Armada II) returns the handle of the unit carrying
+  the flag, not a place; 0 without a carrier. `GetRealTeamOfFlag` and
+  `GetPercievedTeamOfFlag` (spelled as in the engine) answer -1 there.
+  `IsRaceOfFlag` compares the race name case included. `ObjectHasFlag(h)`.
+- `IsValid(h)` (Armada II) only tests `h ~= 0`: the handle of a destroyed
+  object is still valid.
+- `GetShieldPercent` and `GetRealShieldPercent` (Armada II) answer a fraction
+  from 0 to 1 despite the name, and -33 for a handle that names no live craft.
+  Armada II `GetSpecialEnergy` is the raw energy; Armada I `GetSpecialEnergy`
+  is energy over its maximum, 0 to 1, although `SetSpecialEnergy` takes raw
+  energy in both games. Both answer -1 for no live craft.
+- `IsThereARomulanSpyOnShip(h)` (Armada II) is true for any line-of-sight
+  effect on the unit, a clairvoyance target included.
+- `OutOfSpecialAttackMode(h)` is false for a dead unit, like `InAttackMode`
+  and `InStopMode`. `GetCurrentCommand(h)` answers the engine's command number
+  (3 stop, 4 go, 6 attack, 7 special attack, 31 wormhole), 0 for no live craft.
+- `GetMaxDilithium`, `GetMaxMetal` and `GetMaxLatinum` (Armada II) ignore their
+  team and answer the maxima of `RTS_CFG.h` (`MAX_DILITHIUM`, `MAX_METAL`,
+  `MAX_LATINUM`). `GetBiomatter(0)` is 0.
+- Armada I `GetMaxCrew(team)` takes a team (Armada II's takes a handle and
+  ignores it). `IsOdf(h, odf)` compares the ODF name without its `.odf`, case
+  ignored; pass the name without the suffix (whether the original also accepts
+  the suffix is not established, so STA64 answers false for it for now).
+- Armada I's sight checks (`IsVisibleToTeam`, the `CountVisible...` counts and
+  the nearest searches with a viewing team) use the team's own scan: what a
+  confirmed ally sees does not count, as in Armada II.
+- The trailing integer of Armada I `Goto`, `Stop` and `Attack` is never read.
 
 ### Player numbering
 

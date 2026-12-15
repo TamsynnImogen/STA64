@@ -13,6 +13,8 @@
 //!   searches leave out the object they search round.
 //! - `CountUnitsNearPoint(path, r, team, odf, n)`: round point `n` of the path; no point `n`, or no
 //!   such path, counts 0.
+//! - "Seen by a team" is the team's own scan (its units, its sensors, borrowed line-of-sight): a
+//!   confirmed ally's sight does not count, as in Armada II.
 //! - `CountVisibleUnitsNearObject(h, r, team, perceived, odf)`: only objects the centre's team sees;
 //!   with `perceived` set and a team given, the object's perceived team must be that team too.
 //! - `GetNearestObjectNearMe(h, r, team, odf, seen_by, perceived)` and
@@ -76,7 +78,7 @@ struct Search<'a> {
 
 /// Live, not derelict candidates of `s` with their ground-plane distance, ascending id.
 fn candidates<'c>(c: &'c Ctx, s: &Search) -> Vec<(f64, &'c UnitView)> {
-    let visible = s.seen_by.map(|p| c.visible_ids(p));
+    let visible = s.seen_by.map(|p| c.scanned_ids(p));
     c.view
         .units
         .iter()
@@ -87,6 +89,12 @@ fn candidates<'c>(c: &'c Ctx, s: &Search) -> Vec<(f64, &'c UnitView)> {
         .map(|u| (ground(s.centre, pos_f64(u.pos)), u))
         .filter(|(d, _)| s.radius < 0.0 || *d <= s.radius)
         .collect()
+}
+
+/// `CountVisibleUnits(observer, team, perceived, odf)`: the counter at any distance.
+pub(super) fn count_seen(c: &Ctx, observer: PlayerId, team: Option<PlayerId>, perceived: bool, odf: Option<&str>) -> usize {
+    let s = Search { centre: (0.0, 0.0, 0.0), radius: -1.0, team, odf, exclude: EntityId::NONE, seen_by: Some(observer), perceived };
+    candidates(c, &s).len()
 }
 
 /// The nearest candidate; a tie goes to the later one (ascending id).
@@ -138,7 +146,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         let Some(me) = centre(e, "GetNearestEnemy", a[0].id())? else { return Ok(e.handle_value(None)) };
         let c = e.ctx.borrow();
         let (at, half) = (pos_f64(me.pos), a[1].num());
-        let visible = c.visible_ids(me.owner);
+        let visible = c.scanned_ids(me.owner);
         let found = c
             .view
             .units

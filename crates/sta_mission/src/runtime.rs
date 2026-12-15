@@ -735,6 +735,13 @@ impl MissionRuntime {
         out
     }
 
+    /// Let the script read the host's AI hub: `IsAITeam` and `IsEnabled` (both games) answer
+    /// from it, with this tick's switches not yet taken applied on top. Without a hub both
+    /// answer false and are counted as unsupported.
+    pub fn attach_ai_hub(&self, hub: sta_ai::MissionAiHub) {
+        self.inner.ctx.borrow_mut().ai_hub = Some(hub);
+    }
+
     /// The units the script removed with `Entity.remove` since the last call: a removal is not a
     /// destruction the script means to show (A2 `ExplodeNow`, damage and hull edits are not listed).
     /// A host drops the death effect of these ids' `Destroyed` events.
