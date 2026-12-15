@@ -39,7 +39,7 @@
 - [ ] UI-29: Windows and macOS: the file appears under `%APPDATA%\sta64` / `~/Library/Application Support/sta64` after a rebind (needs a windowed run on each OS) (#526)
 - [ ] UI-30: a converted A2 mission hosted in the client shows its opening camera and titles in a headless frame (needs the mission host) (#533)
 - [ ] UI-30: `ScriptReply` becomes a command in the shared stream (seam) so movie/message/skip answers replay (#533)
-- [x] UI-30: `SetCameraZoom`, `CineractiveCameraOffset`, `CineractiveShot` meanings measured on the bench, then consumed (#533) (done: CineractiveCameraOffset and SetCameraZoom consumed in crates/sta64/src/input/camera_cinematic.rs)
+- [ ] UI-30: `SetCameraZoom`, `CineractiveCameraOffset`, `CineractiveShot` meanings measured on the bench, then consumed (#533)
 - [x] UI-30: map loader fills `ScenePaths` so path-point shots resolve (#533) (done: the mission host inserts `ScenePaths` from the map's paths, `game/mission_host.rs`)
 - [x] LUA-11: read the A2 BZN path list (sta_bzn) and fill `A2.paths`, then `Goto`/`BuildObject`/`GetDistance` by path run (19-22 missions) (#550) (done: `campaign::read_map_paths` fills `A2.paths`, CON-47)
 - [x] LUA-11: engine-owned team variables (strength/moons/tried_warp) written from the sim for the AIP switching rules; fleet objects (`CreateNew*Fleet`) (#550) (dup of later.md:32)
@@ -131,7 +131,7 @@
 - [ ] Bench: measure the original's orbital placement ghost (snap position, bearing source, facing side, `orbitTime`) and implement orbiting (SIM-62 follow-up).
 - [ ] NET: a stopped peer that cannot reach the differing tick (records missing) writes its report after 10 s, but the match then still waits for `RepairOverdue`; consider the host ending the match with a reason when no repair request comes.
 - [ ] Armada I fed1 in a real window: intro plays its shots, Space jumps to the zoom-out, camera control returns, start view at the original's height.
-- [x] Wire `SetCameraZoom` and `OVERVIEW_MIN/MAX_HEIGHT` zoom limits to the orbit camera. (done: OVERVIEW_MIN_HEIGHT in crates/sta64/src/map/mod.rs and SetCameraZoom in input/camera_cinematic.rs)
+- [ ] Wire `SetCameraZoom` and `OVERVIEW_MIN/MAX_HEIGHT` zoom limits to the orbit camera.
 - [ ] Audio lane: play cineractive voice/music so A1 intros keep their original length in the client.
 - [x] Graphics section in the options screen for `RenderQuality` (shadows, MSAA, nebula steps), persisted in the UI-29 store. (done: OptionsPage::Graphics and nebula steps in crates/sta64/src/ui/graphics.rs)
 - [ ] Options -> Graphics on a real desktop: change Windowed size, toggle Fullscreen (monitor resolution), Vertical sync and Show FPS, then restart and confirm the choices persist. Repeat from an in-game Options menu, including a match launched directly, and check returning from fullscreen after manually resizing/maximizing the window. Window-component tests and windowless GPU captures cover these display controls; compositor/HiDPI behavior still needs manual acceptance. Android retains its native window size/mode.

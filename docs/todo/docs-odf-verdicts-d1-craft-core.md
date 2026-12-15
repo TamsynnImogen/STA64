@@ -2,7 +2,7 @@
 
 ## Follow-ups
 
-- [x] healthRate: passive hull regeneration of every living, non-derelict craft (default a fifth of its shield rate, no combat gate) is missing in the Armada II family; STA64 states hulls never regenerate there. Behaviour-change row when done (#883). (done: sta_sim/src/repair/service.rs:688)
+- [ ] healthRate: passive hull regeneration of every living, non-derelict craft (default a fifth of its shield rate, no combat gate) is missing in the Armada II family; STA64 states hulls never regenerate there. Behaviour-change row when done (#883).
 - [ ] healthRate in Armada I: the key does not exist there; check that the yard and repair-ship service does not scale hull repair by it in that profile (possible must-stop, unverified).
 - [ ] `<system>RepairTime` (engines, lifesupport, weapons, sensors): passive system repair, destroyed systems included, is missing; an absent key means one second per point; Armada I's value is the time for the whole system (#883).
 - [ ] `<system>Hitpoints`: an absent key leaves a one-point subsystem in the original, STA64 has none; fractions truncate; cfg bonus not added (#883).
