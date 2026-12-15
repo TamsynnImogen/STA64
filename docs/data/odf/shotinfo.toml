@@ -4,3 +4,8 @@ key = "shotInfo"
 engine = "A2"
 kind = "event"
 purpose = "Effect event triggered on impact of the ordnance"
+
+[support]
+status = "partial"
+note = "Ordnance key, read in every game. On a hit on a live target the original triggers the named events-table entry at the target, with no race; an empty name or one the table does not have triggers nothing. STA64 plays the event when the target is the local player's, or the event is Global. Interim: it plays in the local player's race and without a position; what the original plays at the target is a bench question in the checklist issue."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

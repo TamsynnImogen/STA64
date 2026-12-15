@@ -2926,6 +2926,36 @@ fn installed_roots_bars_for_a_station_and_a_ship_follow_the_install_data() {
     }
 }
 
+/// #2021: a replacement weapon whose definition starts it toggled on (`isToggledOn`) shows its button lit from the
+/// start; the same weapon without the key does not.
+#[test]
+fn a_replacement_weapon_that_starts_toggled_on_has_its_button_lit() {
+    for on in [false, true] {
+        let fake = sta_content::fake::db();
+        let mut builder = ContentDb::builder().profile(sta_content::Profile::Fo4).features(fake.features().clone());
+        for weapon in fake.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        let raw = sta_odf::resolve("ui_swap", &mut |_| Some("classLabel = replaceweapon\nreplacement0class0 = fx_frigate\n".to_owned())).unwrap();
+        let mut swap = sta_content::WeaponDef::new("ui_swap", "replaceweapon", sta_content::WeaponKind::Beam);
+        swap.replace = sta_content::lifecycle::replace_def(&raw);
+        swap.starts_toggled_on = on;
+        builder = builder.weapon(swap);
+        for unit in fake.units() {
+            let mut unit = unit.clone();
+            if unit.odf == "fx_cruiser" {
+                unit.hardpoints.push(sta_content::Hardpoint { weapon: DefRef::new("ui_swap"), node: String::new(), arc: None });
+            }
+            builder = builder.unit(unit);
+        }
+        let db = Arc::new(builder.build().unwrap());
+        let feed = feed(&db);
+        let cruiser = db.unit(db.key("fx_cruiser").unwrap()).unwrap();
+        let slot = sta_sim::specials::specials_indexed(&db, cruiser).position(|(_, _, w)| w.odf == "ui_swap").unwrap() as u8;
+        assert_eq!(special_lit(&feed, slot), on, "isToggledOn = {on}");
+    }
+}
+
 /// A yard's repeat-build switch is a special whose on state shows on its own button: lit while any selected unit
 /// has it on, in the shared button ODF's tint, and not lit when it is off.
 #[test]
