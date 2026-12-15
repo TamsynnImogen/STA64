@@ -9,7 +9,7 @@
 - [?] `transferRates.crew` and `.officers` read 0: STA64 reads no crew or officer transfer rate from the ODF, which the engine does.
 - [?] `repairTarget = craft` gives the beam's systems, hull (and, where the beam repairs shields, shield) work for one update; the engine's routine also fires the repair weapon at the craft, which STA64 does not show.
 - [?] `buildFreighter()` hands out the freighter as a pending handle (resolved on the next update), like `Entity.add`; the engine answers it at once.
-- [?] `buildFreighter()`'s freighter starts as the free freighter after a weld does (it heads for the nearest resource node); the engine's routine adds it to the station's berth line and orders it to queue there. (review of #2092)
+- [?] `buildFreighter()`'s freighter starts as the free freighter after a weld does (it heads for the nearest resource node); the engine's routine adds it to the station's berth line and orders it to queue there (review of #2092).
 
 ## Follow-ups
 
