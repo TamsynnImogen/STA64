@@ -225,3 +225,16 @@ fn the_special_energy_value_setter_writes_the_maximum() {
     assert_eq!(edits(&mut s.rt), [Edit::MaxSpecialEnergy(skiff, n(64))], "the loader's setter writes the maximum, not the energy");
     assert!(s.rt.unsupported().is_empty(), "{:?}", s.rt.unsupported());
 }
+
+#[test]
+fn writes_read_back_on_the_tick_they_are_made() {
+    let s = scene();
+    let read: (f64, f64, f64, i64, f64) = s.rt.eval(
+        "local r, w, c = U('q_rock').resources, U('q_world'), U('q_seeder')
+         r.dilithium = 5; r.dilithium = 8; r.metal = -4
+         w.population = 10; w.population = 20
+         c.colonists = 12.7; c.colonists = 30.2; c.initialPopulation = 6.5
+         return r.dilithium, r.metal, w.population, c.colonists, c.initialPopulation",
+    ).unwrap();
+    assert_eq!(read, (8.0, 0.0, 20.0, 30, 6.5), "the last write, as the sim will keep it");
+}

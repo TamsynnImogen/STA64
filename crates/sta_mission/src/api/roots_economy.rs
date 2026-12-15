@@ -22,6 +22,8 @@
 //! - colony ships: `planet` (the planet of its order), `colonists` and `initialColonists`
 //!   (whole numbers), `initialPopulation`. These are the counters of a colonize order; a ship
 //!   with none reads nil and 0, and a write to it is counted (STA64 keeps them with the order).
+//!
+//! A write reads back at once (as the sim will keep it), before the sim's view shows it.
 
 use mlua::{AnyUserData, Lua, UserDataFields, Value};
 use sta_core::{EntityId, Fixed};
@@ -30,6 +32,8 @@ use sta_sim::view::CargoShipRow;
 use sta_sim::world::EntityKind;
 
 use super::entity::Entity;
+use super::entity_ref::EntityRef;
+use super::spawn;
 use super::roots_fields::{fixed, name};
 use super::roots_production::{entity_or_nil, getter};
 use super::{Ctx, Shared};
@@ -77,12 +81,46 @@ fn setter<F: UserDataFields<Entity>>(f: &mut F, key: &'static str, label: &'stat
     });
 }
 
+/// The largest value the sim keeps for these writes (its bounds).
+const LIMIT: f64 = 1e9;
+
+/// What a write reads back on the tick it was made, until the view shows it.
+fn hold(c: &mut Ctx, id: EntityId, label: &'static str, v: f64) {
+    spawn::overlay_set(c, &EntityRef::Existing(id), label, spawn::Overlay::Num(v));
+}
+
+/// The value written this tick, else the view's.
+fn held(c: &Ctx, id: EntityId, label: &'static str, view: f64) -> f64 {
+    spawn::overlay_num(c, &EntityRef::Existing(id), label).unwrap_or(view)
+}
+
+/// The read-back label of a node's resource slot.
+const SLOT_LABELS: [&str; 4] = [
+    "ResourceInterface.resources.dilithium",
+    "ResourceInterface.resources.latinum",
+    "ResourceInterface.resources.metal",
+    "ResourceInterface.resources.biomatter",
+];
+
+fn counter_label(counter: ColonyCounter) -> &'static str {
+    match counter {
+        ColonyCounter::Colonists => "Colony.colonists",
+        ColonyCounter::InitialColonists => "Colony.initialColonists",
+        ColonyCounter::InitialPopulation => "Colony.initialPopulation",
+    }
+}
+
 /// A colony counter write: the order's counter, counted for a ship with no order.
 fn colony(c: &mut Ctx, id: EntityId, counter: ColonyCounter, v: f64) {
     if c.view.mission_cargo.colony_ship(id).is_none() {
         c.unsupported("Colony counters on a colony ship with no colonize order");
         return;
     }
+    let kept = match counter {
+        ColonyCounter::InitialPopulation => v.clamp(-LIMIT, LIMIT),
+        _ => v.clamp(0.0, LIMIT),
+    };
+    hold(c, id, counter_label(counter), kept);
     c.edit(Edit::ColonyShip(id, counter, fixed(v)));
 }
 
@@ -136,9 +174,13 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
         Ok(Value::Number(rules.map_or(0.0, num)))
     });
     getter(f, "population", planet, |_, _, c, id, _| {
-        Ok(Value::Number(c.view.colonies.iter().find(|r| r.id == id).map_or(0.0, |r| num(r.population))))
+        let view = c.view.colonies.iter().find(|r| r.id == id).map_or(0.0, |r| num(r.population));
+        Ok(Value::Number(held(c, id, "Planet.population", view)))
     });
-    setter(f, "population", "planet", |c, id, v| c.edit(Edit::PlanetPopulation(id, fixed(v))));
+    setter(f, "population", "planet", |c, id, v| {
+        hold(c, id, "Planet.population", v.clamp(-LIMIT, LIMIT));
+        c.edit(Edit::PlanetPopulation(id, fixed(v)));
+    });
     getter(f, "populationLevel", planet, |_, _, c, id, _| {
         Ok(Value::Integer(c.alive(id).and_then(|u| c.def(u)).map_or(0, |d| i64::from(d.planet_max_population))))
     });
@@ -146,13 +188,16 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
     let colony_ship = |_: &Ctx, _: EntityId, l: &str| l == "colony";
     getter(f, "planet", colony_ship, |lua, e, c, id, _| entity_or_nil(lua, e, c, c.view.mission_cargo.colony_ship(id).map(|r| r.planet)));
     getter(f, "colonists", colony_ship, |_, _, c, id, _| {
-        Ok(Value::Integer(c.view.mission_cargo.colony_ship(id).map_or(0, |r| num(r.colonists).trunc() as i64)))
+        let view = c.view.mission_cargo.colony_ship(id).map_or(0.0, |r| num(r.colonists));
+        Ok(Value::Integer(held(c, id, "Colony.colonists", view).trunc() as i64))
     });
     getter(f, "initialColonists", colony_ship, |_, _, c, id, _| {
-        Ok(Value::Integer(c.view.mission_cargo.colony_ship(id).map_or(0, |r| num(r.initial_colonists).trunc() as i64)))
+        let view = c.view.mission_cargo.colony_ship(id).map_or(0.0, |r| num(r.initial_colonists));
+        Ok(Value::Integer(held(c, id, "Colony.initialColonists", view).trunc() as i64))
     });
     getter(f, "initialPopulation", colony_ship, |_, _, c, id, _| {
-        Ok(Value::Number(c.view.mission_cargo.colony_ship(id).map_or(0.0, |r| num(r.initial_population))))
+        let view = c.view.mission_cargo.colony_ship(id).map_or(0.0, |r| num(r.initial_population));
+        Ok(Value::Number(held(c, id, "Colony.initialPopulation", view)))
     });
     // The loader's binding takes an int for the two colonist counts.
     setter(f, "colonists", "colony", |c, id, v| colony(c, id, ColonyCounter::Colonists, v.trunc()));
@@ -169,7 +214,8 @@ fn resources(lua: &Lua, ctx: &Shared, id: EntityId) -> mlua::Result<Value> {
         match super::player::RESOURCES.iter().find(|(n, _)| *n == k) {
             Some((_, slot)) => {
                 let c = read.borrow();
-                Ok(Value::Number(c.view.mission_cargo.node(id).map_or(0.0, |a| num(a[usize::from(*slot)]))))
+                let view = c.view.mission_cargo.node(id).map_or(0.0, |a| num(a[usize::from(*slot)]));
+                Ok(Value::Number(held(&c, id, SLOT_LABELS[usize::from(*slot)], view)))
             }
             None if k == "crew" || k == "officers" => Ok(Value::Number(0.0)),
             None => super::stub_member(lua, "Container", Value::String(lua.create_string(&k)?)),
@@ -180,7 +226,10 @@ fn resources(lua: &Lua, ctx: &Shared, id: EntityId) -> mlua::Result<Value> {
         let amount = number(&format!("resources.{k}"), &v)?;
         let mut c = write.borrow_mut();
         match super::player::RESOURCES.iter().find(|(n, _)| *n == k) {
-            Some((_, slot)) => c.edit(Edit::NodeAmount(id, *slot, fixed(amount))),
+            Some((_, slot)) => {
+                hold(&mut c, id, SLOT_LABELS[usize::from(*slot)], amount.clamp(0.0, LIMIT));
+                c.edit(Edit::NodeAmount(id, *slot, fixed(amount)));
+            }
             None => c.unsupported(&format!("ResourceInterface.resources.{k} = x (STA64's nodes hold no {k})")),
         }
         Ok(())

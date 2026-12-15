@@ -74,7 +74,7 @@ impl Sim {
             }
         }
         if let Some(energy) = properties.energy {
-            let cap = crate::specials::energy_def(def)?.max;
+            let cap = self.specials.pool(id, def)?.max;
             if energy < Fixed::ZERO
                 || energy > cap
                 || properties.hull.unwrap_or(unit.hull)[0] <= Fixed::ZERO

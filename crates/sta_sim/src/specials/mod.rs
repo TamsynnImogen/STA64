@@ -326,17 +326,19 @@ impl Specials {
         energy_def(def).map(|e| EnergyDef { max: self.max_energy(id, def), ..e })
     }
 
-    /// `Edit::MaxSpecialEnergy`: the unit's maximum, kept within 0..1e9 (STA64's bounds; the
-    /// loader writes the raw field). The current energy is cut to it, never raised. False for a
-    /// unit with no pool.
+    /// `Edit::MaxSpecialEnergy`: the unit's maximum, written raw as the loader does, within
+    /// 0..1e9 (STA64's bounds). The energy is left as it is: the refill and the energy edits
+    /// clamp to the new maximum. The pool is made (full, at the old maximum) if it was not yet.
+    /// False for a unit with no pool.
     pub(crate) fn set_max_energy(&mut self, units: &Entities, db: &ContentDb, id: EntityId, to: Fixed) -> bool {
         let Some(def) = units.get(id).filter(|unit| unit.hull[0] > Fixed::ZERO).and_then(|unit| db.unit(unit.def)) else {
             return false;
         };
         let Some(pool) = self.pool(id, def) else { return false };
         let max = to.max(Fixed::ZERO).min(Fixed::from_int(1_000_000_000));
-        let now = self.energy.get(id).copied().unwrap_or(pool.max);
-        self.energy.insert(id, now.min(max));
+        if self.energy.get(id).is_none() {
+            self.energy.insert(id, pool.max);
+        }
         self.max.insert(id, max);
         true
     }
@@ -377,7 +379,7 @@ impl Specials {
     /// (pools start full at the first step; an order may come first).
     pub(crate) fn ensure_pool(&mut self, id: EntityId, def: &UnitDef) {
         if self.energy.get(id).is_none()
-            && let Some(e) = energy_def(def)
+            && let Some(e) = self.pool(id, def)
         {
             self.energy.insert(id, e.max);
         }
@@ -555,7 +557,7 @@ impl Specials {
         };
         if self.energy.get(id).is_none() {
             // Pools start full; the first step would have made it.
-            if let Some(e) = db.unit(u.def).and_then(energy_def) {
+            if let Some(e) = db.unit(u.def).and_then(|d| self.pool(id, d)) {
                 self.energy.insert(id, e.max);
             }
         }
@@ -635,7 +637,7 @@ impl Specials {
         let Some(def) = self.effective_cloak(db, unit) else { return false };
         let flags = unit.flags;
         if self.energy.get(id).is_none()
-            && let Some(e) = db.unit(unit.def).and_then(energy_def)
+            && let Some(e) = db.unit(unit.def).and_then(|d| self.pool(id, d))
         {
             self.energy.insert(id, e.max);
         }

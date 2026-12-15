@@ -7,11 +7,12 @@
 - [?] `startStation` and `destinationStation` are the two stations of STA64's trade route; that they are the engine's start and goal stations (rather than the station it is heading for now) is not established.
 - [?] `nextCargo` is the resource the route loads or ships, 0 on a goods route or none.
 - [?] A colony ship with no colonize order reads nil and 0 and counts a write. The engine's fields before any order are not measured.
-- [?] A lower `maxSpecialEnergy` cuts the energy at once; the engine writes the raw field and the next refill clamps.
-- [?] A `resources` write reads back on the next update, not at once.
-- [?] `colonists` and `initialColonists` writes truncate to whole numbers, as the loader's int binding does.
+
+## Rules followed
+
+- `maxSpecialEnergy` is written raw, as the loader writes the field: the energy is left as it is, and the refill and the energy edits clamp to the new maximum.
+- `colonists` and `initialColonists` writes truncate to whole numbers: the loader's binding takes an int.
 
 ## Follow-ups
 
 - [ ] Batch R3 part 2: `Freighter.spaceRemaining` and the freighter names (`amount`, `resource`, `droppingOff`, `source`, `station`, `maxAmount`, `getMaxAmount`), `ResourceInterface.infinite`, `miner`, `orbitalStation`, `Planet.oldRace`, `hasShields` (Q6), `orbitalOmega` and `numberOfHoldingBeams` (Q5), `IonStorm`/`UtritiumBall` `timeLeft` and `state`, `UtritiumBall.owner`, `Nebula.allowConstruction`, `Mine.state`, `Wormhole.name`.
-- [ ] Pin the edit tags 68 to 70 in a `command.rs` test once #2092 (65, 66) and #2082 (67) are merged.
