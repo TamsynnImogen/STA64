@@ -23,6 +23,7 @@ mod audio;
 mod capture;
 mod save;
 mod crash_report;
+mod shutdown;
 #[cfg(any(windows, target_os = "linux"))]
 mod maintenance;
 mod diagnostics;
@@ -200,6 +201,7 @@ pub fn run(mut cfg: LaunchConfig) {
             }),
             ..default()
         }));
+        shutdown::install(&mut app);
     }
     app.insert_resource(render::sprites::SpriteTables(std::sync::Arc::new(table)))
         .insert_resource(teams)

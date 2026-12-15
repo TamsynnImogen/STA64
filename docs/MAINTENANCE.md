@@ -92,6 +92,12 @@ sessions. A pending, unlocked session is offered at next launch. There is no
 unsaved match recovery or memory dump collection. Set STA64_AUTOMATED=1 for
 custom automation. Bench, CI, headless and mission-report paths bypass the UI.
 
+Closing the first window while the graphics driver is compiling pipelines
+can take a little longer than closing a warm session. The windowed client
+waits up to 30 seconds for active compiler tasks on the final frame. It logs
+a warning on timeout. This also applies when the helper is unavailable.
+Forced process termination bypasses that wait.
+
 The UI is embedded in the helper. Each window uses an ephemeral IPv4 loopback
 listener and a random fragment capability, checks Host and Origin and requires
 a custom header. No remote scripts, fonts or telemetry. Local software running
