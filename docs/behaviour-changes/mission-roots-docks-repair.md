@@ -1,4 +1,4 @@
-# PR #NN: Roots loader for mods: mining and trading stations, repair queues
+# PR #2092: Roots loader for mods: mining and trading stations, repair queues
 
 Evidence grade: read from the executable, static (the Roots Lua mission loader binary and its
 published source; the Armada II transfer berth, trading station, shipyard and repair ship
