@@ -679,10 +679,9 @@ fn vector_arithmetic() {
         local a, b = Vector(1, 2, 3), Vector(4, 6, 3)
         local s, d, m = a + b, b - a, a * 2
         S = s.x .. ',' .. s.y .. ',' .. s.z
-        D = (b - a):length()
+        D = (b - a).length
         M = m.z
-        DOT = a * b
-        DIST = a:distance(b)
+        DOT = a:dot(b)
         EQ = (a == Vector(1, 2, 3))
         "#,
     );
@@ -690,7 +689,6 @@ fn vector_arithmetic() {
     assert_eq!(g.global::<f64>("D"), 5.0);
     assert_eq!(g.global::<f64>("M"), 6.0);
     assert_eq!(g.global::<f64>("DOT"), 4.0 + 12.0 + 9.0);
-    assert_eq!(g.global::<f64>("DIST"), 5.0);
     assert!(g.global::<bool>("EQ"));
 }
 
@@ -1452,3 +1450,4 @@ fn a_dead_handle_reads_minus_one_for_hull_value_and_max_hull() {
 }
 
 mod loader_calls;
+mod loader_extras;

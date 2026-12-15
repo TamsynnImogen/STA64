@@ -480,6 +480,18 @@ impl UserData for Camera {
             };
             camera_intent::submit(&mut c.ctx.borrow_mut(), Intent::Call { name: "Camera.center", args: vec![arg] }).map_err(mlua::Error::runtime)
         });
+        // `Camera:zoom(v)` is Armada II's `SetCameraZoom(v)` (`mmm_loader.dll`, static).
+        m.add_method("zoom", |_, c, args: Variadic<Value>| {
+            let [value] = args.as_slice() else {
+                return Err(mlua::Error::runtime("Camera:zoom takes one number"));
+            };
+            let arg = super::native_camera::number("SetCameraZoom", value)?;
+            super::native_camera::submit(&c.ctx, "SetCameraZoom", vec![arg])
+        });
+        // `Camera:project(v)`: the loader answers the screen point of the local camera, or the zero
+        // vector without one. Mission Lua runs in lockstep on every peer and in replays, so STA64
+        // always answers the zero vector; a mod that needs screen positions uses the UI layer.
+        m.add_method("project", |lua, _, _: Variadic<Value>| crate::api::vector(lua, (0.0, 0.0, 0.0)));
     }
 }
 

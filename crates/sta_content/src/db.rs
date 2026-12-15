@@ -65,6 +65,8 @@ pub struct ContentDb {
     /// The officer text keys the race ODFs author, by race key (presentation only: never in the digest).
     race_officer_text: Arc<[(String, crate::RaceOfficerText)]>,
     race_log_labels: Arc<[(String, crate::RaceLogLabels)]>,
+    /// What mission scripts read of each race ODF (Roots `Race` fields; never in the digest).
+    race_script: Arc<[crate::RaceScriptValues]>,
     /// `insufficientOfficersEvent` by race key and ODF stem (presentation only: never in the digest).
     race_officer_events: Arc<[(String, String)]>,
     /// The install's game event names in file order (`events.dat`, else `events.odf`): an event's
@@ -138,6 +140,18 @@ impl ContentDb {
     /// in any case; `None` when the race writes neither.
     pub fn race_log_labels(&self, race: &str) -> Option<&crate::RaceLogLabels> {
         self.race_log_labels.iter().find(|(key, _)| key.eq_ignore_ascii_case(race.trim())).map(|(_, labels)| labels)
+    }
+
+    /// What a mission script reads of a race ODF, by race key in any case; `None` for a race the
+    /// install's race list does not have.
+    pub fn race_script_values(&self, race: &str) -> Option<&crate::RaceScriptValues> {
+        self.race_script.iter().find(|r| r.name.eq_ignore_ascii_case(race.trim()))
+    }
+
+    /// This database with these race values for mission scripts, as the race ODFs would give them.
+    pub fn with_race_script_values(mut self, values: Vec<crate::RaceScriptValues>) -> Self {
+        self.race_script = Arc::from(values);
+        self
     }
 
     /// This database with these race Admiral's Log label keys, as the race ODFs would give them.
@@ -305,6 +319,7 @@ impl ContentDb {
         let (races, race_warnings) = crate::Races::load(vfs, index);
         db.race_officer_text = Arc::from(races.officer_texts());
         db.race_log_labels = Arc::from(races.log_label_table());
+        db.race_script = Arc::from(races.script_values());
         db.race_officer_events = Arc::from(races.officer_event_table());
         db.game_events = sta_assets::audio::Events::load(vfs).iter().map(|event| event.name.clone()).collect();
         if profile.has_fo_hook() {
@@ -1302,6 +1317,7 @@ impl ContentBuilder {
             xp_denied: Arc::default(),
             race_officer_text: Arc::default(),
             race_log_labels: Arc::default(),
+            race_script: Arc::default(),
             race_officer_events: Arc::default(),
             game_events: Arc::default(),
             gift_denied: Arc::default(),

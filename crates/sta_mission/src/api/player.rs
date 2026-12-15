@@ -33,7 +33,11 @@ fn relation_name(r: Relation) -> &'static str {
     }
 }
 
-const RESOURCES: [(&str, u8); 4] = [("dilithium", 0), ("latinum", 1), ("metal", 2), ("biomatter", 3)];
+/// The stock names, then the loader's Fleet Operations aliases of the same slots (`tritanium` is
+/// latinum, `collectiveConnections` metal, `supply` biomatter; `mmm_loader.dll`, static).
+const RESOURCES: [(&str, u8); 7] = [
+    ("dilithium", 0), ("latinum", 1), ("metal", 2), ("biomatter", 3), ("tritanium", 1), ("collectiveConnections", 2), ("supply", 3),
+];
 
 fn resources(lua: &Lua, p: &Player) -> mlua::Result<mlua::Table> {
     let t = lua.create_table()?;
@@ -52,6 +56,8 @@ fn resources(lua: &Lua, p: &Player) -> mlua::Result<mlua::Table> {
                 Some((_, i)) => {
                     Ok(Value::Number(view.and_then(|p| p.resources.get(*i as usize)).map_or(0.0, |v| v.to_f32() as f64)))
                 }
+                // Only the entity container has officers; the team's has no such name (nil).
+                None if k == "officers" => Ok(Value::Nil),
                 None => {
                     drop(c);
                     super::stub_member(lua, "resources", Value::String(lua.create_string(&k)?))
@@ -213,6 +219,7 @@ impl UserData for Player {
             }
             Ok(())
         });
+        m.add_method("getAmountTraded", |_, p, args: MultiValue| super::roots_fields::amount_traded(&p.ctx, p.id, &args));
         m.add_method("loadAIP", |_, p, name: Option<String>| {
             let mut c = p.ctx.borrow_mut();
             c.ai_requests.push(sta_ai::AiRequest::Load(p.id, name.unwrap_or_default()));
@@ -405,6 +412,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
                 "ferengiCanSteal" => Value::Boolean(b.game_switches[1]),
                 "ferengiCanTrade" => Value::Boolean(b.game_switches[2]),
                 "gameSpeed" => Value::Number(1.0),
+                "updateTime" => Value::Number(b.roots.update_time),
                 _ => {
                     drop(b);
                     super::stub_member(lua, "Game", Value::String(lua.create_string(&k)?))?
@@ -425,6 +433,13 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
                 Value::String(s) => s.to_str()?.to_owned(),
                 _ => return t.raw_set(k, v),
             };
+            if name == "updateTime" {
+                let Some(seconds) = (match v { Value::Integer(n) => Some(n as f64), Value::Number(n) if !n.is_nan() => Some(n), _ => None }) else {
+                    return Err(mlua::Error::runtime("Game.updateTime requires a number"));
+                };
+                c.borrow_mut().roots.update_time = seconds;
+                return Ok(());
+            }
             let switch = match name.as_str() {
                 "allowSave" => None,
                 "allowWarp" => Some((0, "Game.allowWarp", MissionSwitch::AllowWarp)),

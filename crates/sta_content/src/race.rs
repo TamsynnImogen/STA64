@@ -233,6 +233,23 @@ impl RaceRepair {
     }
 }
 
+/// What a mission script reads of one race ODF: the Roots Lua loader's `Race` fields, which read
+/// the engine's race record raw (`mmm_loader.dll`, read from its source and binary, static). Never
+/// in the content digest: no rule of the sim reads them through this.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RaceScriptValues {
+    /// The race key of its units (`RaceDef::name`), lower case.
+    pub name: String,
+    /// `displayName`: the string-table key as authored, not resolved text.
+    pub display_key: Option<String>,
+    /// `instantActionSlot`: the race's place in the setup list; `None` when it has none.
+    pub slot: Option<i64>,
+    /// `boardingStrength`, the engine default when absent.
+    pub boarding_strength: Fixed,
+    /// `repairStrength` as authored; `None` when absent.
+    pub repair_strength: Option<Fixed>,
+}
+
 /// What a team's race changes about the team itself (SIM-54), read from the
 /// race ODF when it differs from the identity:
 ///
@@ -839,6 +856,26 @@ impl Races {
 
     pub(crate) fn xp_denied_races(&self) -> &[String] {
         &self.xp_denied
+    }
+
+    /// One row per race key, in race order: of the races sharing a key, the playable one, else the
+    /// first (the race a lookup by name finds).
+    pub(crate) fn script_values(&self) -> Vec<RaceScriptValues> {
+        let mut out: Vec<RaceScriptValues> = Vec::new();
+        for first in &self.races {
+            if out.iter().any(|r| r.name == first.name) {
+                continue;
+            }
+            let race = self.races.iter().find(|r| r.name == first.name && r.slot.is_some_and(|s| s >= 0)).unwrap_or(first);
+            out.push(RaceScriptValues {
+                name: race.name.clone(),
+                display_key: race.display_key.clone(),
+                slot: race.slot,
+                boarding_strength: self.boarding(&race.name).boarding_strength,
+                repair_strength: self.repair.iter().find(|(stem, _)| *stem == race.stem).and_then(|(_, r)| r.strength),
+            });
+        }
+        out
     }
 
     /// The races that set any boarding key, by lower-case key, in race order.
@@ -1574,6 +1611,26 @@ mod tests {
         }
         let (races, _) = Races::load_with_profile(Profile::Sta1Classic, &mut loader(&files));
         assert!(races.officer_event_table().is_empty(), "Armada I has no such key");
+    }
+
+    #[test]
+    fn script_values_give_each_race_key_once_with_its_raw_values() {
+        let (races, _) = Races::load_with(&mut loader(&[
+            ("races", "race0=alpha\nrace1=plain\nrace2=watcher"),
+            ("alpha", "name=Alpha\ninstantActionSlot=1\ndisplayKey=MADE_UP_ALPHA\nboardingStrength=1.5\nrepairStrength=2.5"),
+            ("plain", "name=plain\ninstantActionSlot=0"),
+            ("watcher", "name=Alpha"),
+        ]));
+        let rows = races.script_values();
+        assert_eq!(rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["alpha", "plain"]);
+        assert_eq!(rows[0].display_key.as_deref(), Some("MADE_UP_ALPHA"));
+        assert_eq!((rows[0].slot, rows[0].boarding_strength, rows[0].repair_strength), (Some(1), Fixed::from_f64(1.5), Some(Fixed::from_f64(2.5))));
+        assert_eq!((rows[1].slot, rows[1].boarding_strength, rows[1].repair_strength), (Some(0), Fixed::ONE, None));
+        let db = crate::fake::db().with_race_script_values(rows.clone());
+        assert_eq!(db.race_script_values("ALPHA"), Some(&rows[0]));
+        assert_eq!(db.race_script_values("nosuchrace"), None);
+        // Presentation and script lookups only: the content digest does not see them.
+        assert_eq!(db.digest(), crate::fake::db().digest());
     }
 
     #[test]

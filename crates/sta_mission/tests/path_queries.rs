@@ -42,7 +42,7 @@ fn existence_count_and_points_follow_authored_geometry() {
             r#"
             local p = Path('fLyBy').points
             local doubled = p[1] + p[1]
-            assert(p[1]:distance(Vector(12.5, -2, 30)) == 0)
+            assert((p[1] - Vector(12.5, -2, 30)).length == 0)
             assert(p[0] == nil and p[3] == nil)
             return #p, p[1].x, p[1].y, p[1].z,
                    p[2].x, p[2].y, p[2].z, doubled.x

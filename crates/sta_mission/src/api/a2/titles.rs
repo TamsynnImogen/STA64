@@ -109,6 +109,17 @@ impl UserData for Ui {
         m.add_method("addTitle", |_, ui, args: MultiValue| add(ui, args, false));
         m.add_method("addSubtitle", |_, ui, args: MultiValue| add(ui, args, true));
         m.add_method("addMinimapMark", |_, ui, args: MultiValue| super::minimap_mark::add(&ui.ctx, args));
+        // `UI:showTradesTo(player)` is Armada II's `ShowTradesTo(player.number)` (`mmm_loader.dll`,
+        // static): the cargo trade panel of the native teams 2 to 8, hidden for any other. A nil
+        // player crashes the original; it raises here.
+        m.add_method("showTradesTo", |_, ui, player: Value| {
+            let mut c = ui.ctx.borrow_mut();
+            let Some(p) = crate::api::player::player_of(&c, &player) else {
+                return Err(mlua::Error::runtime("UI:showTradesTo requires a Player"));
+            };
+            let to = (2..=8).contains(&(u16::from(p.0) + 1)).then_some(p);
+            crate::api::edit_feedback::queue(&mut c, "UI.showTradesTo", Edit::ShowTradesTo(to))
+        });
         m.add_meta_method(MetaMethod::Index, |lua, ui, name: String| {
             ui.ctx.borrow_mut().unsupported(&format!("UI.{name}"));
             stub(lua)

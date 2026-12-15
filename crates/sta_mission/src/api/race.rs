@@ -8,8 +8,13 @@
 //! and the mission config does not carry it: a race with no unit definition
 //! (a script-only race) is therefore not found until that is exposed (a
 //! content-side seam, listed in docs/LUA05_COMPLETION.md). `Race.name` is the
-//! string; `displayName`, `number`, `boardingStrength` and `repairStrength`
-//! are not bound (a race value answers them with the permissive stubs).
+//! string. `boardingStrength`, `repairStrength`, `displayName` (the string-table
+//! key, not resolved text) and `instantActionSlot` (Roots only, -1 for a race
+//! with no place in the setup list) read the race ODF raw, as the Roots loader
+//! reads the engine's race record (`mmm_loader.dll`, read from its source and
+//! binary, static; `ContentDb::race_script_values`); an absent `repairStrength`
+//! reads 0 (not measured). A race the install's race list does not have answers
+//! them with the permissive stubs, as it does `number`.
 
 use std::collections::BTreeSet;
 
@@ -19,15 +24,42 @@ use super::Shared;
 
 /// A race value. Comparing two of the same name is true.
 #[derive(Clone)]
-pub(crate) struct Race(String);
+pub(crate) struct Race(String, Shared);
+
+impl Race {
+    /// The race-ODF field `key` of this race, or the counted stub when the race list lacks it.
+    fn field(&self, lua: &Lua, key: &str, f: impl FnOnce(&sta_content::RaceScriptValues) -> Value) -> mlua::Result<Value> {
+        let value = self.1.borrow().content.as_ref().and_then(|db| db.race_script_values(&self.0)).map(f);
+        match value {
+            Some(v) => Ok(v),
+            None => super::stub_member(lua, "race", Value::String(lua.create_string(key)?)),
+        }
+    }
+}
 
 impl UserData for Race {
     fn add_fields<F: UserDataFields<Self>>(f: &mut F) {
         f.add_field_method_get("name", |_, r| Ok(r.0.clone()));
+        f.add_field_method_get("boardingStrength", |lua, r| {
+            r.field(lua, "boardingStrength", |v| Value::Number(f64::from(v.boarding_strength.to_f32())))
+        });
+        f.add_field_method_get("repairStrength", |lua, r| {
+            r.field(lua, "repairStrength", |v| Value::Number(v.repair_strength.map_or(0.0, |s| f64::from(s.to_f32()))))
+        });
+        f.add_field_method_get("instantActionSlot", |lua, r| {
+            r.field(lua, "instantActionSlot", |v| Value::Integer(v.slot.unwrap_or(-1)))
+        });
+        f.add_field_method_get("displayName", |lua, r| {
+            let key = r.1.borrow().content.as_ref().and_then(|db| db.race_script_values(&r.0)).map(|v| v.display_key.clone().unwrap_or_default());
+            match key {
+                Some(k) => Ok(Value::String(lua.create_string(&k)?)),
+                None => super::stub_member(lua, "race", Value::String(lua.create_string("displayName")?)),
+            }
+        });
     }
 
     fn add_methods<M: mlua::UserDataMethods<Self>>(m: &mut M) {
-        // `displayName`, `number` and the strengths are not bound: permissive stubs.
+        // `number` is not bound: permissive stubs.
         m.add_meta_method(mlua::MetaMethod::Index, |lua, _, key: Value| super::stub_member(lua, "race", key));
         m.add_meta_method(mlua::MetaMethod::Eq, |_, a, b: mlua::UserDataRef<Race>| Ok(a.0 == b.0));
         m.add_meta_method(mlua::MetaMethod::ToString, |_, r, ()| Ok(r.0.clone()));
@@ -67,7 +99,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
                 return Err(mlua::Error::runtime("Race.find expects a race name"));
             };
             match races(&c).into_iter().find(|r| r.eq_ignore_ascii_case(&name)) {
-                Some(r) => Ok(Value::UserData(lua.create_userdata(Race(r))?)),
+                Some(r) => Ok(Value::UserData(lua.create_userdata(Race(r, c.clone()))?)),
                 None => Ok(Value::Nil),
             }
         })?,
@@ -78,7 +110,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
         lua.create_function(move |lua, _: MultiValue| {
             let all = lua.create_table()?;
             for (i, r) in races(&c).into_iter().enumerate() {
-                all.raw_set(i + 1, lua.create_userdata(Race(r))?)?;
+                all.raw_set(i + 1, lua.create_userdata(Race(r, c.clone()))?)?;
             }
             Ok(all)
         })?,
