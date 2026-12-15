@@ -7,9 +7,9 @@
 //! - **A weapon hit that gets past the shields** (`Hit.hull` above zero) adds one node particle to the hit
 //!   unit: one member of the spark family ([`stock_flares::SPARK_FAMILY`]), picked at random, additive, constant
 //!   colour, a flipbook on the game clock, living [`stock_flares::SPARK_LIFE`] seconds (read from the
-//!   executable, static). Its half size is [`stock_flares::spark_half`] of the unit's radius (the rule is read
-//!   from the executable, static; the radius the original uses is not resolved: STA64 takes the unit's selection
-//!   radius, INTERIM). It is drawn only while its object is visible and takes a slot of the shared cap of
+//!   executable, static). Its half size is [`stock_flares::spark_half`] of the unit's bounding radius
+//!   ([`stock_flares::spark_radius`]: the padded shield ellipsoid's in the Armada II family; read from the executable,
+//!   static, and measured). It is drawn only while its object is visible and takes a slot of the shared cap of
 //!   [`NodeParticles`] with the beams' flares (read from the executable, static). A beam's hull hit draws the
 //!   impact flare as well (`stock_flares.rs`, measured). None of Refit's hull-hit streaks is drawn.
 //!   INTERIM, where it is drawn: the original puts it at the hit node of the model, which the view does not
@@ -201,7 +201,8 @@ fn emit_death_sparks(
     sprites: Option<Res<ShotSprites>>,
     store: Option<ResMut<NodeParticles>>,
     ents: Option<Res<SimEntities>>,
-    radii: Query<&SelectRadius>,
+    radii: Query<(&SelectRadius, Option<&super::impacts::ShieldHull>)>,
+    content: Option<Res<crate::sim_link::ContentRes>>,
     hulls: HullVertices,
     mut emitters: ResMut<Emitters>,
     mut logged: Local<bool>,
@@ -225,7 +226,10 @@ fn emit_death_sparks(
     emitters.0.retain(|id, _| stock && view.unit(*id).is_some());
     for (id, next) in emitters.0.iter_mut() {
         let root = ents.as_ref().and_then(|m| m.0.get(id)).copied();
-        let radius = root.and_then(|e| radii.get(e).ok()).map_or(super::impacts::DEFAULT_RADIUS, |r| r.0);
+        let found = root.and_then(|e| radii.get(e).ok());
+        let radius = found.map_or(super::impacts::DEFAULT_RADIUS, |(r, _)| r.0);
+        let profile = content.as_ref().map_or(sta_content::Profile::Native, |c| c.0.profile());
+        let size = stock_flares::spark_radius(profile, found.and_then(|(_, hull)| hull.copied()), radius);
         let heading = view.unit(*id).map_or(Vec3::NEG_Z, |u| Vec3::new(u.heading.0.to_f32(), 0.0, -u.heading.1.to_f32()).normalize_or(Vec3::NEG_Z));
         // A long frame catches up, a few at most: the cap holds them to four anyway.
         for _ in 0..8 {
@@ -241,7 +245,7 @@ fn emit_death_sparks(
                         || point_in_sphere(r(61), r(62), r(63)) * super::impacts::shield_axes(heading, radius).1,
                         |offset| stock_flares::to_local(heading, offset),
                     );
-                    store.spawn(&mut cmds, spark(FlareKind::DeathSpark, *id, name, radius, local, *next));
+                    store.spawn(&mut cmds, spark(FlareKind::DeathSpark, *id, name, size, local, *next));
                 }
                 None => {
                     if !std::mem::replace(&mut *logged, true) {

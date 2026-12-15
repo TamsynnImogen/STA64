@@ -2178,3 +2178,25 @@ fn the_flight_rotation_keeps_the_heading_at_a_vertical_pitch() {
     let banked = flight_rotation([0.0, 1.0], [0.0, 0.4]);
     assert!((banked * Vec3::NEG_Z - Vec3::NEG_Z).length() < 1e-5, "the bank turns about the nose");
 }
+
+/// A posed sprite on its own clock (a build spark) shows its own flipbook frame, carried in its vertices, in a batch of
+/// its own; one on the shared clock keeps the sprite's batch and the unit square.
+#[test]
+fn a_posed_sprite_on_its_own_clock_carries_its_own_frame() {
+    let table = SpriteTable::parse(b"sprite_table\n@referenceWidth=64\n@referenceHeight=64\n@tmaterial=additive\natlas tex_atlas 0 0 32 32 @anim=flip4\n@animation flip4\noffset 4 1.0 step\n@auto=square\n@keyframes\n");
+    let db = ContentBuilder::default().weapon(weapon("w_atlas", "phaser", WeaponKind::Beam, ShotLook { life_span: Some(1.0), ..look("atlas") })).build().unwrap();
+    let sprites = ShotSprites::build(&table, &db);
+    let sprite = sprites.get("atlas").unwrap().clone();
+    let pose = |anim| PoseSprite { sprite: "atlas".into(), at: Vec3::ZERO, half: 2.0, anim };
+    let poses = [pose(Some(0.0)), pose(Some(0.5)), pose(None)];
+    let geo = lay_out(std::iter::empty(), std::iter::empty(), poses.iter(), &sprites, Vec3::Z * 100.0, Vec3::X, Vec3::Y);
+    assert_eq!(geo["atlas"].uv[..4], [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]]);
+    let own = &geo[&own_clock_key("atlas")];
+    assert_eq!(own.idx.len(), 12);
+    for (quad, t) in [(0, 0.0), (1, 0.5)] {
+        let [u, v, w, h] = sprite.rect_at(t);
+        assert_eq!(own.uv[quad * 4], [u, v]);
+        assert_eq!(own.uv[quad * 4 + 2], [u + w, v + h]);
+    }
+    assert_ne!(own.uv[0], own.uv[4], "two sparks born apart show different frames");
+}

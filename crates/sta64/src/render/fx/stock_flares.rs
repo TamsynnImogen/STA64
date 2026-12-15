@@ -61,8 +61,8 @@ pub const IMPACT_LIFE: f32 = 1.0;
 /// picked at random. No data key names them; the original uses these fixed names (read from the executable,
 /// static). A mod's sprite table may define them.
 pub const SPARK_FAMILY: [&str; 7] = ["systemexpl1", "systemexpl2", "systemexpl3", "systemexpl4", "systemexpl5", "systemexpl6", "systemexpl7"];
-/// A spark's half size is this share of the unit's radius, at least [`SPARK_MIN_HALF`] (read from the executable,
-/// static). The radius the original uses is not resolved: STA64 takes the unit's selection radius (INTERIM).
+/// A spark's half size is this share of the unit's radius ([`spark_radius`]), at least [`SPARK_MIN_HALF`] (read from
+/// the executable, static).
 pub const SPARK_SIZE_FACTOR: f32 = 0.14;
 /// The smallest half size of a spark, world units (read from the executable, static).
 pub const SPARK_MIN_HALF: f32 = 4.0;
@@ -70,6 +70,18 @@ pub const SPARK_MIN_HALF: f32 = 4.0;
 pub const SPARK_LIFE: f32 = 1.0;
 /// Seconds between the sparks a dying hull emits (read from the executable, static).
 pub const DEATH_SPARK_INTERVAL: f32 = 0.05;
+
+/// The radius a unit's sparks (hull hit, death, repair) are sized by: its bounding sphere. In the Armada II family that
+/// is the largest semi-axis of its padded shield ellipsoid, `shieldPad` included (read from the executable, static; a
+/// bench readout of two objects matches it exactly, measured); Native follows it. Armada I takes its model's own
+/// radius, never `collisionRadius`, by a derivation not traced: STA64 takes the selection radius there (INTERIM), and
+/// wherever a unit has no fitted shield.
+pub fn spark_radius(profile: sta_content::Profile, shield: Option<super::impacts::ShieldHull>, selection: f32) -> f32 {
+    match shield {
+        Some(hull) if profile != sta_content::Profile::Sta1Classic => hull.bounding_radius(),
+        _ => selection,
+    }
+}
 
 /// A spark's half size for a unit of `radius`.
 pub fn spark_half(radius: f32) -> f32 {

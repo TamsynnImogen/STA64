@@ -135,16 +135,20 @@ impl StarSizing {
 /// The starfield layers' key prefixes, in the engine's order (background, medium, close).
 pub const STAR_PREFIXES: [&str; 3] = ["bstar", "mstar", "cstar"];
 
-/// How many indices a prefix may use when `ART_CFG.h` sets no `cfgSTARFIELD_NUM_<B|M|C>STAR`
-/// for any layer (STA64's own value, not measured: the engine's built-in fallback is not read).
-/// A layer without the entry takes the largest limit the file gives another layer first.
-const STAR_INDEX_LIMIT_FALLBACK: i64 = 32;
+/// How many indices each layer may use when `ART_CFG.h` sets no `cfgSTARFIELD_NUM_<B|M|C>STAR` for it, in
+/// [`STAR_PREFIXES`] order: the engine's built-in limits (read from the executable, static; the same in every
+/// Armada II-family engine). Each layer keeps its own: a missing key never borrows another layer's limit.
+const STAR_INDEX_LIMIT_DEFAULTS: [i64; 3] = [1, 7, 1];
 
-/// The index limit of each layer, in [`STAR_PREFIXES`] order (see [`STAR_INDEX_LIMIT_FALLBACK`]).
+/// The index limit of each layer, in [`STAR_PREFIXES`] order (see [`STAR_INDEX_LIMIT_DEFAULTS`]).
 fn star_index_limits(cfg: Option<&sta_assets::cfg_h::CfgH>) -> [i64; 3] {
-    let own = STAR_PREFIXES.map(|p| cfg.and_then(|c| c.i64(&format!("cfgSTARFIELD_NUM_{}", p.to_ascii_uppercase()))));
-    let other = own.iter().flatten().copied().max().unwrap_or(STAR_INDEX_LIMIT_FALLBACK);
-    own.map(|l| l.unwrap_or(other))
+    let mut limits = STAR_INDEX_LIMIT_DEFAULTS;
+    for (limit, p) in limits.iter_mut().zip(STAR_PREFIXES) {
+        if let Some(own) = cfg.and_then(|c| c.i64(&format!("cfgSTARFIELD_NUM_{}", p.to_ascii_uppercase()))) {
+            *limit = own;
+        }
+    }
+    limits
 }
 
 /// The `ART_CFG.h` count keys of the Armada I layers, in [`STAR_PREFIXES`] order (the detail
@@ -758,14 +762,16 @@ float DETAIL_3_STARFIELD_MEDIUM_STAR_MAX_SIZE = 33.0;
         assert_eq!(layer_sizings(None, 2), [OWN_STAR_SIZING; 3]);
     }
 
-    /// A layer without its index limit takes another layer's; none at all: STA64's own limit.
+    /// A layer without its index limit keeps the engine's own for that layer; it never borrows another layer's.
     #[test]
-    fn a_missing_index_limit_comes_from_another_layer_else_our_own() {
-        let cfg = sta_assets::cfg_h::CfgH::parse("int cfgSTARFIELD_NUM_MSTAR = 7;
-int cfgSTARFIELD_NUM_CSTAR = 3;
+    fn a_missing_index_limit_is_the_layers_own_built_in_limit() {
+        let cfg = sta_assets::cfg_h::CfgH::parse("int cfgSTARFIELD_NUM_MSTAR = 20;
 ");
-        assert_eq!(star_index_limits(Some(&cfg)), [7, 7, 3]);
-        assert_eq!(star_index_limits(None), [STAR_INDEX_LIMIT_FALLBACK; 3]);
+        assert_eq!(star_index_limits(Some(&cfg)), [STAR_INDEX_LIMIT_DEFAULTS[0], 20, STAR_INDEX_LIMIT_DEFAULTS[2]]);
+        assert_eq!(star_index_limits(None), STAR_INDEX_LIMIT_DEFAULTS);
+        let zero = sta_assets::cfg_h::CfgH::parse("int cfgSTARFIELD_NUM_BSTAR = 0;
+");
+        assert_eq!(star_index_limits(Some(&zero))[0], 0);
     }
 
     /// Stars stand in their layer's shell, each layer's own, about the shell's centre.

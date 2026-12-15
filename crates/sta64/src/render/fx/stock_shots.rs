@@ -1349,7 +1349,17 @@ pub struct PoseSprite {
     pub sprite: String,
     pub at: Vec3,
     pub half: f32,
+    /// Its own flipbook time in seconds (a build spark's); `None` shows the frame every shot of the sprite shares.
+    pub anim: Option<f32>,
 }
+
+/// The batch of the posed sprites of `sprite` that run their own flipbook clock: their frames are in their vertices'
+/// texture coordinates, so the batch's rectangle is the whole texture.
+fn own_clock_key(sprite: &str) -> String {
+    format!("{sprite}{OWN_CLOCK}")
+}
+
+const OWN_CLOCK: char = '\u{1}';
 
 /// One batch per sprite: all its live shots in one mesh, rebuilt every frame.
 #[derive(Resource, Default)]
@@ -1367,8 +1377,13 @@ struct Geo {
 
 impl Geo {
     fn quad(&mut self, corners: [Vec3; 4], u_end: f32, colour: Vec3) {
+        self.quad_in(corners, [0.0, 0.0, u_end, 1.0], colour);
+    }
+
+    /// A quad whose texture coordinates span `[u, v, width, height]`.
+    fn quad_in(&mut self, corners: [Vec3; 4], [u, v, w, h]: [f32; 4], colour: Vec3) {
         let base = self.pos.len() as u32;
-        let uvs = [[0.0, 0.0], [u_end, 0.0], [u_end, 1.0], [0.0, 1.0]];
+        let uvs = [[u, v], [u + w, v], [u + w, v + h], [u, v + h]];
         for (c, uv) in corners.iter().zip(uvs) {
             self.pos.push(c.to_array());
             self.uv.push(uv);
@@ -1410,8 +1425,11 @@ fn lay_out<'a>(shots: impl Iterator<Item = &'a StockShot>, flares: impl Iterator
         }
     }
     for p in poses {
-        if sprites.get_lower(&p.sprite).is_some() {
-            geo.entry(p.sprite.clone()).or_default().quad(billboard_corners(p.at, right, up, p.half), 1.0, Vec3::ONE);
+        let Some(sprite) = sprites.get_lower(&p.sprite) else { continue };
+        let corners = billboard_corners(p.at, right, up, p.half);
+        match p.anim {
+            Some(t) => geo.entry(own_clock_key(&p.sprite)).or_default().quad_in(corners, sprite.rect_at(t), Vec3::ONE),
+            None => geo.entry(p.sprite.clone()).or_default().quad(corners, 1.0, Vec3::ONE),
         }
     }
     geo
@@ -1441,7 +1459,8 @@ fn draw_shots(
         geo.entry(k).or_default();
     }
     for (key, g) in geo {
-        let Some(sprite) = sprites.get(&key) else { continue };
+        let own_clock = key.ends_with(OWN_CLOCK);
+        let Some(sprite) = sprites.get(key.trim_end_matches(OWN_CLOCK)) else { continue };
         if !batches.map.contains_key(&key) {
             if g.idx.is_empty() {
                 continue;
@@ -1461,7 +1480,12 @@ fn draw_shots(
         }
         let b = &batches.map[&key];
         // The flipbook frame is the sprite's, shared by every shot of it, on the game clock.
-        let params = ShotParams { rect: Vec4::from(sprite.rect_at(t)), flags: Vec4::new(f32::from(sprite.tile_u), 0.0, 0.0, 0.0), tint: Vec4::ONE };
+        // Sprites on their own clock carry their frame in their vertices.
+        let params = if own_clock {
+            ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::ZERO, tint: Vec4::ONE }
+        } else {
+            ShotParams { rect: Vec4::from(sprite.rect_at(t)), flags: Vec4::new(f32::from(sprite.tile_u), 0.0, 0.0, 0.0), tint: Vec4::ONE }
+        };
         if mats.get(&b.material).is_some_and(|m| m.params != params)
             && let Some(mut m) = mats.get_mut(&b.material)
         {

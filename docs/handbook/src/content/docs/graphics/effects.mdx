@@ -11,6 +11,7 @@ sources:
   - crates/sta64/src/render/fx/mod.rs
   - crates/sta64/src/render/fx/repair_sparks.rs
   - crates/sta64/src/render/fx/stock_weld_sparks.rs
+  - crates/sta64/src/render/construction.rs
   - crates/sta64/src/render/fx/stock_shields_down.rs
   - crates/sta64/src/render/fx/stock_shield_hits.rs
   - crates/sta64/src/render/nebula.rs
@@ -51,7 +52,7 @@ slot (D12).
 | A planet's layers, cloud turn and wobble, race tint | the planet class ODF's `groundDistance`, `groundTextureName`, `atmosphereTextureName`, `relativeAtmosphereSpeed`, `turbulence`; the race ODF's `atmosphereTint` | [Planet bodies](#planet-bodies) |
 | A nebula's light on nearby ships | the nebula ODF's `red_glow`, `green_glow`, `blue_glow`, their `*_glow_range` pulse, `glow_falloff_start`, `glow_falloff_range` | [Nebula light](#nebula-light) |
 | Sparks of a damaged ship system | the craft ODF's `<system>SparkTime` and `<system>TargetHardpoints` | [Sparks of damaged systems](#sparks-of-damaged-systems) |
-| Sparks along a station or ship while it is built | the built object's ODF: `weldingSpriteName`, `weldingRadius`, `weldingSpeed` | [Build sparks](#build-sparks) |
+| Sparks along a station or ship while it is built | the built object's ODF: `weldingSpriteName`, `weldingRadius`, `weldingSpeed`, `weldingAnimSpeed`, `constructionChunks` | [Build sparks](#build-sparks) |
 | A craft's own shields-down model (Fleet Operations profiles) | the craft ODF's `ShieldDown` | [Shields down and shield size](#shields-down-and-shield-size) |
 | The size of a craft's shield drawing (Roots profile) | the craft ODF's `shieldScale` | [Shields down and shield size](#shields-down-and-shield-size) |
 | A commando team's model on its target, and its fall | the ordnance ODF's `stayDuration`, `fallDuration`, `fallRate`, `rotationRate` | [Special-weapon models](#special-weapon-models) |
@@ -112,20 +113,32 @@ The period defaults to 0.5 seconds. A value of 0 or less turns the sparks off fo
 that system (the original engines stop responding). A system with no listed node
 in the model draws none. The sprite is looked up in the mounted sprite table
 under the fixed name the original engines use; a mod's sprite table may redefine
-it. Each spark lasts one second. Its half size is 0.14 of the craft's radius.
+it. Each spark lasts one second. Its half size is 0.14 of the craft's radius:
+under the Armada II, Fleet Operations and Native profiles the largest radius of
+its shield ellipsoid, `shieldPad` included, as for hull-hit sparks; under
+Armada I the model's own radius.
 Sparks share the limit of four live sprite particles per object with hull-hit
 sparks and weapon flares. They are presentation only.
 
 ### Build sparks
 
-In the Stock look, while a station or a ship at a yard is built, sparks run along
-the edges of the geometry just revealed, one spark per edge, from one end to the
-other. The built object's ODF sets their look in every game profile:
+While a station or a ship at a yard is built, its model appears face by face, as
+in every original game: nothing is drawn for a short fixed delay at the start of
+the build, then the faces appear in the order the original engine draws them
+(from the model's last top-level node, a node before its children, children last
+first, mesh groups and faces in file order), their number growing in proportion
+to the build time until the whole model shows at completion. A build shorter
+than the delay grows from its start.
+
+In the Stock look each newly revealed face's three edges get a spark, each edge
+of a mesh once, running from its lower-numbered vertex to the other. The built
+object's ODF sets their look in every game profile:
 
 ```ini title="mymod_station.odf"
 weldingSpriteName = "sample_weld_spark"
 weldingRadius = 4.0
 weldingSpeed = 1.5
+weldingAnimSpeed = 2.0
 ```
 
 `weldingSpriteName` names a sprite in the mounted sprite table; without the key
@@ -133,9 +146,14 @@ the sparks use the fixed name the original engines use, which a mod's sprite
 table may redefine. `weldingRadius` is the sprite's half size in world units
 (default 1). `weldingSpeed` is the share of its edge a spark runs per second of
 game time (default 1); a spark ends at the far end, and all of them end when the
-build does. STA64 reveals a build in chunks, so each chunk's edges get their
-sparks together. The sprite's animation runs at the sprite table's rate. The
-Remaster look keeps its own welding sparks. Presentation only.
+build does. `weldingAnimSpeed` sets how fast each spark's own sprite animation
+runs against game time, from the spark's start (the class default when absent; 0 holds the first
+frame). The Remaster look keeps its own welding sparks. Presentation only.
+
+`constructionChunks = <1..256>` is STA64's own key, read by no original game: a
+unit that sets it is revealed in that many spatial slices along the model's
+longest axis instead, each slice's boundary edges getting the sparks. The Native
+profile uses the slices by default.
 
 ### Shields down and shield size
 

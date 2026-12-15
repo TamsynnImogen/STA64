@@ -191,22 +191,26 @@ pub fn spawn_with_odf(ctx: &mut SpawnCtx, model: &Model, root: Entity, odf: &sta
     spawn_impl(ctx, model, root, root, None, Some(odf))
 }
 
-/// Spawn an unfinished instance with deterministic spatial geometry reveal.
+/// Spawn an unfinished instance with its geometry partly revealed (`construction.rs`).
 /// Construction data is attached only to partial instances; progress is applied
 /// before the first frame so no fully-built hull is briefly visible.
 pub fn spawn_construction(
     ctx: &mut SpawnCtx,
     model: &Model,
     root: Entity,
-    chunks: u16,
+    reveal: crate::render::construction::Reveal,
     progress: f32,
     odf: Option<&sta_odf::Odf>,
 ) -> SpawnStats {
     let progress = progress.clamp(0.0, 1.0);
+    let reveal = match reveal {
+        crate::render::construction::Reveal::Chunks(chunks) => crate::render::construction::Reveal::Chunks(chunks.clamp(1, 256)),
+        face => face,
+    };
     if progress >= 1.0 {
         spawn_impl(ctx, model, root, root, None, odf)
     } else {
-        spawn_impl(ctx, model, root, root, Some((chunks.clamp(1, 256), progress)), odf)
+        spawn_impl(ctx, model, root, root, Some((reveal, progress)), odf)
     }
 }
 
@@ -217,7 +221,7 @@ pub(super) fn spawn_attached(
     model: &Model,
     root: Entity,
     visual_parent: Entity,
-    construction: Option<(u16, f32)>,
+    construction: Option<(crate::render::construction::Reveal, f32)>,
     odf: &sta_odf::Odf,
 ) -> SpawnStats {
     spawn_impl(ctx, model, root, visual_parent, construction, Some(odf))
@@ -228,7 +232,7 @@ fn spawn_impl(
     model: &Model,
     root: Entity,
     visual_parent: Entity,
-    construction: Option<(u16, f32)>,
+    construction: Option<(crate::render::construction::Reveal, f32)>,
     odf: Option<&sta_odf::Odf>,
 ) -> SpawnStats {
     let mut stats = SpawnStats::default();
@@ -265,16 +269,16 @@ fn spawn_impl(
         visible_nodes.remove(&index);
         damage_stack.extend(model.nodes[index].children.iter().copied());
     }
-    let plan = construction.and_then(|(chunks, _)| {
+    let plan = construction.and_then(|(reveal, _)| {
         crate::render::construction::ConstructionPlan::build(
             model,
-            chunks,
+            reveal,
             ctx.scale,
             &visible_nodes,
         )
     });
     let completed = match (construction, plan.as_ref()) {
-        (Some((_, progress)), Some(plan)) => (progress * plan.chunk_count as f32).floor() as usize,
+        (Some((_, progress)), Some(plan)) => plan.completed(progress),
         _ => 0,
     };
 
@@ -801,13 +805,7 @@ fn spawn_part(ctx: &mut SpawnCtx, part: &CachedPart, parent: Entity, surface: (u
     let mut private = None;
     let mesh = if let Some((root, source, completed)) = construction {
         if let Some(mut partial) = ctx.meshes.get(&part.mesh).cloned() {
-            let indices = source
-                .stage_indices
-                .iter()
-                .take(completed)
-                .flat_map(|stage| stage.iter().copied())
-                .collect();
-            partial.insert_indices(Indices::U32(indices));
+            partial.insert_indices(Indices::U32(source.indices(completed)));
             partial.asset_usage = RenderAssetUsages::default();
             let handle = ctx.meshes.add(partial);
             private = Some((root, source, completed, handle.clone()));

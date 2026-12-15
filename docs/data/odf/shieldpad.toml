@@ -7,5 +7,5 @@ purpose = "Padding altering collision area and shield bubble radius"
 
 [support]
 status = "yes"
-note = "Also sizes the minimap footprint of a definition with a map sprite: the footprint takes the largest radius of the model's shield ellipsoid, which the pad grows when the model has a mesh and its box has depth on every axis (a flat box: no pad) (#1808; read from the executable, static, Armada II engine alike in Fleet Operations and Roots). Default 0.5, inherited."
+note = "Also sizes the minimap footprint of a definition with a map sprite: the footprint takes the largest radius of the model's shield ellipsoid, which the pad grows when the model has a mesh and its box has depth on every axis (a flat box: no pad) (#1808; read from the executable, static, Armada II engine alike in Fleet Operations and Roots). The same padded radius is the bounding sphere that sizes a unit's hull-hit, death and repair sparks in the Armada II family (read from the executable, static; measured on two objects); Armada I sizes them by its model radius (#1981). Default 0.5, inherited."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
