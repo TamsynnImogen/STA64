@@ -320,7 +320,7 @@ fn notify(
 }
 pub fn status(root: &Path) -> Value {
     let mut v = read(&root.join("status.json"));
-    if v.is_null() {
+    if !v.is_object() {
         v = json!({"message":"No recent check"})
     }
     v["rollback"] = json!(history(root).len() > 1);
@@ -504,26 +504,30 @@ pub fn boot(shared: &Path, args: Vec<OsString>) -> Result<i32> {
     let id = history(root).remove(0);
     if id != "base" {
         let dir = root.join(&id);
-        if key().and_then(|k| verify(&dir, &id, k)).is_ok() {
-            return Ok(Command::new(dir.join(&names()[1]))
+        // A valid signature cannot guarantee that the OS will start a
+        // helper. Only fall back before spawn: a child that actually ran
+        // may already have started a game or reported a crash.
+        if key().and_then(|k| verify(&dir, &id, k)).is_ok()
+            && let Ok(mut child) = Command::new(dir.join(&names()[1]))
                 .arg("managed")
-                .args(args)
+                .args(&args)
                 .env("STA64_BOOTSTRAP", env::current_exe()?)
-                .status()?
-                .code()
-                .unwrap_or(1));
+                .spawn()
+        {
+            return Ok(child.wait()?.code().unwrap_or(1));
         }
-        notify(
+        let _ = notify(
             root,
             "failed",
             "· Rolled back",
-            "Active package failed verification. Using bundled engine.",
+            "Active package unavailable. Using bundled engine.",
             None,
-        )?;
+        );
         if let Ok(_lock) = writer(root)
             && history(root)[0] == id
         {
-            select(root, "base", Settings::load(shared).keep)?;
+            // An unwritable history must not prevent a bundled launch.
+            let _ = select(root, "base", Settings::load(shared).keep);
         }
     }
     crate::session::supervise(shared, args)
@@ -536,7 +540,9 @@ pub fn confirm(root: &Path, id: &str, keep: u8) -> Result<()> {
         return Err("Invalid trial".into());
     }
     select(root, id, keep)?;
-    notify(root, "installed", "· Installed", "Startup confirmed", None)?;
+    // The history write is the commit point. A UI cache failure must
+    // never cause the supervisor to kill a successfully activated game.
+    let _ = notify(root, "installed", "· Installed", "Startup confirmed", None);
     Ok(())
 }
 pub fn after_exit(root: &Path, args: &[OsString]) -> Result<i32> {
@@ -564,13 +570,13 @@ pub fn after_exit(root: &Path, args: &[OsString]) -> Result<i32> {
     if history(root)[0] == id {
         return trial;
     }
-    notify(
+    let _ = notify(
         root,
         "failed",
         "· Rolled back",
         "Startup failed. Restored previous engine.",
         None,
-    )?;
+    );
     Ok(Command::new(env::current_exe()?)
         .arg("managed")
         .args(args)
@@ -618,6 +624,25 @@ mod tests {
         let feed = include_bytes!("../../../tools/maintenance/example.signed.json");
         assert_eq!(decode(feed, key).unwrap()[0].version, "1.2.0-alpha.2");
     }
+    #[test]
+    fn status_cache_is_not_the_activation_commit() {
+        let f = Fixture::new();
+        let status_path = f.0.join("status.json");
+        save(&status_path, "incomplete").unwrap();
+        assert_eq!(status(&f.0)["rollback"], false);
+        fs::remove_file(&status_path).unwrap();
+        fs::create_dir(&status_path).unwrap();
+        let id = digest(b"new-pair");
+        confirm(&f.0, &id, 1).unwrap();
+        assert_eq!(history(&f.0), [id.clone(), "base".to_owned()]);
+        assert_eq!(status(&f.0)["rollback"], true);
+        // A blocked history, unlike a blocked cache, must fail activation.
+        let path = f.0.join("versions.json");
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(path).unwrap();
+        assert!(confirm(&f.0, &id, 1).is_err());
+    }
+
     #[test]
     fn independent_bootstraps_locks_and_stale_requests() {
         let f = Fixture::new();
