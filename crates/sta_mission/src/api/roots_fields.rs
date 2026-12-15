@@ -70,12 +70,12 @@ fn wormhole(e: &Entity) -> bool {
     with(e, |c, u| u.and_then(|u| c.def(u)).is_some_and(|d| d.class.0 == "wormhole_obj"))
 }
 
-fn name(lua: &Lua, key: &str) -> mlua::Result<Value> {
+pub(super) fn name(lua: &Lua, key: &str) -> mlua::Result<Value> {
     Ok(Value::String(lua.create_string(key)?))
 }
 
 /// The value of a field the class does not have: what the handle stores, else the counted stub.
-fn unknown(lua: &Lua, this: &AnyUserData, key: &'static str) -> mlua::Result<Value> {
+pub(super) fn unknown(lua: &Lua, this: &AnyUserData, key: &'static str) -> mlua::Result<Value> {
     match handle_fields::stored(this, &name(lua, key)?)? {
         Some(v) => Ok(v),
         None => super::stub_member(lua, "entity", name(lua, key)?),

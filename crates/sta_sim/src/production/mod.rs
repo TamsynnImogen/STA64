@@ -71,6 +71,7 @@ pub mod orbit;
 pub(crate) mod research;
 pub(crate) mod officer_upgrades;
 pub mod rally;
+mod script;
 pub mod site;
 pub mod view;
 mod transfer;

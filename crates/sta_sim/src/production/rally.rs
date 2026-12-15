@@ -121,6 +121,11 @@ impl Rallies {
         }
     }
 
+    /// Builders with a rally, ascending.
+    pub(super) fn builders(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.targets.iter().map(|(id, _)| id)
+    }
+
     pub(super) fn remove_builder(&mut self, id: EntityId) {
         self.targets.remove(id);
     }
