@@ -1965,7 +1965,7 @@ fn resupply_filter_text(filter: &crate::ammunition::TargetFilter) -> String {
 }
 
 /// A start helper's replacement rule (SIM-28).
-fn replace_text(r: &crate::lifecycle::ReplaceDef) -> String {
+fn replace_text(r: &crate::lifecycle::ReplaceDef, profile: Profile, era: ContentEra) -> String {
     let crate::lifecycle::ReplaceDef { instant, delay, mode, required_officers, entries, options } = r;
     let entries = entries.iter().map(|e| {
         let classes = e.classes.iter().map(|c| {
@@ -1980,7 +1980,17 @@ fn replace_text(r: &crate::lifecycle::ReplaceDef) -> String {
             .int("mode", *mode)
             .raw("required_officers", &required_officers.map_or_else(|| "-".into(), |n| n.to_string()))
             .list("entries", entries);
-    if options != &crate::lifecycle::ReplaceOptions::default() {
+    // Match replacement admission in the simulation (hook readers, static).
+    // Historical digests included both raw flags. Native still uses both.
+    let mut options = options.clone();
+    if era == ContentEra::Current {
+        match profile {
+            Profile::Fo3 => options.ignore_tech_tree = false,
+            Profile::FleetOps4 | Profile::Fo4 => options.ignore_fleet_cap = false,
+            _ => {}
+        }
+    }
+    if options != crate::lifecycle::ReplaceOptions::default() {
         if options.ignore_fleet_cap {
             c.flag("ignore_fleet_cap", true);
         }
@@ -2061,7 +2071,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
                 .flag("always_player", r.always_player)
                 .flag("always_ai", r.always_ai),
         )))
-        .raw("replace", &w.replace.as_ref().map_or_else(|| "-".into(), replace_text))
+        .raw("replace", &w.replace.as_ref().map_or_else(|| "-".into(), |r| replace_text(r, db.profile, era)))
         .raw("features", &features_text(db.weapon_features(w), db.profile, era, Some(&w.raw)));
     // #1739: only when set, so content without the key keeps its digest.
     if w.cloak_when_built {
@@ -2846,6 +2856,48 @@ fn digest_of(db: &ContentDb) -> ContentDigest {
 mod tests {
     use super::*;
     use crate::def::WeaponKind;
+
+    #[test]
+    fn replacement_digest_tracks_only_the_admission_keys_the_profile_uses() {
+        fn load(profile: Profile, keys: &str) -> ContentDb {
+            let text = format!("classLabel = replaceweapon\nreplacement0Class0 = fixture\n{keys}");
+            let (db, _) = crate::odf::load_with(
+                profile,
+                &crate::Overrides::default(),
+                &["exchange".into()],
+                &mut |name, version| (name == "exchange.odf" && version == 0).then(|| text.clone()),
+            )
+            .unwrap();
+            db
+        }
+
+        for (profile, tech, cap) in [
+            (Profile::Sta1Classic, false, false),
+            (Profile::Sta2Classic, false, false),
+            (Profile::Fo3, false, true),
+            (Profile::FleetOps4, true, false),
+            (Profile::Fo4, true, false),
+            (Profile::Native, true, true),
+        ] {
+            let base = load(profile, "");
+            let ignore_tech = load(profile, "ignoreTechTree = 1\n");
+            let ignore_cap = load(profile, "replacementIgnoreFleetCap = 1\n");
+            let both = load(profile, "ignoreTechTree = 1\nreplacementIgnoreFleetCap = 1\n");
+            assert_eq!(base.hash() != ignore_tech.hash(), tech, "{profile:?} tech");
+            assert_eq!(base.hash() != ignore_cap.hash(), cap, "{profile:?} cap");
+            assert_eq!(both.hash() != ignore_cap.hash(), tech, "{profile:?} both + tech");
+            assert_eq!(both.hash() != ignore_tech.hash(), cap, "{profile:?} both + cap");
+
+            if profile.has_fo_hook() {
+                // Older files include the raw flags, even the unused one.
+                let legacy = |db: &ContentDb| {
+                    weapon_text(db, db.weapons().next().unwrap(), ContentEra::PreAlpha)
+                };
+                assert_ne!(legacy(&base), legacy(&ignore_tech));
+                assert_ne!(legacy(&base), legacy(&ignore_cap));
+            }
+        }
+    }
 
     #[test]
     fn legacy_mining_and_refund_rules_restore_independently() {
