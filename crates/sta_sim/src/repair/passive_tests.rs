@@ -1,4 +1,5 @@
-//! Armada I passive system repair (bench batch 5, measured on the original).
+//! Passive system repair: Armada I (bench batch 5, measured on the original) and the Armada II
+//! family (read from the executables, static).
 
 use std::sync::Arc;
 
@@ -26,6 +27,8 @@ fn game(profile: Profile) -> (Sim, EntityId) {
     craft.system_hit_points[2] = Fixed::from_int(40);
     craft.repair.system_times[1] = Some(Fixed::from_int(40));
     craft.repair.system_times[2] = Some(Fixed::from_int(40));
+    // Life support has two points and no `RepairTime`.
+    craft.system_hit_points[3] = Fixed::from_int(2);
     let race = RaceRepair { strength: Some(Fixed::from_f64(1.25)), yellow: Some(Fixed::from_int(2)), ..Default::default() };
     let db = b.unit(craft).build().unwrap();
     let rules = db.rules().clone().with_race_repairs(vec![("fx".into(), race)]);
@@ -89,11 +92,75 @@ fn a_damaged_system_a_script_switched_off_stays_off() {
     assert_eq!(sim.held_system_rows(), vec![(id, 1 << 2)], "and still reported as switched off");
 }
 
-/// The Armada II family has no passive repair here (not compared): the damage stays.
+fn damage(sim: &Sim, id: EntityId, sub: Subsystem) -> Fixed {
+    sim.subsystem_state(id, sub).unwrap().1
+}
+
+/// The Armada II family mends point by point at the key's time per point times the race strength:
+/// 40 x 1.25 = 50 s a point, in every Armada II family profile.
 #[test]
-fn the_armada_ii_family_keeps_its_damage() {
-    let (mut sim, id) = game(Profile::Sta2Classic);
+fn the_armada_ii_family_mends_a_point_per_modified_time() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, id) = game(profile);
+        assert!(sim.edit_subsystem_damage(id, Subsystem::Weapons, Fixed::from_int(5)));
+        run(&mut sim, 49);
+        assert!(damage(&sim, id, Subsystem::Weapons) > Fixed::from_int(4), "{profile:?}: not a point yet at 49 s");
+        run(&mut sim, 2);
+        assert!(damage(&sim, id, Subsystem::Weapons) <= Fixed::from_int(4), "{profile:?}: a point mended at 51 s");
+    }
+}
+
+/// A system whose ODF leaves `RepairTime` out takes the built-in second a point (times the race
+/// strength), not an instant repair; Native keeps the damage.
+#[test]
+fn an_absent_repair_time_is_the_built_in_time_per_point() {
+    let (mut sim, id) = game(Profile::Fo4);
+    assert!(sim.edit_subsystem_damage(id, Subsystem::LifeSupport, Fixed::ONE));
+    sim.step(&[]);
+    assert!(damage(&sim, id, Subsystem::LifeSupport) > Fixed::ZERO, "not instant");
+    run(&mut sim, 2);
+    assert_eq!(damage(&sim, id, Subsystem::LifeSupport), Fixed::ZERO, "whole after 1.25 s");
+    let (mut sim, id) = game(Profile::Native);
     assert!(sim.edit_subsystem_damage(id, Subsystem::Weapons, Fixed::from_int(5)));
     run(&mut sim, 20);
-    assert_eq!(sim.subsystem_state(id, Subsystem::Weapons).unwrap().1, Fixed::from_int(5));
+    assert_eq!(damage(&sim, id, Subsystem::Weapons), Fixed::from_int(5), "Native has no passive repair");
+}
+
+/// A script's switch-off holds a damaged system, and so does `CraftCanRepair(false)`; a system a
+/// hit destroyed mends and comes back on only once whole.
+#[test]
+fn the_armada_ii_family_holds_script_switched_off_systems_and_brings_destroyed_ones_back_whole() {
+    let (mut sim, id) = game(Profile::Sta2Classic);
+    assert!(sim.edit_subsystem_damage(id, Subsystem::Shields, Fixed::from_int(10)));
+    assert!(sim.edit_subsystem_switch(id, Subsystem::Shields, false));
+    // What a hit that destroys the weapons leaves (the casualty tests cover the hit itself).
+    assert!(sim.edit_subsystem_damage(id, Subsystem::Weapons, Fixed::from_int(10)));
+    assert!(sim.edit_subsystem_switch(id, Subsystem::Weapons, false));
+    sim.subsystems.set_destroyed_for_test(id, 1);
+    run(&mut sim, 60);
+    assert_eq!(damage(&sim, id, Subsystem::Shields), Fixed::from_int(10), "held by the script");
+    assert!(!on(&sim, id, Subsystem::Weapons), "mending, still off");
+    assert!(damage(&sim, id, Subsystem::Weapons) < Fixed::from_int(9));
+    run(&mut sim, 460);
+    assert_eq!(damage(&sim, id, Subsystem::Weapons), Fixed::ZERO);
+    assert!(on(&sim, id, Subsystem::Weapons), "whole and back on");
+    let (mut sim, id) = game(Profile::Sta2Classic);
+    sim.switches.edit(id, |s| s.no_repair = true);
+    assert!(sim.edit_subsystem_damage(id, Subsystem::Weapons, Fixed::from_int(5)));
+    run(&mut sim, 60);
+    assert_eq!(damage(&sim, id, Subsystem::Weapons), Fixed::from_int(5), "repair held");
+}
+
+/// An authored time too large for the fixed-point range is the slowest repair, never an instant one.
+#[test]
+fn an_out_of_range_time_never_repairs_at_once() {
+    let mut def = UnitDef::new("fx_slow", "craft");
+    def.system_hit_points[1] = Fixed::from_int(2);
+    def.repair.system_times[1] = Some(Fixed::from_int(1 << 30));
+    let huge = super::RepairTimeFactors { strength: Fixed::from_int(1 << 20), yellow: Fixed::ONE, red: Fixed::ONE, crew_yellow_status: Fixed::ZERO, crew_red_status: Fixed::ZERO };
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+        let t = super::passive::modified_seconds_per_point(&def, 1, profile, huge, Fixed::ONE);
+        assert_eq!(t, Some(Fixed::from_bits(i64::MAX)), "{profile:?}");
+        assert!(super::passive::points_mended(Fixed::ONE, t) < Fixed::ONE);
+    }
 }

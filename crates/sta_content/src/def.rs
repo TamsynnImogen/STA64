@@ -1795,6 +1795,10 @@ pub struct WeaponDef {
     /// Roots only, stock cloaking devices: `stepSize` reads zero, so a craft built with this device engages
     /// its cloak (read from the executable, static).
     pub cloak_when_built: bool,
+    /// Roots only, stock cloaking devices: `unsafeCloakDistance` is zero, so the craft keeps its
+    /// shields up under this cloak; the other Armada II family engines always drop them (read
+    /// from the executables, static). STA64 reads an absent key as zero.
+    pub cloak_keeps_shields: bool,
     /// `initialShotDelayModifier` (a Roots key): `None` when absent, which
     /// the engine treats as -1 (see `sta_sim::combat::weapons`).
     pub initial_shot_delay_modifier: Option<Fixed>,
@@ -2488,6 +2492,7 @@ impl WeaponDef {
             disable_weapons: true,
             decloak_on_hit: false,
             cloak_when_built: false,
+            cloak_keeps_shields: false,
             initial_shot_delay_modifier: None,
             ignore_shot_delay_effects: false,
             ordnance_defence: false,

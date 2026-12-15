@@ -466,6 +466,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     d.cloak_when_built = profile == crate::Profile::Fo4
         && STOCK_CLOAK_CLASSES.contains(&own.as_str())
         && odf.raw("stepSize").and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v.to_bits() == 0);
+    // Roots' stock devices drop the shields only with a nonzero `unsafeCloakDistance` (read from the
+    // executable, static); no other engine reads the key.
+    d.cloak_keeps_shields = profile == crate::Profile::Fo4
+        && STOCK_CLOAK_CLASSES.contains(&own.as_str())
+        && r.num("unsafeCloakDistance").unwrap_or(0.0) == 0.0;
     // `STA64_duration`: seconds the weapon stays active, for kinds whose ordnance
     // gives none (point defence). Overrides the ordnance's `lifespan`.
     let own_duration = r.num("STA64_duration").filter(|s| *s >= 0.0).map(sta_core::seconds_to_ticks);
@@ -1559,6 +1564,24 @@ mod tests {
             let b = weapon_def_for_profile("gun", &gun, Some(&shot), profile, false, &mut Vec::new()).0.base;
             let read = (profile != Sta1Classic).then_some(true);
             assert_eq!((b.warp_enable, b.ignore_valid_as_target, b.force_invalidate_target), (read, read, read), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_roots_stock_cloak_without_an_unsafe_distance_keeps_the_shields() {
+        use crate::Profile::*;
+        let read = |profile, class: &str, distance: Option<&str>| {
+            let text = format!("[WeaponClass]\nclassLabel = \"{class}\"\n{}", distance.map_or(String::new(), |d| format!("unsafeCloakDistance = {d}\n")));
+            let odf = sta_odf::resolve("dev", &mut |_| Some(text.clone())).unwrap();
+            weapon_def_for_profile("dev", &odf, None, profile, false, &mut Vec::new()).0.cloak_keeps_shields
+        };
+        for profile in [Native, Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4] {
+            for class in ["cloakingdevice", "phasecloakdevice", "cloakingdeviceimp"] {
+                let stock = class != "cloakingdeviceimp";
+                for (distance, zero) in [(Some("0"), true), (None, true), (Some("7"), false)] {
+                    assert_eq!(read(profile, class, distance), profile == Fo4 && stock && zero, "{profile:?} {class} {distance:?}");
+                }
+            }
         }
     }
 

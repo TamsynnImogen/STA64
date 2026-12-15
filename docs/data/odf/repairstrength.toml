@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Scales faction repair speed; larger means slower repair"
 
 [support]
-status = "partial"
-note = "Multiplies repair time (larger is slower) at yards, repair ships and, in Armada I, the passive system repair (measured there: a destroyed system's return time scales with it). The Armada II family's passive repair is not implemented (#1775). Executable (static); Fleet Operations derived."
+status = "yes"
+note = "Multiplies the repair time (larger is slower) of every system repair: passive, at yards and by repair ships (Armada II family: executable, static, Fleet Operations derived; Armada I: measured, a destroyed system's return time scales with it). STA64: repair/time.rs, used by repair/passive.rs (Armada I and the Armada II family) and repair/service.rs. Native: yards and repair ships only. Tracked: items: docs-odf-verdicts-d6.md:12 (done) #883."
 verified = { A1 = "bench", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

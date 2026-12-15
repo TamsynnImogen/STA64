@@ -880,6 +880,7 @@ impl Sim {
             let nebula_holds = if nebulae.is_empty() { nebula::Holds::default() } else { self.nebula_systems(&db, &nebulae) };
             let mut shields_off = shields_off;
             shields_off.extend(self.a1_cloak_pools(&db));
+            shields_off.extend(self.a2_cloak_shields(&db));
             shields_off.sort_unstable();
             shields_off.dedup();
             self.nebula_shields_tail(&shields_off);

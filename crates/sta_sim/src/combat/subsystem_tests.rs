@@ -21,6 +21,8 @@ fn db() -> Arc<ContentDb> {
     ship.crew = Fixed::from_int(250);
     ship.race = "fx".into();
     ship.system_hit_points = [Fixed::from_int(120), Fixed::from_int(80), Fixed::from_int(60), Fixed::from_int(100), Fixed::ZERO];
+    // Passive repair too slow to mend a fraction of a point here (the repair tests cover it).
+    ship.repair.system_times = [Some(Fixed::from_int(i32::MAX)); 5];
     b = b.unit(ship);
     Arc::new(b.build().unwrap())
 }

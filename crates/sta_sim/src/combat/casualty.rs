@@ -745,6 +745,11 @@ fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &m
                 } else {
                     ctx.subsystems.edit(t.id, |r| r.damage[n] = hp.to_bits());
                     set_off(t, ctx, n);
+                    // The Armada II family switches a destroyed system back on only when it is
+                    // whole again (read from the executables, static): the same latch as Armada I.
+                    if db.profile().is_armada2() {
+                        ctx.subsystems.edit(t.id, |r| r.set_destroyed(n, true));
+                    }
                     hull = now - hp;
                     kill_crew(t, ctx, percent_of(k.system_crew_loss[n], crew) + Fixed::ONE);
                 }

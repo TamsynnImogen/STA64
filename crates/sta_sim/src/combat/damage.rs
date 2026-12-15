@@ -179,7 +179,7 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
 
 /// A class without `healthRate` regenerates hull at this share of its own `shieldRate`, at yards
 /// and passively (read from the executables, static; measured on stock Armada II).
-const DEFAULT_HEALTH_RATE_SHARE: Fixed = Fixed::from_bits(858_993_459);
+pub(crate) const DEFAULT_HEALTH_RATE_SHARE: Fixed = Fixed::from_bits(858_993_459);
 
 /// The Armada II family's passive hull regeneration (read from the executables, static; measured
 /// on stock Armada II): every tick a live craft or station that is not exploding, not derelict
@@ -603,6 +603,11 @@ impl Subsystems {
         self.edit(id, |r| r.off |= 0b100);
     }
 
+    #[cfg(test)]
+    pub(crate) fn set_destroyed_for_test(&mut self, id: EntityId, n: usize) {
+        self.edit(id, |r| r.set_destroyed(n, true));
+    }
+
     /// Give `id` the destroyed latches of `from` (a copy of a unit).
     pub(crate) fn copy_destroyed(&mut self, id: EntityId, from: SubsystemRow) {
         let latches = from.off & !from.switches();
@@ -768,13 +773,13 @@ impl Sim {
         }
     }
 
-    /// SIM-40: a yard takes `healed` damage points off system `n`. A system that was
-    /// dead and lives again is switched back on, as the original re-enables a repaired
-    /// system (read from the executable, static); a derelict unit stays off. Armada I brings
-    /// a destroyed system back only once it is whole (its passive repair, measured on the
-    /// original: the time does not depend on the system's hit points), so there a system a hit
-    /// destroyed ([`SubsystemRow::destroyed`]) is switched on when its last damage point is
-    /// mended; one a script switched off stays off.
+    /// SIM-40: a yard takes `healed` damage points off system `n`. A system a hit destroyed
+    /// ([`SubsystemRow::destroyed`], Armada I and the Armada II family) is switched back on when
+    /// its last damage point is mended, as the originals re-enable a repaired system at full hit
+    /// points (Armada I measured, the Armada II family read from the executables, static); one a
+    /// script switched off stays off there. Any other system that was dead and lives again is
+    /// switched back on with its first mended point (Native, and a dead system without the
+    /// latch). A derelict unit stays off.
     pub(crate) fn yard_repair_system(&mut self, id: EntityId, n: usize, healed: Fixed) {
         let Some((hp, a1)) = self.content.as_deref().and_then(|db| Some((db.unit(self.units.get(id)?.def)?.system_hit_points[n], db.profile() == sta_content::Profile::Sta1Classic))) else {
             return;
@@ -783,8 +788,8 @@ impl Sim {
         let dead_before = hp > Fixed::ZERO && before.damage[n] >= hp.to_bits();
         self.subsystems.edit(id, |r| r.damage[n] = r.damage[n].saturating_sub(healed.to_bits().max(0)).max(0));
         let after = self.subsystems.get(id).unwrap_or_default();
-        let back = if a1 { before.destroyed(n) && after.damage[n] == 0 } else { dead_before && after.damage[n] < hp.to_bits() };
-        if a1 && after.damage[n] == 0 && after.destroyed(n) {
+        let back = if a1 || before.destroyed(n) { before.destroyed(n) && after.damage[n] == 0 } else { dead_before && after.damage[n] < hp.to_bits() };
+        if after.damage[n] == 0 && after.destroyed(n) {
             self.subsystems.edit(id, |r| r.set_destroyed(n, false));
         }
         if !back || after.derelict {

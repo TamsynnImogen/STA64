@@ -298,6 +298,21 @@ fn a_system_death_costs_its_percent_of_crew_plus_one_and_overflows_to_the_hull()
     }
 }
 
+/// A hit that destroys a system latches it as destroyed in the Armada II family, so its repair
+/// switches it back on only once whole; Native keeps no latch.
+#[test]
+fn an_armada_two_system_death_latches_the_system_as_destroyed() {
+    for (profile, latched) in [(Profile::Sta2Classic, true), (Profile::Fo4, true), (Profile::Native, false)] {
+        let mut c = Cfg { profile, protection: Some(1.0), hp: 30.0, loss: None, ..Cfg::default() };
+        c.hit_percent[1] = 100.0;
+        let d = db(&c);
+        let (mut s, id) = sim(&d, 1);
+        s.units.get_mut(id).unwrap().shields.now = [Fixed::ZERO; 4];
+        hit(&mut s, &d, id, 40.0);
+        assert_eq!(s.subsystems.get(id).unwrap_or_default().destroyed(1), latched, "{profile:?}");
+    }
+}
+
 #[test]
 fn a_hit_that_does_not_kill_the_system_costs_hit_points_not_hull() {
     let mut c = Cfg { protection: Some(1.0), hp: 60.0, loss: None, ..Cfg::default() };
