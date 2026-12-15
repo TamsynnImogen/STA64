@@ -153,11 +153,14 @@ pub struct Loadout {
 }
 
 /// The crew keys of a race ODF: crew added to the team per second per
-/// starbase, and the modifier near a planet (read; the sim does not apply it).
+/// starbase, and `planetCrewAccumulationModifier`, the multiplier for a starbase
+/// built while a planet exists. Only Armada I applies the modifier (measured on
+/// the original); the Armada II family stores it and never reads it (read from the
+/// executables, static), so it is `None` there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RaceCrew {
     pub accumulation_rate: Fixed,
-    pub planet_modifier: Fixed,
+    pub planet_modifier: Option<Fixed>,
 }
 
 /// The boarding and transport keys of a race ODF (SIM-46 P0). Typed only: no
@@ -573,7 +576,8 @@ impl Races {
                             name.clone(),
                             RaceCrew {
                                 accumulation_rate: Fixed::from_f64(f64::from(num("crewaccumulationrate", if a1 || missing { 3.0 } else { 0.0 })).min(1.0e6)),
-                                planet_modifier: Fixed::from_f64(f64::from(num("planetcrewaccumulationmodifier", 1.0)).min(1.0e3)),
+                                // INTERIM: an absent key reads as 1 (the engine default was not read).
+                                planet_modifier: a1.then(|| Fixed::from_f64(f64::from(num("planetcrewaccumulationmodifier", 1.0)).min(1.0e3))),
                             },
                         ));
                     }
@@ -1863,6 +1867,27 @@ latinumCostModifier=0.5"),
             let factor = races.mining_rate_modifiers().map(|(_, v)| v).next();
             let expected = (profile != Profile::Sta1Classic).then_some(Fixed::from_int(2));
             assert_eq!(factor, expected, "{profile:?}");
+        }
+    }
+
+    /// Bench batch 5: only Armada I keeps the race's planet crew modifier, so the rules of every
+    /// other profile carry none and their content digest has no planet-modifier entry (invented
+    /// race name and value).
+    #[test]
+    fn only_armada_one_keeps_the_planet_crew_modifier() {
+        const FILES: &[(&str, &str)] = &[
+            ("races", "numberOfRaces = 1\nrace0 = \"a.odf\"\n"),
+            ("a", "name = \"alpha\"\nplanetCrewAccumulationModifier = 1.4\n"),
+        ];
+        for profile in Profile::ALL {
+            let (races, _) = Races::load_with_profile(profile, &mut loader(FILES));
+            let a1 = profile == Profile::Sta1Classic;
+            let modifier = races.crew_rates().find_map(|(_, c)| c.planet_modifier);
+            assert_eq!(modifier, a1.then(|| Fixed::from_f64(f64::from(1.4f32))), "{profile:?}");
+            let (rules, _) = crate::Rules::load(&sta_vfs::Vfs::default(), &races).unwrap();
+            assert_eq!(rules.planet_crew_modifier("alpha"), modifier, "{profile:?}");
+            let entry = rules.digest_entries().iter().any(|e| e.key == "crew:planet-modifier");
+            assert_eq!(entry, a1, "{profile:?}");
         }
     }
 }

@@ -1,7 +1,8 @@
 //! Recrew (SIM-70). The command, ten-second post-hit hold, and
 //! `recrewRate` (default 10 crew per second) come from static Armada II
-//! evidence; native in-game timing has not been measured. Which units recrew
-//! is [`recrews`].
+//! evidence; native in-game timing has not been measured. Armada I has no
+//! post-hit hold: hits during a recrew do not pause it (measured on the
+//! original). Which units recrew is [`recrews`].
 
 use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, UnitDef};
@@ -154,7 +155,8 @@ impl Recrews {
         }
     }
 
-    /// Same hold for a scripted hit that has no `SimEvent::Hit` yet.
+    /// Same hold for a scripted hit that has no `SimEvent::Hit` yet. Armada I keeps recrewing
+    /// through hits (measured on the original), so no hold starts there.
     pub(crate) fn note_damage(
         &mut self,
         units: &Entities,
@@ -164,7 +166,7 @@ impl Recrews {
         hull: Fixed,
         tick: u64,
     ) {
-        if shield <= Fixed::ZERO && hull <= Fixed::ZERO {
+        if (shield <= Fixed::ZERO && hull <= Fixed::ZERO) || db.profile() == sta_content::Profile::Sta1Classic {
             return;
         }
         let Some(u) = units.get(id).filter(|u| capable(u, db)) else {

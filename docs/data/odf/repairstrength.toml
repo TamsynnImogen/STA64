@@ -7,5 +7,5 @@ purpose = "Scales faction repair speed; larger means slower repair"
 
 [support]
 status = "partial"
-note = "Multiplies repair time (larger is slower); same use and same STA64 limit as repairRed. Executable (static); Fleet Operations derived."
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+note = "Multiplies repair time (larger is slower) at yards, repair ships and, in Armada I, the passive system repair (measured there: a destroyed system's return time scales with it). The Armada II family's passive repair is not implemented (#1775). Executable (static); Fleet Operations derived."
+verified = { A1 = "bench", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

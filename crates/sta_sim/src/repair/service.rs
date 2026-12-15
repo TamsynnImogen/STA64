@@ -711,6 +711,21 @@ impl Sim {
         }
     }
 
+    /// The race's repair-time factors for unit `id` (the engine's defaults 1, 2, 4, 0.5, 0.25
+    /// where the race leaves a key out, S) and its crew share now (1 without crew capacity).
+    pub(super) fn repair_factors(&self, db: &ContentDb, id: EntityId) -> (RepairTimeFactors, Fixed) {
+        let r = db.rules().race_repair_of(self.unit_race(id).unwrap_or("")).unwrap_or_default();
+        let factors = RepairTimeFactors {
+            strength: r.strength.unwrap_or(Fixed::ONE),
+            yellow: r.yellow.unwrap_or(Fixed::from_int(2)),
+            red: r.red.unwrap_or(Fixed::from_int(4)),
+            crew_yellow_status: r.crew_yellow_status.unwrap_or(Fixed::from_bits(1 << 31)),
+            crew_red_status: r.crew_red_status.unwrap_or(Fixed::from_bits(1 << 30)),
+        };
+        let crew_fraction = self.units.get(id).and_then(|u| u.crew).filter(|c| c[1] > Fixed::ZERO).map_or(Fixed::ONE, |[n, m]| Fixed::from_bits(((i128::from(n.to_bits()) << 32) / i128::from(m.to_bits())).clamp(0, i128::from(i64::MAX)) as i64));
+        (factors, crew_fraction)
+    }
+
     /// The part of a yard's work a repair ship's beam also does (SIM-41): systems at 100 points
     /// per second by their modified repair time, hull at 100 times `healthRate`, both times
     /// `scale` (1 at a yard, the repair ship's `repairRate` for a beam; read from the
@@ -727,16 +742,7 @@ impl Sim {
             _ => scale,
         };
         // Systems, by their modified repair time.
-        let race = self.unit_race(id).unwrap_or("").to_owned();
-        let r = db.rules().race_repair_of(&race).unwrap_or_default();
-        let factors = RepairTimeFactors {
-            strength: r.strength.unwrap_or(Fixed::ONE),
-            yellow: r.yellow.unwrap_or(Fixed::from_int(2)),
-            red: r.red.unwrap_or(Fixed::from_int(4)),
-            crew_yellow_status: r.crew_yellow_status.unwrap_or(Fixed::from_bits(1 << 31)),
-            crew_red_status: r.crew_red_status.unwrap_or(Fixed::from_bits(1 << 30)),
-        };
-        let crew_fraction = self.units.get(id).and_then(|u| u.crew).filter(|c| c[1] > Fixed::ZERO).map_or(Fixed::ONE, |[n, m]| Fixed::from_bits(((i128::from(n.to_bits()) << 32) / i128::from(m.to_bits())).clamp(0, i128::from(i64::MAX)) as i64));
+        let (factors, crew_fraction) = self.repair_factors(db, id);
         let budget = mul(per_tick(Fixed::from_int(100)), scale);
         let row = self.subsystems.get(id).unwrap_or_default();
         for n in 0..5 {

@@ -38,6 +38,10 @@ fn station(
 }
 
 fn content() -> Arc<ContentDb> {
+    content_for(Profile::Native)
+}
+
+fn content_for(profile: Profile) -> Arc<ContentDb> {
     let mut craft = UnitDef::new("craft", "craft");
     craft.race = "fx".into();
     craft.hull = n(1000);
@@ -45,6 +49,8 @@ fn content() -> Arc<ContentDb> {
     craft.maximum_crew = Some(n(100));
     Arc::new(
         ContentDb::builder()
+            .profile(profile)
+            .features(if profile == Profile::Native { Default::default() } else { profile.features() })
             .unit(station("station", None, None, None))
             .unit(station("slow", Some(Fixed::from_f64(2.5)), None, None))
             .unit(station("zero_rate", Some(Fixed::ZERO), None, None))
@@ -799,4 +805,24 @@ fn armada_two_family_recrew_needs_both_flags_on_any_ship_or_station() {
     let native = content();
     assert!(recrews(&native, native.unit(native.key("station").unwrap()).unwrap(), EntityKind::Station));
     assert!(!recrews(&native, native.unit(native.key("craft").unwrap()).unwrap(), EntityKind::Craft));
+}
+
+/// Armada I: hits during a recrew do not pause it; the station keeps gaining crew at its rate
+/// (measured on the original, bench batch 5). Native keeps the ten-second hold.
+#[test]
+fn armada_one_recrew_does_not_pause_when_the_station_is_hit() {
+    for (profile, held) in [(Profile::Sta1Classic, false), (Profile::Native, true)] {
+        let mut setup = setup(MapDef::empty());
+        setup.content = content_for(profile);
+        let mut sim = Sim::from_setup(&setup);
+        sim.economy.set_personnel(ME, Some(n(100)), None);
+        let id = spawn(&mut sim, "station", ME, n(40));
+        accepted(&mut sim, &[order(ME, 0, &[id], Some(true))]);
+        let db = sim.content().unwrap().clone();
+        let hit = SimEvent::Hit { target: id, by: EntityId(999), weapon: ContentKey(0), facing: 0, shield: n(1), hull: n(1), at: Vec3::ZERO };
+        sim.recrew.note_hits(&sim.units, &db, &[hit], sim.tick);
+        let before = crew(&sim, id);
+        run(&mut sim, TICK_HZ);
+        assert_eq!(crew(&sim, id) == before, held, "{profile:?}: {before:?} -> {:?}", crew(&sim, id));
+    }
 }

@@ -956,6 +956,7 @@ impl Sim {
             self.step_recrew();
             self.auto_repair();
             self.step_repairs();
+            self.step_passive_repair(&db);
             self.step_recycles();
             let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
             combat::casualty::step(&mut self.units, &db, &mut casualties);

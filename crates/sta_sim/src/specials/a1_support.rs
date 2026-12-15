@@ -108,10 +108,11 @@ impl Sim {
             if status.damage[n] > 0 {
                 self.edit_subsystem_damage(id, system, Fixed::from_bits(status.damage[n]));
             }
-            if status.off & (1 << n) != 0 {
+            if status.switches() & (1 << n) != 0 {
                 self.edit_subsystem_switch(id, system, false);
             }
         }
+        self.subsystems.copy_destroyed(id, status);
         self.specials.set_energy(&self.units, db, id, Fixed::ZERO);
         if let Some(race) = race {
             self.attrs.set_race(id, &race);

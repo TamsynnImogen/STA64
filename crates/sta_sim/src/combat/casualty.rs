@@ -137,9 +137,10 @@ fn percent_of(rate: Fixed, base: Fixed) -> Fixed {
     Fixed::from_bits(mul(rate, base).to_bits() / 100)
 }
 
+/// No hit points left, or (Armada I) destroyed and not whole again yet.
 fn system_dead(def: &UnitDef, row: &SubsystemRow, n: usize) -> bool {
     let hp = def.system_hit_points[n];
-    hp > Fixed::ZERO && row.damage[n] >= hp.to_bits()
+    hp > Fixed::ZERO && (row.damage[n] >= hp.to_bits() || row.destroyed(n))
 }
 
 fn system_off(t: &Entity, row: &SubsystemRow, n: usize) -> bool {
@@ -403,6 +404,8 @@ fn armada_one_system_hit(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, n: usize,
     }
     if next >= hp {
         set_off(t, ctx, n);
+        // The latch that lets its passive repair switch it back on once whole.
+        ctx.subsystems.edit(t.id, |r| r.set_destroyed(n, true));
         let crew = t.crew.map_or(Fixed::ZERO, |crew| crew[0]);
         kill_crew(t, ctx, percent_of(def.casualty.system_crew_loss[n], crew) + Fixed::ONE)
     } else {
@@ -541,7 +544,7 @@ pub(crate) fn clear_derelict(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx) {
     t.flags = t.flags.with(UnitFlags::ENGINES_OFF, dead(ENGINES)).with(UnitFlags::WEAPONS_OFF, dead(WEAPONS));
     ctx.subsystems.edit(t.id, |r| {
         r.derelict = false;
-        r.off = (2..5).filter(|n| dead(*n)).fold(0, |bits, n| bits | 1 << n);
+        r.off = (r.off & !r.switches()) | (2..5).filter(|n| dead(*n)).fold(0, |bits, n| bits | 1 << n);
     });
 }
 

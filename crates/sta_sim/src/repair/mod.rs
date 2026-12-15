@@ -1,6 +1,7 @@
 //! Repair policies, kept separate from gameplay wiring.
 
 pub mod dock;
+mod passive;
 pub mod service;
 pub mod ship;
 pub mod time;
@@ -12,6 +13,8 @@ pub(crate) use service::DockMotionsRec;
 pub use time::{RepairTimeFactors, a2_modified_system_time, seconds_per_hit_point};
 pub use yard::{FLEET_OPS_QUEUE_WEIGHT, STOCK_QUEUE_WEIGHT, YardCandidate, select_a2_yard, select_repair_yard};
 
+#[cfg(test)]
+mod passive_tests;
 #[cfg(test)]
 mod service_tests;
 #[cfg(test)]

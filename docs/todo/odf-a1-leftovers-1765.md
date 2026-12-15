@@ -2,8 +2,8 @@
 
 ## Needs your check
 
-- [?] Recrew hold (#1765, #1772): bench whether an Armada I starbase pauses recrewing after it is hit. STA64 keeps the post-hit hold in every profile until the bench answers; the static read shows no hold in Armada I's starbase recrew routine (moderate confidence).
-- [?] Armada I restricted fire arc (#1772): bench that a restricted weapon does not fire at a target abeam or astern. STA64 tests the wedge from the unit's centre; the original tests it from each hardpoint node.
+- [x] Recrew hold (#1765, #1772): an Armada I starbase keeps recrewing when it is hit, and recrews only after the recrew order. (done: STA64 starts no post-hit hold in Sta1Classic, `recrew.rs` (measured, bench a1-8))
+- [x] Armada I restricted fire arc (#1772): restricted weapons fire only inside the bow wedge, symmetric, never abeam or astern; STA64's wedge matches (measured twice, bench a1-4/5 and a1-6). (done: whether the original tests from the centre or from each hardpoint was not separated; STA64 tests from the centre)
 - [?] Armada I `collisionRadius` (#1772): Whether selection and weapon range in Armada I read that radius value or a separate model size was not traced. (settled: A positive Armada I `collisionRadius` overwrites the object's single radius value at creation, so every engine use of that value (collision and whatever else reads it) sees the key; STA64 likewise applies it wherever it uses the unit radius; read from the executable, static)
 
 ## Follow-ups

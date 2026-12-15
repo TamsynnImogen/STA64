@@ -7,5 +7,5 @@ purpose = "Crew per second restored by the recrew command"
 
 [support]
 status = "partial"
-note = "Station recrew rate. STA64 holds recrew for a while after a hit in Armada I too; the Armada I routine shows no such hold (moderate confidence, bench check open). Executable and hook (static)."
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+note = "Station recrew rate, after the recrew order, from the team pool. The Armada II family holds recrew for a while after a hit (static); Armada I does not pause it when the base is hit, and STA64 follows that (measured). Executable and hook (static); Armada I measured."
+verified = { A1 = "bench", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

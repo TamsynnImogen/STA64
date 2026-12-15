@@ -17,9 +17,16 @@
 //!   adds crew (measured). Capacity as the larger of the two terms (not their sum) fits the one
 //!   measurement taken (cap below 3005 with a 3000 starbase and 250 base capacity);
 //!   the exact cap is not measured.
+//! - Armada I planet bonus (measured on the original): a starbase built while a planet
+//!   (a background planet with a `crewModifier`) exists adds its rate times the race's
+//!   `planetCrewAccumulationModifier` times the nearest such planet's `crewModifier`, at any
+//!   distance; planets added after the base change nothing. The bonus is fixed when the base
+//!   is built: here a planet counts when it entered the world before the base (lower entity
+//!   id), so no state is kept. INTERIM: whether a base keeps the bonus when that planet later
+//!   leaves the world, and which planet a captured base (new id) uses, are not measured.
+//!   Dilithium moons are not planets. The Armada II family never reads the modifier.
 //! - Not implemented, with the reason: planets' own `crewAccumulationRate` (Classic
-//!   Enhanced planets carry the key; not measured); `planetCrewAccumulationModifier`
-//!   (what counts as "close to a planet" is not measured); `crewRetreatRatio`,
+//!   Enhanced planets carry the key; not measured); `crewRetreatRatio`,
 //!   the yard refill (`CfgRules::yard_crew_per_sec`, `BASE_CREW_PER_SEC`, default 20). Per-unit crew: loss from hits, system deaths, the
 //!   life-support drain and the derelict latch is `combat/casualty.rs`
 //!   (SIM-39). Station RECREW at `recrewRate` from the team pool is
@@ -108,13 +115,35 @@ fn team_numbers(units: &Entities, db: &ContentDb, attrs: &crate::attrs::Attrs, r
             continue;
         }
         capacity += i128::from(def.crew_gain.to_bits()) >> 32;
+        let race = attrs.race(u.id).unwrap_or(def.race.as_str()).trim();
         if def.class.0 == "starbase"
-            && let Some((_, r)) = rules.races.iter().find(|(k, _)| k.eq_ignore_ascii_case(attrs.race(u.id).unwrap_or(def.race.as_str()).trim()))
+            && let Some((_, r)) = rules.races.iter().find(|(k, _)| k.eq_ignore_ascii_case(race))
         {
-            rate += i128::from(r.to_bits());
+            let mut bits = i128::from(r.to_bits());
+            if let Some(modifier) = db.rules().planet_crew_modifier(race)
+                && let Some(planet) = planet_at_build(units, db, u)
+            {
+                bits = (((bits * i128::from(modifier.to_bits())) >> 32) * i128::from(planet.to_bits())) >> 32;
+            }
+            rate += bits;
         }
     }
     (rate, Fixed::from_int(capacity.clamp(0, LIMIT) as i32))
+}
+
+/// Armada I: the `crewModifier` of the planet nearest to `base` among those that entered the
+/// world before it (lower id), lowest id on a tie; `None` when there is none.
+fn planet_at_build(units: &Entities, db: &ContentDb, base: &crate::world::Entity) -> Option<Fixed> {
+    let d2 = |p: &crate::world::Entity| {
+        let dx = i128::from(p.pos.x.to_bits()) - i128::from(base.pos.x.to_bits());
+        let dz = i128::from(p.pos.z.to_bits()) - i128::from(base.pos.z.to_bits());
+        (dx >> 16).pow(2).saturating_add((dz >> 16).pow(2))
+    };
+    units.iter()
+        .filter(|p| p.id < base.id)
+        .filter_map(|p| Some((d2(p), p.id, db.unit(p.def)?.planet_crew_modifier?)))
+        .min_by_key(|(d, id, _)| (*d, *id))
+        .map(|(_, _, modifier)| modifier)
 }
 
 #[cfg(test)]
@@ -221,6 +250,57 @@ mod tests {
         assert_eq!(crew(&sim, 0), Fixed::from_int(500), "nothing is cut without a starbase");
         spawn(&mut sim, "fx_starbase", 0);
         assert_eq!(crew(&sim, 0), Fixed::from_int(100));
+    }
+
+    /// Bench batch 5 (Armada I, measured): a base built while a planet exists gains the race rate
+    /// times `planetCrewAccumulationModifier` times the planet's `crewModifier`, however far away;
+    /// a planet added after the base changes nothing. The other profiles never read the modifier.
+    #[test]
+    fn an_armada_i_base_built_while_a_planet_exists_gains_the_planet_bonus() {
+        let with_planet = |modifiers: Vec<(String, Fixed)>| {
+            let base = db(4.0, Some(250), "maxCrewGain = 3000\n");
+            let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
+            for w in base.weapons().cloned() {
+                b = b.weapon(w);
+            }
+            for u in base.units().cloned() {
+                b = b.unit(u);
+            }
+            let mut world = UnitDef::new("fx_world", "planet");
+            world.planet_role = Some(sta_content::PlanetRole::Background);
+            world.planet_crew_modifier = Some(Fixed::from_f64(1.1));
+            world.hull = Fixed::from_int(1000);
+            let rules = base.rules().clone().with_planet_crew_modifiers(modifiers);
+            Arc::new(b.unit(world).build().unwrap().with_rules(rules))
+        };
+        let spawn_at = |sim: &mut Sim, odf: &str, x: i32| {
+            let key = sim.content().unwrap().key(odf).unwrap();
+            let at = Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::ZERO };
+            let e = Edit::Spawn { odf: key, player: PlayerId(0), pos: at, heading: (Fixed::ZERO, Fixed::ONE) };
+            sim.step(&[Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(e) }]);
+        };
+        let a1 = vec![("fx".to_owned(), Fixed::from_f64(1.4))];
+        // Planet first, far away: 4 x 1.4 x 1.1 = 6.16 crew a second (invented values).
+        let mut sim = game(with_planet(a1.clone()), 750);
+        spawn_at(&mut sim, "fx_world", 5000);
+        let before = crew(&sim, 0);
+        spawn_at(&mut sim, "fx_starbase", 0);
+        run(&mut sim, 30 * 10 - 1);
+        close(crew(&sim, 0) - before, Fixed::from_f64(61.6));
+        // Base first: the planet added later changes nothing.
+        let mut sim = game(with_planet(a1), 750);
+        spawn_at(&mut sim, "fx_starbase", 0);
+        spawn_at(&mut sim, "fx_world", 500);
+        let before = crew(&sim, 0);
+        run(&mut sim, 30 * 10);
+        close(crew(&sim, 0) - before, Fixed::from_int(40));
+        // No modifier (every profile but Armada I): the flat rate.
+        let mut sim = game(with_planet(Vec::new()), 750);
+        spawn_at(&mut sim, "fx_world", 500);
+        let before = crew(&sim, 0);
+        spawn_at(&mut sim, "fx_starbase", 0);
+        run(&mut sim, 30 * 10 - 1);
+        close(crew(&sim, 0) - before, Fixed::from_int(40));
     }
 
     #[test]

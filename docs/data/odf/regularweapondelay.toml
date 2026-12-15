@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Delay imposed on regular weapons after this one fires"
 
 [support]
-status = "partial"
-note = "When a special fires, every weapon of the craft that is not itself special waits that many more seconds before its next shot, in every Armada II family game, whoever fired it. STA64 applies it there; point defence keeps its own cycle. Armada I reads the key too, but whether it holds the weapons is not settled; STA64 does not apply it there. Original rule (executable, static; STA64 differs): Armada I holds weapons the same way as the Armada II family: when a special fires, every non-special weapon of the craft waits `regularWeaponDelay` more seconds before its next shot. STA64 applies this in the Armada II family only; it should apply it in Armada I too."
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+status = "yes"
+note = "When a special fires, every weapon of the craft that is not itself special waits that many more seconds before its next shot, whoever fired it. Measured in Armada I (stock and a larger value), read from the executable in the Armada II family; STA64 applies it in every game profile. Point defence keeps its own cycle."
+verified = { A1 = "bench", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

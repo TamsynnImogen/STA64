@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Legacy Armada I crew-gain modifier; no effect in stock Armada II"
 
 [support]
-status = "parsed"
-note = "Read for Armada I background planets; no effect in Armada II and Fleet Operations, where nothing reads it."
+status = "yes"
+note = "Armada I background planets: multiplies the crew rate of a starbase built while the planet exists, with the race's planetCrewAccumulationModifier (measured); the nearest such planet counts. No effect in Armada II and Fleet Operations, where nothing reads it."
 ignored = ["A2", "FO3", "FO4", "Roots"]
-verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+verified = { A1 = "bench", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

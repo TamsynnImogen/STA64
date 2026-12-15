@@ -174,5 +174,6 @@ fn the_whole_step_regenerates_the_hull_and_a_damaged_state_digest_is_pinned() {
     assert_eq!(sim.digest(), PINNED, "{:#x}", sim.digest());
 }
 
-/// The authored content includes the Armada I profile's gameplay defaults.
-const PINNED: u64 = 0x11eb_8e62_ae96_8b93;
+/// The authored content includes the Armada I profile's gameplay defaults. Re-pinned for bench
+/// batch 5: the damaged weapons now mend passively each tick (Armada I passive repair).
+const PINNED: u64 = 0xd4ba_c8ad_f2bf_ea3b;
