@@ -16,7 +16,7 @@ stated in AGENTS.md, "Decisions: ADRs and experiments".
 | [0007](0007-ui-text-and-icons.md) | UI text, markup and icon formats, T1 to T8 | proposed | 2026-11-13 |
 | [0008](0008-stock-hud-aspect.md) | Stock HUD on windows wider or narrower than its layout sheet, H1 to H7 | proposed | 2026-11-14 |
 | [0009](0009-sprite-colours-in-a-storage-buffer.md) | Sprite colour and fade in a storage buffer instead of per-node materials, S1 to S6 | proposed | 2026-11-20, S2 and S3 amended 2026-11-23 |
-| [0010](0010-save-and-load.md) | Save and load: compatibility, container, mission script state, scope of v1, V1 to V7 | proposed | 2026-11-27 |
+| [0010](0010-save-and-load.md) | Save and load: compatibility, container, mission script state, scope of v1, mission saves by re-run, script save calls, mission-made overrides as sim state, V1 to V10 | proposed (accepted by the project lead) | 2026-11-27, extended 2026-12-15 |
 | [0011](0011-group-movement.md) | Group movement: formations per base game, pace by the slowest member, one route per group, G1 to G14 | accepted | 2026-11-27 |
 | [0012](0012-vendored-patched-lua.md) | A vendored, patched Lua for reproducible mission scripts, L1 to L3 | proposed | 2026-11-27 |
 | [0013](0013-presentation-as-data.md) | Presentation is data (style keys, a presentation ODF, layout ODFs, no player look setting); Armada II Refit is a separate mod, P1 to P12; proposes amendments to 0004 D11, D12 and 0008 H5 | proposed | 2026-12-13 |
@@ -35,7 +35,7 @@ recorded" instead of supplying one.
 - **Numbers** are four digits, in order of decision date, never reused. A new
   ADR takes the next free number; check open pull requests for one already
   taken.
-- **Decision ids inside an ADR** (D1 to D13, N1 to N6, T1 to T8, H1 to H7, V1 to V7, G1 to G14, L1 to L3, P1 to P12) are stable
+- **Decision ids inside an ADR** (D1 to D13, N1 to N6, T1 to T8, H1 to H7, V1 to V10, G1 to G14, L1 to L3, P1 to P12) are stable
   and are what issues, pull requests and code comments cite (`Implements D7`).
 - **Status** is one of: proposed, accepted, superseded by ADR NNNN. A proposed
   ADR binds nothing. Who has to approve is stated in the ADR; decisions on
