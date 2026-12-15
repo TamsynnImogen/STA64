@@ -26,6 +26,7 @@ use crate::api::entity_ref::SpawnStatus;
 /// Void calls taking object arguments, held while an object is a pending spawn.
 const HELD: &[&str] = &[
     "AI_Attack",
+    "AddBillboardEffect",
     "AddTransporterEffect",
     "Attack",
     "AttackMainEnemyBase",
@@ -46,14 +47,17 @@ const HELD: &[&str] = &[
     "DisableWeapons",
     "EnableLight",
     "EnableWormholeTravel",
+    "GetRepair",
     "Goto",
     "LinkWormHoles",
     "Mine",
     "Patrol",
     "PointAt",
+    "HideObject",
     "RemoveObject",
     "ResetWarpSpeed",
     "RestrictSpecialFlag",
+    "Scout",
     "SearchAndDestroy",
     "SetCrew",
     "SetImpulseSpeed",
@@ -72,10 +76,11 @@ const HELD: &[&str] = &[
     "Special_Attack",
     "Stop",
     "TransferFlag",
+    "TriggerGameEvent",
 ];
 
 /// Gated calls that `A1` takes from the `A2` binding, which gates them itself.
-const ALIASED: &[&str] = &["Cloak", "Decloak", "ImmediateCloak"];
+const ALIASED: &[&str] = &["Cloak", "Decloak", "GetRepair", "ImmediateCloak", "Scout"];
 
 /// Calls that keep their place behind held calls: while anything is held, these are held
 /// too, so a later order or the end of a cineractive does not overtake an earlier held call.

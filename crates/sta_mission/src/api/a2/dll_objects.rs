@@ -64,8 +64,11 @@ const CRITICAL_DAMAGE: f64 = 100_000.0;
 /// pending `BuildObject` handle. Camera calls that take a handle wait as well.
 const DEFERRED_ON_PENDING: &[&str] = &[
     "AI_Attack",
+    "AddBillboardEffect",
+    "AddToAdLog",
     "AllowAsTarget",
     "Attack",
+    "Build",
     "ButItCanBeDerelicted",
     "CenterCamera",
     "CineractiveShot",
@@ -87,7 +90,9 @@ const DEFERRED_ON_PENDING: &[&str] = &[
     "DisableShieldGenerator",
     "DisableWeapons",
     "ExplodeNow",
+    "EnableLight",
     "FleetOrder",
+    "GetRepair",
     "Goto",
     "HideObject",
     "ImmediateCloak",
@@ -128,6 +133,7 @@ const DEFERRED_ON_PENDING: &[&str] = &[
     "Stop",
     "StuffIntoWormhole",
     "TransferFlag",
+    "TriggerGameEvent",
 ];
 
 fn camera_sequence(name: &str) -> bool {
@@ -222,6 +228,18 @@ pub(super) fn pending_spawn(lua: &Lua, raw: u32) -> Option<Rc<SpawnHandle>> {
     st.borrow().pending.get(&raw)
         .filter(|handle| matches!(handle.state.get(), SpawnStatus::Queued | SpawnStatus::Submitted(_)))
         .cloned()
+}
+
+/// Keep a queued spawn as a pending handle of this table and return it (`BuildObject`,
+/// `ReplaceObject`).
+pub(super) fn register_pending(lua: &Lua, name: &str, handle: Rc<SpawnHandle>) -> mlua::Result<Value> {
+    let st = lua.app_data_ref::<St>().map(|s| s.clone()).ok_or_else(|| mlua::Error::runtime(format!("A2.{name}: no object table")))?;
+    let token = u32::try_from(handle.request)
+        .ok()
+        .and_then(|r| TOKEN_BASE.checked_add(r))
+        .ok_or_else(|| mlua::Error::runtime(format!("A2.{name}: spawn handles exhausted")))?;
+    st.borrow_mut().pending.insert(token, handle);
+    Ok(Value::Integer(i64::from(token)))
 }
 
 /// Both hull pools are known as soon as `BuildObject` accepts its definition.

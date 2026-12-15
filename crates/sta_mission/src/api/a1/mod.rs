@@ -51,6 +51,7 @@ mod hold;
 pub(super) use hold::replay_spawn_orders;
 #[cfg(test)]
 mod lua30_tests;
+mod mod_actions;
 mod objects;
 mod orders;
 mod pool;
@@ -593,7 +594,11 @@ pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     // SIM-68: the shield-percent calls on the Armada I pool (before `hold` wraps the table).
     pool::install(lua, &env, &table)?;
     unit_state::install(lua, &env, &table)?;
+    // #2028 B7b: calls for mods and documented no-ops (after `orders` and `presentation`).
+    mod_actions::install(lua, &env, &a2, &table)?;
     hold::install(lua, &env, &table)?;
+    // Outside the held-call and order-gate wrappers: `Patrol` makes its path loop whatever its unit.
+    mod_actions::mark_patrol_paths(lua, &table)?;
     lua.globals().raw_set("A1", table)?;
     Ok(())
 }

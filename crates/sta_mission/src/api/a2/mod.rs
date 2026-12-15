@@ -23,6 +23,8 @@ mod controls;
 mod handles;
 mod media;
 mod mission_end;
+mod mod_actions;
+pub(super) use mod_actions::{LOOP, PathTypes};
 mod native_camera;
 mod native_flow;
 pub(crate) use native_flow::{awaiting_enter, awaiting_player};
@@ -108,9 +110,13 @@ pub(super) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     // After `dll_objects` (GetNearestObjectNearPosition).
     searches::install(lua, ctx, &a2)?;
     team_pool::install(lua, ctx, &a2)?;
+    // After `stock_bindings` (CommandAllShips), `orders` (Goto, Patrol) and `native_presentation`.
+    mod_actions::install(lua, ctx, &a2)?;
     super::taint::wrap(lua, ctx, &a2)?;
     // Keep last: wraps every function above (pending BuildObject handles).
     dll_objects::finish(lua, &a2)?;
+    // Outside the order gate: `Patrol` makes its path loop whatever its unit.
+    mod_actions::mark_patrol_paths(lua, &a2)?;
     // Converted DLLs pass the engine's ScriptInterface object to their
     // setup callback. Both names refer to this runtime's bound interface.
     lua.globals().raw_set("SI", a2.clone())?;
