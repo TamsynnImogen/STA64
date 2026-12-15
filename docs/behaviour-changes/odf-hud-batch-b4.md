@@ -1,4 +1,4 @@
-# PR #NNNN: HUD keys follow each game (sprite order, button colours, command list, trade labels)
+# PR #2039: HUD keys follow each game (interface sprites, button colours, command list, trade labels, editor lists)
 
 Evidence grade for every row: read from the executables and hooks, static (Fleet Operations derived where the
 routine is the stock one unchanged). No row changes the simulation, a save, a replay or the content digest.
