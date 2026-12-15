@@ -820,7 +820,7 @@ fn draw_tip(
     (fonts, hud, mode): (Option<Res<super::sprite_font::SpriteFonts>>, Option<Res<super::hud::HudConfig>>, Option<Res<TooltipMode>>),
     canvas: Option<Res<super::stock_font::StockTextCanvas>>,
     cine: Option<Res<crate::ui::presentation::CineractiveState>>,
-    bindings: Option<Res<crate::input::keys::KeyBindings>>,
+    (bindings, window, ui_scale): (Option<Res<crate::input::keys::KeyBindings>>, Option<Single<&Window, With<PrimaryWindow>>>, Option<Res<UiScale>>),
     (mut marks, mut frame): (ResMut<super::stock_tooltip::TipMarks>, ResMut<TipFrameText>),
     mut boxed: Single<&mut Node, With<TipBox>>,
     mut words: Single<&mut SpriteText, With<TipText>>,
@@ -883,9 +883,19 @@ fn draw_tip(
         };
         (shown, underline)
     };
+    let rest = if target.is_some() { hover.rest } else { unit.as_deref().map_or(0.0, |u| u.rest) };
+    let verbose = if framed && rest >= delays.verbose { Some(text_with(&delays)) } else { None };
+    // A verbose text the stock font cannot draw (a character it lacks) gets no frame: it shows at the
+    // pointer, as in the pointer mode (the stock box's own glyph-coverage fallback).
+    let px = (window.as_ref().map_or(1.0, |w| w.scale_factor()) * ui_scale.map_or(1.0, |u| u.0)).max(0.1);
+    let drawable = |text: &Option<String>| match (text, fonts.as_deref(), canvas.as_deref()) {
+        (None, ..) => true,
+        (Some(t), Some(f), Some(c)) => super::stock_tooltip::measure_wrapped(f, c, px, t, super::tooltip_frame::FRAME_WRAP_UNITS).is_some(),
+        _ => false,
+    };
+    let framed = framed && verbose.as_ref().is_none_or(|(t, _)| drawable(t));
     let (shown, underline) = if framed {
-        let rest = if target.is_some() { hover.rest } else { unit.as_deref().map_or(0.0, |u| u.rest) };
-        let (verbose, verbose_marks) = if rest >= delays.verbose { text_with(&delays) } else { (None, Vec::new()) };
+        let (verbose, verbose_marks) = verbose.unwrap_or_default();
         let want = TipFrameText { text: verbose, marks: verbose_marks };
         if *frame != want {
             *frame = want;

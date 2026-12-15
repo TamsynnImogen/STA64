@@ -877,6 +877,20 @@ fn framed_keeps_the_short_text_at_the_pointer_and_puts_the_verbose_text_in_the_f
 }
 
 #[test]
+fn a_verbose_text_the_stock_font_cannot_draw_stays_at_the_pointer_in_the_framed_mode() {
+    use crate::ui::tooltip_frame::TooltipMode;
+    let mut app = frame_rig(UiProfile::Armada2, TooltipMode::Framed);
+    // The authored font lacks the character: no frame, the verbose text replaces the short one at the pointer.
+    hover(&mut app, Tooltip::new("Short").verbose("Long \u{4e2d}"), 10.0);
+    app.update();
+    assert_eq!((words(&mut app), frame_text(&app)), ("Long \u{4e2d}".to_owned(), None));
+    assert_eq!(frame_drawn(&mut app).0, Display::None);
+    // Before the verbose delay the short text shows as usual.
+    hover(&mut app, Tooltip::new("Short").verbose("Long \u{4e2d}"), 1.0);
+    assert_eq!(words(&mut app), "Short");
+}
+
+#[test]
 fn off_shows_no_tooltip_of_an_element_or_a_unit() {
     use crate::ui::tooltip_frame::TooltipMode;
     let mut app = frame_rig(UiProfile::Armada2, TooltipMode::Off);
