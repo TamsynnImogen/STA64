@@ -748,8 +748,6 @@ fn spawn_mesh(
                 moon: model.nodes.iter().any(|n| matches!(&n.kind, NodeKind::Mesh(m) if m.groups.iter().any(|g| crate::render::rock::is_moon_shell(&g.material)))),
             }
         });
-        // A `default` mesh's texture alpha is a cut-out where its group is not
-        // self-illuminating (open girders), as Refit's hulls draw it.
         let moon = if moon_shell {
             Some(crate::render::rock::MoonKind::Shell)
         } else {
@@ -757,7 +755,6 @@ fn spawn_mesh(
         };
         let hull = (native.is_none() && !ctx.unlit && (rock.is_none() || moon.is_some())).then_some(crate::render::hulls::HullPart {
             self_illum,
-            cut_alpha: group.blend == "default" && !self_illum,
             stock: lm.map(crate::render::stock::hulls::StockLight::from_material),
             team_face: team && !crate::render::stock::hulls::is_borg_glow(&group.material),
             team,
@@ -1017,6 +1014,111 @@ mod tests {
         assert_eq!(pose.translation.x, 10.0);
         assert_eq!(pose.scale, Vec3::splat(4.0));
         assert_eq!(track.loop_at(0.625).scale, Vec3::splat(2.0));
+    }
+
+    /// A version 1.93 SOD written here (no game data): one lighting material that is not
+    /// self-illuminating and, under a root, one single-triangle mesh per texture material named.
+    fn sod_with_texture_materials(texture_materials: &[&str]) -> Vec<u8> {
+        fn s(d: &mut Vec<u8>, t: &str) {
+            d.extend_from_slice(&(t.len() as u16).to_le_bytes());
+            d.extend_from_slice(t.as_bytes());
+        }
+        fn f(d: &mut Vec<u8>, v: f32) {
+            d.extend_from_slice(&v.to_le_bytes());
+        }
+        fn h(d: &mut Vec<u8>, v: u16) {
+            d.extend_from_slice(&v.to_le_bytes());
+        }
+        let identity = |d: &mut Vec<u8>| Matrix34::IDENTITY.m.into_iter().for_each(|v| f(d, v));
+        let mut d = b"Storm3D_SW".to_vec();
+        f(&mut d, 1.93);
+        h(&mut d, 1);
+        s(&mut d, "plain");
+        for v in [0.2, 0.2, 0.2, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 4.0] {
+            f(&mut d, v);
+        }
+        d.push(2); // lighting model
+        d.push(0); // not self-illuminating
+        h(&mut d, 1 + texture_materials.len() as u16);
+        h(&mut d, 0);
+        s(&mut d, "root");
+        s(&mut d, "");
+        identity(&mut d);
+        for (i, material) in texture_materials.iter().enumerate() {
+            h(&mut d, 1);
+            s(&mut d, &format!("part{i}"));
+            s(&mut d, "root");
+            identity(&mut d);
+            s(&mut d, material);
+            d.extend_from_slice(&4u32.to_le_bytes()); // mesh flags
+            d.extend_from_slice(&1u32.to_le_bytes()); // one texture
+            s(&mut d, "skin");
+            d.extend_from_slice(&0u32.to_le_bytes());
+            s(&mut d, ""); // second texture
+            h(&mut d, 0);
+            h(&mut d, 3); // vertices
+            h(&mut d, 1); // uvs
+            h(&mut d, 1); // face groups
+            for v in [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0] {
+                f(&mut d, v);
+            }
+            f(&mut d, 0.5);
+            f(&mut d, 0.5);
+            h(&mut d, 1);
+            s(&mut d, "plain");
+            for p in [0, 1, 2] {
+                h(&mut d, p);
+                h(&mut d, 0);
+            }
+            d.push(1); // cull
+            h(&mut d, 0);
+        }
+        h(&mut d, 0); // channels
+        h(&mut d, 0); // anim refs
+        d
+    }
+
+    /// The texture's alpha cuts a hull part only under an alpha-tested texture material. A
+    /// `default` mesh whose lighting material is not self-illuminating draws whole, whatever
+    /// its texture's alpha holds (the engine's `default` material has no alpha test; read from
+    /// the executable, static). Mod textures often keep other data in that alpha.
+    #[test]
+    fn only_alpha_tested_texture_materials_cut_hull_parts() {
+        use bevy::ecs::world::CommandQueue;
+        use bevy::image::CompressedImageFormats;
+        let sod = sta_assets::a2fmt::sod::Sod::parse(&sod_with_texture_materials(&["default", "opaque", "alphathreshold"]))
+            .expect("the written SOD parses");
+        let model = Model::from_sod(&sod);
+        let vfs = sta_vfs::Vfs::default();
+        let sprites = SpriteTable::default();
+        let (mut meshes, mut materials, mut images) = (Assets::<Mesh>::default(), Assets::<StandardMaterial>::default(), Assets::<Image>::default());
+        let mut cache = crate::render::textures::TextureCache::default();
+        let mut world = World::new();
+        let root = world.spawn((Transform::IDENTITY, Visibility::default())).id();
+        let mut queue = CommandQueue::default();
+        {
+            let mut commands = Commands::new(&mut queue, &world);
+            let mut ctx = SpawnCtx {
+                commands: &mut commands, meshes: &mut meshes, materials: &mut materials,
+                textures: Loader { vfs: &vfs, cache: &mut cache, images: &mut images, formats: CompressedImageFormats::NONE },
+                team: Color::WHITE, borg: false, sprites: &sprites, damaged: false,
+                normal_maps: false, parts: None, model_key: "written".into(), unlit: false,
+                scale: 1.0, diffuse_tint: false,
+            };
+            spawn(&mut ctx, &model, root);
+        }
+        queue.apply(&mut world);
+        let view = crate::render::hulls::HullView::default();
+        let mut cut = std::collections::BTreeMap::new();
+        let mut q = world.query::<(&crate::render::appearance::ModelPart, &MeshMaterial3d<StandardMaterial>, &crate::render::hulls::HullPart)>();
+        for (part, material, hull) in q.iter(&world) {
+            let material = materials.get(&material.0).expect("spawned material");
+            let params = crate::render::hulls::hull_material(material, hull, &view).params;
+            cut.insert(model.nodes[part.node].name.clone(), params.cut.x);
+        }
+        assert_eq!(cut.get("part0"), Some(&0.0), "a default mesh must not cut by texture alpha: {cut:?}");
+        assert_eq!(cut.get("part1"), Some(&0.0), "an opaque mesh must not cut by texture alpha: {cut:?}");
+        assert_eq!(cut.get("part2"), Some(&1.0), "an alphathreshold mesh cuts by texture alpha: {cut:?}");
     }
 
     /// A planet's nimbus is the sprite node named by its model (synthetic table, no game data):

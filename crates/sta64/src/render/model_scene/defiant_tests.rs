@@ -212,7 +212,8 @@ fn classic_defiant_has_visible_opaque_hull_parts() {
         );
         if material_asset.alpha_mode == AlphaMode::Opaque && material_asset.base_color_texture.is_some() {
             let hull = hull.expect("opaque Defiant mesh should be a hull part");
-            assert!(!hull.cut_alpha, "opaque hull must not use texture alpha as cut-out");
+            let params = crate::render::hulls::hull_material(material_asset, &hull, &crate::render::hulls::HullView::default()).params;
+            assert_eq!(params.cut.x, 0.0, "opaque hull must not use texture alpha as cut-out");
             opaque_hulls += 1;
         }
     }

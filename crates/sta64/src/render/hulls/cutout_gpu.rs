@@ -87,9 +87,9 @@ fn a_cut_out_part_shows_what_is_behind_it_under_a_depth_prepass() {
     let quad = app.world_mut().resource_mut::<Assets<Mesh>>().add(Rectangle::new(2.0, 1.0));
     let view = HullView::default();
     let source = StandardMaterial { base_color: Color::WHITE, base_color_texture: Some(texture), cull_mode: None, double_sided: true, ..default() };
-    for (y, cut_alpha) in [(0.6, true), (-0.6, false)] {
-        let part = HullPart { cut_alpha, ..default() };
-        let material = app.world_mut().resource_mut::<Assets<HullMaterial>>().add(hull_material(&source, &part, &view));
+    for (y, alpha_mode) in [(0.6, AlphaMode::Mask(0.5)), (-0.6, AlphaMode::Opaque)] {
+        let source = StandardMaterial { alpha_mode, ..source.clone() };
+        let material = app.world_mut().resource_mut::<Assets<HullMaterial>>().add(hull_material(&source, &HullPart::default(), &view));
         app.world_mut().spawn((Mesh3d(quad.clone()), MeshMaterial3d(material), Transform::from_xyz(0.0, y, 0.0)));
     }
     app.finish();
