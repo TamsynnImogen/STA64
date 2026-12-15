@@ -107,7 +107,9 @@ A map's **starfield ODF** lists its star sprites. Under the Armada II and Fleet
 Operations profiles only keys of the form `bstar.<n>`, `mstar.<n>` and
 `cstar.<n>` count as entries (the value is the number of stars, the sprite is
 the key's own name), with `<n>` below the limit `ART_CFG.h` sets per layer
-(`cfgSTARFIELD_NUM_BSTAR` and its `M` and `C` siblings); `<key>.scale` scales
+(`cfgSTARFIELD_NUM_BSTAR` and its `M` and `C` siblings; a layer without its key
+keeps the engine's own small built-in limit for that layer, never another
+layer's); `<key>.scale` scales
 an entry's stars. Any other key in that file draws nothing. Armada I reads no
 starfield ODF: its three layers take their counts from `ART_CFG.h`, each drawn
 with its one `.0` sprite at full size.

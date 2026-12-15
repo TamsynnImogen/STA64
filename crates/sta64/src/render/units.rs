@@ -683,11 +683,10 @@ pub(crate) fn attach_models(
                 crate::render::fx::warp_flash::WarpHull { pivot_z: centre.z },
                 Transform::IDENTITY, Visibility::Inherited, ChildOf(e),
             )).id();
-            let construction = partial.then(|| (construction_chunk_count(def), 0.0));
+            let construction = partial.then(|| (construction_reveal(def, content.0.profile()), 0.0));
             model_scene::spawn_attached(&mut ctx, &model, e, visual, construction, &def.raw)
         } else if partial {
-            let chunks = construction_chunk_count(def);
-            model_scene::spawn_construction(&mut ctx, &model, e, chunks, 0.0, Some(&def.raw))
+            model_scene::spawn_construction(&mut ctx, &model, e, construction_reveal(def, content.0.profile()), 0.0, Some(&def.raw))
         } else {
             // A resource rock's or background object's model turns on a pivot below the unit, which `place` leaves alone.
             let under = if sim.is_some() && def.is_evolver() {
@@ -726,6 +725,17 @@ pub(crate) fn attach_models(
         debug!("unit model attached: id={:?} odf={} model={key} meshes={} triangles={} missing_textures={:?}",
             sim.map(|s| s.0), def.odf, stats.meshes, stats.triangles, stats.missing_textures);
     }
+}
+
+/// How a unit under construction is revealed. Every game reveals by face limit; none reads `constructionChunks`
+/// (read from the executables, static), so the key is a mod's opt-in to STA64's spatial chunks. The Native profile keeps
+/// the chunks as its own default.
+fn construction_reveal(def: &sta_content::UnitDef, profile: sta_content::Profile) -> crate::render::construction::Reveal {
+    use crate::render::construction::Reveal;
+    if def.raw.raw("constructionChunks").is_some() || profile == sta_content::Profile::Native {
+        return Reveal::Chunks(construction_chunk_count(def));
+    }
+    Reveal::FaceLimit { build_seconds: def.build.ticks as f32 / sta_sim::TICK_HZ as f32 }
 }
 
 fn construction_chunk_count(def: &sta_content::UnitDef) -> u16 {
@@ -910,6 +920,26 @@ mod tests {
         };
         let got: Vec<_> = (0..model.nodes.len()).map(|i| officer_quarter_number(&model, i)).collect();
         assert_eq!(got, [None, None, Some(1), Some(2), None, None, None, None, None, Some(5)]);
+    }
+
+    /// Every game reveals by face limit over the definition's build time; `constructionChunks` is a mod's opt-in to the
+    /// chunks, and the Native profile keeps them by default.
+    #[test]
+    fn construction_reveals_by_face_limit_unless_chunks_are_asked_for() {
+        use crate::render::construction::Reveal;
+        let unit = |text: &str| {
+            let mut d = sta_content::UnitDef::new("x", "starbase");
+            d.build.ticks = 30 * u64::from(sta_sim::TICK_HZ);
+            let text = format!("[GameObjectClass]\n{text}\n");
+            d.raw = std::sync::Arc::new(sta_odf::resolve("u", &mut |_| Some(text.clone())).unwrap());
+            d
+        };
+        for profile in [sta_content::Profile::Sta1Classic, sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3,
+            sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            assert_eq!(construction_reveal(&unit(""), profile), Reveal::FaceLimit { build_seconds: 30.0 }, "{profile:?}");
+            assert_eq!(construction_reveal(&unit("constructionChunks = 6"), profile), Reveal::Chunks(6), "{profile:?}");
+        }
+        assert_eq!(construction_reveal(&unit(""), sta_content::Profile::Native), Reveal::Chunks(24));
     }
 
     #[test]

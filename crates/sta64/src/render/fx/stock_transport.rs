@@ -190,7 +190,7 @@ pub(super) fn update(
         }))?;
         let centre = ctx.body(&link, id, alpha, &offsets, None)?.centre;
         let toward = eye.and_then(|eye| (eye - centre).try_normalize()).unwrap_or(Vec3::Y);
-        Some(PoseSprite { sprite: sprite.to_owned(), at: centre + toward * half, half })
+        Some(PoseSprite { sprite: sprite.to_owned(), at: centre + toward * half, half, anim: None })
     };
     for (e, glow, mut pose) in &mut live {
         match wanted.remove(&glow.unit).and_then(|sprite| pose_of(glow.unit, &sprite)) {

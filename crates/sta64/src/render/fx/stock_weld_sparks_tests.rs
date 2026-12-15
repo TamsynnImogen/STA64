@@ -15,9 +15,9 @@ fn odf(text: &str) -> Odf {
 
 #[test]
 fn the_keys_fall_back_to_the_class_defaults() {
-    assert_eq!(weld_spec(&odf("classLabel = \"starbase\"")), WeldSpec { sprite: DEFAULT_SPRITE.into(), half: DEFAULT_RADIUS, speed: DEFAULT_SPEED });
-    let own = weld_spec(&odf("weldingSpriteName = \"Own_Spark\"\nweldingRadius = 6.5\nweldingSpeed = 2.0"));
-    assert_eq!(own, WeldSpec { sprite: "own_spark".into(), half: 6.5, speed: 2.0 });
+    assert_eq!(weld_spec(&odf("classLabel = \"starbase\"")), WeldSpec { sprite: DEFAULT_SPRITE.into(), half: DEFAULT_RADIUS, speed: DEFAULT_SPEED, anim_speed: DEFAULT_ANIM_SPEED });
+    let own = weld_spec(&odf("weldingSpriteName = \"Own_Spark\"\nweldingRadius = 6.5\nweldingSpeed = 2.0\nweldingAnimSpeed = 0.5"));
+    assert_eq!(own, WeldSpec { sprite: "own_spark".into(), half: 6.5, speed: 2.0, anim_speed: 0.5 });
     // An empty sprite name keeps the default.
     assert_eq!(weld_spec(&odf("weldingSpriteName = \"\"")).sprite, DEFAULT_SPRITE);
 }
@@ -37,7 +37,7 @@ fn a_spark_runs_its_edge_at_its_speed_and_ends_past_the_far_end() {
 /// An invented station with its own spark sprite, size and speed.
 fn content() -> ContentDb {
     let mut station = UnitDef::new("t_station", "starbase");
-    station.raw = Arc::new(odf("weldingSpriteName = \"t_spark\"\nweldingRadius = 3.0\nweldingSpeed = 2.0"));
+    station.raw = Arc::new(odf("weldingSpriteName = \"t_spark\"\nweldingRadius = 3.0\nweldingSpeed = 2.0\nweldingAnimSpeed = 3.0"));
     ContentBuilder::default().unit(station).build().unwrap()
 }
 
@@ -119,6 +119,8 @@ fn each_newly_revealed_chunk_runs_one_spark_along_every_frontier_edge() {
     let fifth = (TICK_HZ / 5) as usize - 1;
     let on_x = lives[fifth].iter().find(|p| p.at.y == 0.0).unwrap();
     assert!((on_x.at - Vec3::new(104.0, 0.0, 0.0)).length() < 1e-3, "{:?}", on_x.at);
+    // Its flipbook has run 0.2 s times its `weldingAnimSpeed` of 3, on its own clock.
+    assert!((on_x.anim.unwrap() - 0.6).abs() < 1e-3, "{:?}", on_x.anim);
     assert!(lives.last().unwrap().is_empty(), "every spark has passed its far end");
     // The next chunk brings the next batch.
     s.frontier(Some((2, vec![edge()])));

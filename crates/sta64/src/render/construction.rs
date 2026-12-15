@@ -1,9 +1,16 @@
 //! Per-instance construction reveal data and the shared weld frontier.
 //!
-//! Faces are sorted by centroid along the longest model-bounds axis (stable
-//! node/group/face tie breaks), then split into equal-count spatial chunks.
-//! This is deterministic presentation partitioning; it is not native-authored
-//! build-section metadata.
+//! Two reveals ([`Reveal`]):
+//!
+//! - **Face limit**, the original's (every game, the same; read from the executables, static): a build shows the first
+//!   n faces of its model in the engine's draw order ([`ConstructionPlan::build`]), n from the build time by
+//!   [`revealed_faces`]: nothing for a fixed delay, then growing linearly in face count to the whole model. While n is
+//!   0 no hull is drawn. Each newly revealed face's three edges get a weld spark, each edge of a mesh once, from its
+//!   lower-index vertex to the higher (`fx/stock_weld_sparks.rs`). Used whenever the ODF has no `constructionChunks`.
+//! - **Chunks**, STA64's own (a mod opts in with `constructionChunks`; the Native profile's default): faces sorted by
+//!   centroid along the longest model-bounds axis (stable node/group/face tie breaks), then split into equal-count
+//!   spatial chunks, the frontier between revealed and pending chunks giving the weld targets. No game reads
+//!   `constructionChunks`.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -23,6 +30,49 @@ pub struct ConstructionEdges {
     /// Per construction root (a station's or a yard preview's entity): how many chunks are revealed, and the
     /// world-space ends of the same frontier edges, for the stock build sparks (`fx/stock_weld_sparks.rs`).
     pub segments: HashMap<Entity, (usize, Vec<(Vec3, Vec3)>)>,
+}
+
+/// How an unfinished model is revealed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Reveal {
+    /// STA64's spatial chunks, this many (1..=256).
+    Chunks(u16),
+    /// The original's face limit over a build of this many seconds.
+    FaceLimit { build_seconds: f32 },
+}
+
+/// Seconds a face-limit build shows no hull before its faces begin to appear (read from the executables, static; the
+/// same in all five games).
+pub const FACE_REVEAL_DELAY: f32 = 4.0;
+/// A build no longer than [`FACE_REVEAL_DELAY`] plus this grows from its first moment instead (read from the
+/// executables, static).
+pub const FACE_REVEAL_DELAY_MARGIN: f32 = 0.1;
+/// Most revealed faces whose centres are published as worker-bee targets per build and frame (STA64's own: the
+/// original's bees pick a random face among the revealed ones, INTERIM).
+const BEE_TARGET_FACES: usize = 16;
+/// While fewer faces than this are revealed the bees may also aim at the first ones still hidden (read from the
+/// executables, static).
+const BEE_TARGET_FIRST_FACES: usize = 10;
+
+/// How many of a model's `total` faces a face-limit build shows at `progress` (0..1) of a build of `build_seconds`:
+/// with t the time built, n = trunc((t - delay) / (T - delay) * N), at least 0, when the build is longer than the delay
+/// plus its margin; else trunc(t / T * N). Rule read from the executables, static; the elapsed time is STA64's
+/// progress times the definition's build time (INTERIM: the original passes the producer's own build time, which
+/// build-speed modifiers may change).
+pub fn revealed_faces(progress: f32, build_seconds: f32, total: usize) -> usize {
+    if !progress.is_finite() || progress <= 0.0 {
+        return 0;
+    }
+    if progress >= 1.0 {
+        return total;
+    }
+    let share = if build_seconds > FACE_REVEAL_DELAY + FACE_REVEAL_DELAY_MARGIN {
+        ((progress * build_seconds - FACE_REVEAL_DELAY) / (build_seconds - FACE_REVEAL_DELAY)).max(0.0)
+    } else {
+        progress
+    };
+    // `as` truncates toward zero, as the original's conversion does.
+    ((share * total as f32) as usize).min(total)
 }
 
 /// Presentation-only progress on a yard hull. It is deliberately not a SimEntity.
@@ -64,6 +114,32 @@ pub(crate) struct ConstructionSource {
     pub(crate) stage_edges: Vec<Vec<Vec3>>,
     /// The ends of the same edges, in the same order.
     pub(crate) stage_segments: Vec<Vec<(Vec3, Vec3)>>,
+    /// Set for a face-limit reveal; the stage lists above are then empty.
+    pub(crate) faces: Option<FaceSource>,
+}
+
+/// One rendered part's faces under a face-limit reveal, in draw order, coordinates in the part's frame.
+pub(crate) struct FaceSource {
+    /// The model-wide draw-order rank of this part's first face.
+    pub(crate) first: usize,
+    /// The faces the whole model reveals.
+    pub(crate) total: usize,
+    pub(crate) build_seconds: f32,
+    /// Three per face.
+    pub(crate) indices: Vec<u32>,
+    pub(crate) centres: Vec<Vec3>,
+    /// The weld edges, by the part's face (ascending) that reveals each first: lower-index end, higher-index end.
+    pub(crate) welds: Vec<(usize, Vec3, Vec3)>,
+}
+
+impl ConstructionSource {
+    /// The partial index buffer at `completed` (chunks revealed, or faces for a face-limit reveal).
+    pub(crate) fn indices(&self, completed: usize) -> Vec<u32> {
+        match &self.faces {
+            Some(f) => f.indices[..3 * completed.saturating_sub(f.first).min(f.centres.len())].to_vec(),
+            None => stage_indices(self, completed),
+        }
+    }
 }
 
 /// A mesh temporarily using a private partial index buffer.
@@ -99,6 +175,40 @@ pub(crate) struct ConstructionPlan {
     pub(crate) chunk_count: usize,
     face_stages: HashMap<FaceId, usize>,
     target_edges: Vec<HashSet<EdgeKey>>,
+    faces: Option<FacePlan>,
+}
+
+/// A face-limit reveal: each drawn part's first draw-order rank, and the model's face count.
+struct FacePlan {
+    first: HashMap<(usize, usize), usize>,
+    total: usize,
+    build_seconds: f32,
+}
+
+fn face_valid(mesh: &sta_assets::model::Mesh, face: &[(u32, u32); 3]) -> bool {
+    face.iter().all(|&(p, uv)| mesh.positions.get(p as usize).is_some() && mesh.uvs.get(uv as usize).is_some())
+}
+
+/// The model's nodes in the original engine's draw order (read from the executables, static): from the root, the last
+/// node without a parent, depth first, a node before its children, children in reverse file order; nodes outside the
+/// root's subtree are never drawn. Only `visible` nodes (the level of detail drawn, no damage nodes) and their subtrees
+/// count. A glTF model (STA64's own format) walks every root in file order.
+fn draw_order(model: &sta_assets::model::Model, visible: &HashSet<usize>) -> Vec<usize> {
+    let mut stack: Vec<usize> = if model.format == sta_assets::model::SourceFormat::Gltf {
+        model.roots().collect::<Vec<_>>().into_iter().rev().collect()
+    } else {
+        model.roots().last().into_iter().collect()
+    };
+    let mut order = Vec::new();
+    while let Some(index) = stack.pop() {
+        if !visible.contains(&index) {
+            continue;
+        }
+        order.push(index);
+        // Pushed in file order, popped last-read first.
+        stack.extend(model.nodes[index].children.iter().copied());
+    }
+    order
 }
 
 fn point_key(point: Vec3) -> [u32; 3] {
@@ -116,10 +226,31 @@ fn edge_key(a: Vec3, b: Vec3) -> EdgeKey {
 impl ConstructionPlan {
     pub(crate) fn build(
         model: &sta_assets::model::Model,
-        requested: u16,
+        reveal: Reveal,
         scale: f32,
         visible_nodes: &HashSet<usize>,
     ) -> Option<Self> {
+        let requested = match reveal {
+            Reveal::Chunks(chunks) => chunks,
+            Reveal::FaceLimit { build_seconds } => {
+                // Mesh groups in file order, faces in group order.
+                let mut first = HashMap::new();
+                let mut total = 0;
+                for node in draw_order(model, visible_nodes) {
+                    let Some(mesh) = model.nodes[node].mesh() else { continue };
+                    for (group_index, group) in mesh.groups.iter().enumerate() {
+                        first.insert((node, group_index), total);
+                        total += group.faces.iter().filter(|f| face_valid(mesh, f)).count();
+                    }
+                }
+                return Some(Self {
+                    chunk_count: 0,
+                    face_stages: HashMap::new(),
+                    target_edges: Vec::new(),
+                    faces: Some(FacePlan { first, total, build_seconds }),
+                });
+            }
+        };
         let mut records = Vec::new();
         let (mut bounds_min, mut bounds_max) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         for (node_index, node) in model.nodes.iter().enumerate() {
@@ -169,6 +300,7 @@ impl ConstructionPlan {
                 chunk_count: 1,
                 face_stages: HashMap::new(),
                 target_edges: vec![HashSet::new()],
+                faces: None,
             });
         }
 
@@ -253,7 +385,76 @@ impl ConstructionPlan {
             chunk_count,
             face_stages,
             target_edges,
+            faces: None,
         })
+    }
+
+    /// What is revealed at `progress`: chunks, or faces for a face-limit reveal.
+    pub(crate) fn completed(&self, progress: f32) -> usize {
+        match &self.faces {
+            Some(f) => revealed_faces(progress, f.build_seconds, f.total),
+            None => completed_stages(progress, self.chunk_count),
+        }
+    }
+
+    /// One part's faces in draw order, with the weld edges each first reveals: a face's three edges, each pair of
+    /// position indices once per mesh over the whole build (earlier groups of the mesh weld first), the spark running
+    /// from the lower index to the higher (read from the executables, static).
+    fn face_source(
+        plan: &FacePlan,
+        node_index: usize,
+        group_index: usize,
+        model_mesh: &sta_assets::model::Mesh,
+        scale: f32,
+    ) -> FaceSource {
+        let mut out = FaceSource {
+            first: 0,
+            total: plan.total,
+            build_seconds: plan.build_seconds,
+            indices: Vec::new(),
+            centres: Vec::new(),
+            welds: Vec::new(),
+        };
+        let Some(&first) = plan.first.get(&(node_index, group_index)) else { return out };
+        out.first = first;
+        let edges = |face: &[(u32, u32); 3]| [0, 1, 2].map(|e| {
+            let (a, b) = (face[e].0, face[(e + 1) % 3].0);
+            (a.min(b), a.max(b))
+        });
+        let mut welded: HashSet<(u32, u32)> = model_mesh.groups[..group_index]
+            .iter()
+            .flat_map(|g| g.faces.iter().filter(|f| face_valid(model_mesh, f)).flat_map(edges))
+            .collect();
+        let local = |p: u32| {
+            let source = model_mesh.positions[p as usize];
+            Vec3::new(source[0], source[1], -source[2]) * scale
+        };
+        let mut remap = HashMap::<(u32, u32), u32>::new();
+        for face in &model_mesh.groups[group_index].faces {
+            let mut output = [0u32; 3];
+            let mut valid = true;
+            for corner in 0..3 {
+                let (position, uv) = face[corner];
+                if model_mesh.positions.get(position as usize).is_none() || model_mesh.uvs.get(uv as usize).is_none() {
+                    valid = false;
+                    break;
+                }
+                let next = remap.len() as u32;
+                output[corner] = *remap.entry((position, uv)).or_insert(next);
+            }
+            if !valid {
+                continue;
+            }
+            let index = out.centres.len();
+            out.indices.extend_from_slice(&output);
+            out.centres.push((local(face[0].0) + local(face[1].0) + local(face[2].0)) / 3.0);
+            for (lo, hi) in edges(face) {
+                if welded.insert((lo, hi)) {
+                    out.welds.push((index, local(lo), local(hi)));
+                }
+            }
+        }
+        out
     }
 
     pub(crate) fn part_source(
@@ -264,6 +465,14 @@ impl ConstructionPlan {
         model_mesh: &sta_assets::model::Mesh,
         scale: f32,
     ) -> Arc<ConstructionSource> {
+        if let Some(plan) = &self.faces {
+            return Arc::new(ConstructionSource {
+                stage_indices: Vec::new(),
+                stage_edges: Vec::new(),
+                stage_segments: Vec::new(),
+                faces: Some(Self::face_source(plan, node_index, group_index, model_mesh, scale)),
+            });
+        }
         let mut stage_indices = vec![Vec::new(); self.chunk_count];
         let mut stage_edges = vec![Vec::new(); self.chunk_count];
         let mut stage_segments = vec![Vec::new(); self.chunk_count];
@@ -317,6 +526,7 @@ impl ConstructionPlan {
             stage_indices,
             stage_edges,
             stage_segments,
+            faces: None,
         })
     }
 }
@@ -378,6 +588,43 @@ pub fn sync_reveal(
             restore(&mut commands, &mut meshes, entity, &mut mesh_handle, &construction);
             continue;
         };
+        if construction.source.faces.is_some() {
+            if sim_progress >= 1.0 {
+                restore(&mut commands, &mut meshes, entity, &mut mesh_handle, &construction);
+                continue;
+            }
+            let source = construction.source.clone();
+            let faces = source.faces.as_ref().expect("checked above");
+            let shown = revealed_faces(sim_progress, faces.build_seconds, faces.total);
+            let before = construction.completed;
+            if shown != before {
+                if let Some(mut mesh) = meshes.get_mut(&construction.partial) {
+                    mesh.insert_indices(Indices::U32(source.indices(shown)));
+                }
+                construction.completed = shown;
+            }
+            let ConstructionEdges { sites, previews, segments } = &mut *edges;
+            let segments = &mut segments.entry(construction.owner).or_insert_with(|| (shown, Vec::new())).1;
+            // The welds of the faces revealed since the last frame.
+            let local = |rank: usize| rank.saturating_sub(faces.first).min(faces.centres.len());
+            if shown > before {
+                let (from, to) = (local(before), local(shown));
+                let start = faces.welds.partition_point(|w| w.0 < from);
+                for &(_, a, b) in faces.welds[start..].iter().take_while(|w| w.0 < to) {
+                    segments.push((transform.transform_point(a), transform.transform_point(b)));
+                }
+            }
+            let targets = if let Some((site, _)) = site_progress {
+                sites.entry(site).or_default()
+            } else {
+                previews.entry(construction.owner).or_default()
+            };
+            let reach = shown.max(faces.total.min(BEE_TARGET_FIRST_FACES));
+            for centre in &faces.centres[local(reach.saturating_sub(BEE_TARGET_FACES))..local(reach)] {
+                targets.push(transform.transform_point(*centre));
+            }
+            continue;
+        }
         let gate = site_progress.and_then(|(site, _)| work.as_ref().and_then(|work| work.starts.get(&site).copied()));
         let progress = effective_progress(sim_progress, gate);
         let count = construction.source.stage_indices.len();
@@ -389,7 +636,7 @@ pub fn sync_reveal(
         if completed != construction.completed
             && let Some(mut mesh) = meshes.get_mut(&construction.partial)
         {
-            mesh.insert_indices(Indices::U32(stage_indices(&construction.source, completed)));
+            mesh.insert_indices(Indices::U32(construction.source.indices(completed)));
             construction.completed = completed;
         }
         if let Some(targets) = construction.source.stage_edges.get(completed) {
@@ -482,16 +729,168 @@ mod tests {
         vec![group(vec![[(0, 0), (1, 1), (2, 2)], [(0, 0), (2, 2), (3, 3)]])]
     }
 
+    fn node(name: &str, parent: Option<usize>, children: Vec<usize>, groups: Vec<Group>) -> Node {
+        Node {
+            name: name.to_owned(),
+            parent,
+            children,
+            transform: sta_assets::a2fmt::Matrix34::IDENTITY,
+            kind: if groups.is_empty() {
+                NodeKind::Null
+            } else {
+                NodeKind::Mesh(ModelMesh {
+                    positions: vec![[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [0.0, 1.0, 0.0]],
+                    uvs: vec![[0.0, 0.0]; 4],
+                    groups,
+                    two_sided: false,
+                })
+            },
+        }
+    }
+
+    fn tree(nodes: Vec<Node>) -> Model {
+        Model { nodes, ..model(Vec::new(), [0.0; 3]) }
+    }
+
+    fn face_plan(model: &Model) -> ConstructionPlan {
+        let visible = (0..model.nodes.len()).collect();
+        ConstructionPlan::build(model, Reveal::FaceLimit { build_seconds: 10.0 }, 1.0, &visible).unwrap()
+    }
+
+    fn first_rank(model: &Model, plan: &ConstructionPlan, node: usize, group: usize) -> usize {
+        let mesh = model.nodes[node].mesh().unwrap();
+        plan.part_source(model, node, group, mesh, 1.0).faces.as_ref().unwrap().first
+    }
+
+    /// Nothing for the delay, then linear in face count; a short build grows from its start; completion shows all.
+    #[test]
+    fn face_limit_waits_out_the_delay_then_grows_linearly() {
+        let n = |t: f32, build: f32| revealed_faces(t / build, build, 10);
+        assert_eq!((n(0.0, 10.0), n(3.0, 10.0), n(4.0, 10.0)), (0, 0, 0));
+        assert_eq!((n(7.0, 10.0), n(9.9, 10.0), n(10.0, 10.0)), (5, 9, 10));
+        // Four seconds and the margin are no longer than the delay: t / T.
+        assert_eq!((n(2.0, 4.0), n(2.05, 4.1), n(0.5, 4.0)), (5, 5, 1));
+        assert_eq!(revealed_faces(1.5, 10.0, 10), 10);
+        assert_eq!(revealed_faces(f32::NAN, 10.0, 10), 0);
+    }
+
+    /// The draw order: only the last parentless node's subtree; a node's own faces first, then its children last-read
+    /// first; groups in file order.
+    #[test]
+    fn faces_are_ranked_in_the_engines_draw_order() {
+        let tri = || group(vec![[(0, 0), (1, 1), (2, 2)]]);
+        let model = tree(vec![
+            node("stray", None, Vec::new(), vec![tri()]),
+            node("root", None, vec![2, 3], vec![tri(), tri()]),
+            node("a", Some(1), Vec::new(), vec![tri()]),
+            node("b", Some(1), Vec::new(), vec![tri()]),
+        ]);
+        let plan = face_plan(&model);
+        assert_eq!(plan.faces.as_ref().unwrap().total, 4, "the stray root is never drawn");
+        let ranks = [(1, 0), (1, 1), (3, 0), (2, 0)].map(|(n, g)| first_rank(&model, &plan, n, g));
+        assert_eq!(ranks, [0, 1, 2, 3]);
+        let stray = plan.part_source(&model, 0, 0, model.nodes[0].mesh().unwrap(), 1.0);
+        assert!(stray.indices(4).is_empty());
+    }
+
+    /// Nothing is drawn at zero faces; then the part's first faces by rank.
+    #[test]
+    fn a_part_shows_its_first_faces_by_rank() {
+        let model = model(square_groups(), [0.0; 3]);
+        let plan = face_plan(&model);
+        let source = plan.part_source(&model, 0, 0, model.nodes[0].mesh().unwrap(), 1.0);
+        assert!(source.indices(0).is_empty());
+        assert_eq!(source.indices(1), vec![0, 1, 2]);
+        assert_eq!(source.indices(2), vec![0, 1, 2, 0, 2, 3]);
+        assert_eq!(plan.completed(0.0), 0);
+        assert_eq!(plan.completed(0.7), 1);
+    }
+
+    /// Two triangles sharing an edge weld five edges, each from its lower vertex index to the higher; an edge an
+    /// earlier group of the mesh welded is not welded again.
+    #[test]
+    fn each_mesh_edge_welds_once_from_lower_to_higher_index() {
+        let square = model(square_groups(), [0.0; 3]);
+        let plan = face_plan(&square);
+        let welds = plan.part_source(&square, 0, 0, square.nodes[0].mesh().unwrap(), 1.0).faces.as_ref().unwrap().welds.clone();
+        let p = |i: usize| [Vec3::ZERO, Vec3::X * 2.0, Vec3::new(2.0, 1.0, 0.0), Vec3::Y][i];
+        assert_eq!(welds, vec![(0, p(0), p(1)), (0, p(1), p(2)), (0, p(0), p(2)), (1, p(2), p(3)), (1, p(0), p(3))]);
+
+        let split = model(vec![group(vec![[(0, 0), (1, 1), (2, 2)]]), group(vec![[(2, 2), (0, 0), (3, 3)]])], [0.0; 3]);
+        let plan = face_plan(&split);
+        let second = plan.part_source(&split, 0, 1, split.nodes[0].mesh().unwrap(), 1.0);
+        assert_eq!(second.faces.as_ref().unwrap().welds, vec![(0, p(0), p(3)), (0, p(2), p(3))]);
+    }
+
+    /// The reveal publishes the newly revealed faces' welds once, in world space, and ignores the bees' weld gate.
+    #[test]
+    fn face_reveal_publishes_new_welds_once() {
+        struct Frozen(std::sync::Arc<sta_sim::WorldView>);
+        impl sta_sim::WorldSource for Frozen {
+            fn view(&self) -> std::sync::Arc<sta_sim::WorldView> { self.0.clone() }
+            fn step(&mut self, _: &[sta_sim::command::Command]) -> sta_sim::TickOutput {
+                sta_sim::TickOutput { view: self.0.clone(), events: Vec::new() }
+            }
+        }
+        let model = model(square_groups(), [0.0; 3]);
+        let plan = face_plan(&model);
+        let source = plan.part_source(&model, 0, 0, model.nodes[0].mesh().unwrap(), 1.0);
+        let mut app = App::new();
+        app.init_resource::<Assets<Mesh>>()
+            .init_resource::<ConstructionEdges>()
+            .insert_resource(crate::sim_link::SimLink::new(
+                Box::new(Frozen(Arc::new(sta_sim::WorldView::default()))),
+                Box::new(sta_sim::command::LocalRouter::new()),
+                sta_sim::PlayerId(0),
+            ));
+        let root = app.world_mut().spawn(ConstructionPreview(0.3)).id();
+        let complete = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default())
+            .with_inserted_indices(Indices::U32(vec![0, 1, 2, 0, 2, 3]));
+        let (original, partial) = {
+            let mut meshes = app.world_mut().resource_mut::<Assets<Mesh>>();
+            let mut empty = complete.clone();
+            empty.insert_indices(Indices::U32(Vec::new()));
+            (meshes.add(complete), meshes.add(empty))
+        };
+        let part = app.world_mut().spawn((
+            Mesh3d(partial.clone()),
+            GlobalTransform::from_translation(Vec3::new(10.0, 0.0, 0.0)),
+            ConstructionPart { owner: root, original, partial: partial.clone(), source, completed: 0 },
+        )).id();
+        let indices = |app: &App| app.world().resource::<Assets<Mesh>>().get(&partial).unwrap().indices().cloned();
+        let step = |app: &mut App, progress: f32| {
+            app.world_mut().entity_mut(root).get_mut::<ConstructionPreview>().unwrap().0 = progress;
+            app.world_mut().run_system_once(sync_reveal).unwrap();
+            app.world_mut().flush();
+            app.world().resource::<ConstructionEdges>().segments[&root].clone()
+        };
+        // Within the delay: no hull, no welds, but the bees have the first faces to aim at.
+        assert_eq!(step(&mut app, 0.3), (0, Vec::new()));
+        assert_eq!(indices(&app), Some(Indices::U32(Vec::new())));
+        assert_eq!(app.world().resource::<ConstructionEdges>().previews[&root].len(), 2);
+        let (shown, welds) = step(&mut app, 0.7);
+        assert_eq!((shown, welds.len()), (1, 3));
+        assert_eq!(welds[0], (Vec3::new(10.0, 0.0, 0.0), Vec3::new(12.0, 0.0, 0.0)));
+        assert_eq!(indices(&app), Some(Indices::U32(vec![0, 1, 2])));
+        assert_eq!(step(&mut app, 0.75), (1, Vec::new()), "no face added, no new welds");
+        assert_eq!(step(&mut app, 0.99), (1, Vec::new()));
+        // Completion restores the whole model; the reveal is over.
+        app.world_mut().entity_mut(root).get_mut::<ConstructionPreview>().unwrap().0 = 1.0;
+        app.world_mut().run_system_once(sync_reveal).unwrap();
+        app.world_mut().flush();
+        assert!(app.world().get::<ConstructionPart>(part).is_none());
+    }
+
     #[test]
     fn empty_partial_and_full_stages_assign_each_triangle_once() {
         let visible = HashSet::from([0]);
         let empty = model(vec![group(Vec::new())], [0.0; 3]);
-        let empty_plan = ConstructionPlan::build(&empty, 24, 1.0, &visible).unwrap();
+        let empty_plan = ConstructionPlan::build(&empty, Reveal::Chunks(24), 1.0, &visible).unwrap();
         assert_eq!(empty_plan.chunk_count, 1);
         assert!(empty_plan.face_stages.is_empty());
 
         let model = model(square_groups(), [0.0; 3]);
-        let plan = ConstructionPlan::build(&model, 2, 1.0, &visible).unwrap();
+        let plan = ConstructionPlan::build(&model, Reveal::Chunks(2), 1.0, &visible).unwrap();
         let mesh = model.nodes[0].mesh().unwrap();
         let source = plan.part_source(&model, 0, 0, mesh, 1.0);
         let count = |completed| stage_indices(&source, completed).len() / 3;
@@ -504,7 +903,7 @@ mod tests {
         let progress = 0.5;
         assert_eq!(effective_progress(progress, Some(None)), 0.0);
         let model = model(square_groups(), [0.0; 3]);
-        let plan = ConstructionPlan::build(&model, 2, 1.0, &HashSet::from([0])).unwrap();
+        let plan = ConstructionPlan::build(&model, Reveal::Chunks(2), 1.0, &HashSet::from([0])).unwrap();
         let source = plan.part_source(&model, 0, 0, model.nodes[0].mesh().unwrap(), 1.0);
         assert_eq!(
             completed_stages(effective_progress(progress, Some(None)), plan.chunk_count),
@@ -544,7 +943,7 @@ mod tests {
     #[test]
     fn targets_are_real_pending_edges_transformed_through_hierarchy() {
         let model = model(square_groups(), [3.0, 4.0, 5.0]);
-        let plan = ConstructionPlan::build(&model, 2, 1.0, &HashSet::from([0])).unwrap();
+        let plan = ConstructionPlan::build(&model, Reveal::Chunks(2), 1.0, &HashSet::from([0])).unwrap();
         let mesh = model.nodes[0].mesh().unwrap();
         let source = plan.part_source(&model, 0, 0, mesh, 1.0);
         let next_stage = 1;
@@ -566,7 +965,7 @@ mod tests {
     #[test]
     fn sparse_groups_and_hidden_nodes_do_not_enter_the_plan() {
         let model = model(vec![group(Vec::new()), group(vec![[(0, 0), (1, 1), (2, 2)]])], [0.0; 3]);
-        let plan = ConstructionPlan::build(&model, 24, 1.0, &HashSet::from([0])).unwrap();
+        let plan = ConstructionPlan::build(&model, Reveal::Chunks(24), 1.0, &HashSet::from([0])).unwrap();
         assert_eq!(
             plan.face_stages.keys().copied().collect::<Vec<_>>(),
             vec![FaceId(0, 1, 0)]
@@ -587,7 +986,7 @@ mod tests {
             3
         );
 
-        let hidden = ConstructionPlan::build(&model, 24, 1.0, &HashSet::new()).unwrap();
+        let hidden = ConstructionPlan::build(&model, Reveal::Chunks(24), 1.0, &HashSet::new()).unwrap();
         assert!(hidden.face_stages.is_empty());
     }
 
@@ -660,6 +1059,7 @@ mod tests {
             stage_indices: vec![vec![0, 1, 2], vec![3, 4, 5]],
             stage_edges: vec![vec![Vec3::X], vec![Vec3::Y]],
             stage_segments: vec![vec![(Vec3::ZERO, Vec3::X * 2.0)], vec![(Vec3::ZERO, Vec3::Y * 2.0)]],
+            faces: None,
         });
         let part = app.world_mut().spawn((
             Mesh3d(partial.clone()),

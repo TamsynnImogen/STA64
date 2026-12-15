@@ -406,7 +406,9 @@ pub(super) fn spawn_impacts(
                         // centre). INTERIM against the original's hit node.
                         let spot = points.as_ref().and_then(|p| p.of(*by, *weapon, *target)).unwrap_or(at);
                         let local = super::stock_flares::to_local(s.heading, spot - s.pos);
-                        super::stock_hull_hits::raise_hit_spark(&mut cmds, store, sprites, &mut logged, *target, s.radius, local, rand(*target, tick, 0, 70), clock.now() * TICK_HZ as f64);
+                        let profile = content.as_ref().map_or(sta_content::Profile::Native, |c| c.0.profile());
+                        let radius = super::stock_flares::spark_radius(profile, s.shield_hull, s.radius);
+                        super::stock_hull_hits::raise_hit_spark(&mut cmds, store, sprites, &mut logged, *target, radius, local, rand(*target, tick, 0, 70), clock.now() * TICK_HZ as f64);
                     }
                 } else if hull.to_f32() > 0.0 && !stock_hits {
                     let size = (s.radius * 0.14).max(4.0);
@@ -660,6 +662,11 @@ impl ShieldHull {
         self.scaled(scale, if default_padding { pad } else { pad.or(Some(0.0)) })
     }
 
+    /// The radius of the sphere about the ellipsoid's centre that holds it: its largest semi-axis.
+    pub(crate) fn bounding_radius(self) -> f32 {
+        self.axes.max_element()
+    }
+
     pub(crate) fn scaled(self, scale: f32, pad: Option<f32>) -> Self {
         use sta_assets::a2fmt::math::Ellipsoid;
         let hull = Ellipsoid { centre: self.centre.to_array(), axes: self.axes.to_array() };
@@ -900,6 +907,25 @@ mod tests {
         assert_eq!(hull.placed(2.0, None, false), ShieldHull { centre: Vec3::X * 2.0, axes: Vec3::new(20.0, 10.0, 40.0) });
         assert!((hull.placed(2.0, None, true).axes.z - 40.5).abs() < 0.0001);
         assert_eq!(hull.placed(2.0, Some(1.0), false), hull.placed(2.0, Some(1.0), true));
+    }
+
+    /// #1981: a unit's sparks are sized by its bounding sphere, the padded shield ellipsoid's largest semi-axis, in the
+    /// Armada II family (and Native); Armada I keeps the selection radius. Invented values.
+    #[test]
+    fn sparks_are_sized_by_the_padded_shield_radius() {
+        use super::super::stock_flares::{SPARK_SIZE_FACTOR, spark_half, spark_radius};
+        use sta_content::Profile;
+        let hull = ShieldHull { centre: Vec3::ZERO, axes: Vec3::new(30.0, 10.0, 50.0) };
+        let (bare, padded) = (hull.placed(1.0, Some(0.0), true), hull.placed(1.0, Some(10.0), true));
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+            assert_eq!(spark_radius(profile, Some(bare), 99.0), 50.0, "{profile:?}");
+            let grown = spark_half(spark_radius(profile, Some(padded), 99.0)) - spark_half(spark_radius(profile, Some(bare), 99.0));
+            assert!((grown - 10.0 * SPARK_SIZE_FACTOR).abs() < 1e-4, "{profile:?}: {grown}");
+        }
+        assert_eq!(spark_radius(Profile::Sta1Classic, Some(padded), 99.0), 99.0);
+        assert_eq!(spark_radius(Profile::Sta2Classic, None, 99.0), 99.0);
+        // A small unit's hull-hit spark keeps the floor.
+        assert_eq!(spark_half(spark_radius(Profile::Sta2Classic, Some(ShieldHull { centre: Vec3::ZERO, axes: Vec3::ONE }), 99.0)), super::super::stock_flares::SPARK_MIN_HALF);
     }
 
     /// #1783: the impact explosion follows the target's shields after the hit, not the hit's shield damage: the hit

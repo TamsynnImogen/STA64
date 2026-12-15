@@ -345,7 +345,7 @@ fn sync(
         }
         if let (Some(mut pose), Some((name, half))) = (pose, sprite) {
             let at = flight_point(&link, effect, alpha);
-            *pose = PoseSprite { sprite: name, at, half };
+            *pose = PoseSprite { sprite: name, at, half, anim: None };
             // The trail's emitter rides the shot.
             if let Ok(mut tf) = positions.get_mut(entity) {
                 tf.translation = at;
@@ -386,7 +386,7 @@ fn sync(
         }
         if let Some((sprite, half)) = stock.sprite(weapon, kind) {
             let at = flight_point(&link, effect, alpha);
-            let id = commands.spawn((fx(true), PoseSprite { sprite, at, half }, Transform::from_translation(at), GlobalTransform::from_translation(at), Visibility::Inherited)).id();
+            let id = commands.spawn((fx(true), PoseSprite { sprite, at, half, anim: None }, Transform::from_translation(at), GlobalTransform::from_translation(at), Visibility::Inherited)).id();
             if let Some(tpl) = stock.tables.as_deref().and_then(|t| trail(kind, &t.0)) {
                 commands.entity(id).insert(Emitter { tpl: std::sync::Arc::new(tpl), owner: id, timer: 0.0, rng: Default::default() });
             }

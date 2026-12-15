@@ -5,22 +5,22 @@
 //! The rules and their grades (read from the executable, static, in Armada I and Armada II; the Fleet Operations and
 //! Roots engines run the same routine; nothing here is measured):
 //!
-//! - **Where.** Each welding edge is added along the faces a build has just revealed. One spark runs along each edge,
-//!   from one end to the other: its place is A + (B - A) p.
+//! - **Where.** The original reveals a build face by face (`render/construction.rs`); each newly revealed face's three
+//!   edges get a spark, each edge of a mesh once, running from its lower-index vertex A to the higher B: its place is
+//!   A + (B - A) p.
 //! - **How fast.** p starts at 0 and grows by the game time passed times the built object's `weldingSpeed`
 //!   ([`DEFAULT_SPEED`] without the key); the edge and its spark go once p passes 1.
 //! - **Look.** The sprite the built object's `weldingSpriteName` names ([`DEFAULT_SPRITE`] without the key), drawn
 //!   camera-facing, its half size the built object's `weldingRadius` in world units ([`DEFAULT_RADIUS`] without the
 //!   key): the sprite call takes it as the half size, as it does a projectile's `Radius`. The sprite comes from the
 //!   mounted sprite table; a table without it draws nothing and logs once.
+//! - **Animation.** Each spark's flipbook runs on its own clock from its birth, game time times the built object's
+//!   `weldingAnimSpeed` ([`DEFAULT_ANIM_SPEED`] without the key); 0 holds the first frame.
 //!
 //! STA64's own choices, marked INTERIM where the original differs or is not established:
-//! - INTERIM: STA64 reveals a build in chunks (`render/construction.rs`), not face by face, so the edges come in
-//!   batches: each time a chunk is revealed every edge of the new frontier (the boundary between the revealed geometry
-//!   and the next chunk) gets one spark. Which edges of a revealed face the original takes is not traced.
-//! - INTERIM: the sprite's flipbook runs on the game clock at the sprite table's rate, shared by every spark of that
-//!   sprite (the stock shots' batching); the original advances each spark's animation by its own `weldingAnimSpeed`.
-//! - A spark ends with its build (the chunk frontier is gone) and is not drawn while its build is hidden.
+//! - A mod's `constructionChunks` asks for STA64's chunk reveal instead; then each time a chunk is revealed every edge
+//!   of the new frontier (the boundary between the revealed geometry and the next chunk) gets one spark.
+//! - A spark ends with its build and is not drawn while its build is hidden.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -42,6 +42,9 @@ pub const DEFAULT_RADIUS: f32 = 1.0;
 /// The share of its edge a spark runs per second when the ODF has no `weldingSpeed` (read from the executable,
 /// static: the class default).
 pub const DEFAULT_SPEED: f32 = 1.0;
+/// How fast a spark's flipbook runs against game time when the ODF has no `weldingAnimSpeed` (read from the
+/// executable, static: the class default).
+pub const DEFAULT_ANIM_SPEED: f32 = 4.0;
 
 /// What the sparks of one built object look like.
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +55,8 @@ pub struct WeldSpec {
     pub half: f32,
     /// Share of the edge per second.
     pub speed: f32,
+    /// Flipbook seconds per second of game time.
+    pub anim_speed: f32,
 }
 
 /// The build sparks' keys of an object's ODF, with the class defaults for the ones it leaves out.
@@ -61,6 +66,7 @@ pub fn weld_spec(odf: &Odf) -> WeldSpec {
         sprite: sprite.to_ascii_lowercase(),
         half: odf.f32("weldingRadius").unwrap_or(DEFAULT_RADIUS),
         speed: odf.f32("weldingSpeed").unwrap_or(DEFAULT_SPEED),
+        anim_speed: odf.f32("weldingAnimSpeed").unwrap_or(DEFAULT_ANIM_SPEED),
     }
 }
 
@@ -85,9 +91,10 @@ pub struct WeldSpark {
     /// Game time it began, seconds.
     pub born: f64,
     pub speed: f32,
+    pub anim_speed: f32,
 }
 
-/// The number of chunks each build had revealed when its sparks were last made.
+/// The number of chunks (or faces) each build had revealed when its sparks were last made.
 #[derive(Resource, Default)]
 pub struct WeldStages(HashMap<Entity, usize>);
 
@@ -100,7 +107,7 @@ pub(crate) fn stock_build_sparks(profile: Option<&RenderProfile>, effects: Optio
     }
 }
 
-/// Make the sparks of each build whose revealed chunks changed, move every spark along its edge, end the finished
+/// Make the sparks of each build whose revealed geometry changed, move every spark along its edge, end the finished
 /// ones and those of a build that is gone or hidden.
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub(crate) fn update_weld_sparks(
@@ -128,6 +135,7 @@ pub(crate) fn update_weld_sparks(
             continue;
         };
         pose.at = root.transform_point(along(spark.a, spark.b, p));
+        pose.anim = Some(((now - spark.born).max(0.0) as f32) * spark.anim_speed);
     }
     stages.0.retain(|root, _| edges.segments.contains_key(root));
     if !stock {
@@ -136,7 +144,7 @@ pub(crate) fn update_weld_sparks(
     }
     for (&root, (revealed, segments)) in &edges.segments {
         let before = stages.0.insert(root, *revealed);
-        // Sparks come with newly revealed geometry: none before the first chunk, none while the count stands.
+        // Sparks come with newly revealed geometry: none before the first face or chunk, none while the count stands.
         if *revealed == 0 || before == Some(*revealed) {
             continue;
         }
@@ -158,8 +166,8 @@ pub(crate) fn update_weld_sparks(
         for &(a, b) in segments {
             let (a, b) = (to_local.transform_point3(a), to_local.transform_point3(b));
             cmds.spawn((
-                WeldSpark { root, a, b, born: now, speed: spec.speed },
-                PoseSprite { sprite: spec.sprite.clone(), at: frame.transform_point(a), half: spec.half },
+                WeldSpark { root, a, b, born: now, speed: spec.speed, anim_speed: spec.anim_speed },
+                PoseSprite { sprite: spec.sprite.clone(), at: frame.transform_point(a), half: spec.half, anim: Some(0.0) },
             ));
         }
     }

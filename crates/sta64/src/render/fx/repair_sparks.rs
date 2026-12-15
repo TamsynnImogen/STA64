@@ -15,7 +15,8 @@
 //! - **Where.** At one of the system's own `<system>TargetHardpoints`, picked at random among those the model has; the
 //!   spark hangs on that node and follows it. A system whose model has none of its listed nodes draws none.
 //! - **Look.** One node particle of a fixed sprite name ([`REPAIR_SPARK_SPRITE`]), white, half size
-//!   [`REPAIR_SPARK_SIZE_FACTOR`] times the unit's radius (no floor, unlike a hull hit's spark), living
+//!   [`REPAIR_SPARK_SIZE_FACTOR`] times the unit's bounding radius ([`stock_flares::spark_radius`]; no floor, unlike a
+//!   hull hit's spark), living
 //!   [`stock_flares::SPARK_LIFE`] seconds. It takes a slot of the shared cap of [`NodeParticles`] like every other
 //!   node particle, and is drawn only while its unit is. No sound.
 //! - **Play.** None: the timer feeds nothing else in the original, so STA64 keeps it on the client.
@@ -28,8 +29,7 @@
 //! - INTERIM: a script's `CraftCanRepair(false)` stops the original's sparks with the crew repair; the view does not
 //!   carry that switch, so they go on. A yard's or a repair ship's repair advances the original's timer by its own
 //!   step (faster or slower than game time) and sparks also under that switch; STA64 runs the timer on game time.
-//! - INTERIM: the radius is the unit's selection radius (the original takes its bounding sphere), and the random
-//!   pick is a hash of the unit, the tick and the system, not the original's random stream.
+//! - INTERIM: the random pick is a hash of the unit, the tick and the system, not the original's random stream.
 
 use std::collections::BTreeMap;
 
@@ -115,7 +115,7 @@ fn emit_repair_sparks(
     sprites: Option<Res<ShotSprites>>,
     store: Option<ResMut<NodeParticles>>,
     ents: Option<Res<SimEntities>>,
-    radii: Query<&SelectRadius>,
+    radii: Query<(&SelectRadius, Option<&super::impacts::ShieldHull>)>,
     children: Query<&Children>,
     names: Query<&Name>,
     mut timers: ResMut<RepairSparkTimers>,
@@ -157,7 +157,9 @@ fn emit_repair_sparks(
             }
             let pick = super::impacts::rand(*id, tick, n as u8, 70);
             let node = nodes[((pick * nodes.len() as f32) as usize).min(nodes.len() - 1)];
-            let radius = radii.get(root).map_or(super::impacts::DEFAULT_RADIUS, |r| r.0);
+            let radius = radii.get(root).map_or(super::impacts::DEFAULT_RADIUS, |(r, hull)| {
+                stock_flares::spark_radius(db.profile(), hull.copied(), r.0)
+            });
             store.spawn(
                 &mut cmds,
                 Flare {

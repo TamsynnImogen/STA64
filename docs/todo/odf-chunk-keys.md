@@ -6,4 +6,4 @@
 
 ## Follow-ups
 
-- [ ] `constructionChunks`: the originals reveal a building by a face limit after a fixed initial delay, not in spatial chunks (static); STA64 still draws its own chunk reveal with a default count in every profile. The face order of the original's limit is not traced; fix and mod opt-in tracked in #1960.
+- [x] `constructionChunks`: the originals reveal a building by a face limit after a fixed initial delay, not in spatial chunks (static); STA64 still draws its own chunk reveal with a default count in every profile. The face order of the original's limit is not traced; fix and mod opt-in tracked in #1960.
