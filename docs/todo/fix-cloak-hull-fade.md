@@ -6,7 +6,7 @@
 
 ## Follow-ups
 
-- [ ] Armada I cloak transition: how many cloaking-device simulate calls the original makes per second is not established; STA64 advances the shared opacity once per sim tick per transitioning device, which may run it faster or slower than the original (bench: count the steps over one engage).
+- [ ] Armada I cloak transition (bench): count the opacity steps over one engage of a single cloaking craft against the engage's duration, and set STA64's per-tick advance to the same steps per second. (settled: In Armada I the shared cloak-transition opacity moves by a fixed step on each simulate call of any transitioning cloaking device, not by elapsed time; the device's own timer is time-based. How many simulate calls the game makes per second is not settled statically; read from the executable, static)
 - [ ] Hull fade: a faded unit's copy of a hull material does not follow the viewer's team-colour key (T) while faded; it does after the fade ends.
 - [ ] Hull fade: a blended hull draws its own overlapping faces in mesh order, without depth sorting inside a part; compare with the original's cloaked draw order.
 - [x] Hull fade: more than the fade buffer's slots of units faded at once leaves the rest opaque (logged once). (accepted: Fade buffer slot limit logged once; rare edge case)

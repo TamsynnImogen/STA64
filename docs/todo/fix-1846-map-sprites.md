@@ -2,4 +2,4 @@
 
 ## Needs your check
 
-- [?] Compare a prolonged death and a forced redraw in each original game. Compare duplicate sprite-node ordering outside stock Armada II, where static registration and lookup already show the last entry wins (#1846).
+- [?] Map sprites (bench): in each original game compare a prolonged death and a forced redraw, and check which of two duplicate sprite nodes wins outside stock Armada II. (settled: The item asks for an in-game comparison. A static answer does not tick it; read from the executable, static)
