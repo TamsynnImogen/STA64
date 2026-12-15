@@ -2,7 +2,7 @@
 
 ## Follow-ups
 
-- [ ] `SetSpecialEnergy` (Armada II): the original stores the value unclamped (above the maximum, below 0) and recomputes its ratio; the sim's `Edit::SetEnergy` clamps to 0..maximum.
+- [ ] `SetSpecialEnergy` (Sta2Classic, Fo3, FleetOps4, Fo4): store the value as given, above the maximum or below zero, and recompute the energy ratio from it (value over maximum, zero when the maximum is zero); the sim's `Edit::SetEnergy` clamps to 0..maximum. Later engine rules then see the unclamped value (for example a drain only acts while the energy is above zero). (build-ready: A2: script setter stores unclamped and recomputes the ratio (executable, static). FO 3.x, FO 4: engines stock-identical (executable, static). Roots: the script setter is unchanged (executable, static). A1: the binding aliases the A2 call in STA64; the Armada I setter was not re-read (A1 paused))
 - [ ] Resource writes: a header without a `MAX_*` key leaves the original's compiled maximum, which STA64 does not carry (1e9 stands in). The unlimited-resources team flag waits for a third starting-resources choice in the lobby.
 - [x] `GetAttackLocation` with two objects at the same point: the original divides by zero (NaN); STA64 still raises and counts it. (accepted: Original gives NaN; raising is acceptable)
 - [ ] `FindGameEvent`: the original starts a block at any line holding `{` and keeps the name's leading spaces; a block that fails to parse still takes a number. STA64's events parser numbers the blocks it closes. The client's own event playback still keeps one event per name.
