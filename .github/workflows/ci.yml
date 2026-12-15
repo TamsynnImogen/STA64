@@ -146,7 +146,8 @@ jobs:
       # `codegen-units` per package but not `lto`, so the same release profile
       # (opt-level, overflow checks, debug assertions, every dependency and its
       # cache) stays and only the sta64 crate gets 16 codegen units.
-      # PRs: for every release-profile step. main: the shipped build and the
+      # PRs also set opt-level = 1 for sta64 (dependencies keep opt-level 3 and
+      # their cache). PRs: for every release-profile step. main: the shipped build and the
       # bench smoke below run with the shipped profile (codegen-units = 1),
       # then the override applies to the test build only.
       - name: Parallel codegen for sta64 (PR)
@@ -154,18 +155,20 @@ jobs:
         shell: bash
         run: |
           mkdir -p "${CARGO_HOME:-$HOME/.cargo}"
-          printf '[profile.release.package.sta64]\ncodegen-units = 16\n' >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
+          printf '[profile.release.package.sta64]\ncodegen-units = 16\nopt-level = 1\n' >> "${CARGO_HOME:-$HOME/.cargo}/config.toml"
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build (main)
         if: github.event_name != 'pull_request'
         run: cargo build --locked -p sta64 --release
-      - name: Check (PR)
-        if: github.event_name == 'pull_request'
-        run: cargo check --locked -p sta64 --all-targets
+      # No separate `cargo check` on PRs: clippy --all-targets compiles the same
+      # targets and fails on the same errors.
       - run: cargo clippy --locked -p sta64 --all-targets -- -D warnings
+      # main only: on PRs `tests/sim_only.rs` (part of the release tests below)
+      # runs the same scene through the binary and checks its digest.
       - name: Bench smoke (sim-only)
+        if: github.event_name != 'pull_request'
         run: cargo run --locked -p sta64 --release -- --sim-only --scene bench/scenes/synthetic.ini --ticks 300
       - name: Parallel codegen for sta64 tests (main)
         if: github.event_name != 'pull_request'
