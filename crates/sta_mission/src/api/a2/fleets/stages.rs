@@ -70,10 +70,8 @@ fn move_fleet(t: &mut Turn<'_>, f: &mut Fleet, live: &[Live]) {
             f.dest_set = false;
             enter(t, f, Stage::Transit);
         }
-        Stage::Transit => {
-            if all_within(live, f.dest, t.rules.move_arrival) || t.elapsed(f.since, t.rules.move_timeout) {
-                enter(t, f, Stage::Idle);
-            }
+        Stage::Transit if all_within(live, f.dest, t.rules.move_arrival) || t.elapsed(f.since, t.rules.move_timeout) => {
+            enter(t, f, Stage::Idle);
         }
         _ => {}
     }
