@@ -1,4 +1,4 @@
-# PR #NN: Computer players scout and recycle as each game does; AI keys follow each game
+# PR #2089: Computer players scout and recycle as each game does; AI keys follow each game
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
