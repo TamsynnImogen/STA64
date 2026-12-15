@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Commands-config relay: Shows shipyard Recycle resource conversion commands"
 
 [support]
-status = "partial"
-note = "Armada II family command palette flag (command source); off when absent. The computer player's recycling, which needs it, is not implemented. Armada I does not read it."
+status = "yes"
+note = "Armada II family command palette flag (command source); off when absent. A computer player's finished shipyard or starbase with it and a positive recycleExchangeRate changes lots of the plentiful resource (metal or dilithium) into the short one. Armada I does not read it. Executable and hooks (static)."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -7,4 +7,5 @@ purpose = "AI uses the weapon on areas only"
 
 [support]
 status = "parsed"
-note = "Read into the weapon's data; no system uses it yet."
+note = "Read into the weapon's data; no system uses it yet. In the Armada II family the computer player's special-weapon choice fires a weapon with it at the chosen target's position instead of the target (executable, static; the hooks do not read it). Armada I reads it too; its use there is not traced."
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

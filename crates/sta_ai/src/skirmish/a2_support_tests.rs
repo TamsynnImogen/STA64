@@ -1,0 +1,171 @@
+//! #2050: the Armada II family's idle scouts and computer-player recycling, planned from
+//! hand-built views over the fake content (made up for tests: no game data).
+
+use std::sync::Arc;
+
+use sta_content::{ContentDb, Profile};
+use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
+use sta_sim::command::{Command, CommandKind, Order, TradeResource};
+use sta_sim::view::{PlayerView, UnitFlags, UnitView, WorldView};
+
+use super::{Params, SkirmishConfig, SkirmishController, PERIOD};
+
+const ME: PlayerId = PlayerId(0);
+const SCOUT: EntityId = EntityId(10);
+const YARD: EntityId = EntityId(1);
+
+/// The fake content under `profile`, with `fx_scout` (a frigate whose ODF sets `scout`) and
+/// the yard given the recycler flag and an exchange rate of one half.
+fn content(profile: Profile) -> Arc<ContentDb> {
+    let fake = sta_content::fake::db();
+    // Armada I names its craft classes differently.
+    let class = if profile == Profile::Sta1Classic { "wingman" } else { "craft" };
+    let (defs, _) = sta_content::odf::load_with(
+        profile, &Default::default(), &["fx_scout".into()],
+        &mut |_, layer| (layer == 0).then(|| format!("classLabel = \"{class}\"\nscout = 1")),
+    ).unwrap();
+    let raw = Arc::clone(&defs.units().next().unwrap().raw);
+    let mut b = ContentDb::builder().profile(profile).features(fake.features().clone());
+    for w in fake.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in fake.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_yard" {
+            u.repair.recycle_exchange_rate = Some(Fixed::ONE / Fixed::from_int(2));
+        }
+        if u.odf == "fx_frigate" {
+            let mut scout = u.clone();
+            scout.odf = "fx_scout".into();
+            scout.raw = Arc::clone(&raw);
+            b = b.unit(scout);
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+fn controller(db: &Arc<ContentDb>, instant_action: bool, scout_one_in: u32) -> SkirmishController {
+    let cfg = SkirmishConfig {
+        player: ME, race: "fx".into(), content: Arc::clone(db), home: Vec3::ZERO,
+        enemy_starts: vec![Vec3 { x: Fixed::from_int(5000), ..Vec3::ZERO }], nodes: Vec::new(), map: None, seed: 3,
+        params: Params { scout_one_in, ..Params::default() },
+    };
+    let mut ai = SkirmishController::with_period(cfg, PERIOD);
+    ai.instant_action = instant_action;
+    ai
+}
+
+fn me(dilithium: i32, metal: i32) -> PlayerView {
+    PlayerView {
+        crew: None, id: ME, team: TeamId(0),
+        resources: vec![Fixed::from_int(dilithium), Fixed::ZERO, Fixed::from_int(metal), Fixed::ZERO],
+        officers: [Fixed::ZERO; 2], eliminated: false, relations: Vec::new(),
+    }
+}
+
+fn view(db: &ContentDb, units: &[(u32, &str)]) -> WorldView {
+    let unit = |&(id, def): &(u32, &str)| UnitView {
+        id: EntityId(id), def: db.key(def).unwrap(), owner: ME, pos: Vec3::ZERO,
+        heading: (Fixed::ONE, Fixed::ZERO), speed: Fixed::ZERO, hull: [Fixed::ONE; 2],
+        shields: [[Fixed::ZERO; 2]; 4], crew: None, energy: None, autonomy: None,
+        flags: UnitFlags::SELECTABLE, progress: None,
+    };
+    WorldView { units: units.iter().map(unit).collect(), ..WorldView::default() }
+}
+
+fn orders_of(out: &[Command], id: EntityId) -> Vec<&Order> {
+    out.iter().filter_map(|c| match &c.kind {
+        CommandKind::Order(o @ (Order::Scout { units } | Order::Move { units, .. } | Order::Attack { units, .. }))
+            if units.contains(&id) => Some(o),
+        _ => None,
+    }).collect()
+}
+
+/// The orders `id` gets over three plans of a base with one scout and three frigates.
+fn scout_orders(profile: Profile, instant_action: bool, scout_one_in: u32) -> Vec<Order> {
+    let db = content(profile);
+    let mut ai = controller(&db, instant_action, scout_one_in);
+    let view = view(&db, &[(1, "fx_yard"), (2, "fx_station"), (10, "fx_scout"), (11, "fx_frigate"), (12, "fx_frigate"), (13, "fx_frigate")]);
+    let mut all = Vec::new();
+    for _ in 0..3 {
+        let mut out = Vec::new();
+        ai.plan(&view, &me(0, 0), &mut out, true);
+        all.extend(orders_of(&out, SCOUT).into_iter().cloned());
+    }
+    all
+}
+
+#[test]
+fn an_armada_two_family_scout_that_draws_the_job_scouts_once_and_leaves_the_planner() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::FleetOps4] {
+        let orders = scout_orders(profile, true, 1);
+        assert!(matches!(orders.as_slice(), [Order::Scout { units }] if units == &[SCOUT]), "{profile:?}: {orders:?}");
+    }
+}
+
+#[test]
+fn a_scout_that_loses_the_draw_plays_as_any_ship() {
+    // One in a million: the seeded draw does not pick it, and the planner sends it to rally.
+    let orders = scout_orders(Profile::Sta2Classic, true, 1_000_000);
+    assert!(!orders.is_empty() && orders.iter().all(|o| !matches!(o, Order::Scout { .. })), "{orders:?}");
+}
+
+#[test]
+fn missions_and_armada_one_have_no_idle_scout_draw() {
+    // A mission's computer player (not instant action) and Armada I's planner leave the scout
+    // to the ordinary jobs.
+    for (profile, instant_action) in [(Profile::Sta2Classic, false), (Profile::Sta1Classic, true)] {
+        let orders = scout_orders(profile, instant_action, 1);
+        assert!(orders.iter().all(|o| !matches!(o, Order::Scout { .. })), "{profile:?}: {orders:?}");
+    }
+}
+
+#[test]
+fn scout_draws_survive_a_save() {
+    use sta_sim::setup::Controller;
+    let db = content(Profile::Sta2Classic);
+    let mut ai = controller(&db, true, 1);
+    let view = view(&db, &[(1, "fx_yard"), (10, "fx_scout")]);
+    ai.plan(&view, &me(0, 0), &mut Vec::new(), true);
+    let saved = ai.save_state().unwrap();
+    let mut restored = controller(&db, true, 1_000_000);
+    restored.restore_state(&saved).unwrap();
+    assert_eq!(restored.scout_draws, ai.scout_draws);
+    assert_eq!(restored.scout_draws.get(&SCOUT), Some(&true));
+}
+
+fn recycled(profile: Profile, dilithium: i32, metal: i32) -> Vec<TradeResource> {
+    let db = content(profile);
+    let mut ai = controller(&db, true, 2);
+    let view = view(&db, &[(1, "fx_yard"), (2, "fx_station")]);
+    let mut out = Vec::new();
+    ai.recycle_resources(&view, &me(dilithium, metal), &mut out);
+    out.iter().filter_map(|c| match &c.kind {
+        CommandKind::Order(Order::RecycleResources { units, from }) if units == &[YARD] => Some(*from),
+        _ => None,
+    }).collect()
+}
+
+#[test]
+fn a_computer_yard_with_the_recycler_flag_changes_the_plentiful_resource_into_the_short_one() {
+    // Metal 3000, no dilithium: each lot costs 200 metal for 100 dilithium, until the metal is
+    // no longer more than five times the dilithium (3000 - 200n <= 5 * 100n after 5 lots).
+    assert_eq!(recycled(Profile::Sta2Classic, 0, 3000), vec![TradeResource::Metal; 5]);
+    // The other way round.
+    assert_eq!(recycled(Profile::Fo3, 3000, 0), vec![TradeResource::Dilithium; 5]);
+    // Not lopsided: nothing.
+    assert!(recycled(Profile::Sta2Classic, 500, 1200).is_empty());
+    // Plenty but under the threshold of 1200: nothing.
+    assert!(recycled(Profile::Sta2Classic, 0, 1200).is_empty());
+}
+
+#[test]
+fn armada_one_and_yards_without_the_flag_do_not_recycle() {
+    assert!(recycled(Profile::Sta1Classic, 0, 3000).is_empty());
+    let db = content(Profile::Sta2Classic);
+    let mut ai = controller(&db, true, 2);
+    let mut out = Vec::new();
+    ai.recycle_resources(&view(&db, &[(2, "fx_station")]), &me(0, 3000), &mut out);
+    assert!(out.is_empty(), "{out:?}");
+}
