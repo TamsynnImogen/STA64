@@ -1,4 +1,4 @@
-# PR #0000: Crew casualties of blasts and crew-status reloads follow each game
+# PR #2086: Crew casualties of blasts and crew-status reloads follow each game
 
 Evidence grade for every row: read from the executables and hooks, static (not measured).
 
