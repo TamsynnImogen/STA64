@@ -1,4 +1,4 @@
-# PR #NNNN: Commando, nanite, shield-type and build-animation effect keys follow each game (sweep M3)
+# PR #2026: Commando, nanite, shield-type and build-animation effect keys follow each game (sweep M3)
 
 Evidence grade for every row: read from the executables, static (Armada I, stock Armada II; the Fleet Operations
 hooks and the Roots engine leave these routines unchanged, or the hook itself was read). Presentation only: no sim,
