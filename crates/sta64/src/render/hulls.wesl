@@ -12,12 +12,13 @@
 // RND-15 adds the Key's shadow map (`map_shadow`). A unit's cloak or build fade scales the
 // alpha out (`unit_fade`, hulls/fade.rs); the material is then drawn blended.
 // Not ported (see TODO.md): planet shadows, the clustered point
-// lights, the wave light, near/far fade, the cloak's shimmer and cloaked texture, holograms,
+// lights, near/far fade, the cloak's shimmer and cloaked texture, holograms,
 // the build ghost and the sprite pass; the vertex stage is Bevy's own.
 
 // The camera of the view being drawn (Bevy's view uniform), not a material value: its world position is the eye.
 import bevy_pbr::render::mesh_view_bindings::view;
 import bevy_pbr::render::mesh_functions::get_tag;
+import bevy_pbr::render::mesh_functions::get_local_from_world;
 
 struct HullParams {
     amb: vec4<f32>,   // ambient rgb; a: self-illumination (0: none; above 1 brighter than the texture)
@@ -25,7 +26,7 @@ struct HullParams {
     misc: vec4<f32>,  // x: alpha out; y: specular strength; z: its exponent; w: the Key's strength
     rim: vec4<f32>,   // rim light colour; a: its exponent
     cut: vec4<f32>,   // x: 1 to cut out at texture alpha 0.5; y: the normal map's strength (0: none); z: the highlight knee; w: 1 draws a Stock model 0 material unlit
-    uv: vec4<f32>,    // xy: the flipbook's UV offset; z: the factor on a team group's colour out of sight; w: a faded unit's slot in `fades` plus one (0: none)
+    uv: vec4<f32>,    // xy: the flipbook's UV offset; z: the factor on a team group's colour out of sight; w: a faded (positive) or wave-lit (negative) unit's slot in `fades` plus one (0: none)
     dvec: array<vec4<f32>, 16>,  // xyz: towards each directional light; first w: Stock light count
     dcol: array<vec4<f32>, 16>,  // its colour; a: 1 for the Key
     sh: array<vec4<f32>, 3>,    // the Key's shadow map (shadows.rs): world -> u, v, depth along the Key
@@ -63,14 +64,45 @@ struct NebulaLights {
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var emit_map: texture_2d_array<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(9) var emit_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(10) var<storage, read> nebula: NebulaLights;
-// The units' fades (hulls/fade.rs): one buffer every hull material binds, so a fade rewrites no material.
-@group(constants::MATERIAL_BIND_GROUP) @binding(11) var<storage, read> fades: array<f32>;
+// The units' fades and wave lights (hulls/fade.rs): one buffer every hull material binds, so a fade rewrites no
+// material. Each slot is `SLOT_VEC4S` lanes: [opacity, wave count, wave clock, 0], then per wave its colour with its
+// angular speed, and its direction (engine axes) times the wave number.
+@group(constants::MATERIAL_BIND_GROUP) @binding(11) var<storage, read> fades: array<vec4<f32>>;
+const SLOT_VEC4S: u32 = 5u;
+const MAX_WAVES: i32 = 2;
+
+// The first lane of the unit's slot (`uv.w`, its sign says blended or opaque), if it has one.
+fn unit_slot() -> u32 {
+    let slots = arrayLength(&fades) / SLOT_VEC4S;
+    return min(u32(max(abs(k.uv.w), 1.0)) - 1u, slots - 1u) * SLOT_VEC4S;
+}
 
 // The opacity of the unit the part belongs to: its slot in `fades` (`uv.w`), 1 when it has none.
 fn unit_fade() -> f32 {
-    let slot = min(u32(max(k.uv.w, 1.0)) - 1u, arrayLength(&fades) - 1u);
-    return select(1.0, fades[slot], k.uv.w > 0.5);
+    return select(1.0, fades[unit_slot()].x, abs(k.uv.w) > 0.5);
 }
+
+// The unit's wave lights at a point of the part's own mesh space (render/stock/wave_lights.rs): each adds
+// 0.5 x sin(p . d + w t) x its colour to the lit colour, whatever the normal (the engine's `WaveLight`; read from the
+// executable, static). `p` is in the mesh's axes with z mirrored back to the engine's.
+fn unit_waves(local: vec3<f32>) -> vec3<f32> {
+    if abs(k.uv.w) < 0.5 {
+        return vec3<f32>(0.0);
+    }
+    let base = unit_slot();
+    let head = fades[base];
+    let p = vec3<f32>(local.x, local.y, -local.z);
+    var sum = vec3<f32>(0.0);
+    for (var w = 0; w < min(i32(head.y), MAX_WAVES); w++) {
+        let a = fades[base + 1u + 2u * u32(w)];
+        let d = fades[base + 2u + 2u * u32(w)];
+        sum += 0.5 * sin(dot(p, d.xyz) + a.w * head.z) * a.rgb;
+    }
+    return sum;
+}
+
+// This fragment's wave light sum, set by the colour pass before it shades (0 elsewhere).
+var<private> wave_sum: vec3<f32> = vec3<f32>(0.0);
 
 struct FragIn {
     @builtin(position) position: vec4<f32>,
@@ -255,6 +287,8 @@ fn shade_stock(n: vec3<f32>, wp: vec3<f32>, t: vec4<f32>, sm: vec3<f32>, em: vec
         let nl = nebula_light(n, wp, j);
         sum += nl; sum_diffuse += nl;
     }
+    // The unit's wave lights, added before the clamp (a negative half darkens); model 0 takes none (below).
+    sum += wave_sum; sum_diffuse += wave_sum;
     // Lighting model 0 (`cut.w` 1, Armada II family; measured for one material, inferred for the rest): drawn
     // unlit, the colour is the material's diffuse, no ambient and no N.L (render/stock/hulls.rs).
     if k.cut.w > 0.5 {
@@ -390,6 +424,9 @@ fn fragment(i: FragInInstance) -> @location(0) vec4<f32> {
         }
     }
     team_scale = select(1.0, k.uv.z, get_tag(i.instance_index) != 0u && k.tint.w > 0.5);
+    if k.mamb.a > 0.5 && abs(k.uv.w) > 0.5 {
+        wave_sum = unit_waves((get_local_from_world(i.instance_index) * vec4<f32>(wp, 1.0)).xyz);
+    }
     let c = shade(n, wp, t, sm, em);
     return vec4<f32>(c.rgb * ghost_light(i.instance_index), c.a);
 }

@@ -1,0 +1,6 @@
+file = "ART_CFG.h"
+entry = "USE_ROACOMBI_LIGHT"
+status = "yes"
+note = "Roots: when not 0 (absent: on), a craft that both a weapon enhancer and a sensor scrambler reach takes one combined wave light (cfgCombiLit_*) instead of both; at 0 the two add. STA64 follows it in Roots; in the Native profile the combined light is off unless the entry turns it on (render/stock/wave_lights.rs). The other games always add the two."
+ignored = ["A1", "A2", "FO3", "FO4"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

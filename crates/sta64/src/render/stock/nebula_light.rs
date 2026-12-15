@@ -18,6 +18,10 @@
 //!   divided by `d` once more (the engine's per-light routine for that model scales the light vector by
 //!   `1/d^2` where the other one normalises it: bug-compatible); one of model 0 takes no light.
 //! - The light is used only while its reach (a sphere of radius start + range) is in view.
+//! - Armada I gives a nebula its light only when `RTS_CFG.h`'s `ST3D_SHOW_LIGHT_SOURCE_INFO` (absent: 1) is above 0
+//!   and a draw in `[0, one_in_n_chance_of_light_source)` comes out 0 ([`a1_sheds_light`]; read from the executable,
+//!   static). The Armada II family never reads `one_in_n_chance_of_light_source`: every nebula there has its light.
+//!   A nebula without a light still tumbles.
 //!
 //! STA64's own choices (INTERIM, see the TODO file): the original steps the phase once per game cycle, which in a
 //! single-player game is once per drawn frame; STA64 steps it [`CYCLES_PER_SECOND`] times per second of
@@ -53,14 +57,15 @@
 //! - **Shots.** An ordnance whose definition sets `lightColor` carries a point light of that colour, with
 //!   `lightFalloffStart` and `lightFalloffRange` (absent: the engine's defaults), at the ordnance's place
 //!   every frame while it lives, in every game (read from the executable, static; `render/fx/stock_shots.rs`).
-//!   Only the shots the Stock look draws carry it; an ordnance class without a stock drawing has no light yet
-//!   (see the TODO file).
+//!   The special ordnance the Stock look tracks in flight (`render/fx/a1.rs`) carries it the same way; an ordnance
+//!   class drawn by neither has no light yet (see the TODO file).
 //! - **Objects.** Under the Fleet Operations hooks every object class that sets `lightColor` carries the same
 //!   light at the object's centre (read from the hooks, static; `render/stock/object_lights.rs`).
 //!
 //! Data keys read: `red_glow`, `green_glow`, `blue_glow`, `red_glow_range`, `green_glow_range`,
 //! `blue_glow_range`, `glow_falloff_start`, `glow_falloff_range`, `min_speed_change`,
-//! `speed_change_period_divisor`, `speed_change_range`.
+//! `speed_change_period_divisor`, `speed_change_range`, `one_in_n_chance_of_light_source` (Armada I). Config name read
+//! (Armada I, `RTS_CFG.h`): `ST3D_SHOW_LIGHT_SOURCE_INFO`.
 
 use bevy::camera::primitives::{Frustum, Sphere};
 use bevy::math::Vec3A;
@@ -92,6 +97,21 @@ const MAX_CYCLES_PER_FRAME: i64 = 30;
 /// Point lights (nebulae, shots and objects together) the hull shader takes at once (STA64's limit, INTERIM, see
 /// the module).
 pub const MAX_LIGHTS: usize = 16;
+
+/// `ST3D_SHOW_LIGHT_SOURCE_INFO` when `RTS_CFG.h` does not set it (Armada I; read from the executable, static).
+pub const A1_SHOW_LIGHT_SOURCE_INFO_DEFAULT: i64 = 1;
+
+/// Whether an Armada I nebula has its light (see the module): `show` is `RTS_CFG.h`'s
+/// `ST3D_SHOW_LIGHT_SOURCE_INFO`, `one_in_n` the nebula's `one_in_n_chance_of_light_source` (absent: 0), `draw` in
+/// [0, 1) the nebula's draw. The engine divides by `one_in_n` (a value of 0 or below with the switch on faults in the
+/// original); STA64 gives such a nebula its light.
+pub fn a1_sheds_light(show: Option<i64>, one_in_n: Option<i64>, draw: f32) -> bool {
+    if show.unwrap_or(A1_SHOW_LIGHT_SOURCE_INFO_DEFAULT) <= 0 {
+        return false;
+    }
+    let n = one_in_n.unwrap_or(0);
+    n <= 1 || ((draw.clamp(0.0, 1.0) * n as f32) as i64).min(n - 1) == 0
+}
 
 /// Below this squared horizontal length of a nebula's start front, its right is the x axis
 /// (read from the executable, static).
@@ -151,6 +171,8 @@ pub struct NebulaGlow {
     pub tumble: Quat,
     /// The last game cycle seen, if any.
     cycle: Option<i64>,
+    /// Whether the nebula has its light (Armada I: [`a1_sheds_light`]; every nebula in the other games).
+    pub sheds_light: bool,
 }
 
 impl NebulaGlow {
@@ -171,7 +193,14 @@ impl NebulaGlow {
             axes: Vec3::ZERO,
             tumble: Quat::IDENTITY,
             cycle: None,
+            sheds_light: true,
         }
+    }
+
+    /// Whether the nebula has its light at all (see [`a1_sheds_light`]).
+    pub fn with_light(mut self, sheds_light: bool) -> NebulaGlow {
+        self.sheds_light = sheds_light;
+        self
     }
 
     /// This nebula's axis weights (`draws` each in [0, 1), ignored when `turns` is false: Roots).
@@ -278,6 +307,8 @@ impl StockPointLight {
 pub struct PointLights {
     pub shots: Vec<StockPointLight>,
     pub objects: Vec<StockPointLight>,
+    /// The special ordnance in flight that the stock shots do not draw (`render/fx/a1.rs`).
+    pub ordnance: Vec<StockPointLight>,
 }
 
 /// This frame's nebula lights, as last written into the hulls' shared buffer.
@@ -330,7 +361,7 @@ pub(crate) fn update(
                 board.rotation = want;
             }
         }
-        if stock && drawn && g.reach() > 0.0 && in_view(at, g.reach()) {
+        if stock && g.sheds_light && drawn && g.reach() > 0.0 && in_view(at, g.reach()) {
             lit.push((at.distance_squared(eye), at.extend(g.falloff_start), g.colour().extend(g.falloff_range)));
         }
         // The Refit look's light: off under the Stock look.
@@ -342,7 +373,7 @@ pub(crate) fn update(
         }
     }
     if stock && let Some(others) = others.as_deref() {
-        for l in others.shots.iter().chain(&others.objects) {
+        for l in others.shots.iter().chain(&others.objects).chain(&others.ordnance) {
             if l.reach() > 0.0 && in_view(l.at, l.reach()) {
                 lit.push((l.at.distance_squared(eye), l.at.extend(l.falloff_start), l.colour.extend(l.falloff_range)));
             }
@@ -436,6 +467,28 @@ mod tests {
         let held = g.phase;
         g.advance(2.0, true);
         assert_eq!(g.phase, held, "paused game time: no step");
+    }
+
+    #[test]
+    fn armada_one_lights_a_nebula_only_with_the_switch_on_and_a_zero_draw() {
+        // Absent switch: on (the engine's own value); the install's config may set it off.
+        assert!(a1_sheds_light(None, None, 0.7), "absent chance: every nebula");
+        assert!(!a1_sheds_light(Some(0), None, 0.0), "switch off: none");
+        assert!(!a1_sheds_light(Some(0), Some(1), 0.0));
+        // Invented chance of one in four: only the draws that land on 0.
+        assert!(a1_sheds_light(Some(1), Some(4), 0.1));
+        assert!(!a1_sheds_light(Some(1), Some(4), 0.3));
+        assert!(!a1_sheds_light(Some(2), Some(4), 0.99));
+        assert!(a1_sheds_light(Some(1), Some(1), 0.99), "one in one: always");
+        assert!(a1_sheds_light(Some(1), Some(-3), 0.5), "nonsense chance: the light (the original faults)");
+    }
+
+    #[test]
+    fn a_nebula_without_its_light_lights_no_hull() {
+        let (mut app, e) = scene(crate::render::profile::RenderProfile::Stock, false);
+        app.world_mut().get_mut::<NebulaGlow>(e).unwrap().sheds_light = false;
+        app.update();
+        assert_eq!(app.world().resource::<NebulaLights>().0.count, 0);
     }
 
     #[test]
@@ -633,7 +686,7 @@ mod tests {
         let (mut app, _) = scene(crate::render::profile::RenderProfile::Stock, false);
         let shot = StockPointLight { at: Vec3::new(1.0, 0.0, 0.0), colour: Vec3::new(0.0, 1.0, 0.0), falloff_start: 50.0, falloff_range: 5.0 };
         let object = StockPointLight { at: Vec3::new(0.0, 0.0, 30.0), colour: Vec3::new(1.0, 0.6, 0.0), falloff_start: 400.0, falloff_range: 700.0 };
-        app.insert_resource(PointLights { shots: vec![shot], objects: vec![object] });
+        app.insert_resource(PointLights { shots: vec![shot], objects: vec![object], ordnance: Vec::new() });
         app.update();
         let lights = app.world().resource::<NebulaLights>().0;
         assert_eq!(lights.count, 3);
@@ -641,14 +694,14 @@ mod tests {
         assert_eq!(lights.pos[1].truncate(), Vec3::new(5.0, 0.0, -7.0), "then the nebula");
         assert_eq!((lights.pos[2], lights.col[2]), (Vec4::new(0.0, 0.0, 30.0, 400.0), Vec4::new(1.0, 0.6, 0.0, 700.0)), "then the object");
         let many = (0..2 * MAX_LIGHTS).map(|i| StockPointLight { at: Vec3::new(100.0 + i as f32, 0.0, 0.0), ..shot }).collect();
-        app.insert_resource(PointLights { shots: many, objects: Vec::new() });
+        app.insert_resource(PointLights { shots: many, objects: Vec::new(), ordnance: Vec::new() });
         app.update();
         let lights = app.world().resource::<NebulaLights>().0;
         assert_eq!(lights.count, MAX_LIGHTS, "the buffer holds the nearest");
         assert_eq!(lights.pos[MAX_LIGHTS - 1].x, 100.0 + (MAX_LIGHTS - 2) as f32, "the nebula, then the nearest shots");
         // The Refit look takes none of them.
         let (mut app, _) = scene(crate::render::profile::RenderProfile::Refit, false);
-        app.insert_resource(PointLights { shots: vec![shot], objects: vec![object] });
+        app.insert_resource(PointLights { shots: vec![shot], objects: vec![object], ordnance: Vec::new() });
         app.update();
         assert_eq!(app.world().resource::<NebulaLights>().0.count, 0);
     }

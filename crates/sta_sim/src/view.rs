@@ -142,6 +142,10 @@ pub struct WorldView {
     /// Completed Fleet Operations 4 allied-repair upgrades, by yard id.
     #[serde(default)]
     pub allied_repair_yards: Vec<EntityId>,
+    /// Craft a weapon enhancer or a sensor scrambler aura reaches this tick, ascending by craft then kind: the wave
+    /// lights the renderer draws on their hulls. Derived from the special-weapon effects; presentation only.
+    #[serde(default)]
+    pub aura_rows: Vec<AuraRow>,
     #[serde(default)]
     pub armada_one_victory: Option<crate::victory::ArmadaOneVictory>,
 }
@@ -461,6 +465,24 @@ pub struct UnitView {
     /// sources that do not track it.
     #[serde(default)]
     pub autonomy: Option<[u8; 2]>,
+}
+
+/// Which aura reaches a craft, for its wave light ([`WorldView::aura_rows`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum AuraKind {
+    /// A weapon enhancer (`affectorType` 1).
+    Weapons,
+    /// A sensor scrambler (`affectorType` 2).
+    Sensors,
+}
+
+/// One craft an aura reaches: the craft, the aura's kind and the weapon that casts it (the first one, when several
+/// of a kind reach the craft).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuraRow {
+    pub unit: EntityId,
+    pub kind: AuraKind,
+    pub weapon: ContentKey,
 }
 
 /// Unit state bits.

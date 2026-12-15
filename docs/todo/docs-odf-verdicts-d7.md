@@ -15,7 +15,7 @@ Gaps the per-game verdicts (static, from the re-audit) show between STA64 and th
 - [ ] `cityTextureName`: an absent key uses the engine's default stem in the Armada II family; STA64 draws no layer (#1790).
 - [ ] `normalCrew`, `lotsCrew`, `normal*` and `lots*`: absent is zero in the engine; STA64 keeps crew as unset and falls back to the config header when a race sets no stock (#1790).
 - [ ] `ghostAmbient`, `ghostDiffuse`, `ghostSpecular`: absent is zero in the engine, none in STA64.
-- [ ] `lightFalloffStart`, `lightFalloffRange`: read but no light is drawn; Fleet Operations hooks give every object class a light (#1783).
+- [x] `lightFalloffStart`, `lightFalloffRange`: read but no light is drawn; Fleet Operations hooks give every object class a light (#1783). Done in #2003 (shot and object lights) and odf/render-lights (tracked special ordnance).
 - [ ] `initialDistance`: the transwarp drive does not read it (the owner only stops during charge-up) and the fusion gather reach is a different rule (#1783).
 - [ ] `finalDistance`: the original scales formation slots by final over initial distance and closes at a fixed speed; STA64 uses a contact distance (#1783).
 - [ ] `effectRadius`: no clamp in the engines; STA64 clamps a nebula radius and defaults a hazard radius (#1783).

@@ -215,6 +215,36 @@ impl Specials {
         })
     }
 
+    /// The craft each weapon enhancer and sensor scrambler aura reaches now, ascending by craft then kind, each with the
+    /// first casting weapon of its kind (in effect order): the renderer's wave lights. The reach is [`Self::auras`]'s.
+    pub(crate) fn aura_rows(&self, db: &ContentDb, units: &crate::world::Entities, tick: Tick, dip: Diplomacy<'_>) -> Vec<crate::view::AuraRow> {
+        use crate::view::{AuraKind, AuraRow};
+        let mut rows: Vec<AuraRow> = Vec::new();
+        for row in &self.a2.effects {
+            if row.until <= tick || !matches!(row.status, super::Status::Stock(Status::Aura(_))) {
+                continue;
+            }
+            let Some(weapon) = db.weapon(row.weapon) else { continue };
+            let kind = match weapon.a2_special.map(|s| s.effect) {
+                Some(A2Effect::Stock(StockSpecial::Aura { effect: Aura::Weapons { .. }, .. })) => AuraKind::Weapons,
+                Some(A2Effect::Stock(StockSpecial::Aura { effect: Aura::Sensors { .. }, .. })) => AuraKind::Sensors,
+                _ => continue,
+            };
+            let Some(source) = units.get(row.source) else { continue };
+            for e in units.iter() {
+                if e.kind == EntityKind::Craft
+                    && dip.confirmed_ally(source.owner, e.owner)
+                    && a1::in_range(source.pos, e.pos, weapon.range)
+                    && !rows.iter().any(|r| r.unit == e.id && r.kind == kind)
+                {
+                    rows.push(AuraRow { unit: e.id, kind, weapon: row.weapon });
+                }
+            }
+        }
+        rows.sort_by_key(|r| (r.unit, r.kind));
+        rows
+    }
+
     /// Cloaked craft inside an allied cloak aura, ascending. The aura acts only on
     /// craft already cloaked: they may fire without their cloak device holding
     /// their weapons off, and firing does not end the cloak. It hides no craft.

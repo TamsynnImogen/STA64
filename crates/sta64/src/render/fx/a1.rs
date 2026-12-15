@@ -216,6 +216,8 @@ impl Plugin for A1FxPlugin {
                 .run_if(resource_exists::<ContentRes>),
         )
         .add_systems(OnExit(AppState::InGame), clear);
+        app.add_systems(Update, collect_ordnance_lights.in_set(GameSet::Interpolate)
+            .run_if(resource_exists::<crate::render::stock::nebula_light::PointLights>));
     }
 }
 
@@ -274,6 +276,42 @@ fn attach_models(
             diffuse_tint: false,
         };
         crate::render::model_scene::spawn(&mut ctx, &model, e);
+    }
+}
+
+/// Each frame: the point lights of the tracked special ordnance in flight (#1989). An ordnance whose definition sets
+/// `lightColor` carries its light while it lives, in every game (read from the executables, static; the rule of
+/// `render/stock/nebula_light.rs`'s shot lights); the stock shots do not draw these, so they are collected here. Fields
+/// and reflectors are not ordnance in flight and carry none. Like the shot's own drawing, an ordnance the player cannot
+/// see sheds no light.
+#[allow(clippy::type_complexity)]
+pub(crate) fn collect_ordnance_lights(
+    link: Option<Res<SimLink>>,
+    content: Option<Res<ContentRes>>,
+    clock: Option<Res<AnimClock>>,
+    local: Option<Res<LocalPlayer>>,
+    fog: Option<Res<FogState>>,
+    mut lights: ResMut<crate::render::stock::nebula_light::PointLights>,
+) {
+    let mut now = Vec::new();
+    if let (Some(link), Some(content)) = (link, content) {
+        let alpha = clock.as_deref().map_or(1.0, AnimClock::alpha);
+        for effect in &link.curr().a1_specials.effects {
+            // Ordnance in flight: no radius (fields have one) and not a reflector's own row (top bit of the id).
+            if effect.radius.is_some() || effect.id >> 63 != 0 {
+                continue;
+            }
+            let Some(light) = content.0.weapon(effect.weapon).and_then(|w| w.look.light.as_ref()) else { continue };
+            let seen = local.as_ref().and_then(|l| l.0).is_none_or(|p| {
+                p == effect.owner || fog.as_ref().is_none_or(|f| f.grid.visible_at(effect.at.x.to_f32(), effect.at.z.to_f32()))
+            });
+            if seen {
+                now.push(crate::render::stock::nebula_light::StockPointLight::new(flight_point(&link, effect, alpha), light));
+            }
+        }
+    }
+    if lights.ordnance != now {
+        lights.ordnance = now;
     }
 }
 

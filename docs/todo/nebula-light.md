@@ -11,4 +11,4 @@
 - [x] The nebula puffs tumble (see `nebula-tumble.md`).
 - [ ] Nebula lights on planets and asteroid rocks: whether the original's planet path takes point lights is not traced; asteroid fields use the engine's vertex-buffer path, which takes none (STA64 lights neither).
 - [ ] At most 8 nebula lights (nearest the camera) reach the hulls at once; the original has no limit.
-- [ ] Armada I: the nebula light's registration and the mesh path that takes it are not traced (STA64 applies the Armada II rule there).
+- [ ] Armada I: the nebula light's registration and the mesh path that takes it are not traced (STA64 applies the Armada II rule there). Which nebulae have a light at all follows the original since odf/render-lights (`ST3D_SHOW_LIGHT_SOURCE_INFO` and `one_in_n_chance_of_light_source`).

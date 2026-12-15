@@ -17,6 +17,8 @@ sources:
   - crates/sta64/src/render/nebula.rs
   - crates/sta64/src/render/stock/nebula_light.rs
   - crates/sta64/src/render/stock/object_lights.rs
+  - crates/sta64/src/render/stock/wave_lights.rs
+  - crates/sta64/src/render/fx/a1.rs
   - crates/sta64/src/render/fx/stock_shots.rs
   - crates/sta64/src/render/planet.rs
   - crates/sta64/src/render/planet_rules.rs
@@ -59,6 +61,7 @@ slot (D12).
 | How fast a nanite shot rolls | the ordnance ODF's `rollRate` | [Special-weapon models](#special-weapon-models) |
 | Which shield effect an ordnance's hits draw | the ordnance ODF's `shieldGeometryName`; (Fleet Operations) the craft ODF's `ShieldAdd`, `ShieldSub`, `ShieldSpecial1` to `ShieldSpecial4` | [Special-weapon models](#special-weapon-models) |
 | A shipyard's model following its building | the shipyard ODF's `buildAnimation` | [Special-weapon models](#special-weapon-models) |
+| The moving light band on craft a weapon enhancer or sensor scrambler reaches | the enhancer weapon's `cycleColorRed`, `cycleColorGreen`, `cycleColorBlue`; Roots' `ART_CFG.h` entries | [Aura wave lights](#aura-wave-lights) |
 | A shot's light on nearby ships, and (Fleet Operations) an object's | the ordnance or object ODF's `lightColor`, `lightFalloffStart`, `lightFalloffRange` | [Shot and object lights](#shot-and-object-lights) |
 | Colour of a weapon with no recipe (Remaster look) | the weapon ODF's `lightColor` (three numbers, 0 to 1 or 0 to 255) | [ODF files](../../rules/odf/) |
 | Effect textures | replace the texture file with the same name | [Textures](../textures/) |
@@ -257,7 +260,10 @@ In the Stock look it follows the original engine: the colour is the three
 `*_glow_range` while the nebula is in view, at full strength up to
 `glow_falloff_start` and fading to nothing over the next `glow_falloff_range`.
 A nebula that sets none of these keys still lights, with the engine's
-defaults. A hull material with lighting model 1 takes the light much weaker
+defaults. Armada I is the exception: there a nebula has a light only while
+`RTS_CFG.h`'s `ST3D_SHOW_LIGHT_SOURCE_INFO` is above 0 (on when the file leaves it
+out), and then only one nebula in `one_in_n_chance_of_light_source` (a random
+draw per nebula); the Armada II family ignores that key. A hull material with lighting model 1 takes the light much weaker
 (divided by the distance, as in the original); model 0 takes none. The
 `min_speed_change`, `speed_change_period_divisor` and `speed_change_range` keys
 set how fast the pulse runs.
@@ -328,8 +334,9 @@ stations around it while it flies, in every game: a torpedo or sprite shot from
 its centre, a pulse from its head, a beam from where it leaves the firing
 hardpoint. The light is full up to `lightFalloffStart` and fades to nothing over
 the next `lightFalloffRange` (defaults 100 and 5), the same rule as a nebula's.
-An ordnance without `lightColor` sheds no light. Only shots the Stock look draws
-carry it so far: a special weapon's ordnance does not light yet.
+An ordnance without `lightColor` sheds no light. The special-weapon ordnance the
+Stock look follows in flight (most Armada I special weapons) carries
+it too; the Fleet Operations hook classes' ordnance does not light yet.
 
 Under the Fleet Operations profiles (and Native) any other object that sets
 `lightColor` carries the same light at its centre, for example a glowing moon. A
@@ -345,6 +352,41 @@ Write the colour from 0 to 1, as stock data does; a larger number saturates the
 lit colour. At most sixteen point lights (nebulae, shots and objects together,
 the nearest to the camera) light the hulls at once, so in a fight with many lit
 shots a nebula's light can drop out for a while.
+
+### Aura wave lights
+
+In the Stock look a craft that a weapon enhancer reaches carries a band of light
+that runs along the length of its model (the model's z axis), and one a sensor
+scrambler reaches carries a band that runs up its model (the y axis). Each band
+adds its colour at half strength and takes it away on the other half of its
+cycle, once a second, whatever the light falls on; the two add when both reach a
+craft. The enhancer's colour is its weapon ODF's `cycleColorRed`,
+`cycleColorGreen` and `cycleColorBlue` (the engine's own colour when left out),
+but, as in the original, the first enhanced craft drawn fixes the colour for the
+rest of the program's run: a second enhancer with another colour shows the first
+one. The scrambler's colour is fixed. Armada I has neither.
+
+```ini title="mymod_booster.odf"
+cycleColorRed = 0.3
+cycleColorGreen = 1.0
+cycleColorBlue = 0.4
+```
+
+Roots takes the scrambler's colour from `ART_CFG.h` (`cfgTy2Lit_R`, `cfgTy2Lit_G`,
+`cfgTy2Lit_B`), and when both reach a craft it draws one combined band instead,
+coloured by `cfgCombiLit_R`, `cfgCombiLit_G` and `cfgCombiLit_B`, unless
+`USE_ROACOMBI_LIGHT` is 0. A Native mod may set the same entries; there the
+combined band is off until `USE_ROACOMBI_LIGHT` is set to 1.
+
+```cpp title="ART_CFG.h"
+float cfgTy2Lit_R = 0.1;
+float cfgTy2Lit_G = 0.8;
+float cfgTy2Lit_B = 0.6;
+int USE_ROACOMBI_LIGHT = 1;
+float cfgCombiLit_R = 0.9;
+float cfgCombiLit_G = 0.9;
+float cfgCombiLit_B = 0.2;
+```
 
 ## Planet bodies
 

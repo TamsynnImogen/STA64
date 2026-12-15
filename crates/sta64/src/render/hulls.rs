@@ -278,9 +278,10 @@ impl Material for HullMaterial {
     /// The same pipeline serves Bevy's shadow depth pass, which no light enables; the ship shadows
     /// (`shadows.rs`) use their own caster material and are not cut-out.
     ///
-    /// A unit's faded copy ([`fade`], a slot in `uv.w`) is drawn blended, its cut-out still discarded.
+    /// A unit's faded copy ([`fade`], a positive slot in `uv.w`) is drawn blended, its cut-out still discarded; a
+    /// wave-lit unit's opaque copy (a negative slot) is drawn as the shared material is.
     fn alpha_mode(&self) -> AlphaMode {
-        if fade::slot_of(&self.params).is_some() {
+        if fade::blended(&self.params) {
             AlphaMode::Blend
         } else if self.params.cut.x > 0.5 {
             AlphaMode::Mask(0.5)
@@ -416,6 +417,7 @@ impl Plugin for HullPlugin {
             .init_resource::<crate::render::stock::nebula_light::PointLights>()
             .init_resource::<HullMaterials>()
             .init_resource::<fade::HullFades>()
+            .init_resource::<crate::render::stock::wave_lights::FirstEnhancerColour>()
             .insert_resource(crate::render::mapped::MapSwitches::startup())
             .add_plugins(crate::render::stock::hulls::StockHullsPlugin)
             .add_systems(Update, (
@@ -426,6 +428,8 @@ impl Plugin for HullPlugin {
             ).chain());
         // The Fleet Operations objects' lights, written where the shots' are, for the point lights above.
         app.add_systems(Update, crate::render::stock::object_lights::collect.in_set(crate::app::GameSet::Interpolate));
+        // The aura wave lights, written into the units' hull slots by `fade::apply`.
+        app.add_systems(Update, crate::render::stock::wave_lights::collect.in_set(crate::app::GameSet::Interpolate));
         emissive_bloom::register(app);
     }
 
