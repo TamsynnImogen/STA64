@@ -274,19 +274,13 @@ fn fo4_content() -> Arc<ContentDb> {
     let mut craft = sta_content::UnitDef::new("craft", "craft");
     craft.hull = Fixed::from_int(100);
     craft.radius = Fixed::from_int(100);
-    craft.movement = sta_content::MoveStats::from_f32(135.0, 2.0, 2.0, 2.0, 1.0);
-    // A capital ship's turning limits, as a Fleet Operations hull has them.
-    craft.movement.max_speed = Fixed::from_int(135);
-    craft.movement.combat_speed = Fixed::from_int(135);
-    craft.movement.turn_at_rest = Fixed::ONE;
-    craft.movement.turn_alpha_at_rest = Fixed::ONE;
-    craft.movement.forward_accel = Fixed::from_f64(0.45);
-    craft.movement.turn_omega = Fixed::from_f64(0.105);
-    craft.movement.turn_alpha = Fixed::from_f64(0.25);
-    craft.movement.too_close_to_turn = Fixed::from_int(120);
-    craft.movement.path_lead = Fixed::from_int(300);
-    craft.movement.turn_control_angle = Fixed::from_int(20);
-    craft.movement.forward_control_distance = Fixed::from_int(70);
+    // Invented slow-turning craft. Its short arrival radius leaves room
+    // to exercise the escape leg while the hull touches the field.
+    craft.movement = sta_content::MoveStats::from_f32(152.0, 0.625, 0.15625, 0.375, 1.0);
+    craft.movement.too_close_to_turn = Fixed::from_int(96);
+    craft.movement.path_lead = Fixed::from_int(256);
+    craft.movement.turn_control_angle = Fixed::from_int(24);
+    craft.movement.forward_control_distance = Fixed::from_int(64);
     Arc::new(
         ContentDb::builder()
             .profile(sta_content::Profile::Fo4)

@@ -1041,8 +1041,6 @@ mod tests {
         sta_odf::resolve("p.odf", &mut |_| Some(text.clone())).unwrap()
     }
 
-    /// Armada I's warp-on-move keys (SIM-64), as `fastphys.odf` writes them
-    /// (trailing `;` included); Armada II's physics files have neither.
     fn unit(text: &str) -> (UnitDef, Vec<Warning>) {
         let mut w = Vec::new();
         let d = unit_def("u", &odf(text), None, &mut w);

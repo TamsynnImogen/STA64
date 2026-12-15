@@ -129,13 +129,15 @@ fn position_controller_settles() {
     assert!(worst > f(-0.002), "overshoot {}", worst.to_f32());
 }
 
-/// Acceleration is `1.3 combatSpeed forwardAccel`: the heavy craft 130 u/s^2
-/// (cruise 90 in about 0.7 s), the light one 32.5 u/s^2 (cruise 100 in about
-/// 3.1 s). The tick counts follow from those numbers at 30 ticks a second.
+/// Time to cruise follows from the authored speeds and acceleration.
+/// Keep the independent smooth-model multiplier in this expectation.
 #[test]
 fn acceleration_scales_with_combat_speed() {
-    for (stats, accel, cruise) in [(heavy_craft(), 130.0, 90.0), (light_craft(), 32.5, 100.0)] {
-        let ticks = (cruise / accel * 30.0_f64).ceil() as i32;
+    for stats in [heavy_craft(), light_craft()] {
+        let accel =
+            1.3 * f64::from(stats.combat_speed.to_f32()) * f64::from(stats.forward_accel.to_f32());
+        let cruise = f64::from(stats.max_speed.to_f32());
+        let ticks = (cruise / accel * f64::from(sta_core::TICK_HZ)).ceil() as i32;
         let mut u = craft(stats, NORTH);
         u.target = Some(v(0, 0, 5000));
         let mut t: i32 = 0;
