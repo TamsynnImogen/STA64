@@ -70,6 +70,10 @@
 //! Systems killed in combat stay off until the unit is derelict-and-recrewed
 //! (a bench `Heal` mends the points, not the switches).
 //!
+//! A shockwave blast's frame (S, both engine families) goes through the same steps with the
+//! shockwave ODF's own crew keys and a location rolled when it lands ([`blast_hit`]; Armada I:
+//! [`armada_one_hit`]); its damage is already varied by the blast.
+//!
 //! Per tick, while life support is switched off or dead: `lifeSupportLoss x
 //! team modifier x crew x dt / 100 + dt` crew, when the adjusted rate is
 //! positive. The flat loss of one per second is independent of research.
@@ -562,7 +566,8 @@ pub(crate) fn armada_one_hit(
 ) -> Fixed {
     use super::damage::ImpactRule;
 
-    let damage = if matches!(rule, Some(ImpactRule::A1Beam(_))) {
+    let blast = rule.and_then(ImpactRule::blast);
+    let damage = if matches!(rule, Some(ImpactRule::A1Beam(_) | ImpactRule::Blast(_))) {
         raw_damage
     } else {
         let variance = weapon.map_or(Fixed::ZERO, |w| w.damage_variance);
@@ -576,7 +581,9 @@ pub(crate) fn armada_one_hit(
         Some(ImpactRule::A1Beam(location)) => location,
         _ => a1_locate(t, def, &ctx.subsystems.get(t.id).unwrap_or_default(), ctx.rng),
     };
-    let law = weapon.and_then(|w| w.crew_loss).unwrap_or_default();
+    // A blast frame carries its shockwave's crew law and never ignores shields.
+    let weapon = weapon.filter(|_| blast.is_none());
+    let law = blast.or(weapon.and_then(|w| w.crew_loss)).unwrap_or_default();
     let protection = db.rules().cfg.shield_damage_protection.unwrap_or(Fixed::ONE).clamp(Fixed::ZERO, Fixed::ONE);
     let shield_damage = if weapon.is_some_and(|w| w.base.ignore_shield == Some(true)) {
         Fixed::ZERO
@@ -632,6 +639,14 @@ fn drain_life_support(t: &mut Entity, def: &UnitDef, ctx: &mut Ctx, now: Fixed, 
             a1_empty_health(t);
         }
     }
+}
+
+/// One frame of a shockwave blast: `d` damage, already varied by the blast, with the shockwave's
+/// own crew law `lc`; the location is rolled now, as for a weapon hit that carries none (read
+/// from the executables, static).
+#[allow(clippy::too_many_arguments, reason = "the blast passes the same hit state as a weapon hit")]
+pub(super) fn blast_hit(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &mut Ctx, pool: usize, d: Fixed, lc: sta_content::OrdnanceCrewLoss, channels: Option<super::damage::DamageChannels>) -> (Fixed, Fixed, bool) {
+    resolve_after_variance(t, def, db, ctx, pool, d, lc, channels, None)
 }
 
 /// [`hit`] after the variance draw: `d` damage with the crew law `lc`. Nebula

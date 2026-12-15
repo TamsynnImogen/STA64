@@ -161,8 +161,8 @@ pub struct Features {
     pub weapon_cloak_fire: bool,
     /// A weapon whose `crewAffectsWeaponDelay` is on (default) reloads
     /// `weaponYellow` / `weaponRed` times slower at yellow / red crew status
-    /// (SIM-74; read from the stock Armada II executable, static, not
-    /// measured). Off everywhere until measured.
+    /// (SIM-74; read from the executables and hooks, static, not measured).
+    /// On in every game profile; off in Native.
     pub crew_weapon_delay: bool,
     /// An empty shield pool waits `shieldDelay` after its last hit (measured on stock Armada II).
     /// On for stock Armada II and the Fleet Operations family, whose engines keep the stock

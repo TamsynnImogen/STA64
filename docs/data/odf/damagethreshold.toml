@@ -6,6 +6,6 @@ kind = "float;pair-array"
 purpose = "Per-shot damage needed to cause crew casualties through shields"
 
 [support]
-status = "partial"
-note = "Per-shot damage needed before shields let crew casualties through. Both engine families read it, with different rules for the lower gate and the cap (read from the executable, static); the Fleet Operations builds run the Armada II routine unchanged. STA64 applies it to weapons but not to blasts."
+status = "yes"
+note = "Per-shot damage needed before shields let crew casualties through. Both engine families read it, with different rules for the lower gate and the cap (read from the executable, static); the Fleet Operations builds run the Armada II routine unchanged. STA64 applies it to weapon hits and to shockwave blasts, which use the shockwave ODF's own value."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

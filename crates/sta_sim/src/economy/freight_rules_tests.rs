@@ -113,6 +113,7 @@ fn blast_hits(units: f64, res: usize) -> usize {
                 radius_factor: Fixed::ONE,
                 rate: Fixed::from_int(400),
                 variance: Fixed::ZERO,
+                crew_loss: Default::default(),
             });
         }
     }));
@@ -149,6 +150,7 @@ fn a_save_during_a_latinum_blast_loads() {
                 radius_factor: Fixed::ONE,
                 rate: Fixed::from_int(400),
                 variance: Fixed::ZERO,
+                crew_loss: Default::default(),
             });
         }
     }));

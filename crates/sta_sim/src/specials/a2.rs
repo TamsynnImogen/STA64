@@ -33,6 +33,10 @@ pub(crate) struct State {
     blasts: Vec<Blast>,
     channels: Vec<channel::Channel>,
     pub(crate) federation: federation::Federation,
+    /// This tick's blast hits: the event index of each and its shockwave's crew law, for the
+    /// damage step ([`crate::combat::damage::ImpactRule::Blast`]). Empty between ticks.
+    #[serde(skip)]
+    pub(crate) blast_hits: Vec<(usize, sta_content::OrdnanceCrewLoss)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -1632,6 +1636,9 @@ impl Sim {
                 if hull <= Fixed::ZERO {
                     continue;
                 }
+                // The hit goes through shields, a location roll and the crew laws with the
+                // shockwave's own crew keys (read from the executables, static).
+                self.specials.a2.blast_hits.push((self.events.len(), rule.crew_loss));
                 self.events.push(SimEvent::Hit {
                     target: target.id,
                     by: blast.source,

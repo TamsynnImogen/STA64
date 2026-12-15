@@ -462,7 +462,12 @@ fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader:
     let present = |reader: &mut Reader<'_>, key: &str| reader.num(key).map(|v| Fixed::from_f64(v.max(0.0)));
     let (radius_factor, rate) = crate::explosion::blast_defaults(present(&mut reader, "radiusFactor"), present(&mut reader, "rate"));
     let variance = reader.fixed("damageVariance").max(Fixed::ZERO);
-    let blast = crate::SelfDestructBlast { damage: reader.fixed("damageBase"), radius_factor, rate, variance };
+    let crew_loss = crate::OrdnanceCrewLoss {
+        threshold: reader.fixed("damageThreshold"),
+        shield: reader.fixed("shieldCrewModifier"),
+        hull: reader.fixed("hullCrewModifier"),
+    };
+    let blast = crate::SelfDestructBlast { damage: reader.fixed("damageBase"), radius_factor, rate, variance, crew_loss };
     (blast.damage > Fixed::ZERO && blast.radius_factor > Fixed::ZERO && blast.rate > Fixed::ZERO).then_some(blast)
 }
 

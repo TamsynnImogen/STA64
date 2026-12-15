@@ -14,7 +14,7 @@ Verdicts from the static re-audit (executables and hooks, read statically) writt
 - [ ] `range`: 3D distance plus both bounding radii in the Armada II family, squared distance in Armada I; STA64 flat centre distance (combat, #883; check the approach distance).
 - [ ] `restrictFireArc`: Armada I fixed wedge not implemented; Roots rear-arc key unidentified (bench question).
 - [ ] `weapon#`: stop at the first missing index (content, no claim). `weaponHardpoints#`: keep the whole list in every profile and pick the nearest usable node per shot (sim part #883).
-- [ ] `crewAffectsWeaponDelay`: switch `crew_weapon_delay` is off in every profile; the key is on by default in every game (combat, #883).
+- [x] `crewAffectsWeaponDelay`: switch `crew_weapon_delay` is off in every profile; the key is on by default in every game (combat, #883).
 - [ ] `targetAlliedBuildings`, `targetAlliedCraft`, `targetEnemyBuildings`, `targetEnemyCraft`: Armada I applies the masks (attack cursor, AI special choice); STA64 keeps them off in Sta1Classic until the Armada I auto-fire target pick is traced.
 - [ ] `beneficial`: AI approach for a commanded special and the attack-voice default not applied (AI lane #916 for the first).
 - [ ] `selfDestruct`: render falls back to the plain fireball when the key is absent; the original's root default is the stock self-destruct entry (render).

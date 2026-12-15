@@ -1261,6 +1261,20 @@ mod tests {
         assert!(other.damage_controls.is_none());
     }
 
+    /// #2049: `slowToHitModifier` and `toHitSlowModifier` have no effect in any game (read only by
+    /// the weapon class constructor; read from the executables, static). STA64 keeps them out
+    /// of the content digest, so no rule can come to depend on them unnoticed.
+    #[test]
+    fn the_slow_hit_modifiers_change_nothing() {
+        let digest = |extra: &str| {
+            let w = parse(&format!("classLabel = \"cannon\"\nrange = 300\n{extra}"));
+            let profile = crate::Profile::Sta2Classic;
+            crate::ContentDb::builder().profile(profile).features(profile.features()).weapon(w).build().unwrap().hash()
+        };
+        assert_eq!(digest(""), digest("slowToHitModifier = 0.5\ntoHitSlowModifier = -0.5\n"));
+        assert_ne!(digest(""), digest("stopToHitModifier = 0.5\n"), "a modifier the games use is digested");
+    }
+
     #[test]
     fn weapon_base_keys_are_read() {
         let w = parse(

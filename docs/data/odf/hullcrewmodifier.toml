@@ -6,6 +6,6 @@ kind = "float;pair-array"
 purpose = "Multiplier turning hull damage into crew loss"
 
 [support]
-status = "partial"
-note = "Share of hull damage that becomes crew loss. Armada I applies it to a crew-only hull location, the Armada II family to its crew location (read from the executable, static); the Fleet Operations builds share the Armada II routine. STA64 applies it to weapons but not to blasts."
+status = "yes"
+note = "Share of hull damage that becomes crew loss. Armada I applies it to a crew-only hull location, the Armada II family to its crew location (read from the executable, static); the Fleet Operations builds share the Armada II routine. STA64 applies it to weapon hits and to shockwave blasts, which use the shockwave ODF's own value."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

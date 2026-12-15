@@ -1496,10 +1496,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     }
     if let Some(blast) = u.self_destruct_blast {
         let mut rule = Canon::new();
-        rule.fixed("damage", blast.damage).fixed("radius_factor", blast.radius_factor).fixed("rate", blast.rate);
-        if blast.variance > Fixed::ZERO {
-            rule.fixed("variance", blast.variance);
-        }
+        blast_canon(&mut rule, blast);
         c.raw("self_destruct_blast", &group(&mut rule));
     }
     if let Some(rates) = u.freight_transfer {
@@ -2267,10 +2264,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
             rule.int("life", ground.life);
         }
         if let Some(blast) = ground.blast {
-            rule.fixed("damage", blast.damage).fixed("radius_factor", blast.radius_factor).fixed("rate", blast.rate);
-            if blast.variance > Fixed::ZERO {
-                rule.fixed("variance", blast.variance);
-            }
+            blast_canon(&mut rule, blast);
         }
         c.raw("ground_ordnance", &group(&mut rule));
     }
@@ -2852,6 +2846,19 @@ fn digest_of(db: &ContentDb) -> ContentDigest {
     ContentDigest::from_entries(digest_entries(db, ContentEra::Current))
 }
 
+
+/// A shockwave blast's rule in the digest. The crew keys enter only when one is set, so data
+/// without them keeps its text.
+fn blast_canon(rule: &mut Canon, blast: crate::SelfDestructBlast) {
+    rule.fixed("damage", blast.damage).fixed("radius_factor", blast.radius_factor).fixed("rate", blast.rate);
+    if blast.variance > Fixed::ZERO {
+        rule.fixed("variance", blast.variance);
+    }
+    if blast.crew_loss != crate::OrdnanceCrewLoss::default() {
+        let law = blast.crew_loss;
+        rule.fixed("crew_threshold", law.threshold).fixed("shield_crew", law.shield).fixed("hull_crew", law.hull);
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

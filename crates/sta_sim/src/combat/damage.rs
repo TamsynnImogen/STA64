@@ -162,13 +162,24 @@ pub(crate) enum ImpactRule {
     /// An Armada II family shot's hit location, rolled when it was made, with its variance
     /// multiplier.
     Aimed(Fixed, sta_content::target_hardpoints::AimLocation),
+    /// A shockwave blast's frame: its damage is already varied, and it carries the shockwave's
+    /// own crew law; the location is rolled when it lands (read from the executables, static).
+    Blast(sta_content::OrdnanceCrewLoss),
 }
 
 impl ImpactRule {
     pub(super) fn variance_multiplier(self) -> Fixed {
         match self {
             Self::Variance(multiplier) | Self::Aimed(multiplier, _) => multiplier,
-            Self::A1Beam(_) => Fixed::ONE,
+            Self::A1Beam(_) | Self::Blast(_) => Fixed::ONE,
+        }
+    }
+
+    /// The shockwave's crew law of a blast hit.
+    pub(super) fn blast(self) -> Option<sta_content::OrdnanceCrewLoss> {
+        match self {
+            Self::Blast(law) => Some(law),
+            _ => None,
         }
     }
 
@@ -284,21 +295,33 @@ pub(crate) fn apply(
             // SIM-39: the engine's casualty model for ordnance that has it.
             let def = db.unit(t.def);
             let weapon_def = db.weapon(weapon);
-            let model = def.zip(weapon_def).filter(|(_, w)| db.weapon_features(w).crew_loss_on_hit);
+            let rule = impact_rules.binary_search_by_key(&index, |row| row.0).ok().map(|i| impact_rules[i].1);
+            // A blast hit takes the target's casualty model with the shockwave's crew law, not
+            // the rule of the weapon that started the blast.
+            let blast = rule.and_then(ImpactRule::blast);
+            let blast_model = def.zip(blast).filter(|(def, _)| db.unit_features(def).crew_loss_on_hit);
+            let model = def.zip(weapon_def).filter(|(_, w)| blast.is_none() && db.weapon_features(w).crew_loss_on_hit);
             let channels = weapon_def.zip(def).and_then(|(weapon, target)| {
                 DamageChannels::resolve(weapon, target, t.shields.now[pool] > Fixed::ZERO)
             });
             let bypass = (!t.shields.armour && specials.shields_held(target, tick)) || weapon_def
                 .and_then(|w| w.uni_ordnance.as_deref()).is_some_and(|rule| rule.damage_mode == 1);
             let floor = hull_floor(t, db.profile() == sta_content::Profile::Sta2Classic);
-            let rule = impact_rules.binary_search_by_key(&index, |row| row.0).ok().map(|i| impact_rules[i].1);
             let multiplier = rule.map_or(Fixed::ONE, ImpactRule::variance_multiplier);
             let a1_damage = def.filter(|def| a1_health(t, def, db)
-                && (model.is_some() || ctx.subsystems.get(target).is_some_and(|r| r.derelict)))
+                && (model.is_some() || blast_model.is_some() || ctx.subsystems.get(target).is_some_and(|r| r.derelict)))
                 .map(|def| super::casualty::armada_one_hit(t, def, model.map(|(_, w)| w), db, ctx, damage, rule));
-            let wanted = match (a1_damage, model) {
-                (Some(_), _) => Fixed::ZERO,
-                (None, Some((def, w))) => {
+            let wanted = match (a1_damage, model, blast_model) {
+                (Some(_), _, _) => Fixed::ZERO,
+                (None, _, Some((def, law))) => {
+                    let saved = t.shields.now[pool];
+                    if bypass { t.shields.now[pool] = Fixed::ZERO; }
+                    let (s, h, d) = super::casualty::blast_hit(t, def, db, ctx, pool, damage, law, channels);
+                    if bypass { t.shields.now[pool] = saved; }
+                    (shield, down) = (s, d);
+                    h
+                }
+                (None, Some((def, w)), None) => {
                     let saved = t.shields.now[pool];
                     if bypass { t.shields.now[pool] = Fixed::ZERO; }
                     let (s, h, d) = super::casualty::hit(t, def, w, db, ctx, pool, damage, multiplier, channels, rule.and_then(ImpactRule::location));
@@ -306,7 +329,7 @@ pub(crate) fn apply(
                     (shield, down) = (s, d);
                     h
                 }
-                (None, None) => {
+                (None, None, None) => {
                     let damage = channels.map_or(damage, |rule| rule.incoming(damage));
                     if !bypass {
                         let held = t.shields.now[pool];
