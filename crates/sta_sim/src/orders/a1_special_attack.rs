@@ -10,6 +10,11 @@ use crate::world::{Entities, EntityKind, Fnv, Table};
 
 /// Armada I temporarily takes over the craft's process while a scripted
 /// special is pending. A completed cast gives control back to its last task.
+///
+/// Under `special_order_approach` (the Armada II family, #1769) the same process holds a
+/// player's special ordered out of reach: the order replaced the craft's orders, so a completed
+/// cast returns to nothing and takes the order flow's follow-up instead
+/// ([`Sim::after_commanded_special`]); a target that can no longer be taken ends it.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub(crate) struct SpecialAttack {
     slot: u8,
@@ -60,6 +65,10 @@ impl Scripted {
         self.special_attacks.get(id).is_some()
     }
 
+    pub(crate) fn drop_special_attack(&mut self, id: EntityId) {
+        self.special_attacks.remove(id);
+    }
+
     pub(crate) fn a1_special_detouring(&self, id: EntityId) -> bool {
         self.special_attacks.get(id).is_some_and(|process| process.detour.is_some())
     }
@@ -72,7 +81,7 @@ impl Scripted {
         &mut self, rows: Vec<(EntityId, SpecialAttack)>, units: &Entities, db: Option<&ContentDb>,
     ) -> Option<()> {
         if rows.is_empty() { return Some(()) }
-        let db = db.filter(|db| db.profile() == Profile::Sta1Classic)?;
+        let db = db.filter(|db| db.profile() == Profile::Sta1Classic || db.features().special_order_approach)?;
         if rows.iter().any(|(id, process)| {
             matches!(process.target, Target::Entity(EntityId::NONE))
                 || db.weapon(process.weapon).is_none()
@@ -109,6 +118,32 @@ impl Sim {
         true
     }
 
+    /// Keep a player's special ordered out of reach (see [`SpecialAttack`]); the craft closes in
+    /// from the next step on.
+    pub(crate) fn hold_a2_special(&mut self, db: &ContentDb, id: EntityId, slot: u8, target: Target) {
+        if let Some(weapon) = self.a1_script_special(db, id, slot) {
+            let key = weapon.key;
+            self.scripted.special_attacks.insert(id, SpecialAttack { slot, weapon: key, target, detour: None });
+        }
+    }
+
+    /// Whether `id`'s special in `slot` has `warpEnable` on (absent: off).
+    pub(crate) fn special_warp_enabled(&self, db: &ContentDb, id: EntityId, slot: u8) -> bool {
+        self.units.get(id).and_then(|u| db.unit(u.def))
+            .and_then(|def| crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)))
+            .is_some_and(|(_, _, w)| w.base.warp_enable == Some(true))
+    }
+
+    /// A special order with `warpEnable` replaces the craft's orders without ending its warp: its
+    /// attack, aims, legs, work and scripted order end, the warp state stays.
+    pub(crate) fn clear_orders_keeping_warp(&mut self, player: PlayerId, id: EntityId) {
+        self.weapons.stop_attack(&self.units, player, &[id]);
+        self.alerts.clear_aims(&self.units, player, &[id]);
+        self.economy.cancel(&self.units, player, &[id]);
+        self.movement.clear_waypoints(id);
+        self.scripted.remove(id);
+    }
+
     fn a1_script_special<'a>(&self, db: &'a ContentDb, id: EntityId, slot: u8) -> Option<&'a WeaponDef> {
         let def = db.unit(self.units.get(id)?.def)?;
         let (_, _, weapon) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id))
@@ -135,15 +170,32 @@ impl Sim {
                 return;
             }
         };
-        if self.order_a2_special(db, PlayerId::SCRIPT, id, slot, target)
-            .or_else(|| self.order_a1_special(db, PlayerId::SCRIPT, id, slot, target)) == Some(true)
+        // Armada I's process belongs to the mission script; the Armada II family's is its owner's order.
+        let commanded = db.profile() != Profile::Sta1Classic;
+        let player = if commanded { self.units.get(id).map_or(PlayerId::SCRIPT, |u| u.owner) } else { PlayerId::SCRIPT };
+        if self.order_a2_special(db, player, id, slot, target)
+            .or_else(|| self.order_a1_special(db, player, id, slot, target)) == Some(true)
         {
+            self.finish_a1_special_attack(id);
+            if commanded {
+                self.after_commanded_special(db, (player, 0), id, slot, target);
+            }
+            return;
+        }
+        // A target it may no longer take ends the order; energy, ammunition or a cooldown it
+        // lacks keep it waiting, and it fires once they allow (the engine retries each tick).
+        if commanded && !self.a2_special_hold_valid(db, player, id, slot, target) {
             self.finish_a1_special_attack(id);
             return;
         }
+        let out_of_reach = if commanded {
+            !self.a2_special_in_reach(db, id, slot, target)
+        } else {
+            at.is_some_and(|at| self.units.get(id).is_some_and(|unit| !crate::specials::a1::in_range(unit.pos, at, weapon.range)))
+        };
         let Some(unit) = self.units.get(id) else { return };
-        if let Some(at) = at.filter(|&at| unit.kind == EntityKind::Craft && unit.mobile()
-            && weapon.range > Fixed::ZERO && !crate::specials::a1::in_range(unit.pos, at, weapon.range))
+        if let Some(at) = at.filter(|_| unit.kind == EntityKind::Craft && unit.mobile()
+            && weapon.range > Fixed::ZERO && out_of_reach)
         {
             let previous = unit.target;
             if detour.is_none() {

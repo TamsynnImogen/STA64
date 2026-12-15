@@ -240,11 +240,28 @@ pub struct Features {
     /// Armada II reads `backwardAccel` and never uses it (read from the executable, static),
     /// Armada I does not read it; the loader clears the key where this is off.
     pub brake_accel: bool,
+    /// A regular weapon reaches a unit whose centre lies within its range plus the shooter's and
+    /// the target's bounding radii (in 3D), and an ordered special accepts a
+    /// unit target as far out; the attack approach stops by the same reach (issue #883;
+    /// measured on stock Armada II with parked shooters at stepped distances). Off: centre to
+    /// centre, range alone.
+    pub fire_reach_radii: bool,
+    /// A player's special ordered at a unit or point out of reach is kept: the craft leaves warp
+    /// unless the weapon has `warpEnable`, closes in and fires once in reach, then takes the
+    /// order flow's follow-up (`sta_sim::orders::flow`, issue #1769; measured on stock Armada II
+    /// through the order path). Off: such an order is refused, and a special that takes during
+    /// warp stops the craft.
+    pub special_order_approach: bool,
+    /// An attack order makes a cloaked craft decloak: given to a fully cloaked craft it starts
+    /// the disengage at once, and a craft that holds one disengages as soon as its engage
+    /// completes (issue #1739; measured on stock Armada II). Roots' fire-from-cloak class is
+    /// exempt. Off: an attack order leaves the cloak alone.
+    pub attack_decloaks: bool,
 }
 
 impl Features {
     /// Every switch, in declaration order, for the content hash.
-    pub(crate) fn bits(&self) -> [bool; 50] {
+    pub(crate) fn bits(&self) -> [bool; 53] {
         [
             self.weapon_damage_controls,
             self.point_defense_cycles,
@@ -296,6 +313,9 @@ impl Features {
             self.ordnance_flight,
             self.warp_routing,
             self.brake_accel,
+            self.fire_reach_radii,
+            self.special_order_approach,
+            self.attack_decloaks,
         ]
     }
 }

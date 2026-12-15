@@ -20,7 +20,7 @@
 //! Armada I rule, which is not traced.
 
 use sta_content::{A2Effect, ContentDb};
-use sta_core::EntityId;
+use sta_core::{EntityId, PlayerId};
 
 use super::Job;
 use crate::command::{Command, CommandKind, Order, Target};
@@ -46,7 +46,7 @@ impl Sim {
     }
 
     /// What follows a commanded special of `id` in `slot` that took (see the module docs).
-    pub(crate) fn after_commanded_special(&mut self, db: &ContentDb, c: &Command, id: EntityId, slot: u8, target: Target) {
+    pub(crate) fn after_commanded_special(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, slot: u8, target: Target) {
         if !db.profile().is_armada2() {
             return;
         }
@@ -63,7 +63,7 @@ impl Sim {
             return;
         }
         let order = |this: &mut Sim, order: Order| {
-            this.apply_command(&Command { player: c.player, seq: c.seq, kind: CommandKind::Order(order) })
+            this.apply_command(&Command { player, seq, kind: CommandKind::Order(order) })
         };
         let mut stopped = false;
         if w.base.warp_enable != Some(true) && (self.approach_warp.contains(id) || self.scripted.is_warp(id)) {

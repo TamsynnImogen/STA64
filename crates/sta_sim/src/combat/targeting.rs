@@ -144,12 +144,14 @@ pub(crate) fn score(db: &ContentDb, t: &Entity) -> Fixed {
 
 /// The best target of `u` among `candidates` within `reach` (centre
 /// distance): highest score, then nearer, then lower id.
-pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
+/// `fire`: `reach` is a weapon reach, tested as the weapons do
+/// ([`super::weapons::in_fire_reach`]); otherwise a scan distance, centre to centre.
+pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
     let mut out: Option<(Fixed, Fixed, &Entity)> = None;
     for t in candidates {
         let (dx, dz) = (t.pos.x - u.pos.x, t.pos.z - u.pos.z);
         let d = (dx * dx + dz * dz).sqrt();
-        if d > reach {
+        if if fire { !super::weapons::in_fire_reach(db, u, t, reach) } else { d > reach } {
             continue;
         }
         let s = score(db, t);
@@ -277,7 +279,7 @@ impl Sim {
                 }
                 if f.assist_on_ally_fire && self.engagement.fired.get(a.id).is_some() {
                     let reach = def.sensor.max(range);
-                    pick = best(&db, u, reach, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts))).map(|t| t.id);
+                    pick = best(&db, u, reach, false, self.units.iter().filter(|t| candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts))).map(|t| t.id);
                     if pick.is_some() {
                         break;
                     }

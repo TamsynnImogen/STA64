@@ -7,6 +7,6 @@ purpose = "Weapon may fire while owner is at warp"
 
 [support]
 status = "yes"
-note = "Armada II family (absent counts as off): ordering a special on a weapon without it ends the craft's warp (its movement and attack orders end, as a stop does). No effect in Armada I, which has no such key."
+note = "Armada II family (absent counts as off): ordering a special on a weapon without it ends the craft's warp; the special order replaces the craft's orders, and one out of reach is kept while the craft closes in (measured on stock Armada II; `special_order_approach`). No effect in Armada I, which has no such key."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -13,10 +13,11 @@
 //!   `0.2 W + 5` below 100 and 80 from there (the Roots engine). Then it brakes
 //!   where it is and turns to face the target. The test runs every tick, so a
 //!   target that moves away restarts the approach. Read from the executable
-//!   (both engines), static; the stop distances (fdestroy 348 stock, 312 Roots;
-//!   Galaxy 612 stock, 581 Roots, centre to centre) measured. STA64's weapons
-//!   measure range centre to centre, so the approach also closes until the
-//!   target is within the attack range by that measure.
+//!   (both engines), static; the stop distances measured on both engines for a
+//!   small and a large class. The approach also
+//!   closes until the target is within the weapons' reach: range plus both radii
+//!   under `fire_reach_radii` (measured on stock Armada II, #883), else centre to
+//!   centre.
 //! - **Speed.** When the target is slower than `combatSpeed` and nearer than
 //!   `cfg_MIN_MOVE_WARP_DISTANCE` (`RTS_CFG.h`, typed in `Rules::approach`),
 //!   the approach is capped at `combatSpeed`: at once under
@@ -701,7 +702,14 @@ impl Sim {
                 base.min(goal_gap())
             };
             let mut plan = Plan::default();
-            let closer = a1_band.map_or(d > w - buffer - r_t || centre > range, |(distance, range)| {
+            // The weapons' own reach: in 3D with both radii under `fire_reach_radii`, else centre to
+            // centre on the map plane.
+            let out_of_reach = if f.fire_reach_radii {
+                !crate::combat::weapons::within_3d(u.pos, t.pos, range + r_own + r_t)
+            } else {
+                centre > range
+            };
+            let closer = a1_band.map_or(d > w - buffer - r_t || out_of_reach, |(distance, range)| {
                 distance > range - Fixed::from_int(50)
             });
             let goal = if closer {

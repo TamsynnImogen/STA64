@@ -233,6 +233,24 @@ pub(super) fn target_ok(
         && (rule.effect.is_ram() || reach.is_none_or(|reach| a1::in_range(caster.pos, target.pos, reach)))
 }
 
+/// [`target_ok`] with the reach of [`special_in_reach`] (a ram needs none): the test for an
+/// ordered special, the automatic picks and the units a special's area takes.
+pub(crate) fn target_in_reach(db: &ContentDb, w: &WeaponDef, rule: A2SpecialDef, caster: &Entity, t: &Entity, dip: Diplomacy<'_>, range: Fixed) -> bool {
+    target_ok(db, w, rule, caster, t, dip, None) && (rule.effect.is_ram() || special_in_reach(db, caster, t, range))
+}
+
+/// Whether unit `t` is within the special's `range` of `caster` for an order to take: the
+/// weapons' reach under `fire_reach_radii` (the engine's special shot runs the same test,
+/// read from the executables, static; acceptance beyond bare range seen on the stock Armada II
+/// bench), otherwise centre to centre on the map plane.
+pub(crate) fn special_in_reach(db: &ContentDb, caster: &Entity, t: &Entity, range: Fixed) -> bool {
+    if db.features().fire_reach_radii {
+        crate::combat::weapons::in_fire_reach(db, caster, t, range)
+    } else {
+        a1::in_range(caster.pos, t.pos, range)
+    }
+}
+
 /// The tech-assimilation beam is offered only while the craft's extra weapons number fewer than
 /// its class's `maxExtraWeapons` (absent: zero, never; read from the executable, static).
 fn tech_beam_full(weapon: &WeaponDef, def: &UnitDef, extras: usize) -> bool {
@@ -304,9 +322,13 @@ pub fn a2_special_target_ok(
     } else {
         target
     };
+    // `special_order_approach`: a mobile craft closes in on a target out of reach.
+    let closes_in = db.features().special_order_approach && !rule.effect.is_ram() && !terrain_artillery(w, rule)
+        && db.unit(u.def).is_some_and(|def| EntityKind::of_def(def) == EntityKind::Craft && def.movement.max_speed > Fixed::ZERO)
+        && !u.flags.contains(UnitFlags::ENGINES_OFF);
     match (rule.target, target) {
         (A2Target::Immediate, Target::None) => true,
-        (A2Target::Point, Target::Point(at)) => a1::in_range(u.pos, at, w.range),
+        (A2Target::Point, Target::Point(at)) => closes_in || a1::in_range(u.pos, at, w.range),
         (A2Target::Entity, Target::Entity(id)) => view.unit(id).is_some_and(|t| {
             let relation = if u.owner == t.owner {
                 Relation::Ally
@@ -330,7 +352,11 @@ pub fn a2_special_target_ok(
                 && db
                     .unit(t.def)
                     .is_some_and(|def| valid_def(w, def) && allowed(w, rule, def, relation))
-                && (rule.effect.is_ram() || a1::in_range(u.pos, t.pos, w.range))
+                && (rule.effect.is_ram() || closes_in || if db.features().fire_reach_radii {
+                    crate::combat::weapons::within_3d(u.pos, t.pos, w.range + crate::combat::weapons::reach_radii(db, u.def, t.def))
+                } else {
+                    a1::in_range(u.pos, t.pos, w.range)
+                })
         }),
         _ => false,
     }
@@ -732,6 +758,61 @@ impl Sim {
             && self.weapons.ammunition.affordable(caster, def, weapon.ammunition_cost) > 0
     }
 
+    /// `special_order_approach` (#1769; measured on stock Armada II through the order path): a
+    /// player's special ordered at a unit or a point beyond its reach is kept, and the craft
+    /// closes in to fire it. True when the order may be held ([`Sim::a2_special_hold_valid`]),
+    /// the cast is ready now and only the distance stands in the way.
+    pub(crate) fn a2_special_wants_approach(&self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> bool {
+        if !self.a2_special_hold_valid(db, player, id, slot, target) {
+            return false;
+        }
+        let (Some(caster), dip) = (self.units.get(id), Diplomacy::new(&self.players, &self.relations)) else { return false };
+        let Some(def) = db.unit(caster.def) else { return false };
+        let Some((_, w, _)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
+        let cooldown = self.specials.a2.cooling.binary_search_by_key(&(id, slot), |r| (r.0, r.1));
+        self.ready_a2_cast(db, caster, def, w, cooldown, dip)
+            && self.weapons.ammunition.affordable(caster, def, w.ammunition_cost) > 0
+            && !self.a2_special_in_reach(db, id, slot, target)
+    }
+
+    /// Whether a held special order of `id` stands: a mobile craft of `player` whose special in
+    /// `slot` may close in (not a ram, a toggle, a transwarp drive, a running channel or the
+    /// terrain artillery's pick of a unit), and a target it may take. Energy, ammunition and
+    /// cooldown are not asked: a held order waits for them.
+    pub(crate) fn a2_special_hold_valid(&self, db: &ContentDb, player: PlayerId, id: EntityId, slot: u8, target: Target) -> bool {
+        if !db.features().special_order_approach || !player.is_player() {
+            return false;
+        }
+        let Some(caster) = self.units.get(id).filter(|u| u.owner == player && u.kind == EntityKind::Craft && u.mobile()
+            && u.hull[0] > Fixed::ZERO && !u.is_unfinished()) else { return false };
+        let Some(def) = db.unit(caster.def) else { return false };
+        let Some((_, w, rule)) = weapon_at_with(db, def, slot, self.specials.assimilated(id)) else { return false };
+        if rule.effect.is_ram() || terrain_artillery(w, rule) || w.range <= Fixed::ZERO
+            || matches!(rule.effect, A2Effect::SelfDestruct(_) | A2Effect::Regeneration(_) | A2Effect::TranswarpDrive)
+            || self.specials.a2.channels.iter().any(|c| c.source == id && c.slot == slot)
+        {
+            return false;
+        }
+        let dip = Diplomacy::new(&self.players, &self.relations);
+        match (rule.target, target) {
+            (A2Target::Entity, Target::Entity(t)) => self.units.get(t)
+                .is_some_and(|t| target_ok(db, w, rule, caster, t, dip, None) && !self.assimilation_refused(rule, t.id)),
+            (A2Target::Point, Target::Point(at)) => self.bounds.is_none_or(|(min, max)| at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z),
+            _ => false,
+        }
+    }
+
+    /// Whether `target` is within the reach of `id`'s special in `slot` (see [`special_in_reach`]).
+    pub(crate) fn a2_special_in_reach(&self, db: &ContentDb, id: EntityId, slot: u8, target: Target) -> bool {
+        let Some(caster) = self.units.get(id) else { return false };
+        let Some((_, w, _)) = db.unit(caster.def).and_then(|def| weapon_at_with(db, def, slot, self.specials.assimilated(id))) else { return false };
+        match target {
+            Target::Entity(t) => self.units.get(t).is_some_and(|t| special_in_reach(db, caster, t, w.range)),
+            Target::Point(at) => a1::in_range(caster.pos, at, w.range),
+            Target::None => true,
+        }
+    }
+
     pub(crate) fn order_a2_special(
         &mut self,
         db: &ContentDb,
@@ -828,7 +909,7 @@ impl Sim {
                 let Some(t) = self
                     .units
                     .get(target)
-                    .filter(|t| target_ok(db, w, rule, &caster, t, dip, Some(w.range)) && !self.assimilation_refused(rule, t.id))
+                    .filter(|t| target_in_reach(db, w, rule, &caster, t, dip, w.range) && !self.assimilation_refused(rule, t.id))
                 else {
                     return Some(false);
                 };
@@ -934,7 +1015,7 @@ impl Sim {
                 let mut targets: Vec<_> = self
                     .units
                     .iter()
-                    .filter(|t| t.id != id && target_ok(db, w, rule, &caster, t, dip, Some(w.range)))
+                    .filter(|t| t.id != id && target_in_reach(db, w, rule, &caster, t, dip, w.range))
                     .map(|t| (flat(at, t.pos).1, t.id))
                     .collect();
                 targets.sort_unstable();

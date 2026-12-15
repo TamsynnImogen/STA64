@@ -22,13 +22,16 @@ const AHEAD: (Fixed, Fixed) = (Fixed::ZERO, Fixed::ONE);
 /// ships stand in for the Galaxy and the Borg cube (CON-03 brings the real
 /// ODFs).
 fn firing(target_at: Vec3) -> (Sim, EntityId, EntityId) {
+    firing_in(sta_content::fake::db(), target_at)
+}
+
+fn firing_in(db: sta_content::ContentDb, target_at: Vec3) -> (Sim, EntityId, EntityId) {
     let seat = |id| PlayerSetup {
         id: PlayerId(id),
         team: TeamId(id),
         race: "fx".into(),
         control: Control::Idle,
     };
-    let db = sta_content::fake::db();
     let (cruiser, frigate) = (db.key("fx_cruiser").unwrap(), db.key("fx_frigate").unwrap());
     let setup = GameSetup {
         seed: 7,
@@ -162,6 +165,52 @@ fn range_limits_fire_and_enemies_are_found_without_an_order() {
     let ev = run(&mut sim, None, 60);
     assert!(marks(&ev, 0).0.is_empty());
     assert_eq!(marks(&ev, 1).0, [0]);
+}
+
+/// The fake content with `fire_reach_radii` set to `reach`, the shooter's bounding radius 40
+/// and the target's 60.
+fn reach_content(reach: bool) -> sta_content::ContentDb {
+    reach_content_with(reach, 60)
+}
+
+/// As [`reach_content`], with the target's bounding radius `target`.
+fn reach_content_with(reach: bool, target: i32) -> sta_content::ContentDb {
+    let fake = sta_content::fake::db();
+    let mut features = fake.features().clone();
+    features.fire_reach_radii = reach;
+    let mut b = sta_content::ContentDb::builder().profile(fake.profile()).features(features);
+    for w in fake.weapons().cloned() {
+        b = b.weapon(w);
+    }
+    for mut u in fake.units().cloned() {
+        u.radius = match u.odf.as_str() {
+            "fx_cruiser" => Fixed::from_int(40),
+            "fx_frigate" => Fixed::from_int(target),
+            _ => u.radius,
+        };
+        b = b.unit(u);
+    }
+    b.build().unwrap()
+}
+
+/// #883 `fire_reach_radii` (measured on stock Armada II): the beam (range 600) reaches a target
+/// whose centre lies within range plus both radii (100), measured in 3D; without the switch,
+/// centre to centre.
+#[test]
+fn fire_reach_adds_both_radii_in_three_dimensions() {
+    for (reach, at, fires) in [
+        (true, v(2000, 0, 2699), true),
+        (true, v(2000, 0, 2701), false),
+        // 650 on the plane, 300 up: about 716 apart in 3D.
+        (true, v(2000, 300, 2650), false),
+        (false, v(2000, 0, 2599), true),
+        (false, v(2000, 0, 2650), false),
+    ] {
+        // No order: the idle pick, as the parked shooters on the bench (an order would close in).
+        let (mut sim, ..) = firing_in(reach_content(reach), at);
+        let ev = run(&mut sim, None, 30);
+        assert_eq!(!marks(&ev, 0).0.is_empty(), fires, "reach {reach}, target at {at:?}");
+    }
 }
 
 #[test]
@@ -395,4 +444,26 @@ fn a_snapshot_in_the_middle_of_construction_keeps_the_unfinished_state() {
     assert!(!shooter_fired(&run(&mut restored, None, 120)));
     restored.units.get_mut(shooter).unwrap().progress = None;
     assert!(shooter_fired(&run(&mut restored, None, 120)));
+}
+
+/// #883 `fire_reach_radii`: an attack approach stops once the target is within range plus both
+/// radii (the torpedo's 900 plus 340: past the bare range), and in 3D: a target well above the
+/// shooter is closed on until it is in reach, then fired on.
+#[test]
+fn an_attack_approach_stops_within_the_reach_with_radii_and_in_three_dimensions() {
+    for (at, flat_only) in [(v(2000, 0, 5000), true), (v(2000, 500, 5000), false)] {
+        let (mut sim, s, t) = firing_in(reach_content_with(true, 300), at);
+        sim.step(&[attack(1, s, t)]);
+        // Where the two stand when the torpedo first fires.
+        let fired = (0..1200).find_map(|_| {
+            let out = sim.step(&[]);
+            out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, hardpoint: 1, .. } if *shooter == s))
+                .then(|| (sim.unit(s).unwrap().pos, sim.unit(t).unwrap().pos))
+        });
+        let Some((a, b)) = fired else { panic!("the torpedo never fires at a target at {at:?}") };
+        assert!(within_3d(a, b, Fixed::from_int(1240)), "stopped in reach: {a:?} {b:?}");
+        if flat_only {
+            assert!(!within_3d(a, b, Fixed::from_int(900)), "stopped beyond the bare range: {a:?} {b:?}");
+        }
+    }
 }

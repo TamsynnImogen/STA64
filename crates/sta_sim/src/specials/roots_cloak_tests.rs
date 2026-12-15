@@ -13,10 +13,17 @@ const FIRES_FROM_CLOAK: i32 = super::super::ROOTS_FIRE_FROM_CLOAK_CLASS;
 /// (`cloak_when_built`, which the loader sets for Roots content whose `stepSize` reads zero) and
 /// the plain cloaker's `avoidanceClass` set to `class`.
 fn content(profile: Profile, class: Option<i32>) -> Arc<ContentDb> {
+    content_decloaking(profile, class, false)
+}
+
+/// As [`content`], with `attack_decloaks` set to `decloaks`.
+fn content_decloaking(profile: Profile, class: Option<i32>, decloaks: bool) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
     let (units, weapons) = fixture::defs();
     let (stock_units, stock_weapons) = fixture::stock_defs();
-    let mut b = sta_content::ContentDb::builder().profile(profile).features(fake.features().clone());
+    let mut features = fake.features().clone();
+    features.attack_decloaks = decloaks;
+    let mut b = sta_content::ContentDb::builder().profile(profile).features(features);
     for mut w in fake.weapons().cloned().chain(weapons).chain(stock_weapons) {
         w.cloak_when_built = w.odf == "fx_cloak_plain";
         b = b.weapon(w);
@@ -106,7 +113,8 @@ fn roots_fire_from_cloak_class_fires_its_regular_weapons_and_stays_cloaked() {
             let fires = profile == Profile::Fo4 && class == Some(FIRES_FROM_CLOAK);
             assert_eq!(!fired_by(&ev, id).is_empty(), fires, "{profile:?} {class:?}: {ev:?}");
             assert_eq!(!sim.unit(id).unwrap().flags.contains(UnitFlags::WEAPONS_OFF), fires, "{profile:?} {class:?}");
-            // Neither the shots nor the attack order decloak it, and it stays hidden.
+            // Neither the shots nor the attack order decloak it (`attack_decloaks` is off in this
+            // content), and it stays hidden.
             assert!(cloak_events(&ev).iter().all(|(_, on)| *on), "{profile:?} {class:?}: no decloak");
             assert_eq!(sim.specials.cloak_state(id), Some(CloakState::Cloaked), "{profile:?} {class:?}");
             assert!(!sees(&sim.view(), 2, id), "{profile:?} {class:?}: the enemy does not see it");
@@ -128,4 +136,49 @@ fn roots_fire_from_cloak_class_is_held_while_engaging_and_disengaging() {
     let ev = run(&mut sim, &[cloak(1, id, false)], 3);
     assert!(fired_by(&ev, id).is_empty(), "the disengage holds the weapons as for every craft: {ev:?}");
     assert!(sim.unit(id).unwrap().flags.contains(UnitFlags::WEAPONS_OFF));
+}
+
+/// #1739 `attack_decloaks` (measured on stock Armada II): an attack order given to a fully cloaked
+/// craft starts its decloak at once; one given while engaging decloaks it on the tick after the
+/// engage completes. Roots' fire-from-cloak class keeps its cloak; without the switch nothing
+/// decloaks.
+#[test]
+fn an_attack_order_decloaks_a_cloaked_craft_except_the_roots_fire_from_cloak_class() {
+    for (profile, class, decloaks) in [
+        (Profile::Sta2Classic, None, true),
+        (Profile::Fo4, Some(5), true),
+        (Profile::Fo4, Some(FIRES_FROM_CLOAK), false),
+    ] {
+        for switch in [true, false] {
+            let (mut sim, _, e, _) = scene_with(world_with(content_decloaking(profile, class, switch)), "fx_cloaker", 3000);
+            let db = sim.content().unwrap().clone();
+            let attack = |id| Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![id], target: e }) };
+            let expect = decloaks && switch;
+            // Fully cloaked, then ordered.
+            let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(1), v(0, 100), AHEAD).unwrap();
+            if profile != Profile::Fo4 {
+                run(&mut sim, &[cloak(1, id, true)], 1);
+            }
+            assert!(cloaks_fully(&mut sim, id), "{profile:?} {class:?}");
+            run(&mut sim, &[attack(id)], 1);
+            assert_eq!(matches!(sim.specials.cloak_state(id), Some(CloakState::Disengaging(_))), expect, "{profile:?} {class:?} {switch}: ordered while cloaked");
+            // Ordered while engaging: cloaks, then decloaks on the next tick.
+            let late = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(1), v(0, -100), AHEAD).unwrap();
+            if profile != Profile::Fo4 {
+                run(&mut sim, &[cloak(1, late, true)], 1);
+            }
+            run(&mut sim, &[attack(late)], 1);
+            assert!(matches!(sim.specials.cloak_state(late), Some(CloakState::Engaging(_))), "{profile:?} {class:?} {switch}");
+            let mut seen_cloaked = false;
+            for _ in 0..40 {
+                run(&mut sim, &[], 1);
+                seen_cloaked |= sim.specials.cloak_state(late) == Some(CloakState::Cloaked);
+                if matches!(sim.specials.cloak_state(late), Some(CloakState::Disengaging(_))) {
+                    break;
+                }
+            }
+            assert!(seen_cloaked, "{profile:?} {class:?} {switch}: the engage completes first");
+            assert_eq!(matches!(sim.specials.cloak_state(late), Some(CloakState::Disengaging(_))), expect, "{profile:?} {class:?} {switch}: ordered while engaging");
+        }
+    }
 }

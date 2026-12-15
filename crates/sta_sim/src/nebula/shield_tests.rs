@@ -244,6 +244,8 @@ fn authored_delay_follows_one_second_off_only_for_armada_two_family() {
         for seconds in [None, Some(0), Some(1), Some(6)] {
             let (mut s, id) = leave_with_delay(profile, seconds.map(Fixed::from_int));
             let wait = match seconds {
+                // #1775: a zero delay skips the second off as well (measured on stock Armada II).
+                Some(0) if profile != Profile::Native => 0,
                 Some(n) if profile != Profile::Native => (1 + n as u64) * second,
                 _ => RETURN_DELAY,
             };
