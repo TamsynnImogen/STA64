@@ -178,9 +178,10 @@ pub struct RaceBoarding {
     /// `crewRetreatRatio`: the crew share below which the AI retreats a
     /// unit (0.15; AI policy, AI-02's).
     pub crew_retreat_ratio: Fixed,
-    /// `transportToEnemyOnHard` (false): AI policy, AI-02's.
+    /// `transportToEnemyOnHard` (false). Parsed only: the Armada II family engine reads
+    /// it but nothing uses the value, so no profile acts on it (#2050; executable and hooks, static).
     pub transport_to_enemy_on_hard: bool,
-    /// `transportToFriendsOnNotEasy` (true): AI policy, AI-02's.
+    /// `transportToFriendsOnNotEasy` (true). As `transport_to_enemy_on_hard`: read, never used.
     pub transport_to_friends_on_not_easy: bool,
     /// `affectedByPsionicInsanity`: the race's units can be driven insane by the psionic insanity
     /// ordnance (true). Armada II and the Fleet Operations engines read it; Armada I has no such key

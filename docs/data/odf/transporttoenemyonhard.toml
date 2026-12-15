@@ -7,6 +7,6 @@ purpose = "Whether AI uses transport actions on enemy objects on hard difficulty
 
 [support]
 status = "parsed"
-note = "Read by the race constructor in the Armada II family, but no consumer was found in the engine; STA64 parses it and nothing acts on it (matches). Armada I has no such key."
-ignored = ["A1"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+note = "The Armada II family race constructor reads it, but nothing in the engine or the Fleet Operations hooks uses the value; Armada I has no such key. STA64 parses it and nothing acts on it (matches). Executable and hooks (static)."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

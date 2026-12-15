@@ -45,8 +45,9 @@
 //! count, and it gets no automatic point-defence toggle. The engine also gives such a
 //! craft no idle jobs, distress response or auto-repair and sets the flag on craft it
 //! hands a job outside the planner (attack waves, scouting, repair trips, recycling, the
-//! two team-wide attack calls); STA64's AI has no idle jobs, distress call or repair
-//! trip, and does not set the flag.
+//! two team-wide attack calls); STA64's AI has no distress call or repair trip, and does
+//! not set the flag: its Armada II family idle scouts are kept out of planning by the
+//! controller instead (`a2_support`).
 //!
 //! # Determinism
 //!
@@ -67,6 +68,7 @@
 //! [`SKIRMISH_HARD`] plans every five ticks, keeps four miners and attacks
 //! with three ships initially. Its defence and wave cap keep the defaults.
 
+mod a2_support;
 mod params;
 mod pd;
 
@@ -422,6 +424,8 @@ pub struct SkirmishController {
     /// Units whose point defence is on, from `PointDefenceChanged`.
     pd_on: BTreeSet<EntityId>,
     distress: Option<distress::Distress>,
+    /// Armada II family idle scouts: whether each own `scout` craft drew the scout job.
+    scout_draws: BTreeMap<EntityId, bool>,
 }
 
 impl SkirmishController {
@@ -457,6 +461,7 @@ impl SkirmishController {
             pd_attacked: BTreeMap::new(),
             pd_on: BTreeSet::new(),
             distress: None,
+            scout_draws: BTreeMap::new(),
         }
     }
 
@@ -699,6 +704,7 @@ impl SkirmishController {
         self.mining.retain(|id, node| ids.contains(id) && known.contains_key(node));
         self.queued.retain(|id, _| ids.contains(id));
         self.rig_jobs.retain(|id, _| ids.contains(id));
+        self.scout_draws.retain(|id, _| ids.contains(id));
         self.waves.iter_mut().for_each(|w| w.members.retain(|m| ids.contains(m)));
         self.waves.retain(|w| !w.members.is_empty());
 
@@ -711,13 +717,16 @@ impl SkirmishController {
             Vec3 { x: sum.x / n, y: sum.y / n, z: sum.z / n }
         };
 
+        // Scouts still count toward the build totals; no other job takes them.
+        let scouts = self.idle_scouts(view.tick, &own, out);
+        let active: Vec<Own> = own.iter().filter(|unit| !scouts.contains(&unit.id)).copied().collect();
         if economy_due {
             self.economy(view, me, &own, &flagged, out);
-            self.mine(view.tick, me, &own, home, out);
+            self.mine(view.tick, me, &active, home, out);
         }
         let period = self.a1_strategy_period();
         if period.is_none() || self.a1_strategy_due(view.clock) {
-            self.military(view.tick, &own, &foes, &stations, home, out);
+            self.military(view.tick, &active, &foes, &stations, home, out);
             self.last_strategy_clock = period.map(|_| view.clock);
         }
     }
@@ -1275,12 +1284,15 @@ impl SkirmishController {
             self.plan(view, me, out, regular);
         }
         if regular {
+            self.recycle_resources(view, me, out);
             self.point_defence(view, me, out);
         }
     }
 }
 
 mod distress;
+#[cfg(test)]
+mod a2_support_tests;
 #[cfg(test)]
 mod special_forces_tests;
 #[cfg(test)]

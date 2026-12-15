@@ -8,7 +8,7 @@ use super::{
     Sent, SimEvent, SkirmishController, Think, Tick, Vec3, Wave, WorldView, distress,
 };
 
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -55,11 +55,12 @@ impl Controller for SkirmishController {
         let mut data = postcard::to_allocvec(&state).ok()?;
         data.extend(postcard::to_allocvec(&(self.strategy_epoch, self.last_strategy_clock)).ok()?);
         data.extend(postcard::to_allocvec(&self.node_defs).ok()?);
+        data.extend(postcard::to_allocvec(&self.scout_draws).ok()?);
         Some(ControllerState { version: VERSION, data })
     }
 
     fn restore_state(&mut self, stored: &ControllerState) -> Result<(), String> {
-        if !matches!(stored.version, 1 | 2 | VERSION) {
+        if !matches!(stored.version, 1..=VERSION) {
             return Err(format!("skirmish AI state version {} is unsupported", stored.version));
         }
         let (state, tail): (State, _) = postcard::take_from_bytes(&stored.data)
@@ -74,6 +75,12 @@ impl Controller for SkirmishController {
             (BTreeMap::new(), tail)
         } else {
             postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI node definitions: {err}"))?
+        };
+        // Version 4 adds the idle-scout draws; earlier states draw again.
+        let (scout_draws, tail): (BTreeMap<EntityId, bool>, _) = if stored.version < 4 {
+            (BTreeMap::new(), tail)
+        } else {
+            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI scout draws: {err}"))?
         };
         if node_defs.keys().any(|id| !state.nodes.contains_key(id)) {
             return Err("invalid skirmish AI node definitions".into());
@@ -98,6 +105,7 @@ impl Controller for SkirmishController {
         self.orders = state.orders;
         self.nodes = state.nodes;
         self.node_defs = node_defs;
+        self.scout_draws = scout_draws;
         self.mining = state.mining;
         self.waves = state.waves;
         self.wave_size = state.wave_size;

@@ -280,7 +280,8 @@ fn armada_one_strategy_uses_the_game_clock_and_staggers_teams_after_reset() {
     let mut legacy = saved;
     let clock_record = postcard::to_allocvec(&(11u64, Some(13u64))).unwrap();
     let node_defs = postcard::to_allocvec(&BTreeMap::<EntityId, sta_core::ContentKey>::new()).unwrap();
-    legacy.data.truncate(legacy.data.len() - clock_record.len() - node_defs.len());
+    let scout_draws = postcard::to_allocvec(&BTreeMap::<EntityId, bool>::new()).unwrap();
+    legacy.data.truncate(legacy.data.len() - clock_record.len() - node_defs.len() - scout_draws.len());
     legacy.version = 1;
     resumed.restore_state(&legacy).unwrap();
     assert_eq!((resumed.strategy_epoch, resumed.last_strategy_clock), (0, None));

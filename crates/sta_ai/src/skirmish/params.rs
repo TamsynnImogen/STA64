@@ -13,6 +13,7 @@
 //! | `max_attack_force` | ceiling of the wave size (waves are drawn between the minimum and it) |
 //! | `MAX_EXEC_ATTACK`, `MAX_EXEC_ATTACK_BASE`, `MAX_EXEC_DEFEND` | Armada I goal counts per class |
 //! | `recompute_strategy_period` | interval between Armada I strategic evaluations |
+//! | `patrol_one_in_n` | Armada II family: one craft with the `scout` flag in this many is sent scouting |
 //! | `the_build_list` | standing build requests, in order |
 //!
 //! A key that is missing or out of range falls back to the default, so a
@@ -32,6 +33,9 @@ pub const DEFAULT_MIN_ATTACK: usize = 4;
 pub const DEFAULT_MAX_ATTACK: usize = 12;
 /// Warships at which the AI stops building them.
 pub const ARMY_CAP: usize = 60;
+/// One `scout` craft in this many scouts without an AIP: the Armada II family engine's
+/// value for a team with no plan loaded (read from the executable, static).
+pub const DEFAULT_SCOUT_ONE_IN: u32 = 2;
 /// Most miners any AIP can ask for.
 const MINERS_MAX: i64 = 12;
 
@@ -46,6 +50,9 @@ pub struct Params {
     pub escorts: SupportGoals,
     pub exploration: SupportGoals,
     pub army_goals: ArmyGoals,
+    /// `patrol_one_in_n`: the odds, one in this many, that a craft with the `scout` flag is
+    /// one of the Armada II family's idle scouts.
+    pub scout_one_in: u32,
     /// Standing build requests (`the_build_list`), in order; empty without an AIP.
     pub build_list: Vec<BuildItem>,
 }
@@ -61,6 +68,7 @@ impl Default for Params {
             escorts: SupportGoals::default(),
             exploration: SupportGoals::default(),
             army_goals: ArmyGoals::default(),
+            scout_one_in: DEFAULT_SCOUT_ONE_IN,
             build_list: Vec::new(),
         }
     }
@@ -101,6 +109,11 @@ impl Params {
         self.escorts.overlay(aip, ["escort_priority", "MAX_EXEC_ESCORT", "min_escort_force", "max_escort_force"]);
         self.exploration.overlay(aip, ["exploration_priority", "MAX_EXEC_EXPLORE", "min_exploration_force", "max_exploration_force"]);
         self.army_goals.overlay(aip);
+        // The engine divides by the value; zero or less is not a working AIP, so it keeps the
+        // value before (STA64's own guard).
+        if let Some(v) = count("patrol_one_in_n", 1, 1_000_000) {
+            self.scout_one_in = v as u32;
+        }
         if let Some(list) = aip.build_list("the_build_list") {
             self.build_list = list;
         }
@@ -155,9 +168,11 @@ mod tests {
         assert_eq!(p.defence, 0);
         assert_eq!(p.min_attack, 6);
         assert_eq!(p.max_attack, 6, "max is raised to the minimum");
-        let (aip, _) = Aip::parse("t.aip", "int min_resource_force = 0;\nint min_attack_force = -3;\n");
+        let (aip, _) = Aip::parse("t.aip", "int min_resource_force = 0;\nint min_attack_force = -3;\nint patrol_one_in_n = 0;\n");
         let p = Params::from_aip(&aip);
-        assert_eq!((p.miners, p.min_attack), (DEFAULT_MINERS, DEFAULT_MIN_ATTACK));
+        assert_eq!((p.miners, p.min_attack, p.scout_one_in), (DEFAULT_MINERS, DEFAULT_MIN_ATTACK, DEFAULT_SCOUT_ONE_IN));
+        let (aip, _) = Aip::parse("t.aip", "int patrol_one_in_n = 7;\n");
+        assert_eq!(Params::from_aip(&aip).scout_one_in, 7);
     }
 
     #[test]

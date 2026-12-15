@@ -7,5 +7,5 @@ purpose = "AI uses it as a scout that explores the map"
 
 [support]
 status = "partial"
-note = "Only an AI-controlled idle craft acts on it. STA64 applies it for the Armada I scout order and AI; the Armada II family AI scouting is not modelled. Executable (static)."
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+note = "Only a computer-controlled craft acts on it. Armada I: the AIP's exploration goals send scouts (the engine also sends every idle computer scout scouting, not modelled). Armada II family, outside missions: each such craft draws once, one in the AIP's patrol_one_in_n (two without a plan); a winner gets the scout order and leaves the planner. Executable and hooks (static)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
