@@ -1746,8 +1746,9 @@ fn regular_weapon_delay_holds_the_other_weapons_after_a_special_fires() {
         (Profile::Sta2Classic, true, true),
         (Profile::Fo4, true, true),
         (Profile::Sta2Classic, false, false),
-        // Armada I's call is not settled: no hold.
-        (Profile::Sta1Classic, true, false),
+        // Armada I holds them too (measured on the original, bench batch 5).
+        (Profile::Sta1Classic, true, true),
+        (Profile::Sta1Classic, false, false),
     ] {
         let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
         gun.range = fixed(200);

@@ -119,7 +119,9 @@ fn destroy_system_switches_the_system_off_in_the_sim() {
         let before = s.sim.subsystem_state(id, sub).unwrap();
         assert!(before.0, "{name}: on before");
         s.sim.step(&commands);
-        assert_eq!(s.sim.subsystem_state(id, sub), Some((false, Fixed::from_int(HP))), "{name}");
+        // Off, with all its points gone but the first tick of Armada I's passive repair.
+        let (on, damage) = s.sim.subsystem_state(id, sub).unwrap();
+        assert!(!on && damage > Fixed::from_int(HP - 1) && damage <= Fixed::from_int(HP), "{name}: {damage:?}");
         // The other systems stay as they were.
         for other in [Subsystem::Engines, Subsystem::LifeSupport, Subsystem::Weapons, Subsystem::Shields, Subsystem::Sensors] {
             if other != sub {

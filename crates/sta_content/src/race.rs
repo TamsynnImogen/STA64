@@ -153,11 +153,14 @@ pub struct Loadout {
 }
 
 /// The crew keys of a race ODF: crew added to the team per second per
-/// starbase, and the modifier near a planet (read; the sim does not apply it).
+/// starbase, and `planetCrewAccumulationModifier`, the multiplier for a starbase
+/// built while a planet exists. Only Armada I applies the modifier (measured on
+/// the original); the Armada II family stores it and never reads it (read from the
+/// executables, static), so it is `None` there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RaceCrew {
     pub accumulation_rate: Fixed,
-    pub planet_modifier: Fixed,
+    pub planet_modifier: Option<Fixed>,
 }
 
 /// The boarding and transport keys of a race ODF (SIM-46 P0). Typed only: no
@@ -573,7 +576,8 @@ impl Races {
                             name.clone(),
                             RaceCrew {
                                 accumulation_rate: Fixed::from_f64(f64::from(num("crewaccumulationrate", if a1 || missing { 3.0 } else { 0.0 })).min(1.0e6)),
-                                planet_modifier: Fixed::from_f64(f64::from(num("planetcrewaccumulationmodifier", 1.0)).min(1.0e3)),
+                                // INTERIM: an absent key reads as 1 (the engine default was not read).
+                                planet_modifier: a1.then(|| Fixed::from_f64(f64::from(num("planetcrewaccumulationmodifier", 1.0)).min(1.0e3))),
                             },
                         ));
                     }

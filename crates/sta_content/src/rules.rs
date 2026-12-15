@@ -193,6 +193,9 @@ pub struct Rules {
     race_repair_stems: Vec<(String, String)>,
     /// `miningRateModifier` by lower-case race key (CON-51), only races that author one.
     race_mining: Vec<(String, Fixed)>,
+    /// Armada I's `planetCrewAccumulationModifier` by race key (sorted, lower case as
+    /// loaded); empty in every other profile, which never reads it.
+    planet_crew_modifiers: Vec<(String, Fixed)>,
     /// Authored race boarding keys by lower-case race key (SIM-46 P0), only
     /// the races that set any. The three the sim reads are digested (SIM-69).
     race_boarding: Vec<(String, RaceBoarding)>,
@@ -1650,6 +1653,20 @@ impl Rules {
         self.race_mining.iter().find(|(k, _)| k.eq_ignore_ascii_case(race)).map(|(_, v)| *v)
     }
 
+    /// Armada I: the race's `planetCrewAccumulationModifier`, the multiplier on the
+    /// crew rate of a starbase built while a planet exists (measured on the original).
+    /// `None` for a race without crew keys and in every other profile.
+    pub fn planet_crew_modifier(&self, race: &str) -> Option<Fixed> {
+        let race = race.trim();
+        self.planet_crew_modifiers.iter().find(|(k, _)| k.eq_ignore_ascii_case(race)).map(|(_, v)| *v)
+    }
+
+    /// Set the Armada I planet crew modifiers (tests and content built in code).
+    pub fn with_planet_crew_modifiers(mut self, rows: Vec<(String, Fixed)>) -> Self {
+        self.planet_crew_modifiers = rows;
+        self
+    }
+
     /// Set the race mining modifiers (tests and content built in code).
     pub fn with_race_mining(mut self, rows: Vec<(String, Fixed)>) -> Self {
         self.race_mining = rows;
@@ -1845,6 +1862,10 @@ impl Rules {
         rules.seat_races = races.seat_rules().map(|(k, r)| (k.to_owned(), r)).collect();
         rules.trade_denied = races.trade_denied_races().map(str::to_owned).collect();
         rules.race_mining = races.mining_rate_modifiers().map(|(k, v)| (k.to_owned(), v)).collect();
+        let mut planet: Vec<(String, Fixed)> = races.crew_rates().filter_map(|(k, c)| Some((k.to_owned(), c.planet_modifier?))).collect();
+        planet.sort_by(|a, b| a.0.cmp(&b.0));
+        planet.dedup_by(|a, b| a.0 == b.0);
+        rules.planet_crew_modifiers = planet;
         rules = rules.with_race_repairs(races.repair_rules().map(|(stem, repair)| (stem.to_owned(), repair)).collect());
         rules.race_repair_stems = races.repair_stems().map(|(n, s)| (n.to_owned(), s.to_owned())).collect();
         rules.race_boarding = races.boarding_rules().map(|(k, b)| (k.to_owned(), b.clone())).collect();
@@ -2090,6 +2111,11 @@ impl Rules {
             if !b.affected_by_psionic_insanity {
                 out.push(DigestEntry::new(crate::digest::key("race-insanity:", race), "affected=0"));
             }
+        }
+        // Only Armada I fills these, so the other profiles keep their hash.
+        if !self.planet_crew_modifiers.is_empty() {
+            let rows = self.planet_crew_modifiers.iter().map(|(k, v)| format!("{}:{}", quoted(k), crate::digest::fixed_text(*v))).collect::<Vec<_>>();
+            out.push(DigestEntry::new("crew:planet-modifier", format!("[{}]", rows.join(","))));
         }
         // CON-51: only when a race authors one, so content without the key keeps its hash.
         if !self.race_mining.is_empty() {

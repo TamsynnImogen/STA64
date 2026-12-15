@@ -583,7 +583,9 @@ fn armada_one_scripted_hits_bypass_health_and_use_critical_and_system_rules() {
 
     let health = sim.view().unit(id).unwrap().hull;
     sim.step(&[hit(3, Some(Subsystem::Weapons))]);
-    assert_eq!(sim.subsystem_state(id, Subsystem::Weapons), Some((false, fx(70.0))));
+    // Off, its points gone but the first tick of the passive repair.
+    let (on, damage) = sim.subsystem_state(id, Subsystem::Weapons).unwrap();
+    assert!(!on && damage > fx(69.9) && damage <= fx(70.0), "{damage:?}");
     assert_eq!(crew(&sim, id), 224.0);
     assert_eq!(sim.view().unit(id).unwrap().hull, health);
     sim.step(&[hit(4, Some(Subsystem::Sensors))]);

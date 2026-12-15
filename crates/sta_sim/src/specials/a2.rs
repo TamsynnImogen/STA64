@@ -1204,12 +1204,9 @@ impl Sim {
 
     /// `regularWeaponDelay`: when a special fires, the reload of every weapon of the craft that is not
     /// itself `special` grows by the special's value, whether a player or the computer fired it (Armada
-    /// II family, read from the executable, static). Armada I's call is not settled and stays off.
+    /// II family, read from the executable, static; Armada I the same, measured on the original).
     /// Point defence keeps its own cycle here.
     fn hold_regular_weapons(&mut self, db: &ContentDb, caster: &Entity, def: &UnitDef, w: &WeaponDef) {
-        if db.profile() == sta_content::Profile::Sta1Classic {
-            return;
-        }
         let hold = w.base.regular_weapon_delay.map_or(0, crate::combat::boarding::ticks);
         if hold == 0 {
             return;
