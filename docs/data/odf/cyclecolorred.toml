@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Red intensity of the colour cycling on units hit by the waves"
 
 [support]
-status = "no"
-note = "Armada II family, weapon enhancer only: the red of the wave light on allied craft it boosts; default 1 (read from the executables, static). The light is created once per session from the first boosted craft drawn, so the first colour seen stays (bug-compatible). Not drawn yet."
+status = "yes"
+note = "Armada II family, weapon enhancer only: the red of the travelling wave light on the allied craft it reaches (engine default when absent). The engine makes that light once per run of the game from the first enhanced craft it draws, so every later enhancer shows the first colour; STA64 does the same (bug-compatible). Roots replaces it with its combined light when a sensor scrambler reaches the craft too (ART_CFG.h USE_ROACOMBI_LIGHT). Stock look only (render/stock/wave_lights.rs)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

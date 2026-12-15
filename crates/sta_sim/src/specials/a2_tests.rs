@@ -1295,6 +1295,40 @@ fn a_weapon_aura_multiplies_only_its_ordnance_classes() {
     assert_eq!(hull_lost("pulse", true), plain, "another class keeps its damage");
 }
 
+/// The view names the craft an enhancer or scrambler aura reaches (allies in range, not enemies), for the renderer's
+/// wave lights.
+#[test]
+fn the_view_names_the_craft_each_aura_reaches() {
+    use crate::view::{AuraKind, AuraRow};
+    use sta_content::stock_special::{Aura, StockSpecial};
+    let aura = |name: &str, effect| {
+        let mut w = special(name, A2Effect::Stock(StockSpecial::Aura { effect, interval: 1 }), A2Target::Immediate, false);
+        w.energy_cost = Fixed::ZERO;
+        w.range = fixed(300);
+        w
+    };
+    let boost = aura("boost", Aura::Weapons { damage: fixed(2), range: Fixed::ONE });
+    let jam = aura("jam", Aura::Sensors { fraction: Fixed::ONE });
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("booster", &["boost", "jam"])).unit(ship("plain", &[]))
+        .weapon(boost).weapon(jam).build().unwrap();
+    let (kb, kj) = (db.key("boost").unwrap(), db.key("jam").unwrap());
+    let mut sim = setup(db);
+    let booster = spawn(&mut sim, "booster", 0, 0);
+    let friend = spawn(&mut sim, "plain", 0, 100);
+    let far = spawn(&mut sim, "plain", 0, 900);
+    let enemy = spawn(&mut sim, "plain", 1, 50);
+    assert!(sim.view().aura_rows.is_empty(), "no aura cast: no rows");
+    sim.step(&[cast(0, booster, 0, Target::None)]);
+    sim.step(&[cast(0, booster, 1, Target::None)]);
+    let rows = sim.view().aura_rows.clone();
+    let has = |u, kind, weapon| rows.contains(&AuraRow { unit: u, kind, weapon });
+    assert!(has(booster, AuraKind::Weapons, kb) && has(booster, AuraKind::Sensors, kj), "{rows:?}");
+    assert!(has(friend, AuraKind::Weapons, kb) && has(friend, AuraKind::Sensors, kj), "{rows:?}");
+    assert!(rows.iter().all(|r| r.unit != far && r.unit != enemy), "out of reach or not allied: {rows:?}");
+    assert!(rows.windows(2).all(|w| (w[0].unit, w[0].kind) < (w[1].unit, w[1].kind)), "sorted, one row per craft and kind");
+}
+
 fn insanity_owner(profile: Profile, rows: Vec<(String, sta_content::RaceBoarding)>, target_crew: Fixed) -> PlayerId {
     use sta_content::stock_special::StockSpecial;
     let mad = special("insanity_fixture", A2Effect::Stock(StockSpecial::Insanity), A2Target::Entity, false);

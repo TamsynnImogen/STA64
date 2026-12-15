@@ -11,6 +11,10 @@
 //! Parts are looked at every frame while their unit is faded, so a part that takes the hull look
 //! later (a model loaded after the fade was set, a unit first seen already cloaked, a capture that
 //! rebinds the part's material) is faded too.
+//!
+//! The same slot carries the unit's wave lights ([`UnitWaves`], `render/stock/wave_lights.rs`): a unit with a wave
+//! light and no fade holds a slot too, its copies drawn opaque (`uv.w` negative names an opaque slot). Each slot is
+//! [`SLOT_VEC4S`] lanes of four floats: the opacity, the wave count and the wave clock, then two lanes per wave.
 
 use std::collections::HashMap;
 
@@ -21,23 +25,48 @@ use bevy::render::storage::ShaderBuffer;
 
 use super::{HullMaterial, HullParams, HullSource, HullView};
 use crate::render::fx::specials::UnitFade;
+use crate::render::stock::wave_lights::{UnitWaves, MAX_WAVES};
 
 /// Units that can be faded on hull-lit parts at once; a unit beyond them stays opaque (and is logged).
 pub const FADE_SLOTS: usize = 1024;
 
-/// The slot `params` names in the fade buffer, if it is a faded unit's copy.
+/// Lanes of four floats per slot: `[opacity, wave count, wave clock, 0]`, then per wave its colour and angular speed,
+/// then its direction scaled by the wave number (`hulls.wesl`, `unit_waves`).
+pub const SLOT_VEC4S: usize = 1 + 2 * MAX_WAVES;
+
+/// The slot `params` names in the fade buffer, if it is a faded or wave-lit unit's copy.
+#[cfg(test)]
 pub(crate) fn slot_of(params: &HullParams) -> Option<u32> {
-    (params.uv.w > 0.5).then(|| params.uv.w as u32 - 1)
+    (params.uv.w.abs() > 0.5).then(|| params.uv.w.abs() as u32 - 1)
 }
 
-/// What `uv.w` holds for `slot`.
-fn mark(slot: u32) -> f32 {
-    (slot + 1) as f32
+/// Whether `params` is a faded unit's copy, drawn blended (a positive slot mark).
+pub(crate) fn blended(params: &HullParams) -> bool {
+    params.uv.w > 0.5
+}
+
+/// What `uv.w` holds for `slot`: positive for a faded (blended) copy, negative for an opaque one.
+fn mark(slot: u32, blend: bool) -> f32 {
+    let m = (slot + 1) as f32;
+    if blend { m } else { -m }
+}
+
+/// One slot's lanes: the opacity and the waves at clock `t` (seconds).
+fn slot_lanes(alpha: f32, waves: &[crate::render::stock::wave_lights::WaveLight], t: f32) -> [[f32; 4]; SLOT_VEC4S] {
+    let mut out = [[0.0; 4]; SLOT_VEC4S];
+    let n = waves.len().min(MAX_WAVES);
+    out[0] = [alpha, n as f32, t, 0.0];
+    for (i, w) in waves.iter().take(MAX_WAVES).enumerate() {
+        let (a, b) = w.lanes();
+        out[1 + 2 * i] = a;
+        out[2 + 2 * i] = b;
+    }
+    out
 }
 
 /// The shared fade buffer, every slot at full opacity.
 pub(crate) fn new_buffer(buffers: &mut Assets<ShaderBuffer>) -> Handle<ShaderBuffer> {
-    let mut buffer = ShaderBuffer::new(vec![1.0f32; FADE_SLOTS], RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD);
+    let mut buffer = ShaderBuffer::new(vec![slot_lanes(1.0, &[], 0.0); FADE_SLOTS], RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD);
     buffer.label = "hull fades".into();
     buffer.buffer_usage = BufferUsages::STORAGE | BufferUsages::COPY_DST;
     buffers.add(buffer)
@@ -50,14 +79,14 @@ pub(crate) struct HullFades {
     free: Vec<u32>,
     next: u32,
     /// The buffer's values as last written.
-    values: Vec<f32>,
+    values: Vec<[[f32; 4]; SLOT_VEC4S]>,
     /// A faded unit's copy of each shared hull material its parts draw.
     copies: HashMap<(Entity, AssetId<HullMaterial>), Handle<HullMaterial>>,
 }
 
 impl Default for HullFades {
     fn default() -> Self {
-        HullFades { slots: HashMap::new(), free: Vec::new(), next: 0, values: vec![1.0; FADE_SLOTS], copies: HashMap::new() }
+        HullFades { slots: HashMap::new(), free: Vec::new(), next: 0, values: vec![slot_lanes(1.0, &[], 0.0); FADE_SLOTS], copies: HashMap::new() }
     }
 }
 
@@ -83,7 +112,7 @@ impl HullFades {
         self.copies.retain(|(u, _), _| *u != unit);
         match self.slots.remove(&unit) {
             Some(s) => {
-                self.values[s as usize] = 1.0;
+                self.values[s as usize] = slot_lanes(1.0, &[], 0.0);
                 self.free.push(s);
                 true
             }
@@ -128,8 +157,14 @@ fn restore(cmds: &mut Commands, part: Entity, source: &mut HullSource, shown: Op
 
 type Part = (&'static mut HullSource, Option<&'static mut MeshMaterial3d<HullMaterial>>, Option<&'static FadedHull>);
 
-/// Write each unit's [`UnitFade`] into its hull-lit parts: its own blended copies of their materials
-/// and its slot in the shared fade buffer while below 1, the shared materials again at 1.
+/// A unit whose hull carries a fade or a wave light.
+type Root = (Entity, Option<Ref<'static, UnitFade>>, Option<Ref<'static, UnitWaves>>);
+/// Units with either.
+type RootFilter = Or<(With<UnitFade>, With<UnitWaves>)>;
+
+/// Write each unit's [`UnitFade`] and [`UnitWaves`] into its hull-lit parts: its own copies of their materials (blended
+/// while the fade is below 1) and its slot in the shared fade buffer, the shared materials again at full opacity with
+/// no wave light.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply(
     mut cmds: Commands,
@@ -137,7 +172,8 @@ pub(crate) fn apply(
     fades: Option<ResMut<HullFades>>,
     materials: Option<ResMut<Assets<HullMaterial>>>,
     buffers: Option<ResMut<Assets<ShaderBuffer>>>,
-    roots: Query<(Entity, Ref<UnitFade>)>,
+    clock: Option<Res<crate::clock::AnimClock>>,
+    roots: Query<Root, RootFilter>,
     children: Query<&Children>,
     parents: Query<&ChildOf>,
     faded_parts: Query<(Entity, &FadedHull)>,
@@ -171,10 +207,13 @@ pub(crate) fn apply(
     for u in gone {
         dirty |= fades.release(u);
     }
-    for (root, fade) in &roots {
-        let a = fade.alpha();
-        if a >= 1.0 {
-            if !fades.slots.contains_key(&root) && !fade.is_changed() {
+    let now = clock.as_deref().map_or(0.0, crate::clock::AnimClock::now) as f32;
+    for (root, fade, waves) in &roots {
+        let a = fade.as_ref().map_or(1.0, |f| f.alpha());
+        let lit: &[_] = waves.as_ref().map_or(&[], |w| w.0.as_slice());
+        let changed = fade.as_ref().is_some_and(|f| f.is_changed()) || waves.as_ref().is_some_and(|w| w.is_changed());
+        if a >= 1.0 && lit.is_empty() {
+            if !fades.slots.contains_key(&root) && !changed {
                 continue;
             }
             for d in children.iter_descendants(root) {
@@ -188,8 +227,11 @@ pub(crate) fn apply(
             warn_once!("more than {FADE_SLOTS} units faded at once: the rest draw their hulls opaque");
             continue;
         };
-        if fades.values[slot as usize] != a {
-            fades.values[slot as usize] = a;
+        let blend = a < 1.0;
+        // The wave clock runs only while there is a wave: a fade alone rewrites nothing while it holds.
+        let lanes = slot_lanes(a, lit, if lit.is_empty() { 0.0 } else { now });
+        if fades.values[slot as usize] != lanes {
+            fades.values[slot as usize] = lanes;
             dirty = true;
         }
         for d in children.iter_descendants(root) {
@@ -199,11 +241,12 @@ pub(crate) fn apply(
                 && shown.0 == faded.copy
                 && source.hull == faded.copy
             {
-                // A profile switch rebuilds the material from its source: name the slot again.
-                if materials.get(&faded.copy).is_some_and(|m| m.params.uv.w != mark(slot))
+                // A profile switch rebuilds the material from its source, and a fade that starts or ends on a wave-lit
+                // unit changes how the copy is drawn: name the slot again.
+                if materials.get(&faded.copy).is_some_and(|m| m.params.uv.w != mark(slot, blend))
                     && let Some(mut m) = materials.get_mut(&faded.copy)
                 {
-                    m.params.uv.w = mark(slot);
+                    m.params.uv.w = mark(slot, blend);
                 }
                 continue;
             }
@@ -214,7 +257,7 @@ pub(crate) fn apply(
                 Some(c) if materials.contains(c) => c.clone(),
                 _ => {
                     let Some(mut m) = materials.get(&shared).cloned() else { continue };
-                    m.params.uv.w = mark(slot);
+                    m.params.uv.w = mark(slot, blend);
                     let c = materials.add(m);
                     fades.copies.insert(key, c.clone());
                     c
@@ -228,7 +271,7 @@ pub(crate) fn apply(
     if dirty
         && let Some(buffers) = buffers.as_deref_mut()
         && let Some(mut buffer) = buffers.get_mut(&view.fade_buffer)
-        && let Some(data) = buffer.cast_slice_mut::<f32>()
+        && let Some(data) = buffer.cast_slice_mut::<[[f32; 4]; SLOT_VEC4S]>()
     {
         data.copy_from_slice(&fades.values);
     }
@@ -280,7 +323,7 @@ mod tests {
         let view = app.world().resource::<HullView>();
         let buffer = app.world().resource::<Assets<ShaderBuffer>>().get(&view.fade_buffer).expect("the fade buffer is made");
         assert_eq!(m.fades, view.fade_buffer, "the material binds the shared buffer");
-        buffer.cast_slice::<f32>().unwrap()[slot as usize]
+        buffer.cast_slice::<[[f32; 4]; SLOT_VEC4S]>().unwrap()[slot as usize][0][0]
     }
 
     fn set(app: &mut App, unit: Entity, fade: UnitFade) {
@@ -466,5 +509,46 @@ mod tests {
         app.update();
         assert!(!app.world().resource::<HullFades>().has_slot(a));
         assert!(app.world().resource::<HullFades>().copies.is_empty());
+    }
+
+    /// The lanes of the slot a material names.
+    fn lanes(app: &App, m: &HullMaterial) -> [[f32; 4]; SLOT_VEC4S] {
+        let slot = slot_of(&m.params).expect("a slot");
+        let view = app.world().resource::<HullView>();
+        app.world().resource::<Assets<ShaderBuffer>>().get(&view.fade_buffer).unwrap().cast_slice::<[[f32; 4]; SLOT_VEC4S]>().unwrap()[slot as usize]
+    }
+
+    #[test]
+    fn a_wave_lit_unit_draws_opaque_copies_that_name_its_waves() {
+        use crate::render::stock::wave_lights::{WaveLight, ENHANCER, SCRAMBLER};
+        let mut app = app();
+        let mat = hull_std(&mut app);
+        let u = unit(&mut app, OPAQUE);
+        let p = part(&mut app, u, &mat);
+        app.update();
+        let shared = app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0.clone();
+        // Invented colours.
+        let waves = vec![WaveLight { colour: Vec3::new(0.2, 0.4, 0.6), shape: ENHANCER }, WaveLight { colour: Vec3::Y, shape: SCRAMBLER }];
+        app.world_mut().entity_mut(u).insert(UnitWaves(waves.clone()));
+        app.update();
+        let m = drawn(&app, p).unwrap();
+        assert_ne!(app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0, shared, "its own copy");
+        assert_eq!(m.alpha_mode(), AlphaMode::Opaque, "a wave light alone does not blend");
+        let l = lanes(&app, &m);
+        assert_eq!((l[0][0], l[0][1]), (1.0, 2.0), "full opacity, two waves");
+        assert_eq!((l[1], l[2]), waves[0].lanes());
+        assert_eq!((l[3], l[4]), waves[1].lanes());
+        // A cloak on top: the same copy, now blended.
+        set(&mut app, u, CLOAKED);
+        app.update();
+        let m = drawn(&app, p).unwrap();
+        assert_eq!(m.alpha_mode(), AlphaMode::Blend);
+        assert!((opacity(&app, &m) - 0.2).abs() < 1e-6);
+        // Decloaked, the light gone: the shared material again.
+        set(&mut app, u, OPAQUE);
+        app.world_mut().entity_mut(u).remove::<UnitWaves>();
+        app.update();
+        assert_eq!(app.world().get::<MeshMaterial3d<HullMaterial>>(p).unwrap().0, shared);
+        assert!(!app.world().resource::<HullFades>().has_slot(u));
     }
 }

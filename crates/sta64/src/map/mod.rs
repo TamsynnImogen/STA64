@@ -1562,6 +1562,9 @@ fn rebuild(
     // not (notably its model-less fallback). Keep it for the separate pick ghost.
     let mut planet_pick_radii = HashMap::<EntityId, f32>::new();
 
+    // Armada I's nebula light switch (`render/stock/nebula_light.rs`, `a1_sheds_light`): one read per map.
+    let a1_light_switch = (content.profile() == sta_content::Profile::Sta1Classic)
+        .then(|| sta_content::layered::cfg_h(&vfs.0, "RTS_CFG.h").and_then(|c| c.i64("ST3D_SHOW_LIGHT_SOURCE_INFO")));
     for o in &map.objects {
         let sim_key = content.key(&o.odf).filter(|&k| content.unit(k).is_some());
         let Some(def) = db.key(&o.odf).and_then(|k| db.unit(k)) else {
@@ -1627,7 +1630,10 @@ fn rebuild(
             nebula_start = Some(crate::render::stock::nebula_light::start_orientation(start_draws));
             let axis_draws = [axis_rng.next(), axis_rng.next(), axis_rng.next()];
             let stock_glow = crate::render::stock::nebula_light::NebulaGlow::from_keys(|k| odf.f32(k), k_draw, crate::ui::radar_layers::nebula_radius(odf))
-                .with_axes(axis_draws, content.profile() != sta_content::Profile::Fo4);
+                .with_axes(axis_draws, content.profile() != sta_content::Profile::Fo4)
+                .with_light(a1_light_switch.is_none_or(|show| {
+                    crate::render::stock::nebula_light::a1_sheds_light(show, odf.i64("one_in_n_chance_of_light_source"), rng.next())
+                }));
             let light = commands.spawn((
                 stock_glow,
                 Transform::from_xyz(o.transform[9], o.transform[10], -o.transform[11]),

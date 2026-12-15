@@ -1,0 +1,6 @@
+file = "ART_CFG.h"
+entry = "cfgTy2Lit_B"
+status = "yes"
+note = "Roots: one channel of the sensor scrambler's wave light on the craft it reaches; absent, the colour the other games fix. STA64 reads it in the Roots and Native profiles (render/stock/wave_lights.rs). The other games have no such name and use the fixed colour."
+ignored = ["A1", "A2", "FO3", "FO4"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

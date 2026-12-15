@@ -1,0 +1,6 @@
+file = "ART_CFG.h"
+entry = "cfgCombiLit_R"
+status = "yes"
+note = "Roots: one channel of the combined wave light a craft takes in place of the weapon enhancer's and the sensor scrambler's when both reach it and USE_ROACOMBI_LIGHT is on; absent, the engine's own value. STA64 reads it in the Roots and Native profiles (render/stock/wave_lights.rs)."
+ignored = ["A1", "A2", "FO3", "FO4"]
+verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
