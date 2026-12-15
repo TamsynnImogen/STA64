@@ -10,6 +10,7 @@ sources:
   - crates/sta64/src/render/fx/weapons.rs
   - crates/sta64/src/render/fx/mod.rs
   - crates/sta64/src/render/fx/repair_sparks.rs
+  - crates/sta64/src/render/fx/bees.rs
   - crates/sta64/src/render/fx/stock_weld_sparks.rs
   - crates/sta64/src/render/construction.rs
   - crates/sta64/src/render/fx/stock_shields_down.rs
@@ -122,6 +123,15 @@ its shield ellipsoid, `shieldPad` included, as for hull-hit sparks; under
 Armada I the model's own radius.
 Sparks share the limit of four live sprite particles per object with hull-hit
 sparks and weapon flares. They are presentation only.
+
+### Construction rig models
+
+On a construction rig, set `numberOfWorkerBees` for the count and
+`workerBeeName` for the model. An inherited model works too. If the name is
+absent, Armada I, Armada II and Fleet Operations look for the default model
+in your mounted content. Native requires an explicit model. Use
+`workerBeeName = "empty"` to hide the model while keeping the welding beam.
+An omitted count still draws no bees in STA64.
 
 ### Build sparks
 

@@ -10,7 +10,7 @@
 - [ ] `fieldRadius`: STA64's default for an absent key differs from the original's, which also differs per engine family (read from the executable, static).
 - [ ] `pathing_cost`: STA64's default for an absent key comes from its nebula rule, not from the original's per-engine defaults (read from the executable, static).
 - [ ] `numberOfWorkerBees`: absent, STA64 draws no bees; the original uses a built-in count (read from the executable, static).
-- [ ] `workerBeeName`: absent, STA64 uses no bee model; the original has a built-in name. Drone-type specials also read it and STA64 does not (read from the executable, static).
+- [ ] `workerBeeName`: legacy construction rigs now use the built-in model lookup when absent. Drone-type specials still need their own reader (static).
 - [ ] `timeUntilTakeoff`, `timeUntilClosure`: STA64's defaults for an absent key differ from the original's (read from the executable, static).
 - [ ] `weldingBeamSprite`, `weldingBeamWidth`: matching for rigs; drone-type specials read them in the original and STA64 does not (read from the executable, static).
 - [ ] `orbitTime`: absent, STA64 uses no orbit time; the original has a built-in one (read from the executable, static).
