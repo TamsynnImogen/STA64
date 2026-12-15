@@ -695,11 +695,14 @@ pub struct WeaponSounds {
     /// `attackSpeech` (Armada II family; default: not `beneficial`): a special-weapon order says the
     /// attack line when set, the acknowledge line when not.
     pub attack_speech: bool,
+    /// The ordnance's `shotInfo` (#2020): the events-table entry a hit triggers at the target, with no race
+    /// (every engine; read from the executables, static). `None` when absent or empty.
+    pub shot_info: Option<String>,
 }
 
 impl Default for WeaponSounds {
     fn default() -> Self {
-        Self { hit: None, off: None, event_fire: None, speak_on_attack: true, attack_speech: true }
+        Self { hit: None, off: None, event_fire: None, speak_on_attack: true, attack_speech: true, shot_info: None }
     }
 }
 
@@ -1837,6 +1840,11 @@ pub struct WeaponDef {
     /// it; some classes default it on or force it on (see `sta_content::weapon`). STA64's
     /// point defence is the special that reads it (`sta_sim::combat::pd`).
     pub toggle: bool,
+    /// `isToggledOn` (#2021): the weapon's toggle state starts on. Only the Fleet Operations hooks read it, in
+    /// their replacement-weapon and linked-weapon classes (read from the hooks, static); Armada I and stock
+    /// Armada II have no reader. STA64 has no linked-weapon class, and keeps no toggle state of its own for a
+    /// replacement weapon: the start state shows as its lit special button. Client only: not digested.
+    pub starts_toggled_on: bool,
     /// The ordnance's crew-loss keys (SIM-39); `None` when it has none of them.
     pub crew_loss: Option<OrdnanceCrewLoss>,
     /// `damageVariance` of the ordnance (SIM-39): each hit does `damageBase`
@@ -2443,6 +2451,7 @@ impl WeaponDef {
             preserve_status: false,
             activate_on_team_change: false,
             toggle: false,
+            starts_toggled_on: false,
             crew_loss: None,
             damage_variance: Fixed::ZERO,
             features: None,

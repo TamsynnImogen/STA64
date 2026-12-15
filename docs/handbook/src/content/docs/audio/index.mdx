@@ -39,6 +39,7 @@ giving a new name and pointing a key at it.
 | Use Ogg or MP3 instead of WAV | add a file with the same name and another extension |
 | Give a weapon another firing sound | set `fireSound` in the weapon ODF |
 | Give a special weapon an impact sound | set `hitSound` in its ordnance ODF |
+| Trigger an event when a shot hits | set `shotInfo` in its ordnance ODF to an event name |
 | Give a map object a looping sound | set `ambientSound` (and the two ambient factors) in its ODF |
 | Change what a unit says when selected or ordered | the unit's voice keys (`eventSelect`, `eventMove`, `eventAttack`, ...; see [Unit voices](#unit-voices)) |
 | Change a race's music | see [Music](music/) |
@@ -109,6 +110,12 @@ Everything is decoded to stereo at the file's own sample rate.
   shift, which STA64 does not play yet.
 - **Impact sounds.** A special weapon's ordnance `hitSound` plays at what it
   hits, in every game. An ordinary weapon's ordnance ignores the key.
+- **Impact events.** An ordnance's `shotInfo` names an event of the events
+  table that every hit of that ordnance triggers at the unit it hit, in every
+  game and for every ordnance class. An empty name, or one the table does not
+  have, triggers nothing. Like other unit events, it is heard when the unit hit
+  is yours, or when the event is `Global`. STA64 plays it in your race and
+  without a position for now.
 - **Ambient loops.** An object's `ambientSound` loops while the object exists.
   Every object that names the same file shares one loop. Its reach is the 3D
   sound ODF's maximum distance times the largest `ambientMaximumFactor` among

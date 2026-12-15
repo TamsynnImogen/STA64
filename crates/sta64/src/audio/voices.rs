@@ -32,6 +32,8 @@
 //!   voice call plays an event that is not `Global` only when the craft's team is the local
 //!   player's (read from the executable, static), and neither stock event is `Global`; a craft
 //!   the warning's hit destroyed still counts as the player's.
+//! - A [`SimEvent::Hit`] by a weapon whose ordnance names a `shotInfo` event triggers that event at the unit hit
+//!   (#2020): heard when the unit is the local player's, or the event is `Global`.
 //! - A [`SimEvent::Hit`] on one of the local player's units by another player plays
 //!   [`VoiceNames::base_under_attack`] for a facility and [`VoiceNames::fleet_engaged`]
 //!   for a ship (both stock advisor events), as often as their `TriggerInterval` allows.
@@ -514,6 +516,7 @@ fn run_voices(
     let mut nebula = Vec::new();
     let mut builds = Vec::new();
     let mut separated = Vec::new();
+    let mut shot_events = Vec::new();
     for SimMsg(ev) in sim.read() {
         match ev {
             SimEvent::BuildStarted { builder, what } => builds.push((*builder, Some(*what), BuildPhase::Begin)),
@@ -521,7 +524,12 @@ fn run_voices(
             SimEvent::Replaced { old, new, .. } => separated.push((*old, *new)),
             SimEvent::NebulaEntered { id } => nebula.push((*id, ENTERING_DANGEROUS_NEBULA)),
             SimEvent::NebulaWarning { id } => nebula.push((*id, NEBULA_DEATH_IMMINENT)),
-            SimEvent::Hit { target, by, .. } => hits.push((*target, *by)),
+            SimEvent::Hit { target, by, weapon, .. } => {
+                hits.push((*target, *by));
+                if let Some(name) = db.weapon(*weapon).and_then(|w| w.sounds.shot_info.clone()) {
+                    shot_events.push((*target, name));
+                }
+            }
             SimEvent::CloakStarted { id, on, .. } => cloaks.push((*id, *on)),
             _ => {}
         }
@@ -662,6 +670,17 @@ fn run_voices(
             out.write(PlaySound { name: event.to_owned(), at: None, bus: Bus::Voice });
         }
     }
+    // An ordnance's `shotInfo` entry, triggered at the unit it hit with no race argument (every engine; read from the
+    // executables, static). Like every event call on a unit, one that is not `Global` plays only when that unit's
+    // team is the local player's; a name the events table does not have is silent. INTERIM: it plays in the local
+    // player's race and without a position, as STA64's other event lines do; what it plays at the target in the
+    // original is a bench question (#1772).
+    for (target, name) in shot_events {
+        let heard = owned(target) || resolver.0.event(&name).is_some_and(|e| e.global);
+        if heard && known(&name) {
+            out.write(PlaySound { name, at: None, bus: Bus::Voice });
+        }
+    }
     for (target, by) in hits {
         let owner_of = |id: &EntityId| view.unit(*id).or_else(|| link.prev().unit(*id)).map(|u| u.owner);
         if owner_of(&target) != Some(me) || owner_of(&by).is_none_or(|o| o == me) {
@@ -697,7 +716,7 @@ mod tests {
         fn event(&self, name: &str) -> Option<EventInfo> {
             let id = name.bytes().fold(7usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
             let interval = if matches!(name, "BaseUnderAttack" | "EnemyEngaged") { 20.0 } else { 0.0 };
-            (!name.starts_with("Unknown")).then_some(EventInfo { id, voice: true, priority: 1, interval, global: false })
+            (!name.starts_with("Unknown")).then_some(EventInfo { id, voice: true, priority: 1, interval, global: name.starts_with("Global") })
         }
     }
 
@@ -762,6 +781,12 @@ mod tests {
         part.movement = cruiser.movement;
         let phaser = sta_content::WeaponDef::new("phaser", "beam", sta_content::WeaponKind::Beam);
         let mut builder = ContentDb::builder().profile(profile).weapon(sep).weapon(phaser).unit(galaxy).unit(part);
+        // Ordnance with a `shotInfo` event: an ordinary one, a `Global` one and one the events table does not have.
+        for (name, event) in [("shot_plain", "ShotSpark"), ("shot_global", "GlobalSpark"), ("shot_unknown", "UnknownSpark")] {
+            let mut shot = sta_content::WeaponDef::new(name, "photontorpedo", sta_content::WeaponKind::Projectile);
+            shot.sounds.shot_info = Some(event.into());
+            builder = builder.weapon(shot);
+        }
         for (name, class) in [("yard", "shipyard"), ("rig", "constructionrig"), ("lab", "research")] {
             builder = builder.unit(UnitDef::new(name, class));
         }
@@ -1376,6 +1401,26 @@ mod tests {
         }
         // Each alert once: the second waits for the first (priority 1), the repeat is inside its interval.
         assert_eq!(all, ["BaseUnderAttack", "EnemyEngaged"]);
+    }
+
+    /// #2020: a hit triggers its ordnance's `shotInfo` event at the unit hit, in every profile: heard for the local
+    /// player's unit, for another's only when the event is `Global`; an event the table does not have is silent.
+    #[test]
+    fn a_hit_triggers_the_ordnances_shot_info_event_at_the_target() {
+        for profile in ALL_PROFILES {
+            let db = db(profile);
+            let key = |name: &str| db.key(name).unwrap().0;
+            let hit = |at: u32, target: u32, by: u32, weapon: &str| {
+                format!("{{ at: {at}, event: {{ Hit: {{ target: {target}, by: {by}, weapon: {}, facing: 0, shield: 0, hull: 5, at: {{ x: 0, y: 0, z: 0 }} }} }} }}", key(weapon))
+            };
+            let events = [hit(20, 1, 2, "shot_plain"), hit(25, 9, 1, "shot_plain"), hit(30, 9, 1, "shot_global"), hit(35, 1, 2, "shot_unknown")].join(",");
+            let mut r = rig_as(&WORLD.replace("events: []", &format!("events: [{events}]")), profile);
+            let mut all = Vec::new();
+            for _ in 0..60 {
+                all.extend(r.frame());
+            }
+            assert_eq!(all, ["ShotSpark", "GlobalSpark"], "{profile:?}");
+        }
     }
 
     #[test]

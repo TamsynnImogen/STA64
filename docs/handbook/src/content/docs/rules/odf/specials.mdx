@@ -13,6 +13,8 @@ sources:
   - crates/sta_sim/src/specials/a2_federation.rs
   - crates/sta_sim/src/specials/a2_channel.rs
   - crates/sta_sim/src/specials/mod.rs
+  - crates/sta64/src/ui/hud/stock/mod.rs
+  - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/mine_array.rs
   - crates/sta_sim/src/mine_array.rs
 adr:
@@ -83,6 +85,18 @@ when its special energy runs out.
 classLabel = "ordnancedefenseweapon"
 special = 1
 toggle = 1
+```
+
+`isToggledOn` (absent: off) starts a Fleet Operations replacement weapon
+toggled on: its special button is lit from the start. Only the Fleet
+Operations games read it, in the replacement-weapon and linked-weapon classes;
+Armada I and stock Armada II ignore it. STA64 has no linked-weapon class yet,
+and whether a replacement weapon that starts on acts by itself is not settled.
+
+```ini title="myswap.odf (weapon)"
+classLabel = "replaceweapon"
+replacement0class0 = "myship_b"
+isToggledOn = 1
 ```
 
 Two class keys cap or gate related orders: the `combat` type bit (absent: off)

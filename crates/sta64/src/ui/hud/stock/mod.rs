@@ -583,9 +583,20 @@ fn button_colors(act: &Act, native: &NativeCommands) -> GuiButtonColors {
 }
 
 /// Whether a special's button is lit: any selected unit has it on (a switch such as a yard's repeat build, a
-/// toggled point defence, a channelled special).
+/// toggled point defence, a channelled special), or its weapon starts toggled on (`isToggledOn`, #2021).
 fn special_lit(feed: &HudFeed, slot: u8) -> bool {
-    feed.own_selection().into_iter().any(|id| sta_sim::specials::a1_special_active(&feed.view, id, slot) || feed.view.point_defence_on(id, slot))
+    feed.own_selection().into_iter().any(|id| {
+        sta_sim::specials::a1_special_active(&feed.view, id, slot) || feed.view.point_defence_on(id, slot) || starts_toggled_on(feed, id, slot)
+    })
+}
+
+/// The Fleet Operations hooks copy `isToggledOn` into the weapon's toggle state as they build it. STA64 keeps no
+/// toggle state for those weapons, so the start state stays (INTERIM: whether the original's state changes later,
+/// and whether such a weapon acts at once, is not traced; bench question on #1772).
+fn starts_toggled_on(feed: &HudFeed, id: sta_sim::EntityId, slot: u8) -> bool {
+    let Some(db) = feed.content.as_deref() else { return false };
+    feed.view.unit(id).and_then(|u| db.unit(u.def)).and_then(|d| sta_sim::specials::specials_indexed_in_view(db, d, &feed.view, id).nth(usize::from(slot)))
+        .is_some_and(|(_, _, w)| w.starts_toggled_on)
 }
 
 #[allow(clippy::too_many_arguments)]

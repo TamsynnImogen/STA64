@@ -14,7 +14,7 @@
 //! | `shot_speed` | ordnance `shotSpeed`, projectiles only |
 //! | `duration` | ordnance `lifespan` seconds, beams and mining beams (class `minebm`) only; `STA64_duration` seconds on the weapon ODF overrides it (point defence has no lifespan) |
 //! | `fire_sound`, `fx` | `fireSound`; ordnance `shotGeometry` (else `sprite`) |
-//! | `sounds` (client only) | ordnance `hitSound`; `offSound`; not Armada I: `eventFire`, `speakOnAttack` (default on, off for `selfdestruct`), `attackSpeech` (default not `beneficial`) |
+//! | `sounds` (client only) | ordnance `hitSound`, `shotInfo`; `offSound`; not Armada I: `eventFire`, `speakOnAttack` (default on, off for `selfdestruct`), `attackSpeech` (default not `beneficial`) |
 //! | specials | `effectTimer`, `energyDrainRate`, `specialEnergyCost`, `disableWeapons` (default on), `decloakOnHit` |
 //! | shot timing | `initialShotDelayModifier` (signed; absent stays `None`), `ignoreShotDelayEffects`; `ordnance_defence` is the weapon's own class `ordnancedefenseweapon` |
 //! | `resource` (class `resourceweapon`) | `addDilithium`, `addLatinum`, `addMetal`, `addBiomatter`, `addCrew` (signed), `oneTimeMode`, `alwaysActivePlayer`, `alwaysActiveAI` |
@@ -464,6 +464,12 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             ..Default::default()
         };
     }
+    // `isToggledOn`: the Fleet Operations hooks' replacement-weapon and linked-weapon classes copy it into the
+    // weapon's toggle state as they build it, so it starts toggled on; no Armada I or stock Armada II reader
+    // (read from the executable and the hooks, static). Native keeps it.
+    if (fo_hook || profile == crate::Profile::Native) && own == "replaceweapon" {
+        d.starts_toggled_on = r.flag("isToggledOn").unwrap_or(false);
+    }
     if fo_hook && own == "replaceweapon" {
         d.replacement_keeps_log = r.flag("replacementRegisterAsNew") == Some(false);
         d.replacement_log_creation = u8::from(odf.i64("replacementCreationType") == Some(1));
@@ -585,6 +591,9 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         let mut o = Reader { odf: ord, file: &file, warnings };
         // The ordnance's `hitSound` (every engine; the special ordnance classes play it).
         d.sounds.hit = o.text("hitSound");
+        // `shotInfo`: every engine reads it in the ordnance class and, on a hit on a live target, triggers that
+        // entry of the events table at the target with no race (read from the executables, static).
+        d.sounds.shot_info = o.text("shotInfo").map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
         let impact = |reader: &mut Reader, key| reader.text(key).map(|name| stem(&name))
             .filter(|name| !name.is_empty() && name != "null");
         if fo_hook {
@@ -1447,6 +1456,33 @@ mod tests {
         for profile in crate::Profile::ALL {
             let w = weapon_def_for_profile("w", &swap, None, profile, false, &mut Vec::new()).0;
             assert_eq!(w.replace.is_some(), profile.has_fo_hook() || profile == crate::Profile::Native, "{profile:?}");
+        }
+    }
+
+    /// #2021: `isToggledOn` starts a replacement weapon toggled on under the Fleet Operations hooks (and Native);
+    /// Armada I and stock Armada II have no reader, and no other class takes it.
+    #[test]
+    fn only_the_fleet_operations_replacement_weapon_starts_toggled_on() {
+        let read = |text: &str, profile| {
+            let odf = sta_odf::resolve("w", &mut |_| Some(text.to_owned())).unwrap();
+            weapon_def_for_profile("w", &odf, None, profile, false, &mut Vec::new()).0.starts_toggled_on
+        };
+        let swap = "classLabel = \"replaceweapon\"\nreplacement0class0 = \"other\"\nisToggledOn = 1\n";
+        for profile in crate::Profile::ALL {
+            let reads = profile.has_fo_hook() || profile == crate::Profile::Native;
+            assert_eq!(read(swap, profile), reads, "{profile:?}");
+            assert!(!read("classLabel = \"replaceweapon\"\nreplacement0class0 = \"other\"\n", profile), "absent: off, {profile:?}");
+            assert!(!read("classLabel = \"launcher\"\nisToggledOn = 1\n", profile), "another class, {profile:?}");
+        }
+    }
+
+    /// #2020: every engine reads the ordnance's `shotInfo`; an empty name is no event.
+    #[test]
+    fn every_engine_reads_the_ordnance_shot_info() {
+        let gun = "classLabel = \"launcher\"\nordName = \"o\"\n";
+        for profile in crate::Profile::ALL {
+            assert_eq!(sounds_in(profile, gun, "classLabel = \"photontorpedo\"\nshotInfo = \"InventedImpact\"\n").shot_info.as_deref(), Some("InventedImpact"), "{profile:?}");
+            assert_eq!(sounds_in(profile, gun, "classLabel = \"photontorpedo\"\nshotInfo = \"\"\n").shot_info, None, "{profile:?}");
         }
     }
 
