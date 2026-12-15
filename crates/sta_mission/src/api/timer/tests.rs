@@ -31,7 +31,7 @@ fn exact_ticks_lookup_and_one_shot() {
     assert_eq!(eval::<i64>(&rt, "return #hits"), 0);
     step(&mut rt, 2); // 0.05 * 30 = 1.5 -> two ticks
     step(&mut rt, 3);
-    assert!(eval::<bool>(&rt, "return #hits == 1 and hits[1][1] == 'alpha' and hits[1][2].argument == 'h' and hits[1][2].id == 'h' and t.state == 'Stopped'"));
+    assert!(eval::<bool>(&rt, "return #hits == 1 and hits[1][1] == 'alpha' and hits[1][2].argument == nil and hits[1][2].id == 'h' and t.state == 'Stopped'"));
 }
 
 #[test]
@@ -103,7 +103,7 @@ fn errors_are_isolated_and_invalid_calls_do_not_mutate() {
     );
     assert!(eval::<bool>(
         &rt,
-        "return not pcall(function() Timer('bad', 1) end) and #Timer.getAll() == 1"
+        "return not pcall(function() Timer('bad', -1) end) and #Timer.getAll() == 1"
     ));
     assert!(eval::<bool>(
         &rt,
@@ -254,20 +254,25 @@ fn hook_object_carries_argument_and_id_like_installed_mmm_scripts() {
 }
 
 #[test]
-fn hook_with_a_receiver_object_is_accepted_and_fires() {
-    // Roots scripts hand their state object as the second argument (MMM's receiver form).
+fn hook_with_a_receiver_object_gets_it_first() {
+    // MMM calls `fn(receiver, timer, hook)` when the receiver is truthy, else `fn(timer, hook)`.
     let mut rt = MissionRuntime::from_source(
         "T.lua",
         r#"
         state = { fired = 0 }
-        Timer('recv', 1/30, Timer.State.Started):hook('h', state, function(timer, hook)
-            state.fired = state.fired + 1; state.timer = timer.id; state.arg = hook.argument
-        end, 'x')
+        local t = Timer('recv', 1/30, Timer.State.Started)
+        FIRST = t:hook('h', state, function(self, timer, hook)
+            self.fired = self.fired + 1; self.timer = timer.id; self.arg = hook.argument; self.id = hook.id
+        end, nil)
+        AGAIN = t:hook('h', nil, function() state.replaced = true end, 'x')
+        t:hook('plain', false, function(timer, hook) state.plain = timer.id .. ':' .. hook.argument end, 'x')
     "#,
         1,
     );
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
     step(&mut rt, 0);
     step(&mut rt, 1);
-    assert!(eval::<bool>(&rt, "return state.fired == 1 and state.timer == 'recv' and state.arg == 'x'"));
+    assert!(eval::<bool>(&rt, "return FIRST == true and AGAIN == false and state.fired == 1 and state.timer == 'recv' and state.arg == nil and state.id == 'h'"));
+    assert!(eval::<bool>(&rt, "return state.replaced == nil and state.plain == 'recv:x'"));
+    assert!(eval::<bool>(&rt, "local t = Timer.find('recv'); return t:unhook('h') == true and t:unhook('h') == false"));
 }

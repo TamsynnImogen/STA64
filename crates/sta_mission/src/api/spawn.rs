@@ -9,7 +9,7 @@ use std::rc::Rc;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};
 use sta_sim::SimEvent;
 use sta_sim::world::{EntityKind, NEUTRAL};
-use sta_sim::command::{Command, CommandKind, Edit, Order, Target};
+use sta_sim::command::{Command, CommandKind, Edit, Order, Target, WormholeEdit};
 
 use super::Ctx;
 use super::entity_action::{AttrEdit, EntityAction, OrderIntent, TargetRef};
@@ -462,6 +462,20 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
                 }
             }
             queued
+        }
+        // As the A2 calls: only between live wormholes (`wormhole_obj`), anything else is ignored.
+        EntityAction::WormholeLink(other) => {
+            let gate = |c: &Ctx, id| c.alive(id).and_then(|u| c.def(u)).is_some_and(|d| d.class.0 == "wormhole_obj");
+            match other.id() {
+                Some(other) if gate(c, id) && gate(c, other) => {
+                    super::edit_feedback::queue(c, "Entity.link", Edit::Wormhole(WormholeEdit::Link(id, other))).is_ok()
+                }
+                _ => false,
+            }
+        }
+        EntityAction::WormholeExpireOnClose => {
+            let gate = c.alive(id).and_then(|u| c.def(u)).is_some_and(|d| d.class.0 == "wormhole_obj");
+            gate && super::edit_feedback::queue(c, "Entity.expireOnClose", Edit::Wormhole(WormholeEdit::ExpireOnClose(id))).is_ok()
         }
         EntityAction::Order(intent) => match intent {
             OrderIntent::Move { to, queue } => c.order(id, |units| Order::Move { units, to, queue, mode: None }),

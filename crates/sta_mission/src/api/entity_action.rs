@@ -42,6 +42,10 @@ pub(crate) enum EntityAction {
     PerceivedTeam(PlayerId),
     /// A numeric or text attribute edit (SIM-54/55/57), held for a pending spawn like the others.
     Attr(AttrEdit),
+    /// MMM `wormhole.link = other`: the two name each other when both are wormholes.
+    WormholeLink(EntityRef),
+    /// MMM `wormhole.expireOnClose = b`: the gate expires when it closes, whatever `b`.
+    WormholeExpireOnClose,
 }
 
 /// An attribute assignment of the Roots `Entity` binding (and the A2/A1 setters of the same
@@ -122,7 +126,7 @@ impl EntityAction {
     /// References needed in addition to the action's source entity.
     pub(crate) fn dependencies(&self) -> Vec<&EntityRef> {
         match self {
-            Self::Order(OrderIntent::Attack { target }) => vec![target],
+            Self::Order(OrderIntent::Attack { target }) | Self::WormholeLink(target) => vec![target],
             Self::Order(OrderIntent::Mine { node }) => vec![node],
             Self::Order(OrderIntent::Special {
                 target: TargetRef::Entity(target),
@@ -137,7 +141,8 @@ impl EntityAction {
             | Self::Hull(_)
             | Self::ForceOntoMap(_)
             | Self::PerceivedTeam(_)
-            | Self::Attr(_) => Vec::new(),
+            | Self::Attr(_)
+            | Self::WormholeExpireOnClose => Vec::new(),
         }
     }
 }

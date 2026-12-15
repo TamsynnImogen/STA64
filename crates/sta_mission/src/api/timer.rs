@@ -1,5 +1,6 @@
 //! Tick-based mission timers. The named constructor and hook shape come from
-//! the user-owned Recovery.lua conversion; other signatures are bridge choices.
+//! the user-owned Recovery.lua conversion; ids, receivers and hook results
+//! follow MMM's loader (`mmm_loader.dll`, static).
 //! A timer is one-shot by default. Seconds round half-up to at least one tick.
 
 use mlua::{
@@ -15,6 +16,8 @@ pub(crate) struct TimerHook {
     serial: u64,
     id: String,
     func: Function,
+    /// The receiver object, when the script gave a truthy one.
+    receiver: Option<Value>,
     value: Value,
     errors: u32,
     active: bool,
@@ -25,6 +28,8 @@ pub(crate) struct TimerState {
     interval: u64,
     repeats: bool,
     started: bool,
+    /// Taken off MMM's active list: stopped, or a one-shot that fired. `start` puts it back.
+    retired: bool,
     due: Option<u64>,
     version: u64,
     hooks: Vec<TimerHook>,
@@ -137,6 +142,7 @@ impl UserData for Timer {
             let state = timer_state_mut(&mut c.timers, t.0)?;
             let next = due(now, state.interval)?;
             state.started = true;
+            state.retired = false;
             state.due = Some(next);
             state.version = state.version.wrapping_add(1);
             Ok(())
@@ -148,6 +154,7 @@ impl UserData for Timer {
             let mut c = t.1.borrow_mut();
             let state = timer_state_mut(&mut c.timers, t.0)?;
             state.started = false;
+            state.retired = true;
             state.due = None;
             state.version = state.version.wrapping_add(1);
             Ok(())
@@ -157,25 +164,21 @@ impl UserData for Timer {
                 return Err(bad("hook expects (id, receiver, callback, value)"));
             }
             let id = name(&args[0], "hook id must be string")?;
-            // The second argument is the hook's receiver object, which MMM's timer hook keeps beside
-            // its argument (`mmm_loader.dll`, static: names only). Scripts pass nil or their own
-            // state object; what the original hands the callback from it is not established, so
-            // the call keeps the nil form's shape (timer, hook object) and the receiver is unused.
+            // MMM's timer calls each hook as `fn(receiver, timer, hook)` when the receiver is a
+            // truthy value, else `fn(timer, hook)`; `hook.argument` is the fourth argument as
+            // given, nil included. A hook id the timer already has: `hook` returns false and the
+            // first hook stays (`mmm_loader.dll`, static).
             let Value::Function(func) = &args[2] else {
                 return Err(bad("hook callback must be function"));
             };
-            let value = if matches!(args[3], Value::Nil) {
-                args[0].clone()
-            } else {
-                args[3].clone()
-            };
+            let receiver = (!matches!(args[1], Value::Nil | Value::Boolean(false))).then(|| args[1].clone());
             let mut c = t.1.borrow_mut();
             if timer_state(&c.timers, t.0)?
                 .hooks
                 .iter()
                 .any(|h| h.id == id)
             {
-                return Err(bad("duplicate hook id"));
+                return Ok(false);
             }
             let serial = c
                 .timers
@@ -188,11 +191,12 @@ impl UserData for Timer {
                 serial,
                 id,
                 func: func.clone(),
-                value,
+                receiver,
+                value: args[3].clone(),
                 errors: 0,
                 active: true,
             });
-            Ok(())
+            Ok(true)
         });
         methods.add_method("unhook", |_, t, args: MultiValue| {
             if args.len() > 1 {
@@ -204,20 +208,29 @@ impl UserData for Timer {
                 .transpose()?;
             let mut c = t.1.borrow_mut();
             let state = timer_state_mut(&mut c.timers, t.0)?;
+            let before = state.hooks.len();
             if let Some(id) = id {
                 state.hooks.retain(|h| h.id != id);
             } else {
                 state.hooks.clear();
             }
             state.version = state.version.wrapping_add(1);
-            Ok(())
+            // MMM's `unhook` answers whether it removed a hook.
+            Ok(state.hooks.len() != before)
         });
-        methods.add_meta_method(MetaMethod::Index, |lua, t, key: Value| {
+        // Unknown fields are stored on the handle (see `handle_fields`).
+        methods.add_meta_function(MetaMethod::Index, |lua, (handle, key): (mlua::AnyUserData, Value)| {
+            if let Some(value) = super::handle_fields::stored(&handle, &key)? {
+                return Ok(value);
+            }
             if let Value::String(s) = &key {
-                t.1.borrow_mut()
+                handle.borrow::<Timer>()?.1.borrow_mut()
                     .unsupported(&format!("Timer.{}", s.to_string_lossy()));
             }
             stub(lua)
+        });
+        methods.add_meta_function(MetaMethod::NewIndex, |lua, (handle, key, value): (mlua::AnyUserData, Value, Value)| {
+            super::handle_fields::store(lua, &handle, key, value)
         });
     }
 }
@@ -245,30 +258,16 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
         } else {
             None
         };
-        // An id whose timer has expired or been stopped is reusable: the slot becomes a new
-        // one-shot timer (no hooks, a new version so firings queued for the old one are dropped).
-        // An id that is still running keeps the error (bridge convention; the original's rule is
-        // not measured).
-        if let Some(index) = b.timers.timers.iter().position(|t| t.id == id) {
-            let old = &mut b.timers.timers[index];
-            if old.started {
-                return Err(bad("duplicate id"));
-            }
-            old.interval = ticks;
-            old.repeats = false;
-            old.started = started;
-            old.due = next;
-            old.version = old.version.wrapping_add(1);
-            old.hooks.clear();
-            drop(b);
-            return lua.create_userdata(Timer(index, c.clone()));
-        }
+        // Every `Timer(id, ...)` is a new, independent timer, whatever other timers carry the id
+        // (MMM appends it to its list with no lookup: `mmm_loader.dll`, static). An older
+        // handle keeps driving its own timer.
         let index = b.timers.timers.len();
         b.timers.timers.push(TimerState {
             id,
             interval: ticks,
             repeats: false,
             started,
+            retired: false,
             due: next,
             version: 0,
             hooks: Vec::new(),
@@ -285,7 +284,13 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
         "find",
         lua.create_function(move |lua, id: Value| {
             let id = name(&id, "find id must be string")?;
-            let found = c.borrow().timers.timers.iter().position(|t| t.id == id);
+            // The first timer with the id still on MMM's list; else the latest one with it (the
+            // original's list can keep stale entries, so a stopped timer may stay findable there).
+            let found = {
+                let b = c.borrow();
+                let timers = &b.timers.timers;
+                timers.iter().position(|t| t.id == id && !t.retired).or_else(|| timers.iter().rposition(|t| t.id == id))
+            };
             found
                 .map(|i| lua.create_userdata(Timer(i, c.clone())))
                 .transpose()
@@ -315,6 +320,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
             }
             for t in &mut c.borrow_mut().timers.timers {
                 t.started = false;
+                t.retired = true;
                 t.due = None;
                 t.version = t.version.wrapping_add(1);
             }
@@ -355,6 +361,7 @@ pub(crate) fn fire_timers(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
                 }
             } else {
                 timer.started = false;
+                timer.retired = true;
                 timer.due = None;
             }
             for (hook, h) in timer.hooks.iter().enumerate().filter(|(_, h)| h.active) {
@@ -364,13 +371,14 @@ pub(crate) fn fire_timers(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
                     h.serial,
                     timer.version,
                     h.func.clone(),
+                    h.receiver.clone(),
                     h.value.clone(),
                     h.id.clone(),
                 ));
             }
         }
     }
-    for (index, hook, serial, version, func, value, hook_id) in firings {
+    for (index, hook, serial, version, func, receiver, value, hook_id) in firings {
         let valid = {
             let c = ctx.borrow();
             c.timers.timers.get(index).is_some_and(|t| {
@@ -386,7 +394,11 @@ pub(crate) fn fire_timers(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
         crate::sandbox::refill(lua);
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let handle = lua.create_userdata(Timer(index, ctx.clone()))?;
-            func.call::<MultiValue>((handle, super::hook_object(lua, &hook_id, value)?))
+            let hook = super::hook_object(lua, &hook_id, value)?;
+            match receiver {
+                Some(receiver) => func.call::<MultiValue>((receiver, handle, hook)),
+                None => func.call::<MultiValue>((handle, hook)),
+            }
         }));
         let err = match result {
             Ok(Ok(_)) => continue,
