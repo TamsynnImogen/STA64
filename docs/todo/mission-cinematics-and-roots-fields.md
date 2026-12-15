@@ -1,0 +1,9 @@
+# Mission cineractives follow the Roots Lua loader (#2028 B3)
+
+## Follow-ups
+
+- [ ] Roots content whose `RTS_CFG.h` lacks `CINE_SOUND_DAMPENING` gets no cineractive sound damping; the Roots engine has a compiled default for the absent key, which STA64 does not apply yet (#2028).
+- [ ] A redundant `Cineractive.active = false` sends no `MuteSounds(1)`: whether the Roots engine's end resets the volume when no cineractive runs is not established (#2028).
+- [ ] A `Cineractive.active = true` from inside `cineractiveFinish` keeps the new cineractive running; the original loader clears its flag after the finish, under the new one. No stock use is known (#2028).
+- [ ] The entity forms of `lookAt` / `lookFrom` accept every entity; the loader ignores entities that are not game objects. Which STA64 entities those are is not mapped (#2028).
+- [ ] `update` still gets the game time as a second argument; the loader passes none. Harmless for scripts that ignore it (#2028).

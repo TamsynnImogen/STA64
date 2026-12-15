@@ -125,7 +125,7 @@ fn pending_source_and_target_emit_real_ids_after_receipt_before_callback() {
 }
 
 #[test]
-fn pending_extra_entity_arguments_and_later_look_at_preserve_order() {
+fn pending_targets_and_later_look_at_preserve_order() {
     let (mut sim, db) = scene();
     let mut rt = runtime(
         &sim,
@@ -133,13 +133,14 @@ fn pending_extra_entity_arguments_and_later_look_at_preserve_order() {
         r#"
         a = Entity.add('fx_cruiser', 0, Vector(100,0,0))
         b = Entity.add('fx_cruiser', 0, Vector(200,0,0))
-        Cineractive:lookFrom(a, b)
-        Cineractive:lookAt(b, a)
+        Cineractive.active = true
+        Cineractive:lookAt(b)
+        Cineractive:lookAt(a)
         Cineractive:lookAt(Vector(5,6,7))
     "#,
     );
     let requests = rt.take_commands();
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 3);
     assert!(cameras(&requests).is_empty());
     let out = sim.step(&requests);
     let ids: Vec<_> = out
@@ -157,12 +158,12 @@ fn pending_extra_entity_arguments_and_later_look_at_preserve_order() {
         cameras(&emitted),
         [
             Presentation::Call {
-                name: "Cineractive.lookFrom".into(),
-                args: vec![Arg::Entity(ids[0]), Arg::Entity(ids[1])]
+                name: "Cineractive.lookAt".into(),
+                args: vec![Arg::Entity(ids[1])]
             },
             Presentation::Call {
                 name: "Cineractive.lookAt".into(),
-                args: vec![Arg::Entity(ids[1]), Arg::Entity(ids[0])]
+                args: vec![Arg::Entity(ids[0])]
             },
             Presentation::Call {
                 name: "Cineractive.lookAt".into(),
@@ -240,7 +241,7 @@ fn canceled_pending_source_is_not_reused_by_a_later_target() {
     let mut rt = runtime(
         &sim,
         db,
-        "h=Entity.add('fx_cruiser',0,Vector(0,0,0)); Cineractive:lookFrom(h); Cineractive.active=false; Cineractive:lookAt(Vector(5,0,0))",
+        "h=Entity.add('fx_cruiser',0,Vector(0,0,0)); Cineractive.active=true; Cineractive:lookFrom(h); Cineractive.active=false; Cineractive.active=true; Cineractive:lookAt(Vector(5,0,0))",
     );
     let first = rt.take_commands();
     assert_eq!(
@@ -266,7 +267,7 @@ fn missing_receipt_rejected_spawn_and_same_tick_death_never_emit_fake_spots() {
     let mut rt = runtime(
         &sim,
         db,
-        "h=Entity.add('fx_cruiser',0,Vector(0,0,0)); Cineractive:lookFrom(h); Cineractive:lookAt(h)",
+        "h=Entity.add('fx_cruiser',0,Vector(0,0,0)); Cineractive.active=true; Cineractive:lookFrom(h); Cineractive:lookAt(h)",
     );
     let request = rt.take_commands();
     let out = sim.step(&request);
@@ -300,7 +301,7 @@ fn missing_receipt_rejected_spawn_and_same_tick_death_never_emit_fake_spots() {
     let mut rt = runtime(
         &sim,
         db,
-        "h=Entity.add('fx_cruiser',0,Vector(0,0,0)); Cineractive:lookFrom(h); Cineractive:lookAt(h)",
+        "h=Entity.add('fx_cruiser',0,Vector(0,0,0)); Cineractive.active=true; Cineractive:lookFrom(h); Cineractive:lookAt(h)",
     );
     let request = rt.take_commands();
     let rejected = no_content.step(&request);
@@ -314,7 +315,7 @@ fn missing_receipt_rejected_spawn_and_same_tick_death_never_emit_fake_spots() {
     let mut rt = runtime(
         &sim,
         db,
-        "h=Entity.add('fx_cruiser',0,Vector(0,0,0)); Cineractive:lookFrom(h); Cineractive:lookAt(h)",
+        "h=Entity.add('fx_cruiser',0,Vector(0,0,0)); Cineractive.active=true; Cineractive:lookFrom(h); Cineractive:lookAt(h)",
     );
     let mut request = rt.take_commands();
     // This empty-map fixture allocates ID 1; only this test predicts it.

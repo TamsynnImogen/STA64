@@ -1,0 +1,4 @@
+file = "RTS_CFG.h"
+entry = "CINE_SOUND_DAMPENING"
+status = "partial"
+note = "Roots profile only; the engine's default for an absent key is not applied."

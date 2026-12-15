@@ -15,6 +15,7 @@ sources:
   - crates/sta_mission/src/api/a2/dll_objects.rs
   - crates/sta_mission/src/api/a2/orders.rs
   - crates/sta_mission/src/api/a2/stock_bindings.rs
+  - crates/sta_mission/src/api/a2/camera.rs
   - crates/sta_mission/src/runtime.rs
   - crates/sta_mission/src/sandbox.rs
   - docs/MMM_API.md
@@ -69,7 +70,8 @@ end)
 | Fields without an effect yet | `entity.link`, `entity.expireOnClose`, `entity.deltaRoll`, `entity.deltaYaw`, `entity.deltaPitch`, `player.useWormholes`: accepted and counted as unsupported |
 | Text input | `TextInput:hook(id, receiver, callback, argument, pattern)` for mission seats |
 | Game | `Game.time`, `localSlot`, `localPlayer`, `seed`, `isHost`, `gameSpeed`, `allowSave`; `Mission.finish`; `print` |
-| Registration | `MMM.register(fn)` or `MMM.register(object)`, `State`, `include(name)`. An object may define `setup`, `update`, `cineractiveBegin` (called inside every `Cineractive.active = true`), `cineractiveUpdate` and `cineractiveFinish(forced)` |
+| Registration | `MMM.register(fn)` or `MMM.register(object)`, `State`, `include(name)`. An object may define `setup`, `update`, `cineractiveBegin` (called inside every `Cineractive.active = true`), `cineractiveUpdate` (called instead of `update` while a cineractive runs) and `cineractiveFinish(forced)` (called inside every `Cineractive.active = false`, a repeated one included, while `Cineractive.active` still reads as before; `forced` is true when the player skipped) |
+| Cineractives | `Cineractive.active`, `skippable`; `lookAt(entity \| Vector)`, `lookFrom(entity \| Vector)`, `lookFrom(Path(name), speed)`, `setCameraOffset(Vector)`, `fadeIn(seconds)`, `fadeOut(seconds)`. The camera calls do nothing unless a cineractive runs; inside `cineractiveFinish` only the fades work. `lookFrom(Path(name), speed)` flies the path at `speed` segments per second with no target and resets the offset; a later `lookAt` sets a target again. Another argument shape is ignored and listed as unsupported |
 
 World changes a script makes (removing a unit, setting hull, changing a
 player's resources, changing ownership) become commands from a script
@@ -86,6 +88,14 @@ The source tree has bindings for cameras and cineractive sequences, alerts,
 race and map labels, special forces, AI switching, objective files and
 campaign progress and the Armada I and Armada II mission interfaces. They are
 used by converted missions and are not specified here.
+
+### Script errors
+
+An error in a callback stops that callback for the tick; the other callbacks
+still run, and the failing one is called again next tick until it has failed
+five times. The original loader instead stops every timer and update of the
+mission at its first script error. STA64 keeps the mission playable and logs the
+error, so a modder sees each failure.
 
 ### Names without a binding
 

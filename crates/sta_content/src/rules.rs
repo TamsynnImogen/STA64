@@ -212,6 +212,8 @@ pub struct Rules {
     pub cfg: CfgRules,
     /// The render-only shot keys (not digested).
     pub shots: ShotCfg,
+    /// [`CINE_SOUND_DAMPENING_KEY`], when the header sets it: see [`Rules::cine_sound_dampening`].
+    cine_sound_dampening: Option<Fixed>,
     /// The keys of the order point and its height (client input only, not digested).
     pub overview: OverviewCfg,
     /// Warp-suppression multipliers shared by the minimap and simulation.
@@ -235,6 +237,11 @@ pub struct Rules {
     /// The group-movement keys (CON-59), as the header authors them.
     group: GroupCfg,
 }
+
+/// The Roots engine's sound multiplier while a cineractive runs. Its config table entry is the one
+/// the other engines call `NEBULAE_PATHING_COST`, renamed (read from the executable, static; the
+/// value is read from data). Presentation only: not digested and not in [`TYPED_CFG_KEYS`].
+pub const CINE_SOUND_DAMPENING_KEY: &str = "CINE_SOUND_DAMPENING";
 
 const FERENGI_VISIT_KEY: &str = "cfgTSTATION_TIME_BETWEEN_FERENGI";
 const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core::Tick;
@@ -1426,6 +1433,12 @@ impl Rules {
         rules.ferengi_visit_ticks = cfg.f32(FERENGI_VISIT_KEY).filter(|v| v.is_finite() && *v >= 0.0)
             .map(|seconds| (f64::from(seconds) * f64::from(sta_core::TICK_HZ)).ceil() as sta_core::Tick);
         rules.shots = ShotCfg::from_cfg(&cfg, &mut warnings);
+        if cfg.raw(CINE_SOUND_DAMPENING_KEY).is_some() {
+            match cfg.f32(CINE_SOUND_DAMPENING_KEY).filter(|v| v.is_finite() && (-1.0e6..=1.0e6).contains(v)) {
+                Some(v) => rules.cine_sound_dampening = Some(Fixed::from_f64(f64::from(v))),
+                None => warnings.push(Warning::new("RTS_CFG.h", format!("{CINE_SOUND_DAMPENING_KEY} is not a number; treated as unset"))),
+            }
+        }
         rules.overview = OverviewCfg::from_cfg(&cfg, &mut warnings);
         rules.fields = FieldCfg::from_cfg(&cfg, &mut warnings);
         rules.group = GroupCfg::from_cfg(&cfg, &mut warnings);
@@ -1471,6 +1484,13 @@ impl Rules {
         put(GroupCfg::KEYS[2], r.default_to_formation_move != d.default_to_formation_move, u8::from(r.default_to_formation_move).to_string());
         put(GroupCfg::KEYS[4], r.formations_relative_to_ship != d.formations_relative_to_ship, u8::from(r.formations_relative_to_ship).to_string());
         out
+    }
+
+    /// The sound multiplier the Roots engine sets when a cineractive starts (`MuteSounds` with the
+    /// header's [`CINE_SOUND_DAMPENING_KEY`]); its end sets 1 again (read from the executable,
+    /// static). `None` where the header does not set the key; only the Roots engine reads it.
+    pub fn cine_sound_dampening(&self) -> Option<Fixed> {
+        self.cine_sound_dampening
     }
 
     /// The path planner's rules: the header's, else the stock values.
@@ -2134,6 +2154,18 @@ mod shot_cfg_tests {
         assert_ne!(set, ShotCfg::default());
         assert_eq!(Rules::default().digest_entries(), Rules { shots: set, ..Rules::default() }.digest_entries());
         assert!(ShotCfg::KEYS.iter().all(|k| !TYPED_CFG_KEYS.contains(k)));
+    }
+
+    #[test]
+    fn cineractive_sound_dampening_is_read_and_stays_out_of_the_digest() {
+        let (rules, warnings) = Rules::from_header("float CINE_SOUND_DAMPENING = 0.25;\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(rules.cine_sound_dampening(), Some(Fixed::from_f64(f64::from(0.25f32))));
+        assert_eq!(rules.digest_entries(), Rules::default().digest_entries());
+        assert!(!TYPED_CFG_KEYS.contains(&CINE_SOUND_DAMPENING_KEY));
+        assert_eq!(Rules::from_header("float NEBULAE_PATHING_COST = 0.25;\n").0.cine_sound_dampening(), None);
+        let (bad, warnings) = Rules::from_header("float CINE_SOUND_DAMPENING = loud;\n");
+        assert_eq!((bad.cine_sound_dampening(), warnings.len()), (None, 1));
     }
 }
 

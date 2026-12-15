@@ -25,12 +25,12 @@
 //! `MMM.register(object)` also accepts the class instances used by the
 //! clean-room A2 ports. Its successful `setup(self)` runs once at the first
 //! controller tick, followed by `update(self, time)` each tick. Function
-//! registrations keep their original ordering and signature. These are
-//! bridge lifecycle rules: optional `cineractiveUpdate(self)` runs while active,
-//! followed by `cineractiveFinish(self, false)` once an observed active level ends.
-//! Their method handles are selected before each normal update; native immediate
-//! timing is not implemented. `cineractiveBegin(self)` is called at once, from
-//! inside each `Cineractive.active = true` (as MMM does), not by this poll.
+//! registrations keep their original ordering and signature. As in MMM's tick,
+//! a mission object's `cineractiveUpdate(self)` runs instead of `update` while
+//! `Cineractive.active` is set (a converted A1/A2 object, with engine
+//! variables, keeps its `update`). `cineractiveBegin(self)` and
+//! `cineractiveFinish(self, forced)` are called at once, from inside each
+//! `Cineractive.active = true` / `false` (as MMM does), not by this poll.
 //!
 //! # Error isolation
 //!
@@ -192,12 +192,10 @@ pub use inspection::{EvalArgs, EvalResult};
 
 /// Adapt the class instances used by the converted missions without exposing
 /// another callback kind outside the Lua state. Successful setup runs once,
-/// against the first controller view; update then runs once per tick. Setup
-/// failures use the existing callback retry/error budget, as function callbacks
-/// do. Cinematic hooks use an explicit polling policy: normal update first,
-/// cinematic update while active, then a single normal-finish notification.
-/// Phase errors abort the remaining phases of that poll and use the existing
-/// per-object budget; later phases require successful preceding phases.
+/// against the first controller view; update (or `cineractiveUpdate` while a
+/// cineractive runs) then runs once per tick. Setup failures use the existing
+/// callback retry/error budget, as function callbacks do. Phase errors abort the
+/// remaining phases of that poll and use the existing per-object budget.
 fn object_callback(lua: &Lua, object: Table, ctx: ApiShared) -> mlua::Result<Function> {
     let mut any = false;
     for name in ["setup", "update"] {
@@ -217,7 +215,6 @@ fn object_callback(lua: &Lua, object: Table, ctx: ApiShared) -> mlua::Result<Fun
         return Err(mlua::Error::runtime("mission object must define setup or update"));
     }
     let mut initialized = false;
-    let mut was_active = false;
     // The tick of the last team strength recompute (LUA-38).
     let mut strength_tick: Option<u64> = None;
     lua.create_function_mut(move |lua, time: f64| {
@@ -227,55 +224,37 @@ fn object_callback(lua: &Lua, object: Table, ctx: ApiShared) -> mlua::Result<Fun
             }
             initialized = true;
         }
-        // Select this poll's methods before update, as with monitor hook snapshots.
-        let cinematic_update = object.get::<Option<Function>>("cineractiveUpdate")?;
-        let cinematic_finish = object.get::<Option<Function>>("cineractiveFinish")?;
-        let cinematic_hooks = cinematic_update.is_some() || cinematic_finish.is_some();
+        // A converted A1/A2 mission (its engine variables) keeps updating through a cineractive:
+        // its rules wait on `isCineractiveDone`. An MMM mission object follows MMM's tick.
+        let converted = matches!(object.raw_get::<Value>("engineVars")?, Value::Table(_));
         // The cineractive update of the engine (UI-36): the variables the converted rules wait on.
         cineractive_engine_update(lua, &object, &ctx)?;
         // The engine's team strength variables, before this step's rule pass (LUA-38).
         api::team_strength::engine_update(&object, &ctx, &mut strength_tick)?;
-        if cinematic_hooks {
-            // MMM's skip: Space while active and skippable ends the cineractive and calls
+        if converted {
+            // A converted A1/A2 mission answers a skip through `isCineractiveCancel` alone.
+            ctx.borrow_mut().cine.skip_pending = false;
+        } else {
+            // MMM's skip: Space while active and skippable ends the cineractive, which calls
             // `cineractiveFinish(true)` (`mmm_loader.dll`, static).
             let skip = std::mem::take(&mut ctx.borrow_mut().cine.skip_pending);
             if skip && api::cineractive_active(lua)? && api::cineractive_skippable(lua)? {
-                api::set_cineractive_active(lua, false)?;
-                was_active = false;
-                if let Some(finish) = &cinematic_finish {
-                    finish.call::<MultiValue>((object.clone(), true))?;
-                }
+                api::skip_cineractive(lua)?;
             }
-            was_active |= api::cineractive_active(lua)?;
-        } else if matches!(object.raw_get::<Value>("engineVars")?, Value::Table(_)) {
-            // A converted A1/A2 mission answers a skip through `isCineractiveCancel` alone.
-            ctx.borrow_mut().cine.skip_pending = false;
         }
-        if let Some(update) = object.get::<Option<Function>>("update")? {
+        // MMM's tick calls `cineractiveUpdate(self)` while its cineractive flag is set and
+        // `update(self)` otherwise, never both (`mmm_loader.dll`, static). `cineractiveFinish`
+        // runs from inside `Cineractive.active = false`, not from this poll.
+        if !converted && api::cineractive_active(lua)? {
+            if let Some(update) = object.get::<Option<Function>>("cineractiveUpdate")? {
+                update.call::<MultiValue>(object.clone())?;
+            }
+        } else if let Some(update) = object.get::<Option<Function>>("update")? {
             update.call::<MultiValue>((object.clone(), time))?;
         }
         // A shot placed by this update reads Done = 0 before the next rule pass, as the engine's
         // shot call writes it.
         cineractive_engine_update(lua, &object, &ctx)?;
-        if cinematic_hooks {
-            if api::cineractive_active(lua)? {
-                was_active = true;
-                if let Some(update) = cinematic_update {
-                    update.call::<MultiValue>(object.clone())?;
-                }
-            }
-            if was_active && !api::cineractive_active(lua)? {
-                // Consume the edge before calling Lua: a failed finish is not replayed.
-                was_active = false;
-                if let Some(finish) = cinematic_finish {
-                    finish.call::<MultiValue>((object.clone(), false))?;
-                }
-            }
-            // A finish may start a new cinematic; it is updated on the next poll.
-            was_active = api::cineractive_active(lua)?;
-        } else {
-            was_active = false;
-        }
         Ok(())
     })
 }
@@ -342,6 +321,10 @@ impl MissionRuntime {
     pub fn release_cineractive(&self) {
         self.skip_cineractive();
         self.inner.ctx.borrow_mut().cine.skip_pending = false;
+        // Only a running one: an end calls the mission's `cineractiveFinish`.
+        if !api::cineractive_active(&self.inner.lua).unwrap_or(false) {
+            return;
+        }
         if let Err(e) = api::set_cineractive_active(&self.inner.lua, false) {
             self.inner.ctx.borrow_mut().log.push(format!("cineractive release: {e}"));
         }
@@ -360,15 +343,15 @@ impl MissionRuntime {
         }
     }
 
-    /// An MMM mission with no cineractive hooks (a function callback, an object without
-    /// `cineractiveFinish`): MMM still ends a skippable cineractive on the skip key.
+    /// An MMM mission with no mission object (function callbacks only): MMM still ends a
+    /// skippable cineractive on the skip key.
     fn skip_without_hooks(&self) {
         if !std::mem::take(&mut self.inner.ctx.borrow_mut().cine.skip_pending) {
             return;
         }
         let lua = &self.inner.lua;
         if api::cineractive_active(lua).unwrap_or(false) && api::cineractive_skippable(lua).unwrap_or(false) {
-            let _ = api::set_cineractive_active(lua, false);
+            let _ = api::skip_cineractive(lua);
         }
     }
 
