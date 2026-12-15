@@ -1,4 +1,4 @@
-# PR #NNNN: Special-weapon keys from the per-game sweep follow each game (Roots first)
+# PR #2127: Special-weapon keys from the per-game sweep follow each game (Roots first)
 
 Evidence grade: read from the executable, static (engines and Fleet Operations hooks), unless a row says otherwise.
 
