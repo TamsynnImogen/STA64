@@ -9,7 +9,7 @@
 ## Follow-ups
 
 - [ ] Wave lights not drawn yet: the speed enhancer's and the psionic insanity's (both read from the executable, static; the same wave routine with their own shape and fixed colour), and the cloak enhancer's (see `cloak-presentation.md`). STA64 does not expose which craft those effects reach to the renderer yet (#1954).
-- [ ] Wave lights: the original keeps an enhanced craft's light half a second after the aura's last refresh; STA64 lights it exactly while the aura reaches it (INTERIM) (#1954).
+- [ ] Wave lights: the original keeps an enhanced craft's light for a short time after the aura's last refresh; STA64 lights it exactly while the aura reaches it (INTERIM) (#1954).
 - [ ] Wave lights: the shader works in each part's own mesh space as the engine does per node, but lights per pixel where the engine lit vertices, and only the Stock look draws them (the Refit look draws none) (#1954).
 - [ ] Wave lights: the first enhancer colour is fixed by the first enhanced craft STA64 sees in a run (visible to the player), where the original fixes it at the first one it draws; a mod flag for a per-weapon colour could follow if a mod asks for one (#1954).
 - [ ] Wave lights: the engine's clock for the wave (`t`) is taken as STA64's game clock (it stops while the game is paused); whether the original's runs on while paused is not traced (#1954).
