@@ -135,31 +135,7 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         send(e, "Build", a[0].id(), |builder| Order::Build { builder: builder[0], what: key, at: None })?;
         Ok(Value::Nil)
     })?)?;
-    // `StopAllShips(team, odf-or-nil, bool, bool)`: stop every live unit of the
-    // team (matching the ODF when one is given); team -1 is every team (read from the executable,
-    // static; units no player owns take no orders here). The two bools are not measured.
-    table.set("StopAllShips", def(lua, env, "StopAllShips", &["iSbb"], |_, e, _, a| {
-        let team = e.team_filter("StopAllShips", a[0].int())?;
-        let ids: Vec<EntityId> = {
-            let c = e.ctx.borrow();
-            c.view
-                .units
-                .iter()
-                .filter(|u| u.owner.is_player() && team.is_none_or(|t| u.owner == t) && c.alive(u.id).is_some())
-                .filter(|u| match &a[1] {
-                    A::Str(s) if !s.is_empty() => {
-                        c.odf_name(u).trim_end_matches(".odf").eq_ignore_ascii_case(s.trim_end_matches(".odf"))
-                    }
-                    _ => true,
-                })
-                .map(|u| u.id)
-                .collect()
-        };
-        for id in ids {
-            e.ctx.borrow_mut().order(id, |units| Order::Stop { units });
-        }
-        Ok(Value::Nil)
-    })?)?;
+    // `StopAllShips` is `CommandAllShips(STOP, ...)`: `mod_actions.rs`.
 
     table.set("InStopMode", def(lua, env, "InStopMode", &["h"], |_, e, _, a| {
         Ok(Value::Boolean(order_mode(e, a[0].id()) == Some(A1OrderMode::Stop)))
@@ -171,9 +147,11 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
     // executable, static), which flying under orders never sets (measured). For a wormhole the
     // stage lasts from joining the gate's entry queue to the end of the exit flight (measured):
     // the sim's transit row. The original's yard-launch and dock queues have no state here.
-    table.set("InQueue", def(lua, env, "InQueue", &["h"], |_, e, _, a| {
-        let id = e.unit("InQueue", a[0].id())?.id;
-        Ok(Value::Boolean(e.ctx.borrow().view.transit(id).is_some()))
+    // A handle naming nothing live (gone or dying) answers false (read from the executable,
+    // static).
+    table.set("InQueue", def(lua, env, "InQueue", &["H"], |_, e, _, a| {
+        let c = e.ctx.borrow();
+        Ok(Value::Boolean(c.alive(a[0].id()).is_some_and(|u| c.view.transit(u.id).is_some())))
     })?)?;
     // The native query tests the attack process, including an approach before the first shot.
     table.set("InAttackMode", def(lua, env, "InAttackMode", &["h"], |_, e, _, a| {

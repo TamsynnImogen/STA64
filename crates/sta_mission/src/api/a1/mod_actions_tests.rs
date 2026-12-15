@@ -148,3 +148,102 @@ fn a_billboard_slot_takes_one_effect_and_a_game_event_is_retained() {
     assert_eq!(names, ["A1.AddBillboardEffect", "A1.RemoveBillboardEffect", "A1.AddBillboardEffect", "A1.TriggerGameEvent"]);
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }
+
+/// Player 0's craft `ship` x3 (flagged, derelict, plain), an `is_starbase` class and a station
+/// class without the key; one player-1 craft.
+fn fleet() -> (Scene, [EntityId; 6]) {
+    use sta_content::{Profile, UnitDef};
+    let mut base = UnitDef::new("base", "starbase");
+    base.is_starbase = true;
+    let db = Arc::new(
+        ContentDb::builder()
+            .profile(Profile::Sta1Classic)
+            .unit(UnitDef::new("ship", "craft"))
+            .unit(base)
+            .unit(UnitDef::new("post", "starbase"))
+            .build()
+            .unwrap(),
+    );
+    let seat = |n| PlayerSetup { id: PlayerId(n), team: TeamId(n), race: "fx".into(), control: Control::Idle };
+    let setup = GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat(0), seat(1)], options: GameOptions::default() };
+    let mut sim = Sim::from_setup(&setup);
+    let units = [("ship", 0), ("ship", 0), ("ship", 0), ("base", 0), ("post", 0), ("ship", 1)];
+    let spawns: Vec<Command> = units
+        .iter()
+        .enumerate()
+        .map(|(i, (odf, owner))| Command {
+            player: PlayerId::SCRIPT,
+            seq: i as u32,
+            kind: CommandKind::Edit(Edit::Spawn {
+                odf: db.key(odf).unwrap(),
+                player: PlayerId(*owner),
+                pos: Vec3::from_f32([i as f32 * 100.0, 0.0, 0.0]),
+                heading: (Fixed::ZERO, Fixed::ONE),
+            }),
+        })
+        .collect();
+    let mut view = (*sim.step(&spawns).view).clone();
+    let id = |i: usize| view.units.iter().find(|u| u.pos == Vec3::from_f32([i as f32 * 100.0, 0.0, 0.0])).unwrap().id;
+    let ids = [id(0), id(1), id(2), id(3), id(4), id(5)];
+    view.attrs.special_forces = vec![ids[0]];
+    view.units.iter_mut().find(|u| u.id == ids[1]).unwrap().crew = Some([Fixed::ZERO, Fixed::from_int(10)]);
+    (Scene { view, db, ids: [ids[0], ids[5], ids[3]] }, ids)
+}
+
+fn stopped(rt: &mut MissionRuntime) -> Vec<EntityId> {
+    let mut ids: Vec<EntityId> = kinds(rt)
+        .into_iter()
+        .flat_map(|k| match k {
+            CommandKind::Order(Order::Stop { units }) => units,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn stop_all_ships_is_command_all_ships_stop_with_the_flag_and_starbase_filters() {
+    let (s, [flagged, _derelict, plain, base, post, _]) = fleet();
+    let mut rt = runtime(&s);
+    let sorted = |mut v: Vec<EntityId>| {
+        v.sort();
+        v
+    };
+    // Never a derelict; the first bool keeps special-forces craft only.
+    rt.eval::<()>("A1.StopAllShips(0, nil, false, false)").unwrap();
+    assert_eq!(stopped(&mut rt), sorted(vec![flagged, plain, base, post]));
+    rt.eval::<()>("A1.StopAllShips(0, nil, true, false)").unwrap();
+    assert_eq!(stopped(&mut rt), vec![flagged]);
+    // The second skips classes marked `is_starbase`, not every station.
+    rt.eval::<()>("A1.StopAllShips(0, nil, false, true)").unwrap();
+    assert_eq!(stopped(&mut rt), sorted(vec![flagged, plain, post]));
+    rt.eval::<()>("A1.CommandAllShips(2, 0, nil, false, true)").unwrap();
+    assert_eq!(stopped(&mut rt), sorted(vec![flagged, plain, post]));
+    rt.eval::<()>("A1.StopAllShips(0, 'post', false, false)").unwrap();
+    assert_eq!(stopped(&mut rt), vec![post]);
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+}
+
+#[test]
+fn in_queue_is_false_for_a_handle_that_names_nothing_live() {
+    let s = scene();
+    let mut rt = runtime(&s);
+    assert!(!rt.eval::<bool>("return A1.InQueue(99999)").unwrap());
+    assert!(!rt.eval::<bool>("return A1.InQueue(a)").unwrap(), "not in a gate queue");
+    assert!(kinds(&mut rt).is_empty());
+}
+
+#[test]
+fn is_compromised_is_lost_to_the_team_named() {
+    // Armada I's rule is Armada II's: gone, dying, not a craft or station, derelict, or owned by
+    // another team (read from the executable, static).
+    let (s, [flagged, derelict, _, base, _, other]) = fleet();
+    let rt = runtime(&s);
+    let ask = |id: EntityId, team: i64| rt.eval::<bool>(&format!("return A1.IsCompromised({}, {team})", id.0)).unwrap();
+    assert!(!ask(flagged, 0) && !ask(base, 0));
+    assert!(ask(flagged, 1), "another team's");
+    assert!(ask(derelict, 0), "a derelict");
+    assert!(!ask(other, 1) && ask(other, 0));
+    assert!(ask(EntityId(99999), 0), "gone");
+}

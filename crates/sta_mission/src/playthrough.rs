@@ -667,7 +667,7 @@ pub fn play(host: &VfsHost, book: &CampaignBook, campaign: &str, index: usize, c
         for u in &a.sim().view().units {
             owners.entry(u.id).or_insert_with(|| format!("p{} {}", u.owner.0, host.content.name(u.def).unwrap_or("?")));
         }
-        let cine = a.runtime().cineractive();
+        let mut cine = a.runtime().cineractive();
         for e in a.last_events() {
             match e {
                 SimEvent::Present(p) => {

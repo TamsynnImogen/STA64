@@ -29,6 +29,9 @@ sources:
   - crates/sta_mission/src/api/a2/team_strength.rs
   - crates/sta_mission/src/api/a2/mod_actions.rs
   - crates/sta_mission/src/api/a1/mod_actions.rs
+  - crates/sta_mission/src/api/a1/presentation.rs
+  - crates/sta_mission/src/api/a2/native_camera.rs
+  - crates/sta_mission/src/cineractive.rs
   - crates/sta_mission/src/api/a2/fleets.rs
   - crates/sta_mission/src/api/a2/fleets/rules.rs
   - crates/sta_mission/src/api/a2/fleets/stages.rs
@@ -263,7 +266,9 @@ These calls no stock mission makes follow the original engines:
   unit: type 2 makes a later `Goto` along it patrol the path, any other type is
   one-way. `Patrol` sets type 2 on its path first, whatever its unit.
 - `StopAllShips` is `CommandAllShips` with the stop command. Armada I's
-  `CommandAllShips` takes Armada I command numbers (stop 2, attack 5 and 7).
+  `CommandAllShips` takes Armada I command numbers (stop 2, attack 5 and 7);
+  its first flag keeps only special-forces craft, its second leaves out
+  classes whose ODF sets `is_starbase`, and it never orders a derelict.
 - `GetRepair(craft)`, `Scout(craft)` and `Build(craft, odf)` are script
   orders: a craft without the special-forces flag ignores them, and `Build`
   with an unknown ODF does nothing.
@@ -280,6 +285,37 @@ These calls no stock mission makes follow the original engines:
   passed to the client, which does not show them yet.
 - `SetVelocity`, `SetCombatSpeed` and `MonitorInputControls` are accepted and
   counted as unsupported: they have no effect yet.
+
+### Camera shots and fades (Armada I and II)
+
+These follow the original engines, read from their executables:
+
+- `CineractiveShot(eye, target)`: the eye is an object, `(path, point)` with
+  an integer point index, or `(path, speed)` with a non-integer number
+  (`1.0`, not `1`), flown at `speed` path segments per second; the target
+  takes the same three forms or a `bool` (no target: the camera looks along
+  the eye's path, or along the offset's path when `true`). An unknown path or
+  point ignores the whole call. Each shot is a hard cut and resets both
+  offsets.
+- `CineractiveCameraOffset(x, y, z, rel)` / `(path, speed, rel)` moves the eye,
+  and `CineractiveTargetOffset` with the same forms moves the point looked at;
+  `rel` turns the offset with the eye (or the target), and the path form runs
+  relative to the path's first point and holds `isCineractiveDone` until it
+  ends.
+- `CineractiveShotTrackLeft(eyePath, i, targetPath, j, object)` keeps the eye
+  at `eyePath[i]` and looks at a start point until the object, seen from the
+  eye, crosses left of centre while moving left; from then on it follows the
+  object. Armada II starts at `targetPath[j]`; Armada I reads point `j` of the
+  eye path (an original bug, kept), so pass the same path twice there.
+- Armada II `SetPathSegmentSpeedModifier(i, f)`, after
+  `CineractiveConstantSpeed(true)`, makes segment `i` of the eye path run `f`
+  times as fast; repeated calls multiply.
+- In the originals these three calls crash outside a cineractive; STA64
+  ignores them there, as it does every camera shot call.
+- Armada I `FadeIn(seconds, delay, colour)` and `FadeOut(...)`: a colour other
+  than 0 fades to white, 0 to black. A fade in covers the screen at once and
+  holds it covered through its delay; a fade out clears it at once and holds
+  it clear.
 
 ### Fleets
 

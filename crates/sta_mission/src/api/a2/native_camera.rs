@@ -140,29 +140,54 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
         })?,
     )?;
 
+    // `CineractiveCameraOffset` and `CineractiveTargetOffset`: `(x, y, z, rel)` or `(path, speed,
+    // rel)`, the eye's and the target's offset (the shot model, `crate::cineractive`).
+    for n in ["CineractiveCameraOffset", "CineractiveTargetOffset"] {
+        let c = ctx.clone();
+        table.set(
+            n,
+            lua.create_function(move |_, args: MultiValue| {
+                let arguments = match args.len() {
+                    4 => vec![number(n, &args[0])?, number(n, &args[1])?, number(n, &args[2])?, boolean(n, &args[3])?],
+                    3 => vec![text(n, &args[0])?, number(n, &args[1])?, boolean(n, &args[2])?],
+                    _ => return Err(mlua::Error::runtime(format!("A2.{n} requires exactly 3 or 4 argument(s)"))),
+                };
+                submit(&c, n, arguments)
+            })?,
+        )?;
+    }
+
+    // `CineractiveShotTrackLeft(eyePath, eyePoint, targetPath, targetPoint, object)`: the
+    // object must resolve, as for `CineractiveShot`; one that does not leaves the tracks as
+    // they are and resets Done.
     let c = ctx.clone();
     table.set(
-        "CineractiveCameraOffset",
+        "CineractiveShotTrackLeft",
         lua.create_function(move |_, args: MultiValue| {
-            let arguments = match args.len() {
-                4 => vec![
-                    number("CineractiveCameraOffset", &args[0])?,
-                    number("CineractiveCameraOffset", &args[1])?,
-                    number("CineractiveCameraOffset", &args[2])?,
-                    boolean("CineractiveCameraOffset", &args[3])?,
-                ],
-                3 => vec![
-                    text("CineractiveCameraOffset", &args[0])?,
-                    number("CineractiveCameraOffset", &args[1])?,
-                    boolean("CineractiveCameraOffset", &args[2])?,
-                ],
-                _ => {
-                    return Err(mlua::Error::runtime(
-                        "A2.CineractiveCameraOffset requires exactly 3 or 4 argument(s)",
-                    ));
-                }
+            let n = "CineractiveShotTrackLeft";
+            arity(n, &args, 5)?;
+            let arguments = vec![text(n, &args[0])?, point_index(n, &args[1])?, text(n, &args[2])?, point_index(n, &args[3])?];
+            match shot_entity(&c, &args[4])? {
+                Some(object) => submit(&c, n, arguments.into_iter().chain([object]).collect()),
+                None => submit(&c, n, vec![Arg::Entity(EntityId::NONE)]),
+            }
+        })?,
+    )?;
+
+    // `SetPathSegmentSpeedModifier(segment, factor)`: multiplies one constant-speed factor.
+    let c = ctx.clone();
+    table.set(
+        "SetPathSegmentSpeedModifier",
+        lua.create_function(move |_, args: MultiValue| {
+            let n = "SetPathSegmentSpeedModifier";
+            arity(n, &args, 2)?;
+            // Any signed index: one outside the factor list does nothing (read from the executable, static).
+            let segment = match &args[0] {
+                Value::Integer(i) if i32::try_from(*i).is_ok() => *i,
+                _ => return Err(mlua::Error::runtime(format!("A2.{n} requires a signed 32-bit segment index"))),
             };
-            submit(&c, "CineractiveCameraOffset", arguments)
+            let arguments = vec![Arg::Int(segment), number(n, &args[1])?];
+            submit(&c, n, arguments)
         })?,
     )?;
 

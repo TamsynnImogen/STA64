@@ -98,7 +98,8 @@ is due at, on the game clock (read from the executable, static).
   first argument is a unit handle (read from data, Federation 1).
 - `InQueue(unit)` answers whether the craft is in a wormhole gate's entry or exit queue
   (queue stage above zero; read from the executable, static; flying under orders and the gate
-  queue measured). Yard-launch and dock queues are not covered.
+  queue measured). Yard-launch and dock queues are not covered. A handle that names nothing live
+  answers false (read from the executable, static).
 - `InStopMode(unit)` reads the live craft's stop state. `InAttackMode(unit)` reads the
   regular or tactical attack state, including the approach before the first shot.
 
@@ -132,8 +133,9 @@ Labelled asteroid fields also supply their current belt position to
 `GetLocation` and `GetDistance`.
 
 `AttackMainEnemyBase(craft, aiAttack)` uses the strategic map cell with the most
-enemy stations and requires the special-forces flag. It currently routes both
-attack modes through the point-attack order.
+enemy stations and requires the special-forces flag. `aiAttack` true gives the AI attack
+order on that point (the tactical point attack), false the plain point attack (read from the
+executable, static).
 
 `LinkWormHoles(a, b)`, `SetWormholeTeam(gate, team)` and `EnableWormholeTravel(team, on)` are not
 gaps (#1480): each sends `Edit::Wormhole` (`api/a1/wormholes.rs`; rules in `sta_sim::wormholes::links`).
@@ -179,8 +181,27 @@ receipt when it names a ship the script just built.
 
 No stock mission was run through this table; the tests use fake content.
 
-`GroupNew`, `GroupDelete` and `Add_Team_To_Group` are runtime bookkeeping only.
+`GroupNew`, `GroupDelete` and `Add_Team_To_Group` are runtime bookkeeping only. In the original,
+`Add_Team_To_Group(team, group)` adds the team's rule-engine character to one of the rule engine's
+own groups, whose callbacks may attach AI rules (read from the executable, static); no stock
+mission calls it, and STA64's AI does not read the groups (noted on the AI issue).
 `AddDilithium`/`SetDilithium` chain within a tick (writes are absolute; the view is a snapshot).
+
+## Camera shots and fades (#2028 C1)
+
+`FadeIn/FadeOut(seconds, delay, colour)`: a colour other than 0 is white, 0 black; the call sets
+the screen at once to the fade's start (covered for a fade in, clear for a fade out) and the fade
+runs after the delay. `CineractiveShot` takes all twelve forms (eye: object, `(path, int)` point,
+`(path, float)` speed; target: the same or a `bool`), `CineractiveCameraOffset` and
+`CineractiveTargetOffset` the fixed and path forms, and `CineractiveShotTrackLeft` reads its start
+point from the eye path (an original bug, kept). The rules are the shared shot model,
+`crate::cineractive` (read from the executable, static).
+
+## Fleet-wide orders
+
+`StopAllShips(team, odf, flagged, skipStarbases)` is `CommandAllShips(STOP, ...)`: live craft that
+are not derelicts, special-forces craft only when `flagged`, and no class marked `is_starbase` when
+`skipStarbases` (read from the executable, static; `mod_actions.rs`).
 
 ## Orders: the trailing integer
 

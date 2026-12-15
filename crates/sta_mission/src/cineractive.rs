@@ -24,8 +24,22 @@
 //! - `CineractiveCameraOffset(x, y, z, rel)`: a fixed eye offset, in the eye track's frame
 //!   (x right, y up, z forward) when `rel`, world axes otherwise. `(path, speed, rel)`:
 //!   the offset moves along the path relative to its first point (`(n - 2) / speed` s).
+//! - `CineractiveTargetOffset(x, y, z, rel)` / `(path, speed, rel)`: the same two forms for a
+//!   second offset added to the point the camera looks at, in the target track's frame when
+//!   `rel`. It counts towards Done, a new shot resets it, and it does not cut the camera.
+//! - `CineractiveShotTrackLeft(eyePath, i, targetPath, j, object)`: the eye at `eyePath[i]`;
+//!   the target holds a start point until the object, seen from the eye, is in front, left of
+//!   centre and moving left, then follows it for the rest of the shot (a "wait until the ship
+//!   crosses, then pan with it" shot). Armada II starts at `targetPath[j]`; Armada I reads the
+//!   start at index `j` of the **eye** path, after range-checking `j` against the target path
+//!   (an original bug, kept). Both paths, both indices and the object must be valid, else the
+//!   call is ignored as an invalid `CineractiveShot` is.
 //! - A2 `CineractiveConstantSpeed(true)` (after the shot): the eye path moves at a constant
-//!   world speed of `speed * len(first segment)`.
+//!   world speed of `speed * len(first segment)`, and a fresh per-segment factor list (all 1)
+//!   is built for it; A2 `SetPathSegmentSpeedModifier(i, f)` multiplies factor `i` by `f`
+//!   (segment `i` then runs `f` times as fast; an index outside the list does nothing).
+//! - The original crashes on the three calls above outside a cineractive (Armada II, no
+//!   camera object); STA64 ignores them there, as it ignores every shot call then.
 //! - MMM `lookFrom(Path, speed)` is `CineractiveShot(name, speed, true)` (eye path, no
 //!   target, offset reset); `lookFrom` / `lookAt` of an entity or a vector set one track
 //!   and nothing else; `setCameraOffset(v)` is the relative fixed offset.
@@ -72,6 +86,35 @@ fn cross(a: V3, b: V3) -> V3 {
     [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
+fn dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The frame of a direction: forward, right and up (x right, y up, z forward).
+fn frame(dir: V3) -> (V3, V3, V3) {
+    let f = norm(dir);
+    let f = if len(f) < 0.5 { [0.0, 0.0, 1.0] } else { f };
+    let mut right = norm(cross([0.0, 1.0, 0.0], f));
+    if len(right) < 0.5 {
+        right = [1.0, 0.0, 0.0];
+    }
+    (f, right, cross(f, right))
+}
+
+/// `v` given in the frame of `dir`, in world axes.
+fn rotate(dir: V3, v: V3) -> V3 {
+    let (f, right, up) = frame(dir);
+    add(add(scale(right, v[0]), scale(up, v[1])), scale(f, v[2]))
+}
+
+fn arg_num(a: &Arg) -> Option<f64> {
+    match a {
+        Arg::Num(f) => Some(num(*f)),
+        Arg::Int(i) => Some(*i as f64),
+        _ => None,
+    }
+}
+
 fn num(f: Fixed) -> f64 {
     f.to_bits() as f64 / 4_294_967_296.0
 }
@@ -92,23 +135,28 @@ impl PathRun {
         self.points.len().saturating_sub(1)
     }
 
-    /// Seconds each segment lasts: `1 / speed`, or with constant speed `len_i / (speed * len_0)`.
-    fn durations(&self, constant: bool) -> Vec<f64> {
+    /// Seconds each segment lasts: `1 / speed`, or with constant speed
+    /// `len_i / (speed * len_0 * factor_i)` (`factors` from `SetPathSegmentSpeedModifier`,
+    /// 1 where the list has no entry).
+    fn durations(&self, constant: Option<&[f64]>) -> Vec<f64> {
         let n = self.segments();
         let l0 = if n > 0 { len(sub(self.points[1], self.points[0])) } else { 0.0 };
         (0..n)
-            .map(|i| {
-                if constant && l0 > 1e-9 {
-                    len(sub(self.points[i + 1], self.points[i])) / (self.speed * l0)
-                } else {
-                    1.0 / self.speed
+            .map(|i| match constant {
+                Some(factors) if l0 > 1e-9 => {
+                    let f = factors.get(i).copied().unwrap_or(1.0);
+                    let d = len(sub(self.points[i + 1], self.points[i])) / (self.speed * l0 * f);
+                    // A factor of 0 stops the run on that segment; a negative one is no motion either.
+                    if d.is_finite() && d >= 0.0 { d } else { f64::INFINITY }
                 }
+                _ => 1.0 / self.speed,
             })
             .collect()
     }
 
-    /// The path parameter (segments travelled, `0..=n-1`) after `secs`.
-    pub fn param(&self, secs: f64, constant: bool) -> f64 {
+    /// The path parameter (segments travelled, `0..=n-1`) after `secs`; `constant` is the
+    /// constant-speed factor list when constant speed is on.
+    pub fn param(&self, secs: f64, constant: Option<&[f64]>) -> f64 {
         let n = self.segments();
         if n == 0 || self.speed <= 0.0 || secs <= 0.0 {
             return 0.0;
@@ -124,7 +172,7 @@ impl PathRun {
     }
 
     /// Whether the run has reached its last point after `secs`.
-    pub fn done(&self, secs: f64, constant: bool) -> bool {
+    pub fn done(&self, secs: f64, constant: Option<&[f64]>) -> bool {
         let n = self.segments();
         if n == 0 {
             return true;
@@ -186,6 +234,20 @@ pub enum Track {
     Fixed(V3),
     Object(EntityId),
     Path(PathRun),
+    /// `CineractiveShotTrackLeft`'s target: holds `start` until `object` crosses to the left
+    /// of the view, then follows it.
+    Lead(Lead),
+}
+
+/// The state of a [`Track::Lead`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct Lead {
+    pub start: V3,
+    pub object: EntityId,
+    /// The object has crossed: the track follows it from now on.
+    pub latched: bool,
+    /// The object's sideways place in the view at the last pose (positive is right).
+    pub last_side: Option<f64>,
 }
 
 /// A track and the tick it (re)started on.
@@ -240,8 +302,15 @@ pub struct Shot {
     pub offset: Timed<Offset>,
     /// The offset is in the eye track's frame.
     pub relative: bool,
+    /// The offset of the point looked at (`CineractiveTargetOffset`).
+    pub target_offset: Timed<Offset>,
+    /// The target offset is in the target track's frame.
+    pub target_relative: bool,
     /// A2 constant world speed on the eye path.
     pub constant_speed: bool,
+    /// The eye path's per-segment speed factors (`SetPathSegmentSpeedModifier`), built by
+    /// `CineractiveConstantSpeed(true)`.
+    pub factors: Vec<f64>,
 }
 
 impl Shot {
@@ -252,8 +321,16 @@ impl Shot {
             along_offset: false,
             offset: Timed { what: Offset::Fixed([0.0; 3]), since: tick },
             relative: false,
+            target_offset: Timed { what: Offset::Fixed([0.0; 3]), since: tick },
+            target_relative: false,
             constant_speed: false,
+            factors: Vec::new(),
         }
+    }
+
+    /// The factor list while constant speed is on.
+    fn constant(&self) -> Option<&[f64]> {
+        self.constant_speed.then_some(self.factors.as_slice())
     }
 }
 
@@ -367,12 +444,26 @@ impl Cineractive {
             _ if !self.active => {}
             Presentation::Call { name, args } => {
                 let call = name.split_once('.').map_or(name.as_str(), |x| x.1);
-                match (name.split_once('.').map_or("", |x| x.0), call) {
+                let game = name.split_once('.').map_or("", |x| x.0);
+                match (game, call) {
                     ("A1" | "A2", "CineractiveShot") => self.shot_call(args, tick, paths),
-                    ("A1" | "A2", "CineractiveCameraOffset") => self.offset_call(args, tick, paths),
+                    ("A1" | "A2", "CineractiveCameraOffset") => self.offset_call(args, tick, paths, false),
+                    ("A1" | "A2", "CineractiveTargetOffset") => self.offset_call(args, tick, paths, true),
+                    ("A1" | "A2", "CineractiveShotTrackLeft") => self.track_left_call(args, tick, paths, game == "A1"),
                     ("A2", "CineractiveConstantSpeed") => {
                         if let (Some(s), [Arg::Bool(b)]) = (self.shot.as_mut(), args.as_slice()) {
                             s.constant_speed = *b && matches!(s.eye.what, Track::Path(_));
+                            if let (true, Track::Path(run)) = (s.constant_speed, &s.eye.what) {
+                                s.factors = vec![1.0; run.segments()];
+                            }
+                        }
+                    }
+                    ("A2", "SetPathSegmentSpeedModifier") => {
+                        if let (Some(s), [Arg::Int(i), f]) = (self.shot.as_mut(), args.as_slice())
+                            && let (Ok(i), Some(f)) = (usize::try_from(*i), arg_num(f))
+                            && let Some(factor) = s.factors.get_mut(i)
+                        {
+                            *factor *= f;
                         }
                     }
                     ("Cineractive", "lookFrom") => match args.as_slice() {
@@ -430,14 +521,7 @@ impl Cineractive {
             Side::Track(what) => (Some(Timed { what, since: tick }), false),
             Side::NoTarget(b) => (None, b),
         };
-        self.shot = Some(Shot {
-            eye: Timed { what: eye, since: tick },
-            target,
-            along_offset,
-            offset: Timed { what: Offset::Fixed([0.0; 3]), since: tick },
-            relative: false,
-            constant_speed: false,
-        });
+        self.shot = Some(Shot { eye: Timed { what: eye, since: tick }, target, along_offset, ..Shot::origin(tick) });
         self.shot_placed = true;
         self.shot_tick = tick;
         self.skipped = false;
@@ -455,30 +539,54 @@ impl Cineractive {
         self.cut(eye, target, tick);
     }
 
-    fn offset_call(&mut self, args: &[Arg], tick: u64, paths: &[(String, Vec<[f32; 3]>)]) {
+    /// `CineractiveCameraOffset` or (`target`) `CineractiveTargetOffset`.
+    fn offset_call(&mut self, args: &[Arg], tick: u64, paths: &[(String, Vec<[f32; 3]>)], target: bool) {
         let Some(s) = self.shot.as_mut() else { return };
-        let n = |a: &Arg| match a {
-            Arg::Num(f) => Some(num(*f)),
-            Arg::Int(i) => Some(*i as f64),
-            _ => None,
+        let (what, rel) = match args {
+            [x, y, z, Arg::Bool(rel)] => match (arg_num(x), arg_num(y), arg_num(z)) {
+                (Some(x), Some(y), Some(z)) => (Offset::Fixed([x, y, z]), *rel),
+                _ => return,
+            },
+            [Arg::Text(name), speed, Arg::Bool(rel)] => match (path(paths, name), arg_num(speed)) {
+                (Some(p), Some(speed)) if !p.is_empty() => (Offset::Path(PathRun { points: points(p), speed }), *rel),
+                _ => return,
+            },
+            _ => return,
         };
-        match args {
-            [x, y, z, Arg::Bool(rel)] => {
-                if let (Some(x), Some(y), Some(z)) = (n(x), n(y), n(z)) {
-                    s.offset = Timed { what: Offset::Fixed([x, y, z]), since: tick };
-                    s.relative = *rel;
-                }
-            }
-            [Arg::Text(name), speed, Arg::Bool(rel)] => {
-                if let (Some(p), Some(speed)) = (path(paths, name), n(speed))
-                    && !p.is_empty()
-                {
-                    s.offset = Timed { what: Offset::Path(PathRun { points: points(p), speed }), since: tick };
-                    s.relative = *rel;
-                }
-            }
-            _ => {}
+        if target {
+            s.target_offset = Timed { what, since: tick };
+            s.target_relative = rel;
+        } else {
+            s.offset = Timed { what, since: tick };
+            s.relative = rel;
         }
+    }
+
+    /// `CineractiveShotTrackLeft(eyePath, i, targetPath, j, object)`; `a1` reads the start from
+    /// the eye path (see the module notes).
+    fn track_left_call(&mut self, args: &[Arg], tick: u64, paths: &[(String, Vec<[f32; 3]>)], a1: bool) {
+        self.shot_tick = tick;
+        self.skipped = args.is_empty();
+        let [Arg::Text(eye_path), Arg::Int(i), Arg::Text(target_path), Arg::Int(j), object] = args else { return };
+        let object = match object {
+            Arg::Entity(id) => *id,
+            Arg::Int(id) => match u32::try_from(*id) {
+                Ok(id) => EntityId(id),
+                Err(_) => return,
+            },
+            _ => return,
+        };
+        let (Some(eye), Some(target)) = (path(paths, eye_path), path(paths, target_path)) else { return };
+        let (Ok(i), Ok(j)) = (usize::try_from(*i), usize::try_from(*j)) else { return };
+        if j >= target.len() {
+            return;
+        }
+        // Armada I's start index past the end of the eye path reads outside it: refused here.
+        let Some(start) = (if a1 { eye.get(j) } else { target.get(j) }) else { return };
+        let Some(at) = eye.get(i) else { return };
+        let fix = |q: &[f32; 3]| [f64::from(q[0]), f64::from(q[1]), f64::from(q[2])];
+        let lead = Lead { start: fix(start), object, latched: false, last_side: None };
+        self.cut(Track::Fixed(fix(at)), Side::Track(Track::Lead(lead)), tick);
     }
 
     /// Every track has finished at `tick` (and the last shot is at least one update old).
@@ -491,12 +599,12 @@ impl Cineractive {
             return true;
         }
         let el = |since: u64| secs(tick.saturating_sub(since) as f64);
-        let track = |t: &Timed<Track>, constant: bool| match &t.what {
+        let track = |t: &Timed<Track>, constant: Option<&[f64]>| match &t.what {
             Track::Path(run) => run.done(el(t.since), constant),
             _ => true,
         };
-        let offset = s.offset.what.done(el(s.offset.since));
-        track(&s.eye, s.constant_speed) && s.target.as_ref().is_none_or(|t| track(t, false)) && offset
+        let offsets = s.offset.what.done(el(s.offset.since)) && s.target_offset.what.done(el(s.target_offset.since));
+        track(&s.eye, s.constant()) && s.target.as_ref().is_none_or(|t| track(t, None)) && offsets
     }
 
     /// The engine variables at `tick` while a cineractive runs: `(isCineractiveDone,
@@ -518,38 +626,51 @@ impl Cineractive {
         }
     }
 
-    fn track_at(t: &Timed<Track>, now: f64, constant: bool, locate: Locate) -> Option<(V3, V3)> {
+    fn track_at(t: &Timed<Track>, now: f64, constant: Option<&[f64]>, locate: Locate) -> Option<(V3, V3)> {
         match &t.what {
             Track::Fixed(p) => Some((*p, [0.0, 0.0, 1.0])),
             Track::Object(id) => locate(*id),
             Track::Path(run) => Some(run.at(run.param(secs(now - t.since as f64), constant))),
+            Track::Lead(lead) if lead.latched => locate(lead.object),
+            Track::Lead(lead) => Some((lead.start, [0.0, 0.0, 1.0])),
         }
+    }
+
+    /// A lead target latches on to its object once the object, seen from `eye` looking at the
+    /// start point, is in front, left of centre and further left than at the last pose.
+    fn update_lead(t: &mut Timed<Track>, eye: V3, locate: Locate) {
+        let Track::Lead(lead) = &mut t.what else { return };
+        if lead.latched {
+            return;
+        }
+        let Some((at, _)) = locate(lead.object) else { return };
+        let (forward, right, _) = frame(sub(lead.start, eye));
+        let rel = sub(at, eye);
+        let side = dot(rel, right);
+        let moving_left = lead.last_side.is_some_and(|last| side < last);
+        lead.last_side = Some(side);
+        lead.latched = dot(rel, forward) > 0.0 && side < 0.0 && moving_left;
     }
 
     /// The camera at sim time `now` (in ticks, fractional): eye and the point it looks at,
     /// in game space. `None` before the script placed a shot or when a followed object is gone.
-    pub fn pose(&self, now: f64, locate: Locate) -> Option<(V3, V3)> {
+    /// A `CineractiveShotTrackLeft` target updates its latch here.
+    pub fn pose(&mut self, now: f64, locate: Locate) -> Option<(V3, V3)> {
         if !self.active || !self.shot_placed {
             return None;
         }
-        let s = self.shot.as_ref()?;
-        let (eye_base, eye_dir) = Self::track_at(&s.eye, now, s.constant_speed, locate)?;
+        let s = self.shot.as_mut()?;
+        let (eye_base, eye_dir) = Self::track_at(&s.eye, now, s.constant(), locate)?;
         let (off, off_dir) = s.offset.what.at(secs(now - s.offset.since as f64));
-        let off = if s.relative {
-            let f = norm(eye_dir);
-            let f = if len(f) < 0.5 { [0.0, 0.0, 1.0] } else { f };
-            let mut right = norm(cross([0.0, 1.0, 0.0], f));
-            if len(right) < 0.5 {
-                right = [1.0, 0.0, 0.0];
-            }
-            let up = cross(f, right);
-            add(add(scale(right, off[0]), scale(up, off[1])), scale(f, off[2]))
-        } else {
-            off
-        };
+        let off = if s.relative { rotate(eye_dir, off) } else { off };
         let eye = add(eye_base, off);
-        let look = match &s.target {
-            Some(t) => Self::track_at(t, now, false, locate)?.0,
+        let look = match &mut s.target {
+            Some(t) => {
+                Self::update_lead(t, eye, locate);
+                let (at, dir) = Self::track_at(t, now, None, locate)?;
+                let (toff, _) = s.target_offset.what.at(secs(now - s.target_offset.since as f64));
+                add(at, if s.target_relative { rotate(dir, toff) } else { toff })
+            }
             None => {
                 let dir = if s.along_offset { off_dir } else { eye_dir };
                 let dir = if len(dir) > 1e-9 { norm(dir) } else { [0.0, 0.0, 1.0] };
