@@ -1,0 +1,153 @@
+//! More Roots Lua loader names on existing seams (#2028 batch R1, part 2). Each follows MMM's
+//! loader (`mmm_loader.dll`, read from its source and binary, static) and the engine it calls
+//! (read from the executable, static):
+//!
+//! - entity `aiControlled` is the engine's AI-team test of the unit's owner (`IsAITeam`, the
+//!   per-team flag the AI switches set), false for a dead handle;
+//! - entity `accel` and `alpha` are the engine's acceleration and angular acceleration fields.
+//!   The engine's movement controllers recompute (hover craft) or ignore (smooth craft) them, so a
+//!   write never changes motion: STA64 stores what the script wrote and reads it back (the zero
+//!   vector before any write). A hover craft in the original reports its controller's last value
+//!   instead (interim; docs/todo);
+//! - entity `class` is the class object: `label` (the class label), `odf` (the ODF file name) and
+//!   `name` (the ODF's `unitName`, as authored). `name = s` would rewrite the class for every unit of
+//!   it, which waits on a ruling: accepted and counted, no effect;
+//! - `Map.min` and `Map.max` are the map's bounds. Their setters rewrite the bounds mid-game, which
+//!   waits on a ruling: accepted and counted, no effect;
+//! - `Resources.Type` is the loader's resource numbering.
+
+use std::collections::BTreeMap;
+
+use mlua::{Lua, UserData, UserDataFields, UserDataMethods, Value};
+use sta_core::EntityId;
+
+use super::entity::Entity;
+use super::{Shared, vector};
+
+/// What the script wrote to `accel` and `alpha`, by unit.
+#[derive(Default)]
+pub(crate) struct Store {
+    accel: BTreeMap<EntityId, [f64; 3]>,
+    alpha: BTreeMap<EntityId, [f64; 3]>,
+}
+
+impl Store {
+    fn field(&mut self, alpha: bool) -> &mut BTreeMap<EntityId, [f64; 3]> {
+        if alpha { &mut self.alpha } else { &mut self.accel }
+    }
+}
+
+/// A `Vector` a script assigns: finite `x`, `y` and `z`.
+fn vector_value(label: &str, v: &Value) -> mlua::Result<[f64; 3]> {
+    let bad = || mlua::Error::runtime(format!("{label} requires a Vector"));
+    let Value::Table(t) = v else { return Err(bad()) };
+    let num = |k: &str| match t.get::<Value>(k) {
+        Ok(Value::Integer(n)) => Ok(n as f64),
+        Ok(Value::Number(n)) if n.is_finite() => Ok(n),
+        _ => Err(bad()),
+    };
+    Ok([num("x")?, num("y")?, num("z")?])
+}
+
+/// The class object behind `entity.class`.
+struct GameObjectClass {
+    label: String,
+    odf: String,
+    name: String,
+    ctx: Shared,
+}
+
+impl UserData for GameObjectClass {
+    fn add_fields<F: UserDataFields<Self>>(f: &mut F) {
+        f.add_field_method_get("label", |_, c| Ok(c.label.clone()));
+        f.add_field_method_get("odf", |_, c| Ok(c.odf.clone()));
+        f.add_field_method_get("name", |_, c| Ok(c.name.clone()));
+        f.add_field_method_set("name", |_, c, _: Value| {
+            c.ctx.borrow_mut().unsupported("GameObjectClass.name = s (class data at run time: waits on a ruling)");
+            Ok(())
+        });
+    }
+
+    fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
+        m.add_meta_method(mlua::MetaMethod::Index, |lua, _, key: Value| super::stub_member(lua, "GameObjectClass", key));
+    }
+}
+
+/// The fields, on the `Entity` userdata.
+pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
+    f.add_field_method_get("aiControlled", |_, e| {
+        let Some(owner) = e.with(|_, u| u.map(|u| u.owner)) else { return Ok(false) };
+        Ok(super::state_queries::is_ai_team(&mut e.ctx.borrow_mut(), owner, "Entity.aiControlled"))
+    });
+    for (name, alpha) in [("accel", false), ("alpha", true)] {
+        f.add_field_method_get(name, move |lua, e| {
+            let v = e.key.id().and_then(|id| e.ctx.borrow_mut().motion.field(alpha).get(&id).copied()).unwrap_or_default();
+            vector(lua, (v[0], v[1], v[2]))
+        });
+        f.add_field_method_set(name, move |_, e, v: Value| {
+            let v = vector_value(&format!("Entity.{name}"), &v)?;
+            if let Some(id) = e.key.id() {
+                e.ctx.borrow_mut().motion.field(alpha).insert(id, v);
+            }
+            Ok(())
+        });
+    }
+    f.add_field_method_get("class", |lua, e| {
+        let class = e.with(|c, u| {
+            let u = u?;
+            let d = c.def(u)?;
+            let odf = c.odf_name(u);
+            let odf = if odf.is_empty() || odf.to_ascii_lowercase().ends_with(".odf") { odf } else { format!("{odf}.odf") };
+            Some((d.class.0.clone(), odf, d.raw.str("unitName").unwrap_or_default().to_owned()))
+        });
+        match class {
+            Some((label, odf, name)) => Ok(Value::UserData(lua.create_userdata(GameObjectClass { label, odf, name, ctx: e.ctx.clone() })?)),
+            None => Ok(Value::Nil),
+        }
+    });
+}
+
+/// `Map`: the map's bounds.
+struct Map(Shared);
+
+impl UserData for Map {
+    fn add_fields<F: UserDataFields<Self>>(f: &mut F) {
+        for (name, max) in [("min", false), ("max", true)] {
+            f.add_field_method_get(name, move |lua, m| {
+                let bounds = m.0.borrow().map_bounds;
+                let p = match bounds {
+                    Some((lo, hi)) => super::pos_f64(if max { hi } else { lo }),
+                    None => {
+                        m.0.borrow_mut().unsupported(&format!("Map.{name}: the host passed no map bounds"));
+                        (0.0, 0.0, 0.0)
+                    }
+                };
+                vector(lua, p)
+            });
+            f.add_field_method_set(name, move |_, m, _: Value| {
+                m.0.borrow_mut().unsupported(&format!("Map.{name} = v (map bounds at run time: waits on a ruling)"));
+                Ok(())
+            });
+        }
+    }
+
+    fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
+        m.add_meta_method(mlua::MetaMethod::Index, |lua, _, key: Value| super::stub_member(lua, "Map", key));
+    }
+}
+
+/// `Map` and `Resources.Type`.
+pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
+    let g = lua.globals();
+    g.raw_set("Map", lua.create_userdata(Map(ctx.clone()))?)?;
+    let resources = lua.create_table()?;
+    let types = lua.create_table()?;
+    for (k, v) in super::roots_fields::RESOURCE_TYPES {
+        types.raw_set(k, v)?;
+    }
+    resources.raw_set("Type", types)?;
+    let meta = lua.create_table()?;
+    meta.raw_set("__index", lua.create_function(|lua, (_, k): (Value, Value)| super::stub_member(lua, "Resources", k))?)?;
+    resources.set_metatable(Some(meta))?;
+    g.raw_set("Resources", resources)
+}

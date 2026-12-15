@@ -58,6 +58,26 @@ pub(crate) struct Store {
 
 struct Monitor(usize, Shared);
 
+/// The hook object of hook `serial` of monitor `index`: `hookType` reads and writes the hook's
+/// kind (the kind it had when the object was made, once the hook is gone).
+fn hook_object(lua: &Lua, ctx: &Shared, index: usize, serial: u64, id: &str, kind: i64, argument: Value) -> mlua::Result<mlua::Table> {
+    let (get_ctx, set_ctx) = (ctx.clone(), ctx.clone());
+    super::live_hook_object(
+        lua,
+        id,
+        argument,
+        "hookType",
+        move |_| Ok(Value::Integer(get_ctx.borrow().conditions.monitors[index].hooks.iter().find(|h| h.serial == serial).map_or(kind, |h| h.kind))),
+        move |_, v| {
+            let kind = super::hook_type_value("MonitorHook.hookType", &v)?;
+            if let Some(h) = set_ctx.borrow_mut().conditions.monitors[index].hooks.iter_mut().find(|h| h.serial == serial) {
+                h.kind = kind;
+            }
+            Ok(())
+        },
+    )
+}
+
 fn bad(message: &str) -> mlua::Error {
     mlua::Error::runtime(format!("Monitor: {message}"))
 }
@@ -122,17 +142,18 @@ impl UserData for Monitor {
                 return Err(bad("stop takes no arguments"));
             }
             // The `OnStop` hooks of a monitor that runs, then the monitor goes.
-            let hooks: Vec<(Function, Value, String)> = {
+            let hooks: Vec<(Function, Value, String, u64)> = {
                 let c = m.1.borrow();
                 let state = &c.conditions.monitors[m.0];
                 if !state.active {
                     return Ok(());
                 }
                 state.hooks.iter().filter(|h| h.active && h.kind == ON_STOP)
-                    .map(|h| (h.function.clone(), h.argument.clone(), h.id.clone())).collect()
+                    .map(|h| (h.function.clone(), h.argument.clone(), h.id.clone(), h.serial)).collect()
             };
-            for (function, argument, id) in hooks {
-                function.call::<()>((lua.create_userdata(Monitor(m.0, m.1.clone()))?, super::hook_object(lua, &id, argument)?))?;
+            for (function, argument, id, serial) in hooks {
+                let hook = hook_object(lua, &m.1, m.0, serial, &id, ON_STOP, argument)?;
+                function.call::<()>((lua.create_userdata(Monitor(m.0, m.1.clone()))?, hook))?;
             }
             m.1.borrow_mut().conditions.monitors[m.0].active = false;
             Ok(())
@@ -196,6 +217,27 @@ impl UserData for Monitor {
             stub(lua)
         });
     }
+}
+
+/// `Monitor.find(id)`: the running monitor with that id, nil when none (a stopped monitor has left
+/// the loader's list; `mmm_loader.dll`, read from its source, static).
+pub(crate) fn find(lua: &Lua, ctx: &Shared, id: &Value) -> mlua::Result<Value> {
+    let id = string(id)?;
+    let index = ctx.borrow().conditions.monitors.iter().position(|m| m.active && m.id == id);
+    match index {
+        Some(i) => Ok(Value::UserData(lua.create_userdata(Monitor(i, ctx.clone()))?)),
+        None => Ok(Value::Nil),
+    }
+}
+
+/// `Monitor.getAll()`: the running monitors in the order they were made.
+pub(crate) fn get_all(lua: &Lua, ctx: &Shared) -> mlua::Result<mlua::Table> {
+    let running: Vec<usize> = ctx.borrow().conditions.monitors.iter().enumerate().filter(|(_, m)| m.active).map(|(i, _)| i).collect();
+    let out = lua.create_table()?;
+    for (n, i) in running.into_iter().enumerate() {
+        out.raw_set(n + 1, lua.create_userdata(Monitor(i, ctx.clone()))?)?;
+    }
+    Ok(out)
 }
 
 pub(crate) fn stop_all(store: &mut Store) {
@@ -306,7 +348,7 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
             let result = error(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 function.call::<Value>((
                     lua.create_userdata(Monitor(index, ctx.clone()))?,
-                    super::hook_object(lua, &hook_id, argument)?,
+                    hook_object(lua, ctx, index, serial, &hook_id, kind, argument)?,
                 ))
             })));
             if let Err(err) = result {

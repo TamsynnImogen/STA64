@@ -244,6 +244,9 @@ pub struct RaceScriptValues {
     pub display_key: Option<String>,
     /// `instantActionSlot`: the race's place in the setup list; `None` when it has none.
     pub slot: Option<i64>,
+    /// The race's number: its place in `races.odf`'s list, from 0 (the engine numbers each race
+    /// record as it reads it; read from the executable, static).
+    pub number: i64,
     /// `boardingStrength`, the engine default when absent.
     pub boarding_strength: Fixed,
     /// `repairStrength` as authored; `None` when absent.
@@ -867,8 +870,10 @@ impl Races {
                 continue;
             }
             let race = self.races.iter().find(|r| r.name == first.name && r.slot.is_some_and(|s| s >= 0)).unwrap_or(first);
+            let number = self.races.iter().position(|r| std::ptr::eq(r, race)).unwrap_or_default() as i64;
             out.push(RaceScriptValues {
                 name: race.name.clone(),
+                number,
                 display_key: race.display_key.clone(),
                 slot: race.slot,
                 boarding_strength: self.boarding(&race.name).boarding_strength,
@@ -1626,6 +1631,14 @@ mod tests {
         assert_eq!(rows[0].display_key.as_deref(), Some("MADE_UP_ALPHA"));
         assert_eq!((rows[0].slot, rows[0].boarding_strength, rows[0].repair_strength), (Some(1), Fixed::from_f64(1.5), Some(Fixed::from_f64(2.5))));
         assert_eq!((rows[1].slot, rows[1].boarding_strength, rows[1].repair_strength), (Some(0), Fixed::ONE, None));
+        assert_eq!((rows[0].number, rows[1].number), (0, 1), "each race's place in the race list");
+        // The playable record of a shared key gives the number: here the second one.
+        let (races, _) = Races::load_with(&mut loader(&[
+            ("races", "race0=watcher\nrace1=alpha"),
+            ("alpha", "name=Alpha\ninstantActionSlot=0"),
+            ("watcher", "name=Alpha"),
+        ]));
+        assert_eq!(races.script_values()[0].number, 1);
         let db = crate::fake::db().with_race_script_values(rows.clone());
         assert_eq!(db.race_script_values("ALPHA"), Some(&rows[0]));
         assert_eq!(db.race_script_values("nosuchrace"), None);

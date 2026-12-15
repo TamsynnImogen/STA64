@@ -78,6 +78,18 @@ impl UserData for PathRef {
                 None => false,
             })
         });
+        m.add_method("remove", |_, p, index: Value| {
+            let index = match index {
+                Value::Integer(i) => i,
+                Value::Number(n) if n.is_finite() => n.trunc().clamp(i64::MIN as f64, i64::MAX as f64) as i64,
+                _ => return Err(mlua::Error::runtime("Path:remove requires a point number")),
+            };
+            let mut c = p.ctx.borrow_mut();
+            if let Some((_, points)) = c.paths.iter_mut().find(|(name, _)| name.eq_ignore_ascii_case(&p.name)) {
+                loader_remove(points, index);
+            }
+            Ok(())
+        });
         m.add_meta_method(MetaMethod::Index, |lua, p, name: String| {
             p.ctx.borrow_mut().unsupported(&format!("Path.{name}"));
             crate::api::stub(lua)
@@ -105,6 +117,29 @@ impl PathRef {
         };
         Ok(f(&mut c.paths[i].1, q))
     }
+}
+
+/// MMM's `Path:remove(i)` as the loader runs it (`mmm_loader.dll`, read from its source and binary,
+/// static; the engine's resize keeps the leading points): `i` from 1, out of range a no-op. The
+/// loader copies the points out and back with a *byte* count equal to the number of points instead
+/// of the points' size, so only that many bytes of the shortened list come from the copy with the
+/// point taken out; the rest keep the list's old leading points. The last point goes, and the
+/// first few bytes of the list are overwritten (bug-compatible; docs/behaviour-changes).
+fn loader_remove(points: &mut Vec<[f32; 3]>, index: i64) {
+    let n = points.len();
+    let Some(i) = usize::try_from(index).ok().filter(|i| (1..=n).contains(i)) else { return };
+    let bytes: Vec<u8> = points.iter().flatten().flat_map(|f| f.to_le_bytes()).collect();
+    // `existing`: n zeroed points, of which the first n bytes are copied in, then point i erased.
+    let mut existing = vec![0u8; 12 * n];
+    existing[..n].copy_from_slice(&bytes[..n]);
+    existing.drain(12 * (i - 1)..12 * i);
+    // The resize to n - 1 keeps the first n - 1 points; then n - 1 bytes come back from `existing`.
+    let mut out = bytes[..12 * (n - 1)].to_vec();
+    out[..n - 1].copy_from_slice(&existing[..n - 1]);
+    *points = out
+        .chunks_exact(12)
+        .map(|p| std::array::from_fn(|k| f32::from_le_bytes(p[4 * k..4 * k + 4].try_into().expect("four bytes"))))
+        .collect();
 }
 
 /// The points of a `Path(name)` value, in order (none for a name no path has yet); `None` when the
@@ -858,12 +893,57 @@ mod tests {
             r#"
             local path = Path('opening')
             assert(path.name == 'opening')
-            path:remove()
+            path:madeUpCall()
+            path:remove(1)
             assert(not Path.exists('opening'))
         "#,
             1,
         );
         assert!(rt.errors().is_empty(), "{:?}", rt.errors());
-        assert_eq!(rt.unsupported(), [("Path.remove".into(), 1)]);
+        assert_eq!(rt.unsupported(), [("Path.madeUpCall".into(), 1)]);
+    }
+
+    #[test]
+    fn path_remove_keeps_the_loaders_byte_count() {
+        // Three points, the second removed: the shortened list keeps the first two, as the
+        // engine's resize leaves them, and the two bytes copied back are the first point's own.
+        let mut points = vec![[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]];
+        loader_remove(&mut points, 2);
+        assert_eq!(points, [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]);
+        // The first removed: two bytes of the second point's place (zeroed, past the copied
+        // bytes) land on the first point's x.
+        let mut points = vec![[1.5, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]];
+        loader_remove(&mut points, 1);
+        let x = f32::from_le_bytes([0, 0, 1.5f32.to_le_bytes()[2], 1.5f32.to_le_bytes()[3]]);
+        assert_eq!(points, [[x, 2.0, 3.0], [4.0, 5.0, 6.0]]);
+        // Out of range, and the one point.
+        let mut points = vec![[1.0, 2.0, 3.0]];
+        loader_remove(&mut points, 0);
+        loader_remove(&mut points, 2);
+        assert_eq!(points.len(), 1);
+        loader_remove(&mut points, 1);
+        assert!(points.is_empty());
+        // A long list: thirteen points put more than one point's worth of bytes through the copy.
+        let mut points: Vec<[f32; 3]> = (0..13).map(|i| [i as f32, 0.5, -1.0]).collect();
+        loader_remove(&mut points, 1);
+        assert_eq!(points.len(), 12);
+        // The twelve bytes copied back: one byte of the old second point, then zeros.
+        assert_eq!(points[0], [0.0, 0.0, 0.0]);
+        assert_eq!(points[1], [1.0, 0.5, -1.0]);
+        assert_eq!(points[11], [11.0, 0.5, -1.0], "the last point is the one that goes");
+    }
+
+    #[test]
+    fn path_remove_from_lua() {
+        let rt = MissionRuntime::from_source(
+            "T.lua",
+            "local p = Path('made_up_route'); p:append(Vector(1, 2, 3)); p:append(Vector(4, 5, 6)); \
+             p:append(Vector(7, 8, 9)); p:remove(2); p:remove(9); N = p.count; P = p.points",
+            1,
+        );
+        assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+        assert_eq!(rt.eval::<i64>("return N").unwrap(), 2);
+        assert_eq!(rt.eval::<(f64, f64)>("return P[1].x, P[2].z").unwrap(), (1.0, 6.0));
+        assert!(rt.eval::<()>("Path('made_up_route'):remove('x')").is_err());
     }
 }

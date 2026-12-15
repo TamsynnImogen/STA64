@@ -126,6 +126,18 @@ pub(crate) fn ai_state(c: &Ctx, seat: PlayerId) -> Option<(bool, bool)> {
     Some((ai, ai && enabled))
 }
 
+/// `IsAITeam(seat)` for the Roots fields that ask it (`Player.isAI`, `entity.aiControlled`): the
+/// hub's answer, else false, counted as `what` (no hub attached).
+pub(crate) fn is_ai_team(c: &mut Ctx, seat: PlayerId, what: &str) -> bool {
+    match ai_state(c, seat) {
+        Some((ai, _)) => ai,
+        None => {
+            c.unsupported(&format!("{what}: the host attached no AI hub"));
+            false
+        }
+    }
+}
+
 /// The unit carrying script flag `flag`, if the flag exists and is carried by a unit still in
 /// the world (a dying carrier included).
 pub(crate) fn flag_carrier(c: &Ctx, flag: i64) -> Option<EntityId> {

@@ -39,6 +39,41 @@ pub(crate) struct Store {
 
 struct TextInput(Shared);
 
+/// A pattern a script gives: a string of at most [`MAX_PATTERN_BYTES`] that `string.find` accepts
+/// on an empty subject (later errors surface only on a matching event).
+fn checked_pattern(ctx: &Shared, value: &Value) -> mlua::Result<String> {
+    let pattern = string(value, "pattern")?;
+    if pattern.len() > MAX_PATTERN_BYTES {
+        return Err(bad("pattern exceeds 4096 bytes"));
+    }
+    let find = ctx.borrow().text_input.find.clone().expect("string.find captured at install");
+    find.call::<Value>(("", pattern.as_str()))?;
+    Ok(pattern)
+}
+
+/// The hook object of hook `serial`: `pattern` reads and writes the hook's pattern (the pattern it
+/// had when the object was made, once the hook is gone).
+fn hook_object(lua: &Lua, ctx: &Shared, serial: u64, id: &str, pattern: String, argument: Value) -> mlua::Result<Table> {
+    let (get_ctx, set_ctx) = (ctx.clone(), ctx.clone());
+    super::live_hook_object(
+        lua,
+        id,
+        argument,
+        "pattern",
+        move |lua| {
+            let now = get_ctx.borrow().text_input.hooks.iter().find(|h| h.serial == serial).map(|h| h.pattern.clone());
+            Ok(Value::String(lua.create_string(now.as_deref().unwrap_or(&pattern))?))
+        },
+        move |_, v| {
+            let pattern = checked_pattern(&set_ctx, &v)?;
+            if let Some(h) = set_ctx.borrow_mut().text_input.hooks.iter_mut().find(|h| h.serial == serial) {
+                h.pattern = pattern;
+            }
+            Ok(())
+        },
+    )
+}
+
 fn bad(message: &str) -> mlua::Error {
     mlua::Error::runtime(format!("TextInput: {message}"))
 }
@@ -55,15 +90,13 @@ impl UserData for TextInput {
     /// `argument` and `pattern` (`mmm_loader.dll`, static).
     fn add_fields<F: mlua::UserDataFields<Self>>(f: &mut F) {
         f.add_field_method_get("hooks", |lua, input| {
-            let rows: Vec<(String, Value, String)> = input.0.borrow().text_input.hooks.iter()
+            let rows: Vec<(u64, String, Value, String)> = input.0.borrow().text_input.hooks.iter()
                 .filter(|h| h.active)
-                .map(|h| (h.id.clone(), h.argument.clone(), h.pattern.clone()))
+                .map(|h| (h.serial, h.id.clone(), h.argument.clone(), h.pattern.clone()))
                 .collect();
             let t = lua.create_table()?;
-            for (id, argument, pattern) in rows {
-                let hook = super::hook_object(lua, &id, argument)?;
-                hook.raw_set("pattern", pattern)?;
-                t.raw_set(id, hook)?;
+            for (serial, id, argument, pattern) in rows {
+                t.raw_set(id.clone(), hook_object(lua, &input.0, serial, &id, pattern, argument)?)?;
             }
             Ok(t)
         });
@@ -83,23 +116,13 @@ impl UserData for TextInput {
             let Value::Function(callback) = &args[2] else {
                 return Err(bad("callback must be a function"));
             };
+            if input.0.borrow().text_input.hooks.iter().any(|hook| hook.id == id && hook.active) {
+                return Err(bad("duplicate hook id"));
+            }
             let pattern = match args.get(4) {
-                Some(p) => string(p, "pattern")?,
+                Some(p) => checked_pattern(&input.0, p)?,
                 None => String::new(),
             };
-            if pattern.len() > MAX_PATTERN_BYTES {
-                return Err(bad("pattern exceeds 4096 bytes"));
-            }
-            let find = {
-                let c = input.0.borrow();
-                if c.text_input.hooks.iter().any(|hook| hook.id == id && hook.active) {
-                    return Err(bad("duplicate hook id"));
-                }
-                c.text_input.find.clone().expect("string.find captured at install")
-            };
-            // Preflight catches patterns the builtin evaluates on an empty
-            // subject; suffix errors may surface only on a matching event.
-            find.call::<Value>(("", pattern.as_str()))?;
             let mut c = input.0.borrow_mut();
             let store = &mut c.text_input;
             let serial = store
@@ -210,7 +233,7 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
             let result = match matched {
                 Ok(Value::Nil) => continue,
                 Ok(_) => error(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    callback.call::<Value>((receiver, text.as_str(), super::hook_object(lua, &id, argument)?))
+                    callback.call::<Value>((receiver, text.as_str(), hook_object(lua, ctx, serial, &id, pattern.clone(), argument)?))
                 }))),
                 Err(err) => Err(err),
             };

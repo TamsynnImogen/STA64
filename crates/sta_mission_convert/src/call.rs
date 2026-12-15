@@ -33,6 +33,21 @@ pub const OBJECT_CLASSES: [&str; 3] = ["SiegeFleet", "MoveFleet", "AttackFleet"]
 /// `OUT_INT_PARAMS`: `ScriptInterface` methods whose last `int &` parameter is an out parameter.
 pub const OUT_INT_PARAMS: [&str; 1] = ["RecruitSpecialForces"];
 
+/// The script interface slot the Fleet Operations hook appends after the stock table (3.x,
+/// Evolution and Roots copy the stock table and add one slot; read from the hooks, static), and its
+/// method. Only a mission built against the hook's header calls it.
+pub const FO_HOOK_SI_SLOT: i64 = 371;
+pub const FO_HOOK_SI_NAME: &str = "?GetReplacementChild@ScriptInterfaceImp@@UAEHH@Z";
+
+/// `Dsl.si(slot)`: the method name of a `ScriptInterface` slot, the hook's appended slot when the
+/// table is the stock one, else `None`.
+pub fn si_name(names: &[String], slot: i64) -> Result<Option<&str>> {
+    if slot == FO_HOOK_SI_SLOT && names.len() as i64 == FO_HOOK_SI_SLOT {
+        return Ok(Some(FO_HOOK_SI_NAME));
+    }
+    name_or_none(names, slot)
+}
+
 /// The `want` table of `check_engine` of `dsl_to_lua.py`.
 pub const ENGINE_WANT: [ExpectedSlot<'static>; 6] = [
     ExpectedSlot { class: "character", slot: CHARACTER_NEW_SCRIPT as usize, prefix: "?new_script@character@@" },
@@ -254,7 +269,7 @@ pub fn call(lf: &mut Lifter<'_, '_>, st: &mut State, stmts: &mut Vec<Py>, a: i64
 /// The `obj[0] == "si"` branch of `Lifter.call`: a `ScriptInterface` method.
 fn si_call(lf: &mut Lifter<'_, '_>, st: &mut State, stmts: &mut Vec<Py>, a: i64, slot: i64) -> Result<Flow> {
     let d = lf.d;
-    let Some(name) = name_or_none(d.engine.get("ScriptInterfaceImp").map_or(&[], |v| v.as_slice()), slot)? else {
+    let Some(name) = si_name(d.engine.get("ScriptInterfaceImp").map_or(&[], |v| v.as_slice()), slot)? else {
         return dec(format!("ScriptInterface slot {slot} unknown at {}", py_hex(a)));
     };
     let plain = plain_name(name);
@@ -732,4 +747,21 @@ pub fn special(plain: &str, args: &[Py], ret: Option<&str>) -> Result<Option<Py>
         return Ok(Some(tup!["comment", format!("{plain}: native cleanup, not used")]));
     }
     Ok(None)
+}
+
+#[cfg(test)]
+mod hook_slot_tests {
+    use super::*;
+
+    #[test]
+    fn the_slot_after_the_stock_table_is_the_hooks_replacement_child_call() {
+        let stock: Vec<String> = (0..FO_HOOK_SI_SLOT).map(|i| format!("?Made{i}@ScriptInterfaceImp@@UAEHH@Z")).collect();
+        assert_eq!(si_name(&stock, FO_HOOK_SI_SLOT).unwrap(), Some(FO_HOOK_SI_NAME));
+        assert_eq!(si_name(&stock, 5).unwrap(), Some(stock[5].as_str()));
+        assert_eq!(si_name(&stock, FO_HOOK_SI_SLOT + 1).unwrap(), None);
+        // Another table length: no hook slot is assumed.
+        assert_eq!(si_name(&stock[..10], FO_HOOK_SI_SLOT).unwrap(), None);
+        assert_eq!(plain_name(FO_HOOK_SI_NAME), "GetReplacementChild");
+        assert_eq!(msvc_params(FO_HOOK_SI_NAME), Some(vec!["H".to_owned()]));
+    }
 }

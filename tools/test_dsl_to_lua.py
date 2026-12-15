@@ -569,6 +569,22 @@ class MapStemTests(unittest.TestCase):
             self.assertEqual(stems, {"some_mission1": ["map_one", "map_one_copy"]})
 
 
+class HookSlotTests(unittest.TestCase):
+    def test_the_slot_after_the_stock_table_is_the_hooks_replacement_child_call(self):
+        class Fake:
+            si = dsl.Dsl.si
+
+        d = Fake()
+        stock = [f"?Made{i}@ScriptInterfaceImp@@UAEHH@Z" for i in range(dsl.FO_HOOK_SI_SLOT)]
+        d.engine = {"ScriptInterfaceImp": stock}
+        self.assertEqual(d.si(dsl.FO_HOOK_SI_SLOT), dsl.FO_HOOK_SI_NAME)
+        self.assertEqual(d.si(5), stock[5])
+        self.assertIsNone(d.si(dsl.FO_HOOK_SI_SLOT + 1))
+        # Another table length: no hook slot is assumed.
+        d.engine = {"ScriptInterfaceImp": stock[:10]}
+        self.assertIsNone(d.si(dsl.FO_HOOK_SI_SLOT))
+
+
 class PreludeTests(unittest.TestCase):
     """The prelude's runtime pieces, run by a Lua interpreter when one is on PATH."""
 

@@ -864,6 +864,7 @@ impl Controller for MissionRuntime {
             let ids: Vec<_> = view.units.iter().map(|u| u.id).collect();
             c.fresh = ids.iter().copied().filter(|id| !c.seen.contains(id)).collect();
             c.seen.extend(ids);
+            api::note_replacements(&mut c);
             local_seat = c.seat;
         }
         for event in events {

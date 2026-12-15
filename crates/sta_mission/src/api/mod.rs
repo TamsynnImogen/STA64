@@ -77,6 +77,7 @@ mod camera_intent;
 mod monitor;
 mod race;
 mod roots_fields;
+mod roots_objects;
 mod search;
 mod state_queries;
 mod condition_monitor;
@@ -96,6 +97,7 @@ mod tests;
 pub use monitor::MonitorKind;
 pub(crate) use monitor::MonitorState;
 pub(crate) use spawn::take_removed;
+pub(crate) use a2::note_replacements;
 
 /// `due`: the loader's update pass runs this tick (`Game.updateTime`, [`roots_fields`]); timers and
 /// condition monitors wait for it. Entity hooks and event monitors read this tick's events and run
@@ -359,6 +361,10 @@ pub(crate) struct Ctx {
     pub game_switches: [bool; 3],
     /// Roots loader fields the view does not show, and `Game.updateTime` ([`roots_fields`]).
     pub(crate) roots: roots_fields::Store,
+    /// What Roots scripts wrote to `accel` and `alpha` ([`roots_objects`]).
+    pub(crate) motion: roots_objects::Store,
+    /// Which unit replaced which, for `GetReplacementChild` (Fleet Operations hook profiles).
+    pub(crate) replacements: a2::Replacements,
 }
 
 /// A requested mission end: `SucceedMission(seconds, text)` /
@@ -466,6 +472,8 @@ impl Ctx {
             player_names: BTreeMap::new(),
             game_switches: [true; 3],
             roots: roots_fields::Store::default(),
+            motion: roots_objects::Store::default(),
+            replacements: a2::Replacements::default(),
         }
     }
 
@@ -929,6 +937,49 @@ pub(crate) fn hook_object(lua: &Lua, id: &str, value: Value) -> mlua::Result<mlu
     Ok(hook)
 }
 
+/// A hook object like [`hook_object`] whose `field` reads and writes the live hook (`hookType`,
+/// `pattern`): the loader's hook objects are the hooks themselves, so a write changes the hook.
+pub(crate) fn live_hook_object(
+    lua: &Lua,
+    id: &str,
+    argument: Value,
+    field: &'static str,
+    get: impl Fn(&Lua) -> mlua::Result<Value> + 'static,
+    set: impl Fn(&Lua, Value) -> mlua::Result<()> + 'static,
+) -> mlua::Result<mlua::Table> {
+    let hook = lua.create_table()?;
+    hook.raw_set("id", id)?;
+    hook.raw_set("argument", argument.clone())?;
+    let meta = lua.create_table()?;
+    meta.raw_set("__index", lua.create_function(move |lua, (_, key): (Value, Value)| {
+        if matches!(&key, Value::String(k) if k.as_bytes() == field.as_bytes()) {
+            return get(lua);
+        }
+        match &argument {
+            Value::Table(t) => t.get(key),
+            _ => Ok(Value::Nil),
+        }
+    })?)?;
+    meta.raw_set("__newindex", lua.create_function(move |lua, (this, key, value): (mlua::Table, Value, Value)| {
+        if matches!(&key, Value::String(k) if k.as_bytes() == field.as_bytes()) {
+            return set(lua, value);
+        }
+        this.raw_set(key, value)
+    })?)?;
+    hook.set_metatable(Some(meta))?;
+    Ok(hook)
+}
+
+/// A hook type written to `hook.hookType`: any number, truncated as the loader's enum conversion
+/// does (a type no hook kind has never fires).
+pub(crate) fn hook_type_value(label: &str, value: &Value) -> mlua::Result<i64> {
+    match value {
+        Value::Integer(n) => Ok(*n),
+        Value::Number(n) if n.is_finite() => Ok(n.trunc().clamp(i64::MIN as f64, i64::MAX as f64) as i64),
+        _ => Err(mlua::Error::runtime(format!("{label} requires a hook type number"))),
+    }
+}
+
 pub(crate) fn stub(lua: &Lua) -> mlua::Result<Value> {
     match lua.globals().raw_get::<Value>("__stub")? {
         Value::Function(f) => f.call(()),
@@ -980,6 +1031,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     ignored::install(lua)?;
     race::install(lua, ctx)?;
     roots_fields::install(lua)?;
+    roots_objects::install(lua, ctx)?;
     monitor::install(lua, ctx)?;
     text_input::install(lua, ctx)?;
     timer::install(lua, ctx)?;

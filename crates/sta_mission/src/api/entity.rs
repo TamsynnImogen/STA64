@@ -40,7 +40,7 @@ impl Entity {
         u.map_or(dead, view)
     }
 
-    fn with<R>(&self, f: impl FnOnce(&Ctx, Option<&UnitView>) -> R) -> R {
+    pub(crate) fn with<R>(&self, f: impl FnOnce(&Ctx, Option<&UnitView>) -> R) -> R {
         let c = self.ctx.borrow();
         let u = self.key.id().and_then(|id| c.alive(id)).or_else(|| self.key.hint());
         f(&c, u)
@@ -271,6 +271,7 @@ impl UserData for Entity {
         }
         f.add_field_method_get("systems", super::craft::systems);
         super::roots_fields::add_entity_fields(f);
+        super::roots_objects::add_entity_fields(f);
         f.add_field_function_set("owner", |lua, this: AnyUserData, value: Value| {
             if super::roots_fields::set_gate_owner(&*this.borrow::<Entity>()?, &value)? {
                 return Ok(());
@@ -309,17 +310,14 @@ impl UserData for Entity {
                 super::handle_fields::store(lua, &this, Value::String(lua.create_string(name)?), value)
             });
         }
-        // `odf` is the ODF name as a string (the real binding may return a
-        // class object with `odf`/`name`/`label`; see the module docs).
+        // `odf` is the ODF name as a string (`class` is the class object, with
+        // `odf`/`name`/`label`: `roots_objects`).
         // Converted MMM scripts compare this property with file names such
         // as "fente.odf", while content keys remain canonical stems.
         f.add_field_method_get("odf", |_, e| Ok(e.with(|c, u| {
             let name = u.map(|u| c.odf_name(u)).unwrap_or_default();
             if name.is_empty() || odf_stem(&name) != name { name } else { format!("{name}.odf") }
         })));
-        f.add_field_method_get("class", |_, e| {
-            Ok(e.with(|c, u| u.and_then(|u| c.def(u)).map(|d| d.class.0.clone()).unwrap_or_default()))
-        });
         f.add_field_method_get("label", |_, e| {
             Ok(match &e.key {
                 EntityRef::Spawn(h) if e.key.pending() => h.inherit_label.as_ref().map(|(_, l)| l.clone()),
