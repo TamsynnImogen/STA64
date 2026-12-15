@@ -25,6 +25,36 @@ pub const GATE_NAME_BYTES: usize = 127;
 /// The largest holding beam count a script write keeps either way (STA64's bound).
 const BEAM_LIMIT: i64 = 1_000_000_000;
 
+/// The class label of the engine's wormhole gates, which carry the display name a script
+/// writes (read from the executable and the Roots loader, static).
+const WORMHOLE_CLASS: &str = "wormhole_obj";
+/// The class label of the engine's nebula objects, which carry the building switch a script
+/// writes (read from the executable and the Roots loader, static).
+const NEBULA_CLASS: &str = "nebula_obj";
+
+/// Which field of [`ScriptObjects`] a row is in.
+#[derive(Clone, Copy)]
+enum Field {
+    GateName,
+    HoldingBeams,
+    AllowConstruction,
+}
+
+/// Whether a unit of `def` carries the engine field: a name on a wormhole, holding beams on an
+/// orbital station, a building switch on a nebula.
+fn carries(def: &sta_content::UnitDef, field: Field) -> bool {
+    match field {
+        Field::GateName => def.class.0.eq_ignore_ascii_case(WORMHOLE_CLASS),
+        Field::HoldingBeams => crate::production::orbit::is_orbital(def),
+        Field::AllowConstruction => def.class.0.eq_ignore_ascii_case(NEBULA_CLASS),
+    }
+}
+
+/// The definition of a live unit that is not dying.
+fn live_def<'a>(units: &Entities, db: &'a sta_content::ContentDb, id: EntityId) -> Option<&'a sta_content::UnitDef> {
+    units.get(id).filter(|u| !u.flags.contains(UnitFlags::DYING)).and_then(|u| db.unit(u.def))
+}
+
 /// Engine fields missions wrote that no STA64 rule reads yet, by unit, each ascending id.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ScriptObjects {
@@ -51,6 +81,18 @@ impl ScriptObjects {
         self.gate_names.is_empty() && self.beam_offsets.is_empty() && self.nebula_build.is_empty()
     }
 
+    /// Rows of units that are dying or gone go with them (at the end of each update, so a
+    /// snapshot holds none).
+    pub(crate) fn retain_live(&mut self, units: &Entities) {
+        if self.is_empty() {
+            return;
+        }
+        let live = |id: &EntityId| units.get(*id).is_some_and(|u| !u.flags.contains(UnitFlags::DYING));
+        self.gate_names.retain(|id, _| live(id));
+        self.beam_offsets.retain(|id, _| live(id));
+        self.nebula_build.retain(|id, _| live(id));
+    }
+
     /// The rows of a unit that is removed go with it.
     pub(crate) fn forget(&mut self, id: EntityId) {
         self.gate_names.remove(&id);
@@ -66,17 +108,18 @@ impl ScriptObjects {
         )
     }
 
-    /// Restore [`ScriptObjects::rows`]; `None` for rows out of order, of a unit that is not
-    /// there or for a name longer than the engine keeps.
-    pub(crate) fn restore(rows: ScriptObjectRows, units: &Entities) -> Option<ScriptObjects> {
+    /// Restore [`ScriptObjects::rows`]; `None` for rows out of order, of a unit that is gone,
+    /// dying or of a class without the field, or for a name or count past what is kept.
+    pub(crate) fn restore(rows: ScriptObjectRows, units: &Entities, db: Option<&sta_content::ContentDb>) -> Option<ScriptObjects> {
         let (names, beams, build) = rows;
-        let ordered = |ids: &mut dyn Iterator<Item = EntityId>| {
+        let ordered = |ids: &mut dyn Iterator<Item = EntityId>, field: Field| {
             let ids: Vec<EntityId> = ids.collect();
-            ids.windows(2).all(|w| w[0] < w[1]) && ids.iter().all(|&id| units.contains(id))
+            ids.windows(2).all(|w| w[0] < w[1])
+                && ids.iter().all(|&id| db.and_then(|db| live_def(units, db, id)).is_some_and(|def| carries(def, field)))
         };
-        let valid = ordered(&mut names.iter().map(|r| r.0))
-            && ordered(&mut beams.iter().map(|r| r.0))
-            && ordered(&mut build.iter().map(|r| r.0))
+        let valid = ordered(&mut names.iter().map(|r| r.0), Field::GateName)
+            && ordered(&mut beams.iter().map(|r| r.0), Field::HoldingBeams)
+            && ordered(&mut build.iter().map(|r| r.0), Field::AllowConstruction)
             && names.iter().all(|r| r.1.len() <= GATE_NAME_BYTES)
             && beams.iter().all(|r| r.1.abs() <= 2 * BEAM_LIMIT);
         valid.then(|| ScriptObjects {
@@ -248,19 +291,16 @@ impl Sim {
     /// of another class and for anything gone or dying.
     pub(crate) fn edit_script_object(&mut self, id: EntityId, write: &ScriptObjectWrite) -> bool {
         let Some(db) = self.content.clone() else { return false };
-        let Some(def) = self.units.get(id).filter(|u| !u.flags.contains(UnitFlags::DYING)).and_then(|u| db.unit(u.def)) else {
-            return false;
-        };
-        let class = |label: &str| def.class.0.eq_ignore_ascii_case(label);
+        let Some(def) = live_def(&self.units, &db, id) else { return false };
         match write {
-            ScriptObjectWrite::GateName(name) if class("wormhole_obj") => {
+            ScriptObjectWrite::GateName(name) if carries(def, Field::GateName) => {
                 self.script_objects.gate_names.insert(id, cut_to(name.clone(), GATE_NAME_BYTES));
             }
-            ScriptObjectWrite::HoldingBeams(count) if crate::production::orbit::is_orbital(def) => {
+            ScriptObjectWrite::HoldingBeams(count) if carries(def, Field::HoldingBeams) => {
                 let live = i64::from(self.specials.holding_beam_counts(&self.units).iter().find(|r| r.0 == id).map_or(0, |r| r.1));
                 self.script_objects.beam_offsets.insert(id, (*count).clamp(-BEAM_LIMIT, BEAM_LIMIT) - live);
             }
-            ScriptObjectWrite::AllowConstruction(on) if class("nebula_obj") => {
+            ScriptObjectWrite::AllowConstruction(on) if carries(def, Field::AllowConstruction) => {
                 self.script_objects.nebula_build.insert(id, *on);
             }
             _ => return false,

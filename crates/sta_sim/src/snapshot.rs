@@ -1879,7 +1879,7 @@ impl Sim {
             return Err(corrupt("mine array row of a unit that is not a mine array"));
         }
         sim.mine_arrays = crate::mine_array::MineArrays::restore(mine_rows).ok_or_else(|| corrupt("unordered mine array rows"))?;
-        sim.script_objects = crate::mission_objects::ScriptObjects::restore(script_object_rows, &sim.units)
+        sim.script_objects = crate::mission_objects::ScriptObjects::restore(script_object_rows, &sim.units, sim.content.as_deref())
             .ok_or_else(|| corrupt("script-written object rows"))?;
         if let Some(record) = region_states {
             sim.region_states = crate::regions::state::RegionStates::from_rec(record, &sim.regions).map_err(|why| SnapshotError::Corrupt(why.into()))?;

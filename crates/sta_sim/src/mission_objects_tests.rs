@@ -6,6 +6,9 @@ use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
 use std::sync::Arc;
 
 use crate::command::{Command, CommandKind, Edit, ScriptObjectWrite};
+use crate::mission_objects::{ScriptObjectRows, GATE_NAME_BYTES};
+use crate::snapshot::SnapshotError;
+use crate::view::UnitFlags;
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
 
@@ -60,20 +63,75 @@ fn script_written_objects_are_kept_saved_and_hashed() {
 
 #[test]
 fn a_removed_unit_takes_what_a_script_wrote_with_it() {
-    let (mut sim, [gate, ..]) = sim();
-    let before = sim.digest();
+    let remove = |gate| [Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Remove(gate)) }];
+    let (mut plain, [gate, ..]) = sim();
+    plain.step(&remove(gate));
+    let (mut sim, _) = sim();
     assert!(write(&mut sim, PlayerId::SCRIPT, gate, ScriptObjectWrite::GateName("Far".into())));
-    sim.step(&[Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Remove(gate)) }]);
+    sim.step(&remove(gate));
     assert!(sim.view().mission_objects.gate_names.is_empty());
     assert!(sim.script_objects.is_empty());
-    reload(&sim);
-    let _ = before;
+    assert_eq!(sim.digest(), plain.digest(), "nothing of the write is left in the digest");
+    assert!(reload(&sim).script_objects.is_empty());
 }
 
 #[test]
-fn a_snapshot_with_a_row_of_a_unit_that_is_gone_is_refused() {
+fn a_dying_unit_drops_what_a_script_wrote_at_the_end_of_the_update() {
     let (mut sim, [gate, ..]) = sim();
     assert!(write(&mut sim, PlayerId::SCRIPT, gate, ScriptObjectWrite::GateName("Far".into())));
-    sim.script_objects.gate_names.insert(EntityId(9999), "Gone".into());
-    assert!(Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).is_err());
+    let f = &mut sim.units.get_mut(gate).unwrap().flags;
+    *f = f.with(UnitFlags::DYING, true);
+    assert!(!write(&mut sim, PlayerId::SCRIPT, gate, ScriptObjectWrite::GateName("Near".into())), "no write on a dying unit");
+    sim.step(&[]);
+    assert!(sim.script_objects.is_empty());
+}
+
+/// The snapshot of `sim` with its script-written record replaced by `rows`, loaded.
+fn load_with(sim: &Sim, rows: &ScriptObjectRows) -> Result<Sim, SnapshotError> {
+    let bytes = sim.snapshot();
+    let (body, trailer) = bytes.split_at(bytes.len() - crate::fingerprint::LEN);
+    let own = postcard::to_allocvec(&sim.script_objects.rows()).unwrap();
+    let mut out = body.strip_suffix(own.as_slice()).expect("the record is last").to_vec();
+    out.extend(postcard::to_allocvec(rows).unwrap());
+    out.extend_from_slice(trailer);
+    Sim::from_snapshot(&out, sim.content.clone())
+}
+
+fn corrupt(r: Result<Sim, SnapshotError>) -> bool {
+    matches!(r, Err(SnapshotError::Corrupt(_)))
+}
+
+#[test]
+fn a_snapshot_with_bad_script_written_rows_is_refused() {
+    let (sim, [gate, cloud, ring, rock]) = sim();
+    let name = |id, n: usize| (vec![(id, "x".repeat(n))], vec![], vec![]);
+    assert!(load_with(&sim, &name(gate, GATE_NAME_BYTES)).is_ok(), "the longest name loads");
+    assert!(corrupt(load_with(&sim, &name(gate, GATE_NAME_BYTES + 1))), "a name past what the engine keeps");
+    assert!(load_with(&sim, &(vec![], vec![(ring, 2_000_000_000)], vec![])).is_ok(), "the widest offset loads");
+    assert!(corrupt(load_with(&sim, &(vec![], vec![(ring, 2_000_000_001)], vec![]))), "a beam count past the bound");
+    let (sim2, [gate2, ..]) = self::sim();
+    let mut two = sim2;
+    let other = two.spawn_def(two.unit(gate2).unwrap().def, PlayerId(0), Vec3::from_f32([5000.0, 0.0, 0.0]), (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let out_of_order = (vec![(other, "b".into()), (gate2, "a".into())], vec![], vec![]);
+    assert!(corrupt(load_with(&two, &out_of_order)), "rows out of order");
+    assert!(corrupt(load_with(&sim, &name(EntityId(9999), 3))), "a unit that is gone");
+    assert!(corrupt(load_with(&sim, &(vec![(cloud, "a".into())], vec![], vec![]))), "a name on a nebula");
+    assert!(corrupt(load_with(&sim, &(vec![], vec![(gate, 1)], vec![]))), "beams on a wormhole");
+    assert!(corrupt(load_with(&sim, &(vec![], vec![], vec![(ring, true)]))), "a building switch on a station");
+    assert!(corrupt(load_with(&sim, &(vec![], vec![], vec![(rock, true)]))), "a building switch on a moon");
+    let mut dying = self::sim().0;
+    let f = &mut dying.units.get_mut(gate).unwrap().flags;
+    *f = f.with(UnitFlags::DYING, true);
+    assert!(corrupt(load_with(&dying, &name(gate, 3))), "a dying unit");
+}
+
+#[test]
+fn a_snapshot_cut_inside_the_script_written_record_is_refused() {
+    let (mut sim, [gate, ..]) = sim();
+    assert!(write(&mut sim, PlayerId::SCRIPT, gate, ScriptObjectWrite::GateName("Far".into())));
+    let bytes = sim.snapshot();
+    let (body, trailer) = bytes.split_at(bytes.len() - crate::fingerprint::LEN);
+    let mut cut = body[..body.len() - 4].to_vec();
+    cut.extend_from_slice(trailer);
+    assert!(corrupt(Sim::from_snapshot(&cut, sim.content.clone())));
 }

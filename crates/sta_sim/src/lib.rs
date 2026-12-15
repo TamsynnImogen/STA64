@@ -1060,6 +1060,8 @@ impl Sim {
 
     /// Counts the tick and hands out its view and events.
     fn end_tick(&mut self) -> TickOutput {
+        // Script-written fields of units that are dying or gone go with them.
+        self.script_objects.retain_live(&self.units);
         self.assign_craft_names();
         // Fleet Operations `destroyed*Cost` of the units whose dying phase started this tick.
         self.charge_costs_of_dying();
