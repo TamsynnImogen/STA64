@@ -719,7 +719,7 @@ pub(crate) fn consume(
             Presentation::Call { name, args } if name.starts_with("A1.") && BridgeScene::from_call(name, args).is_some() => {
                 bridge.write(BridgeScene::from_call(name, args).unwrap());
             }
-            Presentation::Call { name, .. } if matches!(name.split_once('.').map_or("", |x| x.1), "CenterCamera" | "SetCameraZoom" | "CineractiveConstantSpeed" | "CineractiveCameraOffset" | "CineractiveShot") => {}
+            Presentation::Call { name, .. } if matches!(name.split_once('.').map_or("", |x| x.1), "CenterCamera" | "SetCameraZoom" | "CineractiveConstantSpeed" | "CineractiveCameraOffset" | "CineractiveShot" | "CineractiveTargetOffset" | "CineractiveShotTrackLeft" | "SetPathSegmentSpeedModifier") => {}
             // A2 `PlayMusic(script, file, dont_wait)`: the engine's audio overlay numbers music and
             // voice lines from one counter, and a wait on the track ends with it (read from the
             // executable, static). STA64 plays the track as one more script sound (the A1 route),

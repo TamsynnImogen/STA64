@@ -31,6 +31,7 @@ const HELD: &[&str] = &[
     "Attack",
     "AttackMainEnemyBase",
     "CineractiveShot",
+    "CineractiveShotTrackLeft",
     "Cloak",
     "CraftCannotDie",
     "Decloak",
@@ -84,7 +85,7 @@ const ALIASED: &[&str] = &["Cloak", "Decloak", "GetRepair", "ImmediateCloak", "S
 
 /// Calls that keep their place behind held calls: while anything is held, these are held
 /// too, so a later order or the end of a cineractive does not overtake an earlier held call.
-const KEEP_ORDER: &[&str] = &["CineractiveStart", "CineractiveEnd", "CineractiveCameraOffset"];
+const KEEP_ORDER: &[&str] = &["CineractiveStart", "CineractiveEnd", "CineractiveCameraOffset", "CineractiveTargetOffset"];
 
 /// What a raw argument is: a pending token, a failed one, or anything else.
 #[derive(PartialEq)]

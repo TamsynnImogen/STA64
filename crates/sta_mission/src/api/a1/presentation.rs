@@ -75,15 +75,19 @@ fn cineractive(lua: &Lua, on: bool) -> mlua::Result<()> {
 }
 
 fn fade(lua: &Lua, env: &Env, name: &'static str, out: bool) -> mlua::Result<Function> {
-    // `FadeIn/FadeOut(seconds, delay, f)`: the fade time and the delay before it starts, in
-    // seconds, as A2's (a delayed fade starts after its delay: read from the executable, static;
-    // LUA-17); the third is retained, meaning not measured. A delayed
-    // fade is presented when it starts.
+    // `FadeIn/FadeOut(seconds, delay, colour)` (read from the executable, static): the fade time
+    // and the delay before it starts, in seconds; a colour other than 0 fades to white, 0 to
+    // black. The call sets the screen at once to where its fade begins (clear for `FadeOut`,
+    // covered for `FadeIn`) and holds it there through the delay; the fade itself is presented
+    // when the delay ends.
     def(lua, env, name, &["fff"], move |_, e, _, a| {
         e.call(name, args_of(a))?;
         let (seconds, delay) = (a[0].num(), a[1].num());
         if seconds >= 0.0 {
-            let fade = Presentation::Fade { out, seconds: sta_core::Fixed::from_f64(seconds), rgb: [0, 0, 0] };
+            let rgb = if a[2].num() != 0.0 { [255; 3] } else { [0; 3] };
+            // The starting level, at once: the opposite fade with no duration.
+            e.present(name, Presentation::Fade { out: !out, seconds: sta_core::Fixed::ZERO, rgb })?;
+            let fade = Presentation::Fade { out, seconds: sta_core::Fixed::from_f64(seconds), rgb };
             if delay > 0.0 {
                 e.ctx.borrow_mut().present_later(delay, fade);
             } else {
@@ -243,14 +247,36 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     })?)?;
     table.set("FadeIn", fade(lua, env, "FadeIn", false)?)?;
     table.set("FadeOut", fade(lua, env, "FadeOut", true)?)?;
-    table.set("CineractiveCameraOffset", def(lua, env, "CineractiveCameraOffset", &["sfb", "fffb"], |_, e, _, a| {
-        e.call("CineractiveCameraOffset", args_of(a))?;
+    // `CineractiveCameraOffset(path, speed, rel)` / `(x, y, z, rel)` and the same two forms of
+    // `CineractiveTargetOffset`: the eye's offset and the offset of the point looked at, a path
+    // relative to its first point at `speed` path segments per second or a fixed vector, in the
+    // eye's (target's) frame when `rel` (read from the executable, static; the shot model in
+    // `crate::cineractive`).
+    for name in ["CineractiveCameraOffset", "CineractiveTargetOffset"] {
+        table.set(name, def(lua, env, name, &["sfb", "fffb"], move |_, e, _, a| {
+            e.call(name, args_of(a))?;
+            Ok(Value::Nil)
+        })?)?;
+    }
+    // `CineractiveShotTrackLeft(eyePath, i, targetPath, j, object)`: the eye at `eyePath[i]`,
+    // the target waits at a start point until the object crosses to the left, then follows it
+    // (`crate::cineractive`). An object that is gone leaves the tracks and resets Done.
+    table.set("CineractiveShotTrackLeft", def(lua, env, "CineractiveShotTrackLeft", &["sisih"], |_, e, _, a| {
+        let id = a[4].id();
+        if e.ctx.borrow().unit(id).is_none() {
+            e.ctx.borrow().dead_handle("A1", "CineractiveShotTrackLeft", id)?;
+            e.call("CineractiveShotTrackLeft", vec![Arg::Entity(sta_core::EntityId::NONE)])?;
+            return Ok(Value::Nil);
+        }
+        e.call("CineractiveShotTrackLeft", args_of(a))?;
         Ok(Value::Nil)
     })?)?;
-    // Seven overloads: `(from, at)` handles; `(path, point-or-time, handle)`;
-    // `(path, point-or-time, path, point-or-time)`. The numbers keep their Lua
-    // subtype and no meaning is assigned to them (as for A2).
-    table.set("CineractiveShot", def(lua, env, "CineractiveShot", &["hh", "snh", "snsn"], |_, e, _, a| {
+    // Twelve overloads in the executable: the eye is an object, `(path, int)` (that point) or
+    // `(path, float)` (the path at that speed, in path segments per second); the target the same
+    // three or a `bool` (no target: look along the eye's track, or along the offset's when true).
+    // The numbers keep their Lua subtype, which picks the form (read from the executable, static;
+    // the shot model in `crate::cineractive`).
+    table.set("CineractiveShot", def(lua, env, "CineractiveShot", &["hh", "snh", "snsn", "hsn", "hb", "snb"], |_, e, _, a| {
         let mut args = Vec::new();
         for value in a {
             if let A::Handle(id) = value {
@@ -341,3 +367,7 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
     })?)?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "presentation_tests.rs"]
+mod tests;

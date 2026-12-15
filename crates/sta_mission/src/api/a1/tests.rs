@@ -154,6 +154,8 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("FadeOut", "A1.FadeOut(2, 0.5, 0)", Fine),
     ("CineractiveCameraOffset", "A1.CineractiveCameraOffset('P', 0.3, true)", Fine),
     ("CineractiveCameraOffset", "A1.CineractiveCameraOffset(60, 80, 80, true)", Fine),
+    ("CineractiveTargetOffset", "A1.CineractiveTargetOffset(0, 10, 0, false)", Fine),
+    ("CineractiveShotTrackLeft", "A1.CineractiveShotTrackLeft('P', 0, 'Q', 0, b)", Fine),
     ("CenterCamera", "A1.CenterCamera('cam_path', 0)", Fine),
     // Titles, audio, objectives.
     ("AudioMessage", "assert(A1.AudioMessage('m.wav') == 1)", Fine),
@@ -617,8 +619,10 @@ fn cineractive_calls_drive_the_shared_mode_and_retain_shots() {
         events[2],
         call("FadeOut", vec![Arg::Num(Fixed::from_int(2)), Arg::Num(Fixed::ZERO), Arg::Num(Fixed::ZERO)])
     );
-    assert_eq!(events[3], Presentation::Fade { out: true, seconds: Fixed::from_int(2), rgb: [0, 0, 0] });
-    assert_eq!(events[4], Presentation::Cineractive { on: false, skippable: true });
+    // A fade out starts from a clear screen.
+    assert_eq!(events[3], Presentation::Fade { out: false, seconds: Fixed::ZERO, rgb: [0, 0, 0] });
+    assert_eq!(events[4], Presentation::Fade { out: true, seconds: Fixed::from_int(2), rgb: [0, 0, 0] });
+    assert_eq!(events[5], Presentation::Cineractive { on: false, skippable: true });
     assert!(rt.unsupported().is_empty());
 }
 
@@ -629,7 +633,9 @@ fn a_delayed_fade_is_presented_when_it_starts() {
     let s = scene();
     let (mut rt, commands) = run(&s, "A1.FadeOut(2, 25, 0)");
     let now = presented(&commands);
-    assert_eq!(now.len(), 1, "only the retained call at once: {now:?}");
+    // At once: the retained call and the clear screen the fade starts from.
+    assert_eq!(now.len(), 2, "{now:?}");
+    assert_eq!(now[1], Presentation::Fade { out: false, seconds: Fixed::ZERO, rgb: [0, 0, 0] });
     let mut view = s.view.clone();
     let base = view.tick + 25 * 30;
     let fade = Presentation::Fade { out: true, seconds: Fixed::from_int(2), rgb: [0, 0, 0] };
@@ -878,20 +884,25 @@ fn goto_and_attack_on_a_destroyed_ship_follow_the_original() {
 fn stop_all_ships_stops_the_team_and_filters_by_odf() {
     let s = scene();
     let [a, _, st, _] = s.ids;
+    let stopped = |commands: &[Command]| -> BTreeSet<EntityId> {
+        commands
+            .iter()
+            .flat_map(|c| match &c.kind {
+                CommandKind::Order(Order::Stop { units }) => units.clone(),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    // The first bool keeps only special-forces craft: the station carries no flag.
     let (_, commands) = run(&s, "A1.StopAllShips(0, nil, true, true)");
-    let stopped: BTreeSet<EntityId> = commands
-        .iter()
-        .flat_map(|c| match &c.kind {
-            CommandKind::Order(Order::Stop { units }) => units.clone(),
-            other => panic!("{other:?}"),
-        })
-        .collect();
-    assert_eq!(stopped, BTreeSet::from([a, st]));
+    assert_eq!(stopped(&commands), BTreeSet::from([a]));
+    let (_, commands) = run(&s, "A1.StopAllShips(0, nil, false, false)");
+    assert_eq!(stopped(&commands), BTreeSet::from([a, st]));
     let (_, commands) = run(&s, "A1.StopAllShips(0, 'fx_station.odf', false, true)");
     assert_eq!(commands.len(), 1);
     // Team -1 is every team.
     let (rt, commands) = run(&s, "A1.StopAllShips(-1, nil, true, true)");
-    assert_eq!(commands.len(), 4);
+    assert_eq!(commands.len(), 3);
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }
 

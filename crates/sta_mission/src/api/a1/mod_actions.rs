@@ -15,9 +15,15 @@
 //!
 //! **Same operation as A2** (the `A2` binding is called): `DisableLifeSupport`,
 //! `DisableSensors`, `GetRepair`, `Scout`, `HideObject`, `SetPathType`.
-//! `CommandAllShips(command, team, odf, flagged, skipStations)` takes Armada I's command
+//!
+//! `CommandAllShips(command, team, odf, flagged, skipStarbases)` takes Armada I's command
 //! numbers: STOP is 2, ATTACK 5 and AI_ATTACK 7 (an attack on whatever the craft sees, as
-//! `AI_Attack(unit)`); the other commands name no order without a target and are counted.
+//! `AI_Attack(unit)`); the other commands name no order without a target and are counted. It
+//! orders every live craft that is not a derelict, of `team` (-1: any), of the class `odf` (nil:
+//! any), carrying the special-forces flag when `flagged`, and, when `skipStarbases`, not of a
+//! class marked `is_starbase` in its ODF. `StopAllShips(team, odf, flagged, skipStarbases)` is
+//! `CommandAllShips(STOP, team, odf, flagged, skipStarbases)`. Units no player owns take no
+//! orders here.
 //!
 //! **Presentation requests** (`A1.<Name>` calls, no client consumer yet): `AddBillboardEffect`
 //! (only the first per object sticks until `RemoveBillboardEffect`) and `TriggerGameEvent`.
@@ -30,18 +36,46 @@ use mlua::{Function, Lua, MultiValue, Table, Value};
 use sta_core::EntityId;
 use sta_sim::present::Arg;
 
-use super::{Env, alias, def, rename_error};
+use sta_sim::command::Order;
+
+use super::{A, Env, alias, def};
 use crate::api::a2::PathTypes;
 
-/// Armada I `AiCommand` values with an order of their own, as their Armada II numbers.
-fn a2_command(command: i64) -> Option<i64> {
+/// Armada I `AiCommand` values with an order of their own (no target).
+fn a1_order(command: i64) -> Option<fn(Vec<EntityId>) -> Order> {
     match command {
-        // STOP.
-        2 => Some(3),
+        2 => Some(|units| Order::Stop { units }),
         // ATTACK and AI_ATTACK without a target: engage what the craft sees.
-        5 | 7 => Some(6),
+        5 | 7 => Some(|units| Order::AttackAny { units }),
         _ => None,
     }
+}
+
+/// `CommandAllShips(order, team, odf, flagged, skipStarbases)` (see the module notes).
+fn command_all(e: &Env, name: &str, order: fn(Vec<EntityId>) -> Order, a: &[A]) -> mlua::Result<()> {
+    let team = e.team_filter(name, a[0].int())?;
+    let ids: Vec<EntityId> = {
+        let c = e.ctx.borrow();
+        let odf = match &a[1] {
+            A::Str(s) => Some(s.as_str()),
+            _ => None,
+        };
+        let (flagged, skip_starbases) = (a[2].boolean(), a[3].boolean());
+        c.view
+            .units
+            .iter()
+            .filter(|u| u.owner.is_player() && team.is_none_or(|t| u.owner == t) && c.alive(u.id).is_some())
+            .filter(|u| !u.crew.is_some_and(|[now, max]| now < sta_core::Fixed::ONE && max > sta_core::Fixed::ZERO))
+            .filter(|u| crate::api::search::odf_ok(&c, u, odf))
+            .filter(|u| !flagged || crate::api::special_forces::flagged(&c, u.id))
+            .filter(|u| !skip_starbases || !c.def(u).is_some_and(|d| d.is_starbase))
+            .map(|u| u.id)
+            .collect()
+    };
+    for id in ids {
+        e.ctx.borrow_mut().order(id, order);
+    }
+    Ok(())
 }
 
 /// A call the original accepts and ignores: arguments of any shape, nothing queued.
@@ -65,19 +99,17 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         table.set(name, alias(lua, env, a2, name)?)?;
     }
 
-    let command_all: Function = a2.get("CommandAllShips")?;
-    table.set("CommandAllShips", def(lua, env, "CommandAllShips", &["iiSbb"], move |lua, e, _, a| {
-        let Some(command) = a2_command(a[0].int()) else {
+    table.set("CommandAllShips", def(lua, env, "CommandAllShips", &["iiSbb"], |_, e, _, a| {
+        let Some(order) = a1_order(a[0].int()) else {
             let why = format!("command {} has no order without a target", a[0].int());
             e.ctx.borrow_mut().unsupported(&format!("A1.CommandAllShips: {why}"));
             return Err(mlua::Error::runtime(format!("A1.CommandAllShips is not available: {why}")));
         };
-        let odf = match &a[2] {
-            super::A::Str(s) => Value::String(lua.create_string(s)?),
-            _ => Value::Nil,
-        };
-        let args = (command, a[1].int(), odf, a[3].boolean(), a[4].boolean());
-        command_all.call::<()>(args).map_err(rename_error)?;
+        command_all(e, "CommandAllShips", order, &a[1..])?;
+        Ok(Value::Nil)
+    })?)?;
+    table.set("StopAllShips", def(lua, env, "StopAllShips", &["iSbb"], |_, e, _, a| {
+        command_all(e, "StopAllShips", |units| Order::Stop { units }, a)?;
         Ok(Value::Nil)
     })?)?;
 

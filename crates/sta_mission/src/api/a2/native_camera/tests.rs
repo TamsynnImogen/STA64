@@ -346,3 +346,39 @@ fn center_camera_on_a_path_point_keeps_the_path_name_and_point() {
         CommandKind::Edit(Edit::Present(p)) if *p == call("CenterCamera", vec![Arg::Text("Camera_1".into()), Arg::Int(0)])
     ));
 }
+
+#[test]
+fn target_offset_track_left_and_segment_modifiers_are_bound() {
+    let (setup, sim, first, _) = scene();
+    let mut rt = runtime(&sim, &setup);
+    rt.eval::<()>(&format!(
+        "A2.CineractiveTargetOffset(0, 10, 0, false); A2.CineractiveTargetOffset('CamPath', 0.5, true); \
+         A2.CineractiveShotTrackLeft('Eye', 0, 'Aim', 2, {}); A2.CineractiveShotTrackLeft('Eye', 0, 'Aim', 2, 999999); \
+         A2.SetPathSegmentSpeedModifier(-1, 2)",
+        first.0
+    ))
+    .unwrap();
+    let got: Vec<Presentation> = rt
+        .take_commands()
+        .into_iter()
+        .map(|c| match c.kind {
+            CommandKind::Edit(Edit::Present(p)) => p,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let num = |x: f64| Arg::Num(Fixed::from_f64(x));
+    assert_eq!(
+        got,
+        vec![
+            call("CineractiveTargetOffset", vec![num(0.0), num(10.0), num(0.0), Arg::Bool(false)]),
+            call("CineractiveTargetOffset", vec![Arg::Text("CamPath".into()), num(0.5), Arg::Bool(true)]),
+            call("CineractiveShotTrackLeft", vec![Arg::Text("Eye".into()), Arg::Int(0), Arg::Text("Aim".into()), Arg::Int(2), Arg::Entity(first)]),
+            // An object that no longer resolves: Done resets, the tracks stay.
+            call("CineractiveShotTrackLeft", vec![Arg::Entity(EntityId::NONE)]),
+            call("SetPathSegmentSpeedModifier", vec![Arg::Int(-1), num(2.0)]),
+        ]
+    );
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+    assert!(rt.eval::<()>("A2.CineractiveShotTrackLeft('Eye', -1, 'Aim', 2, 1)").is_err());
+    assert!(rt.eval::<()>("A2.SetPathSegmentSpeedModifier(1.5, 2)").is_err());
+}

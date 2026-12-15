@@ -377,3 +377,92 @@ fn a_skipped_shot_keeps_the_camera_and_reads_done() {
     c.observe(&call("A2.CineractiveShot", vec![Arg::Text("RUN".into()), num(0.0), Arg::Bool(false)]), 102, &paths());
     assert!(!c.done_at(200));
 }
+
+#[test]
+fn a_target_offset_moves_the_point_looked_at_and_counts_towards_done() {
+    let mut c = Cineractive::default();
+    c.observe(&on(), 0, &paths());
+    c.observe(&call("A1.CineractiveShot", vec![Arg::Text("ONE".into()), Arg::Int(0), Arg::Entity(EntityId(7))]), 0, &paths());
+    let at = |_| Some(([100.0, 0.0, 0.0], [1.0, 0.0, 0.0]));
+    // Fixed, world axes: the camera aims 10 above the target.
+    c.observe(&call("A1.CineractiveTargetOffset", vec![num(0.0), num(10.0), num(0.0), Arg::Bool(false)]), 0, &paths());
+    assert_eq!(c.pose(1.0, &at).unwrap().1, [100.0, 10.0, 0.0]);
+    // Relative to a target facing +x: its forward (z) is world +x.
+    c.observe(&call("A2.CineractiveTargetOffset", vec![num(0.0), num(0.0), num(5.0), Arg::Bool(true)]), 0, &paths());
+    let look = c.pose(1.0, &at).unwrap().1;
+    assert!(len(sub(look, [105.0, 0.0, 0.0])) < 1e-6, "{look:?}");
+    // The path form runs relative to its first point and holds Done until it ends (3 segments at 1/s).
+    c.observe(&call("A1.CineractiveTargetOffset", vec![Arg::Text("RUN".into()), num(1.0), Arg::Bool(false)]), 0, &paths());
+    assert!(!c.done_at(3 * HZ - 1) && c.done_at(3 * HZ));
+    // A new shot resets it.
+    c.observe(&call("A1.CineractiveShot", vec![Arg::Text("ONE".into()), Arg::Int(0), Arg::Entity(EntityId(7))]), 0, &paths());
+    assert_eq!(c.shot.as_ref().unwrap().target_offset.what, Offset::Fixed([0.0; 3]));
+}
+
+/// The eye at the origin looking along +z at the start point; the object passes from right
+/// (+x) to left (-x) 100 units ahead.
+fn crossing(game: &str) -> (Cineractive, V3) {
+    let crossing = vec![
+        ("EYE".to_string(), vec![[0.0, 0.0, 0.0], [0.0, 0.0, 100.0], [0.0, 0.0, 300.0]]),
+        ("AIM".to_string(), vec![[9.0, 9.0, 9.0], [7.0, 7.0, 7.0], [0.0, 0.0, 200.0]]),
+    ];
+    let mut c = Cineractive::default();
+    c.observe(&on(), 0, &crossing);
+    c.observe(&call(&format!("{game}.CineractiveShotTrackLeft"), vec![Arg::Text("EYE".into()), Arg::Int(0), Arg::Text("AIM".into()), Arg::Int(2), Arg::Entity(EntityId(3))]), 1, &crossing);
+    let start = c.pose(2.0, &|_| Some(([50.0, 0.0, 100.0], [0.0, 0.0, 1.0]))).unwrap().1;
+    (c, start)
+}
+
+#[test]
+fn a_track_left_shot_waits_for_the_object_to_cross_left_then_follows_it() {
+    let (mut c, start) = crossing("A2");
+    // Armada II starts at the target path's point.
+    assert_eq!(start, [0.0, 0.0, 200.0]);
+    assert!(c.done_at(2), "a point eye and an object target are done at once");
+    // Moving left but still right of centre: it holds the start point.
+    let at = |x: f64| move |_| Some(([x, 0.0, 100.0], [-1.0, 0.0, 0.0]));
+    assert_eq!(c.pose(3.0, &at(10.0)).unwrap().1, [0.0, 0.0, 200.0]);
+    // Left of centre and still moving left: it latches on and follows, even back to the right.
+    assert_eq!(c.pose(4.0, &at(-10.0)).unwrap().1, [-10.0, 0.0, 100.0]);
+    assert_eq!(c.pose(5.0, &at(40.0)).unwrap().1, [40.0, 0.0, 100.0]);
+}
+
+#[test]
+fn armada_one_reads_the_track_left_start_from_the_eye_path() {
+    // The original reads index `j` of the eye path after checking it against the target path.
+    let (_, start) = crossing("A1");
+    assert_eq!(start, [0.0, 0.0, 300.0]);
+}
+
+#[test]
+fn a_segment_speed_modifier_scales_one_constant_speed_segment() {
+    let mut c = Cineractive::default();
+    c.observe(&on(), 0, &paths());
+    c.observe(&call("A2.CineractiveShot", vec![Arg::Text("UNEVEN".into()), num(1.0), Arg::Bool(true)]), 0, &paths());
+    // Without constant speed there is no factor list: nothing changes (2 s).
+    c.observe(&call("A2.SetPathSegmentSpeedModifier", vec![Arg::Int(1), num(2.0)]), 0, &paths());
+    assert!(c.done_at(2 * HZ));
+    // Constant speed: 1 s then 3 s; segment 1 twice as fast takes 1.5 s, 2.5 s in all.
+    c.observe(&call("A2.CineractiveConstantSpeed", vec![Arg::Bool(true)]), 0, &paths());
+    c.observe(&call("A2.SetPathSegmentSpeedModifier", vec![Arg::Int(1), num(2.0)]), 0, &paths());
+    // Indices outside the list do nothing.
+    c.observe(&call("A2.SetPathSegmentSpeedModifier", vec![Arg::Int(2), num(9.0)]), 0, &paths());
+    c.observe(&call("A2.SetPathSegmentSpeedModifier", vec![Arg::Int(-1), num(9.0)]), 0, &paths());
+    assert!(!c.done_at(5 * HZ / 2 - 1) && c.done_at(5 * HZ / 2));
+    // Multiplicative: another factor 3 makes it 0.5 s.
+    c.observe(&call("A2.SetPathSegmentSpeedModifier", vec![Arg::Int(1), num(3.0)]), 0, &paths());
+    assert!(!c.done_at(3 * HZ / 2 - 1) && c.done_at(3 * HZ / 2));
+}
+
+#[test]
+fn the_new_camera_calls_do_nothing_outside_a_cineractive() {
+    let mut c = Cineractive::default();
+    for p in [
+        call("A2.CineractiveTargetOffset", vec![num(0.0), num(1.0), num(0.0), Arg::Bool(false)]),
+        call("A2.CineractiveShotTrackLeft", vec![Arg::Text("RUN".into()), Arg::Int(0), Arg::Text("RUN".into()), Arg::Int(1), Arg::Entity(EntityId(3))]),
+        call("A2.SetPathSegmentSpeedModifier", vec![Arg::Int(0), num(2.0)]),
+    ] {
+        c.observe(&p, 4, &paths());
+    }
+    assert_eq!(c, Cineractive::default());
+}
