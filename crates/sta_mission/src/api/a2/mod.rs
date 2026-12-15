@@ -27,6 +27,7 @@ mod mod_actions;
 pub(super) use mod_actions::{LOOP, PathTypes};
 mod native_camera;
 mod native_flow;
+pub(crate) use camera::path_points;
 pub(crate) use native_flow::{awaiting_enter, awaiting_player};
 mod native_presentation;
 mod native_text;

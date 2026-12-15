@@ -107,6 +107,16 @@ impl PathRef {
     }
 }
 
+/// The points of a `Path(name)` value, in order (none for a name no path has yet); `None` when the
+/// value is not a path. For MMM's `unit:giveOrder(Order.X, path)`.
+pub(crate) fn path_points(ctx: &Shared, v: &Value) -> Option<Vec<Vec3>> {
+    let Value::UserData(u) = v else { return None };
+    let name = u.borrow::<PathRef>().ok()?.name.clone();
+    let c = ctx.borrow();
+    let points = c.paths.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).map(|(_, p)| p.as_slice()).unwrap_or_default();
+    Some(points.iter().map(|&[x, y, z]| crate::api::to_vec3(f64::from(x), f64::from(y), f64::from(z))).collect())
+}
+
 fn fixed(n: f64) -> mlua::Result<Fixed> {
     if !n.is_finite() || !(-2147483648.0..2147483648.0).contains(&n) {
         return Err(mlua::Error::runtime(

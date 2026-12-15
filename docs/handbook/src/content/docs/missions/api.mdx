@@ -11,6 +11,8 @@ sources:
   - crates/sta_mission/src/api/timer.rs
   - crates/sta_mission/src/api/handle_fields.rs
   - crates/sta_mission/src/api/craft.rs
+  - crates/sta_mission/src/api/engine_command.rs
+  - crates/sta_mission/src/api/entity_action.rs
   - crates/sta_mission/src/api/entity_hook.rs
   - crates/sta_mission/src/api/condition_monitor.rs
   - crates/sta_mission/src/api/a2/objects.rs
@@ -108,7 +110,12 @@ player's input would. This keeps scripts deterministic in lockstep.
 movement autonomy, and with `Order.SpecialWeaponNone`, `SpecialWeaponMedium` or
 `SpecialWeaponHigh` its special-weapon autonomy; the unit then stops. Neither
 is a move or a special attack. `Order.RedAlert`, `YellowAlert` and `GreenAlert`
-set the unit's alert as the player's buttons do.
+set the unit's alert as the player's buttons do. `Order.Scout`,
+`SearchAndDestroy` and `Repair` ignore any target given with them, as the
+engine does. `Order.Go`, `GoWarp` and `Patrol` take a `Path(name)`: the unit
+flies the path's points in order (`GoWarp` asks for warp on the first leg), or
+patrols it. `Order.GoWarp` to a point asks for warp, and `Order.Attack` toward a
+`Vector` attacks that point.
 
 ### Other areas the host implements
 
@@ -265,6 +272,13 @@ These calls no stock mission makes follow the original engines:
 - `SetPathType(path, type)` keeps the type on the named path, shared by every
   unit: type 2 makes a later `Goto` along it patrol the path, any other type is
   one-way. `Patrol` sets type 2 on its path first, whatever its unit.
+- In Armada II, Fleet Operations and Roots, `CommandAllShips`,
+  `SetCommandWhatWhoVO` and `SetCommandWhatWhoParamVO` give the commands the
+  engine carries out without a target (stop 3, repair 17, search and destroy 22,
+  scout 24, the alerts 27 to 29, the autonomy levels 46 to 51) whatever the
+  object; an autonomy level then stops the craft. `SetCommandWhatWhoVO` also
+  takes go-single 5 (as go) and go-warp 43 and 44 (a move toward the object that
+  asks for warp). Other commands raise an error and are listed as unsupported.
 - `StopAllShips` is `CommandAllShips` with the stop command. Armada I's
   `CommandAllShips` takes Armada I command numbers (stop 2, attack 5 and 7);
   its first flag keeps only special-forces craft, its second leaves out

@@ -25,13 +25,15 @@
 //! - `CommandAllShips(command, team, odf, flag_a, flag_b)` issues the command
 //!   to every craft of the list that is not dying and not a derelict, whose
 //!   real team is `team` (-1: any), whose class is `odf` (null: any), that is
-//!   not a station when `flag_b` is set, and that has an unidentified
-//!   per-craft state byte set when `flag_a` is set. The command is given with
+//!   not a station when `flag_b` is set, and that carries the special-forces
+//!   flag when `flag_a` is set (LUA-28). The command is given with
 //!   no target, the same way `Stop(unit)` and `AI_Attack(unit)` give theirs
-//!   (read from the executable, static), so only `STOP` (3) and `ATTACK` (6,
-//!   without a target: `Order::AttackAny`) have a seam; any other command raises and is
-//!   counted before anything is queued. `flag_a == true` raises and is
-//!   counted too (the state byte is not identified). The derelict test is the
+//!   (read from the executable, static): `ATTACK` (6) without a target is
+//!   `Order::AttackAny`, and every command the engine carries out without
+//!   reading a target (STOP, GET_REPAIR, SEARCH_AND_DESTROY, SCOUT, the three
+//!   alerts, the six autonomy levels: `api::engine_command`) is that order.
+//!   Any other command raises and is counted before anything is queued. The
+//!   derelict test is the
 //!   crew approximation `IsCompromised` uses. Craft with no player owner (the
 //!   neutral seat) cannot be ordered and are skipped. Orders go out in
 //!   ascending id as each craft's owner, like `Stop`.
@@ -48,11 +50,7 @@ use super::queries::craft_family;
 use crate::api::search::odf_ok;
 use crate::api::{Ctx, Shared};
 
-/// `AiCommand` values of the executable's name table.
-const CMD_STOP: i64 = 3;
-const CMD_ATTACK: i64 = 6;
-/// Highest `AiCommand` value.
-const CMD_LAST: i64 = 56;
+use crate::api::engine_command::{Untargeted, cmd::{ATTACK as CMD_ATTACK, LAST as CMD_LAST}};
 
 /// What `GetNextCraft` returns when no list walk is in progress (before any
 /// `GetFirstCraft`, or after the end). Not measured: the engine's cursor is
@@ -216,10 +214,13 @@ fn command_all_ships(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()>
                     .ok_or_else(|| mlua::Error::runtime(format!("A2.{NAME} requires a valid team number")))?;
                 Some(seat)
             };
-            let order: fn(Vec<EntityId>) -> Order = match command {
-                CMD_STOP => |units| Order::Stop { units },
-                CMD_ATTACK => |units| Order::AttackAny { units },
-                n => return Err(gap(&c, NAME, &format!("command {n} has no order without a target"))),
+            // ATTACK without a target engages what the craft sees; `None` stands for it.
+            let untargeted = match command {
+                CMD_ATTACK => None,
+                n => match Untargeted::of(n) {
+                    Some(u) => Some(u),
+                    None => return Err(gap(&c, NAME, &format!("command {n} has no order without a target"))),
+                },
             };
             let candidates: Vec<EntityId> = {
                 let b = c.borrow();
@@ -245,7 +246,12 @@ fn command_all_ships(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()>
                 targets.push(id);
             }
             for id in targets {
-                c.borrow_mut().order(id, order);
+                let orders = untargeted.map_or_else(|| vec![Order::AttackAny { units: vec![id] }], |u| u.orders(id));
+                for order in orders {
+                    if !c.borrow_mut().order(id, |_| order) {
+                        break;
+                    }
+                }
             }
             Ok(())
         })?,

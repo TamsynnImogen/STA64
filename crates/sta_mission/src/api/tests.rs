@@ -332,6 +332,52 @@ fn autonomy_orders_set_the_level_then_stop() {
     assert!(g.rt.unsupported().is_empty(), "{:?}", g.rt.unsupported());
 }
 
+/// Roots (#2028 C2): MMM hands the engine's command the point, object or path as given; scout,
+/// search and destroy and repair ignore it, an attack toward a point is a point attack, the warp
+/// forms of Go ask for warp, and Go and Patrol fly a `Path`.
+#[test]
+fn give_order_passes_the_target_kind_the_engine_command_reads() {
+    let mut g = game(
+        r#"
+        local f = EntityFinder()
+        local hero, foe = f:findOne('hero'), f:findOne('foe')
+        hero:giveOrder(Order.Scout, Vector(1, 0, 2))
+        hero:giveOrder(Order.SearchAndDestroy, foe)
+        hero:giveOrder(Order.SearchAndDestroy)
+        hero:giveOrder(Order.Repair)
+        hero:giveOrder(Order.Attack, Vector(10, 0, 20))
+        hero:giveOrder(Order.GoWarp, Vector(30, 0, 40))
+        local p = Path('c2_route')
+        p:append(Vector(100, 0, 0)); p:append(Vector(200, 0, 0))
+        hero:giveOrder(Order.GoWarp, p)
+        hero:giveOrder(Order.Patrol, p)
+        hero:giveOrder(Order.Go, Path('c2_nothing'))
+        "#,
+    );
+    let orders: Vec<_> = g.rt.take_commands().into_iter().map(|c| match c.kind {
+        CommandKind::Order(order) => order,
+        other => panic!("not an order: {other:?}"),
+    }).collect();
+    let v = |x: i32, z: i32| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) };
+    let units = vec![HERO];
+    assert_eq!(
+        orders,
+        [
+            Order::Scout { units: units.clone() },
+            Order::SearchAndDestroy { units: units.clone() },
+            Order::SearchAndDestroy { units: units.clone() },
+            Order::Repair { units: units.clone(), yard: None },
+            Order::AttackPoint { units: units.clone(), at: v(10, 20) },
+            Order::MoveWarp { units: units.clone(), to: v(30, 40), queue: false },
+            Order::MoveWarp { units: units.clone(), to: v(100, 0), queue: false },
+            Order::Move { units: units.clone(), to: v(200, 0), queue: true, mode: None },
+            Order::Patrol { units, points: vec![v(100, 0), v(200, 0)] },
+        ]
+    );
+    // A path with no points gives nothing and is counted.
+    assert_eq!(g.rt.unsupported(), [("giveOrder Go: path without points".to_owned(), 1)]);
+}
+
 #[test]
 fn immediate_cloak_and_explode_become_script_edits_on_a_spawned_ship() {
     let content = Arc::new(sta_sim::specials::fixture::db());

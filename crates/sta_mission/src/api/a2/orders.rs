@@ -52,20 +52,15 @@ use crate::api::entity_ref::EntityRef;
 use crate::api::search::stem;
 use crate::api::{Shared, edit_feedback, pos_f64, spawn, to_vec3, vector};
 
-/// `AiCommand` values (read from the executable) the `SetCommand*VO` calls use.
 /// The sim's cap on a script's turn rate, in radians per second.
 const MAX_OMEGA: f64 = sta_sim::command::MAX_SCRIPT_OMEGA as f64;
-const CMD_STOP: i64 = 3;
-const CMD_GO: i64 = 4;
-const CMD_ATTACK: i64 = 6;
-const CMD_MINE: i64 = 21;
-const CMD_GUARD: i64 = 23;
-const CMD_BUILD: i64 = 25;
-const CMD_TRADE_SOURCE: i64 = 34;
-const CMD_TRADE_DESTINATION: i64 = 35;
-const CMD_TRADE_LOAD: i64 = 37;
-/// Highest `AiCommand` value.
-const CMD_LAST: i64 = 56;
+/// `AiCommand` values (read from the executable) the `SetCommand*VO` calls use.
+use crate::api::engine_command::cmd::{
+    ATTACK as CMD_ATTACK, BUILD as CMD_BUILD, END_TRADE as CMD_TRADE_DESTINATION, GIVE_RESOURCE as CMD_TRADE_LOAD, GO as CMD_GO,
+    GO_SINGLE as CMD_GO_SINGLE, GO_WARP as CMD_GO_WARP, GO_WARP_SINGLE as CMD_GO_WARP_SINGLE, GUARD as CMD_GUARD, LAST as CMD_LAST,
+    MINE as CMD_MINE, START_TRADE as CMD_TRADE_SOURCE, STOP as CMD_STOP,
+};
+use crate::api::engine_command::Untargeted;
 
 #[derive(Clone)]
 pub(super) struct Env {
@@ -488,6 +483,35 @@ fn guard(e: &Env, name: &str, unit: EntityId, ward: EntityId) -> mlua::Result<Va
     nothing()
 }
 
+/// SET_COMMAND `what` from `unit` toward the object `target` (`SetCommandWhatWhoVO`): the
+/// commands that ignore their target (`engine_command`), GO and GO_SINGLE (a move to the object),
+/// GO_WARP and GO_WARP_SINGLE (`Goto(unit, object, true)`: a move that asks for warp), ATTACK,
+/// GUARD, MINE and the cargo route ends. Anything else raises and is counted.
+fn command_toward(e: &Env, name: &str, what: i64, unit: &UnitView, target: &UnitView) -> mlua::Result<Value> {
+    if let Some(command) = Untargeted::of(what) {
+        for order in command.orders(unit.id) {
+            e.order(name, unit.id, |_| order)?;
+        }
+        return nothing();
+    }
+    match what {
+        CMD_GO | CMD_GO_SINGLE => e.order(name, unit.id, |units| Order::Move { units, to: target.pos, queue: false, mode: None })?,
+        CMD_GO_WARP | CMD_GO_WARP_SINGLE => e.order(name, unit.id, |units| Order::MoveWarp { units, to: target.pos, queue: false })?,
+        CMD_ATTACK => return attack(e, name, unit.id, target.id),
+        CMD_GUARD => return guard(e, name, unit.id, target.id),
+        CMD_MINE => e.order(name, unit.id, |units| Order::Mine { units, node: target.id })?,
+        CMD_TRADE_SOURCE | CMD_TRADE_DESTINATION => {
+            let action = if what == CMD_TRADE_SOURCE { TradeAction::Source(target.id) } else { TradeAction::Destination(target.id) };
+            return cargo_route(e, name, unit, target, action);
+        }
+        other => {
+            let why = format!("{} toward an object has no order in the sim seam", command_name(other));
+            return Err(e.gap(name, &why));
+        }
+    }
+    nothing()
+}
+
 /// The commands the `SetCommandWhat...VO` calls can map onto the sim's orders.
 fn command_name(what: i64) -> String {
     match what {
@@ -803,37 +827,22 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     })?)?;
 
     // `SetCommandWhat...VO(who, command, ...)`: SET_COMMAND with a target
-    // object (both objects must be live craft, else nothing happens), a
+    // object (both objects must be live, else nothing happens), a
     // parameter, or a position. The trailing bool is the voice acknowledgement:
     // not measured, not applied.
     table.set("SetCommandWhatWhoVO", def(lua, &env, "SetCommandWhatWhoVO", &["hihb"], |_, e, _, a| {
         let what = command_arg("SetCommandWhatWhoVO", &a[1])?;
         let (Some(unit), Some(target)) = (e.alive(a[0].id()), e.alive(a[2].id())) else { return nothing() };
-        match what {
-            CMD_GO => {
-                e.order("SetCommandWhatWhoVO", unit.id, |units| Order::Move { units, to: target.pos, queue: false, mode: None })?;
-            }
-            CMD_ATTACK => return attack(e, "SetCommandWhatWhoVO", unit.id, target.id),
-            CMD_GUARD => return guard(e, "SetCommandWhatWhoVO", unit.id, target.id),
-            CMD_MINE => {
-                e.order("SetCommandWhatWhoVO", unit.id, |units| Order::Mine { units, node: target.id })?;
-            }
-            CMD_TRADE_SOURCE | CMD_TRADE_DESTINATION => {
-                let action = if what == CMD_TRADE_SOURCE { TradeAction::Source(target.id) } else { TradeAction::Destination(target.id) };
-                return cargo_route(e, "SetCommandWhatWhoVO", &unit, &target, action);
-            }
-            other => {
-                let why = format!("{} toward an object has no order in the sim seam", command_name(other));
-                return Err(e.gap("SetCommandWhatWhoVO", &why));
-            }
-        }
-        nothing()
+        command_toward(e, "SetCommandWhatWhoVO", what, &unit, &target)
     })?)?;
+    // The parameter is read by GUARD (not at all) and GIVE_RESOURCE (the resource); the commands
+    // that ignore their target ignore it too. The rest raise: what a parameter does to them is not
+    // measured.
     table.set("SetCommandWhatWhoParamVO", def(lua, &env, "SetCommandWhatWhoParamVO", &["hihib"], |_, e, _, a| {
         let what = command_arg("SetCommandWhatWhoParamVO", &a[1])?;
         let (Some(unit), Some(target)) = (e.alive(a[0].id()), e.alive(a[2].id())) else { return nothing() };
-        if what == CMD_GUARD {
-            return guard(e, "SetCommandWhatWhoParamVO", unit.id, target.id);
+        if what == CMD_GUARD || Untargeted::of(what).is_some() {
+            return command_toward(e, "SetCommandWhatWhoParamVO", what, &unit, &target);
         }
         if what == CMD_TRADE_LOAD {
             let Some(resource) = i32::try_from(a[3].int()).ok().and_then(TradeResource::from_native) else { return nothing() };
