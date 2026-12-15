@@ -187,6 +187,16 @@ impl Plugin for ImpactFxPlugin {
     }
 }
 
+/// Where an impact explosion goes and which way it faces: a Fleet Operations rumble explosion with `rootNode` set at
+/// the target's root, in the target's frame; every other one at the hit node when the shot's drawing gives one, else
+/// at the event's place, facing along the hit (read from the hooks, static, for `rootNode`).
+pub(super) fn impact_place(def: &sta_content::ExplosionDef, root: Vec3, heading: Vec3, node: Option<Vec3>, at: Vec3, dir: Vec3) -> (Vec3, Vec3) {
+    if def.rumble.is_some_and(|r| r.at_root()) {
+        return (root, heading);
+    }
+    (node.unwrap_or(at), dir)
+}
+
 /// splitmix64 to a float in `[0, 1)`; one stream per `(unit, tick, idx, salt)`.
 pub(super) fn rand(unit: EntityId, tick: Tick, idx: u8, salt: u8) -> f32 {
     let mut z = ((unit.0 as u64) << 40) ^ (tick << 8) ^ idx as u64 ^ ((salt as u64) << 32);
@@ -384,9 +394,9 @@ pub(super) fn spawn_impacts(
                     });
                     let impact = gun.impact_explosion(raised)?;
                     let definition = db.explosions().explosion(impact)?;
-                    let spot = points.as_ref().and_then(|p| p.of(*by, *weapon, *target)).unwrap_or(at);
                     let radius = gun.impact_radius();
-                    super::stock_explosions::with_definition(db, definition, *target, spot, dir, radius, clock.now() * TICK_HZ as f64)
+                    let (spot, facing) = impact_place(definition, s.pos, s.heading, points.as_ref().and_then(|p| p.of(*by, *weapon, *target)), at, dir);
+                    super::stock_explosions::with_definition(db, definition, *target, spot, facing, radius, clock.now() * TICK_HZ as f64)
                 });
                 if let (Some(queue), Some(request)) = (explosions.as_mut(), authored_fx) {
                     queue.0.push(request);
@@ -944,6 +954,22 @@ mod tests {
         assert_eq!(gun.impact_explosion(HitShields::raised(Some(&u), 1)), Some("hullboom"));
         assert_eq!(gun.impact_explosion(HitShields::raised(None, 0)), Some("hullboom"), "a unit gone with the hit");
         assert!(!HitShields::raised(Some(&u), 9));
+    }
+
+    /// `rootNode` puts a rumble explosion at the target's root in its frame; without it, or for another class, the
+    /// explosion goes to the hit node, else the event's place (read from the hooks, static). Invented values.
+    #[test]
+    fn a_root_node_rumble_explosion_sits_at_the_target_root() {
+        let def = |root: Option<bool>, rumble: bool| sta_content::ExplosionDef {
+            name: "boom".into(), class: "rumbleexplode".into(), sound: None, model: None, length: None, shockwave: None,
+            shockwave_delay: None, shockwave_minimum: None,
+            rumble: rumble.then_some(sta_content::RumbleDef { root_node: root, ..sta_content::RumbleDef::default() }),
+        };
+        let (root, heading, node, at, dir) = (Vec3::new(1.0, 2.0, 3.0), Vec3::X, Some(Vec3::new(9.0, 0.0, 0.0)), Vec3::splat(5.0), Vec3::Z);
+        assert_eq!(impact_place(&def(Some(true), true), root, heading, node, at, dir), (root, heading));
+        assert_eq!(impact_place(&def(Some(false), true), root, heading, node, at, dir), (node.unwrap(), dir));
+        assert_eq!(impact_place(&def(None, true), root, heading, None, at, dir), (at, dir), "absent: the hit, no node: the event's place");
+        assert_eq!(impact_place(&def(None, false), root, heading, node, at, dir), (node.unwrap(), dir), "no rumble keys (another profile)");
     }
     use crate::app::configure_sets;
     use crate::sim_link::{ContentRes, SimLinkPlugin};

@@ -95,7 +95,7 @@ fn look(sprite: &str) -> ShotLook {
 }
 
 fn explosion_def() -> ExplosionDef {
-    ExplosionDef { name: "boom".into(), class: "fireballexplode".into(), sound: None, model: Some("cluster".into()), length: Some(fx(2.0)), shockwave: Some("ring".into()), shockwave_delay: Some(fx(0.2)), shockwave_minimum: Some(fx(10.0)) }
+    ExplosionDef { name: "boom".into(), class: "fireballexplode".into(), sound: None, model: Some("cluster".into()), length: Some(fx(2.0)), shockwave: Some("ring".into()), shockwave_delay: Some(fx(0.2)), shockwave_minimum: Some(fx(10.0)), rumble: None }
 }
 
 fn shockwave_def() -> ShockwaveDef {

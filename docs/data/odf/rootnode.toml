@@ -6,6 +6,7 @@ kind = "bool"
 purpose = "Place the explosion at the object root instead of the hit hardpoint"
 
 [support]
-status = "no"
+status = "yes"
+note = "Fleet Operations rumble explosion: nonzero builds the impact explosion at the target root in the target frame; zero at the hit node when the shot drawing gives one, else at the hit."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

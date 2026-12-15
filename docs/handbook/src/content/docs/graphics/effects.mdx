@@ -409,6 +409,12 @@ model only gives the radius). Under the Stock look:
   the fuller the planet is of its class's population cap. The tint eases in and
   out with the planet's cities: a planet that changes hands loses the old tint
   before the new one comes in.
+- A race's `cityTextureName` names the stem of the city textures its colonies
+  show (`PD_<stem>1`, `PD_<stem>2` and their `alloc` pictures), and `numCities`
+  how they fill in. In the Armada II and Fleet Operations profiles a race that
+  leaves `cityTextureName` out takes the engine's own default stem, whose
+  textures the install provides; set it to `""` for no cities. Armada I has no
+  city layer, and the Native profile draws one only where the race names a stem.
 
 ```ini title="mymod_planet.odf"
 groundTextureName = "MY_GROUND"

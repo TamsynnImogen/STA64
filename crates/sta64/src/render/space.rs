@@ -151,13 +151,14 @@ fn star_index_limits(cfg: Option<&sta_assets::cfg_h::CfgH>) -> [i64; 3] {
     limits
 }
 
-/// The `ART_CFG.h` count keys of the Armada I layers, in [`STAR_PREFIXES`] order (the detail
-/// level 2 row, as [`StarSizing::from_cfg`] reads).
-const A1_STAR_COUNT_KEYS: [&str; 3] = [
-    "DETAIL_2_STARFIELD_BACKGROUND_STAR_COUNT",
-    "DETAIL_2_STARFIELD_MEDIUM_STAR_COUNT",
-    "DETAIL_2_STARFIELD_CLOSE_STAR_COUNT",
-];
+/// The `ART_CFG.h` count key of an Armada I layer (index into [`STAR_PREFIXES`]) in detail row `level`
+/// (`DETAIL_<level>_STARFIELD_<BACKGROUND|MEDIUM|CLOSE>_STAR_COUNT`). The original reads the row of the
+/// current detail level (read from the executable, static); STA64 reads [`STAR_DETAIL_LEVEL`]'s
+/// (INTERIM, until a detail setting selects the row).
+fn a1_star_count_key(layer: usize, level: u8) -> String {
+    const LAYERS: [&str; 3] = ["BACKGROUND", "MEDIUM", "CLOSE"];
+    format!("DETAIL_{level}_STARFIELD_{}_STAR_COUNT", LAYERS[layer.min(2)])
+}
 
 /// The starfield's `(sprite, count, scale)` entries for `profile`.
 ///
@@ -179,9 +180,9 @@ pub fn star_entries(
     if profile == sta_content::Profile::Sta1Classic {
         let entries = STAR_PREFIXES
             .iter()
-            .zip(A1_STAR_COUNT_KEYS)
-            .filter_map(|(p, key)| {
-                let n = cfg?.i64(key)?;
+            .enumerate()
+            .filter_map(|(layer, p)| {
+                let n = cfg?.i64(&a1_star_count_key(layer, STAR_DETAIL_LEVEL))?;
                 (n > 0).then(|| (format!("{p}.0"), n as u32, 1.0))
             })
             .collect();
@@ -200,9 +201,10 @@ pub fn star_entries(
     Some(entries)
 }
 
-/// The detail row of `ART_CFG.h` the starfield reads (`DETAIL_<n>_STARFIELD_*`). STA64 has no
-/// detail setting that selects among the engine's rows yet, so the middle one stands in (interim,
-/// as for the other `ART_CFG.h` reads).
+/// The detail row of `ART_CFG.h` the starfield reads (`DETAIL_<n>_STARFIELD_*`): the counts, sizes and
+/// distances in every game (Armada I's counts included). The engines read the row of the current
+/// detail level; STA64 has no detail setting that selects among the rows yet, so the middle one
+/// stands in (INTERIM, as for the other `ART_CFG.h` reads).
 pub const STAR_DETAIL_LEVEL: u8 = 2;
 
 /// The size and distance rows of the three layers, in [`STAR_PREFIXES`] order.
@@ -885,6 +887,10 @@ float DETAIL_3_STARFIELD_MEDIUM_STAR_MAX_SIZE = 33.0;
         let entries = star_entries(sta_content::Profile::Sta1Classic, Some(&odf), Some(&cfg)).unwrap();
         assert_eq!(entries, [("bstar.0".to_owned(), 12, 1.0), ("mstar.0".to_owned(), 2, 1.0)]);
         assert_eq!(star_entries(sta_content::Profile::Sta1Classic, None, Some(&cfg)).unwrap().len(), 2);
+        // The counts come from the same detail row as the sizes (STAR_DETAIL_LEVEL), not a row of their own.
+        let other = sta_assets::cfg_h::CfgH::parse("int DETAIL_0_STARFIELD_BACKGROUND_STAR_COUNT = 12;\n");
+        assert_eq!(star_entries(sta_content::Profile::Sta1Classic, None, Some(&other)), Some(Vec::new()));
+        assert_eq!(a1_star_count_key(2, STAR_DETAIL_LEVEL), format!("DETAIL_{STAR_DETAIL_LEVEL}_STARFIELD_CLOSE_STAR_COUNT"));
     }
 
     /// Install-gated: the install's own `ART_CFG.h` and starfield ODF, read at run time;

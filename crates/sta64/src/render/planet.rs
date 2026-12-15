@@ -696,14 +696,20 @@ fn atmosphere_state(cities: Option<&PlanetCities>, view: &sta_sim::WorldView, id
 // (16x16, value = (R+G+B)/765) as alpha = 0.4 x clamp((P - value) k), P = population / cfgPOP_HEAVY + 1 / k, k = the
 // race's `numCities`, blended over the ground and lit as the ground is. The population drawn is not the sim's: it
 // eases toward it at 200 a second of simulation time and falls to 0 before a new owner's race is drawn (read from the
-// executable, static). Armada I and the Fleet Ops line have no `cityTextureName`, so no layer. Stock shows exactly
-// that; the Refit look adds its own night-side lights over the same layer (the original has none).
+// executable, static). A race ODF without `cityTextureName` takes the engine's default stem in the Armada II family
+// (read from the executable, static; the Fleet Operations builds run the same engine and their races set the key);
+// one set to nothing has no layer. Armada I reads no such key, so it has no layer whatever its races say; STA64's own
+// profile draws a layer only where a race names its stem. Stock shows exactly that; the Refit look adds its own
+// night-side lights over the same layer (the original has none).
 
 /// The people per second the drawn population moves by: `cfgPLANET_POP_MORPH_RATE`, a key no `RTS_CFG.h` sets, so the
 /// executable's own 200 (read from the executable's data, static).
 pub const POP_MORPH_RATE: f32 = 200.0;
 /// `numCities` when a race ODF lacks the key (the executable's default).
 const DEFAULT_CITY_COUNT: f32 = 10.0;
+/// `cityTextureName` when an Armada II-family race ODF lacks the key: the stem the engine falls back to, whose textures
+/// are files of the player's install (read from the executable, static).
+const DEFAULT_CITY_STEM: &str = "ECFR";
 /// Where the layer sits, as a share of the ground's radius: just outside the ground, so it draws over the near
 /// hemisphere (`space::sphere` faces outward, so Bevy's back-face culling keeps the camera's side of each sphere).
 const CITY_RADIUS: f32 = 1.0015;
@@ -745,8 +751,9 @@ impl CityRaces {
         let mut tint_by_stem = std::collections::BTreeMap::new();
         for race in races.iter() {
             let odf = sta_content::odf::resolve_exact_for_profile(&race.stem, profile, load).ok();
-            let city = odf.as_ref().and_then(|odf| {
-                let texture = odf.str("citytexturename").map(str::trim).unwrap_or("");
+            let city = odf.as_ref().filter(|_| profile != sta_content::Profile::Sta1Classic).and_then(|odf| {
+                let fallback = if profile.is_armada2() { DEFAULT_CITY_STEM } else { "" };
+                let texture = odf.str("citytexturename").map_or(fallback, str::trim);
                 if texture.is_empty() {
                     return None;
                 }
@@ -1445,8 +1452,8 @@ mod tests {
         assert_eq!(super::colony_state(&v, EntityId(6)), None);
     }
 
-    /// The races with cities come from the race ODFs' `cityTextureName` and `numCities`; a race without the key
-    /// (Armada I, the Fleet Ops line) has none; the key's absence of `numCities` means 10.
+    /// The races with cities come from the race ODFs' `cityTextureName` and `numCities`; a race that sets the key to
+    /// nothing has none; the absence of `numCities` means 10.
     #[test]
     fn city_races_come_from_the_race_odfs() {
         let (races, _) = sta_content::Races::load_with(&mut |name, version| {
@@ -1475,6 +1482,35 @@ mod tests {
         assert_eq!(cities.get("ALPHA"), Some(&super::CityRace { texture: "ECFR".into(), count: 35.0 }));
         assert_eq!(cities.get("beta"), Some(&super::CityRace { texture: "BORG".into(), count: 10.0 }));
         assert_eq!(cities.get("gamma"), None);
+    }
+
+    /// #1790: a race ODF without `cityTextureName` takes the engine's default stem in the Armada II family, none in
+    /// STA64's own profile; Armada I reads no such key, so no race there has cities (read from the executable, static).
+    #[test]
+    fn an_absent_city_texture_takes_the_default_stem_in_the_armada_two_family_only() {
+        let load = |name: &str, version: usize| -> Option<String> {
+            if version != 0 {
+                return None;
+            }
+            match name.trim_end_matches(".odf") {
+                "races" => Some("numberofraces=3\nrace0=a\nrace1=b\nrace2=c".into()),
+                "a" => Some("name=alpha\nnumCities=20.0".into()),
+                "b" => Some("name=beta\ncityTextureName=\"OWN\"".into()),
+                "c" => Some("name=gamma\ncityTextureName=\"\"".into()),
+                _ => None,
+            }
+        };
+        let (races, _) = sta_content::Races::load_with(&mut |n, v| load(n, v));
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let cities = super::CityRaces::from_loader(&races, profile, &mut |n, v| load(n, v));
+            assert_eq!(cities.get("alpha"), Some(&super::CityRace { texture: super::DEFAULT_CITY_STEM.into(), count: 20.0 }), "{profile:?}");
+            assert_eq!(cities.get("beta").map(|c| c.texture.as_str()), Some("OWN"));
+            assert_eq!(cities.get("gamma"), None, "{profile:?}: set to nothing, no layer");
+        }
+        let native = super::CityRaces::from_loader(&races, sta_content::Profile::Native, &mut |n, v| load(n, v));
+        assert_eq!((native.get("alpha"), native.get("beta").map(|c| c.texture.as_str())), (None, Some("OWN")));
+        let a1 = super::CityRaces::from_loader(&races, sta_content::Profile::Sta1Classic, &mut |n, v| load(n, v));
+        assert_eq!((a1.get("alpha"), a1.get("beta")), (None, None), "Armada I has no city layer");
     }
 
     /// The city layer is a third mesh per hemisphere (mode.z 3) in both looks, sorted behind the clouds.

@@ -9,6 +9,7 @@ sources:
   - crates/sta64/src/ui/hud/model.rs
   - crates/sta_content/src/explosion.rs
   - crates/sta64/src/render/fx/stock_explosions.rs
+  - crates/sta64/src/render/fx/stock_rumble.rs
   - crates/sta_sim/src/nebula.rs
   - crates/sta64/src/audio/voices.rs
   - crates/sta_content/src/weapon.rs
@@ -137,6 +138,28 @@ key inherits the parent class's value.
 Artillery ordnance (`classLabel = "artillery"`) fired at a location makes its
 `objectName` explosion where it lands, with `blastRadius`, in Armada I, Armada
 II and every Fleet Operations build alike.
+
+Under the Fleet Operations profiles (`fo3`, `fleetops4`, `fo4`) an explosion of
+class `rumbleexplode` (an impact explosion or an artillery `objectName`) also
+shakes the camera. `rumbleStrength` (a whole number) sets how far each step can
+throw the view, `rumbleDuration` how many seconds it lasts, fading out towards
+the end, and `rumbleArea` how far from the camera, on the map plane, it is
+felt; at that distance it is gone. Without a strength or a duration there is no
+shake. The shake runs its whole duration even when the fireball's `length` is
+shorter. With `rootNode = 1` the explosion sits at the struck unit's centre
+instead of where the shot hit. The shake is the player's own view only: it is
+drawn from the game's display randomness and changes nothing in the match. The
+other profiles have no such class and ignore these keys. `createObject` is not
+read yet.
+
+```ini title="my_quake.odf"
+classLabel = "rumbleexplode"
+dbName = "my_cluster"
+length = 2.0
+rumbleStrength = 4
+rumbleDuration = 1.5
+rumbleArea = 800
+```
 
 ```ini title="my_boom.odf"
 classLabel = "fireballexplode"

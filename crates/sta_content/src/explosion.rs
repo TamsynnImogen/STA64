@@ -30,9 +30,9 @@ use crate::{Profile, Warning};
 
 /// The explosion ODF a unit names: class `fireballexplode` and the other explosion classes.
 ///
-/// The keys are read from every class; which classes use which key is established only for
-/// `fireballexplode` (static). For the other classes (a rumble or omega explosion) only the
-/// class label and `explSound` are meaningful until they are traced (not measured).
+/// The keys are read from every class; which classes use which key is established for
+/// `fireballexplode` (static) and for the Fleet Operations hooks' `rumbleexplode`, which derives
+/// from it ([`RumbleDef`]; read from the hooks, static).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExplosionDef {
     /// The ODF's name, lower case, no folder, no extension.
@@ -53,6 +53,56 @@ pub struct ExplosionDef {
     pub shockwave_delay: Option<Fixed>,
     /// `shockwaveMinimum`: the size the craft's radius must exceed for a shockwave (static).
     pub shockwave_minimum: Option<Fixed>,
+    /// The rumble keys of a `rumbleexplode` under the Fleet Operations hooks; `None` for every
+    /// other class and in the profiles without the hooks, whose engines have no such class (read
+    /// from the executables and the hooks, static).
+    pub rumble: Option<RumbleDef>,
+}
+
+/// A rumble explosion's own keys (class `rumbleexplode`, Fleet Operations hooks; read from the
+/// hooks, static). A key that is absent stays `None`; the accessors apply the hook's zero.
+///
+/// Presentation only: the camera shake draws on the client's own random numbers, never the sim's
+/// (the hook calls the engine's non-synchronised generator), and nothing here enters the digest.
+/// `createObject` (the object the hook builds at the explosion) is not read: that object is a
+/// game object with its own weapons, a sim matter.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RumbleDef {
+    /// `rumbleArea`: the distance over which the shake falls to nothing (world units).
+    pub area: Option<Fixed>,
+    /// `rumbleDuration`: seconds the shake lasts.
+    pub duration: Option<Fixed>,
+    /// `rumbleStrength`: an integer; each frame's step on an axis is drawn from `0..strength`.
+    pub strength: Option<i32>,
+    /// `rootNode`: nonzero places the explosion at the target's root, zero at the hit node.
+    pub root_node: Option<bool>,
+}
+
+impl RumbleDef {
+    /// `rumbleArea`, else zero.
+    pub fn area(&self) -> Fixed {
+        self.area.unwrap_or(Fixed::ZERO)
+    }
+
+    /// `rumbleDuration`, else zero.
+    pub fn duration(&self) -> Fixed {
+        self.duration.unwrap_or(Fixed::ZERO)
+    }
+
+    /// `rumbleStrength`, else zero.
+    pub fn strength(&self) -> i32 {
+        self.strength.unwrap_or(0)
+    }
+
+    /// `rootNode`, else off: the explosion goes to the hit node when there is one.
+    pub fn at_root(&self) -> bool {
+        self.root_node.unwrap_or(false)
+    }
+
+    /// Whether it shakes the camera at all: a positive strength and duration (read from the hooks, static).
+    pub fn shakes(&self) -> bool {
+        self.strength() > 0 && self.duration() > Fixed::ZERO
+    }
 }
 
 /// A shockwave ODF (class `shockwavexplode`, or its omega and arc variants `omegaexplode` and
@@ -346,6 +396,7 @@ impl ExplosionTable {
                 shockwave: r.text("shockwave"),
                 shockwave_delay: nonneg(&mut r, "shockwaveDelay"),
                 shockwave_minimum: nonneg(&mut r, "shockwaveMinimum"),
+                rumble: rumble(&mut r, odf.class_label(), profile),
                 name: key.clone(),
             };
             let wave = def.shockwave.as_deref().map(stem).filter(|w| !w.is_empty() && w != "null");
@@ -422,6 +473,21 @@ fn shockwave_def(wave: &str, odf: &sta_odf::Odf, profile: Profile, warnings: &mu
 pub(crate) fn explosion_sound(odf: &sta_odf::Odf, profile: Profile) -> Option<String> {
     let name = odf.str("explSound").map(str::trim).filter(|s| !s.is_empty())?;
     Some(if profile == Profile::Native { name.to_owned() } else { name.chars().take(15).collect() })
+}
+
+/// The rumble keys of a `rumbleexplode` under the Fleet Operations hooks (read from the hooks, static); none for any
+/// other class or profile.
+fn rumble(r: &mut Reader<'_>, class: Option<&str>, profile: Profile) -> Option<RumbleDef> {
+    if !profile.has_fo_hook() || !class.is_some_and(|c| c.trim().eq_ignore_ascii_case("rumbleexplode")) {
+        return None;
+    }
+    let num = |r: &mut Reader<'_>, key: &str| r.num(key).map(|v| Fixed::from_f64(v.clamp(-1.0e9, 1.0e9)));
+    Some(RumbleDef {
+        area: num(r, "rumbleArea"),
+        duration: num(r, "rumbleDuration"),
+        strength: r.num("rumbleStrength").map(|v| v.clamp(i32::MIN as f64, i32::MAX as f64) as i32),
+        root_node: r.num("rootNode").map(|v| v as i64 != 0),
+    })
 }
 
 /// A non-negative number, `None` when the key is absent or not a number (the latter warns).
@@ -701,5 +767,38 @@ mod tests {
         let c = ChunkCfg::from_cfg("ART_CFG.h", &cfg, &mut w);
         assert_eq!(c.size_factor, None);
         assert!(w.iter().any(|w| w.message.contains("ST3D_CHUNK_SIZE_FACTOR")), "{w:?}");
+    }
+
+    /// The rumble keys are read for a `rumbleexplode` under the Fleet Operations hooks only: the other engines have
+    /// no such class (read from the executables and the hooks, static). Absent keys are the hook's zero: no shake.
+    #[test]
+    fn rumble_keys_are_read_for_the_hooks_rumble_class_only() {
+        let files = [
+            ("quake", "classLabel = \"rumbleexplode\"\ndbName = \"cluster\"\nrumbleArea = 900\nrumbleDuration = 2.5\nrumbleStrength = 4\nrootNode = 1\n"),
+            ("calm", "classLabel = \"rumbleexplode\"\n"),
+            ("plain", "classLabel = \"fireballexplode\"\nrumbleStrength = 4\nrumbleDuration = 1\n"),
+        ];
+        let map: HashMap<String, String> = files.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect();
+        let read = |profile: Profile| {
+            let map = map.clone();
+            let mut loader = move |n: &str, v: usize| -> Option<String> { (v == 0).then(|| map.get(n.trim_end_matches(".odf")).cloned()).flatten() };
+            ExplosionTable::read(["quake", "calm", "plain"], profile, &mut loader, &mut Vec::new())
+        };
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let t = read(profile);
+            let q = t.explosion("quake").unwrap().rumble.expect("read under the hooks");
+            assert_eq!((q.area(), q.duration(), q.strength(), q.at_root()), (fx(900.0), fx(2.5), 4, true), "{profile:?}");
+            assert!(q.shakes());
+            let calm = t.explosion("calm").unwrap().rumble.expect("the class, keys absent");
+            assert_eq!((calm.area(), calm.duration(), calm.strength(), calm.at_root()), (Fixed::ZERO, Fixed::ZERO, 0, false));
+            assert!(!calm.shakes(), "no strength, no duration: no shake");
+            assert_eq!(t.explosion("plain").unwrap().rumble, None, "another class does not rumble");
+        }
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native] {
+            assert_eq!(read(profile).explosion("quake").unwrap().rumble, None, "{profile:?}: no rumble class there");
+        }
+        // A strength without a duration, or a duration without strength, does not shake.
+        assert!(!RumbleDef { strength: Some(3), ..RumbleDef::default() }.shakes());
+        assert!(!RumbleDef { duration: Some(fx(1.0)), ..RumbleDef::default() }.shakes());
     }
 }

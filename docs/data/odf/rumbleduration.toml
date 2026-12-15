@@ -6,6 +6,7 @@ kind = "float"
 purpose = "Seconds the screen-shake lasts"
 
 [support]
-status = "no"
+status = "yes"
+note = "Fleet Operations rumble explosion: seconds the camera shake runs, fading as 1 - (t/duration)^2; it runs its full length even when the fireball ends sooner. Zero means no shake."
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

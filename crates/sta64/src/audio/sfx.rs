@@ -508,7 +508,7 @@ mod tests {
     fn explosion(name: &str, sound: Option<&str>) -> sta_content::ExplosionDef {
         sta_content::ExplosionDef {
             name: name.into(), class: "fireballexplode".into(), sound: sound.map(str::to_owned), model: None, length: None,
-            shockwave: None, shockwave_delay: None, shockwave_minimum: None,
+            shockwave: None, shockwave_delay: None, shockwave_minimum: None, rumble: None,
         }
     }
 

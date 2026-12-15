@@ -13,6 +13,7 @@ sources:
   - crates/sta_sim/src/specials/a2_federation.rs
   - crates/sta_sim/src/specials/a2_channel.rs
   - crates/sta_sim/src/specials/mod.rs
+  - crates/sta64/src/render/fx/stock_cloak.rs
   - crates/sta64/src/ui/hud/stock/mod.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/mine_array.rs
@@ -154,9 +155,13 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   `effectTimer` from full to the cloaked opacity and back (one fixed value per
   game, `transparency` is not read; Roots' is higher). `sta1classic` instead
   shows one opacity shared by every ship in transition, not tied to
-  `effectTimer`. The shimmer, the cloaked texture and the enhanced-cloak light
-  are not drawn yet. A mission's immediate cloak shows the cloaked opacity at
-  once, with no ramp.
+  `effectTimer`. While the opacity runs, a ripple moves over each hull part,
+  some points clearer and some fainter than the ramp (Roots draws its own
+  variant; `sta1classic` has none). A fully cloaked ship with a stock device
+  shows no ripple; one with a `cloakingdeviceimp` keeps it rippling. The
+  cloaked texture and the enhanced-cloak light are not drawn yet. A mission's
+  immediate cloak shows the cloaked opacity at once, with no ramp, also when it
+  cuts short an engage that was under way.
 - The cloak button is ignored while any cloak is still engaging or
   disengaging. A decloak order from a mission script is ignored while engaging
   in `sta1classic`, `sta2classic` and `native`; in the Fleet Operations
