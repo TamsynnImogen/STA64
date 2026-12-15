@@ -35,6 +35,10 @@ pub struct WorldView {
     pub ammunition: AmmunitionView,
     #[serde(default)]
     pub mission_cargo: MissionCargoView,
+    /// What the Roots loader reads of freighters, resource nodes, fields and orbital stations
+    /// (mission scripts only).
+    #[serde(default)]
+    pub mission_objects: crate::mission_objects::MissionObjectsView,
     /// Ascending id.
     pub players: Vec<PlayerView>,
     #[serde(default)]

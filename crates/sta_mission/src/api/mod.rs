@@ -81,6 +81,7 @@ mod roots_economy;
 mod roots_fields;
 mod roots_objects;
 mod roots_production;
+mod roots_world;
 mod search;
 mod state_queries;
 mod condition_monitor;
@@ -1110,6 +1111,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     ignored::install(lua)?;
     race::install(lua, ctx)?;
     roots_fields::install(lua)?;
+    roots_world::install(lua)?;
     roots_docks::install(lua)?;
     roots_economy::install(lua)?;
     roots_objects::install(lua, ctx)?;

@@ -254,3 +254,45 @@ pub(crate) fn step(db: &ContentDb, units: &mut Entities) {
         }
     }
 }
+
+/// Every finished orbital station on a planet's orbit, with its bearing from the planet's centre
+/// (the Roots loader's `orbitalOmega`, the engine's orbit angle), ascending id.
+pub(crate) fn orbital_rows(db: &ContentDb, units: &Entities) -> Vec<crate::mission_objects::OrbitalRow> {
+    let (planets, _) = from_entities(db, units);
+    units
+        .iter()
+        .filter(|e| e.progress.is_none() && db.unit(e.def).is_some_and(is_orbital))
+        .filter_map(|e| {
+            let p = on_ring(&planets, e.pos)?;
+            let bearing = crate::kinematics::atan2(e.pos.x - p.pos.x, e.pos.z - p.pos.z);
+            Some(crate::mission_objects::OrbitalRow { id: e.id, planet: p.id, bearing })
+        })
+        .collect()
+}
+
+impl crate::Sim {
+    /// `Edit::OrbitBearing` (the Roots loader's `orbitalOmega` write): the station moves to
+    /// `bearing` radians on its planet's orbit, facing outward, as the orbit step places it.
+    /// False for anything but a live, finished orbital station on a planet's orbit.
+    pub(crate) fn edit_orbit_bearing(&mut self, id: EntityId, bearing: Fixed) -> bool {
+        let Some(db) = self.content.clone() else { return false };
+        let (planets, _) = from_entities(&db, &self.units);
+        let Some(p) = self
+            .units
+            .get(id)
+            .filter(|e| e.progress.is_none() && !e.flags.contains(crate::view::UnitFlags::DYING) && db.unit(e.def).is_some_and(is_orbital))
+            .and_then(|e| on_ring(&planets, e.pos))
+        else {
+            return false;
+        };
+        // `(sin a, cos a)`: `rotate_by` turns +X toward +Z, so it gives `(cos a, sin a)` of +X.
+        let turn = Fixed::from_bits(bearing.to_bits().rem_euclid(TAU.to_bits()));
+        let (cos, sin) = crate::kinematics::rotate_by((Fixed::ONE, Fixed::ZERO), turn);
+        let h = (sin, cos);
+        let r = p.radius + Fixed::from_int(ALTITUDE);
+        let Some(e) = self.units.get_mut(id) else { return false };
+        e.pos = Vec3 { x: p.pos.x + h.0 * r, y: p.pos.y, z: p.pos.z + h.1 * r };
+        e.heading = h;
+        true
+    }
+}

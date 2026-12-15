@@ -905,6 +905,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&attitudes).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(self.mine_arrays.rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.specials.max_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.economy.infinite_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.script_objects.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1411,6 +1413,18 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the "never depletes" flags missions wrote.
+        let (node_infinite_rows, rest): (Vec<(EntityId, bool)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        // Appended in the development format: engine fields missions wrote that no rule reads.
+        let (script_object_rows, rest): (crate::mission_objects::ScriptObjectRows, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1731,6 +1745,7 @@ impl Sim {
             return Err(corrupt("invalid Armada I dilithium capacities"));
         }
         economy.restore_docks(docks, &units, clock).ok_or_else(|| corrupt("freighter docks"))?;
+        economy.restore_infinite(node_infinite_rows, &units, content.as_deref()).ok_or_else(|| corrupt("resource node infinite rows"))?;
         economy.restore_trade(trade, &units, content.as_deref(), clock).ok_or_else(|| corrupt("cargo routes"))?;
         economy.restore_personnel(personnel_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         economy.restore_adjust(adjust_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
@@ -1829,6 +1844,7 @@ impl Sim {
             wormhole_transit: Default::default(),
             belts: Default::default(),
             mine_arrays: Default::default(),
+            script_objects: Default::default(),
         };
         if armada_one_victory.is_some_and(|mode: crate::victory::ArmadaOneVictory| !mode.valid(&sim)) {
             return Err(corrupt("invalid Armada I multiplayer victory state"));
@@ -1863,6 +1879,8 @@ impl Sim {
             return Err(corrupt("mine array row of a unit that is not a mine array"));
         }
         sim.mine_arrays = crate::mine_array::MineArrays::restore(mine_rows).ok_or_else(|| corrupt("unordered mine array rows"))?;
+        sim.script_objects = crate::mission_objects::ScriptObjects::restore(script_object_rows, &sim.units, sim.content.as_deref())
+            .ok_or_else(|| corrupt("script-written object rows"))?;
         if let Some(record) = region_states {
             sim.region_states = crate::regions::state::RegionStates::from_rec(record, &sim.regions).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         }
@@ -2494,8 +2512,9 @@ mod tests {
         // No trailer is damage, not another build; the last numbered format had none and loads.
         assert!(matches!(Sim::from_snapshot(body, sim.content.clone()), Err(SnapshotError::Corrupt(_))));
         // Format 127 ends before the records appended in the development format (here the special
-        // energy maximums, an empty list).
-        let mut numbered = body[..body.len() - 1].to_vec();
+        // energy maximums, the resource node flags and the script-written objects missions wrote:
+        // two empty lists, then three).
+        let mut numbered = body[..body.len() - 5].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

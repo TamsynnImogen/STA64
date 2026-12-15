@@ -54,6 +54,8 @@ pub const AFTER_FORMAT_59: &[u8] = &[
 /// The empty sections the development format appends after format 127.
 pub const DEV_APPENDED: &[u8] = &[
     0, // special energy maximums missions wrote
+    0, // resource node flags missions wrote
+    0, 0, 0, // wormhole names, holding beam counts and nebula switches missions wrote
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

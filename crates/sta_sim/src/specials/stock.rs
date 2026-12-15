@@ -355,7 +355,8 @@ impl Specials {
                 // shows at the model's own size.
                 let hazard = db.unit(units.get(effect.target)?.def)?.special_hazard?;
                 let storm = hazard.storm?;
-                let count = storm.count_at(now.saturating_sub(started), hazard.lifetime).unwrap_or(1);
+                let hold = super::field_time::storm_hold(&storm, started, effect.until);
+                let count = storm.count_at(now.saturating_sub(started), hold).unwrap_or(1);
                 return Some((effect.target, storm.step_size * Fixed::from_int(count as i32)));
             }
             if effect.until <= now || !a1 {
@@ -1457,7 +1458,8 @@ impl Sim {
                 // A shrinking ion storm does no more harm: the original ends its hold by flagging off what it
                 // affects (read from the executable, static; that the flag ends the damage is inferred).
                 let shrinking = kind == FieldKind::IonStorm && hazard.storm.is_some_and(|storm| {
-                    self.clock.saturating_sub(started) > Tick::from(storm.steps).saturating_add(hazard.lifetime)
+                    let hold = super::field_time::storm_hold(&storm, started, effect.until);
+                    self.clock.saturating_sub(started) > Tick::from(storm.steps).saturating_add(hold)
                 });
                 if kind != FieldKind::Nebula && !shrinking && !(kind == FieldKind::Ultritium && db.profile() == Profile::Sta1Classic) {
                     let frac = field_fraction(self.clock, started, effect.until, growth, shrink);

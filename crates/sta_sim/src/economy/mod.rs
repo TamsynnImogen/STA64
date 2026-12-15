@@ -71,6 +71,7 @@ mod personnel;
 pub mod recycle;
 #[cfg(test)]
 mod recycle_tests;
+mod script_world;
 mod seat;
 mod ships;
 pub(crate) mod trade;
@@ -221,6 +222,12 @@ fn planet_trickle(db: &ContentDb, def: ContentKey) -> Option<(Fixed, Fixed)> {
     (floor > Fixed::ZERO).then_some((floor, fraction))
 }
 
+/// Whether a load fills a hold: at or above it, unless both are empty (a hold of zero for a
+/// resource is no full hold while nothing is aboard).
+fn full(capacity: Fixed, cargo: Fixed) -> bool {
+    (capacity > Fixed::ZERO || cargo > Fixed::ZERO) && cargo >= capacity
+}
+
 /// Whether the node's data says it never depletes (`infinite`).
 fn is_infinite(db: &ContentDb, def: ContentKey) -> bool {
     db.unit(def).is_some_and(|d| {
@@ -336,6 +343,9 @@ pub struct Economy {
     /// once mined: `((node, resource), amount)` ascending. Saved, and hashed once any row exists.
     pools: BTreeMap<(EntityId, u8), Fixed>,
     miners: Table<Miner>,
+    /// Nodes whose "never depletes" flag a mission wrote (`Edit::NodeInfinite`), in place of
+    /// their data's `infinite`; ascending id. Saved, and hashed once any row exists.
+    infinite: BTreeMap<EntityId, bool>,
     docks: Table<dock::Ticket>,
     traders: Table<trade::Merchant>,
     /// Latinum each team's cargo ships unloaded at each team's stations, `((from, to), amount)`
@@ -450,7 +460,7 @@ impl Economy {
     ) -> Option<u8> {
         let offered = db.unit(node_def).map_or([true, false, false, false], sta_content::resources::node_slots);
         let own = node_resource(db, node_def);
-        let infinite = is_infinite(db, node_def);
+        let infinite = self.is_infinite(db, node, node_def);
         let has = |r: u8| {
             let slot = usize::from(r);
             offered.get(slot).copied().unwrap_or(false) && miner.can_mine_resource(slot) && allow(slot)
@@ -481,7 +491,7 @@ impl Economy {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty()
+        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty()
     }
 
     /// A player's stock per resource id; empty until they have any.
@@ -931,8 +941,9 @@ impl Economy {
                         }
                         let capacity = capacity_for(db, def, m.res, cfg.capacity);
                         let left = self.left_of(db, m.node, node_def, m.res);
-                        // A hold of zero for this resource is no full hold: the freighter waits.
-                        if capacity > Fixed::ZERO && m.cargo >= capacity || (left == Fixed::ZERO && m.cargo > Fixed::ZERO)
+                        // A hold of zero for this resource is no full hold: the freighter waits. A
+                        // load at or above the hold is (a script may write the load or its resource).
+                        if full(capacity, m.cargo) || (left == Fixed::ZERO && m.cargo > Fixed::ZERO)
                         {
                             m.phase = Phase::ToDock;
                             break;
@@ -944,11 +955,12 @@ impl Economy {
                         // CON-51: a planet's node at or below its `trickleAmount` is held there and
                         // yields `trickleMiningRateFraction` of the miner's rate (read from the
                         // executable, static). A node with data for only one of the two depletes as before.
-                        let trickle = planet_trickle(db, node_def).filter(|(floor, _)| left <= *floor && !is_infinite(db, node_def));
+                        let infinite = self.is_infinite(db, m.node, node_def);
+                        let trickle = planet_trickle(db, node_def).filter(|(floor, _)| left <= *floor && !infinite);
                         let race = attrs.race(id).or_else(|| db.unit(def).map(|d| d.race.as_str())).unwrap_or("");
                         let rate = mining_rate(db, &cfg, node_def, db.rules().race_mining_rate_modifier(race));
                         let rate = trickle.map_or(rate, |(_, fraction)| rate * fraction);
-                        let take = rate.min(capacity - m.cargo).min(if trickle.is_some() || is_infinite(db, node_def) { capacity } else { left });
+                        let take = rate.min((capacity - m.cargo).max(Fixed::ZERO)).min(if trickle.is_some() || infinite { capacity } else { left });
                         // Use the resource actually selected from the node's pools.
                         if db.profile() == sta_content::Profile::Fo4
                             && let Some(unit) = db.unit(def)
@@ -961,12 +973,12 @@ impl Economy {
                         } else {
                             m.cargo = m.cargo + take;
                         }
-                        if !is_infinite(db, node_def) && trickle.is_none() {
+                        if !infinite && trickle.is_none() {
                             // Taking a planet's node below its trickle amount leaves it at the amount.
                             let floor = planet_trickle(db, node_def).map_or(Fixed::ZERO, |(floor, _)| floor);
                             self.set_left(db, m.node, node_def, m.res, (left - take).max(floor));
                         }
-                        if capacity > Fixed::ZERO && m.cargo >= capacity {
+                        if full(capacity, m.cargo) {
                             m.phase = Phase::ToDock;
                         }
                         break;
@@ -1102,7 +1114,9 @@ impl Economy {
             if m.phase != was || dock.is_some() {
                 events.push(SimEvent::MinerPhase { id, phase: m.phase.announced(), node: m.node, dock });
             }
-            if m.phase == Phase::Idle && m.cargo == Fixed::ZERO {
+            // An empty idle record goes, unless it holds the resource a script wrote (it has no node).
+            let written = m.node == EntityId::NONE && m.res != script_world::default_slot(db, def);
+            if m.phase == Phase::Idle && m.cargo == Fixed::ZERO && !written {
                 self.miners.remove(id);
             } else {
                 self.miners.insert(id, m);
@@ -1119,6 +1133,7 @@ impl Economy {
             self.nodes.remove(id);
         }
         self.pools.retain(|(id, _), _| units.contains(*id));
+        self.infinite.retain(|id, _| units.contains(*id));
     }
 
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
@@ -1141,6 +1156,14 @@ impl Economy {
                 h.u64(u64::from(id.0));
                 h.u64(u64::from(res));
                 h.fixed(left);
+            }
+        }
+        if !self.infinite.is_empty() {
+            h.u64(0x6e6f_6465_696e_6669);
+            h.u64(self.infinite.len() as u64);
+            for (&id, &on) in &self.infinite {
+                h.u64(u64::from(id.0));
+                h.u64(u64::from(on));
             }
         }
         h.u64(self.miners.len() as u64);
@@ -1252,3 +1275,5 @@ mod income_tests;
 mod mining_rate_tests;
 #[cfg(test)]
 mod freight_rules_tests;
+#[cfg(test)]
+mod script_world_tests;

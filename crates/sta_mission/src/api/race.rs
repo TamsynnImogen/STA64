@@ -67,6 +67,11 @@ impl UserData for Race {
     }
 }
 
+/// A `Race` value for a race name.
+pub(crate) fn race_value(lua: &Lua, ctx: &Shared, name: String) -> mlua::Result<Value> {
+    Ok(Value::UserData(lua.create_userdata(Race(name, ctx.clone()))?))
+}
+
 /// The race name of a `Race` value or a plain string.
 pub(crate) fn race_name(v: &Value) -> Option<String> {
     match v {

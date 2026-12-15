@@ -119,8 +119,11 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
         }
         Ok(Value::Table(t))
     });
-    getter(f, "station", |_, _, l| l == "pod", |lua, e, c, id, _| {
-        entity_or_nil(lua, e, c, c.view.producer_rows.iter().find(|r| r.pods.contains(&id)).map(|r| r.id))
+    // A pod's station, or the station a freighter's berth is at (`roots_world`).
+    getter(f, "station", |_, _, l| l == "pod" || l == "freighter", |lua, e, c, id, _| {
+        let station = super::roots_world::freighter_station(c, id)
+            .unwrap_or_else(|| c.view.producer_rows.iter().find(|r| r.pods.contains(&id)).map(|r| r.id));
+        entity_or_nil(lua, e, c, station)
     });
     getter(f, "rallyPoint", |_, _, l| rally_class(l), |lua, _, _, _, row| {
         let p = row.and_then(|r| r.rally).map_or((0.0, 0.0, 0.0), super::pos_f64);

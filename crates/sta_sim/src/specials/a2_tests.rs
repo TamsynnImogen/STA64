@@ -1015,6 +1015,8 @@ fn a2_holding_beam_boards_and_releases_a_live_target() {
     let out = sim.step(&[cast(0, caster, 4, Target::Entity(target))]);
     assert!(super::a1_special_active(&out.view, caster, 4));
     assert!(!sim.subsystem_state(target, Subsystem::Engines).unwrap().0);
+    // #2028 R3 part 2: scripts count the holding beams on a unit.
+    assert_eq!((out.view.mission_objects.holding_beams(target), out.view.mission_objects.holding_beams(caster)), (1, 0));
 
     let mut restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
     for _ in 0..4 {
@@ -1028,6 +1030,7 @@ fn a2_holding_beam_boards_and_releases_a_live_target() {
     let out = sim.step(&[cast(0, caster, 4, Target::None)]);
     assert!(!super::a1_special_active(&out.view, caster, 4));
     assert!(sim.subsystem_state(target, Subsystem::Engines).unwrap().0);
+    assert_eq!(out.view.mission_objects.holding_beams(target), 0, "released");
 }
 
 #[test]
@@ -1910,4 +1913,85 @@ fn a_held_special_closes_in_three_dimensions_and_survives_a_save() {
     }
     assert!(fired, "fired once in reach in 3D");
     assert!(!sim.scripted.a1_special_pending(caster) && !back.scripted.a1_special_pending(caster));
+}
+
+/// #2028 R3 part 2: a storm's phase and the seconds left of its hold, as mission scripts read
+/// them (Opening 3, Open 2, Closing 1), and a write of the seconds left while it holds: the hold
+/// is that long from now and the storm then shrinks as before. Invented values.
+#[test]
+fn a_script_reads_and_extends_an_ion_storms_hold() {
+    use sta_content::stock_special::{FieldKind, Hazard, StockSpecial, StormGrowth};
+    let mut project = special("launch_storm", A2Effect::Stock(StockSpecial::Field {
+        kind: FieldKind::IonStorm, growth: 0, shrink: 0, scale: Fixed::ONE,
+    }), A2Target::Point, false);
+    project.stock_object = Some("storm_fixture".into());
+    let mut field = UnitDef::new("storm_fixture", "ionstorm_obj");
+    field.special_hazard = Some(Hazard { radius: fixed(75), damage: fixed(60), lifetime: 6, storm: Some(StormGrowth::new(Some(3.5), Some(0.5))) });
+    let db = ContentDb::builder().profile(Profile::Fo4)
+        .unit(ship("caster", &["launch_storm"])).unit(field)
+        .weapon(project).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let storm = sim.content().unwrap().key("storm_fixture").unwrap();
+    sim.step(&[cast(0, caster, 0, Target::Point(pos(100)))]);
+    let id = (0..10).find_map(|_| sim.step(&[]).view.units.iter().find(|u| u.def == storm).map(|u| u.id)).unwrap();
+    let row = |sim: &Sim| sim.view().mission_objects.field(id).copied();
+    let secs = |steps: i32| Fixed::from_int(steps) / Fixed::from_int(30);
+    let first = row(&sim).unwrap();
+    assert_eq!((first.kind, first.state, first.time_left), (crate::mission_objects::FieldKind::IonStorm, 3, secs(6)), "growing: the whole hold is left");
+    while row(&sim).unwrap().state == 3 {
+        sim.step(&[]);
+    }
+    let open = row(&sim).unwrap();
+    assert_eq!(open.state, 2);
+    assert!(open.time_left < secs(6));
+    sim.step(&[]);
+    assert_eq!(row(&sim).unwrap().time_left, open.time_left - secs(1), "the hold runs down one step a step");
+    let script = |e| Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(e) };
+    sim.step(&[script(Edit::FieldTimeLeft(id, Fixed::ONE))]);
+    assert_eq!(row(&sim).unwrap().time_left, secs(29), "a second from the write, one step of it gone");
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    let mut holding = 0;
+    while row(&sim).is_some_and(|r| r.state == 2) {
+        assert_eq!(sim.step(&[]).view.digest, loaded.step(&[]).view.digest);
+        holding += 1;
+    }
+    assert_eq!(holding, 30, "it holds the written second out");
+    assert_eq!(row(&sim).map(|r| (r.state, r.time_left)), Some((1, Fixed::ZERO)), "then shrinks");
+    assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::FieldTimeLeft(id, Fixed::ONE)), "a shrinking storm no longer reads it");
+    assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::FieldTimeLeft(caster, Fixed::ONE)), "no field");
+}
+
+/// #2028 R3 part 2: a utritium ball's life left as scripts read it, and a write of it: at or
+/// below zero the ball goes at the next step. Invented values.
+#[test]
+fn a_script_reads_and_ends_a_utritium_balls_life() {
+    use sta_content::stock_special::{FieldKind, Hazard, StockSpecial};
+    let mut project = special("launch_ball", A2Effect::Stock(StockSpecial::Field {
+        kind: FieldKind::Ultritium, growth: 0, shrink: 0, scale: Fixed::ONE,
+    }), A2Target::Point, false);
+    project.stock_object = Some("ball_fixture".into());
+    let mut field = UnitDef::new("ball_fixture", "u_ball_obj");
+    field.special_hazard = Some(Hazard { radius: fixed(75), damage: fixed(1), lifetime: 300, storm: None });
+    let db = ContentDb::builder().profile(Profile::Fo4)
+        .unit(ship("caster", &["launch_ball"])).unit(field)
+        .weapon(project).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let ball = sim.content().unwrap().key("ball_fixture").unwrap();
+    sim.step(&[cast(0, caster, 0, Target::Point(pos(100)))]);
+    let id = (0..10).find_map(|_| sim.step(&[]).view.units.iter().find(|u| u.def == ball).map(|u| u.id)).unwrap();
+    let left = |sim: &Sim| sim.view().mission_objects.field(id).map(|r| (r.kind, r.time_left));
+    let (kind, before) = left(&sim).unwrap();
+    assert_eq!(kind, crate::mission_objects::FieldKind::UtritiumBall);
+    assert!(before > Fixed::from_int(9) && before <= Fixed::from_int(10), "{before:?}");
+    sim.step(&[]);
+    assert_eq!(left(&sim).unwrap().1, before - Fixed::ONE / Fixed::from_int(30));
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::FieldTimeLeft(id, Fixed::from_int(2))));
+    assert_eq!(left(&sim).unwrap().1, Fixed::from_int(2));
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::FieldTimeLeft(id, -Fixed::ONE)));
+    for _ in 0..2 {
+        sim.step(&[]);
+    }
+    assert!(sim.unit(id).is_none_or(|u| u.flags.contains(crate::view::UnitFlags::DYING)), "gone at the next step");
 }

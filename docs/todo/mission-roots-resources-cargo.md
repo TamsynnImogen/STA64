@@ -15,4 +15,4 @@
 
 ## Follow-ups
 
-- [ ] Batch R3 part 2: `Freighter.spaceRemaining` and the freighter names (`amount`, `resource`, `droppingOff`, `source`, `station`, `maxAmount`, `getMaxAmount`), `ResourceInterface.infinite`, `miner`, `orbitalStation`, `Planet.oldRace`, `hasShields` (Q6), `orbitalOmega` and `numberOfHoldingBeams` (Q5), `IonStorm`/`UtritiumBall` `timeLeft` and `state`, `UtritiumBall.owner`, `Nebula.allowConstruction`, `Mine.state`, `Wormhole.name`.
+- [x] Batch R3 part 2 (done in the R3 part 2 PR; `UtritiumBall.owner` moved to batch S1, `Mine.state` waits for mine handles in R5): `Freighter.spaceRemaining` and the freighter names (`amount`, `resource`, `droppingOff`, `source`, `station`, `maxAmount`, `getMaxAmount`), `ResourceInterface.infinite`, `miner`, `orbitalStation`, `Planet.oldRace`, `hasShields` (Q6), `orbitalOmega` and `numberOfHoldingBeams` (Q5), `IonStorm`/`UtritiumBall` `timeLeft` and `state`, `UtritiumBall.owner`, `Nebula.allowConstruction`, `Mine.state`, `Wormhole.name`.

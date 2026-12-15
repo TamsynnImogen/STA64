@@ -128,6 +128,10 @@ impl UserData for Entity {
         f.add_field_method_get("maxCrew", |_, e| Ok(e.num("Entity.maxCrew", |u| u.crew.map_or(0.0, |c| c[1].to_f32() as f64))));
         f.add_field_method_get("name", |_, e| {
             let c = e.ctx.borrow();
+            // A wormhole's `name` is its display name (`roots_world`).
+            if let Some(name) = super::roots_world::gate_name(&c, e) {
+                return Ok(name);
+            }
             if let Some(spawn::Overlay::Text(t)) = spawn::overlay_get(&c, &e.key, "Entity.name") {
                 return Ok(t);
             }
@@ -214,6 +218,9 @@ impl UserData for Entity {
         });
         f.add_field_method_set("name", |_, e, value: Value| {
             let mut c = e.ctx.borrow_mut();
+            if super::roots_world::set_gate_name(&mut c, e, &value) {
+                return Ok(());
+            }
             match value {
                 Value::String(s) => {
                     spawn::assign(&mut c, &e.key, AttrEdit::Name(s.to_string_lossy().to_string()));
@@ -273,6 +280,7 @@ impl UserData for Entity {
         super::roots_fields::add_entity_fields(f);
         super::roots_objects::add_entity_fields(f);
         super::roots_production::add_entity_fields(f);
+        super::roots_world::add_entity_fields(f);
         super::roots_docks::add_entity_fields(f);
         super::roots_economy::add_entity_fields(f);
         f.add_field_function_set("owner", |lua, this: AnyUserData, value: Value| {
