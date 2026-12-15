@@ -8,3 +8,4 @@
 - [ ] Command ODF keys (`source`, `sourceNot`, `sourceTypeOr`, `dest`, `needsTarget`, `commandName`, `preferredPosition`, `menu`, `param`) are read in the client without a profile gate although Armada I has no command ODFs (dormant; `crates/sta64`).
 - [ ] `cleansingWeaponIndex` is read in the stock Armada II profile only, though the Fleet Operations engines keep the same reader (opposite of a must-stop; status partial).
 - [ ] The Armada I gates added here follow the profile, not the Armada I compatibility feature (the host engine keeps reading the keys), unlike the older `shipType` / `addToPlanner` / `healthRate` gates, which also apply under the feature. Settle one rule.
+- [ ] The colony beam's no-distance-break rule (`sta_sim/src/specials/stock.rs`, `beam_out_of_reach`) has no sim test: the channel fixture would need a populated planet. Add one with the next colony-beam fixture.
