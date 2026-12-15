@@ -147,6 +147,9 @@ Keep saves and multiplayer peers on the same versions until tested.
    bootstrap helper path encoded by Rust. Moving the pair starts a new history.
    Older shared pointers remain unused. Settings and the managed library remain
    shared. Use separate STA64_DATA_DIR values for independent preferences.
+   Free space is checked on the most specific volume containing the staging
+   directory. On Windows the helper matches canonical local drive paths to
+   their drive-letter mounts. An unknown volume still blocks staging.
    One writer stages at a time. A retry reclaims known partial staging files.
    Queued installs expire after seven days or a change to the active version.
    A trial interrupted before confirmation leaves the previous pair selected.
