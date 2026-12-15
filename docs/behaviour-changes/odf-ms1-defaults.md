@@ -1,4 +1,4 @@
-# PR #0: Weapon and unit defaults follow each game when keys are absent
+# PR #2042: Weapon and unit defaults follow each game when keys are absent
 
 Evidence grade for every row: read from the executables and hooks, static. Fleet Operations
 3.x, 4 and Roots are derived where their engines run the stock routine unchanged and no hook

@@ -1078,7 +1078,7 @@ mod tests {
                     return Some(format!("{header}\nrepulsionForce=23\nwaveArc=48\ndisableTime=7\n"));
                 }
                 match name {
-                    "pulse.odf" => Some("classLabel=cannon\nspecial=1\nordName=cone\n".into()),
+                    "pulse.odf" => Some("classLabel=cannon\nspecial=1\nordName=\"cone\"\n".into()),
                     "cone.odf" => Some("classLabel=repulsionwave\n".into()),
                     _ => None,
                 }
@@ -1097,15 +1097,15 @@ mod tests {
     #[test]
     fn self_destruct_art_uses_the_same_default_as_the_blast() {
         let files = [
-            ("scout", "classLabel = wingman\nweapon1 = pulse\nfireball = normal\n"),
+            ("scout", "classLabel = wingman\nweapon1 = \"pulse\"\nfireball = \"normal\"\n"),
             ("pulse", "classLabel = selfdestruct\nspecial = 1\n"),
             ("plain", "classLabel = wingman\n"),
-            ("disabled", "#include \"scout.odf\"\nselfDestruct = null\n"),
-            ("child", "#include \"disabled.odf\"\nunitName = Child\n"),
-            ("custom", "#include \"scout.odf\"\nselfDestruct = other\n"),
-            ("xselfbal", "classLabel = fireballexplode\ndbName = flash\n"),
-            ("normal", "classLabel = fireballexplode\ndbName = spark\n"),
-            ("other", "classLabel = fireballexplode\ndbName = flare\n"),
+            ("disabled", "#include \"scout.odf\"\nselfDestruct = \"null\"\n"),
+            ("child", "#include \"disabled.odf\"\nunitName = \"Child\"\n"),
+            ("custom", "#include \"scout.odf\"\nselfDestruct = \"other\"\n"),
+            ("xselfbal", "classLabel = fireballexplode\ndbName = \"flash\"\n"),
+            ("normal", "classLabel = fireballexplode\ndbName = \"spark\"\n"),
+            ("other", "classLabel = fireballexplode\ndbName = \"flare\"\n"),
         ];
         let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
         let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();

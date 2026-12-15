@@ -617,7 +617,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         // class's, and test `angle < fireArc`: zero or less never passes. Native keeps its open
         // arc for an absent or non-positive value.
         Some(true) if profile == crate::Profile::Native => r.num("fireArc").filter(|a| *a > 0.0).map(fire_arc),
-        Some(true) => match r.odf.raw("fireArc").map_or(Some(A2_FIRE_ARC_DEFAULT), |_| r.num("fireArc")).unwrap_or(0.0) {
+        Some(true) => match if r.odf.raw("fireArc").is_some() { r.num("fireArc").unwrap_or(0.0) } else { A2_FIRE_ARC_DEFAULT } {
             half if half > 0.0 => Some(fire_arc(half)),
             _ => Some(CLOSED_ARC),
         },

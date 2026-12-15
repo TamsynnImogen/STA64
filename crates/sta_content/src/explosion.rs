@@ -549,7 +549,9 @@ mod tests {
     }
 
     #[test]
-    fn malformed_values_warn_and_stay_unset() {
+    /// Classic value rules (#1728): a word reads as 0 and a colour keeps the numbers it starts
+    /// with, the rest 0; each warns.
+    fn malformed_values_warn_and_read_as_the_engines_do() {
         let (t, w) = table(
             &[
                 ("boom", "classLabel = \"fireballexplode\"\nlength = long\nshockwave = \"ring\"\nshockwaveDelay = -2\n"),
@@ -558,9 +560,9 @@ mod tests {
             &["boom"],
         );
         let e = t.explosion("boom").unwrap();
-        assert_eq!((e.length, e.shockwave_delay), (None, Some(Fixed::ZERO)));
+        assert_eq!((e.length, e.shockwave_delay), (Some(Fixed::ZERO), Some(Fixed::ZERO)));
         let s = t.shockwave("ring").unwrap();
-        assert_eq!((s.color, s.rays), (None, None));
+        assert_eq!((s.color, s.rays), (Some([Fixed::ONE, Fixed::ZERO, Fixed::ZERO]), Some(0)));
         assert_eq!(s.rate, Some(fx(1.0e9)), "a huge value is clamped to the same ceiling as colour and chunk values");
         let text = format!("{w:?}");
         assert!(text.contains("length") && text.contains("color") && text.contains("rays"), "{text}");

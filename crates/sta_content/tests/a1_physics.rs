@@ -110,13 +110,15 @@ fn an_unusable_play_block_leaves_the_model_off_without_failing_the_load() {
 }
 
 #[test]
-fn a_nonsense_borg_key_falls_back_to_its_default() {
+/// Armada I's float read stores next to nothing when the value is not a number (classic
+/// value rules, #1728): zero, with a warning.
+fn a_nonsense_borg_key_reads_as_zero() {
     let mut files = fixtures(PLAY);
     files.push(("junkborg".into(), "[GameObjectClass]\nclassLabel = \"physics\"\nimpulseSpeed = 14\nborgPhysics = 1\nmaxRotationSpeed = abc\n".into()));
     files.push(("junk".into(), "[GameObjectClass]\nclassLabel = \"wingman\"\nunitName = \"J\"\nphysicsFile = \"junkborg.odf\"\n".into()));
     let (db, warnings) = load(Profile::Sta1Classic, &files, &["junk"]);
     let b = db.unit(db.key("junk").unwrap()).unwrap().a1_borg.expect("borg");
-    assert!(near(b.max_rotation_speed, 0.25));
+    assert!(near(b.max_rotation_speed, 0.0));
     assert!(warnings.iter().any(|w| w.message.contains("maxRotationSpeed")));
 }
 

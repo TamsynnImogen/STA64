@@ -991,7 +991,7 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
     let mut r = Reader { odf, file, warnings };
     let signed = |r: &mut Reader, key: &str| r.num(key).map(Fixed::from_f64);
     let whole = |r: &mut Reader, key: &str| r.num(key).map(|v| v.round() as i32);
-    let name = |r: &Reader, key: &str| r.text(key).map(|t| t.to_ascii_lowercase()).filter(|t| !t.eq_ignore_ascii_case("null"));
+    let name = |r: &mut Reader, key: &str| r.text(key).map(|t| t.to_ascii_lowercase()).filter(|t| !t.eq_ignore_ascii_case("null"));
     let list = |key: &str| odf.raw(key).map(names).unwrap_or_default();
     crate::def::UnitStatsDef {
         intrinsic_value: signed(&mut r, "intrinsicValue"),
@@ -999,11 +999,11 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         critical_target_hardpoints: list("criticalTargetHardpoints"),
         system_target_hardpoints: SYSTEMS.map(|s| list(&format!("{s}TargetHardpoints"))),
         system_spark_time: SYSTEMS.map(|s| signed(&mut r, &format!("{s}SparkTime"))),
-        ship_type: name(&r, "shipType"),
+        ship_type: name(&mut r, "shipType"),
         is_hero: r.flag("isHero"),
         possible_craft_names: list("possibleCraftNames"),
-        self_destruct: name(&r, "selfDestruct"),
-        missile_detonator: name(&r, "missileDetonator"),
+        self_destruct: name(&mut r, "selfDestruct"),
+        missile_detonator: name(&mut r, "missileDetonator"),
         default_green_alert: r.flag("defaultGreenAlert"),
         always_use_special_weapons: r.flag("alwaysUseSpecialWeapons"),
         default_special_weapon_autonomy: None,
@@ -1028,7 +1028,7 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         percent_nebula_warn: signed(&mut r, "percentNebulaWarn"),
         docking_speed_factor: signed(&mut r, "dockingSpeedFactor"),
         decommission_value: whole(&mut r, "decommissionValue"),
-        ai_name: name(&r, "aiName"),
+        ai_name: name(&mut r, "aiName"),
     }
 }
 
