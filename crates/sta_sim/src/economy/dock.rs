@@ -1,13 +1,13 @@
 //! One unloading berth per transfer station. Both the chosen receiver and
 //! the time its approach queue was joined survive save and lockstep replay.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sta_content::ContentDb;
 use sta_core::{ContentKey, EntityId, Fixed, Vec3};
 
 use super::{DOCK_ARRIVE, Economy, Phase, dist, mining_range, per_tick, reach};
-use crate::view::UnitFlags;
+use crate::view::{ProducerRow, UnitFlags};
 use crate::world::{Entities, Entity, Table};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,6 +242,31 @@ impl Economy {
                 self.announce.push(id);
             }
         }
+    }
+
+    /// The berth parts of the mission rows ([`crate::Sim::producer_rows`]): who holds each transfer
+    /// berth and its line, the craft at the berth first, then the rest by the tick they joined.
+    pub(crate) fn fill_berth_rows(&self, units: &Entities, rows: &mut BTreeMap<EntityId, ProducerRow>) {
+        // (station, docked, joined, id): `docked` sorts first.
+        let mut lines: Vec<(EntityId, bool, u64, EntityId)> = Vec::new();
+        for (id, ticket) in self.docks.iter() {
+            let phase = self.miners.get(id).map(|m| m.phase);
+            let docked = phase == Some(Phase::Unloading);
+            if let Some(joined) = ticket.joined.filter(|_| docked || phase == Some(Phase::ToDock)) {
+                lines.push((ticket.station, !docked, joined, id));
+            }
+        }
+        lines.extend(self.trade_lines());
+        lines.retain(|&(station, _, _, id)| units.contains(station) && units.contains(id));
+        lines.sort_unstable();
+        for (station, waiting, _, id) in lines {
+            let row = ProducerRow::entry(rows, station);
+            if !waiting && row.docked.is_none() {
+                row.docked = Some(id);
+            }
+            row.dock_line.push(id);
+        }
+        self.fill_trade_rows(units, rows);
     }
 
     pub(crate) fn dock_rows(&self) -> DockRec {

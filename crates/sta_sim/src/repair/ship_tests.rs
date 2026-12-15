@@ -319,3 +319,22 @@ fn a_right_click_with_a_repair_ship_on_a_damaged_own_ship_is_the_repair_order() 
     assert!(!rejected(&w.sim.step(&[c]).events));
     assert_eq!(w.sim.repairs().beam_of(rship), Some(ship));
 }
+
+/// The Roots loader's `repairTarget = craft` (#2028 batch R2): one update's beam work, out of
+/// range and on another player's ship, and the order is left as it was.
+#[test]
+fn a_script_repair_target_gives_one_update_of_beam_work_without_the_checks() {
+    use crate::command::Edit;
+    let mut w = world(150);
+    let edit = |id, target| Command { player: PlayerId::SCRIPT, seq: 9, kind: CommandKind::Edit(Edit::RepairTarget(id, target)) };
+    let before = w.hull(w.foe);
+    assert!(!rejected(&w.sim.step(&[edit(w.rship, w.foe)]).events));
+    // 100 x healthRate 2 x repairRate 0.25 = 50 hull a second (to the bit's rounding).
+    let one_update = |gain: Fixed| (gain - Fixed::from_int(50) / Fixed::from_int(TICK_HZ as i32)).to_bits().abs() <= 2;
+    assert!(one_update(w.hull(w.foe) - before), "{:?}", w.hull(w.foe) - before);
+    assert_eq!(w.sim.repairs().beam_of(w.rship), None, "no order comes of it");
+    let after = w.hull(w.foe);
+    w.run(3);
+    assert_eq!(w.hull(w.foe), after, "once only");
+    assert!(rejected(&w.sim.step(&[edit(w.ship, w.foe)]).events), "a cruiser is no repair ship");
+}

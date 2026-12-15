@@ -35,7 +35,7 @@ fn relation_name(r: Relation) -> &'static str {
 
 /// The stock names, then the loader's Fleet Operations aliases of the same slots (`tritanium` is
 /// latinum, `collectiveConnections` metal, `supply` biomatter; `mmm_loader.dll`, static).
-const RESOURCES: [(&str, u8); 7] = [
+pub(super) const RESOURCES: [(&str, u8); 7] = [
     ("dilithium", 0), ("latinum", 1), ("metal", 2), ("biomatter", 3), ("tritanium", 1), ("collectiveConnections", 2), ("supply", 3),
 ];
 

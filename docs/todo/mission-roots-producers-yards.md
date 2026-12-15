@@ -10,6 +10,6 @@
 
 ## Follow-ups
 
-- [ ] `BuildQueue` edits on an evolver, and on a construction rig that welds nothing, are rejected by the sim (`production/script.rs` admits only producer stations and welding rigs), while the Lua side binds `buildQueue` on both and the handbook lists them. Admit the evolver's one-item queue (pop, clear, remove, complete) or narrow the binding and the handbook (review of #2084).
-- [ ] The pop test does not tell "keep the started head" from "drop the head" (both leave three entries and a build running); add a case that checks which entry went, and one for pop on a head that has not started (review of #2084).
-- [ ] Batch R2 part 2: mining and trading stations, repair queues (`dockedShip`, `isShipDocked`, `miningQueue`, `transferRates`, `buildFreighter`, `dockingState`, `dockedFerengi`, `repairingShip`, `repairQueue`, `Queue`, `OrientedQueue`, `repairTarget`).
+- [x] `BuildQueue` edits on an evolver, and on a construction rig that welds nothing, are rejected by the sim (`production/script.rs` admits only producer stations and welding rigs), while the Lua side binds `buildQueue` on both and the handbook lists them. Admit the evolver's one-item queue (pop, clear, remove, complete) or narrow the binding and the handbook (review of #2084).
+- [x] The pop test does not tell "keep the started head" from "drop the head" (both leave three entries and a build running); add a case that checks which entry went, and one for pop on a head that has not started (review of #2084).
+- [x] Batch R2 part 2: mining and trading stations, repair queues (`dockedShip`, `isShipDocked`, `miningQueue`, `transferRates`, `buildFreighter`, `dockingState`, `dockedFerengi`, `repairingShip`, `repairQueue`, `Queue`, `OrientedQueue`, `repairTarget`).

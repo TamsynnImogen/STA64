@@ -158,8 +158,9 @@ pub struct WorldView {
     pub aura_rows: Vec<AuraRow>,
     #[serde(default)]
     pub armada_one_victory: Option<crate::victory::ArmadaOneVictory>,
-    /// Producers with a queue, a build in progress, a rally point, a weld or research pods,
-    /// ascending by id: what mission scripts read of a producer (the Roots loader's producer fields).
+    /// Producers with a queue, a build in progress, a rally point, a weld, research pods, a berth
+    /// or repair line, and repair ships with a target, ascending by id: what mission scripts read
+    /// of them (the Roots loader's producer, station and repair ship fields).
     #[serde(default)]
     pub producer_rows: Vec<ProducerRow>,
 }
@@ -178,6 +179,36 @@ pub struct ProducerRow {
     pub welding: Option<EntityId>,
     /// Its research pods, by slot.
     pub pods: Vec<EntityId>,
+    /// The freighter or trader holding its transfer berth (a mining, trading or starbase berth).
+    #[serde(default)]
+    pub docked: Option<EntityId>,
+    /// The craft in its transfer berth's line: the one at the berth first, then those waiting in
+    /// the order they joined.
+    #[serde(default)]
+    pub dock_line: Vec<EntityId>,
+    /// The phase of the trader at its trade berth: 0 none or just docked, 1 loading, 2 unloading,
+    /// 3 leaving (the Roots loader's `TradingStation.DockingState`).
+    #[serde(default)]
+    pub docking_state: u8,
+    /// The Ferengi trader on its way to or trading at this station.
+    #[serde(default)]
+    pub ferengi: Option<EntityId>,
+    /// The ship docked at its repair berth and being repaired.
+    #[serde(default)]
+    pub repairing: Option<EntityId>,
+    /// Its repair line, head first.
+    #[serde(default)]
+    pub repair_line: Vec<EntityId>,
+    /// On a repair ship: the ship it is ordered to repair.
+    #[serde(default)]
+    pub repair_target: Option<EntityId>,
+}
+
+impl ProducerRow {
+    /// The row of `id` in `rows`, made empty when missing.
+    pub(crate) fn entry(rows: &mut std::collections::BTreeMap<EntityId, ProducerRow>, id: EntityId) -> &mut ProducerRow {
+        rows.entry(id).or_insert_with(|| ProducerRow { id, ..ProducerRow::default() })
+    }
 }
 
 impl WorldView {

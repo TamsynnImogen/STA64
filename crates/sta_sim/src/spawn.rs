@@ -496,6 +496,8 @@ impl Sim {
             Edit::A1HeroFlag(ref edit) => self.edit_a1_hero_flag(edit),
             Edit::ImmediateCloak(id) => self.immediate_cloak(id),
             Edit::BuildQueue(id, edit) => self.edit_build_queue(id, edit),
+            Edit::BuildFreighter { request, station } => from == PlayerId::SCRIPT && self.script_build_freighter(request, station),
+            Edit::RepairTarget(ship, target) => self.script_repair_pulse(ship, target),
             Edit::A1MapLight { ref label, enabled } => {
                 if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
                     || !crate::valid_map_light_label(label)

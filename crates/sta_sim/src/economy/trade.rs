@@ -1,7 +1,7 @@
 //! Armada II cargo routes and station exchanges. The station shares its
 //! physical berth with regular freighters.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, TradeStationDef};
@@ -579,6 +579,40 @@ impl Economy {
         true
     }
 
+    /// Traders in a berth line for [`Economy::fill_berth_rows`]: `(station, waiting, joined, id)`.
+    pub(super) fn trade_lines(&self) -> impl Iterator<Item = (EntityId, bool, u64, EntityId)> + '_ {
+        self.traders.iter().filter_map(|(id, trader)| {
+            let dock = trader.dock?;
+            Some((dock.station, dock.phase.is_none(), dock.joined?, id))
+        })
+    }
+
+    /// The trade parts of the mission rows: the phase of the trader holding a trade berth (the
+    /// engine's docking state, read from the executable, static: 1 load, 2 unload, 3 leave; 0
+    /// otherwise, as the engine resets it when a trader leaves) and the Ferengi trader each
+    /// station awaits, from its dispatch until its unloading is done.
+    pub(super) fn fill_trade_rows(&self, units: &Entities, rows: &mut BTreeMap<EntityId, crate::view::ProducerRow>) {
+        for (id, trader) in self.traders.iter() {
+            if !units.contains(id) {
+                continue;
+            }
+            if let Some(dock) = trader.dock.filter(|d| units.contains(d.station)) {
+                let state = match dock.phase {
+                    Some(Phase::Load) => 1,
+                    Some(Phase::Unload) => 2,
+                    Some(Phase::Depart(_)) => 3,
+                    None => 0,
+                };
+                if state != 0 {
+                    crate::view::ProducerRow::entry(rows, dock.station).docking_state = state;
+                }
+            }
+            if let Some(station) = trader.destination.filter(|&s| trader.route == Some(Route::Visiting) && units.contains(s)) {
+                crate::view::ProducerRow::entry(rows, station).ferengi.get_or_insert(id);
+            }
+        }
+    }
+
     /// Traders that have arrived at their trade berth's line or hold the berth.
     pub(super) fn trade_queued(&self) -> impl Iterator<Item = EntityId> + '_ {
         self.traders.iter().filter(|(_, trader)| trader.dock.is_some_and(|dock| dock.joined.is_some() || dock.phase.is_some())).map(|(id, _)| id)
@@ -1052,3 +1086,7 @@ impl Economy {
 #[cfg(test)]
 #[path = "trade_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "berth_rows_tests.rs"]
+mod berth_rows_tests;

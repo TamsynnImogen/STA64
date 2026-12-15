@@ -160,6 +160,23 @@ impl Sim {
         }
     }
 
+    /// [`crate::command::Edit::RepairTarget`]: one update's beam work from the live repair ship
+    /// `ship` on the live craft `target`. The engine's one-shot repair pointer, which a script can
+    /// write directly, skips the order's checks: no range, alliance or need test (read from the
+    /// executable, static). The order and its target are left as they are.
+    pub(crate) fn script_repair_pulse(&mut self, ship: EntityId, target: EntityId) -> bool {
+        let Some(db) = self.content.clone() else { return false };
+        let Some((rate, _)) = self.repair_ship(&db, ship) else { return false };
+        if !self.units.get(target).is_some_and(|t| t.kind == EntityKind::Craft && alive(t)) {
+            return false;
+        }
+        self.repair_systems_and_hull(&db, target, rate);
+        if self.beam_shields(&db, ship) {
+            self.restore_shields(&db, target, rate);
+        }
+        true
+    }
+
     /// One tick of every repair ship's beam.
     pub(super) fn step_beams(&mut self, db: &ContentDb) {
         for (ship, target, hold) in self.repairs.beams.clone() {

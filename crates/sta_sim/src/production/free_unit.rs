@@ -3,10 +3,12 @@
 //! station's owner at the station's dock node.
 //!
 //! Rule STA64 follows (read from the executables, static; on screen not measured):
-//! - Only the completion of a station welded by a rig. A station placed by a
-//!   map, spawned or replaced by a mission script, or taken over gets none:
-//!   those paths never reach [`spawn`] (called from the weld completion only),
-//!   and neither does a yard queue.
+//! - The completion of a station welded by a rig, and a mission's
+//!   `buildFreighter()` on a mining or trading station (the Roots loader,
+//!   `Edit::BuildFreighter`), which runs the same routine on demand. A station
+//!   placed by a map, spawned or replaced by a mission script, or taken over
+//!   gets none: those paths never reach [`spawn`], and neither does a yard
+//!   queue.
 //! - The unit is created for the station's owner at the pose of the dock
 //!   node (`dockingHardpoint`, default `dock`); it costs no resources, no
 //!   build time and no officers, and its starting crew (`crewCost`) is taken

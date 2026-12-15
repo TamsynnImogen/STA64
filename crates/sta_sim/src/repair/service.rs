@@ -508,6 +508,40 @@ impl Sim {
         }
     }
 
+    /// The repair parts of the mission rows ([`Sim::producer_rows`]): each yard's line, head
+    /// first, and the ship it is repairing; each repair ship's target. The ship being repaired is
+    /// the one docked at the yard's repair berth (the engine sets it when the ship docks, read
+    /// from the executable, static), or, where STA64 has no berth geometry, the head of the line
+    /// within the dock reach.
+    pub(crate) fn fill_repair_rows(&self, db: &ContentDb, rows: &mut std::collections::BTreeMap<EntityId, crate::view::ProducerRow>) {
+        use crate::view::ProducerRow;
+        let (dock_reach, _) = reaches(db);
+        for (yard, line) in &self.repairs.queues {
+            let Some(y) = self.units.get(*yard) else { continue };
+            let line: Vec<_> = line.iter().copied().filter(|&s| self.units.contains(s)).collect();
+            if line.is_empty() {
+                continue;
+            }
+            let repairing = line.first().copied().filter(|&head| match self.repairs.motion(head) {
+                Some(motion) => motion == DockMotion::Docked,
+                None => self.units.get(head).is_some_and(|u| {
+                    let framed = db.profile().is_armada2()
+                        && db.unit(u.def).zip(db.unit(y.def)).is_some_and(|(craft, bay)| DockFrame::new(y, bay, craft, Fixed::ZERO).is_some());
+                    let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
+                    !framed && surface(u, radius(u), y, radius(y)) <= dock_reach
+                }),
+            });
+            let row = ProducerRow::entry(rows, *yard);
+            row.repairing = repairing;
+            row.repair_line = line;
+        }
+        for &(ship, target, _) in &self.repairs.beams {
+            if self.units.contains(ship) && self.units.contains(target) {
+                ProducerRow::entry(rows, ship).repair_target = Some(target);
+            }
+        }
+    }
+
     /// One tick of every yard queue (after combat, so a hit this tick counts).
     pub(crate) fn step_repairs(&mut self) {
         if self.repairs.is_empty() {
@@ -727,3 +761,7 @@ impl Sim {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "rows_tests.rs"]
+mod rows_tests;

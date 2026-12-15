@@ -253,6 +253,24 @@ fn queue_spawn_at(c: &mut Ctx, odf: ContentKey, owner: PlayerId, pos: Vec3, head
     Ok(EntityRef::Spawn(handle))
 }
 
+/// Queue a mining or trading station's `buildFreighter` ([`Edit::BuildFreighter`]): a pending
+/// handle like a spawn's, which the receipt resolves. `odf` is the station's free freighter.
+pub(super) fn queue_freighter(c: &mut Ctx, station: EntityId, odf: ContentKey) -> Result<EntityRef, &'static str> {
+    let unit = c.alive(station).ok_or("buildFreighter requires a live station")?;
+    let (owner, pos, heading) = (unit.owner, unit.pos, unit.heading);
+    let content = c.content.as_ref().ok_or("buildFreighter requires content")?;
+    let def = content.unit(odf).ok_or("buildFreighter requires a unit definition")?;
+    // Request data for getters until the receipt: at the station, where the sim puts it at the dock.
+    let hint = sta_sim::world::Entity::from_def(def, content.features(), owner, pos, heading).view();
+    let inherit_label = def.stats.label.clone().map(|label| (EntityId::NONE, label));
+    let request = c.spawns.next.checked_add(1).ok_or("spawn request ids exhausted")?;
+    let seq = c.try_push(PlayerId::SCRIPT, CommandKind::Edit(Edit::BuildFreighter { request, station }))?;
+    let handle = Rc::new(SpawnHandle { request, seq, hint, state: Cell::new(SpawnStatus::Queued), inherit_label });
+    c.spawns.next = request;
+    c.spawns.outstanding.insert(request, handle.clone());
+    Ok(EntityRef::Spawn(handle))
+}
+
 /// Mark only requests actually drained to the host as submitted. A queued
 /// handle cannot accidentally consume a receipt that predates its command.
 pub(super) fn drain(c: &mut Ctx) -> Vec<Command> {
@@ -261,7 +279,7 @@ pub(super) fn drain(c: &mut Ctx) -> Vec<Command> {
         if command.player != PlayerId::SCRIPT {
             continue;
         }
-        let CommandKind::Edit(Edit::SpawnRequest { request, .. } | Edit::A1ReplaceRequest { request, .. }) = &command.kind else {
+        let CommandKind::Edit(Edit::SpawnRequest { request, .. } | Edit::A1ReplaceRequest { request, .. } | Edit::BuildFreighter { request, .. }) = &command.kind else {
             continue;
         };
         if let Some(handle) = c.spawns.outstanding.get(request)

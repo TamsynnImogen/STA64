@@ -18,11 +18,37 @@ fn content() -> Arc<ContentDb> {
     boat.hull = Fixed::from_int(100);
     boat.build.cost = vec![Fixed::from_int(10)];
     boat.build.ticks = 40;
+    let mut skiff = boat.clone();
+    skiff.odf = "q_skiff".into();
+    let mut liner = boat.clone();
+    liner.odf = "q_liner".into();
+    liner.build.cost = vec![Fixed::from_int(1000)];
     let mut yard = UnitDef::new("q_yard", "shipyard");
     yard.race = "fx".into();
     yard.hull = Fixed::from_int(100);
-    yard.build.list = vec![DefRef::new("q_boat")];
-    Arc::new(ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features()).unit(boat).unit(yard).build().unwrap())
+    yard.build.list = vec![DefRef::new("q_boat"), DefRef::new("q_skiff"), DefRef::new("q_liner")];
+    let mut mine = UnitDef::new("q_mine", "mining");
+    mine.race = "fx".into();
+    mine.hull = Fixed::from_int(100);
+    mine.crew = Fixed::from_int(200);
+    mine.maximum_crew = Some(Fixed::from_int(200));
+    mine.free_unit = Some("q_hauler".into());
+    let mut market = mine.clone();
+    market.odf = "q_market".into();
+    market.class = sta_content::ClassLabel::new("trading_station");
+    let mut hauler = UnitDef::new("q_hauler", "freighter");
+    hauler.race = "fx".into();
+    hauler.hull = Fixed::from_int(100);
+    hauler.crew = Fixed::from_int(50);
+    hauler.maximum_crew = Some(Fixed::from_int(50));
+    let mut rig = UnitDef::new("q_rig", "constructionrig");
+    rig.race = "fx".into();
+    rig.hull = Fixed::from_int(100);
+    let mut egg = UnitDef::new("q_egg", "evolver");
+    egg.race = "fx".into();
+    egg.hull = Fixed::from_int(100);
+    let units = [boat, skiff, liner, yard, mine, market, hauler, rig, egg];
+    Arc::new(units.into_iter().fold(ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features()), |b, u| b.unit(u)).build().unwrap())
 }
 
 fn game() -> (Sim, EntityId, sta_core::ContentKey) {
@@ -67,16 +93,68 @@ fn push_queues_through_the_yard_and_the_row_shows_queue_and_timer() {
     assert_eq!(r.building, Some([1, 40]), "one tick into a 40-tick build");
 }
 
+fn key(sim: &Sim, odf: &str) -> sta_core::ContentKey {
+    sim.content().unwrap().key(odf).unwrap()
+}
+
+fn spawn(sim: &mut Sim, odf: &str) -> EntityId {
+    let k = key(sim, odf);
+    sim.spawn_def(k, OWNER, Vec3::from_f32([300.0, 0.0, 0.0]), (Fixed::ZERO, Fixed::ONE)).unwrap()
+}
+
 #[test]
 fn pop_and_clear_keep_the_build_in_progress_and_refund_nothing() {
     let (mut sim, yard, boat) = game();
-    step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Push(boat)); 4]);
+    let skiff = key(&sim, "q_skiff");
+    let push = |k| Edit::BuildQueue(yard, BuildQueueEdit::Push(k));
+    step(&mut sim, vec![push(boat), push(skiff), push(boat), push(boat)]);
     step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Pop)]);
-    assert_eq!(row(&sim, yard).unwrap().queue.len(), 3, "the entry behind the head went");
+    assert_eq!(row(&sim, yard).unwrap().queue, [boat, boat, boat], "the entry behind the started head went, not the head");
     assert!(row(&sim, yard).unwrap().building.is_some(), "the head still builds");
     step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Clear)]);
     assert_eq!(row(&sim, yard).unwrap().queue, [boat], "only the build in progress is left");
     assert_eq!(stock(&sim), Fixed::from_int(90), "nothing refunded, nothing more charged");
+}
+
+#[test]
+fn pop_takes_a_head_that_has_not_started() {
+    let (mut sim, yard, boat) = game();
+    let liner = key(&sim, "q_liner");
+    step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Push(liner)), Edit::BuildQueue(yard, BuildQueueEdit::Push(boat))]);
+    assert_eq!(row(&sim, yard).unwrap().building, None, "the head cannot be paid for, so it waits");
+    step(&mut sim, vec![Edit::BuildQueue(yard, BuildQueueEdit::Pop)]);
+    assert_eq!(row(&sim, yard).unwrap().queue, [boat]);
+}
+
+#[test]
+fn an_idle_rig_and_an_evolver_take_queue_edits_quietly() {
+    let (mut sim, ..) = game();
+    let (rig, egg) = (spawn(&mut sim, "q_rig"), spawn(&mut sim, "q_egg"));
+    // `step` asserts that nothing was rejected.
+    step(&mut sim, vec![
+        Edit::BuildQueue(rig, BuildQueueEdit::Pop),
+        Edit::BuildQueue(rig, BuildQueueEdit::Complete),
+        Edit::BuildQueue(egg, BuildQueueEdit::Clear),
+        Edit::BuildQueue(egg, BuildQueueEdit::Remove(0)),
+    ]);
+}
+
+#[test]
+fn build_freighter_makes_the_free_freighter_now_at_no_cost() {
+    let (mut sim, yard, _) = game();
+    let (mine, market) = (spawn(&mut sim, "q_mine"), spawn(&mut sim, "q_market"));
+    let events = step(&mut sim, vec![Edit::BuildFreighter { request: 7, station: mine }, Edit::BuildFreighter { request: 8, station: market }]);
+    let made: Vec<_> = events.iter().filter_map(|e| match e { SimEvent::ScriptSpawned { request, id } => Some((*request, *id)), _ => None }).collect();
+    assert_eq!(made.len(), 2, "{events:?}");
+    let hauler = key(&sim, "q_hauler");
+    for (_, id) in &made {
+        let u = sim.units.get(*id).unwrap();
+        assert_eq!((u.def, u.owner), (hauler, OWNER));
+    }
+    assert_eq!(sim.units.get(mine).unwrap().crew.unwrap()[0], Fixed::from_int(150), "its crew came from the station");
+    assert_eq!(stock(&sim), Fixed::from_int(100), "no charge");
+    let out = sim.step(&[Command { player: PlayerId::SCRIPT, seq: 9, kind: CommandKind::Edit(Edit::BuildFreighter { request: 9, station: yard }) }]);
+    assert!(out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "a yard has no freighter to build");
 }
 
 #[test]
