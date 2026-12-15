@@ -134,6 +134,13 @@ struct Inner {
     lua: Lua,
 }
 
+/// The time, in seconds, an end record's time is compared with at `tick`: the tick, or the game
+/// clock (the tick less the ticks the world has been paused so far, as of the last view).
+fn end_now(view: &WorldView, tick: u64, on_clock: bool) -> f64 {
+    let paused = if on_clock { view.tick.saturating_sub(view.clock) } else { 0 };
+    tick.saturating_sub(paused) as f64 / sta_core::TICK_HZ as f64
+}
+
 /// Where a script's `SucceedMission` / `FailMission` stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MissionEndState {
@@ -658,7 +665,7 @@ impl MissionRuntime {
     }
 
     /// The state of the mission end the script asked for with `SucceedMission`
-    /// / `FailMission` (A2), as of `tick` (LUA-13).
+    /// / `FailMission` (A2 and A1), as of `tick` (LUA-13).
     pub fn mission_end(&self, tick: u64) -> MissionEndState {
         let mut c = self.inner.ctx.borrow_mut();
         // Once ended, the mission stays ended with the same outcome.
@@ -679,7 +686,7 @@ impl MissionRuntime {
                 // when a later call replaced it, a held-back win ends the mission like any win.
                 match &due.blocked {
                     Some(why) if due.failed => MissionEndState::Blocked(why.clone()),
-                    _ if tick as f64 / sta_core::TICK_HZ as f64 <= due.time => MissionEndState::Pending,
+                    _ if end_now(&c.view, tick, due.on_clock) <= due.time => MissionEndState::Pending,
                     Some(why) => MissionEndState::HeldWin(why.clone()),
                     None => MissionEndState::Ended { won: !due.failed },
                 }
@@ -698,12 +705,12 @@ impl MissionRuntime {
 
     /// Host-side forced end (LUA-29, `crate::cheat`): write the same end record a script's
     /// `SucceedMission` / `FailMission` writes (end time `tick`) and latch the result, so nothing
-    /// the script calls afterwards (A2 end calls, A1 hook outcome) can replace it, and everything
+    /// the script calls afterwards (A2 and A1 end calls) can replace it, and everything
     /// downstream (the outcome scan, the campaign transition) is the scripted path's. It replaces
     /// a pending scripted end (also a blocked one) and skips whatever the script would have run
-    /// before calling its own end. No sim state, no command. Returns false, and changes nothing (except that a due A2 end is latched by the check),
-    /// once the mission has ended or the outcome scan would already return one (an A1 end call,
-    /// `Mission.finish`), or an A2 scripted end is already due (its end time has passed). `tick`
+    /// before calling its own end. No sim state, no command. Returns false, and changes nothing (except that a due scripted end is latched by the check),
+    /// once the mission has ended or the outcome scan would already return one
+    /// (`Mission.finish`), or a scripted end is already due (its end time has passed). `tick`
     /// only stamps the record; the result takes effect at the next outcome scan. Crate-internal:
     /// the chat hook and the harness reach it through `cheat` and `ending`.
     pub(crate) fn force_mission_end(&self, tick: u64, won: bool) -> bool {
@@ -717,7 +724,7 @@ impl MissionRuntime {
             return false;
         }
         let mut c = self.inner.ctx.borrow_mut();
-        c.mission_end = Some(api::MissionEnd { time: tick as f64 / sta_core::TICK_HZ as f64, failed: !won, blocked: None, call_tick: tick, standing: None });
+        c.mission_end = Some(api::MissionEnd { time: tick as f64 / sta_core::TICK_HZ as f64, failed: !won, blocked: None, call_tick: tick, standing: None, on_clock: false });
         c.ended = Some(won);
         c.mission_end_forced = true;
         true

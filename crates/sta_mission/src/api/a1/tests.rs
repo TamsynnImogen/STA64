@@ -1201,16 +1201,26 @@ fn armada_one_orders_report_stop_and_attack_before_a_shot_is_fired() {
 }
 
 #[test]
-fn mission_outcome_is_retained_and_finishes_the_mission() {
+fn mission_end_comes_once_the_game_clock_is_past_the_time_given() {
+    use crate::runtime::MissionEndState::{Ended, Pending};
+    use sta_sim::setup::Controller;
     let s = scene();
-    let (rt, commands) = run(&s, "A1.SucceedMission(3.0, 'victory')");
-    assert!(rt.finished());
+    let view = |tick: u64, clock: u64| WorldView { tick, clock, ..s.view.clone() };
+    let (mut rt, commands) = run(&s, "A1.SucceedMission(3.0, 'victory')");
     assert_eq!(
         presented(&commands),
         vec![call("SucceedMission", vec![Arg::Num(Fixed::from_int(3)), Arg::Text("victory".into())])]
     );
+    assert!(!rt.finished(), "the script keeps running until the end is due");
+    assert_eq!(rt.mission_end(s.view.tick + 1), Pending, "3 s is a time still ahead: no end yet");
+    // Four seconds of ticks, but the world stood paused for two of them: the clock reads two.
+    rt.think(&view(120, 60), &[], &mut Vec::new());
+    assert_eq!(rt.mission_end(120), Pending, "the clock, not the tick, decides");
+    rt.think(&view(151, 91), &[], &mut Vec::new());
+    assert_eq!(rt.mission_end(151), Ended { won: true });
+    // A time already past (the stock scripts pass the current time) ends on the next tick.
     let (rt, _) = run(&s, "A1.FailMission(0, 'lost')");
-    assert!(rt.finished());
+    assert_eq!(rt.mission_end(s.view.tick + 1), Ended { won: false });
 }
 
 #[test]

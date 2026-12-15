@@ -440,25 +440,35 @@ fn a_script_with_a2_end_calls_has_a_win_event() {
 
 #[test]
 fn a1_end_calls_take_a_mission_time_and_mission_finish_takes_a_delay() {
-    // Armada I: the first argument is the mission time the end is due (stock scripts pass the
-    // current time, i.e. "now"; read from data: script usage). It reaches the host as the seconds
-    // still to wait, never as the time itself: ten minutes in, a win "at now" closes at once.
+    // Armada I: the first argument is the mission time the end is due at (read from the
+    // executable, static): the mission ends on the first tick its clock is past that time, and the
+    // host waits for nothing more. Ten minutes in, a win "at now" ends on the next tick.
     let late = "local done\nMMM.register(function(t) if t >= 600 and not done then done = true; A1.SucceedMission(A1.GetTime(), nil) end end)\n";
-    let (o, _) = run_end(late, 20 * TICK_HZ_U64 * 31);
-    let o = o.expect("ends");
+    let o = run_end(late, 20 * TICK_HZ_U64 * 31).0.expect("ends");
     assert!(o.won);
-    assert_eq!(o.delay, 0.0, "a win at the current time waits for nothing");
+    assert_eq!(o.delay, 0.0, "the end comes at its time; the host adds no wait");
+    let called = 600 * TICK_HZ_U64;
+    assert!(o.tick > called && o.tick <= called + 2, "a time already reached ends at once: {}", o.tick);
     let lose = "local done\nMMM.register(function(t) if t >= 600 and not done then done = true; A1.FailMission(A1.GetTime(), nil) end end)\n";
     let o = run_end(lose, 20 * TICK_HZ_U64 * 31).0.expect("ends");
     assert!(!o.won);
-    assert_eq!(o.delay, 0.0);
-    // A time ahead of now is the wait left, in seconds.
+    assert!(o.tick <= called + 2, "{}", o.tick);
+    // A later time delays the end until the clock is past it.
     let ahead = "local done\nMMM.register(function(t) if t >= 600 and not done then done = true; A1.SucceedMission(A1.GetTime() + 3.0, nil) end end)\n";
     let o = run_end(ahead, 20 * TICK_HZ_U64 * 31).0.expect("ends");
-    assert!((o.delay - 3.0).abs() < 0.1, "{}", o.delay);
-    // A time already past is no wait.
+    assert_eq!(o.delay, 0.0);
+    let due = called + 3 * TICK_HZ_U64;
+    assert!(o.tick > due && o.tick <= due + 2, "ends just after the asked time: {}", o.tick);
+    let (none, state) = run_end(ahead, called + 2 * TICK_HZ_U64);
+    assert!(none.is_none(), "not before its time");
+    assert_eq!(state, MissionEndState::Pending);
+    // A time already past is no wait, even a time long gone.
     let past = "MMM.register(function(t) if t >= 5 then A1.SucceedMission(1.0, nil) end end)\n";
-    assert_eq!(run_end(past, 600).0.expect("ends").delay, 0.0);
+    let o = run_end(past, 600).0.expect("ends");
+    assert!(o.tick <= 5 * TICK_HZ_U64 + 2, "{}", o.tick);
+    // A later call replaces the earlier one, as in Armada II.
+    let replaced = "A1.SucceedMission(1.0, nil)\nMMM.register(function(t) if t >= 0.5 then A1.FailMission(1.0, nil) end end)\n";
+    assert!(!run_end(replaced, 300).0.expect("ends").won);
     // STA64's own `Mission:finish(won, delay)` keeps its delay in seconds, early or late.
     let own = "local done\nMMM.register(function(t) if t >= 600 and not done then done = true; Mission:finish(true, 7) end end)\n";
     assert_eq!(run_end(own, 20 * TICK_HZ_U64 * 31).0.expect("ends").delay, 7.0);

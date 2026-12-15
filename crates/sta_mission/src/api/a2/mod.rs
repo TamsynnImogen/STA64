@@ -49,6 +49,7 @@ pub(crate) mod team_strength;
 mod tests;
 #[cfg(test)]
 mod lua36_tests;
+mod minimap_mark;
 mod titles;
 mod unit_state;
 

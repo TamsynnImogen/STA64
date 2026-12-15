@@ -27,6 +27,9 @@ sources:
   - crates/sta_mission/src/api/a2/mod_actions.rs
   - crates/sta_mission/src/api/a1/mod_actions.rs
   - crates/sta_mission/src/runtime.rs
+  - crates/sta_mission/src/api/a1/seams.rs
+  - crates/sta_mission/src/api/a2/titles.rs
+  - crates/sta64/src/ui/radar_ping.rs
   - crates/sta_mission/src/sandbox.rs
   - docs/MMM_API.md
   - tools/mmm_inventory.py
@@ -160,6 +163,25 @@ host) answer as the original engine does, read from its executable:
   does), `SetCommandWhatWhoWhereVO` with an unknown ODF does nothing, and
   `IsVisibleToTeam` takes any team number (modulo 32): a number no seat has
   answers false.
+
+### Mission ends and the minimap mark
+
+- `SucceedMission(time, text)` and `FailMission(time, text)` take the mission
+  time the end is due at, not a delay, in Armada I as in Armada II. The mission
+  keeps running and ends on the first frame its time is past that time; a later
+  call replaces an earlier one. Pass `GetTime()` to end at once, or
+  `GetTime() + n` to end `n` seconds later. In Armada I the time is the game
+  clock `GetTime` reads, which stands still while a script has the world paused.
+- `MinimapMessage(object, radius, step)` and `MinimapMessage(path, radius,
+  step, point)` draw a thin white ring on the minimap round the object or path
+  point, in Armada I and Armada II alike. The ring starts `radius + 1` minimap
+  units out, shrinks by one unit every `step` seconds and is gone after
+  `radius` steps; call it again to restart it. It draws nothing in the 3D view,
+  shows no text and plays no sound.
+- `UI:addMinimapMark(position, radius, step, colour)` (Lua) draws the same ring
+  at a `Vector`, in the `Color` given.
+- `GridVisible(shown)` (Armada II) does nothing: the tactical grid hides itself
+  while a cineractive runs and comes back with the normal view afterwards.
 
 ### State queries for mods (Armada I and II)
 

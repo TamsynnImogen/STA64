@@ -342,6 +342,9 @@ pub struct MissionEnd {
     /// tick began, as the original's tick does (it checks before the rules run; read from the
     /// executable, static; #1435).
     pub standing: Option<Box<MissionEnd>>,
+    /// `time` is on the game clock, which stands still while a script has the world paused (Armada
+    /// I: its end calls compare with `GetTime`, read from the executable, static), not on the tick.
+    pub on_clock: bool,
 }
 
 impl MissionEnd {
@@ -352,7 +355,7 @@ impl MissionEnd {
             Some(o) if o.call_tick < call_tick => Some(Box::new(MissionEnd { standing: None, ..o })),
             Some(o) => o.standing,
         };
-        MissionEnd { time, failed, blocked, call_tick, standing }
+        MissionEnd { time, failed, blocked, call_tick, standing, on_clock: false }
     }
 
     /// The end that counts at `tick`: the call itself, or, when it was made at `tick` or later and replaced an end

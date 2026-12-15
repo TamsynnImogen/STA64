@@ -32,7 +32,7 @@
 //! [`MissionHost`] plus the mission's Lua [`MissionRuntime`] as its controller,
 //! steps both, and watches for the mission's end: MMM's
 //! `Mission:finish(success, delay)`, and `SucceedMission` / `FailMission`
-//! in the `A2` / `A1` tables or as globals once LUA-05 / LUA-06 bind them.
+//! in the `A2` / `A1` tables.
 //! On the outcome it records progress and says what comes next
 //! ([`Transition`]).
 //!
@@ -939,39 +939,26 @@ pub struct ActiveMission {
     ai_seats: Vec<Box<dyn sta_sim::setup::Controller>>,
 }
 
-/// Wraps the mission-ending calls so the runner sees the outcome. Runs once
-/// after the script has loaded; names that do not exist yet are skipped, so
-/// the A2 / A1 bindings are picked up as soon as they are merged. Blind spots:
-/// a call during the script's top-level load, and a function reference the
-/// script kept before the hook; the runtime's own finished flag catches the
-/// latter for `Mission.finish` (counted as a loss, result unknown). Success
-/// follows Lua truthiness.
+/// Wraps STA64's own `Mission.finish(won, delay)` so the runner sees the
+/// outcome; the delay is in seconds. Runs once after the script has loaded.
+/// Blind spots: a call during the script's top-level load, and a function
+/// reference the script kept before the hook; the runtime's own finished flag
+/// catches the latter (counted as a loss, result unknown). Success follows Lua
+/// truthiness. The A2 and A1 end calls carry the mission time they are due at
+/// and are resolved by [`scan_outcome`] (`MissionRuntime::mission_end`), not
+/// recorded here.
 const OUTCOME_HOOK: &str = r#"
-local function record(won, delay, absolute)
-  if rawget(_G, "__sta64_outcome") == nil then
-    rawset(_G, "__sta64_outcome", { won = won, delay = tonumber(delay) or 0, absolute = absolute or false })
-  end
-end
-local function wrap(t, name, fixed)
-  if type(t) ~= "table" then return end
-  local f = rawget(t, name)
-  if type(f) ~= "function" then return end
-  rawset(t, name, function(...)
+local t = rawget(_G, "Mission")
+local f = type(t) == "table" and rawget(t, "finish")
+if type(f) == "function" then
+  rawset(t, "finish", function(...)
     local a, b = ...
     if a == t then a, b = select(2, ...) end
-    if fixed == nil then record(a ~= nil and a ~= false, b, false) else record(fixed, a, true) end
+    if rawget(_G, "__sta64_outcome") == nil then
+      rawset(_G, "__sta64_outcome", { won = a ~= nil and a ~= false, delay = tonumber(b) or 0 })
+    end
     return f(...)
   end)
-end
-wrap(rawget(_G, "Mission"), "finish", nil)
--- `SucceedMission(t, text)` / `FailMission(t, text)` take the mission time `t` at which the mission
--- ends (stock scripts pass `GetTime()`, i.e. now), not a delay: `scan_outcome` turns it into the
--- seconds still to wait. `Mission.finish(won, delay)` is STA64's own and takes a delay.
--- A2's end calls carry their own time and are resolved by `scan_outcome`
--- (`MissionRuntime::mission_end`), not recorded here.
-for _, t in ipairs({ _G, rawget(_G, "A1") }) do
-  wrap(t, "SucceedMission", true)
-  wrap(t, "FailMission", false)
 end
 "#;
 
@@ -979,21 +966,18 @@ end
 /// any, as of `tick`. A host that owns the sim itself (the client's link) asks
 /// this each tick instead of using [`ActiveMission`].
 pub fn scan_outcome(runtime: &MissionRuntime, tick: u64) -> Option<MissionOutcome> {
-    // Armada II's `SucceedMission` / `FailMission`: the mission ends once its
-    // time is past the call's (LUA-13). A blocked end is no outcome at all; a
-    // held-back win is a win.
+    // Armada II's and Armada I's `SucceedMission` / `FailMission`: the mission
+    // ends once its time is past the call's (LUA-13). A blocked end is no
+    // outcome at all; a held-back win is a win.
     match runtime.mission_end(tick) {
         MissionEndState::Ended { won } => return Some(MissionOutcome { won, delay: 0.0, tick }),
         MissionEndState::HeldWin(_) => return Some(MissionOutcome { won: true, delay: 0.0, tick }),
         _ => {}
     }
-    let got: mlua::Result<(Option<bool>, Option<f64>, Option<bool>)> =
-        runtime.eval("local o = rawget(_G, '__sta64_outcome') if o then return o.won, o.delay, o.absolute end");
-    if let Ok((Some(won), delay, absolute)) = got {
-        let delay = delay.unwrap_or(0.0);
-        // An absolute end time already reached (the stock scripts' `GetTime()`) closes at once.
-        let delay = if absolute == Some(true) { (delay - tick as f64 / f64::from(sta_core::TICK_HZ)).max(0.0) } else { delay };
-        Some(MissionOutcome { won, delay, tick })
+    let got: mlua::Result<(Option<bool>, Option<f64>)> =
+        runtime.eval("local o = rawget(_G, '__sta64_outcome') if o then return o.won, o.delay end");
+    if let Ok((Some(won), delay)) = got {
+        Some(MissionOutcome { won, delay: delay.unwrap_or(0.0), tick })
     } else if runtime.finished() {
         // The script reached the real finish without passing the hook
         // (it kept a reference from before the hook was installed):
