@@ -40,7 +40,11 @@
 //!   for native grid order. The Jan_B variant keeps its existing cooldown.
 //! - A unit whose weapons are muted (`WEAPONS_OFF`) neither drains nor fires,
 //!   and a PD weapon that is on stays on and its timer stands still. Not
-//!   measured; chosen so a mute is not an energy sink.
+//!   measured; chosen so a mute is not an energy sink. Roots: a fully cloaked
+//!   craft whose cloak mutes its weapons still fires its point defence
+//!   (measured, bench r3, for an ordinary cloaker and the fire-from-cloak class;
+//!   `Specials::point_defence_under_cloak`), unless its weapons are destroyed,
+//!   switched off by a script or the craft is derelict.
 //! - The switch is `Order::Special` on the weapon's slot
 //!   ([`crate::specials::point_defence_slot`]); every change, including the
 //!   auto-off, raises `SimEvent::PointDefenceChanged`. An order switches the
@@ -243,6 +247,7 @@ impl Pd {
         teams: crate::relations::Diplomacy<'_>,
         shots: &mut Vec<Shot>,
         specials: &mut Specials,
+        subsystems: &super::damage::Subsystems,
         ammunition: &mut super::ammunition::Ammunition,
         rng: &mut Rng,
         events: &mut Vec<SimEvent>,
@@ -258,7 +263,7 @@ impl Pd {
         }
         for u in units.iter() {
             if u.hull[1] <= Fixed::ZERO
-                || u.flags.contains(crate::view::UnitFlags::WEAPONS_OFF)
+                || (u.flags.contains(crate::view::UnitFlags::WEAPONS_OFF) && !specials.point_defence_under_cloak(db, u, subsystems))
                 || u.is_unfinished()
                 || specials.stasis(u.id, tick)
                 || specials.a2_held(u.id, crate::command::Subsystem::Weapons, tick)

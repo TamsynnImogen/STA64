@@ -873,6 +873,10 @@ impl Sim {
             self.update_fleet_cloak(&db);
             combat::damage::recharge(&mut self.units, &db, &self.switches, &self.subsystems, &self.transports, &mut self.zero_shield_holds, self.clock, &self.specials);
             let nebula_holds = if nebulae.is_empty() { nebula::Holds::default() } else { self.nebula_systems(&db, &nebulae) };
+            let mut shields_off = shields_off;
+            shields_off.extend(self.a1_cloak_pools(&db));
+            shields_off.sort_unstable();
+            shields_off.dedup();
             self.nebula_shields_tail(&shields_off);
             self.activate_team_change_weapons(&db);
             let cloak_from = self.events.len();

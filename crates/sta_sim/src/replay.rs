@@ -182,7 +182,7 @@ pub const MAGIC: [u8; 4] = *b"STAR";
 /// the facing blend, and lets a reflected shot or beam roll its location on its new target: a
 /// match's outcome differs, so formats 44 to 49 are refused, not replayed into a desync.
 /// Format 51 (#1765) follows Armada I in four rules: a `restrictFireArc` weapon fires only in
-/// the fixed bow wedge, a positive `collisionRadius` is the unit radius, life support drains
+/// the fixed bow wedge, a positive `collisionRadius` is the unit radius (reversed by #2119), life support drains
 /// crew at a `lifeSupportLoss` of zero, and yard and repair-beam service reads `RepairTime` as
 /// the whole system's time. The last two leave the content digest as it was, so formats 44 to
 /// 50 are refused, not replayed into a desync.

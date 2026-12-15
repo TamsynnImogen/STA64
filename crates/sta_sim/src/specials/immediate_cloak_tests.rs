@@ -128,3 +128,41 @@ fn an_immediate_cloak_records_and_replays_to_the_same_state() {
     assert_eq!(replayed.digest(), expected);
     assert_eq!(replayed.specials.cloak_state(id), Some(CloakState::Cloaked));
 }
+
+/// Bench batch 5 (Armada I, measured): under the stock cloak the single health pool reads zero
+/// for the whole cloak and is back at its earlier value on the tick after the decloak ends, with
+/// no recharge from zero.
+#[test]
+fn armada_one_holds_the_health_pool_at_zero_under_the_cloak() {
+    let mut features = sta_content::fake::db().features().clone();
+    features.a1_compat = true;
+    let base = content_in(sta_content::Profile::Sta1Classic);
+    let mut b = sta_content::ContentDb::builder().profile(sta_content::Profile::Sta1Classic).features(features);
+    for w in base.weapons().cloned() {
+        b = b.weapon(w);
+    }
+    for u in base.units().cloned() {
+        b = b.unit(u);
+    }
+    let (mut sim, c, _, _) = scene_with(world_with(Arc::new(b.build().unwrap())), "fx_cloaker_plain", 2000);
+    {
+        let u = sim.units.get_mut(c).unwrap();
+        u.shields.max = Fixed::ZERO;
+        u.shields.now = [Fixed::ZERO; 4];
+        u.hull[0] = u.hull[1] / Fixed::from_int(2);
+    }
+    let pool = |sim: &Sim| sim.unit(c).unwrap().hull[0];
+    let before = pool(&sim);
+    run(&mut sim, &[immediate(PlayerId::SCRIPT, 0, c)], 3);
+    assert_eq!(pool(&sim), crate::combat::casualty::A1_HEALTH_ZERO, "no pool while cloaked");
+    run(&mut sim, &[cloak(1, c, false)], 1);
+    let mut n = 0;
+    while sim.specials.cloak_state(c).is_some() {
+        assert_eq!(pool(&sim), crate::combat::casualty::A1_HEALTH_ZERO, "none while decloaking");
+        run(&mut sim, &[], 1);
+        n += 1;
+        assert!(n < 600, "the decloak ends");
+    }
+    run(&mut sim, &[], 1);
+    assert!(pool(&sim) >= before, "back in one step: {:?} vs {before:?}", pool(&sim));
+}

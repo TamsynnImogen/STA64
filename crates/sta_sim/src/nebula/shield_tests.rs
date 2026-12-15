@@ -170,6 +170,26 @@ fn armada_one_keeps_recharging_from_zero_and_keeps_no_state() {
     assert!(now < entry(), "from 0 in small steps");
 }
 
+/// Bench batch 5 (Armada I, measured): the single health pool reads zero inside and is back at
+/// its earlier value on the first tick outside, with no wait and no recharge from zero.
+#[test]
+fn armada_one_holds_its_health_pool_at_zero_inside_and_returns_it_on_leaving() {
+    let (mut s, id) = world_in(Some(Profile::Sta1Classic), &[("fx_still", NEAR)]);
+    {
+        let u = s.units.get_mut(id).unwrap();
+        u.shields.max = Fixed::ZERO;
+        u.shields.now = [Fixed::ZERO; 4];
+        u.hull[0] = Fixed::from_int(120);
+    }
+    let pool = |s: &Sim| s.unit(id).unwrap().hull[0];
+    run(&mut s, 5);
+    assert_eq!(pool(&s), crate::combat::casualty::A1_HEALTH_ZERO, "held at zero inside, alive");
+    teleport(&mut s, id, FAR);
+    s.step(&[]);
+    assert_eq!(pool(&s), Fixed::from_int(120), "the earlier value on the first tick outside");
+    assert!(s.nebula_shields.is_empty(), "the state is spent");
+}
+
 #[test]
 fn a_craft_in_no_such_nebula_has_no_state() {
     let mut s = sim_with(vec![], content_in(false, None));

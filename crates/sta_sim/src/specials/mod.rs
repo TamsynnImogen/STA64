@@ -284,18 +284,23 @@ pub struct SpecialsRec {
 }
 
 impl Specials {
-    fn a1_weapons_damaged(id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
+    /// The craft's weapons system is destroyed or the craft is derelict.
+    fn weapons_destroyed(id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
         let index = crate::combat::damage::system(crate::command::Subsystem::Weapons);
         let health = def.system_hit_points[index];
         subsystems.get(id).is_some_and(|s| s.derelict || (health > Fixed::ZERO && s.damage[index] >= health.to_bits()))
     }
 
     pub(crate) fn a1_cloak_only_weapon_hold(&self, id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
-        self.muted.get(id).is_some() && !Self::a1_weapons_damaged(id, def, subsystems)
+        self.muted.get(id).is_some() && !Self::weapons_destroyed(id, def, subsystems)
     }
 
-    /// A script can switch the actual weapons system while a cloak is holding it.
-    pub(crate) fn a1_edit_weapons(&mut self, db: &ContentDb, unit: &crate::Unit, enabled: bool) -> bool {
+    /// A script can switch the actual weapons system while a cloak is holding it (Armada I, and
+    /// Roots, whose point defence fires under the cloak's hold but not with the weapons switched
+    /// off): switching off drops the cloak's hold, so the weapons stay off after the cloak;
+    /// switching on during a cloak that holds the weapons keeps them held. INTERIM for Roots:
+    /// derived from the flag the cloak and the switch share there, not measured.
+    pub(crate) fn edit_weapons_under_cloak(&mut self, db: &ContentDb, unit: &crate::Unit, enabled: bool) -> bool {
         let hold = enabled && self.cloak.get(unit.id).is_some()
             && self.effective_cloak(db, unit).is_some_and(|cloak| cloak.disable_weapons);
         if hold {
@@ -358,6 +363,11 @@ impl Specials {
                 Some(CloakRow { id, phase, left, total })
             })
             .collect()
+    }
+
+    /// No unit has a cloak state.
+    pub(crate) fn cloak_is_empty(&self) -> bool {
+        self.cloak.is_empty()
     }
 
     pub fn cloak_state(&self, id: EntityId) -> Option<CloakState> {
@@ -617,6 +627,19 @@ impl Specials {
         Some(())
     }
 
+    /// Roots (`Fo4`): point defence keeps firing while the craft is fully cloaked, also when the
+    /// cloak holds its other weapons (measured on the original, bench r3: an ordinary cloaker and
+    /// the fire-from-cloak class shot down torpedoes for the whole cloak). INTERIM: the engage and
+    /// disengage keep the hold (not measured). Only the cloak's hold is lifted: weapons that are
+    /// destroyed, switched off (by a script, [`Specials::edit_weapons_under_cloak`]) or on a
+    /// derelict keep point defence silent, as they do outside a cloak (not compared).
+    pub(crate) fn point_defence_under_cloak(&self, db: &ContentDb, unit: &crate::world::Entity, subsystems: &crate::combat::damage::Subsystems) -> bool {
+        db.profile() == sta_content::Profile::Fo4
+            && self.cloak.get(unit.id) == Some(&CloakState::Cloaked)
+            && self.muted.get(unit.id).is_some()
+            && db.unit(unit.def).is_some_and(|def| !Self::weapons_destroyed(unit.id, def, subsystems))
+    }
+
     /// The crew reload factors for this tick (see [`Specials::crew_delay`]).
     pub(crate) fn set_crew_delay(&mut self, mut rows: Vec<(EntityId, Fixed)>) {
         rows.sort_by_key(|r| r.0);
@@ -780,7 +803,7 @@ impl Specials {
                     || units.get(id).and_then(|unit| db.unit(unit.def)).is_some_and(|def| fires_from_full_cloak(db, def)));
             let damaged = db.profile() == sta_content::Profile::Sta1Classic && !db.rules().legacy_a1_cloaked_specials()
                 && units.get(id).and_then(|unit| db.unit(unit.def))
-                    .is_some_and(|def| Self::a1_weapons_damaged(id, def, subsystems));
+                    .is_some_and(|def| Self::weapons_destroyed(id, def, subsystems));
             set_flag(units, id, UnitFlags::WEAPONS_OFF, damaged || on && !enhanced);
             if !on {
                 self.muted.remove(id);

@@ -540,6 +540,10 @@ impl Sim {
             }
             if shields_off && let Some(u) = self.units.get_mut(id) {
                 u.shields.now = [Fixed::ZERO; 4];
+                // Armada I's single pool (held in the hull) reads zero inside (measured).
+                if crate::combat::damage::a1_health(u, def, db) {
+                    u.hull[0] = crate::combat::casualty::A1_HEALTH_ZERO;
+                }
             }
         }
         holds.held.dedup();

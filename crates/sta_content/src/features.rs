@@ -166,8 +166,8 @@ pub struct Features {
     pub crew_weapon_delay: bool,
     /// An empty shield pool waits `shieldDelay` after its last hit (measured on stock Armada II).
     /// On for stock Armada II and the Fleet Operations family, whose engines keep the stock
-    /// shield routines (read from the executable and the hook, static); off in Armada I (its
-    /// own hold is not compared).
+    /// shield routines (read from the executable and the hook, static), and for Armada I, whose
+    /// single health pool waits the same way once it is empty (measured on the original).
     pub shield_zero_hold: bool,
     /// A beam applies its damage on the tick its life (`WeaponDef::duration`) ends, not on
     /// the tick it fires, and loses it in the cases `sta_sim::combat::weapons` lists (issue

@@ -60,6 +60,8 @@ pub(crate) fn content_with_delay(crew_loss: bool, profile: Option<Profile>, dela
     let mut features = fake.features().clone();
     features.crew_loss_on_hit = crew_loss;
     features.shield_zero_hold = profile == Some(Profile::Sta2Classic);
+    // Armada I's single health pool, for a unit without shields.
+    features.a1_compat = profile == Some(Profile::Sta1Classic);
     let mut b = ContentDb::builder().profile(profile.unwrap_or(fake.profile())).features(features);
     for w in fake.weapons().cloned().chain(devices) {
         b = b.weapon(w);

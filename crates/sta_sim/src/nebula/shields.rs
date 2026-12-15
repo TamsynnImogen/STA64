@@ -28,8 +28,11 @@
 //!   owner or a capture does not touch it.
 //! - Two overlapping kinds with `disableShields`: it is "out" when out of both.
 //! - A maximum that fell meanwhile caps the restored value at it.
-//! - Armada I (`Sta1Classic`): none of this; shields recharge from 0 as before
-//!   (interim, not measured).
+//! - Armada I (`Sta1Classic`): its single pool (held in the hull) is recorded on entry, held at
+//!   zero inside and given back in one step on the first tick outside, with no wait whatever
+//!   `shieldDelay` is and no recharge from zero (measured on the original, bench batch 5; read
+//!   from the executable, static). A derelict gets nothing back. Its stock cloak holds the pool
+//!   the same way ([`Sim::a1_cloak_pools`]); the pool comes back once neither holds it.
 //!
 //! The state is in the digest and the snapshot (format 39) once any exists.
 
@@ -131,9 +134,36 @@ impl Sim {
             now.push(*id);
             if db.profile() != Profile::Sta1Classic {
                 self.nebula_shields.inside(*id, u.shields.now);
+            } else if db.unit(u.def).is_some_and(|def| crate::combat::damage::a1_health(u, def, db)) {
+                let pool = if u.hull[0] == crate::combat::casualty::A1_HEALTH_ZERO { Fixed::ZERO } else { u.hull[0] };
+                self.nebula_shields.inside(*id, [pool, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
             }
         }
         now
+    }
+
+    /// Armada I (measured on the original, bench batch 5): a craft under its stock cloak shows no
+    /// health pool, and gets the value it had back in one step on the tick the decloak ends, with
+    /// no recharge. The pool is recorded and held as a shield-disabling nebula holds it (the
+    /// same rows), from the engage to the end of the decloak. The full cloak and its end are
+    /// measured; the engage and decloak halves are read from the executable, static (not
+    /// measured). Returns those craft, ascending.
+    pub(crate) fn a1_cloak_pools(&mut self, db: &ContentDb) -> Vec<EntityId> {
+        if db.profile() != Profile::Sta1Classic || self.specials.cloak_is_empty() {
+            return Vec::new();
+        }
+        let ids: Vec<EntityId> = self.units.iter()
+            .filter(|u| super::affected(u) && self.specials.cloak_state(u.id).is_some()
+                && db.unit(u.def).is_some_and(|def| crate::combat::damage::a1_health(u, def, db)))
+            .map(|u| u.id)
+            .collect();
+        for &id in &ids {
+            let Some(u) = self.units.get_mut(id) else { continue };
+            let pool = if u.hull[0] == crate::combat::casualty::A1_HEALTH_ZERO { Fixed::ZERO } else { u.hull[0] };
+            self.nebula_shields.inside(id, [pool, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+            u.hull[0] = crate::combat::casualty::A1_HEALTH_ZERO;
+        }
+        ids
     }
 
     /// After the nebula effects of the tick: craft that are out of every
@@ -150,6 +180,15 @@ impl Sim {
                 self.nebula_shields.remove_entity(id);
                 continue;
             };
+            if self.content.as_deref().is_some_and(|db| db.profile() == Profile::Sta1Classic) {
+                let entry = self.nebula_shields.rows.get(&id).map_or(Fixed::ZERO, |r| r.entry[0]);
+                self.nebula_shields.remove_entity(id);
+                let derelict = self.subsystems.get(id).is_some_and(|r| r.derelict);
+                if let Some(u) = self.units.get_mut(id).filter(|_| !derelict) && entry > u.hull[0] {
+                    u.hull[0] = entry.min(u.hull[1]);
+                }
+                continue;
+            }
             let db = self.content.as_deref().filter(|db| db.profile().is_armada2());
             let off = TICK_HZ as Tick;
             // A `shieldDelay` of zero returns the shields on the first tick outside, without the
