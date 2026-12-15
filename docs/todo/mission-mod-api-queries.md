@@ -11,3 +11,4 @@
 - [ ] Armada II flag queries: no Armada II flag can exist until the flag actions are opened to Armada II (B7b).
 - [ ] Armada II `Add*`/`Set*` resource calls could now clamp to `MAX_*` from `RTS_CFG.h` (`Rules::team_caps`); left as they are.
 - [ ] Out-of-range team numbers (relations, `GetBiomatter`, both games' AI queries in Armada I) raise; the original reads past its tables (undefined).
+- [?] Armada I `IsOdf` with a `.odf` suffix: the original's compare is a plain case-ignored string match, but whether its stored class name carries the suffix is not established; STA64 answers false for the suffixed name.
