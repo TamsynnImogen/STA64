@@ -22,7 +22,11 @@ def pair(directory, helper, tag):
     engine = directory / "sta64"
     engine.write_text(f"""#!/bin/sh
 echo {tag} >> "$STA64_MAINTENANCE/trace"
-if [ {tag} = broken ]; then exit 42; fi
+if [ {tag} = broken ]; then
+    mkdir "$STA64_MAINTENANCE/session-sentinel"
+    touch "$STA64_MAINTENANCE/session-sentinel/pending"
+    exit 42
+fi
 cp "$STA64_SESSION/session.json" "$STA64_SESSION/ready"
 if [ {tag} = mismatch ]; then echo '{{"version":"wrong"}}' > "$STA64_SESSION/ready"; fi
 sleep 0.3
@@ -68,6 +72,20 @@ def smoke(binary, private_key):
             directory.rename(scoped / digest)
             queue(digest, working)
             run()
+            if tag != "working":
+                # Even manual mode consumes abandoned sessions on a normal start.
+                # The immediate rollback must skip that scan until the next boot.
+                sentinel_session = root / "session-sentinel"
+                assert (sentinel_session / "pending").exists() == (tag == "broken")
+                sessions = [s for s in root.glob("session-*") if s != sentinel_session]
+                assert all((s / "exit.json").is_file() and not (s / "pending").exists()
+                           for s in sessions)
+                exits = [json.loads((s / "exit.json").read_bytes()) for s in sessions]
+                if tag == "broken":
+                    assert any(e["exit_code"] == 42 and e["trial_failure"] == "exited before confirmation"
+                               for e in exits)
+                else:
+                    assert any(e.get("trial_failure") == "build identity mismatch" for e in exits)
             if tag == "working":
                 working = digest
             assert json.loads((scoped / "versions.json").read_bytes())[0] == working

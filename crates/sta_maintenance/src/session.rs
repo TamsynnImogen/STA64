@@ -193,11 +193,15 @@ pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
         .truncate(false)
         .open(root.join("games.lock"))?;
     shared.lock_shared()?;
-    let old = if quiet {
-        Vec::new()
-    } else {
-        recover(root, settings.retain.into())
-    };
+    // Recovery can open a browser and wait for a user. Never put it
+    // between an update request and the trial or fallback engine.
+    let old =
+        if quiet || env::var_os("STA64_TRIAL").is_some() || env::var_os("STA64_ROLLBACK").is_some()
+        {
+            Vec::new()
+        } else {
+            recover(root, settings.retain.into())
+        };
     for dir in old {
         let Ok(_claim) = lock(&dir.join("lock")) else {
             continue;
@@ -230,12 +234,27 @@ pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
         &dir.join("session.json"),
         json!({"version":version(),"commit":option_env!("STA64_GIT_COMMIT"),"build_epoch":option_env!("SOURCE_DATE_EPOCH"),"channel":channel(),"started":now()}),
     )?;
-    let mut child = Command::new(sibling("sta64")?)
+    let mut child = match Command::new(sibling("sta64")?)
         .args(&args)
         .env("STA64_SESSION", &dir)
         .env("STA64_UPDATE_DIR", &updates)
         .stderr(Stdio::piped())
-        .spawn()?;
+        .env_remove("STA64_ROLLBACK")
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => {
+            save(
+                &dir.join("exit.json"),
+                json!({"outcome":"engine launch failed","exit_code":null,
+                    "os_error":error.raw_os_error(),"seconds":start.elapsed().as_secs()}),
+            )?;
+            if mode == Mode::Manual {
+                let _ = fs::remove_file(dir.join("pending"));
+            }
+            return Err(error.into());
+        }
+    };
     let path = dir.join("engine.log");
     let pipe = child.stderr.take().unwrap();
     let log = thread::spawn(move || collect(pipe, path));
@@ -256,31 +275,36 @@ pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
             });
         }
     }
+    let mut failed_trial = None;
     if let Ok(trial) = env::var("STA64_TRIAL") {
-        while !dir.join("ready").exists() {
+        loop {
             if child.try_wait()?.is_some() {
-                return Ok(1);
+                failed_trial = Some("exited before confirmation");
+                break;
+            }
+            if dir.join("ready").exists() {
+                let marker = read(&dir.join("ready"));
+                if env::var("STA64_EXPECTED_VERSION").is_ok_and(|v| v != version())
+                    || marker["version"] != version()
+                    || marker["commit"] != json!(option_env!("STA64_GIT_COMMIT"))
+                {
+                    failed_trial = Some("build identity mismatch");
+                } else if child.try_wait()?.is_some() {
+                    failed_trial = Some("exited before confirmation");
+                } else if update::confirm(&updates, &trial, Settings::load(root).keep).is_err() {
+                    failed_trial = Some("activation failed");
+                }
+                break;
             }
             if start.elapsed() > Duration::from_secs(120) {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Ok(1);
+                failed_trial = Some("startup timed out");
+                break;
             }
             thread::sleep(Duration::from_millis(100));
         }
-        let marker = read(&dir.join("ready"));
-        let confirmed = env::var("STA64_EXPECTED_VERSION")
-            .map_or(true, |expected| expected == version())
-            && marker["version"] == version()
-            && marker["commit"] == json!(option_env!("STA64_GIT_COMMIT"))
-            && child.try_wait()?.is_none()
-            && update::confirm(&updates, &trial, Settings::load(root).keep).is_ok();
-        if !confirmed {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("Trial startup or client build identity check failed".into());
-        }
     }
+    let stopped_by_helper =
+        failed_trial.is_some() && child.try_wait()?.is_none() && child.kill().is_ok();
     let status = child.wait()?;
     // A descendant can inherit stderr. Don't block forever waiting for EOF.
     for _ in 0..20 {
@@ -288,6 +312,24 @@ pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
             break;
         }
         thread::sleep(Duration::from_millis(10));
+    }
+    if let Some(reason) = failed_trial {
+        // A failed trial is an observed exit, not an abandoned session.
+        // Leave any prompt to the restored game so rollback cannot block on it.
+        let outcome = if stopped_by_helper || status.success() {
+            "update startup failed"
+        } else {
+            classify(status, &dir)
+        };
+        save(
+            &dir.join("exit.json"),
+            json!({"outcome":outcome,"trial_failure":reason,"exit_code":status.code(),
+                "status":status.to_string(),"seconds":start.elapsed().as_secs()}),
+        )?;
+        if quiet || Settings::load(root).mode() == Mode::Manual {
+            let _ = fs::remove_file(dir.join("pending"));
+        }
+        return Ok(1);
     }
     if status.success() && update::queued(&updates) && !Settings::load(root).pin {
         let _ = File::create_new(dir.join("restart"));

@@ -22,6 +22,14 @@ fn child() {
             .unwrap();
             std::process::exit(1)
         }
+        "trial-mismatch" => {
+            fs::write(dir.join("ready"), r#"{"version":"different"}"#).unwrap();
+            std::thread::sleep(std::time::Duration::from_secs(4));
+        }
+        "trial-panic" => {
+            fs::write(dir.join("crash.txt"), "Kind: panic").unwrap();
+            std::process::exit(42)
+        }
         "restart" => fs::write(dir.join("restart"), "").unwrap(),
         "failed" => std::process::exit(27),
         _ => (),
@@ -48,14 +56,24 @@ fn supervisor_observes_real_children_without_a_renderer_or_browser() {
         ("failed", "unexpected termination"),
         ("graphics", "graphics initialization failure"),
         ("restart", "restart"),
+        ("trial-clean", "update startup failed"),
+        ("trial-panic", "Rust panic"),
+        ("trial-mismatch", "update startup failed"),
     ] {
         let data = root.join(case);
-        let result = Command::new(&helper)
-            .args(["run", "--exact", "child", "--nocapture"])
+        let mut cmd = Command::new(&helper);
+        cmd.env_remove("STA64_TRIAL");
+        let action = if case.starts_with("trial-") {
+            cmd.env("STA64_TRIAL", "base");
+            "managed"
+        } else {
+            "run"
+        };
+        let result = cmd
+            .args([action, "--exact", "child", "--nocapture"])
             .env("CI", "1")
             .env("FIXTURE", case)
             .env("STA64_MAINTENANCE", &data)
-            .env_remove("STA64_TRIAL")
             .output()
             .unwrap();
         assert_eq!(
@@ -72,6 +90,14 @@ fn supervisor_observes_real_children_without_a_renderer_or_browser() {
         let exit: serde_json::Value =
             serde_json::from_slice(&fs::read(dir.join("exit.json")).unwrap()).unwrap();
         assert_eq!(exit["outcome"], outcome);
+        if case == "trial-panic" {
+            assert_eq!(exit["exit_code"], 42);
+            assert_eq!(exit["trial_failure"], "exited before confirmation");
+        } else if case == "trial-clean" {
+            assert_eq!(exit["exit_code"], 0);
+        } else if case == "trial-mismatch" {
+            assert_eq!(exit["trial_failure"], "build identity mismatch");
+        }
         assert!(!dir.join("pending").exists());
         assert!(
             !fs::read_to_string(dir.join("engine.log"))
@@ -79,5 +105,25 @@ fn supervisor_observes_real_children_without_a_renderer_or_browser() {
                 .contains("synthetic/private")
         );
     }
+    fs::remove_file(root.join(format!("sta64{suffix}"))).unwrap();
+    let data = root.join("missing");
+    let result = Command::new(&helper)
+        .arg("managed")
+        .env("CI", "1")
+        .env("STA64_MAINTENANCE", &data)
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    let dir = fs::read_dir(data)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.join("session.json").is_file())
+        .unwrap();
+    let exit: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("exit.json")).unwrap()).unwrap();
+    assert_eq!(exit["outcome"], "engine launch failed");
+    assert!(exit["exit_code"].is_null());
+    assert!(!dir.join("pending").exists());
     fs::remove_dir_all(root).unwrap();
 }
