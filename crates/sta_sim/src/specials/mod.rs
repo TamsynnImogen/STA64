@@ -360,6 +360,11 @@ impl Specials {
             .collect()
     }
 
+    /// No unit has a cloak state.
+    pub(crate) fn cloak_is_empty(&self) -> bool {
+        self.cloak.is_empty()
+    }
+
     pub fn cloak_state(&self, id: EntityId) -> Option<CloakState> {
         self.cloak.get(id).copied()
     }
@@ -615,6 +620,15 @@ impl Specials {
         self.pending = Table::from_rows(pending.into_iter().map(|i| (i, ())).collect())?;
         self.recloak = Table::from_rows(recloak)?;
         Some(())
+    }
+
+    /// Roots (`Fo4`): point defence keeps firing while the craft is fully cloaked, also when the
+    /// cloak holds its other weapons (measured on the original, bench r3: an ordinary cloaker and
+    /// the fire-from-cloak class shot down torpedoes for the whole cloak). INTERIM: the engage and
+    /// disengage keep the hold (not measured), and a script's weapons switch-off during such a
+    /// cloak does not stop point defence (not compared).
+    pub(crate) fn point_defence_under_cloak(&self, db: &ContentDb, id: EntityId) -> bool {
+        db.profile() == sta_content::Profile::Fo4 && self.cloak.get(id) == Some(&CloakState::Cloaked) && self.muted.get(id).is_some()
     }
 
     /// The crew reload factors for this tick (see [`Specials::crew_delay`]).

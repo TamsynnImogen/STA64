@@ -390,8 +390,8 @@ impl Profile {
             // its beams land at the end of their life and its coast is its own rule, both by
             // profile.
             // The crew reload factor is the same rule as stock Armada II's (read from the executable,
-            // static).
-            Profile::Sta1Classic => Features { officer_capacity: true, a1_compat: true, crew_loss_on_hit: true, dying_phase: true, ordnance_flight: true, crew_weapon_delay: true, ..off },
+            // static). The empty-pool hold holds its single health pool (measured on the original).
+            Profile::Sta1Classic => Features { officer_capacity: true, a1_compat: true, crew_loss_on_hit: true, dying_phase: true, ordnance_flight: true, crew_weapon_delay: true, shield_zero_hold: true, ..off },
         }
     }
 
@@ -1317,7 +1317,7 @@ mod tests {
 
     #[test]
     fn defaults_table_sta1_classic() {
-        assert_eq!(on(&Profile::Sta1Classic.features()), ["officer_capacity", "a1_compat", "crew_loss_on_hit", "crew_weapon_delay", "dying_phase", "ordnance_flight"]);
+        assert_eq!(on(&Profile::Sta1Classic.features()), ["officer_capacity", "a1_compat", "crew_loss_on_hit", "crew_weapon_delay", "shield_zero_hold", "dying_phase", "ordnance_flight"]);
     }
 
     #[test]

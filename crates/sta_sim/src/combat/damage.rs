@@ -132,14 +132,15 @@ pub(crate) fn recharge(units: &mut Entities, db: &ContentDb, switches: &crate::s
             continue;
         }
         // SIM-68, Armada I (`a1_compat`): the only pool is `maxHealth`, held in the hull. It
-        // regenerates at `shieldRate` per second with no delay above zero (measured on the
-        // original), only with the shield generator switched on and not destroyed (read from the
-        // executable, static). Armada II, FO and Native hulls never regenerate.
+        // regenerates at `shieldRate` per second with no delay above zero and waits out the
+        // empty-pool hold (both measured on the original), only with the shield generator switched
+        // on and not destroyed (read from the executable, static). Armada II, FO and Native hulls never regenerate.
         if db.unit_features(def).a1_compat {
             let row = subsystems.get(u.id).unwrap_or_default();
             let gen_hp = def.system_hit_points[system(Subsystem::Shields)];
             let generator_dead = gen_hp > Fixed::ZERO && row.damage[system(Subsystem::Shields)] >= gen_hp.to_bits();
-            if row.off & (1 << system(Subsystem::Shields)) == 0 && !generator_dead && u.hull[0] < u.hull[1] {
+            let emptied = held[0] && u.hull[0] == super::casualty::A1_HEALTH_ZERO;
+            if row.off & (1 << system(Subsystem::Shields)) == 0 && !generator_dead && !emptied && u.hull[0] < u.hull[1] {
                 // Guarded so a very large maximum cannot wrap.
                 u.hull[0] = if u.hull[1] - u.hull[0] <= rate { u.hull[1] } else { u.hull[0] + rate };
             }
@@ -343,7 +344,9 @@ pub(crate) fn apply(
             };
             #[allow(clippy::collapsible_if)] // the inner `if let` stays separate
             if damage > Fixed::ZERO && matches!(t.kind, EntityKind::Craft | EntityKind::Station) && t.shields.max > Fixed::ZERO && t.shields.now[pool] == Fixed::ZERO {
-                if let Some(def) = db.unit(t.def).filter(|def| db.unit_features(def).shield_zero_hold) {
+                // Armada I's hold is on its single health pool (below); a unit with shields there
+                // keeps regenerating them at once (not compared).
+                if let Some(def) = db.unit(t.def).filter(|def| db.unit_features(def).shield_zero_hold && db.profile() != sta_content::Profile::Sta1Classic) {
                     // The emptying hit and every later hit at zero restart the timer.
                     let delay = def.transport.shield_delay.map_or(
                         super::boarding::TransportRules::of(db).target_shield_hold,
@@ -378,6 +381,19 @@ pub(crate) fn apply(
                     }
                 }
             }
+            // Armada I's single pool (held in the hull): a hit that leaves it empty, and every
+            // later hit at empty, restarts the `shieldDelay` wait before it regenerates; a hit
+            // that leaves it above zero causes no wait (measured on the original).
+            if damage > Fixed::ZERO && t.hull[0] == super::casualty::A1_HEALTH_ZERO
+                && let Some(def) = def.filter(|def| a1_health(t, def, db) && db.unit_features(def).shield_zero_hold)
+            {
+                let delay = def.transport.shield_delay.map_or(
+                    super::boarding::TransportRules::of(db).target_shield_hold,
+                    super::boarding::ticks,
+                );
+                let until = tick.saturating_add(delay);
+                if until > tick { holds.hold(target, 0, until); }
+            }
             if t.hull[0] <= Fixed::ZERO {
                 killed.push((target, Some(by)));
             }
@@ -398,7 +414,7 @@ pub(crate) fn apply(
     killed
 }
 
-pub(super) fn a1_health(unit: &Entity, def: &sta_content::UnitDef, db: &ContentDb) -> bool {
+pub(crate) fn a1_health(unit: &Entity, def: &sta_content::UnitDef, db: &ContentDb) -> bool {
     db.profile() == sta_content::Profile::Sta1Classic && db.unit_features(def).a1_compat
         && unit.shields.max <= Fixed::ZERO
         && matches!(unit.kind, EntityKind::Craft | EntityKind::Station)

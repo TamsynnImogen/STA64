@@ -15,6 +15,7 @@ sources:
   - crates/sta_sim/src/specials/a2_federation.rs
   - crates/sta_sim/src/specials/a2_channel.rs
   - crates/sta_sim/src/specials/mod.rs
+  - crates/sta_sim/src/combat/pd.rs
   - crates/sta64/src/render/fx/stock_cloak.rs
   - crates/sta64/src/ui/hud/stock/mod.rs
   - crates/sta_content/src/weapon.rs
@@ -163,7 +164,12 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   classes ignore it (in the stock engines it is a nebula key) and hold the
   ship's weapons from the engage to the end of the disengage. For now this
   holds `cloakEnable` specials too, except in `sta1classic`; the original
-  games let those fire from a full cloak.
+  games let those fire from a full cloak. In `fo4` point defence is not held:
+  it keeps firing while the ship is fully cloaked.
+- In `sta1classic` a cloaked ship shows no health pool: it reads zero from the
+  engage to the end of the decloak and then comes back in one step at the
+  value it had, with no recharge. The Armada II family keeps the shields of
+  the stock devices up for now.
 - Firing never decloaks a ship. An attack order does, in `sta2classic`, `fo3`,
   `fleetops4` and `fo4`: given to a fully cloaked ship it starts the disengage at
   once, and a ship that took one while engaging disengages as soon as the

@@ -175,5 +175,59 @@ fn the_whole_step_regenerates_the_hull_and_a_damaged_state_digest_is_pinned() {
 }
 
 /// The authored content includes the Armada I profile's gameplay defaults. Re-pinned for bench
-/// batch 5: the damaged weapons now mend passively each tick (Armada I passive repair).
+/// batch 5: the damaged weapons now mend passively each tick (Armada I passive repair), and
+/// Armada I's feature set (in the content digest) gains `shield_zero_hold`.
 const PINNED: u64 = 0xd4ba_c8ad_f2bf_ea3b;
+
+/// Bench batch 5 (Armada I, measured): a hit that empties the pool holds regeneration for
+/// `shieldDelay`, each later hit at empty restarts the wait, and a hit that leaves it above zero
+/// causes none.
+#[test]
+fn an_empty_pool_waits_the_shield_delay_and_hits_at_empty_restart_it() {
+    let mut b = ContentDb::builder().profile(Profile::Sta1Classic).features(Profile::Sta1Classic.features());
+    let mut ship = UnitDef::new("ship", "craft");
+    ship.hull = Fixed::from_int(300);
+    ship.shields.recharge = fx(1.5);
+    ship.crew = Fixed::from_int(100);
+    ship.race = "fx".into();
+    ship.transport.shield_delay = Some(Fixed::ONE);
+    b = b.unit(ship).weapon(sta_content::WeaponDef::new("zap", "phaser", sta_content::WeaponKind::Beam));
+    let d = Arc::new(b.build().unwrap());
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+    let setup = GameSetup { seed: 1, map: Arc::new(MapDef::empty()), content: Arc::clone(&d), players: vec![seat(0), seat(1)], options: GameOptions::default() };
+    let mut sim = Sim::from_setup(&setup);
+    let id = sim.spawn_def(d.key("ship").unwrap(), PlayerId(1), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+    // Immortal: no critical roll may end the test early.
+    sim.units.get_mut(id).unwrap().flags = sim.units.get(id).unwrap().flags.with(crate::view::UnitFlags::IMMORTAL, true);
+    let zap = d.key("zap").unwrap();
+    let hit = |sim: &mut Sim, damage: f64| {
+        let mut events = vec![crate::SimEvent::Hit { target: id, by: id, weapon: zap, facing: 0, shield: Fixed::ZERO, hull: fx(damage), at: Vec3::ZERO }];
+        let mut ctx = super::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies };
+        super::damage::apply(&mut sim.units, &d, &mut events, 0, &mut ctx, &mut sim.zero_shield_holds, sim.tick, &sim.specials, &[]);
+    };
+    let wait = |sim: &mut Sim, ticks: u64| {
+        for _ in 0..ticks {
+            pass(sim);
+            sim.tick += 1;
+        }
+    };
+    // Above zero: no wait.
+    sim.units.get_mut(id).unwrap().hull[0] = Fixed::from_int(50);
+    hit(&mut sim, 20.0);
+    assert!(hull(&sim, id) > super::casualty::A1_HEALTH_ZERO);
+    let before = hull(&sim, id);
+    wait(&mut sim, 1);
+    assert_eq!(hull(&sim, id), before + fx(1.5), "regenerates on the next tick");
+    // Emptied: held for one second (30 ticks).
+    sim.units.get_mut(id).unwrap().hull[0] = Fixed::from_int(10);
+    hit(&mut sim, 20.0);
+    assert_eq!(hull(&sim, id), super::casualty::A1_HEALTH_ZERO);
+    wait(&mut sim, 20);
+    assert_eq!(hull(&sim, id), super::casualty::A1_HEALTH_ZERO, "held");
+    // A hit at empty restarts the wait.
+    hit(&mut sim, 5.0);
+    wait(&mut sim, 25);
+    assert_eq!(hull(&sim, id), super::casualty::A1_HEALTH_ZERO, "restarted");
+    wait(&mut sim, 10);
+    assert!(hull(&sim, id) > super::casualty::A1_HEALTH_ZERO, "back after the delay");
+}

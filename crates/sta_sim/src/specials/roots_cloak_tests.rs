@@ -182,3 +182,21 @@ fn an_attack_order_decloaks_a_cloaked_craft_except_the_roots_fire_from_cloak_cla
         }
     }
 }
+
+/// Bench r3 (Roots, measured): point defence keeps firing while an ordinary cloaker is fully
+/// cloaked and its cloak holds the other weapons. Other profiles keep the hold (not measured).
+#[test]
+fn roots_point_defence_is_not_held_by_a_full_cloak() {
+    for profile in [Profile::Fo4, Profile::Sta2Classic] {
+        let db = content(profile, None);
+        let mut sim = Sim::from_setup(&setup(&db, MapDef::empty()));
+        let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(2), v(0, 0), AHEAD).unwrap();
+        sim.specials.cloak.insert(id, CloakState::Engaging(1));
+        sim.specials.muted.insert(id, ());
+        assert!(!sim.specials.point_defence_under_cloak(&db, id), "{profile:?}: held while engaging");
+        sim.specials.cloak.insert(id, CloakState::Cloaked);
+        assert_eq!(sim.specials.point_defence_under_cloak(&db, id), profile == Profile::Fo4, "{profile:?}");
+        sim.specials.muted.remove(id);
+        assert!(!sim.specials.point_defence_under_cloak(&db, id), "{profile:?}: not muted by the cloak");
+    }
+}

@@ -247,8 +247,14 @@ In Armada II and Fleet Operations, leaving the last region with
 working and fully repaired before the craft's `shieldDelay` runs. A
 `shieldDelay` of zero skips all of it: the entry strength is back on the first
 tick outside. If the key is missing, STA64 keeps its interim four-second total
-for a healthy generator. Native keeps the fixed wait and Armada I recharges
-from zero. The timings are measured on stock Armada II.
+for a healthy generator. Native keeps the fixed wait. The timings are
+measured on stock Armada II.
+
+Armada I has one health pool instead of shields. Inside a region with
+`disableShields` it reads zero, and on the first tick outside it is back at
+the value it had, with no wait. When a hit empties the pool, it regenerates
+only after the craft's `shieldDelay`, and every further hit at empty starts
+that wait again. A hit that leaves the pool above zero does not delay it.
 
 ## Firing reach
 

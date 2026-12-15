@@ -101,7 +101,6 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
         u.shield_geometry = None;
         let key = u.model.to_ascii_lowercase().trim_end_matches(".sod").to_owned();
         if key.is_empty() {
-            a1_collision_radius(u, profile);
             continue;
         }
         let (c, bounds, shield) = *geometry.entry(key.clone()).or_insert_with(|| match read_sod(vfs, &key) {
@@ -137,18 +136,8 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
             Some(c) if c > 0.0 => u.radius = fx(c * scale),
             _ => {}
         }
-        a1_collision_radius(u, profile);
     }
     warnings
-}
-
-/// Armada I's object radius: `collisionRadius` when it is greater than zero, otherwise the
-/// model's bounding radius (read from the executable, static). The Armada II-family engines
-/// fill the same field but nothing reads it there, so only Sta1Classic applies the key.
-fn a1_collision_radius(u: &mut UnitDef, profile: Profile) {
-    if profile == Profile::Sta1Classic && let Some(r) = u.stats.collision_radius.filter(|r| *r > Fixed::ZERO) {
-        u.radius = r;
-    }
 }
 
 /// The launch point of `def` from its model (`None`: model not readable).
@@ -400,13 +389,15 @@ fn mine_aim(def: &UnitDef, sod: &Sod, profile: Profile) -> Option<LocationAims> 
 mod tests {
     use super::*;
 
-    /// #1765: Armada I takes a positive `collisionRadius` as the object's radius; zero or
-    /// negative keeps the model's, and the Armada II family ignores the key. Invented values.
+    /// `collisionRadius` never sets the unit radius: Armada I writes it into a radius field that
+    /// only its avoidance yield test reads (switched off by the stock header) and passing ships
+    /// cleared a craft with a large value exactly as without it (measured, bench batch 5); the
+    /// Armada II family reads no size from it. Invented values.
     #[test]
-    fn armada_one_collision_radius_replaces_the_model_radius() {
+    fn collision_radius_does_not_replace_the_model_radius() {
         let vfs = sta_vfs::Vfs::default();
         for (profile, authored, expected) in [
-            (Profile::Sta1Classic, Some(5.0), 5.0),
+            (Profile::Sta1Classic, Some(5.0), 0.0),
             (Profile::Sta1Classic, Some(0.0), 0.0),
             (Profile::Sta1Classic, Some(-3.0), 0.0),
             (Profile::Sta1Classic, None, 0.0),
