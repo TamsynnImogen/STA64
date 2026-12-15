@@ -1,4 +1,4 @@
-# PR #0000: Roots loader extras for mods, part 2: AI control, acceleration, replacement hook and class objects
+# PR #2063: Roots loader extras for mods, part 2: AI control, acceleration, replacement hook and class objects
 
 Evidence grade: read from the executable, static (the Roots Lua loader's source and binary; `Path.remove` checked in the Roots loader binary, the race numbering, the class's unit name and the appended script interface slot in the engine and the Fleet Operations hooks).
 
