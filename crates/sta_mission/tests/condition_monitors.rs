@@ -68,7 +68,7 @@ fn cancellation_and_new_registrations_are_safe_within_a_poll_batch() {
         local function put(x) LOG[#LOG+1] = x end
         first = Monitor('first', false, nil, function() return P end, nil)
         other = Monitor('other', false, nil, function() return P end, nil)
-        first:hook('a-one', MonitorHook.Type.OnTrue, nil, function(instance, arg)
+        first:hook('one', MonitorHook.Type.OnTrue, nil, function(instance, arg)
             assert(instance == first and arg.argument == 'caller')
             put('first')
             first:unhook('later')
@@ -279,7 +279,7 @@ fn throwing_hook_does_not_charge_its_replacement_with_the_same_name() {
 }
 
 #[test]
-fn hooks_of_one_kind_run_in_id_order_not_insertion_order() {
+fn hooks_of_one_kind_run_in_the_order_they_were_added() {
     let mut rt = runtime(
         r#"
         P = false; LOG = {}
@@ -295,8 +295,8 @@ fn hooks_of_one_kind_run_in_id_order_not_insertion_order() {
     );
     rt.eval::<()>("P=true").unwrap();
     assert!(tick(&mut rt, 0).is_empty());
-    assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["B", "a", "b", "c"]);
+    assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["b", "B", "c", "a"]);
     rt.eval::<()>("LOG = {}; m:stop()").unwrap();
-    assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["y-stop", "z-stop"]);
+    assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["z-stop", "y-stop"]);
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
 }
