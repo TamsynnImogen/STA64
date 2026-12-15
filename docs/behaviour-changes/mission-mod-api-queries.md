@@ -1,4 +1,4 @@
-# PR #0000: Armada I sight checks use the team's own scan
+# PR #2040: Armada I sight checks use the team's own scan
 
 Evidence grade: read from the executable, static.
 
