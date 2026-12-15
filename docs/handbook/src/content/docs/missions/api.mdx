@@ -66,6 +66,10 @@ World changes a script makes (removing a unit, setting hull, changing a
 player's resources, changing ownership) become commands from a script
 player, applied by the simulation. Orders are sent as the unit's owner, as a
 player's input would. This keeps scripts deterministic in lockstep.
+`giveOrder` with `Order.MoveLow`, `MoveMedium` or `MoveHigh` sets the unit's
+movement autonomy, and with `Order.SpecialWeaponNone`, `SpecialWeaponMedium` or
+`SpecialWeaponHigh` its special-weapon autonomy; the unit then stops. Neither
+is a move or a special attack.
 
 ### Other areas the host implements
 

@@ -34,8 +34,10 @@ fn full() -> Availability {
     Availability::Locked { unmet: vec![Unmet::CapacityFull("capfile".into())], hidden: false }
 }
 
+/// The build gate under a tree that lists both units, so only the cap decides.
 fn gate(db: &ContentDb, state: &dyn TechState, what: &str, ai: bool) -> Availability {
-    TechTree::default().availability_for_builder(db, what, "yard", state, ai)
+    let (tree, _) = TechTree::parse("t.tt", "yard 0\ncruiser 0\nfrigate 0\n");
+    tree.availability_for_builder(db, what, "yard", state, ai)
 }
 
 #[test]
@@ -145,9 +147,9 @@ fn builds_in_progress_count_unless_count_constructions_is_off() {
 fn an_xml_list_of_the_same_name_governs() {
     // The XML tree defines `capfile` itself: the ODF's maxCap 4 is not applied a second time.
     let db = load(CAP);
-    let (tree, _) = TechTree::parse("t.xml", "<techtree><capacitylist name=\"capfile\" maxCapValue=\"100\"><obj capValue=\"1\">cruiser.odf</obj></capacitylist></techtree>");
+    let (tree, _) = TechTree::parse("t.xml", "<techtree><object ODF=\"cruiser\"/><capacitylist name=\"capfile\" maxCapValue=\"100\"><obj capValue=\"1\">cruiser.odf</obj></capacitylist></techtree>");
     assert!(tree.capacity_list("capfile").is_some());
-    assert_ne!(tree.availability_for_builder(&db, "cruiser", "yard", &owning(5, 0), false), full());
+    assert_eq!(tree.availability_for_builder(&db, "cruiser", "yard", &owning(5, 0), false), Availability::Available);
 }
 
 /// Install-gated (STA64_TEST_INSTALL + STA64_TEST_MOD, empty for none; skipped otherwise): in a

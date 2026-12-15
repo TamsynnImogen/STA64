@@ -467,64 +467,11 @@ pub struct BuildDef {
     /// STA64_queueLimit: total station jobs, including the active head.
     /// None selects the profile default; Some(0) disables new admissions.
     pub queue_limit: Option<u32>,
-    /// Items (lower-case ODF stems) whose `builditem#` slot carries a
-    /// `builditem#availability` line; `None` when no slot of this builder
-    /// carries one (a menu builder). Read by
-    /// `TechTree::availability_for_builder` for items the tree does not list.
-    /// Only where a Fleet Operations hook runs (and Native): Armada I and stock
-    /// Armada II read neither key, so their builders are always `None`.
-    pub flagged_slots: Option<Vec<String>>,
     /// The `buildItem#Availability` / `buildItem#AvailabilityParent` keys per slot, where the
     /// profile reads them (Fo3, Native): one entry per slot `0..build_availability::SLOTS`, empty
     /// slots included, or empty when no slot sets either key. A build-page filter only
     /// ([`crate::build_availability`]).
     pub availability: Vec<crate::build_availability::AvailabilitySlot>,
-}
-
-impl BuildDef {
-    /// [`flagged_slots`](BuildDef::flagged_slots) as a builder's ODF gives them
-    /// under `profile`. `buildItem#Provided` takes no part: the hooks read it
-    /// for research stations only, as a grant when the station is finished
-    /// ([`crate::UnitStatsDef::provided_research`]); and Armada I and stock
-    /// Armada II read neither key (read from the executables and hooks, static).
-    pub fn flagged_slots_of(odf: &sta_odf::Odf, profile: crate::Profile) -> Option<Vec<String>> {
-        if !(profile.has_fo_hook() || profile == crate::Profile::Native) {
-            return None;
-        }
-        if odf.lookup_policy() == sta_odf::LookupPolicy::PrefixFirst {
-            let mut any = false;
-            let mut items = Vec::new();
-            for index in crate::odf::prefix_numbered_indices(odf, "builditem") {
-                let query = format!("builditem{index}");
-                if odf.raw(&format!("{query}availability")).is_some() {
-                    any = true;
-                    if let Some(value) = odf.raw(&query) {
-                        items.push(crate::techtree::stem(value.trim().trim_matches('"')));
-                    }
-                }
-            }
-            items.sort();
-            items.dedup();
-            return any.then_some(items);
-        }
-        let mut any = false;
-        let mut items = Vec::new();
-        for k in odf.keys() {
-            let l = k.to_ascii_lowercase();
-            let Some(rest) = l.strip_prefix("builditem") else { continue };
-            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-            if digits == 0 || &rest[digits..] != "availability" {
-                continue;
-            }
-            any = true;
-            if let Some(v) = odf.raw(&format!("builditem{}", &rest[..digits])) {
-                items.push(crate::techtree::stem(v.trim().trim_matches('"')));
-            }
-        }
-        items.sort();
-        items.dedup();
-        any.then_some(items)
-    }
 }
 
 /// A unit voice topic: one slot of the original engine's per-class captain voice, read from the

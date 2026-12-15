@@ -186,8 +186,8 @@ pub struct Sim {
     /// Seats from the game setup, ascending id; in the digest.
     players: Vec<(PlayerId, TeamId)>,
     /// The seats whose setup said `Control::Ai` or `Control::RemoteAi`,
-    /// ascending (SIM-09: the tech gate lets AI seats build the engine's
-    /// unlisted tail slots; passive economy and start helpers read it too).
+    /// ascending (SIM-09: the tech gate applies an AI plan's skipped technology
+    /// check and a cap file's AI exemption to them; passive economy and start helpers read it too).
     /// Session state, identical on every peer; in the digest once any
     /// exists. Which machine runs the AI is not state and is not kept here.
     ai_seats: Vec<PlayerId>,

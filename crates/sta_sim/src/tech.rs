@@ -14,15 +14,11 @@
 //!   like every other refused build.
 //! - A db without a tech tree (`ContentDb::tech_tree()` is `None`, as for
 //!   `fake::db()`) allows everything. When there is a tree, a def it does not
-//!   list ([`Availability::NotListed`]) is blocked unless
-//!   [`sta_content::TechTree::availability_for_builder`] lets it through: a
-//!   def in the db (never an `edit_` page) whose build slot carries an
-//!   availability line (Fleet Operations and Native), or whose builder flags no slot at all,
-//!   is open to everyone; a bare slot of a builder that flags others is an
-//!   AI/engine tail slot, open to AI seats (`Control::Ai` in the setup, kept
-//!   as `Sim::ai_seats`) and blocked for humans. The HUD's build page asks
-//!   the same function. The engine's own handling of unlisted ODFs is
-//!   undocumented; the rule is inferred from install data.
+//!   list ([`Availability::NotListed`]) is blocked for every seat, AI seats
+//!   included, in either tree form (read from the executables and hooks,
+//!   static); an AI plan that skips the technology check is
+//!   [`sta_content::TechTree::allows_ai_build`]'s. The HUD's build page asks
+//!   the same function.
 //! - Orders check technology on admission. Deferred FO 4 yards also recheck
 //!   at the head, after earlier products have entered the world.
 
@@ -440,13 +436,12 @@ mod tests {
             b = b.unit(UnitDef::new("edit_page", "craft"));
         }
         if let Some(t) = tree {
-            // A tree starting with `#xml-fallback` stands for the XML form (the inferred
-            // unlisted-slot fallback is its rule; a text tree blocks unlisted items).
+            // A tree starting with `#xml` stands for the XML form.
             let path = if t.trim_start().starts_with('<') { "t.xml" } else { "t.tt" };
-            let (t, w) = TechTree::parse(path, t.trim_start_matches("#xml-fallback\n"));
+            let (t, w) = TechTree::parse(path, t.trim_start_matches("#xml\n"));
             assert!(w.is_empty(), "{w:?}");
             let mut t = t;
-            if tree.is_some_and(|x| x.starts_with("#xml-fallback")) {
+            if tree.is_some_and(|x| x.starts_with("#xml")) {
                 t.name = "t.xml".into();
             }
             b = b.tech_tree(t);
@@ -564,67 +559,32 @@ mod tests {
         assert!(build(&mut sim, P0, yard, "fx_frigate"));
     }
 
-    #[test]
-    fn a_def_the_tree_does_not_list_is_blocked() {
-        // The tree lists the frigate only. The cruiser is a bare slot of a
-        // yard that flags another one, so a human cannot build it; the
-        // flagged slot (`edit_page` is the yard's slot 2, see `yard_game`)
-        // does not change that.
-        let mut sim = yard_game("fx_frigate 0\nfx_yard 0\n", false, false);
-        let yard = spawn(&mut sim, "fx_yard", P0);
-        assert!(build(&mut sim, P0, yard, "fx_frigate"));
-        assert!(!build(&mut sim, P0, yard, "fx_cruiser"));
-    }
-
-    /// The yard's slot 1 holds the cruiser, flagged (an availability line)
-    /// when `flagged`; slot 3 is flagged too unless `menu`, which leaves the
-    /// yard with no flag at all.
-    fn yard_game(tree: &str, flagged: bool, menu: bool) -> Sim {
+    /// A yard that also lists an editor page.
+    fn yard_game(tree: &str) -> Sim {
         game_with(Some(tree), [0, 1], |u| {
             if u.odf == "fx_yard" {
-                // As the loader types `builditem1availability` (slot 1, the
-                // cruiser) and another on an empty slot 3.
-                let slot1: Vec<String> = if flagged { vec!["fx_cruiser".into()] } else { Vec::new() };
-                u.build.flagged_slots = (flagged || !menu).then_some(slot1);
                 u.build.list.push(sta_content::DefRef::new("edit_page"));
             }
         })
     }
 
+    /// An XML tree that does not list the cruiser: no seat may build it, AI seats included,
+    /// and no editor page either (no game offers an unlisted item; read from the executables
+    /// and hooks, static).
     #[test]
-    fn a_flagged_slot_is_allowed_to_humans() {
-        let mut sim = yard_game("#xml-fallback\nfx_yard 0\n", true, false);
-        let yard = spawn(&mut sim, "fx_yard", P0);
-        assert!(build(&mut sim, P0, yard, "fx_cruiser"));
-    }
-
-    #[test]
-    fn a_builder_with_no_flags_offers_unlisted_slots_to_humans() {
-        let mut sim = yard_game("#xml-fallback\nfx_yard 0\n", false, true);
-        let yard = spawn(&mut sim, "fx_yard", P0);
-        assert!(build(&mut sim, P0, yard, "fx_cruiser"));
-    }
-
-    #[test]
-    fn a_tail_slot_is_blocked_for_humans_and_allowed_for_ai() {
-        // Slot 1 is bare while slot 3 is flagged. P0 is Human, P1 is Ai.
-        let mut sim = yard_game("#xml-fallback\nfx_yard 0\n", false, false);
+    fn an_xml_tree_that_omits_an_item_refuses_it_for_every_seat() {
+        let mut sim = yard_game("#xml\nfx_yard 0\nfx_frigate 0\n");
         let mine = spawn(&mut sim, "fx_yard", P0);
         let theirs = spawn(&mut sim, "fx_yard", P1);
-        assert!(!build(&mut sim, P0, mine, "fx_cruiser"));
-        assert!(build(&mut sim, P1, theirs, "fx_cruiser"));
-    }
-
-    #[test]
-    fn editor_pages_are_blocked_even_for_ai() {
-        let mut sim = yard_game("#xml-fallback\nfx_yard 0\n", false, true);
-        let theirs = spawn(&mut sim, "fx_yard", P1);
+        assert!(build(&mut sim, P0, mine, "fx_frigate"), "listed: unchanged");
+        assert!(!build(&mut sim, P0, mine, "fx_cruiser"), "omitted: refused");
+        assert!(!build(&mut sim, P1, theirs, "fx_cruiser"), "omitted: refused for the AI seat");
         assert!(!build(&mut sim, P1, theirs, "edit_page"));
     }
 
     #[test]
     fn a_withheld_def_stays_blocked_even_for_ai() {
-        let mut sim = yard_game("fx_yard 0\nfx_cruiser -1\n", true, true);
+        let mut sim = yard_game("fx_yard 0\nfx_cruiser -1\n");
         let mine = spawn(&mut sim, "fx_yard", P0);
         let theirs = spawn(&mut sim, "fx_yard", P1);
         assert!(!build(&mut sim, P0, mine, "fx_cruiser"));
@@ -636,7 +596,7 @@ mod tests {
     /// unchanged. (Armada I and II executables, static.)
     #[test]
     fn a_text_tree_that_omits_an_item_refuses_it_for_every_seat() {
-        let mut sim = yard_game("fx_yard 0\nfx_frigate 0\n", false, true);
+        let mut sim = yard_game("fx_yard 0\nfx_frigate 0\n");
         let mine = spawn(&mut sim, "fx_yard", P0);
         let theirs = spawn(&mut sim, "fx_yard", P1);
         assert!(build(&mut sim, P0, mine, "fx_frigate"), "listed: unchanged");
@@ -648,7 +608,7 @@ mod tests {
     /// content and a reload with the default tree is refused loudly.
     #[test]
     fn the_restriction_survives_a_snapshot_reload_and_a_wrong_tree_is_refused() {
-        let mut sim = yard_game("fx_yard 0\nfx_frigate 0\n", false, true);
+        let mut sim = yard_game("fx_yard 0\nfx_frigate 0\n");
         spawn(&mut sim, "fx_yard", P0);
         let bytes = sim.snapshot();
         let db = sim.content().unwrap().clone();
@@ -656,7 +616,7 @@ mod tests {
         let yard = loaded.units.iter().find(|e| e.owner == P0).map(|e| e.id).unwrap();
         assert!(build(&mut loaded, P0, yard, "fx_frigate"));
         assert!(!build(&mut loaded, P0, yard, "fx_cruiser"));
-        let other = yard_game("fx_yard 0\nfx_frigate 0\nfx_cruiser 0\n", false, true);
+        let other = yard_game("fx_yard 0\nfx_frigate 0\nfx_cruiser 0\n");
         let wrong = other.content().unwrap().clone();
         assert!(matches!(Sim::from_snapshot(&bytes, Some(wrong)), Err(crate::snapshot::SnapshotError::ContentMismatch { .. })));
     }

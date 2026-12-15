@@ -272,7 +272,7 @@ fn orders_become_player_commands_and_edits_come_from_script() {
         hero:giveOrder(Order.Attack, foe)
         hero:giveOrder(Order.Go, foe, true)
         hero:giveOrder(Order.Stop)
-        hero:giveOrder(Order.SpecialWeaponHigh, Vector(1, 2, 3))
+        hero:giveOrder(Order.SpecialAttack, Vector(1, 2, 3))
         hero:cloak(); hero:decloak()
         hero:giveOrder(Order.Patrol, foe)
         foe:giveOrder(Order.Go)
@@ -298,6 +298,38 @@ fn orders_become_player_commands_and_edits_come_from_script() {
         [("giveOrder Go: no point".to_owned(), 1), ("giveOrder Patrol".to_owned(), 1)]
     );
     g.run(1);
+}
+
+/// Roots: the movement and special-weapon autonomy orders set the level and then stop the unit;
+/// they are neither a move nor a special attack (read from the executable, static).
+#[test]
+fn autonomy_orders_set_the_level_then_stop() {
+    use sta_sim::command::{AutonomyKind, AutonomyLevel};
+    let mut g = game(
+        r#"
+        local hero = EntityFinder():findOne('hero')
+        hero:giveOrder(Order.MoveHigh, Vector(1, 2, 3))
+        hero:giveOrder(Order.MoveLow)
+        hero:giveOrder(Order.SpecialWeaponNone)
+        hero:giveOrder(Order.SpecialWeaponMedium, Vector(1, 2, 3))
+        "#,
+    );
+    let orders: Vec<_> = g.rt.take_commands().into_iter().map(|c| match c.kind {
+        CommandKind::Order(order) => order,
+        other => panic!("not an order: {other:?}"),
+    }).collect();
+    let expected = [
+        (AutonomyKind::Movement, AutonomyLevel::High),
+        (AutonomyKind::Movement, AutonomyLevel::Low),
+        (AutonomyKind::SpecialWeapon, AutonomyLevel::Low),
+        (AutonomyKind::SpecialWeapon, AutonomyLevel::Medium),
+    ];
+    assert_eq!(orders.len(), 2 * expected.len(), "{orders:?}");
+    for (pair, (want_kind, want_level)) in orders.chunks(2).zip(expected) {
+        assert!(matches!(&pair[0], Order::Autonomy { units, kind, level } if units == &[HERO] && *kind == want_kind && *level == want_level), "{pair:?}");
+        assert!(matches!(&pair[1], Order::Stop { units } if units == &[HERO]), "{pair:?}");
+    }
+    assert!(g.rt.unsupported().is_empty(), "{:?}", g.rt.unsupported());
 }
 
 #[test]

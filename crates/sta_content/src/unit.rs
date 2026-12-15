@@ -650,7 +650,6 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
             d.build.list.push(DefRef::new(item));
         }
     }
-    d.build.flagged_slots = crate::BuildDef::flagged_slots_of(odf, profile);
     d.build.availability = crate::build_availability::read(odf, profile, &file, r.warnings);
     // Only the Dominion War hook reads these keys. The Armada engines and the Evolution and
     // Roots hooks ignore both (read from the executables and hooks, static). Native keeps them.
@@ -795,6 +794,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         // Armada II family keys with no string in Armada I (read from the executable, static).
         d.stats.ship_type = None;
         d.stats.add_to_planner = None;
+        d.stats.health_rate = None;
     }
     if !reads_push_build_items(profile, &d.class.0) {
         d.stats.push_build_items.clear();
@@ -1163,7 +1163,7 @@ maxRotationSpeed = 0.5
     fn armada_one_ignores_the_armada_two_craft_keys() {
         use crate::Profile::*;
         let ship = odf("classLabel = \"craft\"\nboardingPartyStrength = 3\nshieldProtection = 0.5\ncombat = 0\n\
-            shipType = \"Q\"\naddToPlanner = 0\n");
+            shipType = \"Q\"\naddToPlanner = 0\nhealthRate = 4\n");
         let read = |profile, compat| unit_def_for_profile("ship", &ship, None, None, profile, compat, &mut Vec::new());
         for profile in crate::Profile::ALL {
             let d = read(profile, false);
@@ -1171,8 +1171,9 @@ maxRotationSpeed = 0.5
                 assert_eq!(d.transport.boarding_party_strength, Fixed::ONE);
                 assert_eq!(d.casualty.shield_protection, None);
                 assert!(!d.attack_modes_off);
-                assert_eq!((d.stats.ship_type, d.stats.add_to_planner), (None, None));
+                assert_eq!((d.stats.ship_type, d.stats.add_to_planner, d.stats.health_rate), (None, None, None));
             } else {
+                assert_eq!(d.stats.health_rate, Some(Fixed::from_int(4)), "{profile:?}");
                 assert_eq!(d.transport.boarding_party_strength, Fixed::from_int(3), "{profile:?}");
                 assert_eq!(d.casualty.shield_protection, Some(Fixed::from_f64(0.5)), "{profile:?}");
                 assert!(d.attack_modes_off, "{profile:?}");

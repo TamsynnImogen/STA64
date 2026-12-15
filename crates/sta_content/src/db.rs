@@ -1347,7 +1347,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     } = u;
     // `stats` (CON-55): only the keys a sim rule reads are digested (the planet keys
     // under SIM-73's target-mask switch, below); the rest is typed only.
-    let crate::BuildDef { cost: _, ticks: _, officers: _, list: _, queue_limit: _, flagged_slots: _, availability: _ } = &u.build;
+    let crate::BuildDef { cost: _, ticks: _, officers: _, list: _, queue_limit: _, availability: _ } = &u.build;
     let name = |r: &crate::DefRef| quoted(&r.odf.to_ascii_lowercase());
     let m = &u.movement;
     let mut c = Canon::new();
@@ -1398,7 +1398,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         .fixed("officers", u.build.officers)
         .int("queue_limit", db.build_queue_limit(u))
         .list("builds", u.build.list.iter().map(name))
-        .raw("flagged_slots", &u.build.flagged_slots.as_ref().map_or_else(|| "-".into(), |f| format!("[{}]", f.iter().map(|s| quoted(s)).collect::<Vec<_>>().join(","))))
+        // Formerly the slots an unlisted-item fallback read; the rule is gone (no game has it), the
+        // empty entry stays so content digests do not move while formats are frozen (#2016).
+        .raw("flagged_slots", "-")
         .raw("launch", &u.launch.as_ref().map_or_else(|| "-".into(), |l| {
             format!("[{}]", [l.offset.0, l.offset.1, l.dir.0, l.dir.1, l.clear].map(fixed_text).join(","))
         }))
@@ -2983,7 +2985,6 @@ mod tests {
         assert_eq!(first_key(cruiser(|u| u.hull = u.hull + Fixed::ONE), none).as_deref(), Some("unit:fx_cruiser"));
         assert_eq!(first_key(cruiser(|u| u.race = "other".into()), none).as_deref(), Some("unit:fx_cruiser"));
         assert_eq!(first_key(cruiser(|u| u.avoid_me = true), none).as_deref(), Some("unit:fx_cruiser"));
-        assert_eq!(first_key(cruiser(|u| u.build.flagged_slots = Some(Vec::new())), none).as_deref(), Some("unit:fx_cruiser"));
         assert_eq!(first_key(cruiser(|u| u.special_energy_max = Fixed::ONE), none).as_deref(), Some("unit:fx_cruiser"));
         assert_eq!(first_key(cruiser(|u| u.radius = u.radius + Fixed::ONE), none).as_deref(), Some("geometry:fx_cruiser"));
         let beam = |w: &mut WeaponDef| if w.odf == "fx_beam" { w.energy_cost = Fixed::ONE };

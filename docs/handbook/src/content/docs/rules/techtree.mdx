@@ -21,9 +21,9 @@ import StatusBadge from '../../../components/StatusBadge.astro';
 <StatusBadge status="works" />
 
 A tech tree says what a player may build and what must exist first. Give a new unit a line
-here as well as an ODF. For an unlisted item STA64 falls back to rules
-inferred from install data (build slots the tree never mentions); do not rely
-on them in a mod.
+here as well as an ODF. An item the tree does not list cannot be built from a
+build slot, by players or computer players, in either form of the tree, as in
+every original game.
 
 STA64 reads two forms into one model: the text form (`.tt`) of both Armada
 games, and the XML form some Fleet Operations content uses.
@@ -205,4 +205,6 @@ Where STA64 looks for a tree named `x`, in each layer from the top: `techtree/x.
 {/* TODO: render this table from docs/data/techtree.md once it has a no-counts view. */}
 
 Names are ODF names without `.odf`, compared case-insensitively. An ODF the tree
-does not list is "not listed".
+does not list is "not listed": its build button is never offered, whatever the
+builder's `buildItem#` slots carry. Only a computer player whose AI plan skips
+the technology check builds it.
