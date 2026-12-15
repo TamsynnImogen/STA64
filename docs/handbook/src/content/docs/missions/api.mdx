@@ -201,7 +201,8 @@ host) answer as the original engine does, read from its executable:
 - `InQueue(craft)` (Armada I and II) is true while the craft stands in a queue:
   a wormhole's entry or exit queue, a repair yard's line once near the yard,
   or a resource-transfer berth's line once arrived at it. A new craft leaving
-  its yard is not counted yet.
+  its yard or station, and the decommission and tech-assimilator lines, are
+  not counted yet.
 - `CountVisibleUnitsNearObject(h, r, team, perceived, odf)` counts the objects
   of any type within `r` of `h` in the ground plane (edges included, a
   negative `r` any distance) that `h`'s team sees, `h` itself included and
