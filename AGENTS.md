@@ -110,9 +110,8 @@ paths fall under an open freeze wait; ones elsewhere carry on.
   `bench/`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or the CI
   workflow. `core crates` runs the tests, clippy and the `sta-bench` report;
   `sta64` runs clippy (`--all-targets`, which covers the check) and the
-  release tests; on a PR the sta64 crate is built at opt-level 1 and the
-  sim-only bench smoke is left to `tests/sim_only.rs`, while pushes to `main`
-  also run the smoke and build with the shipped profile (a PR that only touches `docs/` runs only the Python
+  release tests; on a PR the sim-only bench smoke is left to
+  `tests/sim_only.rs`, while pushes to `main` also run the smoke (a PR that only touches `docs/` runs only the Python
   `docs check`, and the handbook build when it touches `docs/handbook/` or
   `docs/data/`). Linux
   only is the default for a pull request, and is enough to merge. The full
