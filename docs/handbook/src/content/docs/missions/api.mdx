@@ -26,6 +26,9 @@ sources:
   - crates/sta_mission/src/api/a2/team_strength.rs
   - crates/sta_mission/src/api/a2/mod_actions.rs
   - crates/sta_mission/src/api/a1/mod_actions.rs
+  - crates/sta_mission/src/api/a2/fleets.rs
+  - crates/sta_mission/src/api/a2/fleets/rules.rs
+  - crates/sta_mission/src/api/a2/fleets/stages.rs
   - crates/sta_mission/src/runtime.rs
   - crates/sta_mission/src/sandbox.rs
   - docs/MMM_API.md
@@ -242,12 +245,61 @@ These calls no stock mission makes follow the original engines:
   An unknown ODF returns 0 and keeps the object.
 - `PauseSimulation` and `UnpauseSimulation` stop and restart the world while
   the mission script keeps running.
-- `CreateNewDefendFleet` makes a fleet whose ships gather at its destination.
 - `AddBillboardEffect` (one per object until `RemoveBillboardEffect`),
   `TriggerGameEvent`, `AddToAdLog`, `StartCredits` and `EndCredits` are
   passed to the client, which does not show them yet.
 - `SetVelocity`, `SetCombatSpeed` and `MonitorInputControls` are accepted and
   counted as unsupported: they have no effect yet.
+
+### Fleets
+
+`A2.CreateNewMoveFleet()`, `CreateNewSiegeFleet()`, `CreateNewAttackFleet()`
+and `CreateNewDefendFleet()` return a fleet object. The host runs every fleet
+once per tick through its class's stages, as the Armada II engine does (read
+from its executable, static; not measured):
+
+- `fleet:AddShip(h)` adds a live craft; a ship in another fleet leaves that
+  one. The fleet takes the team of the ship added last. Ships that die, are
+  removed or change team leave the fleet on the next tick, and a fleet with no
+  ship left is deleted then; calls on it afterwards do nothing. A handle that
+  names no live craft is ignored.
+- `fleet:RemoveShip(h)` takes one ship out; `fleet:Disband()` takes them all
+  out. STA64 binds `RemoveShip` with a handle (the engine's own slot cannot be
+  called safely from a script).
+- `fleet:SetFleetDestination(v)` stores the point; the fleet acts on it on the
+  next tick. `TryToWarp(b)` chooses warp moves (default on) and
+  `SetStayInFormationWhileMoving(b)` whether followers keep their slots or fly
+  the leader's route at their own speed (default on). `SetFormation(n)` exists
+  on move fleets only and picks the formation file by its `m_formationID`
+  (default the column).
+- A **move fleet** goes to its destination as one group and is idle again once
+  every ship is near it, or after a time-out. A new destination set on the way
+  is sent when it is idle.
+- A **siege fleet** gathers in column at a rally point short of the
+  destination, on the side of its first ship, then breaks through: the enemy
+  armed stations in a square around the rally point are attacked one at a time,
+  nearest first, by its artillery ships (`shipType` A), else its line ships
+  (B, C, D, X); a scout or other ship flies close to a station the team cannot
+  see. With no defence left it moves to the destination and stays there,
+  attacking defences that appear. With neither artillery nor line ships it
+  gathers again and again and never reaches the destination. Line ships answer
+  an attack on any ship of the fleet. It never retreats.
+- An **attack fleet** waits briefly, moves in the X formation, attacks
+  everything once most of it is near the destination and one ship is close,
+  and forms up and goes idle once nothing has hit it for a while.
+- A **defend fleet** gathers at the destination, guards the allied stations
+  around it with every ship, and moves to a random nearby point when quiet,
+  never by warp.
+- Roots: the siege fleet's gathering ends when the ship added last arrives
+  (with a smaller radius and a shorter time-out), every ship assaults, the
+  defence list is refreshed far more often, a hit scout calls no defenders,
+  and the attack fleet does not wait before moving in.
+
+Not yet modelled (the sim's group record lacks them): a ship leaving its fleet
+on a player's single-ship order, defenders skipping ships busy repairing, the
+stay-in-formation choice on warp moves, a fleet forming up in place, a member
+leaving when its attack target differs from its leader's, and a stay-in-formation
+move keeping its fleet when the leader dies.
 
 ### Player numbering
 

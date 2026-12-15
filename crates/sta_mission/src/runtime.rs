@@ -868,6 +868,7 @@ impl Controller for MissionRuntime {
         }
         crate::sandbox::refill(&self.inner.lua);
         api::replay_spawn_orders(&self.inner.lua);
+        api::tick_fleets(&self.inner.lua, &self.inner.ctx);
         api::fire_text_input(&self.inner.lua, &self.inner.ctx, &mut failures);
         let room = MAX_LOGGED.saturating_sub(self.errors.len());
         self.errors.extend(failures.into_iter().take(room));
