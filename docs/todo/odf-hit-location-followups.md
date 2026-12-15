@@ -2,8 +2,8 @@
 
 ## Needs your check
 
-- [?] Static: whether a reflected shot or beam rolls its new location with the reflector as the shooter (facing blend from a reflector node). STA64 rolls it without a facing share (INTERIM).
-- [?] Static: when the chain and plasma specials roll their location (both the flight and the hit routines call the roll) and with which shooter; STA64 still rolls theirs when the hit lands and flies them to the target's centre.
+- [?] Static: Reflected shots and beams: keep the location rolled when the shot was fired and aim the reflected shot at that location's node on its shooter nearest to the node it reached on the reflector; roll nothing new. (fix: A reflected shot or beam does not roll a new location: the reflection keeps the location rolled when the shot was fired and only re-aims it, at the node of that location on the original shooter nearest to the node the shot reached on the reflector. STA64 drops the fired location and rolls a new one on the new target; read from the executable, static)
+- [?] Static: Plasma special: roll its location when it is made, with the shooter's facing blend, and fly it to that location's aim node. Chain special: roll at creation as any shot for the first flight, then at each landing roll again on the craft hit with no facing blend, apply that location, and aim the next jump at that location's node on the next target nearest to the node just reached. (fix: The plasma special has no roll of its own: like any shot it rolls its location when made (shooter and firing node, so the facing blend applies) and flies to that location's aim node. The chain special also rolls when made, but each time it lands it rolls again on the craft it hit, with its shooter as the attacker and no firing node (so no facing blend), applies that hit, and aims its jump at the node of the newly rolled location on the next target nearest to the node it reached. STA64 rolls both only when they land and flies them to the target's centre; read from the executable, static)
 
 ## Follow-ups
 

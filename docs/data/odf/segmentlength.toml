@@ -4,3 +4,8 @@ key = "segmentLength"
 engine = "A2"
 kind = "float"
 purpose = "Length of each visual segment of the shot"
+
+[support]
+note = "Original rule (executable, static; STA64 differs): Target-override shots are drawn as a chain of segments; `segmentLength` is the length of each segment. Render only; same in all five games. STA64 does not read it."
+status = "no"
+verified = { A1 = "exe", A2 = "exe" }

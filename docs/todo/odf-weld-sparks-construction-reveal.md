@@ -5,7 +5,7 @@
 - [?] Construction reveal: the order and pace of a station's and a yard ship's faces against the original in stock Armada II and Fleet Operations (delay, first faces, the sparks along them); bench checklist #1772.
 - [?] Construction reveal, Armada I: the renderer's use of the face limit is inferred from the shared effect code, not traced; bench checklist #1772.
 - [?] Construction reveal, Fleet Operations hooks: whether the hooks' replacement of the bump-mapped mesh path still honours the face limit is not traced (it matters only for meshes on that path); bench checklist #1772.
-- [?] Spark size, Armada I: how the model radius it sizes sparks by is derived (plain model sphere or a fitted ellipsoid); STA64 takes the selection radius there (INTERIM); bench checklist #1772.
+- [?] Spark size, Armada I: Bench (#1772), Armada I: compare weld spark size on a unit whose selection radius and model sphere differ, to tell whether sparks follow the plain model sphere or a fitted ellipsoid. (settled: Open: how Armada I derives the model radius it sizes sparks by; the static sweep left it as a bench question; read from the executable, static)
 
 ## Follow-ups
 

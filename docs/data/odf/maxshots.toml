@@ -4,3 +4,8 @@ key = "maxShots"
 engine = "A2"
 kind = "int"
 purpose = "Maximum number of banked shots"
+
+[support]
+note = "Original rule (executable, static; STA64 differs): Cannon weapons with `saveFire` bank up to `maxShots` shots while they hold a target: the reload timer may run below zero by that many reloads, and a banked shot still waits `minimumShotInterval` after the previous fire or miss. Same in all five games. STA64 does not read it."
+status = "no"
+verified = { A1 = "exe", A2 = "exe" }

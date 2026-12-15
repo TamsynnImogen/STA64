@@ -6,6 +6,7 @@ kind = "string"
 purpose = "Model that is created and fragmented when the weapon activates"
 
 [support]
+note = "Original rule (executable, static; STA64 differs): FO hook: after a successful replace-weapon activation, the model named by `replacementFractionSOD` appears at the source's position and breaks apart into debris tinted with the owner's colour (visual only); a missing model does nothing. STA64 does not read the key."
 status = "no"
 ignored = ["A1", "A2"]
-verified = { A1 = "exe", A2 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }

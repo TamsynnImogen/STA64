@@ -6,6 +6,7 @@ kind = "float"
 purpose = "Seconds allowed to gather before fusion is cancelled"
 
 [support]
+note = "Original rule (executable, static; STA64 differs): A fused fleet made by a fusing weapon counts down `disbandTime` seconds (inherited); if it runs out before the fusion has completed, the fleet disbands. A2 and FO alike; Armada I has no such key. STA64 fuses instantly and does not read it."
 status = "no"
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe" }

@@ -7,6 +7,6 @@ purpose = "Hit points of the planet's shield generator after construction, overr
 
 [support]
 status = "no"
-note = "planet_shield (Armada II family): the planet's shield generator hit points once the shield is built. Not applied yet."
+note = "planet_shield (Armada II family): the planet's shield generator hit points once the shield is built. Not applied yet. Original rule (executable, static; STA64 differs): Format pattern for the per-subsystem keys (enginesHitPoints and so on). Open gaps are those in the per-subsystem key files: an absent key still leaves a minimal subsystem, fractions truncate, a cfg bonus can be added; STA64 treats absent as no subsystem."
 ignored = ["A1"]
-verified = { A1 = "exe" }
+verified = { A1 = "exe", A2 = "exe" }

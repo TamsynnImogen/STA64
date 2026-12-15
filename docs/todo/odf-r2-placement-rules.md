@@ -4,7 +4,7 @@ Open lines are tracked in #1969.
 
 - [ ] [A2 FO Roots] The HUD's object-footprint overlay still draws a nebula's bounding square, not the grid square it blocks under the Armada II family.
 - [ ] [FO] Latinum nebula classes are not map regions; whether they block building (`canWeBuildInHere`, `addToPathPlanner`) is not tested.
-- [ ] [FO3] The 3.x replacement admission has no tech test; STA64 still applies a tree's tech test where a Fo3 tech tree exists. Mode 1's reversed tech test under 3.x is not traced.
+- [ ] Fo3: admit replacement slots without a tech test in every mode (no tech-tree check and no mode 1 reversal); keep only the fleet-cap, allied-race and owner-race tests and their `replacementIgnoreFleetCap` / `warpIn` bypass. (fix: The 3.x hook admits a replacement slot without any tech test, in every select mode: its admission checks only the fleet cap, the required allied race and the owner-race limit (unless `replacementIgnoreFleetCap` or `warpIn` skips them), so there is no reversed tech test for mode 1 either. STA64 still applies a tree's tech test under Fo3 without `warpIn`, and reverses it for mode 1; read from the executable, static)
 - [ ] [FO4 Roots] Replacement admission is also skipped when the owner's AI team is active with its AI flag cleared; not implemented.
 - [x] [FO] `invincible` (class flag copied to the object: no health decrease, no damage allocation, still targetable): not read.
 - [x] [FO] `originalClass`: the double-click "all of this type on screen" rule that matches by the clicked craft's `originalClass`; STA64 matches by def only.

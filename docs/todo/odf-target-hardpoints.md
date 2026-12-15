@@ -4,7 +4,7 @@
 
 - [?] Bench (#1772), stock Armada II: a fixed-geometry duel with many shots, the shooter beside one system's aim nodes: that system's share of hits rises by about the facing weight's share.
 - [?] Bench (#1772): a hit whose location was rolled at fire on a system that dies before the hit lands; STA64 sends it to the hull (INTERIM).
-- [?] Static: how the engine's redistribution moves a dead or switched-off system's weight when the facing blend is on, and whether it runs before or after the blend. STA64 rescales the percentages first and splits the dead system's facing part evenly over the live systems, the crew and the hull (INTERIM).
+- [?] Static: With the facing blend on: drop the pre-blend rescale; after the blend, split each out-of-action system's whole blended weight evenly over the hull, the working systems and the crew (when the unit has crew), then split a crewless unit's crew weight evenly over the hull and the working systems; with no other sharer the hull takes it. Also establish whether a timed switch-off counts as out of action here. (fix: The redistribution runs only with the facing blend on, after the blend, on the blended weights (the percentages are not rescaled first). Each system that is out of action gives its whole blended weight in equal parts to the hull, every working system and the crew (when the unit has crew), and drops to zero; then, on a unit with no crew, the crew's blended weight is split the same way over the hull and the working systems. With one sharer only (the hull), the weight goes to the hull. Without the blend nothing is redistributed; read from the executable, static)
 
 ## Follow-ups
 

@@ -11,7 +11,7 @@
 
 ## Follow-ups
 
-- [ ] `UI:addMinimapMark` keeps each colour channel between none and full; how the original draws a channel outside 0..1 is not established (#2028).
-- [ ] Armada II's object form of `MinimapMessage` checks an object flag STA64 does not model (its meaning is not established); STA64 draws the ring for any unit the view has (#2028).
+- [ ] Roots minimap marks (bench): draw a mark with a colour channel above 1 and one below 0 and compare the ring's colour with a 0..1 mark. (settled: The mark's colour reaches the minimap renderer as given, with no clamp on the way (the loader copies it, the mark stores it, the ring draw passes it on); read from the executable, static)
+- [ ] `MinimapMessage` object form: accept any map object the view has (planets and other map objects included, dying ones too), not only units. (fix: The object form checks only that the handle names a map object (any object on the map, not only units; a dying one too) and draws the ring at its position; read from the executable, static)
 - [ ] Armada I `GridVisible` is still not consumed by the client (counted unhandled); the Armada I call is not measured (#2028).
 - [x] An end record keeps one time base: an Armada I end that a pause straddles is compared with the clock as of the last view, so a pause that starts on the tick the end falls due shifts it by at most that tick (#2028). (accepted: At most one tick shift when a pause straddles an end)
