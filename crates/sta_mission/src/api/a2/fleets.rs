@@ -1,200 +1,226 @@
-//! Script fleets: `CreateNewSiegeFleet` / `CreateNewMoveFleet` / `CreateNewAttackFleet` /
-//! `CreateNewDefendFleet` and their methods `AddShip`, `SetFleetDestination`, `TryToWarp`,
-//! `SetStayInFormationWhileMoving`, `SetFormation` (LUA-05).
+//! Script fleets: `CreateNewSiegeFleet`, `CreateNewMoveFleet`, `CreateNewAttackFleet`,
+//! `CreateNewDefendFleet` and the fleet methods (LUA-05; B1 of #2028).
 //!
-//! What the stock scripts do with a fleet (read from the 36 converted scripts):
-//! make it, add ships (handles, often fresh `BuildObject` tokens), set a destination,
-//! and for a move fleet a warp flag, a formation and a stay-in-formation flag. They
-//! never read a fleet back.
+//! A fleet is an object of the mission host ([`store`]) that the host runs once per tick through
+//! its class's stage machine ([`stages`]), with each game's numbers ([`rules`]). The script gets a
+//! table whose methods are the script-facing slots of the engine's fleet classes:
 //!
-//! Rules (read from `Armada2.exe`, static; not measured):
+//! | method | rule (read from the Armada II executable, static) |
+//! |---|---|
+//! | `AddShip(h)` | a live craft joins (leaving any other fleet); the fleet takes its team; no order |
+//! | `RemoveShip(h)` | the ship leaves; nothing else |
+//! | `Disband()` | every ship leaves; the empty fleet is deleted on the next tick |
+//! | `SetFleetDestination(v)` | stores the point; the stage machine acts on it on the next tick |
+//! | `TryToWarp(b)` | later sends are warp moves (default true) |
+//! | `SetStayInFormationWhileMoving(b)` | later sends keep followers in their slots (default true) |
+//! | `SetFormation(n)` | move fleet only: the formation of later sends (default 1, the column) |
+//! | `ReplaceLeader()` | does nothing for these classes |
+//! | `IsFusingFleet()`, `IsBiopulseFleet()` | false |
 //!
-//! - A fleet is a host-side group of ship handles and a destination; the engine's
-//!   own fleets are `AIFleet` objects with a stage machine driven every tick (read
-//!   from `Armada2.exe`, static). STA64 has no fleet in the sim, so a fleet gives
-//!   each member the scripted order its stage ends in, through the same sim orders
-//!   `Goto` / `AI_Attack` use (`Order::Move`, `Order::MoveWarp`, `Order::AttackPoint`):
-//!   a move fleet moves to the destination (GO_WARP, as `TryToWarp` defaults to true;
-//!   `TryToWarp(false)` gives a plain GO), a siege or attack fleet flies to weapon range
-//!   of it (the end state of the siege stages: rally, breach and attack stages are not modelled).
-//!   A defend fleet (no stock mission makes one) rallies at the destination like a move fleet; its
-//!   defence stage (guarding allied stations around the point) is not modelled. A ship added after the destination
-//!   was set gets the order at once.
-//! - Pending `BuildObject` handles ride through `A2.FleetOrder`, which waits for
-//!   the spawn like every other order.
-//! - Not modelled: formation keeping and speed matching (`SetFormation`,
-//!   `SetStayInFormationWhileMoving` are stored, nothing more), the siege stages
-//!   (rally, breach of the defences, retreat), a fleet re-evaluating each tick.
+//! Deviations, STA64's own: the engine's `RemoveShip` slot takes an iterator into the fleet's own
+//! list, which a DLL cannot hold (passing anything else corrupts memory); STA64 binds the engine's
+//! internal handle form instead. A call on a fleet that has been deleted does nothing (the engine's
+//! object is freed; a script holding it would crash). A Lua argument of the wrong type raises; a
+//! handle that names no live craft is a silent no-op, as in the engine.
+
+mod rules;
+mod stages;
+mod store;
+#[cfg(test)]
+mod tests;
+
+use std::cell::RefCell;
+use std::rc::Rc;
 
 use mlua::{Lua, MultiValue, Table, Value};
-use sta_sim::command::Order;
 
-use super::dll_objects;
-use super::orders::{Env, def, nothing};
-use crate::api::to_vec3;
+use super::orders::Env;
+use crate::api::Shared;
+use store::{Kind, St, Store, canonical, joining_team};
 
-/// `A2.FleetOrder` modes.
-const MOVE: i64 = 0;
-const MOVE_WARP: i64 = 1;
-const APPROACH: i64 = 2;
-
-#[derive(Clone, Copy)]
-enum Kind {
-    Move,
-    Siege,
-    Attack,
-    Defend,
-}
-
-impl Kind {
-    fn label(self) -> &'static str {
-        match self {
-            Kind::Move => "MoveFleet",
-            Kind::Siege => "SiegeFleet",
-            Kind::Attack => "AttackFleet",
-            Kind::Defend => "DefendFleet",
-        }
-    }
-
-    fn mode(self, warp: bool) -> i64 {
-        match (self, warp) {
-            (Kind::Move | Kind::Defend, true) => MOVE_WARP,
-            (Kind::Move | Kind::Defend, false) => MOVE,
-            _ => APPROACH,
-        }
-    }
-}
+pub(in crate::api) use store::tick as tick_fleets;
 
 fn fleet_error(kind: Kind, method: &str, why: &str) -> mlua::Error {
     mlua::Error::runtime(format!("{}.{method}: {why}", kind.label()))
 }
 
-/// Order one member to the fleet's destination.
-fn send(lua: &Lua, kind: Kind, fleet: &Table, ship: Value) -> mlua::Result<()> {
-    let dest: Value = fleet.raw_get("dest")?;
-    if matches!(dest, Value::Nil) {
-        return Ok(());
-    }
-    // A member whose spawn failed is handle 0 in the engine: a no-op.
-    if let Value::Integer(n) = &ship
-        && let Ok(raw) = u32::try_from(*n)
-        && dll_objects::token_problem(lua, raw).is_some_and(|why| why.contains("spawn failed"))
-    {
-        return Ok(());
-    }
-    let warp: bool = fleet.raw_get("warp").unwrap_or(false);
-    let a2: Table = lua.globals().raw_get("A2")?;
-    let order: mlua::Function = a2.raw_get("FleetOrder")?;
-    order.call::<Value>((ship, dest, kind.mode(warp)))?;
-    Ok(())
-}
-
-fn self_table(kind: Kind, method: &str, args: &MultiValue) -> mlua::Result<Table> {
+/// The fleet a method was called on: its id, or `None` once the fleet is gone.
+fn fleet_of(kind: Kind, method: &str, args: &MultiValue) -> mlua::Result<u32> {
     match args.front() {
-        Some(Value::Table(t)) => Ok(t.clone()),
+        Some(Value::Table(t)) => t.raw_get::<u32>("__fleet").map_err(|_| fleet_error(kind, method, "called without its fleet")),
         _ => Err(fleet_error(kind, method, "called without its fleet")),
     }
 }
 
-fn new_fleet(lua: &Lua, kind: Kind) -> mlua::Result<Table> {
-    let t = lua.create_table()?;
-    t.raw_set("ships", lua.create_table()?)?;
-    t.raw_set("warp", true)?;
-    t.raw_set("stay_in_formation", true)?;
-    let add = lua.create_function(move |lua, args: MultiValue| {
-        let me = self_table(kind, "AddShip", &args)?;
-        if args.len() != 2 {
-            return Err(fleet_error(kind, "AddShip", "requires exactly 1 argument"));
-        }
-        let ship = args[1].clone();
-        if !matches!(ship, Value::Integer(_) | Value::Number(_)) {
-            return Err(fleet_error(kind, "AddShip", "requires a handle"));
-        }
-        let ships: Table = me.raw_get("ships")?;
-        // The same handle added twice is one member (the engine's list is a set).
-        for v in ships.sequence_values::<Value>() {
-            if v? == ship {
-                return Ok(());
-            }
-        }
-        ships.raw_push(ship.clone())?;
-        send(lua, kind, &me, ship)
-    })?;
-    t.raw_set("AddShip", add)?;
-    let dest = lua.create_function(move |lua, args: MultiValue| {
-        let me = self_table(kind, "SetFleetDestination", &args)?;
-        if args.len() != 2 {
-            return Err(fleet_error(kind, "SetFleetDestination", "requires exactly 1 argument"));
-        }
-        let Value::Table(v) = &args[1] else {
-            return Err(fleet_error(kind, "SetFleetDestination", "requires a Vector"));
-        };
-        // A copy: the script may reuse its Vector before a pending member is built.
-        let copy = lua.create_table()?;
-        for k in ["x", "y", "z"] {
-            copy.raw_set(k, v.raw_get::<Value>(k)?)?;
-        }
-        me.raw_set("dest", copy)?;
-        let ships: Table = me.raw_get("ships")?;
-        for ship in ships.sequence_values::<Value>() {
-            send(lua, kind, &me, ship?)?;
-        }
-        Ok(())
-    })?;
-    t.raw_set("SetFleetDestination", dest)?;
-    let flag = |name: &'static str, field: &'static str| {
-        lua.create_function(move |_, args: MultiValue| {
-            let me = self_table(kind, name, &args)?;
-            match args.get(1) {
-                Some(Value::Boolean(b)) if args.len() == 2 => me.raw_set(field, *b),
-                _ => Err(fleet_error(kind, name, "requires exactly 1 boolean")),
-            }
-        })
+fn store(lua: &Lua) -> mlua::Result<St> {
+    lua.app_data_ref::<St>().map(|s| s.clone()).ok_or_else(|| mlua::Error::runtime("fleets are not installed"))
+}
+
+/// The single argument after the fleet.
+fn one<'a>(kind: Kind, method: &str, args: &'a MultiValue) -> mlua::Result<&'a Value> {
+    match args.len() {
+        2 => Ok(&args[1]),
+        _ => Err(fleet_error(kind, method, "requires exactly 1 argument")),
+    }
+}
+
+/// A handle argument; `None` for a number that cannot name an object (a no-op, as a bad handle).
+fn handle(kind: Kind, method: &str, v: &Value) -> mlua::Result<Option<u32>> {
+    match v {
+        Value::Integer(n) => Ok(u32::try_from(*n).ok()),
+        Value::Number(n) if n.fract() == 0.0 => Ok((*n >= 0.0 && *n <= f64::from(u32::MAX)).then_some(*n as u32)),
+        Value::Number(_) => Ok(None),
+        _ => Err(fleet_error(kind, method, "requires a handle")),
+    }
+}
+
+type Method = fn(&Lua, &Shared, Kind, u32, &MultiValue) -> mlua::Result<Value>;
+
+fn add_ship(lua: &Lua, ctx: &Shared, kind: Kind, fid: u32, args: &MultiValue) -> mlua::Result<Value> {
+    let Some(raw) = handle(kind, "AddShip", one(kind, "AddShip", args)?)? else { return Ok(Value::Nil) };
+    let st = store(lua)?;
+    if !st.borrow().fleets.contains_key(&fid) {
+        return Ok(Value::Nil);
+    }
+    let Some(team) = joining_team(lua, &ctx.borrow(), raw) else { return Ok(Value::Nil) };
+    let mut s = st.borrow_mut();
+    s.remove_everywhere(lua, raw);
+    if let Some(f) = s.fleets.get_mut(&fid) {
+        f.members.push(canonical(lua, raw));
+        f.team = Some(team);
+    }
+    Ok(Value::Nil)
+}
+
+fn remove_ship(lua: &Lua, _: &Shared, kind: Kind, fid: u32, args: &MultiValue) -> mlua::Result<Value> {
+    let Some(raw) = handle(kind, "RemoveShip", one(kind, "RemoveShip", args)?)? else { return Ok(Value::Nil) };
+    let st = store(lua)?;
+    let mut s = st.borrow_mut();
+    let id = canonical(lua, raw);
+    if let Some(f) = s.fleets.get_mut(&fid) {
+        f.members.retain(|m| canonical(lua, *m) != id);
+    }
+    Ok(Value::Nil)
+}
+
+fn disband(lua: &Lua, _: &Shared, kind: Kind, fid: u32, args: &MultiValue) -> mlua::Result<Value> {
+    if args.len() != 1 {
+        return Err(fleet_error(kind, "Disband", "takes no argument"));
+    }
+    if let Some(f) = store(lua)?.borrow_mut().fleets.get_mut(&fid) {
+        f.members.clear();
+    }
+    Ok(Value::Nil)
+}
+
+fn set_destination(lua: &Lua, _: &Shared, kind: Kind, fid: u32, args: &MultiValue) -> mlua::Result<Value> {
+    let Value::Table(v) = one(kind, "SetFleetDestination", args)? else {
+        return Err(fleet_error(kind, "SetFleetDestination", "requires a Vector"));
     };
-    t.raw_set("TryToWarp", flag("TryToWarp", "warp")?)?;
-    t.raw_set("SetStayInFormationWhileMoving", flag("SetStayInFormationWhileMoving", "stay_in_formation")?)?;
-    let formation = lua.create_function(move |_, args: MultiValue| {
-        let me = self_table(kind, "SetFormation", &args)?;
-        match args.get(1) {
-            Some(Value::Integer(n)) if args.len() == 2 => me.raw_set("formation", *n),
-            _ => Err(fleet_error(kind, "SetFormation", "requires exactly 1 integer")),
-        }
-    })?;
-    t.raw_set("SetFormation", formation)?;
+    let get = |k: &str| v.raw_get::<f64>(k).ok().filter(|x| x.is_finite());
+    let (Some(x), Some(y), Some(z)) = (get("x"), get("y"), get("z")) else {
+        return Err(fleet_error(kind, "SetFleetDestination", "requires a Vector with finite x, y and z"));
+    };
+    if let Some(f) = store(lua)?.borrow_mut().fleets.get_mut(&fid) {
+        f.dest = (x, y, z);
+        f.dest_set = true;
+    }
+    Ok(Value::Nil)
+}
+
+fn flag(kind: Kind, name: &str, args: &MultiValue) -> mlua::Result<bool> {
+    match one(kind, name, args)? {
+        Value::Boolean(b) => Ok(*b),
+        _ => Err(fleet_error(kind, name, "requires exactly 1 boolean")),
+    }
+}
+
+fn try_to_warp(lua: &Lua, _: &Shared, kind: Kind, fid: u32, args: &MultiValue) -> mlua::Result<Value> {
+    let on = flag(kind, "TryToWarp", args)?;
+    if let Some(f) = store(lua)?.borrow_mut().fleets.get_mut(&fid) {
+        f.warp = on;
+    }
+    Ok(Value::Nil)
+}
+
+fn stay_in_formation(lua: &Lua, _: &Shared, kind: Kind, fid: u32, args: &MultiValue) -> mlua::Result<Value> {
+    let on = flag(kind, "SetStayInFormationWhileMoving", args)?;
+    if let Some(f) = store(lua)?.borrow_mut().fleets.get_mut(&fid) {
+        f.stay = on;
+    }
+    Ok(Value::Nil)
+}
+
+fn set_formation(lua: &Lua, _: &Shared, kind: Kind, fid: u32, args: &MultiValue) -> mlua::Result<Value> {
+    let Value::Integer(n) = one(kind, "SetFormation", args)? else {
+        return Err(fleet_error(kind, "SetFormation", "requires exactly 1 integer"));
+    };
+    if let Some(f) = store(lua)?.borrow_mut().fleets.get_mut(&fid) {
+        f.formation = *n;
+    }
+    Ok(Value::Nil)
+}
+
+fn nothing(_: &Lua, _: &Shared, _: Kind, _: u32, _: &MultiValue) -> mlua::Result<Value> {
+    Ok(Value::Nil)
+}
+
+fn no(_: &Lua, _: &Shared, _: Kind, _: u32, _: &MultiValue) -> mlua::Result<Value> {
+    Ok(Value::Boolean(false))
+}
+
+fn new_fleet(lua: &Lua, ctx: &Shared, kind: Kind) -> mlua::Result<Table> {
+    let fid = store(lua)?.borrow_mut().create(kind);
+    let t = lua.create_table()?;
+    t.raw_set("__fleet", fid)?;
+    let mut methods: Vec<(&'static str, Method)> = vec![
+        ("AddShip", add_ship),
+        ("RemoveShip", remove_ship),
+        ("Disband", disband),
+        ("SetFleetDestination", set_destination),
+        ("TryToWarp", try_to_warp),
+        ("SetStayInFormationWhileMoving", stay_in_formation),
+        ("ReplaceLeader", nothing),
+        ("IsFusingFleet", no),
+        ("IsBiopulseFleet", no),
+    ];
+    // Only the move fleet's class has the formation slot; the others always use their own.
+    if kind == Kind::Move {
+        methods.push(("SetFormation", set_formation));
+    }
+    for (name, method) in methods {
+        let ctx = ctx.clone();
+        t.raw_set(
+            name,
+            lua.create_function(move |lua, args: MultiValue| {
+                let fid = fleet_of(kind, name, &args)?;
+                method(lua, &ctx, kind, fid, &args)
+            })?,
+        )?;
+    }
     Ok(t)
 }
 
 pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
+    if lua.app_data_ref::<St>().is_none() {
+        lua.set_app_data::<St>(Rc::new(RefCell::new(Store::default())));
+    }
     for (name, kind) in [
         ("CreateNewSiegeFleet", Kind::Siege),
         ("CreateNewMoveFleet", Kind::Move),
         ("CreateNewAttackFleet", Kind::Attack),
         ("CreateNewDefendFleet", Kind::Defend),
     ] {
+        let ctx = env.ctx.clone();
         table.set(
             name,
             lua.create_function(move |lua, args: MultiValue| {
                 if !args.is_empty() {
                     return Err(mlua::Error::runtime(format!("A2.{name} takes no argument")));
                 }
-                new_fleet(lua, kind)
+                new_fleet(lua, &ctx, kind)
             })?,
         )?;
     }
-    // The order a fleet gives one member; a pending `BuildObject` handle waits like any order.
-    table.set(
-        "FleetOrder",
-        def(lua, env, "FleetOrder", &["hvi"], |_, e, _, a| {
-            let Some(unit) = e.alive(a[0].id()) else { return nothing() };
-            let (x, y, z) = a[1].vec();
-            let to = to_vec3(x, y, z);
-            match a[2].int() {
-                MOVE => e.order("FleetOrder", unit.id, |units| Order::Move { units, to, queue: false, mode: None })?,
-                MOVE_WARP => e.order("FleetOrder", unit.id, |units| Order::MoveWarp { units, to, queue: false })?,
-                _ => e.order("FleetOrder", unit.id, |units| Order::AttackPoint { units, at: to })?,
-            }
-            nothing()
-        })?,
-    )?;
     Ok(())
 }

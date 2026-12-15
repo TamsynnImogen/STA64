@@ -34,6 +34,7 @@ mod near_mask;
 mod objectives;
 mod objects;
 mod fleets;
+pub(in crate::api) use fleets::tick_fleets;
 mod orders;
 pub(in crate::api) mod queries;
 mod random;

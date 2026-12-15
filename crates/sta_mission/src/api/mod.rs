@@ -112,6 +112,11 @@ pub(crate) fn replay_spawn_orders(lua: &Lua) {
     a2::replay_spawn_orders(lua);
 }
 
+/// Run the script fleets once (`A2.CreateNew...Fleet`), before the script's step.
+pub(crate) fn tick_fleets(lua: &Lua, ctx: &Shared) {
+    a2::tick_fleets(lua, ctx);
+}
+
 pub(crate) fn drain_commands(ctx: &Shared) -> Vec<Command> {
     let mut c = ctx.borrow_mut();
     let commands = spawn::drain(&mut c);

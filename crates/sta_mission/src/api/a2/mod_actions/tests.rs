@@ -250,15 +250,3 @@ fn calls_without_a_sim_seam_are_counted_and_change_nothing() {
     }
     assert!(rt.eval::<()>("A2.SetCombatSpeed(a)").is_err(), "the arguments are still checked");
 }
-
-#[test]
-fn a_defend_fleet_rallies_at_its_destination() {
-    let s = scene();
-    let mut rt = runtime(&s);
-    rt.eval::<()>("local f = A2.CreateNewDefendFleet(); f:AddShip(a); f:SetFleetDestination({x=50,y=0,z=0})").unwrap();
-    let sent = kinds(&mut rt);
-    assert!(matches!(sent.as_slice(), [CommandKind::Order(Order::MoveWarp { units, .. })] if *units == [s.ids[0]]), "{sent:?}");
-    rt.eval::<()>("local f = A2.CreateNewDefendFleet(); f:TryToWarp(false); f:AddShip(a); f:SetFleetDestination({x=50,y=0,z=0})")
-        .unwrap();
-    assert!(matches!(kinds(&mut rt).as_slice(), [CommandKind::Order(Order::Move { .. })]));
-}

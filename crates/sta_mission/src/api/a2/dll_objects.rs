@@ -91,7 +91,6 @@ const DEFERRED_ON_PENDING: &[&str] = &[
     "DisableWeapons",
     "ExplodeNow",
     "EnableLight",
-    "FleetOrder",
     "GetRepair",
     "Goto",
     "HideObject",
@@ -962,6 +961,30 @@ fn seams(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()> {
         Ok(yard.map_or(0, |yard| yard.id.0))
     })?)?;
     Ok(())
+}
+
+/// What a handle names now: an entity (a built `BuildObject` token is its entity), a spawn still
+/// being built, or nothing (a token whose spawn failed or that this table never gave out).
+pub(super) enum Named {
+    Id(EntityId),
+    Pending(Rc<SpawnHandle>),
+    Nothing,
+}
+
+pub(super) fn named(lua: &Lua, raw: u32) -> Named {
+    if raw < TOKEN_BASE {
+        return Named::Id(EntityId(raw));
+    }
+    let Some(st) = lua.app_data_ref::<St>() else { return Named::Nothing };
+    let st = st.borrow();
+    match st.pending.get(&raw) {
+        Some(handle) => match handle.state.get() {
+            SpawnStatus::Resolved(id) => Named::Id(id),
+            SpawnStatus::Queued | SpawnStatus::Submitted(_) => Named::Pending(handle.clone()),
+            SpawnStatus::Failed => Named::Nothing,
+        },
+        None => Named::Nothing,
+    }
 }
 
 /// Run the held calls whose handles are built (in the order they were made); a

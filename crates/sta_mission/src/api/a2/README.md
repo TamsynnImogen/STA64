@@ -700,6 +700,23 @@ dead centre where the original crashes), `GetNearestStarbase` and `GetNearestRep
 `FindGameEvent` (the install's event names, `ContentDb::game_event_id`) and `GetInputControlPointer`
 (a reader of the host-filled `A2.inputControls`; no host fills it yet, docs/todo).
 
+## Script fleets (`fleets.rs`, `fleets/`; B1 of #2028)
+
+`CreateNewMoveFleet`, `CreateNewSiegeFleet`, `CreateNewAttackFleet` and
+`CreateNewDefendFleet` make a host-side fleet (`fleets/store.rs`) that the
+runtime ticks once per `think`, after the spawn receipts and before the
+script's step, so a destination acts on the next tick as in the engine. Each
+class runs its stage machine (`fleets/stages.rs`) with the numbers of its game
+(`fleets/rules.rs`: stock, both Fleet Operations engines, Roots). A send is one
+group move of the live members (`Order::Formation`, then `Order::Move` with the
+stay flag as the move mode, or `Order::MoveWarp`); leader choice, speed matching
+and warp are the sim's group record (ADR 0011). Assaults, defenders and the
+attack fleet use `Order::Attack` / `Order::AttackAny`; a spotter `Order::Cloak`
+and a move. Hits come from `SimEvent::Hit`. Fleet state is not saved: it is
+rebuilt by the mission trace replay like the rest of the controller. INTERIM
+pieces that wait for the sim-lane group extensions (B1b) are marked in code and
+listed in `docs/todo/mission-fleets.md`.
+
 ## Script-taking presentation and title calls (LUA-05)
 
 `native_flow.rs` binds `FadeIn`, `FadeOut`, `CineractiveStart`, `AudioMessage`,
@@ -799,8 +816,7 @@ differs under the Fleet Operations hook, see below).
   path patrol it; `Patrol` sets type 2 before it checks its unit), the special flags
   (`CreateSpecialFlag`, `RestrictSpecialFlag` x3, `ClearRestrictions`, `TransferFlag`: the Armada I flag
   model), `ReplaceObject` (silent replacement at the object's place and heading, a pending handle; an unknown
-  ODF returns 0 and keeps the object, as the Fleet Operations hook does, where the stock game crashes),
-  `CreateNewDefendFleet` (rallies at its destination like a move fleet).
+  ODF returns 0 and keeps the object, as the Fleet Operations hook does, where the stock game crashes).
 - **Presentation requests** (`A2.<Name>` calls, no consumer yet): `AddBillboardEffect` (the first per object
   until `RemoveBillboardEffect`), `TriggerGameEvent` (a negative index names no event), `AddToAdLog`,
   `StartCredits`, `EndCredits`, `EnableLight` on a labelled map light.
