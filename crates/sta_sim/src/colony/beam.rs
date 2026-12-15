@@ -3,7 +3,7 @@
 //! over the beam's authored duration. The steering uses STA64's flat approach.
 
 use serde::{Deserialize, Serialize};
-use sta_content::{ContentDb, Profile, UnitDef, WeaponDef};
+use sta_content::{ContentDb, UnitDef, WeaponDef};
 use sta_core::{EntityId, Fixed, TICK_HZ, Tick};
 
 use super::{Colonies, PlanetRow, ShipProc, alive, approach_point, flat, in_colonize_range};
@@ -28,7 +28,9 @@ pub(super) struct Gear<'a> {
 }
 
 pub(super) fn gear<'a>(db: &'a ContentDb, def: &UnitDef) -> Option<Gear<'a>> {
-    if db.profile() != Profile::Sta2Classic || def.class.0 != "colony" {
+    // The colonizing beam runs in the whole Armada II family: the Fleet Operations engines keep the stock
+    // colony routines (read from the executables, static).
+    if !db.profile().is_armada2() || def.class.0 != "colony" {
         return None;
     }
     let beam = db.weapon(def.hardpoints.first()?.weapon.key)?;

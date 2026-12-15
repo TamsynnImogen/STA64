@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Seconds after which the craft expires; 0 disables, a negative value expires it on the first tick"
 
 [support]
-status = "partial"
-note = "An expired craft pays no destroyed cost. STA64 expires hidden helpers by it; other craft classes not yet."
+status = "yes"
+note = "Every craft class with a non-zero value counts it down from its first tick and expires at zero or below (a negative value on the first tick); an expired craft pays no destroyed cost. STA64 expires every unit with the key, visible or not."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

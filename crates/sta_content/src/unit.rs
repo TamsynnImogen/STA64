@@ -349,7 +349,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         // (read from the executable, static); the sim runs it under Fo4 only.
         crate::lifecycle::life_timer_ticks(odf)
     } else {
-        crate::lifecycle::life_ticks(odf, profile.has_fo_hook() || profile == crate::Profile::Native)
+        let hooked = profile.has_fo_hook() || profile == crate::Profile::Native;
+        d.auto_expire = hooked && crate::lifecycle::auto_expire_ticks(odf).is_some();
+        crate::lifecycle::life_ticks(odf, hooked)
     };
     d.a1_scout = odf.bool("scout") == Some(true);
     d.confinement = crate::confinement::from_odf(odf, &file, warnings);
@@ -397,7 +399,8 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
             d.rank = Some(RankDef { level, worth_xp, promotion });
         }
     }
-    if profile == crate::Profile::Sta2Classic && d.class.0 == "colony" {
+    // The colony ship reader is the same in the whole Armada II family (read from the executables, static).
+    if profile.is_armada2() && d.class.0 == "colony" {
         d.cleansing_weapon = odf.i64("cleansingWeaponIndex")
             .filter(|&slot| (0..255).contains(&slot))
             .and_then(|slot| r.text(&format!("weapon{}", slot + 1)))
@@ -865,10 +868,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     if !reads_provided_research(profile, &d.class.0) {
         d.stats.provided_research.clear();
     }
-    // `defaultSpecialWeaponAutonomy`: only the Evolution and Roots hooks read it; Armada I,
-    // stock Armada II and the 3.x hook do not (read from the executable, static).
+    // `defaultSpecialWeaponAutonomy`, `defaultMovementAutonomy` and `defaultAlertStatus`: only the
+    // Evolution and Roots hooks read them, in the same creation step; Armada I, stock Armada II and
+    // the 3.x hook do not (read from the executable and hooks, static).
     if matches!(profile, crate::Profile::FleetOps4 | crate::Profile::Fo4) {
-        d.stats.default_special_weapon_autonomy = default_special_weapon_autonomy(odf, &file, warnings);
+        d.stats.default_special_weapon_autonomy = creation_default(odf, "defaultSpecialWeaponAutonomy", &file, warnings);
+        d.stats.default_movement_autonomy = creation_default(odf, "defaultMovementAutonomy", &file, warnings);
+        d.stats.default_alert_status = creation_default(odf, "defaultAlertStatus", &file, warnings);
     }
     if profile == crate::Profile::Sta1Classic {
         let (movement, dynamics, borg) = crate::a1_physics::craft_physics(odf, phys, &file, warnings);
@@ -1025,16 +1031,17 @@ fn names(raw: &str) -> Vec<String> {
     out
 }
 
-/// `defaultSpecialWeaponAutonomy`: 0, 1 or 2 overrides the new craft's special-weapon
-/// autonomy; -1 is the hook's "no override" (read from the executable, static). Any other
-/// value warns and reads as no override (interim: what the hook does with it is not traced).
-fn default_special_weapon_autonomy(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> Option<u8> {
-    let raw = odf.raw("defaultSpecialWeaponAutonomy")?;
-    match odf.i64("defaultSpecialWeaponAutonomy") {
+/// One of the hooks' creation defaults (`defaultSpecialWeaponAutonomy`, `defaultMovementAutonomy`,
+/// `defaultAlertStatus`): 0, 1 or 2 overrides the new craft's level; -1 is the hook's "no override"
+/// (read from the executable, static). Any other value warns and reads as no override (interim:
+/// what the hook does with it is not traced).
+fn creation_default(odf: &Odf, key: &str, file: &str, warnings: &mut Vec<Warning>) -> Option<u8> {
+    let raw = odf.raw(key)?;
+    match odf.i64(key) {
         Some(-1) => None,
         Some(level @ 0..=2) => Some(level as u8),
         _ => {
-            warnings.push(Warning::new(file, format!("defaultSpecialWeaponAutonomy = {raw} is not -1, 0, 1 or 2; treated as unset")));
+            warnings.push(Warning::new(file, format!("{key} = {raw} is not -1, 0, 1 or 2; treated as unset")));
             None
         }
     }
@@ -1061,6 +1068,8 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         default_green_alert: r.flag("defaultGreenAlert"),
         always_use_special_weapons: r.flag("alwaysUseSpecialWeapons"),
         default_special_weapon_autonomy: None,
+        default_movement_autonomy: None,
+        default_alert_status: None,
         damaged_scan: signed(&mut r, "damagedScan"),
         avoidance_class: whole(&mut r, "avoidanceClass"),
         collision_radius: signed(&mut r, "collisionRadius"),
@@ -1301,6 +1310,45 @@ maxRotationSpeed = 0.5
         }
         for profile in [Sta1Classic, Sta2Classic, Fo3, Native] {
             assert_eq!(read(profile, "2"), (None, 0), "{profile:?} has no effect");
+        }
+    }
+
+    /// `defaultMovementAutonomy` and `defaultAlertStatus` are read with `defaultSpecialWeaponAutonomy`, by the
+    /// Evolution and Roots hooks only (before: not read).
+    #[test]
+    fn the_hooks_creation_defaults_for_movement_and_alert_follow_each_game() {
+        use crate::Profile::*;
+        let ship = odf("classLabel = \"craft\"\ndefaultMovementAutonomy = 1\ndefaultAlertStatus = 2\n");
+        let unset = odf("classLabel = \"craft\"\ndefaultMovementAutonomy = -1\ndefaultAlertStatus = -1\n");
+        let read = |profile, odf: &Odf| {
+            let d = unit_def_for_profile("ship", odf, None, None, profile, false, &mut Vec::new());
+            (d.stats.default_movement_autonomy, d.stats.default_alert_status)
+        };
+        for profile in [FleetOps4, Fo4] {
+            assert_eq!(read(profile, &ship), (Some(1), Some(2)), "{profile:?}");
+            assert_eq!(read(profile, &unset), (None, None), "{profile:?}: -1 is no override");
+        }
+        for profile in [Sta1Classic, Sta2Classic, Fo3, Native] {
+            assert_eq!(read(profile, &ship), (None, None), "{profile:?} has no effect");
+        }
+    }
+
+    /// A non-zero `autoExpireTime` marks the unit to expire under the hooks, visible or not; a `lifeTimer`
+    /// alone does not.
+    #[test]
+    fn auto_expire_time_marks_the_unit_under_the_hooks_only() {
+        let timed = odf("classLabel = \"craft\"\nautoExpireTime = 4\n");
+        let negative = odf("classLabel = \"craft\"\nautoExpireTime = -1\n");
+        let life_only = odf("classLabel = \"craft\"\nlifeTimer = 4\n");
+        for profile in crate::Profile::ALL {
+            let read = |o: &Odf| {
+                let d = unit_def_for_profile("ship", o, None, None, profile, false, &mut Vec::new());
+                (d.auto_expire, d.life)
+            };
+            let hooked = profile.has_fo_hook() || profile == crate::Profile::Native;
+            assert_eq!(read(&timed), (hooked, hooked.then(|| sta_core::seconds_to_ticks(4.0))), "{profile:?}");
+            assert_eq!(read(&negative), (hooked, hooked.then_some(1)), "{profile:?}: expires on the first tick");
+            assert!(!read(&life_only).0, "{profile:?}");
         }
     }
 

@@ -13,6 +13,10 @@ use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, NEUTRAL};
 
+/// The class label of the planet object type, the only type whose planet query answers yes (read from
+/// the executables, static).
+const PLANET_CLASS: &str = "planet";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Status {
     Slow(Fixed),
@@ -738,14 +742,15 @@ impl Sim {
             StockSpecial::Singularity { .. } | StockSpecial::FluxWave { .. } => {
                 // Both open at the shooter. A black hole creator with `centerEffectOnTarget` opens on its target
                 // instead, unless the target is a planet; the flux wave never moves (read from the executables,
-                // static).
+                // static). Only the planet object type answers the target's planet query: every other class, background
+                // planets and moons included, takes the target's position.
                 let point = match target {
                     Target::None => caster.pos,
                     Target::Entity(id) => match effect {
                         StockSpecial::Singularity { centred: true, .. } => self
                             .units
                             .get(id)
-                            .filter(|u| !db.unit(u.def).is_some_and(|d| d.planet_role.is_some()))
+                            .filter(|u| !db.unit(u.def).is_some_and(|d| d.class.0 == PLANET_CLASS))
                             .map_or(caster.pos, |u| u.pos),
                         _ => caster.pos,
                     },

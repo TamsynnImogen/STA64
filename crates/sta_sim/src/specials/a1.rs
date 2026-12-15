@@ -182,8 +182,11 @@ pub(crate) fn in_range(from: Vec3, to: Vec3, radius: Fixed) -> bool {
 /// relation to each unit's owner.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Pick {
-    Ally,
     Enemy,
+    /// An area launcher's `hitCondition` 2: every owner but allies, neutrals included.
+    NotAlly,
+    /// `hitCondition` 1: every owner but enemies, neutrals included.
+    NotEnemy,
     /// Armada I mines: every owner except a mutual ally, so neutral owners
     /// and one-sided allies too (read from the executable, static; measured).
     NotConfirmedAlly,
@@ -191,11 +194,12 @@ enum Pick {
 }
 
 impl Pick {
-    /// A launcher's `hitCondition`: 1 allies, 2 enemies, anything else all.
+    /// A launcher's `hitCondition`: 2 skips allies, 1 skips enemies, anything else filters
+    /// nothing; neutrals always pass (read from the executable, static).
     fn from_condition(condition: u32) -> Self {
         match condition {
-            1 => Pick::Ally,
-            2 => Pick::Enemy,
+            1 => Pick::NotEnemy,
+            2 => Pick::NotAlly,
             _ => Pick::Any,
         }
     }
@@ -916,8 +920,9 @@ impl Sim {
                     && eligible(t, db)
                     && !t.flags.contains(UnitFlags::CLOAKED)
                     && match pick {
-                        Pick::Ally => dip.view(owner, t.owner) == Relation::Ally,
                         Pick::Enemy => dip.is_enemy(owner, t.owner),
+                        Pick::NotAlly => dip.view(owner, t.owner) != Relation::Ally,
+                        Pick::NotEnemy => !dip.is_enemy(owner, t.owner),
                         Pick::NotConfirmedAlly => !dip.confirmed_ally(owner, t.owner),
                         Pick::Any => true,
                     }

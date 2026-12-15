@@ -6,7 +6,7 @@ kind = "enum"
 purpose = "Per-craft default movement autonomy (0-2), -1 inherits"
 
 [support]
-note = "Original rule (executable, static; STA64 differs): Evolution and Roots hooks: as `defaultAlertStatus`, the starting movement autonomy of a new craft unless left at its inherit value; computer-player units get the stock AI value afterwards. STA64 applies only the special-weapon neighbour of this key."
-status = "no"
+status = "yes"
+note = "Evolution and Roots hooks: as `defaultAlertStatus`, the starting movement autonomy of a new craft (0 to 2), -1 leaves it; the stock set-up then gives a computer player's craft high movement autonomy whatever the class set. STA64 applies both. FO3 has no such key."
 ignored = ["A1", "A2", "FO3"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

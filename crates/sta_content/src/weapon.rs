@@ -224,7 +224,9 @@ fn uni_ordnance(r: &mut Reader, profile: crate::Profile) -> Option<Box<crate::de
         damage_mode,
         rolls,
         effects,
-        drain_rates: ["drainCrewRate", "drainShieldRate", "drainSpecialEnergyRate", "drainHullRate"].map(|key| r.fixed(key)),
+        // Signed: a negative rate gives back instead of taking (see the sim's drain).
+        drain_rates: ["drainCrewRate", "drainShieldRate", "drainSpecialEnergyRate", "drainHullRate"]
+            .map(|key| signed(r, key).unwrap_or(Fixed::ZERO)),
         extra_weapon: r.text("extraWeapon").map(|name| stem(&name)).filter(|name| !name.is_empty() && name != "null"),
         // The 3.x hook reads no `extraWeaponTimerReset`: a re-hit always keeps the longer of the
         // remaining and the new time, as the key's default does (read from the hook, static).
@@ -585,10 +587,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         d.base.warp_enable = None;
         d.base.ignore_valid_as_target = None;
     }
+    d.area_launcher = is_area_launcher(&own);
     if profile == crate::Profile::Sta1Classic && own == "areacannon" {
         use crate::def::{A1AreaCannon, A1AreaRelation};
         // The launcher defaults to 20 hits and no stance filter (static).
-        let max_targets = odf.i64("maxTargets").map_or(20, |n| n.clamp(0, i64::from(i32::MAX)) as u32);
+        let max_targets = odf.i64("maxTargets").map_or(AREA_LAUNCHER_TARGETS, |n| n.clamp(0, i64::from(i32::MAX)) as u32);
         let relation = match odf.i64("hitCondition") {
             Some(1) => A1AreaRelation::NonEnemies,
             Some(2) => A1AreaRelation::NonAllies,
@@ -684,7 +687,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             let party_size = o.num("partySize").filter(|n| *n >= 0.0).unwrap_or(100.0);
             d.colonize = Some(crate::def::ColonizePodDef { party_size: Fixed::from_f64(party_size), orbit_range: o.fixed("orbitRange") });
         }
-        if profile == crate::Profile::Sta2Classic && !a1_compat && ord_class.as_deref() == Some("colonybm") {
+        if profile.is_armada2() && !a1_compat && ord_class.as_deref() == Some("colonybm") {
             let seconds = o.num("transferTime").filter(|&value| value > 0.0).unwrap_or(4.0);
             let amount = ord.i64("transferAmount").unwrap_or(100).clamp(1, 1_000_000) as u32;
             let transfer_ticks = sta_core::seconds_to_ticks(seconds).max(1);
@@ -926,6 +929,20 @@ fn fleet_cloak(r: &mut Reader) -> crate::def::FleetCloak {
         disable_weapons: r.flag("disableWeapons").unwrap_or(true), drain: r.fixed("energyDrainRate") }
 }
 
+/// The area cannon and area missile launcher classes: the only classes that read `maxTargets` and
+/// `hitCondition`, in every game (read from the executables, static; the hooks add no reader).
+fn is_area_launcher(class: &str) -> bool {
+    matches!(class, "areacannon" | "areamissile")
+}
+
+/// Rule: an area launcher with no `maxTargets` hits at most this many targets a shot; both area
+/// classes start with it in every game (read from the executables, static).
+const AREA_LAUNCHER_TARGETS: u32 = 20;
+
+/// Rule: a tractor beam's tow distance when its ordnance has no `targetRange`; the tractor class starts
+/// with it in every game (read from the executables, static).
+const TRACTOR_TOW_DISTANCE: f64 = 60.0;
+
 fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option<&str>, a1: bool, file: &str, warnings: &mut Vec<Warning>) -> Option<A2SpecialDef> {
     let mut l = Reader { odf: launch, file, warnings };
     if l.flag("special") != Some(true) {
@@ -973,7 +990,12 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
         }
         (_, Some("myotron")) => A2Effect::Myotron,
         (_, Some("posijammer")) => A2Effect::SensorJammer,
+        // The containment breach is an ordnance class: on its first update with a target it disables that
+        // target's life support for `specialValue` seconds, whatever launched it, in the Armada II family as in
+        // Armada I (read from the executables, static; Roots and the hooks unchanged). Armada I keeps its area
+        // cannon launch.
         ("areacannon", Some("containbreach")) if a1 => A2Effect::ContainmentBreach,
+        (_, Some("containbreach")) if !a1 => A2Effect::ContainmentBreach,
         (_, Some("polerontorpedo")) => A2Effect::Polaron,
         (_, Some("fedshieldemitter")) if !a1 => A2Effect::RestoreShields(Fixed::from_int(100)),
         (_, Some("borgenergyemitter")) if !a1 => A2Effect::RestoreEnergy(Fixed::ZERO),
@@ -993,14 +1015,22 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
     } else {
         A2Target::Immediate
     };
-    // The Armada I area cannon constructor starts with twenty targets.
-    let max_targets = if effect == A2Effect::ContainmentBreach {
-        l.num("maxTargets").map_or(20, |n| n.clamp(0.0, i32::MAX as f64) as u32)
+    // Only the area launchers read `maxTargets` (absent: their built-in cap) and `hitCondition`; every other
+    // launcher takes all it finds and filters no relation (read from the executables, static).
+    let area = is_area_launcher(own);
+    let max_targets = if area {
+        l.num("maxTargets").map_or(AREA_LAUNCHER_TARGETS, |n| n.clamp(0.0, i32::MAX as f64) as u32)
     } else {
-        l.num("maxTargets").filter(|n| *n >= 0.0).map_or(u32::MAX, |n| n.min(u32::MAX as f64) as u32)
+        u32::MAX
     };
-    let hit_condition = l.num("hitCondition").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32);
-    let projectile = matches!(own, "launcher" | "areamissile") || matches!(effect,
+    let hit_condition = if area {
+        l.num("hitCondition").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32)
+    } else {
+        0
+    };
+    // The containment breach acts on its first update with a target, not when it reaches it (read from the
+    // executables, static), so it never flies as a projectile.
+    let projectile = matches!(own, "launcher" | "areamissile") && effect != A2Effect::ContainmentBreach || matches!(effect,
         A2Effect::Stock(crate::stock_special::StockSpecial::GravityMine { .. }
             | crate::stock_special::StockSpecial::ComputerOverride
             | crate::stock_special::StockSpecial::Nanites { .. }));
@@ -1082,7 +1112,10 @@ fn a2_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
                     per_second: Fixed::from_f64(if seconds > 0.0 { total / seconds } else { 0.0 }),
                 };
             }
-            A2Effect::TractorBeam(_) => data.effect = A2Effect::TractorBeam(o.fixed("targetRange").max(Fixed::ONE)),
+            // Absent, `targetRange` takes the tractor class's built-in tow distance (read from the executables,
+            // static; dormant: every shipped tractor sets it).
+            A2Effect::TractorBeam(_) => data.effect = A2Effect::TractorBeam(
+                Fixed::from_f64(o.num("targetRange").unwrap_or(TRACTOR_TOW_DISTANCE).max(1.0))),
             A2Effect::SelfDestruct(_) | A2Effect::RestoreShields(_) | A2Effect::Regeneration(_)
             | A2Effect::Plasma | A2Effect::PlasmaOverload { .. } | A2Effect::Damage
             | A2Effect::TranswarpGate | A2Effect::TranswarpDrive | A2Effect::GalaxySeparate | A2Effect::GalaxyIntegrate { .. }
@@ -1116,8 +1149,14 @@ fn a1_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
     };
     let mut s = A1SpecialDef::new(kind);
     let mut l = Reader { odf: launch, file, warnings };
-    s.limit = l.num("maxTargets").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32);
-    s.hit_condition = l.num("hitCondition").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32);
+    // Only the area cannon and area missile classes read `maxTargets` (with their built-in cap when absent)
+    // and `hitCondition` (read from the executable, static); any other launcher takes every target it finds.
+    if is_area_launcher(own) {
+        s.limit = l.num("maxTargets").filter(|n| *n >= 0.0).map_or(AREA_LAUNCHER_TARGETS, |n| n.min(u32::MAX as f64) as u32);
+        s.hit_condition = l.num("hitCondition").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32);
+    } else {
+        s.limit = u32::MAX;
+    }
     s.reflect_missile = l.flag("reflectMissile").unwrap_or(false);
     s.reflect_beam = l.flag("reflectBeam").unwrap_or(false);
     s.detect_class = l.num("detectClass").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32);
@@ -1873,18 +1912,22 @@ mod look_tests {
     }
 
     #[test]
-    fn stock_colony_beam_leaves_the_existing_weapon_fields_for_legacy_snapshots() {
+    fn the_colony_beam_reads_the_same_in_the_whole_armada_two_family() {
         let launcher = sta_odf::resolve("fixture", &mut |_| Some("classLabel = \"launcher\"\n".to_owned())).unwrap();
         let ordnance = sta_odf::resolve("beam", &mut |_| Some(
             "classLabel = \"colonybm\"\nlifeSpan = 3\ntransferTime = 2\ntransferAmount = 80\nspecialEnergyCost = 40\n".to_owned()
         )).unwrap();
         let read = |profile| weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0;
         let stock = read(crate::Profile::Sta2Classic);
-        let roots = read(crate::Profile::Fo4);
         let beam = stock.colonize_beam.unwrap();
         assert_eq!((beam.amount, beam.transfer_ticks, beam.duration, beam.energy_cost), (80, 60, 90, Fixed::from_int(40)));
-        assert_eq!((stock.kind, stock.duration, stock.energy_cost), (roots.kind, roots.duration, roots.energy_cost));
-        assert!(roots.colonize_beam.is_none());
+        // The Fleet Operations engines keep the stock colony routines (before: only stock Armada II).
+        for profile in [crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let fo = read(profile);
+            assert_eq!(fo.colonize_beam, stock.colonize_beam, "{profile:?}");
+            assert_eq!((stock.kind, stock.duration, stock.energy_cost), (fo.kind, fo.duration, fo.energy_cost));
+        }
+        assert!(read(crate::Profile::Sta1Classic).colonize_beam.is_none());
     }
 
     #[test]
@@ -1915,7 +1958,7 @@ mod look_tests {
     }
 
     #[test]
-    fn armada_one_containment_breach_reads_the_area_limit_and_disable_time() {
+    fn the_containment_breach_reads_the_area_limit_and_disable_time_in_every_game() {
         let ordnance = sta_odf::resolve("shot", &mut |_| Some(
             "classLabel = \"containbreach\"\nspecialValue = 8\nspecialEnergyCost = 50\nlifeSpan = 1\n".to_owned()
         )).unwrap();
@@ -1939,8 +1982,54 @@ mod look_tests {
                 max_targets: expected,
                 relation: crate::def::A1AreaRelation::NonAllies,
             }));
-            assert!(read(crate::Profile::Sta2Classic).a2_special.is_none());
+            // The Armada II family builds the same effect (before: Armada I only).
+            for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+                assert_eq!(read(profile).a2_special, a1.a2_special, "{profile:?}");
+            }
         }
+        // It acts on its first update with a target, so even an area missile launches it as no projectile.
+        let missile = sta_odf::resolve("fixture", &mut |_| Some(
+            "classLabel = \"areamissile\"\nspecial = 1\nrange = 400\n".to_owned())).unwrap();
+        let rule = weapon_def_for_profile("fixture", &missile, Some(&ordnance), crate::Profile::Fo4, false, &mut Vec::new()).0
+            .a2_special.unwrap();
+        assert_eq!((rule.effect, rule.projectile, rule.max_targets), (A2Effect::ContainmentBreach, false, 20));
+    }
+
+    /// Only the area launchers read `maxTargets` (absent: twenty) and `hitCondition`; another launcher takes all
+    /// it finds and filters no relation (before: an absent cap was unlimited, and every launcher read both keys).
+    #[test]
+    fn only_area_launchers_read_the_target_cap_and_hit_condition() {
+        let ordnance = sta_odf::resolve("myotron", &mut |_| Some("classLabel = \"myotron\"\nspecialValue = 5\n".to_owned())).unwrap();
+        let rule = |class: &str, keys: &str, profile| {
+            let launcher = sta_odf::resolve("fixture", &mut |_| Some(format!("classLabel = \"{class}\"\nspecial = 1\n{keys}"))).unwrap();
+            let w = weapon_def_for_profile("fixture", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0;
+            (w.area_launcher, w.a2_special.map(|r| (r.max_targets, r.hit_condition)))
+        };
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            for class in ["areacannon", "areamissile"] {
+                assert_eq!(rule(class, "", profile), (true, Some((20, 0))), "{profile:?} {class}");
+                assert_eq!(rule(class, "maxTargets = 3\nhitCondition = 1\n", profile), (true, Some((3, 1))), "{profile:?} {class}");
+            }
+            assert_eq!(rule("cannon", "maxTargets = 3\nhitCondition = 1\n", profile), (false, Some((u32::MAX, 0))), "{profile:?}");
+        }
+    }
+
+    /// Armada I special path: the area launchers read `maxTargets` (absent: the class cap) and `hitCondition`;
+    /// another launcher of the same ordnance reads neither (before: every launcher read both, and an absent cap
+    /// was zero, so the hold hit nothing).
+    #[test]
+    fn armada_one_special_launchers_read_the_target_keys_only_from_area_classes() {
+        let ordnance = sta_odf::resolve("overload", &mut |_| Some("classLabel = \"warpcoreoverload\"\n".to_owned())).unwrap();
+        let rule = |class: &str, keys: &str| {
+            let launcher = sta_odf::resolve("fixture", &mut |_| Some(format!("classLabel = \"{class}\"\nspecial = 1\n{keys}"))).unwrap();
+            let w = weapon_def_for_profile("fixture", &launcher, Some(&ordnance), crate::Profile::Sta1Classic, false, &mut Vec::new()).0;
+            w.a1_special.map(|s| (s.limit, s.hit_condition))
+        };
+        for class in ["areacannon", "areamissile"] {
+            assert_eq!(rule(class, ""), Some((AREA_LAUNCHER_TARGETS, 0)), "{class}");
+            assert_eq!(rule(class, "maxTargets = 3\nhitCondition = 2\n"), Some((3, 2)), "{class}");
+        }
+        assert_eq!(rule("launcher", "maxTargets = 3\nhitCondition = 2\n"), Some((u32::MAX, 0)));
     }
 
     #[test]
@@ -2113,6 +2202,43 @@ mod look_tests {
             assert_eq!(held(profile, flux), seconds(2.0) + seconds(5.0) + seconds(3.0), "{profile:?}");
         }
         assert_eq!(held(crate::Profile::Sta1Classic, hole), seconds(2.0) + seconds(20.0) + seconds(3.0));
+    }
+
+    /// Without `expansionTime` and `retractionTime` a flux wave grows and shrinks as long as the black hole
+    /// creator does (before: zero).
+    #[test]
+    fn a_flux_wave_without_its_times_takes_the_black_hole_creators_defaults() {
+        let launcher = "classLabel = \"toggleweapon\"\nspecial = 1\nordName = \"o\"\n";
+        let seconds = sta_core::seconds_to_ticks;
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let held = |class: &str| special_for(profile, launcher, &format!("classLabel = \"{class}\"\n")).1.duration;
+            assert_eq!(held("fluxwave"), seconds(10.0) + seconds(5.0) + seconds(5.0), "{profile:?}");
+            assert_eq!(held("fluxwave"), held("blackholecreator"), "{profile:?}");
+        }
+    }
+
+    /// Absent, `targetRange` is the tractor class's tow distance, not one (dormant in shipped data).
+    #[test]
+    fn a_tractor_without_target_range_tows_at_the_class_distance() {
+        let launcher = "classLabel = \"toggleweapon\"\nspecial = 1\nneedTarget = 1\nordName = \"o\"\n";
+        for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let tow = |keys: &str| special_for(profile, launcher, &format!("classLabel = \"tractor_bm\"\n{keys}")).1.effect;
+            assert_eq!(tow(""), A2Effect::TractorBeam(Fixed::from_int(60)), "{profile:?}");
+            assert_eq!(tow("targetRange = 25\n"), A2Effect::TractorBeam(Fixed::from_int(25)), "{profile:?}");
+        }
+    }
+
+    /// The Uni drain rates keep their sign: a negative rate gives back (before: read as zero).
+    #[test]
+    fn uni_drain_rates_keep_their_sign() {
+        let launcher = sta_odf::resolve("w", &mut |_| Some("classLabel = \"cannon\"\nordName = \"o\"\n".to_owned())).unwrap();
+        let ordnance = sta_odf::resolve("o", &mut |_| Some(
+            "classLabel = \"unibeam\"\naffectedSystems = 1\ndrainShieldRate = -20\ndrainHullRate = -5\ndrainCrewRate = 3\n".to_owned())).unwrap();
+        for profile in [crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let w = weapon_def_for_profile("w", &launcher, Some(&ordnance), profile, false, &mut Vec::new()).0;
+            assert_eq!(w.uni_ordnance.unwrap().drain_rates,
+                [Fixed::from_int(3), Fixed::from_int(-20), Fixed::ZERO, Fixed::from_int(-5)], "{profile:?}");
+        }
     }
 
     /// #1989: the reach starts at `Radius` x `initialScale` (default 0.1), the model scale is read, and only the

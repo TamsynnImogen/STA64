@@ -92,6 +92,11 @@ pub struct ReplaceOptions {
     /// `requiredCrew` (an int, 0 when absent). Each hook reads it; what it does differs per game
     /// (see `sta_sim::replacement`).
     pub required_crew: i64,
+    /// `requiredDilithium`, `requiredLatinum`, `requiredMetal`, `requiredBiomatter` (decimals, 0 when
+    /// absent): the 3.x hook refuses the replacement unless each pool holds that much times the team's
+    /// cost multiplier and spends none; the Evolution and Roots hooks show them in the tooltip only
+    /// (read from the hooks, static; see `sta_sim::replacement`).
+    pub required: [Fixed; 4],
 }
 
 impl ReplaceDef {
@@ -167,6 +172,8 @@ pub fn replace_def(odf: &sta_odf::Odf) -> Option<ReplaceDef> {
     options.event = odf.str("replacementEvent").map(str::to_owned);
     options.warp_speed = Fixed::from_f64(odf.f32("warpInSpeed").filter(|v| v.is_finite()).unwrap_or(400.0) as f64);
     options.required_crew = odf.i64("requiredCrew").unwrap_or(0);
+    options.required = ["requiredDilithium", "requiredLatinum", "requiredMetal", "requiredBiomatter"]
+        .map(|key| Fixed::from_f64(odf.f32(key).filter(|v| v.is_finite()).unwrap_or(0.0) as f64));
     Some(ReplaceDef {
         instant,
         delay,
@@ -219,11 +226,17 @@ pub fn invalid_as_target(odf: &sta_odf::Odf) -> bool {
 /// The hooks count a non-zero `autoExpireTime` down from the first tick and expire the craft at
 /// zero or below, so a negative one expires it on the first tick (read from the hooks, static).
 pub fn life_ticks(odf: &sta_odf::Odf, auto_expire: bool) -> Option<Tick> {
-    if auto_expire && let Some(secs) = odf.f32("autoExpireTime").filter(|v| v.is_finite() && *v != 0.0) {
-        return Some(sta_core::seconds_to_ticks(f64::from(secs.max(0.0))).max(1));
+    if auto_expire && let Some(ticks) = auto_expire_ticks(odf) {
+        return Some(ticks);
     }
     let secs = odf.f32("lifeTimer").filter(|v| v.is_finite() && *v > 0.0)?;
     Some(sta_core::seconds_to_ticks(secs as f64).max(1))
+}
+
+/// A non-zero `autoExpireTime` in ticks, at least one (a negative value expires on the first tick).
+pub fn auto_expire_ticks(odf: &sta_odf::Odf) -> Option<Tick> {
+    let secs = odf.f32("autoExpireTime").filter(|v| v.is_finite() && *v != 0.0)?;
+    Some(sta_core::seconds_to_ticks(f64::from(secs.max(0.0))).max(1))
 }
 
 /// `lifeTimer` alone in ticks; `None` when absent or not positive. Roots' engine counts a
@@ -278,12 +291,20 @@ mod tests {
             select_mode: 2, concurrent_children: 3, cycle: 15,
             cost: [10, 20, 30, 40].map(Fixed::from_int), crew_cost: Fixed::from_int(5),
             event: Some("swap".into()), warp_speed: Fixed::from_int(500), required_crew: 0,
+            required: [Fixed::ZERO; 4],
         });
         let defaults = replace_def(&odf("classLabel = \"replaceweapon\"\n")).unwrap();
         assert!(defaults.entries.is_empty());
         assert!(defaults.options.transfer_stats);
         assert!(defaults.options.transfer_extra_weapons, "the hooks default it on");
         assert_eq!(defaults.options.warp_speed, Fixed::from_int(400));
+    }
+
+    #[test]
+    fn replacement_requirements_are_read_as_decimals() {
+        let r = replace_def(&odf("classLabel = \"replaceweapon\"\nrequiredDilithium = 12.5\nrequiredBiomatter = 3\n")).unwrap();
+        assert_eq!(r.options.required, [Fixed::from_f64(12.5), Fixed::ZERO, Fixed::ZERO, Fixed::from_int(3)]);
+        assert_eq!(replace_def(&odf("classLabel = \"replaceweapon\"\n")).unwrap().options.required, [Fixed::ZERO; 4]);
     }
 
     #[test]

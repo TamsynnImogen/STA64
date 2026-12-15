@@ -417,8 +417,21 @@ use crate::odf::Reader;
 
 /// Armada II and Fleet Operations look the full-size hold up under a name with a trailing space,
 /// which no ODF line can match, so their black holes and flux waves always hold full size this
-/// long and `timeAtMaxSize` has no effect there (read from the executable, static).
+/// long and `timeAtMaxSize` has no effect there; Armada I reads the key and takes the same hold
+/// when it is absent (read from the executables, static).
 const TIME_AT_MAX_SIZE_SECONDS: f64 = 5.0;
+
+/// Rule: the black hole creator's and the flux wave's growth time when `expansionTime` is absent; both
+/// classes start with it in every game that has them (read from the executables, static).
+const EXPANSION_SECONDS: f64 = 10.0;
+
+/// Rule: their shrink time when `retractionTime` is absent (read from the executables, static).
+const RETRACTION_SECONDS: f64 = 5.0;
+
+/// A growth, hold or shrink phase in ticks: the key's seconds, `default` when absent, never negative.
+fn phase_ticks(ord: &mut Reader<'_>, key: &str, default: f64) -> sta_core::Tick {
+    sta_core::seconds_to_ticks(ord.num(key).unwrap_or(default).max(0.0))
+}
 
 /// The utritium beam's constructor default for `scaleCount` (read from the executable, static).
 const UTRITIUM_SCALE_COUNT_DEFAULT: i32 = 5;
@@ -665,15 +678,12 @@ pub(crate) fn parse(
         }
         ("toggleweapon", Some("blackholecreator")) => {
             // Growth and shrink rates and full-size hold are read from data.
-            let seconds = |ord: &mut Reader<'_>, key, default: f64| {
-                sta_core::seconds_to_ticks(ord.num(key).unwrap_or(default).max(0.0))
-            };
-            let growth = seconds(&mut ord, "expansionTime", 10.0);
-            let shrink = seconds(&mut ord, "retractionTime", 5.0);
+            let growth = phase_ticks(&mut ord, "expansionTime", EXPANSION_SECONDS);
+            let shrink = phase_ticks(&mut ord, "retractionTime", RETRACTION_SECONDS);
             // Armada I matches the key as a line prefix: it reads `timeAtMaxSize = 3` but not
             // `timeAtMaxSize=3` (read from the executable, static). STA64 reads both forms there.
             let hold = if a1 {
-                seconds(&mut ord, "timeAtMaxSize", 5.0)
+                phase_ticks(&mut ord, "timeAtMaxSize", TIME_AT_MAX_SIZE_SECONDS)
             } else {
                 sta_core::seconds_to_ticks(TIME_AT_MAX_SIZE_SECONDS)
             };
@@ -707,8 +717,10 @@ pub(crate) fn parse(
             damage: ord.fixed("damage"),
         },
         ("toggleweapon", Some("fluxwave")) if !a1 => {
-            let growth = ord.ticks("expansionTime");
-            let shrink = ord.ticks("retractionTime");
+            // Absent, the flux wave grows and shrinks as long as the black hole creator: its class starts with
+            // the same two times (read from the executables, static; Roots constructor unchanged).
+            let growth = phase_ticks(&mut ord, "expansionTime", EXPANSION_SECONDS);
+            let shrink = phase_ticks(&mut ord, "retractionTime", RETRACTION_SECONDS);
             // The flux wave's class defaults `maxScale` to 10.1 as the black hole creator's does (read from the
             // executables, static).
             let max = ord.num("maxScale").unwrap_or(10.1);

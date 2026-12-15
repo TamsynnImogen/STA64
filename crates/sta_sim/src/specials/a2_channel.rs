@@ -51,7 +51,9 @@ impl Sim {
             return false;
         };
         let reach = match rule.effect {
-            A2Effect::TractorBeam(tow) if self.is_match_flag(channel.target) => Some(tow * Fixed::from_int(5) / Fixed::from_int(2)),
+            A2Effect::TractorBeam(tow) if self.is_match_flag(channel.target) => Some(tow * Fixed::from_int(TRACTOR_BREAK_RANGES.0) / Fixed::from_int(TRACTOR_BREAK_RANGES.1)),
+            // A tractor beam ends on its own three-dimensional break below, not on the weapon range.
+            A2Effect::TractorBeam(_) => None,
             // The stock beams other than the bio pulse end on their own per-class distance rule
             // ([`Sim::step_stock_beam`]), not on the weapon range centre to centre.
             A2Effect::Stock(sta_content::stock_special::StockSpecial::Beam { effect, .. })
@@ -79,6 +81,8 @@ impl Sim {
                 reach,
             )
             || self.assimilation_refused(rule, channel.target)
+            || matches!(rule.effect, A2Effect::TractorBeam(_)) && !self.is_match_flag(channel.target)
+                && tractor_broken(source.pos, target.pos, w.range)
         {
             return false;
         }
@@ -193,34 +197,34 @@ impl Sim {
                 if !self.tractor_target_disabled(db, w, &source, channel.target) {
                     return false;
                 }
-                if db.profile() == Profile::Sta1Classic {
-                    // The original sets a three-dimensional tow velocity equal to the distance
-                    // beyond targetRange per second (read from the executable, static).
-                    use crate::combat::ordnance_motion::{difference, length, travel};
-                    let toward = difference(source.pos, target.pos);
-                    let distance = length(toward);
-                    if distance > tow_distance && let Some(u) = self.units.get_mut(target.id) {
+                // Every game sets a three-dimensional tow velocity toward the owner equal to the
+                // distance beyond targetRange per second (read from the executables, static; the
+                // routine is unchanged in Roots and the hooks).
+                use crate::combat::ordnance_motion::{difference, length, travel};
+                if db.profile() != Profile::Sta1Classic {
+                    // The towed craft drops its own move (STA64: the tow is its only motion).
+                    self.set_target(target.id, None);
+                    self.movement.clear(target.id);
+                }
+                let toward = difference(source.pos, target.pos);
+                let distance = length(toward);
+                let armada1 = db.profile() == Profile::Sta1Classic;
+                if let Some(u) = self.units.get_mut(target.id) {
+                    let pulled = distance > tow_distance;
+                    if pulled {
                         let pull = travel(toward, (Fixed::ONE - tow_distance / distance) / per_tick);
                         u.pos.x = u.pos.x + pull.x;
                         u.pos.y = u.pos.y + pull.y;
                         u.pos.z = u.pos.z + pull.z;
-                        // The tow now supplies the motion. The scalar impulse speed cannot
-                        // represent its direction, and would otherwise add a second coast.
+                    }
+                    // The tow now supplies the motion. The scalar impulse speed cannot
+                    // represent its direction, and would otherwise add a second coast.
+                    if pulled || !armada1 {
                         u.speed = Fixed::ZERO;
                     }
-                    return true;
-                }
-                let (ahead, distance) = crate::combat::weapons::flat(target.pos, source.pos);
-                let clearance = self.body_radius(source.def) + self.body_radius(target.def);
-                let desired = tow_distance.max(clearance);
-                let pull = (distance - desired).max(Fixed::ZERO);
-                self.set_target(target.id, None);
-                self.movement.clear(target.id);
-                if let Some(u) = self.units.get_mut(target.id) {
-                    u.pos.x = u.pos.x + ahead.0 * pull;
-                    u.pos.z = u.pos.z + ahead.1 * pull;
-                    u.speed = Fixed::ZERO;
-                    u.omega = Fixed::ZERO;
+                    if !armada1 {
+                        u.omega = Fixed::ZERO;
+                    }
                 }
             }
             A2Effect::Stock(sta_content::stock_special::StockSpecial::Beam { effect, drain, reach }) => {
@@ -244,6 +248,15 @@ impl Sim {
         *pool = *pool - cost;
         true
     }
+}
+
+/// Rule: a tractor beam ends once its target's centre is more than this multiple of the weapon's
+/// `range` from its owner's, in three dimensions, in every game (read from the executables, static).
+const TRACTOR_BREAK_RANGES: (i32, i32) = (5, 2);
+
+fn tractor_broken(owner: sta_core::Vec3, target: sta_core::Vec3, range: Fixed) -> bool {
+    use crate::combat::ordnance_motion::{difference, length};
+    length(difference(target, owner)) > range * Fixed::from_int(TRACTOR_BREAK_RANGES.0) / Fixed::from_int(TRACTOR_BREAK_RANGES.1)
 }
 
 fn count(shields: &Shields) -> usize {

@@ -154,7 +154,7 @@ impl Sim {
         let kind = self.owner_kind(u.owner);
         if crate::combat::a1_area_cannon::is_area_hazard(&db, def) {
             self.start_effects.expire(id, self.clock.saturating_add(def.life.unwrap_or(1).max(1)));
-        } else if (def.hidden || roots_latinum(&db, def)) && let Some(life) = def.life {
+        } else if (def.hidden || def.auto_expire || roots_latinum(&db, def)) && let Some(life) = def.life {
             self.start_effects.expire(id, self.clock + life);
         }
         for (i, hp) in def.hardpoints.iter().enumerate().take(256) {

@@ -6,6 +6,7 @@ sources:
   - crates/sta_content/src/rules.rs
   - crates/sta_content/src/race.rs
   - crates/sta_sim/src/spawn.rs
+  - crates/sta_sim/src/alert.rs
   - crates/sta_content/src/layered.rs
   - crates/sta_assets/src/cfg_h.rs
   - crates/sta_content/src/digest.rs
@@ -108,10 +109,16 @@ of the original game profiles' built-in rules.
   them or 1 to enable them. The weapon ODF's `fireArc` angle is a separate
   setting.
 
-Under the Fleet Operations 4.0 and Roots profiles a craft's own ODF can override
-the special-weapon default: `defaultSpecialWeaponAutonomy = 0`, `1` or `2` sets
-that class's starting level, and `-1` keeps the header default. Other profiles
-ignore the key, as the original games do.
+In the Armada II family a craft whose ODF sets `defaultGreenAlert = 1` starts at
+green alert with both its special-weapon and movement autonomy low. Under the
+Fleet Operations 4.0 and Roots profiles a craft's own ODF can then override
+these starting values: `defaultSpecialWeaponAutonomy` and
+`defaultMovementAutonomy` (`0`, `1` or `2`) set that class's starting levels,
+`defaultAlertStatus` its starting alert (`2` green, `1` yellow, `0` red), and
+`-1` keeps the default. Other profiles ignore those three keys, as the original
+games do. In every Armada II-family profile a computer player's craft then
+gets high movement autonomy, and high special-weapon autonomy when it has a
+special weapon, whatever its class set.
 
 Rules for values:
 
