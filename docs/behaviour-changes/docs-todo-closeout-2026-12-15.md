@@ -1,4 +1,4 @@
-# PR #0: Close out todo items: done, duplicate and accepted (triage 2026-12-15)
+# PR #2095: Close out todo items: done, duplicate and accepted (triage 2026-12-15)
 
 Evidence grade: mixed; per row (read from the executable, static / measured / not measured as each todo item states). No code changes: these are existing deviations that the triage accepted as deliberate and that are now recorded here.
 
