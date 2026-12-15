@@ -1,4 +1,4 @@
-# PR #0: canAttack takes the player's attack order; load warnings for race case and repulsion waves
+# PR #2101: canAttack takes the player's attack order; load warnings for race case and repulsion waves
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
