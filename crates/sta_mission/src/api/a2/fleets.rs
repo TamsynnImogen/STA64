@@ -1,5 +1,5 @@
-//! Script fleets: `CreateNewSiegeFleet` / `CreateNewMoveFleet` / `CreateNewAttackFleet`
-//! and their methods `AddShip`, `SetFleetDestination`, `TryToWarp`,
+//! Script fleets: `CreateNewSiegeFleet` / `CreateNewMoveFleet` / `CreateNewAttackFleet` /
+//! `CreateNewDefendFleet` and their methods `AddShip`, `SetFleetDestination`, `TryToWarp`,
 //! `SetStayInFormationWhileMoving`, `SetFormation` (LUA-05).
 //!
 //! What the stock scripts do with a fleet (read from the 36 converted scripts):
@@ -16,7 +16,9 @@
 //!   `Goto` / `AI_Attack` use (`Order::Move`, `Order::MoveWarp`, `Order::AttackPoint`):
 //!   a move fleet moves to the destination (GO_WARP, as `TryToWarp` defaults to true;
 //!   `TryToWarp(false)` gives a plain GO), a siege or attack fleet flies to weapon range
-//!   of it (the end state of the siege stages: rally, breach and attack stages are not modelled). A ship added after the destination
+//!   of it (the end state of the siege stages: rally, breach and attack stages are not modelled).
+//!   A defend fleet (no stock mission makes one) rallies at the destination like a move fleet; its
+//!   defence stage (guarding allied stations around the point) is not modelled. A ship added after the destination
 //!   was set gets the order at once.
 //! - Pending `BuildObject` handles ride through `A2.FleetOrder`, which waits for
 //!   the spawn like every other order.
@@ -41,6 +43,7 @@ enum Kind {
     Move,
     Siege,
     Attack,
+    Defend,
 }
 
 impl Kind {
@@ -49,13 +52,14 @@ impl Kind {
             Kind::Move => "MoveFleet",
             Kind::Siege => "SiegeFleet",
             Kind::Attack => "AttackFleet",
+            Kind::Defend => "DefendFleet",
         }
     }
 
     fn mode(self, warp: bool) -> i64 {
         match (self, warp) {
-            (Kind::Move, true) => MOVE_WARP,
-            (Kind::Move, false) => MOVE,
+            (Kind::Move | Kind::Defend, true) => MOVE_WARP,
+            (Kind::Move | Kind::Defend, false) => MOVE,
             _ => APPROACH,
         }
     }
@@ -165,6 +169,7 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         ("CreateNewSiegeFleet", Kind::Siege),
         ("CreateNewMoveFleet", Kind::Move),
         ("CreateNewAttackFleet", Kind::Attack),
+        ("CreateNewDefendFleet", Kind::Defend),
     ] {
         table.set(
             name,

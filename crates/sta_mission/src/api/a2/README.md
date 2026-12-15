@@ -782,3 +782,27 @@ Rules in `unit_state.rs` and `api/state_queries.rs` (read from the executable, s
 - `GetMaxDilithium/Metal/Latinum(team)`: the team is ignored; `RTS_CFG.h`'s `MAX_*` (content without
   the key raises). `GetBiomatter(team)` truncated, 0 for the neutral team. `AllCapitalShipsDestroyed`
   is `CountCapitalShips(team) == 0`.
+
+## Actions for mods and calls ignored on purpose (#2028, B7b)
+
+`mod_actions.rs`. No stock mission calls these; a mod's mission may. Rules read from the executable,
+static; Fleet Operations 3.2.7, Evolution and the Roots DLL host run the same bodies (only `ReplaceObject`
+differs under the Fleet Operations hook, see below).
+
+- **Accepted and ignored on purpose** (no command, no request, not counted): `ClearFog` (it wipes the
+  current sight, which the next sensor sweep restores), `SetStarbaseUpgrades` (an empty body), `in` / `out`
+  (the save-file primitives of a mission DLL's own save callbacks; they answer true). Tested to change
+  nothing.
+- **Sim-backed:** `StopAllShips` (= `CommandAllShips` with STOP), `GetRepair` (repair order, no yard named),
+  `Build(craft, odf)` (an unknown ODF does nothing; both are gated script orders), `PauseSimulation` /
+  `UnpauseSimulation` (the Armada I edit), `SetPathType(path, type)` (type 2 makes a later `Goto` along the
+  path patrol it; `Patrol` sets type 2 before it checks its unit), the special flags
+  (`CreateSpecialFlag`, `RestrictSpecialFlag` x3, `ClearRestrictions`, `TransferFlag`: the Armada I flag
+  model), `ReplaceObject` (silent replacement at the object's place and heading, a pending handle; an unknown
+  ODF returns 0 and keeps the object, as the Fleet Operations hook does, where the stock game crashes),
+  `CreateNewDefendFleet` (rallies at its destination like a move fleet).
+- **Presentation requests** (`A2.<Name>` calls, no consumer yet): `AddBillboardEffect` (the first per object
+  until `RemoveBillboardEffect`), `TriggerGameEvent` (a negative index names no event), `AddToAdLog`,
+  `StartCredits`, `EndCredits`, `EnableLight` on a labelled map light.
+- **Counted gaps:** `SetVelocity`, `SetCombatSpeed`, `MonitorInputControls`. Open points: the PR's
+  `docs/todo/mission-mod-api-actions.md`.

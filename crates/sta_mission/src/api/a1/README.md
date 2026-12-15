@@ -247,3 +247,19 @@ tainted read (LUA-13); one that was alive and is destroyed answers cleanly.
 handle, else the derelict test on the view's crew pair (see `a2/conditions/derelict.rs`: the whole A1 profile
 has no casualty model, so a crew edit never latches or tops up there). A pending `BuildObject` handle
 raises ("still being built"), a failed or unknown one answers true. Read from the executable, static.
+
+## Exports for mods and plumbing ignored on purpose (#2028, B7b)
+
+`mod_actions.rs`. No stock mission imports these. Rules read from the executable, static.
+
+- **Accepted and ignored on purpose** (no command, no request, not counted): `Log_Message`, `Trash_Rules`,
+  `Trash_Action_Scripts`, `LoadScriptUtils`, `SaveScriptUtils`, `PostLoadScriptUtils`, `in`, `out` (the
+  save calls and `in` / `out` answer true), `add_unit_to_group`, `remove_unit_from_group` (the rule engine's
+  own groups, not unit handles). Tested to change nothing. `Load_Rules` / `Load_Action_Scripts` stay counted
+  gaps and answer -1, the original's failure status.
+- **Same operation as A2:** `DisableLifeSupport`, `DisableSensors`, `GetRepair`, `Scout`, `HideObject`,
+  `SetPathType` (one path-type table for both bindings; `Patrol` marks its path too).
+  `CommandAllShips` takes Armada I's command numbers: STOP 2, ATTACK 5 and AI_ATTACK 7 (both an attack on
+  what the craft sees); other commands are counted and raise.
+- **Presentation requests:** `AddBillboardEffect` (first per object until `RemoveBillboardEffect`),
+  `TriggerGameEvent` (the object may be dying; a negative index names no event).

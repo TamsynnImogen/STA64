@@ -24,6 +24,8 @@ sources:
   - crates/sta_mission/src/api/a2/searches.rs
   - crates/sta_mission/src/api/a1/searches.rs
   - crates/sta_mission/src/api/a2/team_strength.rs
+  - crates/sta_mission/src/api/a2/mod_actions.rs
+  - crates/sta_mission/src/api/a1/mod_actions.rs
   - crates/sta_mission/src/runtime.rs
   - crates/sta_mission/src/sandbox.rs
   - docs/MMM_API.md
@@ -204,6 +206,47 @@ from their executables. Several names say less than the call does:
   the nearest searches with a viewing team) use the team's own scan: what a
   confirmed ally sees does not count, as in Armada II.
 - The trailing integer of Armada I `Goto`, `Stop` and `Attack` is never read.
+
+### Calls the original games accept and ignore
+
+Some calls of the Armada I and II script interfaces do nothing a game can see
+in the originals, or are the engine's own plumbing. STA64 accepts them and
+ignores them on purpose: no error, no effect, and they are not counted as
+unsupported. Armada II: `ClearFog` (it only wipes the current sight, which
+the next sensor sweep restores), `SetStarbaseUpgrades`, and the save-file
+calls `in` and `out` (they answer true). Armada I: `Log_Message`,
+`Trash_Rules`, `Trash_Action_Scripts`, `LoadScriptUtils`, `SaveScriptUtils`,
+`PostLoadScriptUtils`, `in` and `out` (the save calls answer true),
+`add_unit_to_group` and `remove_unit_from_group`. `Load_Rules` and
+`Load_Action_Scripts` load nothing and answer -1, the original's failure
+value.
+
+### Script actions for mods
+
+These calls no stock mission makes follow the original engines:
+
+- `SetPathType(path, type)` keeps the type on the named path, shared by every
+  unit: type 2 makes a later `Goto` along it patrol the path, any other type is
+  one-way. `Patrol` sets type 2 on its path first, whatever its unit.
+- `StopAllShips` is `CommandAllShips` with the stop command. Armada I's
+  `CommandAllShips` takes Armada I command numbers (stop 2, attack 5 and 7).
+- `GetRepair(craft)`, `Scout(craft)` and `Build(craft, odf)` are script
+  orders: a craft without the special-forces flag ignores them, and `Build`
+  with an unknown ODF does nothing.
+- The special flags of Armada I (`CreateSpecialFlag`, `RestrictSpecialFlag`,
+  `ClearRestrictions`, `TransferFlag`) work the same in Armada II. A script
+  transfer ignores the restrictions.
+- Armada II `ReplaceObject(object, odf)` removes the object without an
+  explosion and builds the new class in its place, returning the new handle.
+  An unknown ODF returns 0 and keeps the object.
+- `PauseSimulation` and `UnpauseSimulation` stop and restart the world while
+  the mission script keeps running.
+- `CreateNewDefendFleet` makes a fleet whose ships gather at its destination.
+- `AddBillboardEffect` (one per object until `RemoveBillboardEffect`),
+  `TriggerGameEvent`, `AddToAdLog`, `StartCredits` and `EndCredits` are
+  passed to the client, which does not show them yet.
+- `SetVelocity`, `SetCombatSpeed` and `MonitorInputControls` are accepted and
+  counted as unsupported: they have no effect yet.
 
 ### Player numbering
 

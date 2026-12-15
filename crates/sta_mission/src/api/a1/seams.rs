@@ -182,14 +182,15 @@ pub(super) fn install(lua: &Lua, env: &Env, a2: &Table, table: &Table) -> mlua::
         Ok((found.is_some(), recruit_env.handle_value(found)))
     })?)?;
     // Loading rule and action-script DLLs by name: a converted mission is one
-    // Lua file, so nothing is loaded; 0 is the failure status.
+    // Lua file, so nothing is loaded; -1 is the original's failure status (read from the
+    // executable, static).
     table.set("Load_Rules", def(lua, env, "Load_Rules", &["s"], |_, e, _, a| {
         e.gap("Load_Rules", "converted missions are one Lua file; no rule DLL is loaded", args_of(a))?;
-        Ok(Value::Integer(0))
+        Ok(Value::Integer(-1))
     })?)?;
     table.set("Load_Action_Scripts", def(lua, env, "Load_Action_Scripts", &["s"], |_, e, _, a| {
         e.gap("Load_Action_Scripts", "converted missions are one Lua file; no action script is loaded", args_of(a))?;
-        Ok(Value::Integer(0))
+        Ok(Value::Integer(-1))
     })?)?;
     // Script groups of teams: plain bookkeeping.
     table.set("GroupNew", def(lua, env, "GroupNew", &["s"], |_, e, _, a| {
