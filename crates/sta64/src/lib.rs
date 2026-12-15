@@ -65,14 +65,21 @@ fn mount(cfg: &LaunchConfig, report: &diagnostics::Report) -> (sta_vfs::Vfs, Str
 }
 
 /// Print which mission script every map would run (docs/MISSIONS.md).
-fn mission_report(vfs: &sta_vfs::Vfs) {
+fn mission_report(vfs: &sta_vfs::Vfs) -> bool {
     use sta_mission::Resolution;
     let labels = sta_mission::Labels::load(vfs);
     let mut maps: Vec<String> = map::match_map_paths(vfs).collect();
     maps.sort();
+    if maps.is_empty() {
+        eprintln!("mission report: no match or campaign maps found");
+        return false;
+    }
     let (mut lua, mut legacy, mut none) = (0, 0, 0);
     for p in &maps {
-        let Some(Ok(d)) = vfs.read(p) else { continue };
+        let Some(Ok(d)) = vfs.read(p) else {
+            eprintln!("{p:40} unreadable: could not read map data");
+            continue;
+        };
         let map = match sta_bzn::parse(&d) {
             Ok(m) => m,
             Err(e) => {
@@ -97,6 +104,9 @@ fn mission_report(vfs: &sta_vfs::Vfs) {
         }
     }
     println!("\n{} maps: {lua} with a Lua mission, {legacy} with only legacy DLL scripts (need Lua conversion), {none} without a script", maps.len());
+    // A scriptless map or a legacy-only mission is a valid finding. A missing
+    // or unreadable map leaves the inventory incomplete even if other maps loaded.
+    maps.len() == lua + legacy + none
 }
 
 /// Launch the shared client with an explicit platform configuration.
@@ -143,7 +153,9 @@ pub fn run(mut cfg: LaunchConfig) {
     let (vfs, summary) = mount(&cfg, &report);
     println!("{summary}");
     if cfg.mission_report {
-        mission_report(&vfs);
+        if !mission_report(&vfs) {
+            std::process::exit(1);
+        }
         return;
     }
     let mut browser = viewer::browser(&vfs, cfg.view.as_deref(), summary);
