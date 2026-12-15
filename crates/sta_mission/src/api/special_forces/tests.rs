@@ -82,7 +82,7 @@ fn orders(commands: &[Command]) -> Vec<Order> {
     commands
         .iter()
         .filter_map(|c| match &c.kind {
-            CommandKind::Order(o) => Some(o.clone()),
+            CommandKind::Order(o) | CommandKind::ScriptOrder(o) => Some(o.clone()),
             _ => None,
         })
         .collect()

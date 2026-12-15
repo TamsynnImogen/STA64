@@ -117,7 +117,7 @@ fn stop_all_ships_is_command_all_ships_with_stop() {
     let stop = kinds(&mut rt);
     rt.eval::<()>("A2.CommandAllShips(3, 1, nil, false, false)").unwrap();
     assert_eq!(stop, kinds(&mut rt));
-    assert!(stop.iter().any(|k| matches!(k, CommandKind::Order(Order::Stop { units }) if units.contains(&s.ids[1]))), "{stop:?}");
+    assert!(stop.iter().any(|k| matches!(k, CommandKind::ScriptOrder(Order::Stop { units }) if units.contains(&s.ids[1]))), "{stop:?}");
     let err = rt.eval::<()>("A2.StopAllShips(1, nil, false)").unwrap_err().to_string();
     assert!(err.contains("A2.StopAllShips"), "{err}");
 }
@@ -128,9 +128,9 @@ fn get_repair_and_build_are_orders_of_a_flagged_craft() {
     let mut rt = runtime(&s);
     rt.eval::<()>("A2.GetRepair(a); A2.Build(s, 'fx_miner'); A2.Build(s, 'nope')").unwrap();
     let sent = kinds(&mut rt);
-    assert!(matches!(&sent[0], CommandKind::Order(Order::Repair { units, yard: None }) if *units == [s.ids[0]]), "{sent:?}");
+    assert!(matches!(&sent[0], CommandKind::ScriptOrder(Order::Repair { units, yard: None }) if *units == [s.ids[0]]), "{sent:?}");
     let miner = s.db.key("fx_miner").unwrap();
-    assert!(matches!(&sent[1], CommandKind::Order(Order::Build { builder, what, at: None }) if *builder == s.ids[2] && *what == miner));
+    assert!(matches!(&sent[1], CommandKind::ScriptOrder(Order::Build { builder, what, at: None }) if *builder == s.ids[2] && *what == miner));
     assert_eq!(sent.len(), 2, "an unknown ODF builds nothing: {sent:?}");
     // The sim takes both.
     rt.eval::<()>("A2.Build(s, 'fx_miner')").unwrap();
@@ -158,16 +158,16 @@ fn a_looping_path_makes_goto_a_patrol_and_patrol_marks_the_path_for_everyone() {
     let mut rt = runtime(&s);
     rt.eval::<()>("A2.SetPathType('P', 2); A2.Goto(a, 'P', false, 1)").unwrap();
     let sent = kinds(&mut rt);
-    assert!(matches!(sent.as_slice(), [CommandKind::Order(Order::Patrol { .. })]), "{sent:?}");
+    assert!(matches!(sent.as_slice(), [CommandKind::ScriptOrder(Order::Patrol { .. })]), "{sent:?}");
     rt.eval::<()>("A2.SetPathType('P', 0); A2.Goto(a, 'P', false, 1)").unwrap();
     let sent = kinds(&mut rt);
-    assert!(sent.iter().all(|k| matches!(k, CommandKind::Order(Order::Move { .. }))) && sent.len() == 2, "{sent:?}");
+    assert!(sent.iter().all(|k| matches!(k, CommandKind::ScriptOrder(Order::Move { .. }))) && sent.len() == 2, "{sent:?}");
     // A path the map lacks is left alone; a case variant is another name.
     rt.eval::<()>("A2.SetPathType('Nope', 2); A2.SetPathType('p', 2); A2.Goto(a, 'P', false, 1)").unwrap();
-    assert!(kinds(&mut rt).iter().all(|k| matches!(k, CommandKind::Order(Order::Move { .. }))));
+    assert!(kinds(&mut rt).iter().all(|k| matches!(k, CommandKind::ScriptOrder(Order::Move { .. }))));
     // `Patrol` of a dead handle still makes the path loop.
     rt.eval::<()>("A2.Patrol(99999, 'P'); A2.Goto(a, 'P', false, 1)").unwrap();
-    assert!(matches!(kinds(&mut rt).as_slice(), [CommandKind::Order(Order::Patrol { .. })]));
+    assert!(matches!(kinds(&mut rt).as_slice(), [CommandKind::ScriptOrder(Order::Patrol { .. })]));
 }
 
 #[test]

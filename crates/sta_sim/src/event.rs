@@ -147,6 +147,30 @@ pub enum SimEvent {
     /// was made (Armada II family; `sta_content::target_hardpoints::AimLocation::index`),
     /// which its hit lands on and its drawing aims at. Appended to preserve event tags.
     HitLocationRolled { shooter: EntityId, weapon: ContentKey, hardpoint: u8, target: EntityId, location: u8 },
+    /// An accepted order of a kind that takes a craft out of a mission script fleet in some game
+    /// (B1b; the mission host applies each game's rule): a move or warp move naming one unit,
+    /// and any build, mine, colonize, repair, search-and-destroy or scout order. `units`: the
+    /// units it was applied to; `player`, `seq`: the command's; `by_script`: a mission script
+    /// gave it in the seat's name ([`CommandKind::ScriptOrder`](crate::command::CommandKind)),
+    /// the same on every peer and in replays. Not hashed. Appended to preserve event tags.
+    Ordered { units: Vec<EntityId>, player: PlayerId, seq: u32, kind: OrderedKind, by_script: bool },
+}
+
+/// The order kinds [`SimEvent::Ordered`] reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum OrderedKind {
+    /// A plain move of one unit.
+    Move,
+    /// A warp move of one unit.
+    MoveWarp,
+    Build,
+    Mine,
+    Colonize,
+    /// A yard repair (also a priority one) or a repair ship's repair order.
+    Repair,
+    SearchAndDestroy,
+    Scout,
 }
 
 /// Where a freighter is in `ToNode -> Mining -> ToDock -> Unloading` ([`SimEvent::MinerPhase`]).

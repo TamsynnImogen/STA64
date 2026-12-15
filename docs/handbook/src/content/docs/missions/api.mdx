@@ -47,6 +47,8 @@ sources:
   - crates/sta_mission/src/api/a2/fleets.rs
   - crates/sta_mission/src/api/a2/fleets/rules.rs
   - crates/sta_mission/src/api/a2/fleets/stages.rs
+  - crates/sta_mission/src/api/a2/fleets/store.rs
+  - crates/sta_sim/src/group/pace.rs
   - crates/sta_mission/src/runtime.rs
   - crates/sta_mission/src/api/a1/seams.rs
   - crates/sta_mission/src/api/a2/titles.rs
@@ -452,11 +454,29 @@ from its executable, static; not measured):
   defence list is refreshed far more often, a hit scout calls no defenders,
   and the attack fleet does not wait before moving in.
 
-Not yet modelled (the sim's group record lacks them): a ship leaving its fleet
-on a player's single-ship order, defenders skipping ships busy repairing, the
-stay-in-formation choice on warp moves, a fleet forming up in place, a member
-leaving when its attack target differs from its leader's, and a stay-in-formation
-move keeping its fleet when the leader dies.
+- A ship leaves its fleet when the player orders it to move on its own (one
+  ship moved or warped by itself; moving several selected ships keeps them in
+  their fleets). A script's own move order does not take a ship out. In Roots a
+  build, mine or colonize order also takes any ship out, and a repair,
+  search-and-destroy or scout order a ship of a team the computer does not run.
+- The fleet's leader is the leader of its last move. A ship on an attack order
+  whose target is not its leader's leaves the fleet on the second such check
+  in a row; the check runs unless the ship's movement autonomy is high (Roots:
+  only at low autonomy).
+- Line ships repairing another ship are not sent to defend; under Fleet
+  Operations (3.2.7, Evolution, Roots) neither are ships on their way to a
+  yard for repair.
+- When the leader is lost during a stay-in-formation move, the fleet stops
+  where its new leader is and waits for its next stage order. With
+  `SetStayInFormationWhileMoving(false)` the ships go on.
+- In a fleet's warp move each ship leaves warp by its own distance to its own
+  place: a follower that has passed its slot when the leader drops out keeps
+  warping and overshoots. This applies to script fleets only; groups the
+  player moves keep together behind their leader.
+
+Not yet modelled: the stay-in-formation choice on warp moves, a fleet forming
+up in place (STA64 makes one formation move to where the fleet is), and a ship
+leaving a Roots fleet on entering a wormhole.
 
 ### Player numbering
 

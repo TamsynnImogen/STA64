@@ -526,6 +526,13 @@ impl Ctx {
         let seq = self.seq.get(&player).copied().unwrap_or(0)
             .checked_add(1).ok_or("command sequence exhausted")?;
         self.seq.insert(player, seq);
+        // An order in a player seat's name goes in marked as the script's, so the sim's order
+        // report (`SimEvent::Ordered::by_script`) tells it from the seat's player's own: a script
+        // fleet's member stays in its fleet on the script's move (B1b).
+        let kind = match kind {
+            CommandKind::Order(o) if player.is_player() => CommandKind::ScriptOrder(o),
+            kind => kind,
+        };
         if let CommandKind::Edit(Edit::Present(p)) = &kind {
             self.cine.observe(p, self.view.tick, &self.paths);
         }

@@ -191,6 +191,7 @@ fn forged_groups_records_are_refused_through_the_chain() {
         mode: MoveMode::Formation,
         min_cruise_speed: Fixed::from_int(100),
         min_warp_speed: Fixed::ZERO,
+        script_fleet: false,
     };
     let m = |entity, slot| Member {
         entity,

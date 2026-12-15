@@ -498,6 +498,7 @@ impl Sim {
             Edit::BuildQueue(id, edit) => self.edit_build_queue(id, edit),
             Edit::BuildFreighter { request, station } => from == PlayerId::SCRIPT && self.script_build_freighter(request, station),
             Edit::RepairTarget(ship, target) => self.script_repair_pulse(ship, target),
+            Edit::ScriptFleet { ref units } => self.groups.mark_script_fleet(units),
             Edit::A1MapLight { ref label, enabled } => {
                 if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
                     || !crate::valid_map_light_label(label)

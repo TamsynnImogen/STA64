@@ -737,9 +737,17 @@ stay flag as the move mode, or `Order::MoveWarp`); leader choice, speed matching
 and warp are the sim's group record (ADR 0011). Assaults, defenders and the
 attack fleet use `Order::Attack` / `Order::AttackAny`; a spotter `Order::Cloak`
 and a move. Hits come from `SimEvent::Hit`. Fleet state is not saved: it is
-rebuilt by the mission trace replay like the rest of the controller. INTERIM
-pieces that wait for the sim-lane group extensions (B1b) are marked in code and
-listed in `docs/todo/mission-fleets.md`.
+rebuilt by the mission trace replay like the rest of the controller.
+
+B1b: each send also queues `Edit::ScriptFleet`, so the sim paces the fleet's
+warping followers by the fleet rule (each leaves warp on its own) while player
+groups keep ADR 0011 G7. The host reads `SimEvent::Ordered` (a member the player
+moves alone, Roots' work orders: the member leaves; every order the host gives in
+a player seat's name goes in as `CommandKind::ScriptOrder`, which the event reports
+as `by_script`) and `AttrsView::order_rows` (group leader,
+ordered attack target, repair job) for the leader check, the defender skip and
+the halt on leader loss. What is left is listed in `docs/todo/mission-fleets.md`
+and `docs/todo/mission-fleet-sim-extensions.md`.
 
 ## Script-taking presentation and title calls (LUA-05)
 

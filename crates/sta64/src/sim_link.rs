@@ -1095,7 +1095,9 @@ mod tests {
         let (p, _) = link.interpolate(id, 0.5).unwrap();
         let (p0, p1) = (link.prev().unit(id).unwrap().pos.z.to_f32(), z);
         assert!((p[2] - (p0 + p1) / 2.0).abs() < 1e-3);
-        assert_eq!(app.world().resource::<Seen>().0, [SimEvent::Spawned { id }]);
+        // The one-unit move is also reported for mission script fleets.
+        let ordered = SimEvent::Ordered { units: vec![id], player: PlayerId(0), seq: 0, kind: sta_sim::OrderedKind::Move, by_script: false };
+        assert_eq!(app.world().resource::<Seen>().0, [SimEvent::Spawned { id }, ordered]);
     }
 
     /// A stand-in script: after the tick a unit is due, it kills it (`listed`: through a removal call).

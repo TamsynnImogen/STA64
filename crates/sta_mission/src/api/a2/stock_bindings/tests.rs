@@ -94,7 +94,7 @@ fn stops(commands: &[Command]) -> Vec<(PlayerId, Order)> {
     commands
         .iter()
         .map(|c| match &c.kind {
-            CommandKind::Order(o) => (c.player, o.clone()),
+            CommandKind::Order(o) | CommandKind::ScriptOrder(o) => (c.player, o.clone()),
             other => panic!("not an order: {other:?}"),
         })
         .collect()

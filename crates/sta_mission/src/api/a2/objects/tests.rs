@@ -151,7 +151,7 @@ fn object_calls_queue_commands_and_read_the_latest_snapshot() {
         (commands[1].player, &commands[1].kind),
         (
             PlayerId(0),
-            &CommandKind::Order(Order::Cloak {
+            &CommandKind::ScriptOrder(Order::Cloak {
                 units: vec![a],
                 on: true
             })
@@ -161,7 +161,7 @@ fn object_calls_queue_commands_and_read_the_latest_snapshot() {
         (commands[2].player, &commands[2].kind),
         (
             PlayerId(0),
-            &CommandKind::Order(Order::Cloak {
+            &CommandKind::ScriptOrder(Order::Cloak {
                 units: vec![a],
                 on: false
             })
@@ -300,7 +300,7 @@ fn cloak_and_decloak_commands_apply_and_replay_with_capable_content() {
     assert_eq!(engage[0].player, PlayerId(0));
     assert_eq!(
         engage[0].kind,
-        CommandKind::Order(Order::Cloak {
+        CommandKind::ScriptOrder(Order::Cloak {
             units: vec![id],
             on: true
         })
@@ -328,7 +328,7 @@ fn cloak_and_decloak_commands_apply_and_replay_with_capable_content() {
     assert_eq!(disengage[0].player, PlayerId(0));
     assert_eq!(
         disengage[0].kind,
-        CommandKind::Order(Order::Cloak {
+        CommandKind::ScriptOrder(Order::Cloak {
             units: vec![id],
             on: false
         })
@@ -455,7 +455,7 @@ fn cloak_orders_require_a_listed_available_device_but_immediate_cloak_bypasses_r
                 let direct = Command {
                     player: owner,
                     seq: 0,
-                    kind: CommandKind::Order(Order::Cloak {
+                    kind: CommandKind::ScriptOrder(Order::Cloak {
                         units: vec![id],
                         on: true,
                     }),

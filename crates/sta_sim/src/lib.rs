@@ -128,7 +128,7 @@ pub use sta_content::MoveStats;
 /// forces it ([`fingerprint::allow_other_build`]). It is not part of [`Sim::digest`].
 pub const SIM_FINGERPRINT: u64 = include!(concat!(env!("OUT_DIR"), "/sim_fingerprint.rs"));
 
-pub use event::{MinerPhase, Removal, SimEvent};
+pub use event::{MinerPhase, OrderedKind, Removal, SimEvent};
 pub use source::WorldSource;
 pub use view::{TickOutput, UnitView, WorldView};
 
@@ -437,6 +437,16 @@ impl Sim {
     /// and the spawn and kill edits exist; everything else is rejected until
     /// its package lands.
     fn apply(&mut self, c: &command::Command) -> bool {
+        // A script's order in a seat's name applies as the seat's own; only the fleet report
+        // below tells it apart.
+        let plain;
+        let (c, by_script) = match &c.kind {
+            command::CommandKind::ScriptOrder(o) => {
+                plain = command::Command { player: c.player, seq: c.seq, kind: command::CommandKind::Order(o.clone()) };
+                (&plain, true)
+            }
+            _ => (c, false),
+        };
         // A dying unit takes no orders (#1100): they apply to the others it was given to.
         let living;
         let c = match &c.kind {
@@ -469,6 +479,7 @@ impl Sim {
             self.recycles_after_order(c.player, o);
             self.groups_after_order(c.player, o);
             self.wormholes_after_order(c.player, o);
+            self.report_fleet_order(c, o, by_script);
         }
         ok
     }
@@ -476,13 +487,13 @@ impl Sim {
     fn apply_command(&mut self, c: &command::Command) -> bool {
         use command::{CommandKind, Order};
         if self.victory.is_eliminated(c.player)
-            || self.ai_seats.contains(&c.player) && matches!(&c.kind, CommandKind::Order(_))
+            || self.ai_seats.contains(&c.player) && c.kind.order().is_some()
                 && self.specials.command_jammed(c.player, self.clock)
         {
             return false;
         }
         let order = match &c.kind {
-            CommandKind::Order(o) => o,
+            CommandKind::Order(o) | CommandKind::ScriptOrder(o) => o,
             CommandKind::MissionText { text } => {
                 if !c.player.is_player()
                     || !self.players.iter().any(|(id, _)| *id == c.player)
@@ -1179,7 +1190,7 @@ impl Sim {
         let aura_rows = self.content.as_deref().map(|db| {
             self.specials.aura_rows(db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations))
         }).unwrap_or_default();
-        let mut view = WorldView { armada_one_victory: self.victory.armada_one, mission_cargo: self.mission_cargo_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), assault: self.assault.clone(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), ..self.attrs.view() }, active_point_defence, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows() };
+        let mut view = WorldView { armada_one_victory: self.victory.armada_one, mission_cargo: self.mission_cargo_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), assault: self.assault.clone(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), ..self.attrs.view() }, active_point_defence, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows() };
         self.to_view_time(&mut view);
         view
     }
@@ -1434,24 +1445,24 @@ impl WorldSource for Sim {
         batch.sort_by_key(|c| c.sort_key());
         let mut captured = Vec::new();
         for c in batch {
-            if self.script_paused && matches!(c.kind, command::CommandKind::Order(_)) {
+            if self.script_paused && c.kind.order().is_some() {
                 // Orders wait out a script pause (`script_pause`).
                 self.held_orders.push(c.clone());
                 continue;
             }
-            let previous = match &c.kind {
-                command::CommandKind::Order(command::Order::GiftUnits { units, .. })
+            let previous = match (&c.kind, c.kind.order()) {
+                (_, Some(command::Order::GiftUnits { units, .. }))
                     if units.iter().any(|&id| self.units.get(id).is_some_and(|u| {
                         u.owner == c.player && victory::Victory::counts_as_asset(self.content.as_deref(), u)
                     })) => Some((c.player, None)),
-                command::CommandKind::Edit(command::Edit::Team(id, to)) => self.units.get(*id)
+                (command::CommandKind::Edit(command::Edit::Team(id, to)), _) => self.units.get(*id)
                     .filter(|u| u.owner != *to && self.players.iter().any(|(p, _)| *p == u.owner)
                         && victory::Victory::counts_as_asset(self.content.as_deref(), u))
                     .map(|u| (u.owner, None)),
-                command::CommandKind::Edit(command::Edit::Kill(id)) if self.assault.is_some() =>
+                (command::CommandKind::Edit(command::Edit::Kill(id)), _) if self.assault.is_some() =>
                     self.units.get(*id).filter(|u| victory::Victory::counts_as_asset(self.content.as_deref(), u))
                         .map(|u| (u.owner, Some(*id))),
-                command::CommandKind::Edit(command::Edit::Hull(id, hull))
+                (command::CommandKind::Edit(command::Edit::Hull(id, hull)), _)
                     if *hull <= Fixed::ZERO && self.content.as_ref().is_some_and(|db| db.profile().has_fo_hook()) =>
                     self.units.get(*id).filter(|u| victory::Victory::counts_as_asset(self.content.as_deref(), u))
                         .map(|u| (u.owner, Some(*id))),
@@ -1738,7 +1749,10 @@ mod tests {
         ];
         let out = WorldSource::step(&mut sim, &cmds);
         let rejected = [SimEvent::Rejected { player: PlayerId(0), seq: 0 }, SimEvent::Rejected { player: PlayerId(1), seq: 0 }];
-        assert_eq!(out.events, rejected);
+        // The accepted one-unit move is reported for mission fleets (B1b).
+        let ordered = SimEvent::Ordered { units: vec![a], player: PlayerId(255), seq: 0, kind: OrderedKind::Move, by_script: false };
+        assert_eq!(out.events.iter().filter(|e| **e != ordered).cloned().collect::<Vec<_>>(), rejected);
+        assert!(out.events.contains(&ordered));
         assert_eq!(sim.unit(a).unwrap().target, Some(v(100, 0, 0)));
     }
 

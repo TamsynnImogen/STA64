@@ -3,8 +3,10 @@
 //! Every value is a constant of the Armada II executable (stock 1.1), not a configuration key: no
 //! loader writes them, so no data file overrides them (read from the executable, static; not
 //! measured). Fleet Operations 3.2.7 and Fleet Operations 4 / Evolution run the stock engine's fleet
-//! code unchanged. Roots runs its own engine build, which changes the siege fleet and the attack
-//! fleet's wait (read from the Roots executable, static; whether the changes are deliberate is not
+//! code unchanged, except that their hook skips a defender on its way to repair (read from the hooks,
+//! static). Roots runs its own engine build, which changes the siege fleet, the attack fleet's
+//! wait, the leader check of an attacking member and which orders take a ship out of its fleet
+//! (read from the Roots executable, static; whether the changes are deliberate is not
 //! established, they are consistent with a faster siege). Armada I has no script fleets.
 //!
 //! Distances are world units, times are seconds of game time.
@@ -104,6 +106,15 @@ pub(super) struct FleetRules {
     pub attack_quiet: f64,
     /// ...and at least this long in the stage.
     pub attack_min_time: f64,
+    /// A member on an attack order checks it against its leader's only below this movement
+    /// autonomy (0 low, 1 medium, 2 high): two failed checks in a row and it leaves the fleet.
+    pub sync_below_autonomy: u8,
+    /// Roots: build, mine and colonize orders take any member out of its fleet, and repair,
+    /// search-and-destroy and scout orders a member whose team is not run by the computer.
+    pub leave_on_work_orders: bool,
+    /// The Fleet Operations hook: a line ship on its way to a yard for repair is not sent to
+    /// defend (stock skips only a ship repairing another).
+    pub defender_skips_repair_trip: bool,
     /// Defend fleet: rally radius and time-out.
     pub defend_rally_radius: f64,
     pub defend_rally_timeout: f64,
@@ -140,6 +151,9 @@ const STOCK: FleetRules = FleetRules {
     attack_failure_rate: 0.25,
     attack_quiet: 20.0,
     attack_min_time: 7.0,
+    sync_below_autonomy: 2,
+    leave_on_work_orders: false,
+    defender_skips_repair_trip: false,
     defend_rally_radius: 1000.0,
     defend_rally_timeout: 15.0,
     defend_area: 750.0,
@@ -166,10 +180,17 @@ impl FleetRules {
                 victim_lists: [List::Artillery, List::Frigate, List::Other, List::Line, List::Line],
                 under_attack_window: 10.0,
                 attack_rally_wait: 0.0,
+                // Its order intake also drops ships on work orders; a member attacking checks its
+                // leader only at low autonomy; the hook's defender skip.
+                sync_below_autonomy: 1,
+                leave_on_work_orders: true,
+                defender_skips_repair_trip: true,
                 ..STOCK
             },
+            // Fleet Operations 3.2.7 and 4: the stock engine's fleets plus the hook's defender skip.
+            Profile::Fo3 | Profile::FleetOps4 => FleetRules { defender_skips_repair_trip: true, ..STOCK },
             // STA64's own profile takes the stock rules; Armada I has no fleets.
-            Profile::Native | Profile::Sta2Classic | Profile::Fo3 | Profile::FleetOps4 | Profile::Sta1Classic => STOCK,
+            Profile::Native | Profile::Sta2Classic | Profile::Sta1Classic => STOCK,
         }
     }
 }

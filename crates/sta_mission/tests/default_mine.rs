@@ -54,7 +54,7 @@ fn default_mining_uses_shared_planet_capability_for_world_and_pending_nodes() {
     let mut commands = Vec::new();
     rt.think(&sim.view(), &[], &mut commands);
     assert!(commands.iter().any(|c| matches!(&c.kind,
-        CommandKind::Order(Order::Mine { units, node }) if units == &[miner] && *node == expected)));
+        CommandKind::ScriptOrder(Order::Mine { units, node }) if units == &[miner] && *node == expected)));
     assert!(!sim.step(&commands).events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
 }
 
@@ -152,7 +152,7 @@ fn omitted_mine_target_uses_nearest_xz_and_breaks_world_ties_by_id() {
     ));
     assert_eq!(
         commands[1].kind,
-        CommandKind::Order(Order::Mine {
+        CommandKind::ScriptOrder(Order::Mine {
             units: vec![actor],
             node: expected,
         })
@@ -224,14 +224,14 @@ fn pending_actor_and_nodes_resolve_to_actual_ids_and_keep_fifo_order() {
     assert_eq!(deferred.len(), 2);
     assert_eq!(
         deferred[0].kind,
-        CommandKind::Order(Order::Mine {
+        CommandKind::ScriptOrder(Order::Mine {
             units: vec![miner_id],
             node: first_id,
         })
     );
     assert_eq!(
         deferred[1].kind,
-        CommandKind::Order(Order::Stop {
+        CommandKind::ScriptOrder(Order::Stop {
             units: vec![miner_id],
         })
     );
@@ -274,7 +274,7 @@ fn explicit_target_is_preserved_invalid_target_and_missing_resource_do_not_order
     assert_eq!(commands.len(), 1);
     assert_eq!(
         commands[0].kind,
-        CommandKind::Order(Order::Mine {
+        CommandKind::ScriptOrder(Order::Mine {
             units: vec![actor],
             node: moon,
         })

@@ -117,7 +117,7 @@ fn converted_order_namespace_dispatches_attack_and_stop_through_the_sim() {
     let attack = g.rt.take_commands();
     assert_eq!(attack.len(), 1);
     assert_eq!(attack[0].player, PlayerId(0));
-    assert_eq!(attack[0].kind, CommandKind::Order(Order::Attack { units: vec![HERO], target: FOE }));
+    assert_eq!(attack[0].kind, CommandKind::ScriptOrder(Order::Attack { units: vec![HERO], target: FOE }));
     let out = g.sim.step(&attack);
     assert_eq!(replay.step(&attack).events, out.events);
     assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
@@ -129,7 +129,7 @@ fn converted_order_namespace_dispatches_attack_and_stop_through_the_sim() {
     let stop = g.rt.take_commands();
     assert_eq!(stop.len(), 1);
     assert_eq!(stop[0].player, PlayerId(0));
-    assert_eq!(stop[0].kind, CommandKind::Order(Order::Stop { units: vec![HERO] }));
+    assert_eq!(stop[0].kind, CommandKind::ScriptOrder(Order::Stop { units: vec![HERO] }));
     let out = g.sim.step(&stop);
     assert_eq!(replay.step(&stop).events, out.events);
     assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
@@ -155,8 +155,8 @@ fn filter_and_point_metatables_can_queue_orders_without_context_borrow_panics() 
     assert_eq!(g.global::<Vec<u32>>("FILTERED"), [HERO.0, 3]);
     let commands = g.rt.take_commands();
     assert_eq!(commands.len(), 4);
-    assert_eq!(commands.iter().filter(|c| matches!(c.kind, CommandKind::Order(Order::Stop { .. }))).count(), 3);
-    assert_eq!(commands.iter().filter(|c| matches!(c.kind, CommandKind::Order(Order::Move { .. }))).count(), 1);
+    assert_eq!(commands.iter().filter(|c| matches!(c.kind, CommandKind::ScriptOrder(Order::Stop { .. }))).count(), 3);
+    assert_eq!(commands.iter().filter(|c| matches!(c.kind, CommandKind::ScriptOrder(Order::Move { .. }))).count(), 1);
     assert!(!g.sim.step(&commands).events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
     assert!(g.rt.unsupported().is_empty());
 }
@@ -287,10 +287,10 @@ fn orders_become_player_commands_and_edits_come_from_script() {
     let kinds: Vec<_> = cmds.iter().map(|c| (c.player.0, c.seq)).collect();
     // Orders come from the unit's owner (0 for hero, 1 for foe), edits from SCRIPT (254).
     assert_eq!(kinds, [(0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 6), (254, 1), (254, 2), (254, 3), (254, 4), (254, 5)]);
-    assert!(matches!(&cmds[0].kind, CommandKind::Order(Order::Attack { target, .. }) if *target == FOE));
-    assert!(matches!(&cmds[1].kind, CommandKind::Order(Order::Move { queue: true, .. })));
-    assert!(matches!(&cmds[3].kind, CommandKind::Order(Order::Special { slot: 0, .. })));
-    assert!(matches!(&cmds[4].kind, CommandKind::Order(Order::Cloak { on: true, .. })));
+    assert!(matches!(&cmds[0].kind, CommandKind::ScriptOrder(Order::Attack { target, .. }) if *target == FOE));
+    assert!(matches!(&cmds[1].kind, CommandKind::ScriptOrder(Order::Move { queue: true, .. })));
+    assert!(matches!(&cmds[3].kind, CommandKind::ScriptOrder(Order::Special { slot: 0, .. })));
+    assert!(matches!(&cmds[4].kind, CommandKind::ScriptOrder(Order::Cloak { on: true, .. })));
     assert!(matches!(&cmds[10].kind, CommandKind::Edit(Edit::Cargo(PlayerId(0), 2, _))));
     let unsupported = g.rt.unsupported();
     assert_eq!(
@@ -315,7 +315,7 @@ fn autonomy_orders_set_the_level_then_stop() {
         "#,
     );
     let orders: Vec<_> = g.rt.take_commands().into_iter().map(|c| match c.kind {
-        CommandKind::Order(order) => order,
+        CommandKind::Order(order) | CommandKind::ScriptOrder(order) => order,
         other => panic!("not an order: {other:?}"),
     }).collect();
     let expected = [
@@ -355,7 +355,7 @@ fn give_order_passes_the_target_kind_the_engine_command_reads() {
         "#,
     );
     let orders: Vec<_> = g.rt.take_commands().into_iter().map(|c| match c.kind {
-        CommandKind::Order(order) => order,
+        CommandKind::Order(order) | CommandKind::ScriptOrder(order) => order,
         other => panic!("not an order: {other:?}"),
     }).collect();
     let v = |x: i32, z: i32| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::from_int(z) };

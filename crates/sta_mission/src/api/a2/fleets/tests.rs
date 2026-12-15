@@ -113,7 +113,7 @@ fn unit(db: &ContentDb, odf: &str, id: u32, owner: u8, at: Vec3) -> UnitView {
 }
 
 fn orders(out: Vec<Command>) -> Vec<(PlayerId, Order)> {
-    out.into_iter().filter_map(|c| match c.kind { CommandKind::Order(o) => Some((c.player, o)), _ => None }).collect()
+    out.into_iter().filter_map(|c| match c.kind { CommandKind::Order(o) | CommandKind::ScriptOrder(o) => Some((c.player, o)), _ => None }).collect()
 }
 
 fn ids(v: &[u32]) -> Vec<EntityId> {
@@ -532,7 +532,7 @@ fn a_move_fleet_moves_as_one_group_on_the_sim() {
     for tick in 0..(40 * HZ) {
         let mut cmds = Vec::new();
         rt.think(&out.view, &out.events, &mut cmds);
-        if second.is_none() && cmds.iter().any(|c| matches!(&c.kind, CommandKind::Order(Order::Move { to, .. }) if *to == p(600.0, 1500.0))) {
+        if second.is_none() && cmds.iter().any(|c| matches!(c.kind.order(), Some(Order::Move { to, .. }) if *to == p(600.0, 1500.0))) {
             second = Some(tick);
         }
         out = sim.step(&cmds);
@@ -556,4 +556,186 @@ fn roots_rebuilds_the_defence_list_far_more_often() {
         w.view.units.push(unit(&w.db.clone(), "fx_station", 5, 1, p(1000.0, 0.0)));
         assert_eq!(!attacks(&w.ticks(3 * HZ)).is_empty(), seen, "{profile:?}");
     }
+}
+
+// ---- B1b: leaving on orders, drop-outs, defender skip, leader loss ----
+
+use sta_sim::OrderedKind;
+use sta_sim::attrs::{OrderRow, RepairJob};
+
+impl World {
+    /// The sim's order rows for these units: `(unit, group leader, attack target, repair job)`.
+    fn rows(&mut self, rows: &[(u32, Option<u32>, Option<u32>, RepairJob)]) {
+        let mut rows: Vec<OrderRow> = rows
+            .iter()
+            .map(|&(unit, leader, attack, repair)| OrderRow { unit: EntityId(unit), leader: leader.map(EntityId), attack: attack.map(EntityId), repair })
+            .collect();
+        rows.sort_by_key(|r| r.unit);
+        self.view.attrs.order_rows = rows;
+    }
+
+    /// The sim's report of an accepted order: the seat's player's own, or (`by_script`) one the
+    /// mission gave in the seat's name.
+    fn ordered(&mut self, unit: u32, player: u8, seq: u32, kind: OrderedKind, by_script: bool) {
+        self.events.push(SimEvent::Ordered { units: vec![EntityId(unit)], player: PlayerId(player), seq, kind, by_script });
+    }
+
+    /// One mission tick; every command it gave.
+    fn raw_tick(&mut self) -> Vec<Command> {
+        self.view.tick += 1;
+        self.view.clock += 1;
+        let mut out = Vec::new();
+        self.rt.think(&self.view, &std::mem::take(&mut self.events), &mut out);
+        out
+    }
+}
+
+/// A move fleet of three cruisers of player 0 (the mission's own seat) sent 3000 east; then all
+/// three are put at the destination so the transit ends, and a new destination shows who is left.
+fn members_after(w: &mut World) -> Vec<EntityId> {
+    for id in 1..=3 {
+        w.place(id, p(3000.0, 0.0));
+    }
+    w.tick();
+    w.run("f:SetFleetDestination(Vector(0, 0, 0))");
+    moves(&w.tick()).into_iter().next().map_or_else(Vec::new, |(units, _)| units)
+}
+
+fn three(profile: Profile) -> World {
+    let w = World::new(profile, &[("fx_cruiser", 0, p(0.0, 0.0)), ("fx_cruiser", 0, p(100.0, 0.0)), ("fx_cruiser", 0, p(200.0, 0.0))]);
+    w.run("f = A2.CreateNewMoveFleet(); f:AddShip(1); f:AddShip(2); f:AddShip(3); f:SetFleetDestination(Vector(3000, 0, 0))");
+    w
+}
+
+#[test]
+fn a_member_the_player_moves_alone_leaves_the_fleet_and_a_script_move_or_computer_order_does_not() {
+    let mut w = three(Profile::Sta2Classic);
+    w.tick();
+    w.ordered(2, 0, 900, OrderedKind::MoveWarp, false);
+    w.ordered(3, 1, 901, OrderedKind::Move, false);
+    assert_eq!(members_after(&mut w), ids(&[1, 3]), "the player's single warp move takes 2 out; a computer seat's move does not");
+    // The host's own one-ship move (a fleet of one) goes in marked as the script's and does not
+    // take its ship out.
+    let mut w = World::new(Profile::Sta2Classic, &[("fx_cruiser", 0, p(0.0, 0.0))]);
+    w.run("g = A2.CreateNewMoveFleet(); g:AddShip(1); g:SetFleetDestination(Vector(3000, 0, 0))");
+    let own = w.raw_tick().into_iter().find(|c| matches!(c.kind, CommandKind::ScriptOrder(Order::MoveWarp { .. }))).unwrap();
+    w.ordered(1, own.player.0, own.seq, OrderedKind::MoveWarp, true);
+    w.place(1, p(3000.0, 0.0));
+    w.tick();
+    w.run("g:SetFleetDestination(Vector(0, 0, 0))");
+    assert_eq!(moves(&w.tick()), [(ids(&[1]), p(0.0, 0.0))], "still in its fleet");
+}
+
+#[test]
+fn a_player_move_and_a_script_move_with_the_same_seat_and_seq_are_told_apart() {
+    // Fleet f has 1 to 3; fleet g is ship 4 alone, so its send is a one-ship move of seat 0.
+    let mut w = World::new(Profile::Sta2Classic, &[("fx_cruiser", 0, p(0.0, 0.0)), ("fx_cruiser", 0, p(100.0, 0.0)), ("fx_cruiser", 0, p(200.0, 0.0)), ("fx_cruiser", 0, p(300.0, 0.0))]);
+    w.run("f = A2.CreateNewMoveFleet(); f:AddShip(1); f:AddShip(2); f:AddShip(3); f:SetFleetDestination(Vector(3000, 0, 0))");
+    w.run("g = A2.CreateNewMoveFleet(); g:AddShip(4); g:SetFleetDestination(Vector(3000, 0, 0))");
+    let own = w.raw_tick().into_iter().find(|c| c.kind.order().is_some_and(|o| matches!(o, Order::MoveWarp { units, .. } | Order::Move { units, .. } if *units == ids(&[4])))).unwrap();
+    assert_eq!(own.player, PlayerId(0));
+    // The player's client numbers its own commands for seat 0: one of them shares the script's seq.
+    w.ordered(4, 0, own.seq, OrderedKind::MoveWarp, true);
+    w.ordered(2, 0, own.seq, OrderedKind::Move, false);
+    for id in 1..=4 {
+        w.place(id, p(3000.0, 0.0));
+    }
+    w.tick();
+    w.run("f:SetFleetDestination(Vector(0, 0, 0)); g:SetFleetDestination(Vector(0, 0, 0))");
+    let mut sent = moves(&w.tick());
+    sent.sort_by_key(|(units, _)| units.clone());
+    assert_eq!(sent, [(ids(&[1, 3]), p(0.0, 0.0)), (ids(&[4]), p(0.0, 0.0))], "the player's move takes 2 out; the script's keeps 4 in");
+}
+
+#[test]
+fn roots_also_takes_a_ship_out_on_work_orders() {
+    for (profile, left) in [(Profile::Fo4, true), (Profile::Sta2Classic, false), (Profile::Fo3, false)] {
+        let mut w = three(profile);
+        w.tick();
+        w.ordered(2, 1, 5, OrderedKind::Mine, false);
+        w.ordered(3, 1, 6, OrderedKind::Scout, false);
+        // Ship 3 is the mission player's own: a scout order takes it out too.
+        let want = if left { ids(&[1]) } else { ids(&[1, 2, 3]) };
+        assert_eq!(members_after(&mut w), want, "{profile:?}");
+    }
+}
+
+#[test]
+fn a_member_attacking_another_target_than_its_leader_leaves_on_the_second_check() {
+    for (profile, autonomy, left) in [(Profile::Sta2Classic, 1, true), (Profile::Sta2Classic, 2, false), (Profile::Fo4, 1, false), (Profile::Fo4, 0, true)] {
+        let mut w = three(profile);
+        for u in &mut w.view.units {
+            u.autonomy = Some([autonomy, 1]);
+        }
+        w.tick();
+        let apart = [(1, Some(1), Some(7), RepairJob::None), (2, Some(1), Some(7), RepairJob::None), (3, Some(1), Some(8), RepairJob::None)];
+        let together = [(1, Some(1), Some(7), RepairJob::None), (2, Some(1), Some(7), RepairJob::None), (3, Some(1), Some(7), RepairJob::None)];
+        // One failed check, then a passed one, then one more failed: never two in a row.
+        for rows in [&apart, &together, &apart] {
+            w.rows(rows);
+            w.tick();
+        }
+        w.rows(&[]);
+        assert_eq!(members_after(&mut w), ids(&[1, 2, 3]), "{profile:?} at autonomy {autonomy}: one failed check keeps it");
+        // Two failed checks in a row.
+        let mut w = three(profile);
+        for u in &mut w.view.units {
+            u.autonomy = Some([autonomy, 1]);
+        }
+        w.tick();
+        w.rows(&apart);
+        w.tick();
+        w.tick();
+        w.rows(&[]);
+        let want = if left { ids(&[1, 2]) } else { ids(&[1, 2, 3]) };
+        assert_eq!(members_after(&mut w), want, "{profile:?} at autonomy {autonomy}: two in a row");
+    }
+}
+
+#[test]
+fn a_line_ship_busy_with_a_repair_is_not_sent_to_defend() {
+    for (profile, job, answers) in [
+        (Profile::Sta2Classic, RepairJob::GettingRepaired, true),
+        (Profile::Fo3, RepairJob::GettingRepaired, false),
+        (Profile::FleetOps4, RepairJob::GettingRepaired, false),
+        (Profile::Sta2Classic, RepairJob::RepairingOther, false),
+        (Profile::Sta2Classic, RepairJob::None, true),
+    ] {
+        let mut w = World::new(profile, &[("t_art", 0, p(1400.0, 0.0)), ("t_line", 0, p(1400.0, 0.0)), ("fx_cruiser", 1, p(1600.0, 0.0))]);
+        w.run("f = A2.CreateNewSiegeFleet(); f:AddShip(1); f:AddShip(2); f:SetFleetDestination(Vector(0, 0, 0))");
+        w.ticks(3);
+        w.rows(&[(2, None, None, job)]);
+        w.hit(1, 3);
+        assert_eq!(attacks(&w.tick()) == [(ids(&[2]), EntityId(3))], answers, "{profile:?} {job:?}");
+    }
+}
+
+#[test]
+fn losing_the_leader_halts_a_stay_in_formation_send_on_the_new_leader() {
+    for stay in [true, false] {
+        let mut w = three(Profile::Sta2Classic);
+        w.run(&format!("f:SetStayInFormationWhileMoving({stay})"));
+        w.tick();
+        w.rows(&[(1, Some(1), None, RepairJob::None), (2, Some(1), None, RepairJob::None), (3, Some(1), None, RepairJob::None)]);
+        w.tick();
+        w.place(2, p(900.0, 0.0));
+        w.view.units[0].flags = w.view.units[0].flags.with(sta_sim::view::UnitFlags::DYING, true);
+        // The sim's group took the lowest-rank survivor as its leader.
+        w.rows(&[(2, Some(2), None, RepairJob::None), (3, Some(2), None, RepairJob::None)]);
+        let o = w.tick();
+        let halt: Vec<_> = o.iter().filter(|(_, o)| matches!(o, Order::Move { mode: Some(MoveMode::Formation), .. })).collect();
+        if stay {
+            assert_eq!(moves(&o), [(ids(&[2, 3]), p(900.0, 0.0))], "the fleet stops on its new leader");
+            assert_eq!(halt.len(), 1);
+        } else {
+            assert!(moves(&o).is_empty(), "followers on their own paths go on");
+        }
+    }
+}
+
+#[test]
+fn a_fleet_send_marks_its_group_as_a_script_fleet() {
+    let mut w = three(Profile::Sta2Classic);
+    let edits: Vec<_> = w.raw_tick().into_iter().filter_map(|c| match c.kind { CommandKind::Edit(sta_sim::command::Edit::ScriptFleet { units }) => Some((c.player, units)), _ => None }).collect();
+    assert_eq!(edits, [(PlayerId::SCRIPT, ids(&[1, 2, 3]))]);
 }

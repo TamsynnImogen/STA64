@@ -269,6 +269,19 @@ rule with the warp minimum", a formation format of STA64's own, and formations
 in combat (the Armada II manual says a formation is kept while attacking; not
 researched).
 
+*Amendment (B1b, #2028; approved by Cedric, 2026-12-15).* A mission script fleet's
+move marks its groups as a script fleet's. In those groups a follower at warp is
+paced by the group's warp minimum × `FORMATION_LEADER_SLOWDOWN` only, not by
+G7's leader-relative factor, and each one leaves warp by its own distance to its
+own end point (the sim's per-craft warp exit, unchanged). A leader lost during a
+stay-in-formation fleet move halts the fleet: G9's takeover still runs in the
+sim, and the mission host then orders one formation move to the new leader's
+position. Both follow the Armada II fleet code (read from the executable,
+static; the warp exit fits bench K1; the halt's result is inferred, not
+measured). Groups the player or the computer player forms keep G7 and G9, the
+cohesion decision: the engine runs the same warp code for the player's
+formation groups, which STA64 deliberately does not copy.
+
 **G14. Evidence.**
 Every rule above is read statically or inferred; none is measured. Each
 implementing package states its rule's grade in code comments. TOOL-26 and

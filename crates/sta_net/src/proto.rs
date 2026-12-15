@@ -742,6 +742,10 @@ impl TurnCommands {
             if matches!(c.kind, CommandKind::Edit(_)) && c.player != PlayerId::SCRIPT {
                 return Err(ProtoError::Authority("edit from a player"));
             }
+            // A script's order in a seat's name comes from the host, which runs the mission.
+            if matches!(c.kind, CommandKind::ScriptOrder(_)) && !is_host {
+                return Err(ProtoError::Authority("script order from a non-host"));
+            }
         }
         Ok(())
     }
@@ -2889,6 +2893,20 @@ mod tests {
         assert_eq!(
             as_peer(vec![text(1, 0, "go")]).authorize(PlayerId(1), false, speaks),
             Ok(())
+        );
+        // A script's order in a seat's name comes from the host only.
+        let script_order = |seat| Command {
+            player: PlayerId(seat),
+            seq: 1,
+            kind: CommandKind::ScriptOrder(Order::Stop { units: vec![EntityId(3)] }),
+        };
+        assert_eq!(
+            as_host(vec![script_order(0)]).authorize(PlayerId(0), true, speaks),
+            Ok(())
+        );
+        assert_eq!(
+            as_peer(vec![script_order(1)]).authorize(PlayerId(1), false, speaks),
+            Err(ProtoError::Authority("script order from a non-host"))
         );
     }
 

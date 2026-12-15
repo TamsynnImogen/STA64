@@ -281,7 +281,7 @@ fn force_controls_apply_to_existing_and_pending_entities_in_dispatch_order() {
         deferred[0].kind,
         CommandKind::Edit(Edit::ForceOntoMap { id, enabled: false })
     );
-    assert!(matches!(deferred[1].kind, CommandKind::Order(Order::Move { .. })));
+    assert!(matches!(deferred[1].kind, CommandKind::ScriptOrder(Order::Move { .. })));
     assert_eq!(
         deferred[2].kind,
         CommandKind::Edit(Edit::ForceOntoMap { id, enabled: true })

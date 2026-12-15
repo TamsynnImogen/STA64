@@ -221,7 +221,7 @@ fn pending_entity_actions_wait_for_receipt_and_dispatch_fifo() {
         deferred[0].kind,
         CommandKind::Edit(Edit::PerceivedTeam(id, PlayerId(1)))
     );
-    assert!(matches!(deferred[1].kind, CommandKind::Order(Order::Move { .. })));
+    assert!(matches!(deferred[1].kind, CommandKind::ScriptOrder(Order::Move { .. })));
     assert_eq!(
         deferred[2].kind,
         CommandKind::Edit(Edit::PerceivedTeam(id, PlayerId(0)))
