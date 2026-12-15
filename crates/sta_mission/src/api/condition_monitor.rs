@@ -1,5 +1,11 @@
 //! Observed named condition monitors. Timing and failure handling below are
 //! explicit STA64 bridge policies, not a claim about native MMM defaults.
+//!
+//! The hook kinds follow MMM's loader (`mmm_loader.dll`, read from its source, static): each poll
+//! picks one kind from the old and new state, `OnTrue` (false to true), `OnFalse` (true to
+//! false), `WhileTrue` or `WhileFalse` (unchanged), and calls the hooks of that kind; `stop()`
+//! calls the `OnStop` hooks first. `Monitor.stopAll()` calls none. A predicate that raises counts
+//! as false, as in the loader.
 
 use mlua::{Function, Lua, MetaMethod, MultiValue, UserData, UserDataFields, UserDataMethods, UserDataRef, Value};
 
@@ -7,8 +13,26 @@ use super::{Shared, stub};
 
 const MAX_ERRORS: u32 = 5;
 
+/// MMM's `MonitorHook.Type` numbers.
+const ON_TRUE: i64 = 0;
+const ON_FALSE: i64 = 1;
+const WHILE_TRUE: i64 = 2;
+const WHILE_FALSE: i64 = 3;
+const ON_STOP: i64 = 4;
+
+/// The kind of hook a poll calls, from the state before and after it.
+fn selected(old: bool, new: bool) -> i64 {
+    match (old, new) {
+        (true, true) => WHILE_TRUE,
+        (false, false) => WHILE_FALSE,
+        (false, true) => ON_TRUE,
+        (true, false) => ON_FALSE,
+    }
+}
+
 struct Hook {
     serial: u64,
+    kind: i64,
     id: String,
     function: Function,
     argument: Value,
@@ -93,21 +117,36 @@ impl UserData for Monitor {
         m.add_meta_method(MetaMethod::Eq, |_, m, other: UserDataRef<Monitor>| {
             Ok(m.0 == other.0 && std::rc::Rc::ptr_eq(&m.1, &other.1))
         });
-        m.add_method("stop", |_, m, args: MultiValue| {
+        m.add_method("stop", |lua, m, args: MultiValue| {
             if !args.is_empty() {
                 return Err(bad("stop takes no arguments"));
+            }
+            // The `OnStop` hooks of a monitor that runs, then the monitor goes.
+            let hooks: Vec<(Function, Value, String)> = {
+                let c = m.1.borrow();
+                let state = &c.conditions.monitors[m.0];
+                if !state.active {
+                    return Ok(());
+                }
+                state.hooks.iter().filter(|h| h.active && h.kind == ON_STOP)
+                    .map(|h| (h.function.clone(), h.argument.clone(), h.id.clone())).collect()
+            };
+            for (function, argument, id) in hooks {
+                function.call::<()>((lua.create_userdata(Monitor(m.0, m.1.clone()))?, super::hook_object(lua, &id, argument)?))?;
             }
             m.1.borrow_mut().conditions.monitors[m.0].active = false;
             Ok(())
         });
         m.add_method("hook", |_, m, args: MultiValue| {
             if args.len() != 5 {
-                return Err(bad("hook expects (id, OnTrue, nil, callback, argument)"));
+                return Err(bad("hook expects (id, MonitorHook.Type, nil, callback, argument)"));
             }
             let id = string(&args[0])?;
-            if !matches!(&args[1], Value::String(s) if s.to_str()?.as_ref() == "OnTrue") {
-                return Err(bad("only MonitorHook.Type.OnTrue is supported"));
-            }
+            let kind = match &args[1] {
+                Value::Integer(k @ ON_TRUE..=ON_STOP) => *k,
+                Value::Number(n) if n.fract() == 0.0 && (0.0..=4.0).contains(n) => *n as i64,
+                _ => return Err(bad("hook type must be a MonitorHook.Type")),
+            };
             if !args[2].is_nil() {
                 return Err(bad("non-nil hook table is unsupported"));
             }
@@ -125,6 +164,7 @@ impl UserData for Monitor {
                 .ok_or_else(|| bad("hook ids exhausted"))?;
             c.conditions.monitors[m.0].hooks.push(Hook {
                 serial,
+                kind,
                 id,
                 function: function.clone(),
                 argument: args[4].clone(),
@@ -167,8 +207,9 @@ pub(crate) fn stop_all(store: &mut Store) {
 pub(crate) fn install(lua: &Lua) -> mlua::Result<()> {
     let class = lua.create_table()?;
     let kinds = lua.create_table()?;
-    // Expose the observed name only. Other registered native kinds are not implemented.
-    kinds.set("OnTrue", "OnTrue")?;
+    for (name, value) in [("OnTrue", ON_TRUE), ("OnFalse", ON_FALSE), ("WhileTrue", WHILE_TRUE), ("WhileFalse", WHILE_FALSE), ("OnStop", ON_STOP)] {
+        kinds.set(name, value)?;
+    }
     class.set("Type", kinds)?;
     lua.globals().raw_set("MonitorHook", class)
 }
@@ -199,7 +240,7 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
                     m.hooks
                         .iter()
                         .filter(|h| h.active)
-                        .map(|h| h.serial)
+                        .map(|h| (h.serial, h.kind))
                         .collect::<Vec<_>>(),
                 )
             })
@@ -217,35 +258,35 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
             Value::Boolean(b) => Ok(b),
             _ => Err("predicate must return a boolean".to_owned()),
         });
-        let rising = {
+        let kind = {
             let mut c = ctx.borrow_mut();
             let tick = c.view.tick;
             let state = &mut c.conditions.monitors[index];
-            match result {
-                Ok(value) => {
-                    if !state.active {
-                        continue;
-                    }
-                    let rising = value && !state.value;
-                    state.value = value;
-                    rising
-                }
+            let value = match result {
+                Ok(value) => value,
                 Err(err) => {
                     state.errors += 1;
+                    let was = state.active;
                     state.active = state.active && state.errors < MAX_ERRORS;
                     errors.push(format!(
                         "condition monitor {} at tick {tick}: {err}{}",
                         state.id,
                         if state.active { "" } else { " (disabled)" }
                     ));
+                    if !was {
+                        continue;
+                    }
                     false
                 }
+            };
+            if !state.active {
+                continue;
             }
+            let kind = selected(state.value, value);
+            state.value = value;
+            kind
         };
-        if !rising {
-            continue;
-        }
-        for serial in hooks {
+        for serial in hooks.into_iter().filter(|h| h.1 == kind).map(|h| h.0) {
             let callback = {
                 let c = ctx.borrow();
                 let state = &c.conditions.monitors[index];

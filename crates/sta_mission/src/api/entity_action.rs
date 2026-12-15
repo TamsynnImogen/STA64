@@ -25,6 +25,11 @@ pub(crate) enum OrderIntent {
     Special { slot: u8, target: TargetRef },
     /// The movement or special-weapon autonomy orders: the level, then Stop.
     Autonomy { kind: sta_sim::command::AutonomyKind, level: sta_sim::command::AutonomyLevel },
+    /// MMM's `movementAutonomy` / `specialWeaponAutonomy` setters: the engine's level setter, with
+    /// no Stop, on any craft whatever its owner.
+    SetAutonomy { kind: sta_sim::command::AutonomyKind, level: sta_sim::command::AutonomyLevel },
+    /// The red, yellow and green alert orders.
+    Alert(sta_sim::command::AlertState),
 }
 
 #[derive(Debug, Clone)]
@@ -132,7 +137,14 @@ impl EntityAction {
                 target: TargetRef::Entity(target),
                 ..
             }) => vec![target],
-            Self::Order(OrderIntent::Move { .. } | OrderIntent::Stop | OrderIntent::Special { .. } | OrderIntent::Autonomy { .. })
+            Self::Order(
+                OrderIntent::Move { .. }
+                | OrderIntent::Stop
+                | OrderIntent::Special { .. }
+                | OrderIntent::Autonomy { .. }
+                | OrderIntent::SetAutonomy { .. }
+                | OrderIntent::Alert(_),
+            )
             | Self::Remove
             | Self::Immortal(_)
             | Self::Cloak(_)
@@ -195,6 +207,16 @@ pub(crate) fn parse_order(ctx: &Shared, actor: &EntityRef, args: &MultiValue) ->
                 _ => AutonomyLevel::High,
             };
             Ok(OrderIntent::Autonomy { kind, level })
+        }
+        // MMM's order with no argument goes through the engine's command call for the unit itself
+        // (`mmm_loader.dll`, static); the alert commands set the alert as the player's buttons do.
+        "RedAlert" | "YellowAlert" | "GreenAlert" => {
+            use sta_sim::command::AlertState;
+            Ok(OrderIntent::Alert(match name.as_str() {
+                "RedAlert" => AlertState::Red,
+                "YellowAlert" => AlertState::Yellow,
+                _ => AlertState::Green,
+            }))
         }
         "SpecialAttack" => {
             let target = match (target_entity(&target), point_of(ctx, &target)) {

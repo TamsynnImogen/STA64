@@ -62,7 +62,9 @@ mod alert;
 mod area_search;
 mod strategic_base;
 pub(crate) use a2::team_strength;
+mod craft;
 mod entity;
+mod entity_hook;
 mod handle_fields;
 mod edit_feedback;
 pub(crate) mod set_relation;
@@ -93,6 +95,8 @@ pub(crate) use monitor::MonitorState;
 pub(crate) use spawn::take_removed;
 
 pub(crate) fn fire_monitors(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
+    // MMM checks its entity references before its timers and monitors (`mmm_loader.dll`, static).
+    entity_hook::fire(lua, ctx, errors);
     monitor::fire_monitors(lua, ctx, errors);
     condition_monitor::fire(lua, ctx, errors);
     timer::fire_timers(lua, ctx, errors);
@@ -328,6 +332,13 @@ pub(crate) struct Ctx {
     /// The mission objects `MMM.register` holds, by registration id: `Cineractive.active = true`
     /// calls their `cineractiveBegin`.
     pub mission_objects: Vec<(u64, mlua::Table)>,
+    /// MMM entity hooks (`entity:hook`), see [`entity_hook`].
+    pub(crate) entity_hooks: entity_hook::Store,
+    /// Names a Roots script gave seats (`Player.name = s`); a seat not listed reads its default.
+    pub player_names: BTreeMap<PlayerId, String>,
+    /// What MMM's `Game` switches were last set to: `[allowWarp, ferengiCanSteal, ferengiCanTrade]`
+    /// (all on until a script turns one off).
+    pub game_switches: [bool; 3],
 }
 
 /// A requested mission end: `SucceedMission(seconds, text)` /
@@ -428,6 +439,9 @@ impl Ctx {
             cine: crate::cineractive::Cineractive::default(),
             start_view: Vec::new(),
             mission_objects: Vec::new(),
+            entity_hooks: entity_hook::Store::default(),
+            player_names: BTreeMap::new(),
+            game_switches: [true; 3],
         }
     }
 
@@ -745,6 +759,83 @@ Color = setmetatable({ lerp = C.lerp }, { __index = C, __call = function(_, r, g
 end })
 "#;
 
+/// MMM's `Matrix` (the loader's 4x4 matrix class, `mmm_loader.dll`, static): `Matrix()` is the
+/// identity; `rotationX/Y/Z(angle)`, `rotation(x, y, z | Vector)` (X then Y then Z),
+/// `translation(...)` and `scaling(...)` build one; `m * n` multiplies, `m * Vector` transforms a
+/// point (row vector, `w = 1`, divided by the result's `w`); `get(row, column)` and `set(row,
+/// column, value)` count from 1 and ignore an index outside 1..4; `transpose()`. The loader works
+/// in single precision; these are Lua numbers.
+const MATRIX: &str = r#"
+local M = {}
+M.__index = M
+local function identity()
+  return setmetatable({ m = { {1,0,0,0}, {0,1,0,0}, {0,0,1,0}, {0,0,0,1} } }, M)
+end
+local function vec(v) return v.x or 0, v.y or 0, v.z or 0 end
+M.__mul = function(a, b)
+  if getmetatable(b) == M then
+    local r = identity()
+    for i = 1, 4 do for j = 1, 4 do
+      local s = 0
+      for k = 1, 4 do s = s + a.m[i][k] * b.m[k][j] end
+      r.m[i][j] = s
+    end end
+    return r
+  end
+  if type(b) ~= "table" then error("Matrix can be multiplied by a Matrix or a Vector only", 2) end
+  local v = { vec(b) }
+  v[4] = 1
+  local n = { 0, 0, 0, 0 }
+  for i = 1, 4 do for j = 1, 4 do n[i] = n[i] + a.m[j][i] * v[j] end end
+  return Vector(n[1] / n[4], n[2] / n[4], n[3] / n[4])
+end
+function M:transpose()
+  local r = identity()
+  for i = 1, 4 do for j = 1, 4 do r.m[i][j] = self.m[j][i] end end
+  return r
+end
+local function index(i) return math.type(i) == "integer" and i >= 1 and i <= 4 or (type(i) == "number" and i % 1 == 0 and i >= 1 and i <= 4) end
+function M:get(row, column)
+  if index(row) and index(column) then return self.m[math.tointeger(row)][math.tointeger(column)] end
+  return 0
+end
+function M:set(row, column, value)
+  if index(row) and index(column) then self.m[math.tointeger(row)][math.tointeger(column)] = value end
+end
+local function rotation(a, b, c, d)
+  return function(angle)
+    local r, co, si = identity(), math.cos(angle), math.sin(angle)
+    r.m[a][a], r.m[a][b], r.m[b][a], r.m[b][b] = co, c * si, d * si, co
+    return r
+  end
+end
+local rotationX, rotationY, rotationZ = rotation(2, 3, 1, -1), rotation(1, 3, -1, 1), rotation(1, 2, 1, -1)
+local function three(x, y, z)
+  if type(x) == "table" then return vec(x) end
+  return x, y, z
+end
+Matrix = setmetatable({
+  rotationX = rotationX, rotationY = rotationY, rotationZ = rotationZ,
+  rotation = function(x, y, z)
+    x, y, z = three(x, y, z)
+    return rotationX(x) * rotationY(y) * rotationZ(z)
+  end,
+  translation = function(x, y, z)
+    x, y, z = three(x, y, z)
+    local r = identity()
+    r.m[4][1], r.m[4][2], r.m[4][3] = x, y, z
+    return r
+  end,
+  scaling = function(x, y, z)
+    if type(x) == "number" and y == nil then y, z = x, x end
+    x, y, z = three(x, y, z)
+    local r = identity()
+    r.m[1][1], r.m[2][2], r.m[3][3] = x, y, z
+    return r
+  end,
+}, { __call = function() return identity() end })
+"#;
+
 fn enum_table(lua: &Lua, names: &[&str]) -> mlua::Result<mlua::Table> {
     let t = lua.create_table()?;
     for n in names {
@@ -806,6 +897,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     let new_vec: mlua::Function = lua.load(VECTOR).set_name("=vector").eval()?;
     g.raw_set("__vector", new_vec)?;
     lua.load(COLOR).set_name("=color").exec()?;
+    lua.load(MATRIX).set_name("=matrix").exec()?;
 
     let entity_t = lua.create_table()?;
     entity_t.set("Type", enum_table(lua, ENTITY_TYPES)?)?;
@@ -822,6 +914,8 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     g.raw_set("Relation", enum_table(lua, &["Ally", "Enemy", "Neutral"])?)?;
 
     entity::install(lua, ctx)?;
+    entity_hook::install(lua)?;
+    craft::install(lua)?;
     player::install(lua, ctx)?;
     race::install(lua, ctx)?;
     monitor::install(lua, ctx)?;
