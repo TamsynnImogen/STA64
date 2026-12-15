@@ -268,7 +268,7 @@ mod tests {
             }
             let mut world = UnitDef::new("fx_world", "planet");
             world.planet_role = Some(sta_content::PlanetRole::Background);
-            world.planet_crew_modifier = Some(Fixed::from_f64(1.2));
+            world.planet_crew_modifier = Some(Fixed::from_f64(1.1));
             world.hull = Fixed::from_int(1000);
             let rules = base.rules().clone().with_planet_crew_modifiers(modifiers);
             Arc::new(b.unit(world).build().unwrap().with_rules(rules))
@@ -279,14 +279,14 @@ mod tests {
             let e = Edit::Spawn { odf: key, player: PlayerId(0), pos: at, heading: (Fixed::ZERO, Fixed::ONE) };
             sim.step(&[Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(e) }]);
         };
-        let a1 = vec![("fx".to_owned(), Fixed::from_f64(1.25))];
-        // Planet first, far away: 4 x 1.25 x 1.2 = 6 crew a second.
+        let a1 = vec![("fx".to_owned(), Fixed::from_f64(1.4))];
+        // Planet first, far away: 4 x 1.4 x 1.1 = 6.16 crew a second (invented values).
         let mut sim = game(with_planet(a1.clone()), 750);
         spawn_at(&mut sim, "fx_world", 5000);
         let before = crew(&sim, 0);
         spawn_at(&mut sim, "fx_starbase", 0);
         run(&mut sim, 30 * 10 - 1);
-        close(crew(&sim, 0) - before, Fixed::from_int(60));
+        close(crew(&sim, 0) - before, Fixed::from_f64(61.6));
         // Base first: the planet added later changes nothing.
         let mut sim = game(with_planet(a1), 750);
         spawn_at(&mut sim, "fx_starbase", 0);

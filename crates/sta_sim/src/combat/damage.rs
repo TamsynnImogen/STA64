@@ -454,13 +454,34 @@ pub struct SystemView {
 
 /// One unit's switched-off systems (bit `n` of `off` is system `n`, only the
 /// shield generator, life support and sensors) and damage points per system,
-/// as fixed-point bits.
+/// as fixed-point bits. The other five bits of `off` hold Armada I's destroyed
+/// latch ([`SubsystemRow::destroyed`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct SubsystemRow {
     pub off: u8,
     /// The derelict latch (SIM-39): crew fell under 1.
     pub derelict: bool,
     pub damage: [i64; 5],
+}
+
+/// Bit of `SubsystemRow::off` holding system `n`'s destroyed latch: the bits the switches leave free.
+const DESTROYED_BITS: [u8; 5] = [1 << 0, 1 << 1, 1 << 5, 1 << 6, 1 << 7];
+
+impl SubsystemRow {
+    /// Armada I: system `n` was destroyed by a hit and is not whole again yet. Its passive repair
+    /// (and any other) switches it back on only then; a system a script switched off stays off.
+    pub fn destroyed(&self, n: usize) -> bool {
+        self.off & DESTROYED_BITS[n] != 0
+    }
+
+    pub(crate) fn set_destroyed(&mut self, n: usize, on: bool) {
+        self.off = if on { self.off | DESTROYED_BITS[n] } else { self.off & !DESTROYED_BITS[n] };
+    }
+
+    /// The switch bits only, without the destroyed latch.
+    pub(crate) fn switches(&self) -> u8 {
+        self.off & 0b1_1100
+    }
 }
 
 /// The units that have a switched-off or damaged system (SIM-55); a unit with
@@ -512,9 +533,20 @@ impl Subsystems {
         self.edit(id, |r| r.off |= 0b100);
     }
 
-    /// Mend the damage points (a bench `Heal`); the switches stay as set.
+    /// Give `id` the destroyed latches of `from` (a copy of a unit).
+    pub(crate) fn copy_destroyed(&mut self, id: EntityId, from: SubsystemRow) {
+        let latches = from.off & !from.switches();
+        if latches != 0 {
+            self.edit(id, |r| r.off |= latches);
+        }
+    }
+
+    /// Mend the damage points (a bench `Heal`) and drop the destroyed latches; the switches stay as set.
     pub(crate) fn repair(&mut self, id: EntityId) {
-        self.edit(id, |r| r.damage = [0; 5]);
+        self.edit(id, |r| {
+            r.damage = [0; 5];
+            r.off = r.switches();
+        });
     }
 
     pub(crate) fn to_rows(&self) -> Vec<(EntityId, SubsystemRow)> {
@@ -523,7 +555,10 @@ impl Subsystems {
 
     /// `None` for rows out of order, with unknown switch bits or negative damage.
     pub(crate) fn from_rows(rows: Vec<(EntityId, SubsystemRow)>) -> Option<Subsystems> {
-        let valid = rows.iter().all(|(_, r)| r.off & !0b1_1100 == 0 && r.damage.iter().all(|d| *d >= 0) && *r != SubsystemRow::default());
+        // Every bit of `off` is a switch (2 to 4) or a destroyed latch (the others), and a latch
+        // is set only while its system has damage left to mend.
+        let latches_hold_damage = |r: &SubsystemRow| (0..5).all(|n| !r.destroyed(n) || r.damage[n] > 0);
+        let valid = rows.iter().all(|(_, r)| r.damage.iter().all(|d| *d >= 0) && latches_hold_damage(r) && *r != SubsystemRow::default());
         valid.then(|| Table::from_rows(rows)).flatten().map(|rows| Self { rows, a1_remainders: Table::default() })
     }
 
@@ -667,9 +702,9 @@ impl Sim {
     /// dead and lives again is switched back on, as the original re-enables a repaired
     /// system (read from the executable, static); a derelict unit stays off. Armada I brings
     /// a destroyed system back only once it is whole (its passive repair, measured on the
-    /// original: the time does not depend on the system's hit points), so there a switched-off
-    /// system is switched on when its last damage point is mended. INTERIM: a system a script
-    /// switched off that also carries damage comes back on with it there (not compared).
+    /// original: the time does not depend on the system's hit points), so there a system a hit
+    /// destroyed ([`SubsystemRow::destroyed`]) is switched on when its last damage point is
+    /// mended; one a script switched off stays off.
     pub(crate) fn yard_repair_system(&mut self, id: EntityId, n: usize, healed: Fixed) {
         let Some((hp, a1)) = self.content.as_deref().and_then(|db| Some((db.unit(self.units.get(id)?.def)?.system_hit_points[n], db.profile() == sta_content::Profile::Sta1Classic))) else {
             return;
@@ -678,7 +713,10 @@ impl Sim {
         let dead_before = hp > Fixed::ZERO && before.damage[n] >= hp.to_bits();
         self.subsystems.edit(id, |r| r.damage[n] = r.damage[n].saturating_sub(healed.to_bits().max(0)).max(0));
         let after = self.subsystems.get(id).unwrap_or_default();
-        let back = if a1 { before.damage[n] > 0 && after.damage[n] == 0 } else { dead_before && after.damage[n] < hp.to_bits() };
+        let back = if a1 { before.destroyed(n) && after.damage[n] == 0 } else { dead_before && after.damage[n] < hp.to_bits() };
+        if a1 && after.damage[n] == 0 && after.destroyed(n) {
+            self.subsystems.edit(id, |r| r.set_destroyed(n, false));
+        }
         if !back || after.derelict {
             return;
         }
@@ -747,7 +785,6 @@ impl Sim {
             .filter_map(|id| {
                 let u = self.units.get(id)?;
                 let def = self.content.as_deref().and_then(|db| db.unit(u.def));
-                let a1 = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
                 let row = self.subsystems.get(id).unwrap_or_default();
                 let mut bits = 0u8;
                 for sub in [Subsystem::Engines, Subsystem::Weapons, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors] {
@@ -759,8 +796,8 @@ impl Sim {
                     };
                     let hp = def.map_or(Fixed::ZERO, |d| d.system_hit_points[n]);
                     // Armada I mends a destroyed system passively and switches it on only when
-                    // whole, so a switched-off system with damage is one being repaired there.
-                    let destroyed = hp > Fixed::ZERO && (row.damage[n] >= hp.to_bits() || (a1 && row.damage[n] > 0));
+                    // whole: until then it is still destroyed, not switched off.
+                    let destroyed = hp > Fixed::ZERO && (row.damage[n] >= hp.to_bits() || row.destroyed(n));
                     let timed = match sub {
                         Subsystem::Engines => self.specials.engines_held(id, self.clock),
                         Subsystem::Shields => self.specials.shields_held(id, self.clock),

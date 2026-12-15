@@ -10,7 +10,7 @@ use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
 use crate::{Sim, WorldSource};
 
 /// A craft whose weapons have 10 hit points and whose shield generator has 40, both with a
-/// whole-system `RepairTime` of 60; race strength 1.5, `repairYellow` 1.5.
+/// whole-system `RepairTime` of 40; race strength 1.25, `repairYellow` 2 (invented values).
 fn game(profile: Profile) -> (Sim, EntityId) {
     let fake = sta_content::fake::db();
     let mut b = ContentDb::builder().profile(profile).features(profile.features());
@@ -24,9 +24,9 @@ fn game(profile: Profile) -> (Sim, EntityId) {
     craft.maximum_crew = Some(Fixed::from_int(100));
     craft.system_hit_points[1] = Fixed::from_int(10);
     craft.system_hit_points[2] = Fixed::from_int(40);
-    craft.repair.system_times[1] = Some(Fixed::from_int(60));
-    craft.repair.system_times[2] = Some(Fixed::from_int(60));
-    let race = RaceRepair { strength: Some(Fixed::from_f64(1.5)), yellow: Some(Fixed::from_f64(1.5)), ..Default::default() };
+    craft.repair.system_times[1] = Some(Fixed::from_int(40));
+    craft.repair.system_times[2] = Some(Fixed::from_int(40));
+    let race = RaceRepair { strength: Some(Fixed::from_f64(1.25)), yellow: Some(Fixed::from_int(2)), ..Default::default() };
     let db = b.unit(craft).build().unwrap();
     let rules = db.rules().clone().with_race_repairs(vec![("fx".into(), race)]);
     let db = Arc::new(db.with_rules(rules));
@@ -46,32 +46,47 @@ fn run(sim: &mut Sim, seconds: u32) {
     }
 }
 
-/// Both destroyed systems come back together after 60 x 1.5 = 90 s, whatever their hit points.
+/// Both destroyed systems come back together after 40 x 1.25 = 50 s, whatever their hit points.
 #[test]
 fn destroyed_systems_come_back_together_after_the_race_scaled_time() {
     let (mut sim, id) = game(Profile::Sta1Classic);
     assert!(sim.a1_script_destroy(id, Some(Subsystem::Weapons)));
     assert!(sim.a1_script_destroy(id, Some(Subsystem::Shields)));
     assert!(!on(&sim, id, Subsystem::Weapons) && !on(&sim, id, Subsystem::Shields));
-    run(&mut sim, 89);
-    assert!(!on(&sim, id, Subsystem::Weapons), "weapons still down at 89 s");
-    assert!(!on(&sim, id, Subsystem::Shields), "shield generator still down at 89 s");
+    run(&mut sim, 49);
+    assert!(!on(&sim, id, Subsystem::Weapons), "weapons still down at 49 s");
+    assert!(!on(&sim, id, Subsystem::Shields), "shield generator still down at 49 s");
     run(&mut sim, 2);
-    assert!(on(&sim, id, Subsystem::Weapons), "weapons back at 91 s");
-    assert!(on(&sim, id, Subsystem::Shields), "shield generator back at 91 s");
+    assert!(on(&sim, id, Subsystem::Weapons), "weapons back at 51 s");
+    assert!(on(&sim, id, Subsystem::Shields), "shield generator back at 51 s");
     assert_eq!(sim.subsystem_state(id, Subsystem::Shields).unwrap().1, Fixed::ZERO);
 }
 
-/// At yellow crew the race's `repairYellow` scales the time too: 60 x 1.5 x 1.5 = 135 s.
+/// At yellow crew the race's `repairYellow` scales the time too: 40 x 1.25 x 2 = 100 s.
 #[test]
 fn yellow_crew_slows_the_passive_repair_by_the_race_factor() {
     let (mut sim, id) = game(Profile::Sta1Classic);
     sim.units.get_mut(id).unwrap().crew = Some([Fixed::from_int(30), Fixed::from_int(100)]);
     assert!(sim.a1_script_destroy(id, Some(Subsystem::Weapons)));
-    run(&mut sim, 133);
-    assert!(!on(&sim, id, Subsystem::Weapons), "still down at 133 s");
-    run(&mut sim, 3);
-    assert!(on(&sim, id, Subsystem::Weapons), "back at 136 s");
+    run(&mut sim, 99);
+    assert!(!on(&sim, id, Subsystem::Weapons), "still down at 99 s");
+    run(&mut sim, 2);
+    assert!(on(&sim, id, Subsystem::Weapons), "back at 101 s");
+}
+
+/// A system a script switched off keeps its switch: the passive repair mends its points but never
+/// switches it on; a destroyed one beside it comes back.
+#[test]
+fn a_damaged_system_a_script_switched_off_stays_off() {
+    let (mut sim, id) = game(Profile::Sta1Classic);
+    assert!(sim.edit_subsystem_damage(id, Subsystem::Shields, Fixed::from_int(10)));
+    assert!(sim.edit_subsystem_switch(id, Subsystem::Shields, false));
+    assert!(sim.a1_script_destroy(id, Some(Subsystem::Weapons)));
+    run(&mut sim, 60);
+    assert!(on(&sim, id, Subsystem::Weapons), "the destroyed system is back");
+    let (switched_on, damage) = sim.subsystem_state(id, Subsystem::Shields).unwrap();
+    assert!(!switched_on && damage == Fixed::ZERO, "mended but still off: {damage:?}");
+    assert_eq!(sim.held_system_rows(), vec![(id, 1 << 2)], "and still reported as switched off");
 }
 
 /// The Armada II family has no passive repair here (not compared): the damage stays.

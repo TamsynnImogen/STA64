@@ -4,7 +4,9 @@
 //! whole system's time in Armada I, [`super::seconds_per_hit_point`]) times the race's
 //! `repairStrength` times the race's crew-status factor (`repairYellow` at yellow crew,
 //! `repairRed` at red), whatever its hit points ([`super::a2_modified_system_time`]). It is
-//! switched back on when whole (`Sim::yard_repair_system`).
+//! switched back on when whole (`Sim::yard_repair_system`); only a system a hit destroyed is
+//! (its latch, `SubsystemRow::destroyed`), so one a script switched off stays off.
+//! Yard or repair-ship service adds to the passive repair (not measured).
 //!
 //! STA64's choices, not measured: the repair runs point by point at that rate, so a damaged
 //! system that was not destroyed mends in its share of the time; the crew status is read each
