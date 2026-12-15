@@ -787,7 +787,7 @@ fn in_queue_means_in_a_wormhole_queue_not_under_way() {
 #[test]
 fn in_queue_counts_a_docking_line() {
     let mut s = scene();
-    let [a, b, ..] = s.ids;
+    let [_, b, ..] = s.ids;
     s.view.dock_queued = vec![b];
     run(&s, "assert(A1.InQueue(a) == false, 'not queued'); assert(A1.InQueue(b) == true, 'in a docking line')");
 }
