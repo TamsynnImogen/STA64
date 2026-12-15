@@ -2,16 +2,17 @@
 //! and the presentation-only flight phases from its home hardpoint to the next
 //! unrevealed station edge and back.
 //!
-//! The games keep this in the construction ship's ODF: `numberOfWorkerBees` (6 for
-//! the Dominion's ship, 12 for the Federation, Klingon and Romulan ones, 1 and
-//! `workerBeeName = "empty"` for a base that builds without any), `workerBeeName` (the
-//! SOD of one bee), `weldingBeamSprite` and `weldingBeamWidth` (2.0). Stock flies the
-//! bees from the ship to spots on the new structure and welds there; Refit draws the
-//! same (`bees.rs`, `[Bees]`). `BeeMotion` uses simulation time and a current
-//! edge target.
+//! The rig supplies the count, model, weld sprite and beam width. Resolve
+//! those from mounted content. Flight follows simulation time and the
+//! current edge target.
 
 use bevy::prelude::*;
+use sta_content::Profile;
 use sta_odf::Odf;
+
+// Legacy construction rigs select this model when workerBeeName is absent (both host readers, static).
+const RIG_BEE_MODEL: &str = "fbee";
+
 /// Most bees a site draws, whatever the ODF says.
 pub const MAX_BEES: u8 = 24;
 /// `weldingBeamWidth` the beam's own width is tuned for.
@@ -50,14 +51,21 @@ impl BeeSpec {
 
 /// The bees of a unit's resolved ODF; `None` if it has no `numberOfWorkerBees`
 /// (a unit that is not a construction ship, or content without the key).
-pub fn bee_spec(odf: &Odf) -> Option<BeeSpec> {
+pub fn bee_spec(odf: &Odf, profile: Profile, class: &str) -> Option<BeeSpec> {
     let count = odf.i64("numberofworkerbees")?.clamp(0, MAX_BEES as i64) as u8;
     let named = |key: &str| {
         odf.str(key).map(str::trim).filter(|s| {
             !s.is_empty() && !s.eq_ignore_ascii_case("empty") && !s.eq_ignore_ascii_case("none")
         })
     };
-    let model = named("workerbeename").map(str::to_owned);
+    let model = if profile != Profile::Native
+        && class == "constructionrig"
+        && odf.raw("workerbeename").is_none()
+    {
+        Some(RIG_BEE_MODEL.to_owned())
+    } else {
+        named("workerbeename").map(str::to_owned)
+    };
     let sprite = if odf.raw("weldingbeamsprite").is_some() {
         named("weldingbeamsprite").map(str::to_owned)
     } else {
@@ -267,24 +275,85 @@ mod tests {
         sta_odf::resolve("rig", &mut |_| Some(text.to_owned())).unwrap()
     }
 
+    fn native_spec(raw: &Odf) -> Option<BeeSpec> {
+        bee_spec(raw, Profile::Native, "constructionrig")
+    }
+
+    #[test]
+    fn only_legacy_rigs_default_the_model_and_only_when_absent() {
+        for profile in Profile::ALL {
+            let rig = |key: &str| {
+                let raw = odf(&format!(
+                    "numberOfWorkerBees = 7\nweldingBeamSprite = none\n{key}"
+                ));
+                bee_spec(&raw, profile, "constructionrig").unwrap()
+            };
+            let implicit = rig("");
+            if profile == Profile::Native {
+                assert_eq!((implicit.count, implicit.model), (0, None));
+            } else {
+                assert_eq!(
+                    (implicit.count, implicit.model.as_deref()),
+                    (7, Some(RIG_BEE_MODEL))
+                );
+            }
+            for key in [
+                "workerBeeName = empty",
+                "workerBeeName = NONE",
+                "workerBeeName = \"\"",
+            ] {
+                let off = rig(key);
+                assert_eq!((off.count, off.model), (0, None));
+            }
+            assert_eq!(
+                rig("workerBeeName = sample_wisp").model.as_deref(),
+                Some("sample_wisp")
+            );
+            let plain = odf("numberOfWorkerBees = 7\n");
+            assert_eq!(bee_spec(&plain, profile, "shipyard").unwrap().model, None);
+            assert!(bee_spec(&odf(""), profile, "constructionrig").is_none());
+        }
+    }
+
+    #[test]
+    fn inherited_model_wins_over_the_rig_default() {
+        let raw = sta_odf::resolve("rig", &mut |name| {
+            Some(
+                match name {
+                    "base.odf" => "workerBeeName = sample_needle\n",
+                    _ => "#include \"base.odf\"\nnumberOfWorkerBees = 9\n",
+                }
+                .to_owned(),
+            )
+        })
+        .unwrap();
+        for profile in Profile::ALL {
+            let spec = bee_spec(&raw, profile, "constructionrig").unwrap();
+            assert_eq!(spec.model.as_deref(), Some("sample_needle"));
+        }
+    }
+
     #[test]
     fn count_model_and_width_come_from_the_odf() {
-        let fed = bee_spec(&odf("[X]\nnumberOfWorkerBees = 12\nworkerBeeName = \"fed_s_workbee\"\nweldingBeamSprite = \"weldbeam\"\nweldingBeamWidth = 2.0\n")).unwrap();
+        let small = native_spec(&odf("[X]\nnumberOfWorkerBees = 3\nworkerBeeName = sample_wisp\nweldingBeamSprite = sample_arc\nweldingBeamWidth = 1.5\n")).unwrap();
         assert_eq!(
-            (fed.count, fed.model.as_deref(), fed.width),
-            (12, Some("fed_s_workbee"), 2.0)
+            (small.count, small.model.as_deref(), small.width),
+            (3, Some("sample_wisp"), 1.5)
         );
-        let dom = bee_spec(&odf("numberOfWorkerBees = 6\nworkerBeeName = \"dom_s_workbee\"\nweldingBeamSprite = \"weldbeam\"\nweldingBeamWidth = 5.0\n")).unwrap();
-        assert_eq!(dom.count, 6);
-        assert_eq!(dom.width_scale(), 2.5);
+        let large = native_spec(&odf("numberOfWorkerBees = 11\nworkerBeeName = sample_moth\nweldingBeamSprite = sample_arc\nweldingBeamWidth = 7.5\n")).unwrap();
+        assert_eq!(
+            (large.count, large.model.as_deref()),
+            (11, Some("sample_moth"))
+        );
+        assert_eq!(large.width_scale(), 3.75);
         // A base's ship with no bees to draw.
-        let none = bee_spec(&odf("numberOfWorkerBees = 1\nworkerBeeName = \"empty\"\nweldingBeamSprite = \"empty\"\nweldingBeamWidth = 0\n")).unwrap();
+        let none = native_spec(&odf("numberOfWorkerBees = 1\nworkerBeeName = \"empty\"\nweldingBeamSprite = \"empty\"\nweldingBeamWidth = 0\n")).unwrap();
         assert_eq!((none.count, none.model), (0, None));
         // Not a construction ship, or content that never says.
-        assert_eq!(bee_spec(&odf("unitName = \"x\"\n")), None);
+        assert_eq!(native_spec(&odf("unitName = \"x\"\n")), None);
         // A mod's absurd count is capped.
         assert_eq!(
-            bee_spec(&odf("numberOfWorkerBees = 900\nworkerBeeName = \"b\"\n"))
+            native_spec(&odf("numberOfWorkerBees = 900\nworkerBeeName = \"b\"\n"))
                 .unwrap()
                 .count,
             MAX_BEES
@@ -293,7 +362,7 @@ mod tests {
 
     #[test]
     fn authored_hardpoints_sprite_and_timings_keep_zero_overrides() {
-        let spec = bee_spec(&odf("numberOfWorkerBees = 6\nworkerBeeName = \"bee\"\nworkerBeeHardpoints = \"bot1\" \"bot2\" \"bot3\" \"bot4\" \"bot5\" \"bot6\"\nweldingBeamSprite = \"weldbeam\"\nweldingBeamWidth = 0\ntimeUntilTakeoff = 0\ntimeWelding = 0\ntimeUntilClosure = 0\n")).unwrap();
+        let spec = native_spec(&odf("numberOfWorkerBees = 6\nworkerBeeName = \"bee\"\nworkerBeeHardpoints = \"bot1\" \"bot2\" \"bot3\" \"bot4\" \"bot5\" \"bot6\"\nweldingBeamSprite = \"weldbeam\"\nweldingBeamWidth = 0\ntimeUntilTakeoff = 0\ntimeWelding = 0\ntimeUntilClosure = 0\n")).unwrap();
         assert_eq!(
             spec.hardpoints,
             ["bot1", "bot2", "bot3", "bot4", "bot5", "bot6"]
@@ -303,7 +372,7 @@ mod tests {
             (spec.width, spec.takeoff, spec.welding, spec.closure),
             (0.0, 0.0, 0.0, 0.0)
         );
-        let defaults = bee_spec(&odf("numberOfWorkerBees = 2\nworkerBeeName = \"bee\"\n")).unwrap();
+        let defaults = native_spec(&odf("numberOfWorkerBees = 2\nworkerBeeName = \"bee\"\n")).unwrap();
         assert_eq!(defaults.sprite.as_deref(), Some("phaser"));
         assert_eq!(defaults.stand_off, 15.0);
         assert_eq!(
@@ -315,12 +384,12 @@ mod tests {
             ),
             (1.0, 2.0, 0.5, 2.0)
         );
-        let clamped = bee_spec(&odf("numberOfWorkerBees = 1\nworkerBeeName = \"bee\"\ntimeUntilTakeoff = -3\ntimeWelding = -1\ntimeUntilClosure = -2\n")).unwrap();
+        let clamped = native_spec(&odf("numberOfWorkerBees = 1\nworkerBeeName = \"bee\"\ntimeUntilTakeoff = -3\ntimeWelding = -1\ntimeUntilClosure = -2\n")).unwrap();
         assert_eq!(
             (clamped.takeoff, clamped.welding, clamped.closure),
             (0.0, 0.0, 0.0)
         );
-        let hover = bee_spec(&odf("numberOfWorkerBees = 1\nworkerBeeName = \"bee\"\nSTA64_workerBeeStandOff = 0\n")).unwrap();
+        let hover = native_spec(&odf("numberOfWorkerBees = 1\nworkerBeeName = \"bee\"\nSTA64_workerBeeStandOff = 0\n")).unwrap();
         assert_eq!(hover.stand_off, 0.0);
         let mut motion = BeeMotion::new(0.0, Vec3::ZERO);
         let edge = Vec3::new(10.0, 0.0, 0.0);
@@ -333,7 +402,7 @@ mod tests {
 
     #[test]
     fn phase_is_sim_timed_and_edge_changes_stop_welding() {
-        let spec = bee_spec(&odf("numberOfWorkerBees = 1\nworkerBeeName = \"bee\"\n")).unwrap();
+        let spec = native_spec(&odf("numberOfWorkerBees = 1\nworkerBeeName = \"bee\"\n")).unwrap();
         let home = Vec3::ZERO;
         let edge = Vec3::new(40.0, 0.0, 0.0);
         let mut regular = BeeMotion::new(0.0, home);
@@ -373,7 +442,7 @@ mod tests {
 
     #[test]
     fn late_or_reappearing_edges_start_travel_at_current_time() {
-        let spec = bee_spec(&odf("numberOfWorkerBees = 1\nworkerBeeName = \"bee\"\n")).unwrap();
+        let spec = native_spec(&odf("numberOfWorkerBees = 1\nworkerBeeName = \"bee\"\n")).unwrap();
         let home = Vec3::ZERO;
         let edge = Vec3::new(80.0, 0.0, 0.0);
         let mut bee = BeeMotion::new(0.0, home);

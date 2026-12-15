@@ -597,8 +597,11 @@ fn sync_construction(
         // The builder's ODF says how many bees there are and what they look like.
         let spec = builder
             .and_then(|b| curr.units.iter().find(|u| u.id == b))
-            .and_then(|b| content.as_ref()?.0.unit(b.def))
-            .and_then(|d| bee_spec(&d.raw));
+            .and_then(|b| {
+                let db = &content.as_ref()?.0;
+                let def = db.unit(b.def)?;
+                bee_spec(&def.raw, db.profile(), &def.class.0)
+            });
         if let Some(spec) = spec.as_ref().filter(|s| s.count > 0) {
             for bee in 0..spec.count {
                 for kind in [SpecialKind::Weld, SpecialKind::Arc, SpecialKind::Hot] {
