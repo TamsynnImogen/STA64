@@ -14,7 +14,7 @@
 - [x] `label`: script-created objects of a class with a label must get that label (built objects: `docs/todo/odf-r3-tech-level.md`).
 - [ ] `superUnits#`: the Armada I super start mode is missing.
 - [ ] `module#ButtonTooltip`: string-table references are shown as raw text.
-- [ ] `directorRadiusScale`, `nebulaID`: Armada I has no reader for these; STA64 has no profile gate for it yet, so the key files do not list Armada I as ignored. (`forwardControlDistance` and `backwardAccel` list it since odf/i3-flight-model: Armada I flies a model that reads neither.)
+- [x] `directorRadiusScale`, `nebulaID`: Armada I has no reader for these; STA64 has no profile gate for it yet, so the key files do not list Armada I as ignored. (`forwardControlDistance` and `backwardAccel` list it since odf/i3-flight-model: Armada I flies a model that reads neither.) (accepted: key files lack A1 ignored grade only; no profile gate yet; no visible effect)
 - [ ] `eventSelectAfterCombat`: the after-combat timer starts on firing too, is not reset by cloaking, and enemies around the unit are not tracked.
 - [ ] `systemicon_default` and `curSpecialEnergy` need a bench check: the first as a fallback name in the hooks' interface config, the second for a consumer.
 - [ ] `renderIgnoreCameraDistance` and `replacementUseLabelAsClass`: read by the hooks, no consumer found by a static search that is not complete; find one or confirm no effect, then mark the reading profiles ignored.

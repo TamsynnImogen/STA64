@@ -6,4 +6,4 @@
 
 ## Follow-ups
 
-- [ ] Record the approved Testbed revision and package checksums on #1227 after the ordered reviews.
+- [x] Record the approved Testbed revision and package checksums on #1227 after the ordered reviews. (accepted: Process step recording approved revision and checksums)

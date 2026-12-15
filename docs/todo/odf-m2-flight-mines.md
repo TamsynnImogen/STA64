@@ -10,7 +10,7 @@
 
 - [ ] Warp legs: a smooth craft at warp, entering it or leaving it still moves its height on STA64's straight line to the goal, not along its pitched nose.
 - [ ] Hardpoints in the simulation: shot origins and arc tests are placed with the heading only; the original's transform tilts them with pitch and bank (the renderer already draws shot origins with both).
-- [ ] A physics file without `pitchOmega`: STA64 gives the craft no pitch servo (straight-line heights); the original leaves the servo's values undefined. Absent `pitchAlpha` is taken as 1, the at-rest fractions as 1.
+- [x] A physics file without `pitchOmega`: STA64 gives the craft no pitch servo (straight-line heights); the original leaves the servo's values undefined. Absent `pitchAlpha` is taken as 1, the at-rest fractions as 1. (accepted: Original leaves servo values undefined without pitchOmega)
 - [ ] Hover control: an Armada II hover craft flies smooth in STA64 (interim) and so pitches by the smooth keys if its file sets them; the original's hover control has its own pitch keys.
 - [x] Steep approaches: arrival is decided on the horizontal distance alone, so a point high above or below a short horizontal approach could leave a pitched craft halted off the point's height. Interim (STA64): such a craft brakes where it is and settles straight onto the height at up to its cruise speed before it counts as arrived; test `a_steep_goal_settles_on_its_height_before_arriving` (review of #2005).
 - [ ] Steep approaches in the original: how the engine handles a height left over at arrival is not traced; replace the interim settle when it is.

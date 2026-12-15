@@ -8,5 +8,5 @@
 ## Follow-ups
 
 - [ ] Armada I: trace what reads the nanite keys and how the scramble looks there (static), then replace the button trade on its HUD.
-- [ ] The info panel's home is its size when the scramble starts; a node of a taller info variant that appears mid-scramble does not move.
+- [x] The info panel's home is its size when the scramble starts; a node of a taller info variant that appears mid-scramble does not move. (accepted: Taller info variant mid-scramble edge case)
 - [ ] Return branch: only the straight glide is ported; the end of the scramble snaps panels home (the original's clean-up is not decoded).

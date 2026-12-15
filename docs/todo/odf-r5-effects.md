@@ -18,7 +18,7 @@ Static verdicts of the R5 sweep slice written into the key files; the FO beam im
 - [x] `cycleColorRed`, `cycleColorGreen`, `cycleColorBlue` (Armada II family): the weapon enhancer's wave light, the first colour seen staying, and Roots' combined light under its config switch. Done in odf/render-lights (#1954).
 - [ ] `battleOrdnance`, `frigateOrdnance`, `formationBehind`, `formationRadius` (Armada II family): the bio pulse formation (supporters on a circle behind the main unit, cached per weapon and group size) and its two ordnance shots are not implemented. Deferred from this PR (#1955).
 - [ ] `ShieldSpecial1` to `ShieldSpecial4` (Fleet Operations hooks): the special shield types are not drawn, so their models are not read. Deferred from this PR (#1956).
-- [ ] `detectRange`: no mine array class in STA64. Deferred from this PR (#1956).
+- [x] `detectRange`: no mine array class in STA64. Deferred from this PR (#1956). (dup of odf-m2-flight-mines.md:19 deferred mine array keys)
 - [x] `AppearanceView` gains `overrides` ahead of `a1_attitudes`, which changes the postcard layout of view logs; `VIEW_LOG_REV` in `crates/sta_sim/src/fake.rs` is bumped to `SEAM_REV + 19` (review of #1952).
-- [ ] Computer override visual: the hardpoint node is looked up once when the phase's model is spawned; a craft whose model nodes are not attached yet keeps the centre for that phase, with no retry (review of #1952).
+- [x] Computer override visual: the hardpoint node is looked up once when the phase's model is spawned; a craft whose model nodes are not attached yet keeps the centre for that phase, with no retry (review of #1952). (accepted: Edge case when nodes not attached yet)
 - [ ] Ion storm: the damage radius does not follow the drawn growth; whether the original's radius scales with the count is not traced (review of #1952).

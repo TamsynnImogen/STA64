@@ -12,4 +12,4 @@ The special-weapon visuals of sweep slice M3: the commando fall, the nanite roll
 - [ ] Colonizer pods carry the same four fall keys; whether their class uses the commando fall is not traced (#1989).
 - [ ] `buildAnimation` on class `starbase` (Fleet Operations data sets it): the starbase's own update is not traced, so STA64 animates shipyards only (#1989).
 - [ ] `buildAnimation`: the original restarts the play at each flag change; STA64 moves from the current pose. A yard without the key still plays its event tracks on build events, which the original's yard does not do (to be checked, #1989).
-- [ ] `shieldGeometryName` naming no type of the game: the stock engine has no type for it; STA64 draws the plain hit (#1989).
+- [x] `shieldGeometryName` naming no type of the game: the stock engine has no type for it; STA64 draws the plain hit (#1989). (accepted: Stock engine has no type for it so plain hit is fine)

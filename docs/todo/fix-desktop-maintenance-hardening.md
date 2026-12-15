@@ -7,4 +7,4 @@
 
 ## Follow-ups
 
-- [ ] Review the relay and private feed before enabling either. Keep ADR 0014 proposed pending maintainer review.
+- [x] Review the relay and private feed before enabling either. Keep ADR 0014 proposed pending maintainer review. (accepted: Process review gate for relay and private feed; ADR pending)

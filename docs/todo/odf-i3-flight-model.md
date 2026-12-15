@@ -14,5 +14,5 @@
 - [x] Nebula `damageValue` below zero with `damageVariance = 0`: `combat::casualty::varied` returns the value unfloored when the variance is not positive, so the nebula tick deals a negative amount and raises shields (or hull) instead of the stated floor at zero. Floor the drawn amount in `nebula.rs` and add a test (review of #1966; needs a build).
 - [ ] Ion storm `damageValue`: a negative value is still read as zero (the engine keeps it as a negative whole number); its effect is not traced.
 - [ ] Ion storm `damageValue` in Armada I: not re-traced; STA64 keeps the fraction there.
-- [ ] `backwardAccel` absent under the Fleet Operations hooks: the original leaves the value undefined; STA64 takes the forward acceleration.
+- [x] `backwardAccel` absent under the Fleet Operations hooks: the original leaves the value undefined; STA64 takes the forward acceleration. (accepted: backwardAccel undefined in original; forward fallback)
 - [ ] Deferred from sweep slice R4 (tracked in #1967): the stock Armada II dogfight switch to the combat physics set for smooth craft; the planet-shield system (`hitPoints`, `hitPercent`); the refuge nebula type for the AI; the Roots rules of `lodShift` and `percentNebulaWarn`; Armada I's `collisionRadius` override of the object radius; the asteroid force model (`orbitingSpeed`).

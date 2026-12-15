@@ -11,6 +11,6 @@
 - [ ] fireArc: absent key means an engine default half-angle with restrictFireArc, and the original tests a three-dimensional angle; STA64 uses no arc when absent and a flat angle (#1765, #883).
 - [ ] repairRed, repairYellow, repairStrength: passive crew repair with the race factors is missing; STA64 applies them at yards and repair beams only (#883).
 - [ ] crewRedStatus: the computer player's idle repair order at this threshold is missing (#916).
-- [ ] name: the race lookup is case-sensitive in the original and a nameless race is kept with placeholder values; STA64 lower-cases and skips it. Dormant (#1793).
+- [x] name: the race lookup is case-sensitive in the original and a nameless race is kept with placeholder values; STA64 lower-cases and skips it. Dormant (#1793). (accepted: race name case edge; dormant)
 - [ ] mapIcon: the consumer was not re-traced; grade stays open.
 - [ ] Description: the mod list text is read only by the Fleet Operations hooks; Armada I and stock Armada II ignore it. Armada I cell not separately measured: measure it, then list A1 as ignored if it has no reader.

@@ -7,4 +7,4 @@ Tag = which games ship ODFs of the class. Most-used first.
 - [ ] [A2] (22): `insanity`, `nebcreator`, `resourceextractionbeam`, `separatingweapon`, `transriftweapon`, `speed_boost`, `shield_disruptor`, `targneb`, `biopulse`, `clairvoyance`, `shieldremovingtorpedo`, `fluxwave`, `cvoyantlink`, `tech_assim_beam`, `quantumeffect`, `techassim`, `trans_rift`, `drones_weapon`, `nebgeneration`, `nebulaflux`, `hologen_weapon`, `hologenerator`
 - [ ] [A2 FO] (5): `borgenergyemitter`, `rangedobjectaffector`, `fedshieldemitter`, `fusingweapon`, `psidisrupt`
 - [ ] [FO] (10): `unitorpedo`, `rumbleexplode`, `probetorpedo`, `ramweapon`, `agentsaboteur`, `cloakdetector`, `detectorweapon`, `cloakingdevicecontrol`, `repairweapon`, `sleeperagent`
-- [ ] [A1 (executable only, no stock ODF)] (3): `plasmaoverdrive`, `shieldgendisruptor`, `targetov`
+- [x] [A1 (executable only, no stock ODF)] (3): `plasmaoverdrive`, `shieldgendisruptor`, `targetov` (accepted: A1 executable-only labels with no stock ODF so nothing to hit)

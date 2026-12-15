@@ -5,7 +5,7 @@ Ignored on purpose, interim parts (read from the executable, static):
 - [ ] Utritium field growth in Armada II and Fleet Operations: `scaleCount` is ignored and its constructor default stands in; what drives the field's size there (`scaleValue`'s consumer) is not traced.
 - [ ] Resource extraction beam: no game reads `extractionInterval`; the original's pulse interval is not traced, so STA64 drains every tick. The pulse also emits an impact spark and hull-hit sound each tick (about 30 a second); the sim owner (#883) throttles the presentation once the interval is traced.
 - [x] The generated ODF tables show `x` only for keys known to exist in the game. The handbook game filter uses those presence markers, and `ignored` still carries the support rules.
-- [ ] Armada I `timeAtMaxSize`: the original matches it as a line prefix, so `timeAtMaxSize=3` (no space before `=`) is ignored there; STA64 reads both forms (the parser keeps no spacing).
+- [x] Armada I `timeAtMaxSize`: the original matches it as a line prefix, so `timeAtMaxSize=3` (no space before `=`) is ignored there; STA64 reads both forms (the parser keeps no spacing). (accepted: STA64 parser is more lenient; harmless)
 - [ ] Chant `SpeedModifier`: in Armada II and Fleet Operations only hover-controlled craft take it; STA64 applies it to every craft (no craft control modes yet).
 - [ ] `ship` and `miner` relay flags in Armada I: the original reads neither, STA64 still uses `ship` for mobile producers and `miner` for who mines in every profile; profile-gate them.
 - [ ] `logoFileNames` in Armada I and Armada II: neither engine reads it; STA64 draws it through the extension's `logoDecal` keys in every profile. Decide whether a mod's `logoDecal` keys count as asking for it there.

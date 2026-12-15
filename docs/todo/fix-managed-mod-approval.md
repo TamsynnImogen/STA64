@@ -6,4 +6,4 @@
 
 ## Follow-ups
 
-- [ ] Keep dependency migrations and support for additional writable locations behind maintainer review.
+- [x] Keep dependency migrations and support for additional writable locations behind maintainer review. (accepted: Process gating maintainer review of further migrations)

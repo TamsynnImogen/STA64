@@ -14,7 +14,7 @@
 - [ ] Mission fleets (B1b): defenders skip ships repairing others (Fleet Operations hook: also ships on their way to repair or warping alone); the view does not show a craft's current order.
 - [ ] Mission fleets (B1b): a cloaking spotter's alert status is not set.
 - [ ] Mission fleets: the leader of a stay-in-formation move that dies is replaced by the sim's group takeover (ADR 0011 G9); the original halts the fleet until its time-out (inferred, bench K1).
-- [ ] Mission fleets: the fleet's leader speed cap applies to every group leader in the sim, the original's only to fleet leaders (same effect for fleet moves).
+- [x] Mission fleets: the fleet's leader speed cap applies to every group leader in the sim, the original's only to fleet leaders (same effect for fleet moves). (accepted: Same effect for fleet moves)
 - [ ] Mission fleets: the converter does not name the defend fleet class's methods, so a mod DLL's calls on one are not converted.
 - [ ] Mission fleets: fleet weeding keeps derelict (uncrewed) members; the engine drops them. Use `derelict::latched` when weeding.
 - [ ] Mission fleets: the defend fleet's random point moves in 3D with height unclamped; the engine keeps it on the terrain.

@@ -14,5 +14,5 @@
 - [ ] Cost and payout factors for the AI handicap (#916).
 - [ ] Computer player: the skirmish AI balances freighters across nodes by each node's own resource, not by the resource each freighter would take there.
 - [ ] The drawn mining beam and the weapon range a freighter works at are still chosen by the node's own resource, not the one the freighter mines there.
-- [ ] Fleet Operations freighters' `resourcesCanHandle` is read only under Sta2Classic; the hold rule gives the same choice on the installed data, but a mod freighter with a hold its `resourcesCanHandle` does not name would mine that resource.
+- [x] Fleet Operations freighters' `resourcesCanHandle` is read only under Sta2Classic; the hold rule gives the same choice on the installed data, but a mod freighter with a hold its `resourcesCanHandle` does not name would mine that resource. (accepted: Mod freighter with unnamed hold edge case; installed data gives same choice)
 - [ ] Armada I freighter mining rate: STA64's 15 a second is not measured.

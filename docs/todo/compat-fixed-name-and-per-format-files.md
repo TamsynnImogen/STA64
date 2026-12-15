@@ -14,7 +14,7 @@ CFG:
 - [ ] `[A1 A2]` value kinds: rectangle, sprite name, colour, cursor, point pair. Check `gui_cfg.rs` has a typed reader for each.
 
 SPR (syntax is covered: every directive, material, track kind, interpolation, row flag and emitter parameter in the three installs has a name in source):
-- [ ] `[A1 A2 FO]` an unknown emitter type silently becomes `spray`; warn instead.
+- [x] `[A1 A2 FO]` an unknown emitter type silently becomes `spray`; warn instead. (done: a2fmt/src/spr.rs:744)
 - [ ] `[A1]` `@tmaterial=wormhole`, `[A1 A2]` `alphathreshold`: named; check they are drawn, not only parsed.
 - [ ] Sprite files not named: `[A1 A2]` `gui_map.spr`; `[A2]` `gui_cardassian.spr`, `gui_species8472.spr`; `[A2 FO]` `gui_credits.spr`; `[FO]` `gui_dominion.spr`, `systembackgrounds.spr`, `systemimages.spr`, `miniimages.spr`, `fleetops_comp.spr`; `[A1 A2 FO]` `tex_anim.spr`, `tex_anim_gui.spr` (normally `@include`d).
 - [ ] Font sets: `[A2]` the font file name is built from a name and a size; only `fontfinal4_10/13/16` are named. Unnamed: `[A2 FO]` `fontfinal4_12/15/19/20/24`; `[FO]` `fontfinal4_9/14/17/18/18_large/18_small/30/31/38/48`, `fontsmall_5/6/8/10`.
