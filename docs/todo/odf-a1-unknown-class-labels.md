@@ -1,4 +1,4 @@
-# Armada I profile: unknown class labels create no object (PR #NN)
+# Armada I profile: unknown class labels create no object (PR #2070)
 
 ## Follow-ups
 
