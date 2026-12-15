@@ -8,6 +8,7 @@ use sta_sim::view::PlayerView;
 use sta_sim::{EntityId, Fixed, PlayerId, TeamId, WorldSource};
 
 use super::*;
+use super::commands::ButtonOdfColors;
 use crate::app::configure_sets;
 use crate::sim_link::{CommandQueue, Selection};
 use crate::ui::hud::{Armed, ExternalFeed, HudPlugin};
@@ -1373,11 +1374,6 @@ fn metadata_groups_only_available_actions() {
                 param: None,
                 tooltip: Some("GUI_MOVE_TOOLTIP".into()),
                 verbose: Some("GUI_MOVE_VERBOSE".into()),
-                normal: None,
-                hovered: None,
-                pressed: None,
-                disabled: None,
-                active: None,
                 ..Default::default()
             },
         );
@@ -1414,13 +1410,34 @@ fn recrew_button_is_lit_while_the_toggle_is_on() {
 fn move_shows_in_the_stock_palette_only_where_the_install_command_list_names_it() {
     let db = content();
     let feed = feed(&db);
-    let has_move = |native: &NativeCommands| buttons(&feed, Page::Top, native).iter().any(|b| b.act == Act::Target(TargetMode::Move));
-    assert!(has_move(&NativeCommands::default()), "no command list: the shared button stays");
-    let without = NativeCommands { listed: Some(["attack".to_owned(), "stop".to_owned()].into()), ..default() };
-    assert!(!without.offers("move.odf") && without.offers("STOP.odf"));
-    assert!(!has_move(&without));
-    let with = NativeCommands { listed: Some(["attack".to_owned(), "move".to_owned()].into()), ..default() };
-    assert!(has_move(&with));
+    let has = |native: &NativeCommands, act: Act| buttons(&feed, Page::Top, native).iter().any(|b| b.act == act);
+    let move_act = Act::Target(TargetMode::Move);
+    assert!(has(&NativeCommands::default(), move_act.clone()), "no command list: the shared button stays");
+    let listing = |stems: &[&str]| {
+        let mut native = NativeCommands { listed: Some(stems.iter().map(|s| (*s).to_owned()).collect()), ..default() };
+        for (stem, code) in [("attack", "ATTACK"), ("stop", "STOP"), ("move", "GO")].into_iter().filter(|(stem, _)| stems.contains(stem)) {
+            native.commands.insert(stem.into(), NativeCommand { odf: format!("{stem}.odf"), command: code.into(), button: stem.into(), ..default() });
+        }
+        native
+    };
+    let without = listing(&["attack", "stop"]);
+    assert!(!has(&without, move_act.clone()));
+    assert!(has(&without, Act::Stop));
+    assert!(has(&listing(&["attack", "move"]), move_act));
+}
+
+/// #1793: the Armada II family loads only the command ODFs its list names, so a shared action whose command the list
+/// leaves out has no button, and the loader no longer adds STA64's own set beside a list (read from the executable,
+/// static).
+#[test]
+fn an_unlisted_command_has_no_button_and_is_not_loaded() {
+    let db = content();
+    let feed = feed(&db);
+    let mut native = NativeCommands { listed: Some(["attack".to_owned()].into()), ..default() };
+    native.commands.insert("attack".into(), NativeCommand { odf: "attack.odf".into(), command: "ATTACK".into(), button: "attack".into(), ..default() });
+    let shown = buttons(&feed, Page::Top, &native);
+    assert!(!shown.iter().any(|b| b.act == Act::Stop), "stop is not listed");
+    assert!(buttons(&feed, Page::Top, &NativeCommands::default()).iter().any(|b| b.act == Act::Stop), "no list: STA64's own set");
 }
 
 const _: () = assert!(OPENER_ORDERS < OPENER_BUILD && OPENER_BUILD < OPENER_FORMATIONS && OPENER_FORMATIONS < OPENER_AI);
@@ -1450,7 +1467,7 @@ fn commands_follow_the_cells_their_data_names_before_the_special_weapons() {
     let record = |odf: &str, command: &str, cell: [usize; 2]| NativeCommand {
         odf: format!("{odf}.odf"), command: command.into(), button: format!("b_{odf}"), preferred: Some(cell), menu: None,
         source: Vec::new(), source_any: false, source_not: Vec::new(), dest: Vec::new(), needs_target: true, param: None, display_trade: false, is_buy: false, is_toggle: false,
-        tooltip: None, verbose: None, normal: None, hovered: None, pressed: None, disabled: None, active: None,
+        tooltip: None, verbose: None,
     };
     let position = |native: &NativeCommands, act: Act| buttons(&feed, Page::Top, native).iter().position(|b| b.act == act);
     // Both share the native command-type priority; the cells decide.
@@ -1480,7 +1497,7 @@ fn transport_shows_in_the_stock_palette_only_where_the_command_data_places_it() 
     let record = |preferred| NativeCommand {
         odf: "transport.odf".into(), command: "TRANSPORT".into(), button: "b_transport".into(), preferred, menu: None,
         source: Vec::new(), source_any: false, source_not: Vec::new(), dest: Vec::new(), needs_target: true, param: None, display_trade: false, is_buy: false,
-        tooltip: None, verbose: None, normal: None, hovered: None, pressed: None, disabled: None, active: None,
+        tooltip: None, verbose: None,
         ..Default::default()
     };
     let mut native = NativeCommands::default();
@@ -1498,7 +1515,7 @@ fn patrol_and_guard_show_where_the_command_data_places_them_and_arm_their_picks(
     let record = |odf: &str, command: &str| NativeCommand {
         odf: format!("{odf}.odf"), command: command.into(), button: format!("b_{odf}"), preferred: Some([3, 1]), menu: None,
         source: Vec::new(), source_any: false, source_not: Vec::new(), dest: Vec::new(), needs_target: true, param: None, display_trade: false, is_buy: false, is_toggle: false,
-        tooltip: None, verbose: None, normal: None, hovered: None, pressed: None, disabled: None, active: None,
+        tooltip: None, verbose: None,
     };
     let acts = |native: &NativeCommands| buttons(&feed, Page::Top, native).into_iter().map(|b| b.act).collect::<Vec<_>>();
     assert!(!acts(&NativeCommands::default()).contains(&Act::Target(TargetMode::Patrol)), "no command data: no button");
@@ -1528,11 +1545,6 @@ fn native_formation_choices_keep_odf_identity_and_cannot_queue_orders() {
             param: None,
             tooltip: Some(tip.into()),
             verbose: Some(format!("{tip}_VERBOSE")),
-            normal: None,
-            hovered: None,
-            pressed: None,
-            disabled: Some(Color::srgb(0.2, 0.3, 0.4)),
-            active: None,
             ..Default::default()
         });
     }
@@ -1548,7 +1560,6 @@ fn native_formation_choices_keep_odf_identity_and_cannot_queue_orders() {
     assert_eq!(choices[1].sprite_names, ["b_zeta"]);
     assert!(choices.iter().all(|b| b.look == Look::Locked && !b.keep_label));
     assert!(choices.iter().all(|b| model::command(&feed, &b.act).is_none()));
-    assert_eq!(metadata(&native, &choices[0].act).unwrap().disabled, Some(Color::srgb(0.2, 0.3, 0.4)));
     assert!(shown.iter().any(|b| b.act == Act::Back));
     assert!(!shown.iter().any(|b| matches!(b.act, Act::Formation(_))));
     assert!(buttons(&feed, Page::Top, &native).iter().any(|b| b.act == Act::Stop));
@@ -1575,11 +1586,6 @@ fn stock_formation_buttons_keep_icons_and_grey_out_unmapped_entries() {
             param,
             tooltip: Some(format!("{odf}_TIP")),
             verbose: None,
-            normal: None,
-            hovered: None,
-            pressed: None,
-            disabled: None,
-            active: None,
             ..Default::default()
         });
     }
@@ -2970,9 +2976,65 @@ fn a_special_switch_button_is_lit_and_tinted_only_while_the_switch_is_on() {
     assert!(!special_lit(&feed, 3), "a unit that is not selected lights nothing");
 
     let blue = Color::srgba(0.5, 0.5, 1.0, 1.0);
-    let native = NativeCommands { button_active: Some(blue), ..default() };
-    assert_eq!(button_colors(&Act::Special(3), &native).active, blue);
-    assert_eq!(button_colors(&Act::Special(3), &NativeCommands::default()).active, GuiButtonColors::default().active);
-    // Other buttons keep their own palette: the shared tint is for specials only.
-    assert_eq!(button_colors(&Act::Back, &native).active, GuiButtonColors::default().active);
+    let native = NativeCommands { button_colors: ButtonOdfColors { active: Some(blue), ..default() }, ..default() };
+    assert_eq!(button_colors(&native).active, blue);
+    assert_eq!(button_colors(&NativeCommands::default()).active, GuiButtonColors::default().active);
+}
+
+/// Every grid button (command, build item, special weapon) takes the shared button ODF's state colours, one global set
+/// in every game (read from the executables, static); a state the file leaves out keeps STA64's tint.
+#[test]
+fn every_grid_button_takes_the_shared_button_odfs_state_colours() {
+    let red = Color::srgba(0.5, 0.0, 0.0, 1.0);
+    let orange = Color::srgba(1.0, 0.75, 0.5, 1.0);
+    let native = NativeCommands {
+        button_colors: ButtonOdfColors { disabled: Some(red), pressed: Some(orange), ..default() },
+        ..default()
+    };
+    let colors = button_colors(&native);
+    assert_eq!(colors.disabled, red);
+    assert_eq!(colors.pressed, orange);
+    assert_eq!(colors.hovered, GuiButtonColors::default().hovered);
+}
+
+/// A recycle command's button shows the selected recycling station's return, `100 / recycleExchangeRate` rounded; no
+/// station selected, or another command, shows nothing (read from the executable, static).
+#[test]
+fn a_recycle_button_shows_the_selected_stations_return() {
+    let fake = sta_content::fake::db();
+    let mut builder = ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+    for weapon in fake.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    for unit in fake.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_station" {
+            unit.repair.recycle_exchange_rate = Some(Fixed::from_int(2) / Fixed::from_int(3));
+        }
+        builder = builder.unit(unit);
+    }
+    let db = Arc::new(builder.build().unwrap());
+    let mut source = ScriptedSource::from_json5(
+        "{ units: [{ id: 1, def: 'fx_cruiser', owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },
+                   { id: 2, def: 'fx_station', owner: 1, hull: 100, rails: [{ at: 0, pos: { x: 50, y: 0, z: 0 } }] }] }",
+        &db,
+    )
+    .unwrap();
+    let view = (*source.step(&[]).view).clone();
+    let mut f = HudFeed { view: Arc::new(view), player: PlayerId(1), selected: vec![EntityId(1), EntityId(2)], content: Some(db.clone()), ..Default::default() };
+    let recycle = NativeCommand { command: "RECYCLE_METAL".into(), ..default() };
+    assert_eq!(recycle_label(&f, &recycle).as_deref(), Some("150"));
+    let stop = NativeCommand { command: "STOP".into(), ..default() };
+    assert_eq!(recycle_label(&f, &stop), None);
+    f.selected = vec![EntityId(1)];
+    assert_eq!(recycle_label(&f, &recycle), None, "no recycling station selected");
+}
+
+/// The trade and recycle labels span the button, centred, their foot a few pixels above its lower edge.
+#[test]
+fn rate_labels_are_centred_and_bottom_aligned() {
+    let node = rate_label_node();
+    assert_eq!((node.left, node.right), (Val::Px(0.0), Val::Px(0.0)));
+    assert_eq!(node.bottom, Val::Px(RATE_LABEL_LIFT));
+    assert_eq!(node.justify_content, JustifyContent::Center);
 }

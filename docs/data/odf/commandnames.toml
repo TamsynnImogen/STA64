@@ -6,7 +6,7 @@ kind = "string;array"
 purpose = "Lists command ODFs available in the command interface"
 
 [support]
-status = "partial"
-note = "The Armada II family palette loads exactly the command ODFs this list names, in order; STA64 also loads a fixed set of command ODFs the list omits. Armada I has no command list. Executable (static); Fleet Operations derived (their hooks add palette slots)."
+status = "yes"
+note = "The Armada II family palette loads exactly the command ODFs this list names, in order; a shared action whose command is not listed has no button. Without a list STA64 loads its own set by the stock file names. Armada I has no command list. Executable (static); Fleet Operations derived (their hooks add palette slots)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

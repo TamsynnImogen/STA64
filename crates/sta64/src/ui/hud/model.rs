@@ -1154,6 +1154,13 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
         if own.len() > 1 && weapon.is_some_and(|weapon| weapon.fleet_policy.single_selection) {
             continue;
         }
+        // `showOnlyIfHasTech` (3.x): hidden, not greyed, while the team lacks the weapon's technology.
+        if let (Some(weapon), Some(db)) = (weapon, feed.content.as_deref())
+            && weapon.fleet_policy.hide_without_tech
+            && !own.iter().any(|&id| sta_sim::specials::a1_weapon_researched(&feed.view, db, id, weapon))
+        {
+            continue;
+        }
         let channel_on = matches!(kind, sta_sim::specials::SpecialKind::A2(_))
             && own.iter().any(|&id| sta_sim::specials::a1_special_active(&feed.view, id, *slot));
         let targeted = (*kind == sta_sim::specials::SpecialKind::Replace
@@ -1735,6 +1742,38 @@ mod tests {
         assert!(matches!(command(&f, &Act::Special(0)), Some((CommandKind::Order(Order::Special { slot: 0, target: sta_sim::command::Target::None, .. }), _))));
         let targeted = super::super::target_order(&f, TargetMode::Special(1), Some(EntityId(2)), None);
         assert!(matches!(targeted, Some((orders, _)) if matches!(&orders[0], Order::Special { slot: 1, target: sta_sim::command::Target::Entity(EntityId(2)), .. })));
+    }
+
+    /// #1958: `showOnlyIfHasTech` (3.x) hides a special's button while the team lacks its technology; without the
+    /// key the button stays. Invented names.
+    #[test]
+    fn show_only_if_has_tech_hides_a_special_until_its_technology_is_available() {
+        let specials = |hide: bool, station: bool| {
+            let build = ContentDb::builder().profile(sta_content::Profile::Fo3);
+            let mut ship = UnitDef::new("special_ship", "craft");
+            ship.special_energy_max = Fixed::from_int(10);
+            let mut weapon = WeaponDef::new("gated_special", "myotron", WeaponKind::Projectile);
+            weapon.a2_special = Some(A2SpecialDef {
+                target: A2Target::Immediate, effect: A2Effect::RestoreShields(Fixed::ONE),
+                duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
+            });
+            weapon.fleet_policy.hide_without_tech = hide;
+            weapon.raw = Arc::new(sta_odf::resolve("gated_special", &mut |_| Some("buttonSlot = 1\n".to_owned())).unwrap());
+            ship.hardpoints.push(Hardpoint { weapon: DefRef::new("gated_special"), node: String::new(), arc: None });
+            let db = build.weapon(weapon).unit(ship).unit(UnitDef::new("gate_station", "starbase"))
+                .tech_tree(TechTree::parse("t.tt", "special_ship 0\ngate_station 0\ngated_special 1 gate_station\n").0)
+                .build().unwrap();
+            let mut units = vec![unit(&db, 1, "special_ship", 1, 100.0, None)];
+            if station {
+                units.push(unit(&db, 2, "gate_station", 1, 100.0, None));
+            }
+            let f = feed(db, units, &[1]);
+            grid_with_capacity(&f, Page::Top, usize::MAX).iter()
+                .filter(|b| matches!(b.act, Act::Special(_) | Act::Target(TargetMode::Special(_)))).count()
+        };
+        assert_eq!(specials(true, false), 0, "hidden while the technology is missing");
+        assert_eq!(specials(true, true), 1, "shown once it is available");
+        assert_eq!(specials(false, false), 1, "without the key the button stays (greyed)");
     }
 
     #[test]
@@ -2962,7 +3001,6 @@ mod tests {
         native.commands.insert("cancelbuild".into(), NativeCommand {
             odf: "cancelbuild.odf".into(), command: "NONE".into(), button: "b_cancel".into(),
             preferred: Some([0, 3]), menu: None, source: Vec::new(), param: None, tooltip: None, verbose: None,
-            normal: None, hovered: None, pressed: None, disabled: None, active: None,
             ..Default::default()
         });
         native

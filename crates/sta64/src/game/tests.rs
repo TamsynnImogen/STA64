@@ -100,9 +100,13 @@ fn local_race_skin_resets_between_matches_and_does_not_follow_selection() {
     app.world_mut().resource_mut::<LocalRace>().interface_sprites = Some("second.spr".into());
     app.update();
     assert_eq!(app.world().resource::<GuiSkin>().table.as_deref(), Some("second.spr"));
+    app.world_mut().resource_mut::<LocalRace>().sprites_override_global = true;
+    app.update();
+    assert!(app.world().resource::<GuiSkin>().override_global);
     app.world_mut().remove_resource::<LocalRace>();
     app.update();
     assert_eq!(app.world().resource::<GuiSkin>().table, None);
+    assert!(!app.world().resource::<GuiSkin>().override_global, "no race resets the opt-in");
 }
 
 #[test]

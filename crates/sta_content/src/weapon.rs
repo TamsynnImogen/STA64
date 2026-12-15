@@ -472,6 +472,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             terrain_only: own == "cannonimp" && r.flag("targetTerrainOnly") == Some(true),
             shift_hardpoint: own == "cannonimp" && r.flag("HardpointShift") == Some(true),
             single_selection: r.flag("showInMultiSelect") == Some(false),
+            hide_without_tech: profile == crate::Profile::Fo3 && r.flag("showOnlyIfHasTech") == Some(true),
             display_range: r.flag("showRange") == Some(true),
             visible_range: r.num("visibleRange").filter(|v| *v > 0.0).map(Fixed::from_f64),
             ..Default::default()
@@ -1658,6 +1659,16 @@ mod look_tests {
         let w = sta_odf::resolve("w", &mut |_| Some("classLabel = \"cannon\"\nordName = \"o\"\n".to_owned())).unwrap();
         let o = sta_odf::resolve("o", &mut |_| Some(format!("classLabel = \"{class}\"\n{body}"))).unwrap();
         weapon_def_for_profile("w", &w, Some(&o), profile, false, &mut Vec::new()).0
+    }
+
+    /// #1958: `showOnlyIfHasTech` is read by the 3.x hook only; Evolution, Roots and the stock games have no reader.
+    #[test]
+    fn show_only_if_has_tech_is_read_in_fo3_only() {
+        for profile in crate::Profile::ALL {
+            let w = sta_odf::resolve("w", &mut |_| Some("classLabel = \"launcher\"\nordName = \"o\"\nshowOnlyIfHasTech = 1\n".to_owned())).unwrap();
+            let d = weapon_def_for_profile("w", &w, None, profile, false, &mut Vec::new()).0;
+            assert_eq!(d.fleet_policy.hide_without_tech, profile == crate::Profile::Fo3, "{profile:?}");
+        }
     }
 
     /// #1783: the hooks build `unibeam` on the engine's phaser class, so under them it has the phaser's muzzle flare

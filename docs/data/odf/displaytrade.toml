@@ -2,6 +2,6 @@ key = "displaytrade"
 
 [support]
 status = "yes"
-note = "Armada II family: the command's button shows the exchange rate of its param resource (dilithium or metal) as a whole percentage, zero for any other resource. The rate is the station exchange's fixed one; the label's size and place are interim."
+note = "Armada II family: the command's button shows the exchange rate of its param resource (dilithium or metal) as a whole percentage, zero for any other resource, in white in the Default font, centred across the button and bottom-aligned just above its lower edge. The rate is the station exchange's fixed one. Executable (static)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
