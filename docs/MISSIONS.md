@@ -43,7 +43,12 @@ missions run unchanged. Native STA64 missions use the same runtime with
 extended APIs.
 
 Mission resolution (implemented in `sta_mission`; `sta64 --mission-report`
-lists every map). Candidate names `N` are tried in order, and the first
+lists every match and campaign map). The command exits with status 1 if no
+candidate maps are visible or any map cannot be read or parsed. It still
+lists the other maps. Scriptless and legacy-only maps are valid findings.
+A successful inventory does not establish that a mission runs.
+
+Candidate names `N` are tried in order, and the first
 `missions/N.lua` that exists wins:
 
 - the map's titles in `label.map` (`+ GoodDayToDie.bzn {A Good Day to Die}`),
