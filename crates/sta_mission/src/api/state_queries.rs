@@ -70,7 +70,7 @@ pub(crate) const RELATION_CALLS: [(&str, bool, Relation); 6] = [
 
 /// A live craft or station (with no content, a unit counts as a craft): the craft guard of the
 /// queries that read a craft's own state.
-pub(crate) fn live_craft<'c>(c: &'c Ctx, id: EntityId) -> Option<&'c UnitView> {
+pub(crate) fn live_craft(c: &Ctx, id: EntityId) -> Option<&UnitView> {
     c.alive(id).filter(|u| !derelict::fixture(c, u))
 }
 
