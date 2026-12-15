@@ -1,4 +1,4 @@
-# PR #NN: Roots condition monitors run their hooks in id order
+# PR #2130: Roots condition monitors run their hooks in id order
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
