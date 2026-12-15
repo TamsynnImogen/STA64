@@ -16,7 +16,7 @@ stated in AGENTS.md, "Decisions: ADRs and experiments".
 | [0007](0007-ui-text-and-icons.md) | UI text, markup and icon formats, T1 to T8 | proposed | 2026-11-13 |
 | [0008](0008-stock-hud-aspect.md) | Stock HUD on windows wider or narrower than its layout sheet, H1 to H7 | proposed | 2026-11-14 |
 | [0009](0009-sprite-colours-in-a-storage-buffer.md) | Sprite colour and fade in a storage buffer instead of per-node materials, S1 to S6 | proposed | 2026-11-20, S2 and S3 amended 2026-11-23 |
-| [0010](0010-save-and-load.md) | Save and load: compatibility, container, mission script state, scope of v1, mission saves by re-run, script save calls, mission-made overrides as sim state, V1 to V10 | proposed (accepted by the project lead) | 2026-11-27, extended 2026-12-15 |
+| [0010](0010-save-and-load.md) | Save and load: compatibility, container, mission script state, scope of v1, mission saves by re-run, script save calls, mission-made overrides as sim state, V1 to V10 | proposed; accepted by the project lead (2026-11-27, open points 2026-12-15); accepted once the repository owner approves this PR | 2026-11-27, extended 2026-12-15 |
 | [0011](0011-group-movement.md) | Group movement: formations per base game, pace by the slowest member, one route per group, G1 to G14 | accepted | 2026-11-27 |
 | [0012](0012-vendored-patched-lua.md) | A vendored, patched Lua for reproducible mission scripts, L1 to L3 | proposed | 2026-11-27 |
 | [0013](0013-presentation-as-data.md) | Presentation is data (style keys, a presentation ODF, layout ODFs, no player look setting); Armada II Refit is a separate mod, P1 to P12; proposes amendments to 0004 D11, D12 and 0008 H5 | proposed | 2026-12-13 |

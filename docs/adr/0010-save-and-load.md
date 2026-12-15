@@ -1,8 +1,7 @@
 # ADR 0010: Save and load
 
-- **Status:** proposed, accepted by the project lead; accepted once the
-  repository owner approves the pull request that brings it up to date and
-  extends it to mission saves (2026-12-15).
+- **Status:** proposed; accepted by the project lead (2026-11-27, open points
+  2026-12-15); accepted once the repository owner approves this PR.
 - **Date:** 2026-11-27, brought up to date and extended to mission saves
   2026-12-15 (V8 to V10, the amendments under V4 and V5).
 - **Deciders:** the project lead and the repository owner.
@@ -238,7 +237,7 @@ switch (the Armada I and II calls that disable and enable saving, and the
 Lua loader's save property) also shows Save as not allowed while it is off.
 
 **V8. A mission's script state comes back by the re-run only.**
-*(Proposed 2026-12-15.)* Nothing of the mission runtime is serialised: not
+*(Proposed 2026-12-15; the save buffer's place decided by the project lead 2026-12-15.)* Nothing of the mission runtime is serialised: not
 the Lua state, and not the runtime's own records (objectives, timers,
 monitors and hooks, the per-handle field store, cineractive and presentation
 state, the script's random stream, the save buffer of V9). Each of them is a
@@ -266,7 +265,7 @@ Rust state no Lua persistence library can write, and saves would depend on
 the patched VM's internals (ADR 0012).
 
 **V9. Script save calls keep their rules; their data lives with the script.**
-*(Proposed 2026-12-15.)*
+*(Proposed 2026-12-15; resume and the save buffer decided by the project lead 2026-12-15.)*
 
 - *Lua loader (Fleet Operations, Roots):* the save object's write calls
   (string, number, boolean), its position and its overflow answer, the commit
@@ -366,15 +365,15 @@ shared data follows the same rule (SIM-83).
    refused with that reason. One option that fits V3: record the generator's
    inputs as game state in the header and regenerate the map at load.
    Raised with question 3. Still open; such matches are still refused.
-5. V9's resume: never call it (proposed), or call it once at the hand-over
-   for scripts that expect it?
-6. Mission saves are enabled before the installs' converted missions have
-   passed the two-process check (V4 b): keep them enabled, since a re-run
-   that differs is refused at load, or hide mission saves until LUA-43's check
-   passes?
-7. V9's save buffer as a runtime record (proposed: rebuilt by the re-run, no
-   new format) or as a simulation record (in the snapshot and digest, closer
-   to the original, which keeps it in the world)?
+5. *Answered 2026-12-15 by the project lead (V9):* a script's resume method is
+   not called after a load; the deterministic re-run restores the script's
+   state. Recorded as a behaviour change versus the original loader.
+6. *Answered 2026-12-15 by the project lead (V4, V6):* mission saves stay
+   available before the installs' converted missions have passed the
+   two-process check (LUA-43); a re-run that differs is refused at load.
+7. *Answered 2026-12-15 by the project lead (V8, V9):* the loader's save
+   buffer is kept with the script's state, a runtime record that the re-run
+   rebuilds; it is not a simulation record.
 
 ## Evidence since the first draft
 
