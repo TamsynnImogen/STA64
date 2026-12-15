@@ -160,11 +160,12 @@ impl ContentDb {
     }
 
     /// This database with `aip` as `race`'s Instant Action plan, as the mounted plan file would give it
-    /// (its build list is not marked as unchecked).
+    /// (its build list is not marked as unchecked), with the digest recomputed.
     pub fn with_instant_action_aip(mut self, race: &str, aip: crate::Aip) -> Self {
         let mut plans = (*self.instant_action).clone();
         plans.insert(race.to_owned(), crate::aip::InstantActionPlan { aip, unchecked: Default::default() });
         self.instant_action = Arc::new(plans);
+        self.digest = digest_of(&self);
         self
     }
 
@@ -2652,6 +2653,15 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
             out.push(DigestEntry::new(digest::key("ai:unchecked-tech:", race), entry.finish()));
         }
     }
+    // The Fleet Operations 4 and Roots replacement admission skips the tech test for a computer player whose
+    // plan sets `checkTechnologyAvailable` to 0 (`sta_sim` replacement): a rule the sim reads, so digested.
+    if era == ContentEra::Current && db.tech.is_some() && matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4) {
+        for (race, plan) in db.instant_action.iter() {
+            if plan.aip.int("checkTechnologyAvailable") == Some(0) {
+                out.push(DigestEntry::new(digest::key("ai:replacement-skips-tech:", race), "on"));
+            }
+        }
+    }
     out.push(DigestEntry::new("resources:slots", format!("[{}]", crate::resources::KEYS.join(","))));
     out.push(DigestEntry::new("resources:aliases", db.resources.aliases_text()));
     // A definition's tech tree entry is part of its own entry (the `tech`
@@ -2914,6 +2924,23 @@ fn blast_canon(rule: &mut Canon, blast: crate::SelfDestructBlast) {
 mod tests {
     use super::*;
     use crate::def::WeaponKind;
+
+    /// The replacement's computer-player tech skip is a sim rule: under Fleet Operations 4 and Roots with a tech
+    /// tree, a plan's `checkTechnologyAvailable = 0` moves the digest; elsewhere it does not.
+    #[test]
+    fn the_plans_replacement_tech_skip_is_digested_where_the_hooks_read_it() {
+        let tree = || crate::TechTree::parse("tree.xml", "<techtree></techtree>").0;
+        let plan = |check: i32| crate::Aip::parse("plan.aip", &format!("int checkTechnologyAvailable = {check};\n")).0;
+        for (profile, moves) in [(Profile::Fo4, true), (Profile::FleetOps4, true), (Profile::Fo3, false), (Profile::Sta2Classic, false)] {
+            let db = ContentDb::builder().profile(profile).build().unwrap().with_tech_tree(tree());
+            let checked = db.clone().with_instant_action_aip("fx", plan(1)).digest().hash64();
+            let skipped = db.clone().with_instant_action_aip("fx", plan(0)).digest().hash64();
+            assert_eq!(checked != skipped, moves, "{profile:?}");
+        }
+        let untreed = ContentDb::builder().profile(Profile::Fo4).build().unwrap();
+        assert_eq!(untreed.clone().with_instant_action_aip("fx", plan(1)).digest().hash64(),
+            untreed.with_instant_action_aip("fx", plan(0)).digest().hash64(), "no tree, no test to skip");
+    }
 
     #[test]
     fn replacement_digest_tracks_only_the_admission_keys_the_profile_uses() {

@@ -686,8 +686,12 @@ fn snapshot_round_trip_mid_colonization_continues_identically() {
 }
 
 fn stock_pod_content() -> Arc<ContentDb> {
+    stock_pod_content_in(sta_content::Profile::Sta2Classic)
+}
+
+fn stock_pod_content_in(profile: sta_content::Profile) -> Arc<ContentDb> {
     let fixture = content(true);
-    let mut builder = ContentDb::builder().profile(sta_content::Profile::Sta2Classic);
+    let mut builder = ContentDb::builder().profile(profile);
     for mut weapon in fixture.weapons().cloned() {
         if weapon.odf == "fx_pod" {
             weapon.shot_speed = n(105);
@@ -1077,4 +1081,20 @@ fn a_script_colonists_write_changes_what_the_pods_take() {
     run(&mut sim, 150);
     assert_eq!(pop(&sim, planet), n(150), "the next pod takes the 50 left");
     assert_eq!(owner(&sim, planet), PlayerId(0), "fewer than one colonist left: done");
+}
+
+/// The Fleet Operations engines keep the stock colonize routine, so their pods fly at the weapon's shot speed
+/// too (before: they arrived at once outside stock Armada II).
+#[test]
+fn fleet_operations_pods_fly_at_the_shot_speed() {
+    for profile in [sta_content::Profile::Fo3, sta_content::Profile::Fo4] {
+        let db = stock_pod_content_in(profile);
+        let colony = db.unit(db.key("fx_colony").unwrap()).unwrap();
+        assert_eq!(super::pod_of(&db, colony).unwrap().speed, n(105), "{profile:?}");
+        let mut sim = game(db.clone());
+        let planet = spawn(&mut sim, "fx_pl_h", NEUTRAL, at(0, 0));
+        let ship = spawn(&mut sim, "fx_colony", PlayerId(0), at(300, 0));
+        assert!(colonize(&mut sim, 0, ship, planet), "{profile:?}");
+        assert_eq!(pop(&sim, planet), Fixed::ZERO, "{profile:?}: the launched pod is still in space");
+    }
 }

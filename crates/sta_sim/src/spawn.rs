@@ -209,13 +209,15 @@ impl Sim {
     pub(crate) fn default_autonomy(&mut self, id: EntityId) {
         let Some(db) = self.content.as_deref() else { return };
         let a = db.rules().autonomy();
-        // Stock Armada II initializes computer craft to high special autonomy
-        // with the default auto-special setup. Store it for craft with a special.
-        let computer_craft = db.profile() == sta_content::Profile::Sta2Classic
-            && self.units.get(id).is_some_and(|unit| {
-                unit.kind == EntityKind::Craft && self.computer_seat(unit.owner)
-                    && db.unit(unit.def).is_some_and(|def| crate::specials::specials_of(db, def).next().is_some())
-            });
+        // The Armada II family (the Fleet Operations engines keep the stock creation step) sets a computer
+        // player's craft to high movement autonomy, and to high special autonomy with the default
+        // auto-special setup, after every class default (read from the executable and hooks, static).
+        // The special level is stored for craft with a special. A computer player is a seat an AI runs; an idle
+        // seat (nobody) keeps the class defaults.
+        let computer_craft = db.profile().is_armada2()
+            && self.units.get(id).is_some_and(|unit| unit.kind == EntityKind::Craft && self.ai_seats.contains(&unit.owner));
+        let computer_special = computer_craft && self.units.get(id).and_then(|unit| db.unit(unit.def))
+            .is_some_and(|def| crate::specials::specials_of(db, def).next().is_some());
         let stats = self.units.get(id).and_then(|unit| db.unit(unit.def)).map(|def| &def.stats);
         // The Armada II family's creation step: `defaultGreenAlert` sets both autonomies low (and the
         // alert green, `Sim::default_alert`); then Fleet Operations 4 and Roots apply the class's
@@ -232,6 +234,9 @@ impl Sim {
         }
         // The computer players' units are overwritten last.
         if computer_craft {
+            levels[0] = 2;
+        }
+        if computer_special {
             levels[1] = 2;
         }
         self.autonomy.spawned(&self.units, id, levels);

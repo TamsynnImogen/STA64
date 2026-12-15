@@ -258,3 +258,33 @@ fn green_alert_and_the_hooks_creation_defaults_set_alert_and_autonomy() {
         assert_eq!(back.digest(), sim.digest());
     }
 }
+
+/// The Armada II family overwrites a computer player's craft last: movement autonomy high whatever the class
+/// defaults set (before: stock Armada II only, and the special level only), special autonomy high for a craft
+/// with a special. A human seat keeps the class defaults.
+#[test]
+fn a_computer_players_craft_ends_at_high_movement_autonomy_in_the_whole_armada_two_family() {
+    use sta_content::{ContentDb, Profile, UnitDef};
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut u = UnitDef::new("green", "craft");
+        u.race = "fx".into();
+        u.hull = Fixed::from_int(100);
+        u.stats.default_green_alert = Some(true);
+        u.stats.default_movement_autonomy = Some(1);
+        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features()).unit(u)
+            .build().expect("consistent"));
+        let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 5,
+            map: Arc::new(sta_content::MapDef::empty()),
+            content: Arc::clone(&db),
+            players: vec![seat(1, Control::Human), seat(2, Control::Ai("idle".into()))],
+            options: GameOptions::default(),
+        });
+        let human = sim.spawn_def(db.key("green").unwrap(), PlayerId(1), at(0), AHEAD).unwrap();
+        let computer = sim.spawn_def(db.key("green").unwrap(), PlayerId(2), at(500), AHEAD).unwrap();
+        assert_eq!(sim.autonomy.levels(human), [1, 0], "{profile:?}");
+        // No special on this craft: the special level keeps the class value.
+        assert_eq!(sim.autonomy.levels(computer), [2, 0], "{profile:?}");
+    }
+}

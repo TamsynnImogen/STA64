@@ -1149,8 +1149,14 @@ fn a1_special(launch: &Odf, ordnance: Option<&Odf>, own: &str, ord_class: Option
     };
     let mut s = A1SpecialDef::new(kind);
     let mut l = Reader { odf: launch, file, warnings };
-    s.limit = l.num("maxTargets").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32);
-    s.hit_condition = l.num("hitCondition").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32);
+    // Only the area cannon and area missile classes read `maxTargets` (with their built-in cap when absent)
+    // and `hitCondition` (read from the executable, static); any other launcher takes every target it finds.
+    if is_area_launcher(own) {
+        s.limit = l.num("maxTargets").filter(|n| *n >= 0.0).map_or(AREA_LAUNCHER_TARGETS, |n| n.min(u32::MAX as f64) as u32);
+        s.hit_condition = l.num("hitCondition").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32);
+    } else {
+        s.limit = u32::MAX;
+    }
     s.reflect_missile = l.flag("reflectMissile").unwrap_or(false);
     s.reflect_beam = l.flag("reflectBeam").unwrap_or(false);
     s.detect_class = l.num("detectClass").filter(|n| *n >= 0.0).map_or(0, |n| n.min(u32::MAX as f64) as u32);
@@ -2006,6 +2012,24 @@ mod look_tests {
             }
             assert_eq!(rule("cannon", "maxTargets = 3\nhitCondition = 1\n", profile), (false, Some((u32::MAX, 0))), "{profile:?}");
         }
+    }
+
+    /// Armada I special path: the area launchers read `maxTargets` (absent: the class cap) and `hitCondition`;
+    /// another launcher of the same ordnance reads neither (before: every launcher read both, and an absent cap
+    /// was zero, so the hold hit nothing).
+    #[test]
+    fn armada_one_special_launchers_read_the_target_keys_only_from_area_classes() {
+        let ordnance = sta_odf::resolve("overload", &mut |_| Some("classLabel = \"warpcoreoverload\"\n".to_owned())).unwrap();
+        let rule = |class: &str, keys: &str| {
+            let launcher = sta_odf::resolve("fixture", &mut |_| Some(format!("classLabel = \"{class}\"\nspecial = 1\n{keys}"))).unwrap();
+            let w = weapon_def_for_profile("fixture", &launcher, Some(&ordnance), crate::Profile::Sta1Classic, false, &mut Vec::new()).0;
+            w.a1_special.map(|s| (s.limit, s.hit_condition))
+        };
+        for class in ["areacannon", "areamissile"] {
+            assert_eq!(rule(class, ""), Some((AREA_LAUNCHER_TARGETS, 0)), "{class}");
+            assert_eq!(rule(class, "maxTargets = 3\nhitCondition = 2\n"), Some((3, 2)), "{class}");
+        }
+        assert_eq!(rule("launcher", "maxTargets = 3\nhitCondition = 2\n"), Some((u32::MAX, 0)));
     }
 
     #[test]

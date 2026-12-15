@@ -11,11 +11,11 @@ use crate::combat::weapons::flat;
 use crate::command::Target;
 use crate::relations::Diplomacy;
 use crate::view::UnitFlags;
+use crate::world::{Entity, EntityKind, NEUTRAL};
 
 /// The class label of the planet object type, the only type whose planet query answers yes (read from
 /// the executables, static).
 const PLANET_CLASS: &str = "planet";
-use crate::world::{Entity, EntityKind, NEUTRAL};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Status {

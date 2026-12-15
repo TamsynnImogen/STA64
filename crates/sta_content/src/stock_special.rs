@@ -417,7 +417,8 @@ use crate::odf::Reader;
 
 /// Armada II and Fleet Operations look the full-size hold up under a name with a trailing space,
 /// which no ODF line can match, so their black holes and flux waves always hold full size this
-/// long and `timeAtMaxSize` has no effect there (read from the executable, static).
+/// long and `timeAtMaxSize` has no effect there; Armada I reads the key and takes the same hold
+/// when it is absent (read from the executables, static).
 const TIME_AT_MAX_SIZE_SECONDS: f64 = 5.0;
 
 /// Rule: the black hole creator's and the flux wave's growth time when `expansionTime` is absent; both
@@ -682,7 +683,7 @@ pub(crate) fn parse(
             // Armada I matches the key as a line prefix: it reads `timeAtMaxSize = 3` but not
             // `timeAtMaxSize=3` (read from the executable, static). STA64 reads both forms there.
             let hold = if a1 {
-                phase_ticks(&mut ord, "timeAtMaxSize", 5.0)
+                phase_ticks(&mut ord, "timeAtMaxSize", TIME_AT_MAX_SIZE_SECONDS)
             } else {
                 sta_core::seconds_to_ticks(TIME_AT_MAX_SIZE_SECONDS)
             };

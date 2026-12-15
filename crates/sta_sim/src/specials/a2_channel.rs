@@ -51,7 +51,7 @@ impl Sim {
             return false;
         };
         let reach = match rule.effect {
-            A2Effect::TractorBeam(tow) if self.is_match_flag(channel.target) => Some(tow * Fixed::from_int(5) / Fixed::from_int(2)),
+            A2Effect::TractorBeam(tow) if self.is_match_flag(channel.target) => Some(tow * Fixed::from_int(TRACTOR_BREAK_RANGES.0) / Fixed::from_int(TRACTOR_BREAK_RANGES.1)),
             // A tractor beam ends on its own three-dimensional break below, not on the weapon range.
             A2Effect::TractorBeam(_) => None,
             // The stock beams other than the bio pulse end on their own per-class distance rule
