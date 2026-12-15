@@ -1479,3 +1479,4 @@ mod loader_calls;
 mod loader_extras;
 mod loader_extras_2;
 mod class_objects;
+mod producers;

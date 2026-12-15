@@ -27,7 +27,7 @@
 use std::collections::BTreeMap;
 
 use mlua::{Lua, UserData, UserDataFields, UserDataMethods, Value};
-use sta_core::EntityId;
+use sta_core::{ContentKey, EntityId};
 
 use super::entity::Entity;
 use super::{Shared, vector};
@@ -137,22 +137,31 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
             Ok(())
         });
     }
-    f.add_field_method_get("class", |lua, e| {
-        let class = e.with(|c, u| {
-            let u = u?;
-            let d = c.def(u)?;
-            let odf = c.odf_name(u);
+    f.add_field_method_get("class", |lua, e| match e.with(|_, u| u.map(|u| u.def)) {
+        Some(def) => class_value(lua, &e.ctx, def),
+        None => Ok(Value::Nil),
+    });
+}
+
+/// The class object of `def` (nil when the content has no such unit): what `entity.class` and
+/// the producer fields that name a class give.
+pub(crate) fn class_value(lua: &Lua, ctx: &Shared, def: ContentKey) -> mlua::Result<Value> {
+    let class = {
+        let c = ctx.borrow();
+        c.content.as_ref().and_then(|db| {
+            let d = db.unit(def)?;
+            let odf = db.name(def).unwrap_or_default().to_owned();
             let odf = if odf.is_empty() || odf.to_ascii_lowercase().ends_with(".odf") { odf } else { format!("{odf}.odf") };
             let repair_rate = d.class.0.eq_ignore_ascii_case("repairship").then(|| d.raw.f32("repairRate").unwrap_or(REPAIR_RATE_DEFAULT));
             Some((d.class.0.clone(), odf, d.raw.str("unitName").unwrap_or_default().to_owned(), repair_rate))
-        });
-        match class {
-            Some((label, odf, name, repair_rate)) => {
-                Ok(Value::UserData(lua.create_userdata(GameObjectClass { label, odf, name, repair_rate, ctx: e.ctx.clone() })?))
-            }
-            None => Ok(Value::Nil),
+        })
+    };
+    match class {
+        Some((label, odf, name, repair_rate)) => {
+            Ok(Value::UserData(lua.create_userdata(GameObjectClass { label, odf, name, repair_rate, ctx: ctx.clone() })?))
         }
-    });
+        None => Ok(Value::Nil),
+    }
 }
 
 /// `Map`: the map's bounds.

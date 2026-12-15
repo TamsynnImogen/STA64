@@ -158,6 +158,33 @@ pub struct WorldView {
     pub aura_rows: Vec<AuraRow>,
     #[serde(default)]
     pub armada_one_victory: Option<crate::victory::ArmadaOneVictory>,
+    /// Producers with a queue, a build in progress, a rally point, a weld or research pods,
+    /// ascending by id: what mission scripts read of a producer (the Roots loader's producer fields).
+    #[serde(default)]
+    pub producer_rows: Vec<ProducerRow>,
+}
+
+/// One producer as mission scripts read it ([`WorldView::producer_rows`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ProducerRow {
+    pub id: EntityId,
+    /// The queued items in order, the one being built first.
+    pub queue: Vec<ContentKey>,
+    /// The build in progress as `[ticks done, ticks it takes]`: a yard's started head or a rig's weld.
+    pub building: Option<[u64; 2]>,
+    /// Where its new craft go: the rally point set on it (an entity rally at that entity's position).
+    pub rally: Option<Vec3>,
+    /// The site a construction rig is welding.
+    pub welding: Option<EntityId>,
+    /// Its research pods, by slot.
+    pub pods: Vec<EntityId>,
+}
+
+impl WorldView {
+    /// The producer row of `id`, if it has one.
+    pub fn producer(&self, id: EntityId) -> Option<&ProducerRow> {
+        self.producer_rows.binary_search_by_key(&id, |r| r.id).ok().map(|i| &self.producer_rows[i])
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

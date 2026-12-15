@@ -561,6 +561,26 @@ pub enum Edit {
     /// [`crate::specials`], `immediate_cloak`). Rejected for a unit without a cloaking device.
     /// SCRIPT/BENCH only. Appended tag 63.
     ImmediateCloak(EntityId),
+    /// A mission's change to a producer's build queue (the Roots loader's `BuildQueue`), with the
+    /// rules in [`crate::production`] (`script`). Rejected for an entity with nothing to change.
+    /// SCRIPT/BENCH only. Appended tag 64.
+    BuildQueue(EntityId, BuildQueueEdit),
+}
+
+/// What an [`Edit::BuildQueue`] does (appended variants only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BuildQueueEdit {
+    /// Append an item through the producer's ordinary queue rules, charging nothing more than
+    /// queueing does.
+    Push(ContentKey),
+    /// Take the first entry off the list, refunding nothing.
+    Pop,
+    /// Empty the list, refunding nothing.
+    Clear,
+    /// Cancel the entry at this 0-based index as the player's cancel does.
+    Remove(u32),
+    /// Finish the build in progress at the next tick.
+    Complete,
 }
 
 /// Mission-controlled automatic special weapon rules, per seat.
@@ -916,6 +936,13 @@ mod tests {
             assert_eq!(postcard::to_allocvec(&edit).unwrap(), bytes, "{edit:?}");
             assert_eq!(postcard::from_bytes::<Edit>(&bytes).unwrap(), edit);
         }
+    }
+
+    #[test]
+    fn build_queue_edit_appends_tag_64() {
+        let edit = Edit::BuildQueue(EntityId(3), BuildQueueEdit::Remove(2));
+        assert_eq!(postcard::to_allocvec(&edit).unwrap(), [64, 3, 3, 2]);
+        assert_eq!(postcard::from_bytes::<Edit>(&[64, 3, 3, 2]).unwrap(), edit);
     }
 
     #[test]
