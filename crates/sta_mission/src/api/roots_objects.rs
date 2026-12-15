@@ -12,6 +12,14 @@
 //! - entity `class` is the class object: `label` (the class label), `odf` (the ODF file name) and
 //!   `name` (the ODF's `unitName`, as authored). `name = s` would rewrite the class for every unit of
 //!   it, which waits on a ruling: accepted and counted, no effect;
+//! - on a repair ship's class object, `repairRate` is the class's `repairRate` (the engine's class
+//!   default when the ODF has none). The loader's `class` property builds the class object through
+//!   its class factory, which makes a repair ship's class a `RepairShipClass` and every terrain
+//!   object's class a plain `GameObjectClass`: the area-effect, black hole, latinum nebula, scrap
+//!   and utritium ball class objects are built only by the object wrappers' own `getClass`, which
+//!   nothing in the loader calls (read from the Roots binary, static). Their properties therefore
+//!   read nil on every class object, as in Roots. Every class-object setter would change the class
+//!   for every unit of it, which waits on a ruling: accepted and counted, no effect;
 //! - `Map.min` and `Map.max` are the map's bounds. Their setters rewrite the bounds mid-game, which
 //!   waits on a ruling: accepted and counted, no effect;
 //! - `Resources.Type` is the loader's resource numbering.
@@ -49,12 +57,37 @@ fn vector_value(label: &str, v: &Value) -> mlua::Result<[f64; 3]> {
     Ok([num("x")?, num("y")?, num("z")?])
 }
 
+/// The engine's `repairRate` when the ODF has none (read from the executable, static; the Roots
+/// hook's repair ship class keeps it).
+pub(crate) const REPAIR_RATE_DEFAULT: f32 = 0.2;
+
+/// Properties MMM's loader registers on the terrain class objects (`AreaEffectObjectClass`,
+/// `BlackHoleClass`, `LatinumNebulaClass`, `ScrapClass`, `UtritiumBallClass`). Its `class`
+/// property never builds those objects (see the module notes), so they read nil.
+const TERRAIN_CLASS_FIELDS: [&str; 11] =
+    ["radius", "gravityRadius", "eventRadius", "gravityForce", "rotation", "scaleSize", "rotationSpeed", "damage", "lifetime", "scalingStepSize", "scalingCount"];
+
 /// The class object behind `entity.class`.
 struct GameObjectClass {
     label: String,
     odf: String,
     name: String,
+    /// `Some` on a repair ship's class (a `RepairShipClass`): its `repairRate`.
+    repair_rate: Option<f32>,
     ctx: Shared,
+}
+
+impl GameObjectClass {
+    /// The loader's class type, as a counted setter names it.
+    fn type_name(&self) -> &'static str {
+        if self.repair_rate.is_some() { "RepairShipClass" } else { "GameObjectClass" }
+    }
+
+    /// `<type>.<field> = v`: the class for every unit of it, which waits on a ruling.
+    fn count_setter(&self, field: &str) {
+        let what = format!("{}.{field} = v (class data at run time: waits on a ruling)", self.type_name());
+        self.ctx.borrow_mut().unsupported(&what);
+    }
 }
 
 impl UserData for GameObjectClass {
@@ -66,6 +99,18 @@ impl UserData for GameObjectClass {
             c.ctx.borrow_mut().unsupported("GameObjectClass.name = s (class data at run time: waits on a ruling)");
             Ok(())
         });
+        f.add_field_method_get("repairRate", |_, c| Ok(c.repair_rate.map(f64::from)));
+        f.add_field_method_set("repairRate", |_, c, _: Value| {
+            c.count_setter("repairRate");
+            Ok(())
+        });
+        for field in TERRAIN_CLASS_FIELDS {
+            f.add_field_method_get(field, |_, _| Ok(Value::Nil));
+            f.add_field_method_set(field, move |_, c, _: Value| {
+                c.count_setter(field);
+                Ok(())
+            });
+        }
     }
 
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
@@ -98,10 +143,13 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
             let d = c.def(u)?;
             let odf = c.odf_name(u);
             let odf = if odf.is_empty() || odf.to_ascii_lowercase().ends_with(".odf") { odf } else { format!("{odf}.odf") };
-            Some((d.class.0.clone(), odf, d.raw.str("unitName").unwrap_or_default().to_owned()))
+            let repair_rate = d.class.0.eq_ignore_ascii_case("repairship").then(|| d.raw.f32("repairRate").unwrap_or(REPAIR_RATE_DEFAULT));
+            Some((d.class.0.clone(), odf, d.raw.str("unitName").unwrap_or_default().to_owned(), repair_rate))
         });
         match class {
-            Some((label, odf, name)) => Ok(Value::UserData(lua.create_userdata(GameObjectClass { label, odf, name, ctx: e.ctx.clone() })?)),
+            Some((label, odf, name, repair_rate)) => {
+                Ok(Value::UserData(lua.create_userdata(GameObjectClass { label, odf, name, repair_rate, ctx: e.ctx.clone() })?))
+            }
             None => Ok(Value::Nil),
         }
     });
