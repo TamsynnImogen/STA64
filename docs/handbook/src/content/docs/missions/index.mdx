@@ -12,10 +12,13 @@ sources:
   - crates/sta_mission/src/sandbox.rs
   - crates/sta_mission/src/api/mod.rs
   - docs/adr/0012-vendored-patched-lua.md
+  - docs/adr/0010-save-and-load.md
+  - crates/sta_mission/src/catch_up.rs
 adr:
   - "0004 D2"
   - "0004 D13"
   - "0012 L1"
+  - "0010 V4"
 ---
 
 import StatusBadge from '../../../components/StatusBadge.astro';
@@ -110,6 +113,30 @@ result everywhere. Weak tables are not allowed. This is described in
 [ADR 0012](https://github.com/TamsynnImogen/STA64/blob/main/docs/adr/0012-vendored-patched-lua.md),
 whose status is *proposed*; the details for authors are in
 `docs/MISSIONS.md`, "Reproducible tables, sorting and references".
+
+### Saved games
+
+A single-player mission can be saved from the in-game menu. Loading it does not
+read any Lua state from the file: STA64 runs the mission again from its start,
+without drawing it, feeding the script the same inputs, and checks on every tick
+that the game and the script's orders match the save. Your script therefore needs
+no save code to come back as it was. In return:
+
+- the script must behave the same on every run with the same inputs (see
+  "Determinism" above);
+- a save stops loading once the script, a file it includes, or the converter that
+  made it changes;
+- a long mission takes longer to load.
+
+Saving is not allowed while your script has switched it off (`Game.allowSave =
+false`), during a cutscene or movie, or while the script waits for the player.
+
+[ADR 0010](https://github.com/TamsynnImogen/STA64/blob/main/docs/adr/0010-save-and-load.md)
+(status *proposed*) also plans the loader's own save calls: `SaveData` writes
+and commits data that `LoadData` reads back, with the loader's encodings and size
+limit, kept with the script's state instead of in hidden craft. They are not bound
+yet. A script's `resume` method is not called after a load, because the script was
+never stopped.
 
 ### Stock missions
 
