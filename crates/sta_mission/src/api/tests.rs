@@ -733,7 +733,8 @@ fn finder_predicates_are_isolated_and_errors_remain_visible() {
     "#);
     assert_eq!(g.global::<u32>("A"), HERO.0);
     assert_eq!(g.global::<u32>("B"), FOE.0);
-    assert!(!g.global::<bool>("OK"));
+    // A raising filter counts as passed (MMM's rule): the search completes.
+    assert!(g.global::<bool>("OK"));
     assert!(!g.global::<bool>("INVALID"));
     assert_eq!(g.global::<u32>("AGAIN"), HERO.0);
 }
@@ -1344,11 +1345,12 @@ fn finder_object_with_evaluate_selects_through_its_method() {
     assert!(g.rt.errors().is_empty(), "{:?}", g.rt.errors());
     assert_eq!(g.global::<u32>("FOUND"), FOE.0);
     assert_eq!(g.global::<u32>("PLAIN"), HERO.0);
-    assert!(!g.global::<bool>("NO_METHOD"));
+    // An object without `evaluate`: its error counts as passed, so every entity matches.
+    assert!(g.global::<bool>("NO_METHOD"));
 }
 
 #[test]
-fn loader_settable_fields_are_accepted_counted_and_do_not_abort_the_hook() {
+fn loader_settable_fields_do_not_abort_the_hook() {
     let mut g = game(r#"
         MMM.register(function()
             local e = EntityFinder():findOne('hero')
@@ -1364,8 +1366,11 @@ fn loader_settable_fields_are_accepted_counted_and_do_not_abort_the_hook() {
     g.rt.think(&g.view, &g.events, &mut out);
     assert!(g.rt.errors().is_empty(), "{:?}", g.rt.errors());
     assert!(g.global::<bool>("REACHED"));
+    // Neither craft is a wormhole: no wormhole edit but the team's travel switch.
+    let wormholes: Vec<_> = out.iter().filter(|c| matches!(c.kind, CommandKind::Edit(Edit::Wormhole(_)))).collect();
+    assert_eq!(wormholes.len(), 1, "{wormholes:?}");
     let unsupported: Vec<String> = g.rt.unsupported().into_iter().map(|(n, _)| n).collect();
-    for name in ["Entity.link", "Entity.expireOnClose", "Entity.deltaRoll", "Entity.deltaYaw", "Entity.deltaPitch", "Player.useWormholes"] {
+    for name in ["Entity.deltaRoll", "Entity.deltaYaw", "Entity.deltaPitch"] {
         assert!(unsupported.iter().any(|n| n.starts_with(&format!("{name} ="))), "{name} not counted: {unsupported:?}");
     }
 }
@@ -1382,7 +1387,7 @@ fn color_is_a_bound_value_not_a_stub() {
     assert!(g.rt.errors().is_empty(), "{:?}", g.rt.errors());
     assert_eq!(g.rt.eval::<(f64, f64, f64)>("return R, G, B").unwrap(), (1.0, 0.5, 0.0));
     assert!(g.global::<bool>("SAME"));
-    assert_eq!(g.global::<String>("TEXT"), "Color(1, 0.5, 0)");
+    assert_eq!(g.global::<String>("TEXT"), "1,0.5,0");
     assert!(!g.global::<bool>("BAD"));
     let names: Vec<String> = g.rt.unsupported().into_iter().map(|(n, _)| n).collect();
     assert!(!names.iter().any(|n| n.contains("Color")), "{names:?}");

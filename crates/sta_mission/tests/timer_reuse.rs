@@ -1,7 +1,7 @@
-//! Timer id reuse (LUA-42), against authored scripts: an id whose timer has expired or been
-//! stopped is reusable; an id still running keeps the error; a script error raised in a hook that
-//! began a non-skippable cineractive is reported, and a later end of the mission is still reachable
-//! once the ids are free.
+//! Timer ids (LUA-42), against authored scripts: every `Timer(id, ...)` is a new, independent
+//! timer, as in MMM's loader (`mmm_loader.dll`, static), whatever other timers carry the id; a
+//! script error raised in a hook that began a non-skippable cineractive is reported, and a later
+//! end of the mission is still reachable.
 
 use sta_mission::runtime::MissionRuntime;
 use sta_sim::setup::Controller;
@@ -38,7 +38,7 @@ fn an_expired_id_is_reusable_and_fires_its_new_hook_only() {
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
     run(&mut rt, 6, 12);
     assert_eq!(rt.eval::<String>("return table.concat(log, ',')").unwrap(), "old,new");
-    assert_eq!(rt.eval::<i64>("return #Timer.getAll()").unwrap(), 1);
+    assert_eq!(rt.eval::<i64>("return #Timer.getAll()").unwrap(), 2);
 }
 
 #[test]
@@ -64,22 +64,29 @@ fn a_stopped_id_is_reusable_and_the_old_deadline_is_gone() {
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
 }
 
-/// Regression guard (passes with and without the fix).
 #[test]
-fn a_running_id_still_raises_duplicate_id() {
-    let rt = MissionRuntime::from_source(
+fn a_running_id_gives_a_second_independent_timer() {
+    let mut rt = MissionRuntime::from_source(
         "authored-reuse-running.lua",
         r#"
-        a = Timer('busy', 100, Timer.State.Started)
-        ok, err = pcall(function() return Timer('busy', 1, Timer.State.Started) end)
+        log = {}
+        a = Timer('busy', 0.1, Timer.State.Started)
+        a:hook('h', nil, function() log[#log + 1] = 'a' end, nil)
+        b = Timer('busy', 0.2, Timer.State.Started)
+        b:hook('h', nil, function() log[#log + 1] = 'b' end, nil)
+        c = Timer('busy', 0.3, Timer.State.Started)
+        c:hook('h', nil, function() log[#log + 1] = 'c' end, nil)
+        FIRST = Timer.find('busy').interval == a.interval and a.interval < b.interval and b.interval < c.interval
+        c:stop()
         "#,
         3,
     );
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
-    assert!(!rt.eval::<bool>("return ok").unwrap());
-    assert!(rt.eval::<String>("return tostring(err)").unwrap().contains("duplicate id"));
-    // The running timer is untouched.
-    assert_eq!(rt.eval::<String>("return a.state").unwrap(), "Started");
+    assert!(rt.eval::<bool>("return FIRST").unwrap());
+    run(&mut rt, 0, 10);
+    // `c:stop()` stopped `c` only.
+    assert_eq!(rt.eval::<String>("return table.concat(log, ',')").unwrap(), "a,b");
+    assert_eq!(rt.eval::<(String, String)>("return a.state, b.state").unwrap(), ("Stopped".into(), "Stopped".into()));
 }
 
 /// Fix test: a hook that begins a non-skippable cineractive and then builds timers under ids of expired
@@ -121,14 +128,14 @@ fn a_hook_error_after_a_non_skippable_cineractive_is_reported() {
         m:hook('h', MonitorHook.Type.OnTrue, nil, function()
             Cineractive.active = true
             Cineractive.skippable = false
-            Timer('x', 1, Timer.State.Started)
+            error('hook boom')
         end, nil)
         "#,
         3,
     );
     run(&mut rt, 0, 3);
     assert!(
-        rt.errors().iter().any(|e| e.contains("duplicate id")),
+        rt.errors().iter().any(|e| e.contains("hook boom")),
         "the hook error was not listed: {:?}",
         rt.errors()
     );
