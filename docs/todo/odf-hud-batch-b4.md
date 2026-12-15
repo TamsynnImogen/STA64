@@ -17,4 +17,4 @@ lists (#1793) and the Mine branch cleanup (#1738).
 - [ ] `infoSingleCaptainTextArea` (#1782): stock Armada II prints a planet's population (or that it is uninhabitable) there and nothing for other objects; STA64 puts the captain row and the construction rig job.
 - [ ] `isHero` info-bar marker (#1764), the nebula grid square in the footprint overlay (#1969), the FO avatar box icon and tooltip (#1755) and the module dialog details (#1961, partly in PR #2029): not started.
 - [ ] Recrew gate (#1730): the HUD already asks the sim's own `recrew::recrews`, so a button the sim refuses cannot show; the remaining question is whether that gate should key on the class label instead of the profile.
-- [?] Offscreen frames of the changed buttons on stock Armada II (trade and recycle labels, build and special button colours) were not taken: the disk was full. Take them before the PR is marked ready.
+- [?] Offscreen frames of the changed buttons on stock Armada II (trade and recycle labels, build and special button colours) were not taken: /home had too little free space for a release build. Take them before the PR is marked ready.

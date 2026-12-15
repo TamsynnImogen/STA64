@@ -62,7 +62,7 @@ impl Palette {
 
 impl Palette {
     /// Armada I's editor: a fixed table of build-list ODFs, one menu each, titled by its `buildName`, its objects
-    /// `buildItem1` to `buildItem12` (all twelve read) and `forceToNeutral` placing them for the neutral team. A file
+    /// `buildItem1` to the last `buildItem#` (every item read) and `forceToNeutral` placing them for the neutral team. A file
     /// the install lacks gives an empty menu in its place (read from the executable, static).
     fn armada_one(load: &impl Fn(&str) -> Option<sta_assets::a2fmt::odf::Odf>) -> Self {
         let root = A1_BUILD_LISTS.iter().enumerate().map(|(slot, file)| {
@@ -202,8 +202,7 @@ mod tests {
         assert_eq!(leaves[1].slot, 11);
     }
 
-    /// #1793: Armada I's editor builds its twelve menus from the fixed build lists, in order, reading all twelve
-    /// items; a missing list gives an empty menu. Invented object names.
+    /// #1793: Armada I's editor builds every menu from the fixed build lists, in order, reading every item; a missing list gives an empty menu. Invented object names.
     #[test]
     fn armada_one_reads_the_fixed_build_lists() {
         let install = Install::new("armada_one");
@@ -229,5 +228,32 @@ mod tests {
         let EntryKind::Branch(empty) = &palette.root[1].kind else { panic!("a list is a branch") };
         assert!(empty.is_empty(), "a missing list is an empty menu");
         assert_eq!(palette.root[1].label, "");
+    }
+
+    /// #1793: only the Armada I profile takes the fixed build lists; any other profile keeps the edit menu, even
+    /// when the install has both. Invented names.
+    #[test]
+    fn only_armada_one_takes_the_fixed_build_lists() {
+        let palette_of = |name: &str, profile: Option<&str>| {
+            let install = Install::new(name);
+            install.file("editmenu.odf", "menuName1 = e_root.odf\n");
+            install.file("e_root.odf", "menuTitle = EditRoot\nbuildItem1 = e_leaf.odf\n");
+            install.file("e_leaf.odf", "menuTitle = Leaves\nitem1 = scout\n");
+            install.file(A1_BUILD_LISTS[0], "buildName = Fixed\nbuildItem1 = scout\n");
+            if let Some(profile) = profile {
+                std::fs::write(install.0.join("info.ini"), format!("[mod]\nProfile={profile}\n")).unwrap();
+            }
+            let mut vfs = Vfs::default();
+            vfs.push_dir("test".into(), install.0.clone()).unwrap();
+            Palette::load(&vfs)
+        };
+        let first = palette_of("gate_a1", Some("sta1classic"));
+        assert_eq!(first.root.len(), ENTRY_COUNT);
+        assert_eq!(first.root[0].label, "Fixed");
+        for (name, profile) in [("gate_a2", Some("sta2classic")), ("gate_none", None)] {
+            let other = palette_of(name, profile);
+            assert_eq!(other.root.len(), 1, "{name}: the edit menu's one entry");
+            assert_eq!(other.root[0].label, "EditRoot", "{name}");
+        }
     }
 }
