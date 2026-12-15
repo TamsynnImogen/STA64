@@ -773,6 +773,11 @@ pub struct SelfDestructBlast {
     /// The shockwave's `damageVariance`: each frame's damage is `damage` plus this times a
     /// uniform draw in [-1, 1] (read from the executables, static).
     pub variance: Fixed,
+    /// The shockwave's own `damageThreshold`, `shieldCrewModifier` and `hullCrewModifier`: each
+    /// frame's hit goes through the target's shields, location roll and crew laws as a weapon
+    /// hit does, with these keys, not those of the weapon that started the blast (read from the
+    /// executables, static; Armada I and the Armada II family alike).
+    pub crew_loss: OrdnanceCrewLoss,
 }
 
 /// Fleet Operations class flags with stock behavior as the default.

@@ -32,7 +32,7 @@ fn content(profile: Profile, mine: MineArray) -> ContentDb {
     let mut m = UnitDef::new("mine", "minearray");
     m.hull = f(50.0);
     m.mine_array = Some(mine);
-    m.self_destruct_blast = Some(SelfDestructBlast { damage: f(40.0), radius_factor: Fixed::ONE, rate: f(300.0), variance: Fixed::ZERO });
+    m.self_destruct_blast = Some(SelfDestructBlast { damage: f(40.0), radius_factor: Fixed::ONE, rate: f(300.0), variance: Fixed::ZERO, crew_loss: Default::default() });
     let mut ship = UnitDef::new("ship", "craft");
     ship.hull = f(500.0);
     ship.radius = f(20.0);

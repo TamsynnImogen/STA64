@@ -260,6 +260,9 @@ impl Profile {
                     // `sta_sim::combat::hit_roll` has both. The dying phase: Roots' executable
                     // rewrites its timer, not implemented, so only FO 4 off Roots has it.
                     weapon_hit_roll: true,
+                    // The crew reload factor: the stock routine scales the hook's own base
+                    // delay (read from the executable and the hook, static).
+                    crew_weapon_delay: true,
                     dying_phase: !roots,
                     // `weapon_cloak_fire` stays off: the hook replaces the cloak test of
                     // regular fire (read from the hook, static); its rule is not implemented.
@@ -321,6 +324,7 @@ impl Profile {
                 weapon_hit_roll: true,
                 weapon_target_damage: true,
                 weapon_target_masks: true,
+                crew_weapon_delay: true,
                 dying_phase: true,
                 beam_damage_at_end: true,
                 ordnance_flight: true,
@@ -360,6 +364,7 @@ impl Profile {
                 weapon_target_damage: true,
                 weapon_target_masks: true,
                 weapon_cloak_fire: true,
+                crew_weapon_delay: true,
                 ..off
             },
             // A1: its own class labels, health model, officers and destruction sequence.
@@ -368,7 +373,9 @@ impl Profile {
             // not compared with Armada I's executable yet, so they stay off (not compared yet);
             // its beams land at the end of their life and its coast is its own rule, both by
             // profile.
-            Profile::Sta1Classic => Features { officer_capacity: true, a1_compat: true, crew_loss_on_hit: true, dying_phase: true, ordnance_flight: true, ..off },
+            // The crew reload factor is the same rule as stock Armada II's (read from the executable,
+            // static).
+            Profile::Sta1Classic => Features { officer_capacity: true, a1_compat: true, crew_loss_on_hit: true, dying_phase: true, ordnance_flight: true, crew_weapon_delay: true, ..off },
         }
     }
 
@@ -1185,6 +1192,7 @@ mod tests {
                 "weapon_target_damage",
                 "weapon_target_masks",
                 "transport_attack_by_weld",
+                "crew_weapon_delay",
                 "shield_zero_hold",
                 "beam_damage_at_end",
                 "warp_gates",
@@ -1227,6 +1235,7 @@ mod tests {
                 "weapon_hit_roll",
                 "weapon_target_damage",
                 "weapon_target_masks",
+                "crew_weapon_delay",
                 "shield_zero_hold",
                 "beam_damage_at_end",
                 "warp_gates",
@@ -1263,6 +1272,7 @@ mod tests {
             "weapon_target_damage",
             "weapon_target_masks",
             "weapon_cloak_fire",
+            "crew_weapon_delay",
             "shield_zero_hold",
             "beam_damage_at_end",
             "warp_gates",
@@ -1276,7 +1286,7 @@ mod tests {
 
     #[test]
     fn defaults_table_sta1_classic() {
-        assert_eq!(on(&Profile::Sta1Classic.features()), ["officer_capacity", "a1_compat", "crew_loss_on_hit", "dying_phase", "ordnance_flight"]);
+        assert_eq!(on(&Profile::Sta1Classic.features()), ["officer_capacity", "a1_compat", "crew_loss_on_hit", "crew_weapon_delay", "dying_phase", "ordnance_flight"]);
     }
 
     #[test]
@@ -1411,6 +1421,15 @@ mod tests {
         assert_ne!(p, Profile::Native, "an install is never native");
         if let Some(e) = std::env::var("STA64_TEST_EXPECT").ok().and_then(|e| Profile::from_name(&e)) {
             assert_eq!(p, e);
+        }
+    }
+
+    /// #2049: every game slows a reload at yellow and red crew status (read from the executables
+    /// and hooks, static); Native keeps its reloads.
+    #[test]
+    fn every_game_slows_reloads_by_crew_status() {
+        for p in Profile::ALL {
+            assert_eq!(p.features().crew_weapon_delay, p != Profile::Native, "{p:?}");
         }
     }
 }

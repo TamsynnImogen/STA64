@@ -103,6 +103,7 @@ fn world_with_source(profile: Profile, drain: Fixed, duration: sta_core::Tick, e
         radius_factor: Fixed::ONE,
         rate: fixed(300),
         variance: Fixed::ZERO,
+        crew_loss: Default::default(),
     });
     let mut portal = UnitDef::new("portal", "wormhole_obj");
     portal.hull = fixed(100);

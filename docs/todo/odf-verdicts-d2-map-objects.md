@@ -4,7 +4,7 @@
 - [ ] `maxCrewGain`: the Armada II family keeps a fixed built-in default per station class; STA64 defaults every station to none.
 - [ ] `targetEnemyPlanets`: the original uses it for the automatic target pick only; STA64 also gates player orders and specials on it (read from the executable, static).
 - [ ] `shipID` (quantum singularity): the original builds the craft at the spot and sends it through the new wormhole; STA64 spawns it neutral at the new gate's spot and does not send it through.
-- [ ] `damageThreshold`, `hullCrewModifier`: STA64 applies them to weapons only; a blast's hit carries hull damage without these crew rules, which the original's blast routine applies (read from the executable, static).
+- [x] `damageThreshold`, `hullCrewModifier`: STA64 applies them to weapons only; a blast's hit carries hull damage without these crew rules, which the original's blast routine applies (read from the executable, static).
 - [ ] `damageBase` of drones: STA64's drone damage was not compared with the original's rule (blast damage is read).
 - [ ] `closedScale`, `openScale`: STA64's Armada I defaults differ from the original's (read from the executable, static).
 - [ ] `fieldRadius`: STA64's default for an absent key differs from the original's, which also differs per engine family (read from the executable, static).

@@ -133,6 +133,7 @@ fn world() -> Sim {
         radius_factor: Fixed::ONE,
         rate: fixed(300),
         variance: Fixed::ZERO,
+        crew_loss: Default::default(),
     });
     let profile = Profile::Sta2Classic;
     let db = ContentDb::builder()
@@ -1057,6 +1058,7 @@ fn shockwave_hits(profile: Profile, variance: Fixed) -> Vec<Fixed> {
         radius_factor: fixed(2),
         rate: fixed(10),
         variance,
+        crew_loss: Default::default(),
     });
     let mut target = ship("target", &[]);
     target.hull = fixed(1000);
@@ -1078,6 +1080,64 @@ fn shockwave_hits(profile: Profile, variance: Fixed) -> Vec<Fixed> {
         }
     }
     hits
+}
+
+/// The crew and hull an enemy craft has left after a self-destruct shockwave with the crew law
+/// `law`. Every point that reaches the craft lands on its crew location (Armada I: the location
+/// that costs only crew), so the hull keeps what the crew law does not touch.
+fn shockwave_crew(profile: Profile, law: sta_content::OrdnanceCrewLoss) -> (Fixed, Fixed) {
+    let mut caster = ship("caster", &["destruct"]);
+    caster.self_destruct_blast = Some(sta_content::SelfDestructBlast {
+        damage: fixed(40),
+        radius_factor: fixed(2),
+        rate: fixed(10),
+        variance: Fixed::ZERO,
+        crew_loss: law,
+    });
+    let mut target = ship("target", &[]);
+    target.hull = fixed(1000);
+    target.crew = fixed(1000);
+    target.maximum_crew = Some(fixed(1000));
+    target.casualty.system_hit_percent = [Fixed::ZERO; 5];
+    if profile == Profile::Sta1Classic {
+        target.casualty.hull_hit_percent = Some(fixed(100));
+    } else {
+        target.casualty.crew_hit_percent = fixed(100);
+        target.casualty.hull_hit_percent = Some(Fixed::ZERO);
+    }
+    let mut destruct = special("destruct", A2Effect::SelfDestruct(fixed(200)), A2Target::Immediate, false);
+    destruct.energy_cost = Fixed::ZERO;
+    destruct.a2_special.as_mut().unwrap().duration = 1;
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(caster).unit(target).weapon(destruct).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let enemy = spawn(&mut sim, "target", 1, 120);
+    sim.step(&[cast(0, caster, 0, Target::None)]);
+    for _ in 0..(30 * sta_core::TICK_HZ) {
+        sim.step(&[]);
+    }
+    let view = sim.view();
+    let unit = view.unit(enemy).expect("the craft outlives the blast");
+    (unit.crew.expect("a crewed craft")[0], unit.hull[0])
+}
+
+/// A shockwave's hit goes through the crew laws with the shockwave's own `damageThreshold`,
+/// `shieldCrewModifier` and `hullCrewModifier`, in Armada I and the Armada II family alike.
+#[test]
+fn self_destruct_shockwave_kills_crew_by_its_own_crew_keys() {
+    let law = sta_content::OrdnanceCrewLoss { threshold: Fixed::from_f64(0.01), shield: Fixed::from_f64(0.05), hull: Fixed::from_f64(0.05) };
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (plain_crew, plain_hull) = shockwave_crew(profile, sta_content::OrdnanceCrewLoss::default());
+        let (crew, hull) = shockwave_crew(profile, law);
+        // Before: the blast used the crew rule of the weapon that started it, so the shockwave's
+        // own keys changed nothing.
+        assert!(crew < plain_crew, "{profile:?}: {crew:?} vs {plain_crew:?}");
+        if profile != Profile::Sta1Classic {
+            // The crew location takes no hull damage.
+            assert_eq!((hull, plain_hull), (fixed(1000), fixed(1000)), "{profile:?}: crew {crew:?} vs {plain_crew:?}");
+        }
+    }
 }
 
 /// Every engine adds the shockwave's `damageVariance` times a uniform draw in [-1, 1] to each
@@ -1111,6 +1171,7 @@ fn self_destruct_shockwave_falls_off_with_distance_and_hurts_friends() {
             radius_factor: fixed(2),
             rate: fixed(10),
             variance: Fixed::ZERO,
+            crew_loss: Default::default(),
         });
         let mut target = ship("target", &[]);
         target.hull = fixed(1000);

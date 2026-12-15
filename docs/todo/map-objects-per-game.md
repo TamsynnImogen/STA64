@@ -8,7 +8,8 @@
 
 ## Follow-ups
 
-- [ ] Shockwave blast crew law (combat claim #883, `combat/damage.rs`): a blast should use its own shockwave ODF's `damageThreshold`, `shieldCrewModifier` and `hullCrewModifier` with a hit-location roll each frame, not the crew rule of the weapon that started it (latinum blasts: none today). Self-destruct blasts should also test the 3-D distance after the square box, as artillery blasts already do.
+- [x] Shockwave blast crew law (combat claim #883, `combat/damage.rs`): a blast uses its own shockwave ODF's `damageThreshold`, `shieldCrewModifier` and `hullCrewModifier` with a hit-location roll each frame (#2049).
+- [ ] Self-destruct blasts should also test the 3-D distance after the square box, as artillery blasts already do (#1785).
 - [ ] Repulsion wave explosion damage and reach: the explosion ODF's `damageBase` on each hit craft and the ring radius that bounds the hit are not compared with STA64 (which uses the launcher's range and no damage).
 - [ ] Install-gated artillery test (`combat/artillery_tests.rs`, claim #883): add the Fleet Operations installs to `installed_stock_artillery_fires_its_shockwave`.
 - [ ] Nebula light (render): colour from the `*_glow` keys with the engines' falloff defaults and the `*_glow_range` pulse, in place of STA64's own colour, reach and intensity (#1785).

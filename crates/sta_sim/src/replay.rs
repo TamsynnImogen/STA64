@@ -933,7 +933,7 @@ mod tests {
         // The Roots content hash, and below the digest it enters, since Roots' hit roll was switched
         // on (the recording carried those of its day; content from before that change is not kept
         // loadable, pre-alpha).
-        replay.content_hash = 0xc9da_f199_3ced_5c1b;
+        replay.content_hash = 0x8789_3578_d6cc_c2f9;
         let spawn = Command {
             player: PlayerId::BENCH,
             seq: 1,
@@ -944,7 +944,7 @@ mod tests {
                 heading: (Fixed::ZERO, Fixed::ONE),
             }),
         };
-        let digest = 8_623_695_349_464_686_555;
+        let digest = 2_053_022_328_918_721_320;
         replay.log_step(0, &[spawn], 1, digest, 1);
         let played = Replay::decode(&replay.encode())
             .unwrap()

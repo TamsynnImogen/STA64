@@ -268,7 +268,7 @@ fn pinned_digest_of_two_craft_crossing() {
     assert_eq!(native, PINNED_NATIVE, "{native:#x}");
 }
 
-const PINNED_A2: u64 = 0xb645_b81a_9155_31e1;
+const PINNED_A2: u64 = 0x6938_bc2c_f3ec_f7b0;
 const PINNED_NATIVE: u64 = 0xf440_e8e2_5441_863f;
 
 #[test]

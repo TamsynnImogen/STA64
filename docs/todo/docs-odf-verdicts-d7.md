@@ -4,7 +4,7 @@ Gaps the per-game verdicts (static, from the re-audit) show between STA64 and th
 
 ## Follow-ups
 
-- [ ] `weaponRed`, `weaponYellow`: the original slows reloads at yellow and red crew in all five games; STA64 has the rule but `crew_weapon_delay` is off in every profile. The original skips craft whose class has no crew cost, STA64 skips craft without a crew maximum (#883).
+- [x] `weaponRed`, `weaponYellow`: the original slows reloads at yellow and red crew in all five games; STA64 has the rule but `crew_weapon_delay` is off in every profile. The original skips craft whose class has no crew cost, STA64 skips craft without a crew maximum (#883).
 - [ ] `shieldGeneratorHitpoints`: a destroyed generator only stops regeneration in the original and the remaining shields keep absorbing; STA64 zeroes the shields each tick while the generator is off (#883).
 - [ ] `shieldGeneratorRepairTime`: the Armada II family repairs a destroyed generator in place and re-enables it at full health; STA64 repairs systems only at yards and with repair beams (#883).
 - [ ] `shieldDelay`: Armada I arms the hold when the pool empties; Sta1Classic has no `shield_zero_hold` (#883).
