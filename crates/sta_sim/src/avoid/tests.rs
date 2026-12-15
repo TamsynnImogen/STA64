@@ -140,6 +140,35 @@ fn groups_crossing_do_not_overlap_beyond_tolerance() {
 }
 
 #[test]
+fn a_ship_touching_a_large_station_can_leave_on_a_grazing_course() {
+    let db = content_with(|u| {
+        if u.odf == "fx_station" {
+            u.radius = Fixed::from_int(400);
+        }
+    });
+    // The 300-unit station and 75-unit ship start exactly in contact.
+    // A small inward component requires a detour before the ship can pass.
+    for side in [-1, 1] {
+        let mut sim = sim_with(Vec::new(), db.clone());
+        let centre = v(0, 0);
+        put(&mut sim, "fx_station", 0, centre);
+        let ship = put(&mut sim, "fx_cruiser", 1, v(-375, 0));
+        let goal = v(-330, side * 850);
+        go(&mut sim, 1, &[ship], goal);
+        for _ in 0..1200 {
+            let pos = sim.unit(ship).unwrap().pos;
+            assert!(gap(pos, centre) >= 375.0 - TOLERANCE);
+            if gap(pos, goal) < 1.0 {
+                break;
+            }
+            sim.step(&[]);
+        }
+        let end = sim.unit(ship).unwrap().pos;
+        assert!(gap(end, goal) < 1.0, "stalled at {end:?} going to {goal:?}");
+    }
+}
+
+#[test]
 fn a_ship_ordered_through_a_planet_flies_round_it() {
     let mut sim = sim(Vec::new());
     let planet = put(&mut sim, "fx_moon", 0, v(0, 0));
