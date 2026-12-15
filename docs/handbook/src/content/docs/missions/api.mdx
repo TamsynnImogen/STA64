@@ -10,6 +10,11 @@ sources:
   - crates/sta_mission/src/api/player.rs
   - crates/sta_mission/src/api/timer.rs
   - crates/sta_mission/src/api/a2/objects.rs
+  - crates/sta_mission/src/api/a2/conditions.rs
+  - crates/sta_mission/src/api/a2/queries.rs
+  - crates/sta_mission/src/api/a2/dll_objects.rs
+  - crates/sta_mission/src/api/a2/orders.rs
+  - crates/sta_mission/src/api/a2/stock_bindings.rs
   - crates/sta_mission/src/runtime.rs
   - crates/sta_mission/src/sandbox.rs
   - docs/MMM_API.md
@@ -55,7 +60,7 @@ end)
 | Enums | `Entity.Type.*`, `Order.*` (also under `GameObject.Order`), `Relation.*`, `SlotType.*` |
 | Entities | handle fields `id`, `valid`, `pending`, `destroyed`, `position`, `forward`, `velocity`, `hull`, `maxHull`, `shields`, `maxShields`, `crew`, `maxCrew`, `player`, `owner`, `race`, `odf`, `class`, `label`, `cloaked`, `canCloak`, `invincible`; methods `isType`, `giveOrder`, `cloak`, `decloak`, `immediateCloak`, `explode`, `remove`, `canPlayerSee` |
 | Finding | `EntityFinder():find(filter)` and `:findOne(filter)`. A filter is a label or ODF name, or a table with `label`, `odf`, `class`, `type`, `player`, `center`, `radius`. Results ascend by id. `EntityFinder(fn)` keeps the entities `fn(e)` accepts; `EntityFinder(object)` asks `object:evaluate(e)` |
-| Spawning | `Entity.add(odf, player, Vector)` returns a queued handle |
+| Spawning | `Entity.add(odf, player, Vector)` returns a queued handle, or `nil` when the ODF is not found |
 | Players | `Player(n)`, `Player.get(n)`, `Game.localPlayer`: `number`, `name`, `race`, `color`, `isAI`, `slotType`, `maxOfficers`, `maxCrew`, `resources`, `getRelation`, `setRelation`, `loadAIP` |
 | Objectives | `Objectives.objectives:add(title \| {title, description})` returns an objective with `state`, `title`, `description`, `id`, `:complete()`, `:fail()`; `Objectives.visible`, `Objectives.count` |
 | Monitors | `Monitor()` with `:hook(kind, ...)`; condition monitors |
@@ -101,6 +106,34 @@ The Armada I and II script calls `Cloak`, `Decloak` and `ImmediateCloak` do
 nothing when the handle names no live craft or station, as in the original
 games. `Cloak` is an engage like the player's own order, so it waits for the
 device's research.
+
+`hullValue` and `maxHull` of a handle that names nothing live (removed,
+destroyed or dying) read `-1.0`, as in Roots.
+
+### Armada II script calls that follow the engine
+
+The Armada II calls (also used by Fleet Operations and the Roots mission DLL
+host) answer as the original engine does, read from its executable:
+
+- Path names are matched exactly, case included: `"mymod_Gate"` does not find
+  `"mymod_gate"`. A path the map lacks makes `Goto`, `Patrol`, `PointAt` and
+  `SetPosition` do nothing; `GetLocation` returns the zero vector for it and
+  for a path of no points.
+- `GetDistance` measures in the ground plane (x and z), in both its forms.
+- `HasTimeElapsed(t)` turns true once the mission time is strictly past `t`.
+- `CountVisibleUnits(observer, team, perceived, odf)` compares the real team
+  when `perceived` is false and the perceived team when it is true.
+- `CountVisibleUnits`, `CountStations`, `AllStationsDestroyed` and the
+  nearest-object searches leave derelicts out. `CountStations(-1)` counts
+  nothing; -1 is not "any team" there.
+- `GetFirstCraft` / `GetNextCraft` list dying craft too.
+- `ExplodeNow` and `GetNearestEnemy` take craft and stations only, not
+  planets or other map objects.
+- Setters on a handle that names nothing live do nothing and raise no error,
+  `SetImpulseSpeed` accepts any number (a negative speed holds the craft as 0
+  does), `SetCommandWhatWhoWhereVO` with an unknown ODF does nothing, and
+  `IsVisibleToTeam` takes any team number (modulo 32): a number no seat has
+  answers false.
 
 ### Player numbering
 
