@@ -106,16 +106,7 @@ impl UserData for Player {
             }
             Ok(())
         });
-        f.add_field_method_get("race", |_, p| {
-            // The race of the player's first unit that has one.
-            let c = p.ctx.borrow();
-            if let Ok(i) = c.view.attrs.player_races.binary_search_by_key(&p.id, |r| r.0) {
-                return Ok(c.view.attrs.player_races[i].1.clone());
-            }
-            Ok(c.view.units.iter().filter(|u| u.owner == p.id).find_map(|u| {
-                c.def(u).map(|d| d.race.clone()).filter(|r| !r.is_empty())
-            }).unwrap_or_default())
-        });
+        f.add_field_method_get("race", |_, p| Ok(seat_race(&p.ctx.borrow(), p.id)));
         // Cosmetic or rule-level player settings with no sim state: accepted and
         // recorded (a seat's race and display data come from the game setup).
         f.add_field_method_set("color", |_, p, _: Value| {
@@ -519,4 +510,12 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     game.set_metatable(Some(gmt))?;
     g.raw_set("Game", game)?;
     Ok(())
+}
+
+/// A seat's race: the one the sim keeps for it, else that of its first unit that has one ("" for none).
+pub(crate) fn seat_race(c: &Ctx, id: PlayerId) -> String {
+    if let Ok(i) = c.view.attrs.player_races.binary_search_by_key(&id, |r| r.0) {
+        return c.view.attrs.player_races[i].1.clone();
+    }
+    c.view.units.iter().filter(|u| u.owner == id).find_map(|u| c.def(u).map(|d| d.race.clone()).filter(|r| !r.is_empty())).unwrap_or_default()
 }

@@ -81,6 +81,7 @@ mod roots_economy;
 mod roots_fields;
 mod roots_objects;
 mod roots_production;
+mod roots_world;
 mod search;
 mod state_queries;
 mod condition_monitor;
@@ -427,6 +428,7 @@ pub(crate) struct Ctx {
     pub(crate) motion: roots_objects::Store,
     /// The unit each producer last finished ([`roots_production`]).
     pub(crate) production: roots_production::Store,
+    pub(crate) roots_world: roots_world::Store,
     /// Which unit replaced which, for `GetReplacementChild` (Fleet Operations hook profiles).
     pub(crate) replacements: a2::Replacements,
 }
@@ -539,6 +541,7 @@ impl Ctx {
             roots: roots_fields::Store::default(),
             motion: roots_objects::Store::default(),
             production: roots_production::Store::default(),
+            roots_world: roots_world::Store::default(),
             replacements: a2::Replacements::default(),
         }
     }
@@ -1110,6 +1113,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     ignored::install(lua)?;
     race::install(lua, ctx)?;
     roots_fields::install(lua)?;
+    roots_world::install(lua)?;
     roots_docks::install(lua)?;
     roots_economy::install(lua)?;
     roots_objects::install(lua, ctx)?;

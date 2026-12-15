@@ -1,0 +1,216 @@
+//! The freighter, resource node, planet, orbital station, storm, nebula and wormhole names of
+//! MMM's loader (#2028 batch R3, part 2), as the Roots loader (`mmm_loader.dll`, read from its
+//! source and binary, static) gives them. Made-up names and values; the sim rows are written into
+//! the view by hand (the sim side is tested in `sta_sim`: `economy::script_world_tests`,
+//! `specials::a2_tests`, `production::orbit_tests`).
+
+use sta_content::stock_special::Hazard;
+use sta_content::{ContentDb, MapDef, NebulaPathing, Profile, UnitDef};
+use sta_sim::command::FreighterHold;
+use sta_sim::mission_objects::{FieldKind, FieldRow, FreighterRow, NodeRow, OrbitalRow};
+
+use super::*;
+
+const NAMES: [&str; 8] = ["w_hauler", "w_rock", "w_globe", "w_ring", "w_storm", "w_ball", "w_cloud", "w_gate"];
+
+struct Scene {
+    rt: MissionRuntime,
+    /// hauler, rock, globe, ring, storm, ball, cloud, gate
+    ids: [EntityId; 8],
+}
+
+fn unit(name: &str, class: &str) -> UnitDef {
+    let mut d = UnitDef::new(name, class);
+    d.hull = Fixed::from_int(100);
+    d.radius = Fixed::from_int(10);
+    d
+}
+
+fn scene(owner_of_globe: PlayerId) -> Scene {
+    let mut rock = unit("w_rock", "moon");
+    rock.resource = Some(0);
+    let mut globe = unit("w_globe", "planet");
+    globe.resource = Some(1);
+    let mut ring = unit("w_ring", "mining");
+    ring.orbit_time = Some(Fixed::from_int(60));
+    let mut storm = unit("w_storm", "ionstorm_obj");
+    storm.special_hazard = Some(Hazard { radius: Fixed::from_int(50), damage: Fixed::ONE, lifetime: 90, storm: None });
+    let mut cloud = unit("w_cloud", "nebula_obj");
+    cloud.nebula_pathing = Some(NebulaPathing { cost: None, planned: true, build_inside: true });
+    let mut hauler = unit("w_hauler", "freighter");
+    hauler.race = "zeta".into();
+    let mut b = ContentDb::builder().profile(Profile::Fo4);
+    for d in [hauler, rock, globe, ring, storm, unit("w_ball", "u_ball_obj"), cloud, unit("w_gate", "wormhole_obj")] {
+        b = b.unit(d);
+    }
+    let db = Arc::new(b.build().unwrap());
+    let seat = |n| PlayerSetup { id: PlayerId(n), team: TeamId(n), race: "zeta".into(), control: Control::Idle };
+    let setup = GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat(0)], options: GameOptions::default() };
+    let mut sim = Sim::from_setup(&setup);
+    let ids = NAMES.map(|odf| {
+        let key = db.key(odf).unwrap();
+        let owner = match odf {
+            "w_hauler" | "w_ring" => PlayerId(0),
+            _ => sta_sim::world::NEUTRAL,
+        };
+        sim.spawn_def(key, owner, Vec3::from_f32([key.0 as f32 * 500.0, 0.0, 0.0]), (Fixed::ONE, Fixed::ZERO)).unwrap()
+    });
+    let [hauler, rock, globe, ring, storm, ball, ..] = ids;
+    let mut view = (*sim.view()).clone();
+    // A planet spawns neutral; a colony's owner is the planet unit's.
+    view.units.iter_mut().find(|u| u.id == globe).unwrap().owner = owner_of_globe;
+    let o = &mut view.mission_objects;
+    o.freighters = vec![FreighterRow {
+        id: hauler,
+        resource: 1,
+        amount: Fixed::from_int(30),
+        holds: [100, 80, 0, 0].map(Fixed::from_int),
+        source: Some(rock),
+        station: Some(ring),
+        dropping_off: true,
+    }];
+    o.nodes = vec![NodeRow { id: rock, infinite: false, miner: Some(hauler), orbital: None }, NodeRow { id: globe, infinite: true, miner: None, orbital: Some(ring) }];
+    o.nodes.sort_by_key(|r| r.id);
+    o.fields = vec![
+        FieldRow { id: storm, kind: FieldKind::IonStorm, state: 3, time_left: Fixed::from_int(4) },
+        FieldRow { id: ball, kind: FieldKind::UtritiumBall, state: 0, time_left: Fixed::from_int(7) },
+    ];
+    o.orbitals = vec![OrbitalRow { id: ring, planet: globe, bearing: Fixed::from_f64(0.5) }];
+    o.holding_beams = vec![(ring, 2)];
+    let cfg = MissionConfig { content: Some(db), view: Some(view), ..MissionConfig::default() };
+    let rt = MissionRuntime::from_source_with(
+        "missions/T.lua",
+        "function U(odf) return EntityFinder(function(e) return e.odf == odf .. '.odf' end):findOne() end",
+        1,
+        cfg,
+    );
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    Scene { rt, ids }
+}
+
+fn counted(rt: &MissionRuntime, name: &str) -> bool {
+    rt.unsupported().iter().any(|(k, _)| k.contains(name))
+}
+
+fn edits(rt: &mut MissionRuntime) -> Vec<CommandKind> {
+    rt.take_commands().into_iter().map(|c| c.kind).collect()
+}
+
+#[test]
+fn a_freighter_reads_its_hold_its_job_and_its_station() {
+    let s = scene(PlayerId(0));
+    let [hauler, rock, _, ring, ..] = s.ids;
+    let read: (f64, i64, f64, f64, f64, f64, f64, f64) = s.rt.eval(
+        "local f = U('w_hauler')
+         return f.amount, f.resource, f.spaceRemaining, f.maxAmount, f:getMaxAmount(Container.Type.Dilithium),
+                f:getMaxAmount(Container.Type.Crew), f:getMaxAmount(6), f:getMaxAmount(-1)",
+    ).unwrap();
+    // Holding 30 of the second stock resource (number 3), whose hold is 80.
+    assert_eq!(read, (30.0, 3, 50.0, 80.0, 100.0, 0.0, 0.0, 0.0));
+    let job: (bool, u32, u32) = s.rt.eval("local f = U('w_hauler'); return f.droppingOff, f.source.id, f.station.id").unwrap();
+    assert_eq!(job, (true, rock.0, ring.0));
+    assert!(s.rt.unsupported().is_empty(), "{:?}", s.rt.unsupported());
+    let _ = hauler;
+}
+
+#[test]
+fn a_freighter_hold_write_is_a_sim_edit_read_back_at_once() {
+    let mut s = scene(PlayerId(0));
+    let [hauler, ..] = s.ids;
+    let read: (f64, i64, f64) = s.rt.eval(
+        "local f = U('w_hauler'); f.amount = 12; f.resource = Container.Type.Dilithium
+         return f.amount, f.resource, f.spaceRemaining",
+    ).unwrap();
+    assert_eq!(read, (12.0, 2, 88.0));
+    assert_eq!(edits(&mut s.rt), [
+        CommandKind::Edit(Edit::FreighterHold(hauler, FreighterHold::Amount(Fixed::from_int(12)))),
+        CommandKind::Edit(Edit::FreighterHold(hauler, FreighterHold::Resource(0))),
+    ]);
+    s.rt.eval::<()>("U('w_hauler').resource = Container.Type.Crew").unwrap();
+    assert!(edits(&mut s.rt).is_empty());
+    assert!(counted(&s.rt, "Freighter.resource"), "crew in a hold: counted");
+    let stored: f64 = s.rt.eval("local r = U('w_rock'); r.amount = 4; return r.amount").unwrap();
+    assert_eq!(stored, 4.0, "a name the class does not have is kept on the handle");
+    assert!(edits(&mut s.rt).is_empty());
+}
+
+#[test]
+fn a_resource_node_reads_its_flag_its_miner_and_its_orbital_station() {
+    let mut s = scene(PlayerId(0));
+    let [hauler, rock, _, ring, ..] = s.ids;
+    let read: (bool, u32, bool, bool, u32, bool) = s.rt.eval(
+        "local r, g = U('w_rock'), U('w_globe')
+         return r.infinite, r.miner.id, r.orbitalStation == nil, g.infinite, g.orbitalStation.id, g.miner == nil",
+    ).unwrap();
+    assert_eq!(read, (false, hauler.0, true, true, ring.0, true));
+    assert!(s.rt.unsupported().is_empty(), "{:?}", s.rt.unsupported());
+    let back: bool = s.rt.eval("local r = U('w_rock'); r.infinite = true; return r.infinite").unwrap();
+    assert!(back);
+    assert_eq!(edits(&mut s.rt), [CommandKind::Edit(Edit::NodeInfinite(rock, true))]);
+    let none: bool = s.rt.eval("return U('w_hauler').miner == nil").unwrap();
+    assert!(none);
+    assert!(counted(&s.rt, "ResourceInterface.miner"), "the original crashes on anything but a node");
+}
+
+#[test]
+fn a_planet_reads_its_owners_race_and_no_shields() {
+    let s = scene(PlayerId(0));
+    let read: (String, bool, bool) = s.rt.eval("local g = U('w_globe'); return g.oldRace.name, g.oldRace == Race.find('zeta'), g.hasShields").unwrap();
+    assert_eq!(read, ("zeta".into(), true, false));
+    let neutral = scene(sta_sim::world::NEUTRAL);
+    let none: bool = neutral.rt.eval("return U('w_globe').oldRace == nil").unwrap();
+    assert!(none, "a planet no one holds has had no race");
+}
+
+#[test]
+fn an_orbital_station_reads_and_writes_its_bearing_and_holding_beams() {
+    let mut s = scene(PlayerId(0));
+    let [.., ring, _, _, _, _] = s.ids;
+    let read: (f64, i64) = s.rt.eval("local o = U('w_ring'); return o.orbitalOmega, o.numberOfHoldingBeams").unwrap();
+    assert_eq!(read, (f64::from(Fixed::from_f64(0.5).to_f32()), 2));
+    let back: (f64, i64) = s.rt.eval("local o = U('w_ring'); o.orbitalOmega = 2; o.numberOfHoldingBeams = 5; return o.orbitalOmega, o.numberOfHoldingBeams").unwrap();
+    assert_eq!(back, (2.0, 5));
+    assert_eq!(edits(&mut s.rt), [CommandKind::Edit(Edit::OrbitBearing(ring, Fixed::from_int(2)))]);
+    s.rt.eval::<()>("local _ = U('w_hauler').orbitalOmega").unwrap();
+    assert!(counted(&s.rt, "orbitalOmega"), "a freighter has no such name");
+}
+
+#[test]
+fn storms_and_balls_read_their_phase_and_time_left_and_take_a_write() {
+    let mut s = scene(PlayerId(0));
+    let [.., storm, ball, _, _] = s.ids;
+    let read: (i64, bool, f64, f64) = s.rt.eval(
+        "local t = U('w_storm'); return t.state, t.state == IonStorm.State.Opening, t.timeLeft, U('w_ball').timeLeft",
+    ).unwrap();
+    assert_eq!(read, (3, true, 4.0, 7.0));
+    let states: (i64, i64, i64, i64, i64, i64, i64) = s.rt.eval(
+        "local i, m = IonStorm.State, Mine.State; return i.Closed, i.Closing, i.Open, i.Opening, m.Deploy, m.Detect, m.Chase",
+    ).unwrap();
+    assert_eq!(states, (0, 1, 2, 3, 0, 1, 2));
+    let back: f64 = s.rt.eval("local t = U('w_storm'); t.timeLeft = 9; U('w_ball').timeLeft = 0; return t.timeLeft").unwrap();
+    assert_eq!(back, 9.0);
+    assert_eq!(edits(&mut s.rt), [
+        CommandKind::Edit(Edit::FieldTimeLeft(storm, Fixed::from_int(9))),
+        CommandKind::Edit(Edit::FieldTimeLeft(ball, Fixed::ZERO)),
+    ]);
+    assert!(s.rt.unsupported().is_empty(), "{:?}", s.rt.unsupported());
+}
+
+#[test]
+fn a_nebula_allows_construction_from_its_class_until_a_script_writes_it() {
+    let s = scene(PlayerId(0));
+    let read: (bool, bool) = s.rt.eval("local n = U('w_cloud'); local a = n.allowConstruction; n.allowConstruction = false; return a, n.allowConstruction").unwrap();
+    assert_eq!(read, (true, false));
+}
+
+#[test]
+fn a_wormhole_name_is_its_display_name() {
+    let mut s = scene(PlayerId(0));
+    let read: (String, String) = s.rt.eval(
+        "local g = U('w_gate'); local before = g.name; g.name = 'Far Gate'; return before, g.name",
+    ).unwrap();
+    assert_eq!(read, (String::new(), "Far Gate".into()));
+    let long: i64 = s.rt.eval("local g = U('w_gate'); g.name = string.rep('x', 200); return #g.name").unwrap();
+    assert_eq!(long, 127, "the engine keeps 127 characters");
+    assert!(edits(&mut s.rt).is_empty(), "a gate's name is no unit name edit");
+}

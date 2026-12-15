@@ -41,7 +41,7 @@ pub(super) fn node_rows(economy: &Economy, db: &ContentDb, units: &Entities) -> 
                 resource: super::node_resource(db, u.def),
                 amount: economy.nodes.get(u.id).copied().unwrap_or(start),
                 start,
-                infinite: super::is_infinite(db, u.def),
+                infinite: economy.is_infinite(db, u.id, u.def),
             }
         })
         .collect()

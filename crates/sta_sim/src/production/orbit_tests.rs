@@ -431,3 +431,35 @@ fn the_orbit_math_is_pinned_to_constants() {
 
 const PIN_3600: [i64; 4] = [5_419_037_378_300, 362_631_314_925, 4_087_527_572, 1_318_659_327];
 const PIN_108000: [i64; 4] = [4_297_444_042_525, 1_181_113_409_575, 9_006_351, 4_294_957_853];
+
+/// #2028 R3 part 2: scripts read a finished station's bearing round its planet (radians from +z
+/// toward +x) and move it to another one on the same orbit. Invented values.
+#[test]
+fn a_script_reads_and_moves_a_stations_bearing_on_its_orbit() {
+    let mut sim = game();
+    let world = spawn(&mut sim, "fx_world", v(1000, 0));
+    let rig = spawn(&mut sim, "fx_rig", v(0, 0));
+    assert!(build(&mut sim, rig, v(1000, -250)));
+    let key = sim.content().unwrap().key("fx_orbital").unwrap();
+    let station = (0..900).find_map(|_| {
+        sim.step(&[]);
+        sim.view().units.iter().find(|u| u.def == key && u.progress.is_none()).map(|u| u.id)
+    }).expect("built");
+    sim.step(&[]);
+    let row = sim.view().mission_objects.orbital(station).copied().unwrap();
+    assert_eq!(row.planet, world);
+    // Built straight down -z of the planet: half a turn.
+    assert!((f64::from(row.bearing.to_f32()).abs() - std::f64::consts::PI).abs() < 0.01, "{:?}", row.bearing);
+    let radius = dist(sim.unit(station).unwrap().pos, v(1000, 0));
+    assert!(!sim.apply_edit(P0, &Edit::OrbitBearing(station, Fixed::ONE)), "scripts and the bench only");
+    assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::OrbitBearing(rig, Fixed::ONE)), "no orbital station");
+    // A quarter turn, given as a whole turn more: toward +x.
+    let quarter = Fixed::from_f64(std::f64::consts::FRAC_PI_2 + std::f64::consts::TAU);
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::OrbitBearing(station, quarter)));
+    let unit = sim.unit(station).unwrap();
+    assert!((dist(unit.pos, v(1000, 0)) - radius).abs() < 0.5, "on the same orbit");
+    assert!((f64::from(unit.pos.x.to_f32()) - (1000.0 + radius)).abs() < 0.5 && f64::from(unit.pos.z.to_f32()).abs() < 0.5, "{:?}", unit.pos);
+    assert!(unit.heading.0 > Fixed::from_f64(0.999), "facing outward: {:?}", unit.heading);
+    let back = sim.view().mission_objects.orbital(station).unwrap().bearing;
+    assert!((f64::from(back.to_f32()) - std::f64::consts::FRAC_PI_2).abs() < 0.01, "{back:?}");
+}

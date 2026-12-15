@@ -506,6 +506,10 @@ impl Sim {
             }
             Edit::NodeAmount(id, slot, amount) => self.edit_node_amount(id, slot, amount),
             Edit::ColonyShip(id, counter, value) => self.colonies.edit_ship(id, counter, value),
+            Edit::FreighterHold(id, hold) => self.edit_freighter_hold(id, hold),
+            Edit::NodeInfinite(id, on) => self.edit_node_infinite(id, on),
+            Edit::FieldTimeLeft(id, seconds) => self.edit_field_time_left(id, seconds),
+            Edit::OrbitBearing(id, bearing) => self.edit_orbit_bearing(id, bearing),
             Edit::A1MapLight { ref label, enabled } => {
                 if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
                     || !crate::valid_map_light_label(label)

@@ -905,6 +905,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&attitudes).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(self.mine_arrays.rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.specials.max_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.economy.infinite_rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1411,6 +1412,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the "never depletes" flags missions wrote.
+        let (node_infinite_rows, rest): (Vec<(EntityId, bool)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1731,6 +1738,7 @@ impl Sim {
             return Err(corrupt("invalid Armada I dilithium capacities"));
         }
         economy.restore_docks(docks, &units, clock).ok_or_else(|| corrupt("freighter docks"))?;
+        economy.restore_infinite(node_infinite_rows).ok_or_else(|| corrupt("resource node infinite rows"))?;
         economy.restore_trade(trade, &units, content.as_deref(), clock).ok_or_else(|| corrupt("cargo routes"))?;
         economy.restore_personnel(personnel_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         economy.restore_adjust(adjust_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
@@ -2494,8 +2502,8 @@ mod tests {
         // No trailer is damage, not another build; the last numbered format had none and loads.
         assert!(matches!(Sim::from_snapshot(body, sim.content.clone()), Err(SnapshotError::Corrupt(_))));
         // Format 127 ends before the records appended in the development format (here the special
-        // energy maximums, an empty list).
-        let mut numbered = body[..body.len() - 1].to_vec();
+        // energy maximums and the resource node flags missions wrote, two empty lists).
+        let mut numbered = body[..body.len() - 2].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
