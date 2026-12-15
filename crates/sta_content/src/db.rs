@@ -2916,8 +2916,8 @@ mod tests {
     #[test]
     fn game_event_names_are_read_in_file_order_and_not_digested() {
         let dir = std::env::temp_dir().join(format!("sta_content_events_{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("events.dat"), "Quiet{\n}\nAlpha{\nSound \"a.wav\"\n}\nBeta{\n}\n").unwrap();
+        std::fs::create_dir_all(dir.join("Data")).unwrap();
+        std::fs::write(dir.join("Data").join("events.dat"), "Quiet{\n}\nAlpha{\nSound \"a.wav\"\n}\nBeta{\n}\n").unwrap();
         let vfs = sta_vfs::Vfs::mount_install(&dir, None).unwrap();
         let (db, _) = ContentDb::load_as(&vfs, Profile::Fo4, &OdfIndex::default()).unwrap();
         let _ = std::fs::remove_dir_all(&dir);

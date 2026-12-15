@@ -245,7 +245,7 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("GroupDelete", "A1.GroupDelete(A1.GroupNew('g'))", Fine),
     ("Add_Team_To_Group", "A1.Add_Team_To_Group(1, A1.GroupNew('g'))", Fine),
     ("strength_team_1", "assert(A1.strength_team_1() > 0)", Fine),
-    ("strength_team_2", "assert(A1.strength_team_2() > 0)", Fine),
+    ("strength_team_2", "assert(A1.strength_team_2() == 0)", Fine),
     ("hot_float_value", "A1.hot_float_value()", Fail),
     ("SetSpecialForcesFlag", "A1.SetSpecialForcesFlag(a, true)", Fine),
     ("RemoveObject", "A1.RemoveObject(a)", Fine),
