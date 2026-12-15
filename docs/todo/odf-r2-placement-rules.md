@@ -13,7 +13,7 @@ Open lines are tracked in #1969.
 - [ ] [FO] `replacementEvent`: read, but no voice line is played on the new (or old) craft.
 - [x] [FO] `priorityBuild`: the item is not inserted after the active build.
 - [ ] [FO] `beneficialBuild`, `beneficialBuildForce`, `beneficialBuildRadius`, `beneficialBuildInvert`, `footprintAligned`: not read (also #1951).
-- [ ] [FO3 Roots] `isResearchedByYard`: the AI's yard routing of research pods exists for FleetOps4 only.
+- [ ] [FO3 Roots] `isResearchedByYard`: the computer player's yard routing of research pods applies under every Fleet Operations hook (FO 3.x, FO 4, Roots), not FleetOps4 only: when a computer seat picks a producer for a research pod class, a pod with `isResearchedByYard` goes to its yard-type producers, any other pod to the non-yard ones. STA64: widen the `FleetOps4` gate in `crates/sta_sim/src/tech.rs` to `has_fo_hook()`; stock Armada II and Armada I have no such key (ignore). (build-ready: FO 3.x, FO 4, Roots (hook, static): the key is read into the hook's class record in all three builds and consumed by the same replaced desired-unit producer choice (research-pod classes only: flag set -> the yard producer list, else the other list). Stock A2, A1: key absent (ignore))
 - [ ] [FO] `replacementAnimate`: the new unit's model animation is not triggered.
 - [x] [FO] `replacementFindOpenSpot`: STA64's own ring search, not the engine's open-spot routine. (accepted: Own ring search is a deliberate substitute)
 - [ ] [A2 FO Roots] `alwaysRecomputeRallyPoint`: STA64 recomputes the default rally point at every launch (as if always set); matters for moving or turning yards only. The map-edge rule (negate the axis, no clamp) is done.
