@@ -21,7 +21,7 @@ SPR (syntax is covered: every directive, material, track kind, interpolation, ro
 - [ ] Not compared at all: animation timing, cursor `@origin` hot spots, `@snap_to_pixel` and `@chromakey` drawing, emitter physics.
 
 AIP:
-- [ ] `docs/data/aip.md` marks 3 of the 77 variables stock files set as read.
+- [ ] `docs/data/aip.md` marks 3 of the 77 variables stock files set as read: mark as read the names `compat-aip-names.md` lists for Armada I and Armada II, each with the games that read it, and the rest as not read. (build-ready: No per-game rule needed beyond the read lists already established (executable, static); docs-only change)
 - [ ] `[A1]` `UNIT_CONSTRUCTION_PROGRAM` rows and the `aipdef.h` constants (`NUMBER_TO_HAVE`, `NUMBER_TO_BUILD`, `RATIO_TO_BUILD`, `RATIO_TO_HAVE`; placement `CENTER_OF_BASE`, `PERIMETER`, `OUTSIDE_OF_BASE`, `NEAR_ENEMY_BASE`, `NEAR_ENEMY_TROOPS`) have no reader.
 - [ ] Build-list row widths in stock data are 5, 4, 3 and 2 fields; check each maps to the right fields.
 - [x] `[A1]` Skirmish startup loads `newdefault.aip` followed by `<race>_build_list.aip`, in the build posture set by the constructor.

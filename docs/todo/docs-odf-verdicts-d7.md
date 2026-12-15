@@ -21,7 +21,7 @@ Gaps the per-game verdicts (static, from the re-audit) show between STA64 and th
 - [ ] `effectRadius`: no clamp in the engines; STA64 clamps a nebula radius and defaults a hazard radius (#1783).
 - [ ] `eventRadius`: black holes run only in the Armada profiles; the Fleet Operations engines run the same routine.
 - [ ] `eventAcknowledge`: special-weapon orders use it as an interim; the Armada II family picks silence, attack or acknowledge by the weapon's speech keys.
-- [ ] `avoidMe`: Armada I also drops the object from the path obstacle filter; not modelled.
+- [ ] `avoidMe`, Armada I: an object whose `avoidMe` is zero is also left out of the path planner's obstacle filter, so paths go straight through it; add that to Armada I path planning (dormant for Armada I craft). (build-ready: A1: avoidMe = 0 drops the object from the path obstacle filter (executable, static). A2, FO 3.x, FO 4, Roots: read for craft only, zero on either craft disables the separation push (executable, static; done))
 - [ ] `reflectionRatio`: the Roots-only rule (no effect or sound at zero) is applied in every profile (dormant).
 - [x] `cityTextureName`: marked ignored for Armada I, but STA64 reads the key in every profile (dormant: no Armada I race sets it). (accepted: cityTextureName read in A1; no A1 race sets it)
 - [?] Bench (#1772): a destroyed shield generator in the Armada II family keeps absorbing and repairs itself in place.

@@ -8,6 +8,6 @@
 
 ## Follow-ups
 
-- [ ] Armada I below-grid placement (#1787): moons (`scrap` class), the black hole and wormholes default to `moveBelowCombatArea` and sit at the combat floor minus `distanceBelowGrid`; STA64 applies the depth to wormhole transits only. Decide whether the depth moves the sim position or only the drawn one (moons are mining targets).
+- [ ] Armada I below-grid placement (#1787): moons (`scrap` class), the black hole and wormholes default to `moveBelowCombatArea` and sit at the combat floor minus `distanceBelowGrid`; STA64 applies the depth to wormhole transits only. Decide whether the depth moves the sim position or only the drawn one (moons are mining targets). (build-ready: No per-game rule needed for the decision: Armada I places moons (`scrap` class), the black hole and wormholes at the combat floor minus `distanceBelowGrid` when `moveBelowCombatArea` is set (executable, static, #1787); which STA64 position carries the depth (sim or draw) is a STA64 design choice (moons are mining targets, so mining reach must use the same position))
 - [x] Fleet Operations repair-yard ties: the replacement routine's score is float; STA64 keeps its fixed-point score and first-tie rule. (accepted: Tie score difference negligible)
 - [ ] Ship-upgrade pods in Fo3: two pods of different levels write the same field in the original, so the later-built one wins; STA64 keeps the higher level while both stand.

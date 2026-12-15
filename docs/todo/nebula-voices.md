@@ -7,7 +7,7 @@
 
 ## Follow-ups
 
-- [ ] `nebulaType` 4, the refuge of a fleeing computer player in the Armada II family: the AI side belongs to the AI claim (#916; a note is on the issue). Armada I keeps its name rule.
+- [ ] `nebulaType` refuge (Armada II family): a fleeing computer craft heads for the nearest nebula of the refuge type when it is nearer than the least threatened spot (#916). Armada I keeps its name rule. (build-ready: A2, FO 3.x, FO 4, Roots: as above (executable, static). A1: by name (done))
 - [ ] Roots: one `percentNebulaWarn` value is an officer-cap sentinel (it adds the class's `maxExtraWeapons` to the team's officer cap); a separate economy rule. Until then Roots reads the value as a warning threshold only.
 - [x] `nebulaType` 3 clears only the drones' damage over time (the one timed damage effect STA64 has); any other timed damage effect added later must be cleared by it too. (accepted: Future constraint note for timed damage effects)
 - [x] A save loaded inside a type 1 or 2 nebula says the entry line once more (the latch is not in the snapshot; the original saves it). (accepted: Entry line repeats after load inside nebula; minor)
