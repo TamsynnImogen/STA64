@@ -173,8 +173,7 @@ fn armada_one_ignores_the_cargo_ship_class_and_capacity() {
     let a2 = load_as(Profile::Sta2Classic, cargo);
     assert_eq!(unit(&a2, "cargo").trade_cargo_capacity, Some(Fixed::from_int(220)));
     let a1 = load_as(Profile::Sta1Classic, cargo);
-    let def = unit(&a1, "cargo");
-    assert_eq!((def.trade_cargo_capacity, def.ferengi_role), (None, None));
+    assert!(a1.key("cargo").is_none(), "a cargo ship file is no unit in Armada I, even with unitName");
     let classless = load_as(Profile::Sta1Classic, "classLabel = \"cargo_ship\"\nm_maxResource = 220\n");
     assert!(classless.key("cargo").is_none());
 }

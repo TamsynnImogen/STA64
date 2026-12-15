@@ -401,13 +401,12 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     }
     if let Some(process) = r.text("aiName") {
         d.ferengi_role = match d.class.0.as_str() {
-            "cargo_ship" if profile != crate::Profile::Sta1Classic && process.eq_ignore_ascii_case("TraderProcess") => Some(crate::def::FerengiRole::Trader),
+            "cargo_ship" if process.eq_ignore_ascii_case("TraderProcess") => Some(crate::def::FerengiRole::Trader),
             "scavenger" if process.eq_ignore_ascii_case("SalvageProcess") => Some(crate::def::FerengiRole::Scavenger),
             _ => None,
         };
     }
-    // Armada I has neither the cargo ship class nor `m_maxResource` (read from the executable, static).
-    if d.class.0 == "cargo_ship" && profile != crate::Profile::Sta1Classic {
+    if d.class.0 == "cargo_ship" {
         // The Armada II cargo_ship constructor initializes m_maxResource to 150.
         d.trade_cargo_capacity = Some(Fixed::from_f64(r.num("m_maxResource").unwrap_or(150.0).max(0.0)));
     }
