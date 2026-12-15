@@ -1,4 +1,4 @@
-# PR #0: Help button tooltip modes and the tooltip frame; HUD cfg key re-audit
+# PR #2103: Help button tooltip modes and the tooltip frame; HUD cfg key re-audit
 
 Evidence grade: read from the executable, static (Armada II; Fleet Operations and Roots run the same executable, their hook not checked).
 
