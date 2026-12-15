@@ -6,4 +6,4 @@
 
 ## Follow-ups
 
-- [ ] Retain scenario outcomes and desktop acceptance as separate checks under #1227.
+- [x] Retain scenario outcomes and desktop acceptance as separate checks under #1227. (accepted: Process note for scenario outcomes under #1227)

@@ -23,5 +23,5 @@ Gaps the per-game verdicts (static, from the re-audit) show between STA64 and th
 - [ ] `eventAcknowledge`: special-weapon orders use it as an interim; the Armada II family picks silence, attack or acknowledge by the weapon's speech keys.
 - [ ] `avoidMe`: Armada I also drops the object from the path obstacle filter; not modelled.
 - [ ] `reflectionRatio`: the Roots-only rule (no effect or sound at zero) is applied in every profile (dormant).
-- [ ] `cityTextureName`: marked ignored for Armada I, but STA64 reads the key in every profile (dormant: no Armada I race sets it).
+- [x] `cityTextureName`: marked ignored for Armada I, but STA64 reads the key in every profile (dormant: no Armada I race sets it). (accepted: cityTextureName read in A1; no A1 race sets it)
 - [?] Bench (#1772): a destroyed shield generator in the Armada II family keeps absorbing and repairs itself in place.

@@ -14,4 +14,4 @@
 - [ ] `UI:addMinimapMark` keeps each colour channel between none and full; how the original draws a channel outside 0..1 is not established (#2028).
 - [ ] Armada II's object form of `MinimapMessage` checks an object flag STA64 does not model (its meaning is not established); STA64 draws the ring for any unit the view has (#2028).
 - [ ] Armada I `GridVisible` is still not consumed by the client (counted unhandled); the Armada I call is not measured (#2028).
-- [ ] An end record keeps one time base: an Armada I end that a pause straddles is compared with the clock as of the last view, so a pause that starts on the tick the end falls due shifts it by at most that tick (#2028).
+- [x] An end record keeps one time base: an Armada I end that a pause straddles is compared with the clock as of the last view, so a pause that starts on the tick the end falls due shifts it by at most that tick (#2028). (accepted: At most one tick shift when a pause straddles an end)

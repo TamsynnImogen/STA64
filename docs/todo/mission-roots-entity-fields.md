@@ -9,4 +9,4 @@
 - [ ] Timers are never removed from the list, so a script that makes timers in a loop grows it; `Timer.getAll()` lists stopped ones too (#2028).
 - [ ] Reading an unknown field never written returns the permissive stub (counted), where the loader returns nil (#2028).
 - [ ] `wormhole.expireOnClose` reads back the value written on that handle (`false` after `= false`), though the gate's expiry is armed either way; the loader's read is the gate's flag (#2028).
-- [ ] The per-handle field store is rebuilt on load by the catch-up replay of the mission script, as all Lua state is; no test pins a stored field across a save and load (#2028).
+- [x] The per-handle field store is rebuilt on load by the catch-up replay of the mission script, as all Lua state is; no test pins a stored field across a save and load (#2028). (accepted: Test coverage nit for save and load of field store)

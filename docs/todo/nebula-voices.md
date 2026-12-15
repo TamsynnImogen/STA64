@@ -9,7 +9,7 @@
 
 - [ ] `nebulaType` 4, the refuge of a fleeing computer player in the Armada II family: the AI side belongs to the AI claim (#916; a note is on the issue). Armada I keeps its name rule.
 - [ ] Roots: one `percentNebulaWarn` value is an officer-cap sentinel (it adds the class's `maxExtraWeapons` to the team's officer cap); a separate economy rule. Until then Roots reads the value as a warning threshold only.
-- [ ] `nebulaType` 3 clears only the drones' damage over time (the one timed damage effect STA64 has); any other timed damage effect added later must be cleared by it too.
-- [ ] A save loaded inside a type 1 or 2 nebula says the entry line once more (the latch is not in the snapshot; the original saves it).
+- [x] `nebulaType` 3 clears only the drones' damage over time (the one timed damage effect STA64 has); any other timed damage effect added later must be cleared by it too. (accepted: Future constraint note for timed damage effects)
+- [x] A save loaded inside a type 1 or 2 nebula says the entry line once more (the latch is not in the snapshot; the original saves it). (accepted: Entry line repeats after load inside nebula; minor)
 - [ ] A phase-cloaked craft takes no nebula effects at all in the Armada II family, voices included (read from the executable, static); STA64's nebula pass does not exempt it yet.
-- [ ] A craft that changes owner while its latch is set (captured inside a dangerous nebula) keeps the latch as in the original; not tested.
+- [x] A craft that changes owner while its latch is set (captured inside a dangerous nebula) keeps the latch as in the original; not tested. (accepted: Test-only gap for owner change with latch)

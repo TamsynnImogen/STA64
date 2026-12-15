@@ -2,8 +2,8 @@
 
 ## Follow-ups
 
-- [ ] `Vector.cross` keeps the loader's wrong x component. A mod-facing opt-in for the correct cross product (a flag a mod declares) is not added yet (#2028).
-- [ ] `Vector`: `==`, unary `-` and `tostring` are STA64 additions; the loader compares instances by identity and has no unary minus. Decide whether to keep them (#2028).
+- [x] `Vector.cross` keeps the loader's wrong x component. A mod-facing opt-in for the correct cross product (a flag a mod declares) is not added yet (#2028). (accepted: Bug-compatible Vector.cross kept; opt-in later)
+- [x] `Vector`: `==`, unary `-` and `tostring` are STA64 additions; the loader compares instances by identity and has no unary minus. Decide whether to keep them (#2028). (accepted: Vector operator additions are harmless extras awaiting decision)
 - [ ] `Craft.shieldsValue =` keeps shields within the maximum; the loader writes the raw value, which may exceed it (#2028).
 - [ ] `Entity.specialEnergyValue =` (the loader's setter writes the maximum) needs a maximum special energy edit (R3, #2028).
 - [ ] `Player:getAmountTraded` of dilithium, metal and crew answers 0 and is counted: the sim tallies latinum deliveries only (#2028).

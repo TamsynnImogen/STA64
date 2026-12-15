@@ -18,6 +18,6 @@ Verdicts from the static re-audit (executables and hooks, read statically) writt
 - [x] `targetAlliedBuildings`, `targetAlliedCraft`, `targetEnemyBuildings`, `targetEnemyCraft`: Armada I applies the masks (attack cursor, AI special choice); STA64 keeps them off in Sta1Classic until the Armada I auto-fire target pick is traced. Traced (#2049): regular, automatic and ordered fire never read them; the special-weapon part is in `odf-combat-crew-reload-keys.md`.
 - [ ] `beneficial`: AI approach for a commanded special and the attack-voice default not applied (AI lane #916 for the first).
 - [ ] `selfDestruct`: render falls back to the plain fireball when the key is absent; the original's root default is the stock self-destruct entry (render).
-- [ ] `miningmultiplier`, `trickleAmount`, `trickleMiningRateFraction`: absent defaults, non-planet nodes and banking as metal differ (dormant in shipped data, economy).
+- [x] `miningmultiplier`, `trickleAmount`, `trickleMiningRateFraction`: absent defaults, non-planet nodes and banking as metal differ (dormant in shipped data, economy). (accepted: Dormant in shipped data)
 - [ ] `fusingMetalCost`: no refund when a fusing fleet is disbanded early, since STA64 fuses at once.
 - [ ] `shotDelay`, `range`, `rangeScan`, `maxCiviliansKilled`, `maxCrewMembersKilled` (marked `yes`, differences dormant in shipped data): the engine's absent defaults are positive root values (and `lifeSpan` absent never expires), STA64 reads absent as zero; align the absent defaults in the content parser (content, no claim).

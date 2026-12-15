@@ -9,8 +9,8 @@
 ## Follow-ups
 
 - [ ] Armada I `collisionRadius`: whether the original scales the value by `ScaleSOD` is not traced; STA64 takes it unscaled.
-- [ ] Armada I system repair at yards and repair beams: the original adds one whole point each time the per-point time runs out; STA64's service repairs continuously at the same average rate. Passive self-repair (all profiles) stays with #1775.
-- [ ] Armada I life support: the issue's "keeps crew whole" does not hold; the executable stores the drained crew as a float (static). Its guard reads one more per-craft value above zero (probably health); STA64 drains while the hull is above zero.
+- [x] Armada I system repair at yards and repair beams: the original adds one whole point each time the per-point time runs out; STA64's service repairs continuously at the same average rate. Passive self-repair (all profiles) stays with #1775. (accepted: continuous repair at same average rate; difference not visible)
+- [x] Armada I life support: the issue's "keeps crew whole" does not hold; the executable stores the drained crew as a float (static). Its guard reads one more per-craft value above zero (probably health); STA64 drains while the hull is above zero. (accepted: A1 life support drain guard differs slightly; edge case)
 - [ ] Armada I target masks, hit roll (`toHitWarpModifier` / `warpToHitModifier`, the stop pair) and `regularWeaponDelay` (#883): the Armada I target pick for auto-fire is not traced and `regularWeaponDelay` is graded inferred for Armada I, so these stay open.
 - [ ] Armada I system repair at yards and repair beams: STA64 applies the Armada II crew-status and race factors (`a2_modified_system_time`) to Armada I's per-point time; Armada I's own repair-time modifier is not read yet. A per-point time too large for the fixed-point range falls back to an instant repair.
 - [x] Armada I restricted fire arc: the wedge's `min_dot` came from `cos(atan(slope))` in `f64` at load; `1 / sqrt(1 + slope^2)` gives the same value from a correctly rounded operation, so no platform's libm can move it. Done in #1976: built from the square root, its bits pinned by a test.

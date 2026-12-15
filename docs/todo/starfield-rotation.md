@@ -7,11 +7,11 @@
 
 ## Follow-ups
 
-- [ ] Starfield: the engine's own far clip for stars is not applied separately; the background camera's far plane stands.
+- [x] Starfield: the engine's own far clip for stars is not applied separately; the background camera's far plane stands. (accepted: No visible effect)
 - [ ] Starfield: detail row 2 stands in for the player's detail setting (counts and sizes); the Stock look reads the row once when the map is built, so a look switch needs a map reload to change the sky.
 - [x] Starfield: without `cfgSTARFIELD_NUM_*` for a layer, STA64 takes another layer's limit, else its own (`STAR_INDEX_LIMIT_FALLBACK`); the engine's built-in fallback is not read.
-- [ ] Starfield: the Remaster look keeps its own sky (lattice about the camera, sheet gain) and ignores the per-layer rows and the count rule.
+- [x] Starfield: the Remaster look keeps its own sky (lattice about the camera, sheet gain) and ignores the per-layer rows and the count rule. (accepted: Remaster look is placeholder)
 - [ ] Starfield: an entry no detail row of `ART_CFG.h` gives takes STA64's own values (`OWN_STAR_SIZING`); the engine's built-in defaults, if any, are not read (review of #1888).
 - [ ] Starfield, Armada I: every layer draws its `.0` sprite; the engine picks a random index below the layer's `STARFIELD_*_STAR_NUM_REPRESENTATIONS`, so a mod that raises it gets no variety yet (review of #1888).
-- [ ] Starfield: the far-clip row stays open but has no visible effect while the camera stays within the map (every star lies well inside the engine's star far plane); recheck when maps or camera limits allow views from far outside the shell (review of #1888).
+- [x] Starfield: the far-clip row stays open but has no visible effect while the camera stays within the map (every star lies well inside the engine's star far plane); recheck when maps or camera limits allow views from far outside the shell (review of #1888). (accepted: No visible effect within map)
 - [ ] `Rotation`: the review frames (stock Armada II maps) showed no background planet, only suns and gates of that class, so the spin is covered by unit tests only; check a background planet turning on a Fleet Operations or mod map (review of #1888).

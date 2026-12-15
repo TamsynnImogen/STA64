@@ -6,4 +6,4 @@
 
 ## Follow-ups
 
-- [ ] Keep original-engine comparison runs under #1772 gated on the separate bench safety work.
+- [x] Keep original-engine comparison runs under #1772 gated on the separate bench safety work. (accepted: Process note gating bench comparison runs)

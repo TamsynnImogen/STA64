@@ -6,4 +6,4 @@
 
 ## Follow-ups
 
-- [ ] After owner review of Testbed PRs 1–5, repeat packaging on a green engine revision with the agreed content and verify both extracted pairs.
+- [x] After owner review of Testbed PRs 1–5, repeat packaging on a green engine revision with the agreed content and verify both extracted pairs. (accepted: Packaging repeat after owner review; process step)

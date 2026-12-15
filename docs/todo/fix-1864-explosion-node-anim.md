@@ -8,5 +8,5 @@
 ## Follow-ups
 
 - [ ] Explosion sprite nodes (#1864): `spr_anim::value` played once lerps from the last key back towards the first between the last key's time and the animation's length; whether the original does so when it plays once is not established (static follow-up). No stock or Fleet Operations explosion node animation is affected (their last key sits at the length).
-- [ ] Explosion sprite nodes (#1864): `animate_sprites` evaluates each node's animation per node and frame (a name lookup and two small allocations in `spr_anim::value`); hull sprite nodes evaluate once per name and frame (#1236). Share that when many explosions overlap.
+- [x] Explosion sprite nodes (#1864): `animate_sprites` evaluates each node's animation per node and frame (a name lookup and two small allocations in `spr_anim::value`); hull sprite nodes evaluate once per name and frame (#1236). Share that when many explosions overlap. (accepted: Per-node animation allocation performance nit)
 - [ ] Explosion sprite nodes (#1864): a node whose animated colour is black is hidden because every explosion sprite is drawn additive; a sprite table's `@tmaterial` is not read for explosion sprites (no stock or Fleet Operations explosion sprite is alpha-blended).

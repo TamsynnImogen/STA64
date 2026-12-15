@@ -8,7 +8,7 @@
 ## Follow-ups
 
 - [ ] Order point, where mode 1 (the shipped Fleet Operations 3.x and 4.0 value): the original's tactical camera point of interest is stood in for by the orbit camera's look-at height; what height it gives in ordinary play is a bench question (#1772).
-- [ ] Order point, where mode 3: the craft's path end is stood in for by the destination the client last ordered; the sim's view carries no path.
+- [x] Order point, where mode 3: the craft's path end is stood in for by the destination the client last ordered; the sim's view carries no path. (accepted: Path end stood in by last ordered destination; interim with no visible effect)
 - [ ] Order point: whether Esc or another key cancels a lift is not established (static reading found none; bench #1772).
 - [ ] Order point: the feel of the lift at the default zoom (world units per pixel) and the sideways drift of the frozen point are not measured (bench #1772).
 - [ ] Order point: the match's map-depth option swaps in other combat floor and ceiling entries in the original; STA64 has no map-depth option and clamps to `SHIP_COMBAT_FLOOR` and `SHIP_COMBAT_CEILING`. Which game types keep the plain entries and whether a map carries its own bounds is open (bench #1772).

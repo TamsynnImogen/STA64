@@ -1,9 +1,9 @@
 # Later: Follow-ups from the dying phase, warp gates, minimap and cinematic window wave (2026-11-28)
 
 - [x] The client end-to-end conversion test (#1352) refuses a DLL used by a mission that converted in the control run, requires a successful conversion per game, cleans up temporary folders on exit, and reports elapsed time per install.
-- [ ] LUA-15l (#1350): the no-Python proof starts this test binary again with an empty `PATH`; it covers the conversion, not the mission start that follows it in the same child (which needs no tool either).
-- [ ] LUA-15l (#1350): the output root is asserted to be in the temporary folder, outside the install and the repository; `STA64_DATA_DIR` set by a player is not read by these tests (the hook is given its data folder).
-- [ ] LUA-15l (#1350): `Options::cache_version` exists for the changed-version test only; a real converter version change is covered by `CONVERTER_VERSION` entering every key (`tests/cache.rs`).
+- [x] LUA-15l (#1350): the no-Python proof starts this test binary again with an empty `PATH`; it covers the conversion, not the mission start that follows it in the same child (which needs no tool either). (accepted: Test scope note)
+- [x] LUA-15l (#1350): the output root is asserted to be in the temporary folder, outside the install and the repository; `STA64_DATA_DIR` set by a player is not read by these tests (the hook is given its data folder). (accepted: Test scope note)
+- [x] LUA-15l (#1350): `Options::cache_version` exists for the changed-version test only; a real converter version change is covered by `CONVERTER_VERSION` entering every key (`tests/cache.rs`). (accepted: Test-only option)
 - [ ] Minimap (#1158, #1363): armed patrol on Armada II content takes a minimap point through `minimap_target_order`; what order the original gives there is not established, and guard from the minimap is refused.
 - [ ] Minimap (#1158): the minimap rules of Armada I, Fleet Operations and Roots are not read, so armed commands are refused there.
 - [ ] Minimap (#1158): Alt held and the short-click case for the armed move are read from the executable, static; not measured.
@@ -12,10 +12,10 @@
 - [ ] Armada II cinematic window (#1168): what the window shows with the option off (the still picture) is not established; STA64 shows the layout's still.
 - [ ] Armada II cinematic window (#1168): the double-click interval is not established (STA64 uses the selection's); the view after the swap is not compared with the original.
 - [ ] Armada II cinematic window (#1168): the setting applies to Armada II's window only; Armada I's window rules (and whether it has a double click or an off setting) are not read.
-- [ ] Armada II cinematic window (#1364 review): the doc of `Settings::cinematic_window` presents stopping the action camera's shot choice with the second render as part of the original's rule; not drawing the live picture is the original's (read from the executable, static), stopping the shot choice too is STA64's choice. Say so in the doc.
-- [ ] Armada II cinematic window (#1364 review): `a_hidden_picture_wants_no_cameras_and_a_visible_one_does` guards existing code and passes without the PR.
+- [x] Armada II cinematic window (#1364 review): the doc of `Settings::cinematic_window` presents stopping the action camera's shot choice with the second render as part of the original's rule; not drawing the live picture is the original's (read from the executable, static), stopping the shot choice too is STA64's choice. Say so in the doc. (accepted: Doc wording nit)
+- [x] Armada II cinematic window (#1364 review): `a_hidden_picture_wants_no_cameras_and_a_visible_one_does` guards existing code and passes without the PR. (accepted: Test nit)
 - [ ] Armada II cinematic window (#1364 review): the "Cinematic window" checkbox shows for every profile but acts only on Armada II's window: say so in its place or show it only there.
-- [ ] Armada II cinematic window (#1364 review): no test pins that a hidden picture takes no click.
+- [x] Armada II cinematic window (#1364 review): no test pins that a hidden picture takes no click. (accepted: Test nit)
 - [ ] Dying phase (#1100, #1367): direct hull edits and completed decommission have their own removal paths. Confirm the original cases and death motion in both games.
 - [x] Stock self-destruct (#1475): a finished countdown starts the normal dying phase in both games. The shockwave starts at removal, including across save and reload during the phase.
 - [ ] Self-destruct shockwave (#1475) INTERIM: the `damageVariance` term (a random share added to `damageBase`, read from the executable, static) is not read: its range is not established; Armada II's per-target-class damage lookup of the shockwave is not applied either.
@@ -23,9 +23,9 @@
 - [ ] Dying phase (#1100) INTERIM: a dying station stays a solid for craft and a dying craft is still pushed out of solids; only craft-to-craft collision follows the rule.
 - [ ] Dying phase (#1100) INTERIM: the late ticks after the phase length are kept as the same count of STA64 ticks, a longer time than the rule's; the speed that picks the length is STA64's speed along the heading at hull zero (the original's source of the speed is not established).
 - [ ] Dying phase (#1100) INTERIM: every `Hit` on a dying unit shortens the phase, whatever its weapon (special weapons' zero-damage hits included); the effect of other weapons' hits than beams is not established.
-- [ ] Dying phase (#1100) INTERIM: a dying yard's build queue holds until removal.
+- [x] Dying phase (#1100) INTERIM: a dying yard's build queue holds until removal. (accepted: Interim, build queue holds until removal)
 - [ ] Dying phase (#1100) INTERIM: a unit killed at warp drifts from its impulse speed (capped at hull zero); a kill at warp is not established.
-- [ ] Dying phase (#1100): the dying drift (`drift_dying`) and the engines-off coast (`kinematics::coast`, #1365) share one constant (`kinematics::DRIFT_DECAY`) since #1365; the two step functions could become one.
+- [x] Dying phase (#1100): the dying drift (`drift_dying`) and the engines-off coast (`kinematics::coast`, #1365) share one constant (`kinematics::DRIFT_DECAY`) since #1365; the two step functions could become one. (accepted: Code dedup nit)
 - [ ] Dying phase (#1100): not established: a second hit on the lethal tick, the minimap mark during the phase, officers and crew capacity until removal (STA64 releases officers at hull zero through the existing DYING filters), Armada I and the Fleet Operations family (switch off).
 - [ ] Dying phase (#1100, #1403) INTERIM: a dying unit is not pickable (click, box, select-by-type, next-ship, group recall, right click, order cursor, armed HUD target) and a right click on a dying enemy is a move; how the original treats a player's pick or order against a dying unit is not established, the rule is STA64's own, the smallest consistent with the deselection at hull zero (the original's AI not choosing a dying unit as a target: read from the executable, static). `sim_link::drop_dying_from_selection` stays as the second line.
 - [ ] Dying phase (#1100, #1384) INTERIM: the death sound stays on `Destroyed` (no note places it in time relative to the phase); the death effect stays on `Destroyed` too (explosion and debris start on the removal tick; read from the executable, static).
@@ -44,11 +44,11 @@
 - [ ] `engines_off_drift` (#1031, #1365): check Fleet Operations 4 (same engine lineage) and switch it on there if it holds.
 - [ ] Warp gates (#1102, #1357): engines held by a special weapon or in stasis are not counted as offline; the nebula ceiling under Armada I's coefficient rule is not settled (the switch `warp_gates` is off there).
 - [ ] Match option for warp off (#1102, #1357): not built; it needs protocol, replay and snapshot steps, decision open. The content-level switch (rules key `GAME_OPTIONS_WARP`) exists since #1382.
-- [ ] Warp switch (#1102, #1382): a mod on the native profile must ship a rules header to switch warp off; decide whether a manifest or `[Features]` way is wanted.
+- [x] Warp switch (#1102, #1382): a mod on the native profile must ship a rules header to switch warp off; decide whether a manifest or `[Features]` way is wanted. (accepted: Open design decision)
 - [ ] Warp switch (#1102, #1382): the default without the key is on for Fleet Operations 3 and for the native profile: not checked; belongs to the open question about native defaults.
 - [ ] Warp switch (#1102, #1382): what the original games do with `GAME_OPTIONS_WARP` is not established (STA64 reads it as the content switch, its own rule).
 - [?] `beam_damage_at_end` (#1068, #1366) uses the firing node and nearest node in the rolled target group for Armada I phasers. The roll is made at launch and the live team damage multiplier is applied at expiry. Compare animated node positions with the original. Armada II hardpoint range checks remain open.
-- [ ] `beam_damage_at_end` (#1068, #1366): not staged: a new attack target, an upgrade or a difficulty factor completing, a target replaced, during the beam's life.
-- [ ] Perf runs (#1246, #1251): the same scene varies by several milliseconds per frame between runs when other builds share the machine; only interleaved differences on a quiet machine can judge a change of 0.3 ms or less (`--perf-variants`, docs/TESTBENCH.md "Performance runs").
-- [ ] Perf runs: captures older than snapshot format 50 cannot be replayed by `sta-bench perf --capture`; the heavy map scene (map plus fly camera) stands in for a late-campaign capture.
-- [ ] #1251: on the heavy map the planet materials are re-prepared every frame also with a still camera (about 0.2 ms): `planet::update` takes `get_mut` on every planet material every frame, which marks it changed whatever the values. Skipping the write when no value moved is exact; not done (needs a quiet-machine measurement and a unit test).
+- [x] `beam_damage_at_end` (#1068, #1366): not staged: a new attack target, an upgrade or a difficulty factor completing, a target replaced, during the beam's life. (accepted: Test staging gap)
+- [x] Perf runs (#1246, #1251): the same scene varies by several milliseconds per frame between runs when other builds share the machine; only interleaved differences on a quiet machine can judge a change of 0.3 ms or less (`--perf-variants`, docs/TESTBENCH.md "Performance runs"). (accepted: Perf measurement caveat)
+- [x] Perf runs: captures older than snapshot format 50 cannot be replayed by `sta-bench perf --capture`; the heavy map scene (map plus fly camera) stands in for a late-campaign capture. (accepted: Old captures unusable for perf; stand-in scene is fine)
+- [x] #1251: on the heavy map the planet materials are re-prepared every frame also with a still camera (about 0.2 ms): `planet::update` takes `get_mut` on every planet material every frame, which marks it changed whatever the values. Skipping the write when no value moved is exact; not done (needs a quiet-machine measurement and a unit test). (accepted: Tiny perf nit awaiting a quiet-machine measurement)

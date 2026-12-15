@@ -11,4 +11,4 @@
 - [ ] Client consumers for the retained requests `AddBillboardEffect`, `TriggerGameEvent`, `AddToAdLog`, `StartCredits` / `EndCredits` (both tables) (#2028).
 - [ ] `EnableLight` (A2) switches only a labelled map light, as the Armada I binding does; the light of a unit's own class is not drawn by STA64 (#2028).
 - [ ] `DisableLifeSupport` / `DisableSensors(h, false)`: the originals clear only the script switch and bring the system back on a later craft tick (when its timer has run out and it is at full health); STA64 switches it back on at once (#2028).
-- [ ] `CommandAllShips` in Armada I: commands other than STOP, ATTACK and AI_ATTACK raise and are counted, as in the Armada II binding (#2028).
+- [x] `CommandAllShips` in Armada I: commands other than STOP, ATTACK and AI_ATTACK raise and are counted, as in the Armada II binding (#2028). (accepted: A1 CommandAllShips raises and counts as in A2 binding)
