@@ -11,3 +11,6 @@
 - [ ] Roots `Player.maxOfficers` still floors at 0 and caps at 1e9 in the sim (`economy/personnel.rs`); the original stores the value unclamped (a sim change).
 - [ ] `IsShipAliveAndOffMap` and `GetMainEnemyBaseLocation` raise for a host that passes no map bounds; the campaign host always passes them (tested).
 - [ ] Out-of-range team numbers keep raising in the resource writes and searches (undefined in the original).
+- [ ] Review: `IsShipAliveAndOffMap` still requires STA64's ship kind (`EntityKind::Craft`); the original's guard tests only that the object exists and is not dying, so a station or map object outside the bounds answers true there. The code comment still names a craft flag the routine does not test.
+- [ ] Review: no test pins the events loader to `Events::block_names` (`ContentDb` load): the loader test has no repeated name, and the mission test injects the list with `with_game_events`. Add a repeated name to `game_event_names_are_read_in_file_order_and_not_digested`.
+- [ ] Review: the resource writes now clamp to `TeamCaps` (`RTS_CFG.h` `MAX_*`), which is not in the rules digest (D10), so two peers whose headers differ only there would clamp a script's write differently undetected. `GetMax*` already exposed the values to scripts; digest the caps once mission scripts' outputs count as sim-visible rules, or state why not.

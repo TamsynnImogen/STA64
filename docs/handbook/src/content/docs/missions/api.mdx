@@ -450,8 +450,8 @@ from their executables:
   "no such event". Names are matched exactly, case included. Every block of
   the file takes a number, a repeated name too; a repeated name answers its
   first block.
-- `GetInputControlPointer(name)` (Armada II) returns a function: call it to
-  read the input control's current value on the local client, for example
+- `GetInputControlPointer(name)` (Armada II) returns a function that reads
+  the named input control, for example
   `local fire = A2.GetInputControlPointer("fire")` and later `fire()`. It
   always reads 0: the original reads the local player's controls, and
   per-machine input must not reach mission Lua, which runs in lockstep on
