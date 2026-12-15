@@ -144,3 +144,26 @@ fn a_visible_unit_with_auto_expire_time_expires_under_the_hooks() {
         assert!(sim.units.contains(lasting), "{profile:?}: a lifeTimer alone does not expire a visible unit");
     }
 }
+
+/// The Armada II-family containment breach switches life support off on its first update with a target, and
+/// the casualty model's life-support drain then takes crew while it is off.
+#[test]
+fn a_containment_breach_switches_life_support_off_and_the_crew_drains() {
+    for profile in A2_FAMILY {
+        let mut weapon = special(A2Effect::ContainmentBreach, A2Target::Immediate);
+        weapon.area_launcher = true;
+        let mut target = ship("target", &[]);
+        target.casualty.life_support_loss = Fixed::from_int(10);
+        let mut sim = sim(profile, weapon, vec![target]);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let enemy = spawn(&mut sim, "target", 1, 100);
+        let crew = |sim: &Sim| sim.unit(enemy).unwrap().crew.unwrap()[0];
+        let before = crew(&sim);
+        sim.step(&[cast(caster, Target::None)]);
+        assert!(sim.specials.a2_held(enemy, Subsystem::LifeSupport, sim.clock), "{profile:?}: life support off at once");
+        for _ in 0..30 {
+            sim.step(&[]);
+        }
+        assert!(crew(&sim) < before, "{profile:?}: the crew drains while life support is off");
+    }
+}
