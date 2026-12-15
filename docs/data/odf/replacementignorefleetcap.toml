@@ -7,6 +7,6 @@ purpose = "Replacements are spawned even when fleet caps would forbid them"
 
 [support]
 status = "partial"
-note = "Fleet Operations 3.x only: a replacement slot is admitted without the fleet-cap test. The 4.0 and Roots hooks have no reader; there ignoreTechtree does this job. Native keeps it as its own bypass of the capacity test."
+note = "Fleet Operations 3.x only: a replacement slot is admitted without the fleet-cap test. The 4.0 and Roots hooks have no reader and their current content digests ignore this flag. Those builds use ignoreTechtree. Native keeps it as its own bypass of the capacity test."
 ignored = ["A1", "A2", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
