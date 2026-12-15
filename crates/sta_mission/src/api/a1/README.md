@@ -140,7 +140,8 @@ gaps (#1480): each sends `Edit::Wormhole` (`api/a1/wormholes.rs`; rules in `sta_
 
 ## Not available until a sim seam exists
 
-Writes are retained as `Call A1.<Name>` and counted in `unsupported()`. `SetRelation(a, b, r)` is not a
+Writes are retained as `Call A1.<Name>` and counted in `unsupported()` (also `Load_Rules` and
+`Load_Action_Scripts`, which load nothing and return 0). `SetRelation(a, b, r)` is not a
 gap: it sends `Edit::SetRelation` (SIM-63; 0 enemy, 1 neutral, 2 ally, a's view of b only). The gaps:
 `SetPosition PointAt
 Special_Attack SetSpecialWeaponAttackInterval
@@ -254,8 +255,8 @@ raises ("still being built"), a failed or unknown one answers true. Read from th
 - **Accepted and ignored on purpose** (no command, no request, not counted): `Log_Message`, `Trash_Rules`,
   `Trash_Action_Scripts`, `LoadScriptUtils`, `SaveScriptUtils`, `PostLoadScriptUtils`, `in`, `out` (the
   save calls and `in` / `out` answer true), `add_unit_to_group`, `remove_unit_from_group` (the rule engine's
-  own groups, not unit handles). Tested to change nothing. `Load_Rules` / `Load_Action_Scripts` load nothing
-  and answer -1, the original's failure value (bound, not gaps; the handbook's mission API page says the same).
+  own groups, not unit handles). Tested to change nothing. `Load_Rules` / `Load_Action_Scripts` stay counted
+  gaps and answer -1, the original's failure status.
 - **Same operation as A2:** `DisableLifeSupport`, `DisableSensors`, `GetRepair`, `Scout`, `HideObject`,
   `SetPathType` (one path-type table for both bindings; `Patrol` marks its path too).
   `CommandAllShips` takes Armada I's command numbers: STOP 2, ATTACK 5 and AI_ATTACK 7 (both an attack on
