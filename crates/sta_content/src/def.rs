@@ -1798,9 +1798,10 @@ pub struct WeaponDef {
     /// point defence is the special that reads it (`sta_sim::combat::pd`).
     pub toggle: bool,
     /// `isToggledOn` (#2021): the weapon's toggle state starts on. Only the Fleet Operations hooks read it, in
-    /// their replacement-weapon and linked-weapon classes (read from the hooks, static); Armada I and stock
-    /// Armada II have no reader. STA64 has no linked-weapon class, and keeps no toggle state of its own for a
-    /// replacement weapon: the start state shows as its lit special button. Client only: not digested.
+    /// their replacement-weapon and utility-weapon classes (read from the hooks, static); Armada I and stock
+    /// Armada II have no reader. In the hooks the state only shows: neither class acts on it and nothing turns
+    /// it off, so STA64 keeps no toggle state for them and the start state is the lit special button. Client
+    /// only: not digested.
     pub starts_toggled_on: bool,
     /// The ordnance's crew-loss keys (SIM-39); `None` when it has none of them.
     pub crew_loss: Option<OrdnanceCrewLoss>,

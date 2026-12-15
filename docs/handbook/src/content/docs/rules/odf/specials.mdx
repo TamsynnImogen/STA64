@@ -87,11 +87,12 @@ special = 1
 toggle = 1
 ```
 
-`isToggledOn` (absent: off) starts a Fleet Operations replacement weapon
-toggled on: its special button is lit from the start. Only the Fleet
-Operations games read it, in the replacement-weapon and linked-weapon classes;
-Armada I and stock Armada II ignore it. STA64 has no linked-weapon class yet,
-and whether a replacement weapon that starts on acts by itself is not settled.
+`isToggledOn` (absent: off) starts a Fleet Operations replacement weapon or
+utility weapon toggled on: its special button is lit from the start and stays
+lit. It is a look only: the weapon does not act because of it, and a
+replacement weapon still replaces the ship only when its button is pressed.
+Only the Fleet Operations games read it, in those two classes; Armada I and
+stock Armada II ignore it. STA64 shows no button for a utility weapon yet.
 
 ```ini title="myswap.odf (weapon)"
 classLabel = "replaceweapon"
