@@ -120,7 +120,8 @@ Every explosion object, a shockwave ring included, plays its `explSound` once,
 as a 3D sound at the explosion, when it is made: for a unit's death, a weapon
 impact, a self-destruct or a ring. The legacy profiles look up only the
 first 15 characters, including the extension. Keep the full filename within
-that limit. Native uses the whole name. A missing file is silent. An omitted
+that limit; a longer name is cut and the cut name is looked up, so it
+silently finds nothing. Native uses the whole name. A missing file is silent. An omitted
 key inherits the parent class's value.
 
 Artillery ordnance (`classLabel = "artillery"`) fired at a location makes its

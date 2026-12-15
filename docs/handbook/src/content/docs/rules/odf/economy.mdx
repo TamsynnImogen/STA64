@@ -140,8 +140,10 @@ metalRecyclingFraction = 0.5
 - **Decommissioning.** In the Armada II family (stock and Fleet Operations) a
   `shipyard` takes decommissioned ships unless it sets
   `decommissionFacility = 0`; a `starbase` never does, whatever it sets. Other
-  station classes take them only with `decommissionFacility = 1`. Armada I has
-  no decommission yards. The native profile reads the key as written (off when
+  station classes take them only with `decommissionFacility = 1` (interim: the
+  original reads the key in the yard loader only, so the rule for other
+  classes is not measured). Armada I has its own decommission rule, not
+  modelled here. The native profile reads the key as written (off when
   absent).
 - **Recycling fractions.** `dilithiumRecyclingFraction` and
   `metalRecyclingFraction` set what a yard pays back; absent or negative, the
