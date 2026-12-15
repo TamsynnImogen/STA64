@@ -9,8 +9,9 @@
 //!   as idle is its overview's own list (not read); here it is an own craft that
 //!   can move and stands still, not building or docked (ours), taken in turn;
 //! - **toggle** swaps the strategic and tactical cameras;
-//! - **comm**, **help** (cycles three tooltip states) and **palette** (the popup
-//!   palette) drive systems STA64 does not have yet: drawn, disabled.
+//! - **help** steps the tooltip through its three modes, at the pointer, framed and off
+//!   ([`TooltipMode`](crate::ui::tooltip_frame::TooltipMode); read from the executable, static);
+//! - **comm** and **palette** (the popup palette) drive systems STA64 does not have yet: drawn, disabled.
 //! - every button takes the border picture the cfg names with `<name>Border` (the engine's standard border when
 //!   it names none), drawn over the face and tinted by the shared button ODF's border colours
 //!   ([`crate::ui::hud::button_border`]; read from the executable, static);
@@ -57,6 +58,8 @@ pub(in crate::ui::hud) enum PanelButton {
     ActionView,
     /// Shows or hides the second row (menu, help, palette).
     More,
+    /// Steps the tooltip mode.
+    Help,
     /// A system STA64 does not have yet.
     Unavailable,
 }
@@ -102,7 +105,7 @@ pub(in crate::ui::hud) const BUTTONS: [PanelKeys; 8] = [
     keys("idleButtonArea", "idleButton", "idle_button", PanelButton::Idle, "Next idle ship", Some("Focus the next ship with no orders.")),
     keys("toggleButtonArea", "toggleButton", "toggle_button", PanelButton::ToggleView, "Toggle view", Some("Switch between strategic and tactical views.")),
     keys("objectivesButtonArea", "objectivesButton", "objectives_button", PanelButton::Objectives, "Objectives", Some("Show current mission objectives.")),
-    keys("helpButtonArea", "helpButton", "help_button", PanelButton::Unavailable, "Help", Some("Turn tooltip help on or off.")),
+    keys("helpButtonArea", "helpButton", "help_button", PanelButton::Help, "Help", Some("Switch tooltips between the pointer, a fixed frame and off.")),
     keys("paletteButtonArea", "paletteButton", "palette_button", PanelButton::Unavailable, "Command palette", Some("Switch the command palette between persistent and popup modes.")),
     keys("moreButtonArea", "moreButton", "more_button", PanelButton::More, "More", Some("Show additional buttons, including Help, Palette, and Menu.")),
 ];
@@ -237,7 +240,9 @@ pub(in crate::ui::hud) fn press(
     mut hud: Option<ResMut<crate::ui::hud::HudState>>,
     tactical: Option<ResMut<crate::input::camera_tactical::TacticalView>>,
     (time, mut last_picture_click, a2_window): (Res<Time>, Local<Option<f64>>, Query<(), With<super::window::CinematicSwitch>>),
+    tip_mode: Option<ResMut<crate::ui::tooltip_frame::TooltipMode>>,
 ) {
+    let mut tip_mode = tip_mode;
     let mut objectives = objectives;
     let mut tactical = tactical;
     for ButtonClicked(entity) in clicks.read() {
@@ -246,6 +251,11 @@ pub(in crate::ui::hud) fn press(
                 menu.write(OpenInGameMenu);
             }
             Ok(PanelButton::More) => more.0 = !more.0,
+            Ok(PanelButton::Help) => {
+                if let Some(mode) = tip_mode.as_mut() {
+                    **mode = mode.next();
+                }
+            }
             Ok(PanelButton::Communications) => {
                 if let Some(hud) = hud.as_mut() {
                     hud.page = crate::ui::hud::model::Page::Communications(None);

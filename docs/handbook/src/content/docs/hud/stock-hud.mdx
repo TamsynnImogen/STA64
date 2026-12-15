@@ -26,6 +26,8 @@ sources:
   - crates/sta64/src/ui/hud/stock/selection_readouts.rs
   - crates/sta64/src/ui/hud/stock/weapon_icons.rs
   - crates/sta64/src/ui/stock_tooltip.rs
+  - crates/sta64/src/ui/tooltip_frame.rs
+  - crates/sta64/src/ui/notices.rs
   - crates/sta64/src/ui/hud/officer_text.rs
   - crates/sta64/src/ui/hud/readouts.rs
   - docs/STOCK_HUD_CFG.md
@@ -209,6 +211,43 @@ command ODFs with `tooltip` and `verbose`. Each reads only its own pair: a
 ```ini title="component definition ODF"
 tooltipDelay = 0.6
 verboseTooltipDelay = 2.5
+```
+
+#### Tooltip modes and the tooltip frame
+
+In the Armada II and Fleet Operations looks the button panel's help button
+steps the tooltip through three modes: at the pointer (the start), framed, and
+off. Framed keeps the short text at the pointer and shows the verbose text in a
+fixed frame once its delay has passed; off shows no tooltip at all. Armada I
+and STA64's own look have no such button and always show tooltips at the
+pointer.
+
+The frame is laid out from the HUD layout file, in the 1600 x 1200 units of
+the HUD:
+
+| key | effect |
+|---|---|
+| `frameLocation` | the frame's anchor (only its x and y are read) |
+| `tooltipFrameBottomRect_0`, `tooltipFrameBottomRect_1` | the two bottom pieces, relative to the anchor; the first one's height is also the top pieces' height |
+| `tooltipFrameLeftRect`, `tooltipFrameRightRect` | the side pieces: their x and width; the left piece's height is the height of one step of the side stack, which grows upward from the anchor with the text |
+| `tooltipFrameTopRect_0`, `tooltipFrameTopRect_1` | the two top pieces, placed above the side stack |
+
+The pictures are the race sprite sheet's frame pieces, under the names the
+engine looks up. The text wraps at a narrower width than the tooltip box and
+sits on a half-transparent black rectangle that spans from the anchor to the
+right piece. A layout file that lacks any of these keys draws no frame; the
+framed mode then shows the verbose text at the pointer. STA64 draws the frame
+in the Armada II look with its stock fonts; the Fleet Operations look keeps
+the verbose text at the pointer in the framed mode for now.
+
+```ini title="race layout file"
+frameLocation = 4 760 0 0
+tooltipFrameBottomRect_0 = 0 0 160 16
+tooltipFrameBottomRect_1 = 160 0 160 16
+tooltipFrameTopRect_0 = 0 0 160 16
+tooltipFrameTopRect_1 = 160 0 160 16
+tooltipFrameLeftRect = 0 0 24 32
+tooltipFrameRightRect = 296 0 24 32
 ```
 
 ### Officer text

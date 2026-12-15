@@ -813,3 +813,207 @@ fn gpu_frame_of_the_box_is_flat_and_borderless() {
     let flat = (t..b).flat_map(|y| (l..r).map(move |x| (x, y))).filter(|&(x, y)| near(x, y, fill)).count();
     assert_eq!(flat, 56 * 18, "the box is one flat colour");
 }
+
+/// The stock rig with the authored frame sheet ([`FRAME_CFG`](crate::ui::tooltip_frame)) and a tooltip mode.
+fn frame_rig(profile: UiProfile, mode: crate::ui::tooltip_frame::TooltipMode) -> App {
+    let size = Vec2::new(800.0, 600.0);
+    let mut app = rig(profile, canvas(size, size, HudFit::Centred), size, Vec2::new(250.0, 180.0));
+    let text = format!("{}tooltipTextColor = 0 1 0\n", crate::ui::tooltip_frame::tests::FRAME_CFG);
+    let (cfg, _) = sta_content::GuiCfg::parse("frame.cfg", &text);
+    app.insert_resource(HudConfig { gui: Some(cfg.layout_auto()), ..default() });
+    app.insert_resource(mode);
+    app.update();
+    app
+}
+
+fn frame_text(app: &App) -> Option<String> {
+    app.world().resource::<crate::ui::tooltip_frame::TipFrameText>().text.clone()
+}
+
+/// The frame root's display and the sprites of its pictures, in draw order.
+fn frame_drawn(app: &mut App) -> (Display, Vec<String>) {
+    use crate::ui::tooltip_frame::TipFrameRoot;
+    let (root, display) = app.world_mut().query_filtered::<(Entity, &Node), With<TipFrameRoot>>().single(app.world()).map(|(e, n)| (e, n.display)).unwrap();
+    let children: Vec<Entity> = app.world().get::<Children>(root).map(|c| c.to_vec()).unwrap_or_default();
+    let names = children.iter().filter_map(|c| app.world().get::<crate::ui::gui_sprites::GuiImage>(*c)).map(|g| format!("{}.{}", g.names[0], g.frame)).collect();
+    (display, names)
+}
+
+#[test]
+fn framed_keeps_the_short_text_at_the_pointer_and_puts_the_verbose_text_in_the_frame() {
+    use crate::ui::tooltip_frame::TooltipMode;
+    let mut app = frame_rig(UiProfile::Armada2, TooltipMode::Framed);
+    // Before the verbose delay: the short text at the pointer, no frame.
+    hover(&mut app, Tooltip::new("Short").verbose("Long words"), 1.0);
+    assert_eq!((node(&mut app).display, words(&mut app)), (Display::Flex, "Short".to_owned()));
+    assert_eq!(frame_text(&app), None);
+    assert_eq!(frame_drawn(&mut app).0, Display::None);
+    // After it: the short text stays, the verbose text is framed.
+    hover(&mut app, Tooltip::new("Short").verbose("Long words"), 10.0);
+    app.update();
+    assert_eq!(words(&mut app), "Short");
+    assert_eq!(frame_text(&app).as_deref(), Some("Long words"));
+    let (display, pictures) = frame_drawn(&mut app);
+    assert_eq!(display, Display::Flex);
+    // One line of the authored font is 14 px, 28 units at this window: with the pad it needs two side pairs of 30.
+    assert_eq!(pictures, ["tooltipFrameBottom.0", "tooltipFrameBottom.1", "tooltipFrameLeft.0", "tooltipFrameRight.0", "tooltipFrameLeft.0", "tooltipFrameRight.0", "tooltipFrameTop.0", "tooltipFrameTop.1"]);
+    // The frame's text is the default stock role in the cfg's text colour.
+    let (text, colour) = app
+        .world_mut()
+        .query_filtered::<&SpriteText, With<crate::ui::tooltip_frame::TipFrameWords>>()
+        .single(app.world())
+        .map(|t| (t.text.clone(), t.color))
+        .unwrap();
+    assert_eq!((text.as_str(), colour), ("Long words", Color::srgba(0.0, 1.0, 0.0, 1.0)));
+    // A target without verbose text frames its short text.
+    hover(&mut app, Tooltip::new("Only"), 10.0);
+    assert_eq!((words(&mut app), frame_text(&app)), ("Only".to_owned(), Some("Only".to_owned())));
+    // Back at the pointer mode, the verbose text replaces the short one there and the frame goes.
+    app.insert_resource(TooltipMode::Pointer);
+    hover(&mut app, Tooltip::new("Short").verbose("Long words"), 10.0);
+    app.update();
+    assert_eq!((words(&mut app), frame_text(&app)), ("Long words".to_owned(), None));
+    assert_eq!(frame_drawn(&mut app).0, Display::None);
+}
+
+#[test]
+fn a_verbose_text_the_stock_font_cannot_draw_stays_at_the_pointer_in_the_framed_mode() {
+    use crate::ui::tooltip_frame::TooltipMode;
+    let mut app = frame_rig(UiProfile::Armada2, TooltipMode::Framed);
+    // The authored font lacks the character: no frame, the verbose text replaces the short one at the pointer.
+    hover(&mut app, Tooltip::new("Short").verbose("Long \u{4e2d}"), 10.0);
+    app.update();
+    assert_eq!((words(&mut app), frame_text(&app)), ("Long \u{4e2d}".to_owned(), None));
+    assert_eq!(frame_drawn(&mut app).0, Display::None);
+    // Before the verbose delay the short text shows as usual.
+    hover(&mut app, Tooltip::new("Short").verbose("Long \u{4e2d}"), 1.0);
+    assert_eq!(words(&mut app), "Short");
+}
+
+#[test]
+fn off_shows_no_tooltip_of_an_element_or_a_unit() {
+    use crate::ui::tooltip_frame::TooltipMode;
+    let mut app = frame_rig(UiProfile::Armada2, TooltipMode::Off);
+    hover(&mut app, Tooltip::new("Short").verbose("Long words"), 10.0);
+    assert_eq!(node(&mut app).display, Display::None);
+    assert_eq!(frame_text(&app), None);
+    // The unit under the pointer has none either.
+    *app.world_mut().resource_mut::<TipHover>() = TipHover::default();
+    *app.world_mut().resource_mut::<UnitTip>() = UnitTip { target: Some(sta_sim::EntityId(7)), plain: "Unit".into(), parts: parts(), rest: 10.0 };
+    app.update();
+    assert_eq!(node(&mut app).display, Display::None);
+    // Back on: the unit's tooltip shows.
+    app.insert_resource(TooltipMode::Pointer);
+    app.update();
+    assert_eq!(node(&mut app).display, Display::Flex);
+}
+
+#[test]
+fn looks_without_the_frame_keep_the_verbose_text_at_the_pointer_and_others_ignore_the_mode() {
+    use crate::ui::tooltip_frame::TooltipMode;
+    // Fleet Operations (no stock font rule here): framed shows as the pointer mode, off still hides.
+    let mut app = frame_rig(UiProfile::FleetOps, TooltipMode::Framed);
+    hover(&mut app, Tooltip::new("Short").verbose("Long words"), 10.0);
+    assert_eq!((words(&mut app), frame_text(&app)), ("Long words".to_owned(), None));
+    app.insert_resource(TooltipMode::Off);
+    app.update();
+    assert_eq!(node(&mut app).display, Display::None);
+    // A sheet without the frame keys under the Armada II look: the same fallback.
+    let mut app = stock_rig();
+    app.insert_resource(TooltipMode::Framed);
+    hover(&mut app, Tooltip::new("Short").verbose("Long words"), 10.0);
+    assert_eq!((words(&mut app), frame_text(&app)), ("Long words".to_owned(), None));
+    // STA64's own look and Armada I always show tooltips.
+    for look in [UiProfile::Lcars, UiProfile::Armada1] {
+        let mut app = frame_rig(look, TooltipMode::Off);
+        hover(&mut app, Tooltip::new("Short"), 10.0);
+        assert_eq!(node(&mut app).display, Display::Flex, "{look:?}");
+    }
+}
+
+/// The framed mode on a GPU frame with the installed Armada II sheet and its frame pictures (authored glyphs):
+/// `STA64_GPU_TESTS=1 STA64_TEST_A2_STOCK_INSTALL=<install>`; `STA64_UI_CAPTURE_DIR` keeps the PNG, which shows
+/// game art and is never committed.
+#[test]
+fn gpu_frame_of_the_framed_mode_with_the_installed_sheet() {
+    use crate::app::GameSet;
+    use crate::ui::gui_sprites::{GuiSkin, GuiSprites};
+    use crate::ui::tooltip_frame::{TipFrameRoot, TooltipMode};
+    use bevy::asset::RenderAssetUsages;
+    use bevy::camera::RenderTarget;
+    use bevy::render::{RenderPlugin, view::screenshot::{Screenshot, ScreenshotCaptured}};
+    use bevy::window::ExitCondition;
+    use std::sync::{Arc, Mutex};
+    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") {
+        eprintln!("SKIP: set STA64_GPU_TESTS=1");
+        return;
+    }
+    let Ok(root) = std::env::var("STA64_TEST_A2_STOCK_INSTALL") else {
+        eprintln!("SKIP: set STA64_TEST_A2_STOCK_INSTALL");
+        return;
+    };
+    let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), None).expect("the install mounts");
+    let gui = crate::game::gui_layout(&vfs, "gui_fed.cfg").expect("the race sheet");
+    assert!(crate::ui::tooltip_frame::FrameKeys::from_layout(&gui).is_some(), "the sheet has the frame keys");
+    let size = UVec2::new(800, 600);
+    let mut app = App::new();
+    app.add_plugins(
+        DefaultPlugins
+            .set(WindowPlugin { primary_window: None, exit_condition: ExitCondition::DontExit, ..default() })
+            .set(RenderPlugin { synchronous_pipeline_compilation: true, ..default() })
+            .disable::<bevy::gilrs::GilrsPlugin>()
+            .disable::<bevy::winit::WinitPlugin>()
+            .disable::<bevy::log::LogPlugin>(),
+    );
+    configure_sets(&mut app);
+    let hud = size.as_vec2();
+    app.insert_resource(UiProfile::Armada2)
+        .insert_resource(fonts())
+        .insert_resource(canvas(hud, hud, HudFit::Centred))
+        .insert_resource(crate::viewer::Mounted(vfs))
+        .insert_resource(GuiSkin { table: Some("gui_federation.spr".into()), ..default() })
+        .insert_resource(HudConfig { gui: Some(gui), ..default() })
+        .insert_resource(TooltipMode::Framed)
+        .init_resource::<GuiSprites>()
+        .add_plugins(NoticePlugin)
+        .add_systems(Update, crate::ui::gui_sprites::paint.in_set(GameSet::Ui));
+    let mut w = Window::default();
+    w.resolution.set(hud.x, hud.y);
+    w.set_cursor_position(Some(Vec2::new(400.0, 150.0)));
+    app.world_mut().spawn((w, PrimaryWindow));
+    let mut image = Image::new_target_texture(size.x, size.y, bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb, None);
+    image.asset_usage = RenderAssetUsages::RENDER_WORLD;
+    let target = app.world_mut().resource_mut::<Assets<Image>>().add(image);
+    app.world_mut().spawn((Camera2d, bevy::ui::IsDefaultUiCamera, Camera { clear_color: ClearColorConfig::Custom(Color::srgb(0.2, 0.25, 0.3)), ..default() }, RenderTarget::from(target.clone()), Msaa::Off));
+    app.finish();
+    app.cleanup();
+    for _ in 0..4 {
+        app.update();
+    }
+    let long = "Authored verbose text that runs over several lines of the frame so that the side stack grows upward with it.";
+    let e = app.world_mut().spawn(Tooltip::new("Authored short").verbose(long)).id();
+    *app.world_mut().resource_mut::<TipHover>() = TipHover { target: Some(e), rest: 10.0 };
+    for _ in 0..30 {
+        app.update();
+    }
+    let root = app.world_mut().query_filtered::<Entity, With<TipFrameRoot>>().single(app.world()).unwrap();
+    let painted = app.world().get::<Children>(root).map_or(0, |c| c.iter().filter(|c| app.world().get::<ImageNode>(*c).is_some()).count());
+    eprintln!("frame pictures painted: {painted}");
+    assert!(painted >= 6, "bottom, one side pair and top at least: {painted}");
+    let frames = Arc::new(Mutex::new(Vec::<Image>::new()));
+    let output = Arc::clone(&frames);
+    app.world_mut().spawn(Screenshot::image(target)).observe(move |shot: On<ScreenshotCaptured>| {
+        output.lock().unwrap().push(shot.image.clone());
+    });
+    for _ in 0..90 {
+        app.update();
+        if !frames.lock().unwrap().is_empty() {
+            break;
+        }
+    }
+    let rgba = frames.lock().unwrap().first().cloned().expect("GPU capture").try_into_dynamic().expect("GPU image").to_rgba8();
+    if let Ok(dir) = std::env::var("STA64_UI_CAPTURE_DIR") {
+        std::fs::create_dir_all(&dir).unwrap();
+        rgba.save(std::path::Path::new(&dir).join("tooltip-frame-a2-800x600.png")).unwrap();
+    }
+}

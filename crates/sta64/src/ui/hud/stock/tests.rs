@@ -1805,11 +1805,11 @@ mod button_panel {
         let mut app = panel_app();
         let got = panel(&mut app);
         let acts: Vec<_> = got.iter().map(|g| g.1).collect();
-        assert_eq!(acts, [PanelButton::Idle, PanelButton::Menu, PanelButton::Objectives, PanelButton::Unavailable], "comm hidden, help drawn: {got:?}");
+        assert_eq!(acts, [PanelButton::Help, PanelButton::Idle, PanelButton::Menu, PanelButton::Objectives], "comm hidden, help drawn: {got:?}");
         let sprite = |b: PanelButton| got.iter().find(|g| g.1 == b).unwrap().2.clone();
         assert_eq!(sprite(PanelButton::Objectives), ["my_objectives"], "the cfg's sprite");
         assert_eq!(sprite(PanelButton::Menu), ["menu_button"], "the engine's default");
-        assert_eq!(got.iter().find(|g| g.1 == PanelButton::Unavailable).unwrap().3, WidgetState::Disabled);
+        assert_eq!(got.iter().find(|g| g.1 == PanelButton::Help).unwrap().3, WidgetState::Normal, "help works");
     }
 
     #[test]
@@ -1828,6 +1828,21 @@ mod button_panel {
         };
         assert_eq!(border(PanelButton::Menu), ["my_frame"], "the cfg's border");
         assert_eq!(border(PanelButton::Idle), [crate::ui::hud::button_border::STANDARD], "the engine's standard border");
+    }
+
+    #[test]
+    fn help_steps_the_tooltip_mode_round_pointer_framed_off() {
+        use crate::ui::tooltip_frame::TooltipMode;
+        let mut app = panel_app();
+        app.init_resource::<TooltipMode>();
+        let help = panel(&mut app).iter().find(|g| g.1 == PanelButton::Help).unwrap().0;
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            click(app.world_mut(), help);
+            app.update();
+            seen.push(*app.world().resource::<TooltipMode>());
+        }
+        assert_eq!(seen, [TooltipMode::Framed, TooltipMode::Off, TooltipMode::Pointer]);
     }
 
     #[test]
