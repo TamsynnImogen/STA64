@@ -141,7 +141,7 @@ gaps (#1480): each sends `Edit::Wormhole` (`api/a1/wormholes.rs`; rules in `sta_
 ## Not available until a sim seam exists
 
 Writes are retained as `Call A1.<Name>` and counted in `unsupported()` (also `Load_Rules` and
-`Load_Action_Scripts`, which load nothing and return 0). `SetRelation(a, b, r)` is not a
+`Load_Action_Scripts`, which load nothing and answer -1, the original's failure value). `SetRelation(a, b, r)` is not a
 gap: it sends `Edit::SetRelation` (SIM-63; 0 enemy, 1 neutral, 2 ally, a's view of b only). The gaps:
 `SetPosition PointAt
 Special_Attack SetSpecialWeaponAttackInterval
