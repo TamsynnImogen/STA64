@@ -17,7 +17,8 @@
 //!   is read each tick.
 //!
 //! Both: a system whose ODF leaves `<system>RepairTime` out takes
-//! [`ABSENT_SECONDS_PER_POINT`] a point, at yards too; a system at no hit points that a script's
+//! [`ABSENT_SECONDS_PER_POINT`] a point (in the Armada II family at yards and repair ships too;
+//! Armada I repairs it at once there, as before, not measured); a system at no hit points that a script's
 //! damage left switched on stays as it is. Native has no passive repair.
 
 use sta_content::{ContentDb, Profile, UnitDef};
@@ -34,13 +35,14 @@ use crate::world::EntityKind;
 pub(crate) const ABSENT_SECONDS_PER_POINT: Fixed = Fixed::ONE;
 
 /// System `n`'s modified seconds per hit point, `None` for an instant repair (an authored time
-/// of zero or less, or Native without the key). A time too large for the fixed-point range is
-/// the slowest repair, never an instant one.
-pub(crate) fn modified_seconds_per_point(def: &UnitDef, n: usize, profile: Profile, factors: RepairTimeFactors, crew_fraction: Fixed) -> Option<Fixed> {
+/// of zero or less; without the key: Native, and Armada I at yards and repair ships, as before,
+/// since only the Armada II family's default was read). A time too large for the fixed-point
+/// range is the slowest repair, never an instant one. `service`: a yard's or repair ship's repair.
+pub(crate) fn modified_seconds_per_point(def: &UnitDef, n: usize, profile: Profile, factors: RepairTimeFactors, crew_fraction: Fixed, service: bool) -> Option<Fixed> {
     let hp = def.system_hit_points[n];
     let per_point = match def.repair.system_times[n] {
         Some(authored) => seconds_per_hit_point(authored, hp, profile),
-        None if profile == Profile::Native => return None,
+        None if profile == Profile::Native || (service && profile == Profile::Sta1Classic) => return None,
         None => Some(ABSENT_SECONDS_PER_POINT),
     };
     let slowest = Fixed::from_bits(i64::MAX);
@@ -101,7 +103,7 @@ impl Sim {
                 if !armada_one && ((!on && !row.destroyed(n)) || self.timed_off(id, n)) {
                     continue;
                 }
-                let per_point = modified_seconds_per_point(def, n, profile, factors, crew_fraction);
+                let per_point = modified_seconds_per_point(def, n, profile, factors, crew_fraction, false);
                 self.yard_repair_system(id, n, points_mended(tick, per_point));
             }
         }

@@ -2097,7 +2097,8 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     if w.cloak_when_built {
         c.flag("cloak_when_built", true);
     }
-    // Only when set, so content without the key keeps its digest.
+    // Only when set, so every other profile keeps its digest. In Roots a stock device without a
+    // nonzero `unsafeCloakDistance` sets it, so such content digests differently (and stably).
     if w.cloak_keeps_shields {
         c.flag("cloak_keeps_shields", true);
     }

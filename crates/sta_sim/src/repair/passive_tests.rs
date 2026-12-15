@@ -13,6 +13,11 @@ use crate::{Sim, WorldSource};
 /// A craft whose weapons have 10 hit points and whose shield generator has 40, both with a
 /// whole-system `RepairTime` of 40; race strength 1.25, `repairYellow` 2 (invented values).
 fn game(profile: Profile) -> (Sim, EntityId) {
+    game_with(profile, Fixed::from_int(40))
+}
+
+/// As [`game`], with the weapons' `RepairTime` at `weapons_time`.
+fn game_with(profile: Profile, weapons_time: Fixed) -> (Sim, EntityId) {
     let fake = sta_content::fake::db();
     let mut b = ContentDb::builder().profile(profile).features(profile.features());
     for w in fake.weapons() {
@@ -25,7 +30,7 @@ fn game(profile: Profile) -> (Sim, EntityId) {
     craft.maximum_crew = Some(Fixed::from_int(100));
     craft.system_hit_points[1] = Fixed::from_int(10);
     craft.system_hit_points[2] = Fixed::from_int(40);
-    craft.repair.system_times[1] = Some(Fixed::from_int(40));
+    craft.repair.system_times[1] = Some(weapons_time);
     craft.repair.system_times[2] = Some(Fixed::from_int(40));
     // Life support has two points and no `RepairTime`.
     craft.system_hit_points[3] = Fixed::from_int(2);
@@ -159,8 +164,23 @@ fn an_out_of_range_time_never_repairs_at_once() {
     def.repair.system_times[1] = Some(Fixed::from_int(1 << 30));
     let huge = super::RepairTimeFactors { strength: Fixed::from_int(1 << 20), yellow: Fixed::ONE, red: Fixed::ONE, crew_yellow_status: Fixed::ZERO, crew_red_status: Fixed::ZERO };
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
-        let t = super::passive::modified_seconds_per_point(&def, 1, profile, huge, Fixed::ONE);
+        let t = super::passive::modified_seconds_per_point(&def, 1, profile, huge, Fixed::ONE, true);
         assert_eq!(t, Some(Fixed::from_bits(i64::MAX)), "{profile:?}");
         assert!(super::passive::points_mended(Fixed::ONE, t) < Fixed::ONE);
+    }
+}
+
+/// A yard's or repair ship's repair with a time beyond the fixed-point range is the slowest one,
+/// never an instant one (Armada I and the Armada II family).
+#[test]
+fn a_huge_repair_time_is_not_instant_at_a_yard() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo4] {
+        let (mut sim, id) = game_with(profile, Fixed::from_int(i32::MAX));
+        assert!(sim.edit_subsystem_damage(id, Subsystem::Weapons, Fixed::from_int(5)));
+        let db = sim.content.clone().unwrap();
+        for _ in 0..TICK_HZ {
+            sim.repair_systems_and_hull(&db, id, Fixed::ONE);
+        }
+        assert!(damage(&sim, id, Subsystem::Weapons) > Fixed::from_int(4), "{profile:?}");
     }
 }

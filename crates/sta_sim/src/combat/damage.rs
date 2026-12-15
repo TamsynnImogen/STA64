@@ -747,8 +747,10 @@ impl Sim {
         if hp <= Fixed::ZERO {
             return false;
         }
-        if db.profile() == sta_content::Profile::Sta1Classic && points < Fixed::ZERO {
-            // Armada I: mended points bring a destroyed system back once it is whole, as any repair.
+        let latched = self.subsystems.get(id).is_some_and(|r| r.destroyed(n));
+        if (db.profile() == sta_content::Profile::Sta1Classic || latched) && points < Fixed::ZERO {
+            // Armada I, and a system a hit destroyed in the Armada II family: mended points bring
+            // it back (and clear its latch) once it is whole, as any repair.
             self.yard_repair_system(id, n, Fixed::from_bits(points.to_bits().saturating_neg()));
             return true;
         }

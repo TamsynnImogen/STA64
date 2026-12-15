@@ -11,6 +11,7 @@
 - [?] Stock cloak shields, Armada II family: the original counts the `shieldDelay` hold down only while the generator is on, the craft may repair, is not derelict, its shields are below maximum and its shield rate is above zero, and a hit at zero restarts it. STA64 reuses the nebula return (generator off-time, a fully repaired generator, then the delay; no restart on a hit). Bench a decloak with a damaged generator and a hit during the wait (#1772).
 - [?] Roots `unsafeCloakDistance`: STA64 reads an absent key as zero (shields stay up under the stock cloak). Check what the engine reads for a device without the key.
 - [?] Armada II family passive repair: a system destroyed by a hit and also switched off by a script mends and comes back on in STA64 (the latch wins); whether the script disable holds it in the original is not traced.
+- [?] Armada I with `<system>RepairTime` absent: STA64 keeps yards and repair ships instant and passive repair at one second a point. Bench a damaged and a destroyed system without the key at a yard, under a repair beam and left alone (#1772).
 
 ## Follow-ups
 

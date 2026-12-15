@@ -508,6 +508,8 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     // (read from the executables, static). STA64's own profile keeps absent as no system.
     let craft_systems = profile != crate::Profile::Native && has_craft_systems(class);
     d.system_hit_points = SYSTEM_HIT_POINT_KEYS.map(|key| match r.num(key) {
+        // STA64's own profile keeps fractional hit points.
+        Some(v) if profile == crate::Profile::Native => Fixed::from_f64(v.max(0.0)),
         Some(v) => Fixed::from_f64(v.trunc().max(0.0)),
         None if craft_systems => Fixed::from_int(ROOT_SYSTEM_HIT_POINTS),
         None => Fixed::ZERO,
@@ -1934,7 +1936,7 @@ maxRotationSpeed = 0.5
 
     /// Every game reads system hit points as a whole number: fractions truncate, zero or less is
     /// no system, and a craft without the key keeps the engine's minimal system; a planet has no
-    /// systems and STA64's own profile keeps absent as none.
+    /// systems and STA64's own profile keeps absent as none and keeps fractions.
     #[test]
     fn system_hit_points_truncate_and_absent_keys_leave_a_minimal_system_on_craft() {
         let text = "classLabel = \"craft\"\nenginesHitPoints = 37.9\nweaponsHitPoints = 0\nshieldGeneratorHitPoints = -4\n";
@@ -1947,7 +1949,8 @@ maxRotationSpeed = 0.5
             assert_eq!(planet.system_hit_points, [Fixed::ZERO; 5], "{profile:?}: a planet has no systems");
         }
         let native = unit_def_for_profile("u", &odf(text), None, None, crate::Profile::Native, false, &mut Vec::new());
-        assert_eq!(native.system_hit_points, [Fixed::from_int(37), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+        assert!((native.system_hit_points[0] - Fixed::from_f64(37.9)).abs() < Fixed::from_f64(0.001), "Native keeps the fraction");
+        assert_eq!(native.system_hit_points[1..], [Fixed::ZERO; 4]);
     }
 
     /// `SYSTEM_HITPOINTS_BONUS` goes onto every present system: always in the Armada II family,

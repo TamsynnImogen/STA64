@@ -34,8 +34,8 @@
 //!   engine's defaults 1, 2, 4, 0.5, 0.25 when the race leaves them out, S).
 //!   Hull: 100 x `healthRate`, which defaults to 0.2 x `shieldRate` (S).
 //! - *A system with no `<system>RepairTime`*: the engine's built-in time per
-//!   point (`super::passive::ABSENT_SECONDS_PER_POINT`, S), as passive repair;
-//!   Native restores it at once.
+//!   point (`super::passive::ABSENT_SECONDS_PER_POINT`, S) in the Armada II
+//!   family, as passive repair; Armada I and Native restore it at once.
 //! - *End.* A docked ship clears the yard before taking its rally order.
 //!   Any other order, Stop, the yard's loss or a change of owner of either
 //!   ends it; nothing is refunded (there is no cost).
@@ -750,7 +750,7 @@ impl Sim {
             if def.system_hit_points[n] <= Fixed::ZERO || row.damage[n] <= 0 {
                 continue;
             }
-            let per_point = super::passive::modified_seconds_per_point(def, n, db.profile(), factors, crew_fraction);
+            let per_point = super::passive::modified_seconds_per_point(def, n, db.profile(), factors, crew_fraction, true);
             let healed = super::passive::points_mended(budget, per_point);
             self.yard_repair_system(id, n, healed);
         }

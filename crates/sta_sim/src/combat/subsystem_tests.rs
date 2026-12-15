@@ -13,6 +13,11 @@ fn fx(v: f64) -> Fixed {
 }
 
 fn db() -> Arc<ContentDb> {
+    db_with(false)
+}
+
+/// `generator_absent`: the ship's authored generator has no hit points (the loader's flag).
+fn db_with(generator_absent: bool) -> Arc<ContentDb> {
     let mut b = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features());
     let mut ship = UnitDef::new("ship", "craft");
     ship.hull = Fixed::from_int(500);
@@ -23,6 +28,7 @@ fn db() -> Arc<ContentDb> {
     ship.system_hit_points = [Fixed::from_int(120), Fixed::from_int(80), Fixed::from_int(60), Fixed::from_int(100), Fixed::ZERO];
     // Passive repair too slow to mend a fraction of a point here (the repair tests cover it).
     ship.repair.system_times = [Some(Fixed::from_int(i32::MAX)); 5];
+    ship.shield_generator_absent = generator_absent;
     b = b.unit(ship);
     Arc::new(b.build().unwrap())
 }
@@ -33,7 +39,10 @@ fn setup(d: &Arc<ContentDb>) -> GameSetup {
 }
 
 pub(crate) fn world() -> (Sim, EntityId, Arc<ContentDb>) {
-    let d = db();
+    world_with(db())
+}
+
+fn world_with(d: Arc<ContentDb>) -> (Sim, EntityId, Arc<ContentDb>) {
     let mut sim = Sim::from_setup(&setup(&d));
     let at = Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::ZERO };
     let id = sim.spawn_def(d.key("ship").unwrap(), PlayerId(1), at, (Fixed::ZERO, Fixed::ONE)).unwrap();
@@ -123,6 +132,42 @@ fn disabled_shields_drop_stop_regenerating_and_resume_without_changing_the_maxim
     assert!(script(&mut sim, Edit::Subsystem(id, Subsystem::Shields, true)));
     sim.step(&[]);
     assert!(now(&sim, id) > Fixed::from_int(200));
+}
+
+/// The Armada II family: a generator authored with no hit points, and one a script's damage
+/// destroyed while leaving it switched on, both stop regeneration; the shields left keep.
+#[test]
+fn an_absent_or_destroyed_generator_stops_regeneration_in_the_armada_two_family() {
+    let (mut sim, id, _) = world_with(db_with(true));
+    assert!(script(&mut sim, Edit::ShieldPercent(id, Fixed::from_bits(1 << 31))));
+    for _ in 0..10 { sim.step(&[]); }
+    assert_eq!(now(&sim, id), Fixed::from_int(200), "absent generator");
+    let (mut sim, id, _) = world();
+    assert!(script(&mut sim, Edit::SubsystemDamage(id, Subsystem::Shields, Fixed::from_int(60))));
+    assert!(sim.subsystem_state(id, Subsystem::Shields).unwrap().0, "still switched on");
+    assert!(script(&mut sim, Edit::ShieldPercent(id, Fixed::from_bits(1 << 31))));
+    for _ in 0..10 { sim.step(&[]); }
+    assert_eq!(now(&sim, id), Fixed::from_int(200), "destroyed generator");
+    assert!(script(&mut sim, Edit::SubsystemDamage(id, Subsystem::Shields, Fixed::from_int(-1))));
+    sim.step(&[]);
+    assert!(now(&sim, id) > Fixed::from_int(200), "regenerates again below full damage");
+}
+
+/// A script's repair of a system a hit destroyed (latched) brings it back once whole and clears
+/// the latch, so the snapshot loads.
+#[test]
+fn a_script_repair_of_a_latched_system_clears_the_latch() {
+    let (mut sim, id, _) = world();
+    assert!(script(&mut sim, Edit::SubsystemDamage(id, Subsystem::Weapons, Fixed::from_int(80))));
+    assert!(script(&mut sim, Edit::Subsystem(id, Subsystem::Weapons, false)));
+    sim.subsystems.set_destroyed_for_test(id, 1);
+    assert!(script(&mut sim, Edit::SubsystemDamage(id, Subsystem::Weapons, Fixed::from_int(-30))));
+    assert!(!sim.subsystem_state(id, Subsystem::Weapons).unwrap().0, "not whole yet");
+    assert!(script(&mut sim, Edit::SubsystemDamage(id, Subsystem::Weapons, Fixed::from_int(-1000))));
+    assert_eq!(sim.subsystem_state(id, Subsystem::Weapons).unwrap(), (true, Fixed::ZERO));
+    assert!(!sim.subsystems.get(id).unwrap_or_default().destroyed(1));
+    let loaded = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert_eq!(loaded.digest(), sim.digest());
 }
 
 #[test]
