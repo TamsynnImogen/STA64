@@ -244,6 +244,21 @@ fn record(
 struct Tool(&'static str);
 #[derive(Component)]
 struct Strip;
+
+// The bundled menu font lacks the helper's arrow and middle dot. Translate
+// only those prefixes here, including status cached by an older helper.
+fn version_label(version: &str, status: Option<&str>) -> String {
+    let text = status.unwrap_or("Updates");
+    if let Some(next) = text.strip_prefix("→ ") {
+        format!("STA64 v{version} - Update to {next}")
+    } else {
+        format!(
+            "STA64 v{version} - {}",
+            text.strip_prefix("· ").unwrap_or(text)
+        )
+    }
+}
+
 fn toolbar(
     mut commands: Commands,
     screen: Option<Res<State<Screen>>>,
@@ -285,10 +300,7 @@ fn toolbar(
             .and_then(|p| fs::read(PathBuf::from(p).join("status.json")).ok())
             .and_then(|v| serde_json::from_slice::<serde_json::Value>(&v).ok())
             .unwrap_or_default();
-        label = format!(
-            "STA64 v{version} {}",
-            status["label"].as_str().unwrap_or("· Updates")
-        );
+        label = version_label(version, status["label"].as_str());
         color = match status["state"].as_str() {
             Some("available") => Color::srgb(1., 0.77, 0.33),
             Some("preparing") => Color::srgb(0.42, 0.77, 1.),
@@ -365,6 +377,22 @@ fn click(event: On<bevy::picking::events::PointerClick>, tools: Query<&Tool>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn menu_version_uses_readable_separators_for_cached_and_fresh_status() {
+        for (status, expected) in [
+            (None, "Updates"),
+            (Some("· Current"), "Current"),
+            (Some("· Update failed"), "Update failed"),
+            (Some("→ v2.0.0-beta.12"), "Update to v2.0.0-beta.12"),
+            (Some("Preparing"), "Preparing"),
+        ] {
+            assert_eq!(
+                version_label("1.0.0", status),
+                format!("STA64 v1.0.0 - {expected}")
+            );
+        }
+    }
+
     #[test]
     fn noninteractive_paths_skip_supervision() {
         for arg in [
