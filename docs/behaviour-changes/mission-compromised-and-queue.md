@@ -1,4 +1,4 @@
-# PR #NUMBER: Mission queries: compromised units and build-queue checks follow each game
+# PR #2080: Mission queries: compromised units and build-queue checks follow each game
 
 Evidence grade for every row: read from the executable, static (Armada I and stock Armada II; Evolution and Roots
 run the stock routines byte for byte, and the Fleet Operations hooks do not replace them). Not measured in a running game.
