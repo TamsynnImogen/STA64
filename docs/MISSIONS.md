@@ -199,8 +199,12 @@ immediate timing remain unimplemented or unverified.
 
 ## Cinematic object callbacks
 
-Registered mission objects may also define `cineractiveUpdate(self)` and
-`cineractiveFinish(self, forced)`. The runtime keeps its existing setup/update
+Registered mission objects may also define `cineractiveBegin(self)`,
+`cineractiveUpdate(self)` and `cineractiveFinish(self, forced)`. As in MMM,
+every `Cineractive.active = true` calls `cineractiveBegin` of each registered
+object at once, inside the assignment and after the start (so it reads the
+cineractive active); an error in it goes to the mission log ("Error in
+cineractiveBegin") and does not reach the script that set the flag. The runtime keeps its existing setup/update
 rules and selects these optional method handles before each normal update.
 It then runs the cinematic update while the actual `Cineractive.active`
 singleton is true. When an observed active level ends, it calls finish once

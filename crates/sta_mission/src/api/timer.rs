@@ -154,12 +154,13 @@ impl UserData for Timer {
         });
         methods.add_method("hook", |_, t, args: MultiValue| {
             if args.len() != 4 {
-                return Err(bad("hook expects (id, condition, callback, value)"));
+                return Err(bad("hook expects (id, receiver, callback, value)"));
             }
             let id = name(&args[0], "hook id must be string")?;
-            if !matches!(args[1], Value::Nil) {
-                return Err(bad("non-nil hook condition is unsupported"));
-            }
+            // The second argument is the hook's receiver object, which MMM's timer hook keeps beside
+            // its argument (`mmm_loader.dll`, static: names only). Scripts pass nil or their own
+            // state object; what the original hands the callback from it is not established, so
+            // the call keeps the nil form's shape (timer, hook object) and the receiver is unused.
             let Value::Function(func) = &args[2] else {
                 return Err(bad("hook callback must be function"));
             };

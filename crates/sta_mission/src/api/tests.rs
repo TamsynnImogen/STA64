@@ -1295,3 +1295,63 @@ fn roots_max_crew_is_a_raw_capacity_write_and_the_reads_follow_the_view() {
     g.rt.think(&g.view, &g.events, &mut out);
     assert!(!out.iter().any(|c| matches!(&c.kind, CommandKind::Edit(Edit::TeamPool(..)))));
 }
+
+#[test]
+fn finder_object_with_evaluate_selects_through_its_method() {
+    // A luabind-style finder class: MMM calls `evaluate(self, entity)` on it.
+    let g = game(r#"
+        class 'ByLabel'
+        function ByLabel:__init(label) self.label = label end
+        function ByLabel:evaluate(e) return e.label == self.label end
+        FOUND = EntityFinder(ByLabel('foe')):findOne().id
+        local plain = { want = 'hero' }
+        function plain:evaluate(e) return e.label == self.want end
+        PLAIN = EntityFinder(plain):findOne().id
+        NO_METHOD = pcall(function() EntityFinder({}):find() end)
+    "#);
+    assert!(g.rt.errors().is_empty(), "{:?}", g.rt.errors());
+    assert_eq!(g.global::<u32>("FOUND"), FOE.0);
+    assert_eq!(g.global::<u32>("PLAIN"), HERO.0);
+    assert!(!g.global::<bool>("NO_METHOD"));
+}
+
+#[test]
+fn loader_settable_fields_are_accepted_counted_and_do_not_abort_the_hook() {
+    let mut g = game(r#"
+        MMM.register(function()
+            local e = EntityFinder():findOne('hero')
+            local other = EntityFinder():findOne('foe')
+            e.link = other
+            e.expireOnClose = true
+            e.deltaRoll = 0.1; e.deltaYaw = 0.2; e.deltaPitch = 0.3
+            Player(0).useWormholes = false
+            REACHED = true
+        end)
+    "#);
+    let mut out = Vec::new();
+    g.rt.think(&g.view, &g.events, &mut out);
+    assert!(g.rt.errors().is_empty(), "{:?}", g.rt.errors());
+    assert!(g.global::<bool>("REACHED"));
+    let unsupported: Vec<String> = g.rt.unsupported().into_iter().map(|(n, _)| n).collect();
+    for name in ["Entity.link", "Entity.expireOnClose", "Entity.deltaRoll", "Entity.deltaYaw", "Entity.deltaPitch", "Player.useWormholes"] {
+        assert!(unsupported.iter().any(|n| n.starts_with(&format!("{name} ="))), "{name} not counted: {unsupported:?}");
+    }
+}
+
+#[test]
+fn color_is_a_bound_value_not_a_stub() {
+    let g = game(r#"
+        local c = Color(1, 0.5, 0)
+        R, G, B = c.r, c.g, c.b
+        SAME = Color(1, 0.5, 0) == c
+        TEXT = tostring(c)
+        BAD = pcall(function() return Color('red') end)
+    "#);
+    assert!(g.rt.errors().is_empty(), "{:?}", g.rt.errors());
+    assert_eq!(g.rt.eval::<(f64, f64, f64)>("return R, G, B").unwrap(), (1.0, 0.5, 0.0));
+    assert!(g.global::<bool>("SAME"));
+    assert_eq!(g.global::<String>("TEXT"), "Color(1, 0.5, 0)");
+    assert!(!g.global::<bool>("BAD"));
+    let names: Vec<String> = g.rt.unsupported().into_iter().map(|(n, _)| n).collect();
+    assert!(!names.iter().any(|n| n.contains("Color")), "{names:?}");
+}

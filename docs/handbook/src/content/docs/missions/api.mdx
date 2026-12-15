@@ -7,6 +7,8 @@ sidebar:
 sources:
   - crates/sta_mission/src/api/mod.rs
   - crates/sta_mission/src/api/entity.rs
+  - crates/sta_mission/src/api/player.rs
+  - crates/sta_mission/src/api/timer.rs
   - crates/sta_mission/src/api/a2/objects.rs
   - crates/sta_mission/src/runtime.rs
   - crates/sta_mission/src/sandbox.rs
@@ -52,15 +54,17 @@ end)
 | Vectors | `Vector(x, y, z)` with `+ - *`, `length`, `distance` |
 | Enums | `Entity.Type.*`, `Order.*` (also under `GameObject.Order`), `Relation.*`, `SlotType.*` |
 | Entities | handle fields `id`, `valid`, `pending`, `destroyed`, `position`, `forward`, `velocity`, `hull`, `maxHull`, `shields`, `maxShields`, `crew`, `maxCrew`, `player`, `owner`, `race`, `odf`, `class`, `label`, `cloaked`, `canCloak`, `invincible`; methods `isType`, `giveOrder`, `cloak`, `decloak`, `immediateCloak`, `explode`, `remove`, `canPlayerSee` |
-| Finding | `EntityFinder():find(filter)` and `:findOne(filter)`. A filter is a label or ODF name, or a table with `label`, `odf`, `class`, `type`, `player`, `center`, `radius`. Results ascend by id |
+| Finding | `EntityFinder():find(filter)` and `:findOne(filter)`. A filter is a label or ODF name, or a table with `label`, `odf`, `class`, `type`, `player`, `center`, `radius`. Results ascend by id. `EntityFinder(fn)` keeps the entities `fn(e)` accepts; `EntityFinder(object)` asks `object:evaluate(e)` |
 | Spawning | `Entity.add(odf, player, Vector)` returns a queued handle |
 | Players | `Player(n)`, `Player.get(n)`, `Game.localPlayer`: `number`, `name`, `race`, `color`, `isAI`, `slotType`, `maxOfficers`, `maxCrew`, `resources`, `getRelation`, `setRelation`, `loadAIP` |
 | Objectives | `Objectives.objectives:add(title \| {title, description})` returns an objective with `state`, `title`, `description`, `id`, `:complete()`, `:fail()`; `Objectives.visible`, `Objectives.count` |
 | Monitors | `Monitor()` with `:hook(kind, ...)`; condition monitors |
-| Timers | named, tick-based `Timer` |
+| Timers | named, tick-based `Timer`; `:hook(id, receiver, callback, argument)` with a receiver object or nil (the callback gets the timer and the hook object either way) |
+| Colours | `Color(r, g, b)`: a value with `r`, `g`, `b`; no call uses it yet |
+| Fields without an effect yet | `entity.link`, `entity.expireOnClose`, `entity.deltaRoll`, `entity.deltaYaw`, `entity.deltaPitch`, `player.useWormholes`: accepted and counted as unsupported |
 | Text input | `TextInput:hook(id, receiver, callback, argument, pattern)` for mission seats |
 | Game | `Game.time`, `localSlot`, `localPlayer`, `seed`, `isHost`, `gameSpeed`, `allowSave`; `Mission.finish`; `print` |
-| Registration | `MMM.register(fn)`, `State`, `include(name)` |
+| Registration | `MMM.register(fn)` or `MMM.register(object)`, `State`, `include(name)`. An object may define `setup`, `update`, `cineractiveBegin` (called inside every `Cineractive.active = true`), `cineractiveUpdate` and `cineractiveFinish(forced)` |
 
 World changes a script makes (removing a unit, setting hull, changing a
 player's resources, changing ownership) become commands from a script

@@ -98,6 +98,9 @@ impl UserData for Player {
         for (name, need) in [
             ("color", "a player-colour setting in the game setup"),
             ("name", "a player-name setting in the game setup"),
+            // A player field of MMM's loader (`mmm_loader.dll`, static: name only); its effect
+            // there is not established.
+            ("useWormholes", "a per-player wormhole travel switch"),
         ] {
             f.add_field_method_set(name, move |_, p, _: Value| {
                 p.ctx.borrow_mut().unsupported(&format!("Player.{name} = x (needs {need})"));

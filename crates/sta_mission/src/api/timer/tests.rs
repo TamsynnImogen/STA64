@@ -107,7 +107,7 @@ fn errors_are_isolated_and_invalid_calls_do_not_mutate() {
     ));
     assert!(eval::<bool>(
         &rt,
-        "return not pcall(function() t:hook('x', true, function() end, nil) end) and t.hooks == 2"
+        "return not pcall(function() t:hook('x', nil, 'not a function', nil) end) and t.hooks == 2"
     ));
     assert!(eval::<bool>(
         &rt,
@@ -251,4 +251,23 @@ fn hook_object_carries_argument_and_id_like_installed_mmm_scripts() {
     }
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
     assert!(eval::<bool>(&rt, "return #seen == 2 and seen[1] == 'a' and seen[2] == 'b' and t.state == 'Stopped'"));
+}
+
+#[test]
+fn hook_with_a_receiver_object_is_accepted_and_fires() {
+    // Roots scripts hand their state object as the second argument (MMM's receiver form).
+    let mut rt = MissionRuntime::from_source(
+        "T.lua",
+        r#"
+        state = { fired = 0 }
+        Timer('recv', 1/30, Timer.State.Started):hook('h', state, function(timer, hook)
+            state.fired = state.fired + 1; state.timer = timer.id; state.arg = hook.argument
+        end, 'x')
+    "#,
+        1,
+    );
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    step(&mut rt, 0);
+    step(&mut rt, 1);
+    assert!(eval::<bool>(&rt, "return state.fired == 1 and state.timer == 'recv' and state.arg == 'x'"));
 }
