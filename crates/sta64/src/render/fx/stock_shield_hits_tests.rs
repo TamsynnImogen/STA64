@@ -186,6 +186,42 @@ fn fleet_operations_selects_the_authored_critical_cap_at_or_below_twenty_percent
     }
 }
 
+/// Sweep M3: `shieldGeometryName` picks the type by exact name from the game's list; Armada I knows two types.
+#[test]
+fn the_shield_geometry_name_picks_the_type_by_exact_name_per_game() {
+    let named = |name: Option<&str>| {
+        let mut w = phaser(1);
+        w.look.shield_geometry = name.map(Into::into);
+        w
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(shield_type(profile, &named(None)), 0, "{profile:?}");
+        assert_eq!(shield_type(profile, &named(Some(SHIELD_TYPES[1]))), 1, "{profile:?}");
+        assert_eq!(shield_type(profile, &named(Some(SHIELD_TYPES[7]))), 7, "{profile:?}");
+        // Exact: another spelling is not the type.
+        assert_eq!(shield_type(profile, &named(Some(&SHIELD_TYPES[7].to_ascii_lowercase()))), 0, "{profile:?}");
+        assert_eq!(shield_type(profile, &named(Some("no_such_type"))), 0, "{profile:?}");
+    }
+    assert_eq!(shield_type(Profile::Sta1Classic, &named(Some(SHIELD_TYPES[1]))), 1);
+    assert_eq!(shield_type(Profile::Sta1Classic, &named(Some(SHIELD_TYPES[2]))), 0);
+}
+
+/// Sweep M3: a type other than the plain hit draws its stock model, or under a Fleet Operations hook the craft's key
+/// for that type when it has one; the plain hit keeps its own rule.
+#[test]
+fn a_shield_type_draws_its_stock_model_or_the_crafts_key_under_a_hook() {
+    let mut unit = UnitDef::new("fixture", "craft");
+    unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some("ShieldAdd = \"MyAdd.sod\"\nShieldHit = \"MyHit\"".into())).unwrap());
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(type_model(profile, Some(&unit), 1.0, 2).as_deref(), Some("myadd"), "{profile:?}");
+        assert_eq!(type_model(profile, Some(&unit), 1.0, 3).as_deref(), Some(SHIELD_TYPES[3]), "{profile:?}");
+        assert_eq!(type_model(profile, Some(&unit), 1.0, 0).as_deref(), Some("myhit"), "{profile:?}");
+    }
+    assert_eq!(type_model(Profile::Sta2Classic, Some(&unit), 1.0, 2).as_deref(), Some(SHIELD_TYPES[2]));
+    assert_eq!(type_model(Profile::Sta2Classic, Some(&unit), 1.0, 7).as_deref(), Some("weclairlink1"));
+    assert_eq!(type_model(Profile::Sta2Classic, Some(&unit), 1.0, 0), None);
+}
+
 #[test]
 fn a_beams_level_is_what_the_view_shows_plus_what_its_hit_took() {
     // After the tick the pool shows 30 of 100; the beam's hit took 20 from it: the level before the beam is 0.5.

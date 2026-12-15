@@ -4,3 +4,8 @@ key = "rotationRate"
 engine = "A2"
 kind = "float"
 purpose = "Rotation rate of the ordnance while falling off the target"
+
+[support]
+status = "partial"
+note = "Commando team (every game): radians its falling model's pitch turns per game update, with no time-step factor; STA64 takes its sim tick as the update (INTERIM). Absent is 0 (INTERIM, as stayDuration)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

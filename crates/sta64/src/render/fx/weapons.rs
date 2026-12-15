@@ -101,6 +101,9 @@ pub struct WeaponFx {
     /// The flare where a beam lands (`FxKind::Impact`) on a target the client does not draw (#1145): shown only while
     /// the ground under the impact point is in sight. Interim, like `hidden_shooter`.
     hidden_target: bool,
+    /// A nanite shot's `rollRate`: its bolt's rays turn by the shot's roll ([`sta_content::ShotLook::roll`]) instead of
+    /// the recipe's steady `Spin`.
+    roll_rate: Option<f32>,
 }
 
 impl WeaponFx {
@@ -127,7 +130,7 @@ impl Plugin for WeaponFxPlugin {
         app.add_plugins(super::stock_shots::StockShotsPlugin);
         app.add_plugins(super::a1::A1FxPlugin);
         // The computer override's visual (sweep slice R5), drawn through the ordnance models `a1.rs` attaches.
-        app.add_plugins(super::override_visual::OverrideVisualPlugin);
+        app.add_plugins((super::override_visual::OverrideVisualPlugin, super::commando_fall::CommandoFallPlugin));
         // The black hole creator's and flux wave's growing models (#1989), drawn through the same ordnance models.
         app.add_plugins(super::scaled_ordnance::ScaledOrdnancePlugin);
         // The Stock look's shield hit (#1041): registers `Effect::ShieldHits`, hooked into the stock beams and shots.
@@ -188,6 +191,16 @@ fn recipe_for(def: &sta_content::WeaponDef, recipes: &OrdnanceRecipes) -> Recipe
         r.core = c.lerp(Vec3::ONE, 0.85);
     }
     r
+}
+
+/// The turn of a bolt's rays, radians: a nanite shot's roll `age` seconds into its flight, taking STA64's sim tick as
+/// the original's game update (INTERIM: the update rate of the original is a bench question, #1772); any other shot
+/// turns steadily by its recipe's `spin` on the game clock `now`.
+pub(super) fn bolt_spin(roll_rate: Option<f32>, spin: f32, now: f32, age: f32) -> f32 {
+    match roll_rate {
+        Some(rate) => sta_content::ShotLook::roll_at(rate, age, TICK_HZ as f32),
+        None => now * spin,
+    }
 }
 
 pub(super) fn point(link: &SimLink, id: EntityId, alpha: f32) -> Option<Vec3> {
@@ -349,6 +362,7 @@ pub(crate) fn spawn_fx(
                     native_mount: native_muzzle.map(|_| *hardpoint),
                     target_lost: false,
                     sustained_slot,
+                    roll_rate: def.look.roll_rate,
                     hidden_shooter: !matches!(kind, FxKind::Impact) && !stock.client_draws(*shooter),
                     hidden_target: matches!(kind, FxKind::Impact) && !matches!(target, Target::Entity(id) if stock.client_draws(*id)),
                 };
@@ -500,7 +514,7 @@ pub(super) fn update_fx(
                 fx.look.len = r.tail;
                 fx.look.col2 = r.core;
                 fx.look.seed = fx.seed;
-                fx.look.p3 = Vec4::new(18.0, 3.0, r.rays, clock.now() as f32 * r.spin + fx.seed);
+                fx.look.p3 = Vec4::new(18.0, 3.0, r.rays, bolt_spin(fx.roll_rate, r.spin, clock.now() as f32, age / TICK_HZ as f32) + fx.seed);
                 a.0 = ((age / TICK_HZ as f32) / r.fade_in).clamp(0.0, 1.0);
             }
             FxKind::Flash => {
@@ -945,5 +959,15 @@ mod tests {
         assert_eq!(col(&weapon("photontorpedo", "[X]\nlightColor = 255 0 0\n", None)), Vec3::new(0.3, 0.6, 1.0));
         // An unparsable token is skipped (as `main` parses it).
         assert_eq!(col(&weapon("artillery", "[X]\nlightColor = bad 255 0 0\n", None)), Vec3::new(1.0, 0.0, 0.0));
+    }
+
+    /// Sweep M3: a nanite bolt's rays turn by the shot's roll, which speeds up over the flight; other bolts turn
+    /// steadily by their recipe's spin.
+    #[test]
+    fn a_nanite_bolt_turns_by_its_roll_and_others_steadily() {
+        assert_eq!(bolt_spin(None, 8.0, 2.0, 1.0), 16.0);
+        let turn = |a: f32, b: f32| bolt_spin(Some(1.0), 8.0, 0.0, b) - bolt_spin(Some(1.0), 8.0, 0.0, a);
+        assert_eq!(bolt_spin(Some(1.0), 8.0, 5.0, 0.0), 0.0);
+        assert!(turn(1.0, 1.5) > turn(0.0, 0.5) * 2.0, "{} {}", turn(0.0, 0.5), turn(1.0, 1.5));
     }
 }

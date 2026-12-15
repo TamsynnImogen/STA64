@@ -1378,6 +1378,13 @@ impl UnitDef {
             && self.raw.bool("repairAnimation") != Some(false)
     }
 
+    /// Whether a shipyard's model follows its building (`buildAnimation`, class `shipyard`, every game; default off;
+    /// read from the executables, static). The value is read as a number, any non-zero value on.
+    pub fn animates_builds(&self) -> bool {
+        self.class.0 == "shipyard"
+            && self.raw.i64("buildAnimation").map(|v| v != 0).or_else(|| self.raw.bool("buildAnimation")).unwrap_or(false)
+    }
+
     /// Legacy ShipyardClass enables repairs by default. An authored flag
     /// overrides that default, including on other station classes.
     pub fn is_repair_facility(&self, profile: crate::Profile) -> bool {
@@ -2050,10 +2057,14 @@ impl ShotLook {
     /// Taken over continuous time: the sum of `rate x dt x k` for the updates `k` so far. `None` for a shot that does
     /// not roll.
     pub fn roll(&self, age: f32, updates_per_second: f32) -> Option<f32> {
-        let rate = self.roll_rate?;
+        self.roll_rate.map(|rate| Self::roll_at(rate, age, updates_per_second))
+    }
+
+    /// [`ShotLook::roll`] for a `rollRate` of `rate`.
+    pub fn roll_at(rate: f32, age: f32, updates_per_second: f32) -> f32 {
         let n = (age.max(0.0) * updates_per_second).max(0.0);
         let dt = 1.0 / updates_per_second.max(1e-3);
-        Some(rate * dt * n * (n + 1.0) * 0.5)
+        rate * dt * n * (n + 1.0) * 0.5
     }
 }
 

@@ -13,7 +13,7 @@ Ignored on purpose, interim parts (read from the executable, static):
 - [ ] Shield-hit tint in Fleet Operations 3.x (`rules.rs` damage tint): the 3.x hook always draws hits white; STA64 tints them (RTS_CFG rule, not an ODF key).
 Has effect, not implemented (the modding guide or the old key list called them dead):
 - [ ] Ion storm `Rotation`, `ScalingStepSize`, `ScalingCount` (spin and growth) and background planet `Rotation` (spin), Armada II and Fleet Operations.
-- [ ] Nanites `rollRate`; repulsion wave `waveLength`, `segments` and `rays` (wave shape), Armada II and Fleet Operations.
+- [ ] Repulsion wave `waveLength`, `segments` and `rays` (wave shape), Armada II and Fleet Operations.
 - [ ] Shockwave ring `fadeFactor` and `shockwaveMinimum` (smallest exploding object that makes a ring): parsed, not drawn.
 - [ ] `pitchOmegaFractionAtRest`, `pitchAlphaFractionAtRest` (pitch at rest) and `combatPhysicsFile` (physics set in combat), Armada II and Fleet Operations.
 - [ ] `avoidanceClass` (obstacle avoidance; Roots also lets one class fire while cloaked), `upBuffer` and `downBuffer` (placement clearance; Roots ignores `upBuffer` and raises the `downBuffer` default).

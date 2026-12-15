@@ -51,8 +51,14 @@
 //!   start at cell 0 (measured on shot sheets at one window size; the same evaluator for model-material flipbooks: read from the executable, static; the rule is [`flipbook_rect`]'s). A cap lives `shieldDuration` seconds ([`DEFAULT_DURATION`] without the key),
 //!   a hard cut on the game clock in the original (measured). The reconstructed ring uses the hit's
 //!   own age within this lifetime, fading as it reaches the rim.
+//! - **Type.** An ordnance's `shieldGeometryName` picks the shield-effect type its hits draw, by exact name from the
+//!   engine's list (Armada I two types, the Armada II family eight; [`shield_type`]); without the key, the plain hit.
+//!   A type other than the plain hit draws that type's stock model, under a Fleet Operations hook the target craft's
+//!   key for the type (`ShieldDown`, `ShieldAdd`, `ShieldSub`, `ShieldSpecial1` to `4`) when it has one (read from
+//!   the executables and hooks, static). Colour and life are the plain hit's; a model that cannot be loaded as a cap
+//!   draws the default cap (INTERIM).
 //! - **Not drawn here**: the shields-down bands (they wait for the sim's zero-shield hold, issue #1101), the
-//!   per-ordnance `shieldGeometryName` (not typed) and the special-weapon shield types, the cloak rule, a beam's
+//!   special weapons' own shield types (an effect raising the add or subtract type itself), the cloak rule, a beam's
 //!   refresh outside stock Armada II. A cap is drawn only while its target is visible.
 
 use std::collections::{BTreeSet, HashMap};
@@ -76,8 +82,8 @@ use crate::render::profile::{Effect, ProfileEffects};
 use crate::render::sprites::SpriteTables;
 use crate::sim_link::{ContentRes, SimLink, SimMsg};
 
-/// The shield-hit model STA64 looks up when an ordnance names no other (`shieldGeometryName` is not typed yet; no
-/// data key names this one; read from the executable, static). A mod's mounted files may replace it.
+/// The shield-hit model STA64 looks up when an ordnance names no other type (no data key names this one; read from
+/// the executable, static). A mod's mounted files may replace it.
 pub const DEFAULT_MODEL: &str = "xshldx01";
 const FLEET_OPS_MODEL: &str = "shield_hit";
 const FLEET_OPS_HIT_KEYS: [&str; 2] = ["ShieldHit", "ShieldHitCritical"];
@@ -99,6 +105,54 @@ fn default_cap_model(profile: Profile) -> &'static str {
 fn cap_model_name(def: &UnitDef, key: &str) -> Option<String> {
     let name = def.raw.str(key)?.trim();
     (!name.is_empty()).then(|| name.to_ascii_lowercase().trim_end_matches(".sod").to_owned())
+}
+
+/// The engine's shield-effect types after the plain hit (index 0, [`DEFAULT_MODEL`]), by their stock model names
+/// (lookup names: an ordnance's `shieldGeometryName` picks a type by its exact name; read from the executables, static).
+/// Armada I knows the first two (hit, shields down), the Armada II family all eight.
+const SHIELD_TYPES: [&str; 8] = [
+    DEFAULT_MODEL,
+    super::stock_shields_down::MODEL,
+    "wshldadd",
+    "wshldsub",
+    "wcorbrfr",
+    "wshldrmd",
+    "wmanhiem",
+    "WEclairlink1",
+];
+
+/// The craft key each type after the plain hit takes its model from under a Fleet Operations hook (read from the
+/// hooks, static); the plain hit's are [`FLEET_OPS_HIT_KEYS`].
+const FLEET_OPS_TYPE_KEYS: [&str; 7] = ["ShieldDown", "ShieldAdd", "ShieldSub", "ShieldSpecial1", "ShieldSpecial2", "ShieldSpecial3", "ShieldSpecial4"];
+
+/// The shield-effect type an ordnance's hits draw: the index of its `shieldGeometryName` in the game's type list, 0
+/// (the plain hit) without the key. A name not in the list is the plain hit too (INTERIM: the stock engine has no
+/// type for it and fails; Fleet Operations not traced).
+pub fn shield_type(profile: Profile, def: &WeaponDef) -> usize {
+    let known = if profile == Profile::Sta1Classic { 2 } else { SHIELD_TYPES.len() };
+    def.look.shield_geometry.as_deref().and_then(|name| SHIELD_TYPES[..known].iter().position(|t| *t == name)).unwrap_or(0)
+}
+
+/// The model of a hit of shield-effect type `ty` on a craft of `def` (`None`: the default cap): the plain hit's per
+/// [`impact_model`]; another type's the craft's key for it under a Fleet Operations hook, else the type's stock model.
+fn type_model(profile: Profile, def: Option<&UnitDef>, fraction: f32, ty: usize) -> Option<String> {
+    if ty == 0 {
+        return impact_model(profile, def, fraction);
+    }
+    let own = reads_cap_keys(profile).then(|| def.and_then(|d| cap_model_name(d, FLEET_OPS_TYPE_KEYS[ty - 1]))).flatten();
+    Some(own.unwrap_or_else(|| SHIELD_TYPES[ty].to_ascii_lowercase()))
+}
+
+/// Every model a type other than the plain hit may draw, for the ordnance in `db`: the stock model of each type the
+/// ordnance name, and under a Fleet Operations hook every craft's key for those types.
+fn type_models(db: &ContentDb) -> BTreeSet<String> {
+    let profile = db.profile();
+    let types: BTreeSet<usize> = db.weapons().map(|w| shield_type(profile, w)).filter(|t| *t > 0).collect();
+    let mut names: BTreeSet<String> = types.iter().map(|t| SHIELD_TYPES[*t].to_ascii_lowercase()).collect();
+    if reads_cap_keys(profile) {
+        names.extend(db.units().flat_map(|unit| types.iter().filter_map(|t| cap_model_name(unit, FLEET_OPS_TYPE_KEYS[t - 1]))));
+    }
+    names
 }
 
 fn impact_model(profile: Profile, def: Option<&UnitDef>, fraction: f32) -> Option<String> {
@@ -609,7 +663,7 @@ pub(super) fn spawn_caps(mut cmds: Commands, mut queue: ResMut<ShieldCapQueue>, 
                 },
                 born: r.born,
                 life: cap_life_ticks(def),
-                model: impact_model(content.0.profile(), target, f),
+                model: type_model(content.0.profile(), target, f, shield_type(content.0.profile(), def)),
                 fraction: f,
                 colour: impact_colour(content.0.rules().shots.shield_damage_tint(content.0.profile()), f),
                 dir: r.dir,
@@ -786,16 +840,16 @@ pub(super) fn load_assets(
     };
     state.loaded = true;
     cmds.insert_resource(assets);
+    let mut names = type_models(&content.0);
     if reads_cap_keys(profile) {
-        let names: BTreeSet<_> = content.0.units().flat_map(|unit| {
-            FLEET_OPS_HIT_KEYS.into_iter().filter_map(|key| cap_model_name(unit, key))
-        }).filter(|name| name != default).collect();
-        let models = names.into_iter().filter_map(|name| {
-            let assets = load(&name)?;
-            Some((name, assets))
-        }).collect();
-        cmds.insert_resource(ShieldCapModels(models));
+        names.extend(content.0.units().flat_map(|unit| FLEET_OPS_HIT_KEYS.into_iter().filter_map(|key| cap_model_name(unit, key))));
     }
+    names.remove(default);
+    let models = names.into_iter().filter_map(|name| {
+        let assets = load(&name)?;
+        Some((name, assets))
+    }).collect();
+    cmds.insert_resource(ShieldCapModels(models));
 }
 
 pub struct StockShieldHitsPlugin;

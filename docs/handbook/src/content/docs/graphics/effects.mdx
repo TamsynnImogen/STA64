@@ -25,6 +25,8 @@ sources:
   - crates/sta_content/src/special_wave.rs
   - crates/sta64/src/render/fx/scaled_ordnance.rs
   - crates/sta_content/src/stock_special.rs
+  - crates/sta64/src/render/fx/commando_fall.rs
+  - crates/sta64/src/render/anim.rs
 adr:
   - "0004 D12"
 ---
@@ -52,6 +54,10 @@ slot (D12).
 | Sparks along a station or ship while it is built | the built object's ODF: `weldingSpriteName`, `weldingRadius`, `weldingSpeed` | [Build sparks](#build-sparks) |
 | A craft's own shields-down model (Fleet Operations profiles) | the craft ODF's `ShieldDown` | [Shields down and shield size](#shields-down-and-shield-size) |
 | The size of a craft's shield drawing (Roots profile) | the craft ODF's `shieldScale` | [Shields down and shield size](#shields-down-and-shield-size) |
+| A commando team's model on its target, and its fall | the ordnance ODF's `stayDuration`, `fallDuration`, `fallRate`, `rotationRate` | [Special-weapon models](#special-weapon-models) |
+| How fast a nanite shot rolls | the ordnance ODF's `rollRate` | [Special-weapon models](#special-weapon-models) |
+| Which shield effect an ordnance's hits draw | the ordnance ODF's `shieldGeometryName`; (Fleet Operations) the craft ODF's `ShieldAdd`, `ShieldSub`, `ShieldSpecial1` to `ShieldSpecial4` | [Special-weapon models](#special-weapon-models) |
+| A shipyard's model following its building | the shipyard ODF's `buildAnimation` | [Special-weapon models](#special-weapon-models) |
 | A shot's light on nearby ships, and (Fleet Operations) an object's | the ordnance or object ODF's `lightColor`, `lightFalloffStart`, `lightFalloffRange` | [Shot and object lights](#shot-and-object-lights) |
 | Colour of a weapon with no recipe (Remaster look) | the weapon ODF's `lightColor` (three numbers, 0 to 1 or 0 to 255) | [ODF files](../../rules/odf/) |
 | Effect textures | replace the texture file with the same name | [Textures](../textures/) |
@@ -257,6 +263,45 @@ glow_falloff_range = 30.0
 ```
 
 The Remaster look keeps its own, brighter light from the same colour keys.
+
+### Special-weapon models
+
+A commando team (ordnance class `klingoncommandoteam`) leaves its `shotGeometry`
+model on the ship it hits. The model stays on the ship, moving with it, for
+`stayDuration` seconds, then falls away for `fallDuration` seconds, `fallRate`
+units a second straight down, its pitch turned by `rotationRate` radians each game
+update, and is gone. The pitch step is per update, as in the originals, not per
+second. A key the ordnance leaves out counts as 0, so a team with neither time set
+leaves nothing behind. In flight the team is still drawn as a plain bolt. All
+games read the four keys.
+
+```ini title="mymod_boarders.odf"
+classLabel = "klingoncommandoteam"
+shotGeometry = "mymod_boarders"
+stayDuration = 4.0
+fallDuration = 3.0
+fallRate = 12.0
+rotationRate = 0.01
+```
+
+A nanite shot (ordnance class `nanitesordnance`) rolls by `rollRate` (default 1).
+Each game update adds the rate times the update's time to the angle and turns the
+shot by that whole angle again, so the spin speeds up the longer the shot flies.
+STA64 turns the bolt's rays by that roll.
+
+An ordnance's `shieldGeometryName` picks which of the game's built-in shield
+effects its hits draw on a shielded target, by the exact name of the effect's
+model; without the key, the plain shield hit. Armada I has two such effects,
+the other games eight. Under the Fleet Operations profiles the struck craft's
+own key for that effect (`ShieldDown`, `ShieldAdd`, `ShieldSub`,
+`ShieldSpecial1` to `ShieldSpecial4`) names the model instead, when it has
+one. A name that is not one of the game's effects draws the plain hit.
+
+A shipyard whose ODF sets `buildAnimation = 1` moves its whole model with its
+building. In Armada II and Fleet Operations the model goes to its last key while
+the yard is idle and back to its first while it builds. In Armada I it rests on
+its first key until its first build ends, then goes to the last key whenever a
+build finishes or is cancelled, and back when the next one starts.
 
 ### Shot and object lights
 
