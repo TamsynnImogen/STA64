@@ -1,4 +1,4 @@
-# PR #0000: Roots loader for mods: producers, shipyards and research stations
+# PR #2084: Roots loader for mods: producers, shipyards and research stations
 
 Evidence grade: read from the executable, static (the Roots Lua mission loader binary and its
 published source; the Armada II producer build routines).
