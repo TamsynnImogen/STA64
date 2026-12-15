@@ -13,4 +13,4 @@
 - [ ] crewRedStatus: the computer player's idle repair order at this threshold is missing (#916).
 - [x] name: the race lookup is case-sensitive in the original and a nameless race is kept with placeholder values; STA64 lower-cases and skips it. Dormant (#1793). (accepted: race name case edge; dormant)
 - [ ] mapIcon: the consumer was not re-traced; grade stays open.
-- [ ] Description: the mod list text is read only by the Fleet Operations hooks; Armada I and stock Armada II ignore it. Armada I cell not separately measured: measure it, then list A1 as ignored if it has no reader.
+- [x] Description: the mod list text is read only by the Fleet Operations hooks; Armada I and stock Armada II ignore it. Armada I cell not separately measured: measure it, then list A1 as ignored if it has no reader. (no effect in A1; ignored there: Armada I has no `Description` string in its executable (any case), so nothing reads it there; list Armada I as ignored; read from the executable, static)
