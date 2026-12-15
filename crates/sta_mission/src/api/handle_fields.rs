@@ -43,6 +43,12 @@ pub(crate) fn add<T: UserData, M: UserDataMethods<T>>(m: &mut M, owner: &'static
     m.add_meta_function(MetaMethod::Index, move |lua, (handle, key): (AnyUserData, Value)| {
         match stored(&handle, &key)? {
             Some(value) => Ok(value),
+            // Roots fields the loader reads as nil on purpose: the engine's internal type id and
+            // sound flag, and `dropping` (the freighter field is `droppingOff`); uncounted
+            // (`mmm_loader.dll`, read from the loader source).
+            None if owner == "entity" && matches!(&key, Value::String(s) if matches!(&*s.as_bytes(), b"type" | b"dropping" | b"soundPlayed")) => {
+                Ok(Value::Nil)
+            }
             None => super::stub_member(lua, owner, key),
         }
     });

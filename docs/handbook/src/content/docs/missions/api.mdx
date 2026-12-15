@@ -265,6 +265,31 @@ calls `in` and `out` (they answer true). Armada I: `Log_Message`,
 value. They are still counted as unsupported, because STA64 loads no
 separate rule or action-script files.
 
+### Roots loader calls accepted and ignored on purpose
+
+The Roots Lua loader has a few names that are the engine's own plumbing or
+developer tooling. STA64 accepts them without a count, or answers what the
+loader answers:
+
+- `entity.type` answers nil. In the loader it is the engine's internal type id,
+  which does not match the `Entity.Type` constants; use
+  `entity:isType(Entity.Type.X)`.
+- `CargoShip.dropping` answers nil, as any unknown field does. The freighter
+  field is `droppingOff`.
+- `Explosion.soundPlayed` answers nil. It is an engine-internal sound flag.
+- `Debug.debugDraw`, `Debug.createConsole` and `Debug.circle` do nothing. They
+  are the loader developers' debug-draw and console tools.
+- `Debug.connect` and `Debug.disconnect` do nothing. They drive the loader's
+  remote debugger socket, and mission Lua has no network access.
+- `Debug.getKeyState` answers false. The loader polls the operating system
+  keyboard outside the synchronised game input, so a script using it would
+  desync a multiplayer game.
+- A fleet's `ProcessFleetAI` does nothing. The engine runs each fleet's step
+  once per AI tick by itself, and STA64 does the same.
+- A fleet's `GetFactory` and `GetDebugString` do nothing, and `SplitDamage`
+  answers false (the answer for a fleet with no ships). They are the engine's
+  save/load factory, debug text and damage record, which no script call needs.
+
 ### Script actions for mods
 
 These calls no stock mission makes follow the original engines:
