@@ -1,4 +1,4 @@
-# Mission end timing and minimap marks follow each game (#PR; #2028)
+# Mission end timing and minimap marks follow each game (#2045; #2028)
 
 ## Needs your check
 

@@ -1,4 +1,4 @@
-# PR #PR: Mission end timing and minimap marks follow each game
+# PR #2045: Mission end timing and minimap marks follow each game
 
 Evidence grade: read from the executable, static (the Armada I mission end and the Armada II
 minimap mark and grid calls), the Roots Lua loader's source (its minimap mark), and measured on the
