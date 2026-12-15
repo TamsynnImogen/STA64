@@ -241,7 +241,7 @@ pub struct Features {
     /// Armada I does not read it; the loader clears the key where this is off.
     pub brake_accel: bool,
     /// A regular weapon reaches a unit whose centre lies within its range plus the shooter's and
-    /// the target's bounding radii (flat, on the map plane), and an ordered special accepts a
+    /// the target's bounding radii (in 3D), and an ordered special accepts a
     /// unit target as far out; the attack approach stops by the same reach (issue #883;
     /// measured on stock Armada II with parked shooters at stepped distances). Off: centre to
     /// centre, range alone.

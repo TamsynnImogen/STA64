@@ -708,9 +708,14 @@ impl Sim {
                             self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target);
                         }
                         // `special_order_approach`: out of reach, the order is kept and the craft
-                        // closes in; it replaces the craft's orders, warp included.
+                        // closes in. It replaces the craft's orders; without `warpEnable` it also
+                        // ends the warp (a stop), with it the warp is left alone.
                         Some(false) if self.a2_special_wants_approach(&db, c.player, id, *slot, *target) => {
-                            self.apply_command(&command::Command { player: c.player, seq: c.seq, kind: CommandKind::Order(Order::Stop { units: vec![id] }) });
+                            if self.special_warp_enabled(&db, id, *slot) {
+                                self.clear_orders_keeping_warp(c.player, id);
+                            } else {
+                                self.apply_command(&command::Command { player: c.player, seq: c.seq, kind: CommandKind::Order(Order::Stop { units: vec![id] }) });
+                            }
                             self.hold_a2_special(&db, id, *slot, *target);
                             accepted = true;
                         }

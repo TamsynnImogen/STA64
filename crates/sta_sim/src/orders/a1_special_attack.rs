@@ -127,6 +127,23 @@ impl Sim {
         }
     }
 
+    /// Whether `id`'s special in `slot` has `warpEnable` on (absent: off).
+    pub(crate) fn special_warp_enabled(&self, db: &ContentDb, id: EntityId, slot: u8) -> bool {
+        self.units.get(id).and_then(|u| db.unit(u.def))
+            .and_then(|def| crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)))
+            .is_some_and(|(_, _, w)| w.base.warp_enable == Some(true))
+    }
+
+    /// A special order with `warpEnable` replaces the craft's orders without ending its warp: its
+    /// attack, aims, legs, work and scripted order end, the warp state stays.
+    pub(crate) fn clear_orders_keeping_warp(&mut self, player: PlayerId, id: EntityId) {
+        self.weapons.stop_attack(&self.units, player, &[id]);
+        self.alerts.clear_aims(&self.units, player, &[id]);
+        self.economy.cancel(&self.units, player, &[id]);
+        self.movement.clear_waypoints(id);
+        self.scripted.remove(id);
+    }
+
     fn a1_script_special<'a>(&self, db: &'a ContentDb, id: EntityId, slot: u8) -> Option<&'a WeaponDef> {
         let def = db.unit(self.units.get(id)?.def)?;
         let (_, _, weapon) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id))
@@ -165,14 +182,20 @@ impl Sim {
             }
             return;
         }
-        // In reach and still refused, or no longer a cast it may close in for: the order ends.
-        if commanded && !self.a2_special_wants_approach(db, player, id, slot, target) {
+        // A target it may no longer take ends the order; energy, ammunition or a cooldown it
+        // lacks keep it waiting, and it fires once they allow (the engine retries each tick).
+        if commanded && !self.a2_special_hold_valid(db, player, id, slot, target) {
             self.finish_a1_special_attack(id);
             return;
         }
+        let out_of_reach = if commanded {
+            !self.a2_special_in_reach(db, id, slot, target)
+        } else {
+            at.is_some_and(|at| self.units.get(id).is_some_and(|unit| !crate::specials::a1::in_range(unit.pos, at, weapon.range)))
+        };
         let Some(unit) = self.units.get(id) else { return };
-        if let Some(at) = at.filter(|&at| unit.kind == EntityKind::Craft && unit.mobile()
-            && weapon.range > Fixed::ZERO && !crate::specials::a1::in_range(unit.pos, at, weapon.range))
+        if let Some(at) = at.filter(|_| unit.kind == EntityKind::Craft && unit.mobile()
+            && weapon.range > Fixed::ZERO && out_of_reach)
         {
             let previous = unit.target;
             if detour.is_none() {

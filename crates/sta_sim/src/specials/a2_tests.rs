@@ -1876,3 +1876,37 @@ fn a_special_ordered_out_of_reach_is_kept_and_the_craft_closes_in_to_fire() {
         }
     }
 }
+
+/// #1769: a held special closes in until the target is in reach in 3D (here above the caster's
+/// plane) and then fires; a snapshot taken while it closes in plays on to the same digest.
+#[test]
+fn a_held_special_closes_in_three_dimensions_and_survives_a_save() {
+    let profile = Profile::Sta2Classic;
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(ship("caster", &["jammer"])).unit(ship("target", &[]))
+        .weapon(special("jammer", A2Effect::SensorJammer, A2Target::Entity, false))
+        .build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 700);
+    sim.units.get_mut(target).unwrap().pos.y = fixed(150);
+    sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+    for _ in 0..10 {
+        sim.step(&[]);
+    }
+    assert!(sim.scripted.a1_special_pending(caster), "still closing in");
+    let mut back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert!(back.scripted.a1_special_pending(caster), "the held order is saved");
+    let full = fixed(200);
+    let mut fired = false;
+    for _ in 0..600 {
+        let (a, b) = (sim.step(&[]), back.step(&[]));
+        assert_eq!(a.view.digest, b.view.digest);
+        if sim.specials.energy_of(caster).unwrap_or(full) < full {
+            fired = true;
+            break;
+        }
+    }
+    assert!(fired, "fired once in reach in 3D");
+    assert!(!sim.scripted.a1_special_pending(caster) && !back.scripted.a1_special_pending(caster));
+}

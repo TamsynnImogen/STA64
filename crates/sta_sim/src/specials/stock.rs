@@ -5,7 +5,7 @@ use sta_content::stock_special::{Aura, Beam, FieldKind, StockSpecial};
 use sta_content::{A2Effect, A2SpecialDef, ContentDb, Profile, WeaponDef};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, TICK_HZ, Tick, Vec3};
 
-use super::{Effect, Shot, Specials, a1, target_ok};
+use super::{Effect, Shot, Specials, a1, target_in_reach};
 use crate::Sim;
 use crate::combat::weapons::flat;
 use crate::command::Target;
@@ -681,7 +681,7 @@ impl Sim {
                     .iter()
                     .filter(|u| u.kind == EntityKind::Craft && u.id != caster.id)
                 {
-                    if target_ok(db, weapon, rule, caster, unit, dip, Some(weapon.range)) {
+                    if target_in_reach(db, weapon, rule, caster, unit, dip, weapon.range) {
                         let (dir, distance) = flat(caster.pos, unit.pos);
                         if distance == Fixed::ZERO
                             || dir.0 * direction.0 + dir.1 * direction.1 >= cos
