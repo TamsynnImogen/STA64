@@ -690,6 +690,16 @@ from the stock scripts' constants; not measured otherwise.
   and are counted; see `seams()` for each reason.
 
 
+## Searches and counts for mods (#2028, B7a)
+
+`searches.rs` (shared rules in `api/area_search.rs`), read from the executable, static; no stock
+mission calls them: `CountUnitsNearPoint`, `CountVisibleUnitsNearPoint`, `CountUnitsInRectangle`,
+`CountUnitsInRectangle2` (counts what is not of the ODF), `GetNearestObjectNearPath` (point 0, through
+the bound `GetNearestObjectNearPosition`), `GetNearestObject`, `GetNearestVehicle` (both forms; 0 for a
+dead centre where the original crashes), `GetNearestStarbase` and `GetNearestRepairFacility` (3D),
+`FindGameEvent` (the install's event names, `ContentDb::game_event_id`) and `GetInputControlPointer`
+(a reader of the host-filled `A2.inputControls`; no host fills it yet, docs/todo).
+
 ## Script-taking presentation and title calls (LUA-05)
 
 `native_flow.rs` binds `FadeIn`, `FadeOut`, `CineractiveStart`, `AudioMessage`,

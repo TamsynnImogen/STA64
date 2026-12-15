@@ -9,8 +9,13 @@
 //! ended; each recompute sets the variable to 0 and adds in one call, so a team with a craft is
 //! marked dirty on every recompute even when the sum is unchanged. The engine's step is 0.1 s and
 //! STA64's is 1/30 s, so the 20 s period is derived from game seconds with the sim's tick rate,
-//! not from a step count. Armada II only: an Armada I mission (`Mission.game == 'a1'`) is left
-//! alone, its writer is not established.
+//! not from a step count.
+//!
+//! Armada I (read from the executable, static): the same variables and the same 200-step
+//! recompute, but the sum is of the maximum of the craft's single damage pool (which STA64 holds
+//! as the hull maximum, SIM-68), and a dying craft still counts. That Armada I's AI step is also
+//! 0.1 s is assumed, not read. `A1.strength_team_N()` (the variable called as a function, which
+//! the original exports as data only) answers the sum at the call.
 
 use sta_core::seconds_to_ticks;
 use sta_sim::view::UnitView;
@@ -31,17 +36,18 @@ pub(crate) fn period_ticks() -> u64 {
     seconds_to_ticks(PERIOD_SECONDS).max(1)
 }
 
-/// What counts as a Craft: as `GetFirstCraft` lists it (alive, not a construction proxy, not a
-/// class known not to be Craft; a unit with no definition in the view counts).
-fn craft(c: &Ctx, u: &UnitView) -> bool {
-    c.alive(u.id).is_some() && u.progress.is_none() && c.def(u).is_none_or(|d| craft_family(&d.class.0) != Some(false))
+/// What counts as a Craft: as `GetFirstCraft` lists it (alive, or for Armada I (`dying`) also
+/// dying, not a construction proxy, not a class known not to be Craft; a unit with no definition
+/// in the view counts).
+fn craft(c: &Ctx, u: &UnitView, dying: bool) -> bool {
+    (dying || c.alive(u.id).is_some()) && u.progress.is_none() && c.def(u).is_none_or(|d| craft_family(&d.class.0) != Some(false))
 }
 
-/// The sums of the live craft's maximum hull per team 1..=8 (index 0 is team 1) and whether the
-/// team has any craft.
-pub(crate) fn sums(c: &Ctx) -> [Option<f64>; TEAMS] {
+/// The sums of the craft's maximum hull per team 1..=8 (index 0 is team 1) and whether the
+/// team has any craft; `armada1` counts dying craft too.
+pub(crate) fn sums(c: &Ctx, armada1: bool) -> [Option<f64>; TEAMS] {
     let mut out = [None; TEAMS];
-    for u in c.view.units.iter().filter(|u| craft(c, u)) {
+    for u in c.view.units.iter().filter(|u| craft(c, u, armada1)) {
         let team = c.player_numbering.encode(u.owner).filter(|n| (1..=TEAMS as u8).contains(n));
         // Neutral and any other slot are never summed.
         if let Some(n) = team {
@@ -63,10 +69,7 @@ pub(crate) fn due(last: Option<u64>, tick: u64) -> bool {
 /// team with a craft of positive hull, and when the value moved. Objects without those fields
 /// (anything but a converted mission) are left alone and do not use up the due time.
 pub(crate) fn engine_update(object: &Table, ctx: &Shared, last: &mut Option<u64>) -> mlua::Result<()> {
-    // Armada I's strength variables have an unread writer: not bound here.
-    if object.raw_get::<Option<String>>("game")?.as_deref() == Some("a1") {
-        return Ok(());
-    }
+    let armada1 = object.raw_get::<Option<String>>("game")?.as_deref() == Some("a1");
     let tick = {
         let c = ctx.borrow();
         // No recomputes after the mission has ended (latched, or its end time has passed).
@@ -82,7 +85,7 @@ pub(crate) fn engine_update(object: &Table, ctx: &Shared, last: &mut Option<u64>
     let (Value::Table(vars), Value::Function(set)) = (object.raw_get::<Value>("engineVars")?, object.raw_get::<Value>("setEngineValue")?) else {
         return Ok(());
     };
-    let sums = sums(&ctx.borrow());
+    let sums = sums(&ctx.borrow(), armada1);
     *last = Some(tick);
     for (i, sum) in sums.iter().enumerate() {
         if let Value::Table(var) = vars.raw_get::<Value>(format!("strength_team_{}", i + 1))? {

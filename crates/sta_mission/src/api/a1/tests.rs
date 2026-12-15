@@ -18,6 +18,8 @@ use crate::runtime::MissionRuntime;
 
 #[path = "warp_tests.rs"]
 mod warp_tests;
+#[path = "searches_tests.rs"]
+mod searches_tests;
 
 struct Scene {
     view: WorldView,
@@ -242,8 +244,8 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("GroupNew", "assert(A1.GroupNew('g') == 1)", Fine),
     ("GroupDelete", "A1.GroupDelete(A1.GroupNew('g'))", Fine),
     ("Add_Team_To_Group", "A1.Add_Team_To_Group(1, A1.GroupNew('g'))", Fine),
-    ("strength_team_1", "A1.strength_team_1()", Fail),
-    ("strength_team_2", "A1.strength_team_2()", Fail),
+    ("strength_team_1", "assert(A1.strength_team_1() > 0)", Fine),
+    ("strength_team_2", "assert(A1.strength_team_2() == 0)", Fine),
     ("hot_float_value", "A1.hot_float_value()", Fail),
     ("SetSpecialForcesFlag", "A1.SetSpecialForcesFlag(a, true)", Fine),
     ("RemoveObject", "A1.RemoveObject(a)", Fine),
@@ -261,6 +263,15 @@ const CASES: &[(&str, &str, Expect)] = &[
     ("IsAlive", "assert(A1.IsAlive(a))", Fine),
     ("CountUnitsNearObject", "assert(A1.CountUnitsNearObject(a, 1000, 1, nil) == 1)", Fine),
     ("GetNearestStarbase", "A1.GetNearestStarbase(a, 0)", Fine),
+    // B7a (#2028): searches and counts no stock mission imports; their rules are in searches_tests.rs.
+    ("GetNearestObject", "assert(A1.GetNearestObject(a) == b)", Fine),
+    ("GetNearestVehicle", "assert(A1.GetNearestVehicle(s) == b)", Fine),
+    ("GetNearestVehicle", "assert(A1.GetNearestVehicle('Q', 0) == b)", Fine),
+    ("GetNearestShipyard", "assert(A1.GetNearestShipyard(a, 0, false) == 0)", Fine),
+    ("GetNearestRepairFacility", "assert(A1.GetNearestRepairFacility(a, 0) == 0)", Fine),
+    ("CountUnitsInRectangle", "assert(A1.CountUnitsInRectangle('P', -1, nil, 0, 2) == 0)", Fine),
+    ("CountVisibleUnitsNearPoint", "assert(A1.CountVisibleUnitsNearPoint(0, 'P', 100, -1, false, nil, 0) >= 1)", Fine),
+    ("FindGameEvent", "assert(A1.FindGameEvent('none') == 0)", Fine),
     ("Cloak", "A1.Cloak(a)", Fine),
     ("DisableWeapons", "A1.DisableWeapons(a, true)", Fine),
     ("ImmediateCloak", "A1.ImmediateCloak(a)", Fine),

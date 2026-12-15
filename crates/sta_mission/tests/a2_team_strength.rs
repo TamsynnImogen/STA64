@@ -216,10 +216,16 @@ fn team_three_and_a_craft_under_construction() {
 }
 
 #[test]
-fn an_armada_i_mission_keeps_the_start_value_and_gets_no_recompute() {
+fn an_armada_i_mission_sums_its_pool_maxima_and_counts_dying_craft() {
     let mut rt = runtime_of(&mission_of(" game = 'a1',"));
-    run(&mut rt, 0, 1300, &|_| fleet(&[100], &[300]));
-    assert_eq!((value(&rt, 1), value(&rt, 2)), (-1.0, -1.0));
+    let mut units = fleet(&[100, 300], &[50]);
+    units.push(unit(70, seat(2), 1, 25, true));
+    units.sort_by_key(|u| u.id);
+    run(&mut rt, 0, 1, &|_| units.clone());
+    assert_eq!((value(&rt, 1), value(&rt, 2), value(&rt, 3)), (400.0, 75.0, 0.0), "the dying team-2 craft counts in Armada I");
+    let mut armada2 = runtime();
+    run(&mut armada2, 0, 1, &|_| units.clone());
+    assert_eq!(value(&armada2, 2), 50.0, "Armada II leaves the dying craft out");
 }
 
 #[test]

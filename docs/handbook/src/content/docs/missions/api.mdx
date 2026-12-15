@@ -20,6 +20,10 @@ sources:
   - crates/sta_mission/src/api/a2/unit_state.rs
   - crates/sta_mission/src/api/a1/unit_state.rs
   - crates/sta_mission/src/api/state_queries.rs
+  - crates/sta_mission/src/api/area_search.rs
+  - crates/sta_mission/src/api/a2/searches.rs
+  - crates/sta_mission/src/api/a1/searches.rs
+  - crates/sta_mission/src/api/a2/team_strength.rs
   - crates/sta_mission/src/runtime.rs
   - crates/sta_mission/src/sandbox.rs
   - docs/MMM_API.md
@@ -206,6 +210,54 @@ from their executables. Several names say less than the call does:
 A host setting selects how Lua player numbers map to slots: by default Lua 0-7
 are core slots 0-7; converted Armada missions use team numbers where Lua 1-8
 map to slots 0-7 and Lua 0 is the neutral owner. Whether a mod's own script can choose the other numbering was not checked.
+
+### Searches and counts for mods (Armada I and II)
+
+No stock mission calls these; they answer as the original engines do, read
+from their executables:
+
+- `CountUnitsNearPoint(path, r, team, odf, n)` (Armada II) and
+  `CountVisibleUnitsNearPoint(viewer, path, r, team, perceived, odf, n)` (both
+  games) count round point `n` of a path in the ground plane (x and z). A
+  negative radius is any distance, a negative team any team, a nil ODF any
+  ODF. Derelicts are not counted. With a viewing team, only what that team's
+  own scan holds counts; with `perceived` and a team, the perceived team must
+  match as well as the real one. No such path or point counts 0.
+- `CountUnitsInRectangle(path, team, odf, a, b)` (both games) counts inside the
+  rectangle that points `a` and `b` of the path span, edges included, height
+  ignored. `CountUnitsInRectangle2` (Armada II) is the same with the ODF test
+  reversed: it counts what is **not** of that ODF, and with a nil ODF it counts
+  everything.
+- An empty ODF string matches nothing in these counts (a nil one matches
+  everything, except in `CountUnitsInRectangle2`).
+- `GetNearestObjectNearPath(path, r, team, odf, mask, perceived)` (Armada II)
+  is `GetNearestObjectNearPosition` round the path's **first** point; it has
+  no point index.
+- `GetNearestObject(h)` and `GetNearestVehicle(h)` (both games) find the
+  nearest other object, or ship, in the ground plane, with no team, sight or
+  derelict filter. `GetNearestVehicle(path, n)` searches round point `n`, with
+  `n` clamped into the path.
+- `GetNearestStarbase(h, team)` and `GetNearestRepairFacility(h, team)` (Armada
+  II), and Armada I `GetNearestShipyard(h, team, derelicts)` and
+  `GetNearestRepairFacility(h, team)`, measure in 3D. The yard searches need
+  the team: it is also the team whose sight the yard must be in, so a negative
+  team finds nothing. The repair form keeps yards whose ODF sets
+  `repairFacility` (shipyards by default) and skips derelicts.
+- `FindGameEvent(name)` (both games) answers the event's number in the
+  install's events file, counted from 0, so 0 means both "the first event" and
+  "no such event". Names are matched exactly, case included.
+- `GetInputControlPointer(name)` (Armada II) returns a function: call it to
+  read the input control's current value on the local client, for example
+  `local fire = A2.GetInputControlPointer("fire")` and later `fire()`. The host
+  fills `A2.inputControls` by control name in lower case; a control it does not
+  list reads 0.
+- The team strength variables `strength_team_1` to `strength_team_8` are
+  recomputed every 20 seconds of game time in both games: the sum of the
+  maximum hull of the team's craft (in Armada I the single damage pool, dying
+  craft included). They start at 0. Armada I `A1.strength_team_1()` and
+  `A1.strength_team_2()` answer the sum at the call.
+- Where the original crashes (`GetNearestObject` and `GetNearestVehicle` on a
+  handle that names no live craft or station), STA64 answers 0.
 
 ### A generated table
 
