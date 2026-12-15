@@ -7,8 +7,8 @@
 - [ ] Armada II `GetCombatSpeed`: the team's engine upgrade factor is not applied (the class's combat speed is answered).
 - [ ] `<System>Active/Destroyed` (both games): the sim does not take a system offline when its hit points run out, so the queries read zero hit points as offline; once the sim models damage taking systems offline, drop that stand-in.
 - [ ] `<System>Disabled` (both games): a system that a script switched off and that was then destroyed answers false (the sim keeps one off bit for both causes).
-- [ ] `IsEnabled` (both games): a plan load queued this tick counts as enabling even when the hub will not find the file.
+- [x] `IsEnabled` (both games): a plan load queued this tick counts as enabling even when the hub will not find the file. Done in #2028 C7/C8 (`mission/query-fidelity-host-feeds`). The original enables at once on a plan load, whatever the file (read, static).
 - [ ] Armada II flag queries: no Armada II flag can exist until the flag actions are opened to Armada II (B7b).
-- [ ] Armada II `Add*`/`Set*` resource calls could now clamp to `MAX_*` from `RTS_CFG.h` (`Rules::team_caps`); left as they are.
+- [x] Armada II `Add*`/`Set*` resource calls could now clamp to `MAX_*` from `RTS_CFG.h` (`Rules::team_caps`); left as they are. Done in #2028 C7/C8 (`mission/query-fidelity-host-feeds`).
 - [ ] Out-of-range team numbers (relations, `GetBiomatter`, both games' AI queries in Armada I) raise; the original reads past its tables (undefined).
-- [?] Armada I `IsOdf` with a `.odf` suffix: the original's compare is a plain case-ignored string match, but whether its stored class name carries the suffix is not established; STA64 answers false for the suffixed name.
+- [?] Armada I `IsOdf` with a `.odf` suffix: the original's compare is a plain case-ignored string match, but whether its stored class name carries the suffix is not established; STA64 answers false for the suffixed name. (C7: the stored name is inferred to be the script's name without `.odf`, cut to eight characters, so a longer name would never match; STA64 compares the whole name.)

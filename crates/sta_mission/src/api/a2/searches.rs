@@ -21,13 +21,14 @@
 //!   unknown or empty path finds nothing.
 //! - `GetNearestStarbase(h, team)`, `GetNearestRepairFacility(h, team)`: 3D. A handle naming no
 //!   live craft or station answers 0. The repair-facility team is also the viewing team, so a
-//!   negative team finds nothing.
-//! - `FindGameEvent(name)`: the event's id in the install's events file; 0 for no such event,
-//!   which is also the first event's id.
+//!   negative team finds nothing; its list holds the starbases too (those whose ODF repairs).
+//! - `FindGameEvent(name)`: the number of the first block of that name in the install's events
+//!   file, every block counted (a repeated name too); 0 for no such event, which is also the
+//!   first event's id.
 //! - `GetInputControlPointer(name)`: a function that reads the named input control's current
-//!   value (a number) on the local client, from `A2.inputControls`, a table the host fills by
-//!   lower-case control name (and `key`); a control it does not list reads 0. The original
-//!   returns a pointer that is never null, even for an unknown name.
+//!   value (a number) on the local client, from `A2.inputControls`, which the client replaces
+//!   every frame (`input_controls.rs`) by lower-case control name; a control it does not list
+//!   reads 0. The original returns a pointer that is never null, even for an unknown name.
 
 use mlua::{Function, Lua, MultiValue, Table, Value};
 use sta_core::EntityId;

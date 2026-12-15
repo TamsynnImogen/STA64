@@ -27,6 +27,8 @@ sources:
   - crates/sta_mission/src/api/state_queries.rs
   - crates/sta_mission/src/api/area_search.rs
   - crates/sta_mission/src/api/a2/searches.rs
+  - crates/sta_mission/src/api/a2/input_controls.rs
+  - crates/sta_mission/src/api/a2/resource_calls.rs
   - crates/sta_mission/src/api/a1/searches.rs
   - crates/sta_mission/src/api/a2/team_strength.rs
   - crates/sta_mission/src/api/a2/mod_actions.rs
@@ -157,7 +159,10 @@ games. `Cloak` is an engage like the player's own order, so it waits for the
 device's research.
 
 `hullValue` and `maxHull` of a handle that names nothing live (removed,
-destroyed or dying) read `-1.0`, as in Roots.
+destroyed or dying) read `-1.0`, as in Roots. `hull` is the fraction
+`hullValue / maxHull` (so `1.0` for such a handle), and `hull = v` sets
+`hullValue` to `v` times the maximum, with the same rules as `hullValue`
+(no destroy at 0, no upper clamp).
 
 ### Armada II script calls that follow the engine
 
@@ -175,7 +180,22 @@ host) answer as the original engine does, read from its executable:
 - `CountVisibleUnits`, `CountStations`, `AllStationsDestroyed` and the
   nearest-object searches leave derelicts out. `CountStations(-1)` counts
   nothing; -1 is not "any team" there.
-- `GetFirstCraft` / `GetNextCraft` list dying craft too.
+- `GetFirstCraft` / `GetNextCraft` list dying craft too, and a building only
+  once it is finished.
+- `GetAttackLocation(a, b)` answers the zero vector when `a` names nothing;
+  a dying object still counts as there.
+- `GetRealTeam` answers 0 and `GetOriginalRace` nil for a handle that names
+  nothing live; `SetSpecialEnergy` on such a handle does nothing.
+- `CountVisibleUnitsNearObject(h, r, team, perceived, odf)` counts the objects
+  of any type within `r` of `h` in the ground plane (edges included, a
+  negative `r` any distance) that `h`'s team sees, `h` itself included and
+  derelicts left out; with `perceived` the perceived team must match as well
+  as the real one.
+- `IsShipAliveAndOffMap` counts a craft exactly on the map's edge as off the
+  map.
+- The resource writes (`SetMetal`, `AddMetal` and the dilithium, latinum and
+  biomatter pairs) stop at 0 and at the `RTS_CFG.h` maximum of the resource
+  (`MAX_METAL` and its siblings, `MAX_BIOMATTER` included).
 - `ExplodeNow` and `GetNearestEnemy` take craft only: ships, stations,
   planets of class `planet` and mine arrays, not background planets or
   other map objects.
@@ -297,8 +317,13 @@ These calls no stock mission makes follow the original engines:
 - `AddBillboardEffect` (one per object until `RemoveBillboardEffect`),
   `TriggerGameEvent`, `AddToAdLog`, `StartCredits` and `EndCredits` are
   passed to the client, which does not show them yet.
-- `SetVelocity`, `SetCombatSpeed` and `MonitorInputControls` are accepted and
-  counted as unsupported: they have no effect yet.
+- `SetVelocity` and `SetCombatSpeed` are accepted and counted as unsupported:
+  they have no effect yet.
+- `MonitorInputControls(fn)` calls `fn` once per frame on the local client
+  (once per registration: registering twice runs it twice);
+  `MonitorInputControls(nil)` stops it. A function that returns false (or
+  nil, or raises) is unregistered; the original crashes the next frame unless
+  the function unregistered itself.
 
 ### Camera shots and fades (Armada I and II)
 
@@ -410,23 +435,32 @@ from their executables:
   is `GetNearestObjectNearPosition` round the path's **first** point; it has
   no point index.
 - `GetNearestObject(h)` and `GetNearestVehicle(h)` (both games) find the
-  nearest other object, or ship, in the ground plane, with no team, sight or
-  derelict filter. `GetNearestVehicle(path, n)` searches round point `n`, with
+  nearest other object, or vehicle, in the ground plane, with no team, sight
+  or derelict filter. In Armada II a vehicle is any craft: a ship, a station,
+  a planet of class `planet` or a mine array; in Armada I a ship. `GetNearestVehicle(path, n)` searches round point `n`, with
   `n` clamped into the path.
 - `GetNearestStarbase(h, team)` and `GetNearestRepairFacility(h, team)` (Armada
   II), and Armada I `GetNearestShipyard(h, team, derelicts)` and
   `GetNearestRepairFacility(h, team)`, measure in 3D. The yard searches need
   the team: it is also the team whose sight the yard must be in, so a negative
   team finds nothing. The repair form keeps yards whose ODF sets
-  `repairFacility` (shipyards by default) and skips derelicts.
+  `repairFacility` (shipyards by default) and skips derelicts; in Armada II
+  it also finds a starbase whose ODF sets `repairFacility`.
 - `FindGameEvent(name)` (both games) answers the event's number in the
   install's events file, counted from 0, so 0 means both "the first event" and
-  "no such event". Names are matched exactly, case included.
+  "no such event". Names are matched exactly, case included. Every block of
+  the file takes a number, a repeated name too; a repeated name answers its
+  first block.
 - `GetInputControlPointer(name)` (Armada II) returns a function: call it to
   read the input control's current value on the local client, for example
-  `local fire = A2.GetInputControlPointer("fire")` and later `fire()`. The host
-  fills `A2.inputControls` by control name in lower case; a control it does not
-  list reads 0.
+  `local fire = A2.GetInputControlPointer("fire")` and later `fire()`. Each
+  frame the game fills `A2.inputControls` by control name in lower case: every
+  STA64 key-binding action under its own name (as in the key bindings of the
+  settings file), and a few under the original input map's name too, 1 while
+  its key is held and 0 otherwise. A control it does not list reads 0. The
+  values are the local player's and never reach the simulation, so a script
+  that acts on them plays differently on another machine or in a replay, as
+  in the original.
 - The team strength variables `strength_team_1` to `strength_team_8` are
   recomputed every 20 seconds of game time in both games: the sum of the
   maximum hull of the team's craft (in Armada I the single damage pool, dying

@@ -202,7 +202,6 @@ fn malformed_and_ineligible_targets_error_without_queuing() {
                 function() A2.SetSpecialEnergy() end,
                 function() A2.SetSpecialEnergy(pool, 1, 2) end,
                 function() A2.SetSpecialEnergy(-1, 1) end,
-                function() A2.SetSpecialEnergy(0, 1) end,
                 function() A2.SetSpecialEnergy(1.5, 1) end,
                 function() A2.SetSpecialEnergy('1', 1) end,
                 function() A2.SetSpecialEnergy(pool, nil) end,
@@ -210,41 +209,33 @@ fn malformed_and_ineligible_targets_error_without_queuing() {
                 function() A2.SetSpecialEnergy(pool, '1') end,
                 function() A2.SetSpecialEnergy(pool, math.huge) end,
                 function() A2.SetSpecialEnergy(pool, -math.huge) end,
-                function() A2.SetSpecialEnergy(pool, 0/0) end,
-                function() A2.SetSpecialEnergy(99999, 1) end,
-                function() A2.SetSpecialEnergy(plain, 1) end
+                function() A2.SetSpecialEnergy(pool, 0/0) end
             }}
             for _, call in ipairs(invalid) do assert(not pcall(call)) end
+            -- The engine's guard: no live craft, or no pool, does nothing.
+            A2.SetSpecialEnergy(0, 1)
+            A2.SetSpecialEnergy(99999, 1)
+            A2.SetSpecialEnergy(plain, 1)
             "#,
         pool = pool.0,
         plain = plain.0,
     ))
     .unwrap();
     assert!(rt.take_commands().is_empty());
+    assert!(rt.unsupported().iter().any(|(k, _)| k.contains("no special energy pool")), "{:?}", rt.unsupported());
 
-    for dead_view in [
-        {
-            let mut view = (*sim.view()).clone();
-            view.units.iter_mut().find(|u| u.id == pool).unwrap().flags = UnitFlags::DYING;
-            view
-        },
-        {
-            let mut view = (*sim.view()).clone();
-            view.units.iter_mut().find(|u| u.id == pool).unwrap().hull[0] = Fixed::ZERO;
-            view
-        },
-    ] {
-        let mut dead_rt = runtime(&sim, Arc::clone(&content), dead_view);
-        assert!(
-            dead_rt
-                .eval::<bool>(&format!(
-                    "return not pcall(function() A2.SetSpecialEnergy({}, 100) end)",
-                    pool.0
-                ))
-                .unwrap()
-        );
-        assert!(dead_rt.take_commands().is_empty());
-    }
+    // A dying craft fails the engine's guard: nothing happens, nothing raises.
+    let mut dying = (*sim.view()).clone();
+    dying.units.iter_mut().find(|u| u.id == pool).unwrap().flags = UnitFlags::DYING;
+    let mut dead_rt = runtime(&sim, Arc::clone(&content), dying);
+    dead_rt.eval::<()>(&format!("A2.SetSpecialEnergy({}, 100)", pool.0)).unwrap();
+    assert!(dead_rt.take_commands().is_empty());
+    // A zero-hull craft that is not dying passes it.
+    let mut zero = (*sim.view()).clone();
+    zero.units.iter_mut().find(|u| u.id == pool).unwrap().hull[0] = Fixed::ZERO;
+    let mut zero_rt = runtime(&sim, Arc::clone(&content), zero);
+    zero_rt.eval::<()>(&format!("A2.SetSpecialEnergy({}, 100)", pool.0)).unwrap();
+    assert_eq!(zero_rt.take_commands().len(), 1);
 }
 
 #[test]
@@ -311,10 +302,7 @@ fn file_inherited_energy_defaults_respect_explicit_child_overrides() {
         let call = format!("A2.SetSpecialEnergy({}, {amount})", pool.0);
 
         if max == 0.0 {
-            assert!(
-                rt.eval::<bool>(&format!("return not pcall(function() {call} end)"))
-                    .unwrap()
-            );
+            rt.eval::<()>(&call).unwrap();
             assert!(
                 rt.take_commands().is_empty(),
                 "explicit zero removes the pool"

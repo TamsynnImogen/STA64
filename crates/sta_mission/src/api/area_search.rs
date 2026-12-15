@@ -164,8 +164,9 @@ pub(crate) fn nearest_yard(c: &Ctx, at: (f64, f64, f64), team: Option<PlayerId>,
     first_nearest(units, |u| dist(at, pos_f64(u.pos)))
 }
 
-/// `FindGameEvent(name)`: the event's id (its place in the install's events file), or 0 for a
-/// null, empty or unknown name, which is also the first event's id.
+/// `FindGameEvent(name)`: the event's id (the number of its first block in the install's events
+/// file, every block counted), or 0 for a null, empty or unknown name, which is also the first
+/// event's id.
 pub(crate) fn game_event(c: &Ctx, name: Option<&str>) -> i64 {
     name.zip(c.content.as_deref()).and_then(|(name, db)| db.game_event_id(name)).map_or(0, |id| id as i64)
 }
