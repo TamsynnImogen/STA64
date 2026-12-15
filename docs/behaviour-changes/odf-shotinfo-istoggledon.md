@@ -1,4 +1,4 @@
-# PR #NNNN: Hit events and weapons' starting toggle state follow each game (shotInfo, isToggledOn)
+# PR #2030: Hit events and weapons' starting toggle state follow each game (shotInfo, isToggledOn)
 
 Evidence grade for every row: read from the executables and the Fleet Operations hooks, static.
 
