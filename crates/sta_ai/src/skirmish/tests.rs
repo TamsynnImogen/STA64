@@ -1236,6 +1236,7 @@ fn fleet_roles_require_a_regular_attack_mount_and_keep_mining_priority() {
     let mut forbidden = cruiser.clone();
     forbidden.odf = "test_attack_disabled".into();
     forbidden.stats.can_attack = Some(false);
+    let forbidden_game = forbidden.clone();
     let mut special = cruiser.clone();
     special.odf = "test_special_only".into();
     special.hardpoints.truncate(1);
@@ -1261,6 +1262,14 @@ fn fleet_roles_require_a_regular_attack_mount_and_keep_mining_priority() {
     ] {
         assert_eq!(fleet_role(&db, db.key(name).unwrap()), role, "{name}");
     }
+    // #1766: a game profile takes the player's attack order for a `canAttack = 0` class, but the
+    // AI's build list still passes over it (static).
+    let game = ContentDb::builder().profile(sta_content::Profile::Sta2Classic);
+    let game = fake.weapons().fold(game, |b, w| b.weapon(w.clone()));
+    let game = game.unit(cruiser.clone()).unit(forbidden_game).build().unwrap();
+    assert!(sta_sim::combat::weapons::can_attack(&game, game.unit(game.key("test_attack_disabled").unwrap()).unwrap()));
+    assert_eq!(fleet_role(&game, game.key("test_attack_disabled").unwrap()), Role::Other);
+    assert_eq!(fleet_role(&game, game.key("fx_cruiser").unwrap()), Role::Warship);
 }
 
 /// AI-05: a warship whose ODF says `collisionRadius = 2` plays no fleet role; any other value,

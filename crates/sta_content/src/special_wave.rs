@@ -113,14 +113,16 @@ pub(crate) fn special_wave(
 /// it is built (read from the executables, static, every game). Without `segments`, or with
 /// `rays = 1`, the original games stop there (measured on stock Armada II); STA64 does not
 /// divide and plays on, so the loader warns.
+/// The weapon loader gives each warning once per ordnance file, however many launchers share it.
 fn warn_repulsion_divisors(o: &mut Reader<'_>) {
     let whole = |o: &Reader<'_>, key: &str| o.odf.raw(key).map(|_| o.odf.i64(key).unwrap_or(0));
     let (segments, rays) = (whole(o, "segments"), whole(o, "rays"));
+    let mut warn = |message: &str| o.warnings.push(crate::Warning::new(o.file, message));
     if segments.unwrap_or(0) == 0 {
-        o.warnings.push(crate::Warning::new(o.file, "segments is absent or zero: the original games divide by it and stop when a craft carrying this repulsion wave is built; STA64 plays on"));
+        warn("segments is absent or zero: the original games divide by it and stop when a craft carrying this repulsion wave is built; STA64 plays on");
     }
     if rays == Some(1) {
-        o.warnings.push(crate::Warning::new(o.file, "rays = 1: the original games divide by rays minus one and stop when a craft carrying this repulsion wave is built; STA64 plays on"));
+        warn("rays = 1: the original games divide by rays minus one and stop when a craft carrying this repulsion wave is built; STA64 plays on");
     }
 }
 

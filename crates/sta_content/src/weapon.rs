@@ -809,7 +809,12 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             let mut ord = ordnance.map(|o| Reader { odf: o, file: &ord_file, warnings: &mut ord_warnings });
             let mut launch = Reader { odf, file: &file, warnings };
             d.special_wave = crate::special_wave::special_wave(&mut launch, ord.as_mut(), &own, ord_class.as_deref(), d.range, a1);
-            warnings.extend(ord_warnings);
+            // An ordnance shared by several launchers is read once per launcher: warn once for it.
+            for w in ord_warnings {
+                if !warnings.iter().any(|seen| seen.file == w.file && seen.message == w.message) {
+                    warnings.push(w);
+                }
+            }
         }
         d.stock_secondary = match effect {
             Some(A2Effect::Stock(StockSpecial::CubeFusion { .. })) => odf.str("multiReqClass0").map(stem),
