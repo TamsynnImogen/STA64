@@ -30,9 +30,24 @@ dir="$out/$name"
 check="$src/build/check"
 [[ -d "$check/Data/Mods/STA64Testbed" ]] || { echo "run tools/testbed/build.sh first"; exit 1; }
 
+# A child with only info.ini can still mount its parent successfully.
+# Check the entire packed selection before replacing a previous bundle.
+mods=(STA64Testbed STA64Testbed_{Combat,Defence,Behaviour,Economy,Production,Fleet,Sandbox})
+for mod in "${mods[@]}"; do
+    folder="$check/Data/Mods/$mod"
+    for file in "$folder/info.ini" "$folder/$mod.sta"; do
+        [[ -f "$file" && -s "$file" && ! -L "$file" && ! -L "$folder" ]] ||
+            { echo "missing or invalid Testbed file: $file" >&2; exit 1; }
+    done
+done
+
 rm -rf "$dir" "$out/$name.zip"
 mkdir -p "$dir"
-cp -r "$check/Data" "$dir/"
+for mod in "${mods[@]}"; do
+    folder="$check/Data/Mods/$mod"
+    mkdir -p "$dir/Data/Mods/$mod"
+    cp "$folder/info.ini" "$folder/$mod.sta" "$dir/Data/Mods/$mod/"
+done
 cp "$bin" "$helper" "$dir/"
 cp "$here/tools/testbed/README-TESTERS.md" "$dir/README.md"
 cp "$src/CREDITS.md" "$dir/"
@@ -49,6 +64,14 @@ if [[ $os == linux ]]; then
 # ./run-testbed.sh [Group]   Group: Combat Defence Behaviour Economy Production Fleet Sandbox (default)
 here=$(cd "$(dirname "$0")" && pwd)
 group=${1:-Sandbox}
+for mod in STA64Testbed "STA64Testbed_$group"; do
+    for file in "$here/Data/Mods/$mod/info.ini" "$here/Data/Mods/$mod/$mod.sta"; do
+        if [ ! -f "$file" ] || [ ! -s "$file" ]; then
+            echo "Missing or empty $file. Check the group and extract the full package again." >&2
+            exit 1
+        fi
+    done
+done
 exec "$here/sta64" --install-root "$here" --mod "STA64Testbed_$group" --nointro
 RUN
     chmod +x "$dir/run-testbed.sh"
@@ -56,9 +79,21 @@ else
     cat > "$dir/run-testbed.bat" <<'RUN'
 @echo off
 rem run-testbed.bat [Group]   Group: Combat Defence Behaviour Economy Production Fleet Sandbox (default)
-set GROUP=%1
-if "%GROUP%"=="" set GROUP=Sandbox
-"%~dp0sta64.exe" --install-root "%~dp0." --mod STA64Testbed_%GROUP% --nointro
+setlocal
+set "GROUP=%~1"
+if not defined GROUP set "GROUP=Sandbox"
+for %%M in ("STA64Testbed" "STA64Testbed_%GROUP%") do (
+    for %%F in ("%~dp0Data\Mods\%%~M\info.ini" "%~dp0Data\Mods\%%~M\%%~M.sta") do (
+        if not exist "%%~F" goto missing
+        if exist "%%~F\" goto missing
+        if %%~zF equ 0 goto missing
+    )
+)
+"%~dp0sta64.exe" --install-root "%~dp0." --mod "STA64Testbed_%GROUP%" --nointro
+exit /b %errorlevel%
+:missing
+echo Missing or empty Testbed file. Check the group and extract the full package again. 1>&2
+exit /b 1
 RUN
 fi
 (cd "$dir" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)

@@ -13,6 +13,9 @@ systems.
 - **Linux:** `./run-testbed.sh [Group]`
 - **Windows:** `run-testbed.bat [Group]`
 
+If the launcher reports a missing file, check the group spelling and extract
+the complete ZIP into a fresh directory. Keep both the base and group folders.
+
 `Group` picks which systems are switched on (default `Sandbox`, everything):
 
 | Group | What it switches on |
