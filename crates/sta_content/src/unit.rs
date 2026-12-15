@@ -6,7 +6,7 @@
 //! |---|---|
 //! | `class`, `race` | `classLabel`, `race` |
 //! | `model`, `scale` | `basename` (else the ODF's own name), `ScaleSOD` |
-//! | `hull`, `initial_hull` | `maxHealth`, optional `curHealth` (Native only; otherwise maximum) |
+//! | `hull` | `maxHealth`, also the start hull (`curHealth` is read in no profile; `initial_hull` stays `None`) |
 //! | `shields`, `initial_shields` | `maxShields` (not Armada I; the singular `maxShield` is read by no game), `curShield`/`curShields` (Native only), `shieldRate` per second; A2/FO absent strength inherits health |
 //! | `crew`, `maximum_crew` | `crewCost` (starting/build amount), optional `maximumCrew` (otherwise `crewCost`) |
 //! | `transport` | `transporter`, `assault`, `boardingPartyStrength` (1.0; not Armada I), `disableShieldsOnTransport` (true), `weldingAnimSpeed`, `shieldDelay`, `eventTransport` (SIM-46 P0, typed only) |
@@ -451,9 +451,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     d.hull = r.fixed("maxHealth");
     // No game reads a current hull or shield strength from an ODF: `curHealth` and `curShields` are
     // labels of the save file, and a unit starts with full hull and shields (read from the
-    // executables and hooks, static). Only STA64's own profile reads them as starting values.
+    // executables and hooks, static). `curHealth` is read in no profile: the start hull is
+    // `maxHealth`. Only STA64's own profile still reads the shield currents as starting values.
     let starting_values = profile == crate::Profile::Native;
-    d.initial_hull = odf.raw("curHealth").filter(|_| starting_values).map(|_| r.fixed("curHealth"));
     // Test presence, not value: an authored zero must never inherit health. Armada I has a single
     // health pool and no shield strength keys (read from the executable, static); the Armada I
     // compatibility feature keeps its profile's shield rules.
@@ -473,11 +473,8 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         None => d.initial_shields.unwrap_or_default(),
     };
     d.shields = ShieldDef { max: max_shields, recharge: r.fixed("shieldRate") / Fixed::from_int(TICK_HZ as i32) };
-    if profile.is_armada2()
-        && max_key.is_none() && current_key.is_none()
-    {
+    if profile.is_armada2() && max_key.is_none() && current_key.is_none() {
         d.shields.max = d.hull;
-        d.initial_shields = d.initial_hull;
     }
     d.crew = r.fixed("crewCost");
     d.maximum_crew = odf.raw("maximumCrew").map(|_| r.fixed("maximumCrew"));
@@ -487,8 +484,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         d.facility = r.flag("facility");
         d.has_crew = r.flag("has_crew");
     }
-    // Planets carry their own typed `planet_crew_gain` and ignore this key here.
-    if !matches!(d.class.0.as_str(), "planet" | "planet_obj" | "moon") {
+    // Planets carry their own typed `planet_crew_gain` and ignore this key here. Armada I has no
+    // such key (read from the executable, static).
+    if profile != crate::Profile::Sta1Classic && !matches!(d.class.0.as_str(), "planet" | "planet_obj" | "moon") {
         d.crew_gain = r.fixed("maxCrewGain").min(Fixed::from_int(1_000_000_000));
     }
     d.sane_crew_loss = r.flag("saneCrewLossMethod").unwrap_or(false);
@@ -597,7 +595,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
             .filter(|name| !name.is_empty() && !name.eq_ignore_ascii_case("null"));
     }
     d.repair.repair_rate = odf.raw("repairRate").map(|_| r.fixed("repairRate").max(Fixed::ZERO).min(Fixed::from_int(1_000)));
-    d.repair.recycles_in_place = r.flag("recyclesInPlace");
+    // Armada I has no such key (read from the executable, static).
+    if profile != crate::Profile::Sta1Classic {
+        d.repair.recycles_in_place = r.flag("recyclesInPlace");
+    }
     d.repair.decommission_facility = decommission_facility(profile, &d.class.0, r.flag("decommissionFacility"));
     // A negative fraction is the engine's "unset": the yard's race fraction applies
     // (stock Armada II yard loader, root -1; read from the executable, static).
@@ -695,9 +696,11 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         d.buildable_by_owner_race_only = r.flag("buildableByOwnerRaceOnly").unwrap_or(false);
         d.required_allied_race = r.text("requiredAlliedRace").map(|race| race.trim().to_ascii_lowercase()).filter(|race| !race.is_empty());
     }
+    // Armada I has no `reserveItem#` (read from the executable, static): no slot is reserved.
+    let reads_reserved_slots = profile != crate::Profile::Sta1Classic;
     if d.class.0 == "research" {
         d.research_slots = odf.raw("podHardpoints").map_or_else(Vec::new, words).into_iter().enumerate().map(|(i, node)| {
-            let reserved_for = odf.bool(&format!("reserveItem{i}")).unwrap_or(false)
+            let reserved_for = (reads_reserved_slots && odf.bool(&format!("reserveItem{i}")).unwrap_or(false))
                 .then(|| odf.str(&format!("buildItem{i}")).map(crate::odf::stem))
                 .flatten();
             crate::ResearchSlot { node, reserved_for, pose: None }
@@ -804,12 +807,18 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     if d.class.0.eq_ignore_ascii_case("nebula_obj") {
         d.nebula_pathing = Some(crate::NebulaPathing {
             cost: r.num("pathing_cost").map(|v| v.round() as i64),
-            planned: r.num("addToPathPlanner").is_none_or(|v| v != 0.0),
+            // Armada I has no such key and plans every nebula (read from the executable, static).
+            planned: profile == crate::Profile::Sta1Classic || r.num("addToPathPlanner").is_none_or(|v| v != 0.0),
             // Every Armada II engine reads it; Armada I has no reader (static).
             build_inside: profile != crate::Profile::Sta1Classic
                 && r.num("canWeBuildInHere").is_some_and(|v| v != 0.0),
         });
-        d.nebula_effects = Some(nebula_effects(&mut r));
+        let mut effects = nebula_effects(&mut r);
+        // Armada I has no `craft_max_speed_fraction` (read from the executable, static).
+        if profile == crate::Profile::Sta1Classic {
+            effects.max_speed_fraction = None;
+        }
+        d.nebula_effects = Some(effects);
     }
     // Black holes: every game reads the same class keys and runs the same pull, horizon and warp
     // routines; the 3.x, Evolution and Roots engines carry them unchanged (read from the executables,
@@ -839,6 +848,11 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         d.stats.ship_type = None;
         d.stats.add_to_planner = None;
         d.stats.health_rate = None;
+    }
+    if profile == crate::Profile::Sta1Classic {
+        // Armada I has no such key (read from the executable, static); the host engine of the Armada I
+        // compatibility feature keeps reading it.
+        d.stats.recycles_in_place = None;
     }
     if !reads_push_build_items(profile, &d.class.0) {
         d.stats.push_build_items.clear();

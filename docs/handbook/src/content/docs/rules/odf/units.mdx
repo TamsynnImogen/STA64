@@ -79,8 +79,9 @@ number, whatever the repeat suffix.
 
 In the game profiles a unit always starts with full hull and shields.
 `curHealth` and `curShields` are labels of the original games' save files, not ODF keys any game reads, so
-the game profiles ignore them; only the native profile reads them as starting
-values. Armada I has a single health pool: its profile reads no shield strength
+the game profiles ignore them. `curHealth` is read in no profile: the hull
+always starts at `maxHealth`. Only the native profile reads the shield current
+as a starting value. Armada I has a single health pool: its profile reads no shield strength
 keys.
 
 ## Changing one value of a file from the layer below

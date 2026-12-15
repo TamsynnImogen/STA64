@@ -1,6 +1,6 @@
 # Later: Follow-ups from the map-object key verdicts (docs/odf-verdicts-d2-map-objects, 2026-12-14)
 
-- [ ] Armada I reads keys it does not have (must-stop, dormant: no Armada I data sets them): `craft_max_speed_fraction`, `addToPathPlanner`, `maxCrewGain`, `recyclesInPlace`, `reserveItem#`, `secondaryBuildItem#`. STA64 applies them in every profile; gate them to the Armada II family (read from the executable, static).
+- [x] Armada I reads keys it does not have (must-stop, dormant: no Armada I data sets them): `craft_max_speed_fraction`, `addToPathPlanner`, `maxCrewGain`, `recyclesInPlace`, `reserveItem#`, `secondaryBuildItem#`. Gated off in the Armada I profile in #2075 (read from the executable, static).
 - [ ] `maxCrewGain`: the Armada II family keeps a fixed built-in default per station class; STA64 defaults every station to none.
 - [ ] `targetEnemyPlanets`: the original uses it for the automatic target pick only; STA64 also gates player orders and specials on it (read from the executable, static).
 - [ ] `shipID` (quantum singularity): the original builds the craft at the spot and sends it through the new wormhole; STA64 spawns it neutral at the new gate's spot and does not send it through.

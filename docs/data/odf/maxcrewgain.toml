@@ -7,6 +7,6 @@ purpose = "Crew cap increase from this object"
 
 [support]
 status = "partial"
-note = "Crew capacity a station adds; the Armada II family keeps a fixed built-in default per station class (read from the executable, static). Armada I has no such string, but STA64 reads it for every station class in every profile and defaults to none."
+note = "Crew capacity a station adds; the Armada II family keeps a fixed built-in default per station class (read from the executable, static), STA64 defaults to none. Armada I has no such string; its profile ignores the key."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -220,7 +220,7 @@ pub(super) fn target_ok(
     caster: &Entity,
     target: &Entity,
     dip: Diplomacy<'_>,
-    reach: Fixed,
+    reach: Option<Fixed>,
 ) -> bool {
     target.hull[0] > Fixed::ZERO
         && !target.is_unfinished()
@@ -230,7 +230,7 @@ pub(super) fn target_ok(
                     && crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger)))
         })
         && (target.owner == caster.owner || !target.flags.contains(UnitFlags::CLOAKED))
-        && (rule.effect.is_ram() || a1::in_range(caster.pos, target.pos, reach))
+        && (rule.effect.is_ram() || reach.is_none_or(|reach| a1::in_range(caster.pos, target.pos, reach)))
 }
 
 /// The tech-assimilation beam is offered only while the craft's extra weapons number fewer than
@@ -828,7 +828,7 @@ impl Sim {
                 let Some(t) = self
                     .units
                     .get(target)
-                    .filter(|t| target_ok(db, w, rule, &caster, t, dip, w.range) && !self.assimilation_refused(rule, t.id))
+                    .filter(|t| target_ok(db, w, rule, &caster, t, dip, Some(w.range)) && !self.assimilation_refused(rule, t.id))
                 else {
                     return Some(false);
                 };
@@ -934,7 +934,7 @@ impl Sim {
                 let mut targets: Vec<_> = self
                     .units
                     .iter()
-                    .filter(|t| t.id != id && target_ok(db, w, rule, &caster, t, dip, w.range))
+                    .filter(|t| t.id != id && target_ok(db, w, rule, &caster, t, dip, Some(w.range)))
                     .map(|t| (flat(at, t.pos).1, t.id))
                     .collect();
                 targets.sort_unstable();

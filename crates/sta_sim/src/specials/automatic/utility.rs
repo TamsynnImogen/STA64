@@ -147,7 +147,7 @@ impl Sim {
             combat.enemy_candidates(db)
         };
         choices.into_iter().flatten()
-            .filter(|target| a2::target_ok(db, weapon, rule, caster, target, dip, weapon.range))
+            .filter(|target| a2::target_ok(db, weapon, rule, caster, target, dip, Some(weapon.range)))
             .filter_map(|target| {
                 let score = match rule.effect {
                     A2Effect::Polaron => {

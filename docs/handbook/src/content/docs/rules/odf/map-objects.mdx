@@ -7,6 +7,7 @@ sources:
   - crates/sta64/src/render/space.rs
   - crates/sta64/src/render/spin.rs
   - crates/sta_content/src/lifecycle.rs
+  - crates/sta_content/src/unit.rs
   - crates/sta_sim/src/avoid.rs
   - crates/sta64/src/render/asteroid_field.rs
   - crates/sta_sim/src/wormholes.rs
@@ -81,7 +82,9 @@ around its centre, its `effectRadius` times a fixed engine factor, padded by
 another `effectRadius`; a station's widened box may not overlap it. The square
 is wider than the nebula looks. With `canWeBuildInHere = 1` or `addToPathPlanner = 0`
 stations may be built inside it. Armada I does not read `canWeBuildInHere`; there
-the nebula's bounding square blocks building, which is STA64's own rule.
+the nebula's bounding square blocks building, which is STA64's own rule. Armada I
+has no `addToPathPlanner` or `craft_max_speed_fraction` either: its profile plans
+around every nebula and takes no speed fraction from the ODF.
 
 `footPrintBuffer` defaults to 0, except on a starbase, which has a larger engine default.
 The side buffers default to 0, except `southBuffer` under the Roots profile,
