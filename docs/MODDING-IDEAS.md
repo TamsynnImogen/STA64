@@ -373,14 +373,14 @@ good stress test for the pack/profile/slot model:
   guide.fleetops.net/guide/modding/fo-odf-commands/weapon/rangedobjectaffector);
   types 2/3 do not. Also (changelog) negative `rangefactor` on type 1 affects
   hit chance (`odf.*` quirk, sim-side).
-- **Refit already models it** (`render3d/mods/hulls/src/hooks.rs:116`,
-  `wave_lights`): reads five engine WaveLight objects per draw (weapon
-  enhancer, sensor scrambler, speed enhancer, psionic getters, plus a white
-  wave on crafts while a craft field is > 0), each with colour, wavelength,
-  speed, direction; legacy lighting is
-  `colour x 0.5 sin(2 pi (p.dir/wavelength + t x speed))` per vertex.
-  Naming mismatch to resolve: Refit calls the third getter "speed enhancer",
-  JanB calls type 3 "cloak enhancer".
+- **Refit behaviour** (static review). Up to five waves can light a hull.
+  Four correspond to weapon enhancement, sensor scrambling, a third
+  enhancement effect and psionic activity. A separate craft effect adds
+  a white wave while active. Each wave varies vertex lighting sinusoidally
+  with position and time, using its own colour, wavelength, direction and
+  speed. The third effect is described as speed enhancement in Refit and
+  cloak enhancement in the mod notes. Its identity needs verification.
+
 Slot sketch: `hull.affector_light` with inputs {active affector set, per-type
 colour/wavelength/speed/dir, cycle colours, model has bump, cloaked} and
 params from the profile (ART_CFG keys mapped to pack tunables). The sim
