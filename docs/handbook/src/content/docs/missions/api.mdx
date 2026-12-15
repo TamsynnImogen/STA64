@@ -286,10 +286,9 @@ loader answers:
   desync a multiplayer game.
 - A fleet's `ProcessFleetAI` does nothing. The engine runs each fleet's step
   once per AI tick by itself, and STA64 does the same.
-
-A fleet's `GetFactory`, `GetDebugString` and `SplitDamage` are not provided
-(the engine's save/load factory, debug text and an engine damage record that no
-script call can make), so they stay counted as unsupported.
+- A fleet's `GetFactory` and `GetDebugString` do nothing, and `SplitDamage`
+  answers false (the answer for a fleet with no ships). They are the engine's
+  save/load factory, debug text and damage record, which no script call needs.
 
 ### Script actions for mods
 

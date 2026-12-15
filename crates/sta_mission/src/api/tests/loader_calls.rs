@@ -286,3 +286,10 @@ fn engine_plumbing_names_are_accepted_and_ignored_without_a_count() {
     assert!(g.rt.take_commands().is_empty());
     assert!(g.rt.unsupported().is_empty(), "{:?}", g.rt.unsupported());
 }
+
+#[test]
+fn an_unknown_debug_key_is_counted() {
+    let mut g = game("X = Debug.commandLine");
+    let _ = g.rt.take_commands();
+    assert!(g.rt.unsupported().iter().any(|(n, _)| n.contains("Debug")), "{:?}", g.rt.unsupported());
+}

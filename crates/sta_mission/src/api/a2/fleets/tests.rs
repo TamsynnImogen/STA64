@@ -186,7 +186,7 @@ fn the_fleet_methods_follow_the_engine_slots() {
     let w = World::new(Profile::Sta2Classic, &[]);
     w.run("m = A2.CreateNewMoveFleet(); s = A2.CreateNewSiegeFleet(); a = A2.CreateNewAttackFleet(); d = A2.CreateNewDefendFleet(); \
            assert(m.SetFormation and not s.SetFormation and not a.SetFormation and not d.SetFormation); \
-           assert(m:IsFusingFleet() == false and s:IsBiopulseFleet() == false and a:ReplaceLeader() == nil and d:ProcessFleetAI() == nil)");
+           assert(m:IsFusingFleet() == false and s:IsBiopulseFleet() == false and a:ReplaceLeader() == nil and d:ProcessFleetAI() == nil and m:GetFactory() == nil and s:GetDebugString() == nil and a:SplitDamage() == false)");
     assert!(w.rt.unsupported().is_empty(), "{:?}", w.rt.unsupported());
 }
 

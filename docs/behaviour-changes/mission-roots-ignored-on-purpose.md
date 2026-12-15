@@ -8,3 +8,6 @@ Evidence grade: read from the loader source / read from the executable, static.
 | `Debug.debugDraw`, `createConsole`, `circle`, `connect`, `disconnect` (Roots) | all | Counted as unsupported stubs | Accepted, no effect, uncounted | Developer tooling and remote debugger; no network for mission Lua (D13) |
 | `Debug.getKeyState` (Roots) | all | Counted stub | Answers false, uncounted | Raw OS key poll would desync multiplayer |
 | fleet `ProcessFleetAI` (Armada II family) | all | Counted stub | Accepted, no effect, uncounted | The engine runs the fleet step per AI tick itself |
+| fleet `GetFactory`, `GetDebugString` (Armada II family) | all | Counted stubs | Accepted, answer nothing, uncounted | Engine plumbing (save/load factory, debug text) |
+| fleet `SplitDamage` (Armada II family) | all | Counted stub | Answers false, uncounted | The original's answer for a fleet with no ships |
+| `Debug.<unknown key>` (Roots) | all | Read nil silently | Counted as unsupported | Calls to be bound later stay visible |

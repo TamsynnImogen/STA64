@@ -186,6 +186,12 @@ fn new_fleet(lua: &Lua, ctx: &Shared, kind: Kind) -> mlua::Result<Table> {
         // The engine runs each fleet's step once per AI tick itself, as STA64 does; accepted, no
         // effect, uncounted (`Armada2.exe`, read from the executable, static).
         ("ProcessFleetAI", nothing),
+        // Engine plumbing (save/load factory, debug text, a damage record no script call can
+        // make): accepted, uncounted; a fleet with no ships answers false to `SplitDamage`
+        // (`Armada2.exe`, read from the executable, static).
+        ("GetFactory", nothing),
+        ("GetDebugString", nothing),
+        ("SplitDamage", no),
     ];
     // Only the move fleet's class has the formation slot; the others always use their own.
     if kind == Kind::Move {

@@ -13,5 +13,9 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
         debug.set(name, lua.create_function(|_, _: MultiValue| Ok(Value::Nil))?)?;
     }
     debug.set("getKeyState", lua.create_function(|_, _: MultiValue| Ok(false))?)?;
+    // Any other key is a call to bind later: counted as unsupported rather than reading nil.
+    let mt = lua.create_table()?;
+    mt.set("__index", lua.create_function(|lua, (_t, key): (Value, Value)| super::stub_member(lua, "Debug", key))?)?;
+    debug.set_metatable(Some(mt))?;
     lua.globals().raw_set("Debug", debug)
 }
