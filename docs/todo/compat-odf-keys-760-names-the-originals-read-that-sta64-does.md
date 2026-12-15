@@ -2,61 +2,61 @@
 
 Grouped by the object class that reads the key, most-used first; within a line, most-used key first.
 
-- [ ] [A1] craft (3): `criticalHitPercent`, `dockingSpeedFactor`, `yawRotationRate`
-- [ ] [A1 A2] craft (5): `intrinsicValue`, `damagedScan`, `isHero`, `selfDestruct`, `alwaysUseSpecialWeapons`
+- [ ] [A1] craft (2): `dockingSpeedFactor`, `yawRotationRate`
+- [ ] [A1 A2] craft (3): `intrinsicValue`, `isHero`, `selfDestruct`
 - [x] [A2] craft (27): `maxExtraWeapons`, `healthRate`, `shipType`, `trekPhysicsFile`, `footprintBuffer`, `northBuffer`, `physics`, `southBuffer`, `shipIsBuiltByEvolution`, `recyclesInPlace`, `addToPlanner`, `canAttackPlanets`, `eastBuffer`, `canOnlyAttackPlanets`, `downBuffer`, `percentNebulaWarn`, `upBuffer`, `westBuffer`, `%sCrewLoss`, `%sHitPercent`, `%sHitPoints`, `%sRepairTime`, `%sSparkTime`, `D4p`, `shipIsBuiltByShips`, `xfireBal`, `xselfbal` (dup of compat-odf-keys file line 10)
 - [x] [FO] craft (47): `SpecialEnergyDisplayMode`, `recycleBiomatter`, `recycleLatinum`, `recycleTime`, `worthXP`, `originalClass`, `XPlevel`, `nextrankXP`, `nextrankClass`, `giveIsAllowed`, `overlaySod`, `perceivedNeutral`, `destroyedBiomatterCost`, `rankupBiomatter`, `IamGameToTheDeathCondition`, `canRepairshipRepair`, `destroyMeWithResearchStation`, `avatarBoxIcon`, `avatarBoxTooltip`, `destroyFootprint`, `turnToFire`, `preferredSelect`, `constructionVoice`, `allowBuildQueuePop`, `createFootprint`, `beneficialBuild`, `beneficialBuildRadius`, `showChoiceDialog`, `freighterSize`, `beneficialBuildForce`, `beneficialBuildInvert`, `defaultAlertStatus`, `defaultMovementAutonomy`, `defaultSpecialWeaponAutonomy`, `destroyedCrewCost`, `destroyedDilithiumCost`, `destroyedLatinumCost`, `destroyedMetalCost`, `explosionChunks`, `footprintAligned`, `healthBeamRatio`, `moduleGroup`, `moduleType`, `rankupCrew`, `rankupDilithium`, `rankupLatinum`, `rankupMetal` (dup of compat-odf-keys file line 11)
 
-- [ ] [A2] craft (28): `maxExtraWeapons`, `healthRate`, `shipType`, `trekPhysicsFile`, `footprintBuffer`, `northBuffer`, `physics`, `southBuffer`, `shipIsBuiltByEvolution`, `recyclesInPlace`, `addToPlanner`, `canAttackPlanets`, `eastBuffer`, `canOnlyAttackPlanets`, `downBuffer`, `missileDetonator`, `percentNebulaWarn`, `upBuffer`, `westBuffer`, `%sCrewLoss`, `%sHitPercent`, `%sHitPoints`, `%sRepairTime`, `%sSparkTime`, `D4p`, `shipIsBuiltByShips`, `xfireBal`, `xselfbal`
-- [ ] [FO] craft (46): `SpecialEnergyDisplayMode`, `recycleBiomatter`, `recycleLatinum`, `recycleTime`, `worthXP`, `originalClass`, `XPlevel`, `nextrankXP`, `nextrankClass`, `giveIsAllowed`, `overlaySod`, `perceivedNeutral`, `destroyedBiomatterCost`, `rankupBiomatter`, `IamGameToTheDeathCondition`, `canRepairshipRepair`, `destroyMeWithResearchStation`, `avatarBoxIcon`, `avatarBoxTooltip`, `destroyFootprint`, `turnToFire`, `preferredSelect`, `constructionVoice`, `allowBuildQueuePop`, `createFootprint`, `beneficialBuild`, `beneficialBuildRadius`, `showChoiceDialog`, `freighterSize`, `beneficialBuildForce`, `beneficialBuildInvert`, `defaultAlertStatus`, `defaultMovementAutonomy`, `destroyedCrewCost`, `destroyedDilithiumCost`, `destroyedLatinumCost`, `destroyedMetalCost`, `explosionChunks`, `footprintAligned`, `healthBeamRatio`, `moduleGroup`, `moduleType`, `rankupCrew`, `rankupDilithium`, `rankupLatinum`, `rankupMetal`
-- [ ] [A1] weapon (5): `buttonPriority`, `slowToHitModifier`, `toHitSlowModifier`, `toHitWarpModifier`, `warpToHitModifier`
-- [ ] [A1 A2] weapon (19): `hitChance`, `stopToHitModifier`, `toHitStopModifier`, `needTarget`, `buttonSlot`, `switchToAttack`, `targetLocation`, `beneficial`, `buttonBorder`, `AItargetLocation`, `targetAlliedCraft`, `cloakEnable`, `targetEnemyBuildings`, `targetEnemyCraft`, `targetAlliedBuildings`, `offSound`, `crewAffectsWeaponDelay`, `regularWeaponDelay`, `fireEventID`
-- [ ] [A2] weapon (10): `impulseToHitModifier`, `toHitImpulseModifier`, `speakOnAttack`, `attackSpeech`, `hotkeyLabel`, `ignoreValidAsTarget`, `assimilatable`, `targetEnemyPlanets`, `targetEnemyPlanetsOnly`, `warpEnable`
-- [ ] [FO] weapon (10): `overrideSubSystem`, `showRange`, `validTargets`, `overrideCeaseFire`, `visibleRange`, `preserveStatus`, `showInMultiSelect`, `showEffectIcon`, `hasNegativeEffectOnOwner`, `showAsEffectIcon`
+- [ ] [A2] craft (12): `healthRate`, `trekPhysicsFile`, `physics`, `shipIsBuiltByEvolution`, `downBuffer`, `missileDetonator`, `percentNebulaWarn`, `upBuffer`, `%sHitPercent`, `%sHitPoints`, `%sRepairTime`, `shipIsBuiltByShips`
+- [ ] [FO] craft (21): `destroyedBiomatterCost`, `avatarBoxIcon`, `avatarBoxTooltip`, `turnToFire`, `preferredSelect`, `beneficialBuild`, `beneficialBuildRadius`, `showChoiceDialog`, `freighterSize`, `beneficialBuildForce`, `beneficialBuildInvert`, `defaultAlertStatus`, `defaultMovementAutonomy`, `destroyedCrewCost`, `destroyedDilithiumCost`, `destroyedLatinumCost`, `destroyedMetalCost`, `footprintAligned`, `healthBeamRatio`, `moduleGroup`, `moduleType`
+- [ ] [A1] weapon (2): `toHitWarpModifier`, `warpToHitModifier`
+- [ ] [A1 A2] weapon (13): `hitChance`, `stopToHitModifier`, `toHitStopModifier`, `buttonSlot`, `switchToAttack`, `beneficial`, `AItargetLocation`, `targetAlliedCraft`, `targetEnemyBuildings`, `targetEnemyCraft`, `targetAlliedBuildings`, `offSound`, `regularWeaponDelay`
+- [ ] [A2] weapon (3): `impulseToHitModifier`, `toHitImpulseModifier`, `targetEnemyPlanets`
+- [ ] [FO] weapon (3): `showEffectIcon`, `hasNegativeEffectOnOwner`, `showAsEffectIcon`
 - [ ] [A1] ordnance (1): `shotSound`
-- [ ] [A1 A2] ordnance (10): `spriteDuration`, `shotColor`, `ignoreShield`, `hitSound`, `shieldDuration`, `Length`, `specialValue`, `shotInfo`, `lodShift`, `shieldGeometryName`
+- [ ] [A1 A2] ordnance (2): `shotInfo`, `shieldGeometryName`
 - [ ] [A2] ordnance (1): `forceInvalidateTarget`
 - [ ] [A1 A2 FO] ordnance (2): `lightFalloffRange`, `lightFalloffStart`
 - [x] [FO] ordnance (6): `explosionHit`, `explosionShieldHit`, `registerTargetHit`, `explosionSprite`, `explosionDuration`, `explosionSizeFactor` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1] game object (3): `keymapLabel`, `decommissionValue`, `mapColor`
-- [ ] [A1 A2] game object (12): `avoidanceClass`, `weldingRadius`, `aiName`, `mapIcon`, `distanceBelowGrid`, `mapSize`, `mapSprite`, `moveBelowCombatArea`, `collisionRadius`, `shieldPad`, `weldingSpeed`, `weldingSpriteName`
-- [ ] [A2] game object (5): `hotkeyLabel`, `ambientMinimumFactor`, `ambientMaximumFactor`, `directorRadiusScale`, `Odf_Names`
+- [ ] [A1 A2] game object (6): `avoidanceClass`, `aiName`, `distanceBelowGrid`, `moveBelowCombatArea`, `collisionRadius`, `weldingSpriteName`
+- [ ] [A2] game object (1): `directorRadiusScale`
 - [ ] [A1 A2 FO] game object (2): `lightFalloffRange`, `lightFalloffStart`
-- [ ] [FO] game object (9): `extraWeaponHardpoints`, `clearsFog`, `ignoreInterface`, `selectHighlight`, `ignoredAsTarget`, `priorityBuild`, `curSpecialEnergy`, `hullTooltip`, `renderIgnoreCameraDistance`
+- [ ] [FO] game object (6): `extraWeaponHardpoints`, `selectHighlight`, `priorityBuild`, `curSpecialEnergy`, `hullTooltip`, `renderIgnoreCameraDistance`
 - [x] [A1 A2] mine (3): `omegaTurn`, `shotAccel`, `detectRadius` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] mine (1): `canAttackStations` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] missile (2): `omegaTurn`, `seekTime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1 A2] cannon (3): `maxShots`, `minimumShotInterval`, `saveFire`
 - [ ] [A2 FO] cannon (1): `eventFire`
-- [ ] [FO] cannon (15): `shotCycleResetTime`, `saveFireCyclePoint`, `usePrimaryTarget`, `baseTargets`, `hitMode`, `targetLoop`, `autoTargetClosest`, `hitCloaked`, `HardpointShift`, `maxExtraTargets`, `hitInvalid`, `targetSelf`, `targetTerrainOnly`, `forceAudioVisual`, `alwaysDeductValues`
+- [ ] [FO] cannon (2): `forceAudioVisual`, `alwaysDeductValues`
 - [x] [A2] producer (1): `alert` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] phaser (1): `flareSprite` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] phaser (1): `flareRadiusMultiplier` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [FO] custom odfload (1): `XPlevel` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [FO] replace weapon (29): `replacementMaintainOrders`, `replacementCreationType`, `replacementRegisterAsNew`, `replacementkeepName`, `replacementKeepOwner`, `transferStats`, `replacementEvent`, `selectMode`, `isToggledOn`, `replacementDontRemoveFootprint`, `replacementInstantCycle`, `ignoreTechTree`, `replacementResetSpecialEnergy`, `concurrentChilds`, `replacementResetCrew`, `replacementFindOpenSpot`, `warpIn`, `warpInSpeed`, `replacementEnemyOfAll`, `replacementAnimate`, `replacementFractionSOD`, `transferExtraWeapons`, `ignoreSameClass`, `replacementUseLabelAsClass`, `requiredBiomatter`, `requiredCrew`, `requiredDilithium`, `requiredLatinum`, `requiredMetal`
+- [ ] [FO] replace weapon (14): `replacementEvent`, `isToggledOn`, `replacementDontRemoveFootprint`, `ignoreTechTree`, `replacementEnemyOfAll`, `replacementAnimate`, `replacementFractionSOD`, `transferExtraWeapons`, `replacementUseLabelAsClass`, `requiredBiomatter`, `requiredCrew`, `requiredDilithium`, `requiredLatinum`, `requiredMetal`
 - [x] [A1 A2] toggle weapon (1): `needTarget` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [FO] uni ordnance (32): `affectedSystems`, `damageMode`, `disableWeaponsPercent`, `disableWeaponsTime`, `extraWeapon`, `extraWeaponPercent`, `extraWeaponTime`, `disableEnginesPercent`, `disableEnginesTime`, `disableSensorsPercent`, `disableSensorsTime`, `disableLifeSupportPercent`, `disableLifeSupportTime`, `boardingPercent`, `boardingRate`, `boardingTime`, `drainSpecialEnergyPercent`, `drainSpecialEnergyRate`, `drainSpecialEnergyTime`, `boardingCrewSubtract`, `disableShieldsPercent`, `disableShieldsTime`, `drainCrewPercent`, `drainCrewRate`, `drainCrewTime`, `drainHullPercent`, `drainHullRate`, `drainHullTime`, `drainShieldPercent`, `drainShieldRate`, `drainShieldTime`, `extraWeaponTimerReset`
-- [ ] [A1] race (3): `displayName`, `officerUpgradeODF`, `officerName` (Armada I's officer text widget is not drawn yet)
-- [ ] [A1 A2] race (3): `weaponRed`, `weaponYellow`, `retreatStrength`
-- [ ] [A2] race (10): `creationLabel`, `insufficientOfficersEvent`, `recycleDilithiumFraction`, `recycledLabel`, `recycleMetalFraction`, `atmosphereTint`, `canPlayCollectLatinum`, `affectedByPsionicInsanity`, `canPlayCaptureTheFlag`, `canPlayColonizePlanets`
+- [ ] [FO] uni ordnance (3): `drainCrewRate`, `drainHullRate`, `drainShieldRate`
+- [ ] [A1] race (1): `officerName`
+- [ ] [A1 A2] race (1): `retreatStrength`
+- [ ] [A2] race (2): `insufficientOfficersEvent`, `atmosphereTint`
 - [x] [A2] race (1): `canTrade`
-- [ ] [FO] race (17): `allowGiveBiomatter`, `allowGiveCrew`, `allowGiveDilithium`, `allowGiveLatinum`, `allowGiveMetal`, `canGainXP`, `AIFreightersPerMoon`, `giveToOtherRaceBiomatterRatio`, `giveToOtherRaceCrewRatio`, `giveToOtherRaceDilithiumRatio`, `giveToOtherRaceLatinumRatio`, `giveToOtherRaceMetalRatio`, `usesBiomatter`, `usesCrew`, `usesDilithium`, `usesLatinum`, `usesMetal`
-- [ ] [A1 A2] holding beam (6): `lengthScale`, `radiusScale`, `boardingDelay`, `boardingInterval`, `boardingSize`, `targetRange`
+- [ ] [FO] race (1): `usesCrew`
+- [ ] [A1 A2] holding beam (1): `targetRange`
 - [ ] [A1] mining station (1): `dockingBuffer`
 - [x] [A1 A2 FO] mining station (1): `freighterName` (free unit when a rig finishes the station)
 - [x] [A2] mining station (1): `checkValidResourceInterval` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A2] smooth (8): `backwardAccel`, `pitchAlpha`, `pitchOmega`, `rollCoupling`, `pitchAlphaFractionAtRest`, `pitchOmegaFractionAtRest`, `pitchDefault`, `pitchDefaultSpeed`
+- [ ] [A2] smooth (7): `pitchAlpha`, `pitchOmega`, `rollCoupling`, `pitchAlphaFractionAtRest`, `pitchOmegaFractionAtRest`, `pitchDefault`, `pitchDefaultSpeed`
 - [x] [A1 A2] fireball explosion (5): `Length`, `dbName`, `shockwave`, `shockwaveDelay`, `shockwaveMinimum` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A2] fireball explosion (1): `blameTheShooter`
-- [ ] [A1 A2] nebula (8): `blue_glow_range`, `green_glow_range`, `one_in_n_chance_of_light_source`, `red_glow_range`, `min_speed_change`, `speed_change_period_divisor`, `speed_change_range`, `clearEffects` (SIM-75 reads the effect keys; `disableSensors` is read, not applied; `hideContents` applied to fire, #1483)
-- [ ] [A2] nebula (2): `canWeBuildInHere`, `nebulaType`
+- [ ] [A1 A2] nebula (7): `blue_glow_range`, `green_glow_range`, `red_glow_range`, `min_speed_change`, `speed_change_period_divisor`, `speed_change_range`, `clearEffects`
+- [ ] [A2] nebula (1): `nebulaType`
 - [ ] [A1] shipyard (1): `dockingBuffer`
 - [x] [A1 A2] shipyard (1): `buildAnimation` (sweep M3)
-- [ ] [A2] shipyard (7): `decommissionFacility`, `repairAnimation`, `alwaysRecomputeRallyPoint`, `dilithiumRecyclingFraction`, `metalRecyclingFraction`, `recycleExchangeRate`, `fix`
+- [ ] [A2] shipyard (1): `alwaysRecomputeRallyPoint`
 - [x] [FO] shipyard (1): `alliedRepairUpgrade` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] tractor beam (5): `lengthScale`, `radiusScale`, `targetRange`, `omegaType`, `targetSpeed`
-- [ ] [A1 A2] utritium beam (3): `objectName`, `scaleCount`, `scaleValue`
-- [ ] [A1 A2] tech assim beam (3): `lengthScale`, `radiusScale`, `targetRange`
+- [ ] [A1 A2] tractor beam (1): `targetRange`
+- [ ] [A1 A2] utritium beam (1): `scaleCount`
+- [ ] [A1 A2] tech assim beam (1): `targetRange`
 - [x] [A2] tech assim beam (1): `assimilationTime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] resource extraction beam (3): `lengthScale`, `radiusScale`, `drainRate` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] resource extraction beam (1): `conversionRate` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
@@ -68,36 +68,36 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A1 A2] holo generator (2): `lengthScale`, `radiusScale` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] shield disruptor (2): `lengthScale`, `radiusScale` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] edit menu (1): `forceToNeutral` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A2] edit menu (3): `menuTitle`, `item%d`, `menuName%d`
+- [x] [A2] edit menu (3): `menuTitle`, `item%d`, `menuName%d` (every key verified per game in its key file: supported or no effect there)
 - [x] [A1 A2] artillery (2): `objectName`, `blastRadius` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] wormhole (13): `Rotation`, `ClosedScale`, `AnimationTime`, `DisableTimer`, `MaxScaleFactor`, `MaxSpeedFactor`, `OpenScale`, `ScaleEffectRange`, `SpeedEffectRange`, `openSound`, `closeSound`, `AnimationRadius`, `TransportRadius`
+- [ ] [A1 A2] wormhole (2): `ClosedScale`, `OpenScale`
 - [x] [A2] wormhole (1): `expireOnClose` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] worm hole (13): `Rotation`, `ClosedScale`, `AnimationTime`, `DisableTimer`, `MaxScaleFactor`, `MaxSpeedFactor`, `OpenScale`, `ScaleEffectRange`, `SpeedEffectRange`, `openSound`, `closeSound`, `AnimationRadius`, `TransportRadius`
-- [ ] [A1] hover craft (15): `maxVerticalSpeed`, `shp_pitchAngleCoeff`, `shp_pitchVelocCoeff`, `shp_verticalPosCoeff`, `shp_verticalVelocCoeff`, `sp_pitchVelocCoeff`, `spl_lvelocAngleCoeff`, `spl_pitchAngleCoeff`, `spl_pitchVelocCoeff`, `spl_pvelocAngleCoeff`, `spl_verticalVelocCoeff`, `sy_rollAngleCoeff`, `sy_rollVelocCoeff`, `sy_velocAngleCoeff`, `maxForwardSpeed`
+- [ ] [A1 A2] worm hole (2): `ClosedScale`, `OpenScale`
+- [x] [A1] hover craft (15): `maxVerticalSpeed`, `shp_pitchAngleCoeff`, `shp_pitchVelocCoeff`, `shp_verticalPosCoeff`, `shp_verticalVelocCoeff`, `sp_pitchVelocCoeff`, `spl_lvelocAngleCoeff`, `spl_pitchAngleCoeff`, `spl_pitchVelocCoeff`, `spl_pvelocAngleCoeff`, `spl_verticalVelocCoeff`, `sy_rollAngleCoeff`, `sy_rollVelocCoeff`, `sy_velocAngleCoeff`, `maxForwardSpeed` (every key verified per game in its key file: supported or no effect there)
 - [ ] [A1 A2] hover craft (7): `maxRoll`, `leftRightInertia`, `maxPitch`, `pitchRotationSpeed`, `sp_pitchAngleCoeff`, `sp_velocAngleCoeff`, `upDownInertia`
 - [x] [A1 A2] ion storm torpedo (1): `objectName` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] transient rift (1): `objectName` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] area effect cannon (4): `hitCondition`, `waveName`, `maxTargets`, `waveEffect`
+- [ ] [A1 A2] area effect cannon (2): `hitCondition`, `maxTargets`
 - [x] [A2] area effect cannon (1): `waveRange` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1] micro organism (2): `specialEnergyDelay`, `specialEnergyDrainRate` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] micro organism (2): `particleArt`, `drainRate`
+- [ ] [A1 A2] micro organism (1): `particleArt`
 - [x] [A2] micro organism (2): `affectedSystem`, `DrainTime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] shockwave explosion (2): `fadeFactor`, `radiusFactor` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1 A2] area effect missile (2): `hitCondition`, `maxTargets`
 - [ ] [A1 A2] hover (7): `maxRoll`, `leftRightInertia`, `maxPitch`, `pitchRotationSpeed`, `sp_pitchAngleCoeff`, `sp_velocAngleCoeff`, `upDownInertia`
-- [ ] [A1 A2] death chant (6): `SpeedModifier`, `DamageModifier`, `FireModifier`, `HitModifier`, `RepairModifier`, `TurnModifier`
-- [ ] [A1 A2] plasma overdrive (6): `SpeedModifier`, `DamageModifier`, `FireModifier`, `HitModifier`, `RepairModifier`, `TurnModifier`
+- [ ] [A1 A2] death chant (1): `SpeedModifier`
+- [ ] [A1 A2] plasma overdrive (1): `SpeedModifier`
 - [ ] [A1 A2] nanites (6; `rollRate` read in sweep M3): `effectTexture`, `maxTime`, `minTime`, `movementSpeed`, `startReturnTime`, `AIeffectTime`
-- [ ] [A2] nanites (1): `wphoton`
+- [x] [A2] nanites (1): `wphoton` (every key verified per game in its key file: supported or no effect there)
 - [x] [A2] technology tree (1): `isShipUpgrade` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] explosion (1): `explSound` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A2] explosion (1): `blameTheExploder`
-- [ ] [A1 A2] ion storm (4): `damageValue`, `Rotation`, `ScalingCount`, `ScalingStepSize`
-- [ ] [A1 A2] utritium ball (4): `damageValue`, `Rotation`, `ScalingCount`, `ScalingStepSize`
-- [ ] [A2] build screen (27): `betweenPlayerSpace`, `bottomY`, `buildArrowDownRect`, `buildArrowUpRect`, `buildScrollAreaRect`, `buildTopY`, `builtHeaderRect`, `builtHeaderX`, `classHeaderRect`, `classHeaderX`, `lostHeaderRect`, `lostHeaderX`, `SCROLL_DOWN_BUTTON_DOWN`, `SCROLL_DOWN_BUTTON_NORMAL`, `SCROLL_DOWN_BUTTON_OVER`, `SCROLL_TAB_HEIGHT`, `SCROLL_TAB_NORMAL`, `SCROLL_TAB_WIDTH`, `SCROLL_UP_BUTTON_DOWN`, `SCROLL_UP_BUTTON_NORMAL`, `SCROLL_UP_BUTTON_OVER`, `sortButton`, `sortButtonH`, `sortButtonRect`, `stardateHeaderRect`, `stardateHeaderX`, `ship1ClassData`
+- [ ] [A1 A2] ion storm (1): `damageValue`
+- [ ] [A1 A2] utritium ball (1): `damageValue`
+- [ ] [A2] build screen (1): `sortButtonRect`
 - [x] [A1 A2] research station (1): `podHardpoints` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A2] research station (2): `reserveItem%d`, `secondaryBuildItem%d`
-- [ ] [A2] command info (6): `needsTarget`, `displayTrade`, `isBuy`, `sourceNot`, `sourceTypeOr`, `isToggle`
+- [ ] [A2] command info (1): `isToggle`
 - [x] [A1] freighter (1): `maxScrap` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] freighter (4): `explosionUnitsPerLatinum`, `latinum_spray_emitter`, `speedFractionCarryingLatinum`, `latinum_spray_hardpoint` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [FO] utility weapon (2): `isToggledOn`, `linkWeapon`
@@ -108,31 +108,31 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A2] beam (1): `travelTimeFraction` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] wormhole generator (3): `drainRate`, `wormholeID`, `lifetime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] ranged object affector (4): `wave_Effect`, `cycleColorBlue`, `cycleColorGreen`, `cycleColorRed` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] computer override (4): `particleArt`, `ownerSystemDuration`, `targetSystemDuration`, `timeBetweenSystems`
+- [ ] [A1 A2] computer override (1): `particleArt`
 - [ ] [A1 A2] fusing weapon (1): `initialDistance`
-- [ ] [A2] fusing weapon (6): `finalDistance`, `fusedClass`, `eventCancel`, `fusingMetalCost`, `saucerFormation`, `disbandTime`
+- [ ] [A2] fusing weapon (4): `finalDistance`, `eventCancel`, `saucerFormation`, `disbandTime`
 - [ ] [A2 FO] fusing weapon (1): `eventFire`
 - [x] [A1 A2] detect cloak (2): `detectClass`, `detectTimer` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2 FO] repair ship (1): `repairRate` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [FO] repair ship (1): `repairsShields` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] klingon commando team (5): `fallDuration`, `fallRate`, `rotationRate`, `stayDuration`, `timeDelay`
+- [ ] [A1 A2] klingon commando team (4): `fallDuration`, `fallRate`, `rotationRate`, `stayDuration`
 - [x] [A1] starbase (1): `maximumUpgrades` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] starbase (1): `officerGain` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] regeneration weapon (1): `regenModifier` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1 A2] psionic disruption (1): `particleArt`
-- [ ] [A2] admiral's log dialog (16): `adLogBG`, `betweenTabSpace`, `buttonTextColor`, `dialogWinRect`, `doneBmp`, `doneBmpH`, `doneButtonRect`, `generalTextColor`, `interPlayerHeight`, `playerButton`, `playerButtonH`, `saveBmp`, `saveBmpH`, `saveButtonRect`, `playerButtonRect1`, `tabRect1`
-- [ ] [A1 A2] black hole (5): `Rotation`, `ScaleSize`, `EventRadius`, `GravityRadius`, `GravityForce`
+- [ ] [A2] admiral's log dialog (1): `generalTextColor`
+- [ ] [A1 A2] black hole (1): `ScaleSize`
 - [x] [A1 A2] shield inversion (1): `drainRate` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] flux wave (6): `expansionTime`, `initialScale`, `maxScale`, `retractionTime`, `timeAtMaxSize`, `visualFactor`
-- [ ] [A2] flux wave (2): `propSpeed`, `spinRate`
-- [ ] [A1 A2] black hole creator (6): `expansionTime`, `initialScale`, `maxScale`, `retractionTime`, `timeAtMaxSize`, `visualFactor`
+- [ ] [A1 A2] flux wave (1): `timeAtMaxSize`
+- [ ] [A2] flux wave (1): `spinRate`
+- [ ] [A1 A2] black hole creator (1): `timeAtMaxSize`
 - [x] [A2] black hole creator (1): `centerEffectOnTarget` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A1 A2] repulsion wave (9): `repulsionForce`, `waveArc`, `amplitude`, `frequency`, `segments`, `spreadSpeed`, `waveLength`, `waveSpeed`, `explosionRadius`
+- [ ] [A1 A2] repulsion wave (2): `spreadSpeed`, `explosionRadius`
 - [x] [A1 A2] cloaking device (3): `stepSize`, `transparency`, `unsafeCloakDistance` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [FO] cloaking device (4): `decloakShieldDelay`, `disableShield`, `initialCloak`, `phaseCloak` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] officer display (2): `officerTooltip`, `officerVerboseTooltip` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] planet (1): `Rotation` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A2] planet (3): `groundDistance`, `turbulence`, `relativeAtmosphereSpeed`
+- [ ] [A2] planet (2): `turbulence`, `relativeAtmosphereSpeed`
 - [x] [A1 A2] probe torpedo (2): `detectCloak`, `periodScan` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] upgrade (1): `officerGain` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] officer upgrade (1): `officerGain` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
@@ -143,11 +143,11 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A1 A2] chain pulsar (3): `chainDamageModifier`, `chainRadius`, `maxHits` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A2 FO] agent saboteur (1): `eventFire`
 - [x] [FO] agent saboteur (2): `destructionProbability`, `ownerGainsXP` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [FO] rumble explosion (5): `rootNode`, `createObject`, `rumbleArea`, `rumbleDuration`, `rumbleStrength`
+- [ ] [FO] rumble explosion (1): `createObject`
 - [x] [A2] economy screen (8): `betweenPlayerSpace`, `crewHeaderRect`, `dilithiumHeaderRect`, `latinumHeaderRect`, `metalHeaderRect`, `totalEconHeaderRect`, `tradeHeaderRect`, `player1DilData` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] timeline screen (8): `timeLineArea`, `timeLineBattlesArea`, `timelineBattlesIcon`, `timeLineBattlesIconArea`, `timeLineTextArea`, `timeLinePlanetArea`, `timelinePlanetIcon`, `timeLinePlanetIconArea` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] score screen (7): `betweenPlayerSpace`, `economyHeaderRect`, `gamePtsHeaderRect`, `militaryHeaderRect`, `scienceHeaderRect`, `totalScoreHeaderRect`, `player1ScoreData` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A2] tally screen (7): `tallyBuiltHeaderRect`, `tallyClassHeaderRect`, `tallyDestroyedHeaderRect`, `tallyEffectivenessRect`, `tallyKillsHeaderRet`, `tallyLostHeaderRect`, `tally1Data`
+- [ ] [A2] tally screen (1): `tallyEffectivenessRect`
 - [ ] [A1 A2] speed boost (1): `SpeedModifier`
 - [ ] [A1 A2] ghost (3): `ghostAmbient`, `ghostDiffuse`, `ghostSpecular`
 - [ ] [A2] ghost (1): `ghostTeamColorFactor`
@@ -170,7 +170,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [ ] [A1 A2] standard button (3): `colorBorderDisabled`, `colorBorderMouseOver`, `colorBorderNormal`
 - [x] [A1 A2] psychonic blast (1): `percentage` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] reflect weapon (2): `reflectBeam`, `reflectMissile` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A2] reflect weapon (2): `reflectHitOwnerRatio`, `reflectionRatio`
+- [ ] [A2] reflect weapon (1): `reflectionRatio`
 - [x] [A2] nebula creator (5): `nebulaID`, `growTime`, `maxSize`, `shrinkTime`, `stableTime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [FO] ram weapon (1): `successChance` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] asteroid field (1): `repelIfWithin` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
@@ -180,7 +180,7 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [x] [A1 A2] omega explosion (2): `topEdgeModifier`, `waveHeight` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1 A2] cursor interface (2): `tooltipDelay`, `verboseTooltipDelay` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A2] accel cannon (2): `MaxCiviliansKilled`, `MaxCrewMembersKilled` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A2] individual screen (6): `horizontalOverlay`, `verticalOverlay`, `horzOverlayRect_0`, `horzOverlayRect_1`, `vertOverlayRect_0`, `vertOverlayRect_1`
+- [ ] [A2] individual screen (2): `horizontalOverlay`, `verticalOverlay`
 - [ ] [A1 A2] sensor array (1): `isTranswarpGate`
 - [x] [FO] fighter (2): `supplyClasses`, `operationRange` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1 A2] fed repair team (1): `shieldsReturned`
@@ -188,13 +188,13 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [ ] [A2] planet shield (2): `hitPercent`, `hitPoints`
 - [ ] [A2] popup palette (2): `commandHotkeys`, `controlDefaultCursor`
 - [x] [A2] colonizing beam (2): `transferAmount`, `transferTime` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A2] nebula flux (3): `damage_range`, `wave_name`, `wFluxWav`
+- [x] [A2] nebula flux (3): `damage_range`, `wave_name`, `wFluxWav` (every key verified per game in its key file: supported or no effect there)
 - [x] [A2] nebula generation (1): `nebulaID` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [A1] background object (1): `streamChunkLength` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1 A2] background object (1): `minimum3DSounds`
 - [ ] [A2] colony (1): `cleansingWeaponIndex`
-- [ ] [A2] construction rig (2): `animateBees`, `fbee`
-- [ ] [A2] drones (2): `numDrones`, `fbee`
+- [ ] [A2] construction rig (1): `animateBees`
+- [x] [A2] drones (2): `numDrones`, `fbee` (every key verified per game in its key file: supported or no effect there)
 - [x] [A2] resource transfer data (1): `conversionRate` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [x] [FO] fed shield emitter (1): `shieldAmount` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
 - [ ] [A1] ship display (1): `infoSystem`
@@ -204,8 +204,8 @@ Grouped by the object class that reads the key, most-used first; within a line, 
 - [ ] [A1 A2] target override (4): `segmentLength`, `segmentRadius`, `segmentTexture`, `segmentVariance`
 - [ ] [A1 A2] audio default (1): `minimum3DSounds`
 - [x] [A2] clairvoyant link (1): `effectDuration` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [A2] tech assim weapon (1): `assignClass%d`
+- [x] [A2] tech assim weapon (1): `assignClass%d` (every key verified per game in its key file: supported or no effect there)
 - [ ] [FO] command info bar (1): `CommandInfoBarButtonDistance`
 - [ ] [FO] fleet ops functions hook (1): `groupTextColor`
 - [x] [FO] resource weapon (5): `addBiomatterThreshold`, `addCrewThreshold`, `addDilithiumThreshold`, `addLatinumThreshold`, `addMetalThreshold` (done: docs/data/odf/*.toml key files: each key status yes or ignored for the games listed)
-- [ ] [FO] uni beam (1): `missLifetime`
+- [x] [FO] uni beam (1): `missLifetime` (every key verified per game in its key file: supported or no effect there)

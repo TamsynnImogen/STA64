@@ -2,6 +2,6 @@ key = "spl_lvelocAngleCoeff"
 
 [support]
 status = "no"
-note = "Armada I: gain of the hovercraft altitude/pitch servo (Armada I loads it; whether its consumer runs in play is not traced)."
-ignored = ["A2", "FO3", "FO4", "Roots"]
-verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
+note = "Armada I: gain of the hovercraft altitude/pitch servo (Armada I loads it, but play is planar and its consumer never acts: no effect; executable, static)."
+ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

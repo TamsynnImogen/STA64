@@ -9,7 +9,7 @@ Ignored on purpose, interim parts (read from the executable, static):
 - [ ] Chant `SpeedModifier`: in Armada II and Fleet Operations only hover-controlled craft take it; STA64 applies it to every craft (no craft control modes yet).
 - [ ] `ship` and `miner` relay flags in Armada I: the original reads neither, STA64 still uses `ship` for mobile producers and `miner` for who mines in every profile; profile-gate them.
 - [ ] `logoFileNames` in Armada I and Armada II: neither engine reads it; STA64 draws it through the extension's `logoDecal` keys in every profile. Decide whether a mod's `logoDecal` keys count as asking for it there.
-- [ ] Fleet Operations `eventStandDown` and `eventCancelBuild`: read, never played in Armada I or II; the FO hooks' voice table is not settled.
+- [x] Fleet Operations `eventStandDown` and `eventCancelBuild`: read, never played in Armada I or II; the FO hooks' voice table is not settled. (no effect in FO3 FO4 Roots; ignored there: The FO hooks read `eventStandDown` and `eventCancelBuild` into their unit voice table but, like Armada I and II, nothing ever asks for those two lines; mark the FO profiles ignored. The hooks' build start, finish and cancel announcements are a separate computer voice chosen by `constructionVoice`; read from the executable, static)
 - [ ] Shield-hit tint in Fleet Operations 3.x (`rules.rs` damage tint): the 3.x hook always draws hits white; STA64 tints them (RTS_CFG rule, not an ODF key).
 Has effect, not implemented (the modding guide or the old key list called them dead):
 - [ ] Ion storm `Rotation`, `ScalingStepSize`, `ScalingCount` (spin and growth) and background planet `Rotation` (spin), Armada II and Fleet Operations.

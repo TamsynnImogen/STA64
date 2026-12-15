@@ -53,7 +53,7 @@
 - [ ] RND-23: stock nebula puffs are sharper and more saturated than the original's smooth haze (lowfreq 40..62); test the occlusion-cull and gamma-space additive hypotheses. (#557)
 - [ ] RND-23: planet in view (`pb_clss*`): original draws none at a2_borg01 1527 292 1748; find why before matching. (#557)
 - [ ] CON-47: measure what the original does for a path name the map lacks (10 names in 8 stock missions) (#554)
-- [ ] CON-47: meaning of `pathType` 2 (patrol-like in fed03 `pat_1`, `pat_2`) once SIM-56 patrol lands (#554)
+- [ ] CON-47: meaning of `pathType` 2 (patrol-like in fed03 `pat_1`, `pat_2`) once SIM-56 patrol lands (#554) (fix: The patrol value of a map path's pathType means a loop: a craft sent along such a path goes back to the first point after the last instead of stopping, and every other value is one-way. Patrol marks the named path itself as a loop, so later Goto orders on that same path loop too; STA64 should read the map's pathType for path orders and make Patrol's change shared by the path; read from the executable, static)
 - [ ] LUA-11: a2_tutorial6 `Run_Tutorial` holds on a wait the stand-in host does not report; find which (#554)
 - [ ] SIM-39 hull-hit crew law, low-hull life-support drain and boarding losses measured on stock A2 (paired scene), then implemented (#548)
 - [ ] SIM-29 unfinished-child capture and research attachments measured per profile (#548)
@@ -190,8 +190,8 @@
 - [ ] SIM-63 follow-up: silent removal vs destroyed for scripted `Entity.remove` / `RemoveObject` (monitors' view unmeasured)
 - [ ] SIM-63 follow-up: point-defence cover, repair, trade and boarding by relation
 - [ ] LUA-18: install-gated check that every path name the converted stock missions pass to Goto/Patrol/PointAt/GetLocation/BuildObject is either in the mission's map or reported as absent (counts), so a map-fill regression is told from an absent name
-- [ ] Armada I `Goto`/`Patrol`/`PointAt`/`GetLocation` on an absent name: read the A1 executable's script functions (now the A2 rule, not measured)
-- [ ] `GetLocation` default vector value (not measured, zero)
+- [x] Armada I `Goto`/`Patrol`/`PointAt`/`GetLocation` on an absent name: read the A1 executable's script functions (now the A2 rule, not measured) (matches: Armada I's Goto, Patrol and PointAt with a path name the map does not have do nothing (Patrol then also leaves the path type alone), and GetLocation with an absent name or an index outside the path answers the zero vector, the same rules as Armada II; read from the executable, static)
+- [x] `GetLocation` default vector value (not measured, zero) (matches: GetLocation answers the zero vector for an absent object, an absent path or a point index outside the path; the fallback vector is cleared at start-up and never written; read from the executable, static)
 - [ ] `SetPosition`, `CountUnitsNearPoint`, A1 `BuildObject` on an absent path: engine behaviour is a no-op / 0 for SetPosition and BuildObject (A2 static); still raise here. `A1.GetDistance` returns 1e30 for an absent path.
 - [ ] A1 `finale6`: transwarp-link query (`GetTranswarpExitWormhole`), and make a failed overload parse report the closest overload
 - [ ] SIM-30: Borg colonizing beam (`colonybm`, `cleansingWeaponIndex`, ion beam on an owned planet, 25 colonists/s, full special energy, ship survives); order is rejected for those ships.
@@ -204,7 +204,7 @@
 - [ ] SIM-30: a people-lost field on the Hit event for planets (the event now reports hull 0).
 - [ ] SIM-30: populated planets show no hull impact spark because the hit event reports hull 0.
 - [ ] `AllStationsDestroyed`/`CountStations` engine parity: team -1 matches nothing and derelicts are not counted in the engine; STA64's CountStations differs (not hit by stock). Bench-check or fix with the derelict latch.
-- [ ] `CommandAllShips` first bool (per-craft state byte not identified) and commands other than STOP/ATTACK: identify the byte; the others need targets or seams.
+- [x] `CommandAllShips` first bool (per-craft state byte not identified) and commands other than STOP/ATTACK: identify the byte; the others need targets or seams. (matches: CommandAllShips's first flag keeps only craft carrying the special-forces flag that scripts set, the second leaves out stations, and every command is given to each matching live, non-derelict craft without a target, the same way the single-unit untargeted orders are given. STA64 filters the same way and maps the untargeted commands; a command that needs a target gets none in the original either; read from the executable, static)
 - [ ] `GetNextCraft`/`GetFirstCraft` list membership of dying and unfinished objects: not measured.
 - [ ] LUA-20: a disabled seat in a stock mission (A2 borg07 mid-mission `DisableAllAITeams`) stops building and sending waves but still defends its base; a re-enable or plan load brings it back (game check, original not measured).
 - [ ] LUA-20 follow-up: defend-only / wave-upkeep subset for a disabled seat once the distress-call rule is read (known deviation).
