@@ -126,9 +126,35 @@ fn offer(root: &Path, dir: &Path) -> bool {
         }
     }
 }
+const LOG_LIMIT: usize = 262144;
+
+// A retained suffix can begin after the sensitive marker on a long line.
+// Never pass an unidentified first fragment to the redactor.
+fn retain_tail(tail: &mut Vec<u8>, chunk: &[u8], partial: &mut bool) -> bool {
+    tail.extend_from_slice(chunk);
+    if tail.len() <= LOG_LIMIT {
+        return false;
+    }
+    let cut = tail.len() - LOG_LIMIT;
+    *partial = tail[cut - 1] != b'\n';
+    tail.drain(..cut);
+    true
+}
+
+fn complete_lines(tail: &[u8], partial: bool) -> &[u8] {
+    if partial {
+        tail.iter()
+            .position(|&b| b == b'\n')
+            .map_or(&[], |i| &tail[i + 1..])
+    } else {
+        tail
+    }
+}
+
 fn collect(mut pipe: impl Read, path: PathBuf) {
     let mut buf = [0; 8192];
     let mut tail = Vec::new();
+    let mut partial = false;
     let mut last = Instant::now();
     while let Ok(n) = pipe.read(&mut buf) {
         if n == 0 {
@@ -139,17 +165,21 @@ fn collect(mut pipe: impl Read, path: PathBuf) {
         if path.with_file_name("crash.txt").exists() {
             continue;
         }
-        tail.extend_from_slice(&buf[..n]);
-        if tail.len() > 262144 {
-            tail.drain(..tail.len() - 262144);
+        if retain_tail(&mut tail, &buf[..n], &mut partial) {
             let _ = File::create_new(path.with_file_name("log-truncated"));
         }
         if last.elapsed() > Duration::from_secs(2) {
-            let _ = fs::write(&path, report::clean(&String::from_utf8_lossy(&tail)));
+            let _ = fs::write(
+                &path,
+                report::clean(&String::from_utf8_lossy(complete_lines(&tail, partial))),
+            );
             last = Instant::now();
         }
     }
-    let _ = fs::write(path, report::clean(&String::from_utf8_lossy(&tail)));
+    let _ = fs::write(
+        path,
+        report::clean(&String::from_utf8_lossy(complete_lines(&tail, partial))),
+    );
 }
 pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
     let settings = Settings::load(root);
@@ -290,6 +320,21 @@ pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rotated_log_omits_an_incomplete_leading_line() {
+        let raw = format!("password={}private-part\nsafe line\n", "x".repeat(262144));
+        let mut tail = Vec::new();
+        let mut partial = false;
+        for chunk in raw.as_bytes().chunks(8192) {
+            retain_tail(&mut tail, chunk, &mut partial);
+        }
+        assert_eq!(complete_lines(&tail, partial), b"safe line\n");
+        let mut exact = b"skip me\n".to_vec();
+        partial = false;
+        retain_tail(&mut exact, &vec![b'x'; 262144], &mut partial);
+        assert_eq!(complete_lines(&exact, partial).len(), 262144);
+    }
+
     #[test]
     fn a_draft_survives_log_rotation_and_an_open_reporter_has_exclusive_use() {
         let base = Fixture::new();

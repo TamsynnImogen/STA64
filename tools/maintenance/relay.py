@@ -26,8 +26,8 @@ def sanitize(text):
     # split a secret marker or manufacture an extra Markdown line.
     text = "".join(c for c in text if c.isprintable() or c == "\n")
     text = re.sub(r"(?im)^.*(?:token|password|passwd|secret|api[_ -]?key|gh[pousr]_|github_pat_|"
-                  r"authorization|bearer |cookie|credential|private key).*$", "[removed]", text)
-    text = re.sub(r"(?i)(?:/|[a-z]:\\|\\\\|https?://).*|(?:\d{1,3}\.){3}\d{1,3}|"
+                  r"authorization|bearer|cookie|credential|private key).*$", "[removed]", text)
+    text = re.sub(r"(?i)(?:[\\/]|[a-z]:\\|https?://).*|(?:\d{1,3}\.){3}\d{1,3}|"
                   r"(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]+", "[private]", text)
     return text.translate(
         str.maketrans({"@": "＠", "$": "＄", "<": "‹", ">": "›", "#": "＃", chr(96): "'"}))

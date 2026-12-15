@@ -58,7 +58,11 @@ engine_config.json, logs/sta64.log, crash/crash_info.txt and one selected PNG
 when a failure follows a noisy loading sequence. The helper marks truncation. The public issue preview uses
 shorter text excerpts. No ZIP or image upload is implemented. **Read the preview**.
 Filtering of paths, account names, network addresses and credential-like lines
-is best effort. Contact is deliberately shared as entered. Screenshots can
+is best effort. The helper removes invisible controls before filtering,
+drops the incomplete first line after log rotation and filters complete lines
+before taking a shorter excerpt. A recovered session contributes only its
+version, commit, channel, start time and build timestamp by default plus the
+calculated duration. Contact is deliberately shared as entered. Screenshots can
 expose personal information or copyrighted assets. Never include credentials,
 private matches, game assets, dumps or proprietary research. Review the ZIP
 before sharing it by email or Discord.
