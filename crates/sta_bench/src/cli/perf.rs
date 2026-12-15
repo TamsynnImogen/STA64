@@ -203,7 +203,7 @@ pub(crate) fn perf(o: &Opts) -> Outcome {
                 args.push("--perf-systems".into());
             }
             println!("perf: {profile} {size} ...");
-            let mut cmd = Command::new("sh");
+            let mut cmd = super::tier2::sta64_command("sh");
             cmd.args(["-c", "renice -n 10 -p $$ >/dev/null 2>&1; exec \"$0\" \"$@\""]).arg(&bin).args(&args);
             // Headless means headless: no display server of the user's session, no sound device.
             cmd.env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY").env("STA64_RENDER_PROFILE", profile);
