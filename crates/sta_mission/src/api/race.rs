@@ -96,13 +96,27 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     class.set(
         "find",
         lua.create_function(move |lua, args: MultiValue| {
-            // Called as `Race.find(name)`; also tolerate `Race:find(name)`.
+            // Called as `Race.find(name)`; also tolerate `Race:find(name)`. `Race.find(number)`
+            // takes the race's place in the race list, as `number` gives it (the loader's integer
+            // form looks the engine's race record up by that number; read from the executable,
+            // static).
+            if let Some(number) = args.iter().rev().find_map(|v| match v {
+                Value::Integer(n) => Some(*n),
+                Value::Number(n) if n.fract() == 0.0 => Some(*n as i64),
+                _ => None,
+            }) {
+                let name = c.borrow().content.as_ref().and_then(|db| db.race_script_values_by_number(number)).map(|v| v.name.clone());
+                return match name {
+                    Some(r) => Ok(Value::UserData(lua.create_userdata(Race(r, c.clone()))?)),
+                    None => Ok(Value::Nil),
+                };
+            }
             let name = args.iter().rev().find_map(|v| match v {
                 Value::String(s) => s.to_str().ok().map(|s| s.to_owned()),
                 _ => None,
             });
             let Some(name) = name else {
-                return Err(mlua::Error::runtime("Race.find expects a race name"));
+                return Err(mlua::Error::runtime("Race.find expects a race name or number"));
             };
             match races(&c).into_iter().find(|r| r.eq_ignore_ascii_case(&name)) {
                 Some(r) => Ok(Value::UserData(lua.create_userdata(Race(r, c.clone()))?)),

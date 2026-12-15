@@ -5,11 +5,12 @@
 //! - Hooks belong to the unit, not to one handle: every handle of the unit sees them.
 //! - `hook` returns false and keeps the first hook when the unit already has one with that id.
 //!   `unhook` takes an id or a hook object and returns whether it removed one.
-//! - The loader checks its references at the start of each of its ticks, before the timers and
-//!   monitors. A unit that is gone fires its `OnDestroy` hooks once, with nil for the entity (the
+//! - The loader checks its references at the start of each of its update passes
+//!   (`Game.updateTime`), before the timers and monitors. A unit that is gone fires its `OnDestroy` hooks once, with nil for the entity (the
 //!   loader looks the unit up again after it has gone), and its hooks are dropped. A unit the
 //!   engine replaced (an upgrade, a separation) fires `OnReplace` with the successor instead, and
-//!   its hooks follow the successor.
+//!   its hooks follow the successor. On the Fleet Operations hook profiles every handle of the
+//!   unit follows it too (the loader's references are shared by all handles of a unit).
 //! - Each hook is called as `fn(receiver, entity, hook)` when the receiver is a truthy value,
 //!   else `fn(entity, hook)`; `hook.id` and `hook.argument` are as given.
 //!
@@ -133,7 +134,11 @@ struct Firing {
     entity: Option<EntityId>,
 }
 
-/// Check every hooked unit against the view and this tick's events, then call the hooks.
+/// Check every hooked unit against the view and the events since the last update pass, then call
+/// the hooks. On the Fleet Operations hook profiles every handle of a replaced unit names its
+/// successor before the hooks run, as the loader's shared reference does when its update finds
+/// the replacement (`mmm_loader.dll`, read from its source; the replacement link from the
+/// executable, static); elsewhere a handle keeps naming the unit that is gone.
 pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
     let firings: Vec<Firing> = {
         let mut c = ctx.borrow_mut();
@@ -143,7 +148,7 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
         targets.dedup();
         let mut out = Vec::new();
         for id in targets {
-            let successor = c.events.iter().find_map(|e| match e {
+            let successor = c.pass_events.iter().find_map(|e| match e {
                 SimEvent::Replaced { old, new, .. } if *old == id => Some(*new),
                 _ => None,
             });
@@ -155,15 +160,18 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
         }
         out
     };
-    for firing in firings {
-        // The hooks as they stand now, a copy: a callback may add or remove hooks.
-        let calls: Vec<(u64, String, Option<Value>, Function, Value)> = ctx.borrow().entity_hooks.rows.iter()
-            .filter(|r| r.target.id() == Some(firing.target) && r.kind == firing.kind)
-            .map(|r| (r.serial, r.id.clone(), r.receiver.clone(), r.func.clone(), r.argument.clone()))
-            .collect();
-        // After the replacement the unit's hooks follow its successor; a gone unit's are dropped.
-        {
-            let mut c = ctx.borrow_mut();
+    // The hooks as they stand now, a copy per firing: a callback may add or remove hooks.
+    type Call = (u64, String, Option<Value>, Function, Value);
+    let mut calls: Vec<(&Firing, Vec<Call>)> = Vec::new();
+    {
+        let mut c = ctx.borrow_mut();
+        for firing in &firings {
+            let list = c.entity_hooks.rows.iter()
+                .filter(|r| r.target.id() == Some(firing.target) && r.kind == firing.kind)
+                .map(|r| (r.serial, r.id.clone(), r.receiver.clone(), r.func.clone(), r.argument.clone()))
+                .collect();
+            calls.push((firing, list));
+            // After the replacement the unit's hooks follow its successor; a gone unit's are dropped.
             match firing.entity {
                 Some(new) => {
                     for r in c.entity_hooks.rows.iter_mut().filter(|r| r.target.id() == Some(firing.target)) {
@@ -173,7 +181,18 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
                 None => c.entity_hooks.rows.retain(|r| r.target.id() != Some(firing.target)),
             }
         }
-        for (serial, id, receiver, func, argument) in calls {
+        if c.content.as_deref().is_some_and(|db| db.profile().has_fo_hook()) {
+            let replaced: Vec<(EntityId, EntityId)> = c.pass_events.iter().filter_map(|e| match e {
+                SimEvent::Replaced { old, new, .. } => Some((*old, *new)),
+                _ => None,
+            }).collect();
+            for (old, new) in replaced {
+                c.unit_refs.get_mut().follow(old, new);
+            }
+        }
+    }
+    for (firing, list) in calls {
+        for (serial, id, receiver, func, argument) in list {
             crate::sandbox::refill(lua);
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> mlua::Result<()> {
                 let entity = match firing.entity {

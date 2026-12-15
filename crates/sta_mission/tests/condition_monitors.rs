@@ -34,7 +34,7 @@ fn initial_true_suppresses_first_true_then_edge_commits_before_callback() {
         end, nil)
         m:hook('hit', MonitorHook.Type.OnTrue, nil, function(instance, arg)
             FIRED = FIRED + 1
-            SEEN = {instance == m, arg.argument == nil, instance.id, instance.state, instance.hooks}
+            SEEN = {instance == m, arg.argument == nil, instance.id, instance.state, instance.hooks.hit.id}
             Player(0).resources.dilithium = 7
         end, nil)
     "#,
@@ -47,8 +47,8 @@ fn initial_true_suppresses_first_true_then_edge_commits_before_callback() {
     rt.eval::<()>("P=true").unwrap();
     let commands = tick(&mut rt, 2);
     assert_eq!(rt.eval::<u32>("return FIRED").unwrap(), 1);
-    let seen: (bool, bool, String, bool, u32) = rt.eval("return SEEN[1],SEEN[2],SEEN[3],SEEN[4],SEEN[5]").unwrap();
-    assert_eq!(seen, (true, true, "edge".into(), true, 1));
+    let seen: (bool, bool, String, bool, String) = rt.eval("return SEEN[1],SEEN[2],SEEN[3],SEEN[4],SEEN[5]").unwrap();
+    assert_eq!(seen, (true, true, "edge".into(), true, "hit".into()));
     assert_eq!(commands.len(), 1);
     assert_eq!(commands[0].player, PlayerId::SCRIPT);
     assert_eq!(
@@ -83,7 +83,7 @@ fn cancellation_and_new_registrations_are_safe_within_a_poll_batch() {
     rt.eval::<()>("P=true").unwrap();
     assert!(tick(&mut rt, 0).is_empty());
     assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["first".to_string()]);
-    assert_eq!(rt.eval::<u32>("return first.hooks").unwrap(), 1);
+    assert_eq!(rt.eval::<u32>("local n=0 for _ in pairs(first.hooks) do n=n+1 end return n").unwrap(), 1);
     assert!(tick(&mut rt, 1).is_empty());
     assert_eq!(
         rt.eval::<Vec<String>>("return LOG").unwrap(),
@@ -135,23 +135,32 @@ fn malformed_constructor_and_hook_calls_leave_registration_unchanged() {
     let mut rt = runtime(
         "m=Monitor('good',false,nil,function() return false end,nil); m:hook('ok',MonitorHook.Type.OnTrue,nil,function()end,nil)",
     );
-    assert_eq!(rt.eval::<u32>("return m.hooks").unwrap(), 1);
+    assert_eq!(rt.eval::<u32>("local n=0 for _ in pairs(m.hooks) do n=n+1 end return n").unwrap(), 1);
     for script in [
         "Monitor('missing',false,nil)",
         "Monitor(1,false,nil,function() return false end,nil)",
-        "Monitor('good',false,nil,function() return false end,nil)",
         "Monitor('badbool',0,nil,function() return false end,nil)",
-        "Monitor('badslot',false,1,function() return false end,nil)",
-        "m:hook('ok',MonitorHook.Type.OnTrue,nil,function()end,nil)",
         "m:hook(1,MonitorHook.Type.OnTrue,nil,function()end,nil)",
         "m:hook('badtype','Unsupported',nil,function()end,nil)",
-        "m:hook('badslot',MonitorHook.Type.OnTrue,1,function()end,nil)",
         "m:hook('missing',MonitorHook.Type.OnTrue,nil,function()end)",
     ] {
         assert!(rt.eval::<()>(script).is_err(), "{script}");
-        assert_eq!(rt.eval::<u32>("return m.hooks").unwrap(), 1, "{script}");
+        assert_eq!(rt.eval::<u32>("local n=0 for _ in pairs(m.hooks) do n=n+1 end return n").unwrap(), 1, "{script}");
         assert!(rt.take_commands().is_empty(), "{script} queued a command");
     }
+    // The loader's own shapes: a repeated monitor id makes another monitor, a condition or hook
+    // table is a receiver, and a repeated hook id is dropped silently (the first hook stays).
+    for script in [
+        "Monitor('good',false,nil,function() return false end,nil)",
+        "Monitor('withtable',false,{},function() return false end,nil)",
+        "m:hook('ok',MonitorHook.Type.OnTrue,nil,function()end,nil)",
+        "m:hook('withtable',MonitorHook.Type.OnTrue,{},function()end,nil)",
+    ] {
+        assert!(rt.eval::<()>(script).is_ok(), "{script}");
+        assert!(rt.take_commands().is_empty(), "{script} queued a command");
+    }
+    assert_eq!(rt.eval::<u32>("local n=0 for _ in pairs(m.hooks) do n=n+1 end return n").unwrap(), 2);
+    assert_eq!(rt.eval::<u32>("return #Monitor.getAll()").unwrap(), 3);
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
 }
 
@@ -181,7 +190,7 @@ fn predicate_mutations_keep_old_hook_serial_out_of_the_current_edge() {
         CommandKind::Edit(Edit::Cargo(PlayerId(0), 0, Fixed::from_int(42)))
     );
     assert!(rt.eval::<Vec<String>>("return LOG").unwrap().is_empty());
-    assert_eq!(rt.eval::<u32>("return m.hooks").unwrap(), 1);
+    assert_eq!(rt.eval::<u32>("local n=0 for _ in pairs(m.hooks) do n=n+1 end return n").unwrap(), 1);
     assert!(tick(&mut rt, 1).is_empty());
     assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["new".to_string()]);
     rt.eval::<()>("P=false").unwrap();
@@ -254,7 +263,7 @@ fn throwing_hook_does_not_charge_its_replacement_with_the_same_name() {
     }
     let calls: (u32, u32) = rt.eval("return OLD, NEW").unwrap();
     assert_eq!(calls, (5, 5), "replacement must get its own five-error budget");
-    assert_eq!(rt.eval::<u32>("return m.hooks").unwrap(), 1);
+    assert_eq!(rt.eval::<u32>("local n=0 for _ in pairs(m.hooks) do n=n+1 end return n").unwrap(), 1);
     assert_eq!(
         rt.errors().len(),
         10,

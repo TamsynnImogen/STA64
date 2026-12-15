@@ -17,20 +17,20 @@ edit ledger before the batch starts). Lines say "add a test" unless a test on ma
 
 ### Batch L1: loader rules on the Lua side (no new edit)
 
-- [ ] `EntityFinder:find(n)` with a number returns at most n matches; today the number is read as a player filter. Read from the loader source. Add a test. (#2028, L1)
-- [ ] Condition monitors follow the loader: repeated monitor ids make separate monitors, a non-nil condition table and a truthy hook table are passed first to their callbacks, a repeated hook id keeps the first hook silently, `unhook` answers whether it removed one, `hooks` is a table by id, and every `stop()` call runs the stop hooks. Read from the loader source. Add a test (and change the malformed-constructor test). (#2028, L1)
-- [ ] Entity handles of a unit the engine replaced follow its successor on Fleet Operations and Roots profiles, as the loader's shared reference does; entity hooks fire on the loader's update passes. Today only the hooks move. Read from the loader source and the executable, static. Add a test. (#2028, L1)
-- [ ] `entity.hooks` is a table by hook id. Bound on main, no test reads it: add a test. (#2028, L1)
-- [ ] `entity.name` of a craft answers its drawn display name (with the repeat suffix) until a script renames it, and a wormhole answers its display name; other classes treat `name` as an unknown field. Today a craft reads "" and name finders miss it. Read from the loader source and the executable, static. Add a test. (#2028, L1)
-- [ ] `entity:isType(Entity.Type.Craft)` follows the engine's craft classes by class label, planets, research pods, planet mining bases, mining stations and cargo ships included, and `Entity.Type.*` are the loader's numbers. Read from the executable and the loader, static. Add a test (the planet test that expects no craft fields changes). (#2028, L1)
-- [ ] `entity:isType(Entity.Type.Wormhole)` is true for wormhole gates by the engine's gate class label; today it is never true. Read from the executable and the loader, static. Add a test. (#2028, L1)
-- [ ] `Game.updateTime` also spaces entity hooks, event monitors and text input, delivering the events of the skipped ticks at the next pass. Read from the loader source. Add a test. (#2028, L1)
-- [ ] `Debug.commandLine` answers `mods/<folder>/` for the active Roots mod, and script paths that start with it still resolve in STA64's mounted tree. Read from the loader source. Add a test. (#2028, L1)
-- [ ] `Race.instantActionSlot` of a race whose ODF has no slot answers minus one. Main follows it; add the absent case to the race fields test. Read from the loader source. (#2028, L1)
-- [ ] `Race.number` is the race's place in the races list counted from zero, and `Race.find(number)` returns that race. Main follows it; add a round-trip test. Read from the executable, static. (#2028, L1)
-- [ ] `Order.SpecialWeaponHigh` and `Order.MoveMedium` follow the same autonomy-then-stop rule in Roots (the Roots handler is the stock one). Bound on main; extend the autonomy order test with both. Read from the executable, static. (#2028, L1)
-- [ ] `Camera:center(path, index)` centres the camera on that path point, the loader's third form. Read from the loader source. Add a test. (#2028, L1)
-- [ ] `Camera.target = v` centres the camera on v, as the loader's property setter does. The getter keeps answering the last scripted centre: the live camera is per client and mission Lua stays deterministic (ruling Q9). Read from the loader source. Add a test. (#2028, L1)
+- [x] `EntityFinder:find(n)` with a number returns at most n matches; today the number is read as a player filter. Read from the loader source. Add a test. (#2028, L1)
+- [x] Condition monitors follow the loader: repeated monitor ids make separate monitors, a non-nil condition table and a truthy hook table are passed first to their callbacks, a repeated hook id keeps the first hook silently, `unhook` answers whether it removed one, `hooks` is a table by id, and every `stop()` call runs the stop hooks. Read from the loader source. Add a test (and change the malformed-constructor test). (#2028, L1)
+- [x] Entity handles of a unit the engine replaced follow its successor on Fleet Operations and Roots profiles, as the loader's shared reference does; entity hooks fire on the loader's update passes. Today only the hooks move. Read from the loader source and the executable, static. Add a test. (#2028, L1)
+- [x] `entity.hooks` is a table by hook id. Bound on main, no test reads it: add a test. (#2028, L1)
+- [x] `entity.name` of a craft answers its drawn display name (with the repeat suffix) until a script renames it, and a wormhole answers its display name; other classes treat `name` as an unknown field. Today a craft reads "" and name finders miss it. Read from the loader source and the executable, static. Add a test. (#2028, L1)
+- [x] `entity:isType(Entity.Type.Craft)` follows the engine's craft classes by class label, planets, research pods, planet mining bases, mining stations and cargo ships included, and `Entity.Type.*` are the loader's numbers. Read from the executable and the loader, static. Add a test (the planet test that expects no craft fields changes). (#2028, L1)
+- [x] `entity:isType(Entity.Type.Wormhole)` is true for wormhole gates by the engine's gate class label; today it is never true. Read from the executable and the loader, static. Add a test. (#2028, L1)
+- [x] `Game.updateTime` also spaces entity hooks, event monitors and text input, delivering the events of the skipped ticks at the next pass. Read from the loader source. Add a test. (#2028, L1)
+- [x] `Debug.commandLine` answers `mods/<folder>/` for the active Roots mod, and script paths that start with it still resolve in STA64's mounted tree. Read from the loader source. Add a test. (#2028, L1)
+- [x] `Race.instantActionSlot` of a race whose ODF has no slot answers minus one. Main follows it; add the absent case to the race fields test. Read from the loader source. (#2028, L1)
+- [x] `Race.number` is the race's place in the races list counted from zero, and `Race.find(number)` returns that race. Main follows it; add a round-trip test. Read from the executable, static. (#2028, L1)
+- [x] `Order.SpecialWeaponHigh` and `Order.MoveMedium` follow the same autonomy-then-stop rule in Roots (the Roots handler is the stock one). Bound on main; extend the autonomy order test with both. Read from the executable, static. (#2028, L1)
+- [x] `Camera:center(path, index)` centres the camera on that path point, the loader's third form. Read from the loader source. Add a test. (#2028, L1)
+- [x] `Camera.target = v` centres the camera on v, as the loader's property setter does. The getter keeps answering the last scripted centre: the live camera is per client and mission Lua stays deterministic (ruling Q9). Read from the loader source. Add a test. (#2028, L1)
 
 ### Batch L2: seats, orders and session values (no new edit; one AI hub request)
 
@@ -78,7 +78,7 @@ edit ledger before the batch starts). Lines say "add a test" unless a test on ma
 - [ ] `transferRates` reads crew and officers from the class's own transfer-rate keys, like the other resources (today they read 0). Read from the executable and the loader, static. Add a test. (#2028, P2)
 - [ ] `buildFreighter()`'s freighter joins the station's berth line and queues there, and gets the spawn-cloak step; its handle still resolves on the next update (kept). Read from the executable, static. Add a test. (#2028, P2)
 - [ ] `dockingState` reads Exit for one update at the end of a visit and then 0, and the berth (`dockedShip`, `isShipDocked`, `dockedFerengi`) reads empty from then, while the trader still drives clear. Read from the executable, static. Add a test. (#2028, P2)
-- [ ] Ignored on purpose: `repairTarget = craft` repairs without showing the repair weapon's shot; the shot needs shot handles (batch R5 ruling). Covered by `docks::a_repair_target_write_on_a_craft_is_a_one_shot_repair`. (#2028, P2)
+- [ ] Ignored on purpose: `repairTarget = craft` repairs without showing the repair weapon's shot; the shot needs shot handles, which mission Lua v1 does not have (#2124). Covered by `docks::a_repair_target_write_on_a_craft_is_a_one_shot_repair`. (#2028, P2)
 
 ### Batch H1: client presentation (two new edits, presentation sub-variants)
 
@@ -97,6 +97,6 @@ edit ledger before the batch starts). Lines say "add a test" unless a test on ma
 
 ### Blocked
 
-- [ ] Shot handles (batch R5: `Ordnance`, `Explosion`, `Missile`, `Artillery`, `PhotonTorpedo` members, shot colours, `Ordnance.damage` and `DamageFlags`): in the original every shot and explosion is an engine entity that the loader's finders return. Needs Cedric's ruling: shots without handles in v1 (a documented behaviour change, the names stay counted, `DamageFlags` constants bound), or handles, first read-only. Read from the executable and the loader, static. (#2028, R5)
+- [x] Shot handles (batch R5: `Ordnance`, `Explosion`, `Missile`, `Artillery`, `PhotonTorpedo` members, shot colours, `Ordnance.damage` and `DamageFlags`): ruled 2026-12-15, no shot handles in mission Lua v1 and read-only handles after alpha (#2124). The shot classes stay defined, every member reads nil and a write changes nothing, both counted; `OrdnanceDamage.DamageFlags.*` are bound with the loader's values (`api/shots.rs`, behaviour-change row in `mission-roots-l1-loader.md`). The read-only handles are tracked on #2124. (#2028, R5)
 - [ ] `Map.getVisibility(pos, player)` waits for a simulation-side explored and visible grid (the fog package); until then it stays counted rather than answering a fixed value. Read from the executable, static. (#2028)
 - [ ] `entity:addWeapon(name)` stays counted until the engine's add-weapon routine is read and a bench run shows the added weapon firing. Not read yet. (#2028)

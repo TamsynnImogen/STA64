@@ -64,7 +64,7 @@ fn with<R>(e: &Entity, f: impl FnOnce(&Ctx, Option<&UnitView>) -> R) -> R {
 /// Whether the handle names a craft (any live or pending unit whose class is one, or whose class
 /// is unknown).
 fn craft(e: &Entity) -> bool {
-    with(e, |c, u| u.is_some_and(|u| c.def(u).is_none_or(|d| is_type(&d.class.0, "Craft"))))
+    with(e, |c, u| u.is_some_and(|u| c.def(u).is_none_or(|d| is_type(&d.class.0, super::entity::CRAFT))))
 }
 
 fn wormhole(e: &Entity) -> bool {

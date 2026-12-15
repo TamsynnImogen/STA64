@@ -50,31 +50,114 @@ impl Entity {
 /// `hullValue` and `maxHull` of a handle that names nothing live.
 const DEAD_HULL: f64 = -1.0;
 
-/// Whether a def class satisfies `Entity.Type.<t>`.
-pub(crate) fn is_type(class: &str, t: &str) -> bool {
-    let (class, t) = (class.to_ascii_lowercase(), t.to_ascii_lowercase());
-    if t == "entity" || t == "gameobject" || t == class {
-        return true;
+/// The loader's `Entity.Type` constants: each name's number is its place in the loader's type
+/// enumeration, which `isType` takes (`mmm_loader.dll`, read from its source, and the numbers
+/// checked in its binary, static). `ResourceInterface` is the loader's resource container type.
+pub(crate) const ENTITY_TYPES: &[(&str, i64)] = &[
+    ("Entity", 0), ("GameObject", 1), ("Craft", CRAFT), ("CargoShip", 3), ("RepairShip", 4), ("Freighter", 5),
+    ("Colony", 6), ("ResearchPod", 7), ("ResearchStation", 8), ("Scavenger", 9), ("PlanetMiningBase", 10),
+    ("SensorArray", 11), ("MineArray", 12), ("Producer", 13), ("Planet", 14), ("Evolver", 15), ("MiningStation", 16),
+    ("TradingStation", 17), ("Shipyard", 18), ("Starbase", 19), ("ConstructionRig", 20), ("TerrainObject", 21),
+    ("AsteroidField", 22), ("Scrap", 23), ("LatinumNebula", 24), ("BackgroundObject", 25), ("BackgroundPlanet", 26),
+    ("UtritiumBall", 27), ("AreaEffectObject", 28), ("IonStorm", 29), ("Wormhole", 30), ("Nebula", 31),
+    ("BlackHole", 32), ("ConstructionObject", 33), ("Ordnance", 34), ("Beam", 35), ("Phaser", 36), ("BeamToggle", 37),
+    ("Missile", 38), ("PhotonTorpedo", 39), ("Bullet", 40), ("Artillery", 41), ("PulsePhaser", 42), ("Mine", 43),
+    ("GravityMine", 44), ("AntimatterMine", 45), ("Explosion", 46), ("ResourceTransferInterface", 47),
+    ("ResourceInterface", 48),
+];
+
+/// `Entity.Type.Craft`.
+pub(crate) const CRAFT: i64 = 2;
+
+/// The engine's class labels of the classes built on its craft class: the craft constructor
+/// sets the craft type bit, so planets, research pods, planet mining bases, mining stations and
+/// cargo ships are craft too (read from the executable, static; the trading station, repair
+/// ship and mine array follow the loader's class tree, their constructors not traced).
+const CRAFT_LABELS: &[&str] = &[
+    "craft", "cargo_ship", "repairship", "freighter", "colony", "pod", "research", "scavenger", "p_mining", "sensor",
+    "minearray", "producer", "planet", "evolver", "mining", "trading_station", "shipyard", "starbase", "constructionrig",
+];
+
+/// The labels of the classes built on the engine's producer class (read from the executable, static).
+const PRODUCER_LABELS: &[&str] =
+    &["producer", "planet", "evolver", "mining", "trading_station", "shipyard", "starbase", "constructionrig", "research"];
+
+/// The labels of the engine's area effect classes (the loader tests their type bits).
+const AREA_EFFECT_LABELS: &[&str] = &["wormhole_obj", "nebula_obj", "blackhole_obj", "ionstorm_obj", "areaeffect_obj"];
+
+/// The `Entity.Type` number of `v`: the number itself, or a type name (STA64 also takes the names).
+pub(crate) fn type_number(v: &Value) -> Option<i64> {
+    match v {
+        Value::Integer(n) => Some(*n),
+        Value::Number(n) if n.fract() == 0.0 => Some(*n as i64),
+        Value::String(s) => {
+            let s = s.to_string_lossy();
+            ENTITY_TYPES.iter().find(|(name, _)| name.eq_ignore_ascii_case(&s)).map(|(_, n)| *n)
+        }
+        _ => None,
     }
-    match t.as_str() {
-        "craft" => matches!(
-            class.as_str(),
-            "freighter" | "cargoship" | "constructionrig" | "repairship" | "scavenger" | "evolver" | "miningship"
-                // Parsed ODF craft labels include static sensors and yards.
-                // Producer/Shipyard/Starbase also inherit Craft in the binding metadata.
-                | "sensor" | "shipyard" | "starbase" | "miningstation"
-                // A Roots mission (Politics by Other Means) finds its `research`-class relay station
-                // with `Entity.Type.Craft` and sets its crew, shields and hull (read from data:
-                // the shipped script; the class tree itself not measured).
-                | "research"
-        ),
-        "producer" => matches!(class.as_str(), "shipyard" | "starbase" | "miningstation"),
-        "shipyard" => class == "starbase",
+}
+
+/// Whether a unit of class label `class` is of loader type `t`, by the engine's class tree
+/// (`isType` tests the engine's type bits and class names; read from the loader's source and the
+/// executable, static). Every unit is an `Entity` and a `GameObject`; STA64 has no shots,
+/// explosions or construction placeholders as units, so those types are never true.
+pub(crate) fn is_type(class: &str, t: i64) -> bool {
+    let class = class.to_ascii_lowercase();
+    let c = class.as_str();
+    let one = |labels: &[&str]| labels.contains(&c);
+    match t {
+        0 | 1 => true,
+        CRAFT => one(CRAFT_LABELS),
+        3 => c == "cargo_ship",
+        4 => c == "repairship",
+        5 => c == "freighter",
+        6 => c == "colony",
+        7 => c == "pod",
+        8 => c == "research",
+        9 => c == "scavenger",
+        10 => c == "p_mining",
+        11 => c == "sensor",
+        12 => c == "minearray",
+        13 => one(PRODUCER_LABELS),
+        14 => c == "planet",
+        15 => c == "evolver",
+        16 => one(&["mining", "trading_station"]),
+        17 => c == "trading_station",
+        18 => one(&["shipyard", "starbase"]),
+        19 => c == "starbase",
+        20 => c == "constructionrig",
+        21 => one(&["asteroidfield", "background_obj", "scrap", "u_ball_obj", "latinum"]) || one(AREA_EFFECT_LABELS),
+        22 => c == "asteroidfield",
+        23 => c == "scrap",
+        24 => c == "latinum",
+        25 => c == "background_obj",
+        27 => c == "u_ball_obj",
+        28 => one(AREA_EFFECT_LABELS),
+        29 => c == "ionstorm_obj",
+        30 => c == "wormhole_obj",
+        31 => c == "nebula_obj",
+        32 => c == "blackhole_obj",
         _ => false,
     }
 }
 
+/// `isType(t)` and the finder's `type`: a type number or name by [`is_type`]; any other string
+/// compares with the class label, as STA64 did before the numbers.
+fn is_type_value(class: &str, t: &Value) -> bool {
+    match type_number(t) {
+        Some(n) => is_type(class, n),
+        None => matches!(t, Value::String(s) if s.to_string_lossy().eq_ignore_ascii_case(class)),
+    }
+}
+
+/// The handle value of `key`: a unit's handle shares the unit's reference ([`EntityRef::Unit`]).
+/// The context must not be borrowed mutably.
 fn entity_ref_value(lua: &Lua, ctx: &Shared, key: EntityRef) -> mlua::Result<Value> {
+    let key = match key {
+        EntityRef::Existing(id) => ctx.borrow().unit_refs.borrow_mut().get(id),
+        key => key,
+    };
     Ok(Value::UserData(lua.create_userdata(Entity { key, ctx: ctx.clone() })?))
 }
 
@@ -126,16 +209,44 @@ impl UserData for Entity {
         });
         f.add_field_method_get("crew", |_, e| Ok(e.num("Entity.crew", |u| u.crew.map_or(0.0, |c| c[0].to_f32() as f64))));
         f.add_field_method_get("maxCrew", |_, e| Ok(e.num("Entity.maxCrew", |u| u.crew.map_or(0.0, |c| c[1].to_f32() as f64))));
-        f.add_field_method_get("name", |_, e| {
-            let c = e.ctx.borrow();
-            // A wormhole's `name` is its display name (`roots_world`).
-            if let Some(name) = super::roots_world::gate_name(&c, e) {
-                return Ok(name);
+        // MMM binds `name` on craft and wormholes only. A craft answers the name a script gave it,
+        // else the name the simulation drew from its class's `possibleCraftNames` with the repeat
+        // suffix, else ""; a wormhole answers the name a script gave it, else "" (read from the
+        // loader source; the drawn name from the executable, static). On other classes `name` is
+        // an unknown field: it reads what this handle stored, else the counted stub.
+        f.add_field_function_get("name", |lua, this| {
+            let (kind, value) = {
+                let e = this.borrow::<Entity>()?;
+                let c = e.ctx.borrow();
+                // A wormhole's `name` is its display name from sim state (`roots_world`).
+                if let Some(name) = super::roots_world::gate_name(&c, &e) {
+                    return Ok(Value::String(lua.create_string(&name)?));
+                }
+                let u = e.key.id().and_then(|id| c.alive(id)).or_else(|| e.key.hint());
+                let class = u.and_then(|u| c.def(u)).map(|d| d.class.0.to_ascii_lowercase());
+                let named = match class.as_deref() {
+                    None => u.is_some(),
+                    Some(class) => is_type(class, CRAFT) || class == "wormhole_obj",
+                };
+                if !named {
+                    (false, String::new())
+                } else if let Some(spawn::Overlay::Text(t)) = spawn::overlay_get(&c, &e.key, "Entity.name") {
+                    (true, t)
+                } else if let Some(set) = e.key.id().and_then(|id| c.view.attrs.names.binary_search_by_key(&id, |r| r.0).ok().map(|i| c.view.attrs.names[i].1.clone())) {
+                    (true, set)
+                } else {
+                    let drawn = u.zip(u.and_then(|u| c.def(u))).and_then(|(u, d)| {
+                        let assigned = c.view.craft_name(u.id)?;
+                        let base = d.stats.possible_craft_names.get(usize::from(assigned.row))?.trim();
+                        (!base.is_empty()).then(|| assigned.display(base))
+                    });
+                    (true, drawn.unwrap_or_default())
+                }
+            };
+            if !kind {
+                return super::roots_fields::unknown(lua, &this, "name");
             }
-            if let Some(spawn::Overlay::Text(t)) = spawn::overlay_get(&c, &e.key, "Entity.name") {
-                return Ok(t);
-            }
-            Ok(e.key.id().and_then(|id| c.view.attrs.names.binary_search_by_key(&id, |r| r.0).ok().map(|i| c.view.attrs.names[i].1.clone())).unwrap_or_default())
+            Ok(Value::String(lua.create_string(&value)?))
         });
         for name in ["player", "owner"] {
             f.add_field_method_get(name, move |lua, e| {
@@ -216,7 +327,18 @@ impl UserData for Entity {
             spawn::assign(&mut e.ctx.borrow_mut(), &e.key, AttrEdit::Shields(to));
             Ok(())
         });
-        f.add_field_method_set("name", |_, e, value: Value| {
+        f.add_field_function_set("name", |lua, this: AnyUserData, value: Value| {
+            let named = {
+                let e = this.borrow::<Entity>()?;
+                e.with(|c, u| match u.and_then(|u| c.def(u)) {
+                    Some(d) => is_type(&d.class.0, CRAFT) || d.class.0.eq_ignore_ascii_case("wormhole_obj"),
+                    None => u.is_some(),
+                })
+            };
+            if !named {
+                return super::handle_fields::store(lua, &this, Value::String(lua.create_string("name")?), value);
+            }
+            let e = this.borrow::<Entity>()?;
             let mut c = e.ctx.borrow_mut();
             if super::roots_world::set_gate_name(&mut c, e, &value) {
                 return Ok(());
@@ -419,11 +541,9 @@ impl UserData for Entity {
 
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
         m.add_method("isType", |_, e, t: Value| {
-            let Value::String(t) = t else { return Ok(false) };
-            let t = t.to_string_lossy();
             Ok(e.with(|c, u| match u.and_then(|u| c.def(u)) {
-                Some(d) => is_type(&d.class.0, &t),
-                None => u.is_some() && is_type("", &t),
+                Some(d) => is_type_value(&d.class.0, &t),
+                None => u.is_some() && is_type_value("", &t),
             }))
         });
         m.add_method("canPlayerSee", |_, e, p: Value| {
@@ -506,13 +626,6 @@ fn give_order(ctx: &Shared, key: EntityRef, args: &MultiValue) {
     }
 }
 
-fn str_of(v: &Value) -> Option<String> {
-    match v {
-        Value::String(s) => Some(s.to_string_lossy()),
-        _ => None,
-    }
-}
-
 /// Entities matching a filter, ascending id.
 fn odf_stem(name: &str) -> &str {
     if name.get(name.len().saturating_sub(4)..).is_some_and(|s| s.eq_ignore_ascii_case(".odf")) {
@@ -529,7 +642,7 @@ fn validate_owner_filter(ctx: &Shared, value: &Value, owner: Option<sta_core::Pl
     Ok(())
 }
 
-fn find(lua: &Lua, ctx: &Shared, filter: &Value, predicates: &[mlua::Function]) -> mlua::Result<Vec<EntityRef>> {
+fn find(lua: &Lua, ctx: &Shared, filter: &Value, predicates: &[mlua::Function], cap: Option<usize>) -> mlua::Result<Vec<EntityRef>> {
     let ci = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
     let (mut label, mut odf, mut class, mut ty, mut owner) = (None, None, None, None, None);
     let mut any_name: Option<String> = None;
@@ -540,7 +653,7 @@ fn find(lua: &Lua, ctx: &Shared, filter: &Value, predicates: &[mlua::Function]) 
             label = t.get::<Value>("label")?.as_string().map(|s| s.to_string_lossy());
             odf = t.get::<Value>("odf")?.as_string().map(|s| s.to_string_lossy());
             class = t.get::<Value>("class")?.as_string().map(|s| s.to_string_lossy());
-            ty = str_of(&t.get::<Value>("type")?);
+            ty = Some(t.get::<Value>("type")?).filter(|v| !v.is_nil());
             let player = t.get::<Value>("player")?;
             owner = player_of(&ctx.borrow(), &player);
             validate_owner_filter(ctx, &player, owner)?;
@@ -575,7 +688,7 @@ fn find(lua: &Lua, ctx: &Shared, filter: &Value, predicates: &[mlua::Function]) 
         if class.as_deref().is_some_and(|k| !ci(cls, k)) {
             return false;
         }
-        if ty.as_deref().is_some_and(|t| !is_type(cls, t)) {
+        if ty.as_ref().is_some_and(|t| !is_type_value(cls, t)) {
             return false;
         }
         if owner.is_some_and(|o| u.owner != o) {
@@ -600,7 +713,10 @@ fn find(lua: &Lua, ctx: &Shared, filter: &Value, predicates: &[mlua::Function]) 
         }
     }
     drop(c);
-    if predicates.is_empty() && filter.as_function().is_none() { return Ok(out); }
+    if predicates.is_empty() && filter.as_function().is_none() {
+        out.truncate(cap.unwrap_or(usize::MAX));
+        return Ok(out);
+    }
     // Lua predicates may query entities or queue commands. Never retain a
     // context borrow while calling them, and snapshot candidate IDs first.
     let mut matched = Vec::new();
@@ -626,7 +742,13 @@ fn find(lua: &Lua, ctx: &Shared, filter: &Value, predicates: &[mlua::Function]) 
                 }
             }
         }
-        if keep { matched.push(key); }
+        if keep {
+            matched.push(key);
+            // The loader stops at the cap: later candidates are not filtered at all.
+            if Some(matched.len()) == cap {
+                break;
+            }
+        }
     }
     Ok(matched)
 }
@@ -640,6 +762,18 @@ fn filter_arg(args: &MultiValue) -> Value {
     }
 }
 
+/// `finder:find(n)`: MMM's counted form, where a number is the most matches to return, not a
+/// filter; the search stops at the n-th match (`mmm_loader.dll`, read from its source). A count
+/// below one returns every match, as the loader's check only stops at exactly n. Any other
+/// argument is STA64's filter (label or ODF name, table, Player).
+fn find_args(args: &MultiValue) -> (Value, Option<usize>) {
+    match filter_arg(args) {
+        Value::Integer(n) => (Value::Nil, usize::try_from(n).ok().filter(|&n| n >= 1)),
+        Value::Number(n) if n.is_finite() => (Value::Nil, (n.trunc() >= 1.0).then(|| n.trunc().min(usize::MAX as f64) as usize)),
+        other => (other, None),
+    }
+}
+
 fn finder_methods(lua: &Lua, ctx: &Shared, predicates: Vec<mlua::Function>) -> mlua::Result<mlua::Table> {
     let finder = lua.create_table()?;
     let c = ctx.clone();
@@ -647,7 +781,8 @@ fn finder_methods(lua: &Lua, ctx: &Shared, predicates: Vec<mlua::Function>) -> m
     finder.set(
         "find",
         lua.create_function(move |lua, args: MultiValue| {
-            let found = find(lua, &c, &filter_arg(&args), &pred)?;
+            let (filter, cap) = find_args(&args);
+            let found = find(lua, &c, &filter, &pred, cap)?;
             let t = lua.create_table()?;
             for (i, key) in found.into_iter().enumerate() {
                 t.set(i + 1, entity_ref_value(lua, &c, key)?)?;
@@ -658,7 +793,7 @@ fn finder_methods(lua: &Lua, ctx: &Shared, predicates: Vec<mlua::Function>) -> m
     let c = ctx.clone();
     finder.set(
         "findOne",
-        lua.create_function(move |lua, args: MultiValue| match find(lua, &c, &filter_arg(&args), &predicates)?.into_iter().next() {
+        lua.create_function(move |lua, args: MultiValue| match find(lua, &c, &filter_arg(&args), &predicates, Some(1))?.into_iter().next() {
             Some(key) => entity_ref_value(lua, &c, key),
             None => Ok(Value::Nil),
         })?,
@@ -791,7 +926,8 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     Ok(())
 }
 
-/// An entity handle for `id`, for monitors.
+/// An entity handle for `id`. The context must not be borrowed mutably.
 pub(crate) fn handle(lua: &Lua, ctx: &Shared, id: EntityId) -> mlua::Result<AnyUserData> {
-    lua.create_userdata(Entity { key: EntityRef::Existing(id), ctx: ctx.clone() })
+    let key = ctx.borrow().unit_refs.borrow_mut().get(id);
+    lua.create_userdata(Entity { key, ctx: ctx.clone() })
 }

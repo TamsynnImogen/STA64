@@ -9,7 +9,41 @@ use sta_sim::view::UnitView;
 #[derive(Debug, Clone)]
 pub(crate) enum EntityRef {
     Existing(EntityId),
+    /// A script handle's reference to a unit, shared by every handle of that unit (the loader's
+    /// per-unit reference): when the engine replaces the unit, all of them follow the successor
+    /// ([`UnitRefs::follow`]).
+    Unit(Rc<Cell<EntityId>>),
     Spawn(Rc<SpawnHandle>),
+}
+
+/// The shared references of the script's unit handles, by the unit they name now.
+#[derive(Default)]
+pub(crate) struct UnitRefs {
+    refs: std::collections::BTreeMap<EntityId, Vec<std::rc::Weak<Cell<EntityId>>>>,
+}
+
+impl UnitRefs {
+    /// The reference every handle of `id` shares, made on first use.
+    pub fn get(&mut self, id: EntityId) -> EntityRef {
+        let list = self.refs.entry(id).or_default();
+        list.retain(|w| w.strong_count() > 0);
+        if let Some(cell) = list.iter().find_map(std::rc::Weak::upgrade) {
+            return EntityRef::Unit(cell);
+        }
+        let cell = Rc::new(Cell::new(id));
+        list.push(Rc::downgrade(&cell));
+        EntityRef::Unit(cell)
+    }
+
+    /// Every handle of `old` names `new` from now on.
+    pub fn follow(&mut self, old: EntityId, new: EntityId) {
+        let Some(moved) = self.refs.remove(&old) else { return };
+        let moved: Vec<_> = moved.into_iter().filter(|w| w.upgrade().is_some_and(|c| {
+            c.set(new);
+            true
+        })).collect();
+        self.refs.entry(new).or_default().extend(moved);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +71,7 @@ impl EntityRef {
     pub fn id(&self) -> Option<EntityId> {
         match self {
             Self::Existing(id) => Some(*id),
+            Self::Unit(cell) => Some(cell.get()),
             Self::Spawn(handle) => match handle.state.get() {
                 SpawnStatus::Resolved(id) => Some(id),
                 SpawnStatus::Queued | SpawnStatus::Submitted(_) | SpawnStatus::Failed => None,
@@ -60,7 +95,7 @@ impl EntityRef {
             Self::Spawn(handle) if matches!(handle.state.get(), SpawnStatus::Queued | SpawnStatus::Submitted(_)) => {
                 Some(&handle.hint)
             }
-            Self::Existing(_) | Self::Spawn(_) => None,
+            Self::Existing(_) | Self::Unit(_) | Self::Spawn(_) => None,
         }
     }
 
