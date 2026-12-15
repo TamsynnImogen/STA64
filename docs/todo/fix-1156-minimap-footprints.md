@@ -4,7 +4,7 @@
 
 - [x] #1156 (bench, #1772): a nebula patch's shape on the minimap is a rounded square with a short soft edge and a flat interior, each kind in its own colour (measured, stock Armada II); drawn that way since #1861. The corner radius and edge width are invented fractions of the patch size (INTERIM, `docs/todo/fix-1861-minimap-nebula-shape.md`).
 - [?] #1156: on an Armada II map with nebulae (stock or Fleet Operations), the minimap's nebula patches are sized by the nebula model, and overlapping same-kind nebulae do not brighten where they meet (unsettled: the measured scene had one brighter strip; needs a clean scene with only two same-kind patches).
-- [?] #1156: in an Armada I mission whose script moves a nebula, the minimap keeps the patch at the old place until something is built or destroyed, then shows it at the new place.
+- [?] #1156: Armada I minimap, a nebula a mission script moves: the original keeps its patch where it was until any object whose class has a `mapSprite` is created or destroyed, and then redraws the whole picture with the nebula at its new place. STA64 already behaves this way for Armada I; no change, drop the item (keep a test: moving a nebula alone does not redraw). (build-ready: A1: the minimap's map picture holds every in-bounds object whose class has a `mapSprite`; it is rebuilt on the next minimap step after any such object is constructed or destroyed, never on a move (executable, static). A2, FO 3.x, FO 4, Roots: same rebuild trigger (construction or destruction; executable, static, issue-1156 note). No per-profile change)
 
 ## Follow-ups
 
