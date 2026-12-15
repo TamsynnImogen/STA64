@@ -1,4 +1,4 @@
-# Mission cineractives follow the Roots Lua loader (#2028 B3)
+# Mission cineractives follow the Roots Lua loader (#2036, #2028 B3)
 
 ## Follow-ups
 
