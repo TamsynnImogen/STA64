@@ -135,12 +135,21 @@ fn owner(sim: &Sim, id: EntityId) -> PlayerId {
     sim.unit(id).unwrap().owner
 }
 
+/// The colonizing beam runs in the whole Armada II family: the Fleet Operations engines keep the stock colony
+/// routines (before: stock Armada II only).
 #[test]
 fn borg_beam_cleanses_then_transfers_pop_and_keeps_the_ship() {
-    use sta_content::{Profile, def::ColonizeBeamDef};
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        borg_beam_run(profile);
+    }
+}
+
+fn borg_beam_run(profile: sta_content::Profile) {
+    use sta_content::def::ColonizeBeamDef;
 
     let fixture = content(true);
-    let mut builder = ContentDb::builder().profile(Profile::Sta2Classic);
+    let mut builder = ContentDb::builder().profile(profile);
     for mut weapon in fixture.weapons().cloned() {
         if weapon.odf == "fx_colbeam" {
             weapon.colonize_beam = Some(ColonizeBeamDef { amount: 1000, transfer_ticks: 15, duration: 20, energy_cost: n(10) });
@@ -166,9 +175,9 @@ fn borg_beam_cleanses_then_transfers_pop_and_keeps_the_ship() {
     let borg = spawn(&mut sim, "fx_borg_colony", PlayerId(0), at(2000, 2000));
     let planet = spawn(&mut sim, "fx_pl_h", PlayerId(1), at(2000, 2200));
     set_pop(&mut sim, planet, 200);
-    assert!(colonize(&mut sim, 0, borg, planet));
+    assert!(colonize(&mut sim, 0, borg, planet), "{profile:?}");
     run(&mut sim, 20);
-    assert_eq!(owner(&sim, planet), NEUTRAL);
+    assert_eq!(owner(&sim, planet), NEUTRAL, "{profile:?}");
     for _ in 0..100 {
         run(&mut sim, 1);
         if pop(&sim, planet) > Fixed::ZERO { break; }

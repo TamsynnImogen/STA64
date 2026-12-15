@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Crew drained in total over the drain time (the engine spreads it per second)"
 
 [support]
-status = "partial"
-note = "Each hit runs its own drain, so overlapping drains add up. A negative value is not applied: what the engine does with it is not traced."
+status = "yes"
+note = "Each hit runs its own drain over the effect's time, so overlapping drains add up. A negative value has no effect: the crew loss ignores amounts of zero or less."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

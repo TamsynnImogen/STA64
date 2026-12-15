@@ -10,21 +10,29 @@ use crate::world::{Entities, Entity, EntityKind, Fnv, Table};
 
 /// Which of a slot's admission tests a replacement skips: `(tech, capacity)`.
 ///
-/// Each game reads its own bypass key (read from the hooks, static). The 3.x hook reads
-/// `replacementIgnoreFleetCap` and, with it or `warpIn`, admits the slot without its fleet-cap
-/// test; it has no `ignoreTechTree`. The 4.x and Roots hooks read `ignoreTechTree` and no
-/// fleet-cap key; with it or `warpIn` they admit the slot without their single tech test, which
-/// includes the capacity requirements. Native keeps both keys, each for its own test.
-fn admission_bypass(profile: sta_content::Profile, options: &sta_content::lifecycle::ReplaceOptions) -> (bool, bool) {
+/// Each game reads its own bypass key (read from the hooks, static). The 3.x hook has no tech
+/// test at all: it admits on its fleet cap (and race limits) alone, skipped with
+/// `replacementIgnoreFleetCap` or `warpIn`; it has no `ignoreTechTree`. The 4.x and Roots hooks
+/// read `ignoreTechTree` and no fleet-cap key; with it, with `warpIn`, or for a computer owner
+/// whose plan sets `checkTechnologyAvailable` to 0 (`ai_unchecked`) they admit the slot without
+/// their single tech test, which includes the capacity requirements. Native keeps both keys, each
+/// for its own test.
+fn admission_bypass(profile: sta_content::Profile, options: &sta_content::lifecycle::ReplaceOptions, ai_unchecked: bool) -> (bool, bool) {
     use sta_content::Profile;
     match profile {
-        Profile::Fo3 => (options.warp_in, options.ignore_fleet_cap || options.warp_in),
+        Profile::Fo3 => (true, options.ignore_fleet_cap || options.warp_in),
         Profile::FleetOps4 | Profile::Fo4 => {
-            let admitted = options.ignore_tech_tree || options.warp_in;
+            let admitted = options.ignore_tech_tree || options.warp_in || ai_unchecked;
             (admitted, admitted)
         }
         _ => (options.ignore_tech_tree || options.warp_in, options.ignore_fleet_cap),
     }
+}
+
+/// Whether a replacement's tech test is reversed: the 4.x hooks (and Native) admit mode 1's class only
+/// while it is not available; the 3.x hook has no tech test to reverse (read from the hooks, static).
+fn reverses_tech(profile: sta_content::Profile, mode: i64) -> bool {
+    mode == 1 && profile != sta_content::Profile::Fo3
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -138,6 +146,17 @@ fn scaled(old: [Fixed; 2], new: [Fixed; 2]) -> Fixed {
 }
 
 impl Sim {
+    /// The 4.x and Roots hooks also admit a replacement without their tech test when its owner is a
+    /// computer player whose current plan sets `checkTechnologyAvailable` to 0 (read from the hooks,
+    /// static). STA64 takes the seat race's Instant Action plan as that plan (interim: a plan the
+    /// computer player switches to later is not followed).
+    fn ai_skips_tech(&self, db: &ContentDb, id: EntityId) -> bool {
+        let Some(owner) = self.units.get(id).map(|u| u.owner) else { return false };
+        self.ai_seats.contains(&owner)
+            && self.seat_race(owner).and_then(|race| db.instant_action_aip(race))
+                .is_some_and(|aip| aip.int("checkTechnologyAvailable") == Some(0))
+    }
+
     fn copy_preserved_weapons(&mut self, db: &ContentDb, source: &Entity, new: EntityId) {
         if !db.profile().has_fo_hook() { return; }
         let (Some(old_def), Some(new_def)) = (db.unit(source.def), self.units.get(new).and_then(|u| db.unit(u.def))) else { return };
@@ -262,7 +281,7 @@ impl Sim {
             };
             return key.filter(|&key| db.unit(key).is_some())
                 .filter(|&key| crate::tech::replacement_allowed(db, self,
-                    id, key, true, admission_bypass(db.profile(), options).1, options.keep_owner, false).1)
+                    id, key, true, admission_bypass(db.profile(), options, self.ai_skips_tech(db, id)).1, options.keep_owner, false).1)
                 .map(|key| (key, [Fixed::ZERO; 3])).into_iter().collect();
         }
         let owner = self.units.get(id).expect("replacement source exists").owner;
@@ -282,12 +301,13 @@ impl Sim {
             if options.ignore_same_class && key == source {
                 continue;
             }
-            let (skip_tech, skip_cap) = admission_bypass(db.profile(), options);
+            let (skip_tech, skip_cap) = admission_bypass(db.profile(), options, self.ai_skips_tech(db, id));
+            let reversed = reverses_tech(db.profile(), rule.mode);
             let (available, capacity) = crate::tech::replacement_allowed(
-                db, self, id, key, skip_tech, skip_cap, options.keep_owner, rule.mode == 1,
+                db, self, id, key, skip_tech, skip_cap, options.keep_owner, reversed,
             );
             // The DLL's mode 1 explicitly reverses the ordinary tech test.
-            if !capacity || (rule.mode == 1) == available {
+            if !capacity || reversed == available {
                 continue;
             }
             let offset = if rule.mode == 2 {
@@ -364,6 +384,15 @@ impl Sim {
         {
             return false;
         }
+        // `required*`: after the cost check the 3.x hook also needs each pool to hold its required
+        // amount times the team's cost multiplier, and spends none of it; the Evolution and Roots hooks
+        // never gate on them (read from the hooks, static).
+        if manual && db.profile() == sta_content::Profile::Fo3 && options.required != [Fixed::ZERO; 4]
+            && self.economy.scaled_cost(source.owner, &options.required).iter().zip(&stock)
+                .any(|(&required, &balance)| required > balance)
+        {
+            return false;
+        }
         let choices = self.replacement_choices(db, id, source.def, rule, room);
         if choices.is_empty() {
             return false;
@@ -379,12 +408,13 @@ impl Sim {
             // Each result joins the census before the next one is admitted.
             // Retain this mode's tech test (including mode 1's reversal), so
             // an XML alternative must still satisfy tech and cap together.
-            let (skip_tech, skip_cap) = admission_bypass(db.profile(), options);
+            let (skip_tech, skip_cap) = admission_bypass(db.profile(), options, self.ai_skips_tech(db, id));
+            let reversed = reverses_tech(db.profile(), rule.mode);
             let (available, capacity) = crate::tech::replacement_allowed(
                 db, self, id, key, matches!(rule.mode, 3 | 4) || skip_tech, skip_cap,
-                options.keep_owner, rule.mode == 1,
+                options.keep_owner, reversed,
             );
-            if !capacity || (rule.mode == 1) == available {
+            if !capacity || reversed == available {
                 continue;
             }
             let (hx, hz) = source.heading;
@@ -675,16 +705,77 @@ mod tests {
         }
     }
 
+    /// The 3.x hook has no tech test at all, so a class whose prerequisite is missing is admitted with or
+    /// without `ignoreTechTree` (before: Fo3 applied the tree's test); the 4.x hooks need the key.
     #[test]
-    fn three_x_hook_has_no_ignore_tech_tree() {
-        use sta_content::Profile::{FleetOps4, Fo3};
-        for (profile, fires) in [(Fo3, false), (FleetOps4, true)] {
+    fn three_x_hook_has_no_tech_test() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for (profile, key, fires) in [
+            (Fo3, "ignoreTechTree = 1\n", true), (Fo3, "", true),
+            (FleetOps4, "ignoreTechTree = 1\n", true), (FleetOps4, "", false), (Fo4, "", false),
+        ] {
             let (mut sim, _, old, new) = capped_fixture_in(
-                Some(profile), "ignoreTechTree = 1\n", false, "replace_base 0\nreplace_result 1 missing_prerequisite\n",
+                Some(profile), key, false, "replace_base 0\nreplace_result 1 missing_prerequisite\n",
             );
             let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
             sim.step(&[use_weapon(source, Target::None)]);
-            assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?}");
+            assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} {key:?}");
+        }
+    }
+
+    /// Mode 1 reverses the tech test in the 4.x hooks only; the 3.x hook has none to reverse.
+    #[test]
+    fn only_the_four_x_hooks_reverse_mode_one() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4, Native};
+        for (profile, reversed) in [(Fo3, false), (FleetOps4, true), (Fo4, true), (Native, true)] {
+            assert_eq!(reverses_tech(profile, 1), reversed, "{profile:?}");
+            assert!(!reverses_tech(profile, 0), "{profile:?}");
+        }
+    }
+
+    /// The 4.x and Roots hooks admit a computer player's replacement without the tech test when its plan sets
+    /// `checkTechnologyAvailable` to 0 (before: the test always ran).
+    #[test]
+    fn a_computer_plan_without_the_tech_check_skips_the_four_x_admission_test() {
+        use sta_content::Profile::{FleetOps4, Fo4};
+        const AI: PlayerId = PlayerId(2);
+        for (profile, check, owner, fires) in [
+            (Fo4, 0, AI, true), (FleetOps4, 0, AI, true), (Fo4, 1, AI, false), (Fo4, 0, OWNER, false),
+        ] {
+            let (_, db, old, new) = capped_fixture_in(
+                Some(profile), "replacementKeepOwner = 1\n", false, "replace_base 0\nreplace_result 1 missing_prerequisite\n",
+            );
+            let aip = sta_content::Aip::parse("plan.aip", &format!("int checkTechnologyAvailable = {check};\n")).0;
+            let db = Arc::new((*db).clone().with_instant_action_aip("test", aip));
+            let mut sim = Sim::from_setup(&GameSetup {
+                seed: 7, content: db, map: Arc::new(MapDef::empty()),
+                players: vec![
+                    PlayerSetup { id: OWNER, team: TeamId(1), race: "test".into(), control: Control::Human },
+                    PlayerSetup { id: AI, team: TeamId(2), race: "test".into(), control: Control::Ai("test".into()) },
+                ],
+                options: GameOptions::default(),
+            });
+            let source = sim.spawn_def(old, owner, Vec3::ZERO, HEADING).unwrap();
+            sim.step(&[Command { player: owner, seq: 0,
+                kind: CommandKind::Order(Order::Special { units: vec![source], slot: 0, target: Target::None }) }]);
+            assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} check {check} owner {owner:?}");
+        }
+    }
+
+    /// `required*` gate a 3.x replacement on each pool holding the amount, spending none; the 4.x hooks show
+    /// them in the tooltip only (before: not read).
+    #[test]
+    fn required_resources_gate_only_the_three_x_hook_and_spend_nothing() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for (profile, metal, fires) in [(Fo3, 40, false), (Fo3, 50, true), (FleetOps4, 40, true), (Fo4, 40, true)] {
+            let (mut sim, _, old, new) = fixture_in(Some(profile), "replacementKeepOwner = 1\nrequiredMetal = 50\n");
+            let stock = [Fixed::from_int(100), Fixed::from_int(100), Fixed::from_int(metal), Fixed::from_int(100)];
+            sim.economy.set_stock(OWNER, stock);
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.step(&[]);
+            sim.step(&[use_weapon(source, Target::None)]);
+            assert_eq!(sim.units.iter().any(|u| u.def == new), fires, "{profile:?} with {metal} metal");
+            assert_eq!(sim.economy.stock_of(OWNER), stock.to_vec(), "{profile:?}: nothing is spent");
         }
     }
 

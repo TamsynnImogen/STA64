@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Shield points drained in total over the drain time (the engine spreads it per second)"
 
 [support]
-status = "partial"
-note = "Each hit runs its own drain, so overlapping drains add up. A negative value is not applied yet: the engine adds shields with it while they are above zero (read from the executable, static; the cap is not traced)."
+status = "yes"
+note = "Each hit runs its own drain over the effect's time, so overlapping drains add up. A negative value gives back: shields are added while they are above zero, capped at their maximum."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

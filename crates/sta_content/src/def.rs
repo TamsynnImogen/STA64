@@ -1094,6 +1094,9 @@ pub struct UnitDef {
     /// `autoExpireTime` (read in the Fleet Operations profiles and Native only), else
     /// `lifeTimer`, in ticks; the object removes itself that long after it appears (SIM-28).
     pub life: Option<Tick>,
+    /// `life` comes from a non-zero `autoExpireTime`: the Fleet Operations hooks count it down for
+    /// every craft class and expire the unit at zero, visible or not (read from the hooks, static).
+    pub auto_expire: bool,
     /// The resolved ODF, so loaders and tools can reach keys no field reads.
     /// The simulation never reads it (D9): what it needs is a typed field.
     /// Empty for definitions not made from an ODF.
@@ -1158,6 +1161,12 @@ pub struct UnitStatsDef {
     /// special-weapon autonomy a new craft starts with, 0 low to 2 high. `None`
     /// when absent, -1 (no override) or another profile.
     pub default_special_weapon_autonomy: Option<u8>,
+    /// `defaultMovementAutonomy` (Fleet Operations 4 and Roots only): as
+    /// `default_special_weapon_autonomy`, for the movement autonomy.
+    pub default_movement_autonomy: Option<u8>,
+    /// `defaultAlertStatus` (Fleet Operations 4 and Roots only): the engine's alert value a new
+    /// craft starts at, 0 to 2 (2 green). `None` when absent, -1 (no override) or another profile.
+    pub default_alert_status: Option<u8>,
     /// `damagedScan`.
     pub damaged_scan: Option<Fixed>,
     /// `avoidanceClass`.
@@ -1540,6 +1549,7 @@ impl UnitDef {
             invalid_as_target: false,
             attack_power: None,
             life: None,
+            auto_expire: false,
             stats: UnitStatsDef::default(),
             raw: Arc::new(raw),
         }
@@ -1816,6 +1826,9 @@ pub struct WeaponDef {
     pub cannon_targets: Option<CannonTargets>,
     /// Armada I's `areacannon` launcher, independent of the ordnance class.
     pub a1_area_cannon: Option<A1AreaCannon>,
+    /// The launcher is an area launcher (`areacannon` or `areamissile`): its `hitCondition`
+    /// skips one relation only and lets neutrals through (read from the executables, static).
+    pub area_launcher: bool,
     pub uni_ordnance: Option<Box<UniOrdnanceDef>>,
     pub fleet_cloak: Option<FleetCloak>,
     pub fleet_cloak_reveal: Tick,
@@ -2501,6 +2514,7 @@ impl WeaponDef {
             cannon_cycle: None,
             cannon_targets: None,
             a1_area_cannon: None,
+            area_launcher: false,
             uni_ordnance: None,
             fleet_cloak: None,
             fleet_cloak_reveal: 0,

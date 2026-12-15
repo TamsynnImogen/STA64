@@ -342,11 +342,21 @@ impl Sim {
     /// `defaultGreenAlert`: a unit of such a class starts at green (read from the
     /// executables of both games, static).
     pub(crate) fn default_alert(&mut self, id: EntityId) {
-        let green = self.content.as_deref().zip(self.units.get(id)).is_some_and(|(db, u)| {
-            db.unit(u.def).is_some_and(|d| d.stats.default_green_alert == Some(true))
-        });
-        if green {
-            self.edit_alert(id, AlertState::Green);
+        let stats = self.content.as_deref().zip(self.units.get(id))
+            .and_then(|(db, u)| db.unit(u.def)).map(|d| (d.stats.default_green_alert, d.stats.default_alert_status));
+        let Some((green, status)) = stats else { return };
+        // Fleet Operations 4 and Roots: the class's `defaultAlertStatus` overrides the green-alert
+        // default in the same creation step (read from the hooks, static; set only there). The
+        // engine's alert value 2 is green (its green-alert default writes it); 1 yellow and 0 red
+        // are inferred from that order.
+        let level = match status {
+            Some(2) => Some(AlertState::Green),
+            Some(1) => Some(AlertState::Yellow),
+            Some(_) => Some(AlertState::Red),
+            None => (green == Some(true)).then_some(AlertState::Green),
+        };
+        if let Some(level) = level {
+            self.edit_alert(id, level);
         }
     }
 

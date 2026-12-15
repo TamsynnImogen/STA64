@@ -216,12 +216,25 @@ impl Sim {
                 unit.kind == EntityKind::Craft && self.computer_seat(unit.owner)
                     && db.unit(unit.def).is_some_and(|def| crate::specials::specials_of(db, def).next().is_some())
             });
-        // Fleet Operations 4 and Roots: the class's `defaultSpecialWeaponAutonomy` overrides
-        // the default (read from the executable, static; the content layer sets it only there).
-        let class_default = self.units.get(id).and_then(|unit| db.unit(unit.def))
-            .and_then(|def| def.stats.default_special_weapon_autonomy);
-        let special = if computer_craft { 2 } else { class_default.unwrap_or(a.special_weapon) };
-        self.autonomy.spawned(&self.units, id, [a.movement, special]);
+        let stats = self.units.get(id).and_then(|unit| db.unit(unit.def)).map(|def| &def.stats);
+        // The Armada II family's creation step: `defaultGreenAlert` sets both autonomies low (and the
+        // alert green, `Sim::default_alert`); then Fleet Operations 4 and Roots apply the class's
+        // `defaultMovementAutonomy` and `defaultSpecialWeaponAutonomy` on top (read from the
+        // executable and hooks, static; the content layer sets those two only there).
+        let green = db.profile() != sta_content::Profile::Sta1Classic
+            && stats.is_some_and(|s| s.default_green_alert == Some(true));
+        let mut levels = if green { [0, 0] } else { [a.movement, a.special_weapon] };
+        if let Some(level) = stats.and_then(|s| s.default_movement_autonomy) {
+            levels[0] = level;
+        }
+        if let Some(level) = stats.and_then(|s| s.default_special_weapon_autonomy) {
+            levels[1] = level;
+        }
+        // The computer players' units are overwritten last.
+        if computer_craft {
+            levels[1] = 2;
+        }
+        self.autonomy.spawned(&self.units, id, levels);
     }
 
     /// Take an entity out of the world, with everything kept about it.

@@ -22,6 +22,7 @@ sources:
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/mine_array.rs
   - crates/sta_sim/src/mine_array.rs
+  - crates/sta_sim/src/colony/beam.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -48,12 +49,13 @@ Part of [ODF files](../). The key table is on that page.
   The ordnance also needs `segments` (a whole number, not zero) and `rays`
   other than 1: the original games divide by them as the carrier is built and
   stop without them. STA64 plays on and warns at load.
-- **Tractor beam** (Armada II family). `targetRange` is read only by the
-  holding, tech assimilation and tractor beam classes, and only the tractor
-  beam uses it: it tows the target towards the owner at the excess distance per
-  second and breaks at a multiple of the weapon range. STA64 reads the key only
-  for the tractor beam. The tow and the break do not follow the original
-  exactly yet (interim).
+- **Tractor beam** (every game). `targetRange` is read only by the holding,
+  tech assimilation and tractor beam classes, and only the tractor beam uses
+  it: each tick it pulls the target towards the owner, in three dimensions, by
+  the distance beyond `targetRange` per second, and the beam ends once the two
+  centres are more than a fixed multiple of the weapon's `range` apart (also
+  in three dimensions). Without the key the tractor class's own tow distance
+  applies, not zero. STA64 ignores the key on the other beams.
 - **Beam specials and distance** (Armada II family: tech assimilation, shield
   disruptor, resource extraction, accelerated plasma, psionic, clairvoyant and
   colony beams). `targetRange` has no effect on any of them. The tech
@@ -64,6 +66,31 @@ Part of [ODF files](../). The key table is on that page.
   the other three. The psionic, clairvoyant and colony beams never end on
   distance.
 - **Borg bore.** `duration` has no effect in any game, and STA64 ignores it too.
+- **Area launchers** (`areacannon` and `areamissile` weapons, every game). Only
+  these two classes read `maxTargets` and `hitCondition`. `maxTargets` caps the
+  targets of one shot; without it the class's own built-in cap applies (not
+  unlimited).
+  `hitCondition = 2` skips allies, `1` skips enemies, any other value skips
+  nobody, and neutral ships are never skipped. In the Armada II family the
+  weapon's target masks (`targetEnemyCraft` and its neighbours) still decide
+  which allies and enemies a special takes. Any other launcher ignores both
+  keys and takes every target it finds.
+- **Containment breach** (`containbreach` ordnance, every game). On its first
+  update with a target it switches that target's life support off for
+  `specialValue` seconds, then removes itself: it acts at once, also from an
+  area missile, and does not fly to the target first.
+- **Black hole creator and flux wave** (Armada II family). Without
+  `expansionTime` and `retractionTime` both take the black hole creator's
+  built-in growth and shrink times (not zero). A black hole creator with `centerEffectOnTarget = 1` opens on its
+  target, except on an object of class `planet`, where it opens at the shooter;
+  every other class, moons and background planets included, takes the target's
+  position.
+- **Colonizing beam** (`colonybm` ordnance, Armada II family, the Fleet
+  Operations builds included). A colony ship of class `colony` reads
+  `cleansingWeaponIndex` (the zero-based weapon slot that first cleanses a
+  foreign planet) and beams its colonists down in every Armada II-family build.
+- **`grenade` class.** No game has a `grenade` class: its ODFs build nothing,
+  in STA64 as in the originals.
 - **Micro-organism** (`micro` ordnance, Armada II family). `affectedSystem = 0`
   damages the hull; any other value drains special energy.
 - **Nebula creator** (`nebcreator` ordnance, Armada II family). The cloud grows

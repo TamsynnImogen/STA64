@@ -7,6 +7,6 @@ purpose = "Index of the weapon# slot used for the colonizing action"
 
 [support]
 status = "partial"
-note = "The colony ship class reads the zero-based weapon slot of its colonizing action; no slot when absent. The Fleet Operations engines keep the same reader unchanged (routine compared with stock), but STA64 applies the key under Sta2Classic only."
+note = "The colony ship class reads the zero-based weapon slot of its colonizing action; no slot when absent. The Fleet Operations engines keep the same reader and colonize routines; STA64 runs the reader and the colonizing beam in every Armada II-family profile. Roots also clears the ship's computer-player fleet when it accepts a colonize order (AI only; not done)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

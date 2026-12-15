@@ -126,7 +126,9 @@ pub(crate) fn pod_of(db: &ContentDb, def: &sta_content::UnitDef) -> Option<Pod> 
     }
     let w = db.weapon(def.hardpoints.first()?.weapon.key)?;
     let c = w.colonize?;
-    let speed = if db.profile() == sta_content::Profile::Sta2Classic { w.shot_speed } else { Fixed::ZERO };
+    // The Armada II family's pods fly at the weapon's shot speed; the Fleet Operations engines run the
+    // stock colonize routines unchanged (read from the executables, static).
+    let speed = if db.profile().is_armada2() { w.shot_speed } else { Fixed::ZERO };
     Some(Pod { party: c.party_size, orbit_range: c.orbit_range, delay: w.refire.max(1), speed })
 }
 

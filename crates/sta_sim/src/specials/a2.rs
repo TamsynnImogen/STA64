@@ -188,9 +188,11 @@ fn allowed(w: &WeaponDef, rule: A2SpecialDef, def: &UnitDef, relation: Relation)
             | A2Effect::DeathChant { .. }
             | A2Effect::ShieldProjector(_)
     );
-    if (rule.hit_condition == 1 && relation != Relation::Ally
-        || rule.hit_condition == 2 && relation != Relation::Enemy)
-        && rule.target == A2Target::Immediate
+    // An area launcher's `hitCondition` skips one relation only: 2 allies, 1 enemies, any other value
+    // none; neutrals always pass (read from the executables, static; no hook reads the key).
+    let area = w.area_launcher && rule.target == A2Target::Immediate;
+    if area && (rule.hit_condition == 1 && relation == Relation::Enemy
+        || rule.hit_condition == 2 && relation == Relation::Ally)
     {
         return false;
     }
@@ -206,6 +208,7 @@ fn allowed(w: &WeaponDef, rule: A2SpecialDef, def: &UnitDef, relation: Relation)
         (Relation::Enemy, EntityKind::Station) => mask.enemy_buildings.unwrap_or(!defaults_ally),
         (Relation::Ally, EntityKind::Craft) => mask.allied_craft.unwrap_or(defaults_ally),
         (Relation::Ally, EntityKind::Station) => mask.allied_buildings.unwrap_or(defaults_ally),
+        (Relation::Neutral, EntityKind::Craft | EntityKind::Station) => area,
         _ => false,
     }
 }
@@ -1518,8 +1521,29 @@ impl Sim {
             }
             return None;
         }
-        // A negative amount on the other systems is not traced: dropped (interim).
+        // A negative amount gives back (read from the executable, static): the shield drain adds
+        // shields while they are above zero, capped at their maximum; the hull drain heals, capped at
+        // the maximum health, with no above-zero test; the crew loss ignores it. Other systems: not
+        // traced, dropped (interim).
         if amount < Fixed::ZERO {
+            let gain = Fixed::ZERO - amount;
+            match system {
+                8 => {
+                    let u = self.units.get_mut(id)?;
+                    let count = if u.shields.directional { 4 } else { 1 };
+                    let caps = u.shields.caps();
+                    for (shield, cap) in u.shields.now[..count].iter_mut().zip(caps) {
+                        if *shield > Fixed::ZERO {
+                            *shield = add_capped(*shield, gain, cap);
+                        }
+                    }
+                }
+                10 => {
+                    let u = self.units.get_mut(id)?;
+                    u.hull[0] = add_capped(u.hull[0], gain, u.hull[1]);
+                }
+                _ => {}
+            }
             return None;
         }
         match system {
@@ -1749,3 +1773,7 @@ fn add_capped(value: Fixed, amount: Fixed, max: Fixed) -> Fixed {
 #[cfg(test)]
 #[path = "a2_federation_tests.rs"]
 mod federation_tests;
+
+#[cfg(test)]
+#[path = "a2_sweep_tests.rs"]
+mod sweep_tests;

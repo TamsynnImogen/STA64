@@ -599,3 +599,18 @@ fn a_reflected_hit_drops_the_location_its_shot_rolled_on_the_reflector() {
     assert_eq!(rules.len(), 1, "a rule that only carried the location goes");
     assert!(matches!(rules[0], (i, ImpactRule::Variance(m)) if i == from + 1 && m == Fixed::from_int(2)), "the variance stays");
 }
+
+/// The area special's `hitCondition` 2 skips allies only, so a neutral craft is taken with the enemies (before:
+/// 2 took enemies only).
+#[test]
+fn an_area_hold_with_hit_condition_two_takes_neutrals_but_not_allies() {
+    let mut sim = world(None, &[K::EngineOverload]);
+    let caster = spawn(&mut sim, "caster", 1, 0);
+    let neutral = spawn(&mut sim, "ship", 9, 100);
+    let ally = spawn(&mut sim, "ship", 3, 120);
+    let enemy = spawn(&mut sim, "ship", 2, 150);
+    sim.step(&[special(caster, 0, Target::None)]);
+    assert!(!sim.subsystem_state(neutral, Subsystem::Engines).unwrap().0, "the neutral is held");
+    assert!(!sim.subsystem_state(enemy, Subsystem::Engines).unwrap().0, "the enemy is held");
+    assert!(sim.subsystem_state(ally, Subsystem::Engines).unwrap().0, "the ally is skipped");
+}

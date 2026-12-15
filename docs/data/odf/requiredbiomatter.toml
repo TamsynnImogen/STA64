@@ -6,7 +6,7 @@ kind = "float;int"
 purpose = "Resource the player must have available for a replace weapon: Fleet Operations 3.x checks it after the cost check and spends nothing, shown in the tooltip; the later hooks load it (an integer there, a float in 3.x) and use it for the tooltip only"
 
 [support]
-status = "no"
-note = "Not read by STA64: the 3.x availability check is missing (dormant, no shipped data sets it). The later hooks were not found to gate on it; one measurement finds it in their special-weapon tooltip, which STA64 does not show."
+status = "partial"
+note = "Replace weapons. Fleet Operations 3.x: refused unless the pool holds this amount times the team's cost multiplier, checked after the cost and spending nothing; STA64 applies this. Fleet Operations 4.0 and Roots load it as an integer for the special-weapon tooltip only and never gate on it; STA64 does not show that tooltip."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

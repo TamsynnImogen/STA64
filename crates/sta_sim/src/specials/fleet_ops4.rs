@@ -620,6 +620,50 @@ mod tests {
         assert_eq!(energy(&sim, target), Fixed::ZERO, "nothing at zero");
     }
 
+    /// A negative shield drain adds shields while they are above zero, capped at their maximum; a negative hull
+    /// drain heals, capped at the maximum health; a negative crew drain does nothing (before: all dropped).
+    #[test]
+    fn negative_shield_and_hull_drains_give_back_and_negative_crew_does_nothing() {
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let mut shields = rule(1, &[(6, 1.0, 1.0)]);
+            shields.drain_rates[1] = Fixed::from_int(-30);
+            let (mut sim, db, source, target, ray) = uni_sim(profile, shields);
+            {
+                let u = sim.units.get_mut(target).unwrap();
+                u.shields.max = Fixed::from_int(100);
+                u.shields.now = [Fixed::from_int(50); 4];
+                u.shields.directional = false;
+            }
+            hit(&mut sim, &db, source, target, ray);
+            run(&mut sim, &db, 2 * HZ);
+            let now = sim.units.get(target).unwrap().shields.now[0];
+            assert!(near(now, Fixed::from_int(80)), "{profile:?}: 30 back over 1 s: {now:?}");
+            sim.units.get_mut(target).unwrap().shields.now = [Fixed::ZERO; 4];
+            hit(&mut sim, &db, source, target, ray);
+            run(&mut sim, &db, 2 * HZ);
+            assert_eq!(sim.units.get(target).unwrap().shields.now[0], Fixed::ZERO, "{profile:?}: nothing at zero");
+
+            let mut hull = rule(1, &[(8, 1.0, 1.0)]);
+            hull.drain_rates[3] = Fixed::from_int(-30);
+            let (mut sim, db, source, target, ray) = uni_sim(profile, hull);
+            sim.units.get_mut(target).unwrap().hull[0] = Fixed::from_int(60);
+            hit(&mut sim, &db, source, target, ray);
+            run(&mut sim, &db, 2 * HZ);
+            let health = sim.units.get(target).unwrap().hull[0];
+            assert!(near(health, Fixed::from_int(90)), "{profile:?}: healed 30: {health:?}");
+            hit(&mut sim, &db, source, target, ray);
+            run(&mut sim, &db, 2 * HZ);
+            assert_eq!(sim.units.get(target).unwrap().hull[0], Fixed::from_int(100), "{profile:?}: capped at the maximum");
+
+            let mut crew = rule(1, &[(5, 1.0, 1.0)]);
+            crew.drain_rates[0] = Fixed::from_int(-30);
+            let (mut sim, db, source, target, ray) = uni_sim(profile, crew);
+            hit(&mut sim, &db, source, target, ray);
+            run(&mut sim, &db, 2 * HZ);
+            assert_eq!(sim.units.get(target).unwrap().crew.unwrap()[0], Fixed::from_int(100), "{profile:?}: crew unchanged");
+        }
+    }
+
     #[test]
     fn boarding_sends_one_party_that_acts_when_its_time_runs_out() {
         let mut uni = rule(1, &[(10, 1.0, 0.1)]);

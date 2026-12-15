@@ -204,3 +204,68 @@ fn psionic_and_clairvoyant_beams_never_end_on_distance() {
         }
     }
 }
+
+/// A tractor of weapon range 300 and tow distance 50, cast at a target 200 away whose engines are off.
+fn tractor(profile: Profile) -> (Sim, EntityId, EntityId) {
+    let mut beam = WeaponDef::new("tractor", "tractor_bm", WeaponKind::Beam);
+    beam.base.special = Some(true);
+    beam.range = Fixed::from_int(300);
+    beam.a2_special = Some(A2SpecialDef {
+        effect: A2Effect::TractorBeam(Fixed::from_int(50)),
+        target: A2Target::Entity, duration: 0, flight: 10_000, max_targets: 1, hit_condition: 0, projectile: false,
+    });
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(ship("caster", &["tractor"])).unit(ship("target", &[])).weapon(beam).build().unwrap();
+    let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 3, content: Arc::new(db), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
+        players: vec![seat(0), seat(1)],
+    });
+    let mut spawn = |name: &str, player: u8, x: i32| {
+        let key = sim.content.as_ref().unwrap().key(name).unwrap();
+        sim.spawn_def(key, PlayerId(player), Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO }, (Fixed::ONE, Fixed::ZERO)).unwrap()
+    };
+    let caster = spawn("caster", 0, 0);
+    let target = spawn("target", 1, 200);
+    sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(
+        crate::command::Edit::Subsystem(target, crate::command::Subsystem::Engines, false)) }]);
+    fire(&mut sim, caster, target);
+    sim.step(&[]);
+    assert_eq!(beams(&sim), 1, "{profile:?}: the tow holds");
+    (sim, caster, target)
+}
+
+/// Every game tows in three dimensions at the distance beyond `targetRange` per second (before: the Armada II
+/// family snapped the target on the plane to the tow distance at once).
+#[test]
+fn a_tractor_tows_in_three_dimensions_at_the_excess_distance_per_second_in_every_game() {
+    use crate::combat::ordnance_motion::{difference, length};
+    for profile in PROFILES {
+        let (mut sim, caster, target) = tractor(profile);
+        place(&mut sim, target, 300, 400);
+        let from = sim.units.get(caster).unwrap().pos;
+        sim.step(&[]);
+        let pos = sim.units.get(target).unwrap().pos;
+        // 500 apart, 450 beyond the tow distance: a tick's share of 450 toward the caster.
+        let gone = Fixed::from_int(500) - length(difference(pos, from));
+        let step = Fixed::from_int(450) / Fixed::from_int(sta_core::TICK_HZ as i32);
+        assert!((gone - step).abs() < Fixed::from_f64(0.01), "{profile:?}: moved {gone:?}, not {step:?}");
+        assert!(pos.y < Fixed::from_int(400), "{profile:?}: height counts");
+        assert_eq!(beams(&sim), 1, "{profile:?}");
+    }
+}
+
+/// A tractor beam ends once the centres are more than two and a half weapon ranges apart, in three dimensions
+/// (before: the Armada II family ended it at the weapon range on the plane).
+#[test]
+fn a_tractor_beam_breaks_past_its_multiple_of_the_weapon_range() {
+    for profile in PROFILES {
+        let (mut sim, _, target) = tractor(profile);
+        place(&mut sim, target, 600, 300);
+        sim.step(&[]);
+        assert_eq!(beams(&sim), 1, "{profile:?}: about 670 apart holds");
+        place(&mut sim, target, 700, 400);
+        sim.step(&[]);
+        assert_eq!(beams(&sim), 0, "{profile:?}: about 806 apart ends");
+    }
+}
