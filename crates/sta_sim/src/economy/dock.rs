@@ -197,6 +197,17 @@ impl Economy {
             .map(|(other, _)| other)
     }
 
+    /// Craft that have arrived at a transfer berth's line (their ticket is joined) and not left it, mining or
+    /// trade, for [`crate::view::WorldView::dock_queued`].
+    pub(crate) fn queued_at_berths<'a>(&'a self, units: &'a Entities) -> impl Iterator<Item = EntityId> + 'a {
+        self.docks
+            .iter()
+            .filter(|(_, ticket)| ticket.joined.is_some())
+            .map(|(id, _)| id)
+            .chain(self.trade_queued())
+            .filter(|id| units.contains(*id))
+    }
+
     pub(crate) fn docked_stations(&self, units: &Entities) -> BTreeSet<EntityId> {
         self.docks
             .iter()

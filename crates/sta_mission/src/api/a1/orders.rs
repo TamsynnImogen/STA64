@@ -144,14 +144,15 @@ pub(super) fn install(lua: &Lua, env: &Env, table: &Table) -> mlua::Result<()> {
         Ok(Value::Boolean(order_mode(e, a[0].id()).is_some_and(|mode| mode != A1OrderMode::SpecialAttack)))
     })?)?;
     // `InQueue(unit)`: the craft stands in a queue (queue stage above zero; read from the
-    // executable, static), which flying under orders never sets (measured). For a wormhole the
-    // stage lasts from joining the gate's entry queue to the end of the exit flight (measured):
-    // the sim's transit row. The original's yard-launch and dock queues have no state here.
-    // A handle naming nothing live (gone or dying) answers false (read from the executable,
-    // static).
+    // executable, static), which flying under orders never sets (measured). Every queue the
+    // engine keeps sets it: for a wormhole from joining the gate's entry queue to the end of the
+    // exit flight (measured), the sim's transit row; a repair yard's line and a resource-transfer
+    // berth's line, the sim's dock queue (`WorldView::dock_queued`). The yard-launch queue of a
+    // newly built craft has no state here. A handle naming nothing live (gone or dying) answers
+    // false (read from the executable, static).
     table.set("InQueue", def(lua, env, "InQueue", &["H"], |_, e, _, a| {
         let c = e.ctx.borrow();
-        Ok(Value::Boolean(c.alive(a[0].id()).is_some_and(|u| c.view.transit(u.id).is_some())))
+        Ok(Value::Boolean(c.alive(a[0].id()).is_some_and(|u| c.view.transit(u.id).is_some() || c.view.in_dock_queue(u.id))))
     })?)?;
     // The native query tests the attack process, including an approach before the first shot.
     table.set("InAttackMode", def(lua, env, "InAttackMode", &["h"], |_, e, _, a| {

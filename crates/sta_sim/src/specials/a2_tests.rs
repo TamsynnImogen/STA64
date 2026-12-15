@@ -66,6 +66,32 @@ fn a_computer_override_hit_is_listed_for_its_visual_while_it_runs() {
     assert!(sim.view().appearance.overrides.is_empty());
 }
 
+/// While a computer override holds a unit, the view names the owner it took the unit from (the engine's true team,
+/// read from the executable, static); once the takeover ends the row is gone.
+#[test]
+fn a_takeover_lists_the_real_owner_while_it_runs() {
+    use sta_content::stock_special::StockSpecial;
+    let take = special("override_fixture", A2Effect::Stock(StockSpecial::ComputerOverride), A2Target::Entity, false);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("caster", &["override_fixture"])).unit(ship("target", &[])).weapon(take)
+        .build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 50);
+    let original = sim.unit(target).unwrap().owner;
+    let out = sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+    assert_ne!(out.view.unit(target).unwrap().owner, original, "taken over");
+    assert_eq!(out.view.real_owners, vec![(target, original)]);
+    assert_eq!(out.view.real_owner(target), Some(original));
+    assert_eq!(out.view.real_owner(caster), out.view.unit(caster).map(|u| u.owner));
+    for _ in 0..8 {
+        sim.step(&[]);
+    }
+    let view = sim.view();
+    assert!(view.real_owners.is_empty());
+    assert_eq!(view.unit(target).unwrap().owner, original);
+}
+
 fn special(name: &str, effect: A2Effect, target: A2Target, projectile: bool) -> WeaponDef {
     let mut w = WeaponDef::new(
         name,

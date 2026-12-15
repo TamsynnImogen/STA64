@@ -96,10 +96,11 @@ is due at, on the game clock (read from the executable, static).
   held and replayed after the spawn receipt, as on `A2` (`hold.rs`).
 - `AI_Attack(unit, target | point)` / `AI_Attack(unit)` is A2's order of the same name: the
   first argument is a unit handle (read from data, Federation 1).
-- `InQueue(unit)` answers whether the craft is in a wormhole gate's entry or exit queue
-  (queue stage above zero; read from the executable, static; flying under orders and the gate
-  queue measured). Yard-launch and dock queues are not covered. A handle that names nothing live
-  answers false (read from the executable, static).
+- `InQueue(unit)` answers whether the craft stands in a queue (queue stage above zero; read
+  from the executable, static; flying under orders and the gate queue measured): a wormhole
+  gate's entry or exit queue, a repair yard's line or a resource-transfer berth's line
+  (`WorldView::dock_queued`). The yard-launch queue of a new craft is not covered. A handle
+  that names nothing live answers false (read from the executable, static).
 - `InStopMode(unit)` reads the live craft's stop state. `InAttackMode(unit)` reads the
   regular or tactical attack state, including the approach before the first shot.
 

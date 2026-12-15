@@ -8,6 +8,6 @@
 
 ## Follow-ups
 
-- [ ] A1 `InQueue` (#2028 C1): the queue stage is also set outside wormholes (yard launch and docking, by the engine's dequeue code); STA64 models only the wormhole gate queue.
+- [ ] A1 `InQueue` (#2028 C1): the queue stage is also set outside wormholes (yard launch and docking, by the engine's dequeue code). Docking lines done by mission/compromised-and-queue; the yard launch is left there.
 - [ ] A1 `AttackMainEnemyBase` (#2028 C1): what the engine targets when the strategic map has no enemy station is not established; STA64 gives no order then.
 - [ ] A1 `Add_Team_To_Group` (#2028 C1): adds the team's rule-engine character to a rule-engine group whose callbacks may attach AI rules; STA64 keeps bookkeeping only (AI note on #916).

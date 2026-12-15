@@ -313,6 +313,20 @@ impl Specials {
         rows
     }
 
+    /// The units a temporary takeover (computer override, psionic insanity) holds, with the owner it took them from,
+    /// ascending id ([`crate::view::WorldView::real_owners`]). A takeover whose controller no longer owns the unit
+    /// (a script or a capture moved it on) is left out, as its expiry leaves such a unit alone.
+    pub(crate) fn real_owners(&self, units: &crate::world::Entities) -> Vec<(EntityId, PlayerId)> {
+        let mut rows: Vec<_> = self.a2.effects.iter().filter_map(|e| match e.status {
+            super::Status::Stock(Status::Override { previous, controller, .. })
+                if units.get(e.target).is_some_and(|u| u.owner == controller) => Some((e.target, previous)),
+            _ => None,
+        }).collect();
+        rows.sort_unstable_by_key(|row| row.0);
+        rows.dedup_by_key(|row| row.0);
+        rows
+    }
+
     /// The black hole creators and flux waves at work, for their model ([`crate::appearance::ScaledShotRow`]).
     pub(crate) fn scaled_shots(&self, db: &ContentDb) -> Vec<crate::appearance::ScaledShotRow> {
         self.a2.shots.iter().filter_map(|shot| {

@@ -580,6 +580,11 @@ impl Economy {
     }
 
     /// Only the ship's current dock stops being an obstacle while approaching.
+    /// Traders that have arrived at their trade berth's line or hold the berth.
+    pub(super) fn trade_queued(&self) -> impl Iterator<Item = EntityId> + '_ {
+        self.traders.iter().filter(|(_, trader)| trader.dock.is_some_and(|dock| dock.joined.is_some() || dock.phase.is_some())).map(|(id, _)| id)
+    }
+
     pub(crate) fn trade_dock_of(&self, id: EntityId) -> Option<EntityId> {
         self.traders.get(id)?.dock.map(|dock| dock.station)
     }

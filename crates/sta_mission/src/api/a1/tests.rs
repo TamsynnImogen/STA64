@@ -782,6 +782,16 @@ fn in_queue_means_in_a_wormhole_queue_not_under_way() {
     run(&s, "assert(A1.InQueue(a) == false, 'under way'); assert(A1.InQueue(b) == true, 'leaving a gate')");
 }
 
+/// A craft in a repair yard's or a transfer berth's line is in a queue too (read from the
+/// executable, static: every queue the engine keeps sets the same stage).
+#[test]
+fn in_queue_counts_a_docking_line() {
+    let mut s = scene();
+    let [a, b, ..] = s.ids;
+    s.view.dock_queued = vec![b];
+    run(&s, "assert(A1.InQueue(a) == false, 'not queued'); assert(A1.InQueue(b) == true, 'in a docking line')");
+}
+
 #[test]
 fn a1_impulse_speed_on_an_absent_handle_does_nothing() {
     let s = scene();

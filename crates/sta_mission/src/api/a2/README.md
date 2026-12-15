@@ -548,8 +548,10 @@ with a positive maximum), or owned by another team than `team` (numbered like
 test is shared with `IsDerelict` (LUA-26): the view's crew pair, which equals
 the sim's latch (including the `CraftCannotDie` top-up and the clear when crew
 returns to one) where the casualty model runs; divergences are listed in
-`conditions/derelict.rs`. Approximated: the original owner during a temporary
-takeover (listed on SIM-59; `GetRealTeam` has the same approximation).
+`conditions/derelict.rs`. The team compared is the true team: during a temporary
+takeover (computer override, psionic insanity) the owner it took the object
+from (`WorldView::real_owner`), as `GetRealTeam` answers (read from the
+executable, static).
 
 `IsDerelict(object)` (LUA-26): true for a missing, dying or non-craft handle,
 else that derelict test. A pending, failed or unknown `BuildObject` token raises
@@ -809,7 +811,10 @@ Rules in `unit_state.rs` and `api/state_queries.rs` (read from the executable, s
 - The flag calls (`GetLocationOfFlag` returns the carrier's handle, `GetRealTeamOfFlag`,
   `GetPercievedTeamOfFlag`, `IsRaceOfFlag` case included, `ObjectHasFlag`) read the script-flag
   model Armada I uses; Armada II flags exist once the flag actions are opened to it (B7b).
-- `InQueue`, `InAttackMode`, `InStopMode`, `OutOfSpecialAttackMode` (false for a dead unit) and
+- `InQueue` is true for a craft in a wormhole queue, a repair yard's line or a resource-transfer
+  berth's line (every engine queue sets the stage it reads; yard launch, decommission and tech
+  assimilation lines are not modelled).
+- `InAttackMode`, `InStopMode`, `OutOfSpecialAttackMode`, `InQueue` (false for a dead unit) and
   `GetCurrentCommand` (3 stop, 4 go and everything not told apart, 6 attack, 7 special attack,
   31 wormhole; 0 for no live craft) read the process modes the sim now lists for every profile.
 - `IsValid(h)` is `h ~= 0`. `GetRace` is the race in force (nil for no live object).

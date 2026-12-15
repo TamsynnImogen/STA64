@@ -227,6 +227,23 @@ fn is_compromised_is_lost_to_the_expected_team() {
     assert!(!eval::<bool>(&runtime(&s), "return A2.IsCompromised(a, 0)"));
 }
 
+/// A temporary takeover keeps the owner it took the unit from as the true team: the unit is not
+/// compromised for that team, and `GetRealTeam` answers it (read from the executable, static).
+#[test]
+fn a_temporary_takeover_keeps_the_true_team() {
+    let mut s = scene();
+    let a = s.ids[0];
+    let original = s.view.unit(a).unwrap().owner;
+    let taker = s.view.unit(s.ids[1]).unwrap().owner;
+    assert_ne!(original, taker);
+    s.view.units.iter_mut().find(|u| u.id == a).unwrap().owner = taker;
+    s.view.real_owners = vec![(a, original)];
+    let rt = runtime(&s);
+    assert!(!eval::<bool>(&rt, "return A2.IsCompromised(a, 0)"), "still the original team's");
+    assert!(eval::<bool>(&rt, "return A2.IsCompromised(a, 1)"), "not the taker's");
+    assert_eq!(eval::<i64>(&rt, "return A2.GetRealTeam(a)"), 0);
+}
+
 #[test]
 fn is_compromised_under_armada_teams_dying_crew_none_and_fixtures() {
     let mut s = scene();

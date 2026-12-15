@@ -177,7 +177,7 @@ pub(super) fn install(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()
     table.set("IsThereARomulanSpyOnShip", craft(lua, ctx, "IsThereARomulanSpyOnShip", false, |c, u| c.view.a1_specials.line_of_sight.binary_search(&u.id).is_ok())?)?;
     table.set("GetCombatSpeed", craft(lua, ctx, "GetCombatSpeed", 0.0, |c, u| c.def(u).map_or(0.0, |d| f64::from(d.movement.combat_speed.to_f32())))?)?;
 
-    table.set("InQueue", craft(lua, ctx, "InQueue", false, |c, u| c.view.transit(u.id).is_some())?)?;
+    table.set("InQueue", craft(lua, ctx, "InQueue", false, |c, u| c.view.transit(u.id).is_some() || c.view.in_dock_queue(u.id))?)?;
     table.set("InAttackMode", craft(lua, ctx, "InAttackMode", false, |c, u| {
         matches!(order_mode(c, u.id), Some(A1OrderMode::Attack | A1OrderMode::TacticalAttack))
     })?)?;

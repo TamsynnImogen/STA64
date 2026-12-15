@@ -261,6 +261,17 @@ fn mode_queries_read_the_process_state_in_armada_two() {
     assert_eq!(eval::<i64>(&s.rt, "return A2.GetCurrentCommand(0)"), 0);
 }
 
+/// A repair yard's or transfer berth's line is a queue too: the engine's queue managers all set
+/// the stage `InQueue` reads (read from the executable, static).
+#[test]
+fn in_queue_counts_a_docking_line() {
+    let mut s = scene();
+    let id = s.ids[0];
+    assert!(!eval::<bool>(&s.rt, "return A2.InQueue(a)"));
+    s.show(|v| v.dock_queued = vec![id]);
+    assert!(eval::<bool>(&s.rt, "return A2.InQueue(a)"));
+}
+
 #[test]
 fn is_valid_tests_the_number_only_and_race_reads_the_one_in_force() {
     let mut s = scene();
