@@ -1,4 +1,4 @@
-# PR #NN: Freighters choose their resource node as each game does
+# PR #2132: Freighters choose their resource node as each game does
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|

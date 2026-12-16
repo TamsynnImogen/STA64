@@ -1,4 +1,4 @@
-# Freighters choose their resource node as each game does (PR #NN)
+# Freighters choose their resource node as each game does (PR #2132)
 
 ## Needs your check
 
