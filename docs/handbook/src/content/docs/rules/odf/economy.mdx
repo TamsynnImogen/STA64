@@ -13,6 +13,8 @@ sources:
   - crates/sta_sim/src/spawn.rs
   - crates/sta_content/src/odf.rs
   - crates/sta_sim/src/economy/ships.rs
+  - crates/sta_sim/src/economy/node_choice.rs
+  - crates/sta_content/src/strategic_map.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -104,6 +106,35 @@ Each profile reads the freighter and economy keys its original game reads:
   owner's race has disabled contributes nothing to a fractional refund,
   even with a positive stock balance. Automatic yard selection uses the same
   dilithium and metal costs. Explicit recycling amounts retain their own rules.
+- **Choosing a node** (Armada II family). A Mine order without a node (a
+  player's "mine anywhere", a mission's Mine with no target) leaves the choice to
+  the freighter. It unloads any cargo first, then picks a node from where it
+  stands; with none it stops. It keeps its node across trips and picks again,
+  from wherever it is, when the node is gone, holds none of what it takes there,
+  gets an orbital mining station, or holds no more of it than its
+  `trickleAmount`. That also holds for a node a Mine order named, and the check
+  runs every step: at a node's trickle floor a human team's freighter usually
+  picks the same node again and goes on mining it at the trickle rate, while a
+  computer player's freighter leaves only for a node not much farther away. A node with an
+  orbital mining station is never picked. Distance is measured in 3D; on a tie
+  the older node wins.
+  - A freighter of a human team takes the nearest node its team has seen that
+    holds something it can carry. The Fleet Operations engines also count a node
+    that a higher-numbered team has seen.
+  - A computer player's freighter skips a node that already has
+    `cfgFREIGHTERS_PER_MOON` freighters of any team on it (Fleet Operations:
+    the freighters' `freighterSize`, its own included, summed against the
+    value), and treats a node at or below its `trickleAmount` as farther away.
+    In stock Armada II it also treats a node in a dangerous cell of its threat
+    map as farther away: the cell's threat times
+    `cfgRESOURCE_THREAT_PENALTY_COEFFICIENT`, squared, is added to the squared
+    distance. The threat map comes from `AI/strategic_AI_config.txt`
+    (`threat_map_resolution`, `relaxation_coefficient`, `relaxation_cycles`) and
+    weighs each craft or station of a team it is not allied with by maximum hull
+    times `attackPower`. The Fleet Operations engines weigh no threat here.
+  - Not yet: the computer player's preference for nodes holding the resource it
+    needs most, and planets on the threat map. Armada I and native content keep
+    the nearest node, chosen when the order is given.
 - **Back to work** (Fleet Operations Roots). The Roots engine tests
   `explosionUnitsPerLatinum` for one marker value. A freighter that carries it
   goes back to mining when a human player stops it.

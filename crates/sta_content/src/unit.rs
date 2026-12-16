@@ -13,6 +13,7 @@
 //! | `facility`, `has_crew` | optional `facility`, `has_crew` flags for station recrewing; explicit false is preserved |
 //! | `sensor` | `rangeScan` |
 //! | `attack_power` | `attackPower` (absent: `None`) |
+//! | `freighter_size` | `freighterSize` (Fleet Operations hooks only; absent: `None`) |
 //! | `movement` | the physics ODF named by `physicsFile`, see [`movement`] |
 //! | `hardpoints` | `weapon<n>` with `weaponHardPoints<n>` (first node named); `STA64_fireArc<n>` the slot's own arc half-width in radians |
 //! | `build` | `dilithiumCost`, `latinumCost`, `metalCost`, `biomatterCost`, `buildTime` seconds, `officerCost`, `buildItem<n>` |
@@ -647,6 +648,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     // No engine clamps `attackPower` (a negative value scores the unit last as a target); the
     // range here is STA64's own (interim; read from the executable, static).
     d.attack_power = odf.raw("attackPower").map(|_| r.fixed("attackPower").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
+    // Only the Fleet Operations hooks read it (a whole number; read from the hooks, static); the
+    // range is STA64's own.
+    d.freighter_size = if profile.has_fo_hook() { r.num("freighterSize").map(|v| v.trunc().clamp(-1.0e6, 1.0e6) as i64) } else { None };
 
     for (n, raw) in numbered(odf, "weapon") {
         let weapon = raw.trim().trim_matches('"').trim();

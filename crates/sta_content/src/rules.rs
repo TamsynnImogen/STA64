@@ -982,6 +982,12 @@ pub struct CfgRules {
     pub system_hitpoints_bonus: Option<i64>,
     /// `USE_SYSTEM_HITPOINTS` (int): Armada I adds the bonus only when this is not 0.
     pub use_system_hitpoints: Option<i64>,
+    /// `cfgFREIGHTERS_PER_MOON` (int): how many computer-player freighters a resource node takes
+    /// when one picks its own node (stock: a count; Fleet Operations: summed `freighterSize`).
+    pub freighters_per_moon: Option<i64>,
+    /// `cfgRESOURCE_THREAT_PENALTY_COEFFICIENT` (float): scales the threat a computer player's
+    /// freighter weighs against a node's distance when it picks its own node.
+    pub resource_threat_penalty_coefficient: Option<Fixed>,
 }
 
 impl CfgRules {
@@ -997,7 +1003,7 @@ impl CfgRules {
     }
 
     /// The keys, in the order of [`texts`](CfgRules::texts).
-    pub const KEYS: [&'static str; 11] = [
+    pub const KEYS: [&'static str; 13] = [
         "BASE_CREW_PER_SEC",
         "HARD_AI_COST_HANDICAP",
         "HARD_AI_SPEED_HANDICAP",
@@ -1009,11 +1015,13 @@ impl CfgRules {
         "DECONSTRUCT_PERCENT_TIME",
         "cfgBIOMATTER_RECYCLE_FRACTION",
         "MAP_EDGE_BUFFER",
+        "cfgFREIGHTERS_PER_MOON",
+        "cfgRESOURCE_THREAT_PENALTY_COEFFICIENT",
     ];
 
     /// Each value as the digest renders it (`unset` when absent), in
     /// [`KEYS`](CfgRules::KEYS) order.
-    fn texts(&self) -> [String; 11] {
+    fn texts(&self) -> [String; 13] {
         let real = |v: Option<Fixed>| v.map_or_else(|| "unset".to_owned(), crate::digest::fixed_text);
         let int = |v: Option<i64>| v.map_or_else(|| "unset".to_owned(), |v| v.to_string());
         [
@@ -1028,6 +1036,8 @@ impl CfgRules {
             real(self.deconstruct_percent_time),
             real(self.biomatter_recycle_fraction),
             real(self.map_edge_buffer),
+            int(self.freighters_per_moon),
+            real(self.resource_threat_penalty_coefficient),
         ]
     }
 
@@ -1051,6 +1061,7 @@ impl CfgRules {
         let deconstruct_percent_time = real("DECONSTRUCT_PERCENT_TIME");
         let biomatter_recycle_fraction = real("cfgBIOMATTER_RECYCLE_FRACTION");
         let map_edge_buffer = real("MAP_EDGE_BUFFER");
+        let resource_threat_penalty_coefficient = real("cfgRESOURCE_THREAT_PENALTY_COEFFICIENT");
         let mut int = |key: &str| {
             cfg.raw(key)?;
             let v = cfg.i64(key).map(|v| v.clamp(-1_000_000_000, 1_000_000_000));
@@ -1073,6 +1084,8 @@ impl CfgRules {
             map_edge_buffer,
             system_hitpoints_bonus: int(SYSTEM_HITPOINTS_BONUS_KEY),
             use_system_hitpoints: int(USE_SYSTEM_HITPOINTS_KEY),
+            freighters_per_moon: int("cfgFREIGHTERS_PER_MOON"),
+            resource_threat_penalty_coefficient,
         }
     }
 }
@@ -2106,7 +2119,7 @@ impl Rules {
                 out.push(DigestEntry::new(format!("RTS_CFG.h:{key}"), crate::digest::fixed_text(value)));
             }
         }
-        // The facing keys (SIM-39), the recycle keys (SIM-45) and the map edge buffer only when set, so content
+        // The facing keys (SIM-39), the recycle keys (SIM-45), the map edge buffer and the freighter node keys only when set, so content
         // without them keeps its hash.
         for (i, (key, value)) in CfgRules::KEYS.iter().zip(self.cfg.texts()).enumerate() {
             if i >= 6 && value == "unset" {
@@ -2842,6 +2855,8 @@ mod cfg_tests {
         rules.cfg.deconstruct_percent_time = Some(Fixed::ONE);
         rules.cfg.biomatter_recycle_fraction = Some(Fixed::ONE);
         rules.cfg.map_edge_buffer = Some(Fixed::from_int(100));
+        rules.cfg.freighters_per_moon = Some(4);
+        rules.cfg.resource_threat_penalty_coefficient = Some(Fixed::ONE);
         rules.fields.planet_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.fields.black_hole_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.custom_fire_arcs = Some(false);

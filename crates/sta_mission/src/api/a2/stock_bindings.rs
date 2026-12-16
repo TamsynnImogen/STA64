@@ -50,7 +50,7 @@ use super::queries::craft_family;
 use crate::api::search::odf_ok;
 use crate::api::{Ctx, Shared};
 
-use crate::api::engine_command::{Untargeted, cmd::{ATTACK as CMD_ATTACK, LAST as CMD_LAST}};
+use crate::api::engine_command::{Untargeted, cmd::{ATTACK as CMD_ATTACK, LAST as CMD_LAST, MINE as CMD_MINE}};
 
 /// What `GetNextCraft` returns when no list walk is in progress (before any
 /// `GetFirstCraft`, or after the end). Not measured: the engine's cursor is
@@ -214,9 +214,11 @@ fn command_all_ships(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()>
                     .ok_or_else(|| mlua::Error::runtime(format!("A2.{NAME} requires a valid team number")))?;
                 Some(seat)
             };
-            // ATTACK without a target engages what the craft sees; `None` stands for it.
+            // ATTACK without a target engages what the craft sees; MINE without a target leaves
+            // the node to the freighter's own mining step (read from the executable, static).
+            // `None` stands for those two.
             let untargeted = match command {
-                CMD_ATTACK => None,
+                CMD_ATTACK | CMD_MINE => None,
                 n => match Untargeted::of(n) {
                     Some(u) => Some(u),
                     None => return Err(gap(&c, NAME, &format!("command {n} has no order without a target"))),
@@ -246,7 +248,11 @@ fn command_all_ships(lua: &Lua, ctx: &Shared, table: &Table) -> mlua::Result<()>
                 targets.push(id);
             }
             for id in targets {
-                let orders = untargeted.map_or_else(|| vec![Order::AttackAny { units: vec![id] }], |u| u.orders(id));
+                let orders = match untargeted {
+                    Some(u) => u.orders(id),
+                    None if command == CMD_MINE => vec![Order::Mine { units: vec![id], node: EntityId::NONE }],
+                    None => vec![Order::AttackAny { units: vec![id] }],
+                };
                 for order in orders {
                     if !c.borrow_mut().order(id, |_| order) {
                         break;

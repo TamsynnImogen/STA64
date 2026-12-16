@@ -281,22 +281,14 @@ are not implemented by this adapter.
 
 ## Targetless mining orders
 
-`entity:giveOrder(Order.Mine)` or `(Order.Mine, nil)` selects the nearest
-content-backed Resource-kind node by exact fixed-point XZ distance when Lua
-issues the call. Height is ignored. Candidates come from the current non-dying
-view and validated pending spawn hints. Definitions are classified through
-`EntityKind::of(class, movement)`; missing definitions and resource metadata on
-other kinds are skipped. Ties prefer existing nodes by ID, then pending nodes
-by request order. This is an explicit STA64 policy; native selection defaults
-are unverified.
-
-The selected reference uses the existing actor/target receipt dependencies and
-per-actor order sequence. Pending IDs are never predicted. Failed or dead
-selected nodes drop deferred orders without selecting a replacement. Explicit
-entity targets are unchanged; other target types or no candidate record an
-unsupported diagnostic without an order. Selection uses call-time positions
-and does not inspect visibility, remaining ore, cargo or depot state. The core
-still enforces ownership and miner eligibility and handles actual extraction.
+`entity:giveOrder(Order.Mine)` or `(Order.Mine, nil)` sends the Mine order
+without a node, as the engine does (read from the executable, static): the
+script chooses nothing. In the Armada II family the freighter's own mining step
+unloads any cargo, then picks a node from where it is, and stops when there is
+none (`sta_sim::economy::node_choice`); Armada I and Native pick the nearest
+node when the order arrives. A pending actor still waits for its spawn receipt
+and keeps its per-actor order sequence. Explicit entity targets are unchanged;
+other target types record an unsupported diagnostic.
 
 ## DLL-shaped object queries
 

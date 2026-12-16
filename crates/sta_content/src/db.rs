@@ -57,6 +57,8 @@ pub struct ContentDb {
     rules: crate::Rules,
     /// The formation files of the mount (CON-59); empty for content built in code.
     formations: Arc<crate::Formations>,
+    /// The computer player's threat-map settings (`AI/strategic_AI_config.txt`, Armada II family).
+    strategic_map: crate::StrategicMap,
     /// Armada I's play-physics block (CON-52): only under `Sta1Classic`, and
     /// only when the file is there and usable.
     a1_play: Option<crate::A1Dynamics>,
@@ -115,6 +117,19 @@ impl ContentDb {
     /// none and for content built in code; the sim then keeps SIM-02's kinds.
     pub fn formations(&self) -> &crate::Formations {
         &self.formations
+    }
+
+    /// The computer player's threat-map settings (`AI/strategic_AI_config.txt`): what the file
+    /// sets; nothing for Armada I and for content built in code.
+    pub fn strategic_map(&self) -> &crate::StrategicMap {
+        &self.strategic_map
+    }
+
+    /// This database with these threat-map settings, digested (D10).
+    pub fn with_strategic_map(mut self, map: crate::StrategicMap) -> Self {
+        self.strategic_map = map;
+        self.digest = digest_of(&self);
+        self
     }
 
     /// This database with these formations, digested (D10).
@@ -395,7 +410,15 @@ impl ContentDb {
         } else {
             let (formations, formation_warnings) = crate::Formations::load(vfs);
             warnings.extend(formation_warnings);
-            db.with_formations(formations)
+            let db = db.with_formations(formations);
+            // Only the Armada II family's freighter node choice reads the threat map.
+            if profile.is_armada2() {
+                let (strategic_map, map_warnings) = crate::StrategicMap::load(vfs);
+                warnings.extend(map_warnings);
+                db.with_strategic_map(strategic_map)
+            } else {
+                db
+            }
         };
         let db = db
             .with_resources(ResourceModel::from_strings(profile, &crate::StringTable::load(vfs)))
@@ -1347,7 +1370,7 @@ impl ContentBuilder {
         let mut db = ContentDb {
             defs, profile: self.profile, features: self.features, resources,
             tech: self.tech.map(Arc::new), instant_action: Arc::default(), map_confinement, construction_confinement, has_map_confinement,
-            map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(),
+            map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(), strategic_map: crate::StrategicMap::default(),
             a1_play: self.a1_play.filter(|_| self.profile == Profile::Sta1Classic), a1_officer_policy: false, explosions: Arc::default(), packs: Vec::new(),
             xp_denied: Arc::default(),
             race_officer_text: Arc::default(),
@@ -1410,7 +1433,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, hit_hardpoints: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, radius: _, sphere_radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _, mining_resources: _,
         max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, holds: _, mining_rate: _, transfer_rate: _, freight_transfer: _, freight_conversion: _, latinum_freighter: _, mine_array: _, destroyed_cost: _, resource: _, features: _,
-        confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, skip_craft_separation: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, life: _, auto_expire: _, a1_infinite_moon: _, a1_scout: _,
+        confinement: _, nebula_pathing: _, nebula_effects: _, black_hole: _, special_hazard: _, skip_craft_separation: _, avoid_me: _, hidden: _, invalid_as_target: _, attack_power: _, freighter_size: _, life: _, auto_expire: _, a1_infinite_moon: _, a1_scout: _,
         crew_gain: _, transport: _, sane_crew_loss: _, system_hit_points: _, shield_generator_absent: _, casualty: _, repair: _, repair_attachment: _, repair_bounds: _, research_slots: _, research_build: _, research_station_upgrade: _, system_upgrade: _, stats: _, raw: _,
     } = u;
     // `stats` (CON-55): only the keys a sim rule reads are digested (the planet keys
@@ -1801,6 +1824,10 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // `attackPower` (SIM-36), only when set, for the same reason.
     if let Some(p) = u.attack_power {
         c.fixed("attack_power", p);
+    }
+    // `freighterSize` (the computer player's node allowance), only when set.
+    if let Some(size) = u.freighter_size {
+        c.int("freighter_size", size.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
     }
     // SIM-30: the population level cap of a producer planet, only when set (Native fake hash unchanged).
     if u.planet_max_population != 0 {
@@ -2620,6 +2647,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
         out.push(DigestEntry::new(NEBULA_SENSORS, "1"));
     }
     out.extend(db.formations.digest_entries());
+    out.extend(db.strategic_map.digest_entries());
     out.push(DigestEntry::new("content:profile", db.lineage()));
     out.push(DigestEntry::new("content:features", features_text(&db.features, db.profile, era, None)));
     if db.profile.is_armada2() {

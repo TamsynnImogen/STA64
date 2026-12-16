@@ -909,6 +909,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.script_objects.rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.crew_traded_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.craft_systems.rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.economy.seen_rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1439,6 +1440,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the seats that have seen each resource node.
+        let (node_seen_rows, rest): (Vec<(EntityId, u64)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1760,6 +1767,7 @@ impl Sim {
         }
         economy.restore_docks(docks, &units, clock).ok_or_else(|| corrupt("freighter docks"))?;
         economy.restore_infinite(node_infinite_rows, &units, content.as_deref()).ok_or_else(|| corrupt("resource node infinite rows"))?;
+        economy.restore_seen(node_seen_rows, &units, &b.players).ok_or_else(|| corrupt("resource node seen rows"))?;
         economy.restore_trade(trade, &units, content.as_deref(), clock).ok_or_else(|| corrupt("cargo routes"))?;
         economy.restore_personnel(personnel_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         economy.restore_adjust(adjust_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
@@ -2530,10 +2538,10 @@ mod tests {
 
         // No trailer is damage, not another build; the last numbered format had none and loads.
         assert!(matches!(Sim::from_snapshot(body, sim.content.clone()), Err(SnapshotError::Corrupt(_))));
-        // Format 127 ends before the records appended in the development format, here seven empty
+        // Format 127 ends before the records appended in the development format, here eight empty
         // lists: the special energy maximums, the resource node flags, the script-written objects
-        // (three lists), the crew trade tally and the craft-system fields.
-        let mut numbered = body[..body.len() - 7].to_vec();
+        // (three lists), the crew trade tally, the craft-system fields and the seen nodes.
+        let mut numbered = body[..body.len() - 8].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));
