@@ -109,6 +109,16 @@ Within one layer, loose files win over entries of the layer's `.sta` archives,
 which win over `.fpq` entries, which win over `.zfs` entries. This lets you
 test a change by dropping a loose file next to your packed mod.
 
+In the Roots profile each layer has a second loose root, as the original does:
+the settings folder inside the install's `Data` folder holds a copy for the
+base game at its root and one per mod under `mods/<name>/`. A file there ranks
+below every file of its own layer and above the layer below.
+
+Mods with several `.sta` archives at their root take the packed `info.ini`
+from the first archive in byte order (`B.sta` before `a.sta`). A manifest
+dependency that is a link pointing outside `Data/Mods/` is refused, as a
+`ParentMod` link is.
+
 ### Load order beyond `ParentMod`
 
 The optional `manifest.toml` ([Mod layout](../mod-layout/#manifesttoml)) can name

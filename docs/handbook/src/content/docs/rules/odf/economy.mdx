@@ -194,7 +194,9 @@ In Fo3 and Native, set `buildableByOwnerRaceOnly = 1` on a product to
 require the current owner to have the product's race. Capturing a yard
 does not change the race of its products. Set `requiredAlliedRace` on a
 product to require a mutually confirmed ally of that race. The owner
-counts too. In a to-the-death match, eliminated seats do not qualify.
+counts too. In Fo3 the name must match a race file's `name` exactly, letter
+case included; naming the race listed first means no requirement, and a name no
+race has is dropped with a load warning (the original refuses to load then). In a to-the-death match, eliminated seats do not qualify.
 Both restrictions apply to construction orders, including AI orders.
 An unavailable product's button is locked and its hotkey is inactive.
 These checks are independent of the slot visibility flags below.

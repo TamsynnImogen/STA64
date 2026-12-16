@@ -15,6 +15,7 @@ sources:
   - crates/sta_sim/src/nebula.rs
   - crates/sta64/src/audio/voices.rs
   - crates/sta_content/src/weapon.rs
+  - crates/sta_content/src/odf.rs
   - crates/sta_sim/src/combat/hit_roll.rs
   - crates/sta64/src/render/fx/stock_flares.rs
   - crates/sta64/src/render/fx/override_visual.rs
@@ -299,6 +300,23 @@ within its `range` plus the shooter's and the target's bounding radii, measured
 in 3D. The same reach decides whether an ordered special takes its target, and
 where an attack approach stops. A large target can be hit from farther away than
 a small one. Armada I and Native measure centre to centre, with the range alone.
+
+In Armada II and Fleet Operations a weapon ODF without `range` or `shotDelay`,
+and a craft without `rangeScan`, takes the class's built-in value, as the
+originals do; Native reads an absent key as zero. Write the keys out to be sure
+of the value.
+
+## Numbered weapon slots
+
+A unit's weapons are read from `weapon1` upward and stop at the first missing
+number, as in every original game: `weapon0` and any slot after a gap are never
+armed. Under Native rules every numbered slot counts.
+
+```ini title="mymod_cutter.odf"
+weapon1 = "mymod_cannon"
+weapon2 = "mymod_torpedo"
+weapon4 = "mymod_beam"   // after the gap: not armed outside Native
+```
 
 ## Craft that do not seek a fight
 
