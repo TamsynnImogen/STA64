@@ -13,10 +13,13 @@
 //! hook, `fn(table, monitor, hook)`. A second hook with an id the monitor already has is dropped
 //! silently and the first stays. `unhook(id | hook)` answers whether it removed one; `hooks` is a
 //! table of the hook objects by id; every `stop()` call runs the `OnStop` hooks, a monitor that
-//! has already stopped included.
+//! has already stopped included. On Roots a poll and `stop()` run the hooks in the order of the
+//! loader's hash map ([`super::hook_buckets`]); the other profiles, which have no such loader,
+//! run them in the order they were added.
 
 use mlua::{Function, Lua, MetaMethod, MultiValue, UserData, UserDataFields, UserDataMethods, UserDataRef, Value};
 
+use super::hook_buckets::HookMap;
 use super::{Shared, stub};
 
 const MAX_ERRORS: u32 = 5;
@@ -57,13 +60,22 @@ struct State {
     predicate: Function,
     argument: Value,
     errors: u32,
-    /// In the order they were added, which is the order a poll and `stop()` run them in. The
-    /// loader keeps them in a small string-keyed hash map and walks a copy of it: that gives the
-    /// order they were added, except that a hook whose id lands in the same bucket as an earlier
-    /// hook runs right after that one, and removing a hook and adding it again moves it to the
-    /// end (container and walk read from the loader source; the effective order static, not
-    /// measured). Same-bucket ids are the one known difference from the loader.
+    /// On Roots, in the loader's map order, and a poll and `stop()` run them in the order of its
+    /// copy ([`HookMap`]); elsewhere in the order they were added, which is the order they run in.
     hooks: Vec<Hook>,
+    /// The loader's hash map on the Roots profile, the only install with the loader
+    /// (`mmm_loader.dll`, read from the executable, static); `None` keeps the order added.
+    order: Option<HookMap>,
+}
+
+impl State {
+    /// The hooks in the order a poll and `stop()` run them.
+    fn walk(&self) -> Vec<&Hook> {
+        match &self.order {
+            Some(map) => map.walk(&self.hooks, |h| &h.id).into_iter().map(|i| &self.hooks[i]).collect(),
+            None => self.hooks.iter().collect(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -137,6 +149,7 @@ pub(crate) fn make(lua: &Lua, ctx: &Shared, args: &[Value]) -> mlua::Result<mlua
         return Err(bad("predicate must be a function"));
     };
     let index = ctx.borrow().conditions.monitors.len();
+    let roots = ctx.borrow().content.as_deref().map(sta_content::ContentDb::profile) == Some(sta_content::Profile::Fo4);
     // Allocate the userdata before committing any registration.
     let handle = lua.create_userdata(Monitor(index, ctx.clone()))?;
     let mut c = ctx.borrow_mut();
@@ -149,6 +162,7 @@ pub(crate) fn make(lua: &Lua, ctx: &Shared, args: &[Value]) -> mlua::Result<mlua
         argument: args[4].clone(),
         errors: 0,
         hooks: Vec::new(),
+        order: roots.then(HookMap::default),
     });
     Ok(handle)
 }
@@ -180,7 +194,7 @@ impl UserData for Monitor {
             let hooks: Vec<(Option<Value>, Function, Value, String, u64)> = {
                 let c = m.1.borrow();
                 let state = &c.conditions.monitors[m.0];
-                state.hooks.iter().filter(|h| h.active && h.kind == ON_STOP)
+                state.walk().into_iter().filter(|h| h.active && h.kind == ON_STOP)
                     .map(|h| (h.receiver.clone(), h.function.clone(), h.argument.clone(), h.id.clone(), h.serial)).collect()
             };
             for (receiver, function, argument, id, serial) in hooks {
@@ -216,7 +230,7 @@ impl UserData for Monitor {
                 .next_hook
                 .checked_add(1)
                 .ok_or_else(|| bad("hook ids exhausted"))?;
-            c.conditions.monitors[m.0].hooks.push(Hook {
+            let hook = Hook {
                 serial,
                 kind,
                 id,
@@ -225,7 +239,12 @@ impl UserData for Monitor {
                 argument: args[4].clone(),
                 errors: 0,
                 active: true,
-            });
+            };
+            let State { hooks, order, .. } = &mut c.conditions.monitors[m.0];
+            match order {
+                Some(map) => map.insert(hooks, hook, |h| &h.id),
+                None => hooks.push(hook),
+            }
             c.conditions.next_hook = serial;
             Ok(())
         });
@@ -333,8 +352,8 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
                     m.receiver.clone(),
                     m.predicate.clone(),
                     m.argument.clone(),
-                    m.hooks
-                        .iter()
+                    m.walk()
+                        .into_iter()
                         .filter(|h| h.active)
                         .map(|h| (h.serial, h.kind))
                         .collect::<Vec<_>>(),

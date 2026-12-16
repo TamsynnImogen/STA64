@@ -88,6 +88,7 @@ mod search;
 mod shots;
 mod state_queries;
 mod condition_monitor;
+mod hook_buckets;
 mod player;
 mod ignored;
 mod taint;
