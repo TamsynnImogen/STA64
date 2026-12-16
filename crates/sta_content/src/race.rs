@@ -796,6 +796,21 @@ impl Races {
         self.authored_names.iter().find(|n| n.eq_ignore_ascii_case(race)).map(String::as_str)
     }
 
+    /// A Dominion War `requiredAlliedRace` value as the hook resolves it at
+    /// load: the engine's race lookup, an exact case-sensitive compare with
+    /// the race files' `name`, first match wins (executable, static). The race
+    /// the engine numbers first means no requirement (`Ok(None)`: the hook
+    /// tests only a race number above zero; hook, static); any other match is
+    /// that race's key in lower case. A name that matches no race is `Err`:
+    /// the original stops at load, STA64 warns and drops the requirement.
+    pub fn allied_race_requirement(&self, name: &str) -> Result<Option<String>, ()> {
+        match self.authored_names.iter().position(|n| n == name.trim()) {
+            Some(0) => Ok(None),
+            Some(_) => Ok(Some(name.trim().to_ascii_lowercase())),
+            None => Err(()),
+        }
+    }
+
     /// The crew keys of a race by its key (`unitedfederation`), any case.
     pub fn crew(&self, name: &str) -> Option<RaceCrew> {
         let n = name.trim().to_ascii_lowercase();

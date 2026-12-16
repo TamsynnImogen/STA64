@@ -331,6 +331,10 @@ pub(crate) fn directional_shields(def: &mut UnitDef, odf: &Odf, file: &str, warn
     }
 }
 
+/// The crew capacity an Armada II family starbase adds when its ODF has no `maxCrewGain`: the
+/// starbase class's built-in default (read from the executable, static).
+const STARBASE_CREW_GAIN_DEFAULT: i32 = 3000;
+
 pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, combat: Option<&Odf>, profile: crate::Profile, a1_compat: bool, warnings: &mut Vec<Warning>) -> UnitDef {
     let file = format!("{}.odf", stem(name));
     // Armada I rules, also under the Armada I compatibility feature.
@@ -493,8 +497,19 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         d.has_crew = r.flag("has_crew");
     }
     // Planets carry their own typed `planet_crew_gain` and ignore this key here. Armada I has no
-    // such key (read from the executable, static).
-    if profile != crate::Profile::Sta1Classic && !matches!(d.class.0.as_str(), "planet" | "planet_obj" | "moon") {
+    // such key (read from the executable, static). In the Armada II family only the starbase class
+    // reads it, with a built-in default when absent (not inherited); every other station class
+    // ignores it (read from the executable, static; the Fleet Operations hooks and Roots do not
+    // read it). Native keeps it on every station.
+    if profile.is_armada2() {
+        if d.class.0 == "starbase" {
+            d.crew_gain = if odf.raw("maxCrewGain").is_some() {
+                r.fixed("maxCrewGain").min(Fixed::from_int(1_000_000_000))
+            } else {
+                Fixed::from_int(STARBASE_CREW_GAIN_DEFAULT)
+            };
+        }
+    } else if profile == crate::Profile::Native && !matches!(d.class.0.as_str(), "planet" | "planet_obj" | "moon") {
         d.crew_gain = r.fixed("maxCrewGain").min(Fixed::from_int(1_000_000_000));
     }
     d.sane_crew_loss = r.flag("saneCrewLossMethod").unwrap_or(false);
@@ -656,7 +671,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     // range is STA64's own.
     d.freighter_size = if profile.has_fo_hook() { r.num("freighterSize").map(|v| v.trunc().clamp(-1.0e6, 1.0e6) as i64) } else { None };
 
-    for (n, raw) in numbered(odf, "weapon") {
+    for (n, raw) in crate::odf::weapon_slots(odf, profile) {
         let weapon = raw.trim().trim_matches('"').trim();
         if weapon.is_empty() || weapon.eq_ignore_ascii_case("null") {
             continue;
@@ -710,7 +725,11 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     // Roots hooks ignore both (read from the executables and hooks, static). Native keeps them.
     if matches!(profile, crate::Profile::Fo3 | crate::Profile::Native) {
         d.buildable_by_owner_race_only = r.flag("buildableByOwnerRaceOnly").unwrap_or(false);
-        d.required_allied_race = r.text("requiredAlliedRace").map(|race| race.trim().to_ascii_lowercase()).filter(|race| !race.is_empty());
+        // Dominion War resolves the name against the race files when the
+        // content loads, case-sensitively ([`crate::Races::allied_race_requirement`]);
+        // the written case is kept until then.
+        d.required_allied_race = r.text("requiredAlliedRace").map(|race| race.trim().to_owned()).filter(|race| !race.is_empty())
+            .map(|race| if profile == crate::Profile::Native { race.to_ascii_lowercase() } else { race });
     }
     // Armada I has no `reserveItem#` (read from the executable, static): no slot is reserved.
     let reads_reserved_slots = profile != crate::Profile::Sta1Classic;
@@ -825,8 +844,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
             cost: r.num("pathing_cost").map(|v| v.round() as i64),
             // Armada I has no such key and plans every nebula (read from the executable, static).
             planned: profile == crate::Profile::Sta1Classic || r.num("addToPathPlanner").is_none_or(|v| v != 0.0),
-            // Every Armada II engine reads it; Armada I has no reader (static).
-            build_inside: profile != crate::Profile::Sta1Classic
+            // Every Armada II engine reads it; Armada I has no reader (static). Native keeps
+            // STA64's own site rule, which has no use for it, so it is not read there either.
+            build_inside: profile.is_armada2()
                 && r.num("canWeBuildInHere").is_some_and(|v| v != 0.0),
         });
         let mut effects = nebula_effects(&mut r);
@@ -1823,12 +1843,15 @@ maxRotationSpeed = 0.5
         use crate::Profile::*;
         let inside = |profile, text: &str| read_in(profile, &format!("classLabel = \"nebula_obj\"\n{text}"))
             .nebula_pathing.unwrap().build_inside;
-        for profile in [Sta2Classic, Fo3, FleetOps4, Fo4, Native] {
+        for profile in [Sta2Classic, Fo3, FleetOps4, Fo4] {
             assert!(inside(profile, "canWeBuildInHere = 1\n"), "{profile:?}");
             assert!(!inside(profile, "canWeBuildInHere = 0\n"), "{profile:?}");
             assert!(!inside(profile, ""), "{profile:?}");
         }
-        assert!(!inside(Sta1Classic, "canWeBuildInHere = 1\n"));
+        // Armada I has no reader; Native's site rule does not use the key (#1968 review).
+        for profile in [Sta1Classic, Native] {
+            assert!(!inside(profile, "canWeBuildInHere = 1\n"), "{profile:?}");
+        }
     }
 
     #[test]

@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Seconds for one orbit around the planet"
 
 [support]
-status = "partial"
-note = "Seconds one orbit takes for a planet mining base, with an engine default when absent (Armada II family; read from the executable, static). Armada I has no such key. STA64's absent default differs from the original's."
+status = "yes"
+note = "Seconds one orbit takes for a planet mining station (class p_mining), with the class's built-in root value when absent (Armada II family; read from the executable, static); Native keeps no orbit when absent. Armada I has no such class."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

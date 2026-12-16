@@ -332,6 +332,18 @@ pub(crate) fn numbered<'a>(odf: &'a Odf, prefix: &str) -> Vec<(u32, &'a str)> {
     out
 }
 
+/// A unit's armed `weapon#` slots, in number order. Every game arms slots
+/// from one upward and stops at the first absent number, so `weapon0` and
+/// every slot after a gap are never armed (executable and hooks, static).
+/// Native keeps every numbered key.
+pub(crate) fn weapon_slots(odf: &Odf, profile: Profile) -> Vec<(u32, &str)> {
+    let all = numbered(odf, "weapon");
+    if profile == Profile::Native {
+        return all;
+    }
+    all.into_iter().filter(|(n, _)| *n >= 1).enumerate().take_while(|(i, (n, _))| *n as usize == i + 1).map(|(_, slot)| slot).collect()
+}
+
 /// Words of a value like `"hp01" "hp02"`, quotes removed.
 pub(crate) fn words(raw: &str) -> Vec<String> {
     raw.split_whitespace().map(|w| w.trim_matches('"').to_owned()).filter(|w| !w.is_empty()).collect()
@@ -734,7 +746,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         def.planet_civilian_population_modifier =
             crate::planet::resolve_civilian_population_modifier(&file, odf, profile, def.planet_role, &mut warnings);
         def.planet_max_population = crate::planet::resolve_max_population(&file, odf, def.planet_role, &mut warnings);
-        def.orbit_time = crate::planet::resolve_orbit_time(&file, odf, &def.class.0, &mut warnings);
+        def.orbit_time = crate::planet::resolve_orbit_time(&file, odf, &def.class.0, profile, &mut warnings);
         def.build.queue_limit = build_queue_limit(&file, odf, &mut warnings);
         def.is_starbase = unit_flag(&file, odf, "is_starbase", profile, &mut warnings);
         def.is_transwarp_gate = def.class.0 == "sensor" && odf.bool("isTranswarpGate").unwrap_or(false);
@@ -773,7 +785,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         // Build an index into the surviving mount slots.
         let mut authored = std::mem::take(&mut def.mount_nodes).into_iter().peekable();
         let mut slot = 0u32;
-        for (n, value) in numbered(odf, "weapon") {
+        for (n, value) in weapon_slots(odf, profile) {
             let name = stem(value.trim().trim_matches('"').trim());
             let nodes = authored.next_if(|(index, _)| *index == n).map(|(_, nodes)| nodes);
             if !weapon_names.contains(&name) { continue; }
@@ -1579,7 +1591,8 @@ mod tests {
             assert!(def("plain").build.availability.is_empty(), "{profile:?}: no key set");
             assert_eq!(def("zapper").buildable_by_owner_race_only, reads, "{profile:?}");
             assert!(!def("hauler").buildable_by_owner_race_only);
-            assert_eq!(def("zapper").required_allied_race.as_deref(), reads.then_some("starfarers"), "{profile:?}");
+            let written = if profile == Profile::Native { "starfarers" } else { "Starfarers" };
+            assert_eq!(def("zapper").required_allied_race.as_deref(), reads.then_some(written), "{profile:?}");
             let crashes = warnings.iter().filter(|w| w.file == "dock.odf" && w.message.contains("crashes")).count();
             if !reads {
                 assert!(slots.is_empty(), "{profile:?}");
@@ -1614,6 +1627,27 @@ mod tests {
         }).unwrap();
         let off = |n: &str| db.unit(db.key(n).unwrap()).unwrap().fx.no_explosion_chunks;
         assert!(!off("plain") && off("off") && off("child") && !off("on"));
+    }
+
+    /// Every game arms `weapon#` slots from one upward and stops at the first absent number:
+    /// `weapon0` and the slots after a gap are never armed. Native keeps every numbered key.
+    #[test]
+    fn weapon_slots_stop_at_the_first_gap() {
+        let files = [
+            ("gun.odf", "classLabel = \"cannon\"\n"),
+            ("gappy.odf", "classLabel = \"wingman\"\nweapon0 = \"gun\"\nweaponHardpoints0 = \"hp0\"\nweapon1 = \"gun\"\nweaponHardpoints1 = \"hp1\"\n\
+                weapon2 = \"gun\"\nweaponHardpoints2 = \"hp2\"\nweapon4 = \"gun\"\nweaponHardpoints4 = \"hp4\"\n"),
+        ];
+        let stems: Vec<String> = ["gun", "gappy"].map(String::from).to_vec();
+        for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (db, _) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| {
+                files.iter().find(|(file, _)| file.eq_ignore_ascii_case(name)).map(|(_, text)| (*text).to_owned())
+            }).unwrap();
+            let unit = db.unit(db.key("gappy").unwrap()).unwrap();
+            let nodes: Vec<&str> = unit.hardpoints.iter().map(|h| h.node.as_str()).collect();
+            let expected: &[&str] = if profile == Profile::Native { &["hp0", "hp1", "hp2", "hp4"] } else { &["hp1", "hp2"] };
+            assert_eq!(nodes, expected, "{profile:?}");
+        }
     }
 
     #[test]

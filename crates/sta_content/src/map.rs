@@ -796,12 +796,17 @@ pub fn field_radius(odf: &sta_odf::Odf) -> f32 {
 }
 
 /// The moon definitions a resource marker (`trigger_dilithium`, ...) is swapped for when
-/// the map starts: for each of its weapons that is a `replaceweapon`, the
+/// the map starts in the Fleet Operations profiles (and Native): for each of its weapons that is a `replaceweapon`, the
 /// `replacement0class<N>` ODFs (N from 0 up, until one is missing) that the database defines
 /// as resource nodes. Empty for anything that is not a marker. The sim places the moon, so
 /// the node is a resource whatever the marker's own class says.
 pub fn moon_variants(db: &ContentDb, def: &crate::UnitDef, odfs: &mut OdfLookup) -> Vec<crate::ContentKey> {
     let mut out = Vec::new();
+    // The swap is the Fleet Operations hooks' replace weapon: Armada I and stock Armada II have no
+    // such class and place a marker as its own class (read from the executables and hooks, static).
+    if matches!(db.profile(), crate::Profile::Sta1Classic | crate::Profile::Sta2Classic) {
+        return out;
+    }
     // The weapon is read from the unit's own ODF keys: the database does not define
     // `replaceweapon`s, so they are not among its hardpoints.
     for n in 1..=8 {
@@ -1114,7 +1119,9 @@ mod tests {
         let mut moons = [UnitDef::new("map_dilithium_moon1", "scrap"), UnitDef::new("map_dilithium_moon2", "scrap")];
         moons.iter_mut().for_each(|m| m.resource = Some(0));
         let [m1, m2] = moons;
-        let db = ContentDb::builder().unit(marker).unit(m1).unit(m2).build().unwrap();
+        let units = [marker, m1, m2];
+        let db_for = |profile| units.iter().cloned().fold(ContentDb::builder().profile(profile), |b, u| b.unit(u)).build().unwrap();
+        let db = db_for(crate::Profile::Fo4);
         const W: &[(&str, &str)] = &[(
             "triggerW_dilithium",
             "classLabel = \"replaceweapon\"\nreplacement0class0 = \"map_dilithium_moon1\"\nreplacement0class1 = \"map_dilithium_moon2\"\n",
@@ -1126,6 +1133,12 @@ mod tests {
         let c = MapDef::convert_bzn(&map, &db, &mut lookup(W));
         let placed: Vec<_> = c.map.objects.iter().map(|o| o.odf.as_str()).collect();
         assert_eq!(placed, ["map_dilithium_moon1", "map_dilithium_moon2"]);
+        // Armada I and stock Armada II have no replace weapon: the marker is placed as itself.
+        for profile in [crate::Profile::Sta1Classic, crate::Profile::Sta2Classic] {
+            let c = MapDef::convert_bzn(&map, &db_for(profile), &mut lookup(W));
+            let placed: Vec<_> = c.map.objects.iter().map(|o| o.odf.as_str()).collect();
+            assert_eq!(placed, ["trigger_dilithium", "trigger_dilithium"], "{profile:?}");
+        }
     }
 
     #[test]
