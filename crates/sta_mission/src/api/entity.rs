@@ -439,7 +439,7 @@ impl UserData for Entity {
         });
         f.add_field_method_get("hooks", |lua, e| super::entity_hook::hooks(lua, &e.ctx, &e.key));
         // The draw scale (`script_draw`).
-        f.add_field_method_get("scale", |lua, e| super::script_draw::scale(lua, e));
+        f.add_field_method_get("scale", super::script_draw::scale);
         f.add_field_function_set("scale", |_, this: AnyUserData, value: Value| super::script_draw::set_scale(&this, value));
         // MMM's nebula spin weights (`deltaRoll`, `deltaPitch`, `deltaYaw`): the three tumble weights of a
         // nebula, zeroed by MMM on every nebula at mission start (the Roots nebulae have none anyway) and read
