@@ -62,6 +62,8 @@ use crate::world::{Entities, EntityKind, Fnv, Table};
 /// Resource ids: dilithium, latinum, metal, biomatter.
 pub const RESOURCES: usize = 4;
 
+mod ai_priority;
+pub(crate) use ai_priority::PlanRows;
 pub(crate) mod dock;
 mod freight_rules;
 mod node_choice;
@@ -394,6 +396,9 @@ pub struct Economy {
     /// The drop-off station each freighter remembers from a Mine order aimed at it
     /// ([`remembered`]), ascending freighter id. Saved, and hashed once any row exists.
     remembered: BTreeMap<EntityId, EntityId>,
+    /// Each computer player's build plan for its freighters' node choice ([`ai_priority`]),
+    /// ascending seat. Saved, and hashed once any exists.
+    plans: BTreeMap<PlayerId, crate::command::ResourcePlan>,
     traders: Table<trade::Merchant>,
     /// Latinum each team's cargo ships unloaded at each team's stations, `((from, to), amount)`
     /// ascending (#1445, `GetLatinumTraded`); saved, and hashed once any row exists.
@@ -543,7 +548,7 @@ impl Economy {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty()
+        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty() && self.plans.is_empty()
     }
 
     /// A player's stock per resource id; empty until they have any.
@@ -1212,6 +1217,11 @@ impl Economy {
                         occupied.insert(ticket.station);
                         dock = Some(berth.pos);
                         m.phase = Phase::Unloading;
+                        // A computer player's freighter drops its node as it docks and picks
+                        // again from here once empty (`node_choice`).
+                        if pick.is_some() && world.ai_seats.contains(&owner) {
+                            m.node = EntityId::NONE;
+                        }
                     }
                     Phase::Unloading => {
                         // Armada I releases the berth at capacity and leaves the remaining cargo aboard.
@@ -1390,6 +1400,7 @@ impl Economy {
             }
         }
         self.hash_remembered(h);
+        self.hash_plans(h);
         self.hash_personnel(h);
         self.hash_adjust(h);
         self.hash_trade(h);

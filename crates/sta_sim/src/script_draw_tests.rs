@@ -77,8 +77,9 @@ fn load_with(sim: &Sim, rows: &ScriptDrawRows) -> Result<Sim, SnapshotError> {
     let bytes = sim.snapshot();
     let (body, trailer) = bytes.split_at(bytes.len() - crate::fingerprint::LEN);
     let own = postcard::to_allocvec(&sim.script_draw.rows()).unwrap();
-    // The record appended after it: the remembered drop-off stations.
-    let after = postcard::to_allocvec(&sim.economy.remembered_rows()).unwrap();
+    // The records appended after it: the remembered drop-off stations and the resource plans.
+    let mut after = postcard::to_allocvec(&sim.economy.remembered_rows()).unwrap();
+    after.extend(postcard::to_allocvec(&sim.economy.plan_rows()).unwrap());
     let rest = body.strip_suffix(after.as_slice()).expect("the later record is last");
     let mut out = rest.strip_suffix(own.as_slice()).expect("the record is before it").to_vec();
     out.extend(postcard::to_allocvec(rows).unwrap());

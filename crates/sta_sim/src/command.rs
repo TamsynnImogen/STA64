@@ -48,6 +48,23 @@ pub enum CommandKind {
     /// seat with a counter of its own. Only the host sends it. Appended to preserve existing
     /// postcard command tags.
     ScriptOrder(Order),
+    /// A computer player's build plan for its freighters' node choice
+    /// (`economy::node_choice`): only a seat a computer player runs may send it. Appended tag 5.
+    ResourcePlan(ResourcePlan),
+}
+
+/// What a computer player's build plan asks of each resource, for its freighters' node
+/// choice: the Armada II family engines rank resources by the AI's next build-list entries and
+/// its AIP's resource tendencies, alongside the team's stock, which the sim reads itself (read
+/// from the executables, static). Slots in the order dilithium, latinum, metal; the engine
+/// ranks no other resource.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ResourcePlan {
+    /// Summed `count x cost` of the build-list entries the plan works on next.
+    pub costs: [Fixed; 3],
+    /// The AIP's `resource_dilithium_tendency`, `resource_latinum_tendency` and
+    /// `resource_metal_tendency`.
+    pub tendencies: [Fixed; 3],
 }
 
 impl CommandKind {
@@ -1126,6 +1143,15 @@ mod tests {
         assert_eq!(bytes[0], 4);
         assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
         assert_eq!(kind.order(), Some(&Order::Stop { units: vec![EntityId(3)] }));
+    }
+
+    #[test]
+    fn resource_plan_appends_command_tag_5() {
+        let kind = CommandKind::ResourcePlan(ResourcePlan { costs: [Fixed::ONE; 3], tendencies: [Fixed::ZERO; 3] });
+        let bytes = postcard::to_allocvec(&kind).unwrap();
+        assert_eq!(bytes[0], 5);
+        assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
+        assert_eq!(kind.order(), None);
     }
 
     #[test]

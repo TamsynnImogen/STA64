@@ -116,9 +116,10 @@ fn saved_skirmish_planners_continue_issuing_the_same_orders() {
 fn skirmish_freighters_choose_a_compatible_resource_even_when_the_wrong_slot_ranks_first() {
     use sta_content::resources::{DILITHIUM, METAL};
 
+    // Native names its nodes (the Armada II family's freighters choose their own, below).
     let base = sta_content::fake::db();
     let mut builder = ContentDb::builder()
-        .profile(sta_content::Profile::Sta2Classic)
+        .profile(sta_content::Profile::Native)
         .features(base.features().clone());
     for weapon in base.weapons() {
         builder = builder.weapon(weapon.clone());
@@ -206,7 +207,10 @@ fn skirmish_freighters_go_to_a_node_for_its_other_pool() {
         let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&setup, P0).unwrap());
         let mut out = Vec::new();
         ai.think_as(&sim.view(), &[], &mut out, Think::FullNow);
-        assert_eq!(mining(&out), [(vec![miner], node)], "{profile:?}");
+        // The Armada II family's computer player orders Mine without a node; the freighter's own
+        // pick (sta_sim) finds the node's other pool.
+        let _ = node;
+        assert_eq!(mining(&out), [(vec![miner], EntityId::NONE)], "{profile:?}");
         let events = sim.step(&out).events;
         assert!(!events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
         // The node definitions survive a save.
@@ -281,7 +285,8 @@ fn armada_one_strategy_uses_the_game_clock_and_staggers_teams_after_reset() {
     let clock_record = postcard::to_allocvec(&(11u64, Some(13u64))).unwrap();
     let node_defs = postcard::to_allocvec(&BTreeMap::<EntityId, sta_core::ContentKey>::new()).unwrap();
     let scout_draws = postcard::to_allocvec(&BTreeMap::<EntityId, bool>::new()).unwrap();
-    legacy.data.truncate(legacy.data.len() - clock_record.len() - node_defs.len() - scout_draws.len());
+    let plan_sent = postcard::to_allocvec(&resumed.plan_sent).unwrap();
+    legacy.data.truncate(legacy.data.len() - clock_record.len() - node_defs.len() - scout_draws.len() - plan_sent.len());
     legacy.version = 1;
     resumed.restore_state(&legacy).unwrap();
     assert_eq!((resumed.strategy_epoch, resumed.last_strategy_clock), (0, None));
@@ -1298,4 +1303,64 @@ fn a_collision_radius_of_two_keeps_a_warship_out_of_fleets() {
     // The miner keeps its role whatever the key says.
     let db = with(Some(2));
     assert_eq!(super::fleet_role(&db, db.key("fx_miner").unwrap()), Role::Miner);
+}
+
+/// The Armada II family's computer player sends what its build plan asks of each resource: the
+/// entry it works on (the first not yet built enough) and the two after it, `count x cost`,
+/// with its AIP's tendencies; again only when that changes, also across a save. Armada I sends
+/// none.
+#[test]
+fn the_resource_plan_covers_the_entry_worked_on_and_the_two_after_it() {
+    let base = sta_content::fake::db();
+    let content = |profile| {
+        let mut builder = ContentDb::builder().profile(profile).features(base.features().clone());
+        for weapon in base.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        for unit in base.units() {
+            let mut unit = unit.clone();
+            if unit.odf == "fx_frigate" {
+                unit.build.cost = vec![Fixed::from_int(250), Fixed::from_int(100), Fixed::from_int(7)];
+            }
+            builder = builder.unit(unit);
+        }
+        builder.build().unwrap()
+    };
+    let text = "double resource_latinum_tendency = 0.5;\n\
+        Build_List_Element the_build_list[MAX_ELEMENTS] = {{ \"fx_miner.odf\", 1 }, { \"fx_frigate.odf\", 2 }, \
+        { \"fx_cruiser.odf\", 1 }, { \"fx_frigate.odf\", 3 }, { \"fx_cruiser.odf\", 9 }};\n";
+    // No struct header: the rows read by position (unit, count), with a warning.
+    let (aip, _) = Aip::parse("plan.aip", text);
+    assert_eq!(aip.build_list("the_build_list").map(|l| l.len()), Some(5));
+    let plans = |out: &[Command]| -> Vec<ResourcePlan> {
+        out.iter().filter_map(|c| match c.kind { CommandKind::ResourcePlan(p) => Some(p), _ => None }).collect()
+    };
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4, sta_content::Profile::Sta1Classic] {
+        let setup = setup(7, content(profile));
+        let mut sim = Sim::from_setup(&setup);
+        start(&mut sim, &setup);
+        let db = &setup.content;
+        let miner = sim.spawn_def(db.key("fx_miner").unwrap(), P0, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let _ = miner;
+        let cfg = || SkirmishConfig::from_setup(&setup, P0).unwrap().with_aip(&aip);
+        let mut ai = SkirmishController::new(cfg());
+        let mut out = Vec::new();
+        ai.think_as(&sim.view(), &[], &mut out, Think::FullNow);
+        let sent = plans(&out);
+        if profile == sta_content::Profile::Sta1Classic {
+            assert!(sent.is_empty(), "{profile:?}");
+            continue;
+        }
+        // The miner row is built: the window is two frigates, a cruiser and three frigates.
+        let n = Fixed::from_int;
+        assert_eq!(sent, [ResourcePlan { costs: [n(5 * 250 + 600), n(5 * 100), n(5 * 7)], tendencies: [Fixed::ZERO, Fixed::from_f64(0.5), Fixed::ZERO] }], "{profile:?}");
+        let mut again = Vec::new();
+        ai.think_as(&sim.view(), &[], &mut again, Think::FullNow);
+        assert!(plans(&again).is_empty(), "{profile:?}: unchanged, not sent again");
+        let mut restored = SkirmishController::new(cfg());
+        restored.restore_state(&ai.save_state().unwrap()).unwrap();
+        let mut after = Vec::new();
+        restored.think_as(&sim.view(), &[], &mut after, Think::FullNow);
+        assert!(plans(&after).is_empty(), "{profile:?}: the last plan sent is saved");
+    }
 }

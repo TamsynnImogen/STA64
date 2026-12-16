@@ -40,9 +40,11 @@
 //!     by that margin).
 //!   - ranks nodes holding the team's top-priority resource first (stock Armada II: every node
 //!     for one race the engine names), else falls back to the rest, whose running best is stored
-//!     with the penalty twice and the trickle penalty added (the engine's own quirk, kept).
-//!     STA64 has no lockstep source for the computer player's resource priorities yet (they live
-//!     in the AI's build plan), so only that race's rule fills the first set (interim).
+//!     with the penalty twice and the trickle penalty added (the engine's own quirk, kept). The
+//!     priority is the team's, computed at the pick from its stock and the build plan its
+//!     computer player sends ([`super::ai_priority`]).
+//! - A computer player's freighter drops its node when it docks to unload, and picks again from
+//!   the station once empty (read from the executables, static).
 //!
 //! The threat map is computed here, on demand, from the sim's own state (every peer agrees on it):
 //! it is the computer team's view of every craft and station on the map of a seat it does not
@@ -524,6 +526,9 @@ impl Economy {
         let on_node = &*ctx.on_node.get_or_insert_with(|| OnNode::build(self, db, units, world));
         let threats = &mut ctx.threats;
         let own_size = size_of(miner);
+        // The resource the team ranks highest among those the freighter carries
+        // (`ai_priority`): nodes holding any of it form the preferred set.
+        let best = super::ai_priority::best_resource(miner, &self.resource_priorities(owner));
         let mut preferred: Option<(Score, EntityId)> = None;
         let mut fallback: Option<(Score, EntityId)> = None;
         for n in nodes {
@@ -557,7 +562,10 @@ impl Economy {
                 // without them (read from the executable, static).
                 fallback = Some((d.saturating_add(pen).saturating_add(pen).saturating_add(low), n.id));
             }
-            if always_preferred {
+            let holds_best = best.is_some_and(|b| offered[usize::from(b)]
+                && (self.left_of(db, n.id, n.def, b) > Fixed::ZERO
+                    || self.is_infinite(db, n.id, n.def) && b == node_resource(db, n.def)));
+            if always_preferred || holds_best {
                 let score = d.saturating_add(low).saturating_add(pen);
                 if preferred.is_none_or(|(b, _)| score < b) {
                     preferred = Some((score, n.id));

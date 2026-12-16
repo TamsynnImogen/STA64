@@ -18,6 +18,8 @@ sources:
   - crates/sta_sim/src/economy/remembered.rs
   - crates/sta_sim/src/economy/node_choice.rs
   - crates/sta_sim/src/economy/orbital.rs
+  - crates/sta_sim/src/economy/ai_priority.rs
+  - crates/sta_ai/src/skirmish/mod.rs
   - crates/sta_content/src/orbital_income.rs
   - crates/sta_content/src/race.rs
   - crates/sta_sim/src/team_pool.rs
@@ -210,12 +212,22 @@ Each profile reads the freighter and economy keys its original game reads:
     (`threat_map_resolution`, `relaxation_coefficient`, `relaxation_cycles`) and
     weighs each craft or station of a team it is not allied with by maximum hull
     times `attackPower`. The Fleet Operations engines weigh no threat here.
-  - Not yet: the computer player's preference for nodes holding the resource it
-    needs most, and planets on the threat map. Armada I and native content keep
-    the nearest node, chosen when the order is given. The skirmish computer
-    player still names its nodes, and its freighters keep a named node across
-    trips (the engine's computer player leaves the choice to this rule and
-    picks again from the station after each unload).
+  - A computer player's freighter looks first at nodes holding the resource its
+    team ranks highest among those the freighter carries, and takes the rest
+    only when none of those is left. The team ranks dilithium, latinum and metal
+    afresh at every pick: first by what its build plan's next entries cost in
+    each (against the team's stock of it), then by how far its stock lies below
+    a fixed target, then by the AIP's `resource_dilithium_tendency`,
+    `resource_latinum_tendency` and `resource_metal_tendency`. On a tie
+    dilithium wins, then the earlier of latinum and metal. In stock Armada II a
+    freighter of one race named by the engine looks at every node first.
+  - A computer player's freighter drops its node when it docks to unload and
+    picks again from the station once empty. The skirmish computer player gives
+    its freighters Mine without a node, as the original does, and sends its
+    build plan with every change.
+  - Not yet: planets on the threat map. Armada I and native content keep the
+    nearest node, chosen when the order is given, and the skirmish computer
+    player names its nodes there.
 - **Back to work** (Fleet Operations Roots). The Roots engine tests
   `explosionUnitsPerLatinum` for one marker value. A freighter that carries it
   goes back to mining when a human player stops it, and with no node to mine it

@@ -82,6 +82,67 @@ fn mine_anywhere(sim: &mut Sim, player: PlayerId, freighter: EntityId) -> bool {
     !out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. }))
 }
 
+/// `player` sends a resource plan asking `costs` (dilithium, latinum, metal); whether it was taken.
+fn send_plan(sim: &mut Sim, player: PlayerId, costs: [i32; 3]) -> bool {
+    let plan = crate::command::ResourcePlan { costs: costs.map(n), tendencies: [Fixed::ZERO; 3] };
+    let out = sim.step(&[Command { player, seq: 7, kind: CommandKind::ResourcePlan(plan) }]);
+    !out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. }))
+}
+
+/// A computer player's freighter looks first for the resource its team ranks highest: by its
+/// shortage alone (no stock: dilithium, ranked first on a tie), then by the build plan the
+/// computer player sends. A human team's freighter takes the nearest, and its seat may not send
+/// a plan.
+#[test]
+fn a_computer_freighter_looks_first_for_the_resource_its_team_ranks_highest() {
+    for profile in node_choice_tests_a2() {
+        let mut sim = game(content(profile, |_| {}));
+        let dilithium = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+        let latinum = spawn(&mut sim, "fx_latinum", NEUTRAL, v(900, 0));
+        for _ in 0..3 {
+            sim.step(&[]);
+        }
+        let first = spawn(&mut sim, "fx_miner", AI, v(0, 0));
+        assert!(mine_anywhere(&mut sim, AI, first));
+        assert_eq!(node_of(&sim, first), Some(dilithium), "{profile:?}: no plan, equal shortages");
+        assert!(send_plan(&mut sim, AI, [0, 400, 0]), "{profile:?}");
+        let second = spawn(&mut sim, "fx_miner", AI, v(0, 0));
+        assert!(mine_anywhere(&mut sim, AI, second));
+        assert_eq!(node_of(&sim, second), Some(latinum), "{profile:?}: the plan asks for latinum");
+        assert!(!send_plan(&mut sim, HUMAN, [0, 400, 0]), "{profile:?}: only a computer player's seat");
+        let human = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
+        assert!(mine_anywhere(&mut sim, HUMAN, human));
+        assert_eq!(node_of(&sim, human), Some(dilithium), "{profile:?}: a human team's freighter takes the nearest");
+    }
+}
+
+/// The team's stock changes the ranking at the next pick: with dilithium well above its target
+/// and none of latinum, latinum is the one short.
+#[test]
+fn the_ranking_follows_the_teams_stock_at_the_pick() {
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}));
+    let dilithium = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+    let latinum = spawn(&mut sim, "fx_latinum", NEUTRAL, v(900, 0));
+    let set = |sim: &mut Sim, slot: u8, amount: i32| {
+        let edit = crate::command::Edit::Cargo(AI, slot, n(amount));
+        sim.step(&[Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(edit) }]);
+    };
+    set(&mut sim, 0, 5000);
+    set(&mut sim, 1, 0);
+    let f = spawn(&mut sim, "fx_miner", AI, v(0, 0));
+    assert!(mine_anywhere(&mut sim, AI, f));
+    assert_eq!(node_of(&sim, f), Some(latinum));
+    set(&mut sim, 1, 5000);
+    set(&mut sim, 0, 0);
+    let g = spawn(&mut sim, "fx_miner", AI, v(0, 0));
+    assert!(mine_anywhere(&mut sim, AI, g));
+    assert_eq!(node_of(&sim, g), Some(dilithium));
+}
+
+fn node_choice_tests_a2() -> [Profile; 4] {
+    [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4]
+}
+
 fn node_of(sim: &Sim, freighter: EntityId) -> Option<EntityId> {
     sim.economy.miners.get(freighter).map(|m| m.node)
 }
@@ -373,6 +434,8 @@ fn the_fallback_ranking_keeps_the_engines_quirk_and_one_race_ranks_every_node_fi
     let low = spawn(&mut sim, "fx_low", NEUTRAL, v(300, 0));
     let ai = spawn(&mut sim, "fx_miner", AI, v(0, 0));
     let other = spawn(&mut sim, "fx_miner_other_race", AI, v(0, 0));
+    // The team ranks latinum first, which neither node holds: only the fallback ranks them.
+    assert!(send_plan(&mut sim, AI, [0, 100, 0]));
     assert!(mine_anywhere(&mut sim, AI, ai));
     assert!(mine_anywhere(&mut sim, AI, other));
     assert_eq!(node_of(&sim, ai), Some(low));
