@@ -302,3 +302,27 @@ fn passive_repair_mends_a_system_switched_on_at_zero_hit_points() {
     }
     assert!(online(&sim, ship, 4));
 }
+
+#[test]
+fn an_armada_two_script_damage_beyond_the_system_goes_to_the_hull_past_the_shields() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let (mut sim, ship, _) = sim_on(profile);
+        let shields = sim.units.get(ship).unwrap().shields.now;
+        sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(80)))]);
+        let u = sim.units.get(ship).unwrap();
+        assert_eq!(u.hull[0], Fixed::from_int(70), "{profile:?}: 30 points beyond the system's 50");
+        assert_eq!(u.shields.now, shields, "{profile:?}: past the shields");
+        // An immortal craft keeps its hull floor, as with a script's hull damage.
+        let (mut sim, ship, _) = sim_on(profile);
+        sim.step(&[cmd(Edit::Immortal(ship, true)), cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(1_000)))]);
+        assert!(sim.units.get(ship).is_some_and(|u| u.hull[0] > Fixed::ZERO), "{profile:?}: immortal");
+        assert!(!online(&sim, ship, 4), "{profile:?}");
+        // Lethal otherwise.
+        let (mut sim, ship, _) = sim_on(profile);
+        sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(1_000)))]);
+        assert!(sim.units.get(ship).is_none_or(|u| u.hull[0] <= Fixed::ZERO || u.flags.contains(UnitFlags::DYING)), "{profile:?}: lethal");
+    }
+    let (mut sim, ship, _) = sim_on(Profile::Native);
+    sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(80)))]);
+    assert_eq!(sim.units.get(ship).unwrap().hull[0], Fixed::from_int(100), "Native: the rest is dropped");
+}

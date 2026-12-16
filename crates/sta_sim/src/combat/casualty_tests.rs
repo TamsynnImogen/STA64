@@ -107,7 +107,7 @@ fn sim(db: &Arc<ContentDb>, seed: u64) -> (Sim, EntityId) {
 
 fn hit(sim: &mut Sim, db: &ContentDb, target: EntityId, damage: f64) -> SimEvent {
     let mut events = vec![SimEvent::Hit { target, by: EntityId(999), weapon: ContentKey(0), facing: 0, shield: Fixed::ZERO, hull: fx(damage), at: Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::ZERO } }];
-    let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies };
+    let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, timed: None };
     super::damage::apply(&mut sim.units, db, &mut events, 0, &mut ctx, &mut sim.zero_shield_holds, sim.tick, &sim.specials, &[]);
     events.remove(0)
 }
@@ -625,7 +625,7 @@ use sta_content::target_hardpoints::{AimLocation, HitHardpoints};
 /// A hit that carries the location rolled when its shot was made.
 fn aimed_hit(sim: &mut Sim, db: &ContentDb, target: EntityId, damage: f64, at: AimLocation) {
     let mut events = vec![SimEvent::Hit { target, by: EntityId(999), weapon: ContentKey(0), facing: 0, shield: Fixed::ZERO, hull: fx(damage), at: Vec3::ZERO }];
-    let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies };
+    let mut ctx = Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, timed: None };
     let rules = [(0, super::damage::ImpactRule::Aimed(Fixed::ONE, at))];
     super::damage::apply(&mut sim.units, db, &mut events, 0, &mut ctx, &mut sim.zero_shield_holds, sim.tick, &sim.specials, &rules);
 }
@@ -881,9 +881,9 @@ fn a_system_switched_on_at_zero_hit_points_weighs_in_the_armada_two_roll() {
     let mut row = super::damage::SubsystemRow::default();
     row.damage[1] = Fixed::from_int(60).to_bits();
     // The Armada II family: engines 0 to 10, weapons 10 to 20, the hull the rest.
-    assert_eq!(super::casualty::roll_in(&t, &def, &row, None, true, 15), AimLocation::System(1));
+    assert_eq!(super::casualty::roll_in(&t, &def, &row, None, 0b1_1111, 15), AimLocation::System(1));
     // Elsewhere the system counts as dead: engines 10 and hull 80 scale to the whole roll.
-    assert_eq!(super::casualty::roll_in(&t, &def, &row, None, false, 15), AimLocation::Hull);
+    assert_eq!(super::casualty::roll_in(&t, &def, &row, None, 0, 15), AimLocation::Hull);
 }
 
 #[test]
@@ -901,4 +901,25 @@ fn a_carried_hit_on_a_system_switched_on_at_zero_takes_it_out_again_with_its_cre
     assert!(s.subsystems.get(id).unwrap().destroyed(1), "latched until repair makes it whole");
     assert!(crew(&s, id) < before, "with its crew loss");
     near(100_000.0 - hull(&s, id), 10.0, 0.001);
+}
+
+#[test]
+fn a_system_on_at_zero_under_a_timed_disable_weighs_nothing() {
+    let (t, def) = blend_target();
+    let mut row = super::damage::SubsystemRow::default();
+    row.damage[1] = Fixed::from_int(60).to_bits();
+    // The weapons held by a timed disable: their bit is clear, so they weigh nothing.
+    assert_eq!(super::casualty::roll_in(&t, &def, &row, None, 0b1_1101, 15), AimLocation::Hull);
+}
+
+#[test]
+fn zero_weighs_leaves_out_a_timed_disable_and_every_other_profile() {
+    let mut c = Cfg::default();
+    let d = db(&c);
+    let (mut s, id) = sim(&d, 1);
+    assert_eq!(super::casualty::zero_weighs(&d, Some((&s.specials, s.clock)), id), 0b1_1111);
+    s.specials.hold_a2_for_test(id, crate::command::Subsystem::Weapons, s.clock + 100);
+    assert_eq!(super::casualty::zero_weighs(&d, Some((&s.specials, s.clock)), id), 0b1_1101);
+    c.profile = Profile::Native;
+    assert_eq!(super::casualty::zero_weighs(&db(&c), None, id), 0);
 }

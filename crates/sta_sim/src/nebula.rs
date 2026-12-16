@@ -587,7 +587,7 @@ impl Sim {
                 let Some(def) = db.unit(t.def) else { break };
                 let d = crate::combat::casualty::varied(e.damage, e.damage_variance, &mut self.rng).max(Fixed::ZERO) * dt();
                 let wanted = if db.unit_features(def).crew_loss_on_hit {
-                    let mut ctx = crate::combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
+                    let mut ctx = crate::combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
                     crate::combat::casualty::after_variance(t, def, db, &mut ctx, 0, d, e.crew_loss).1
                 } else {
                     let taken = d.min(t.shields.now[0]);

@@ -93,6 +93,7 @@ use sta_content::{ContentDb, UnitDef, WeaponDef};
 use sta_core::{EntityId, Fixed, TICK_HZ};
 
 use super::damage::{SubsystemRow, Subsystems};
+use crate::command::Subsystem;
 use crate::switches::SwitchTable;
 use crate::view::UnitFlags;
 use crate::world::{Entities, Entity};
@@ -106,6 +107,24 @@ pub(crate) struct Ctx<'a> {
     pub switches: &'a SwitchTable,
     /// Planet population rows (SIM-30): a hit's hull damage on one costs people.
     pub colonies: &'a mut crate::colony::Colonies,
+    /// The special weapons' timed disables and the clock they run on (`None` in tests that
+    /// set none).
+    pub timed: Option<(&'a crate::specials::Specials, sta_core::Tick)>,
+}
+
+/// The Armada II family: bit `n` set when system `n` of `id`, switched on at zero hit points,
+/// weighs in the location roll. A timed disable takes a system offline in the original, so a
+/// system it holds weighs nothing at zero hit points (read from the executable, static).
+/// Elsewhere none does.
+pub(crate) fn zero_weighs(db: &ContentDb, timed: Option<(&crate::specials::Specials, sta_core::Tick)>, id: EntityId) -> u8 {
+    if !db.profile().is_armada2() {
+        return 0;
+    }
+    (0..5).filter(|&n| !timed.is_some_and(|(s, now)| match n {
+        ENGINES => s.engines_held(id, now),
+        2 => s.shields_held(id, now),
+        _ => s.a2_held(id, [Subsystem::Engines, Subsystem::Weapons, Subsystem::Shields, Subsystem::LifeSupport, Subsystem::Sensors][n], now),
+    })).fold(0, |bits, n| bits | 1 << n)
 }
 
 /// System indices follow `UnitDef::system_hit_points`.
@@ -148,9 +167,10 @@ fn system_dead(def: &UnitDef, row: &SubsystemRow, n: usize) -> bool {
 /// The Armada II family: system `n` is on at zero hit points (a script switched on a system a
 /// hit destroyed). It still weighs in the location roll and its next hit takes it out again with
 /// its crew loss, as the engine weighs every online system whatever its hit points (read from the
-/// executable, static). Elsewhere such a system counts as dead.
-fn online_at_zero(t: &Entity, def: &UnitDef, row: &SubsystemRow, n: usize, a2: bool) -> bool {
-    a2 && def.system_hit_points[n] > Fixed::ZERO && !row.destroyed(n) && !system_off(t, row, n) && row.damage[n] >= def.system_hit_points[n].to_bits()
+/// executable, static), unless a timed disable holds it ([`zero_weighs`]). Elsewhere such a
+/// system counts as dead.
+fn online_at_zero(t: &Entity, def: &UnitDef, row: &SubsystemRow, n: usize, weighs: u8) -> bool {
+    weighs & (1 << n) != 0 && def.system_hit_points[n] > Fixed::ZERO && !row.destroyed(n) && !system_off(t, row, n) && row.damage[n] >= def.system_hit_points[n].to_bits()
 }
 
 fn system_off(t: &Entity, row: &SubsystemRow, n: usize) -> bool {
@@ -180,8 +200,8 @@ pub(crate) fn varied(damage: Fixed, variance: Fixed, rng: &mut Rng) -> Fixed {
 }
 
 /// Where the part of a hit that reached the hull goes.
-fn locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, a2: bool, rng: &mut Rng) -> Spot {
-    locate_with(t, def, row, None, a2, || rng.next_u64())
+fn locate(t: &Entity, def: &UnitDef, row: &SubsystemRow, weighs: u8, rng: &mut Rng) -> Spot {
+    locate_with(t, def, row, None, weighs, || rng.next_u64())
 }
 
 /// The facing part of a location roll: `cfgFACING_WEIGHT` and each location's share in
@@ -270,26 +290,26 @@ pub(crate) fn aim_offset(db: &ContentDb, location: sta_content::target_hardpoint
 /// The Armada II family location roll when a shot is made (see the module notes): with
 /// the facing blend when `cfgFACING_WEIGHT` is above 0 and `firing` (the shooter's firing
 /// node, world space) is given.
-pub(crate) fn roll_at_fire(db: &ContentDb, firing: Option<sta_core::Vec3>, t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> sta_content::target_hardpoints::AimLocation {
+pub(crate) fn roll_at_fire(db: &ContentDb, timed: Option<(&crate::specials::Specials, sta_core::Tick)>, firing: Option<sta_core::Vec3>, t: &Entity, def: &UnitDef, row: &SubsystemRow, rng: &mut Rng) -> sta_content::target_hardpoints::AimLocation {
     let cfg = &db.rules().cfg;
     let weight = cfg.facing_weight.unwrap_or(Fixed::ZERO);
     let facing = firing.filter(|_| weight > Fixed::ZERO).map(|firing| Facing {
         weight: weight.min(Fixed::ONE),
         shares: facing_shares(firing, t, &def.hit_hardpoints, Fixed::from_int(cfg.facing_constant.unwrap_or(0).clamp(-1_000_000, 1_000_000) as i32)),
     });
-    spot_location(locate_with(t, def, row, facing, db.profile().is_armada2(), || rng.next_u64()))
+    spot_location(locate_with(t, def, row, facing, zero_weighs(db, timed, t.id), || rng.next_u64()))
 }
 
 /// The location roll on a given draw, with or without the facing blend (tests).
 #[cfg(test)]
 pub(super) fn roll_with(t: &Entity, def: &UnitDef, row: &SubsystemRow, facing: Option<Facing>, draw: u64) -> sta_content::target_hardpoints::AimLocation {
-    roll_in(t, def, row, facing, true, draw)
+    roll_in(t, def, row, facing, 0b1_1111, draw)
 }
 
-/// [`roll_with`] with the profile family given: `a2` for the Armada II family (tests).
+/// [`roll_with`] with the systems on at zero hit points that weigh given ([`zero_weighs`]; tests).
 #[cfg(test)]
-pub(super) fn roll_in(t: &Entity, def: &UnitDef, row: &SubsystemRow, facing: Option<Facing>, a2: bool, draw: u64) -> sta_content::target_hardpoints::AimLocation {
-    spot_location(locate_with(t, def, row, facing, a2, || draw))
+pub(super) fn roll_in(t: &Entity, def: &UnitDef, row: &SubsystemRow, facing: Option<Facing>, weighs: u8, draw: u64) -> sta_content::target_hardpoints::AimLocation {
+    spot_location(locate_with(t, def, row, facing, weighs, || draw))
 }
 
 fn spot_location(spot: Spot) -> sta_content::target_hardpoints::AimLocation {
@@ -312,8 +332,8 @@ fn location_spot(location: sta_content::target_hardpoints::AimLocation) -> Spot 
 
 /// The location roll of [`locate`] on a given draw, for ordnance that rolls where it aims
 /// (an Armada II family mine; see `sta_content::target_hardpoints`).
-pub(crate) fn aim_location(t: &Entity, def: &UnitDef, row: &SubsystemRow, a2: bool, draw: u64) -> sta_content::target_hardpoints::AimLocation {
-    spot_location(locate_with(t, def, row, None, a2, || draw))
+pub(crate) fn aim_location(t: &Entity, def: &UnitDef, row: &SubsystemRow, weighs: u8, draw: u64) -> sta_content::target_hardpoints::AimLocation {
+    spot_location(locate_with(t, def, row, None, weighs, || draw))
 }
 
 /// [`locate`], drawing only when a location other than the hull can be rolled; with
@@ -331,11 +351,11 @@ pub(crate) fn aim_location(t: &Entity, def: &UnitDef, row: &SubsystemRow, a2: bo
 ///
 /// The roll is a whole-number percentile, taken in the order engines, life support, weapons,
 /// shield generator, sensors, crew; what is left is the hull.
-fn locate_with(t: &Entity, def: &UnitDef, row: &SubsystemRow, facing: Option<Facing>, a2: bool, draw: impl FnOnce() -> u64) -> Spot {
+fn locate_with(t: &Entity, def: &UnitDef, row: &SubsystemRow, facing: Option<Facing>, weighs: u8, draw: impl FnOnce() -> u64) -> Spot {
     let k = &def.casualty;
     let whole = Fixed::from_int(100);
     let working: [bool; 5] = std::array::from_fn(|n| {
-        def.system_hit_points[n] > Fixed::ZERO && (!system_dead(def, row, n) || online_at_zero(t, def, row, n, a2)) && !system_off(t, row, n)
+        def.system_hit_points[n] > Fixed::ZERO && (!system_dead(def, row, n) || online_at_zero(t, def, row, n, weighs)) && !system_off(t, row, n)
     });
     let hull = k.hull_hit_percent.unwrap_or(whole);
     let mut w = [Fixed::ZERO; 6];
@@ -484,6 +504,7 @@ impl crate::Sim {
             rng: &mut self.rng,
             switches: &self.switches,
             colonies: &mut self.colonies,
+            timed: Some((&self.specials, self.clock)),
         }, super::damage::system(system), Fixed::from_int(100_000));
         if latched {
             a1_empty_health(unit);
@@ -495,8 +516,7 @@ impl crate::Sim {
     /// The Armada II family's `Damage<System>` that leaves system `n` at zero hit points: the
     /// engine's system damage routine switches it off, latches it destroyed until repair makes it
     /// whole and takes its crew loss, on every such call, also on a system already at zero (read
-    /// from the executable, static). The part of the points beyond the system's goes on to the
-    /// hull there; STA64 drops it (INTERIM, `docs/todo/mission-roots-engines-final.md`).
+    /// from the executable, static).
     pub(crate) fn a2_script_system_down(&mut self, id: sta_core::EntityId, n: usize) {
         let Some(db) = self.content.as_deref() else { return };
         let Some(unit) = self.units.get_mut(id) else { return };
@@ -507,6 +527,7 @@ impl crate::Sim {
             rng: &mut self.rng,
             switches: &self.switches,
             colonies: &mut self.colonies,
+            timed: Some((&self.specials, self.clock)),
         };
         set_off(unit, &mut ctx, n);
         ctx.subsystems.edit(id, |r| r.set_destroyed(n, true));
@@ -763,7 +784,7 @@ fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &m
         let crew = t.crew.map_or(Fixed::ZERO, |c| c[0]);
         let spot = match carried {
             Some(spot) => spot,
-            None => locate(t, def, &row, db.profile().is_armada2(), ctx.rng),
+            None => locate(t, def, &row, zero_weighs(db, ctx.timed, t.id), ctx.rng),
         };
         match spot {
             Spot::Hull => hull = h,
@@ -775,7 +796,7 @@ fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &m
             // INTERIM: a location rolled at fire whose system died before the hit landed. What
             // the original does then is not traced (not measured); the hit goes to the hull, and
             // the system's death costs no crew twice.
-            Spot::System(n) if carried.is_some() && system_dead(def, &row, n) && !online_at_zero(t, def, &row, n, db.profile().is_armada2()) => hull = h,
+            Spot::System(n) if carried.is_some() && system_dead(def, &row, n) && !online_at_zero(t, def, &row, n, zero_weighs(db, ctx.timed, t.id)) => hull = h,
             Spot::System(n) => {
                 let hp = def.system_hit_points[n];
                 let now = Fixed::from_bits(row.damage[n]) + h;

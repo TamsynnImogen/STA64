@@ -46,7 +46,7 @@ pub(super) fn aim_offset(db: &ContentDb, mine: u64, target: &Entity, subsystems:
     draw.u64(mine);
     draw.u64(u64::from(target.id.0));
     let row = subsystems.get(target.id).unwrap_or_default();
-    let location = crate::combat::casualty::aim_location(target, def, &row, db.profile().is_armada2(), draw.0);
+    let location = crate::combat::casualty::aim_location(target, def, &row, crate::combat::casualty::zero_weighs(db, None, target.id), draw.0);
     crate::group::rotate_offset(aims.at(location), target.heading)
 }
 

@@ -665,6 +665,12 @@ impl Specials {
         });
     }
 
+    /// A timed disable of `sub` on `id` until `until` (tests).
+    #[cfg(test)]
+    pub(crate) fn hold_a2_for_test(&mut self, id: EntityId, sub: Subsystem, until: Tick) {
+        self.a2.effects.push(Effect { target: id, source: id, weapon: ContentKey(0), status: Status::Disable(sub), until });
+    }
+
     pub(crate) fn a2_held(&self, id: EntityId, sub: Subsystem, now: Tick) -> bool {
         self.a2
             .effects
@@ -726,7 +732,7 @@ impl Specials {
             if db.profile() == Profile::Sta1Classic && !db.rules().legacy_a1_cloaked_specials() || db.profile().is_armada2() {
                 view.cloak_weapon_holds = self.muted.iter().filter_map(|(id, _)| {
                     let def = db.unit(units.get(id)?.def)?;
-                    (self.cloak_only_weapon_hold(id, def, subsystems) && !self.a2_held(id, Subsystem::Weapons, tick))
+                    (self.cloak_only_weapon_hold(db, id, def, subsystems) && !self.a2_held(id, Subsystem::Weapons, tick))
                         .then_some(id)
                 }).collect();
             }
@@ -758,7 +764,7 @@ impl Sim {
         let id = caster.id;
         let bypass = weapon.fleet_policy.override_subsystem && !weapon.fleet_policy.terrain_only;
         let enabled = !caster.flags.contains(UnitFlags::WEAPONS_OFF)
-            || super::passes_cloak_hold(db, weapon) && self.specials.cloak_only_weapon_hold(id, def, &self.subsystems);
+            || super::passes_cloak_hold(db, weapon) && self.specials.cloak_only_weapon_hold(db, id, def, &self.subsystems);
         (bypass || enabled && !self.specials.a2_held(id, Subsystem::Weapons, self.clock))
             && super::cloak_lets_special(caster.flags, weapon, || self.specials.cloak_fire_open(db, caster)
                 || self.specials.enhanced_by_cloak_aura(db, &self.units, self.clock, dip, caster))

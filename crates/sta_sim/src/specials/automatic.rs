@@ -198,7 +198,7 @@ impl Sim {
         // state ([`Sim::ready_automatic_a2`]); Armada I keeps every cloaked craft out.
         let cloak_gate = db.profile().is_armada2();
         let held = unit.flags.contains(UnitFlags::WEAPONS_OFF)
-            && !(cloak_gate && self.specials.cloak_only_weapon_hold(unit.id, def, &self.subsystems));
+            && !(cloak_gate && self.specials.cloak_only_weapon_hold(db, unit.id, def, &self.subsystems));
         let cloaked = !cloak_gate && unit.flags.contains(UnitFlags::CLOAKED);
         if !matches!(unit.kind, EntityKind::Craft | EntityKind::Station) || unit.hull[0] <= Fixed::ZERO
             || unit.is_unfinished() || unit.flags.contains(UnitFlags::DYING) || held || cloaked

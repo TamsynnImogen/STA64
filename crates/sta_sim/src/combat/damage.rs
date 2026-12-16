@@ -759,6 +759,7 @@ impl Sim {
             self.yard_repair_system(id, n, Fixed::from_bits(points.to_bits().saturating_neg()));
             return true;
         }
+        let before = self.subsystems.get(id).map_or(0, |r| r.damage[n]);
         self.subsystems.edit(id, |r| {
             let now = Fixed::from_bits(r.damage[n]);
             r.damage[n] = (now.to_bits().saturating_add(points.to_bits())).clamp(0, hp.to_bits());
@@ -772,9 +773,15 @@ impl Sim {
             self.mark_returning(id, n);
         }
         // The Armada II family: points that leave the system at zero hit points take it out as a
-        // hit does (read from the executable, static). Elsewhere it stays on.
+        // hit does, and the points beyond its hit points go on to the hull, past the shields, as a
+        // script's hull damage (read from the executable, static). Elsewhere it stays on and the
+        // rest is dropped.
         if points > Fixed::ZERO && a2 && self.subsystems.get(id).is_some_and(|r| r.damage[n] >= hp.to_bits()) {
             self.a2_script_system_down(id, n);
+            let overflow = Fixed::from_bits(before.saturating_add(points.to_bits()).saturating_sub(hp.to_bits()));
+            if overflow > Fixed::ZERO {
+                self.apply_edit(PlayerId::SCRIPT, &crate::command::Edit::Damage(id, overflow));
+            }
         }
         true
     }

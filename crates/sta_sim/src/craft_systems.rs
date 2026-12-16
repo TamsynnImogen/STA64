@@ -241,9 +241,10 @@ impl Sim {
     /// permanent-disable routine with the flag cleared, which only clears the flag. The system
     /// comes back at the next update under the step rule, when it is whole and no timed disable
     /// runs (read from the executable, static). True when the call is handled so; other profiles
-    /// switch the system on at once. So does a class that gives the system no hit points: the
-    /// original never brings such a system online at all (it starts offline), which STA64 does not
-    /// model, so the call keeps switching it on there.
+    /// switch the system on at once. INTERIM: so does a class that gives the system no hit
+    /// points. The original never brings such a system online at all (it starts offline), which
+    /// STA64 does not model, so the call keeps switching it on there
+    /// (`docs/todo/mission-roots-engines-final.md`).
     pub(crate) fn a2_enable_clears_flag(&mut self, id: EntityId, sub: Subsystem) -> bool {
         let n = crate::combat::damage::system(sub);
         if !self.armada2_family()

@@ -989,7 +989,7 @@ impl Sim {
                 crewed_targets.dedup();
             }
             let upgrades = ship_upgrades::ShipUpgrades::collect(&db, &self.units);
-            let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
+            let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
             let mut killed = combat::damage::apply(&mut self.units, &db, &mut self.events, from, &mut casualties, &mut self.zero_shield_holds, self.clock, &self.specials, &impact_rules);
             for target in crewed_targets {
                 if self.subsystems.get(target).is_some_and(|row| row.derelict) {
@@ -1012,7 +1012,7 @@ impl Sim {
             self.step_repairs();
             self.step_passive_repair(&db);
             self.step_recycles();
-            let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
+            let mut casualties = combat::casualty::Ctx { upgrades: &upgrades, subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
             combat::casualty::step(&mut self.units, &db, &mut casualties);
             let mut life_support_off = nebula_holds.life_support_off;
             life_support_off.extend(self.specials.a2_disabled_units().filter(|&id| {
