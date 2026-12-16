@@ -889,7 +889,8 @@ fn clear_sounds_on_restart(
 ) {
     let Some(link) = link else { return };
     if sounds.restarted(link.curr().tick) {
-        // Weights of the run before that no nebula took yet.
+        // The run before's weights go: the loader zeroes every nebula's weights at mission start, and
+        // the new run's script sends its own again. The mission handle stays, so nothing re-shares them.
         if let Some(mut spins) = spins {
             spins.0.clear();
         }

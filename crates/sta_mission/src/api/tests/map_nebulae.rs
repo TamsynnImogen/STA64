@@ -76,6 +76,9 @@ fn the_finder_returns_the_maps_nebulae_after_the_units() {
     // and leaves the nebulae out (a nil owner would raise, and a raising filter counts as passed).
     let by_seat: i64 = rt.eval("return #EntityFinder(function(e) return e:isType(Entity.Type.GameObject) and e.player.number == 0 end):find()").unwrap();
     assert_eq!(by_seat, 1);
+    // A finder for the neutral team's objects lists the map's nebulae (and the neutral units).
+    let neutral: i64 = rt.eval(&format!("return #EntityFinder():find({{player = {}}})", sta_sim::world::NEUTRAL.0)).unwrap();
+    assert_eq!(neutral, 2);
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }
 
@@ -93,6 +96,18 @@ fn a_map_nebula_is_a_nebula_where_the_map_placed_it() {
     assert!(rt.eval::<bool>("return n.allowConstruction").unwrap(), "the class's canWeBuildInHere");
     rt.eval::<()>("n.allowConstruction = false").unwrap();
     assert!(rt.unsupported().iter().any(|(k, _)| k.contains("allowConstruction")), "{:?}", rt.unsupported());
+}
+
+/// What STA64 answers for sight and relations on a map nebula. The original reads the nebula object's
+/// per-team visibility bits and its team's relation; neither is settled for a map nebula (a `[?]` in
+/// `docs/todo/mission-roots-small-rows.md`): STA64 answers "not seen" and the neutral team's relation.
+#[test]
+fn sight_and_relations_of_a_map_nebula() {
+    let (sim, db, map) = world();
+    let rt = runtime(&sim, &db, &map);
+    rt.eval::<()>("n = EntityFinder():find({label = 'Veil'})[1]; craft = EntityFinder():find()[1]").unwrap();
+    let read: (bool, String, String) = rt.eval("return n:canPlayerSee(craft.player), n.player:getRelation(craft.player), craft.player:getRelation(n.player)").unwrap();
+    assert_eq!(read, (false, "Neutral".into(), "Neutral".into()));
 }
 
 #[test]
