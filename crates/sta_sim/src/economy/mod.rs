@@ -983,6 +983,14 @@ impl Economy {
                             m.res = res;
                             m.phase = Phase::ToNode;
                         }
+                        None if m.cargo > Fixed::ZERO && node_choice::stops_loaded_without_node(db) => {
+                            // Roots: the order ends where the freighter is, the load aboard.
+                            set_target(units, id, None);
+                            self.docks.remove(id);
+                            m.node = EntityId::NONE;
+                            m.unloaded = Fixed::ZERO;
+                            m.phase = Phase::Idle;
+                        }
                         None if m.cargo > Fixed::ZERO => {
                             m.node = EntityId::NONE;
                             m.phase = Phase::ToDock;

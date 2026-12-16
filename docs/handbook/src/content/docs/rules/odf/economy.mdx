@@ -159,7 +159,12 @@ Each profile reads the freighter and economy keys its original game reads:
   `trickleAmount`. That also holds for a node a Mine order named. A freighter
   that picks again with cargo aboard takes it to the new node and goes home
   only when full; if the new node gives another resource, its hold is emptied
-  there too. The check runs every step: at a node's trickle floor a human
+  there too. With no node left to pick, a loaded freighter takes its cargo to
+  the nearest station that takes it and stops there; in Roots it stops where it
+  is and keeps the load aboard until a later order (the Roots engine looks for
+  a station at that point only for a freighter that remembers one from a Mine
+  order aimed at a station, an order STA64 does not give yet). The check runs
+  every step: at a node's trickle floor a human
   team's freighter usually picks the same node again and goes on mining it at
   the trickle rate, while a computer player's freighter leaves only for a node
   not much farther away. A node with an orbital mining station is never
