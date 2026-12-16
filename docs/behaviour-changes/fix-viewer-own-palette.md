@@ -1,4 +1,4 @@
-# PR #0: Viewer: own fallback team colours instead of a stock copy
+# PR #2145: Viewer: own fallback team colours instead of a stock copy
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
