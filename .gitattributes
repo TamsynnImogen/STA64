@@ -2,3 +2,43 @@ docs/data/odf/*.toml text eol=lf
 docs/data/cfg/*/*.toml text eol=lf
 docs/behaviour-changes/*.md text eol=lf
 docs/todo/*.md text eol=lf
+
+# Tests and build steps that read repo files as bytes must see the same bytes
+# on every platform: source and text files are checked out with LF everywhere.
+# Binary types (.sol, .star, .stas, .sta, .bin, .glb, .mp4, .png) are left alone.
+*.rs text eol=lf
+*.toml text eol=lf
+*.lock text eol=lf
+*.md text eol=lf
+*.mdx text eol=lf
+*.txt text eol=lf
+*.py text eol=lf
+*.sh text eol=lf
+*.lua text eol=lf
+*.wesl text eol=lf
+*.c text eol=lf
+*.h text eol=lf
+*.ini text eol=lf
+*.cfg text eol=lf
+*.odf text eol=lf
+*.json text eol=lf
+*.json5 text eol=lf
+*.jsonl text eol=lf
+*.yml text eol=lf
+*.astro text eol=lf
+*.css text eol=lf
+*.js text eol=lf
+*.mjs text eol=lf
+*.ts text eol=lf
+*.svg text eol=lf
+*.xml text eol=lf
+*.plist text eol=lf
+*.kts text eol=lf
+*.properties text eol=lf
+*.gitignore text eol=lf
+*.public text eol=lf
+*.marks text eol=lf
+LICENSE* text eol=lf
+tools/agent-cargo text eol=lf
+tools/run-gated text eol=lf
+packaging/android/gradlew text eol=lf
