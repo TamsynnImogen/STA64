@@ -109,6 +109,52 @@ fn a_freighter_told_to_mine_anywhere_unloads_first_then_picks_the_node_nearest_t
     assert_eq!(sim.economy.stock_amount(HUMAN, 0), n(50), "the cargo was unloaded before the pick");
 }
 
+/// A station of its own that takes no dilithium (`<slot>TransferRate` absent): not a drop-off.
+fn no_dilithium_drop_off(unit: &mut UnitDef) {
+    if unit.odf == "fx_station" {
+        unit.freight_transfer = Some([Fixed::ZERO, n(10), Fixed::ZERO, Fixed::ZERO]);
+    }
+}
+
+/// Run until the freighter has a node; the node it picked.
+fn first_pick(sim: &mut Sim, f: EntityId) -> Option<EntityId> {
+    for _ in 0..6000 {
+        sim.step(&[]);
+        if let Some(node) = node_of(sim, f).filter(|&node| node != EntityId::NONE) {
+            return Some(node);
+        }
+    }
+    None
+}
+
+#[test]
+fn with_no_station_for_its_cargo_a_loaded_freighter_keeps_it_and_picks_a_node() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        let mut sim = game(content(profile, no_dilithium_drop_off));
+        spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+        let beside = spawn(&mut sim, "fx_moon", NEUTRAL, v(2900, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(2600, 0));
+        loaded(&mut sim, f, 50);
+        assert!(mine_anywhere(&mut sim, HUMAN, f), "{profile:?}");
+        assert_eq!(first_pick(&mut sim, f), Some(beside), "{profile:?}: it mines on");
+        assert_eq!(sim.economy.cargo(f), Some(n(50)), "{profile:?}: the load is kept");
+        assert_eq!(sim.economy.stock_amount(HUMAN, 0), Fixed::ZERO, "{profile:?}: nothing banked");
+    }
+}
+
+#[test]
+fn a_roots_freighter_told_to_mine_anywhere_picks_from_where_it_stands_without_unloading() {
+    let mut sim = game(content(Profile::Fo4, |_| {}));
+    spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+    let near_station = spawn(&mut sim, "fx_moon", NEUTRAL, v(400, 0));
+    let beside = spawn(&mut sim, "fx_moon", NEUTRAL, v(2900, 0));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(2600, 0));
+    loaded(&mut sim, f, 50);
+    assert!(mine_anywhere(&mut sim, HUMAN, f));
+    assert_eq!(first_pick(&mut sim, f), Some(beside), "not the node by the station ({near_station:?})");
+    assert_eq!(sim.economy.stock_amount(HUMAN, 0), Fixed::ZERO, "no unload trip before the pick");
+}
+
 #[test]
 fn with_no_node_to_pick_the_cargo_is_unloaded_and_the_work_ends() {
     let mut sim = game(content(Profile::Sta2Classic, |_| {}));
