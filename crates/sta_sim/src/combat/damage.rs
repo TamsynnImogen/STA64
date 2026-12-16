@@ -716,6 +716,9 @@ impl Sim {
                 if !self.live_ship(id) {
                     return false;
                 }
+                if on && self.a2_enable_clears_flag(id, sub) {
+                    return true;
+                }
                 self.subsystems.edit(id, |r| {
                     r.off = if on { r.off & !(1 << n) } else { r.off | (1 << n) };
                 });
@@ -741,6 +744,12 @@ impl Sim {
         let ship = self.units.get(id).expect("live ship");
         let Some(db) = self.content.as_deref() else { return false };
         let Some(def) = db.unit(ship.def) else { return false };
+        // The Armada II family: the craft's damage routine first returns for a phased craft, so
+        // a phase-cloaked craft takes neither the system's damage nor the rest on its hull (read
+        // from the executable, static).
+        if db.profile().is_armada2() && self.specials.phased(db, ship) {
+            return true;
+        }
         if db.profile() == sta_content::Profile::Sta2Classic && sub == Subsystem::Engines && protects_engines(ship, &self.switches) {
             return true;
         }
@@ -756,6 +765,7 @@ impl Sim {
             self.yard_repair_system(id, n, Fixed::from_bits(points.to_bits().saturating_neg()));
             return true;
         }
+        let before = self.subsystems.get(id).map_or(0, |r| r.damage[n]);
         self.subsystems.edit(id, |r| {
             let now = Fixed::from_bits(r.damage[n]);
             r.damage[n] = (now.to_bits().saturating_add(points.to_bits())).clamp(0, hp.to_bits());
@@ -763,9 +773,21 @@ impl Sim {
         // The Armada II family: a raw write that leaves a destroyed system whole (it was held by
         // the permanent-disable flag) drops the latch; like any whole system switched off, it comes
         // back on once the flag is cleared (read from the executable, static).
-        if latched && db.profile().is_armada2() && self.subsystems.get(id).is_some_and(|r| r.damage[n] == 0) {
+        let a2 = db.profile().is_armada2();
+        if latched && a2 && self.subsystems.get(id).is_some_and(|r| r.damage[n] == 0) {
             self.subsystems.edit(id, |r| r.set_destroyed(n, false));
             self.mark_returning(id, n);
+        }
+        // The Armada II family: points that leave the system at zero hit points take it out as a
+        // hit does, and the points beyond its hit points go on to the hull, past the shields, as a
+        // script's hull damage (read from the executable, static). Elsewhere it stays on and the
+        // rest is dropped.
+        if points > Fixed::ZERO && a2 && self.subsystems.get(id).is_some_and(|r| r.damage[n] >= hp.to_bits()) {
+            self.a2_script_system_down(id, n);
+            let overflow = Fixed::from_bits(before.saturating_add(points.to_bits()).saturating_sub(hp.to_bits()));
+            if overflow > Fixed::ZERO {
+                self.apply_edit(PlayerId::SCRIPT, &crate::command::Edit::Damage(id, overflow));
+            }
         }
         true
     }
@@ -894,7 +916,12 @@ impl Sim {
                         Subsystem::Shields => self.specials.shields_held(id, self.clock),
                         _ => self.specials.a2_held(id, sub, self.clock),
                     };
-                    if (switched && !destroyed) || timed {
+                    // The Armada II family reads the permanent-disable flag or a timed disable: a
+                    // system switched off that the next update brings back (flag cleared, or a
+                    // script's raw `active = false`) is not disabled (read from the executable,
+                    // static).
+                    let returning = self.armada2_family() && self.craft_systems.get(id).returning & (1 << n) != 0;
+                    if (switched && !destroyed && !returning) || timed {
                         bits |= 1 << n;
                     }
                 }

@@ -70,7 +70,15 @@ impl W {
         let u = self.sim.units.get_mut(ship).unwrap();
         u.hull[0] = Fixed::from_int(600);
         u.shields.now = [Fixed::ZERO; 4];
-        assert!(self.sim.edit_subsystem_damage(ship, Subsystem::Engines, Fixed::from_int(100)));
+        // In the Armada II family damage to zero takes the engines out, latched until whole. No
+        // more than the engines' points, so none goes on to the hull.
+        let hp = self.sim.content.as_deref().unwrap().unit(self.sim.units.get(ship).unwrap().def).unwrap().system_hit_points[0];
+        assert!(self.sim.edit_subsystem_damage(ship, Subsystem::Engines, Fixed::from_int(100).min(hp)));
+        // STA64 takes no repair order for a craft whose engines are off, so the switch goes back
+        // on while the latch stays: the yard still mends a destroyed system and switches it on
+        // only when whole. The tests move the ship to its yard themselves.
+        let u = self.sim.units.get_mut(ship).unwrap();
+        u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, false);
     }
     fn order(&mut self, units: Vec<EntityId>, yard: Option<EntityId>) -> Vec<SimEvent> {
         let c = Command { player: PlayerId(1), seq: 9, kind: CommandKind::Order(Order::Repair { units, yard }) };

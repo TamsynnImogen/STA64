@@ -127,6 +127,9 @@ fn a_switched_off_system_is_disabled_not_destroyed() {
     assert_eq!(systems(&s.rt, "Sensors", "a"), [false, true, true]);
     s.rt.eval::<()>("A2.DisableEngines(a, false)").unwrap();
     s.step(&[]);
+    // The enable call only clears the flag: the engines are back at the next update.
+    assert_eq!(systems(&s.rt, "Engines", "a"), [false, false, false]);
+    s.step(&[]);
     assert_eq!(systems(&s.rt, "Engines", "a"), [true, false, false]);
 }
 

@@ -291,6 +291,14 @@ pub struct SpecialsRec {
 }
 
 impl Specials {
+    /// [`Self::weapons_destroyed`], and in the Armada II family also a weapons system a hit or a
+    /// script's damage destroyed that repair has not made whole yet (its latch): the engine brings
+    /// a destroyed system back only when whole (read from the executable, static).
+    fn weapons_out(db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
+        let index = crate::combat::damage::system(crate::command::Subsystem::Weapons);
+        Self::weapons_destroyed(id, def, subsystems) || db.profile().is_armada2() && subsystems.get(id).is_some_and(|s| s.destroyed(index))
+    }
+
     /// The craft's weapons system is destroyed or the craft is derelict.
     fn weapons_destroyed(id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
         let index = crate::combat::damage::system(crate::command::Subsystem::Weapons);
@@ -300,8 +308,8 @@ impl Specials {
 
     /// The craft's weapons are held by its own cloak only: not destroyed, derelict or switched
     /// off besides.
-    pub(crate) fn cloak_only_weapon_hold(&self, id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
-        self.muted.get(id).is_some() && !Self::weapons_destroyed(id, def, subsystems)
+    pub(crate) fn cloak_only_weapon_hold(&self, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
+        self.muted.get(id).is_some() && !Self::weapons_out(db, id, def, subsystems)
     }
 
     /// A mine's target search skips the unit for its cloak. The Armada II family's mine skips a
@@ -768,7 +776,7 @@ impl Specials {
     pub(crate) fn point_defence_under_cloak(&self, db: &ContentDb, unit: &crate::world::Entity, subsystems: &crate::combat::damage::Subsystems) -> bool {
         db.profile().is_armada2()
             && self.cloak.get(unit.id).is_some()
-            && db.unit(unit.def).is_some_and(|def| self.cloak_only_weapon_hold(unit.id, def, subsystems))
+            && db.unit(unit.def).is_some_and(|def| self.cloak_only_weapon_hold(db, unit.id, def, subsystems))
     }
 
     /// The crew reload factors for this tick (see [`Specials::crew_delay`]).
@@ -931,7 +939,7 @@ impl Specials {
                     self.muted.insert(id, ());
                 } else if !def.disable_weapons && self.muted.remove(id).is_some() {
                     let destroyed = units.get(id).and_then(|unit| db.unit(unit.def))
-                        .is_some_and(|def| Self::weapons_destroyed(id, def, subsystems));
+                        .is_some_and(|def| Self::weapons_out(db, id, def, subsystems));
                     set_flag(units, id, UnitFlags::WEAPONS_OFF, destroyed);
                 }
             }
@@ -989,7 +997,7 @@ impl Specials {
             // every game such a craft does not fire, whatever its cloak.
             let damaged = !(db.profile() == sta_content::Profile::Sta1Classic && db.rules().legacy_a1_cloaked_specials())
                 && units.get(id).and_then(|unit| db.unit(unit.def))
-                    .is_some_and(|def| Self::weapons_destroyed(id, def, subsystems));
+                    .is_some_and(|def| Self::weapons_out(db, id, def, subsystems));
             set_flag(units, id, UnitFlags::WEAPONS_OFF, damaged || on && !enhanced);
             if !on {
                 self.muted.remove(id);

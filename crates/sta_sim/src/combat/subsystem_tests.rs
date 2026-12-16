@@ -113,6 +113,8 @@ fn switches_are_recorded_and_engines_and_weapons_stay_flags() {
     assert!(script(&mut sim, Edit::Subsystem(id, Subsystem::Engines, false)));
     assert!(sim.units.get(id).unwrap().flags.contains(UnitFlags::ENGINES_OFF));
     assert!(script(&mut sim, Edit::Subsystem(id, Subsystem::Shields, true)));
+    // The Armada II family: the enable call clears the flag; the system is back at the next update.
+    sim.step(&[]);
     assert!(sim.subsystem_state(id, Subsystem::Shields).unwrap().0);
     assert!(!sim.subsystem_state(id, Subsystem::Sensors).unwrap().0);
 }
@@ -135,7 +137,7 @@ fn disabled_shields_drop_stop_regenerating_and_resume_without_changing_the_maxim
 }
 
 /// The Armada II family: a generator authored with no hit points, and one a script's damage
-/// destroyed while leaving it switched on, both stop regeneration; the shields left keep.
+/// destroyed, both stop regeneration; the shields left keep.
 #[test]
 fn an_absent_or_destroyed_generator_stops_regeneration_in_the_armada_two_family() {
     let (mut sim, id, _) = world_with(db_with(true));
@@ -144,13 +146,16 @@ fn an_absent_or_destroyed_generator_stops_regeneration_in_the_armada_two_family(
     assert_eq!(now(&sim, id), Fixed::from_int(200), "absent generator");
     let (mut sim, id, _) = world();
     assert!(script(&mut sim, Edit::SubsystemDamage(id, Subsystem::Shields, Fixed::from_int(60))));
-    assert!(sim.subsystem_state(id, Subsystem::Shields).unwrap().0, "still switched on");
+    assert!(!sim.subsystem_state(id, Subsystem::Shields).unwrap().0, "taken out as a hit would");
     assert!(script(&mut sim, Edit::ShieldPercent(id, Fixed::from_bits(1 << 31))));
     for _ in 0..10 { sim.step(&[]); }
     assert_eq!(now(&sim, id), Fixed::from_int(200), "destroyed generator");
     assert!(script(&mut sim, Edit::SubsystemDamage(id, Subsystem::Shields, Fixed::from_int(-1))));
     sim.step(&[]);
-    assert!(now(&sim, id) > Fixed::from_int(200), "regenerates again below full damage");
+    assert_eq!(now(&sim, id), Fixed::from_int(200), "off until whole again");
+    assert!(script(&mut sim, Edit::SubsystemDamage(id, Subsystem::Shields, Fixed::from_int(-59))));
+    sim.step(&[]);
+    assert!(now(&sim, id) > Fixed::from_int(200), "whole, back on, regenerates");
 }
 
 /// A script's repair of a system a hit destroyed (latched) brings it back once whole and clears

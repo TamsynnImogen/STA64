@@ -108,7 +108,7 @@ fn derelict_of(edit: impl FnOnce(&mut UnitDef)) -> (Sim, EntityId) {
 fn hit(sim: &mut Sim, id: EntityId, damage: Fixed) -> bool {
     let db = sim.content.clone().unwrap();
     let mut events = vec![crate::SimEvent::Hit { target: id, by: id, weapon: sta_content::ContentKey::NONE, facing: 0, shield: Fixed::ZERO, hull: damage, at: Vec3::ZERO }];
-    let mut ctx = super::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies };
+    let mut ctx = super::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng, switches: &sim.switches, colonies: &mut sim.colonies, timed: None };
     !super::damage::apply(&mut sim.units, &db, &mut events, 0, &mut ctx, &mut sim.zero_shield_holds, sim.tick, &sim.specials, &[]).is_empty()
 }
 

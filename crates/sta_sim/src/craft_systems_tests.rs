@@ -235,3 +235,94 @@ fn no_repair_mends_or_switches_on_a_permanently_disabled_system() {
     sim.step(&[]);
     assert!(online(&sim, ship, 4));
 }
+
+#[test]
+fn an_armada_two_enable_call_only_clears_the_flag_and_the_system_comes_back_next_update() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, ship, _) = sim_on(profile);
+        sim.step(&[cmd(Edit::Subsystem(ship, Subsystem::Sensors, false)), cmd(Edit::Engines(ship, false))]);
+        sim.step(&[cmd(Edit::Subsystem(ship, Subsystem::Sensors, true)), cmd(Edit::Engines(ship, true))]);
+        assert_eq!(permanent(&sim, ship), 0, "{profile:?}: the flag is cleared");
+        assert!(!online(&sim, ship, 4) && !online(&sim, ship, 0), "{profile:?}: still off for the step of the call");
+        sim.step(&[]);
+        assert!(online(&sim, ship, 4) && online(&sim, ship, 0), "{profile:?}: whole, back at the next update");
+        // A damaged system stays off until repair makes it whole.
+        sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(5))), cmd(Edit::Subsystem(ship, Subsystem::Sensors, false))]);
+        sim.step(&[cmd(Edit::Subsystem(ship, Subsystem::Sensors, true))]);
+        sim.step(&[]);
+        assert!(!online(&sim, ship, 4), "{profile:?}: damaged, stays off");
+        let mut steps = 0;
+        while !online(&sim, ship, 4) {
+            sim.step(&[]);
+            steps += 1;
+            assert!(steps < 20_000, "{profile:?}: never mended");
+        }
+        assert_eq!(sim.subsystems.get(ship).map_or(0, |r| r.damage[4]), 0, "{profile:?}: back on once whole");
+    }
+}
+
+#[test]
+fn armada_one_and_native_enable_calls_switch_on_at_once() {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let (mut sim, ship, _) = sim_on(profile);
+        sim.step(&[cmd(Edit::Subsystem(ship, Subsystem::Sensors, false))]);
+        sim.step(&[cmd(Edit::Subsystem(ship, Subsystem::Sensors, true))]);
+        assert!(online(&sim, ship, 4), "{profile:?}");
+    }
+}
+
+#[test]
+fn an_armada_two_script_damage_to_zero_takes_the_system_out() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, ship, _) = sim_on(profile);
+        sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(80)))]);
+        assert!(!online(&sim, ship, 4), "{profile:?}: switched off");
+        assert!(sim.subsystems.get(ship).unwrap().destroyed(4), "{profile:?}: latched until whole");
+        assert_eq!(permanent(&sim, ship), 0, "{profile:?}: not permanently disabled");
+    }
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let (mut sim, ship, _) = sim_on(profile);
+        sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(80)))]);
+        assert!(online(&sim, ship, 4), "{profile:?}: stays on");
+    }
+}
+
+#[test]
+fn passive_repair_mends_a_system_switched_on_at_zero_hit_points() {
+    let (mut sim, ship, _) = sim();
+    destroy(&mut sim, ship, 4);
+    sim.step(&[write(Subsystem::Sensors, SystemField::Active(true))(ship)]);
+    let damage = |sim: &Sim| sim.subsystems.get(ship).unwrap().damage[4];
+    let before = damage(&sim);
+    let mut steps = 0;
+    while damage(&sim) == before {
+        sim.step(&[]);
+        steps += 1;
+        assert!(steps < 20_000, "never mended while on");
+    }
+    assert!(online(&sim, ship, 4));
+}
+
+#[test]
+fn an_armada_two_script_damage_beyond_the_system_goes_to_the_hull_past_the_shields() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let (mut sim, ship, _) = sim_on(profile);
+        let shields = sim.units.get(ship).unwrap().shields.now;
+        sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(80)))]);
+        let u = sim.units.get(ship).unwrap();
+        assert_eq!(u.hull[0], Fixed::from_int(70), "{profile:?}: 30 points beyond the system's 50");
+        assert_eq!(u.shields.now, shields, "{profile:?}: past the shields");
+        // An immortal craft keeps its hull floor, as with a script's hull damage.
+        let (mut sim, ship, _) = sim_on(profile);
+        sim.step(&[cmd(Edit::Immortal(ship, true)), cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(1_000)))]);
+        assert!(sim.units.get(ship).is_some_and(|u| u.hull[0] > Fixed::ZERO), "{profile:?}: immortal");
+        assert!(!online(&sim, ship, 4), "{profile:?}");
+        // Lethal otherwise.
+        let (mut sim, ship, _) = sim_on(profile);
+        sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(1_000)))]);
+        assert!(sim.units.get(ship).is_none_or(|u| u.hull[0] <= Fixed::ZERO || u.flags.contains(UnitFlags::DYING)), "{profile:?}: lethal");
+    }
+    let (mut sim, ship, _) = sim_on(Profile::Native);
+    sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(80)))]);
+    assert_eq!(sim.units.get(ship).unwrap().hull[0], Fixed::from_int(100), "Native: the rest is dropped");
+}

@@ -144,7 +144,7 @@ impl Sim {
         if !features.crew_loss_on_hit && !features.a1_compat {
             return false;
         }
-        let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies };
+        let mut ctx = crate::combat::casualty::Ctx { upgrades: &Default::default(), subsystems: &mut self.subsystems, rng: &mut self.rng, switches: &self.switches, colonies: &mut self.colonies, timed: Some((&self.specials, self.clock)) };
         let latched = crate::combat::casualty::check_derelict(u, &mut ctx);
         if !features.a1_compat {
             return false;
@@ -631,6 +631,9 @@ impl Sim {
                 self.specials.set_energy(&self.units, db, id, to)
             }
             Edit::Engines(id, on) => {
+                if on && self.a2_enable_clears_flag(id, crate::command::Subsystem::Engines) {
+                    return true;
+                }
                 let Some(u) = self.units.get_mut(id) else {
                     return false;
                 };
@@ -651,6 +654,12 @@ impl Sim {
                 true
             }
             Edit::Weapons(id, on) => {
+                // Where a cloak holds the weapons (Roots), a cloaked craft keeps that hold's own
+                // rule (`edit_weapons_under_cloak`).
+                let cloak_rule = self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Fo4);
+                if on && !(cloak_rule && self.specials.cloak_state(id).is_some()) && self.a2_enable_clears_flag(id, crate::command::Subsystem::Weapons) {
+                    return true;
+                }
                 let held = if let Some(db) = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic
                     && !db.rules().legacy_a1_cloaked_specials() || db.profile() == sta_content::Profile::Fo4) && let Some(unit) = self.units.get(id)
                 {

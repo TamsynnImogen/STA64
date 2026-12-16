@@ -1631,7 +1631,7 @@ impl Weapons {
                             let firing = matches!(u.kind, EntityKind::Craft | EntityKind::Station)
                                 .then(|| super::casualty::firing_node(def, i, u, t.pos));
                             let row = subsystems.get(t.id).unwrap_or_default();
-                            let at = super::casualty::roll_at_fire(db, firing, t, victim, &row, rng);
+                            let at = super::casualty::roll_at_fire(db, Some((&*specials, tick)), firing, t, victim, &row, rng);
                             (at, super::casualty::aim_node(victim, at, t, firing.unwrap_or(t.pos)))
                         });
                     let aim = rolled.map(|(at, _)| at);
