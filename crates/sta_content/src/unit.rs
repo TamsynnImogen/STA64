@@ -544,6 +544,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         None => Fixed::ZERO,
     });
     d.shield_generator_absent = profile.is_armada2() && has_craft_systems(class) && d.system_hit_points[2] <= Fixed::ZERO;
+    d.systems_absent = absent_systems(profile, class, &d.system_hit_points);
     d.casualty = crate::def::CasualtyDef {
         // Armada I has no such key (read from the executable, static).
         shield_protection: r.odf.raw("shieldProtection").filter(|_| !single_pool).map(|_| r.fixed("shieldProtection")),
@@ -1057,7 +1058,17 @@ pub(crate) fn add_system_hit_point_bonus<'a>(units: impl Iterator<Item = &'a mut
             *hp = (*hp + bonus).max(Fixed::ZERO);
         }
         unit.shield_generator_absent |= profile.is_armada2() && has_craft_systems(unit.class.0.as_str()) && unit.system_hit_points[2] <= Fixed::ZERO;
+        unit.systems_absent |= absent_systems(profile, unit.class.0.as_str(), &unit.system_hit_points);
     }
+}
+
+/// [`crate::def::UnitDef::systems_absent`]: the Armada II family's craft and stations, one bit
+/// per system the ODF gives no hit points.
+fn absent_systems(profile: crate::Profile, class: &str, hit_points: &[Fixed; 5]) -> u8 {
+    if !profile.is_armada2() || !has_craft_systems(class) {
+        return 0;
+    }
+    (0..5).filter(|&n| hit_points[n] <= Fixed::ZERO).fold(0, |bits, n| bits | 1 << n)
 }
 
 /// A list of quoted names as written; an empty `""` keeps its place. Text
@@ -2062,8 +2073,10 @@ maxRotationSpeed = 0.5
             let root = Fixed::from_int(ROOT_SYSTEM_HIT_POINTS);
             assert_eq!(d.system_hit_points, [Fixed::from_int(37), Fixed::ZERO, Fixed::ZERO, root, root], "{profile:?}");
             assert_eq!(d.shield_generator_absent, profile.is_armada2(), "{profile:?}: an authored generator with no hit points");
+            assert_eq!(d.systems_absent, if profile.is_armada2() { 0b110 } else { 0 }, "{profile:?}: the weapons and generator start offline");
             let planet = unit_def_for_profile("u", &odf("classLabel = \"planet\"\n"), None, None, profile, false, &mut Vec::new());
             assert_eq!(planet.system_hit_points, [Fixed::ZERO; 5], "{profile:?}: a planet has no systems");
+            assert_eq!(planet.systems_absent, 0, "{profile:?}: a planet has no systems to start offline");
         }
         let native = unit_def_for_profile("u", &odf(text), None, None, crate::Profile::Native, false, &mut Vec::new());
         assert!((native.system_hit_points[0] - Fixed::from_f64(37.9)).abs() < Fixed::from_f64(0.001), "Native keeps the fraction");

@@ -406,7 +406,7 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
             }
             queued
         }
-        EntityAction::Immortal(on) => edit(c, Edit::Immortal(id, on)),
+        EntityAction::Invincible(on) => edit(c, Edit::Invincible(id, on)),
         EntityAction::ForceOntoMap(enabled) => {
             if c.alive(id).is_none() { return false; }
             match super::edit_feedback::queue(c, "Entity.forceOntoMap", Edit::ForceOntoMap { id, enabled }) {

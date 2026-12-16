@@ -43,7 +43,8 @@ pub(crate) enum OrderIntent {
 pub(crate) enum EntityAction {
     Order(OrderIntent),
     Remove,
-    Immortal(bool),
+    /// `invincible = b`: the per-object invincible flag (`Edit::Invincible`).
+    Invincible(bool),
     Cloak(bool),
     /// `immediateCloak()`: straight to fully cloaked (`Edit::ImmediateCloak`).
     ImmediateCloak,
@@ -178,7 +179,7 @@ impl EntityAction {
                 | OrderIntent::SetAutonomy { .. },
             )
             | Self::Remove
-            | Self::Immortal(_)
+            | Self::Invincible(_)
             | Self::Cloak(_)
             | Self::ImmediateCloak
             | Self::Explode

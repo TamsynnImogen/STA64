@@ -37,8 +37,10 @@ impl MineMotion {
 /// (static executable; `sta_content::target_hardpoints`). The roll is drawn from the mine
 /// and its target, not the sim's stream, so it stays put while neither changes. INTERIM:
 /// whether the original rolls once or on every step, and whether the hit then lands on the
-/// rolled location, are not determined (the sim's hit rolls its own location).
-pub(super) fn aim_offset(db: &ContentDb, mine: u64, target: &Entity, subsystems: &crate::combat::damage::Subsystems) -> Vec3 {
+/// rolled location, are not determined (the sim's hit rolls its own location). A system on at
+/// zero hit points weighs unless a timed disable holds it, as in the hit's own roll (`timed`:
+/// the specials' holds now, [`crate::combat::casualty::zero_weighs`]).
+pub(super) fn aim_offset(db: &ContentDb, mine: u64, target: &Entity, subsystems: &crate::combat::damage::Subsystems, timed: Option<(&crate::specials::Specials, sta_core::Tick)>) -> Vec3 {
     let Some((def, aims)) = db.unit(target.def).and_then(|def| def.mine_aim.map(|aims| (def, aims))) else {
         return Vec3::ZERO;
     };
@@ -46,7 +48,7 @@ pub(super) fn aim_offset(db: &ContentDb, mine: u64, target: &Entity, subsystems:
     draw.u64(mine);
     draw.u64(u64::from(target.id.0));
     let row = subsystems.get(target.id).unwrap_or_default();
-    let location = crate::combat::casualty::aim_location(target, def, &row, crate::combat::casualty::zero_weighs(db, None, target.id), draw.0);
+    let location = crate::combat::casualty::aim_location(target, def, &row, crate::combat::casualty::zero_weighs(db, timed, target.id), draw.0);
     crate::group::rotate_offset(aims.at(location), target.heading)
 }
 
@@ -167,7 +169,7 @@ impl Sim {
         let offset = if armada_one {
             centre
         } else {
-            let local = aim_offset(db, flight.id, target, &self.subsystems);
+            let local = aim_offset(db, flight.id, target, &self.subsystems, Some((&self.specials, self.clock)));
             Vec3 { x: centre.x + local.x, y: centre.y + local.y, z: centre.z + local.z }
         };
         let distance = length(offset);
@@ -328,6 +330,28 @@ mod tests {
             hull: Vec3::from_f32([0.0, 10.0, 0.0]),
             ..Default::default()
         });
+    }
+
+    /// The aim roll weighs a weapons system on at zero hit points, as the hit's own roll does,
+    /// and leaves it out while a timed disable holds it: the mine then aims at the hull's node.
+    #[test]
+    fn a_mine_aim_roll_leaves_out_a_system_on_at_zero_under_a_timed_disable() {
+        let (mut sim, db, _) = fixture_with(Profile::Sta2Classic, |t| {
+            t.casualty.system_hit_percent[1] = Fixed::from_int(100);
+            t.system_hit_points[1] = Fixed::from_int(100);
+            t.mine_aim = Some(sta_content::target_hardpoints::LocationAims {
+                systems: [Vec3::ZERO, Vec3::from_f32([0.0, 0.0, 20.0]), Vec3::ZERO, Vec3::ZERO, Vec3::ZERO],
+                hull: Vec3::from_f32([0.0, 10.0, 0.0]),
+                ..Default::default()
+            });
+        });
+        let target = sim.spawn_def(db.key("target").unwrap(), PlayerId(2), Vec3::from_f32([110.0, 0.0, 0.0]), (Fixed::ONE, Fixed::ZERO)).unwrap();
+        sim.subsystems.edit(target, |r| r.damage[1] = Fixed::from_int(100).to_bits());
+        let t = sim.units.get(target).unwrap().clone();
+        let aim = |sim: &Sim| aim_offset(&db, 1, &t, &sim.subsystems, Some((&sim.specials, sim.clock)));
+        assert_eq!(aim(&sim).y, Fixed::ZERO, "on at zero: the weapons node");
+        sim.specials.hold_a2_for_test(target, crate::command::Subsystem::Weapons, sim.clock + 100);
+        assert!(aim(&sim).y > Fixed::ZERO, "held: the hull's node");
     }
 
     #[test]

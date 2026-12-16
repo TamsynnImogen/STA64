@@ -195,6 +195,7 @@ impl Sim {
         ));
         self.confinement.initialize(self.units.get_mut(id).expect("spawned"));
         self.ferengi.register(content, self.units.get(id).expect("spawned"));
+        self.absent_systems_off(id);
         self.events.push(SimEvent::Spawned { id });
         self.wormhole_made(id);
         self.register_lifecycle(id);
@@ -539,6 +540,7 @@ impl Sim {
             Edit::CraftSystem(id, sub, field) => self.edit_craft_system(id, sub, field),
             Edit::EntityScale(id, scale) => self.edit_entity_scale(id, scale),
             Edit::SeatColour(seat, rgb) => self.edit_seat_colour(seat, rgb),
+            Edit::Invincible(id, on) => self.specials.set_invincible(&self.units, id, on),
             Edit::A1MapLight { ref label, enabled } => {
                 if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
                     || !crate::valid_map_light_label(label)
@@ -573,7 +575,7 @@ impl Sim {
             Edit::Damage(id, amount) => {
                 let stock_a2 = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic);
                 // Straight to the hull, past the shields; lethal unless immortal.
-                let invincible = self.units.get(id).is_some_and(|u| crate::combat::damage::invincible(self.content.as_deref(), u));
+                let invincible = self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u));
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO) else {
                     return false;
                 };
@@ -596,7 +598,7 @@ impl Sim {
             }
             Edit::Hull(id, to) => {
                 let stock_a2 = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic);
-                let invincible = self.units.get(id).is_some_and(|u| crate::combat::damage::invincible(self.content.as_deref(), u));
+                let invincible = self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u));
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO) else {
                     return false;
                 };

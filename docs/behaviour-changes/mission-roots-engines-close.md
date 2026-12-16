@@ -1,0 +1,12 @@
+# PR #NNNN: Roots mission Lua: zero-hit-point systems start off and the invincible flag stands alone
+
+Evidence grade for every row: read from the executable, static (the stock Armada II system set-up, craft constructor and damage routines; the Fleet Operations 3.x, Fleet Operations 4.0 and Roots executables carry the same code), and for the invincible flag also read from the Fleet Operations hooks, static. Sta1Classic and Native are unchanged.
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| a system whose `*HitPoints` is zero or less (after the bonus) on a craft or station | Sta2Classic, Fo3, FleetOps4, Fo4 | online (a craft with no engine hit points moved, one with no weapons hit points fired) | offline from creation: no engine hit points, it does not move; no weapons hit points, it does not fire; no sensors hit points, it sees at its damaged range | the engine writes a system online only when its hit points are above zero, and every craft copies its class's systems |
+| Armada II `Disable*(false)` on such a system | Sta2Classic, Fo3, FleetOps4, Fo4 | switched it on at once | clears the flag only; the system stays off (a raw `active = true` still switches it on) | the update never brings back a system with no maximum |
+| Roots `entity.invincible = true` | every profile running the Roots loader | set `CraftCannotDie`'s immortal flag: hull floored, engines protected, script `Damage*` taken | sets the per-object invincible flag: no weapon, special, nebula or script damage (`Damage*` included), a lower hull value ignored, `explode` and `remove` still work; the immortal flag stays clear | the field writes the engine's invincible state, which the craft's damage routine and the health setter check; `CraftCannotDie` is another flag |
+| `entity.invincible` read | every profile running the Roots loader | read the immortal flag (true after `A2.CraftCannotDie`) | reads the invincible flag (true for a class with the `invincible` key until a script clears it) | it reads the same engine state the write sets |
+| Armada II `Damage*` call on a craft whose class has the `invincible` key | Sta2Classic, Fo3, FleetOps4, Fo4 | system damaged | nothing taken | the class's key sets the same per-object state, which the damage routine returns on |
+| a mine's aim roll on a system on at zero hit points under a timed disable | Sta2Classic, Fo3, FleetOps4, Fo4 | weighed its hit percentage | weighs nothing, as in the hit's own roll | the timed disable takes the system offline before the roll |
