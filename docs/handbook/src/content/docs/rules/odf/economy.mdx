@@ -206,7 +206,9 @@ Each profile reads the freighter and economy keys its original game reads:
   not much farther away. A node with an orbital mining station is never
   picked. Distance is measured in 3D; on a tie the older node wins (the one
   created first, also when nodes are created by a mission or after another was
-  removed).
+  removed). The original reverses that order each time a saved game loads;
+  STA64 keeps creation order, so a loaded game goes on exactly as it would have
+  without the save, and only an exact tie can come out differently.
   - A freighter of a human team takes the nearest node its team has seen that
     holds something it can carry. The Fleet Operations engines also count a node
     that a higher-numbered team has seen.
