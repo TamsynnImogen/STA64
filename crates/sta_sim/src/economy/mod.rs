@@ -966,28 +966,22 @@ impl Economy {
                     if working.get(&m.node) == Some(&id) && picked.is_none_or(|(node, _)| node != m.node) {
                         working.remove(&m.node);
                     }
-                    // Picking after a Mine order without a node, with cargo still aboard: no
-                    // station took it (or Roots, which does not look).
-                    let kept_load = m.node == EntityId::NONE;
                     match picked {
                         Some((node, res)) if node == m.node && res == m.res => {}
                         Some((node, res)) => {
-                            m.node = node;
-                            if m.cargo == Fixed::ZERO || res == m.res {
-                                m.res = res;
-                                m.phase = Phase::ToNode;
-                            } else if kept_load {
-                                // The hold holds one resource: switching to the node's resource
-                                // empties it, and the old cargo is lost (Armada II family, Roots
-                                // alike; read from the executable, static).
+                            // Cargo aboard here: no station took it after a Mine order without a
+                            // node (Roots does not look), or the node ran dry. Either way the
+                            // freighter heads for the new node; it goes home only when full. The
+                            // hold holds one resource: switching to the node's resource empties
+                            // it, and the old cargo is lost (Armada II family, Roots alike; read
+                            // from the executable, static).
+                            if m.cargo > Fixed::ZERO && res != m.res {
                                 m.cargo = Fixed::ZERO;
                                 m.unloaded = Fixed::ZERO;
-                                m.res = res;
-                                m.phase = Phase::ToNode;
-                            } else {
-                                // Cargo of another resource goes home before the new node is worked.
-                                m.phase = Phase::ToDock;
                             }
+                            m.node = node;
+                            m.res = res;
+                            m.phase = Phase::ToNode;
                         }
                         None if m.cargo > Fixed::ZERO => {
                             m.node = EntityId::NONE;

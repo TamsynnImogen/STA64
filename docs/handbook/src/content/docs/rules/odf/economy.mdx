@@ -156,8 +156,10 @@ Each profile reads the freighter and economy keys its original game reads:
   full. With no node to pick it stops. It keeps its node across trips and picks again,
   from wherever it is, when the node is gone, holds none of what it takes there,
   gets an orbital mining station, or holds no more of it than its
-  `trickleAmount`. That also holds for a node a Mine order named, and the check
-  runs every step: at a node's trickle floor a human team's freighter usually
+  `trickleAmount`. That also holds for a node a Mine order named. A freighter
+  that picks again with cargo aboard takes it to the new node and goes home only
+  when full; if the new node gives another resource, its hold is emptied there
+  too. The check runs every step: at a node's trickle floor a human team's freighter usually
   picks the same node again and goes on mining it at the trickle rate, while a
   computer player's freighter leaves only for a node not much farther away. A node with an
   orbital mining station is never picked. Distance is measured in 3D; on a tie

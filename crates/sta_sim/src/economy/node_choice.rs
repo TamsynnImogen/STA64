@@ -14,6 +14,10 @@
 //!   when the node it is headed for or working is no longer valid: it is gone, has none of the
 //!   resource the freighter takes from it, has an orbital mining station, or holds no more of that
 //!   resource than its `trickleAmount`. This applies to a node a Mine order named, too.
+//! - A freighter that picks again with cargo aboard heads for the new node and goes home only
+//!   when full. The hold holds one resource: a node that does not give the carried one switches
+//!   the hold to the node's resource and the old cargo is lost. With no node to pick, the cargo
+//!   goes home.
 //!
 //! What (read from the executable, static): nodes are taken in creation order (STA64: ascending
 //! id), skipping those with an orbital mining station. Distance is the squared 3D distance from

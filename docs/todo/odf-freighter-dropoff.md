@@ -8,7 +8,7 @@
 
 ## Follow-ups
 
-- [ ] A freighter whose own node runs dry while it carries cargo, when the next node gives another resource: the engine empties the hold there too (one resource per hold, read from the executable, static); STA64 still sends that cargo home first.
+- [x] A freighter whose own node runs dry while it carries cargo, when the next node gives another resource: the engine empties the hold there too (one resource per hold, read from the executable, static); STA64 still sends that cargo home first. Done in odf/dry-node-cargo: the hold is emptied and the freighter mines the new resource.
 
 - [ ] Roots Mine step quirk: when the freighter's remembered station still exists but fails the engine's liveness tests, a full freighter is sent to that station anyway. Not traced to a player-visible case; STA64 drops an invalid remembered station (read from the executable, static; outcome not measured).
 - [ ] Roots Mine step: the Fleet Operations hook redirects the stock step's node-pick call, but Roots' replacement step calls the engine's own node pick. Whether the hook also patches the replacement is not established; STA64 applies the hook rules to Roots' pick as before (interim).
