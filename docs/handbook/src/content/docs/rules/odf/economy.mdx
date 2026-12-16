@@ -7,6 +7,8 @@ sources:
   - crates/sta_content/src/resources.rs
   - crates/sta_content/src/freight.rs
   - crates/sta_sim/src/economy/mod.rs
+  - crates/sta_sim/src/economy/dock.rs
+  - crates/sta_sim/src/economy/node_choice.rs
   - crates/sta_sim/src/economy/recycle.rs
   - crates/sta_sim/src/economy/freight_rules.rs
   - crates/sta_sim/src/production/site.rs
@@ -41,6 +43,14 @@ Each profile reads the freighter and economy keys its original game reads:
   family a hold of `0`, or no key at all (after `#include`), means the
   freighter cannot carry that resource: it is not offered the node and a
   Mine order on a node that gives nothing else is refused.
+- **Where freighters unload** (Armada II family: stock, Fleet Operations and
+  Roots alike). Only classes `mining`, `trading_station` and `starbase` can
+  take cargo, and only a resource whose `<resource>TransferRate` is above zero
+  in that station's ODF. The station must be your team's, finished and not
+  being destroyed. A freighter goes to the one that is quickest to reach,
+  counting the freighters already queued there. A starbase without a rate for
+  a resource is no drop-off for it; with no drop-off a loaded freighter keeps
+  its load and never banks it.
 - **Starbase unloading** (Armada II family). Set `dockingHardpoint` to
   choose a separate freight berth. If you omit it, the starbase uses
   `buildHardpoint` even without a production list. A missing named node
@@ -138,8 +148,12 @@ Each profile reads the freighter and economy keys its original game reads:
   dilithium and metal costs. Explicit recycling amounts retain their own rules.
 - **Choosing a node** (Armada II family). A Mine order without a node (a
   player's "mine anywhere", a mission's Mine with no target) leaves the choice to
-  the freighter. It unloads any cargo first, then picks a node from where it
-  stands; with none it stops. It keeps its node across trips and picks again,
+  the freighter. It unloads any cargo first when one of its team's stations
+  takes that cargo, then picks a node from where it stands; with no such
+  station it keeps its load and picks a node at once; if that node gives
+  another resource, the hold (one resource at a time) is emptied. Roots never unloads
+  first here: it picks from where it stands and goes home when the hold is
+  full. With no node to pick it stops. It keeps its node across trips and picks again,
   from wherever it is, when the node is gone, holds none of what it takes there,
   gets an orbital mining station, or holds no more of it than its
   `trickleAmount`. That also holds for a node a Mine order named, and the check

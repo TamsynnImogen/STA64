@@ -3,9 +3,13 @@
 //!
 //! When (read from the executable, static; the same in every Fleet Operations engine):
 //!
-//! - A Mine order without a node clears the freighter's node and its dock. Its mining step
-//!   then unloads any cargo first, and only with an empty hold picks a node from where it stands.
-//!   With none to pick, the work ends (the freighter stops).
+//! - A Mine order without a node clears the freighter's node and its dock. In stock Armada II and
+//!   the Fleet Operations 3.x and Evolution engines its mining step then unloads any cargo first,
+//!   when a station of its own takes that cargo, and only with an empty hold picks a node from
+//!   where it stands. With no such station it keeps its load and picks a node at once. Roots'
+//!   engine replaces that step: with its dock cleared it never looks for a station there and picks
+//!   a node at once, whatever it carries; the full hold sends it home as usual. With no node to
+//!   pick, the work ends (the freighter stops).
 //! - The node is kept across unload trips. The freighter picks again, from wherever it is, only
 //!   when the node it is headed for or working is no longer valid: it is gone, has none of the
 //!   resource the freighter takes from it, has an orbital mining station, or holds no more of that
@@ -132,6 +136,13 @@ fn trunc(v: Fixed) -> i64 {
 
 /// Whether the profile runs a freighter's own node choice (the Armada II family). Armada I (not
 /// measured) and Native keep STA64's earlier rule: the nearest node, chosen at the order.
+/// Whether a freighter told to mine without a node unloads its cargo before it picks one (when a
+/// station takes it). Roots' engine replaces the mining step and picks at once (read from the
+/// executable, static).
+pub(crate) fn unloads_before_picking(db: &ContentDb) -> bool {
+    db.profile() != sta_content::Profile::Fo4
+}
+
 pub(crate) fn picks_in_step(db: &ContentDb) -> bool {
     db.profile().is_armada2()
 }

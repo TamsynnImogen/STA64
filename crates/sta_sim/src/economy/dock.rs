@@ -124,6 +124,12 @@ impl Economy {
         self.docks.get(id).map(|ticket| ticket.station).or_else(|| self.trade_dock_of(id))
     }
 
+    /// Whether any station would take freighter `id`'s cargo of `cargo` now (the same test as
+    /// [`Self::destination`], without choosing or booking one).
+    pub(super) fn has_drop_off(&self, db: &ContentDb, units: &Entities, id: EntityId, cargo: u8, fallback: Fixed) -> bool {
+        units.get(id).is_some_and(|miner| units.iter().any(|s| rate(db, s, miner, cargo, fallback).is_some()))
+    }
+
     pub(super) fn destination(
         &mut self,
         db: &ContentDb,
