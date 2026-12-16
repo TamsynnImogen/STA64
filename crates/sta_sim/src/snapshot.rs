@@ -910,6 +910,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.economy.crew_traded_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.craft_systems.rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.seen_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.script_draw.rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1446,6 +1447,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the draw scales and seat colours missions wrote.
+        let (script_draw_rows, rest): (crate::script_draw::ScriptDrawRows, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Default::default(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1870,6 +1877,7 @@ impl Sim {
             mine_arrays: Default::default(),
             script_objects: Default::default(),
             craft_systems: Default::default(),
+            script_draw: Default::default(),
         };
         if armada_one_victory.is_some_and(|mode: crate::victory::ArmadaOneVictory| !mode.valid(&sim)) {
             return Err(corrupt("invalid Armada I multiplayer victory state"));
@@ -1908,6 +1916,9 @@ impl Sim {
             .ok_or_else(|| corrupt("script-written object rows"))?;
         sim.craft_systems = crate::craft_systems::CraftSystems::restore(craft_system_rows, &sim.units)
             .ok_or_else(|| corrupt("script-written craft system rows"))?;
+        let seats: Vec<PlayerId> = sim.players.iter().map(|p| p.0).collect();
+        sim.script_draw = crate::script_draw::ScriptDraw::restore(script_draw_rows, &sim.units, &seats)
+            .ok_or_else(|| corrupt("script-written draw rows"))?;
         if let Some(record) = region_states {
             sim.region_states = crate::regions::state::RegionStates::from_rec(record, &sim.regions).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         }
@@ -2538,10 +2549,11 @@ mod tests {
 
         // No trailer is damage, not another build; the last numbered format had none and loads.
         assert!(matches!(Sim::from_snapshot(body, sim.content.clone()), Err(SnapshotError::Corrupt(_))));
-        // Format 127 ends before the records appended in the development format, here eight empty
+        // Format 127 ends before the records appended in the development format, here ten empty
         // lists: the special energy maximums, the resource node flags, the script-written objects
-        // (three lists), the crew trade tally, the craft-system fields and the seen nodes.
-        let mut numbered = body[..body.len() - 8].to_vec();
+        // (three lists), the crew trade tally, the craft-system fields, the seen nodes and the draw
+        // scales and seat colours (two lists).
+        let mut numbered = body[..body.len() - 10].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

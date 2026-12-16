@@ -423,6 +423,7 @@ impl Sim {
         self.economy.forget_infinite(id);
         self.script_objects.forget(id);
         self.craft_systems.forget(id);
+        self.script_draw.forget(id);
         self.economy.remove_trade_entity(&mut self.units, id);
         self.production.remove_rally_entity(id);
         self.production.remove_weld_site(id);
@@ -534,6 +535,8 @@ impl Sim {
             Edit::ScriptObject(id, ref write) => self.edit_script_object(id, write),
             Edit::ScriptReplace { request, old, odf } => from == PlayerId::SCRIPT && self.script_replace(request, old, odf),
             Edit::CraftSystem(id, sub, field) => self.edit_craft_system(id, sub, field),
+            Edit::EntityScale(id, scale) => self.edit_entity_scale(id, scale),
+            Edit::SeatColour(seat, rgb) => self.edit_seat_colour(seat, rgb),
             Edit::A1MapLight { ref label, enabled } => {
                 if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
                     || !crate::valid_map_light_label(label)

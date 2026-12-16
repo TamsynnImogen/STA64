@@ -105,6 +105,18 @@ impl UserData for TextInput {
         // answer "" and false on every peer. Finished lines reach scripts through `hook`.
         f.add_field_method_get("text", |_, _| Ok(""));
         f.add_field_method_get("active", |_, _| Ok(false));
+        // `prompt` reads "" in the loader whatever was written; a write changes the chat box's prompt
+        // on a client whose box is open then, and on no other (read from the executable, static):
+        // a presentation request each client applies to its own box.
+        f.add_field_method_get("prompt", |_, _| Ok(""));
+        f.add_field_method_set("prompt", |_, input, prompt: Value| {
+            let Value::String(prompt) = prompt else {
+                return Err(bad("prompt requires a string"));
+            };
+            let text = prompt.to_str()?.to_owned();
+            input.0.borrow_mut().edit(sta_sim::command::Edit::Present(sta_sim::present::Presentation::ChatPrompt { text }));
+            Ok(())
+        });
     }
 
     fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {

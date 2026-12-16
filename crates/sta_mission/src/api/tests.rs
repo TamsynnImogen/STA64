@@ -965,10 +965,11 @@ fn recorded_assignments_keep_the_callback_running_and_name_each_gap() {
     g.run(2);
     assert!(g.global::<bool>("DONE"));
     let names: Vec<String> = g.rt.unsupported().into_iter().map(|(n, _)| n).collect();
-    assert!(names.iter().any(|n| n.starts_with("Player.color")), "{names:?}");
     // SIM-54: race and name are applied, not counted, and read back; so are the seat's name and
-    // the autonomy levels (#2028 C5).
-    assert!(!names.iter().any(|n| n.contains("race") || n.contains("name") || n.contains("Autonomy")), "{names:?}");
+    // the autonomy levels (#2028 C5) and the seat's colour (#2028 H1), which the simulation keeps.
+    assert!(!names.iter().any(|n| n.contains("race") || n.contains("name") || n.contains("Autonomy") || n.contains("color")), "{names:?}");
+    let red = [Fixed::ONE, Fixed::ZERO, Fixed::ZERO];
+    assert_eq!(g.view.appearance.seat_colour(PlayerId(0)), Some(red));
 }
 
 #[test]
@@ -1430,9 +1431,8 @@ fn loader_settable_fields_do_not_abort_the_hook() {
     let wormholes: Vec<_> = out.iter().filter(|c| matches!(c.kind, CommandKind::Edit(Edit::Wormhole(_)))).collect();
     assert_eq!(wormholes.len(), 1, "{wormholes:?}");
     let unsupported: Vec<String> = g.rt.unsupported().into_iter().map(|(n, _)| n).collect();
-    for name in ["Entity.deltaRoll", "Entity.deltaYaw", "Entity.deltaPitch"] {
-        assert!(unsupported.iter().any(|n| n.starts_with(&format!("{name} ="))), "{name} not counted: {unsupported:?}");
-    }
+    // On a craft the spin weights are plain handle fields (`script_text_tests` has the nebula's).
+    assert!(unsupported.iter().all(|n| !n.contains(".delta")), "{unsupported:?}");
 }
 
 #[test]
@@ -1503,3 +1503,4 @@ mod economy_names;
 mod seats_session;
 mod world_names;
 mod sim_reads;
+mod draw_calls;

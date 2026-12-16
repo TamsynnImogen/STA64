@@ -82,6 +82,8 @@ mod roots_fields;
 mod roots_objects;
 mod roots_production;
 mod roots_world;
+mod script_draw;
+mod script_text;
 mod search;
 mod shots;
 mod state_queries;
@@ -221,6 +223,7 @@ pub(crate) fn tick_fleets(lua: &Lua, ctx: &Shared) {
 
 pub(crate) fn drain_commands(ctx: &Shared) -> Vec<Command> {
     let mut c = ctx.borrow_mut();
+    script_text::flush(&mut c);
     let commands = spawn::drain(&mut c);
     let tick = c.view.tick;
     c.edit_feedback.submit(&commands, tick);
@@ -427,6 +430,8 @@ pub(crate) struct Ctx {
     edit_feedback: edit_feedback::Store,
     pub camera: camera_intent::Store,
     pub text_input: text_input::Store,
+    /// Overlay ids, `print` lines and the team text the script wrote (`script_text`).
+    pub script_text: script_text::Store,
     pub objectives: Vec<Objective>,
     pub next_objective_id: u32,
     pub objective_briefing: Option<ObjectiveBriefing>,
@@ -582,6 +587,7 @@ impl Ctx {
             edit_feedback: edit_feedback::Store::default(),
             camera: camera_intent::Store::default(),
             text_input: text_input::Store::default(),
+            script_text: script_text::Store::default(),
             objectives: Vec::new(),
             next_objective_id: 0,
             objective_briefing: None,
@@ -943,7 +949,7 @@ return new
 /// `b`, no alpha and no clamping. `Color()` is black, `Color(r, g, b)` keeps the values as
 /// given, `Color(u)` unpacks `0xRRGGBB` (each byte / 255, higher bits ignored). `+` and `-` work
 /// per channel, `*` and `/` by a number; `Color.lerp(a, b, t)`; `tostring` is `r,g,b`. The calls
-/// that take a colour (`Player.color`, `UI:addMessage`) have no effect yet.
+/// that take a colour read `r`, `g` and `b` (`Player.color`, `UI:addMessage`, `UI:addMinimapMark`).
 const COLOR: &str = r#"
 local C = {}
 C.__index = C
@@ -1195,6 +1201,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     shots::install(lua, ctx)?;
     monitor::install(lua, ctx)?;
     text_input::install(lua, ctx)?;
+    script_text::install(lua, ctx)?;
     timer::install(lua, ctx)?;
     a2::install(lua, ctx)?;
     a1::install(lua, ctx)?;
@@ -1214,11 +1221,14 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
         "print",
         lua.create_function(move |_, args: mlua::Variadic<Value>| {
             let line = args.iter().map(|v| v.to_string().unwrap_or_default()).collect::<Vec<_>>().join("\t");
-            let mut c = c.borrow_mut();
-            if c.log.len() < 1000 {
-                c.log.push(line);
+            {
+                let mut c = c.borrow_mut();
+                if c.log.len() < 1000 {
+                    c.log.push(line.clone());
+                }
             }
-            Ok(())
+            // On Roots the loader shows it on screen too (`script_text`).
+            script_text::print(&c, line)
         })?,
     )?;
     Ok(())

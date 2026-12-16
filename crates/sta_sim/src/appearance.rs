@@ -38,6 +38,13 @@ pub struct AppearanceView {
     /// craft and Armada II smooth-control craft that are not level.
     #[serde(default)]
     pub attitudes: Vec<(EntityId, [Fixed; 2])>,
+    /// Draw scales missions wrote (`entity.scale`), in entity order ([`crate::script_draw`]).
+    #[serde(default)]
+    pub script_scales: Vec<(EntityId, [Fixed; 3])>,
+    /// Team and minimap colours missions wrote (`player.color`), unclamped, in seat order
+    /// ([`crate::script_draw`]).
+    #[serde(default)]
+    pub seat_colours: Vec<(PlayerId, [Fixed; 3])>,
 }
 
 /// A computer override that has hit: the firer, the target, the weapon and the tick of the hit.
@@ -87,6 +94,14 @@ impl AppearanceView {
         self.model_scales.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.model_scales[i].1)
     }
 
+    pub fn script_scale(&self, id: EntityId) -> Option<[Fixed; 3]> {
+        self.script_scales.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.script_scales[i].1)
+    }
+
+    pub fn seat_colour(&self, seat: PlayerId) -> Option<[Fixed; 3]> {
+        self.seat_colours.binary_search_by_key(&seat, |row| row.0).ok().map(|i| self.seat_colours[i].1)
+    }
+
     pub fn attitude(&self, id: EntityId) -> Option<[Fixed; 2]> {
         self.attitudes.binary_search_by_key(&id, |row| row.0).ok().map(|i| self.attitudes[i].1)
     }
@@ -134,6 +149,8 @@ impl Sim {
             attitudes: self.units.iter().filter_map(|unit| unit.a1_flight
                 .map(|flight| (unit.id, [flight.pitch, flight.bank]))
                 .or_else(|| unit.attitude.map(|a| (unit.id, [a.pitch, a.roll])))).collect(),
+            script_scales: self.script_draw.scale_rows(),
+            seat_colours: self.script_draw.colour_rows(),
         }
     }
 }

@@ -92,9 +92,9 @@ fn unknown_fields_are_stored_on_the_handle_and_never_raise() {
     // Another handle of the same unit does not see it (the stub stands in for nil).
     assert!(s.rt.eval::<bool>("return OTHER ~= 'gate'").unwrap());
     assert!(edits(&mut s.rt).is_empty());
+    // On a ship the nebula spin weights are handle fields too, not counted (#2028 H1).
     let unsupported = s.rt.unsupported();
-    assert!(unsupported.iter().any(|(n, _)| n.starts_with("Entity.deltaYaw")), "{unsupported:?}");
-    assert!(!unsupported.iter().any(|(n, _)| n.starts_with("Entity.deltaRoll")), "{unsupported:?}");
+    assert!(!unsupported.iter().any(|(n, _)| n.contains(".delta")), "{unsupported:?}");
 }
 
 #[test]

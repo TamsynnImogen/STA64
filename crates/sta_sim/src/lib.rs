@@ -31,6 +31,7 @@ pub mod command;
 pub mod context;
 pub mod craft_names;
 pub mod craft_systems;
+pub mod script_draw;
 pub mod digest;
 pub mod economy;
 mod ferengi;
@@ -324,6 +325,8 @@ pub struct Sim {
     script_objects: mission_objects::ScriptObjects,
     /// The craft-system fields missions wrote (#2028 S1).
     craft_systems: craft_systems::CraftSystems,
+    /// The draw scales and seat colours missions wrote (#2028 H1).
+    script_draw: script_draw::ScriptDraw,
 }
 
 impl Sim {
@@ -413,6 +416,7 @@ impl Sim {
             mine_arrays: Default::default(),
             script_objects: Default::default(),
             craft_systems: Default::default(),
+            script_draw: Default::default(),
         }
     }
 
@@ -1080,6 +1084,7 @@ impl Sim {
     fn end_tick(&mut self) -> TickOutput {
         // Script-written fields of units that are dying or gone go with them.
         self.script_objects.retain_live(&self.units);
+        self.script_draw.retain_live(&self.units);
         self.assign_craft_names();
         self.check_armada_one_victory();
         self.tick += 1;
@@ -1404,6 +1409,7 @@ impl Sim {
         // #2028: engine fields missions wrote (nothing is hashed before one is).
         self.script_objects.hash_into(&mut h);
         self.craft_systems.hash_into(&mut h);
+        self.script_draw.hash_into(&mut h);
         h.0
     }
 }

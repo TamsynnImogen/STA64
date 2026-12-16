@@ -38,7 +38,8 @@ pub(super) fn spawn_background(name: &str, catalogue: &mut Catalogue, ctx: &mut 
     }
 }
 
-/// Replace just the background cube when A2's script requests new geometry.
+/// Replace just the background cube when A2's script (or the Roots loader's `Map:loadStarfield`) requests new
+/// geometry.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn apply_script_background(
     mut events: MessageReader<SimMsg>,
@@ -56,10 +57,12 @@ pub(super) fn apply_script_background(
 ) {
     let name = events.read().filter_map(|SimMsg(event)| {
         let SimEvent::Present(Presentation::Call { name, args }) = event else { return None };
-        if let ("A2.Starfield_Load_Background_Geometry", [Arg::Text(background)]) = (name.as_str(), args.as_slice()) {
-            Some(background)
-        } else {
-            None
+        match (name.as_str(), args.as_slice()) {
+            ("A2.Starfield_Load_Background_Geometry", [Arg::Text(background)]) => Some(background),
+            // The new-background form (the Roots loader's `Map:loadStarfield(model, odf)` with an ODF) loads
+            // the same geometry; what the engine takes from the ODF is not read (interim: nothing).
+            ("A2.Starfield_Load_New_Background_Geometry", [Arg::Text(background), Arg::Text(_)]) => Some(background),
+            _ => None,
         }
     }).last();
     let Some(name) = name.filter(|name| !name.is_empty()) else { return };

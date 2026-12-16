@@ -22,7 +22,9 @@
 //!   for every unit of it, which waits on a ruling: accepted and counted, no effect;
 //! - `Map.min` and `Map.max` are the map's bounds. Their setters rewrite the bounds mid-game, which
 //!   waits on a ruling: accepted and counted, no effect;
-//! - `Resources.Type` is the loader's resource numbering.
+//! - `Resources.Type` is the loader's resource numbering;
+//! - `Map:loadStarfield(model, odf)` asks the client for that background, and `Map_.Visibility` holds the
+//!   loader's three visibility numbers while `Map.Visibility` is nil.
 
 use std::collections::BTreeMap;
 
@@ -31,6 +33,7 @@ use sta_core::{ContentKey, EntityId};
 
 use super::entity::Entity;
 use super::{Shared, vector};
+use sta_sim::present::{Arg, Presentation};
 
 /// What the script wrote to `accel` and `alpha`, by unit.
 #[derive(Default)]
@@ -198,14 +201,49 @@ impl UserData for Map {
     }
 
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
-        m.add_meta_method(mlua::MetaMethod::Index, |lua, _, key: Value| super::stub_member(lua, "Map", key));
+        // `loadStarfield(model, odf)` is the engine's background call: with no ODF the one Armada II's
+        // `Starfield_Load_Background_Geometry` makes, else its `Starfield_Load_New_Background_Geometry`
+        // (the loader source); the client loads the background.
+        m.add_method("loadStarfield", |_, map, (model, odf): (Value, Value)| {
+            let text = |v: &Value| match v {
+                Value::String(s) => Ok(s.to_str()?.to_owned()),
+                _ => Err(mlua::Error::runtime("Map:loadStarfield requires (model, odf) strings")),
+            };
+            let model = text(&model)?;
+            let odf = text(&odf)?;
+            let call = if odf.is_empty() {
+                Presentation::Call { name: "A2.Starfield_Load_Background_Geometry".into(), args: vec![Arg::Text(model)] }
+            } else {
+                Presentation::Call { name: "A2.Starfield_Load_New_Background_Geometry".into(), args: vec![Arg::Text(model), Arg::Text(odf)] }
+            };
+            map.0.borrow_mut().edit(sta_sim::command::Edit::Present(call));
+            Ok(())
+        });
+        // `Map.Visibility` reads a table of the loader that does not exist, so it is nil; the
+        // constants are on `Map_.Visibility` (the loader source).
+        m.add_meta_method(mlua::MetaMethod::Index, |lua, _, key: Value| {
+            if matches!(&key, Value::String(s) if s.as_bytes() == b"Visibility") {
+                return Ok(Value::Nil);
+            }
+            super::stub_member(lua, "Map", key)
+        });
     }
 }
+
+/// The loader's visibility numbering (`Map_.Visibility`), which `Map.getVisibility` answers in.
+const VISIBILITY: [(&str, i64); 3] = [("Shrouded", 0), ("Fogged", 1), ("Visible", 2)];
 
 /// `Map` and `Resources.Type`.
 pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
     let g = lua.globals();
     g.raw_set("Map", lua.create_userdata(Map(ctx.clone()))?)?;
+    let class = lua.create_table()?;
+    let visibility = lua.create_table()?;
+    for (name, value) in VISIBILITY {
+        visibility.raw_set(name, value)?;
+    }
+    class.raw_set("Visibility", visibility)?;
+    g.raw_set("Map_", class)?;
     let resources = lua.create_table()?;
     let types = lua.create_table()?;
     for (k, v) in super::roots_fields::RESOURCE_TYPES {

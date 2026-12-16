@@ -91,6 +91,11 @@ const FO_YARD: &str = "buildyard";
 /// The labels of the engine's area effect classes (the loader tests their type bits).
 const AREA_EFFECT_LABELS: &[&str] = &["wormhole_obj", "nebula_obj", "blackhole_obj", "ionstorm_obj", "areaeffect_obj"];
 
+/// A live nebula (`classLabel = nebula_obj`).
+fn is_nebula(c: &Ctx, u: &UnitView) -> bool {
+    c.alive(u.id).and_then(|u| c.def(u)).is_some_and(|d| d.class.0.eq_ignore_ascii_case("nebula_obj"))
+}
+
 /// The `Entity.Type` number of `v`: the number itself, or a type name (STA64 also takes the names).
 pub(crate) fn type_number(v: &Value) -> Option<i64> {
     match v {
@@ -433,15 +438,35 @@ impl UserData for Entity {
             super::handle_fields::store(lua, &this, Value::String(lua.create_string("owner")?), value)
         });
         f.add_field_method_get("hooks", |lua, e| super::entity_hook::hooks(lua, &e.ctx, &e.key));
-        // MMM's nebula spin weights: cosmetic, and zeroed by MMM on every nebula at mission start,
-        // which the Roots nebulae already have (`mmm_loader.dll`, static). A zero is what the
-        // nebula has; another value is listed until a nebula spin edit exists.
-        for name in ["deltaRoll", "deltaYaw", "deltaPitch"] {
-            f.add_field_function_set(name, move |lua, this: AnyUserData, value: Value| {
-                if !matches!(value, Value::Integer(0)) && !matches!(value, Value::Number(n) if n == 0.0) {
-                    this.borrow::<Entity>()?.ctx.borrow_mut().unsupported(&format!("Entity.{name} = nonzero (needs a nebula spin edit)"));
+        // The draw scale (`script_draw`).
+        f.add_field_method_get("scale", super::script_draw::scale);
+        f.add_field_function_set("scale", |_, this: AnyUserData, value: Value| super::script_draw::set_scale(&this, value));
+        // MMM's nebula spin weights (`deltaRoll`, `deltaPitch`, `deltaYaw`): the three tumble weights of a
+        // nebula, zeroed by MMM on every nebula at mission start (the Roots nebulae have none anyway) and read
+        // by nothing but the drawing (the loader source and the executable, static). On a nebula a write keeps
+        // the weight for that nebula, which every handle of it reads, and sends all three to the clients;
+        // on anything else the names are unknown fields, stored on the handle.
+        for (axis, name) in ["deltaRoll", "deltaPitch", "deltaYaw"].into_iter().enumerate() {
+            f.add_field_function_get(name, move |lua, this: AnyUserData| {
+                let nebula = this.borrow::<Entity>()?.with(|c, u| u.filter(|u| is_nebula(c, u)).map(|u| u.id));
+                match nebula {
+                    Some(id) => Ok(Value::Number(this.borrow::<Entity>()?.ctx.borrow().script_text.spin(id)[axis].to_f32().into())),
+                    None => Ok(super::handle_fields::stored(&this, &Value::String(lua.create_string(name)?))?.unwrap_or(Value::Nil)),
                 }
-                super::handle_fields::store(lua, &this, Value::String(lua.create_string(name)?), value)
+            });
+            f.add_field_function_set(name, move |lua, this: AnyUserData, value: Value| {
+                let nebula = this.borrow::<Entity>()?.with(|c, u| u.filter(|u| is_nebula(c, u)).map(|u| u.id));
+                let Some(id) = nebula else {
+                    return super::handle_fields::store(lua, &this, Value::String(lua.create_string(name)?), value);
+                };
+                let weight = match value {
+                    Value::Integer(i) if i.unsigned_abs() < 1 << 31 => sta_core::Fixed::from_int(i as i32),
+                    Value::Number(n) if n.is_finite() && n.abs() < 2_147_483_648.0 => sta_core::Fixed::from_f64(n),
+                    _ => return Err(mlua::Error::runtime(format!("Nebula.{name} requires a finite number"))),
+                };
+                let e = this.borrow::<Entity>()?;
+                super::script_text::spin_nebula(&e.ctx, id, axis, weight);
+                Ok(())
             });
         }
         // `odf` is the ODF name as a string (`class` is the class object, with

@@ -2,6 +2,7 @@
 //! and the rest build on it.
 
 pub mod presentation;
+pub mod script_text;
 pub mod bridge_scene;
 pub mod objectives_panel;
 #[cfg(test)]
