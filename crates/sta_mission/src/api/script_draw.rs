@@ -7,8 +7,10 @@
 //!   `entity.scale` reads the vector, the undefined vector (the loader's zero vector) on a dead handle.
 //!   The value before any write is not read: STA64 answers (1, 1, 1) (interim).
 //! - `player.color = c` writes the team and the minimap colour; `player.color` reads the team colour.
-//!   Before a script writes one it is the seat's lobby colour, an entry of each client's own palette,
-//!   which lockstep mission Lua cannot read: STA64 answers white (interim).
+//!   Before a script writes one it is the colour the seat's team record in the map names, an entry of the
+//!   content's colour table: the original applies lobby colours only outside its scripted-mission game
+//!   type. The mission's start writes it as simulation state ([`crate::start_stock`]), so it reads back from
+//!   there. A seat whose map names no usable entry answers white (not read).
 //!
 //! A write reads back at once: the pending edit counts until the simulation shows it.
 
@@ -19,7 +21,7 @@ use sta_sim::command::{CommandKind, Edit};
 use super::entity::Entity;
 use super::{Ctx, Shared};
 
-/// The scale before any write, and the colour before any write (interim, see the module).
+/// The scale before any write (interim), and the colour of a seat without a map colour (see the module).
 const UNSCALED: [Fixed; 3] = [Fixed::ONE; 3];
 const WHITE: [Fixed; 3] = [Fixed::ONE; 3];
 
