@@ -1,4 +1,4 @@
-# PR #NNNN: Roots mission Lua: zero-hit-point systems start off and the invincible flag stands alone
+# PR #2158: Roots mission Lua: zero-hit-point systems start off and the invincible flag stands alone
 
 Evidence grade for every row: read from the executable, static (the stock Armada II system set-up, craft constructor and damage routines; the Fleet Operations 3.x, Fleet Operations 4.0 and Roots executables carry the same code), and for the invincible flag also read from the Fleet Operations hooks, static. Sta1Classic and Native are unchanged.
 
