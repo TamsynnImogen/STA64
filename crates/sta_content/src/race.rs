@@ -801,13 +801,12 @@ impl Races {
     /// the race files' `name`, first match wins (executable, static). The race
     /// the engine numbers first means no requirement (`Ok(None)`: the hook
     /// tests only a race number above zero; hook, static); any other match is
-    /// that race's key in lower case. A name that matches no race is `Err`:
+    /// that race's key in lower case. A name that matches no race is `None`:
     /// the original stops at load, STA64 warns and drops the requirement.
-    pub fn allied_race_requirement(&self, name: &str) -> Result<Option<String>, ()> {
-        match self.authored_names.iter().position(|n| n == name.trim()) {
-            Some(0) => Ok(None),
-            Some(_) => Ok(Some(name.trim().to_ascii_lowercase())),
-            None => Err(()),
+    pub fn allied_race_requirement(&self, name: &str) -> Option<Option<String>> {
+        match self.authored_names.iter().position(|n| n == name.trim())? {
+            0 => Some(None),
+            _ => Some(Some(name.trim().to_ascii_lowercase())),
         }
     }
 

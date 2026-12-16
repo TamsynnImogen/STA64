@@ -373,7 +373,7 @@ impl ContentDb {
                 for (_, def) in &mut db.defs {
                     let Def::Unit(unit) = def else { continue };
                     let Some(name) = unit.required_allied_race.take() else { continue };
-                    unit.required_allied_race = races.allied_race_requirement(&name).unwrap_or_else(|()| {
+                    unit.required_allied_race = races.allied_race_requirement(&name).unwrap_or_else(|| {
                         warnings.push(Warning::new(format!("{}.odf", unit.odf), format!(
                             "requiredAlliedRace \"{name}\" names no race (the race files' names compare with letter case); the original stops loading here, STA64 drops the requirement")));
                         None
