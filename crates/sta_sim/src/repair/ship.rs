@@ -103,7 +103,7 @@ impl Sim {
         if !taken.is_empty() {
             // Like every order that replaces what a unit is doing.
             self.weapons.stop_attack(&self.units, player, &taken);
-            self.economy.cancel(&self.units, player, &taken);
+            self.economy.cancel(self.content.as_deref(), &self.units, player, &taken);
             self.production.cancel(db, &self.units, &mut self.economy, player, &taken);
             self.clear_scripted(player, &taken);
         }

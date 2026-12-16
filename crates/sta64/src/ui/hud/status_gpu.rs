@@ -1782,6 +1782,7 @@ mod tests {
                 amount: Fixed::ZERO,
                 capacity: Fixed::from_int(150),
                 resource: None,
+                carried: None,
             }],
             ..Default::default()
         });

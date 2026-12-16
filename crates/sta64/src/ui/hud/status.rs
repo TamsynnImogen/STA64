@@ -316,6 +316,7 @@ mod tests {
                 amount: Fixed::ZERO,
                 capacity: Fixed::from_int(500),
                 resource: None,
+                carried: None,
             }],
             ..Default::default()
         };
@@ -355,6 +356,7 @@ mod tests {
                 amount: Fixed::from_int(5),
                 capacity: Fixed::from_int(10),
                 resource: Some(0),
+                carried: Some(0),
             }],
                 nodes: Vec::new(),
                 systems: Vec::new(),

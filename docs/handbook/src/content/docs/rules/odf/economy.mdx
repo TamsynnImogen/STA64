@@ -56,7 +56,8 @@ Each profile reads the freighter and economy keys its original game reads:
   its load and never banks it.
 - **Remembered drop-off station** (Armada II family). Right-clicking one of
   your finished stations that takes the freighter's resource (a rate above zero;
-  an empty freighter counts the first resource it can hold), or a mission's
+  an empty freighter counts the last resource it carried, which no end of its
+  work clears, or the first resource it can hold if it never mined), or a mission's
   Mine order aimed at a station of those classes, makes the freighter remember
   that station, even another team's: a freighter with a weapon for ships
   (`weaponIndexForShips`) remembers an enemy's station rather than attacking it.
@@ -69,7 +70,8 @@ Each profile reads the freighter and economy keys its original game reads:
   Mine order without a node, on a stop while it mines, when the station no
   longer takes the load (it is then sent to the nearest), and when its hold is
   empty with no node to mine, so a freighter without a node forgets it after
-  unloading there. A move, an attack or a Mine order on a node keeps it. Roots
+  unloading there. A move, an attack, a Mine order on a node or a mission's Mine
+  order on an object that is no node or station keeps it. Roots
   differs with no node to mine: an invalid remembered station is forgotten and
   sends a full freighter towards the nearest station for one step only; from
   the next step on it decides as with none remembered, so it picks a node (and
@@ -197,7 +199,9 @@ Each profile reads the freighter and economy keys its original game reads:
   team's freighter usually picks the same node again and goes on mining it at
   the trickle rate, while a computer player's freighter leaves only for a node
   not much farther away. A node with an orbital mining station is never
-  picked. Distance is measured in 3D; on a tie the older node wins.
+  picked. Distance is measured in 3D; on a tie the older node wins (the one
+  created first, also when nodes are created by a mission or after another was
+  removed).
   - A freighter of a human team takes the nearest node its team has seen that
     holds something it can carry. The Fleet Operations engines also count a node
     that a higher-numbered team has seen.

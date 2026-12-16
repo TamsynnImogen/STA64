@@ -62,7 +62,8 @@ pub(crate) fn is_drop_off_target(db: &ContentDb, station: &Entity) -> bool {
         && db.unit(station.def).is_some_and(|d| d.receives_freight() && EntityKind::of_def(d) == EntityKind::Station)
 }
 
-/// The slot an empty freighter counts as carrying: its load's, else its class's first hold.
+/// The slot a freighter counts as carrying: its record's (the load's, or the last it carried),
+/// else its class's first hold.
 pub(crate) fn carried_slot(db: &ContentDb, def: sta_core::ContentKey, held: Option<u8>) -> u8 {
     held.unwrap_or_else(|| script_world::default_slot(db, def))
 }

@@ -201,3 +201,119 @@ fn a_scripts_mine_order_on_another_object_is_mine_without_a_node_a_players_is_re
         }
     }
 }
+
+/// A script's Mine order aimed at a live object that is no node, no drop-off and no ships-weapon
+/// target, given to a freighter that works a node and remembers a station: the Armada II family
+/// keeps both (the engine sets the Mine command and clears neither; read from the executables,
+/// static), so the freighter goes on to its far node, not the one nearest to it.
+#[test]
+fn a_scripts_mine_order_on_another_object_keeps_the_node_and_the_remembered_station() {
+    for profile in A2_FAMILY {
+        let mut sim = game(content(profile, |_| {}));
+        let station = spawn(&mut sim, "fx_station", HUMAN, v(2400, 0));
+        let far = spawn(&mut sim, "fx_moon", NEUTRAL, v(600, 0));
+        let near = spawn(&mut sim, "fx_moon", NEUTRAL, v(2600, 300));
+        let other = spawn(&mut sim, "fx_miner", HUMAN, v(-300, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(2500, 0));
+        for _ in 0..3 {
+            sim.step(&[]);
+        }
+        // A part load, so the station stays remembered (an empty freighter without a node
+        // forgets it at once).
+        loaded(&mut sim, f, 10);
+        mine(&mut sim, HUMAN, f, station);
+        mine(&mut sim, HUMAN, f, far);
+        assert_eq!(sim.economy.remembered_of(f), Some(station), "{profile:?}: a node order keeps the station");
+        let order = Order::Mine { units: vec![f], node: other };
+        sim.step(&[Command { player: HUMAN, seq: 2, kind: CommandKind::ScriptOrder(order) }]);
+        for _ in 0..3 {
+            sim.step(&[]);
+        }
+        let node = sim.economy.miners.get(f).map(|m| m.node);
+        assert_eq!(node, Some(far), "{profile:?}: not the nearest node {near:?}");
+        assert_eq!(sim.economy.remembered_of(f), Some(station), "{profile:?}");
+    }
+}
+
+/// Fake content where the freighter carries dilithium (its first hold) and latinum, and the
+/// station takes latinum only.
+fn latinum_content(profile: Profile) -> sta_content::ContentDb {
+    content(profile, |u| {
+        let mut slots = [Fixed::ZERO; sta_content::resources::SLOTS];
+        match u.odf.as_str() {
+            "fx_miner" => {
+                slots[0] = Fixed::from_int(100);
+                slots[1] = Fixed::from_int(100);
+                u.holds = Some(slots);
+            }
+            "fx_station" => {
+                slots[1] = Fixed::from_int(10);
+                u.freight_transfer = Some(slots);
+            }
+            _ => {}
+        }
+    })
+}
+
+/// An empty freighter whose work ends keeps the resource it last carried in the Armada II family
+/// (the engine's freighter field outlives the job; read from the executables, static): a
+/// right-click on an own station that takes only that resource is still its Mine order there.
+/// Armada I and Native drop the record, as before.
+#[test]
+fn an_empty_freighter_keeps_the_last_resource_it_carried_after_its_work_ends() {
+    for profile in A2_FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        let mut sim = game(latinum_content(profile));
+        let station = spawn(&mut sim, "fx_station", HUMAN, v(2400, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(2000, 0));
+        sim.economy.miners.insert(f, Miner { node: EntityId::NONE, res: 1, cargo: Fixed::ZERO, unloaded: Fixed::ZERO, phase: Phase::ToNode });
+        let to = v(1500, 0);
+        sim.step(&[Command { player: HUMAN, seq: 1, kind: CommandKind::Order(Order::Move { units: vec![f], to, queue: false, mode: None }) }]);
+        for _ in 0..5 {
+            sim.step(&[]);
+        }
+        let a2 = profile.is_armada2();
+        let kept = sim.economy.miners.get(f).map(|m| (m.res, m.cargo, m.phase));
+        assert_eq!(kept, a2.then_some((1, Fixed::ZERO, Phase::Idle)), "{profile:?}");
+        assert_eq!(sim.view().mission_cargo.hold(f).and_then(|h| h.carried), a2.then_some(1), "{profile:?}");
+        let db = std::sync::Arc::clone(sim.content.as_ref().unwrap());
+        let order = crate::context::context_order(Some(&db), &sim.view(), HUMAN, &[f], station);
+        assert_eq!(order == Some(Order::Mine { units: vec![f], node: station }), a2, "{profile:?}: {order:?}");
+    }
+    // The class's first hold leaves no record behind: nothing to remember.
+    let mut sim = game(latinum_content(Profile::Sta2Classic));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(2000, 0));
+    sim.economy.miners.insert(f, Miner { node: EntityId::NONE, res: 0, cargo: Fixed::ZERO, unloaded: Fixed::ZERO, phase: Phase::ToNode });
+    sim.step(&[Command { player: HUMAN, seq: 1, kind: CommandKind::Order(Order::Move { units: vec![f], to: v(1500, 0), queue: false, mode: None }) }]);
+    assert_eq!(sim.economy.miners.get(f), None);
+}
+
+/// The engine walks its nodes in the order they registered, which is the order they were created
+/// (a node registers when it is built and leaves the list in place when it goes; read from the
+/// executables, static). STA64 walks them by ascending entity id, and ids are handed out in
+/// creation order and never reused: the two orders are one, also for a node created by an edit
+/// after another was removed. On a tie the earlier node wins in both.
+#[test]
+fn nodes_are_walked_in_creation_order_after_a_removal_and_a_later_creation() {
+    for profile in A2_FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        let mut sim = game(content(profile, |_| {}));
+        spawn(&mut sim, "fx_station", HUMAN, v(0, 2000));
+        let first = spawn(&mut sim, "fx_moon", NEUTRAL, v(500, 0));
+        let kept = spawn(&mut sim, "fx_moon", NEUTRAL, v(-500, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
+        sim.step(&[Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(crate::command::Edit::Kill(first)) }]);
+        let odf = sim.content().unwrap().key("fx_moon").unwrap();
+        let pos = v(500, 0);
+        sim.step(&[Command { player: PlayerId::BENCH, seq: 2, kind: CommandKind::Edit(crate::command::Edit::Spawn { odf, player: NEUTRAL, pos, heading: (Fixed::ONE, Fixed::ZERO) }) }]);
+        let later = sim.units.iter().filter(|u| u.kind == crate::world::EntityKind::Resource).map(|u| u.id).max().expect("the new node");
+        assert!(later > kept && later > f, "{profile:?}: a later node gets a later id, never a freed one");
+        for _ in 0..3 {
+            sim.step(&[]);
+        }
+        let order = Order::Mine { units: vec![f], node: EntityId::NONE };
+        sim.step(&[Command { player: HUMAN, seq: 3, kind: CommandKind::Order(order) }]);
+        for _ in 0..3 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.economy.miners.get(f).map(|m| m.node), Some(kept), "{profile:?}: the tie goes to the earlier node");
+    }
+}

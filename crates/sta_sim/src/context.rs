@@ -29,8 +29,8 @@
 //! [`EntityKind`] rule on class), whoever owns them; miners by the same test
 //! the sim uses, including authored resource restrictions. In the Armada II
 //! family a miner also votes Mine on an own, finished, live transfer station that
-//! takes its carried resource at a rate above zero (an empty freighter counts its
-//! class's first hold): the freighter remembers that station as its drop-off
+//! takes its carried resource at a rate above zero (an empty freighter counts the
+//! last resource it carried, else its class's first hold): the freighter remembers that station as its drop-off
 //! (`economy::remembered`; read from the executable, static). The originals'
 //! transport vote remains unmodelled. A colony ship votes Colonize (priority 5) on a colonizable planet it may take: the
 //! order the HUD's armed Colonize command gives (the originals' vote, read from the executable, static).
@@ -64,7 +64,7 @@ fn can_mine(db: &ContentDb, view: &WorldView, id: EntityId, node: Option<&sta_co
 /// Whether `id` takes a Mine order on the station `target` as its drop-off.
 fn drops_off_at(db: &ContentDb, view: &WorldView, id: EntityId, target: EntityId) -> bool {
     let (Some(u), Some(t)) = (view.unit(id), view.unit(target)) else { return false };
-    let held = view.mission_cargo.hold(id).and_then(|h| h.resource);
+    let held = view.mission_cargo.hold(id).and_then(|h| h.carried);
     crate::economy::offers_drop_off(db, u, t, crate::economy::carried_slot(db, u.def, held))
 }
 
