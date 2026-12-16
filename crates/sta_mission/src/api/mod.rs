@@ -82,6 +82,7 @@ mod roots_fields;
 mod roots_objects;
 mod roots_production;
 mod roots_world;
+mod script_draw;
 mod script_text;
 mod search;
 mod shots;

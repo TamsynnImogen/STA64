@@ -655,6 +655,15 @@ pub enum Edit {
     /// system's maximum for this craft ([`crate::craft_systems`]). Rejected for anything but a
     /// live craft or station. SCRIPT/BENCH only. Appended tag 77.
     CraftSystem(EntityId, Subsystem, SystemField),
+    /// `entity.scale = v` (the Roots loader; read from the loader source and the executable, static):
+    /// the unit's draw scale, which only drawing reads ([`crate::script_draw`]). Rejected for anything
+    /// gone or dying. SCRIPT/BENCH only. Appended tag 78.
+    EntityScale(EntityId, [Fixed; 3]),
+    /// `player.color = c` (the Roots loader; read from the loader source): the seat's team and minimap
+    /// colour, unclamped, which clients draw its hulls, marks and minimap blips in
+    /// ([`crate::script_draw`]). Rejected for a seat the match does not have. SCRIPT/BENCH only.
+    /// Appended tag 79.
+    SeatColour(PlayerId, [Fixed; 3]),
 }
 
 /// What an [`Edit::CraftSystem`] writes (appended variants only).
@@ -1119,7 +1128,7 @@ mod tests {
     }
 
     #[test]
-    fn roots_world_edits_append_tags_71_to_77() {
+    fn roots_world_edits_append_tags_71_to_79() {
         let edits = [
             (Edit::FreighterHold(EntityId(3), FreighterHold::Amount(Fixed::ONE)), 71),
             (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(2)), 71),
@@ -1132,6 +1141,8 @@ mod tests {
             (Edit::CraftSystem(EntityId(3), Subsystem::Sensors, SystemField::Active(false)), 77),
             (Edit::CraftSystem(EntityId(3), Subsystem::Engines, SystemField::PermanentDisable(true)), 77),
             (Edit::CraftSystem(EntityId(3), Subsystem::Weapons, SystemField::MaxHitpoints(-7)), 77),
+            (Edit::EntityScale(EntityId(3), [Fixed::ONE, -Fixed::ONE, Fixed::ZERO]), 78),
+            (Edit::SeatColour(PlayerId(2), [Fixed::from_int(2), Fixed::ZERO, -Fixed::ONE]), 79),
         ];
         for (edit, tag) in edits {
             let bytes = postcard::to_allocvec(&edit).unwrap();
@@ -1158,7 +1169,7 @@ mod tests {
         tags.dedup();
         assert_eq!(tags.len(), n, "an edit tag is documented twice");
         // The newest ones encode as documented.
-        for (edit, tag) in [(Edit::ImmediateCloak(EntityId(3)), 63u8), (Edit::BuildQueue(EntityId(3), BuildQueueEdit::Pop), 64), (Edit::BuildFreighter { request: 1, station: EntityId(3) }, 65), (Edit::RepairTarget(EntityId(3), EntityId(4)), 66), (Edit::ScriptFleet { units: vec![EntityId(3)] }, 67), (Edit::MaxSpecialEnergy(EntityId(3), Fixed::ONE), 68), (Edit::NodeAmount(EntityId(3), 0, Fixed::ONE), 69), (Edit::ColonyShip(EntityId(3), ColonyCounter::Colonists, Fixed::ONE), 70), (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(1)), 71), (Edit::NodeInfinite(EntityId(3), true), 72), (Edit::FieldTimeLeft(EntityId(3), Fixed::ONE), 73), (Edit::OrbitBearing(EntityId(3), Fixed::ONE), 74), (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::AllowConstruction(true)), 75), (Edit::ScriptReplace { request: 1, old: EntityId(3), odf: ContentKey(4) }, 76), (Edit::CraftSystem(EntityId(3), Subsystem::Shields, SystemField::MaxHitpoints(5)), 77)] {
+        for (edit, tag) in [(Edit::ImmediateCloak(EntityId(3)), 63u8), (Edit::BuildQueue(EntityId(3), BuildQueueEdit::Pop), 64), (Edit::BuildFreighter { request: 1, station: EntityId(3) }, 65), (Edit::RepairTarget(EntityId(3), EntityId(4)), 66), (Edit::ScriptFleet { units: vec![EntityId(3)] }, 67), (Edit::MaxSpecialEnergy(EntityId(3), Fixed::ONE), 68), (Edit::NodeAmount(EntityId(3), 0, Fixed::ONE), 69), (Edit::ColonyShip(EntityId(3), ColonyCounter::Colonists, Fixed::ONE), 70), (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(1)), 71), (Edit::NodeInfinite(EntityId(3), true), 72), (Edit::FieldTimeLeft(EntityId(3), Fixed::ONE), 73), (Edit::OrbitBearing(EntityId(3), Fixed::ONE), 74), (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::AllowConstruction(true)), 75), (Edit::ScriptReplace { request: 1, old: EntityId(3), odf: ContentKey(4) }, 76), (Edit::CraftSystem(EntityId(3), Subsystem::Shields, SystemField::MaxHitpoints(5)), 77), (Edit::EntityScale(EntityId(3), [Fixed::ONE; 3]), 78), (Edit::SeatColour(PlayerId(0), [Fixed::ONE; 3]), 79)] {
             assert_eq!(postcard::to_allocvec(&edit).unwrap()[0], tag, "{edit:?}");
         }
     }

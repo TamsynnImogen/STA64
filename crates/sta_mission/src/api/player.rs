@@ -107,12 +107,9 @@ impl UserData for Player {
             Ok(())
         });
         f.add_field_method_get("race", |_, p| Ok(seat_race(&p.ctx.borrow(), p.id)));
-        // Cosmetic or rule-level player settings with no sim state: accepted and
-        // recorded (a seat's race and display data come from the game setup).
-        f.add_field_method_set("color", |_, p, _: Value| {
-            p.ctx.borrow_mut().unsupported("Player.color = x (needs a player-colour setting in the game setup)");
-            Ok(())
-        });
+        // The seat's team and minimap colour (`script_draw`).
+        f.add_field_method_get("color", |lua, p| super::script_draw::colour(lua, &p.ctx, p.id));
+        f.add_field_method_set("color", |_, p, value: Value| super::script_draw::set_colour(&p.ctx, p.id, &value));
         // MMM's `useWormholes = b` writes the same team switch as Armada II's
         // `EnableWormholeTravel(team, b)` (`mmm_loader.dll` and the Armada II engine, static), and
         // reads that switch: what the sim keeps, after a write in the tick it was made. A value

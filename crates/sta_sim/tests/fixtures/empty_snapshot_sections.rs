@@ -59,6 +59,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // crew trade tally
     0, // craft-system fields missions wrote
     0, // resource nodes each seat has seen
+    0, 0, // draw scales and seat colours missions wrote
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

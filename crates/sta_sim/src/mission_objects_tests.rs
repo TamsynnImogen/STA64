@@ -91,10 +91,12 @@ fn load_with(sim: &Sim, rows: &ScriptObjectRows) -> Result<Sim, SnapshotError> {
     let bytes = sim.snapshot();
     let (body, trailer) = bytes.split_at(bytes.len() - crate::fingerprint::LEN);
     let own = postcard::to_allocvec(&sim.script_objects.rows()).unwrap();
-    // The records appended after it: the crew trade tally, the craft-system fields and the seen nodes.
+    // The records appended after it: the crew trade tally, the craft-system fields, the seen nodes and
+    // the draw scales and seat colours.
     let mut after = postcard::to_allocvec(&sim.economy.crew_traded_rows()).unwrap();
     after.extend(postcard::to_allocvec(&sim.craft_systems.rows()).unwrap());
     after.extend(postcard::to_allocvec(&sim.economy.seen_rows()).unwrap());
+    after.extend(postcard::to_allocvec(&sim.script_draw.rows()).unwrap());
     let rest = body.strip_suffix(after.as_slice()).expect("the later records are last");
     let mut out = rest.strip_suffix(own.as_slice()).expect("the record is before them").to_vec();
     out.extend(postcard::to_allocvec(rows).unwrap());
