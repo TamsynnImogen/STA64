@@ -35,35 +35,16 @@ pub struct Browser {
 /// topmost mod layer first within each path.
 pub const TEAMCOLOR_PATHS: [&str; 3] = ["odf/other/teamcolor.odf", "odf/system/teamcolor.odf", "odf/teamcolor.odf"];
 
-/// The stock Armada II `odf/other/teamcolor.odf` palette, used when the install and
-/// its mods carry none (Fleet Operations Roots, A1's archive format aside). Values are
-/// the engine's team table as shipped: neutral, players 1-8 by file order, then the
-/// race base colours. Federation's is a pale grey (0.9), the neutral `empty` 0.5.
-pub const STOCK_TEAMCOLOR: &str = "empty = 0.5 0.5 0.5
-white = 0.9 0.9 0.9
-red = 1.0 0.0 0.0
-blue = 0.0 0.4 1.0
-green = 0.0 1.0 0.0
-yellow = 0.9 0.9 0.0
-purple = 0.686 0.0 1.0
-cyan = 0.0 1.0 0.784
-brown = 0.6 0.4 0.0
-orange = 1.0 0.588 0.0
-pink = 1.0 0.5 0.5
-magenta = 1.0 0.0 1.0
-gray = 0.5 0.5 0.5
-black = 0.0 0.0 0.0
-ferengi = 1.0 0.588 0.0
-dominion = 0.8 0.2 1.0
-klingon = 1.0 0.2 0.2
-romulan = 0.4 1.0 0.4
-borg = 0.0 0.6 0.4
-federation = 0.9 0.9 0.9
-cardassian = 0.9 0.6 0.0
-breen = 0.0 0.7 0.0
-sona = 0.8 0.8 0.8
-alien = 0.8 0.8 0.8
-";
+/// STA64's own fallback palette, used when the install and its mods carry no team colour file. Authored
+/// here for readability, not taken from any game file: one neutral grey, then one entry per seat with the
+/// hues evenly spaced round the colour wheel (45 degrees apart, a fixed saturation and lightness). The
+/// entries are positional (neutral first, seats in order); the names are STA64's own.
+pub fn fallback_palette() -> Vec<(String, Color)> {
+    let seats = PlayerId::MAX_PLAYERS as usize;
+    let mut palette = vec![("empty".to_owned(), Color::srgb(0.5, 0.5, 0.5))];
+    palette.extend((0..seats).map(|i| (format!("seat{}", i + 1), Color::hsl(360.0 * i as f32 / seats as f32, 0.7, 0.55))));
+    palette
+}
 
 /// The names the Armada II engine reads `teamcolor.odf` through: entry i of the colour table is the value of
 /// name i, whatever the file's order (read from the executable, static). Stock Armada II only.
@@ -102,14 +83,14 @@ pub fn palette_names(profile: sta_content::Profile) -> Option<&'static [&'static
 
 /// Team colours from `teamcolor.odf` ([`TEAMCOLOR_PATHS`]). A loaded file is read through the profile's
 /// fixed name table ([`palette_names`]), so entry i is that table's name i; numbered `mpcolorNN` entries
-/// exist only in the Fleet Operations table. The stock palette ([`STOCK_TEAMCOLOR`]) is used, in its own
-/// order, when the file is absent. The hull shader multiplies lit texels by the colour, as the engine does.
+/// exist only in the Fleet Operations table. STA64's own palette ([`fallback_palette`]) is used when the file
+/// is absent. The hull shader multiplies lit texels by the colour, as the engine does.
 #[derive(Resource, Clone, Debug, PartialEq)]
 pub struct TeamColours(pub Vec<(String, Color)>);
 
 impl Default for TeamColours {
     fn default() -> Self {
-        Self(Self::parse(STOCK_TEAMCOLOR))
+        Self(fallback_palette())
     }
 }
 
@@ -267,11 +248,13 @@ impl TeamColours {
         self.0.iter().find(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, colour)| *colour)
     }
 
-    /// The viewer starts on team one's pale grey where the palette provides it.
+    /// The viewer starts on team one's entry where the palette provides it: `mpcolor01` (Fleet Operations table),
+/// else `white` (the Armada table, a lookup name), else STA64's `seat1`, else the entry after the neutral one.
     pub fn default_index(&self) -> usize {
         self.0.iter().position(|(n, _)| n.eq_ignore_ascii_case("mpcolor01"))
             .or_else(|| self.0.iter().position(|(n, _)| n.eq_ignore_ascii_case("white")))
-            .unwrap_or(0)
+            .or_else(|| self.0.iter().position(|(n, _)| n.eq_ignore_ascii_case("seat1")))
+            .unwrap_or_else(|| 1.min(self.0.len().saturating_sub(1)))
     }
 }
 
@@ -709,13 +692,34 @@ mod team_colour_tests {
     use super::*;
 
     #[test]
-    fn stock_palette_is_the_fallback_and_federation_is_pale() {
-        let t = TeamColours(TeamColours::parse(STOCK_TEAMCOLOR));
-        assert_eq!(t.0[0].0, "empty");
-        assert_eq!(t.0[3].0, "blue");
-        assert_eq!(t.0[t.default_index()].0, "white");
-        let fed = t.0.iter().find(|(n, _)| n == "federation").unwrap().1.to_srgba();
-        assert!((fed.red - 0.9).abs() < 1e-6 && fed.red == fed.green && fed.green == fed.blue);
+    fn own_palette_is_the_fallback_when_the_content_has_no_file() {
+        let vfs = sta_vfs::Vfs::default();
+        let loaded = TeamColours::load_for(&vfs, Profile::Sta2Classic);
+        assert_eq!(loaded, TeamColours::default());
+        assert_eq!(loaded.0, fallback_palette());
+        assert_eq!(loaded.0[0].0, "empty");
+        assert_eq!(loaded.0[loaded.default_index()].0, "seat1");
+        // Neutral plus eight seats, every seat distinct from the others and from the neutral entry.
+        assert_eq!(loaded.0.len(), 1 + PlayerId::MAX_PLAYERS as usize);
+        for (i, (_, a)) in loaded.0.iter().enumerate() {
+            assert!(loaded.0.iter().skip(i + 1).all(|(_, b)| a != b));
+        }
+        assert_eq!(loaded.swatches().len(), PlayerId::MAX_PLAYERS as usize);
+    }
+
+    #[test]
+    fn the_installs_own_file_is_preferred_over_the_fallback() {
+        let root = std::env::temp_dir().join(format!("sta64-teamcolor-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("odf/other")).unwrap();
+        std::fs::write(root.join("odf/other/teamcolor.odf"), "empty = 0.1 0.2 0.3\nfirst = 0.4 0.5 0.6\n").unwrap();
+        let mut vfs = sta_vfs::Vfs::default();
+        vfs.push_dir("test".into(), root.clone()).unwrap();
+        let loaded = TeamColours::load_for(&vfs, Profile::Native);
+        let _ = std::fs::remove_dir_all(root);
+        assert_eq!(loaded.0.len(), 2);
+        assert_eq!(loaded.0[0], ("empty".to_owned(), Color::srgb(0.1, 0.2, 0.3)));
+        assert_ne!(loaded, TeamColours::default());
+        assert_eq!(loaded.team_colour(1), Some(Color::srgb(0.4, 0.5, 0.6)));
     }
 
     fn palette() -> TeamColours {
@@ -753,9 +757,7 @@ mod team_colour_tests {
     }
 
     #[test]
-    fn the_name_list_covers_the_palette_the_loader_names() {
-        let t = TeamColours(TeamColours::parse(STOCK_TEAMCOLOR));
-        assert!(t.0.iter().take(14).all(|(n, _)| ARMADA_ONE_PALETTE_NAMES.contains(&n.as_str())));
+    fn the_armada_one_name_list_keeps_its_engine_order() {
         assert_eq!(ARMADA_ONE_PALETTE_NAMES[19], "federation");
     }
 
@@ -855,20 +857,20 @@ mod team_colour_tests {
     #[test]
     fn fleet_ops_uses_numbered_team_colours_instead_of_file_positions() {
         let colours = TeamColours(TeamColours::parse(
-            "mpcolor02 = 0.9 0.134 0.134\n\
+            "mpcolor02 = 0.81 0.12 0.23\n\
              empty = 0.3 0.3 0.3\n\
-             MPCOLOR01 = 0.9 0.9 0.9\n\
-             mpcolor08 = 0.549 0.243 0.8\n\
-             mpcolor16 = 1.0 0.659 0.659\n\
-             federation = 0.9 0.9 0.9\n",
+             MPCOLOR01 = 0.77 0.77 0.77\n\
+             mpcolor08 = 0.21 0.63 0.37\n\
+             mpcolor16 = 0.33 0.41 0.92\n\
+             federation = 0.62 0.62 0.62\n",
         ));
-        let white = Some(Color::srgb(0.9, 0.9, 0.9));
-        let red = Some(Color::srgb(0.9, 0.134, 0.134));
+        let white = Some(Color::srgb(0.77, 0.77, 0.77));
+        let red = Some(Color::srgb(0.81, 0.12, 0.23));
         let neutral = Some(Color::srgb(0.3, 0.3, 0.3));
         assert_eq!(owner_hull_colour(Some(&colours), None, PlayerId(0)), white);
         assert_eq!(owner_mark_colour(Some(&colours), None, PlayerId(1)), red);
         assert_eq!(colours.team_colour(1), white);
-        assert_eq!(colours.team_colour(8), Some(Color::srgb(0.549, 0.243, 0.8)));
+        assert_eq!(colours.team_colour(8), Some(Color::srgb(0.21, 0.63, 0.37)));
         assert_eq!(colours.team_colour(3), neutral);
         assert_eq!(colours.team_colour(16), neutral);
         assert_eq!(colours.team_colour(0), neutral);
@@ -877,6 +879,20 @@ mod team_colour_tests {
     }
 
     use sta_content::Profile;
+
+    #[test]
+    fn the_viewer_start_entry_is_white_for_the_armada_tables_and_seat_one_for_the_fallback() {
+        let text = "empty = 0.3 0.3 0.3\nwhite = 0.7 0.7 0.7\nred = 0.8 0.1 0.2\n";
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
+            let t = file(text, profile);
+            assert_eq!(t.0[t.default_index()].0, "white", "{profile:?}");
+        }
+        let own = TeamColours::default();
+        assert_eq!(own.0[own.default_index()].0, "seat1");
+        let bare = file("first = 0.1 0.2 0.3\nsecond = 0.4 0.5 0.6\n", Profile::Native);
+        assert_eq!(bare.default_index(), 1);
+        assert_eq!(file("only = 0.1 0.2 0.3\n", Profile::Native).default_index(), 0);
+    }
 
     fn file(text: &str, profile: Profile) -> TeamColours {
         TeamColours::from_file(TeamColours::parse(text), profile)
@@ -958,9 +974,9 @@ mod team_colour_tests {
     #[test]
     fn numbered_picker_includes_extra_swatches_and_swaps_an_occupied_colour() {
         let palette = TeamColours(TeamColours::parse(
-            "mpcolor02 = 1 0 0\nmpcolor16 = 0 1 0\nempty = 0.5 0.5 0.5\nMPCOLOR01 = 0 0 1\n",
+            "mpcolor02 = 0.9 0.2 0.1\nmpcolor16 = 0.2 0.8 0.3\nempty = 0.5 0.5 0.5\nMPCOLOR01 = 0.1 0.3 0.9\n",
         ));
-        let (blue, red, green) = (Color::srgb(0.0, 0.0, 1.0), Color::srgb(1.0, 0.0, 0.0), Color::srgb(0.0, 1.0, 0.0));
+        let (blue, red, green) = (Color::srgb(0.1, 0.3, 0.9), Color::srgb(0.9, 0.2, 0.1), Color::srgb(0.2, 0.8, 0.3));
         assert_eq!(palette.swatches(), [blue, red, green]);
         let local = PlayerId(0);
         let opponent = PlayerId(1);

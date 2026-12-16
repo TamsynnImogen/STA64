@@ -932,12 +932,17 @@ mod tests {
             if mx > 0.0 { (mx - mn) / mx } else { 0.0 }
         };
         println!("fconst mean lit team texel {mean:.3?} saturation {:.2}", sat(mean));
-        for (name, col) in crate::viewer::TeamColours::parse(crate::viewer::STOCK_TEAMCOLOR) {
+        // The own palette, plus a white-like entry as an install's file may carry (an invented value).
+        let mut palette = crate::viewer::fallback_palette();
+        palette.extend(crate::viewer::TeamColours::parse("white = 0.8 0.8 0.8"));
+        for (name, col) in palette {
             let c = col.to_srgba();
             let tinted = [mean[0] * c.red as f64, mean[1] * c.green as f64, mean[2] * c.blue as f64];
             println!("  {name:<12} -> {tinted:.3?} saturation {:.2}", sat(tinted));
-            if matches!(name.as_str(), "white" | "federation" | "gray" | "empty") {
+            if name == "empty" || name == "white" {
                 assert!(sat(tinted) < 0.35, "{name}: {tinted:?} is not near-grey");
+            } else {
+                assert_ne!(tinted, mean, "{name}: the seat colour does not tint");
             }
         }
     }
