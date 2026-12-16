@@ -1,0 +1,364 @@
+//! #2028: how an Armada II family freighter picks its own resource node (`node_choice`).
+//! Authored numbers and invented names only.
+
+use super::tests::{spawn, v};
+use super::*;
+use crate::command::{Command, CommandKind, Order};
+use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use crate::world::NEUTRAL;
+use crate::{Sim, WorldSource};
+use sta_content::{MapDef, NodeIncome, Profile, UnitDef};
+use sta_core::TeamId;
+use std::sync::Arc;
+
+const HUMAN: PlayerId = PlayerId(0);
+const AI: PlayerId = PlayerId(1);
+
+fn n(v: i32) -> Fixed {
+    Fixed::from_int(v)
+}
+
+fn v3(x: i32, y: i32, z: i32) -> Vec3 {
+    Vec3 { x: n(x), y: n(y), z: n(z) }
+}
+
+/// The fake content under `profile`: nodes mine at the fake freighter's rate, the station takes
+/// dilithium, plus a few invented node and freighter classes.
+fn content(profile: Profile, edit: impl Fn(&mut UnitDef)) -> sta_content::ContentDb {
+    let base = sta_content::fake::db();
+    let mut builder = sta_content::ContentDb::builder().profile(profile).features(base.features().clone());
+    for weapon in base.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    let rate = NodeIncome { mining_rate: Some(n(15)), ..NodeIncome::default() };
+    for unit in base.units() {
+        let mut unit = unit.clone();
+        match unit.odf.as_str() {
+            "fx_moon" => unit.node_income = Some(rate),
+            "fx_station" => unit.station_mining = Some(sta_content::StationMining { multiplier: None, can_handle: Some([true, false, false, false]) }),
+            _ => {}
+        }
+        edit(&mut unit);
+        builder = builder.unit(unit);
+    }
+    let node = |name: &str, income: NodeIncome| {
+        let mut d = UnitDef::new(name, "planet");
+        d.resource = Some(0);
+        d.node_income = Some(income);
+        d
+    };
+    let small = node("fx_small", NodeIncome { amounts: [Some(n(30)), None, None, None], ..rate });
+    let low = node("fx_low", NodeIncome { amounts: [Some(n(100)), None, None, None], trickle_amount: Some(n(100)), ..rate });
+    let mut host = node("fx_host", rate);
+    host.can_have_orbital_station = true;
+    host.radius = n(50);
+    let mut orbital = UnitDef::new("fx_orbital", "starbase");
+    orbital.orbit_time = Some(n(60));
+    orbital.hull = n(100);
+    let mut other_race = base.units().find(|u| u.odf == "fx_miner").unwrap().clone();
+    other_race.odf = "fx_miner_other_race".into();
+    other_race.race = "species8472".into();
+    edit(&mut other_race);
+    builder.unit(small).unit(low).unit(host).unit(orbital).unit(other_race).build().unwrap()
+}
+
+fn game(content: sta_content::ContentDb) -> Sim {
+    let seat = |id: u8, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+    Sim::from_setup(&GameSetup {
+        seed: 5,
+        map: Arc::new(MapDef::empty()),
+        content: Arc::new(content),
+        players: vec![seat(0, Control::Human), seat(1, Control::Ai("test".into()))],
+        options: GameOptions::default(),
+    })
+}
+
+/// Order `freighter` to mine without a node; whether the order was taken.
+fn mine_anywhere(sim: &mut Sim, player: PlayerId, freighter: EntityId) -> bool {
+    let order = Order::Mine { units: vec![freighter], node: EntityId::NONE };
+    let out = sim.step(&[Command { player, seq: 1, kind: CommandKind::Order(order) }]);
+    !out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. }))
+}
+
+fn node_of(sim: &Sim, freighter: EntityId) -> Option<EntityId> {
+    sim.economy.miners.get(freighter).map(|m| m.node)
+}
+
+fn loaded(sim: &mut Sim, freighter: EntityId, cargo: i32) {
+    sim.economy.miners.insert(freighter, Miner { node: EntityId::NONE, res: 0, cargo: n(cargo), unloaded: Fixed::ZERO, phase: Phase::Idle });
+}
+
+#[test]
+fn a_freighter_told_to_mine_anywhere_unloads_first_then_picks_the_node_nearest_the_station() {
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}));
+    spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+    let near_station = spawn(&mut sim, "fx_moon", NEUTRAL, v(400, 0));
+    let near_freighter = spawn(&mut sim, "fx_moon", NEUTRAL, v(2900, 0));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(2600, 0));
+    loaded(&mut sim, f, 50);
+    assert!(mine_anywhere(&mut sim, HUMAN, f));
+    let mut picked = None;
+    for _ in 0..6000 {
+        sim.step(&[]);
+        if let Some(node) = node_of(&sim, f).filter(|&node| node != EntityId::NONE) {
+            picked = Some(node);
+            break;
+        }
+    }
+    assert_eq!(picked, Some(near_station), "not the node beside it ({near_freighter:?})");
+    assert_eq!(sim.economy.stock_amount(HUMAN, 0), n(50), "the cargo was unloaded before the pick");
+}
+
+#[test]
+fn with_no_node_to_pick_the_cargo_is_unloaded_and_the_work_ends() {
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}));
+    spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(300, 0));
+    loaded(&mut sim, f, 50);
+    assert!(mine_anywhere(&mut sim, HUMAN, f), "the order is taken");
+    for _ in 0..3000 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.economy.stock_amount(HUMAN, 0), n(50));
+    assert!(sim.economy.miners.get(f).is_none(), "the work ended");
+}
+
+#[test]
+fn a_freighter_whose_named_node_runs_dry_picks_the_next_on_its_own() {
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}));
+    spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+    let dry = spawn(&mut sim, "fx_small", NEUTRAL, v(200, 0));
+    let next = spawn(&mut sim, "fx_moon", NEUTRAL, v(900, 0));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(100, 0));
+    assert!(super::tests::mine(&mut sim, HUMAN.0, f, dry));
+    let mut moved = false;
+    for _ in 0..6000 {
+        sim.step(&[]);
+        if node_of(&sim, f) == Some(next) {
+            moved = true;
+            break;
+        }
+    }
+    assert!(moved, "still on {:?}", node_of(&sim, f));
+}
+
+#[test]
+fn distance_is_three_dimensional_and_a_tie_keeps_the_first_node() {
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}));
+    spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+    let _above = spawn(&mut sim, "fx_moon", NEUTRAL, v3(300, 1000, 0));
+    let level = spawn(&mut sim, "fx_moon", NEUTRAL, v(600, 0));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
+    assert!(mine_anywhere(&mut sim, HUMAN, f));
+    assert_eq!(node_of(&sim, f), Some(level));
+
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}));
+    spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+    let first = spawn(&mut sim, "fx_moon", NEUTRAL, v(500, 0));
+    let _second = spawn(&mut sim, "fx_moon", NEUTRAL, v(-500, 0));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
+    assert!(mine_anywhere(&mut sim, HUMAN, f));
+    assert_eq!(node_of(&sim, f), Some(first));
+}
+
+#[test]
+fn a_node_with_an_orbital_mining_station_is_skipped() {
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}));
+    spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+    let host = spawn(&mut sim, "fx_host", NEUTRAL, v(300, 0));
+    let free = spawn(&mut sim, "fx_moon", NEUTRAL, v(700, 0));
+    let db = Arc::clone(sim.content.as_ref().unwrap());
+    let (planets, _) = crate::production::orbit::from_entities(&db, &sim.units);
+    let planet = planets.iter().find(|p| p.id == host).unwrap();
+    let slot = crate::production::orbit::slot(planet, v(300, 500));
+    spawn(&mut sim, "fx_orbital", HUMAN, slot.at);
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
+    assert!(mine_anywhere(&mut sim, HUMAN, f));
+    assert_eq!(node_of(&sim, f), Some(free));
+}
+
+/// A node nearer the freighter that its team never saw, one farther that its station sees, and a
+/// unit of the higher-numbered seat beside the near one.
+fn unseen_setup(profile: Profile) -> (Sim, EntityId, EntityId, EntityId) {
+    let mut sim = game(content(profile, |_| {}));
+    spawn(&mut sim, "fx_station", HUMAN, v(3000, 0));
+    let unseen = spawn(&mut sim, "fx_moon", NEUTRAL, v(-700, 0));
+    let seen = spawn(&mut sim, "fx_moon", NEUTRAL, v(1700, 0));
+    spawn(&mut sim, "fx_miner", AI, v(-700, 100));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
+    (sim, f, unseen, seen)
+}
+
+#[test]
+fn a_human_freighter_skips_a_node_its_team_has_not_seen() {
+    let (mut sim, f, _, seen) = unseen_setup(Profile::Sta2Classic);
+    assert!(mine_anywhere(&mut sim, HUMAN, f));
+    assert_eq!(node_of(&sim, f), Some(seen), "a higher seat's sight does not count in stock Armada II");
+}
+
+#[test]
+fn fleet_operations_also_counts_a_node_a_higher_seat_has_seen() {
+    let (mut sim, f, unseen, _) = unseen_setup(Profile::Fo4);
+    assert!(mine_anywhere(&mut sim, HUMAN, f));
+    assert_eq!(node_of(&sim, f), Some(unseen));
+}
+
+/// An AI freighter at the origin, a near node with `others` freighters of either seat on it, and
+/// a far one.
+fn cap_setup(profile: Profile, size: Option<i64>, others: usize, derelict: bool) -> (Sim, EntityId, EntityId, EntityId) {
+    let header = if profile.has_fo_hook() { "int cfgFREIGHTERS_PER_MOON = 5;\n" } else { "int cfgFREIGHTERS_PER_MOON = 2;\n" };
+    let rules = sta_content::Rules::from_header(header).0;
+    let mut sim = game(content(profile, |u| if u.odf == "fx_miner" { u.freighter_size = size; }).with_rules(rules));
+    let near = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+    let far = spawn(&mut sim, "fx_moon", NEUTRAL, v(800, 0));
+    for i in 0..others {
+        let owner = if i % 2 == 0 { HUMAN } else { AI };
+        let other = spawn(&mut sim, "fx_miner", owner, v(-5000, 1000 * i as i32));
+        sim.economy.miners.insert(other, Miner { node: near, res: 0, cargo: Fixed::ZERO, unloaded: Fixed::ZERO, phase: Phase::ToNode });
+        if derelict && i == 0 {
+            sim.subsystems.edit(other, |r| r.derelict = true);
+        }
+    }
+    let f = spawn(&mut sim, "fx_miner", AI, v(0, 0));
+    (sim, f, near, far)
+}
+
+#[test]
+fn a_computer_freighter_skips_a_node_at_its_freighter_cap_of_any_team() {
+    let (mut sim, f, _, far) = cap_setup(Profile::Sta2Classic, None, 2, false);
+    assert!(mine_anywhere(&mut sim, AI, f));
+    assert_eq!(node_of(&sim, f), Some(far));
+
+    let (mut sim, f, near, _) = cap_setup(Profile::Sta2Classic, None, 1, false);
+    assert!(mine_anywhere(&mut sim, AI, f));
+    assert_eq!(node_of(&sim, f), Some(near), "one of two");
+
+    let (mut sim, f, near, _) = cap_setup(Profile::Sta2Classic, None, 2, true);
+    assert!(mine_anywhere(&mut sim, AI, f));
+    assert_eq!(node_of(&sim, f), Some(near), "a derelict freighter does not count");
+}
+
+#[test]
+fn fleet_operations_caps_the_summed_freighter_size() {
+    let (mut sim, f, near, _) = cap_setup(Profile::Fo4, Some(2), 1, false);
+    assert!(mine_anywhere(&mut sim, AI, f));
+    assert_eq!(node_of(&sim, f), Some(near), "2 + 2 fit in 5");
+
+    let (mut sim, f, _, far) = cap_setup(Profile::Fo4, Some(2), 2, false);
+    assert!(mine_anywhere(&mut sim, AI, f));
+    assert_eq!(node_of(&sim, f), Some(far), "2 + 4 do not");
+}
+
+#[test]
+fn a_computer_freighter_passes_a_node_at_its_trickle_amount_for_one_within_reach() {
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}));
+    spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+    let low = spawn(&mut sim, "fx_low", NEUTRAL, v(300, 0));
+    let full = spawn(&mut sim, "fx_moon", NEUTRAL, v(900, 0));
+    let ai = spawn(&mut sim, "fx_miner", AI, v(0, 0));
+    let human = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
+    assert!(mine_anywhere(&mut sim, AI, ai));
+    assert!(mine_anywhere(&mut sim, HUMAN, human));
+    assert_eq!(node_of(&sim, ai), Some(full));
+    assert_eq!(node_of(&sim, human), Some(low), "a human team's freighter weighs no trickle");
+}
+
+#[test]
+fn the_fallback_ranking_keeps_the_engines_quirk_and_one_race_ranks_every_node_first() {
+    // The farther node comes first: the nearer low node replaces it, as the stored best carries
+    // the penalty and the comparison does not.
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}));
+    let full = spawn(&mut sim, "fx_moon", NEUTRAL, v(900, 0));
+    let low = spawn(&mut sim, "fx_low", NEUTRAL, v(300, 0));
+    let ai = spawn(&mut sim, "fx_miner", AI, v(0, 0));
+    let other = spawn(&mut sim, "fx_miner_other_race", AI, v(0, 0));
+    assert!(mine_anywhere(&mut sim, AI, ai));
+    assert!(mine_anywhere(&mut sim, AI, other));
+    assert_eq!(node_of(&sim, ai), Some(low));
+    assert_eq!(node_of(&sim, other), Some(full), "the preferred set weighs the penalty");
+}
+
+/// An AI freighter at the origin, a near node beside a strong craft of the other seat, a far one.
+fn threat_setup(profile: Profile, map: Option<sta_content::StrategicMap>, freighter_owner: PlayerId) -> (Sim, EntityId, EntityId, EntityId) {
+    let db = content(profile, |u| if u.odf == "fx_cruiser" { u.attack_power = Some(n(10)); });
+    let db = match map {
+        Some(map) => db.with_strategic_map(map),
+        None => db,
+    };
+    let mut sim = game(db);
+    let enemy = if freighter_owner == AI { HUMAN } else { AI };
+    spawn(&mut sim, "fx_station", freighter_owner, v(0, 0));
+    let near = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+    let far = spawn(&mut sim, "fx_moon", NEUTRAL, v(900, 0));
+    spawn(&mut sim, "fx_cruiser", enemy, v(300, 200));
+    let f = spawn(&mut sim, "fx_miner", freighter_owner, v(0, 0));
+    (sim, f, near, far)
+}
+
+fn strategic_map() -> sta_content::StrategicMap {
+    sta_content::StrategicMap { threat_map_resolution: Some(640), relaxation_coefficient: Some(Fixed::from_f64(0.75)), relaxation_cycles: Some(3) }
+}
+
+#[test]
+fn a_stock_computer_freighter_takes_a_farther_node_over_a_threatened_one() {
+    let (mut sim, f, _, far) = threat_setup(Profile::Sta2Classic, Some(strategic_map()), AI);
+    assert!(mine_anywhere(&mut sim, AI, f));
+    assert_eq!(node_of(&sim, f), Some(far));
+}
+
+#[test]
+fn threat_is_not_weighed_for_a_human_team_in_fleet_operations_or_without_a_threat_map() {
+    let (mut sim, f, near, _) = threat_setup(Profile::Sta2Classic, Some(strategic_map()), HUMAN);
+    assert!(mine_anywhere(&mut sim, HUMAN, f));
+    assert_eq!(node_of(&sim, f), Some(near), "human team");
+
+    let (mut sim, f, near, _) = threat_setup(Profile::Fo4, Some(strategic_map()), AI);
+    assert!(mine_anywhere(&mut sim, AI, f));
+    assert_eq!(node_of(&sim, f), Some(near), "Fleet Operations");
+
+    let (mut sim, f, near, _) = threat_setup(Profile::Sta2Classic, None, AI);
+    assert!(mine_anywhere(&mut sim, AI, f));
+    assert_eq!(node_of(&sim, f), Some(near), "no threat map settings");
+}
+
+#[test]
+fn the_threat_spreads_to_neighbouring_cells_and_fades_below_the_floor() {
+    let mut map = ThreatMapProbe::new(100, Fixed::from_f64(0.5), 2);
+    map.add((0, 0), n(400));
+    map.relax();
+    assert_eq!(map.at((0, 1)), n(200));
+    assert_eq!(map.at((0, 2)), n(100));
+    // 400 x 0.5 / 1.41 on the diagonal.
+    assert_eq!(map.at((1, 1)), Fixed::from_int(200) / Fixed::from_f64(1.41));
+    // Three steps out: 50 spreads 25, not above the floor.
+    assert_eq!(map.at((0, 3)), Fixed::ZERO);
+}
+
+/// A threat map without a sim, for the spread rule.
+struct ThreatMapProbe(node_choice::ThreatMap, Fixed, i64);
+
+impl ThreatMapProbe {
+    fn new(resolution: i64, coefficient: Fixed, cycles: i64) -> Self {
+        ThreatMapProbe(node_choice::ThreatMap::empty(resolution), coefficient, cycles)
+    }
+    fn add(&mut self, cell: (i64, i64), value: Fixed) {
+        self.0.insert(cell, value);
+    }
+    fn relax(&mut self) {
+        self.0.relax(self.1, self.2);
+    }
+    fn at(&self, cell: (i64, i64)) -> Fixed {
+        self.0.cell_value(cell)
+    }
+}
+
+#[test]
+fn seen_nodes_survive_a_snapshot() {
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}));
+    spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+    let node = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+    assert!(sim.economy.seen_rows().iter().any(|&(id, bits)| id == node && bits & 1 != 0));
+    let restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert_eq!(restored.economy.seen_rows(), sim.economy.seen_rows());
+    assert_eq!(restored.digest(), sim.digest());
+}

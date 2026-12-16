@@ -1007,7 +1007,13 @@ impl Sim {
             self.grant_one_time_resources(&db);
         }
         if let Some(db) = &self.content {
-            self.economy.step(&mut self.units, db, &self.attrs, self.clock, &self.confinement, &mut self.rng, &mut self.events);
+            let world = economy::ChoiceWorld {
+                ai_seats: &self.ai_seats,
+                diplomacy: relations::Diplomacy::new(&self.players, &self.relations),
+                subsystems: &self.subsystems,
+                bounds: self.bounds,
+            };
+            self.economy.step(&mut self.units, db, &self.attrs, self.clock, &self.confinement, world, &mut self.rng, &mut self.events);
             self.economy.step_trade(&mut self.units, economy::trade::TradeRules(db, &self.attrs),
                 economy::trade::TradeStep { tick: self.clock, bounds: self.bounds, production: &self.production }, &mut self.rng);
             self.economy.step_passive(&self.units, db, &self.players, &self.ai_seats, self.clock);
@@ -1084,6 +1090,10 @@ impl Sim {
         // The view's sight, from the memo where nothing the sensor pass reads has changed since
         // the weapons step of this tick (#1017).
         let sight = sensors::compute_memo(&mut self.nav.sight, &self.units, self.content.as_deref(), relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock);
+        // The Armada II family's freighters pick only nodes their team has seen (`economy::node_choice`).
+        if self.content.as_deref().is_some_and(economy::picks_in_step) {
+            self.economy.record_seen(&sight.shared, &self.units);
+        }
         TickOutput { view: Arc::new(self.build_view_with(sight)), events: std::mem::take(&mut self.events) }
     }
 

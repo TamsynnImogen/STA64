@@ -58,6 +58,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, 0, 0, // wormhole names, holding beam counts and nebula switches missions wrote
     0, // crew trade tally
     0, // craft-system fields missions wrote
+    0, // resource nodes each seat has seen
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

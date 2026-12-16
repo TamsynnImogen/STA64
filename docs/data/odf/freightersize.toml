@@ -6,7 +6,7 @@ kind = "int"
 purpose = "AI-only size weight of a freighter against the per-moon freighter allowance"
 
 [support]
-status = "no"
-note = "Fleet Operations computer-player freighter cap weight; left to the AI package."
+status = "yes"
+note = "Fleet Operations hooks: when a computer player's freighter picks its own resource node, its own freighterSize plus those of the live, not derelict freighters already on a node may not exceed cfgFREIGHTERS_PER_MOON, or the node is skipped (economy/node_choice.rs). Absent: 1; 0 takes no room. Stock Armada II counts freighters instead and ignores the key; Armada I has none. Hooks (static)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

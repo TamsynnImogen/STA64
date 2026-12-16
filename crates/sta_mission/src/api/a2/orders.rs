@@ -48,9 +48,8 @@ use sta_sim::command::{AlertState, CommandKind, Edit, Order, TradeAction, TradeR
 use sta_sim::view::{Relation, UnitView};
 
 use super::dll_objects;
-use crate::api::entity_ref::EntityRef;
 use crate::api::search::stem;
-use crate::api::{Shared, edit_feedback, pos_f64, spawn, to_vec3, vector};
+use crate::api::{Shared, edit_feedback, pos_f64, to_vec3, vector};
 
 /// The sim's cap on a script's turn rate, in radians per second.
 const MAX_OMEGA: f64 = sta_sim::command::MAX_SCRIPT_OMEGA as f64;
@@ -355,12 +354,12 @@ fn attack(env: &Env, name: &str, unit: EntityId, target: EntityId) -> mlua::Resu
 
 fn mine(env: &Env, unit: EntityId, node: EntityId) -> mlua::Result<Value> {
     let Some(unit) = env.alive(unit) else { return nothing() };
-    // An absent object means MINE without a target: the nearest node.
-    let node = match env.alive(node) {
-        Some(n) => Some(n.id),
-        None => spawn::default_mine_node(&env.ctx.borrow(), &EntityRef::Existing(unit.id)).and_then(|n| n.id()),
+    // A handle that is not a live resource node means MINE without a node: the freighter picks its
+    // own when its hold is empty (the sim's mining step; read from the executable, static).
+    let node = {
+        let c = env.ctx.borrow();
+        c.alive(node).filter(|n| c.def(n).is_some_and(sta_sim::world::EntityKind::mineable_def)).map_or(EntityId::NONE, |n| n.id)
     };
-    let node = node.ok_or_else(|| env.gap("Mine", "no mineable node in the view for a Mine without a target"))?;
     env.order("Mine", unit.id, |units| Order::Mine { units, node })?;
     nothing()
 }

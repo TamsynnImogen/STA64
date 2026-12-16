@@ -1091,6 +1091,9 @@ pub struct UnitDef {
     /// target choice prefers the highest `attackPower / current shields`.
     /// `None` when the ODF has no such key.
     pub attack_power: Option<Fixed>,
+    /// `freighterSize` (the Fleet Operations hooks only): how much of a node's computer-player
+    /// freighter allowance this freighter takes. `None` when the ODF has no such key.
+    pub freighter_size: Option<i64>,
     /// `autoExpireTime` (read in the Fleet Operations profiles and Native only), else
     /// `lifeTimer`, in ticks; the object removes itself that long after it appears (SIM-28).
     pub life: Option<Tick>,
@@ -1548,6 +1551,7 @@ impl UnitDef {
             hidden: false,
             invalid_as_target: false,
             attack_power: None,
+            freighter_size: None,
             life: None,
             auto_expire: false,
             stats: UnitStatsDef::default(),

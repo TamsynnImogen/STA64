@@ -196,7 +196,7 @@ fn the_pools_are_hashed_saved_and_restored() {
 }
 
 #[test]
-fn a_freighter_whose_pool_runs_dry_waits_instead_of_shuttling_empty() {
+fn a_freighter_whose_pool_runs_dry_stops_instead_of_shuttling_empty() {
     // A small supply pool beside the node's dilithium, and a station to unload at.
     let mut income = two_pools();
     income.amounts[3] = Some(Fixed::from_int(10));
@@ -220,9 +220,9 @@ fn a_freighter_whose_pool_runs_dry_waits_instead_of_shuttling_empty() {
         assert_eq!(empty, 0, "{profile:?}: an empty hold was delivered");
         assert_eq!(delivered, 1, "{profile:?}: one delivery from a pool of 10");
         assert_eq!(sim.economy.pools.get(&(node, sta_content::resources::BIOMATTER as u8)).copied(), Some(Fixed::ZERO), "{profile:?}");
-        // It stays at its work (on the node), not on the way to the dock.
-        let m = sim.economy.miners.get(miner).copied().unwrap();
-        assert!(matches!(m.phase, Phase::Mining | Phase::ToNode), "{profile:?}: {:?}", m.phase);
+        // The node no longer holds what it carries and no other node does: its work ends
+        // (`node_choice`), it is not on the way to the dock.
+        assert!(sim.economy.miners.get(miner).is_none(), "{profile:?}");
     }
 }
 

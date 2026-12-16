@@ -206,6 +206,21 @@ fn command_all_ships_attack_without_a_target_is_attack_any() {
     );
 }
 
+#[test]
+fn command_all_ships_mine_without_a_target_leaves_the_node_to_each_freighter() {
+    let s = scene();
+    let mut rt = runtime(&s);
+    rt.eval::<()>("A2.CommandAllShips(21, 1, nil, false, true)").unwrap();
+    assert_eq!(
+        stops(&rt.take_commands()),
+        vec![
+            (PlayerId(1), Order::Mine { units: vec![s.ids[1]], node: EntityId::NONE }),
+            (PlayerId(1), Order::Mine { units: vec![s.ids[3]], node: EntityId::NONE }),
+        ]
+    );
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+}
+
 /// The commands the engine carries out without reading a target: scout, search and destroy,
 /// repair, the alerts, and the autonomy levels (which then stop the craft).
 #[test]

@@ -240,20 +240,13 @@ ignore their target, as the engine's command handler does (MMM hands the engine 
 unit itself as the object when no target is given; MMM loader source, read).
 This is a STA64 port-compatibility policy, not native Go/Move equivalence.
 
-`Entity:giveOrder(Order.Mine)` (also with an explicit nil target) selects
-the nearest content-backed resource by exact fixed-point XZ distance at the
-time of the Lua call. Height is ignored. Equal distances prefer existing
-nodes by ID, then validated pending resources by request order. Definitions
-must satisfy Core's shared mineable-definition rule; typed backgrounds and
-resource-less producer planets are excluded for both current and pending
-objects. Resource metadata alone and missing definitions do not qualify. Current DYING nodes
-are excluded. This is an explicit STA64 rule, not a verified native default.
-The selected typed reference waits for real spawn receipts and retains per-actor
-order sequence. A failed or dead selected pending node drops the order without
-retargeting. Explicit entity targets keep their existing behavior; other target types
-or no candidate records an unsupported diagnostic.
-The selection does not inspect visibility, remaining ore, cargo or depot state;
-normal core ownership, miner eligibility and mining behavior still apply.
+`Entity:giveOrder(Order.Mine)` (also with an explicit nil target) and `Mine(unit, h)` with a
+handle that is no live resource node send MINE without a node, as the engine does (read
+from the executable, static): the script chooses nothing. In the Armada II family the
+freighter's own mining step unloads any cargo, then picks its node from where it is and
+stops when there is none (`sta_sim::economy::node_choice`); Armada I and Native pick the
+nearest node when the order arrives. Explicit entity targets keep their existing behavior;
+other target types record an unsupported diagnostic.
 
 
 `A2.DisableEngines(handle, disabled)` and
@@ -596,8 +589,8 @@ constants. Orders are sent as the unit's owner; edits are SCRIPT edits.
   `sta_sim::switches`).
 - `Stop`, `Attack(unit, object, int)` and `AI_Attack(unit, object)` map to
   `Order::Stop` / `Order::Attack`; the extra `int` is never read. `Mine` maps
-  to `Order::Mine`; an absent node means "mine without a target" (the nearest
-  node in the view, as the omitted-target Mine helper chooses).
+  to `Order::Mine`; a handle that is no live resource node means "mine without a
+  target" (no node: the freighter's mining step picks one).
 - `SetImpulseSpeed` / `ResetImpulseSpeed` (LUA-27) queue `Edit::MaxSpeed`, which
   the sim applies to a live craft's impulse speed (`stats.max_speed`; reset by a
   change of owner and by the end of a cineractive; see `sta_sim::speed_override`);
@@ -659,7 +652,8 @@ constants. Orders are sent as the unit's owner; edits are SCRIPT edits.
   alerts, the six autonomy levels) are one table, `api/engine_command.rs`, shared by
   `CommandAllShips`, `SetCommandWhatWhoVO`, `SetCommandWhatWhoParamVO` and Roots' `giveOrder`.
   `SetCommandWhatWhoVO` also takes GO_SINGLE (as GO) and GO_WARP / GO_WARP_SINGLE (a move to the
-  object that asks for warp, as `Goto(unit, object, true)`). Other commands still raise and are
+  object that asks for warp, as `Goto(unit, object, true)`). `CommandAllShips` with MINE gives
+  each craft MINE without a node (the freighter picks its own). Other commands still raise and are
   counted; the list is in `docs/todo/mission-script-commands.md`.
 
 `GetMainEnemyBaseLocation(team)` returns the centre of the strategic grid cell

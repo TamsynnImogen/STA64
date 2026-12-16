@@ -28,7 +28,8 @@ pub(crate) enum OrderIntent {
     Attack { target: EntityRef },
     /// ATTACK at a point (`AI_Attack(unit, Vector3)`).
     AttackPoint { at: Vec3 },
-    Mine { node: EntityRef },
+    /// MINE; `None`: no node, the freighter picks its own (the sim's mining step).
+    Mine { node: Option<EntityRef> },
     Special { slot: u8, target: TargetRef },
     /// A command the engine carries out without reading its target (`engine_command`): scout,
     /// search and destroy, repair, the alerts, and the autonomy levels (the level, then Stop).
@@ -159,7 +160,7 @@ impl EntityAction {
     pub(crate) fn dependencies(&self) -> Vec<&EntityRef> {
         match self {
             Self::Order(OrderIntent::Attack { target }) | Self::WormholeLink(target) => vec![target],
-            Self::Order(OrderIntent::Mine { node }) => vec![node],
+            Self::Order(OrderIntent::Mine { node: Some(node) }) => vec![node],
             Self::Order(OrderIntent::Special {
                 target: TargetRef::Entity(target),
                 ..
@@ -170,6 +171,7 @@ impl EntityAction {
                 | OrderIntent::Path { .. }
                 | OrderIntent::Patrol { .. }
                 | OrderIntent::Stop
+                | OrderIntent::Mine { node: None }
                 | OrderIntent::AttackPoint { .. }
                 | OrderIntent::Special { .. }
                 | OrderIntent::Engine(_)
@@ -190,7 +192,7 @@ impl EntityAction {
 
 /// Parse the same supported names, targets and queue flag as the existing
 /// `Entity:giveOrder` bridge. No Lua value is retained after this call.
-pub(crate) fn parse_order(ctx: &Shared, actor: &EntityRef, args: &MultiValue) -> Result<OrderIntent, String> {
+pub(crate) fn parse_order(ctx: &Shared, args: &MultiValue) -> Result<OrderIntent, String> {
     let Some(Value::String(name)) = args.front() else {
         return Err("giveOrder: no order".into());
     };
@@ -234,11 +236,12 @@ pub(crate) fn parse_order(ctx: &Shared, actor: &EntityRef, args: &MultiValue) ->
             _ => Err("giveOrder Attack: no target entity".into()),
         },
         "Mine" => {
+            // No target: MINE without a node, and the freighter picks its own when its hold is
+            // empty (the sim's mining step), as the engine does.
             let node = if matches!(target, Value::Nil) {
-                super::spawn::default_mine_node(&ctx.borrow(), actor)
-                    .ok_or_else(|| "giveOrder Mine: no resource node".to_owned())?
+                None
             } else {
-                target_entity(&target).ok_or_else(|| "giveOrder Mine: no target entity".to_owned())?
+                Some(target_entity(&target).ok_or_else(|| "giveOrder Mine: no target entity".to_owned())?)
             };
             Ok(OrderIntent::Mine { node })
         }

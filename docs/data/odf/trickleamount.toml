@@ -7,6 +7,6 @@ purpose = "Remaining amount at which the resource turns infinite with reduced mi
 
 [support]
 status = "partial"
-note = "Resource node floor: at or below it the node yields only the trickle rate (it does not become infinite); absent means no floor, and it applies to any node kind. STA64 applies it to planets only and only when both trickle keys are set (matches shipped data). Armada I has no node files."
+note = "Resource node floor: at or below it the node yields only the trickle rate (it does not become infinite); absent means no floor, and it applies to any node kind. STA64 applies the floor to planets only and only when both trickle keys are set (matches shipped data). Freighter node choice (Armada II family, any node class, economy/node_choice.rs): a freighter leaves a node whose amount of what it takes is at or below the value and picks another, and a computer player's freighter treats a node whose best amount is at or below it as farther away. Armada I has no node files."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

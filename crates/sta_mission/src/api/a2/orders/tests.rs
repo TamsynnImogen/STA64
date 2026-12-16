@@ -357,14 +357,15 @@ fn ai_attack_without_a_target_or_toward_a_point_and_the_scripted_orders_are_orde
 }
 
 #[test]
-fn mine_orders_the_node_and_an_absent_node_needs_one_in_the_view() {
+fn mine_without_a_live_resource_node_orders_mine_without_a_node() {
     let s = scene();
     let a = s.ids[0];
-    let (_, commands) = run(&s, "A2.Mine(a, s)");
-    assert_eq!(orders(&commands), vec![(PlayerId(0), Order::Mine { units: vec![a], node: s.ids[2] })]);
-    // No resource in this scene: Mine without a target is counted, not guessed.
-    let (rt, _) = fails(&s, "A2.Mine(a, 0)");
-    assert!(counted(&rt, "A2.Mine: no mineable"));
+    // No resource in this scene: a handle that is no resource node, or none, is MINE without a
+    // node, and the freighter picks its own in the sim's mining step (as the engine does).
+    for call in ["A2.Mine(a, s)", "A2.Mine(a, 0)"] {
+        let (_, commands) = run(&s, call);
+        assert_eq!(orders(&commands), vec![(PlayerId(0), Order::Mine { units: vec![a], node: EntityId::NONE })], "{call}");
+    }
 }
 
 #[test]

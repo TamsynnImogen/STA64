@@ -64,6 +64,8 @@ pub const RESOURCES: usize = 4;
 
 pub(crate) mod dock;
 mod freight_rules;
+mod node_choice;
+pub(crate) use node_choice::{ChoiceWorld, picks_in_step};
 mod orbital;
 mod passive;
 mod crew;
@@ -343,6 +345,10 @@ pub struct Economy {
     /// once mined: `((node, resource), amount)` ascending. Saved, and hashed once any row exists.
     pools: BTreeMap<(EntityId, u8), Fixed>,
     miners: Table<Miner>,
+    /// The seats that have seen each resource node, one bit per player id (Armada II family: a
+    /// freighter of a seat no computer player runs picks only nodes its team has seen). Ascending
+    /// id; saved, and hashed once any row exists.
+    seen: BTreeMap<EntityId, u64>,
     /// Nodes whose "never depletes" flag a mission wrote (`Edit::NodeInfinite`), in place of
     /// their data's `infinite`; ascending id. Saved, and hashed once any row exists.
     infinite: BTreeMap<EntityId, bool>,
@@ -704,6 +710,11 @@ impl Economy {
                     return false;
                 };
                 (node, res)
+            } else if node_choice::picks_in_step(db) {
+                // The node and the dock are cleared; the freighter's mining step picks one once
+                // its hold is empty (`node_choice`).
+                let res = self.miners.get(id).map_or_else(|| script_world::default_slot(db, u.def), |m| m.res);
+                (EntityId::NONE, res)
             } else {
                 let Some((target, res)) = self.nearest_mining_node(db, units, def, u.pos, |n, _| {
                     !player.is_player() || db.unit(n.def).is_none_or(|d| !d.fleet_policy.ignore_interface)
@@ -842,9 +853,17 @@ impl Economy {
         attrs: &crate::attrs::Attrs,
         tick: u64,
         confinement: &crate::boundary::state::Confinement,
+        world: ChoiceWorld<'_>,
         rng: &mut crate::Rng,
         events: &mut Vec<SimEvent>,
     ) {
+        // The Armada II family's own node choice (`node_choice`): what it reads that this step
+        // does not change.
+        let mut pick = (node_choice::picks_in_step(db) && !self.miners.is_empty()).then(|| node_choice::PickCtx {
+            world,
+            orbited: node_choice::orbited_nodes(db, units),
+            threats: node_choice::Threats::default(),
+        });
         // An occupied berth stays reserved for this tick, even if its freighter
         // drains the last cargo before the next waiter is processed.
         let mut occupied = self.docked_stations(units);
@@ -877,6 +896,8 @@ impl Economy {
             };
             let was = m.phase;
             let mut dock = None;
+            // The work ended with no node to pick (not a record a script wrote).
+            let mut ended = false;
             let Some((def, owner)) = units.get(id).map(|u| (u.def, u.owner)) else {
                 self.miners.remove(id);
                 self.docks.remove(id);
@@ -887,6 +908,46 @@ impl Economy {
                 self.docks.remove(id);
                 continue;
             };
+            if let Some(ctx) = pick.as_mut()
+                && matches!(m.phase, Phase::ToNode | Phase::Mining)
+                && (m.node == EntityId::NONE || !self.node_valid(db, units, &ctx.orbited, m.node, m.res))
+            {
+                if m.node == EntityId::NONE && m.cargo > Fixed::ZERO {
+                    // Told to mine without a node: the cargo is unloaded first.
+                    m.phase = Phase::ToDock;
+                } else {
+                    let race = attrs.race(id).or_else(|| db.unit(def).map(|d| d.race.as_str())).unwrap_or("");
+                    let picked = units.get(id).and_then(|u| self.choose_node(db, units, ctx, u, race, Some(m.res)));
+                    if working.get(&m.node) == Some(&id) && picked.is_none_or(|(node, _)| node != m.node) {
+                        working.remove(&m.node);
+                    }
+                    match picked {
+                        Some((node, res)) if node == m.node && res == m.res => {}
+                        Some((node, res)) => {
+                            m.node = node;
+                            if m.cargo == Fixed::ZERO || res == m.res {
+                                m.res = res;
+                                m.phase = Phase::ToNode;
+                            } else {
+                                // Cargo of another resource goes home before the new node is worked.
+                                m.phase = Phase::ToDock;
+                            }
+                        }
+                        None if m.cargo > Fixed::ZERO => {
+                            m.node = EntityId::NONE;
+                            m.phase = Phase::ToDock;
+                        }
+                        None => {
+                            // Nothing to mine: the work ends.
+                            set_target(units, id, None);
+                            self.miners.remove(id);
+                            self.docks.remove(id);
+                            events.push(SimEvent::MinerPhase { id, phase: crate::event::MinerPhase::Idle, node: m.node, dock: None });
+                            continue;
+                        }
+                    }
+                }
+            }
             let stock_full = usize::from(m.res) == sta_content::resources::DILITHIUM
                 && self.a1_dilithium_cap(db, owner).is_some_and(|cap| self.stock_amount(owner, m.res) >= cap);
             let node_def = units.get(m.node).map_or(def, |n| n.def);
@@ -1100,7 +1161,25 @@ impl Economy {
                                 amount: m.unloaded,
                             });
                             m.unloaded = Fixed::ZERO;
-                            if let Some(n) = units.get(m.node).filter(|n| n.kind == EntityKind::Resource
+                            // The Armada II family keeps a node that is still worth mining, else
+                            // picks one from the station (`node_choice`); with none the work ends.
+                            if let Some(ctx) = pick.as_mut()
+                                && (m.node == EntityId::NONE || !self.node_valid(db, units, &ctx.orbited, m.node, m.res))
+                            {
+                                let race = attrs.race(id).or_else(|| db.unit(def).map(|d| d.race.as_str())).unwrap_or("");
+                                match units.get(id).and_then(|u| self.choose_node(db, units, ctx, u, race, Some(m.res))) {
+                                    Some((node, res)) => {
+                                        m.node = node;
+                                        m.res = res;
+                                        m.phase = Phase::ToNode;
+                                    }
+                                    None => {
+                                        m.node = EntityId::NONE;
+                                        m.phase = Phase::Idle;
+                                        ended = true;
+                                    }
+                                }
+                            } else if let Some(n) = units.get(m.node).filter(|n| n.kind == EntityKind::Resource
                                 && db.unit(n.def).is_none_or(EntityKind::mineable_def)) {
                                 // Nothing left for it there: it goes back and waits on a resource it can
                                 // carry (or the node's own), never shuttling an empty hold.
@@ -1121,13 +1200,13 @@ impl Economy {
             }
             // An empty idle record goes, unless it holds the resource a script wrote (it has no node).
             let written = m.node == EntityId::NONE && m.res != script_world::default_slot(db, def);
-            if m.phase == Phase::Idle && m.cargo == Fixed::ZERO && !written {
+            if m.phase == Phase::Idle && m.cargo == Fixed::ZERO && (!written || ended) {
                 self.miners.remove(id);
             } else {
                 self.miners.insert(id, m);
             }
         }
-        // Rows of nodes that are gone go with them.
+        // Rows of nodes that are gone go with them (the seen rows go in `record_seen`).
         let gone: Vec<EntityId> = self
             .nodes
             .iter()
@@ -1161,6 +1240,14 @@ impl Economy {
                 h.u64(u64::from(id.0));
                 h.u64(u64::from(res));
                 h.fixed(left);
+            }
+        }
+        if !self.seen.is_empty() {
+            h.u64(0x6e6f_6465_7365_656e);
+            h.u64(self.seen.len() as u64);
+            for (&id, &bits) in &self.seen {
+                h.u64(u64::from(id.0));
+                h.u64(bits);
             }
         }
         if !self.infinite.is_empty() {
@@ -1274,6 +1361,8 @@ pub(crate) mod tests;
 mod orbit_tests;
 #[cfg(test)]
 mod node_tests;
+#[cfg(test)]
+mod node_choice_tests;
 #[cfg(test)]
 mod income_tests;
 #[cfg(test)]
