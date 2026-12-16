@@ -2021,3 +2021,126 @@ fn a_utritium_balls_owner_is_the_ship_that_made_it() {
     sim.step(&[]);
     assert_eq!(owner(&sim), Some(None), "the ship is gone; the ball stays");
 }
+
+/// A scout with a stock cloak of 30 ticks and a spy special (`cloakEnable` as given), and a target
+/// (invented values), under `profile`.
+fn cloak_and_spy(profile: Profile, cloak_enable: Option<bool>) -> (Sim, Arc<ContentDb>, EntityId, EntityId) {
+    use sta_content::stock_special::StockSpecial;
+    let mut spy = special("spy", A2Effect::Stock(StockSpecial::RomulanSpy), A2Target::Entity, false);
+    spy.base.cloak_enable = cloak_enable;
+    let mut cloak = WeaponDef::new("cloak", "cloakingdevice", WeaponKind::Beam);
+    cloak.disable_weapons = true;
+    cloak.effect_ticks = 30;
+    let db = Arc::new(ContentDb::builder().profile(profile)
+        .unit(ship("scout", &["cloak", "spy"])).unit(ship("target", &[])).weapon(cloak).weapon(spy).build().unwrap());
+    let mut sim = setup((*db).clone());
+    let scout = spawn(&mut sim, "scout", 0, 0);
+    let target = spawn(&mut sim, "target", 1, 70);
+    (sim, db, scout, target)
+}
+
+/// Armada II family (read from the executable, static): a human-ordered special passes the
+/// cloak's weapon hold while the cloak engages or disengages; from a full cloak only a
+/// `cloakEnable` one does.
+#[test]
+fn a_special_may_be_ordered_while_the_cloak_engages_and_only_a_cloak_enabled_one_from_a_full_cloak() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4] {
+        for cloak_enable in [None, Some(true)] {
+            let (mut sim, db, scout, _) = cloak_and_spy(profile, cloak_enable);
+            let cloak = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![scout], on: true }) };
+            sim.step(&[cloak]);
+            let view = sim.view();
+            assert!(view.unit(scout).unwrap().flags.contains(crate::view::UnitFlags::WEAPONS_OFF), "{profile:?}: the hold");
+            assert!(super::a2_special_ready(&view, &db, scout, 1), "{profile:?} {cloak_enable:?}: while engaging");
+            for _ in 0..31 { sim.step(&[]); }
+            let view = sim.view();
+            assert!(view.unit(scout).unwrap().flags.contains(crate::view::UnitFlags::CLOAKED));
+            assert_eq!(super::a2_special_ready(&view, &db, scout, 1), cloak_enable == Some(true), "{profile:?} {cloak_enable:?}: fully cloaked");
+        }
+    }
+}
+
+/// The computer player's own special choice goes through the craft's ability to fire, which in
+/// every cloak state lets only `cloakEnable` weapons through (read from the executable and the
+/// hook patch lists, static).
+#[test]
+fn the_computer_choice_takes_only_cloak_enabled_specials_in_every_cloak_state() {
+    for cloak_enable in [None, Some(true)] {
+        let (mut sim, db, scout, _) = cloak_and_spy(Profile::Sta2Classic, cloak_enable);
+        let def = db.unit(db.key("scout").unwrap()).unwrap();
+        let spy = db.weapon(db.key("spy").unwrap()).unwrap();
+        sim.step(&[]);
+        assert!(sim.ready_automatic_a2(&db, sim.unit(scout).unwrap(), def, spy, 1), "uncloaked");
+        let cloak = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![scout], on: true }) };
+        sim.step(&[cloak]);
+        assert_eq!(sim.ready_automatic_a2(&db, sim.unit(scout).unwrap(), def, spy, 1), cloak_enable == Some(true), "engaging, {cloak_enable:?}");
+    }
+}
+
+/// The cloak enhancer starts its timer on every allied craft in range that is able to cloak,
+/// cloaked or not; while it runs the cloak's weapon hold is open in every cloak state (read from
+/// the executable, static).
+#[test]
+fn a_cloak_aura_lists_able_craft_in_any_cloak_state_and_opens_their_hold_while_engaging() {
+    use sta_content::stock_special::{Aura, StockSpecial};
+    let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);
+    gun.range = fixed(200);
+    gun.refire = 1;
+    let mut device = WeaponDef::new("cloak", "cloakingdevice", WeaponKind::Beam);
+    device.effect_ticks = 30;
+    device.disable_weapons = true;
+    let mut aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 1 }), A2Target::Immediate, false);
+    aura.energy_cost = Fixed::ZERO;
+    aura.range = fixed(300);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(ship("cloaker", &["gun", "cloak"])).unit(ship("booster", &["aura"])).unit(ship("target", &[]))
+        .weapon(gun).weapon(device).weapon(aura).build().unwrap();
+    let mut sim = setup(db);
+    let cloaker = spawn(&mut sim, "cloaker", 0, 0);
+    let booster = spawn(&mut sim, "booster", 0, -50);
+    spawn(&mut sim, "target", 1, 150);
+    sim.step(&[cast(0, booster, 0, Target::None)]);
+    let view = sim.view();
+    assert_eq!(view.a1_specials.cloak_enhanced, [cloaker], "uncloaked and able: lit");
+    let cloak = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![cloaker], on: true }) };
+    sim.step(&[cloak]);
+    for _ in 0..5 {
+        sim.step(&[]);
+    }
+    assert!(matches!(sim.specials.cloak_state(cloaker), Some(crate::specials::CloakState::Engaging(_))));
+    assert!(!sim.unit(cloaker).unwrap().flags.contains(crate::view::UnitFlags::WEAPONS_OFF), "the engage's hold is open inside the aura");
+    assert_eq!(sim.view().a1_specials.cloak_enhanced, [cloaker], "engaging: still lit");
+    // Out of range, the hold is back.
+    sim.units.get_mut(cloaker).unwrap().pos = pos(2000);
+    sim.step(&[]);
+    assert!(sim.unit(cloaker).unwrap().flags.contains(crate::view::UnitFlags::WEAPONS_OFF));
+    assert!(sim.view().a1_specials.cloak_enhanced.is_empty());
+}
+
+/// Armada II family (read from the executable, static): a stock cloak's engage switches off the
+/// craft's switched-on auras and boosts. Invented values.
+#[test]
+fn the_engage_ends_switched_on_auras_and_boosts() {
+    use sta_content::stock_special::{Aura, StockSpecial};
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let mut device = WeaponDef::new("cloak", "cloakingdevice", WeaponKind::Beam);
+        device.effect_ticks = 30;
+        device.disable_weapons = true;
+        let mut aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 1 }), A2Target::Immediate, false);
+        aura.energy_cost = Fixed::ZERO;
+        aura.range = fixed(300);
+        let mut boost = special("boost", A2Effect::Stock(StockSpecial::SpeedBoost { multiplier: fixed(2) }), A2Target::Immediate, false);
+        boost.energy_cost = Fixed::ZERO;
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["cloak", "aura", "boost"])).weapon(device).weapon(aura).weapon(boost).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        sim.step(&[cast(0, caster, 1, Target::None)]);
+        sim.step(&[cast(0, caster, 2, Target::None)]);
+        let toggles = |sim: &Sim| sim.specials.a2.toggles_of(caster);
+        assert_eq!(toggles(&sim), 2, "{profile:?}: both on");
+        let cloak = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![caster], on: true }) };
+        sim.step(&[cloak]);
+        assert_eq!(toggles(&sim), 0, "{profile:?}: the engage switched them off");
+    }
+}

@@ -10,6 +10,8 @@ use std::sync::Arc;
 mod energy_edits;
 #[path = "immediate_cloak_tests.rs"]
 mod immediate_cloak_tests;
+#[path = "cloak_sweep_tests.rs"]
+mod cloak_sweep_tests;
 #[path = "cloak_research_tests.rs"]
 mod cloak_research_tests;
 
@@ -328,9 +330,11 @@ fn the_cloak_button_is_ignored_while_a_stock_device_engages_or_disengages() {
 #[test]
 fn running_out_of_energy_decloaks() {
     let (mut sim, c, _, _) = scene("fx_cloaker_frail", 2000);
-    // 100 - 10 = 90 left, 1 a tick once cloaked: cloaked at step 30, dry at step 120.
+    // 100 - 10 = 90 left, 1 a tick once cloaked: cloaked at step 30, drained to zero at step 120
+    // (a pool of exactly one tick's drain still pays it), short at 121, which asks for the
+    // decloak, and the disengage starts at 122.
     let ev = run(&mut sim, &[cloak(1, c, true)], 150);
-    assert_eq!(cloak_events(&ev), [(30, true), (120, false)]);
+    assert_eq!(cloak_events(&ev), [(30, true), (122, false)]);
     assert_eq!(sim.specials.energy_of(c), Some(Fixed::ZERO));
     // Dry, no regeneration: the next order is refused.
     let out = sim.step(&[cloak(1, c, true)]);

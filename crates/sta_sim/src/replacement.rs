@@ -502,6 +502,12 @@ impl Sim {
             if options.transfer_stats {
                 self.copy_replacement_stats(db, &source, new, (!options.reset_energy).then_some([energy, energy_capacity]));
             }
+            // `replacementResetSpecialEnergy` fills the new craft's pool after its spawn engage
+            // (Roots) and the stat transfer, so the engage's cost is not kept (read from the hook,
+            // static).
+            if options.reset_energy && let Some(max) = self.units.get(new).and_then(|u| db.unit(u.def)).and_then(|def| self.specials.pool(new, def)).map(|pool| pool.max) {
+                self.specials.set_energy(&self.units, db, new, max);
+            }
             if options.reset_crew && let Some(crew) = self.units.get_mut(new).and_then(|unit| unit.crew.as_mut()) {
                 crew[0] = crew[1];
             }

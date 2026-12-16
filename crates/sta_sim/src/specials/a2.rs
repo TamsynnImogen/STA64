@@ -288,8 +288,9 @@ pub fn a2_special_ready(view: &WorldView, db: &ContentDb, unit: EntityId, slot: 
         && u.progress.is_none_or(|p| p >= Fixed::ONE)
         && (a1::a1_special_active(view, unit, slot)
             || (!u.flags.contains(UnitFlags::WEAPONS_OFF) || w.fleet_policy.override_subsystem && !w.fleet_policy.terrain_only
-                    || db.a1_cloaked_special(w) && view.a1_specials.cloak_weapon_holds.binary_search(&unit).is_ok())
-                && (!u.flags.contains(UnitFlags::CLOAKED) || w.base.cloak_enable == Some(true))
+                    || super::passes_cloak_hold(db, w) && view.a1_specials.cloak_weapon_holds.binary_search(&unit).is_ok())
+                && super::cloak_lets_special(u.flags, w, || view.a1_specials.cloak_enhanced.binary_search(&unit).is_ok()
+                    || view.a1_specials.cloak_fire_open.binary_search(&unit).is_ok())
                 && view.a1_specials.stasis.binary_search(&unit).is_err()
                 && view.a1_specials.copies.binary_search(&unit).is_err()
                 && view
@@ -368,6 +369,19 @@ pub fn a2_special_target_ok(
 }
 
 impl State {
+    /// End the toggled-on specials of `id`: its switched-on auras and boosts and its sustained
+    /// beams ([`crate::Sim::toggle_off_for_cloak`]).
+    pub(crate) fn end_toggles(&mut self, id: EntityId) {
+        self.effects.retain(|e| e.source != id || !matches!(e.status, Status::Stock(stock::Status::Aura(_) | stock::Status::Boost(_))));
+        self.channels.retain(|c| c.source != id);
+    }
+
+    /// How many switched-on auras and boosts `id` runs ([`State::end_toggles`]' tests).
+    #[cfg(test)]
+    pub(crate) fn toggles_of(&self, id: EntityId) -> usize {
+        self.effects.iter().filter(|e| e.source == id && matches!(e.status, Status::Stock(stock::Status::Aura(_) | stock::Status::Boost(_)))).count()
+    }
+
     /// Self-destruct shockwaves still growing.
     #[cfg(test)]
     pub(crate) fn growing_blasts(&self) -> usize {
@@ -709,13 +723,16 @@ impl Specials {
         let mut view = self.a1.view(tick, units, db);
         self.a2.merge_view(&mut view, tick, db);
         if let Some(db) = db {
-            if db.profile() == Profile::Sta1Classic && !db.rules().legacy_a1_cloaked_specials() {
+            if db.profile() == Profile::Sta1Classic && !db.rules().legacy_a1_cloaked_specials() || db.profile().is_armada2() {
                 view.cloak_weapon_holds = self.muted.iter().filter_map(|(id, _)| {
                     let def = db.unit(units.get(id)?.def)?;
-                    (self.a1_cloak_only_weapon_hold(id, def, subsystems) && !self.a2_held(id, Subsystem::Weapons, tick))
+                    (self.cloak_only_weapon_hold(id, def, subsystems) && !self.a2_held(id, Subsystem::Weapons, tick))
                         .then_some(id)
                 }).collect();
             }
+            view.cloak_fire_open = self.cloak.iter().map(|(id, _)| id)
+                .filter(|&id| units.get(id).is_some_and(|unit| self.cloak_fire_open(db, unit)))
+                .collect();
             let mut exits = std::collections::BTreeMap::new();
             let mut entries = std::collections::BTreeMap::new();
             for (source, slot, [entry, exit]) in self.a2.federation.gate_sources(tick) {
@@ -741,9 +758,10 @@ impl Sim {
         let id = caster.id;
         let bypass = weapon.fleet_policy.override_subsystem && !weapon.fleet_policy.terrain_only;
         let enabled = !caster.flags.contains(UnitFlags::WEAPONS_OFF)
-            || db.a1_cloaked_special(weapon) && self.specials.a1_cloak_only_weapon_hold(id, def, &self.subsystems);
+            || super::passes_cloak_hold(db, weapon) && self.specials.cloak_only_weapon_hold(id, def, &self.subsystems);
         (bypass || enabled && !self.specials.a2_held(id, Subsystem::Weapons, self.clock))
-            && (!caster.flags.contains(UnitFlags::CLOAKED) || weapon.base.cloak_enable == Some(true))
+            && super::cloak_lets_special(caster.flags, weapon, || self.specials.cloak_fire_open(db, caster)
+                || self.specials.enhanced_by_cloak_aura(db, &self.units, self.clock, dip, caster))
             && !self.specials.stasis(id, self.clock)
             && !self.specials.is_gemini(id)
             && !cooldown.is_ok_and(|i| self.specials.a2.cooling[i].2 > self.clock)
@@ -761,6 +779,7 @@ impl Sim {
             })
             && self.ready_a2_cast(db, caster, def, weapon, cooldown, Diplomacy::new(&self.players, &self.relations))
             && self.weapons.ammunition.affordable(caster, def, weapon.ammunition_cost) > 0
+            && (!db.profile().is_armada2() || self.specials.cloak_state(caster.id).is_none() || weapon.base.cloak_enable == Some(true))
     }
 
     /// `special_order_approach` (#1769; measured on stock Armada II through the order path): a

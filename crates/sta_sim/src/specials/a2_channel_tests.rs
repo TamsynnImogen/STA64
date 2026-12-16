@@ -269,3 +269,52 @@ fn a_tractor_beam_breaks_past_its_multiple_of_the_weapon_range() {
         assert_eq!(beams(&sim), 0, "{profile:?}: about 806 apart ends");
     }
 }
+
+/// Armada II family (read from the executable, static): a stock cloak's engage ends the craft's
+/// sustained beam, also inside an allied cloak enhancer, whose open gates would otherwise let it
+/// run on. Invented values.
+#[test]
+fn a_cloak_engage_ends_the_casters_sustained_beam() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4] {
+        let mut bore = WeaponDef::new("bore", "bore", WeaponKind::Beam);
+        bore.base.special = Some(true);
+        bore.range = Fixed::from_int(300);
+        bore.energy_cost = Fixed::ONE;
+        bore.a2_special = Some(A2SpecialDef {
+            effect: A2Effect::AutoAssimilator { rate: Fixed::ONE, attack_range: Fixed::from_int(300) },
+            target: A2Target::Entity, duration: 0, flight: 10_000, max_targets: 1, hit_condition: 0, projectile: false,
+        });
+        let mut device = WeaponDef::new("cloak", "cloakingdevice", WeaponKind::Beam);
+        device.effect_ticks = 30;
+        device.disable_weapons = true;
+        let mut aura = WeaponDef::new("aura", "aura", WeaponKind::Beam);
+        aura.base.special = Some(true);
+        aura.range = Fixed::from_int(300);
+        aura.a2_special = Some(A2SpecialDef {
+            effect: A2Effect::Stock(sta_content::stock_special::StockSpecial::Aura { effect: sta_content::stock_special::Aura::Cloak, interval: 1 }),
+            target: A2Target::Immediate, duration: 1000, flight: 100, max_targets: 1, hit_condition: 0, projectile: false,
+        });
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["bore", "cloak"])).unit(ship("booster", &["aura"])).unit(ship("target", &[]))
+            .weapon(bore).weapon(device).weapon(aura).build().unwrap();
+        let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 3, content: Arc::new(db), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
+            players: vec![seat(0), seat(1)],
+        });
+        let mut spawn = |name: &str, player: u8, x: i32| {
+            let key = sim.content.as_ref().unwrap().key(name).unwrap();
+            sim.spawn_def(key, PlayerId(player), Vec3 { x: Fixed::from_int(x), ..Vec3::ZERO }, (Fixed::ONE, Fixed::ZERO)).unwrap()
+        };
+        let caster = spawn("caster", 0, 0);
+        let target = spawn("target", 1, 100);
+        let booster = spawn("booster", 0, -50);
+        sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![booster], slot: 0, target: Target::None }) }]);
+        assert_eq!(sim.view().a1_specials.cloak_enhanced, [caster], "{profile:?}: inside the enhancer");
+        fire(&mut sim, caster, target);
+        sim.step(&[]);
+        assert_eq!(beams(&sim), 1, "{profile:?}");
+        sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![caster], on: true }) }]);
+        assert_eq!(beams(&sim), 0, "{profile:?}: the engage ended it");
+    }
+}

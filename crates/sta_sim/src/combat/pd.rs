@@ -40,11 +40,12 @@
 //!   for native grid order. The Jan_B variant keeps its existing cooldown.
 //! - A unit whose weapons are muted (`WEAPONS_OFF`) neither drains nor fires,
 //!   and a PD weapon that is on stays on and its timer stands still. Not
-//!   measured; chosen so a mute is not an energy sink. Roots: a fully cloaked
-//!   craft whose cloak mutes its weapons still fires its point defence
-//!   (measured, bench r3, for an ordinary cloaker and the fire-from-cloak class;
-//!   `Specials::point_defence_under_cloak`), unless its weapons are destroyed,
-//!   switched off by a script or the craft is derelict.
+//!   measured; chosen so a mute is not an energy sink. Armada II family: point
+//!   defence does not read the cloak's own weapon hold
+//!   (`Specials::point_defence_under_cloak`): the Fleet Operations ordnance
+//!   defence keeps firing from a full cloak (measured on Roots), and a toggled
+//!   point defence is switched off when the engage starts and follows its
+//!   switch; destroyed or switched-off weapons and derelicts keep it silent.
 //! - The switch is `Order::Special` on the weapon's slot
 //!   ([`crate::specials::point_defence_slot`]); every change, including the
 //!   auto-off, raises `SimEvent::PointDefenceChanged`. An order switches the
@@ -216,6 +217,21 @@ impl Pd {
         self.ready.is_empty()
     }
 
+    /// Switch off every point-defence mount of `id` that is on, except the Fleet Operations
+    /// ordnance defence, which is not a toggled weapon. Returns whether any went off.
+    pub(crate) fn switch_off_toggled(&mut self, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef) -> bool {
+        let Some(mounts) = self.ready.get_mut(id) else { return false };
+        let mut any = false;
+        for (m, hp) in mounts.iter_mut().zip(&def.hardpoints) {
+            if m.on && db.weapon(hp.weapon.key).is_some_and(|w| !w.ordnance_defence) {
+                m.on = false;
+                m.missed.clear();
+                any = true;
+            }
+        }
+        any
+    }
+
     pub(crate) fn hash_into(&self, h: &mut Fnv) {
         h.u64(self.ready.len() as u64);
         for (id, rs) in self.ready.iter() {
@@ -276,6 +292,12 @@ impl Pd {
                     continue;
                 };
                 if w.kind != WeaponKind::PointDefence {
+                    continue;
+                }
+                // Under the cloak's own hold (`Specials::point_defence_under_cloak`) the ordnance
+                // defence fires and a toggled point defence follows its switch; a mount STA64 does
+                // not model as toggled stays held with the other weapons.
+                if u.flags.contains(crate::view::UnitFlags::WEAPONS_OFF) && !(w.ordnance_defence || crate::specials::pd_enabled(db, w)) {
                     continue;
                 }
                 let feats = db.weapon_features(w);

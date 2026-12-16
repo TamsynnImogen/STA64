@@ -183,30 +183,33 @@ fn an_attack_order_decloaks_a_cloaked_craft_except_the_roots_fire_from_cloak_cla
     }
 }
 
-/// Bench r3 (Roots, measured): point defence keeps firing while an ordinary cloaker is fully
-/// cloaked and its cloak holds the other weapons. Other profiles keep the hold (not measured).
+/// The Armada II family's point defence does not read the cloak's own weapon hold, in any cloak
+/// state (bench r3 measured it on Roots for the full cloak; the rule is the hook class's and the
+/// engine's, static); Armada I keeps the hold.
 #[test]
-fn roots_point_defence_is_not_held_by_a_full_cloak() {
-    for profile in [Profile::Fo4, Profile::Sta2Classic] {
+fn point_defence_does_not_read_the_cloak_hold_in_the_armada_ii_family() {
+    for profile in [Profile::Fo4, Profile::Sta2Classic, Profile::Fo3, Profile::Sta1Classic] {
         let db = content(profile, None);
         let mut sim = Sim::from_setup(&setup(&db, MapDef::empty()));
         let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(2), v(0, 0), AHEAD).unwrap();
+        let family = profile.is_armada2();
         sim.specials.cloak.insert(id, CloakState::Engaging(1));
         sim.specials.muted.insert(id, ());
-        assert!(!sim.specials.point_defence_under_cloak(&db, sim.unit(id).unwrap(), &sim.subsystems), "{profile:?}: held while engaging");
+        assert_eq!(sim.specials.point_defence_under_cloak(&db, sim.unit(id).unwrap(), &sim.subsystems), family, "{profile:?}: engaging");
         sim.specials.cloak.insert(id, CloakState::Cloaked);
-        assert_eq!(sim.specials.point_defence_under_cloak(&db, sim.unit(id).unwrap(), &sim.subsystems), profile == Profile::Fo4, "{profile:?}");
+        assert_eq!(sim.specials.point_defence_under_cloak(&db, sim.unit(id).unwrap(), &sim.subsystems), family, "{profile:?}");
         sim.specials.muted.remove(id);
         assert!(!sim.specials.point_defence_under_cloak(&db, sim.unit(id).unwrap(), &sim.subsystems), "{profile:?}: not muted by the cloak");
     }
 }
 
 /// [`content`] with a point-defence mount and a weapons system on the plain cloaker (invented
-/// values).
+/// values). In the Fleet Operations profiles the mount is the hook's ordnance defence.
 fn content_with_point_defence(profile: Profile) -> Arc<ContentDb> {
     let base = content(profile, None);
     let mut b = sta_content::ContentDb::builder().profile(profile).features(base.features().clone());
-    for w in base.weapons().cloned() {
+    for mut w in base.weapons().cloned() {
+        w.ordnance_defence |= w.odf == "fx_pd" && profile.has_fo_hook();
         b = b.weapon(w);
     }
     for mut u in base.units().cloned() {
@@ -220,9 +223,10 @@ fn content_with_point_defence(profile: Profile) -> Arc<ContentDb> {
 }
 
 /// Bench r3 (Roots, measured), through the point-defence step: a plain cloaker, fully cloaked
-/// with its weapons held, shoots down a torpedo on its way to it in Roots and not in stock
-/// Armada II. With its weapons system destroyed or switched off by a script the mount stays
-/// silent in Roots too.
+/// with its weapons held, shoots down a torpedo on its way to it with the Fleet Operations
+/// ordnance defence, and not with stock Armada II's point defence, which STA64 runs untoggled
+/// here and so keeps under the hold. With its weapons system destroyed or switched off by a
+/// script the mount stays silent in Roots too.
 #[test]
 fn roots_point_defence_shoots_torpedoes_down_under_a_full_cloak() {
     use crate::command::Subsystem;
@@ -319,4 +323,27 @@ fn a_cloak_on_top_of_a_nebula_keeps_the_first_recorded_shields() {
     run(&mut sim, &[], 3 * hz + 1);
     let shields = sim.unit(id).unwrap().shields.now[0];
     assert!(shields >= Fixed::from_int(120) && shields < Fixed::from_int(121), "the first record: {shields:?}");
+}
+
+/// The immediate cloak puts a stock device in the same state as a finished engage, so its shield
+/// hold applies from the tick after the jump and returns as after a normal cloak (read from the
+/// executables, static); Roots only with a nonzero `unsafeCloakDistance`.
+#[test]
+fn an_immediate_cloak_holds_the_shields_as_a_finished_engage_does() {
+    let hz = u64::from(sta_core::TICK_HZ);
+    for (profile, keeps, held) in [(Profile::Sta2Classic, false, true), (Profile::Fo4, false, true), (Profile::Fo4, true, false)] {
+        let db = content_with_cloak_shields(profile, keeps);
+        let mut sim = Sim::from_setup(&setup(&db, MapDef::empty()));
+        let id = sim.spawn_def(db.key("fx_cloaker_plain").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        run(&mut sim, &[], 1);
+        sim.units.get_mut(id).unwrap().shields.now[0] = Fixed::from_int(100);
+        let shields = |sim: &Sim| sim.unit(id).unwrap().shields.now[0];
+        let jump = Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::ImmediateCloak(id)) };
+        run(&mut sim, &[jump], 2);
+        assert_eq!(sim.specials.cloak_state(id), Some(CloakState::Cloaked), "{profile:?}");
+        assert_eq!(shields(&sim) == Fixed::ZERO, held, "{profile:?} {keeps}: under the cloak");
+        run(&mut sim, &[cloak(1, id, false)], hz + 1);
+        run(&mut sim, &[], 3 * hz + 1);
+        assert!(shields(&sim) >= Fixed::from_int(100), "{profile:?} {keeps}: back at the recorded value");
+    }
 }

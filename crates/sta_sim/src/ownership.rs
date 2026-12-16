@@ -246,7 +246,7 @@ impl Sim {
             for (slot, i, kind) in wanted {
                 match kind {
                     crate::specials::SpecialKind::Cloak => {
-                        self.specials.order_cloak(db, &self.units, owner, &[id], true);
+                        self.engage_cloak(db, owner, id);
                     }
                     crate::specials::SpecialKind::PointDefence if !self.weapons.pd_is_on(id, i) => {
                         let (tick, units) = (self.clock, &self.units);

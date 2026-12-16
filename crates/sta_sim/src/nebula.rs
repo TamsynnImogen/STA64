@@ -422,6 +422,20 @@ impl Sim {
         Inside { rows }
     }
 
+    /// The Armada II family's nebula effect routine returns at once for a phased craft (a phase
+    /// device, or a Fleet Operations cloak with `phaseCloak`, only while fully cloaked): it takes
+    /// no system disable, `disableCloak`, damage, regeneration, repair, speed cap or voice (read
+    /// from the executables and the hook DLLs, static; unchanged in Roots). What the nebula hides
+    /// is the sensors' rule, not the effect routine's, and stays. Armada I is not traced.
+    pub(crate) fn nebula_effects_skip_phased(&self, mut inside: Inside) -> Inside {
+        let Some(db) = self.content.as_deref().filter(|db| db.profile().is_armada2()) else { return inside };
+        if self.specials.cloak_is_empty() {
+            return inside;
+        }
+        inside.rows.retain(|(id, _)| !self.units.get(*id).is_some_and(|u| self.specials.phased(db, u)));
+        inside
+    }
+
     pub(crate) fn hold_nebula_sensors(&mut self, inside: &Inside) {
         let Some(db) = self.content.as_deref().filter(|db| db.nebula_sensor_holds()) else { return };
         for (id, kinds) in &inside.rows {

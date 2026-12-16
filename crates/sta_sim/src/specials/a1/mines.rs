@@ -146,7 +146,7 @@ impl Sim {
                     !dip.confirmed_ally(flight.owner, target.owner)
                 } else {
                     dip.is_enemy(flight.owner, target.owner)
-                        && !target.flags.contains(UnitFlags::CLOAKED)
+                        && !self.specials.hidden_from_mines(db, target)
                         && !self.subsystems.get(target.id).is_some_and(|row| row.derelict)
                         && (target.kind == EntityKind::Craft || weapon.base.can_attack_stations != Some(false))
                 }

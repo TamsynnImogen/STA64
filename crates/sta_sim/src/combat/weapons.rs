@@ -278,7 +278,7 @@ pub(crate) fn shot_reload(timing: bool, w: &sta_content::WeaponDef, factor: Fixe
     reload_delay(w.refire, timing && !w.ignore_shot_delay_effects, factor, rng)
 }
 
-fn reload_delay(delay: u64, jitter: bool, factor: Fixed, rng: &mut Rng) -> u64 {
+pub(crate) fn reload_delay(delay: u64, jitter: bool, factor: Fixed, rng: &mut Rng) -> u64 {
     if jitter && delay > 0 {
         let jitter = draw(rng) * Fixed::from_int(5) / Fixed::from_int(100);
         scaled(delay, factor * (Fixed::ONE + jitter)).max(1)
@@ -1752,7 +1752,12 @@ impl Weapons {
             let ok = match kind {
                 specials::SpecialKind::PointDefence => {
                     specials.ensure_pool(id, def);
-                    let took = self.pd.toggle(db, specials, id, def, i);
+                    // Armada II family: from a full cloak only a `cloakEnable` weapon may be
+                    // switched on (read from the executable, static). INTERIM: the cloak
+                    // enhancer's opening of this gate is not applied to point defence here.
+                    let barred = db.profile().is_armada2() && !self.pd.is_on(id, i)
+                        && !specials::cloak_lets_special(u.flags, w, || specials.cloak_fire_open(db, u));
+                    let took = !barred && self.pd.toggle(db, specials, id, def, i);
                     if took {
                         events.push(SimEvent::PointDefenceChanged { id, on: self.pd.is_on(id, i) });
                     }
@@ -1779,6 +1784,13 @@ impl Weapons {
     /// Is the point-defence weapon at hardpoint `i` of `id` switched on (SIM-29)?
     pub(crate) fn pd_is_on(&self, id: EntityId, i: usize) -> bool {
         self.pd.is_on(id, i)
+    }
+
+    /// [`Pd::switch_off_toggled`], with the change said.
+    pub(crate) fn switch_off_point_defence(&mut self, db: &ContentDb, id: EntityId, def: &sta_content::UnitDef, events: &mut Vec<SimEvent>) {
+        if self.pd.switch_off_toggled(db, id, def) {
+            events.push(SimEvent::PointDefenceChanged { id, on: false });
+        }
     }
 
     pub(crate) fn active_point_defence(&self, db: &ContentDb, units: &Entities) -> Vec<(EntityId, u8)> {
