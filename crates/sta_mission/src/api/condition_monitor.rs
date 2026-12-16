@@ -206,7 +206,7 @@ impl UserData for Monitor {
                 if roots {
                     let c = m.1.borrow();
                     let live = c.conditions.monitors[m.0].hooks.iter().find(|h| h.serial == serial);
-                    if live.map_or(kind, |h| h.kind) != ON_STOP {
+                    if !(live.is_none_or(|h| h.active) && live.map_or(kind, |h| h.kind) == ON_STOP) {
                         continue;
                     }
                 }
@@ -445,6 +445,7 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
                     state
                         .walk()
                         .into_iter()
+                        .filter(|h| h.active)
                         .map(Copied::of)
                         .collect(),
                 ),
