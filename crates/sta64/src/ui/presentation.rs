@@ -16,9 +16,10 @@
 //! | A1 `PreLoadBridgeScene`, `SetBridgeSceneRace`, `ShowBridgeScene`, `ShowBridgeOnScreen` | typed as [`BridgeScene`] and kept in [`BridgeState`]; [`super::bridge_scene`] draws the frame and layers with the cutscene or `PlayBridgeMovie` clip in its opening | race number 1 to 4 from the stock scripts; `ShowBridgeOnScreen` selects the clip's screen over the live cutscene (executable, static; measured) |
 //! | `Sound`, `StopSound` | [`PlayScriptSound`] (its own UI-bus stream, mixed with what plays, no queue or cut) / [`StopScriptSound`] (that stream alone; a stale id is ignored) (the audio lane resolves the name); the script's `IsAudioMessageDone` turns true when the clip's length has played ([`ScriptReply::SoundDone`], from `audio::SoundStarted`), at once if nothing plays it | clip length from the decoded file; the wait is measured for A1 only, for A2 and Fleet Ops **not measured** |
 //! | `WaitForKey` | Resume the mission's Enter wait after the presentation panels close | `ScriptReply::EnterKeyDone` |
-//! | `Message`, `RemoveMessage`, `TeamText` | overlay text and the HUD's team text line ([`super::script_text`]) | the Roots loader's source and the executable, static; whether the engine's placement scales with the resolution **not read** |
+//! | `Message`, `RemoveMessage`, `TeamText` | overlay text and the HUD's team text line ([`super::script_text`]) on the GUI canvas (`cfgSCREEN_WIDTH` x `cfgSCREEN_HEIGHT`, the titles' canvas), by-line justifications aligning each line | the Roots loader's source and the executable, static |
+//! | `NebulaSpin` | the tumble weights of a map nebula (by region) or of a script-made nebula unit (by unit) ([`crate::render::stock::nebula_light::ScriptNebulaSpins`]) | the loader's source and the executable, static |
 //! | `ChatPrompt` | the open chat box's prompt (`cheats::input`) | executable, static |
-//! | `Music`, `StopMusic`, `Effect`, `NebulaSpin` of a script-made nebula, other `Call`s | Handled in other lanes or listed once in [`Unhandled`] | |
+//! | `Music`, `StopMusic`, `Effect`, other `Call`s | Handled in other lanes or listed once in [`Unhandled`] | |
 //!
 //! While a cineractive is on, the HUD and the notices are hidden and the fog layers are not drawn (the cinematic view's render list holds no HUD panel and the terrain pass draws fog and shroud only in the RTS view: Refit, read from the executable, static), and its end clears the fade.
 //!
@@ -697,13 +698,11 @@ pub(crate) fn consume(
                 && matches!(args.as_slice(), [Arg::Text(_), Arg::Text(_)]) => {}
             // Drawn by `script_text` (overlay messages, team text) and the chat box (`cheats::input`).
             Presentation::Message { .. } | Presentation::RemoveMessage { .. } | Presentation::TeamText { .. } | Presentation::ChatPrompt { .. } => {}
-            // A map nebula's handle names its region: its drawn nebula takes the weights. A script-made
-            // nebula unit has no tumbling billboards drawn yet: kept as a gap.
-            Presentation::NebulaSpin { nebula, axes } => match (sta_sim::present::map_region_of(*nebula), spins.as_mut()) {
-                (Some(region), Some(spins)) => {
-                    spins.0.insert(region, Vec3::from(axes.map(|a| a.to_f32())));
-                }
-                _ => {
+            // A map nebula's handle names its region: its drawn nebula takes the weights; a script-made nebula
+            // unit's light takes them by the unit.
+            Presentation::NebulaSpin { nebula, axes } => match spins.as_mut() {
+                Some(spins) => spins.set(*nebula, Vec3::from(axes.map(|a| a.to_f32()))),
+                None => {
                     unhandled.note("NebulaSpin");
                 }
             },
@@ -892,7 +891,7 @@ fn clear_sounds_on_restart(
         // The run before's weights go: the loader zeroes every nebula's weights at mission start, and
         // the new run's script sends its own again. The mission handle stays, so nothing re-shares them.
         if let Some(mut spins) = spins {
-            spins.0.clear();
+            spins.clear();
         }
         // The new run sets its own view limits.
         *view = default();
@@ -1697,7 +1696,7 @@ mod tests {
         app.world().resource::<crate::render::fx::stock_transport::TransporterSlots>().ids().map(|e| e.0).collect()
     }
 
-    /// A map nebula's spin goes to its region's drawn nebula; a script-made nebula unit's stays a gap.
+    /// A map nebula's spin goes to its region's drawn nebula; a script-made nebula unit's to the unit.
     #[test]
     fn nebula_spins_of_map_nebulae_wait_for_their_region() {
         let mut app = app();
@@ -1707,8 +1706,9 @@ mod tests {
         assert_eq!(spins.get(&3), Some(&Vec3::new(0.5, 0.0, 2.0)));
         assert_eq!(app.world().resource::<Unhandled>().count("NebulaSpin"), 0);
         send(&mut app, Presentation::NebulaSpin { nebula: sta_sim::EntityId(12), axes });
-        assert_eq!(app.world().resource::<Unhandled>().count("NebulaSpin"), 1);
-        assert_eq!(app.world().resource::<crate::render::stock::nebula_light::ScriptNebulaSpins>().0.len(), 1);
+        assert_eq!(app.world().resource::<Unhandled>().count("NebulaSpin"), 0);
+        let spins = app.world().resource::<crate::render::stock::nebula_light::ScriptNebulaSpins>();
+        assert_eq!((spins.0.len(), spins.1.get(&sta_sim::EntityId(12))), (1, Some(&Vec3::new(0.5, 0.0, 2.0))));
     }
 
     /// A restart in place (the sim's clock going back) drops the weights of the run before.

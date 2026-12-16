@@ -13,10 +13,17 @@
 //! - The team text is one line low on the left ([`TEAM_TEXT_AT`]) in red on a black shadow, looked up
 //!   in the string table first; an empty text hides it. It is cleared when a match starts.
 //!
-//! STA64's own choices (interim; whether the engine's text placement scales with the resolution is
-//! not read): points are pixels of a 1024 by 768 screen ([`SCRIPT_CANVAS`]) stretched over the
-//! window, in the theme's text size. The `ByLine` justifications place the block as their
-//! plain forms do. The fade's length is the title fade's, which the same overlay text runs.
+//! - Points are in the GUI canvas (`RTS_CFG.h`'s `cfgSCREEN_WIDTH` x `cfgSCREEN_HEIGHT`, the titles'
+//!   canvas; [`SCRIPT_CANVAS`]), stretched over the window per axis.
+//!   The team text's fixed point is in the same canvas.
+//! - Justification: the low two bits place horizontally (0 left, 1 right, 2 centre), the next two
+//!   vertically (0 top, 1 bottom, 2 centre). The plain forms place the block of lines by its widest line
+//!   and start every line at the block's left edge; the `ByLine` forms (bit 16) place each line by its
+//!   own width, so the lines are aligned inside the block ([`line_align`]).
+//!
+//! STA64's own choices: the text is in the theme's text size (the engine scales its glyphs with the
+//! canvas too); the canvas is the stock one, not read from the mod's `RTS_CFG.h`. The fade's length is
+//! the title fade's, which the same overlay text runs.
 
 use bevy::prelude::*;
 use sta_sim::SimEvent;
@@ -25,13 +32,12 @@ use sta_sim::present::Presentation;
 use crate::sim_link::{SimLink, SimMsg};
 use crate::ui::i18n::Strings;
 use crate::ui::presentation::TITLES_Z;
-use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
+use crate::ui::sprite_font::{Align, SpriteTextStyle, sprite_text_styled};
 use crate::ui::theme::{Theme, font_role};
 
-/// The screen a script's pixel positions are read on, stretched over the window. INTERIM (not read):
-/// the reference resolution of the engine's script text is not measured; 1024 by 768 keeps the team
-/// text's fixed point (below) on screen.
-pub const SCRIPT_CANVAS: Vec2 = Vec2::new(1024.0, 768.0);
+/// The canvas a script's text points are on, stretched over the window per axis: the GUI canvas the
+/// titles use (`cfgSCREEN_WIDTH` by `cfgSCREEN_HEIGHT`; read from the executable, static).
+pub const SCRIPT_CANVAS: Vec2 = crate::ui::presentation::A2_CANVAS;
 /// One second up from nothing or down to nothing (the overlay text's fade, as the titles').
 pub const FADE_SECS: f64 = 1.0;
 /// Where the team text line starts (read from the executable, static), on [`SCRIPT_CANVAS`].
@@ -141,8 +147,8 @@ pub(crate) fn consume(mut events: MessageReader<SimMsg>, link: Option<Res<SimLin
 }
 
 /// Where a zero-size anchor puts its text for the engine's justification number: horizontal from the low
-/// two bits (0 left, 1 right, 2 centre), vertical from the next two (0 top, 1 bottom, 2 centre); the
-/// `ByLine` bit (16) places the block as the plain form does.
+/// two bits (0 left, 1 right, 2 centre), vertical from the next two (0 top, 1 bottom, 2 centre). The
+/// `ByLine` bit (16) places the block as the plain form does; its lines are aligned by [`line_align`].
 pub fn anchor(justify: u8) -> (JustifyContent, AlignItems) {
     let h = match justify & 3 {
         1 => JustifyContent::FlexEnd,
@@ -155,6 +161,17 @@ pub fn anchor(justify: u8) -> (JustifyContent, AlignItems) {
         _ => AlignItems::FlexStart,
     };
     (h, v)
+}
+
+/// How the lines of a message line up inside its block: the plain forms start every line at the block's
+/// left edge; the `ByLine` forms (bit 16) place each line by its own width, which for a block about a
+/// point is each line aligned by the horizontal mode (read from the executable, static).
+pub fn line_align(justify: u8) -> Align {
+    match (justify & 16 != 0, justify & 3) {
+        (true, 1) => Align::Right,
+        (true, 2) => Align::Center,
+        _ => Align::Left,
+    }
 }
 
 #[derive(Component)]
@@ -226,7 +243,8 @@ fn draw(
     let size = theme.text_size;
     let style = || SpriteTextStyle::role(font_role(&theme, size));
     for l in &text.lines {
-        commands.entity(root).with_child((anchored(l.at, l.justify), children![(LineText(l.id), sprite_text_styled(l.text.clone(), size, line_colour(l, now), style()))]));
+        let lines = SpriteTextStyle { align: line_align(l.justify), ..style() };
+        commands.entity(root).with_child((anchored(l.at, l.justify), children![(LineText(l.id), sprite_text_styled(l.text.clone(), size, line_colour(l, now), lines))]));
     }
     if !text.team_text.is_empty() {
         let shown = strings.as_deref().map_or(text.team_text.as_str(), |s| s.game_text(&text.team_text)).to_owned();
@@ -309,6 +327,26 @@ mod tests {
         assert_eq!(anchor(25), anchor(9), "by line as the plain form");
     }
 
+    /// The plain forms start every line at the block's left edge; the by-line forms align each line by
+    /// the horizontal mode.
+    #[test]
+    fn by_line_justifications_align_each_line_and_the_plain_ones_do_not() {
+        for plain in [0, 1, 2, 6, 9, 10] {
+            assert_eq!(line_align(plain), Align::Left, "{plain}");
+        }
+        assert_eq!(line_align(16), Align::Left, "top left by line");
+        assert_eq!(line_align(17), Align::Right, "top right by line");
+        assert_eq!(line_align(26), Align::Center, "centre by line");
+        assert_eq!(line_align(22), Align::Center, "bottom centre by line");
+    }
+
+    /// A point low on the canvas is on screen.
+    #[test]
+    fn a_point_low_on_the_canvas_is_on_screen() {
+        let n = anchored(Vec2::new(1200.0, 1080.0), 10);
+        assert_eq!((n.left, n.top), (Val::Percent(75.0), Val::Percent(90.0)));
+    }
+
     #[test]
     fn requests_reach_the_text_through_the_sim_events() {
         let mut app = App::new();
@@ -343,8 +381,8 @@ mod tests {
         app.add_plugins(MinimalPlugins).add_message::<SimMsg>().insert_resource(Theme::default());
         crate::app::configure_sets(&mut app);
         build(&mut app);
-        let plain = Presentation::Message { id: 1, text: "a".into(), x: 512, y: 192, justify: 0, rgb: [Fixed::ONE, Fixed::ZERO, Fixed::ZERO], fade: false, seconds: None };
-        let centred = Presentation::Message { id: 2, text: "b".into(), x: 256, y: 384, justify: 10, rgb: [Fixed::ZERO, Fixed::ONE, Fixed::ZERO], fade: true, seconds: None };
+        let plain = Presentation::Message { id: 1, text: "a".into(), x: 800, y: 300, justify: 0, rgb: [Fixed::ONE, Fixed::ZERO, Fixed::ZERO], fade: false, seconds: None };
+        let centred = Presentation::Message { id: 2, text: "b".into(), x: 400, y: 600, justify: 10, rgb: [Fixed::ZERO, Fixed::ONE, Fixed::ZERO], fade: true, seconds: None };
         for p in [plain, centred, Presentation::TeamText { text: "T".into() }] {
             app.world_mut().write_message(SimMsg(SimEvent::Present(p)));
         }
@@ -353,15 +391,15 @@ mod tests {
         let d = drawn(&mut app);
         let find = |text: &str, colour: Color| d.iter().find(|x| x.4 == text && x.5 == colour).cloned();
         let pct = Val::Percent;
-        // (512, 192) on 1024 by 768, top left.
+        // (800, 300) on the canvas, top left.
         assert_eq!(find("a", Color::srgb(1.0, 0.0, 0.0)), Some((pct(50.0), pct(25.0), JustifyContent::FlexStart, AlignItems::FlexStart, "a".into(), Color::srgb(1.0, 0.0, 0.0))), "{d:?}");
-        // Centred both ways about (256, 384); a fading line starts from nothing.
+        // Centred both ways about (400, 600); a fading line starts from nothing.
         assert_eq!(find("b", Color::srgb(0.0, 0.0, 0.0)), Some((pct(25.0), pct(50.0), JustifyContent::Center, AlignItems::Center, "b".into(), Color::srgb(0.0, 0.0, 0.0))), "{d:?}");
         // The team text and its shadow one pixel down and right.
         let team = find("T", TEAM_TEXT_COLOUR).expect("team text");
-        assert_eq!((team.0, team.1), (pct(50.0 / 1024.0 * 100.0), pct(740.0 / 768.0 * 100.0)));
+        assert_eq!((team.0, team.1), (pct(50.0 / 1600.0 * 100.0), pct(740.0 / 1200.0 * 100.0)));
         let shadow = find("T", TEAM_TEXT_SHADOW).expect("shadow");
-        assert_eq!((shadow.0, shadow.1), (pct(51.0 / 1024.0 * 100.0), pct(741.0 / 768.0 * 100.0)));
+        assert_eq!((shadow.0, shadow.1), (pct(51.0 / 1600.0 * 100.0), pct(741.0 / 1200.0 * 100.0)));
         assert_eq!(d.len(), 4, "{d:?}");
 
         // A fade step recolours the same text entity; nothing is respawned.

@@ -149,20 +149,48 @@ pub struct TumbleTarget {
     pub base: Quat,
 }
 
-/// Tumble weights a mission script set on the map's nebulae (`Presentation::NebulaSpin` naming a map
-/// region), by region, for as long as the region is there ([`apply_script_spins`]). A restart clears
-/// them; a loaded game takes them from its mission (`mission_host::share_nebula_spins`).
+/// Tumble weights a mission script set on nebulae: `.0` the map's nebulae (`Presentation::NebulaSpin` naming a
+/// map region), by region, for as long as the region is there; `.1` the nebula units a script made, by unit,
+/// for as long as the unit is there ([`apply_script_spins`]); `.2` the units of `.1` the client's view has
+/// shown, so a unit's weights are dropped only once it was there and is gone (a loaded game's weights arrive
+/// before its first view). A restart clears them; a loaded game takes them from its mission
+/// (`mission_host::share_nebula_spins`).
 #[derive(Resource, Default, Debug, Clone, PartialEq)]
-pub struct ScriptNebulaSpins(pub std::collections::BTreeMap<u32, Vec3>);
+pub struct ScriptNebulaSpins(
+    pub std::collections::BTreeMap<u32, Vec3>,
+    pub std::collections::BTreeMap<sta_sim::EntityId, Vec3>,
+    pub std::collections::BTreeSet<sta_sim::EntityId>,
+);
 
-/// A script's weights replace a map nebula's own: roll, pitch and yaw are the axis weights in the
-/// engine's order (the loader's nebula fields, read from the loader source and the executable, static).
-/// Every drawn nebula of a region with weights takes them (a nebula drawn again later too); one without
-/// goes back to its own. The weights of a region the sim removed are dropped.
+impl ScriptNebulaSpins {
+    /// Keep the weights a script set on nebula `id`: a map nebula's by its region, a unit's by the unit.
+    pub fn set(&mut self, id: sta_sim::EntityId, axes: Vec3) {
+        match sta_sim::present::map_region_of(id) {
+            Some(region) => self.0.insert(region, axes),
+            None => self.1.insert(id, axes),
+        };
+    }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+        self.1.clear();
+        self.2.clear();
+    }
+}
+
+/// The light of a nebula unit (a script made it): the unit whose weights it takes.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct UnitNebula(pub sta_sim::EntityId);
+
+/// A script's weights replace a nebula's own: roll, pitch and yaw are the axis weights in the engine's order
+/// (the loader's nebula fields, read from the loader source and the executable, static). Every drawn nebula
+/// of a region with weights takes them (a nebula drawn again later too), and so does a nebula unit's light;
+/// one without goes back to its own. The weights of a region the sim removed, or of a unit that is gone,
+/// are dropped.
 pub fn apply_script_spins(
     link: Option<Res<crate::sim_link::SimLink>>,
     mut spins: ResMut<ScriptNebulaSpins>,
-    mut glows: Query<(&mut NebulaGlow, &TumbleTarget)>,
+    mut glows: Query<(&mut NebulaGlow, Option<&TumbleTarget>, Option<&UnitNebula>)>,
     regions: Query<&crate::render::stock::nebula::MapRegion>,
 ) {
     if let Some(link) = link {
@@ -170,14 +198,58 @@ pub fn apply_script_spins(
         if !spins.0.is_empty() && rows.iter().any(|(i, r)| r.removed && spins.0.contains_key(i)) {
             spins.0.retain(|i, _| !rows.iter().any(|(j, r)| j == i && r.removed));
         }
+        let view = link.curr();
+        if spins.1.keys().any(|id| view.unit(*id).is_some() != spins.2.contains(id)) {
+            let ScriptNebulaSpins(_, units, seen) = &mut *spins;
+            units.retain(|id, _| match view.unit(*id) {
+                Some(_) => {
+                    seen.insert(*id);
+                    true
+                }
+                // Gone once shown: dropped; not shown yet (a loaded game's first frames): kept.
+                None => !seen.remove(id),
+            });
+        }
     }
-    for (mut glow, target) in &mut glows {
-        let Ok(region) = regions.get(target.entity) else { continue };
-        let axes = spins.0.get(&region.0).copied().unwrap_or(glow.own_axes);
+    for (mut glow, target, unit) in &mut glows {
+        let script = match (unit, target.and_then(|t| regions.get(t.entity).ok())) {
+            (Some(unit), _) => spins.1.get(&unit.0),
+            (None, Some(region)) => spins.0.get(&region.0),
+            (None, None) => continue,
+        };
+        let axes = script.copied().unwrap_or(glow.own_axes);
         if glow.axes != axes {
             glow.axes = axes;
         }
     }
+}
+
+/// A draw in [0, 1) from `seed`'s `n`th value.
+fn unit_draw(seed: u64, n: u64) -> f32 {
+    (mix_seed(seed.wrapping_add(n.wrapping_mul(0x632b_e59b_d9b4_e019))) >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// The puffs and light of a nebula unit a script made (`unit`, sim id `id`, class keys `odf`): the same engine
+/// nebula object as a map's, so drawn as the map's are (`map::spawn_objects`): a pivot child the puffs hang
+/// under, turned from a random start orientation by the tumble ([`TumbleTarget`]), with the board fade
+/// ([`crate::render::nebula::NebulaBoards`]), and a child light that steps the phase and takes the script's
+/// weights ([`UnitNebula`]). `turns`: whether the nebula has weights of its own (not in Roots). The draws come
+/// from the unit's id. Returns the pivot. Every nebula unit carries the light (the Armada I chance is not
+/// applied: no Armada I script makes a nebula).
+pub fn attach_unit_nebula(commands: &mut Commands, unit: Entity, id: sta_sim::EntityId, odf: &sta_odf::Odf, turns: bool) -> Entity {
+    let seed = u64::from(id.0) ^ 0x51a7_c3e9_0d24_86bf;
+    let start = start_orientation([unit_draw(seed, 1), unit_draw(seed, 2), unit_draw(seed, 3)]);
+    let radius = sta_content::nebula_radius(odf);
+    let pivot = commands.spawn((
+        Transform::from_rotation(start),
+        Visibility::Inherited,
+        crate::render::nebula::NebulaBoards { radius },
+        ChildOf(unit),
+    )).id();
+    let glow = NebulaGlow::from_keys(|k| odf.f32(k), unit_draw(seed, 0), radius)
+        .with_axes([unit_draw(seed, 4), unit_draw(seed, 5), unit_draw(seed, 6)], turns);
+    commands.spawn((glow, Transform::IDENTITY, Visibility::default(), TumbleTarget { entity: pivot, base: start }, UnitNebula(id), ChildOf(unit)));
+    pivot
 }
 
 /// One nebula's light: its keys and its phase.
@@ -453,6 +525,7 @@ pub(crate) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bevy::ecs::system::RunSystemOnce;
 
     fn glow(keys: &[(&str, f32)]) -> NebulaGlow {
         NebulaGlow::from_keys(|k| keys.iter().find(|(n, _)| *n == k).map(|(_, v)| *v), 0.0, 50.0)
@@ -710,6 +783,69 @@ mod tests {
         app.world_mut().resource_mut::<ScriptNebulaSpins>().0.extend([(0, script), (1, script)]);
         app.update();
         assert_eq!(app.world().resource::<ScriptNebulaSpins>().0.keys().copied().collect::<Vec<_>>(), [0], "region 1 is gone");
+        // A unit the view has not shown yet (a loaded game's weights come before its first view): kept.
+        app.world_mut().resource_mut::<ScriptNebulaSpins>().set(sta_sim::EntityId(42), script);
+        app.update();
+        assert_eq!(app.world().resource::<ScriptNebulaSpins>().1.len(), 1, "not shown yet: kept");
+        // Shown, then gone: its weights go.
+        app.world_mut().resource_mut::<ScriptNebulaSpins>().2.insert(sta_sim::EntityId(42));
+        app.update();
+        assert!(app.world().resource::<ScriptNebulaSpins>().1.is_empty(), "gone once shown: dropped");
+        assert!(app.world().resource::<ScriptNebulaSpins>().2.is_empty());
+    }
+
+    /// A script-made nebula unit gets a turned pivot with the board fade, and a light that tumbles it: still
+    /// without weights (Roots), turning once the script sets them.
+    #[test]
+    fn a_nebula_unit_gets_its_pivot_and_a_light_that_tumbles_it() {
+        let mut app = App::new();
+        app.init_resource::<ScriptNebulaSpins>().init_resource::<NebulaLights>().init_resource::<crate::render::hulls::HullView>()
+            .add_systems(Update, (apply_script_spins, update).chain());
+        let unit = app.world_mut().spawn((Transform::IDENTITY, GlobalTransform::IDENTITY)).id();
+        let odf = sta_odf::Odf::default();
+        let pivot = app.world_mut().run_system_once(move |mut c: Commands| attach_unit_nebula(&mut c, unit, sta_sim::EntityId(7), &odf, false)).unwrap();
+        app.world_mut().flush();
+        assert!(app.world().get::<crate::render::nebula::NebulaBoards>(pivot).is_some());
+        assert_eq!(app.world().get::<ChildOf>(pivot).map(ChildOf::parent), Some(unit));
+        let start = app.world().get::<Transform>(pivot).unwrap().rotation;
+        let mut q = app.world_mut().query::<(&NebulaGlow, &TumbleTarget, &UnitNebula)>();
+        let (g, t, u) = q.single(app.world()).unwrap();
+        assert_eq!((g.axes, t.entity, t.base, u.0), (Vec3::ZERO, pivot, start, sta_sim::EntityId(7)));
+        app.update();
+        assert!(app.world().get::<Transform>(pivot).unwrap().rotation.angle_between(start) < 1e-5, "no weights: no turn");
+        app.world_mut().resource_mut::<ScriptNebulaSpins>().set(sta_sim::EntityId(7), Vec3::new(0.0, 0.0, 1.0));
+        app.update();
+        // A test app has no clock: the phase steps by hand, as a drawn game cycle would.
+        let mut q = app.world_mut().query::<&mut NebulaGlow>();
+        let mut g = q.single_mut(app.world_mut()).unwrap();
+        assert_eq!(g.axes, Vec3::new(0.0, 0.0, 1.0));
+        g.step();
+        app.update();
+        assert!(app.world().get::<Transform>(pivot).unwrap().rotation.angle_between(start) > 1e-4, "the script's weights turn it");
+    }
+
+    /// A nebula unit a script made tumbles by the weights the script set on it, and by its own once they
+    /// are cleared; a map nebula's weights do not reach it, nor its weights a map nebula.
+    #[test]
+    fn script_spins_reach_the_light_of_their_nebula_unit() {
+        use crate::render::stock::nebula::MapRegion;
+        let mut app = App::new();
+        app.init_resource::<ScriptNebulaSpins>().add_systems(Update, apply_script_spins);
+        let own = Vec3::ZERO;
+        let unit = app.world_mut().spawn((glow(&[]).with_axes([0.2, 0.4, 0.6], false), UnitNebula(sta_sim::EntityId(5)))).id();
+        let board = app.world_mut().spawn(MapRegion(5)).id();
+        let map = app.world_mut().spawn((glow(&[]).with_axes([0.2, 0.4, 0.6], false), TumbleTarget { entity: board, base: Quat::IDENTITY })).id();
+        let axes = |app: &App, e: Entity| app.world().get::<NebulaGlow>(e).unwrap().axes;
+        let script = Vec3::new(0.0, 0.0, 0.3);
+        app.world_mut().resource_mut::<ScriptNebulaSpins>().set(sta_sim::EntityId(5), script);
+        app.update();
+        assert_eq!((axes(&app, unit), axes(&app, map)), (script, own), "the unit's, not region 5's");
+        app.world_mut().resource_mut::<ScriptNebulaSpins>().set(sta_sim::present::map_region_handle(5).unwrap(), Vec3::ONE);
+        app.update();
+        assert_eq!((axes(&app, unit), axes(&app, map)), (script, Vec3::ONE));
+        app.world_mut().resource_mut::<ScriptNebulaSpins>().clear();
+        app.update();
+        assert_eq!((axes(&app, unit), axes(&app, map)), (own, own));
     }
 
     #[test]

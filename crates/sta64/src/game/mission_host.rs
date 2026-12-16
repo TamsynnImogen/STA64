@@ -424,13 +424,15 @@ fn share_removals(handle: Option<Res<MissionHandle>>, mut commands: Commands) {
     }
 }
 
-/// A new or loaded mission's runtime gives the map nebulae's spin weights it keeps: a loaded game's
+/// A new or loaded mission's runtime gives the nebulae's spin weights it keeps (map nebulae by region,
+/// script-made nebula units by unit): a loaded game's
 /// caught-up script set them before the save, and no presentation event carries them again.
 pub(crate) fn share_nebula_spins(handle: Option<Res<MissionHandle>>, spins: Option<ResMut<crate::render::stock::nebula_light::ScriptNebulaSpins>>) {
     let (Some(handle), Some(mut spins)) = (handle.filter(|h| h.is_changed()), spins) else { return };
-    spins.0 = handle.with(|rt| rt.nebula_spins()).into_iter()
-        .filter_map(|(id, axes)| Some((sta_sim::present::map_region_of(id)?, Vec3::from(axes.map(|a| a.to_f32())))))
-        .collect();
+    spins.clear();
+    for (id, axes) in handle.with(|rt| rt.nebula_spins()) {
+        spins.set(id, Vec3::from(axes.map(|a| a.to_f32())));
+    }
 }
 
 /// The sim of a launched mission starts stepping (or, back at the front end, is not held for ever).
@@ -836,11 +838,11 @@ mod spin_tests {
     }
 
     /// A new or loaded mission replaces the client's spins with the ones its runtime keeps: a map
-    /// nebula's (by region) and nothing stale from before; a script-made unit's is not drawn.
+    /// nebula's (by region) and nothing stale from before.
     #[test]
     fn a_loaded_missions_runtime_gives_the_map_nebulae_their_spins_again() {
         let mut app = App::new();
-        app.insert_resource(ScriptNebulaSpins([(9, Vec3::ONE)].into_iter().collect())).add_systems(Update, share_nebula_spins);
+        app.insert_resource(ScriptNebulaSpins([(9, Vec3::ONE)].into_iter().collect(), [(sta_sim::EntityId(3), Vec3::ONE)].into_iter().collect(), Default::default())).add_systems(Update, share_nebula_spins);
         let region = sta_sim::present::map_region_handle(2).unwrap();
         let cfg = sta_mission::api::MissionConfig {
             regions: vec![sta_content::Region {
@@ -856,5 +858,6 @@ mod spin_tests {
         app.insert_resource(handle(rt));
         app.update();
         assert_eq!(app.world().resource::<ScriptNebulaSpins>().0.iter().map(|(&r, &a)| (r, a)).collect::<Vec<_>>(), [(2, Vec3::new(0.5, 0.0, 2.0))]);
+        assert!(app.world().resource::<ScriptNebulaSpins>().1.is_empty(), "nothing stale");
     }
 }
