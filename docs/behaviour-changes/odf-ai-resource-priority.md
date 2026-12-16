@@ -1,4 +1,4 @@
-# PR #NNNN: Computer freighters mine by the AI's resource priority, as in the original
+# PR #2151: Computer freighters mine by the AI's resource priority, as in the original
 
 Evidence grade: read from the executables (stock Armada II, the Fleet Operations 3.x and Evolution engines, Roots' engine), static; the ranking routine is the same in all four. Not run on the bench.
 
