@@ -480,9 +480,11 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     if profile.is_armada2() && max_key.is_none() && current_key.is_none() {
         d.shields.max = d.hull;
     }
-    // `crewCost` is a whole number in every engine: the fraction is dropped (read from the
-    // executables, static; the Fleet Operations engine class is unchanged).
-    d.crew = Fixed::from_int(r.num("crewCost").unwrap_or(0.0).clamp(0.0, 1.0e9).trunc() as i32);
+    // `crewCost` is a whole number in the Armada II family engines: the fraction is dropped (read
+    // from the executables, static; the Fleet Operations engine class is unchanged). Armada I
+    // (paused) and Native keep the value as read.
+    let crew = r.fixed("crewCost");
+    d.crew = if profile.is_armada2() { Fixed::from_bits((crew.to_bits() >> 32) << 32) } else { crew };
     d.maximum_crew = odf.raw("maximumCrew").map(|_| r.fixed("maximumCrew"));
     // Command-palette relay flags: Armada I reads none of them (read from the executable, static),
     // so they stay absent there and recrew follows the class alone.
@@ -1063,7 +1065,7 @@ fn creation_default(odf: &Odf, key: &str, file: &str, warnings: &mut Vec<Warning
 
 /// The `percentNebulaWarn` value that marks a Roots officer-cap carrier, compared as the parsed
 /// 32-bit float (read from the executable, static).
-const ROOTS_OFFICER_CAP_SENTINEL: f32 = 0.12345;
+pub const ROOTS_OFFICER_CAP_SENTINEL: f32 = 0.12345;
 
 /// The CON-55 stat keys of a unit ODF. A value that does not parse warns and stays unset.
 fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::UnitStatsDef {

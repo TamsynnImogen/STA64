@@ -7,8 +7,9 @@
 //! content fields): per tick of a living beam the station yields
 //! `miningRate x miningMultiplier x race miningRateModifier / TICK_HZ` into its owner's metal,
 //! whatever it drains: it drains the first resource in engine order (dilithium, latinum, metal,
-//! biomatter) that its `resourcesCanHandle` names and the node still holds, limited by what
-//! remains. At or below `trickleAmount` the node holds there and yields
+//! biomatter) that its `resourcesCanHandle` names and the node holds above zero, limited by what
+//! remains; with none, nothing happens (so a node held at a `trickleAmount` of zero pays no
+//! station). Native content mines the node's own resource into that resource. At or below `trickleAmount` the node holds there and yields
 //! `trickleMiningRateFraction` of that rate; an infinite node never falls. Absent keys take the
 //! engine defaults the content reader resolves (#1786).
 //!
@@ -25,7 +26,7 @@
 use sta_content::ContentDb;
 use sta_core::{Fixed, PlayerId};
 
-use super::{Economy, RESOURCES, mine_step, node_rate, node_trickle, per_tick};
+use super::{Economy, RESOURCES, mine_step, node_rate, node_resource, node_trickle, per_tick};
 use sta_content::resources::METAL;
 use crate::production::orbit;
 use crate::world::{Entities, NEUTRAL};
@@ -80,13 +81,17 @@ impl Economy {
             if node.mining_rate.is_none() && !db.profile().is_armada2() {
                 continue;
             }
-            // The first resource in engine order that the station handles and the node still
-            // holds; none: nothing happens (read from the executable, static, #1786).
-            let Some(kind) = (0..RESOURCES as u8).find(|&r| {
-                handles[usize::from(r)] && self.left_of(db, planet.id, planet_def, r) > Fixed::ZERO
-            }) else {
-                continue;
+            // Armada II family: the first resource in engine order that the station handles and
+            // the node holds above zero; none, nothing happens, so a node held at a floor of zero
+            // pays a station nothing while freighters there still trickle (read from the
+            // executable, static, #1786). Native: the node's own resource, when handled.
+            let a2 = db.profile().is_armada2();
+            let kind = if a2 {
+                (0..RESOURCES as u8).find(|&r| handles[usize::from(r)] && self.left_of(db, planet.id, planet_def, r) > Fixed::ZERO)
+            } else {
+                Some(node_resource(db, planet_def).min(RESOURCES as u8 - 1)).filter(|&r| handles[usize::from(r)])
             };
+            let Some(kind) = kind else { continue };
             let race = race_modifiers.iter().find(|(p, _)| *p == e.owner).and_then(|(_, m)| *m).unwrap_or(Fixed::ONE);
             let per = per_tick(product(node_rate(db, planet_def), mult, race));
             let left = self.left_of(db, planet.id, planet_def, kind);
@@ -95,9 +100,11 @@ impl Economy {
             if let Some(rest) = rest {
                 self.set_left(db, planet.id, planet_def, kind, rest);
             }
-            // Whatever pool it drains, the station banks metal (read from the executable, static).
+            // Whatever pool it drains, an Armada II family station banks metal (read from the
+            // executable, static); Native banks the resource it drained.
+            let bank = if a2 { METAL } else { usize::from(kind) };
             if amount > Fixed::ZERO {
-                self.slot(e.owner)[METAL] = self.slot(e.owner)[METAL] + amount;
+                self.slot(e.owner)[bank] = self.slot(e.owner)[bank] + amount;
             }
         }
     }

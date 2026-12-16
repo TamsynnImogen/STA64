@@ -987,8 +987,9 @@ impl Races {
                 StartingResources::Lots => (r.lots_stock, r.lots_crew),
             };
             // Armada II family: a race without the key starts at zero of that resource, crew
-            // included; skirmish never falls back to the header (only mission maps read its
-            // starting values; read from the executables, static, and no hook changes it).
+            // included; skirmish never falls back to the header (read from the executables,
+            // static, and no hook changes it). The originals' mission maps take the header's
+            // start instead; STA64 has no such path yet (interim, `docs/todo/odf-economy-sweep.md`).
             if db.profile().is_armada2() {
                 crew = crew.or(Some(0));
             }

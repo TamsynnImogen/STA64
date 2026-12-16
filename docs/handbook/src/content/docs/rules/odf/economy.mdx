@@ -103,7 +103,8 @@ Each profile reads the freighter and economy keys its original game reads:
   cost the owner nothing.
 - **Start resources** (Armada II family). A race without a `normal<Resource>`,
   `normalCrew`, `lots<Resource>` or `lotsCrew` key starts at zero of that
-  resource in a skirmish; only mission maps take the `RTS_CFG.h` start.
+  resource in a skirmish, crew included. The originals' mission maps take the
+  `RTS_CFG.h` start instead; STA64 does not do that yet (interim).
 - **Officer-cap carriers** (Roots only). Give a class one fixed sentinel value
   in `percentNebulaWarn` (the Roots engine's; it stays the nebula warning
   threshold too) and its `maxExtraWeapons` becomes an officer-limit bonus: a
@@ -113,7 +114,7 @@ Each profile reads the freighter and economy keys its original game reads:
   lower it; a removal changes nothing.
 - **Cancelled builds** (Armada II family). A cancel refunds what the team's
   race pays at that moment, so a race change in between changes the refund.
-- **`crewCost`** is a whole number in every game: the fraction is dropped.
+- **`crewCost`** is a whole number in the Armada II family: the fraction is dropped.
 - **Latinum fields** (class `latinum`) never block in the Armada II family and
   Native: a station may be placed over one and craft fly through it. The class
   reads neither `canWeBuildInHere` nor `addToPathPlanner`. Armada I has no

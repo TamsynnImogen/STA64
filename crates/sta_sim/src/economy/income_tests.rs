@@ -210,7 +210,11 @@ fn a_station_drains_its_first_handled_pool_and_banks_metal() {
     let mut c = case();
     c.node.amounts = [Some(Fixed::from_int(30)), None, Some(Fixed::from_int(1000)), None];
     c.station.can_handle = Some([true, false, true, false]);
+    // Native keeps the node's own resource (metal here) and banks it as itself.
     let (sim, metal, metal_left) = run(db(&c, true, true), v(RING, 0), PlayerId(0), PERIOD * 10);
+    assert!(sim.economy.pools.is_empty(), "Native leaves the dilithium pool alone");
+    assert!(near(metal, 74.2) && near(metal_left.unwrap(), 1000.0 - 74.2), "{metal:?} {metal_left:?}");
+    let (sim, metal, metal_left) = run(db_as(sta_content::Profile::Fo4, &c, true, true), v(RING, 0), PlayerId(0), PERIOD * 10);
     let world = sim.economy.pools.keys().next().map(|(id, _)| *id).expect("the dilithium pool was written");
     // Dilithium first: its 30 run dry, then metal; all of it is paid as metal.
     assert_eq!(sim.economy.pools.get(&(world, 0)).copied(), Some(Fixed::ZERO));

@@ -116,12 +116,11 @@ fn installed_units_obey_the_key_rules() {
 /// carrier, with its `maxExtraWeapons` (zero when absent); other values and other games do not.
 #[test]
 fn the_roots_officer_cap_sentinel_is_read_bit_for_bit_and_only_under_roots() {
-    let files: [(&str, &str); 4] = [
-        ("u_carrier.odf", "unitName = \"x\"\nclassLabel = \"craft\"\npercentNebulaWarn = 0.12345\nmaxExtraWeapons = 7\n"),
-        ("u_bare.odf", "unitName = \"x\"\nclassLabel = \"craft\"\npercentNebulaWarn = 0.12345\n"),
-        ("u_near.odf", "unitName = \"x\"\nclassLabel = \"craft\"\npercentNebulaWarn = 0.12346\nmaxExtraWeapons = 7\n"),
-        ("u_plain.odf", PLAIN),
-    ];
+    let sentinel = sta_content::unit::ROOTS_OFFICER_CAP_SENTINEL;
+    let carrier = format!("unitName = \"x\"\nclassLabel = \"craft\"\npercentNebulaWarn = {sentinel}\nmaxExtraWeapons = 7\n");
+    let bare = format!("unitName = \"x\"\nclassLabel = \"craft\"\npercentNebulaWarn = {sentinel}\n");
+    let near = format!("unitName = \"x\"\nclassLabel = \"craft\"\npercentNebulaWarn = {}\nmaxExtraWeapons = 7\n", f32::from_bits(sentinel.to_bits() + 1));
+    let files: [(&str, &str); 4] = [("u_carrier.odf", &carrier), ("u_bare.odf", &bare), ("u_near.odf", &near), ("u_plain.odf", PLAIN)];
     let load_as = |profile| {
         let names: Vec<String> = files.iter().map(|f| f.0.trim_end_matches(".odf").to_owned()).collect();
         load_with(profile, &Overrides::default(), &names, &mut |name, version| {

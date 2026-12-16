@@ -88,14 +88,16 @@ fn hash_tracks_effective_capacity_only() {
     assert_ne!(larger.hash(), zero.hash());
 }
 
-/// `crewCost` is a whole number in every engine: the fraction is dropped, and an absent
-/// `maximumCrew` takes that whole value (read from the executables, static).
+/// `crewCost` is a whole number in the Armada II family engines: the fraction is dropped, and an
+/// absent `maximumCrew` takes that whole value (read from the executables, static). Armada I
+/// (paused) and Native keep the value as read.
 #[test]
-fn crew_cost_drops_its_fraction_in_every_profile() {
+fn crew_cost_drops_its_fraction_in_the_armada_two_family() {
     for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        let (db, warnings) = load(profile, &format!("{CRAFT}crewCost = 37.9\n"), None);
+        let (db, warnings) = load(profile, &format!("{CRAFT}crewCost = 37.5\n"), None);
         assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
-        assert_eq!(ship(&db).crew, f(37), "{profile:?}");
+        let want = if profile.is_armada2() { f(37) } else { Fixed::from_f64(37.5) };
+        assert_eq!(ship(&db).crew, want, "{profile:?}");
         assert_eq!(ship(&db).maximum_crew, None);
     }
 }
