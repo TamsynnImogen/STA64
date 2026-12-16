@@ -699,6 +699,10 @@ pub(crate) fn attach_models(
                 ctx.commands.spawn((
                     crate::render::build_visuals::EmbryoMesh, Transform::IDENTITY, Visibility::Inherited, ChildOf(e),
                 )).id()
+            } else if let Some(unit) = sim && def.class.0.eq_ignore_ascii_case("nebula_obj") {
+                // A nebula a script made: its puffs tumble as a map nebula's (`render::stock::nebula_light`). Only
+                // this branch: a script's nebula is never under construction nor drawn with another model.
+                crate::render::stock::nebula_light::attach_unit_nebula(ctx.commands, e, unit.0, &def.raw, content.0.profile() != sta_content::Profile::Fo4)
             } else {
                 crate::render::spin::scenery_pivot(ctx.commands, e, &def.class.0, &def.raw, sim.map_or(0, |s| s.0.0 as u64))
             };
