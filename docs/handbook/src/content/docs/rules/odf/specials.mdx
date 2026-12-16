@@ -375,7 +375,10 @@ and the weapon fires only where its own target rule lets it (a special weapon
 such as an extraction beam: not at its own team or an ally, not at a planet,
 not with a full hold; a weapon on a hardpoint: only at an enemy craft or
 station). The original freighter then closes on a target it may not fire at
-and waits there; STA64's waits where it is. The native profile keeps its
+and waits there; STA64's waits where it is. The original also fires at a
+neutral craft (its fire test passes one that is neither ally nor enemy);
+STA64 does not yet. A running beam of the freighter is left alone; whether
+the original ends it on this order was not read. The native profile keeps its
 earlier rule: only an enemy is attacked. Without the key, or with `-1`, a
 freighter mines resources only.
 Armada I has not been compared yet and ignores the key.

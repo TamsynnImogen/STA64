@@ -369,12 +369,6 @@ pub fn a2_special_target_ok(
 }
 
 impl State {
-    /// Ends the channelled beams `id` runs (a new command replaced what it was doing), as the
-    /// order that switches a running beam off does.
-    pub(crate) fn end_channels_of(&mut self, id: EntityId) {
-        self.channels.retain(|c| c.source != id);
-    }
-
     /// End the toggled-on specials of `id`: its switched-on auras and boosts and its sustained
     /// beams ([`crate::Sim::toggle_off_for_cloak`]).
     pub(crate) fn end_toggles(&mut self, id: EntityId) {

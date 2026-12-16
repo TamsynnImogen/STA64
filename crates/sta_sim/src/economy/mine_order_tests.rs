@@ -488,3 +488,17 @@ fn an_attack_keeps_the_node_and_a_refused_conversion_ends_the_attack() {
         assert!(!sim.economy.is_mining(f), "{profile:?}");
     }
 }
+
+/// An idle empty record with a live node: Armada I and Native drop it, as before (only the
+/// Armada II family keeps a node on an idle record).
+#[test]
+fn an_idle_record_with_a_live_node_goes_outside_the_armada_two_family() {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let mut sim = game(latinum_content(profile));
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(600, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(2000, 0));
+        sim.economy.miners.insert(f, Miner { node: moon, res: 1, cargo: Fixed::ZERO, unloaded: Fixed::ZERO, phase: Phase::Idle });
+        sim.step(&[]);
+        assert_eq!(sim.economy.miners.get(f), None, "{profile:?}");
+    }
+}

@@ -71,9 +71,12 @@ impl Sim {
                     converted.push(id);
                 }
                 None if def.hardpoints.iter().any(|h| h.weapon.key == weapon) => {
-                    // A hardpoint weapon attacks only an enemy craft or station, as before: the
-                    // engine's freighter fires no regular weapon from its attack loop, and what
-                    // its fire test lets a regular weapon do on another target was not read.
+                    // A hardpoint weapon attacks only an enemy craft or station, as before. The
+                    // engine fires the named weapon through its per-slot fire routine (the
+                    // freighter's own automatic regular fire is empty), so the weapon's fire test
+                    // decides, and that test also passes a neutral craft (read from the
+                    // executable, static); STA64 does not fire at a neutral one yet (open, see
+                    // `docs/todo/odf-giveorder-final.md`).
                     if matches!(kind, EntityKind::Craft | EntityKind::Station) && id != node
                         && crate::relations::Diplomacy::new(&self.players, &self.relations).is_enemy(unit_owner, owner)
                     {
@@ -81,7 +84,8 @@ impl Sim {
                     }
                     converted.push(id);
                 }
-                // The named weapon is not mounted: the order does nothing for this unit.
+                // The named weapon is not mounted: the order does nothing for this unit (it
+                // neither mines nor attacks; the engine's case was not read, open).
                 None => {}
             }
         }
@@ -92,16 +96,13 @@ impl Sim {
         if armada2 && !converted.is_empty() {
             // The engine sets the attack command and clears the node whether or not the weapon
             // will fire: a refused attack leaves the freighter off its work (cargo and remembered
-            // station kept), and like any new command it ends what the freighter was doing
-            // (an attack, a script's order).
+            // station kept), and like any new order in STA64 it ends the freighter's attack and
+            // a script's order. Running beams are left alone (`docs/todo/odf-giveorder-final.md`).
             let refused: Vec<EntityId> = converted.iter().copied()
                 .filter(|&id| !special_taken.contains(&id) && self.weapons.attack_of(id) != Some(node))
                 .collect();
             if !refused.is_empty() {
                 self.weapons.stop_attack(&self.units, c.player, &refused);
-                for &id in &refused {
-                    self.specials.a2.end_channels_of(id);
-                }
                 self.clear_scripted(c.player, &refused);
             }
             self.economy.cancel(Some(db), &self.units, c.player, &converted);
