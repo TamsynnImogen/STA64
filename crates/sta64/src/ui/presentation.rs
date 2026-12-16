@@ -16,7 +16,9 @@
 //! | A1 `PreLoadBridgeScene`, `SetBridgeSceneRace`, `ShowBridgeScene`, `ShowBridgeOnScreen` | typed as [`BridgeScene`] and kept in [`BridgeState`]; [`super::bridge_scene`] draws the frame and layers with the cutscene or `PlayBridgeMovie` clip in its opening | race number 1 to 4 from the stock scripts; `ShowBridgeOnScreen` selects the clip's screen over the live cutscene (executable, static; measured) |
 //! | `Sound`, `StopSound` | [`PlayScriptSound`] (its own UI-bus stream, mixed with what plays, no queue or cut) / [`StopScriptSound`] (that stream alone; a stale id is ignored) (the audio lane resolves the name); the script's `IsAudioMessageDone` turns true when the clip's length has played ([`ScriptReply::SoundDone`], from `audio::SoundStarted`), at once if nothing plays it | clip length from the decoded file; the wait is measured for A1 only, for A2 and Fleet Ops **not measured** |
 //! | `WaitForKey` | Resume the mission's Enter wait after the presentation panels close | `ScriptReply::EnterKeyDone` |
-//! | `Music`, `StopMusic`, `Effect`, other `Call`s | Handled in other lanes or listed once in [`Unhandled`] | |
+//! | `Message`, `RemoveMessage`, `TeamText` | overlay text and the HUD's team text line ([`super::script_text`]) | the Roots loader's source and the executable, static; whether the engine's placement scales with the resolution **not read** |
+//! | `ChatPrompt` | the open chat box's prompt (`cheats::input`) | executable, static |
+//! | `Music`, `StopMusic`, `Effect`, `NebulaSpin`, other `Call`s | Handled in other lanes or listed once in [`Unhandled`] | |
 //!
 //! While a cineractive is on, the HUD and the notices are hidden and the fog layers are not drawn (the cinematic view's render list holds no HUD panel and the terrain pass draws fog and shroud only in the RTS view: Refit, read from the executable, static), and its end clears the fade.
 //!
@@ -690,6 +692,14 @@ pub(crate) fn consume(
             // MapPlugin swaps the background cube while leaving the point stars alone.
             Presentation::Call { name, args } if name == "A2.Starfield_Load_Background_Geometry"
                 && matches!(args.as_slice(), [Arg::Text(_)]) => {}
+            Presentation::Call { name, args } if name == "A2.Starfield_Load_New_Background_Geometry"
+                && matches!(args.as_slice(), [Arg::Text(_), Arg::Text(_)]) => {}
+            // Drawn by `script_text` (overlay messages, team text) and the chat box (`cheats::input`).
+            Presentation::Message { .. } | Presentation::RemoveMessage { .. } | Presentation::TeamText { .. } | Presentation::ChatPrompt { .. } => {}
+            // No drawn nebula carries a script handle yet (the map's nebulae are regions): kept as a gap.
+            Presentation::NebulaSpin { .. } => {
+                unhandled.note("NebulaSpin");
+            }
             // Shown elsewhere (movies, MED-03; the camera, camera_cinematic).
             Presentation::Movie { .. } | Presentation::StopMovie | Presentation::BridgeMovie { .. } | Presentation::StopBridgeMovie
             | Presentation::Shot { .. } | Presentation::CameraOffset { .. } => {}
@@ -1625,6 +1635,8 @@ impl Plugin for PresentationPlugin {
                 Update,
                 (clear_sounds_on_restart, consume, bridge_state, sound_replies, fade_cutscene_music, sync_notification_visibility, run_clock, movie_replies, skip_cineractive, apply_replies, end_messages_on_skip, toggle_objectives, queue_messages, ok_pressed, draw_titles.run_if(resource_exists::<Theme>), draw_fade, draw_panel.run_if(resource_exists::<Theme>), space_list_entries).chain().in_set(GameSet::Ui),
             );
+        // The script's overlay messages, `print` lines and team text.
+        super::script_text::build(app);
     }
 }
 

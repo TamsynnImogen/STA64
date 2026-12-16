@@ -26,6 +26,9 @@ pub struct CheatInput {
     pub text: String,
     pub blocked_this_frame: bool,
     pub(crate) chat_target: ChatTarget,
+    /// The prompt a mission script set while the box was open (the Roots loader's `TextInput.prompt`),
+    /// shown in place of the usual one until the box closes.
+    pub prompt: Option<String>,
     /// A key used to type must be released before its repeats become a game hotkey.
     quarantined: Vec<KeyCode>,
 }
@@ -51,8 +54,9 @@ impl Plugin for CheatInputPlugin {
             .init_resource::<ButtonInput<MouseButton>>()
             .add_message::<KeyboardInput>()
             .add_message::<CheatSubmitted>()
+            .add_message::<crate::sim_link::SimMsg>()
             .add_systems(PreUpdate, handle_input.after(InputSystems))
-            .add_systems(Update, sync_overlay);
+            .add_systems(Update, (script_prompt, sync_overlay).chain());
     }
 }
 
@@ -172,6 +176,21 @@ fn handle_input(
     }
 }
 
+/// A script's prompt reaches a chat box that is open now and no other (read from the executable, static); it lasts
+/// until the box closes.
+fn script_prompt(mut events: MessageReader<crate::sim_link::SimMsg>, mut input: ResMut<CheatInput>) {
+    for crate::sim_link::SimMsg(e) in events.read() {
+        if let sta_sim::SimEvent::Present(sta_sim::present::Presentation::ChatPrompt { text }) = e
+            && input.open
+        {
+            input.prompt = Some(text.clone());
+        }
+    }
+    if !input.open && input.prompt.is_some() {
+        input.prompt = None;
+    }
+}
+
 fn sync_overlay(
     mut commands: Commands,
     input: Res<CheatInput>,
@@ -186,7 +205,9 @@ fn sync_overlay(
         }
         return;
     }
-    let label = if let Some(net) = &net {
+    let label = if let Some(prompt) = &input.prompt {
+        format!("{prompt} {}|    Enter to send    Esc to cancel", input.text)
+    } else if let Some(net) = &net {
         let target = match input.chat_target {
             ChatTarget::All => "all players".into(),
             ChatTarget::Allies => "allies".into(),
@@ -352,6 +373,25 @@ mod tests {
                 .resource::<ButtonInput<KeyCode>>()
                 .pressed(KeyCode::KeyS)
         );
+    }
+
+    #[test]
+    fn a_script_prompt_reaches_an_open_box_only_and_ends_with_it() {
+        let (mut app, window) = app();
+        app.add_message::<crate::sim_link::SimMsg>().add_systems(Update, script_prompt);
+        let prompt = |app: &mut App, text: &str| {
+            let p = sta_sim::present::Presentation::ChatPrompt { text: text.into() };
+            app.world_mut().write_message(crate::sim_link::SimMsg(sta_sim::SimEvent::Present(p)));
+            app.update();
+        };
+        prompt(&mut app, "Closed:");
+        assert_eq!(app.world().resource::<CheatInput>().prompt, None, "no box open: nothing changes");
+        press(&mut app, window, KeyCode::Enter, None);
+        prompt(&mut app, "Word:");
+        assert_eq!(app.world().resource::<CheatInput>().prompt.as_deref(), Some("Word:"));
+        press(&mut app, window, KeyCode::Escape, None);
+        app.update();
+        assert_eq!(app.world().resource::<CheatInput>().prompt, None, "the next box has the usual prompt");
     }
 
     #[test]
