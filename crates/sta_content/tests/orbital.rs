@@ -32,11 +32,13 @@ fn the_keys_are_read_and_only_set_ones_move_the_hash() {
     assert!(!def(&db, "u_rock").can_have_orbital_station);
     assert_eq!(def(&db, "u_orbital").orbit_time, Some(Fixed::from_int(120)));
     assert_eq!(def(&db, "u_plain").orbit_time, None);
-    // A p_mining station without the key is still orbital; its hash is the class's alone.
+    // A p_mining station without the key orbits at the class's built-in time (read from the
+    // executable, static), and hashes like a station that writes that time.
     let no_time = load(&[("u_orbital.odf", &station(""))]);
-    assert_eq!(def(&no_time, "u_orbital").orbit_time, Some(Fixed::ZERO));
+    let built_in = def(&no_time, "u_orbital").orbit_time.unwrap();
+    assert!(built_in > Fixed::ZERO, "{built_in:?}");
     let h = |t: &str| load(&[("u_orbital.odf", &station(t))]).hash();
-    assert_eq!(h(""), h("orbitTime = 0\n"));
-    assert_ne!(h(""), h("orbitTime = 60\n"));
+    assert_eq!(h(""), h(&format!("orbitTime = {}\n", built_in.to_f32())));
+    assert_ne!(h(""), h("orbitTime = 0\n"));
     assert_eq!(sta_content::fake::db().hash(), 0xfa43_a218_4cb5_05ab);
 }

@@ -320,6 +320,24 @@ pub struct TechTree {
     sources: BTreeMap<String, TtSource>,
 }
 
+/// Which reader rules a tech tree load follows.
+#[derive(Debug, Clone, Copy, Default)]
+struct ReaderRules {
+    /// The Fleet Operations 4 hook's XML reader: booleans as numbers or
+    /// `true`/`false`, `race` read only on `<requirement>`. Fleet Operations 4
+    /// and Roots, which runs the same reader (hook, static).
+    fo4_xml: bool,
+    /// The Fleet Operations 4 `.tt` rule: a repeated row adds its group to
+    /// the earlier ones. Fleet Operations 4 only (Roots not traced).
+    fo4_tt: bool,
+}
+
+impl ReaderRules {
+    fn of(profile: Profile) -> ReaderRules {
+        ReaderRules { fo4_xml: TechTree::fleet_ops_reader(profile), fo4_tt: profile == Profile::FleetOps4 }
+    }
+}
+
 /// Where a tech tree entry's winning line is (CON-36 provenance for `why`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TtSource {
@@ -340,7 +358,7 @@ impl TechTree {
     /// finds nothing and is dropped. [`load_layered`](TechTree::load_layered)
     /// is the layered form, where a loop is an error.
     pub fn load(name: &str, load: &mut dyn FnMut(&str) -> Option<String>) -> (TechTree, Vec<Warning>) {
-        let (tree, warnings, _) = Self::load_inner(name, &mut |n, v| if v == 0 { load(n) } else { None }, false);
+        let (tree, warnings, _) = Self::load_inner(name, &mut |n, v| if v == 0 { load(n) } else { None }, ReaderRules::default());
         (tree, warnings)
     }
 
@@ -350,15 +368,43 @@ impl TechTree {
     /// inherits the copy below it, as ODFs do. Include cycles and malformed
     /// XML are errors.
     pub fn load_layered(name: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>) -> Result<(TechTree, Vec<Warning>), String> {
-        match Self::load_inner(name, load, false) {
+        match Self::load_inner(name, load, ReaderRules::default()) {
             (_, _, Some(ContentError::IncludeCycle(chain))) => Err(chain),
             (_, _, Some(error)) => Err(error.to_string()),
             (tree, warnings, None) => Ok((tree, warnings)),
         }
     }
 
+    /// Whether `profile` reads XML tech trees with the Fleet Operations 4
+    /// hook's reader: Fleet Operations 4 and Roots, which runs the same
+    /// reader (hook, static).
+    pub fn fleet_ops_reader(profile: Profile) -> bool {
+        matches!(profile, Profile::FleetOps4 | Profile::Fo4)
+    }
+
+    /// Drop each requirement `<obj>` of an XML entry that `known` does not
+    /// name as a class, as the Fleet Operations 4 and Roots reader does: an
+    /// ODF name that resolves to no class is not added to its requirement
+    /// (hook, static). Other readers keep it as a condition no one can meet.
+    /// Returns how many were dropped.
+    pub fn drop_unknown_requirement_objects(&mut self, known: impl Fn(&str) -> bool) -> usize {
+        let mut dropped = 0;
+        for entry in self.entries.values_mut() {
+            let from_tt = self.sources.get(&entry.odf).is_some_and(|source| !source.file.to_ascii_lowercase().ends_with(".xml"));
+            if from_tt {
+                continue;
+            }
+            for requirement in &mut entry.requirements {
+                let before = requirement.conditions.len();
+                requirement.conditions.retain(|c| !matches!(c, Condition::Have { odf, .. } if !known(odf)));
+                dropped += before - requirement.conditions.len();
+            }
+        }
+        dropped
+    }
+
     fn load_inner(
-        name: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>, fleet_ops_4: bool,
+        name: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>, rules: ReaderRules,
     ) -> (TechTree, Vec<Warning>, Option<ContentError>) {
         let mut tree = TechTree { name: name.to_owned(), ..Default::default() };
         let mut warnings = Vec::new();
@@ -366,7 +412,7 @@ impl TechTree {
         match load(name, 0) {
             Some(text) => {
                 let mut stack = vec![(tech_file_key(name), 0)];
-                apply_file(name, 0, &text, load, &mut tree, &mut stack, &mut warnings, &mut failure, fleet_ops_4);
+                apply_file(name, 0, &text, load, &mut tree, &mut stack, &mut warnings, &mut failure, rules);
             }
             None => warnings.push(Warning::new(name, "not found")),
         }
@@ -434,7 +480,7 @@ impl TechTree {
             }
             None
         };
-        let (tree, warnings, failure) = Self::load_inner(&name, &mut load, profile == Profile::FleetOps4);
+        let (tree, warnings, failure) = Self::load_inner(&name, &mut load, ReaderRules::of(profile));
         match failure {
             Some(error) => Err(error),
             None => Ok(Some((tree, warnings))),
@@ -816,7 +862,7 @@ fn apply_tt(
     stack: &mut Vec<(String, usize)>,
     warnings: &mut Vec<Warning>,
     failure: &mut Option<ContentError>,
-    fleet_ops_4: bool,
+    rules: ReaderRules,
 ) {
     tree.files.push(name.to_owned());
     let text = strip_comments(text);
@@ -832,7 +878,7 @@ fn apply_tt(
             if let Some(inc) = rest.strip_prefix("include") {
                 let inc = inc.trim().trim_matches(|c| c == '"' || c == '<' || c == '>');
                 let target = if tech_file_key(inc) == own_key { version + 1 } else { 0 };
-                apply_include(name, inc, target, load, tree, stack, warnings, failure, fleet_ops_4);
+                apply_include(name, inc, target, load, tree, stack, warnings, failure, rules);
             }
             // Any other `#` line is a comment.
             continue;
@@ -854,7 +900,7 @@ fn apply_tt(
         if n <= 0 && !deps.is_empty() {
             warnings.push(Warning::new(name, format!("{key}: lists prerequisites but says {n}")));
         }
-        if !fleet_ops_4 && !own.insert(key.clone()) {
+        if !rules.fo4_tt && !own.insert(key.clone()) {
             warnings.push(Warning::new(name, format!("{key}: listed twice, the later line wins")));
         }
         let mut requirements = if n > 0 && !deps.is_empty() {
@@ -866,7 +912,7 @@ fn apply_tt(
             Vec::new()
         };
         tree.sources.insert(key.clone(), TtSource { file: name.to_owned(), version, line: line_no + 1 });
-        if fleet_ops_4 && let Some(previous) = tree.entries.get_mut(&key) {
+        if rules.fo4_tt && let Some(previous) = tree.entries.get_mut(&key) {
             // Fleet Ops 4 keeps earlier alternatives when a later row adds a
             // group. Retain STA64's existing withholding flags.
             previous.withheld = n < 0;
@@ -890,13 +936,13 @@ fn apply_file(
     name: &str, version: usize, text: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>,
     tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
     failure: &mut Option<ContentError>,
-    fleet_ops_4: bool,
+    rules: ReaderRules,
 ) {
     if name.to_ascii_lowercase().ends_with(".xml") {
         tree.files.push(name.to_owned());
-        parse_xml(name, version, text, load, tree, stack, warnings, failure, fleet_ops_4);
+        parse_xml(name, version, text, load, tree, stack, warnings, failure, rules);
     } else {
-        apply_tt(name, version, text, load, tree, stack, warnings, failure, fleet_ops_4);
+        apply_tt(name, version, text, load, tree, stack, warnings, failure, rules);
     }
 }
 
@@ -905,7 +951,7 @@ fn apply_include(
     from: &str, name: &str, version: usize, load: &mut dyn FnMut(&str, usize) -> Option<String>,
     tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
     failure: &mut Option<ContentError>,
-    fleet_ops_4: bool,
+    rules: ReaderRules,
 ) {
     let key = tech_file_key(name);
     if stack.contains(&(key.clone(), version)) {
@@ -916,7 +962,7 @@ fn apply_include(
     }
     if let Some(text) = load(name, version) {
         stack.push((key, version));
-        apply_file(name, version, &text, load, tree, stack, warnings, failure, fleet_ops_4);
+        apply_file(name, version, &text, load, tree, stack, warnings, failure, rules);
         stack.pop();
     } else if version == 0 {
         warnings.push(Warning::new(from, format!("include not found: {name}")));
@@ -1160,7 +1206,7 @@ fn parse_xml(
     name: &str, version: usize, text: &str, load: &mut dyn FnMut(&str, usize) -> Option<String>,
     tree: &mut TechTree, stack: &mut Vec<(String, usize)>, warnings: &mut Vec<Warning>,
     failure: &mut Option<ContentError>,
-    fleet_ops_4: bool,
+    rules: ReaderRules,
 ) {
     let root = match parse_document(text) {
         Ok(r) => r,
@@ -1182,15 +1228,15 @@ fn parse_xml(
             "object" if child.attr("MODULE").is_some() => {
                 module_technology::ModuleTechnology::load(name, child, &mut tree.module_technologies, warnings);
             }
-            "object" => object(name, child, tree, warnings, fleet_ops_4),
-            "capacitylist" => capacity_list(name, child, tree, warnings, fleet_ops_4),
+            "object" => object(name, child, tree, warnings, rules),
+            "capacitylist" => capacity_list(name, child, tree, warnings, rules),
             "include" => {
                 if let Some(file) = child.attr("File").map(str::trim).filter(|file| !file.is_empty()) {
                     let target = if tech_file_key(file) == tech_file_key(name) { version + 1 } else { 0 };
-                    apply_include(name, file, target, load, tree, stack, warnings, failure, fleet_ops_4);
+                    apply_include(name, file, target, load, tree, stack, warnings, failure, rules);
                 }
             }
-            "parentinclude" => apply_include(name, name, version + 1, load, tree, stack, warnings, failure, fleet_ops_4),
+            "parentinclude" => apply_include(name, name, version + 1, load, tree, stack, warnings, failure, rules),
             other => warnings.push(Warning::new(name, format!("unknown element <{other}>"))),
         }
     }
@@ -1207,7 +1253,7 @@ fn int_attr(name: &str, n: &Node, attr: &str, warnings: &mut Vec<Warning>) -> Op
     }
 }
 
-fn capacity_list(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>, fleet_ops_4: bool) {
+fn capacity_list(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>, rules: ReaderRules) {
     let Some(list_name) = n.attr("name").map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()) else {
         warnings.push(Warning::new(name, "<capacitylist> without a name"));
         return;
@@ -1215,7 +1261,7 @@ fn capacity_list(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<W
     let mut list = CapacityList {
         name: list_name.clone(),
         max: int_attr(name, n, "maxCapValue", warnings).unwrap_or(1),
-        count_constructions: n.flag("countConstructions", true, fleet_ops_4),
+        count_constructions: n.flag("countConstructions", true, rules.fo4_xml),
         tooltip: n.attr("tooltip").unwrap_or("").to_owned(),
         tooltip_reached: n.attr("tooltipReached").unwrap_or("").to_owned(),
         tooltip_over: n.attr("tooltipOver").unwrap_or("").to_owned(),
@@ -1237,7 +1283,7 @@ fn capacity_list(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<W
     }
 }
 
-fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>, fleet_ops_4: bool) {
+fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>, rules: ReaderRules) {
     let Some(odf) = n.attr("ODF").map(stem).filter(|s| !s.is_empty()) else {
         warnings.push(Warning::new(name, "<object> without ODF"));
         return;
@@ -1249,8 +1295,9 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
         }
         None => (Vec::new(), None),
     };
-    // The Fleet Operations 4 XML reader only reads race on <requirement>.
-    if !fleet_ops_4 && let Some(race) = n.attr("race") {
+    // The Fleet Operations 4 and Roots XML reader only reads race on
+    // <requirement> (hook, static).
+    if !rules.fo4_xml && let Some(race) = n.attr("race") {
         requirements.push(Requirement {
             conditions: vec![Condition::Race(race.trim().to_ascii_lowercase())],
             ..Default::default()
@@ -1270,7 +1317,7 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
                     }
                     group
                 }).collect(),
-            hide_unavailable: r.flag("buttonHideUnavailable", false, fleet_ops_4),
+            hide_unavailable: r.flag("buttonHideUnavailable", false, rules.fo4_xml),
             id: int_attr(name, r, "ID", warnings).and_then(|id| i32::try_from(id).ok()),
             minimum_conditions: int_attr(name, r, "numSatisfied", warnings).unwrap_or(0),
             conditions: Vec::new(),
@@ -1280,13 +1327,13 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
         }
         for c in &r.children {
             match c.name.to_ascii_lowercase().as_str() {
-                "obj" => req.conditions.push(Condition::Have { odf: stem(&c.text), must_not: c.flag("mustNotHave", false, fleet_ops_4) }),
+                "obj" => req.conditions.push(Condition::Have { odf: stem(&c.text), must_not: c.flag("mustNotHave", false, rules.fo4_xml) }),
                 "ally" | "enemy" => {
                     let race = c.attr("race").map(|race| race.trim().to_ascii_lowercase()).filter(|race| !race.is_empty());
                     let mut objects = Vec::new();
                     for child in &c.children {
                         if child.name.eq_ignore_ascii_case("obj") {
-                            objects.push((stem(&child.text), child.flag("mustNotHave", false, fleet_ops_4)));
+                            objects.push((stem(&child.text), child.flag("mustNotHave", false, rules.fo4_xml)));
                         } else {
                             warnings.push(Warning::new(name, format!("{odf}: unknown team requirement element <{}>", child.name)));
                         }
@@ -1299,7 +1346,7 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
                 }),
                 "cap" => req.conditions.push(Condition::Unique {
                     max: int_attr(name, c, "maxCapValue", warnings).unwrap_or(1),
-                    count_constructions: c.flag("countConstructions", true, fleet_ops_4),
+                    count_constructions: c.flag("countConstructions", true, rules.fo4_xml),
                     tooltip: c.attr("tooltip").unwrap_or("").to_owned(),
                     tooltip_reached: c.attr("tooltipReached").unwrap_or("").to_owned(),
                     tooltip_over: c.attr("tooltipOver").unwrap_or("").to_owned(),
@@ -1318,8 +1365,8 @@ fn object(name: &str, n: &Node, tree: &mut TechTree, warnings: &mut Vec<Warning>
     if invalid { warnings.push(Warning::new(name, format!("{odf}: invalid customEval"))); }
     let entry = TechEntry {
         odf: odf.clone(),
-        withheld: !n.flag("buildPossible", true, fleet_ops_4) || invalid && requirements.iter().all(|req| req.groups.is_empty()),
-        dependency_build_possible: n.flag("dependencyBuildPossible", true, fleet_ops_4),
+        withheld: !n.flag("buildPossible", true, rules.fo4_xml) || invalid && requirements.iter().all(|req| req.groups.is_empty()),
+        dependency_build_possible: n.flag("dependencyBuildPossible", true, rules.fo4_xml),
         requirements,
         custom_eval,
     };

@@ -6,6 +6,6 @@ kind = "int"
 purpose = "Pathing cost of the nebula"
 
 [support]
-status = "partial"
-note = "Path-planner cost of a nebula, with an engine default when absent. Read by every game (read from the executable, static); STA64's absent default differs from the original's."
+status = "yes"
+note = "Path-planner cost of a nebula per cell, on the scale where open space is DEFAULT_TERRAIN_VALUE. Absent: open space in the Armada II family, whose engines never read NEBULAE_PATHING_COST (read from the executable, static). Armada I uses CANNOT_PATH_INTO_COST minus one when absent (read from the executable, static); STA64's Armada I profile still uses NEBULAE_PATHING_COST there (Armada I paused)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

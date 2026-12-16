@@ -369,6 +369,17 @@ impl ContentDb {
                         unit.race.trim())));
                 }
             }
+            if profile == Profile::Fo3 {
+                for (_, def) in &mut db.defs {
+                    let Def::Unit(unit) = def else { continue };
+                    let Some(name) = unit.required_allied_race.take() else { continue };
+                    unit.required_allied_race = races.allied_race_requirement(&name).unwrap_or_else(|| {
+                        warnings.push(Warning::new(format!("{}.odf", unit.odf), format!(
+                            "requiredAlliedRace \"{name}\" names no race (the race files' names compare with letter case); the original stops loading here, STA64 drops the requirement")));
+                        None
+                    });
+                }
+            }
         }
         let (rules, rule_warnings) = crate::Rules::load(vfs, &races)?;
         let rules = rules
@@ -662,7 +673,10 @@ impl ContentDb {
 
     /// This database gated by `tree` (replacing any), with the digest
     /// recomputed.
-    pub fn with_tech_tree(mut self, tree: TechTree) -> ContentDb {
+    pub fn with_tech_tree(mut self, mut tree: TechTree) -> ContentDb {
+        if TechTree::fleet_ops_reader(self.profile) {
+            tree.drop_unknown_requirement_objects(|odf| self.key(odf).is_some());
+        }
         self.tech = Some(Arc::new(tree));
         self.digest = digest_of(&self);
         self
@@ -1963,7 +1977,9 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         let flag = |b: Option<bool>| b.map_or_else(|| "-".to_owned(), |b| u8::from(b).to_string());
         c.raw("attack_planets", &group(Canon::new().raw("can", &flag(u.stats.can_attack_planets)).raw("only", &flag(u.stats.can_only_attack_planets))));
     }
-    if era != ContentEra::PreAlpha && db.profile() == Profile::Sta2Classic && let Some(weapon) = &u.cleansing_weapon {
+    // The whole Armada II family reads it (the colony reader is the stock one in every hook), so
+    // every one of those profiles digests it.
+    if era != ContentEra::PreAlpha && db.profile().is_armada2() && let Some(weapon) = &u.cleansing_weapon {
         c.text("cleansing_weapon", weapon);
     }
     if let Some(weapon) = &u.weapon_for_ships {
@@ -3136,6 +3152,77 @@ mod tests {
         let case: Vec<_> = warnings.iter().filter(|w| w.message.contains("letter case")).collect();
         assert_eq!(case.len(), 1, "{warnings:?}");
         assert_eq!(case[0].file, "loud.odf");
+    }
+
+    /// Dominion War resolves `requiredAlliedRace` with the engine's race lookup: exact case, the
+    /// race numbered first means no requirement, an unknown name warns and is dropped (STA64's
+    /// interim; the original stops loading).
+    #[test]
+    fn required_allied_race_resolves_with_letter_case_and_the_first_race_means_none() {
+        let dir = std::env::temp_dir().join(format!("sta_content_allied_race_{}", std::process::id()));
+        let odf = dir.join("Data").join("odf");
+        std::fs::create_dir_all(&odf).unwrap();
+        for (name, text) in [
+            ("races.odf", "numberofraces = 2\nrace0 = \"first.odf\"\nrace1 = \"second.odf\"\n"),
+            ("first.odf", "name = \"Wanderers\"\n"),
+            ("second.odf", "name = \"Starfarers\"\n"),
+            ("exact.odf", "classLabel = \"wingman\"\nrequiredAlliedRace = \"Starfarers\"\n"),
+            ("folded.odf", "classLabel = \"wingman\"\nrequiredAlliedRace = \"starfarers\"\n"),
+            ("first_race.odf", "classLabel = \"wingman\"\nrequiredAlliedRace = \"Wanderers\"\n"),
+        ] {
+            std::fs::write(odf.join(name), text).unwrap();
+        }
+        let vfs = sta_vfs::Vfs::mount_install(&dir, None).unwrap();
+        let (index, _) = OdfIndex::build(&vfs);
+        let (db, warnings) = ContentDb::load_as(&vfs, Profile::Fo3, &index).unwrap();
+        let (native, _) = ContentDb::load_as(&vfs, Profile::Native, &index).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let required = |db: &ContentDb, name: &str| db.unit(db.key(name).unwrap()).unwrap().required_allied_race.clone();
+        assert_eq!(required(&db, "exact").as_deref(), Some("starfarers"));
+        assert_eq!(required(&db, "folded"), None, "no race is named with that case");
+        assert_eq!(required(&db, "first_race"), None, "the first race is no requirement");
+        let unknown: Vec<_> = warnings.iter().filter(|w| w.message.contains("requiredAlliedRace")).collect();
+        assert_eq!(unknown.len(), 1, "{warnings:?}");
+        assert_eq!(unknown[0].file, "folded.odf");
+        assert_eq!(required(&native, "folded").as_deref(), Some("starfarers"), "Native keeps its folded compare");
+    }
+
+    /// Race numbers follow the `race#` slots: a nameless race0 still takes number zero, so the
+    /// race in slot one is a requirement, not the "first race" that means none.
+    #[test]
+    fn a_nameless_race_zero_keeps_its_number_for_required_allied_race() {
+        let dir = std::env::temp_dir().join(format!("sta_content_allied_race_slots_{}", std::process::id()));
+        let odf = dir.join("Data").join("odf");
+        std::fs::create_dir_all(&odf).unwrap();
+        for (name, text) in [
+            ("races.odf", "numberofraces = 3\nrace0 = \"blank.odf\"\nrace1 = \"second.odf\"\nrace2 = \"third.odf\"\n"),
+            ("blank.odf", "maxOfficers = 1\n"),
+            ("second.odf", "name = \"Starfarers\"\n"),
+            ("third.odf", "name = \"Wanderers\"\n"),
+            ("needs_second.odf", "classLabel = \"wingman\"\nrequiredAlliedRace = \"Starfarers\"\n"),
+        ] {
+            std::fs::write(odf.join(name), text).unwrap();
+        }
+        let vfs = sta_vfs::Vfs::mount_install(&dir, None).unwrap();
+        let (index, _) = OdfIndex::build(&vfs);
+        let (db, _) = ContentDb::load_as(&vfs, Profile::Fo3, &index).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let unit = db.unit(db.key("needs_second").unwrap()).unwrap();
+        assert_eq!(unit.required_allied_race.as_deref(), Some("starfarers"));
+    }
+
+    /// `cleansingWeaponIndex` is read on colony ships in the whole Armada II family, so it moves
+    /// the digest in each of those profiles, not stock Armada II alone.
+    #[test]
+    fn a_colony_ships_cleansing_weapon_is_digested_in_the_whole_armada_two_family() {
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let db = |weapon: Option<&str>| {
+                let mut ship = UnitDef::new("settler", "colony");
+                ship.cleansing_weapon = weapon.map(str::to_owned);
+                ContentDb::builder().profile(profile).unit(ship).build().unwrap()
+            };
+            assert_ne!(db(None).digest(), db(Some("purger")).digest(), "{profile:?}");
+        }
     }
 
     #[test]

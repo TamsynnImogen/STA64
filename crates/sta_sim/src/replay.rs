@@ -932,8 +932,9 @@ mod tests {
         replay.recording_format = PRE_REPEAT_FORMAT;
         // The Roots content hash, and below the digest it enters, since a craft without system
         // keys keeps the engine's minimal systems (the recording carried those of its day; content
-        // from before that change is not kept loadable, pre-alpha).
-        replay.content_hash = 0x2572_a3a3_4d7a_04d0;
+        // from before that change is not kept loadable, pre-alpha). Re-pinned when a craft without
+        // `rangeScan` took the class's built-in sensor range (it enters the digest too).
+        replay.content_hash = 0x071a_1777_12b2_163f;
         let spawn = Command {
             player: PlayerId::BENCH,
             seq: 1,
@@ -944,7 +945,7 @@ mod tests {
                 heading: (Fixed::ZERO, Fixed::ONE),
             }),
         };
-        let digest = 14_529_518_507_846_954_908;
+        let digest = 9_178_055_250_640_350_006;
         replay.log_step(0, &[spawn], 1, digest, 1);
         let played = Replay::decode(&replay.encode())
             .unwrap()

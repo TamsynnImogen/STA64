@@ -153,3 +153,23 @@ fn a_mod_header_that_sets_the_default_move_key_to_the_other_value_gets_the_other
     assert!(db.group_rules().default_to_formation_move);
     assert!(!GroupRules::defaults(Profile::Sta1Classic).default_to_formation_move);
 }
+
+/// The merged formation folder is read in name order without case, whichever layer a file comes
+/// from, and the file read last takes a repeated id (the Fleet Operations hooks' listing and the
+/// engine's last-wins store; executable and hooks, static).
+#[test]
+fn the_file_whose_name_sorts_last_takes_a_repeated_id_whatever_its_layer() {
+    let top = Tree::new("order_top");
+    let base = Tree::new("order_base");
+    let line = sta_content::fake::FORMATION_FILES[0].1;
+    let with = |name: &str| line.replace("m_formationID = 0", "m_formationID = 3").replace("\"FxLine\"", &format!("\"{name}\""));
+    top.write("AI/formations/A_first.frm", &with("FromTop"));
+    base.write("AI/formations/b_second.frm", &with("FromBase"));
+    let mut vfs = Vfs::default();
+    vfs.push_dir("top".into(), top.0.clone()).unwrap();
+    vfs.push_dir("base".into(), base.0.clone()).unwrap();
+    let (index, _) = OdfIndex::build(&vfs);
+    let (db, warnings) = ContentDb::load_as(&vfs, Profile::Fo4, &index).unwrap();
+    assert_eq!(db.formations().by_id(3).map(|f| f.name.as_str()), Some("FromBase"), "{warnings:?}");
+    assert!(warnings.iter().any(|w| w.file.ends_with("b_second.frm") && w.message.contains("replaces")), "{warnings:?}");
+}

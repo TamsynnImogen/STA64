@@ -53,8 +53,8 @@ fn mount(cfg: &LaunchConfig, report: &diagnostics::Report) -> (sta_vfs::Vfs, Str
     let Some(root) = &cfg.install_root else {
         return (sta_vfs::Vfs::default(), "No install root".into());
     };
-    match sta_vfs::Vfs::mount_install(root, cfg.active_mod.as_deref()) {
-        Ok(vfs) => {
+    match sta_content::profile::mount_install(root, cfg.active_mod.as_deref()) {
+        Ok((vfs, _)) => {
             let summary = mount_summary(root, &vfs);
             (vfs, summary)
         }

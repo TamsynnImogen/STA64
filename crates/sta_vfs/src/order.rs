@@ -42,6 +42,10 @@ pub enum OrderError {
     DuplicateId(Vec<String>, String),
     #[error("dependency loop: {0}")]
     Cycle(String),
+    /// A dependency folder that resolves to somewhere other than directly
+    /// under the mods folder (the rule a `ParentMod` entry follows).
+    #[error("{dependent} needs {dependency:?}, which is a link to {target}, not a folder directly under Data/Mods; a dependency must be in Data/Mods itself")]
+    OutsideMods { dependent: String, dependency: String, target: PathBuf },
 }
 
 /// A mod's root `.sta` archives: (file name, `content_hash`).
@@ -156,7 +160,17 @@ pub fn resolve(mods: &[ModInfo], active: &str) -> Result<LoadOrder, OrderError> 
             Ok(o) => o.manifest.id,
             Err(_) => crate::convert::mod_id(&info.folder),
         };
-        by_id.entry(id).or_default().push(info);
+        // A link to a sibling mod is that mod, not a second claim to its id;
+        // the folder itself stands for both.
+        let same = |other: &&ModInfo| {
+            std::fs::canonicalize(&other.path).ok().is_some_and(|p| std::fs::canonicalize(&info.path).is_ok_and(|q| p == q))
+        };
+        let claims = by_id.entry(id).or_default();
+        match claims.iter().position(same) {
+            None => claims.push(info),
+            Some(i) if claims[i].path.is_symlink() && !info.path.is_symlink() => claims[i] = info,
+            Some(_) => {}
+        }
     }
     let lookup = |id: &str, dependent: &str| -> Result<&ModInfo, OrderError> {
         match by_id.get(id).map(Vec::as_slice) {
@@ -188,6 +202,15 @@ pub fn resolve(mods: &[ModInfo], active: &str) -> Result<LoadOrder, OrderError> 
         stack.push(id.clone());
         for (dep, req) in &o.manifest.dependencies {
             let info = lookup(dep, &o.folder)?;
+            // A dependency comes from a mod's own manifest: like a `ParentMod`
+            // entry it must resolve directly under the mods folder.
+            if let Some(mods) = info.path.parent() {
+                crate::directly_under(mods, &info.path).map_err(|target| OrderError::OutsideMods {
+                    dependent: o.folder.clone(),
+                    dependency: info.folder.clone(),
+                    target,
+                })?;
+            }
             let d = load(info)?;
             if !d.manifest.version.satisfies(req) {
                 return Err(OrderError::WrongVersion {

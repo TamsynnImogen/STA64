@@ -66,3 +66,20 @@ fn armada_one_reserves_no_research_slot_and_reads_no_secondary_items() {
         assert_eq!(successors, expected, "{profile:?}");
     }
 }
+
+/// `maxCrewGain` in the Armada II family: only the starbase class reads it, with its built-in default
+/// when absent; a shipyard (and every other station class) ignores it. Native keeps it on every station.
+#[test]
+fn only_a_starbase_adds_crew_capacity_in_the_armada_ii_family() {
+    let depot = "classLabel = \"starbase\"\nunitName = \"Depot\"\nmaxCrewGain = 300\n";
+    let bare = "classLabel = \"starbase\"\nunitName = \"Bare\"\n";
+    let yard = "classLabel = \"shipyard\"\nunitName = \"Yard\"\nmaxCrewGain = 300\n";
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let db = load(profile, &[("depot", depot), ("bare", bare), ("yard", yard)]);
+        let native = profile == Profile::Native;
+        assert_eq!(unit(&db, "depot").crew_gain, Fixed::from_int(300), "{profile:?}");
+        assert_eq!(unit(&db, "yard").crew_gain, if native { Fixed::from_int(300) } else { Fixed::ZERO }, "{profile:?}");
+        let bare = unit(&db, "bare").crew_gain;
+        assert_eq!(bare > Fixed::ZERO, !native, "{profile:?}: absent takes the built-in default ({bare:?})");
+    }
+}

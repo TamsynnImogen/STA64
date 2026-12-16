@@ -314,6 +314,10 @@ fn gift_keys(profile: Profile) -> [(&'static str, bool); 5] {
     }
 }
 
+/// The `race#` slots past which [`Races`] keeps no name position (STA64's bound against a
+/// huge numbered key; the race lists themselves are bounded elsewhere).
+const MAX_NUMBERED_RACE_SLOT: usize = 256;
+
 /// Every race of an install.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Races {
@@ -347,7 +351,8 @@ pub struct Races {
     officer_events: Vec<(String, String)>,
     gift_denied: Vec<(String, u8)>,
     /// Each race's `name` as written, trimmed: the original engines match a unit's `race` to it
-    /// letter case and all (see [`Races::case_mismatch`]).
+    /// letter case and all (see [`Races::case_mismatch`]). One entry per `race#` slot, so the
+    /// position is the engine's race number; an empty entry is a slot without a named race.
     authored_names: Vec<String>,
     /// How the loading profile reads `track#` ([`track_rule`]).
     tracks: TrackRule,
@@ -523,7 +528,15 @@ impl Races {
                         warnings.push(Warning::new(format!("{s}.odf"), "race has no name"));
                         continue;
                     };
-                    authored_names.extend(o.str("name").map(|n| n.trim().to_owned()));
+                    // One entry per `race#` slot, position = the engine's race number: a slot
+                    // without a race, or a race without a name, stays an empty entry.
+                    if let Ok(slot) = usize::try_from(i)
+                        && slot < MAX_NUMBERED_RACE_SLOT
+                        && slot >= authored_names.len()
+                    {
+                        authored_names.resize(slot, String::new());
+                        authored_names.extend(o.str("name").map(|n| n.trim().to_owned()));
+                    }
                     let text = |k: &str| {
                         o.str(k)
                             .map(str::trim)
@@ -794,6 +807,20 @@ impl Races {
             return None;
         }
         self.authored_names.iter().find(|n| n.eq_ignore_ascii_case(race)).map(String::as_str)
+    }
+
+    /// A Dominion War `requiredAlliedRace` value as the hook resolves it at
+    /// load: the engine's race lookup, an exact case-sensitive compare with
+    /// the race files' `name`, first match wins (executable, static). The race
+    /// the engine numbers first means no requirement (`Ok(None)`: the hook
+    /// tests only a race number above zero; hook, static); any other match is
+    /// that race's key in lower case. A name that matches no race is `None`:
+    /// the original stops at load, STA64 warns and drops the requirement.
+    pub fn allied_race_requirement(&self, name: &str) -> Option<Option<String>> {
+        match self.authored_names.iter().position(|n| n == name.trim())? {
+            0 => Some(None),
+            _ => Some(Some(name.trim().to_ascii_lowercase())),
+        }
     }
 
     /// The crew keys of a race by its key (`unitedfederation`), any case.

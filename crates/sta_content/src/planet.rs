@@ -174,11 +174,19 @@ pub(crate) fn resolve_max_population(file: &str, odf: &Odf, role: Option<PlanetR
     }
 }
 
-/// `orbitTime` of a class `p_mining` station (SIM-62): seconds per orbit; zero when
-/// the key is absent or not a number. `None` for any other class.
-pub(crate) fn resolve_orbit_time(file: &str, odf: &Odf, class: &str, warnings: &mut Vec<Warning>) -> Option<Fixed> {
+/// The orbit time, seconds, of a class `p_mining` station whose ODF has no `orbitTime`: the
+/// class's built-in root value, which its children inherit (read from the executable, static).
+const ORBIT_TIME_DEFAULT: i32 = 45;
+
+/// `orbitTime` of a class `p_mining` station (SIM-62): seconds per orbit; the class's
+/// built-in orbit time when the key is absent (Armada II family; Native keeps no orbit),
+/// zero when it is not a number. `None` for any other class.
+pub(crate) fn resolve_orbit_time(file: &str, odf: &Odf, class: &str, profile: crate::Profile, warnings: &mut Vec<Warning>) -> Option<Fixed> {
     if class != "p_mining" {
         return None;
+    }
+    if odf.raw("orbitTime").is_none() && profile.is_armada2() {
+        return Some(Fixed::from_int(ORBIT_TIME_DEFAULT));
     }
     Some(read_fixed(file, odf, "orbitTime", warnings).map_or(Fixed::ZERO, |t| t.max(Fixed::ZERO)))
 }

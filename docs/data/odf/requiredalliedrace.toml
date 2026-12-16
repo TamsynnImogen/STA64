@@ -7,6 +7,6 @@ purpose = "Faction name that must be allied before the unit can be built (remove
 
 [support]
 status = "yes"
-note = "Fo3 and Native require a matching seat with a mutual alliance, including the owner. Eliminated allies count only in alternate objectives. Checked for construction orders, build buttons, hotkeys and slot visibility tests."
+note = "Fo3 and Native require a matching seat with a mutual alliance, including the owner. Eliminated allies count only in alternate objectives. Checked for construction orders, build buttons, hotkeys and slot visibility tests. Fo3 resolves the name when the content loads with the engine's race lookup: an exact, case-sensitive compare with the race files' name, first match wins; the race numbered first means no requirement (hook and executable, static). A name that matches no race stops the original at load; STA64 warns and drops the requirement (interim). Native compares without case."
 ignored = ["A1", "A2", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

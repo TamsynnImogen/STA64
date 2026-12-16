@@ -135,6 +135,11 @@ How requirements combine:
 - Inside one requirement all conditions must hold together. `race` on a
   requirement is one of them.
 - `obj` needs the ODF to exist (`mustNotHave="true"` needs it not to).
+- In the Fleet Operations 4.0 and Roots profiles a requirement `obj` that names
+  no class is left out of its requirement, as their reader does; elsewhere it is
+  a condition no one meets. Those two profiles also ignore `race` on `object`
+  and read a Boolean attribute as `true`/`false` in any case or a number
+  (non-zero is true).
 - `ally` and `enemy` test another team and what it owns.
 - A capacity list holds while the owned members' `capValue`, each times its
   count, add up to less than `maxCapValue`. `cap` with no list limits the

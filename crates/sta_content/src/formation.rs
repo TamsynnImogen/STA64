@@ -22,16 +22,16 @@
 //! ([`GroupRules::formation_spacing`](crate::GroupRules)). The simulation's
 //! slot assignment, scale and facing are SIM-76's.
 //!
-//! A file STA64 cannot read in full is reported as a [`Warning`] with its
-//! file and line and what is unusable is skipped. DECLARED DIFFERENCE: the
-//! original engine refuses the whole file on a bad value (read from the
-//! executable, static); STA64 keeps the other rows (the package row's rule),
-//! so a malformed mod file can give STA64 a formation with fewer slots where
-//! the original has none. A question for the deciders (PR body).
+//! A file is read as a whole, as the engines read it (read from the
+//! executable, static; no hook replaces the parser): when any value fails to
+//! parse, the whole file is dropped with a [`Warning`] naming the file and
+//! line, and the next file is read. Rows are a stream of values, eleven to a
+//! row, so a row may span lines and a line may hold several rows.
 //!
-//! Rows are grouped by line, STA64's own rule: a line holds one or more whole
-//! rows of eleven values; a row split over lines is reported and skipped. Not
-//! tested against the engine's reader.
+//! Files are read in name order without case over the merged folder (each
+//! name once, the highest layer's copy), and a file whose `m_formationID` is
+//! already taken replaces the earlier formation: the last file read wins
+//! (executable and hooks, static).
 
 use sta_core::{Fixed, Vec3};
 
@@ -190,8 +190,9 @@ impl Formation {
     }
 
     /// Parse one formation file's `text`; `file` names it in warnings. `None`
-    /// (with a warning saying why) when the file has no name, no id, no usable
-    /// ship radius or no usable slot.
+    /// (with a warning saying why) when a value fails to parse (the whole
+    /// file is dropped, as the engines drop it) or the file has no name, no
+    /// id, no ship radius or no slot.
     pub fn parse(file: &str, text: &str) -> (Option<Formation>, Vec<Warning>) {
         let mut warnings = Vec::new();
         let toks = lex(text);
@@ -199,7 +200,12 @@ impl Formation {
         let mut id = None;
         let mut radius = None;
         let mut rows: Option<Vec<Slot>> = None;
-        let mut warn = |line: usize, msg: String| warnings.push(Warning::new(file, format!("line {line}: {msg}")));
+        let mut cut_at = None;
+        let mut failed = false;
+        let mut warn = |line: usize, msg: String| {
+            failed = true;
+            warnings.push(Warning::new(file, format!("line {line}: {msg}; file dropped")));
+        };
         let mut i = 0;
         while i < toks.len() {
             let (Tok::Ident(word), line) = (&toks[i].0, toks[i].1) else {
@@ -242,14 +248,21 @@ impl Formation {
                     if !matches!(toks.get(j), Some((Tok::P('{'), _))) {
                         warn(line, "formationSpec has no list".to_owned());
                     } else {
-                        let (slots, end) = read_rows(&toks, j + 1, &mut warn);
+                        let (slots, end, cut) = read_rows(&toks, j + 1, &mut warn);
                         rows = Some(slots);
+                        cut_at = cut_at.or(cut);
                         i = end;
                         continue;
                     }
                 }
             }
             i = j;
+        }
+        if failed {
+            return (None, warnings);
+        }
+        if let Some(line) = cut_at {
+            warnings.push(Warning::new(file, format!("line {line}: more than {MAX_SLOTS} slots; the rest are ignored")));
         }
         let rows = rows.filter(|r| !r.is_empty());
         for (absent, what) in [(name.is_none(), "formationName"), (id.is_none(), "m_formationID"), (radius.is_none(), "m_shipRadius"), (rows.is_none(), "formationSpec row")] {
@@ -280,19 +293,22 @@ pub struct Formations {
 }
 
 impl Formations {
-    /// Read every `AI/formations/*.frm` the mount shows. Sorted by id; a file
-    /// that repeats an id of an earlier one (by id, then path) is dropped with
-    /// a warning. Never called for Armada I, which has none.
+    /// Read every `AI/formations/*.frm` the mount shows, in name order without
+    /// case (each name once, the highest layer's copy, as the Fleet Operations
+    /// hooks list the merged folder and the stock engine lists its one folder).
+    /// A file that repeats an id of an earlier one replaces it. Never called for
+    /// Armada I, which has none.
     pub fn load(vfs: &sta_vfs::Vfs) -> (Formations, Vec<Warning>) {
         let mut warnings = Vec::new();
         let mut found = Vec::new();
         let prefix = format!("{}/", DIR.to_ascii_lowercase());
-        for path in vfs.list(DIR) {
+        let mut paths: Vec<String> = vfs.list(DIR).into_iter().filter(|path| {
             // Direct children only (the listing is recursive).
-            let direct = path.to_ascii_lowercase().strip_prefix(&prefix).is_some_and(|rest| !rest.contains('/'));
-            if !direct || !path.to_ascii_lowercase().ends_with(".frm") {
-                continue;
-            }
+            let lower = path.to_ascii_lowercase();
+            lower.strip_prefix(&prefix).is_some_and(|rest| !rest.contains('/')) && lower.ends_with(".frm")
+        }).collect();
+        paths.sort_by_key(|path| path.to_ascii_lowercase());
+        for path in paths {
             let text = match vfs.read(&path) {
                 Some(Ok(bytes)) if bytes.len() > MAX_FILE_BYTES => {
                     warnings.push(Warning::new(&path, format!("longer than {MAX_FILE_BYTES} bytes; file skipped")));
@@ -314,18 +330,22 @@ impl Formations {
         (formations, warnings)
     }
 
-    /// Order parsed formations and drop repeated ids.
-    pub fn from_parsed(mut found: Vec<Formation>) -> (Formations, Vec<Warning>) {
-        found.sort_by(|a, b| (a.id, file_of(a)).cmp(&(b.id, file_of(b))));
+    /// Take parsed formations in reading order: a later one with an id
+    /// already taken replaces the earlier (the engines store each file in its
+    /// id's slot unchecked; executable, static). The list is sorted by id.
+    pub fn from_parsed(found: Vec<Formation>) -> (Formations, Vec<Warning>) {
         let mut warnings = Vec::new();
         let mut list: Vec<Formation> = Vec::new();
         for f in found {
-            if let Some(first) = list.last().filter(|p| p.id == f.id) {
-                warnings.push(Warning::new(file_of(&f), format!("m_formationID {} is already used by {}; file skipped", f.id.unwrap_or_default(), file_of(first))));
-            } else {
-                list.push(f);
+            match list.iter_mut().find(|p| p.id == f.id) {
+                Some(earlier) => {
+                    warnings.push(Warning::new(file_of(&f), format!("m_formationID {} was used by {}; this file replaces it", f.id.unwrap_or_default(), file_of(earlier))));
+                    *earlier = f;
+                }
+                None => list.push(f),
             }
         }
+        list.sort_by_key(|f| f.id);
         (Formations { list }, warnings)
     }
 
@@ -477,12 +497,12 @@ fn number(t: &Tok) -> Option<f32> {
     s.parse::<f32>().ok().filter(|v| v.is_finite())
 }
 
-/// The slot rows from `toks[start]` to the closing brace. Rows are read one
-/// line at a time (STA64's rule): a line holds one or more whole rows of
-/// eleven values; a row split over lines is reported and skipped, the
-/// formation keeps its other rows. Returns the slots and the index after the
-/// list.
-fn read_rows(toks: &[(Tok, usize)], start: usize, warn: &mut impl FnMut(usize, String)) -> (Vec<Slot>, usize) {
+/// The slot rows from `toks[start]` to the closing brace, read as a stream
+/// of values, eleven to a row, whatever the line breaks. A value that fails
+/// or a row left incomplete is reported (and drops the file). Rows past
+/// [`MAX_SLOTS`] are cut. Returns the slots, the index after the list and
+/// the line of the first row cut.
+fn read_rows(toks: &[(Tok, usize)], start: usize, warn: &mut impl FnMut(usize, String)) -> (Vec<Slot>, usize, Option<usize>) {
     let mut end = start;
     let mut depth = 1;
     while end < toks.len() {
@@ -498,40 +518,31 @@ fn read_rows(toks: &[(Tok, usize)], start: usize, warn: &mut impl FnMut(usize, S
         }
         end += 1;
     }
+    let vals: Vec<&(Tok, usize)> = toks[start..end].iter()
+        .filter(|(t, _)| !matches!(t, Tok::P(',') | Tok::P('{') | Tok::P('}') | Tok::P(';')))
+        .collect();
     let mut slots = Vec::new();
-    let mut dropped = false;
-    let mut i = start;
-    while i < end {
-        // One line's values.
-        let line = toks[i].1;
-        let mut vals: Vec<&Tok> = Vec::new();
-        while i < end && toks[i].1 == line {
-            if !matches!(toks[i].0, Tok::P(',') | Tok::P('{') | Tok::P('}') | Tok::P(';')) {
-                vals.push(&toks[i].0);
+    let mut cut = None;
+    for chunk in vals.chunks(4 + PRIORITIES) {
+        let line = chunk[0].1;
+        if chunk.len() < 4 + PRIORITIES {
+            warn(line, format!("the last slot row has {} values, expected {}", chunk.len(), 4 + PRIORITIES));
+            break;
+        }
+        let row: Vec<&Tok> = chunk.iter().map(|(t, _)| t).collect();
+        match slot_of(&row) {
+            Ok(slot) if slots.len() < MAX_SLOTS => slots.push(slot),
+            // Not a parse failure: the formation keeps its first rows.
+            Ok(_) => {
+                cut.get_or_insert(line);
             }
-            i += 1;
-        }
-        if vals.is_empty() {
-            continue;
-        }
-        if !vals.len().is_multiple_of(4 + PRIORITIES) {
-            warn(line, format!("slot row has {} values, expected {}; row skipped, the formation keeps its other rows", vals.len(), 4 + PRIORITIES));
-            continue;
-        }
-        for row in vals.chunks(4 + PRIORITIES) {
-            match slot_of(row) {
-                Ok(slot) if slots.len() < MAX_SLOTS => slots.push(slot),
-                Ok(_) => {
-                    if !dropped {
-                        warn(line, format!("more than {MAX_SLOTS} slots; the rest are ignored"));
-                        dropped = true;
-                    }
-                }
-                Err(why) => warn(line, format!("slot row {why}; row skipped, the formation keeps its other rows")),
+            Err(why) => {
+                warn(line, format!("slot row {why}"));
+                break;
             }
         }
     }
-    (slots, end + 1)
+    (slots, end + 1, cut)
 }
 
 fn slot_of(row: &[&Tok]) -> Result<Slot, &'static str> {

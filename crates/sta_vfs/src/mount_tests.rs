@@ -378,3 +378,49 @@ fn worker_mount_reads_the_same_archives_and_keeps_its_layer_snapshot() {
     assert_eq!(extra, None);
     assert_eq!(text(&mounted, "bzn/b.sol").as_deref(), Some("from a new layer"));
 }
+
+/// Roots keeps the hook's application folder inside the install: each layer's
+/// copy there (the base at its root, a mod under `mods/<name>/`) ranks below
+/// that layer's loose files and `odf.fpq` and above the next layer down
+/// (hook, static).
+#[test]
+fn roots_application_folder_copies_rank_last_within_their_layer() {
+    let t = Tmp::new("app_folder");
+    t.write("Data/odf/base_loose.odf", "base loose");
+    t.write("Data/odf/shared.odf", "base shared");
+    t.write("Data/Mods/Child/info.ini", "[mod]\n");
+    t.write("Data/Mods/Child/odf/child_loose.odf", "child loose");
+    let app = "Data/SETTINGS_SAVES_LOGS";
+    t.write(&format!("{app}/odf/base_loose.odf"), "folder root");
+    t.write(&format!("{app}/save/slot.sav"), "a save");
+    t.write(&format!("{app}/game.log"), "a log");
+    t.write(&format!("{app}/mods/child/odf/child_loose.odf"), "child app");
+    t.write(&format!("{app}/mods/child/odf/shared.odf"), "child app shared");
+    t.write(&format!("{app}/mods/child/odf/child_only_app.odf"), "child only app");
+    t.write(&format!("{app}/mods/child/Saves/one.sav"), "a mod save");
+    t.write(&format!("{app}/mods/child/mod.log"), "a mod log");
+    t.write(&format!("{app}/mods/child/odf/notes.log"), "deeper: content");
+    t.write(&format!("{app}/mods/child/textures/save/icon.tga"), "deeper: content");
+
+    // Without the Roots call the folder is not content at all.
+    let plain = t.mount("Child").unwrap();
+    assert!(plain.read("odf/child_only_app.odf").is_none() && plain.read("odf/shared.odf").map(|r| r.unwrap()) == Some(b"base shared".to_vec()));
+    assert!(plain.list("").iter().all(|p| !p.contains("settings_saves_logs") && !p.ends_with(".sav") && !p.ends_with(".log")), "{:?}", plain.list(""));
+
+    let mut v = t.mount("Child").unwrap();
+    v.mount_roots_app_copies().unwrap();
+    assert_eq!(layers(&v), ["Child", "Data"], "the copies join their own layer");
+    assert_eq!(text(&v, "odf/child_loose.odf").as_deref(), Some("child loose"), "loose install files first");
+    assert_eq!(text(&v, "odf/child_only_app.odf").as_deref(), Some("child only app"));
+    assert_eq!(text(&v, "odf/shared.odf").as_deref(), Some("child app shared"), "a mod's copy beats the layer below");
+    assert_eq!(text(&v, "odf/base_loose.odf").as_deref(), Some("base loose"), "the folder's root is no copy");
+    let shared: Vec<&str> = v.resolve_all("odf/shared.odf").into_iter().map(|(layer, _)| layer).collect();
+    assert_eq!(shared, ["Child", "Data"]);
+    let all = v.list("");
+    assert!(all.iter().all(|p| !p.ends_with(".sav") && p != "mod.log" && !p.contains("settings_saves_logs")), "saves and logs never mount: {all:?}");
+    assert_eq!(text(&v, "odf/notes.log").as_deref(), Some("deeper: content"), "only the copy's top level is guarded");
+    assert_eq!(text(&v, "textures/save/icon.tga").as_deref(), Some("deeper: content"));
+    let mut base = Vfs::mount_install(&t.0, None).unwrap();
+    base.mount_roots_app_copies().unwrap();
+    assert!(base.read("odf/child_only_app.odf").is_none(), "a mod's copy is mounted only with the mod");
+}

@@ -23,9 +23,10 @@
 //!   content), on the scale where open space is `DEFAULT_TERRAIN_VALUE`
 //!   (100; stock Armada II: Mutara 400, Metreon and radioactive 2000,
 //!   Cerulean 800, fluidic 10000, Metaphasic 2, which is *cheaper* than open
-//!   space; Fleet Operations' Tetrion 90000). A nebula ODF without the key,
-//!   or one the content does not know, costs `NEBULAE_PATHING_COST` (300 in
-//!   Armada II and Fleet Operations, 198 in Armada). A cost of
+//!   space; Fleet Operations' Tetrion 90000). A nebula ODF without the key
+//!   (or one the content does not know) costs open space in the Armada II
+//!   family, whose engines never read `NEBULAE_PATHING_COST`; in the other
+//!   profiles it costs `NEBULAE_PATHING_COST` (198 in Armada). A cost of
 //!   `IMPASSABLE_TERRAIN` (-1) blocks. `addToPathPlanner = 0` (the generated
 //!   nebula of Armada II's nebula-generation special) leaves it out. The
 //!   radius planned round is the region's times
@@ -428,10 +429,14 @@ impl Sim {
             if data.is_some_and(|n| !n.planned) {
                 continue;
             }
-            let cost = cell_cost(
-                data.and_then(|n| n.cost).unwrap_or(rules.nebula_cost),
-                rules,
-            );
+            // No Armada II engine reads `NEBULAE_PATHING_COST`: a nebula class without
+            // `pathing_cost` costs open space there (read from the executable, static).
+            let absent = if db.is_some_and(|db| db.profile().is_armada2()) {
+                rules.default_cost
+            } else {
+                rules.nebula_cost
+            };
+            let cost = cell_cost(data.and_then(|n| n.cost).unwrap_or(absent), rules);
             if cost == default {
                 continue;
             }

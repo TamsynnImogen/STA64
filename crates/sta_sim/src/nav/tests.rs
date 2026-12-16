@@ -79,9 +79,13 @@ fn nebula(odf: &str, text: &str) -> UnitDef {
 /// nebulae: `fx_mutara` (`pathing_cost = 400`), `fx_tachyon` (100, open
 /// space), `fx_generated` (10000 but `addToPathPlanner = 0`).
 fn content(pathing: Option<PathingRules>) -> Arc<ContentDb> {
+    content_as(sta_content::fake::db().profile(), pathing, Vec::new())
+}
+
+fn content_as(profile: sta_content::Profile, pathing: Option<PathingRules>, extra: Vec<UnitDef>) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
     let mut b = ContentDb::builder()
-        .profile(fake.profile())
+        .profile(profile)
         .features(fake.features().clone());
     for w in fake.weapons() {
         b = b.weapon(w.clone());
@@ -108,6 +112,9 @@ fn content(pathing: Option<PathingRules>) -> Arc<ContentDb> {
             "fx_generated",
             "effectRadius = 400\npathing_cost = 10000\naddToPathPlanner = 0\n",
         ));
+    for u in extra {
+        b = b.unit(u);
+    }
     let db = b.build().unwrap();
     Arc::new(match pathing {
         Some(p) => db.with_rules(Rules::default().with_pathing(p)),
@@ -298,6 +305,22 @@ fn an_unknown_nebula_costs_the_rules_default() {
         3000,
     );
     assert!(closest > 400.0, "{closest}");
+}
+
+/// A nebula ODF without `pathing_cost` costs open space (`DEFAULT_TERRAIN_VALUE`) in the Armada II
+/// family, whose engines never read `NEBULAE_PATHING_COST` (read from the executable, static);
+/// Native keeps that header default for it.
+#[test]
+fn a_nebula_without_a_pathing_cost_is_open_space_in_the_armada_two_family() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+        let (closest, _, _) = cross(vec![sphere(RegionKind::Nebula, "fx_plain", 0, 1500, 400)], content_as(profile, None, vec![nebula("fx_plain", "effectRadius = 400\n")]), v(0, 1500), 3000);
+        if profile.is_armada2() {
+            assert!(closest < 1.0, "{profile:?}: {closest}");
+        } else {
+            assert!(closest > 400.0, "{profile:?}: {closest}");
+        }
+    }
 }
 
 #[test]

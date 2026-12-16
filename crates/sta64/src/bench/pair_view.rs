@@ -57,7 +57,7 @@ pub(super) fn install_config(cfg: &LaunchConfig, scene: &SceneFile) -> Result<Ru
 /// Everything `--install-content` adds to the headless frame app.
 pub(super) fn add(app: &mut App, cfg: &LaunchConfig, scene_camera: Option<BenchCommand>) -> Result<(), String> {
     let root = cfg.install_root.as_ref().ok_or("--install-content needs --install-root <install>")?;
-    let vfs = sta_vfs::Vfs::mount_install(root, cfg.active_mod.as_deref()).map_err(|e| format!("{}: {e:?}", root.display()))?;
+    let (vfs, _) = sta_content::profile::mount_install(root, cfg.active_mod.as_deref()).map_err(|e| format!("{}: {e:?}", root.display()))?;
     let text = std::fs::read_to_string(cfg.scene.as_deref().ok_or("--install-content needs --scene")?).map_err(|e| e.to_string())?;
     let scene = SceneFile::parse(&text).map_err(|e| e.to_string())?;
 

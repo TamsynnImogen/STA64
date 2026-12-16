@@ -152,6 +152,22 @@ fn mshell_groups_per_layout() {
     assert_eq!(parse_mshell("-\r\n-\r\n-\r\n-\r\n", ShellLayout::Armada2).0, vec![Vec::<String>::new(); 4]);
 }
 
+/// #1064: a briefing written with CRLF (or lone CR) line ends keeps its blank line between
+/// paragraphs through the objectives parser, so the campaign screen and the loading screen,
+/// which both split `Briefing::text` on a blank line, show two paragraphs.
+#[test]
+fn a_crlf_briefing_keeps_its_paragraphs() {
+    for (ends, text) in [("CRLF", "Two Rivers\r\nThe first paragraph.\r\n\r\nThe second paragraph.\r\n*  Hold\r\n"),
+        ("CR", "Two Rivers\rThe first paragraph.\r\rThe second paragraph.\r*  Hold\r")] {
+        let src = source().with("objectives/SynF1_Objectives.txt", text);
+        let book = CampaignBook::load(&src, ShellLayout::Armada2);
+        let b = book.campaign("federation").unwrap().missions[0].briefing.clone().expect("briefing");
+        let paragraphs: Vec<&str> = b.text.trim().split("\n\n").map(str::trim).filter(|p| !p.is_empty()).collect();
+        assert_eq!(paragraphs, ["The first paragraph.", "The second paragraph."], "{ends}");
+        assert_eq!(b.goals, ["Hold"], "{ends}");
+    }
+}
+
 #[test]
 fn book_reads_names_titles_scripts_and_briefings() {
     let book = CampaignBook::load(&source(), ShellLayout::Armada2);

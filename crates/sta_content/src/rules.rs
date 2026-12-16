@@ -205,7 +205,7 @@ pub struct Rules {
     approach: Option<ApproachRules>,
     /// `RTS_CFG.h`'s warp planner keys (#1148), when the header sets either.
     warp_routing: Option<WarpRoutingRules>,
-    /// `RTS_CFG.h`'s [`WARP_KEY`], when the header sets it: see [`Rules::warp_enabled`].
+    /// A content-level warp switch set in code: see [`Rules::warp_enabled`].
     warp: Option<bool>,
     /// Planet population levels and growth (SIM-30), when the header sets all of them.
     population: Option<PopulationRules>,
@@ -280,7 +280,7 @@ const DEFAULT_FERENGI_VISIT: sta_core::Tick = 60 * sta_core::TICK_HZ as sta_core
 
 const CLOVERLEAF_RADIUS_KEY: &str = "cfgCLOVERLEAF_RADIUS_MODIFIER";
 const FIRE_ARC_KEY: &str = "firearc";
-const TYPED_LEN: usize = 13 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
+const TYPED_LEN: usize = 12 + A1BlackHolePathing::KEYS.len() + A1CombatArea::KEYS.len() + A1DogfightRules::KEYS.len() + PathingRules::KEYS.len() + AutonomyRules::KEYS.len() + ApproachRules::KEYS.len() + CfgRules::KEYS.len() + LegacyStart::KEYS.len() + PopulationRules::KEYS.len() + FieldCfg::KEYS.len() + GroupCfg::KEYS.len() + WarpRoutingRules::KEYS.len();
 
 /// Every `RTS_CFG.h` key [`Rules`] reads.
 pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
@@ -290,50 +290,49 @@ pub const TYPED_CFG_KEYS: [&str; TYPED_LEN] = {
     out[2] = "MP_OFFICER_LIST_SIZE";
     out[3] = "SINGLE_PLAYER_OFFICER_LIMIT";
     out[4] = "STARTING_CREW_CAPACITY";
-    out[5] = WARP_KEY;
     let mut i = 0;
     while i < PathingRules::KEYS.len() {
-        out[6 + i] = PathingRules::KEYS[i];
+        out[5 + i] = PathingRules::KEYS[i];
         i += 1;
     }
     let mut a = 0;
     while a < AutonomyRules::KEYS.len() {
-        out[6 + i + a] = AutonomyRules::KEYS[a];
+        out[5 + i + a] = AutonomyRules::KEYS[a];
         a += 1;
     }
     let mut w = 0;
     while w < ApproachRules::KEYS.len() {
-        out[6 + i + a + w] = ApproachRules::KEYS[w];
+        out[5 + i + a + w] = ApproachRules::KEYS[w];
         w += 1;
     }
     let mut j = 0;
     while j < CfgRules::KEYS.len() {
-        out[6 + i + a + w + j] = CfgRules::KEYS[j];
+        out[5 + i + a + w + j] = CfgRules::KEYS[j];
         j += 1;
     }
     let mut l = 0;
     while l < LegacyStart::KEYS.len() {
-        out[6 + i + a + w + j + l] = LegacyStart::KEYS[l];
+        out[5 + i + a + w + j + l] = LegacyStart::KEYS[l];
         l += 1;
     }
     let mut p = 0;
     while p < PopulationRules::KEYS.len() {
-        out[6 + i + a + w + j + l + p] = PopulationRules::KEYS[p];
+        out[5 + i + a + w + j + l + p] = PopulationRules::KEYS[p];
         p += 1;
     }
     let mut f = 0;
     while f < FieldCfg::KEYS.len() {
-        out[6 + i + a + w + j + l + p + f] = FieldCfg::KEYS[f];
+        out[5 + i + a + w + j + l + p + f] = FieldCfg::KEYS[f];
         f += 1;
     }
     let mut g = 0;
     while g < GroupCfg::KEYS.len() {
-        out[6 + i + a + w + j + l + p + f + g] = GroupCfg::KEYS[g];
+        out[5 + i + a + w + j + l + p + f + g] = GroupCfg::KEYS[g];
         g += 1;
     }
     let mut r = 0;
     while r < WarpRoutingRules::KEYS.len() {
-        out[6 + i + a + w + j + l + p + f + g + r] = WarpRoutingRules::KEYS[r];
+        out[5 + i + a + w + j + l + p + f + g + r] = WarpRoutingRules::KEYS[r];
         r += 1;
     }
     out[TYPED_LEN - 13] = SYSTEM_HITPOINTS_BONUS_KEY;
@@ -640,29 +639,15 @@ impl PopulationRules {
     }
 }
 
-/// The rules key of the content-level warp switch (#1102): see [`Rules::warp_enabled`].
+/// The header name STA64 once read as a content-level warp switch (#1102). No profile reads it
+/// (#1382): Armada I, Armada II and Roots have no such name, and the Fleet Operations hooks read
+/// it into a value nothing uses (executables and hooks, static). It labels the digest entry of a
+/// switch set in code ([`Rules::with_warp`]).
 pub const WARP_KEY: &str = "GAME_OPTIONS_WARP";
 
-/// Whether content has warp when its header does not set [`WARP_KEY`]: yes, for every profile.
-/// The one source of that default. The data decides: content without warp says so with the key.
-/// Grades: the stock Armada II profile has warp (read from the executable, and measured); the
-/// other profiles keep what STA64 did before it read the key (Fleet Operations 3 and the native
-/// profile: not checked).
+/// Whether content has warp: yes, for every profile; only content built in code may switch it
+/// off ([`Rules::with_warp`]). Warp in a match follows the match options.
 pub const WARP_DEFAULT: bool = true;
-
-/// [`WARP_KEY`] as the header authors it: a whole number, 0 for off and any other for on; `None`
-/// when it is absent. Anything that is not a whole number warns and counts as absent.
-fn warp_from_cfg(cfg: &CfgH, warnings: &mut Vec<Warning>) -> Option<bool> {
-    cfg.raw(WARP_KEY)?;
-    // Whole numbers only, but `1.0` counts as 1 as for the other whole-number keys.
-    match cfg.i64(WARP_KEY).or_else(|| cfg.f32(WARP_KEY).filter(|v| v.is_finite() && v.fract() == 0.0).map(|v| v as i64)) {
-        Some(v) => Some(v != 0),
-        None => {
-            warnings.push(Warning::new("RTS_CFG.h", format!("{WARP_KEY} is not a whole number; the default is used")));
-            None
-        }
-    }
-}
 
 /// How far an attacker warps toward its target (SIM-36, D9):
 /// `cfg_MIN_MOVE_WARP_DISTANCE`, compared with the surface-to-surface
@@ -1518,7 +1503,6 @@ impl Rules {
         rules.autonomy = AutonomyRules::from_cfg(&cfg, &mut warnings);
         rules.approach = ApproachRules::from_cfg(&cfg, &mut warnings);
         rules.warp_routing = WarpRoutingRules::from_cfg(&cfg, &mut warnings);
-        rules.warp = warp_from_cfg(&cfg, &mut warnings);
         rules.cfg = CfgRules::from_cfg(&cfg, &mut warnings);
         rules.ferengi_visit_ticks = cfg.f32(FERENGI_VISIT_KEY).filter(|v| v.is_finite() && *v >= 0.0)
             .map(|seconds| (f64::from(seconds) * f64::from(sta_core::TICK_HZ)).ceil() as sta_core::Tick);
@@ -1866,14 +1850,10 @@ impl Rules {
         self
     }
 
-    /// Whether this content has warp at all (#1102, ADR 0004 D10): [`WARP_KEY`] of the layered
-    /// rules header when it is set (0: off; any other whole number: on), else [`WARP_DEFAULT`].
-    /// One value for the whole content; a mod switches warp off by shipping the key in its own
-    /// header. Off, no craft enters or stays at warp by any path that asks the sim's warp
-    /// permission; Armada I's own cruise model is another mechanism and does not ask it.
-    ///
-    /// This reading of the key is STA64's own rule; what the original games do with the key is
-    /// not established. Grade for the key's name and form: read from data.
+    /// Whether this content has warp at all (#1102, ADR 0004 D10): [`WARP_DEFAULT`] unless content
+    /// built in code switched it off. No header key switches it (#1382, [`WARP_KEY`]). Off, no
+    /// craft enters or stays at warp by any path that asks the sim's warp permission; Armada I's
+    /// own cruise model is another mechanism and does not ask it.
     pub fn warp_enabled(&self) -> bool {
         self.warp.unwrap_or(WARP_DEFAULT)
     }
@@ -2520,39 +2500,27 @@ mod group_tests {
 mod approach_tests {
     use super::*;
 
-    /// [`WARP_KEY`] (#1102): typed, 0 is off and any other whole number is on, absent is the
-    /// default, and it is digested only off the default. Authored headers.
+    /// [`WARP_KEY`] (#1102, #1382): no profile reads it, so a header that sets it to zero leaves
+    /// warp on, warns nothing and digests like a header without it. Content built in code may still
+    /// switch warp off, and that is digested.
     #[test]
-    fn the_warp_switch_is_typed_and_digested_only_off_its_default() {
+    fn the_warp_header_name_is_not_read() {
         let digest = |r: &Rules| crate::digest::ContentDigest::from_entries(r.digest_entries());
         let key = format!("RTS_CFG.h:{WARP_KEY}");
         let (none, w) = Rules::from_header("int SOMETHING_ELSE = 3;\n");
         assert!(w.is_empty());
         assert_eq!(none.warp_enabled(), WARP_DEFAULT);
-        assert!(digest(&none).get(&key).is_none());
-
-        let (off, w) = Rules::from_header("int GAME_OPTIONS_WARP = 0;\n");
-        assert!(w.is_empty());
+        for text in ["int GAME_OPTIONS_WARP = 0;\n", "int GAME_OPTIONS_WARP = 1;\n", "int GAME_OPTIONS_WARP = maybe;\n"] {
+            let (header, w) = Rules::from_header(text);
+            assert!(w.is_empty(), "{text}: {w:?}");
+            assert!(header.warp_enabled(), "{text}");
+            assert_eq!(digest(&header).hash64(), digest(&none).hash64(), "{text}");
+        }
+        assert!(!crate::TYPED_CFG_KEYS.contains(&WARP_KEY));
+        // set in code, as a test or content built in code does
+        let off = Rules::default().with_warp(Some(false));
         assert!(!off.warp_enabled());
         assert_eq!(digest(&off).get(&key), Some("0"));
-        assert_ne!(digest(&off).hash64(), digest(&none).hash64());
-
-        // any other whole number is on, and digests like a header without the key
-        for text in ["int GAME_OPTIONS_WARP = 1;\n", "int GAME_OPTIONS_WARP = 7;\n", "float GAME_OPTIONS_WARP = 1.0;\n"] {
-            let (on, w) = Rules::from_header(text);
-            assert!(w.is_empty(), "{text}");
-            assert!(on.warp_enabled(), "{text}");
-            assert_eq!(digest(&on).hash64(), digest(&none).hash64(), "{text}");
-        }
-        // not a whole number: a warning, and the default
-        for text in ["int GAME_OPTIONS_WARP = maybe;\n", "float GAME_OPTIONS_WARP = 0.5;\n"] {
-            let (bad, w) = Rules::from_header(text);
-            assert_eq!(w.len(), 1, "{text}");
-            assert_eq!(bad.warp_enabled(), WARP_DEFAULT, "{text}");
-        }
-        assert!(crate::TYPED_CFG_KEYS.contains(&WARP_KEY));
-        // set in code, as a test or content built in code does
-        assert!(!Rules::default().with_warp(Some(false)).warp_enabled());
         assert!(Rules::default().with_warp(None).warp_enabled());
     }
 
