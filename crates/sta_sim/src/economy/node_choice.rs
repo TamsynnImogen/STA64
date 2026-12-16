@@ -138,8 +138,6 @@ fn trunc(v: Fixed) -> i64 {
     if b >= 0 { b >> 32 } else { -((-b) >> 32) }
 }
 
-/// Whether the profile runs a freighter's own node choice (the Armada II family). Armada I (not
-/// measured) and Native keep STA64's earlier rule: the nearest node, chosen at the order.
 /// Whether a freighter told to mine without a node unloads its cargo before it picks one (when a
 /// station takes it). Roots' engine replaces the mining step and picks at once (read from the
 /// executable, static).
@@ -147,6 +145,17 @@ pub(crate) fn unloads_before_picking(db: &ContentDb) -> bool {
     db.profile() != sta_content::Profile::Fo4
 }
 
+/// Whether a loaded freighter with no node left to pick stops where it is with its load aboard
+/// instead of taking it home. Roots' replacement mining step looks for a station there only when
+/// the freighter remembers one (set by a Mine order aimed at a station, which STA64 does not
+/// give); without one it ends the order and the hold keeps its load (read from the executable,
+/// static). The other Armada II family engines take the cargo to the nearest station that takes it.
+pub(crate) fn stops_loaded_without_node(db: &ContentDb) -> bool {
+    db.profile() == sta_content::Profile::Fo4
+}
+
+/// Whether the profile runs a freighter's own node choice (the Armada II family). Armada I (not
+/// measured) and Native keep STA64's earlier rule: the nearest node, chosen at the order.
 pub(crate) fn picks_in_step(db: &ContentDb) -> bool {
     db.profile().is_armada2()
 }

@@ -218,11 +218,18 @@ fn a_freighter_whose_pool_runs_dry_stops_instead_of_shuttling_empty() {
             }
         }
         assert_eq!(empty, 0, "{profile:?}: an empty hold was delivered");
-        assert_eq!(delivered, 1, "{profile:?}: one delivery from a pool of 10");
         assert_eq!(sim.economy.pools.get(&(node, sta_content::resources::BIOMATTER as u8)).copied(), Some(Fixed::ZERO), "{profile:?}");
         // The node no longer holds what it carries and no other node does: its work ends
         // (`node_choice`), it is not on the way to the dock.
-        assert!(sim.economy.miners.get(miner).is_none(), "{profile:?}");
+        if profile == Profile::Fo4 {
+            // Roots stops there with the load aboard (no remembered station).
+            assert_eq!(delivered, 0, "{profile:?}: the pool's 10 stay aboard");
+            let m = sim.economy.miners.get(miner).copied().expect("the load is kept on an idle record");
+            assert_eq!((m.cargo, m.phase), (Fixed::from_int(10), Phase::Idle), "{profile:?}");
+        } else {
+            assert_eq!(delivered, 1, "{profile:?}: one delivery from a pool of 10");
+            assert!(sim.economy.miners.get(miner).is_none(), "{profile:?}");
+        }
     }
 }
 

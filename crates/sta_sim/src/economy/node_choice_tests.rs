@@ -587,3 +587,57 @@ fn with_no_drop_off_a_pick_of_another_resource_drops_the_old_cargo() {
         assert_eq!(sim.economy.stock_amount(HUMAN, 1), Fixed::ZERO, "{profile:?}: nothing banked");
     }
 }
+
+/// A freighter mines its named node dry with 30 dilithium aboard and no other node on the map.
+fn dry_with_no_node_left(profile: Profile) -> (Sim, EntityId) {
+    let mut sim = game(content(profile, |_| {}));
+    spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+    let dry = spawn(&mut sim, "fx_small", NEUTRAL, v(200, 0));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(100, 0));
+    assert!(super::tests::mine(&mut sim, HUMAN.0, f, dry), "{profile:?}");
+    (sim, f)
+}
+
+/// Roots' mining step, with no node left and no remembered station (STA64 gives no order that
+/// sets one): the order ends where the freighter is and the load stays aboard, however long.
+#[test]
+fn a_roots_freighter_whose_node_runs_dry_with_no_node_left_stops_with_its_load() {
+    let (mut sim, f) = dry_with_no_node_left(Profile::Fo4);
+    for _ in 0..6000 {
+        sim.step(&[]);
+    }
+    let m = *sim.economy.miners.get(f).expect("the load is kept on an idle record");
+    assert_eq!((m.node, m.res, m.cargo, m.phase), (EntityId::NONE, 0, n(30), Phase::Idle), "stopped, load aboard");
+    assert_eq!(sim.economy.stock_amount(HUMAN, 0), Fixed::ZERO, "nothing banked");
+    assert!(sim.economy.docks.get(f).is_none(), "no berth taken");
+}
+
+/// The same step for a Mine order without a node given to a loaded Roots freighter with no node on
+/// the map: it stops with the load aboard instead of taking it home.
+#[test]
+fn a_loaded_roots_freighter_told_to_mine_with_no_node_anywhere_stops_with_its_load() {
+    let mut sim = game(content(Profile::Fo4, |_| {}));
+    spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(300, 0));
+    loaded(&mut sim, f, 50);
+    assert!(mine_anywhere(&mut sim, HUMAN, f), "the order is taken");
+    for _ in 0..3000 {
+        sim.step(&[]);
+    }
+    let m = *sim.economy.miners.get(f).expect("the load is kept on an idle record");
+    assert_eq!((m.cargo, m.phase), (n(50), Phase::Idle), "stopped, load aboard");
+    assert_eq!(sim.economy.stock_amount(HUMAN, 0), Fixed::ZERO, "nothing banked");
+}
+
+/// The other Armada II family engines (and Armada I, Native) take the cargo home to the nearest
+/// station that takes it. Guard: unchanged.
+#[test]
+fn outside_roots_a_dry_node_with_no_node_left_sends_the_cargo_home() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Sta1Classic, Profile::Native] {
+        let (mut sim, _) = dry_with_no_node_left(profile);
+        for _ in 0..6000 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.economy.stock_amount(HUMAN, 0), n(30), "{profile:?}: the dilithium banked");
+    }
+}
