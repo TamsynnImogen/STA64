@@ -48,6 +48,8 @@ fn content(profile: Profile, edit: impl Fn(&mut UnitDef)) -> sta_content::Conten
         d
     };
     let small = node("fx_small", NodeIncome { amounts: [Some(n(30)), None, None, None], ..rate });
+    let mut latinum = node("fx_latinum", NodeIncome { amounts: [None, Some(n(500)), None, None], ..rate });
+    latinum.resource = Some(1);
     let low = node("fx_low", NodeIncome { amounts: [Some(n(100)), None, None, None], trickle_amount: Some(n(100)), trickle_fraction: Some(Fixed::from_f64(0.5)), ..rate });
     let mut host = node("fx_host", rate);
     host.can_have_orbital_station = true;
@@ -59,7 +61,7 @@ fn content(profile: Profile, edit: impl Fn(&mut UnitDef)) -> sta_content::Conten
     other_race.odf = "fx_miner_other_race".into();
     other_race.race = node_choice::ALWAYS_PREFERRED_RACE.into();
     edit(&mut other_race);
-    builder.unit(small).unit(low).unit(host).unit(orbital).unit(other_race).build().unwrap()
+    builder.unit(small).unit(latinum).unit(low).unit(host).unit(orbital).unit(other_race).build().unwrap()
 }
 
 fn game(content: sta_content::ContentDb) -> Sim {
@@ -186,6 +188,59 @@ fn a_freighter_whose_named_node_runs_dry_picks_the_next_on_its_own() {
         }
     }
     assert!(moved, "still on {:?}", node_of(&sim, f));
+    // The node gives what it carries: the load stays aboard and goes home only when full.
+    let m = *sim.economy.miners.get(f).unwrap();
+    assert_eq!((m.res, m.cargo, m.phase), (0, n(30), Phase::ToNode), "the load is kept");
+    assert_eq!(sim.economy.stock_amount(HUMAN, 0), Fixed::ZERO, "no trip home first");
+}
+
+/// A freighter mines its named node dry with 30 dilithium aboard; the only node left gives
+/// latinum. Returns the sim, the freighter and the latinum node.
+fn dry_beside_latinum(profile: Profile) -> (Sim, EntityId, EntityId) {
+    let mut sim = game(content(profile, |_| {}));
+    spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+    let dry = spawn(&mut sim, "fx_small", NEUTRAL, v(200, 0));
+    let latinum = spawn(&mut sim, "fx_latinum", NEUTRAL, v(900, 0));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(100, 0));
+    assert!(super::tests::mine(&mut sim, HUMAN.0, f, dry), "{profile:?}");
+    (sim, f, latinum)
+}
+
+/// The hold holds one resource: a freighter whose node runs dry with cargo aboard, picking a node
+/// of another resource, empties its hold there and mines on, as every Armada II family engine does.
+#[test]
+fn a_freighter_whose_node_runs_dry_drops_its_cargo_for_a_node_of_another_resource() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, f, latinum) = dry_beside_latinum(profile);
+        let mut picked = false;
+        for _ in 0..6000 {
+            sim.step(&[]);
+            if node_of(&sim, f) == Some(latinum) {
+                picked = true;
+                break;
+            }
+        }
+        assert!(picked, "{profile:?}: still on {:?}", node_of(&sim, f));
+        let m = *sim.economy.miners.get(f).unwrap();
+        assert_eq!((m.res, m.cargo), (1, Fixed::ZERO), "{profile:?}: hold emptied, latinum now");
+        assert_eq!(m.phase, Phase::ToNode, "{profile:?}: it heads for the node, not a station");
+        for _ in 0..3000 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.economy.stock_amount(HUMAN, 0), Fixed::ZERO, "{profile:?}: the dilithium never banked");
+    }
+}
+
+/// Armada I (not measured) and Native keep STA64's own rule: the cargo goes home.
+#[test]
+fn outside_the_armada_ii_family_a_dry_node_still_sends_the_cargo_home() {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let (mut sim, _, _) = dry_beside_latinum(profile);
+        for _ in 0..6000 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.economy.stock_amount(HUMAN, 0), n(30), "{profile:?}: the dilithium banked");
+    }
 }
 
 #[test]
