@@ -932,11 +932,11 @@ mod tests {
             if mx > 0.0 { (mx - mn) / mx } else { 0.0 }
         };
         println!("fconst mean lit team texel {mean:.3?} saturation {:.2}", sat(mean));
-        for (name, col) in crate::viewer::TeamColours::parse(crate::viewer::STOCK_TEAMCOLOR) {
+        for (name, col) in crate::viewer::fallback_palette() {
             let c = col.to_srgba();
             let tinted = [mean[0] * c.red as f64, mean[1] * c.green as f64, mean[2] * c.blue as f64];
             println!("  {name:<12} -> {tinted:.3?} saturation {:.2}", sat(tinted));
-            if matches!(name.as_str(), "white" | "federation" | "gray" | "empty") {
+            if name == "empty" {
                 assert!(sat(tinted) < 0.35, "{name}: {tinted:?} is not near-grey");
             }
         }
