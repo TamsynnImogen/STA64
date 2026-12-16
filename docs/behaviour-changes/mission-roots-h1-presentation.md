@@ -1,4 +1,4 @@
-# PR #NNNN: Roots mission API batch H1: team colours, entity scale and script text on screen
+# PR #2134: Roots mission API batch H1: team colours, entity scale and script text on screen
 
 Evidence grade: read from the executable, static (and the loader source).
 
