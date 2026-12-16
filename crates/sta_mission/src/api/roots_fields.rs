@@ -10,17 +10,20 @@
 //!   setter (the one the Armada II alert calls use, without their live-craft guard; read from the
 //!   executable, static) with `Craft.AlertState` numbers, `shieldsValue` the absolute shields;
 //! - wormhole `owner` is the gate's team (not the unit owner), `deleteOnTransport` the
-//!   delete-on-transport switch and `status` the gate state (`Wormhole.State`);
+//!   delete-on-transport switch, `link` the partner gate, `expireOnClose` the expiry switch and
+//!   `status` the gate state (`Wormhole.State`);
 //! - `Debug.commandLine` is `mods/` on Roots, "" elsewhere (in `ignored.rs`, with the rest of
 //!   `Debug`; [`super::command_line`]);
 //! - `Game.updateTime`: seconds between the loader's update passes (text input, entity hooks,
 //!   monitors, timers, registered callbacks and mission objects), 0 for every tick.
 //!
+//! The getters read the engine's fields (batch S1), so a value an Armada II call or the
+//! simulation set reads back too: the sim's view, and a script's write in the tick it was made
+//! (the loader's setters are synchronous, the sim applies the edit on the next step).
+//!
 //! A craft field on an entity that is no craft (or a wormhole field on one that is no wormhole)
 //! is a name the loader's class does not have: stored on the handle and read back, as any
 //! unknown field ([`super::handle_fields`]).
-
-use std::collections::BTreeMap;
 
 use mlua::{AnyUserData, Lua, MultiValue, UserDataFields, Value};
 use sta_core::{EntityId, Fixed, PlayerId};
@@ -28,16 +31,18 @@ use sta_sim::command::{AlertState, Edit, WormholeEdit};
 use sta_sim::view::{GateState, UnitView};
 
 use super::entity::{is_type, Entity};
-use super::entity_action::AttrEdit;
+use super::entity_action::{AttrEdit, EntityAction};
 use super::{handle_fields, spawn, Ctx, Shared};
 
-/// What the script wrote that the view does not show, and the update gate.
+/// The update gate, and the travel switches written this tick.
 #[derive(Default)]
 pub(crate) struct Store {
-    /// `hide`, wormhole `owner` (the seat, or `None` for no team) and `deleteOnTransport` by unit.
-    hidden: BTreeMap<EntityId, bool>,
-    gate_owner: BTreeMap<EntityId, Option<PlayerId>>,
-    delete_on_transport: BTreeMap<EntityId, bool>,
+    /// `useWormholes` writes by seat, with the view tick they were made in: read back until the
+    /// sim's view shows them.
+    travel: Vec<(PlayerId, u64, bool)>,
+    /// Seats whose AI flag the AI step forces back, which switches their travel on: queued after
+    /// the script's commands of the tick ([`Store::take_forced_travel`]).
+    forced_travel: Vec<PlayerId>,
     /// `Game.updateTime`, seconds.
     pub update_time: f64,
     /// Game time of the last update pass (0 before any, as the loader's static starts).
@@ -53,6 +58,26 @@ impl Store {
     /// An update pass ran at `time`.
     pub(crate) fn updated(&mut self, time: f64) {
         self.last_update = time;
+    }
+
+    /// The travel switch written for `seat` in view tick `tick`, if any (the last write wins).
+    pub(crate) fn travel_written(&self, seat: PlayerId, tick: u64) -> Option<bool> {
+        self.travel.iter().rev().find(|w| w.0 == seat && w.1 == tick).map(|w| w.2)
+    }
+
+    pub(crate) fn force_travel(&mut self, seat: PlayerId) {
+        if !self.forced_travel.contains(&seat) {
+            self.forced_travel.push(seat);
+        }
+    }
+
+    pub(crate) fn take_forced_travel(&mut self) -> Vec<PlayerId> {
+        std::mem::take(&mut self.forced_travel)
+    }
+
+    pub(crate) fn write_travel(&mut self, seat: PlayerId, tick: u64, on: bool) {
+        self.travel.retain(|w| w.1 == tick && w.0 != seat);
+        self.travel.push((seat, tick, on));
     }
 }
 
@@ -70,6 +95,20 @@ fn craft(e: &Entity) -> bool {
 
 fn wormhole(e: &Entity) -> bool {
     with(e, |c, u| u.and_then(|u| c.def(u)).is_some_and(|d| d.class.0 == "wormhole_obj"))
+}
+
+/// A script's write of a wormhole field, read back in the tick it was made.
+fn written(c: &Ctx, e: &Entity, label: &'static str) -> Option<f64> {
+    spawn::overlay_num(c, &e.key, label)
+}
+
+fn write(c: &mut Ctx, key: &super::entity_ref::EntityRef, label: &'static str, v: f64) {
+    spawn::overlay_set(c, key, label, spawn::Overlay::Num(v));
+}
+
+/// The gate row of a live gate.
+fn gate<'a>(c: &'a Ctx, e: &Entity) -> Option<&'a sta_sim::script_reads::GateLinkRow> {
+    e.key.id().filter(|&id| c.alive(id).is_some()).and_then(|id| c.view.script_reads.gate(id))
 }
 
 pub(super) fn name(lua: &Lua, key: &str) -> mlua::Result<Value> {
@@ -132,21 +171,17 @@ fn gate_number(s: GateState) -> i64 {
 
 /// The fields, on the `Entity` userdata.
 pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
+    // The render-off flag the sim keeps, which the Armada II `HideObject` sets as well.
     f.add_field_method_get("hide", |_, e| {
         let c = e.ctx.borrow();
         if let Some(v) = spawn::overlay_num(&c, &e.key, "Entity.hide") {
             return Ok(v != 0.0);
         }
-        Ok(e.key.id().and_then(|id| c.roots.hidden.get(&id).copied()).unwrap_or(false))
+        Ok(e.key.id().filter(|&id| c.alive(id).is_some()).is_some_and(|id| c.view.script_reads.is_hidden(id)))
     });
     f.add_field_method_set("hide", |_, e, v: Value| {
         let Value::Boolean(on) = v else { return Err(mlua::Error::runtime("Entity.hide requires a boolean")) };
-        let mut c = e.ctx.borrow_mut();
-        if spawn::assign(&mut c, &e.key, AttrEdit::Hidden(on))
-            && let Some(id) = e.key.id()
-        {
-            c.roots.hidden.insert(id, on);
-        }
+        spawn::assign(&mut e.ctx.borrow_mut(), &e.key, AttrEdit::Hidden(on));
         Ok(())
     });
     // Any game object; a dead handle answers false (the loader's getter has no check).
@@ -266,7 +301,8 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
         if !wormhole(&e) {
             return unknown(lua, &this, "deleteOnTransport");
         }
-        Ok(Value::Boolean(e.key.id().and_then(|id| e.ctx.borrow().roots.delete_on_transport.get(&id).copied()).unwrap_or(false)))
+        let c = e.ctx.borrow();
+        Ok(Value::Boolean(written(&c, &e, "Wormhole.deleteOnTransport").map_or_else(|| gate(&c, &e).is_some_and(|g| g.delete_on_transport), |v| v != 0.0)))
     });
     f.add_field_function_set("deleteOnTransport", |lua, this, v: Value| {
         let e = this.borrow::<Entity>()?;
@@ -276,18 +312,73 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
         let Value::Boolean(on) = v else { return Err(mlua::Error::runtime("Wormhole.deleteOnTransport requires a boolean")) };
         let mut c = e.ctx.borrow_mut();
         super::edit_feedback::queue(&mut c, "Wormhole.deleteOnTransport", Edit::Wormhole(WormholeEdit::DeleteOnTransport(id, on)))?;
-        c.roots.delete_on_transport.insert(id, on);
+        write(&mut c, &e.key, "Wormhole.deleteOnTransport", f64::from(u8::from(on)));
         Ok(())
     });
-    // A gate STA64 does not animate (no gate row) is always passable: it reads Open.
+    // A gate the sim has not animated yet (no crossing so far) is in its first state, Closed.
     f.add_field_function_get("status", |lua, this| {
         let e = this.borrow::<Entity>()?;
         if !wormhole(&e) {
             return unknown(lua, &this, "status");
         }
         let c = e.ctx.borrow();
-        let state = e.key.id().and_then(|id| c.view.wormhole_gate(id)).map_or(GateState::Open, |g| g.state);
+        let state = e.key.id().and_then(|id| c.view.wormhole_gate(id)).map_or(GateState::Closed, |g| g.state);
         Ok(Value::Integer(gate_number(state)))
+    });
+    // `link = w`: the engine's partner setter when `w` is a wormhole (its old partner is left
+    // unpaired, the new pair names each other), nothing otherwise. `link` reads the partner the
+    // sim routes through; an unpaired gate answers an invalid wormhole handle, not nil.
+    f.add_field_function_get("link", |lua, this| {
+        let e = this.borrow::<Entity>()?;
+        if !wormhole(&e) {
+            return unknown(lua, &this, "link");
+        }
+        let c = e.ctx.borrow();
+        let partner = match written(&c, &e, "Wormhole.link") {
+            Some(id) => Some(EntityId(id as u32)),
+            None => gate(&c, &e).and_then(|g| g.partner),
+        };
+        let partner = partner.filter(|&p| c.alive(p).is_some()).unwrap_or(EntityId::NONE);
+        Ok(Value::UserData(super::entity::handle(lua, &e.ctx, partner)?))
+    });
+    f.add_field_function_set("link", |lua, this, value: Value| {
+        let e = this.borrow::<Entity>()?;
+        if !wormhole(&e) {
+            return handle_fields::store(lua, &this, name(lua, "link")?, value);
+        }
+        if let Value::UserData(other) = &value
+            && let Ok(other) = other.borrow::<Entity>()
+            && wormhole(&other)
+        {
+            let mut c = e.ctx.borrow_mut();
+            if spawn::queue_action(&mut c, e.key.clone(), EntityAction::WormholeLink(other.key.clone()))
+                && let (Some(a), Some(b)) = (e.key.id(), other.key.id())
+            {
+                write(&mut c, &e.key, "Wormhole.link", f64::from(b.0));
+                write(&mut c, &other.key, "Wormhole.link", f64::from(a.0));
+            }
+        }
+        Ok(())
+    });
+    // `expireOnClose = b` arms the gate's expiry whatever `b` is (the engine's setter writes 1).
+    f.add_field_function_get("expireOnClose", |lua, this| {
+        let e = this.borrow::<Entity>()?;
+        if !wormhole(&e) {
+            return unknown(lua, &this, "expireOnClose");
+        }
+        let c = e.ctx.borrow();
+        Ok(Value::Boolean(written(&c, &e, "Wormhole.expireOnClose").is_some() || gate(&c, &e).is_some_and(|g| g.expire_on_close)))
+    });
+    f.add_field_function_set("expireOnClose", |lua, this, value: Value| {
+        let e = this.borrow::<Entity>()?;
+        if !wormhole(&e) {
+            return handle_fields::store(lua, &this, name(lua, "expireOnClose")?, value);
+        }
+        let mut c = e.ctx.borrow_mut();
+        if spawn::queue_action(&mut c, e.key.clone(), EntityAction::WormholeExpireOnClose) {
+            write(&mut c, &e.key, "Wormhole.expireOnClose", 1.0);
+        }
+        Ok(())
     });
 }
 
@@ -297,7 +388,11 @@ pub(crate) fn gate_owner(e: &Entity) -> Option<Option<PlayerId>> {
     if !wormhole(e) {
         return None;
     }
-    Some(e.key.id().and_then(|id| e.ctx.borrow().roots.gate_owner.get(&id).copied().flatten()))
+    let c = e.ctx.borrow();
+    Some(match written(&c, e, "Wormhole.owner") {
+        Some(seat) => Some(PlayerId(seat as u8)),
+        None => gate(&c, e).and_then(|g| g.owner),
+    })
 }
 
 /// Wormhole `owner = player`: the gate's team (`SetWormholeTeam`). `false` for an entity that is
@@ -309,7 +404,7 @@ pub(crate) fn set_gate_owner(e: &Entity, player: &Value) -> mlua::Result<bool> {
         return Err(mlua::Error::runtime("Wormhole.owner requires a Player"));
     };
     super::edit_feedback::queue(&mut c, "Wormhole.owner", Edit::Wormhole(WormholeEdit::Team(id, Some(team))))?;
-    c.roots.gate_owner.insert(id, Some(team));
+    write(&mut c, &e.key, "Wormhole.owner", f64::from(team.0));
     Ok(true)
 }
 
@@ -320,10 +415,12 @@ pub(crate) const RESOURCE_TYPES: [(&str, i64); 9] = [
     ("Tritanium", 3), ("Supply", 5), ("CollectiveConnections", 4),
 ];
 
-/// `player:getAmountTraded(resource, direction, other)`: what this seat's cargo ships delivered to
-/// `other` (`To`, 0) or `other`'s to this seat (`From`, 1). The loader answers dilithium, metal,
-/// crew and latinum and 0 for any other resource; STA64 tallies latinum only, so the other three
-/// answer 0 and are counted.
+/// `player:getAmountTraded(resource, direction, other)`: the crew, dilithium, latinum or metal this
+/// seat's cargo ships unloaded at `other`'s stations (`To`, 0); any other resource answers 0. The
+/// engine registers a delivery on the sender twice: under the receiver's team in its sent row,
+/// and under its own team in its received row, so `From` (1) answers this seat's deliveries to
+/// everyone when `other` is the seat itself and 0 for any other seat (the loader's read; engine
+/// quirk kept). Read from the loader source and the executable, static.
 pub(crate) fn amount_traded(ctx: &Shared, me: PlayerId, args: &MultiValue) -> mlua::Result<f64> {
     let int = |i: usize| match args.get(i) {
         Some(Value::Integer(n)) => Some(*n),
@@ -333,20 +430,23 @@ pub(crate) fn amount_traded(ctx: &Shared, me: PlayerId, args: &MultiValue) -> ml
     let (Some(resource), Some(direction)) = (int(0), int(1)) else {
         return Err(mlua::Error::runtime("Player:getAmountTraded requires a resource type and a trade direction"));
     };
-    let mut c = ctx.borrow_mut();
+    let c = ctx.borrow();
     let Some(other) = args.get(2).and_then(|v| super::player::player_of(&c, v)) else {
         return Err(mlua::Error::runtime("Player:getAmountTraded requires a Player"));
     };
-    let (from, to) = match direction {
-        0 => (me, other),
-        _ => (other, me),
-    };
-    Ok(match resource {
-        3 => c.view.attrs.latinum_traded.iter().find(|r| (r.0, r.1) == (from, to)).map_or(0.0, |r| f64::from(r.2.to_f32())),
-        0 | 2 | 4 => {
-            c.unsupported("Player:getAmountTraded of dilithium, metal or crew (only latinum is tallied)");
-            0.0
+    let sent = |to: PlayerId| -> f64 {
+        let other = |slot: usize| f64::from(c.view.script_reads.traded(me, to)[slot].to_f32());
+        match resource {
+            0 => other(0),
+            2 => other(1),
+            4 => other(2),
+            3 => c.view.attrs.latinum_traded.iter().find(|r| (r.0, r.1) == (me, to)).map_or(0.0, |r| f64::from(r.2.to_f32())),
+            _ => 0.0,
         }
+    };
+    Ok(match direction {
+        0 => sent(other),
+        _ if other == me => (0..PlayerId::MAX_PLAYERS).map(|p| sent(PlayerId(p))).sum(),
         _ => 0.0,
     })
 }

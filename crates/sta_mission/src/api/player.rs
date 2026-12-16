@@ -114,13 +114,21 @@ impl UserData for Player {
             Ok(())
         });
         // MMM's `useWormholes = b` writes the same team switch as Armada II's
-        // `EnableWormholeTravel(team, b)` (`mmm_loader.dll` and the Armada II engine, static); it
-        // reads back what was written on this handle.
+        // `EnableWormholeTravel(team, b)` (`mmm_loader.dll` and the Armada II engine, static), and
+        // reads that switch: what the sim keeps, after a write in the tick it was made. A value
+        // that is no boolean writes nothing and is kept on this handle.
+        f.add_field_method_get("useWormholes", |_, p| {
+            let c = p.ctx.borrow();
+            Ok(c.roots.travel_written(p.id, c.view.tick).unwrap_or_else(|| c.view.script_reads.wormhole_travel(p.id)))
+        });
         f.add_field_function_set("useWormholes", |lua, this: mlua::AnyUserData, value: Value| {
             if let Value::Boolean(on) = value {
                 let p = this.borrow::<Player>()?;
                 let mut c = p.ctx.borrow_mut();
                 super::edit_feedback::queue(&mut c, "Player.useWormholes", Edit::Wormhole(sta_sim::command::WormholeEdit::Travel(p.id, on)))?;
+                let tick = c.view.tick;
+                c.roots.write_travel(p.id, tick, on);
+                return Ok(());
             }
             super::handle_fields::store(lua, &this, Value::String(lua.create_string("useWormholes")?), value)
         });

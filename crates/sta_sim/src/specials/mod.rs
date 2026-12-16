@@ -663,6 +663,33 @@ impl Specials {
         true
     }
 
+    /// The Fleet Operations hook's script replacement: when both units have a cloaking device the
+    /// new one takes the old one's device state (engage, cloaked, disengage or none; the recloak
+    /// timer and a pending request too), overwriting whatever it engaged as it was built (read
+    /// from the hook and the Roots executable, static). The hidden flag and held weapons follow.
+    pub(crate) fn carry_cloak(&mut self, db: &ContentDb, units: &mut Entities, old: &crate::world::Entity, new: EntityId) {
+        let Some(unit) = units.get(new) else { return };
+        let (Some(_), Some(def)) = (self.effective_cloak(db, old), self.effective_cloak(db, unit)) else { return };
+        let flags = unit.flags;
+        let state = self.cloak.get(old.id).copied();
+        match state {
+            Some(state) => { self.cloak.insert(new, state); }
+            None => { self.cloak.remove(new); }
+        }
+        self.started.retain(|s| s.0 != new);
+        match self.recloak.get(old.id).copied() {
+            Some(n) => { self.recloak.insert(new, n); }
+            None => { self.recloak.remove(new); }
+        }
+        if self.pending.get(old.id).is_some() { self.pending.insert(new, ()); } else { self.pending.remove(new); }
+        if state.is_some() && def.disable_weapons && !flags.contains(UnitFlags::WEAPONS_OFF) {
+            self.muted.insert(new, ());
+        } else {
+            self.muted.remove(new);
+        }
+        set_flag(units, new, UnitFlags::CLOAKED, old.flags.contains(UnitFlags::CLOAKED));
+    }
+
     /// The Fleet Operations cloak's pending requests and recloak timers, as the snapshot's own
     /// section stores them.
     pub(crate) fn fleet_cloak_rows(&self) -> FleetCloakRows {

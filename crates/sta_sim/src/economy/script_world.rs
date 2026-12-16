@@ -128,6 +128,20 @@ impl Economy {
     }
 }
 
+impl Economy {
+    /// The Fleet Operations hook's script replacement of one mining freighter by another: the
+    /// load keeps its resource, capped at the new hold for it, when the new class mines that
+    /// resource (read from the hook, static); the new freighter has no job.
+    pub(crate) fn carry_cargo(&mut self, db: &ContentDb, old: EntityId, new: EntityId, new_def: ContentKey) {
+        let (Some(m), Some(cfg)) = (self.miners.get(old).copied(), cfg_of(db, new_def)) else { return };
+        if m.cargo <= Fixed::ZERO || !db.unit(new_def).is_some_and(|d| d.can_mine_resource(usize::from(m.res))) {
+            return;
+        }
+        let hold = capacity_for(db, new_def, m.res, cfg.capacity);
+        self.miners.insert(new, Miner { node: EntityId::NONE, res: m.res, cargo: m.cargo.min(hold), unloaded: Fixed::ZERO, phase: Phase::Idle });
+    }
+}
+
 impl Sim {
     /// `Edit::FreighterHold`: false for anything but a live mining freighter and a slot outside
     /// the stock.

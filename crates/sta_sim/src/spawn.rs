@@ -422,6 +422,7 @@ impl Sim {
         self.economy.remove_docks(id);
         self.economy.forget_infinite(id);
         self.script_objects.forget(id);
+        self.craft_systems.forget(id);
         self.economy.remove_trade_entity(&mut self.units, id);
         self.production.remove_rally_entity(id);
         self.production.remove_weld_site(id);
@@ -531,6 +532,8 @@ impl Sim {
             Edit::FieldTimeLeft(id, seconds) => self.edit_field_time_left(id, seconds),
             Edit::OrbitBearing(id, bearing) => self.edit_orbit_bearing(id, bearing),
             Edit::ScriptObject(id, ref write) => self.edit_script_object(id, write),
+            Edit::ScriptReplace { request, old, odf } => from == PlayerId::SCRIPT && self.script_replace(request, old, odf),
+            Edit::CraftSystem(id, sub, field) => self.edit_craft_system(id, sub, field),
             Edit::A1MapLight { ref label, enabled } => {
                 if !self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic)
                     || !crate::valid_map_light_label(label)
@@ -717,7 +720,7 @@ impl Sim {
         }
     }
 
-    fn set_flag(&mut self, id: EntityId, flag: UnitFlags, on: bool) -> bool {
+    pub(crate) fn set_flag(&mut self, id: EntityId, flag: UnitFlags, on: bool) -> bool {
         let Some(u) = self.units.get_mut(id) else {
             return false;
         };

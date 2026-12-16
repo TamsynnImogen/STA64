@@ -801,7 +801,7 @@ impl Economy {
                             self.unload_resource(owner, resource, amount);
                             if resource == TradeResource::Latinum {
                                 self.register_latinum_trade(ship_owner, owner, amount);
-                            } else if db.profile() == sta_content::Profile::Sta2Classic {
+                            } else if db.profile().is_armada2() {
                                 self.register_other_trade(ship_owner, owner, resource, amount);
                             }
                         }
@@ -981,18 +981,28 @@ impl Economy {
         }
     }
 
-    /// CargoShip::UnloadCargo also credits dilithium and metal. Crew and profits
-    /// from selling goods are outside the three rows drawn by the stock trade panel.
+    /// Cargo-ship unloading also credits dilithium, metal and crew to the sender's tally toward
+    /// the station's team, in every Armada II family game (read from the executables, static: the
+    /// Fleet Operations hooks and Roots neither patch nor call around it). The stock trade panel
+    /// draws dilithium and metal; the Roots loader's `getAmountTraded` reads all three. Profits
+    /// from selling goods add nothing.
     fn register_other_trade(&mut self, from: PlayerId, to: PlayerId, resource: TradeResource, amount: Fixed) {
-        let slot = match resource {
-            TradeResource::Dilithium => 0,
-            TradeResource::Metal => 1,
-            _ => return,
-        };
         if !from.is_player() || !to.is_player() || amount <= Fixed::ZERO {
             return;
         }
         let key = (from, to);
+        let slot = match resource {
+            TradeResource::Dilithium => 0,
+            TradeResource::Metal => 1,
+            TradeResource::Crew => {
+                match self.crew_traded.binary_search_by_key(&key, |r| r.0) {
+                    Ok(i) => self.crew_traded[i].1 = sum(self.crew_traded[i].1, amount),
+                    Err(i) => self.crew_traded.insert(i, (key, amount)),
+                }
+                return;
+            }
+            TradeResource::Latinum => return,
+        };
         match self.other_traded.binary_search_by_key(&key, |r| r.0) {
             Ok(i) => {
                 let total = &mut self.other_traded[i].1[slot];
@@ -1027,8 +1037,9 @@ impl Economy {
         TradeDisplayRec { to: self.trade_display_to, other: self.other_traded.clone() }
     }
 
-    pub(crate) fn restore_trade_display(&mut self, rec: TradeDisplayRec, stock_a2: bool) -> Option<()> {
-        if !stock_a2 && (rec.to.is_some() || !rec.other.is_empty())
+    /// `stock_a2` and `armada2`: the content's profile is stock Armada II, of the Armada II family.
+    pub(crate) fn restore_trade_display(&mut self, rec: TradeDisplayRec, stock_a2: bool, armada2: bool) -> Option<()> {
+        if !stock_a2 && rec.to.is_some() || !armada2 && !rec.other.is_empty()
             || rec.to.is_some_and(|to| !can_show_trade_to(to))
             || rec.other.windows(2).any(|w| w[0].0 >= w[1].0)
             || rec.other.iter().any(|&((from, to), totals)| {
@@ -1040,6 +1051,37 @@ impl Economy {
         }
         self.trade_display_to = rec.to;
         self.other_traded = rec.other;
+        Some(())
+    }
+
+    /// The dilithium, metal and crew tallies, `(from, to, [crew, dilithium, metal])` ascending.
+    pub(crate) fn other_traded_rows(&self) -> Vec<crate::script_reads::TradedRow> {
+        let mut rows: std::collections::BTreeMap<(PlayerId, PlayerId), [Fixed; 3]> = std::collections::BTreeMap::new();
+        for &(key, [dilithium, metal]) in &self.other_traded {
+            let row = rows.entry(key).or_default();
+            (row[1], row[2]) = (dilithium, metal);
+        }
+        for &(key, crew) in &self.crew_traded {
+            rows.entry(key).or_default()[0] = crew;
+        }
+        rows.into_iter().map(|((from, to), amounts)| crate::script_reads::TradedRow { from, to, amounts }).collect()
+    }
+
+    /// The crew tally record, `(from, to, amount)` ascending.
+    pub(crate) fn crew_traded_rows(&self) -> Vec<(PlayerId, PlayerId, Fixed)> {
+        self.crew_traded.iter().map(|&((f, t), a)| (f, t, a)).collect()
+    }
+
+    /// Restore [`Self::crew_traded_rows`]; `None` for rows out of order, of a seat that is not a
+    /// player, not above zero, or outside the Armada II family.
+    pub(crate) fn restore_crew_traded(&mut self, rows: Vec<(PlayerId, PlayerId, Fixed)>, armada2: bool) -> Option<()> {
+        if !armada2 && !rows.is_empty()
+            || rows.windows(2).any(|w| (w[0].0, w[0].1) >= (w[1].0, w[1].1))
+            || rows.iter().any(|&(f, t, a)| !f.is_player() || !t.is_player() || a <= Fixed::ZERO)
+        {
+            return None;
+        }
+        self.crew_traded = rows.into_iter().map(|(f, t, a)| ((f, t), a)).collect();
         Some(())
     }
 
@@ -1076,6 +1118,15 @@ impl Economy {
                 hash.u64(u64::from(to.0));
                 hash.fixed(dilithium);
                 hash.fixed(metal);
+            }
+        }
+        if !self.crew_traded.is_empty() {
+            hash.str("crew-traded-v1");
+            hash.u64(self.crew_traded.len() as u64);
+            for &((f, t), a) in &self.crew_traded {
+                hash.u64(u64::from(f.0));
+                hash.u64(u64::from(t.0));
+                hash.fixed(a);
             }
         }
         if !self.latinum_traded.is_empty() {

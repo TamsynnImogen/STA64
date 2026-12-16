@@ -638,6 +638,36 @@ pub enum Edit {
     /// kept, saved and read back ([`crate::mission_objects`]). Rejected for a unit of another
     /// class and for anything gone or dying. SCRIPT/BENCH only. Appended tag 75.
     ScriptObject(EntityId, ScriptObjectWrite),
+    /// `entity:replace(odf)` and the Armada II `ReplaceObject` on the Fleet Operations hook profiles
+    /// (Fleet Operations 3.x, Evolution and Roots; read from the hooks and the executable, static):
+    /// `odf` is built in `old`'s place, with its owner, its race and its label, and a replacement
+    /// link from `old` ([`SimEvent::Replaced`] without selection, so every handle and hook of the
+    /// old unit follows it); `old` goes silently. Nothing of its stats, group or orders carries
+    /// over. The new id comes back in a [`SimEvent::ScriptSpawned`] receipt. Rejected on other
+    /// profiles, for a dying or gone unit and an `odf` that is no unit. SCRIPT only. Appended
+    /// tag 76.
+    ///
+    /// [`SimEvent::Replaced`]: crate::SimEvent::Replaced
+    /// [`SimEvent::ScriptSpawned`]: crate::SimEvent::ScriptSpawned
+    ScriptReplace { request: u64, old: EntityId, odf: ContentKey },
+    /// A craft system's raw fields the Roots loader writes (`craft.systems.*`, read from the loader
+    /// source and the executable, static): the online and permanent-disable flags and the
+    /// system's maximum for this craft ([`crate::craft_systems`]). Rejected for anything but a
+    /// live craft or station. SCRIPT/BENCH only. Appended tag 77.
+    CraftSystem(EntityId, Subsystem, SystemField),
+}
+
+/// What an [`Edit::CraftSystem`] writes (appended variants only).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SystemField {
+    /// Online (`active`): offline, it comes back on at the next step unless held
+    /// ([`crate::craft_systems`]).
+    Active(bool),
+    /// `permanentDisable`: keeps an offline system off; alone it takes nothing offline.
+    PermanentDisable(bool),
+    /// `maxHitpoints`: the maximum the system's health and its return to service compare with,
+    /// for this craft (whole points, raw).
+    MaxHitpoints(i32),
 }
 
 /// What an [`Edit::ScriptObject`] writes (appended variants only).
@@ -1089,7 +1119,7 @@ mod tests {
     }
 
     #[test]
-    fn roots_world_edits_append_tags_71_to_75() {
+    fn roots_world_edits_append_tags_71_to_77() {
         let edits = [
             (Edit::FreighterHold(EntityId(3), FreighterHold::Amount(Fixed::ONE)), 71),
             (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(2)), 71),
@@ -1098,6 +1128,10 @@ mod tests {
             (Edit::OrbitBearing(EntityId(3), -Fixed::ONE), 74),
             (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::GateName("Far".into())), 75),
             (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::HoldingBeams(-2)), 75),
+            (Edit::ScriptReplace { request: 9, old: EntityId(3), odf: ContentKey(4) }, 76),
+            (Edit::CraftSystem(EntityId(3), Subsystem::Sensors, SystemField::Active(false)), 77),
+            (Edit::CraftSystem(EntityId(3), Subsystem::Engines, SystemField::PermanentDisable(true)), 77),
+            (Edit::CraftSystem(EntityId(3), Subsystem::Weapons, SystemField::MaxHitpoints(-7)), 77),
         ];
         for (edit, tag) in edits {
             let bytes = postcard::to_allocvec(&edit).unwrap();
@@ -1124,7 +1158,7 @@ mod tests {
         tags.dedup();
         assert_eq!(tags.len(), n, "an edit tag is documented twice");
         // The newest ones encode as documented.
-        for (edit, tag) in [(Edit::ImmediateCloak(EntityId(3)), 63u8), (Edit::BuildQueue(EntityId(3), BuildQueueEdit::Pop), 64), (Edit::BuildFreighter { request: 1, station: EntityId(3) }, 65), (Edit::RepairTarget(EntityId(3), EntityId(4)), 66), (Edit::ScriptFleet { units: vec![EntityId(3)] }, 67), (Edit::MaxSpecialEnergy(EntityId(3), Fixed::ONE), 68), (Edit::NodeAmount(EntityId(3), 0, Fixed::ONE), 69), (Edit::ColonyShip(EntityId(3), ColonyCounter::Colonists, Fixed::ONE), 70), (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(1)), 71), (Edit::NodeInfinite(EntityId(3), true), 72), (Edit::FieldTimeLeft(EntityId(3), Fixed::ONE), 73), (Edit::OrbitBearing(EntityId(3), Fixed::ONE), 74), (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::AllowConstruction(true)), 75)] {
+        for (edit, tag) in [(Edit::ImmediateCloak(EntityId(3)), 63u8), (Edit::BuildQueue(EntityId(3), BuildQueueEdit::Pop), 64), (Edit::BuildFreighter { request: 1, station: EntityId(3) }, 65), (Edit::RepairTarget(EntityId(3), EntityId(4)), 66), (Edit::ScriptFleet { units: vec![EntityId(3)] }, 67), (Edit::MaxSpecialEnergy(EntityId(3), Fixed::ONE), 68), (Edit::NodeAmount(EntityId(3), 0, Fixed::ONE), 69), (Edit::ColonyShip(EntityId(3), ColonyCounter::Colonists, Fixed::ONE), 70), (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(1)), 71), (Edit::NodeInfinite(EntityId(3), true), 72), (Edit::FieldTimeLeft(EntityId(3), Fixed::ONE), 73), (Edit::OrbitBearing(EntityId(3), Fixed::ONE), 74), (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::AllowConstruction(true)), 75), (Edit::ScriptReplace { request: 1, old: EntityId(3), odf: ContentKey(4) }, 76), (Edit::CraftSystem(EntityId(3), Subsystem::Shields, SystemField::MaxHitpoints(5)), 77)] {
             assert_eq!(postcard::to_allocvec(&edit).unwrap()[0], tag, "{edit:?}");
         }
     }

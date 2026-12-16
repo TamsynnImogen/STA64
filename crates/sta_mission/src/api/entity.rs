@@ -256,6 +256,10 @@ impl UserData for Entity {
         });
         for name in ["player", "owner"] {
             f.add_field_method_get(name, move |lua, e| {
+                // A utritium ball's `owner` is the craft whose weapon made it (`roots_world`).
+                if name == "owner" && let Some(ball) = super::roots_world::ball_owner(lua, e) {
+                    return ball;
+                }
                 // A wormhole's `owner` is its gate team (`roots_fields`).
                 let gate = if name == "owner" { super::roots_fields::gate_owner(e) } else { None };
                 let owner = match gate {
@@ -393,6 +397,17 @@ impl UserData for Entity {
                 Ok(())
             });
         }
+        // `entity.omega` reads the unit's turn rate as the setter writes it, `(0, yaw, 0)`: STA64's
+        // units have no pitch or roll rate, and the original damps a written one back to nothing
+        // (read from the executable, static). A write reads back until the sim's view shows it; a
+        // dead handle reads the zero vector.
+        f.add_field_method_get("omega", |lua, e| {
+            let c = e.ctx.borrow();
+            let rate = spawn::overlay_num(&c, &e.key, "Entity.omega").unwrap_or_else(|| {
+                e.key.id().filter(|&id| c.alive(id).is_some()).map_or(0.0, |id| f64::from(c.view.script_reads.turn_rate(id).to_f32()))
+            });
+            vector(lua, (0.0, if rate == 0.0 { 0.0 } else { -rate }, 0.0))
+        });
         // MMM's craft autonomy properties and `systems` table (`craft`).
         for (name, kind) in [
             ("movementAutonomy", sta_sim::command::AutonomyKind::Movement),
@@ -418,26 +433,6 @@ impl UserData for Entity {
             super::handle_fields::store(lua, &this, Value::String(lua.create_string("owner")?), value)
         });
         f.add_field_method_get("hooks", |lua, e| super::entity_hook::hooks(lua, &e.ctx, &e.key));
-        // MMM's wormhole `link = w`: the engine's partner setter when `w` is a wormhole, nothing
-        // otherwise; `expireOnClose = b` arms the gate's expiry whatever `b` is (the engine's
-        // setter writes 1). Both read back what was written on this handle (`mmm_loader.dll` and
-        // the Armada II engine, static).
-        f.add_field_function_set("link", |lua, this: AnyUserData, value: Value| {
-            if let Value::UserData(other) = &value
-                && let Ok(other) = other.borrow::<Entity>()
-            {
-                let e = this.borrow::<Entity>()?;
-                spawn::queue_action(&mut e.ctx.borrow_mut(), e.key.clone(), EntityAction::WormholeLink(other.key.clone()));
-            }
-            super::handle_fields::store(lua, &this, Value::String(lua.create_string("link")?), value)
-        });
-        f.add_field_function_set("expireOnClose", |lua, this: AnyUserData, value: Value| {
-            {
-                let e = this.borrow::<Entity>()?;
-                spawn::queue_action(&mut e.ctx.borrow_mut(), e.key.clone(), EntityAction::WormholeExpireOnClose);
-            }
-            super::handle_fields::store(lua, &this, Value::String(lua.create_string("expireOnClose")?), value)
-        });
         // MMM's nebula spin weights: cosmetic, and zeroed by MMM on every nebula at mission start,
         // which the Roots nebulae already have (`mmm_loader.dll`, static). A zero is what the
         // nebula has; another value is listed until a nebula spin edit exists.
@@ -581,10 +576,14 @@ impl UserData for Entity {
         // MMM's entity hooks (`entity_hook`).
         m.add_method("hook", |_, e, args: MultiValue| super::entity_hook::hook(&e.ctx, &e.key, &args.into_vec()));
         m.add_method("unhook", |_, e, which: Value| super::entity_hook::unhook(&e.ctx, &e.key, &which));
-        // `entity:replace(odf)`: Armada II's `ReplaceObject` as the Fleet Operations hook has it (the
-        // object goes silently and `odf` is built in its place, for its owner), and this handle then
-        // names the new object; other handles keep naming the old one (`mmm_loader.dll`, static). A
-        // dead handle does nothing; an ODF the content lacks keeps the object and is counted.
+        // `entity:replace(odf)`: Armada II's `ReplaceObject` as the Fleet Operations hook has it
+        // (`mmm_loader.dll` and the hook, static): `odf` is built in the object's place, for its
+        // owner, with its race and label and a replacement link, and the object goes silently; this
+        // handle names the new object at once, the other handles of the old one from the update
+        // pass that sees the replacement (with their `OnReplace` hooks). An ODF the content lacks
+        // keeps the object and leaves this handle naming nothing. A dead handle does nothing.
+        // Outside the hook profiles it is the stock removal and spawn: an unknown ODF is counted and
+        // keeps the handle.
         m.add_function("replace", |_, (this, odf): (AnyUserData, Value)| {
             let Value::String(odf) = odf else {
                 return Err(mlua::Error::runtime("Entity:replace requires an ODF name"));
@@ -600,6 +599,10 @@ impl UserData for Entity {
                 let key = c.content.as_ref().and_then(|db| db.key(odf_stem(&odf)).filter(|k| db.unit(*k).is_some()));
                 let Some(key) = key else {
                     c.unsupported(&format!("Entity:replace: ODF '{odf}' not found"));
+                    if spawn::hook_replaces(&c) {
+                        drop(c);
+                        this.borrow_mut::<Entity>()?.key = EntityRef::Existing(EntityId::NONE);
+                    }
                     return Ok(());
                 };
                 let replacement = spawn::queue_replacement(&mut c, key, id).map_err(mlua::Error::runtime)?;

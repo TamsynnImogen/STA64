@@ -310,6 +310,49 @@ fn stock_trade_display_tracks_all_resource_shipments_even_before_it_is_opened() 
     assert_eq!(back.view().trade_display, view.trade_display);
 }
 
+/// #2028 S1: the Roots loader's `getAmountTraded` reads crew, dilithium and metal deliveries per
+/// pair of teams, which every Armada II family game tallies (read from the executables, static).
+#[test]
+fn every_armada_two_game_tallies_crew_dilithium_and_metal_deliveries() {
+    for (profile, tallied) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::Fo3, true), (sta_content::Profile::Native, false)] {
+        let (mut sim, content, _, away) = game_with(profile);
+        sim.economy.set_personnel(HOME, Some(n(100)), None);
+        for resource in [TradeResource::Crew, TradeResource::Dilithium, TradeResource::Metal] {
+            let ship = spawn(&mut sim, "merchant", HOME, 10);
+            assert!(command(&mut sim, ship, TradeAction::Load(resource)));
+            until(&mut sim, |sim| hold(sim, ship).is_some_and(|h| h.amount == n(40)));
+            assert!(command(&mut sim, ship, TradeAction::Destination(away)));
+            until(&mut sim, |sim| hold(sim, ship).is_none());
+        }
+        let reads = &sim.view().script_reads;
+        let want = if tallied { [n(40); 3] } else { [n(0); 3] };
+        assert_eq!((reads.traded(HOME, AWAY), reads.traded(AWAY, HOME)), (want, [n(0); 3]), "{profile:?}");
+        if !tallied {
+            continue;
+        }
+        // Saved and hashed: the crew tally in its own record.
+        let mut without = sim.clone();
+        without.economy.crew_traded.clear();
+        assert_ne!(without.digest(), sim.digest());
+        let back = Sim::from_snapshot(&sim.snapshot(), Some(content)).unwrap();
+        assert_eq!(back.view().script_reads.traded, sim.view().script_reads.traded);
+        assert_eq!(back.digest(), sim.digest());
+    }
+}
+
+#[test]
+fn a_crew_tally_record_is_checked_on_load() {
+    let mut economy = Economy::default();
+    let row = |f: u8, t: u8, a: i32| (PlayerId(f), PlayerId(t), n(a));
+    assert!(economy.restore_crew_traded(vec![row(0, 1, 5), row(1, 0, 2)], true).is_some());
+    assert_eq!(economy.crew_traded_rows(), [row(0, 1, 5), row(1, 0, 2)]);
+    for bad in [vec![row(1, 0, 2), row(0, 1, 5)], vec![row(0, 1, 0)], vec![row(0, 0, -1)], vec![(PlayerId::SCRIPT, PlayerId(1), n(1))]] {
+        assert!(Economy::default().restore_crew_traded(bad.clone(), true).is_none(), "{bad:?}");
+    }
+    assert!(Economy::default().restore_crew_traded(vec![row(0, 1, 5)], false).is_none(), "outside the Armada II family");
+    assert!(Economy::default().restore_crew_traded(Vec::new(), false).is_some());
+}
+
 #[test]
 fn a_scripted_cargo_route_uses_the_named_station_and_preserves_an_active_load() {
     let (mut sim, content, home, away) = game_with(sta_content::Profile::Sta2Classic);

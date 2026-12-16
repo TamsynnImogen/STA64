@@ -1,0 +1,145 @@
+//! The Roots loader's raw craft-system fields (#2028 batch S1): two flags, the step rule that
+//! brings an offline system back, and a per-craft maximum. Invented names and values.
+
+use std::sync::Arc;
+
+use sta_content::{ContentDb, MapDef, Profile, UnitDef};
+use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
+
+use crate::command::{Command, CommandKind, Edit, Subsystem, SystemField};
+use crate::craft_systems::{CraftSystems, Row};
+use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use crate::view::UnitFlags;
+use crate::{Sim, WorldSource};
+
+/// A Roots match with a craft whose five systems have 50 hit points each, and a moon.
+fn sim() -> (Sim, EntityId, EntityId) {
+    let mut ship = UnitDef::new("t_ship", "craft");
+    ship.hull = Fixed::from_int(100);
+    ship.system_hit_points = [Fixed::from_int(50); 5];
+    let db = Arc::new(ContentDb::builder().profile(Profile::Fo4).unit(ship).unit(UnitDef::new("t_moon", "moon")).build().unwrap());
+    let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "t".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 1, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat], options: GameOptions::default() });
+    let mut spawn = |odf: &str| sim.spawn_def(db.key(odf).unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    let (ship, moon) = (spawn("t_ship"), spawn("t_moon"));
+    (sim, ship, moon)
+}
+
+fn cmd(edit: Edit) -> Command {
+    Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(edit) }
+}
+
+fn write(sub: Subsystem, field: SystemField) -> impl Fn(EntityId) -> Command {
+    move |id| cmd(Edit::CraftSystem(id, sub, field))
+}
+
+/// Whether the view shows `sub` (by index) switched on.
+fn online(sim: &Sim, id: EntityId, n: usize) -> bool {
+    sim.view().appearance.systems(id).and_then(|s| s[n]).is_some_and(|s| s.enabled)
+}
+
+fn permanent(sim: &Sim, id: EntityId) -> u8 {
+    sim.view().script_reads.systems(id).map_or(0, |r| r.permanent)
+}
+
+#[test]
+fn a_whole_system_switched_off_comes_back_the_next_step() {
+    let (mut sim, ship, moon) = sim();
+    let before = sim.digest();
+    let off = write(Subsystem::Sensors, SystemField::Active(false));
+    sim.step(&[off(ship)]);
+    assert!(!online(&sim, ship, 4), "off for the step its command came in");
+    assert_eq!(permanent(&sim, ship), 0, "coming back: not permanently disabled");
+    assert_ne!(sim.digest(), before);
+    sim.step(&[]);
+    assert!(online(&sim, ship, 4), "back on the next step");
+    assert!(sim.craft_systems.is_empty(), "nothing left to bring back");
+    // Engines and weapons go raw: the switch alone, the order kept.
+    sim.units.get_mut(ship).unwrap().target = Some(Vec3::from_f32([500.0, 0.0, 0.0]));
+    sim.step(&[write(Subsystem::Engines, SystemField::Active(false))(ship)]);
+    let u = sim.units.get(ship).unwrap();
+    assert!(u.flags.contains(UnitFlags::ENGINES_OFF) && u.target.is_some());
+    // Only craft and stations have systems.
+    assert!(!sim.apply_edit(PlayerId::SCRIPT, &Edit::CraftSystem(moon, Subsystem::Sensors, SystemField::Active(false))));
+    assert!(!sim.apply_edit(PlayerId(0), &Edit::CraftSystem(ship, Subsystem::Sensors, SystemField::Active(false))));
+}
+
+#[test]
+fn a_permanently_disabled_system_stays_off_until_the_flag_is_cleared() {
+    let (mut sim, ship, _) = sim();
+    // The flag alone takes nothing offline.
+    sim.step(&[write(Subsystem::Shields, SystemField::PermanentDisable(true))(ship)]);
+    assert!(online(&sim, ship, 2));
+    assert_eq!(permanent(&sim, ship), 1 << 2);
+    sim.step(&[write(Subsystem::Shields, SystemField::Active(false))(ship)]);
+    for _ in 0..3 {
+        sim.step(&[]);
+        assert!(!online(&sim, ship, 2), "held by the flag");
+    }
+    sim.step(&[write(Subsystem::Shields, SystemField::PermanentDisable(false))(ship)]);
+    assert!(!online(&sim, ship, 2), "cleared during this step");
+    sim.step(&[]);
+    assert!(online(&sim, ship, 2), "brought back the step after");
+}
+
+#[test]
+fn a_damaged_system_or_one_without_a_maximum_stays_off() {
+    let (mut sim, ship, _) = sim();
+    let damage = |points: i32| cmd(Edit::SubsystemDamage(ship, Subsystem::Weapons, Fixed::from_int(points)));
+    sim.step(&[damage(10), write(Subsystem::Weapons, SystemField::Active(false))(ship)]);
+    for _ in 0..2 {
+        sim.step(&[]);
+        assert!(sim.units.get(ship).unwrap().flags.contains(UnitFlags::WEAPONS_OFF), "below its maximum");
+    }
+    sim.step(&[damage(-10)]);
+    sim.step(&[]);
+    assert!(!sim.units.get(ship).unwrap().flags.contains(UnitFlags::WEAPONS_OFF), "whole again: back on");
+    // A maximum of zero keeps it off; one above the class's full points is reached at them
+    // (STA64's repair stops there); the class's lets it back.
+    for (max, back) in [(0, false), (60, true), (50, true)] {
+        sim.step(&[write(Subsystem::Sensors, SystemField::MaxHitpoints(max))(ship), write(Subsystem::Sensors, SystemField::Active(false))(ship)]);
+        assert_eq!(sim.view().script_reads.systems(ship).map(|r| r.max[4]), Some(Some(max)));
+        sim.step(&[]);
+        assert_eq!(online(&sim, ship, 4), back, "maximum {max}");
+    }
+}
+
+#[test]
+fn craft_system_rows_are_saved_checked_and_dropped_with_their_craft() {
+    let (mut sim, ship, moon) = sim();
+    sim.step(&[
+        write(Subsystem::Sensors, SystemField::PermanentDisable(true))(ship),
+        write(Subsystem::Sensors, SystemField::Active(false))(ship),
+        write(Subsystem::Weapons, SystemField::MaxHitpoints(80))(ship),
+    ]);
+    let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+    assert_eq!(back.digest(), sim.digest());
+    assert_eq!(back.craft_systems, sim.craft_systems);
+    let row = sim.craft_systems.get(ship);
+    let units = &sim.units;
+    assert!(CraftSystems::restore(vec![(ship, row)], units).is_some());
+    for bad in [vec![(moon, row)], vec![(ship, Row::default())], vec![(ship, row), (ship, row)], vec![(EntityId(999), row)], vec![(ship, Row { permanent: 1 << 6, ..row })]] {
+        assert!(CraftSystems::restore(bad.clone(), units).is_none(), "{bad:?}");
+    }
+    sim.step(&[cmd(Edit::Remove(ship))]);
+    assert!(sim.craft_systems.is_empty());
+}
+
+#[test]
+fn a_system_a_hit_destroyed_stays_off_when_a_script_switches_it_on() {
+    let (mut sim, ship, _) = sim();
+    // As a destroying hit leaves it (#2122): no points left, switched off, latched.
+    sim.subsystems.edit(ship, |r| {
+        r.damage[4] = Fixed::from_int(50).to_bits();
+        r.off |= 1 << 4;
+        r.set_destroyed(4, true);
+    });
+    sim.step(&[write(Subsystem::Sensors, SystemField::Active(true))(ship)]);
+    sim.step(&[]);
+    assert!(!online(&sim, ship, 4), "a dead system stays off");
+    assert!(sim.subsystems.get(ship).is_some_and(|r| r.destroyed(4)), "the latch stays");
+    // A script's repair makes it whole and switches it back on, as the yard rule does.
+    sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(-50)))]);
+    assert!(online(&sim, ship, 4));
+    assert!(!sim.subsystems.get(ship).is_some_and(|r| r.destroyed(4)));
+}

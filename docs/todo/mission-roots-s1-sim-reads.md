@@ -1,0 +1,12 @@
+# Roots mission API batch S1: follow-ups (part of #2028)
+
+- [ ] Nebulae as read-only `EntityFinder` results and `isType(Entity.Type.Nebula)` handles over the map's nebula regions: needs a region-backed handle kind in `api/entity_ref.rs`, left until #2126's handle work is merged. (#2028, S1)
+- [ ] A raw `craft.systems.engines.active = false` keeps the craft's order and speed (no engine-stop or shield-empty side effects of the Armada II `Disable*` routine); whether the engine's movement code stops a craft whose engine flag is cleared raw is not measured. (#2028, S1)
+- [ ] A system held off by an Armada II `Disable*` call or a special weapon reads `permanentDisable = true` while that lasts; the original keeps a timed disable apart from the flag (interim). (#2028, S1)
+- [ ] `craft.systems.*.maxHitpoints` changes `health` and the return to service only: repair still runs up to the class's full points, so a written maximum above them counts as reached there (step rule INTERIM, `craft_systems.rs`) and a lower one does not cap repair. Cap and extend repair at the written maximum on top of #2122's system repair. (#2028, S1)
+- [ ] Script replace (`Edit::ScriptReplace`): the Roots experience remainder below zero is not kept (STA64 stores only positive experience); the original keeps it. (#2028, S1)
+- [ ] Script replace: the state of equivalent weapons (the hook hands each old weapon to its equivalent on the new ship; what it copies is not measured) and the debriefing's creation entry are not carried over. (#2028, S1)
+- [?] Script replace: the hook copies the motion when the new ship's engines are online; STA64 reads that as "its engines are not switched off", true for every freshly built ship. Whether a class without an engine system counts as online is not measured. (#2028, S1)
+- [?] `entity.omega` answers the turn rate the sim keeps (engines steering included); whether the original's getter reads the steering rate or only the scripted one is not measured. (#2028, S1)
+- [?] `craft.systems.*.active = true` on a system a hit destroyed (#2122's latch) leaves it off until repair makes it whole; the original writes the flag raw, and how it treats an online system at zero hit points is not measured (interim). (#2028, S1)
+- [?] A yard's repair of a system a hit destroyed (`yard_repair_system`, #2122's latch) switches it back on when whole, even when a script set `permanentDisable` on it. Which wins in the original, the yard repair or the script's permanent disable? Not answered by the static reads so far. (#2028, S1)

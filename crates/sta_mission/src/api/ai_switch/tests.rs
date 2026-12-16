@@ -219,3 +219,35 @@ fn armada_one_neutral_queues_a_request_the_hub_drops() {
     assert!(hub.unresolved().is_empty());
     assert!(rt.unsupported().is_empty());
 }
+
+/// The AI step that forces a computer seat's flag back also switches its wormhole travel on, after
+/// the script's commands of the tick, in the Armada II family only (read from the executable,
+/// static); a seat a script made human is not forced back.
+#[test]
+fn set_is_ai_false_on_a_computer_seat_switches_its_travel_back_on() {
+    use sta_sim::command::{CommandKind, Edit, WormholeEdit};
+    for (profile, forced) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::Native, false)] {
+        let db = Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+        let cfg = MissionConfig { seat: Some(P0), content: Some(db), ..MissionConfig::default() };
+        let mut rt = MissionRuntime::from_source_with("t.lua", "", 1, cfg);
+        let hub = MissionAiHub::new(sta_ai::AipLibrary::new());
+        let _ai = hub.controller(&setup(), P1);
+        rt.attach_ai_hub(hub.clone());
+        rt.eval::<()>("A2.SetIsAITeam(1, false); A2.SetIsAITeam(0, false); A2.EnableWormholeTravel(1, false)").unwrap();
+        let travel = |rt: &mut MissionRuntime| -> Vec<Edit> {
+            rt.take_commands().into_iter().filter_map(|c| match c.kind {
+                CommandKind::Edit(e @ Edit::Wormhole(WormholeEdit::Travel(..))) => Some(e),
+                _ => None,
+            }).collect()
+        };
+        let mut want = vec![Edit::Wormhole(WormholeEdit::Travel(P1, false))];
+        if forced {
+            want.push(Edit::Wormhole(WormholeEdit::Travel(P1, true)));
+        }
+        assert_eq!(travel(&mut rt), want, "{profile:?}: the human seat is never forced back");
+        hub.submit_requests(rt.take_ai_requests());
+        // Made human in the lobby: its flag stays as set, its travel too.
+        rt.eval::<()>("Player(1).isAI = false; A2.SetIsAITeam(1, false)").unwrap();
+        assert!(travel(&mut rt).is_empty(), "{profile:?}");
+    }
+}
