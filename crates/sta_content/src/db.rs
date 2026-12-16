@@ -134,7 +134,7 @@ impl ContentDb {
         self
     }
 
-    /// The team colour table: the mount's `teamcolor.odf` for the Armada II family, else the stock palette.
+    /// The team colour table: the mount's `teamcolor.odf` for the Armada II family; empty otherwise.
     pub fn team_palette(&self) -> &crate::TeamPalette {
         &self.team_palette
     }
@@ -1401,7 +1401,7 @@ impl ContentBuilder {
         let mut db = ContentDb {
             defs, profile: self.profile, features: self.features, resources,
             tech: self.tech.map(Arc::new), instant_action: Arc::default(), map_confinement, construction_confinement, has_map_confinement,
-            map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(), strategic_map: crate::StrategicMap::default(), team_palette: Arc::new(crate::TeamPalette::stock()),
+            map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(), strategic_map: crate::StrategicMap::default(), team_palette: Arc::default(),
             a1_play: self.a1_play.filter(|_| self.profile == Profile::Sta1Classic), a1_officer_policy: false, explosions: Arc::default(), packs: Vec::new(),
             xp_denied: Arc::default(),
             race_officer_text: Arc::default(),

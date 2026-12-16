@@ -402,7 +402,7 @@ fn an_unreadable_map_is_refused_and_does_not_fall_back_to_the_header() {
 
 /// `fake::db()` with an own-authored colour table: entry 1 and entry 2 differ, entry 3 is not set.
 fn palette_db() -> Arc<ContentDb> {
-    let entries = sta_content::team_palette::parse("empty = 0.5 0.5 0.5\nfirst = 0.25 0.5 1\nsecond = 1 0.75 0\n");
+    let entries = sta_content::team_palette::parse("empty = 0.375 0.375 0.375\nfirst = 0.25 0.5 1\nsecond = 1 0.75 0\n");
     let palette = sta_content::TeamPalette::from_entries(&entries, sta_content::Profile::Native, Some("odf/other/teamcolor.odf"));
     Arc::new(fake::db().with_team_palette(palette))
 }
@@ -516,4 +516,16 @@ fn a_game_without_a_mission_keeps_no_seat_colour() {
     let (mut sim, _) = palette_bare(&db);
     let view = sim.step(&[]).view.clone();
     assert!(view.appearance.seat_colours.is_empty(), "only a mission's start writes map colours");
+}
+
+#[test]
+fn content_without_a_colour_file_gives_no_seat_colour() {
+    let db = Arc::new(fake::db());
+    assert_eq!(db.team_palette().entry(1), None, "content holds no colour of its own");
+    let (mut sim, mut view) = palette_bare(&db);
+    let mut rt = runtime(READ_FIRST, &view, &db, coloured([Some(1), Some(2)]));
+    let sent = play(&mut rt, &mut sim, &mut view, 2);
+    assert!(!sent.iter().any(|c| matches!(c.kind, CommandKind::Edit(Edit::SeatColour(..)))));
+    assert!(view.appearance.seat_colours.is_empty());
+    assert_eq!(before(&rt), [1.0; 6]);
 }

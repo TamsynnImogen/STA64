@@ -850,6 +850,14 @@ PrjID = 4d62616b7500\r\nEntityID [1] =\r\n7\r\nteam [1] =\r\n2\r\nlabel = Baku\r
         let got = team_starts(&team_map_coloured([0, 5, 9, 2, 0, 0, 0, 0, 11]));
         let colours: Vec<_> = got.iter().map(|t| t.colour).collect();
         assert_eq!(colours, [Some(5), Some(9), Some(2), Some(0), Some(0), Some(0), Some(0), Some(11)], "team n's pair opens block n");
+        // An unrelated record right after the table: team 8 has no colour, the others keep theirs.
+        let mut other = team_map(&[[1.0, 2.0, 3.0]; 8]);
+        let data = b"after\0";
+        other.extend_from_slice(&2u32.to_le_bytes());
+        other.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        other.extend_from_slice(data);
+        let got = team_starts(&other);
+        assert_eq!((got.len(), got[6].colour, got[7].colour), (8, Some(0), None), "a string record is not team 8's colour");
         let negative = team_starts(&team_map_coloured([0, -1, 3, 0, 0, 0, 0, 0, 0]));
         assert_eq!((negative[0].colour, negative[1].colour), (None, Some(3)));
     }

@@ -3,12 +3,13 @@
 //!
 //! The engine reads the file through a fixed name table per profile ([`palette_names`]): entry `i` of its colour
 //! table is the value of name `i`, whatever the file's order; a map's team record stores an entry number into
-//! that table (`sta_bzn::TeamStart::colour`). Read from the executable, static. STA64's own profile keeps the
-//! file's entries in file order. Without a file the stock palette ([`STOCK_TEAMCOLOR`]) is used in its own
-//! order, as the client's palette does, and the digest is unchanged. A name the file does not set has no
-//! colour here (the client draws the engine's null colour for it).
+//! that table (`sta_bzn::TeamStart::colour`). Read from the executable, static. The names are the lookup names
+//! the engine finds the file's entries by (code constants only, ADR 0003). STA64's own profile keeps the
+//! file's entries in file order. Content holds no colour of its own: without a file the table is empty, the
+//! digest is unchanged and no mission seat gets a colour from it. A name the file does not set has no colour.
 //!
-//! The client keeps its own copy for drawing (`sta64`'s `TeamColours`); both read the same file the same way.
+//! The client keeps its own copy of the tables and its own loader for drawing (`sta64`'s `TeamColours`); both
+//! read the same file the same way (a follow-up unifies them).
 
 use sta_core::Fixed;
 
@@ -23,38 +24,8 @@ const MAX_FILE_BYTES: usize = 1 << 20;
 /// topmost mod layer first within each path.
 pub const TEAMCOLOR_PATHS: [&str; 3] = ["odf/other/teamcolor.odf", "odf/system/teamcolor.odf", "odf/teamcolor.odf"];
 
-/// The stock Armada II `odf/other/teamcolor.odf` palette, used when the install and
-/// its mods carry none (Fleet Operations Roots, A1's archive format aside). Values are
-/// the engine's team table as shipped: neutral, players 1-8 by file order, then the
-/// race base colours. Federation's is a pale grey (0.9), the neutral `empty` 0.5.
-pub const STOCK_TEAMCOLOR: &str = "empty = 0.5 0.5 0.5
-white = 0.9 0.9 0.9
-red = 1.0 0.0 0.0
-blue = 0.0 0.4 1.0
-green = 0.0 1.0 0.0
-yellow = 0.9 0.9 0.0
-purple = 0.686 0.0 1.0
-cyan = 0.0 1.0 0.784
-brown = 0.6 0.4 0.0
-orange = 1.0 0.588 0.0
-pink = 1.0 0.5 0.5
-magenta = 1.0 0.0 1.0
-gray = 0.5 0.5 0.5
-black = 0.0 0.0 0.0
-ferengi = 1.0 0.588 0.0
-dominion = 0.8 0.2 1.0
-klingon = 1.0 0.2 0.2
-romulan = 0.4 1.0 0.4
-borg = 0.0 0.6 0.4
-federation = 0.9 0.9 0.9
-cardassian = 0.9 0.6 0.0
-breen = 0.0 0.7 0.0
-sona = 0.8 0.8 0.8
-alien = 0.8 0.8 0.8
-";
-
-/// The names the Armada II engine reads `teamcolor.odf` through: entry i of the colour table is the value of
-/// name i, whatever the file's order (read from the executable, static). Stock Armada II only.
+/// The lookup names the Armada II engine reads `teamcolor.odf` through: entry i of the colour table is the value
+/// of name i, whatever the file's order (read from the executable, static). Stock Armada II only.
 pub const ARMADA_TWO_PALETTE_NAMES: [&str; 28] = [
     "empty", "white", "red", "blue", "green", "yellow", "purple", "cyan", "brown", "orange", "pink", "magenta", "gray", "black", "ferengi", "dominion",
     "klingon", "romulan", "borg", "federation", "cardassian", "breen", "sona", "alien", "brickred", "burntsienna", "ceruleanblue", "species8472",
@@ -72,20 +43,12 @@ pub const FLEET_OPS_PALETTE_NAMES: [&str; 25] = [
 /// How many names of [`FLEET_OPS_PALETTE_NAMES`] the hooks read (a hook bug, followed: bug-compatible).
 pub const FLEET_OPS_PALETTE_READ: usize = FLEET_OPS_PALETTE_NAMES.len() - 1;
 
-/// The names the Armada I engine reads `teamcolor.odf` through, which are also the order an Armada I map's
-/// team table numbers them (the table stores an entry number, not a name; read from the executable, static).
-/// A palette loaded under that profile has every name (the viewer's `TeamColours::from_file`); one built otherwise may
-/// lack a name, which then has no colour here.
-pub const ARMADA_ONE_PALETTE_NAMES: [&str; 27] = [
-    "empty", "white", "red", "blue", "green", "yellow", "purple", "cyan", "brown", "orange", "pink", "magenta", "gray", "black", "ferengi", "dominion",
-    "klingon", "romulan", "borg", "federation", "cardassian", "breen", "sona", "alien", "brickred", "burntsienna", "cerulean",
-];
-
 /// The fixed name table a profile's engine reads `teamcolor.odf` through, or `None` for STA64's own profile,
-/// which keeps the file's entries in file order.
+/// which keeps the file's entries in file order. Armada I content does not load the file here (its maps'
+/// team colours are drawn by the client), so it has no table here either.
 pub fn palette_names(profile: Profile) -> Option<&'static [&'static str]> {
     match profile {
-        Profile::Sta1Classic => Some(&ARMADA_ONE_PALETTE_NAMES),
+        Profile::Sta1Classic => None,
         Profile::Sta2Classic => Some(&ARMADA_TWO_PALETTE_NAMES),
         Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Some(&FLEET_OPS_PALETTE_NAMES[..FLEET_OPS_PALETTE_READ]),
         Profile::Native => None,
@@ -109,7 +72,7 @@ pub fn parse(text: &str) -> Vec<(String, [f32; 3])> {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TeamPalette {
     entries: Vec<Option<[Fixed; 3]>>,
-    /// The file the entries came from; `None` for the stock fallback and content built in code.
+    /// The file the entries came from; `None` for content built in code.
     file: Option<&'static str>,
 }
 
@@ -135,12 +98,7 @@ impl TeamPalette {
                 return (Self::from_entries(&entries, profile, Some(path)), warnings);
             }
         }
-        (Self::stock(), warnings)
-    }
-
-    /// The stock palette in its own order: what a mount without the file uses.
-    pub fn stock() -> TeamPalette {
-        Self::from_entries(&parse(STOCK_TEAMCOLOR), Profile::Native, None)
+        (TeamPalette::default(), warnings)
     }
 
     /// A file's entries as `profile`'s engine sees them (see the module).
@@ -161,8 +119,8 @@ impl TeamPalette {
         self.entries.get(usize::try_from(index).ok()?).copied().flatten()
     }
 
-    /// The entries of a loaded file: a mission reads them, so peers must agree. The stock fallback adds
-    /// nothing, so content without the file keeps its hash.
+    /// The entries of a loaded file: a mission reads them, so peers must agree. Without a file nothing is
+    /// added, so content without the file keeps its hash.
     pub fn digest_entries(&self) -> Vec<DigestEntry> {
         let Some(path) = self.file else { return Vec::new() };
         self.entries
@@ -183,7 +141,7 @@ mod tests {
     #[test]
     fn a_name_table_profile_reads_the_file_by_name_and_the_own_profile_by_order() {
         // Own-authored file: the names out of table order, one table name missing, one extra key.
-        let entries = parse("mpcolor02 = 0.25 0.5 1\nempty = 0.5 0.5 0.5\nmpcolor01 = 1 0 0\nnotaname = 0 1 0\n");
+        let entries = parse("mpcolor02 = 0.25 0.5 1\nempty = 0.375 0.375 0.375\nmpcolor01 = 1 0 0\nnotaname = 0 1 0\n");
         let fo = TeamPalette::from_entries(&entries, Profile::Fo4, Some("odf/other/teamcolor.odf"));
         let f = |v: f64| Fixed::from_f64(v);
         assert_eq!(fo.entry(1), Some([f(1.0), f(0.0), f(0.0)]));
@@ -191,18 +149,27 @@ mod tests {
         assert_eq!(fo.entry(3), None, "a name the file does not set");
         assert_eq!(fo.entry(1000), None, "past the table");
         let own = TeamPalette::from_entries(&entries, Profile::Native, None);
-        assert_eq!(own.entry(1), Some([f(0.5), f(0.5), f(0.5)]), "file order");
+        assert_eq!(own.entry(1), Some([f(0.375), f(0.375), f(0.375)]), "file order");
         assert_eq!(own.entry(3), Some([f(0.0), f(1.0), f(0.0)]));
     }
 
     #[test]
+    fn a_mount_without_the_file_has_an_empty_table() {
+        let (palette, warnings) = TeamPalette::load(&sta_vfs::Vfs::default(), Profile::Fo4);
+        assert!(warnings.is_empty());
+        assert_eq!(palette, TeamPalette::default());
+        assert_eq!((palette.entry(0), palette.entry(1)), (None, None), "no colour of content's own");
+        assert!(palette.digest_entries().is_empty());
+    }
+
+    #[test]
     fn only_a_loaded_file_is_digested() {
-        let entries = parse("empty = 0.5 0.5 0.5\nmpcolor01 = 1 0 0\n");
-        assert!(TeamPalette::stock().digest_entries().is_empty());
+        let entries = parse("empty = 0.375 0.375 0.375\nmpcolor01 = 1 0 0\n");
+        assert!(TeamPalette::default().digest_entries().is_empty());
         assert!(TeamPalette::from_entries(&entries, Profile::Fo4, None).digest_entries().is_empty());
         let loaded = TeamPalette::from_entries(&entries, Profile::Fo4, Some("odf/other/teamcolor.odf"));
         let a = loaded.digest_entries();
-        let other = TeamPalette::from_entries(&parse("empty = 0.5 0.5 0.5\nmpcolor01 = 0 0 1\n"), Profile::Fo4, Some("odf/other/teamcolor.odf"));
+        let other = TeamPalette::from_entries(&parse("empty = 0.375 0.375 0.375\nmpcolor01 = 0 0 1\n"), Profile::Fo4, Some("odf/other/teamcolor.odf"));
         assert_ne!(a, other.digest_entries(), "a changed colour changes the digest");
     }
 }
