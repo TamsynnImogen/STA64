@@ -150,7 +150,8 @@ Each profile reads the freighter and economy keys its original game reads:
   player's "mine anywhere", a mission's Mine with no target) leaves the choice to
   the freighter. It unloads any cargo first when one of its team's stations
   takes that cargo, then picks a node from where it stands; with no such
-  station it keeps its load and picks a node at once. Roots never unloads
+  station it keeps its load and picks a node at once; if that node gives
+  another resource, the hold (one resource at a time) is emptied. Roots never unloads
   first here: it picks from where it stands and goes home when the hold is
   full. With no node to pick it stops. It keeps its node across trips and picks again,
   from wherever it is, when the node is gone, holds none of what it takes there,
