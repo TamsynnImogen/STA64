@@ -60,6 +60,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // craft-system fields missions wrote
     0, // resource nodes each seat has seen
     0, 0, // draw scales and seat colours missions wrote
+    0, // freighters' remembered drop-off stations
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

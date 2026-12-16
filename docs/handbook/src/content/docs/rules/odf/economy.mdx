@@ -15,6 +15,7 @@ sources:
   - crates/sta_sim/src/spawn.rs
   - crates/sta_content/src/odf.rs
   - crates/sta_sim/src/economy/ships.rs
+  - crates/sta_sim/src/economy/remembered.rs
   - crates/sta_sim/src/economy/node_choice.rs
   - crates/sta_sim/src/economy/orbital.rs
   - crates/sta_content/src/orbital_income.rs
@@ -51,6 +52,22 @@ Each profile reads the freighter and economy keys its original game reads:
   counting the freighters already queued there. A starbase without a rate for
   a resource is no drop-off for it; with no drop-off a loaded freighter keeps
   its load and never banks it.
+- **Remembered drop-off station** (Armada II family). Right-clicking one of
+  your finished stations that takes the freighter's resource (a rate above zero;
+  an empty freighter counts the first resource it can hold), or a mission's
+  Mine order aimed at a station of those classes, makes the freighter remember
+  that station. It then unloads there instead of at the nearest one, for as long
+  as the station still takes the load. A freighter of a human team drops its node
+  with this order and goes there at once with any load; a computer player's
+  freighter keeps mining and goes there when full. It forgets the station on a
+  Mine order without a node, on a stop while it mines, when the station no
+  longer takes the load (it is then sent to the nearest), and when its hold is
+  empty with no node to mine, so a freighter without a node forgets it after
+  unloading there. A move, an attack or a Mine order on a node keeps it. Roots
+  differs with no node to mine: an invalid remembered station sends the
+  freighter to the nearest station only with a full hold (otherwise it mines on
+  with its load), and while the remembered station is being destroyed a full
+  freighter still heads for it. Armada I and Native have no such rule.
 - **Starbase unloading** (Armada II family). Set `dockingHardpoint` to
   choose a separate freight berth. If you omit it, the starbase uses
   `buildHardpoint` even without a production list. A missing named node
@@ -161,9 +178,8 @@ Each profile reads the freighter and economy keys its original game reads:
   only when full; if the new node gives another resource, its hold is emptied
   there too. With no node left to pick, a loaded freighter takes its cargo to
   the nearest station that takes it and stops there; in Roots it stops where it
-  is and keeps the load aboard until a later order (the Roots engine looks for
-  a station at that point only for a freighter that remembers one from a Mine
-  order aimed at a station, an order STA64 does not give yet). The check runs
+  is and keeps the load aboard until a later order, unless it remembers a
+  station (next item). The check runs
   every step: at a node's trickle floor a human
   team's freighter usually picks the same node again and goes on mining it at
   the trickle rate, while a computer player's freighter leaves only for a node

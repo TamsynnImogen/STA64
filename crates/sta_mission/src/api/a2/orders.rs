@@ -355,10 +355,18 @@ fn attack(env: &Env, name: &str, unit: EntityId, target: EntityId) -> mlua::Resu
 fn mine(env: &Env, unit: EntityId, node: EntityId) -> mlua::Result<Value> {
     let Some(unit) = env.alive(unit) else { return nothing() };
     // A handle that is not a live resource node means MINE without a node: the freighter picks its
-    // own when its hold is empty (the sim's mining step; read from the executable, static).
+    // own when its hold is empty (the sim's mining step; read from the executable, static). In the
+    // Armada II family a live transfer station passes too: the freighter remembers it as its
+    // drop-off (the sim's `economy::remembered`; read from the executable, static).
     let node = {
         let c = env.ctx.borrow();
-        c.alive(node).filter(|n| c.def(n).is_some_and(sta_sim::world::EntityKind::mineable_def)).map_or(EntityId::NONE, |n| n.id)
+        let armada2 = c.content.as_deref().is_some_and(|db| db.profile().is_armada2());
+        c.alive(node)
+            .filter(|n| c.def(n).is_some_and(|d| {
+                sta_sim::world::EntityKind::mineable_def(d)
+                    || armada2 && d.receives_freight() && sta_sim::world::EntityKind::of_def(d) == sta_sim::world::EntityKind::Station
+            }))
+            .map_or(EntityId::NONE, |n| n.id)
     };
     env.order("Mine", unit.id, |units| Order::Mine { units, node })?;
     nothing()

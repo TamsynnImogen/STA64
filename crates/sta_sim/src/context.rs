@@ -27,9 +27,12 @@
 //!
 //! Resources are known by what the content says they are (the sim's own
 //! [`EntityKind`] rule on class), whoever owns them; miners by the same test
-//! the sim uses, including authored resource restrictions. The freighter's
-//! vote on its drop-off station and the originals' transport vote remain
-//! unmodelled. A colony ship votes Colonize (priority 5) on a colonizable planet it may take: the
+//! the sim uses, including authored resource restrictions. In the Armada II
+//! family a miner also votes Mine on an own, finished, live transfer station that
+//! takes its carried resource at a rate above zero (an empty freighter counts its
+//! class's first hold): the freighter remembers that station as its drop-off
+//! (`economy::remembered`; read from the executable, static). The originals'
+//! transport vote remains unmodelled. A colony ship votes Colonize (priority 5) on a colonizable planet it may take: the
 //! order the HUD's armed Colonize command gives (the originals' vote, read from the executable, static).
 //!
 //! Repair-other (SIM-41): a repair ship votes Repair on a damaged ship (hull short) of its own
@@ -56,6 +59,13 @@ fn can_mine(db: &ContentDb, view: &WorldView, id: EntityId, node: Option<&sta_co
     view.unit(id).and_then(|u| db.unit(u.def)).is_some_and(|d| {
         node.map_or_else(|| d.mines(), |node| d.can_mine_node(node))
     })
+}
+
+/// Whether `id` takes a Mine order on the station `target` as its drop-off.
+fn drops_off_at(db: &ContentDb, view: &WorldView, id: EntityId, target: EntityId) -> bool {
+    let (Some(u), Some(t)) = (view.unit(id), view.unit(target)) else { return false };
+    let held = view.mission_cargo.hold(id).and_then(|h| h.resource);
+    crate::economy::offers_drop_off(db, u, t, crate::economy::carried_slot(db, u.def, held))
 }
 
 /// A mobile colony ship, as the HUD's armed Colonize command takes it.
@@ -116,7 +126,7 @@ pub fn takers(db: Option<&ContentDb>, view: &WorldView, order: &Order) -> Vec<En
         Order::Mine { units, node } => {
             let is_node = db.is_some_and(|db| mining_node(db, view, *node).is_some());
             if db.is_some() && *node != EntityId::NONE && !is_node {
-                return keep(units, &|db, id| mines_ships(db, view, id, *node));
+                return keep(units, &|db, id| mines_ships(db, view, id, *node) || drops_off_at(db, view, id, *node));
             }
             keep(units, &|db, id| can_mine(db, view, id, mining_node(db, view, *node)))
         }
@@ -284,7 +294,8 @@ pub fn context_order(db: Option<&ContentDb>, view: &WorldView, me: PlayerId, own
     let vote = own
         .iter()
         .filter_map(|&id| {
-            if resource.is_some() && can_mine(db, view, id, resource) || resource.is_none() && mines_ships(db, view, id, target) {
+            if resource.is_some() && can_mine(db, view, id, resource)
+                || resource.is_none() && (mines_ships(db, view, id, target) || drops_off_at(db, view, id, target)) {
                 Some(Vote::Mine)
             } else if colonizable && may_colonize(db, view, id, t.owner) {
                 Some(Vote::Colonize)

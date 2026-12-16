@@ -810,3 +810,27 @@ fn ai_team_load_aip_queues_the_request_for_the_host() {
 }
 
 mod guard_tests;
+
+#[test]
+fn mine_at_a_transfer_station_passes_it_in_the_armada_ii_family() {
+    let base = fake::db();
+    let mut builder = ContentDb::builder().profile(sta_content::Profile::Sta2Classic).features(base.features().clone());
+    for weapon in base.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    for unit in base.units() {
+        builder = builder.unit(unit.clone());
+    }
+    let s = scene_with(
+        Arc::new(builder.build().unwrap()),
+        ["fx_miner", "fx_cruiser", "fx_station", "fx_frigate"],
+        [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [300.0, 0.0, 0.0], [5000.0, 0.0, 0.0]],
+    );
+    let (a, station) = (s.ids[0], s.ids[2]);
+    // The freighter remembers the station as its drop-off (the sim's `economy::remembered`); a
+    // handle that is neither node nor transfer station is still MINE without a node.
+    let (_, commands) = run(&s, "A2.Mine(a, s)");
+    assert_eq!(orders(&commands), vec![(PlayerId(0), Order::Mine { units: vec![a], node: station })]);
+    let (_, commands) = run(&s, "A2.Mine(a, b)");
+    assert_eq!(orders(&commands), vec![(PlayerId(0), Order::Mine { units: vec![a], node: EntityId::NONE })]);
+}
