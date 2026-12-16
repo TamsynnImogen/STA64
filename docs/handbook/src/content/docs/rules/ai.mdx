@@ -108,6 +108,10 @@ Other facts:
   game whenever it changes. The entry it works on is the first row it has not
   built enough of. Each freighter then picks its node by the team's resource
   ranking ([Resources](../odf/economy/)).
+- A negative resource tendency does not lower a resource: the engines fold it
+  into the ranking as a very large number, so that resource ranks first
+  whatever the build plan and stock say (read from the executables, static;
+  STA64 does the same).
 - Armada II family idle scouts: outside missions, each computer craft whose ODF
   sets `scout` draws once, at the odds of `patrol_one_in_n`. A craft that wins
   the draw gets the scout order and no other job from the AI, and still counts

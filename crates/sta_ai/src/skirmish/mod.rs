@@ -853,7 +853,12 @@ impl SkirmishController {
             }
         }
         if db.profile().is_armada2() {
-            let plan = Self::resource_plan(&db, &rows, &self.cfg.params, |key| list_count(&total, key), |key| list_limits.get(&key).copied());
+            // A row the team's tree withholds or does not list can never be finished: the
+            // cursor passes it, or it would hold the window for good.
+            let never = |key: ContentKey| db.tech_tree().zip(db.unit(key)).is_some_and(|(tree, unit)| {
+                matches!(tree.availability(&unit.odf, &state), Availability::Withheld | Availability::NotListed)
+            });
+            let plan = Self::resource_plan(&db, &rows, &self.cfg.params, |key| list_count(&total, key), |key| list_limits.get(&key).copied(), never);
             self.send_plan(out, plan);
         }
 
@@ -1091,12 +1096,15 @@ impl SkirmishController {
     /// II family engines read it at every freighter's node pick, from the AIP's build list: the
     /// entry it works on and the two after it, `count x cost` summed, read from the executables,
     /// static). STA64's planner has no cursor of its own: the entry it works on is the first row
-    /// it has not yet built enough of (interim, the closest equivalent).
+    /// it has not yet built enough of and can still build (`never`: the tree rules it out), the
+    /// closest equivalent (interim).
     fn resource_plan(db: &ContentDb, rows: &[sta_content::BuildItem], params: &Params, built: impl Fn(ContentKey) -> usize,
-        limit: impl Fn(ContentKey) -> Option<usize>) -> ResourcePlan {
+        limit: impl Fn(ContentKey) -> Option<usize>, never: impl Fn(ContentKey) -> bool) -> ResourcePlan {
         use sta_content::resources::{DILITHIUM, LATINUM, METAL};
         let key = |row: &sta_content::BuildItem| db.key(&sta_content::techtree::stem(&row.unit));
-        let cursor = rows.iter().position(|row| key(row).is_some_and(|k| limit(k).is_some_and(|n| built(k) < n))).unwrap_or(rows.len());
+        let cursor = rows.iter()
+            .position(|row| key(row).is_some_and(|k| !never(k) && limit(k).is_some_and(|n| built(k) < n)))
+            .unwrap_or(rows.len());
         let mut sums = [0i128; 3];
         for row in rows.iter().skip(cursor).take(PLAN_WINDOW) {
             let Some(unit) = key(row).and_then(|k| db.unit(k)) else { continue };

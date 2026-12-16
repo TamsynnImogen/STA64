@@ -110,9 +110,11 @@ fn a_computer_freighter_looks_first_for_the_resource_its_team_ranks_highest() {
         assert!(mine_anywhere(&mut sim, AI, second));
         assert_eq!(node_of(&sim, second), Some(latinum), "{profile:?}: the plan asks for latinum");
         assert!(!send_plan(&mut sim, HUMAN, [0, 400, 0]), "{profile:?}: only a computer player's seat");
-        let human = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
+        // Beside the latinum node, which its team (no plan, equal shortages) would rank below
+        // dilithium: a human team's freighter takes the nearest all the same.
+        let human = spawn(&mut sim, "fx_miner", HUMAN, v(1000, 0));
         assert!(mine_anywhere(&mut sim, HUMAN, human));
-        assert_eq!(node_of(&sim, human), Some(dilithium), "{profile:?}: a human team's freighter takes the nearest");
+        assert_eq!(node_of(&sim, human), Some(latinum), "{profile:?}: a human team's freighter takes the nearest");
     }
 }
 

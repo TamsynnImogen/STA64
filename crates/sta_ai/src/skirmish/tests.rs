@@ -209,7 +209,7 @@ fn skirmish_freighters_go_to_a_node_for_its_other_pool() {
         ai.think_as(&sim.view(), &[], &mut out, Think::FullNow);
         // The Armada II family's computer player orders Mine without a node; the freighter's own
         // pick (sta_sim) finds the node's other pool.
-        let _ = node;
+        assert!(sim.view().units.iter().any(|u| u.id == node), "{profile:?}");
         assert_eq!(mining(&out), [(vec![miner], EntityId::NONE)], "{profile:?}");
         let events = sim.step(&out).events;
         assert!(!events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
@@ -1312,8 +1312,11 @@ fn a_collision_radius_of_two_keeps_a_warship_out_of_fleets() {
 #[test]
 fn the_resource_plan_covers_the_entry_worked_on_and_the_two_after_it() {
     let base = sta_content::fake::db();
-    let content = |profile| {
+    let content = |profile, tree: Option<&str>| {
         let mut builder = ContentDb::builder().profile(profile).features(base.features().clone());
+        if let Some(text) = tree {
+            builder = builder.tech_tree(TechTree::parse("plan.tt", text).0);
+        }
         for weapon in base.weapons() {
             builder = builder.weapon(weapon.clone());
         }
@@ -1335,13 +1338,21 @@ fn the_resource_plan_covers_the_entry_worked_on_and_the_two_after_it() {
     let plans = |out: &[Command]| -> Vec<ResourcePlan> {
         out.iter().filter_map(|c| match c.kind { CommandKind::ResourcePlan(p) => Some(p), _ => None }).collect()
     };
-    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4, sta_content::Profile::Sta1Classic] {
-        let setup = setup(7, content(profile));
+    // The last case's tree withholds the frigate: the cursor passes its rows and stops at the
+    // cruiser, which the window then counts from.
+    let withheld = "fx_station 0\nfx_yard 0\nfx_miner 0\nfx_cruiser 0\nfx_frigate -1\n";
+    let cases = [
+        (sta_content::Profile::Sta2Classic, None),
+        (sta_content::Profile::Fo4, None),
+        (sta_content::Profile::Sta1Classic, None),
+        (sta_content::Profile::Sta2Classic, Some(withheld)),
+    ];
+    for (profile, tree) in cases {
+        let setup = setup(7, content(profile, tree));
         let mut sim = Sim::from_setup(&setup);
         start(&mut sim, &setup);
         let db = &setup.content;
-        let miner = sim.spawn_def(db.key("fx_miner").unwrap(), P0, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
-        let _ = miner;
+        sim.spawn_def(db.key("fx_miner").unwrap(), P0, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
         let cfg = || SkirmishConfig::from_setup(&setup, P0).unwrap().with_aip(&aip);
         let mut ai = SkirmishController::new(cfg());
         let mut out = Vec::new();
@@ -1351,9 +1362,20 @@ fn the_resource_plan_covers_the_entry_worked_on_and_the_two_after_it() {
             assert!(sent.is_empty(), "{profile:?}");
             continue;
         }
-        // The miner row is built: the window is two frigates, a cruiser and three frigates.
+        // The miner row is built: the window is two frigates, a cruiser and three frigates; with
+        // the frigate withheld, a cruiser, three frigates and nine cruisers.
         let n = Fixed::from_int;
-        assert_eq!(sent, [ResourcePlan { costs: [n(5 * 250 + 600), n(5 * 100), n(5 * 7)], tendencies: [Fixed::ZERO, Fixed::from_f64(0.5), Fixed::ZERO] }], "{profile:?}");
+        let costs = if tree.is_some() { [n(10 * 600 + 3 * 250), n(3 * 100), n(3 * 7)] } else { [n(5 * 250 + 600), n(5 * 100), n(5 * 7)] };
+        assert_eq!(sent, [ResourcePlan { costs, tendencies: [Fixed::ZERO, Fixed::from_f64(0.5), Fixed::ZERO] }], "{profile:?} {tree:?}");
+        if tree.is_some() {
+            // The cruiser it queued meets the cruiser goal (the first row of a unit sets it):
+            // the cursor passes the withheld frigates and every met row, and the plan empties
+            // instead of holding at a row it can never finish.
+            let mut next = Vec::new();
+            ai.think_as(&sim.view(), &[], &mut next, Think::FullNow);
+            assert_eq!(plans(&next).first().map(|p| p.costs), Some([Fixed::ZERO; 3]), "{profile:?} {tree:?}");
+            continue;
+        }
         let mut again = Vec::new();
         ai.think_as(&sim.view(), &[], &mut again, Think::FullNow);
         assert!(plans(&again).is_empty(), "{profile:?}: unchanged, not sent again");

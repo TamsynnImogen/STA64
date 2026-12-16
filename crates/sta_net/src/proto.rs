@@ -146,7 +146,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 103 adds the match's tech level to `GameOptions`, which the lobby state and the start message
 /// carry (each peer plays with the tree its own install names for the level).
 /// 104 binds Ready to the selected level and its resolved rules, including the tech tree.
-pub const PROTOCOL_VERSION: u16 = 104;
+/// 105 appends `CommandKind::ResourcePlan`, tag 5, a computer player's build plan.
+pub const PROTOCOL_VERSION: u16 = 105;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -745,6 +746,10 @@ impl TurnCommands {
             // A script's order in a seat's name comes from the host, which runs the mission.
             if matches!(c.kind, CommandKind::ScriptOrder(_)) && !is_host {
                 return Err(ProtoError::Authority("script order from a non-host"));
+            }
+            // A computer player's build plan comes from the host, which runs the computer players.
+            if matches!(c.kind, CommandKind::ResourcePlan(_)) && !is_host {
+                return Err(ProtoError::Authority("resource plan from a non-host"));
             }
         }
         Ok(())
@@ -2347,7 +2352,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 104);
+        assert_eq!(PROTOCOL_VERSION, 105);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2357,7 +2362,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0xed08_ccc0_4854_69c3;
+    const GOLDEN: u64 = 0xc630_c6e6_38fa_018b;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -2907,6 +2912,18 @@ mod tests {
         assert_eq!(
             as_peer(vec![script_order(1)]).authorize(PlayerId(1), false, speaks),
             Err(ProtoError::Authority("script order from a non-host"))
+        );
+        // A computer player's build plan likewise: the host sends it, a peer may not, not even
+        // for its own seat.
+        let plan = |seat| Command {
+            player: PlayerId(seat),
+            seq: 1,
+            kind: CommandKind::ResourcePlan(sta_sim::command::ResourcePlan::default()),
+        };
+        assert_eq!(as_host(vec![plan(0)]).authorize(PlayerId(0), true, speaks), Ok(()));
+        assert_eq!(
+            as_peer(vec![plan(1)]).authorize(PlayerId(1), false, speaks),
+            Err(ProtoError::Authority("resource plan from a non-host"))
         );
     }
 
