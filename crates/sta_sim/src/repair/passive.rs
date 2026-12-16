@@ -95,9 +95,10 @@ impl Sim {
                     _ => row.off & (1 << n) == 0,
                 };
                 // Only what a hit destroyed and switched off, or a damaged working system, mends.
-                // INTERIM: the Armada II family also mends a system that is on at zero hit points
-                // (read from the executable, static); STA64 leaves it there.
-                if hp <= Fixed::ZERO || row.damage[n] <= 0 || (on && row.damage[n] >= hp.to_bits()) {
+                // The Armada II family also mends a system a script switched on at zero hit
+                // points: its repair looks only at the hit points, not at the switch (read from
+                // the executable, static). Elsewhere such a system stays where it is.
+                if hp <= Fixed::ZERO || row.damage[n] <= 0 || (on && row.damage[n] >= hp.to_bits() && armada_one) {
                     continue;
                 }
                 // The Armada II family: the permanent-disable flag (an Armada II `Disable*` call;

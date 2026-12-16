@@ -237,6 +237,26 @@ impl Sim {
         self.craft_systems.edit(id, |r| r.permanent = if on { r.permanent & !bit } else { r.permanent | bit });
     }
 
+    /// An Armada II `Disable<System>(false)` call in the Armada II family: the engine's
+    /// permanent-disable routine with the flag cleared, which only clears the flag. The system
+    /// comes back at the next update under the step rule, when it is whole and no timed disable
+    /// runs (read from the executable, static). True when the call is handled so; other profiles
+    /// switch the system on at once. So does a class that gives the system no hit points: the
+    /// original never brings such a system online at all (it starts offline), which STA64 does not
+    /// model, so the call keeps switching it on there.
+    pub(crate) fn a2_enable_clears_flag(&mut self, id: EntityId, sub: Subsystem) -> bool {
+        let n = crate::combat::damage::system(sub);
+        if !self.armada2_family()
+            || !self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station) && !u.flags.contains(UnitFlags::DYING))
+            || !self.system_points(id, n).is_some_and(|[_, max, full]| max > Fixed::ZERO && full > Fixed::ZERO)
+        {
+            return false;
+        }
+        self.note_a2_disable(id, sub, true);
+        self.mark_returning(id, n);
+        true
+    }
+
     /// What scripts read of each craft's systems, ascending id. The Armada II family: every craft
     /// with a row, the flag alone. Elsewhere also every craft with a system switched off, which
     /// reads as permanently disabled unless the step rule brings it back.

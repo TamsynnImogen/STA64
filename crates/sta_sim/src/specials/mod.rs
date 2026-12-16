@@ -295,7 +295,8 @@ impl Specials {
     fn weapons_destroyed(id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
         let index = crate::combat::damage::system(crate::command::Subsystem::Weapons);
         let health = def.system_hit_points[index];
-        subsystems.get(id).is_some_and(|s| s.derelict || (health > Fixed::ZERO && s.damage[index] >= health.to_bits()))
+        // A system a hit destroyed stays so (latched) until repair makes it whole.
+        subsystems.get(id).is_some_and(|s| s.derelict || s.destroyed(index) || (health > Fixed::ZERO && s.damage[index] >= health.to_bits()))
     }
 
     /// The craft's weapons are held by its own cloak only: not destroyed, derelict or switched

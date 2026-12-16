@@ -854,6 +854,7 @@ fn with_the_blend_an_out_of_action_system_hands_its_blended_weight_on_in_equal_p
     let (t, def) = blend_target();
     let mut row = super::damage::SubsystemRow::default();
     row.damage[1] = def.system_hit_points[1].to_bits();
+    row.set_destroyed(1, true);
     let shares = super::casualty::facing_shares(v3(0.0, 0.0, 20.0), &t, &def.hit_hardpoints, Fixed::from_int(3));
     let facing = Some(super::casualty::Facing { weight: fx(0.2), shares });
     // The dead weapons' blended 10.31 goes in sixths to the hull, the four working systems
@@ -871,4 +872,33 @@ fn with_the_blend_an_out_of_action_system_hands_its_blended_weight_on_in_equal_p
     let mut empty = t.clone();
     empty.crew = Some([Fixed::ZERO, fx(250.0)]);
     assert_eq!(super::casualty::roll_with(&empty, &def, &row, facing, 34), AimLocation::Hull);
+}
+
+#[test]
+fn a_system_switched_on_at_zero_hit_points_weighs_in_the_armada_two_roll() {
+    let (t, def) = blend_target();
+    // Weapons at zero hit points, on, with no destroyed latch (a script's raw switch-on).
+    let mut row = super::damage::SubsystemRow::default();
+    row.damage[1] = Fixed::from_int(60).to_bits();
+    // The Armada II family: engines 0 to 10, weapons 10 to 20, the hull the rest.
+    assert_eq!(super::casualty::roll_in(&t, &def, &row, None, true, 15), AimLocation::System(1));
+    // Elsewhere the system counts as dead: engines 10 and hull 80 scale to the whole roll.
+    assert_eq!(super::casualty::roll_in(&t, &def, &row, None, false, 15), AimLocation::Hull);
+}
+
+#[test]
+fn a_carried_hit_on_a_system_switched_on_at_zero_takes_it_out_again_with_its_crew_loss() {
+    let mut c = Cfg { protection: Some(1.0), crew: 115.0, hp: 60.0, loss: None, ..Cfg::default() };
+    c.hit_percent[1] = 100.0;
+    c.crew_loss[1] = 2.0;
+    let d = db(&c);
+    let (mut s, id) = sim(&d, 1);
+    s.units.get_mut(id).unwrap().shields.now = [Fixed::ZERO; 4];
+    s.subsystems.edit(id, |r| r.damage[1] = Fixed::from_int(60).to_bits());
+    let before = crew(&s, id);
+    aimed_hit(&mut s, &d, id, 10.0, AimLocation::System(1));
+    assert!(!s.subsystem_state(id, crate::command::Subsystem::Weapons).unwrap().0, "switched off again");
+    assert!(s.subsystems.get(id).unwrap().destroyed(1), "latched until repair makes it whole");
+    assert!(crew(&s, id) < before, "with its crew loss");
+    near(100_000.0 - hull(&s, id), 10.0, 0.001);
 }

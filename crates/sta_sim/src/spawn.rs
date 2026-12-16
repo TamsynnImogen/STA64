@@ -631,6 +631,9 @@ impl Sim {
                 self.specials.set_energy(&self.units, db, id, to)
             }
             Edit::Engines(id, on) => {
+                if on && self.a2_enable_clears_flag(id, crate::command::Subsystem::Engines) {
+                    return true;
+                }
                 let Some(u) = self.units.get_mut(id) else {
                     return false;
                 };
@@ -651,6 +654,10 @@ impl Sim {
                 true
             }
             Edit::Weapons(id, on) => {
+                // A cloak that holds the weapons keeps its own hold (`edit_weapons_under_cloak`).
+                if on && self.specials.cloak_state(id).is_none() && self.a2_enable_clears_flag(id, crate::command::Subsystem::Weapons) {
+                    return true;
+                }
                 let held = if let Some(db) = self.content.as_deref().filter(|db| db.profile() == sta_content::Profile::Sta1Classic
                     && !db.rules().legacy_a1_cloaked_specials() || db.profile() == sta_content::Profile::Fo4) && let Some(unit) = self.units.get(id)
                 {

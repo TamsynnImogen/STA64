@@ -71,6 +71,11 @@ impl W {
         u.hull[0] = Fixed::from_int(600);
         u.shields.now = [Fixed::ZERO; 4];
         assert!(self.sim.edit_subsystem_damage(ship, Subsystem::Engines, Fixed::from_int(100)));
+        // The Armada II family's script damage to zero takes the engines out; switch them back on
+        // raw (a script's `active = true`), so the ship can fly to its yard.
+        self.sim.subsystems.edit(ship, |r| r.set_destroyed(0, false));
+        let u = self.sim.units.get_mut(ship).unwrap();
+        u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, false);
     }
     fn order(&mut self, units: Vec<EntityId>, yard: Option<EntityId>) -> Vec<SimEvent> {
         let c = Command { player: PlayerId(1), seq: 9, kind: CommandKind::Order(Order::Repair { units, yard }) };
