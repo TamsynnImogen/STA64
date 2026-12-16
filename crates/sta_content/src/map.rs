@@ -27,7 +27,7 @@
 //!   counted in [`Counts`] and named in the warnings, not carried:
 //!   [`Scenery`] has no place for props yet. A wormhole (`wormhole_obj`) whose
 //!   ODF the database defines (an ODF with a `unitName`) is a [`MapObject`] (LUA-24),
-//!   always neutral.
+//!   always neutral; its name buffer, when the map gives one, is a [`WormholeName`].
 //! - **Starts.** A multiplayer map (`mission_type` starting `mp`) has its
 //!   first `MPDStLoc` start locations; any other map (a mission) has every
 //!   location not left at the default (the neutral entry's position, the
@@ -61,6 +61,10 @@ pub struct MapDef {
     /// gives, in file order. A wormhole with no entry is paired as the profile pairs a new wormhole.
     #[serde(default)]
     pub wormhole_links: Vec<WormholeLink>,
+    /// The display names the map file gives its wormholes, one entry per named wormhole in file order.
+    /// A wormhole with no entry has none ("").
+    #[serde(default)]
+    pub wormhole_names: Vec<WormholeName>,
     /// The labels of mission-addressable regions, in map order. Armada I
     /// missions also locate asteroid fields as they move along their belts.
     #[serde(default)]
@@ -222,6 +226,16 @@ pub struct WormholeLink {
     pub gate: u32,
     /// `None`: the file names no partner (a null reference).
     pub partner: Option<u32>,
+}
+
+/// A wormhole's display name as the map file gives it: `gate` is an index into [`MapDef::objects`].
+/// The engine keeps the object's own 128-byte name buffer from the map (the editor sets it) and
+/// shows and answers it as written, never through the string table (read from the executable,
+/// static).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WormholeName {
+    pub gate: u32,
+    pub name: String,
 }
 
 /// Where a player slot starts.
@@ -645,6 +659,9 @@ impl MapDef {
                 _ if key.is_some() => {
                     if class == "wormhole_obj" {
                         gates[index] = u32::try_from(map.objects.len()).ok();
+                        if let (Some(gate), false) = (gates[index], o.instance_name.is_empty()) {
+                            map.wormhole_names.push(WormholeName { gate, name: o.instance_name.clone() });
+                        }
                     }
                     map.objects.push(MapObject {
                         odf: placed_odf,
@@ -713,6 +730,7 @@ impl MapDef {
             regions: Vec::new(),
             scenery: Scenery::default(),
             wormhole_links: Vec::new(),
+            wormhole_names: Vec::new(),
             region_labels: Vec::new(),
             belt_paths: Vec::new(),
             belts: Vec::new(),
@@ -1064,6 +1082,44 @@ mod tests {
         assert_eq!(MapDef::convert_bzn(&m, &db, &mut lookup(ODFS)).map.wormhole_links,
             [WormholeLink { gate: 0, partner: Some(3) }, WormholeLink { gate: 2, partner: None },
                 WormholeLink { gate: 3, partner: Some(0) }, WormholeLink { gate: 4, partner: None }]);
+    }
+
+    #[test]
+    fn a_map_carries_the_names_it_gives_its_wormholes() {
+        let fake = crate::fake::db();
+        let mut b = ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+        for w in fake.weapons().cloned() {
+            b = b.weapon(w);
+        }
+        for u in fake.units().cloned() {
+            b = b.unit(u);
+        }
+        let db = b.unit(crate::UnitDef::new("fx_gate", "wormhole_obj")).build().unwrap();
+        let named = |odf: &str, x: f32, name: &str| {
+            let mut o = obj(odf, 0, "", [x, 0.0, 0.0], [0.0, 0.0, 1.0]);
+            o.instance_name = name.into();
+            o
+        };
+        // BZN order: a named moon, an unknown ODF, a named gate, an unnamed gate, a named gate
+        // (map.objects: 0 moon, 1, 2, 3 gates).
+        let m = sta_bzn::Map {
+            min_extent: [0.0, -500.0, 0.0],
+            size: [10000.0, 1000.0, 10000.0],
+            objects: vec![
+                named("fx_moon", 1.0, "Moon Name"),
+                named("nonesuch", 2.0, "Lost"),
+                named("fx_gate", 3.0, "Quux Rift"),
+                named("fx_gate", 4.0, ""),
+                named("fx_gate", 5.0, "Corge Gate"),
+            ],
+            ..Default::default()
+        };
+        let c = MapDef::convert_bzn(&m, &db, &mut lookup(ODFS));
+        assert_eq!(c.map.objects.iter().map(|o| o.odf.as_str()).collect::<Vec<_>>(), ["fx_moon", "fx_gate", "fx_gate", "fx_gate"]);
+        assert_eq!(
+            c.map.wormhole_names,
+            [WormholeName { gate: 1, name: "Quux Rift".into() }, WormholeName { gate: 3, name: "Corge Gate".into() }]
+        );
     }
 
     #[test]

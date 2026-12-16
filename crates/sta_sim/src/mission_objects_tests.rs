@@ -143,3 +143,62 @@ fn a_snapshot_cut_inside_the_script_written_record_is_refused() {
     cut.extend_from_slice(trailer);
     assert!(corrupt(Sim::from_snapshot(&cut, sim.content.clone())));
 }
+
+/// A map with a moon then three wormholes: the first and third named by the map, the second not.
+fn named_gates_world() -> (Sim, [EntityId; 3]) {
+    let mut b = ContentDb::builder();
+    for d in [UnitDef::new("t_gate", "Wormhole_Obj"), UnitDef::new("t_rock", "moon")] {
+        b = b.unit(d);
+    }
+    let db = Arc::new(b.build().unwrap());
+    let mut map = MapDef::empty();
+    let at = |x: i32| Vec3 { x: Fixed::from_int(x), y: Fixed::ZERO, z: Fixed::ZERO };
+    for (i, odf) in ["t_rock", "t_gate", "t_gate", "t_gate"].into_iter().enumerate() {
+        let label = Some(format!("obj{i}"));
+        map.objects.push(sta_content::MapObject { odf: odf.into(), owner: None, pos: at(i as i32 * 900), heading: (Fixed::ONE, Fixed::ZERO), label, initial: None });
+    }
+    map.wormhole_names = vec![
+        sta_content::WormholeName { gate: 0, name: "Not A Gate".into() },
+        sta_content::WormholeName { gate: 1, name: "Quux Rift".into() },
+        sta_content::WormholeName { gate: 3, name: "x".repeat(200) },
+    ];
+    let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "t".into(), control: Control::Idle };
+    let sim = Sim::from_setup(&GameSetup { seed: 1, map: Arc::new(map), content: db, players: vec![seat], options: GameOptions::default() });
+    let id = |l: &str| sim.labels.iter().find(|(_, x)| x.as_str() == l).map(|(id, _)| id).unwrap();
+    let ids = [id("obj1"), id("obj2"), id("obj3")];
+    (sim, ids)
+}
+
+#[test]
+fn a_map_wormhole_starts_with_the_name_its_map_gives_it() {
+    let (sim, [named, _, long]) = named_gates_world();
+    let view = sim.view();
+    let o = &view.mission_objects;
+    assert_eq!(o.gate_name(named), Some("Quux Rift"));
+    // Cut to what the engine's buffer keeps.
+    assert_eq!(o.gate_name(long), Some("x".repeat(GATE_NAME_BYTES).as_str()));
+    // A name on an object that is no wormhole is not kept.
+    assert_eq!(o.gate_names.len(), 2);
+    let back = reload(&sim);
+    assert_eq!(back.view().mission_objects.gate_name(named), Some("Quux Rift"));
+}
+
+#[test]
+fn a_map_wormhole_without_a_name_has_none_beside_a_named_one() {
+    let (sim, [named, plain, _]) = named_gates_world();
+    let view = sim.view();
+    assert_eq!(view.mission_objects.gate_name(named), Some("Quux Rift"));
+    assert_eq!(view.mission_objects.gate_name(plain), None);
+}
+
+#[test]
+fn a_script_name_replaces_the_map_name() {
+    let (mut sim, [named, plain, _]) = named_gates_world();
+    assert_eq!(sim.view().mission_objects.gate_name(named), Some("Quux Rift"));
+    assert!(write(&mut sim, PlayerId::SCRIPT, named, ScriptObjectWrite::GateName("Corge".into())));
+    assert!(write(&mut sim, PlayerId::SCRIPT, plain, ScriptObjectWrite::GateName("Grault".into())));
+    sim.step(&[]);
+    let sim = reload(&sim);
+    let view = sim.view();
+    assert_eq!((view.mission_objects.gate_name(named), view.mission_objects.gate_name(plain)), (Some("Corge"), Some("Grault")));
+}

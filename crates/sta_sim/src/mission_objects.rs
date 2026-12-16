@@ -4,8 +4,9 @@
 //! presentation of sim state for mission scripts, outside the digest.
 //!
 //! [`ScriptObjects`] keeps the engine fields STA64 has no rule for yet but a mission may write and
-//! read back: a wormhole's display name, an orbital station's holding beam count and a nebula's
-//! building switch. They are saved and hashed (once any is written), so a load reads them back.
+//! read back: a wormhole's display name (which the map file gives first), an orbital station's
+//! holding beam count and a nebula's building switch. They are saved and hashed (once any is
+//! set), so a load reads them back.
 
 use std::collections::BTreeMap;
 
@@ -55,7 +56,8 @@ fn live_def<'a>(units: &Entities, db: &'a sta_content::ContentDb, id: EntityId) 
     units.get(id).filter(|u| !u.flags.contains(UnitFlags::DYING)).and_then(|u| db.unit(u.def))
 }
 
-/// Engine fields missions wrote that no STA64 rule reads yet, by unit, each ascending id.
+/// Engine fields missions wrote that no STA64 rule reads yet, by unit, each ascending id. A
+/// wormhole's name also starts as the one its map gives it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ScriptObjects {
     gate_names: BTreeMap<EntityId, String>,
@@ -162,7 +164,8 @@ pub struct MissionObjectsView {
     /// The holding beam count scripts read on each unit: the live beams, plus what a script's
     /// write set it to less the beams live at the write.
     pub holding_beams: Vec<(EntityId, i64)>,
-    /// Wormhole display names scripts wrote.
+    /// Wormhole display names: the map's, or what a script wrote over it. A wormhole with no row
+    /// has none ("").
     #[serde(default)]
     pub gate_names: Vec<(EntityId, String)>,
     /// Nebula building switches scripts wrote.
@@ -255,7 +258,7 @@ impl MissionObjectsView {
         self.holding_beams.binary_search_by_key(&id, |r| r.0).map_or(0, |i| self.holding_beams[i].1)
     }
 
-    /// The display name a script gave the wormhole `id`.
+    /// The display name of the wormhole `id`: the map's, or what a script wrote over it.
     pub fn gate_name(&self, id: EntityId) -> Option<&str> {
         self.gate_names.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.gate_names[i].1.as_str())
     }
@@ -289,6 +292,20 @@ impl Sim {
             *rows.entry(id).or_insert(0) += offset;
         }
         rows.into_iter().collect()
+    }
+
+    /// The display names the map gives its wormholes (`MapDef::wormhole_names`); `placed` is the
+    /// entity each map object became. The engine keeps one name buffer per wormhole: the map
+    /// file's, which a script write replaces; no class or string-table name stands in for a
+    /// missing one (read from the executable and the Roots loader source, static).
+    pub(crate) fn name_map_wormholes(&mut self, names: &[sta_content::WormholeName], placed: &[Option<EntityId>]) {
+        let Some(db) = self.content.clone() else { return };
+        for n in names {
+            let Some(id) = placed.get(n.gate as usize).copied().flatten() else { continue };
+            if live_def(&self.units, &db, id).is_some_and(|def| carries(def, Field::GateName)) {
+                self.script_objects.gate_names.insert(id, cut_to(n.name.clone(), GATE_NAME_BYTES));
+            }
+        }
     }
 
     /// `Edit::ScriptObject`: a wormhole's display name (cut to what the engine keeps), an

@@ -245,3 +245,53 @@ fn a_wormhole_name_is_its_display_name() {
         CommandKind::Edit(Edit::ScriptObject(gate, ScriptObjectWrite::GateName("x".repeat(127)))),
     ], "a gate's name is no unit name edit");
 }
+
+/// Three map wormholes, the first and third named by the map file, run through the sim's view.
+fn map_gates() -> (MissionRuntime, Vec<EntityId>) {
+    let db = Arc::new(ContentDb::builder().profile(Profile::Fo4).unit(unit("w_gate", "wormhole_obj")).build().unwrap());
+    let mut map = MapDef::empty();
+    for i in 0..3 {
+        let pos = Vec3::from_f32([i as f32 * 900.0, 0.0, 0.0]);
+        let label = Some(format!("g{i}"));
+        map.objects.push(sta_content::MapObject { odf: "w_gate".into(), owner: None, pos, heading: (Fixed::ONE, Fixed::ZERO), label, initial: None });
+    }
+    map.wormhole_names = vec![
+        sta_content::WormholeName { gate: 0, name: "Quux Rift".into() },
+        sta_content::WormholeName { gate: 2, name: "Corge Gate".into() },
+    ];
+    let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "zeta".into(), control: Control::Idle };
+    let setup = GameSetup { seed: 3, map: Arc::new(map), content: db.clone(), players: vec![seat], options: GameOptions::default() };
+    let sim = Sim::from_setup(&setup);
+    let ids = (0..3).map(|i| sim.labels.iter().find(|(_, l)| l.as_str() == format!("g{i}")).map(|(id, _)| id).unwrap()).collect();
+    let cfg = MissionConfig { content: Some(db), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
+    let rt = MissionRuntime::from_source_with(
+        "missions/T.lua",
+        "function G(i) return EntityFinder(function(e) return e.odf == 'w_gate.odf' and e.position.x > i * 900 - 1 and e.position.x < i * 900 + 1 end):findOne() end",
+        1,
+        cfg,
+    );
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    (rt, ids)
+}
+
+#[test]
+fn a_map_wormhole_answers_the_name_its_map_gives_it() {
+    let (rt, _) = map_gates();
+    let read: String = rt.eval("return G(0).name").unwrap();
+    assert_eq!(read, "Quux Rift");
+}
+
+#[test]
+fn a_map_wormhole_without_a_map_name_answers_empty() {
+    let (rt, _) = map_gates();
+    let read: (String, String) = rt.eval("return G(1).name, G(2).name").unwrap();
+    assert_eq!(read, ("".into(), "Corge Gate".into()), "the names stay on their own gates");
+}
+
+#[test]
+fn a_script_name_replaces_a_map_wormhole_name() {
+    let (mut rt, ids) = map_gates();
+    let read: (String, String) = rt.eval("local g = G(2); local before = g.name; g.name = 'Grault'; return before, g.name").unwrap();
+    assert_eq!(read, ("Corge Gate".into(), "Grault".into()));
+    assert_eq!(edits(&mut rt), [CommandKind::Edit(Edit::ScriptObject(ids[2], ScriptObjectWrite::GateName("Grault".into())))]);
+}

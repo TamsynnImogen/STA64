@@ -429,7 +429,7 @@ struct LegacyMap {
 impl From<LegacyMap> for MapDef {
     fn from(old: LegacyMap) -> Self {
         let LegacyMap { name, label, mission, bounds, starts, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts } = old;
-        Self { name, label, mission, bounds, starts, objects, regions, scenery, wormhole_links, region_labels, belt_paths, belts, objective: Default::default() }
+        Self { name, label, mission, bounds, starts, objects, regions, scenery, wormhole_links, wormhole_names: Vec::new(), region_labels, belt_paths, belts, objective: Default::default() }
     }
 }
 
@@ -1275,7 +1275,7 @@ mod tests {
             map: MapDef {
                 name: old.map.name, label: old.map.label, mission: old.map.mission, bounds: old.map.bounds, starts: old.map.starts,
                 objects: old.map.objects.into_iter().map(|o| sta_content::MapObject { odf: o.odf, owner: o.owner, pos: o.pos, heading: o.heading, label: o.label, initial: None }).collect(),
-                regions: old.map.regions, scenery: old.map.scenery, wormhole_links: Vec::new(), region_labels: Vec::new(), belt_paths: Vec::new(), belts: Vec::new(),
+                regions: old.map.regions, scenery: old.map.scenery, wormhole_links: Vec::new(), wormhole_names: Vec::new(), region_labels: Vec::new(), belt_paths: Vec::new(), belts: Vec::new(),
                 objective: Default::default(),
             },
             digests: old.digests, end_tick: old.end_tick, options: GameOptions::default(), starts: StartRec::Bare };

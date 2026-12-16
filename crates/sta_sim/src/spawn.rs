@@ -104,6 +104,7 @@ impl Sim {
             placed.push(Some(id));
         }
         sim.link_map_wormholes(&s.map.wormhole_links, &placed);
+        sim.name_map_wormholes(&s.map.wormhole_names, &placed);
         sim.spawn_match_flags(s);
         sim.init_planet_majority(s);
         sim.init_defended_planets(s);

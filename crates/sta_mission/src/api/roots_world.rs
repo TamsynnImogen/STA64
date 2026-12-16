@@ -293,7 +293,9 @@ pub(crate) fn freighter_station(c: &Ctx, id: EntityId) -> Option<Option<EntityId
     freighter(c, id).map(|r| r.station)
 }
 
-/// A wormhole's `name` (its display name, "" before a script writes one); `None` for anything else.
+/// A wormhole's `name`: its display name, the one buffer the map file fills and a script write
+/// replaces, raw text never looked up in a string table ("" when neither gave one; read from the
+/// loader source and the executable, static). `None` for anything else.
 pub(crate) fn gate_name(c: &Ctx, e: &Entity) -> Option<String> {
     let id = e.key.id().filter(|&id| label_of(c, id).as_deref() == Some("wormhole_obj"))?;
     if let Some(spawn::Overlay::Text(t)) = spawn::overlay_get(c, &EntityRef::Existing(id), "Wormhole.name") {
