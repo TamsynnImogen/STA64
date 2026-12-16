@@ -7,4 +7,5 @@ purpose = "Disables cloaking of units inside"
 
 [support]
 status = "yes"
+note = "Stock Armada II decloaks only a fully cloaked craft: an engaging craft finishes its engage and is decloaked on the next pass. The Fleet Operations hooks also take an engaging cloak through a full disengage. A fully phase-cloaked craft takes no nebula effect at all in the Armada II family, so it keeps its cloak (read from the executables and the hook DLLs, static). Armada I is handled as stock Armada II; its nebula call is not traced."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -7,5 +7,5 @@ purpose = "Special weapon may be used while owner is cloaked"
 
 [support]
 status = "yes"
-note = "Read in all five games; the cloaking rules are tracked under the cloak core. In the Armada II family an attack order decloaks a fully cloaked craft unless one of its weapons has this key (read from the executables, static; the decloak measured on stock Armada II); Roots keeps that exception too."
+note = "Read in all five games; the cloaking rules are tracked under the cloak core. In the Armada II family an attack order decloaks a fully cloaked craft unless one of its weapons has this key (read from the executables, static; the decloak measured on stock Armada II); Roots keeps that exception too. While fully cloaked a special may be fired or switched on only with this key, unless an allied cloak enhancer opens the gates or a Fleet Operations cloak leaves the weapons on; during the engage and the disengage a human-ordered special is ordered as usual; the computer player's own special choice takes only weapons with this key in every cloak state (Armada II family, read from the executables and the hook patch lists, static). From a full cloak only a toggled point defence with this key may be switched on again."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

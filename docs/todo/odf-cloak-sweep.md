@@ -1,0 +1,11 @@
+# Cloak keys from the per-game sweep (PR #0)
+
+## Follow-ups
+
+- [ ] Cloak enhancer tail: the engine keeps the enhancer timer a short fixed time after the craft leaves the range; STA64 ends it on the tick the craft leaves (`Specials::cloak_enhanced`, INTERIM). Continues `later-cloaking-core-1724-2026-12-11-read-from-the-executable.md` fire-gates item (c).
+- [ ] Cloak enhancer and a toggled point defence: the order to switch it on from a full cloak does not yet pass through the enhancer (`Weapons` point defence order, INTERIM); only `cloakEnable` and an open Fleet Operations cloak do.
+- [ ] Disengaging craft as targets: a craft that is disengaging is not a valid target for a shooter whose own sensors do not see cloaked craft (`later-cloaking-core-1724-2026-12-11-read-from-the-executable.md` decloaking-targets item). Needs a decloaking unit flag in the view; `UnitFlags` has no free bit while formats are frozen.
+- [ ] Immediate cloak and the completion bands (`fix-cloak-followups-1946.md`): render side, not started here.
+- [ ] Enhanced-cloak white wave light: the view now lists the craft (`WorldView.a1_specials.cloak_enhanced`); draw it in `render/stock/wave_lights.rs` (`odf-render-rumble-cloak.md`).
+- [ ] Shields-down bands under a stock cloak's shield hold (`odf-roots-system-keys.md`): hide them while the craft has a cloak row in the Armada II family (render side).
+- [ ] Armada I fire gates under a cloak (`weapon_cloak_fire` for `Sta1Classic`): paused with the rest of Armada I.

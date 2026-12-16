@@ -181,24 +181,49 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   tech tree's requirements for the device's weapon are built. A device the
   game's tech tree does not list is never researched, so its ship cannot
   engage it: list every cloaking device a ship of your mod carries. Without
-  any tech tree loaded nothing is gated. This holds for every device class. A
-  mission's immediate cloak skips the check.
+  any tech tree loaded nothing is gated. This holds for every device class and
+  every engage, whoever asks for it: a player, a mission script, a computer
+  player, the `initialCloak` start and the Roots spawn engage. A mission's
+  immediate cloak skips the check.
 - `specialEnergyCost` is paid once, when the engage is accepted; without enough
   special energy the order does nothing (the Fleet Operations cloak keeps it
   waiting, see below). Special energy does not refill while
   the ship engages, is cloaked or disengages.
 - `energyDrainRate` drains special energy per second only while fully cloaked,
   and only on a `phasecloakdevice` or a `cloakingdeviceimp`. A plain
-  `cloakingdevice` ignores it. When the energy runs out, the ship decloaks.
+  `cloakingdevice` ignores it. When the pool holds less than one tick's drain,
+  nothing is taken and the ship starts to decloak on the next tick, keeping
+  what is left in the pool.
 - `disableWeapons` is read by `cloakingdeviceimp` only. The two stock device
   classes ignore it (in the stock engines it is a nebula key) and hold the
-  ship's weapons from the engage to the end of the disengage. For now this
-  holds `cloakEnable` specials too, except in `sta1classic`; the original
-  games let those fire from a full cloak. In `fo4` point defence is not held:
-  it keeps firing while the ship is fully cloaked, unless its weapons system
-  is destroyed or a mission script switched the weapons off. In `sta1classic`
-  and `fo4` weapons a script switches off during a cloak stay off after it
-  (in `fo4` an interim rule, derived from the shared weapons switch).
+  ship's regular weapons from the engage to the end of the disengage. In
+  `sta2classic`, `fo3`, `fleetops4` and `fo4` special weapons are ordered as
+  usual while the cloak engages or disengages; from a full cloak only one
+  with `cloakEnable` may be fired or switched on. A computer player picks
+  only `cloakEnable` specials in every cloak state. The engage switches off
+  every toggled-on weapon except the cloak: a toggled point defence,
+  switched-on auras and boosts, sustained beams. Point defence does not read
+  the cloak's hold: the Fleet Operations ordnance defence keeps firing from a
+  full cloak, and a toggled point defence switched on again (with
+  `cloakEnable`, from a full cloak) fires too, unless the weapons system is
+  destroyed or a mission script switched the weapons off. A weapons system
+  destroyed during a cloak stays off when the cloak's hold lifts. In
+  `sta1classic` and `fo4` weapons a script switches off during a cloak stay
+  off after it (in `fo4` an interim rule, derived from the shared weapons
+  switch).
+- Inside an allied cloak enhancer's range (`sta2classic`, `fo3`, `fleetops4`,
+  `fo4`), every ship that is able to cloak (device researched, enough special
+  energy for its cost, weapons system on), cloaked or not, has every cloak fire
+  gate open in every cloak state, and firing does not decloak it. The original
+  keeps this a short time after the ship leaves the range; STA64 ends it at
+  once for now.
+- Mines in `sta2classic`, `fo3`, `fleetops4` and `fo4` ignore a ship whose
+  cloak engages, is cloaked or disengages.
+- A nebula with `disableCloak` decloaks a fully cloaked ship. An engaging ship
+  finishes its engage first in `sta2classic`; the Fleet Operations profiles
+  let the engage finish and start a full disengage at once. A fully cloaked
+  ship with a phase cloak takes no nebula effect at all in `sta2classic`,
+  `fo3`, `fleetops4` and `fo4`, so it keeps its cloak.
 - In `sta1classic` a cloaked ship shows no health pool: it reads zero from the
   engage to the end of the decloak and then comes back in one step at the
   value it had, with no recharge.
@@ -233,8 +258,8 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   cloaked texture and the enhanced-cloak light are not drawn yet. A mission's
   immediate cloak shows the cloaked opacity at once, with no ramp, also when it
   cuts short an engage that was under way.
-- The cloak button is ignored while any cloak is still engaging or
-  disengaging. A decloak order from a mission script is ignored while engaging
+- The cloak button is ignored while a stock device is still engaging or
+  disengaging (the Fleet Operations cloak keeps it, see below). A decloak order from a mission script is ignored while engaging
   in `sta1classic`, `sta2classic` and `native`; in the Fleet Operations
   profiles it lets the engage finish and starts a full disengage at once.
 
@@ -244,11 +269,24 @@ In the Fleet Operations profiles (`fo3`, `fleetops4`, `fo4`) the
 - A request without enough special energy stays pending and engages as soon as
   the pool holds `specialEnergyCost`. The stock device classes drop it.
 - After a decloak the cloak cannot engage again until its `shotDelay` has run
-  out; requests in that time are dropped, not kept. Where crew slows reloads
-  (`crewAffectsWeaponDelay`), a weakened crew stretches this wait the same way.
+  out; requests in that time are dropped, not kept. The wait is timed as a
+  shot's reload: the team's weapon reload upgrades, the shot's random spread
+  where the profile has one and, where crew slows reloads
+  (`crewAffectsWeaponDelay`), a weakened crew stretch it.
+  `ignoreShotDelayEffects` does not change it.
+- A cloak button press while the cloak engages is kept, and the ship decloaks
+  on the tick after the cloak completes. A press while it disengages is kept
+  once the `shotDelay` wait has run, and the ship engages again as soon as it
+  is visible. A mission's immediate cloak keeps a request that was waiting:
+  the ship then starts to decloak on the next tick, unless the wait still runs.
+- A fully cloaked ship whose device its team no longer has researched decloaks
+  on the next tick.
+- A fully cloaked ship turns no more to its target while it stands and shoots,
+  whatever `turnToFire` says.
 - `energyDrainRate` defaults to no drain.
 - `disableWeapons = 0` lets every weapon fire from a full cloak, and neither
-  firing nor an attack order decloaks the ship.
+  firing nor an attack order decloaks the ship. With `disableWeapons = 1` the
+  engage switches the toggled-on weapons off as the stock devices do.
 - `initialCloak = 1` engages the cloak (cost and `effectTimer` as for any
   request) once its research is done; it waits for energy like any request.
 - The `cloakingdevicecontrol` class switches the ship's cloak between the
@@ -269,8 +307,12 @@ Armada II or Fleet Operations 3.x and 4.0. Roots gives the last two a meaning
 of its own. In `fo4`, `stepSize = 0` on a stock `cloakingdevice` or
 `phasecloakdevice` makes a ship engage its cloak (a normal engage, cost and
 `effectTimer` included) as soon as it exists: built by a yard, placed on the
-map, spawned by a mission script or given as a starting unit alike;
-`unsafeCloakDistance` is not implemented yet.
+map, spawned by a mission script or given as a starting unit alike, when the
+ship is able to cloak (the device researched, the pool holding its cost, the
+weapons system on). A `cloakingdeviceimp` with `stepSize = 0` does the same by
+its own rules. A replacement with `replacementResetSpecialEnergy` ends with a
+full pool after that engage. `unsafeCloakDistance` decides the shields, as
+above.
 
 The Roots engine also gives one value of a unit's `avoidanceClass` a meaning of
 its own: in `fo4` a unit of that class fires its regular weapons while fully

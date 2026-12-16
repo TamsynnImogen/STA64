@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Whether the craft turns to face enemies when idle or attacking; also skipped while the craft is fully cloaked"
 
 [support]
-status = "partial"
-note = "Read under the Fleet Operations profiles only (default on, inherited). Off: a craft standing in range does not turn to its target while it shoots. The hooks' skip while fully cloaked is not applied (see the TODO file)."
+status = "yes"
+note = "Read under the Fleet Operations profiles only (default on, inherited). Off: a craft standing in range does not turn to its target while it shoots. The hooks also skip the turn for every craft while it is fully cloaked by the Fleet Operations cloak, whatever the key says (read from the hooks, static)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

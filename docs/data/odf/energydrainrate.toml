@@ -7,5 +7,5 @@ purpose = "Special energy drained per second while active"
 
 [support]
 status = "yes"
-note = "Phase cloak and Fleet Operations cloak, while fully cloaked; the plain cloaking device does not read it. The Fleet Operations cloak and its control default to no drain."
+note = "Phase cloak and Fleet Operations cloak, while fully cloaked; the plain cloaking device does not read it. The Fleet Operations cloak and its control default to no drain. A pool short of one tick's drain gives nothing and asks for the decloak, which starts on the next tick; the remainder stays in the pool (read from the executables and the hook DLLs, static)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
