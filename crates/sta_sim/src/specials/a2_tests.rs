@@ -2116,3 +2116,31 @@ fn a_cloak_aura_lists_able_craft_in_any_cloak_state_and_opens_their_hold_while_e
     assert!(sim.unit(cloaker).unwrap().flags.contains(crate::view::UnitFlags::WEAPONS_OFF));
     assert!(sim.view().a1_specials.cloak_enhanced.is_empty());
 }
+
+/// Armada II family (read from the executable, static): a stock cloak's engage switches off the
+/// craft's switched-on auras and boosts. Invented values.
+#[test]
+fn the_engage_ends_switched_on_auras_and_boosts() {
+    use sta_content::stock_special::{Aura, StockSpecial};
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let mut device = WeaponDef::new("cloak", "cloakingdevice", WeaponKind::Beam);
+        device.effect_ticks = 30;
+        device.disable_weapons = true;
+        let mut aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 1 }), A2Target::Immediate, false);
+        aura.energy_cost = Fixed::ZERO;
+        aura.range = fixed(300);
+        let mut boost = special("boost", A2Effect::Stock(StockSpecial::SpeedBoost { multiplier: fixed(2) }), A2Target::Immediate, false);
+        boost.energy_cost = Fixed::ZERO;
+        let db = ContentDb::builder().profile(profile)
+            .unit(ship("caster", &["cloak", "aura", "boost"])).weapon(device).weapon(aura).weapon(boost).build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        sim.step(&[cast(0, caster, 1, Target::None)]);
+        sim.step(&[cast(0, caster, 2, Target::None)]);
+        let toggles = |sim: &Sim| sim.specials.a2.toggles_of(caster);
+        assert_eq!(toggles(&sim), 2, "{profile:?}: both on");
+        let cloak = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Cloak { units: vec![caster], on: true }) };
+        sim.step(&[cloak]);
+        assert_eq!(toggles(&sim), 0, "{profile:?}: the engage switched them off");
+    }
+}

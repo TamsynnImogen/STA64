@@ -351,7 +351,11 @@ fn every_cloak_state_keeps_a_craft_out_of_a_mine_search_in_the_armada_ii_family(
 
 #[test]
 fn the_engage_switches_a_toggled_point_defence_off() {
-    // Stock Armada II's point-defence laser, toggled (`pd_energy`), on before the engage.
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::Fo4] {
+        assert!(!point_defence_on_after_engage(profile, "fx_cloaker_plain"), "{profile:?}: a stock device always does");
+    }
+    // Stock Armada II's toggled point defence: switched on again while engaging; from a full
+    // cloak only with `cloakEnable`.
     let mut features = sta_content::fake::db().features().clone();
     features.pd_energy = true;
     let base = content_tweaked(Profile::Sta2Classic, |_| {}, |u| if u.odf == "fx_cloaker_plain" {
@@ -370,11 +374,8 @@ fn the_engage_switches_a_toggled_point_defence_off() {
     let slot = point_defence_slot(&db, def).expect("a toggled point defence");
     let pd = def.hardpoints.len() - 1;
     run(&mut sim, &[special(1, c, slot)], 1);
-    assert!(sim.weapons.pd_is_on(c, pd), "switched on");
     let ev = run(&mut sim, &[cloak(1, c, true)], 1);
-    assert!(!sim.weapons.pd_is_on(c, pd), "the engage switched it off");
     assert!(ev.iter().any(|(_, e)| matches!(e, SimEvent::PointDefenceChanged { id, on: false } if *id == c)));
-    // While engaging it may be switched on again; from a full cloak only with `cloakEnable`.
     run(&mut sim, &[special(1, c, slot)], 1);
     assert!(sim.weapons.pd_is_on(c, pd), "on again while engaging");
     run(&mut sim, &[special(1, c, slot)], 40);
@@ -382,4 +383,63 @@ fn the_engage_switches_a_toggled_point_defence_off() {
     assert!(!sim.weapons.pd_is_on(c, pd), "switched off by the toggle");
     run(&mut sim, &[special(1, c, slot)], 1);
     assert!(!sim.weapons.pd_is_on(c, pd), "not from a full cloak without `cloakEnable`");
+}
+
+/// Whether a toggled point defence switched on before the engage is still on one tick after it,
+/// for a `cloaker` under `profile`.
+fn point_defence_on_after_engage(profile: Profile, cloaker: &str) -> bool {
+    let mut features = sta_content::fake::db().features().clone();
+    features.pd_energy = true;
+    let base = content_tweaked(profile, |_| {}, |u| if u.odf == cloaker {
+        u.hardpoints.push(sta_content::Hardpoint { weapon: sta_content::DefRef::new("fx_pd"), node: "hp03".into(), arc: None });
+    });
+    let mut b = ContentDb::builder().profile(profile).features(features);
+    for w in base.weapons().cloned() {
+        b = b.weapon(w);
+    }
+    for u in base.units().cloned() {
+        b = b.unit(u);
+    }
+    let db = Arc::new(b.build().unwrap());
+    let (mut sim, c, _, _) = scene_with(world_with(Arc::clone(&db)), cloaker, 2000);
+    let def = db.unit(db.key(cloaker).unwrap()).unwrap();
+    let slot = point_defence_slot(&db, def).expect("a toggled point defence");
+    let pd = def.hardpoints.len() - 1;
+    run(&mut sim, &[special(1, c, slot)], 1);
+    assert!(sim.weapons.pd_is_on(c, pd), "{profile:?} {cloaker}: switched on");
+    run(&mut sim, &[cloak(1, c, true)], 1);
+    assert!(sim.specials.cloak_state(c).is_some(), "{profile:?} {cloaker}: engaging");
+    sim.weapons.pd_is_on(c, pd)
+}
+
+/// The Fleet Operations cloak switches the toggled weapons off at the engage only with
+/// `disableWeapons` on (read from the hook DLLs, static).
+#[test]
+fn the_fleet_operations_engage_switches_toggled_weapons_off_only_with_disable_weapons() {
+    for profile in FLEET_PROFILES {
+        assert!(!point_defence_on_after_engage(profile, "fx_cloaker_cool"), "{profile:?}: disableWeapons = 1");
+        assert!(point_defence_on_after_engage(profile, "fx_cloaker_cool_open"), "{profile:?}: disableWeapons = 0");
+    }
+}
+
+/// A decloak and a script replace of the craft in the same step: the new craft takes the recloak
+/// wait the decloak started, as it takes the rest of the cloak.
+#[test]
+fn a_replacement_in_the_decloak_step_keeps_the_recloak_wait() {
+    for profile in FLEET_PROFILES {
+        let db = quick_recloak(profile, 5.0);
+        let (mut sim, c, _, _) = scene_with(world_with(Arc::clone(&db)), "fx_cloaker_cool", 2000);
+        run(&mut sim, &[cloak(1, c, true)], 40);
+        assert_eq!(sim.specials.cloak_state(c), Some(CloakState::Cloaked), "{profile:?}");
+        let odf = db.key("fx_cloaker_cool").unwrap();
+        let replace = Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(Edit::ScriptReplace { request: 7, old: c, odf }) };
+        let out = sim.step(&[cloak(1, c, false), replace]);
+        let new = out.events.iter().find_map(|e| match *e {
+            SimEvent::ScriptSpawned { request: 7, id } => Some(id),
+            _ => None,
+        }).expect("replaced");
+        let recloak = sim.specials.to_rec().recloak;
+        assert!(recloak.iter().any(|r| r.0 == new), "{profile:?}: the new craft waits: {recloak:?}");
+        assert!(!recloak.iter().any(|r| r.0 == c), "{profile:?}: nothing left on the old id");
+    }
 }

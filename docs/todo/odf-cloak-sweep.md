@@ -9,3 +9,4 @@
 - [ ] Enhanced-cloak white wave light: the view now lists the craft (`WorldView.a1_specials.cloak_enhanced`); draw it in `render/stock/wave_lights.rs` (`odf-render-rumble-cloak.md`).
 - [ ] Shields-down bands under a stock cloak's shield hold (`odf-roots-system-keys.md`): hide them while the craft has a cloak row in the Armada II family (render side).
 - [ ] Armada I fire gates under a cloak (`weapon_cloak_fire` for `Sta1Classic`): paused with the rest of Armada I.
+- [ ] Armada I nebula `disableCloak` on an engaging cloak: STA64 keeps stopping the engage at once (`Specials::force_decloak`); the Armada I nebula call is not traced (its plain decloak acts only on a full cloak, as stock Armada II's). Trace it when Armada I resumes.

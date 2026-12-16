@@ -221,7 +221,8 @@ Fleet Operations `cloakingdeviceimp`. In every profile:
   cloak engages, is cloaked or disengages.
 - A nebula with `disableCloak` decloaks a fully cloaked ship. An engaging ship
   finishes its engage first in `sta2classic`; the Fleet Operations profiles
-  let the engage finish and start a full disengage at once. A fully cloaked
+  take an engaging cloak straight into a full disengage; `sta1classic` stops
+  the engage at once for now. A fully cloaked
   ship with a phase cloak takes no nebula effect at all in `sta2classic`,
   `fo3`, `fleetops4` and `fo4`, so it keeps its cloak.
 - In `sta1classic` a cloaked ship shows no health pool: it reads zero from the

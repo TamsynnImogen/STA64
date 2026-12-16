@@ -376,6 +376,12 @@ impl State {
         self.channels.retain(|c| c.source != id);
     }
 
+    /// How many switched-on auras and boosts `id` runs ([`State::end_toggles`]' tests).
+    #[cfg(test)]
+    pub(crate) fn toggles_of(&self, id: EntityId) -> usize {
+        self.effects.iter().filter(|e| e.source == id && matches!(e.status, Status::Stock(stock::Status::Aura(_) | stock::Status::Boost(_)))).count()
+    }
+
     /// Self-destruct shockwaves still growing.
     #[cfg(test)]
     pub(crate) fn growing_blasts(&self) -> usize {

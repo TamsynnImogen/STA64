@@ -447,11 +447,12 @@ fn a_phased_craft_takes_no_nebula_effect() {
 }
 
 /// Stock Armada II's nebula decloak acts only on a full cloak: an engaging craft finishes its
-/// engage first; the Fleet Operations hooks' decloak takes the engage through a full disengage
-/// at once (read from the executables and the hook DLLs, static).
+/// engage first; the Fleet Operations hooks' decloak takes the engage straight into a full
+/// disengage (read from the executables and the hook DLLs, static). Armada I's nebula call is not
+/// traced and keeps STA64's earlier rule: the engage is stopped at once.
 #[test]
 fn a_disable_cloak_nebula_lets_a_stock_engage_finish() {
-    for (profile, finishes) in [(Profile::Sta2Classic, true), (Profile::Fo3, false)] {
+    for (profile, finishes) in [(Profile::Sta2Classic, true), (Profile::Fo3, false), (Profile::Sta1Classic, false)] {
         let mut s = sim_with(vec![neb("fx_quiet", v(1000, 1000), 300)], content_in(false, Some(profile)));
         let id = put(&mut s, "fx_cloaker_plain", 1, v(1000, 1000));
         let mut ev = order(&mut s, 1, Order::Cloak { units: vec![id], on: true });

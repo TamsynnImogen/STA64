@@ -726,6 +726,11 @@ impl Specials {
             Some(n) => { self.recloak.insert(new, n); }
             None => { self.recloak.remove(new); }
         }
+        // A recloak wait started in this step and not yet timed moves with the cloak.
+        self.recloak_due.retain(|r| r.0 != new);
+        for row in self.recloak_due.iter_mut().filter(|r| r.0 == old.id) {
+            row.0 = new;
+        }
         if self.pending.get(old.id).is_some() { self.pending.insert(new, ()); } else { self.pending.remove(new); }
         if state.is_some() && def.disable_weapons && !flags.contains(UnitFlags::WEAPONS_OFF) {
             self.muted.insert(new, ());
@@ -1042,17 +1047,17 @@ impl Specials {
         self.drop_cloaks(units, db, events, drop);
     }
 
-    /// SIM-75: craft in a nebula with `disableCloak` lose their cloak. Stock Armada II and
-    /// Armada I call the plain decloak every pass, which acts only on a full cloak: an engaging
-    /// craft finishes its engage and is decloaked on the next pass after it becomes fully
-    /// cloaked. The Fleet Operations hooks' decloak also takes an engaging cloak through a full
-    /// disengage (read from the executables and the hook DLLs, static; the Armada I nebula call
-    /// is not traced).
+    /// SIM-75: craft in a nebula with `disableCloak` lose their cloak. Stock Armada II calls the
+    /// plain decloak every pass, which acts only on a full cloak: an engaging craft finishes its
+    /// engage and is decloaked on the next pass after it becomes fully cloaked. The Fleet
+    /// Operations hooks' decloak takes an engaging cloak straight into a full disengage (read from
+    /// the executables and the hook DLLs, static). Armada I's nebula call is not traced: it keeps
+    /// STA64's earlier rule, an engage or a cloak stopped at once (INTERIM, Armada I paused).
     pub(crate) fn force_decloak(&mut self, units: &mut Entities, db: &ContentDb, events: &mut Vec<SimEvent>, mut ids: Vec<EntityId>) {
         if self.cloak.is_empty() || ids.is_empty() {
             return;
         }
-        if !decloak_aborts_engage(db.profile()) {
+        if db.profile().is_armada2() && !decloak_aborts_engage(db.profile()) {
             ids.retain(|&id| self.cloak.get(id) == Some(&CloakState::Cloaked));
         }
         self.drop_cloaks(units, db, events, ids);
