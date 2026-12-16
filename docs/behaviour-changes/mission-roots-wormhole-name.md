@@ -1,4 +1,4 @@
-# PR #NN: Roots wormholes answer their display name to scripts
+# PR #2139: Roots wormholes answer their display name to scripts
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
