@@ -744,6 +744,12 @@ impl Sim {
         let ship = self.units.get(id).expect("live ship");
         let Some(db) = self.content.as_deref() else { return false };
         let Some(def) = db.unit(ship.def) else { return false };
+        // The Armada II family: the craft's damage routine first returns for a phased craft, so
+        // a phase-cloaked craft takes neither the system's damage nor the rest on its hull (read
+        // from the executable, static).
+        if db.profile().is_armada2() && self.specials.phased(db, ship) {
+            return true;
+        }
         if db.profile() == sta_content::Profile::Sta2Classic && sub == Subsystem::Engines && protects_engines(ship, &self.switches) {
             return true;
         }

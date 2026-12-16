@@ -464,3 +464,20 @@ fn a_latched_weapons_system_being_mended_stays_off_after_the_cloak_in_the_armada
         assert_eq!(sim.unit(c).unwrap().flags.contains(UnitFlags::WEAPONS_OFF), off, "{profile:?}");
     }
 }
+
+#[test]
+fn a_phased_craft_takes_no_script_system_damage_in_the_armada_two_family() {
+    use crate::command::Subsystem;
+    let n = crate::combat::damage::system(Subsystem::Sensors);
+    for (odf, taken) in [("fx_cloaker_phase", false), ("fx_cloaker_plain", true)] {
+        let db = content_tweaked(Profile::Sta2Classic, |_| {}, |u| if u.odf == odf {
+            u.system_hit_points[n] = Fixed::from_int(40);
+        });
+        let (mut sim, c, _, _) = scene_with(world_with(db), odf, 3000);
+        run(&mut sim, &[cloak(1, c, true)], 40);
+        let hull = sim.unit(c).unwrap().hull[0];
+        assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::SubsystemDamage(c, Subsystem::Sensors, Fixed::from_int(60))));
+        assert_eq!(sim.subsystems.get(c).is_some_and(|r| r.damage[n] > 0), taken, "{odf}: system damage");
+        assert_eq!(sim.unit(c).unwrap().hull[0] < hull, taken, "{odf}: the rest on the hull");
+    }
+}

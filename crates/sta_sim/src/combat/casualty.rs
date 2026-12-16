@@ -114,8 +114,9 @@ pub(crate) struct Ctx<'a> {
 
 /// The Armada II family: bit `n` set when system `n` of `id`, switched on at zero hit points,
 /// weighs in the location roll. A timed disable takes a system offline in the original, so a
-/// system it holds weighs nothing at zero hit points (read from the executable, static).
-/// Elsewhere none does.
+/// system it holds weighs nothing at zero hit points (read from the executable, static); with
+/// `timed` `None` no hold is looked at (a mine's aim roll, see
+/// `docs/todo/mission-roots-engines-final.md`). Other profiles: none weighs.
 pub(crate) fn zero_weighs(db: &ContentDb, timed: Option<(&crate::specials::Specials, sta_core::Tick)>, id: EntityId) -> u8 {
     if !db.profile().is_armada2() {
         return 0;

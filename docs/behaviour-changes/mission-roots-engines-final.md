@@ -9,3 +9,4 @@ Evidence grade for every row: read from the executable, static. The rules come f
 | location roll on a system switched on at zero hit points | Sta2Classic, Fo3, FleetOps4, Fo4 | weighed nothing | weighs its hit percentage unless a timed disable holds it; its next hit takes it out again with its crew loss | the roll weighs every online system whatever its hit points |
 | passive repair of a system switched on at zero hit points | Sta2Classic, Fo3, FleetOps4, Fo4 | not mended | mended | passive repair looks only at the hit points |
 | cloak hold lifting from a destroyed weapons system being mended | Sta2Classic, Fo3, FleetOps4, Fo4 | weapons back on once below full damage | stay off until whole | a destroyed system comes back only when whole |
+| Armada II `Damage*` call on a phase-cloaked craft | Sta2Classic, Fo3, FleetOps4, Fo4 | system damaged | nothing taken, system or hull | the craft's damage routine returns first for a phased craft |
