@@ -30,7 +30,11 @@ fn content(profile: Profile) -> Arc<ContentDb> {
     for w in fake.weapons().cloned().chain(weapons).chain(stock_weapons) {
         b = b.weapon(w);
     }
-    for u in fake.units().cloned().chain(units).chain(stock_units) {
+    for mut u in fake.units().cloned().chain(units).chain(stock_units) {
+        // A cruiser with an engine system (its engines start online).
+        if u.odf == "fx_cruiser" {
+            u.system_hit_points[0] = n(50);
+        }
         b = b.unit(u);
     }
     let mut patrol = fake.units().find(|u| u.odf == "fx_frigate").unwrap().clone();
@@ -39,7 +43,11 @@ fn content(profile: Profile) -> Arc<ContentDb> {
     let mut hauler = fake.units().find(|u| u.odf == "fx_miner").unwrap().clone();
     hauler.odf = "rx_hauler".into();
     hauler.holds = Some([n(30); sta_content::resources::SLOTS]);
-    Arc::new(b.unit(patrol).unit(hauler).build().unwrap())
+    // A craft class without an engine system: its engines never come online.
+    let mut hulk = fake.units().find(|u| u.odf == "fx_cruiser").unwrap().clone();
+    hulk.odf = "rx_hulk".into();
+    hulk.system_hit_points[0] = Fixed::ZERO;
+    Arc::new(b.unit(patrol).unit(hauler).unit(hulk).build().unwrap())
 }
 
 fn world(profile: Profile) -> (Sim, Arc<ContentDb>) {
@@ -96,6 +104,11 @@ fn a_replacement_craft_keeps_the_motion_while_its_engines_run() {
     assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 1, old, odf: db.key("fx_cruiser").unwrap() }));
     let new = sim.units.iter().map(|u| u.id).max().unwrap();
     assert_eq!(speed_omega(&sim, new), (n(40), Fixed::from_f64(0.25)));
+    // A class without engine hit points starts with its engines offline: it starts still.
+    sim.units.get_mut(new).unwrap().speed = n(40);
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 2, old: new, odf: db.key("rx_hulk").unwrap() }));
+    let hulk = sim.units.iter().map(|u| u.id).max().unwrap();
+    assert_eq!(speed_omega(&sim, hulk), (Fixed::ZERO, Fixed::ZERO));
 }
 
 #[test]
@@ -148,7 +161,8 @@ fn a_freighters_load_moves_to_the_new_hold_capped_at_it() {
 
 #[test]
 fn roots_carries_the_experience_past_the_old_classs_next_rank() {
-    for (profile, xp, kept) in [(Profile::Fo4, 25, 15), (Profile::Fo4, 6, 0), (Profile::Fo3, 25, 0)] {
+    // The remainder is kept below zero too.
+    for (profile, xp, kept) in [(Profile::Fo4, 25, 15), (Profile::Fo4, 6, -4), (Profile::Fo4, 10, 0), (Profile::Fo3, 25, 0)] {
         let (mut sim, db) = world(profile);
         let old = spawn(&mut sim, &db, "rx_patrol", 1, 0);
         sim.ranks.insert(old, n(xp));
@@ -156,5 +170,7 @@ fn roots_carries_the_experience_past_the_old_classs_next_rank() {
         assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::ScriptReplace { request: 1, old, odf: db.key("fx_cruiser").unwrap() }));
         let new = sim.units.iter().map(|u| u.id).max().unwrap();
         assert_eq!(sim.experience(new), n(kept), "{profile:?} {xp}");
+        let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("a negative remainder is saved");
+        assert_eq!(back.experience(new), n(kept));
     }
 }

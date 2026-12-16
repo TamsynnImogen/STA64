@@ -250,12 +250,14 @@ impl Sim {
     /// with its race and label, at full health with its class's crew, energy and no orders, and
     /// nothing is selected; the old unit then goes silently. When the new unit is a craft, the hook
     /// also carries over (motion, load and experience only from a craft):
-    /// - its motion (speed and turn rate), when the new craft's engines are online;
+    /// - its motion (speed and turn rate), when the new craft's engines are online: a craft starts
+    ///   with a system online only when its class gives that system hit points, so a class
+    ///   without engine hit points starts still (read from the executable, static);
     /// - ordnance and beams in flight at the old unit, which go on to the new one;
     /// - the cloaking device's state, when both have one;
     /// - a mining freighter's load, capped at the new hold, when the new class mines it;
-    /// - on Roots, the old craft's experience less its class's `nextRankXP` (kept only when
-    ///   positive; INTERIM: the original keeps a negative remainder, STA64 stores none).
+    /// - on Roots, the old craft's experience less its class's `nextRankXP`, a negative remainder
+    ///   included (a plain subtraction, read from the executable, static).
     ///
     /// Only when both are craft does the new one get a replacement link, so other handles of the
     /// old unit follow it ([`SimEvent::Replaced`]); otherwise they see the old unit gone.
@@ -276,7 +278,7 @@ impl Sim {
         let linked = craft && source.kind == EntityKind::Craft;
         if linked {
             let vessel = self.units.get_mut(new).expect("newly built replacement");
-            if !vessel.flags.contains(UnitFlags::ENGINES_OFF) {
+            if !vessel.flags.contains(UnitFlags::ENGINES_OFF) && next.system_hit_points[0] > Fixed::ZERO {
                 vessel.speed = source.speed;
                 vessel.omega = source.omega;
             }
@@ -284,7 +286,7 @@ impl Sim {
             if db.profile() == sta_content::Profile::Fo4 {
                 let next_rank = db.unit(source.def).and_then(|d| d.rank.as_ref()).and_then(|r| r.promotion.as_ref()).map_or(Fixed::ZERO, |p| p.required_xp);
                 let left = Fixed::from_bits(self.experience(old).to_bits().saturating_sub(next_rank.to_bits()));
-                if left > Fixed::ZERO {
+                if left != Fixed::ZERO {
                     self.ranks.insert(new, left);
                 }
             }

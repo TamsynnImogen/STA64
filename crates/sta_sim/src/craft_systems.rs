@@ -10,10 +10,14 @@
 //!
 //! STA64 keeps the switches as before (the engine and weapon switch bits, the system switch
 //! bits) and, per craft, which systems a script took offline that the rule brings back, the
-//! permanent flags and the maxima a script wrote. A raw write has none of the side effects of the
-//! Armada II `Disable*` calls (an engine stop, emptied shields). A system switched off another way
-//! (an Armada II call, a special weapon) is not brought back by this rule; it reads as
-//! permanently disabled while its switch holds. Saved, and hashed once any row exists.
+//! permanent flags and the maxima a script wrote. A raw write has none of the side effects the
+//! STA64 handlers of the Armada II `Disable*` calls add (an engine stop, emptied shields); the
+//! engine's own permanent-disable routine has none either (read from the executable, static).
+//! Only that flag reads as permanently disabled: an Armada II `Disable*` call sets it (the call
+//! is the engine's permanent-disable routine), a special weapon's timed disable and a hit that
+//! destroys a system do not (read from the executable, static). `active = true` is raw too: it
+//! switches on even a system a hit destroyed, which then stays on at zero hit points until a hit
+//! takes it out again. Saved, and hashed once any row exists.
 
 use std::collections::BTreeMap;
 
@@ -46,8 +50,7 @@ pub(crate) struct CraftSystems(BTreeMap<EntityId, Row>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SystemRow {
     pub id: EntityId,
-    /// Bit `n`: system `n` reads as permanently disabled (the flag, or a switch the step rule
-    /// does not bring back).
+    /// Bit `n`: system `n` carries the permanent-disable flag.
     pub permanent: u8,
     /// System `n`'s maximum written for this craft.
     pub max: [Option<i32>; 5],
@@ -132,13 +135,12 @@ impl Sim {
         let bit = 1u8 << n;
         match field {
             SystemField::Active(on) => {
-                // A system a hit destroyed keeps its latch and stays off: the repair that makes it
-                // whole switches it back on ([`Sim::yard_repair_system`]). INTERIM: the original's
-                // raw write is not followed there, so a dead system cannot read as online.
-                let latched = self.subsystems.get(id).is_some_and(|r| r.destroyed(n));
-                if !(on && latched) {
-                    self.set_system_switch(id, n, !on);
+                // Raw, as the loader writes the flag: a system a hit destroyed goes back on at
+                // zero hit points and loses its latch (no repair is waiting to switch it on).
+                if on {
+                    self.subsystems.edit(id, |r| r.set_destroyed(n, false));
                 }
+                self.set_system_switch(id, n, !on);
                 self.craft_systems.edit(id, |r| r.returning = if on { r.returning & !bit } else { r.returning | bit });
             }
             SystemField::PermanentDisable(on) => {
@@ -197,22 +199,32 @@ impl Sim {
         }
     }
 
-    /// What scripts read of each craft's systems, ascending id: every craft with a row or a
-    /// system switched off.
+    /// Whether system `n` of `id` carries the permanent-disable flag. Every repair of the Armada
+    /// II family skips such a system and nothing switches it back on (read from the executable,
+    /// static).
+    pub(crate) fn permanently_disabled(&self, id: EntityId, n: usize) -> bool {
+        self.craft_systems.get(id).permanent & (1 << n) != 0
+    }
+
+    /// An Armada II `Disable<System>(on)` call on Roots: the engine's permanent-disable routine,
+    /// so it sets or clears the same flag `permanentDisable` reads (read from the executable,
+    /// static). Other profiles have no reader of the flag and keep no row.
+    pub(crate) fn note_a2_disable(&mut self, id: EntityId, sub: Subsystem, on: bool) {
+        if self.content.as_deref().is_none_or(|db| db.profile() != sta_content::Profile::Fo4)
+            || !self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station))
+        {
+            return;
+        }
+        let bit = 1u8 << crate::combat::damage::system(sub);
+        self.craft_systems.edit(id, |r| r.permanent = if on { r.permanent & !bit } else { r.permanent | bit });
+    }
+
+    /// What scripts read of each craft's systems, ascending id: every craft with a row.
     pub(crate) fn craft_system_rows(&self) -> Vec<SystemRow> {
-        let mut ids: Vec<EntityId> = self.craft_systems.0.keys().copied().collect();
-        ids.extend(self.units.iter().filter(|u| u.flags.contains(UnitFlags::ENGINES_OFF) || u.flags.contains(UnitFlags::WEAPONS_OFF)).map(|u| u.id));
-        ids.extend(self.subsystems.to_rows().into_iter().filter(|(_, r)| r.switches() != 0).map(|(id, _)| id));
-        ids.sort_unstable();
-        ids.dedup();
-        ids.into_iter()
-            .filter(|&id| self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station)))
-            .filter_map(|id| {
-                let row = self.craft_systems.get(id);
-                let switched = (0..5).filter(|&n| self.system_switched_off(id, n)).fold(0u8, |bits, n| bits | 1 << n);
-                let permanent = row.permanent | (switched & !row.returning);
-                (permanent != 0 || row.max.iter().any(Option::is_some)).then_some(SystemRow { id, permanent, max: row.max })
-            })
+        self.craft_systems.0.iter()
+            .filter(|(id, _)| self.units.get(**id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station)))
+            .filter(|(_, row)| row.permanent != 0 || row.max.iter().any(Option::is_some))
+            .map(|(&id, row)| SystemRow { id, permanent: row.permanent, max: row.max })
             .collect()
     }
 }

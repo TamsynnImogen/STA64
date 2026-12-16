@@ -719,6 +719,7 @@ impl Sim {
                 self.subsystems.edit(id, |r| {
                     r.off = if on { r.off & !(1 << n) } else { r.off | (1 << n) };
                 });
+                self.note_a2_disable(id, sub, on);
                 if sub == Subsystem::Shields && !on {
                     let shields = &mut self.units.get_mut(id).expect("live ship").shields;
                     if !shields.armour {
@@ -748,7 +749,8 @@ impl Sim {
             return false;
         }
         let latched = self.subsystems.get(id).is_some_and(|r| r.destroyed(n));
-        if (db.profile() == sta_content::Profile::Sta1Classic || latched) && points < Fixed::ZERO {
+        // A script's write is raw: it mends a permanently disabled system without switching it on.
+        if (db.profile() == sta_content::Profile::Sta1Classic || latched) && points < Fixed::ZERO && !self.permanently_disabled(id, n) {
             // Armada I, and a system a hit destroyed in the Armada II family: mended points bring
             // it back (and clear its latch) once it is whole, as any repair.
             self.yard_repair_system(id, n, Fixed::from_bits(points.to_bits().saturating_neg()));
@@ -781,8 +783,13 @@ impl Sim {
     /// points (Armada I measured, the Armada II family read from the executables, static); one a
     /// script switched off stays off there. Any other system that was dead and lives again is
     /// switched back on with its first mended point (Native, and a dead system without the
-    /// latch). A derelict unit stays off.
+    /// latch). A derelict unit stays off. A system with the permanent-disable flag (Roots) is
+    /// neither mended nor switched on: every repair of the Armada II family skips it (read from
+    /// the executable, static).
     pub(crate) fn yard_repair_system(&mut self, id: EntityId, n: usize, healed: Fixed) {
+        if self.permanently_disabled(id, n) {
+            return;
+        }
         let Some((hp, a1)) = self.content.as_deref().and_then(|db| Some((db.unit(self.units.get(id)?.def)?.system_hit_points[n], db.profile() == sta_content::Profile::Sta1Classic))) else {
             return;
         };

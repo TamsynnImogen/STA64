@@ -14,7 +14,7 @@ pub(crate) type RankProgressRec = Vec<(EntityId, Fixed)>;
 pub(crate) struct RankProgress(Table<Fixed>);
 
 impl RankProgress {
-    /// Set a vessel's experience (more than zero).
+    /// Set a vessel's experience (not zero; a Roots script replace can leave it negative).
     pub(crate) fn insert(&mut self, id: EntityId, xp: Fixed) {
         self.0.insert(id, xp);
     }
@@ -29,7 +29,7 @@ impl RankProgress {
 
     pub(crate) fn restore(rows: RankProgressRec, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {
         if !rows.is_empty() && (db.is_none_or(|db| !db.profile().has_fo_hook())
-            || rows.iter().any(|&(id, xp)| xp <= Fixed::ZERO || units.get(id).is_none_or(|u| !vessel(u.kind))))
+            || rows.iter().any(|&(id, xp)| xp == Fixed::ZERO || units.get(id).is_none_or(|u| !vessel(u.kind))))
         {
             return None;
         }
