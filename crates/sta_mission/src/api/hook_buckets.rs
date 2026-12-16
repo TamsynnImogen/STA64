@@ -28,13 +28,13 @@ const SMALL_MAP_BUCKETS: usize = 512;
 /// The growth factor of a map below [`SMALL_MAP_BUCKETS`] (read from the executable, static).
 const SMALL_GROWTH: usize = 8;
 
-/// The loader's hash of a hook id.
-fn hash(id: &str) -> u32 {
+/// The loader's hash of a hook id; callers keep it with the hook, so a walk only masks it.
+pub(crate) fn hash(id: &str) -> u32 {
     id.bytes().fold(FNV_OFFSET, |h, b| (h ^ u32::from(b)).wrapping_mul(FNV_PRIME))
 }
 
 /// The bucket count of one monitor's hook map. The hooks themselves are kept by the caller in the
-/// map's list order; every function here takes that list and a way to read an entry's id.
+/// map's list order; every function here takes that list and a way to read an entry's [`hash`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct HookMap {
     buckets: usize,
@@ -47,8 +47,8 @@ impl Default for HookMap {
 }
 
 impl HookMap {
-    fn bucket(buckets: usize, id: &str) -> usize {
-        hash(id) as usize & (buckets - 1)
+    fn bucket(buckets: usize, hash: u32) -> usize {
+        hash as usize & (buckets - 1)
     }
 
     /// Puts `item` in front of the entries of its bucket, or last when the bucket is empty.
@@ -62,7 +62,7 @@ impl HookMap {
 
     /// Adds `item` (whose id the list does not hold yet) as the loader does, growing first when
     /// one more id would exceed one per bucket.
-    pub(crate) fn insert<T>(&mut self, list: &mut Vec<T>, item: T, id: impl Fn(&T) -> &str) {
+    pub(crate) fn insert<T>(&mut self, list: &mut Vec<T>, item: T, hash: impl Fn(&T) -> u32) {
         let size = list.len() + 1;
         let grow = size > self.buckets;
         if grow {
@@ -75,7 +75,7 @@ impl HookMap {
             self.buckets = grown.next_power_of_two();
         }
         let buckets = self.buckets;
-        let bucket = |entry: &T| Self::bucket(buckets, id(entry));
+        let bucket = |entry: &T| Self::bucket(buckets, hash(entry));
         if grow {
             for old in std::mem::take(list) {
                 Self::place(list, old, &bucket);
@@ -86,10 +86,10 @@ impl HookMap {
 
     /// The indices of `list` in the order a poll or `stop()` runs them: the order of the
     /// loader's copy of the map.
-    pub(crate) fn walk<T>(&self, list: &[T], id: impl Fn(&T) -> &str) -> Vec<usize> {
+    pub(crate) fn walk<T>(&self, list: &[T], hash: impl Fn(&T) -> u32) -> Vec<usize> {
         let mut copy = Vec::with_capacity(list.len());
         for index in 0..list.len() {
-            Self::place(&mut copy, index, &|i: &usize| Self::bucket(self.buckets, id(&list[*i])));
+            Self::place(&mut copy, index, &|i: &usize| Self::bucket(self.buckets, hash(&list[*i])));
         }
         copy
     }
@@ -103,12 +103,12 @@ mod tests {
         let (mut map, mut list) = (HookMap::default(), Vec::new());
         for &(id, add) in steps {
             if add {
-                map.insert(&mut list, id, |s| s);
+                map.insert(&mut list, id, |s| hash(s));
             } else {
                 list.retain(|s| *s != id);
             }
         }
-        let order = map.walk(&list, |s| s).into_iter().map(|i| list[i]).collect();
+        let order = map.walk(&list, |s| hash(s)).into_iter().map(|i| list[i]).collect();
         (map, order)
     }
 
@@ -159,8 +159,25 @@ mod tests {
     fn large_maps_double() {
         let mut map = HookMap { buckets: SMALL_MAP_BUCKETS };
         let mut list: Vec<String> = (0..SMALL_MAP_BUCKETS).map(|n| format!("id{n}")).collect();
-        map.insert(&mut list, "one more".to_owned(), |s| s);
+        map.insert(&mut list, "one more".to_owned(), |s| hash(s));
         assert_eq!(map.buckets, SMALL_MAP_BUCKETS * 2);
         assert_eq!(list.len(), SMALL_MAP_BUCKETS + 1);
+        // Regrouped in the old list's order, each id in front of its new bucket's ids, then the
+        // walk's copy reverses every bucket: buckets in order of first appearance, each in the
+        // order the old list held its ids.
+        let mut expected: Vec<Vec<String>> = Vec::new();
+        let mut old: Vec<String> = (0..SMALL_MAP_BUCKETS).map(|n| format!("id{n}")).collect();
+        old.push("one more".to_owned());
+        for id in old {
+            let bucket = HookMap::bucket(map.buckets, hash(&id));
+            match expected.iter_mut().find(|group| HookMap::bucket(map.buckets, hash(&group[0])) == bucket) {
+                Some(group) => group.push(id),
+                None => expected.push(vec![id]),
+            }
+        }
+        let walked: Vec<&String> = map.walk(&list, |s| hash(s)).into_iter().map(|i| &list[i]).collect();
+        let expected: Vec<&String> = expected.iter().flatten().collect();
+        assert_ne!(walked.iter().map(|s| s.as_str()).collect::<Vec<_>>(), (0..=SMALL_MAP_BUCKETS).map(|n| if n < SMALL_MAP_BUCKETS { format!("id{n}") } else { "one more".into() }).collect::<Vec<_>>(), "the ids collide, so the order differs from insertion");
+        assert_eq!(walked, expected);
     }
 }

@@ -45,6 +45,8 @@ struct Hook {
     serial: u64,
     kind: i64,
     id: String,
+    /// The loader's hash of `id` ([`super::hook_buckets::hash`]), taken once.
+    hash: u32,
     receiver: Option<Value>,
     function: Function,
     argument: Value,
@@ -72,7 +74,7 @@ impl State {
     /// The hooks in the order a poll and `stop()` run them.
     fn walk(&self) -> Vec<&Hook> {
         match &self.order {
-            Some(map) => map.walk(&self.hooks, |h| &h.id).into_iter().map(|i| &self.hooks[i]).collect(),
+            Some(map) => map.walk(&self.hooks, |h| h.hash).into_iter().map(|i| &self.hooks[i]).collect(),
             None => self.hooks.iter().collect(),
         }
     }
@@ -190,14 +192,24 @@ impl UserData for Monitor {
             if !args.is_empty() {
                 return Err(bad("stop takes no arguments"));
             }
-            // The `OnStop` hooks, on every call, then the monitor leaves the running list.
-            let hooks: Vec<(Option<Value>, Function, Value, String, u64)> = {
+            // The `OnStop` hooks, on every call, then the monitor leaves the running list. On
+            // Roots the walk is the loader's copy, so each hook's kind is read when the walk
+            // reaches it (a hook removed meanwhile keeps the kind it had); elsewhere the kinds
+            // are taken when `stop()` starts.
+            let (roots, hooks): (bool, Vec<Copied>) = {
                 let c = m.1.borrow();
                 let state = &c.conditions.monitors[m.0];
-                state.walk().into_iter().filter(|h| h.active && h.kind == ON_STOP)
-                    .map(|h| (h.receiver.clone(), h.function.clone(), h.argument.clone(), h.id.clone(), h.serial)).collect()
+                let roots = state.order.is_some();
+                (roots, state.walk().into_iter().filter(|h| h.active && (roots || h.kind == ON_STOP)).map(Copied::of).collect())
             };
-            for (receiver, function, argument, id, serial) in hooks {
+            for Copied { serial, kind, receiver, function, argument, id } in hooks {
+                if roots {
+                    let c = m.1.borrow();
+                    let live = c.conditions.monitors[m.0].hooks.iter().find(|h| h.serial == serial);
+                    if live.map_or(kind, |h| h.kind) != ON_STOP {
+                        continue;
+                    }
+                }
                 let hook = hook_object(lua, &m.1, m.0, serial, &id, ON_STOP, argument)?;
                 let monitor = lua.create_userdata(Monitor(m.0, m.1.clone()))?;
                 match receiver {
@@ -233,6 +245,7 @@ impl UserData for Monitor {
             let hook = Hook {
                 serial,
                 kind,
+                hash: super::hook_buckets::hash(&id),
                 id,
                 receiver: (!matches!(args[2], Value::Nil | Value::Boolean(false))).then(|| args[2].clone()),
                 function: function.clone(),
@@ -242,7 +255,7 @@ impl UserData for Monitor {
             };
             let State { hooks, order, .. } = &mut c.conditions.monitors[m.0];
             match order {
-                Some(map) => map.insert(hooks, hook, |h| &h.id),
+                Some(map) => map.insert(hooks, hook, |h| h.hash),
                 None => hooks.push(hook),
             }
             c.conditions.next_hook = serial;
@@ -336,6 +349,38 @@ fn error(result: Result<mlua::Result<Value>, Box<dyn std::any::Any + Send>>) -> 
     }
 }
 
+/// What a walk holds of one hook: the loader's copy keeps the hook itself, so a hook removed
+/// during the walk still runs from here.
+struct Copied {
+    serial: u64,
+    kind: i64,
+    receiver: Option<Value>,
+    function: Function,
+    argument: Value,
+    id: String,
+}
+
+impl Copied {
+    fn of(h: &Hook) -> Copied {
+        Copied {
+            serial: h.serial,
+            kind: h.kind,
+            receiver: h.receiver.clone(),
+            function: h.function.clone(),
+            argument: h.argument.clone(),
+            id: h.id.clone(),
+        }
+    }
+}
+
+/// The hooks a poll runs. Elsewhere: serials and kinds taken at tick start, before any condition
+/// runs. On Roots: the loader's copy of the hook map, taken once the monitor's condition has run
+/// (`mmm_loader.dll`, read from its source and the executable, static).
+enum Walk {
+    Snapshot(Vec<(u64, i64)>),
+    Copy(Vec<Copied>),
+}
+
 /// Snapshot identities at tick start, but recheck cancellation before each Lua
 /// call. Lua predicates and hooks may queue commands or modify registrations.
 pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
@@ -347,21 +392,12 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
             .enumerate()
             .filter(|(_, m)| m.active)
             .map(|(index, m)| {
-                (
-                    index,
-                    m.receiver.clone(),
-                    m.predicate.clone(),
-                    m.argument.clone(),
-                    m.walk()
-                        .into_iter()
-                        .filter(|h| h.active)
-                        .map(|h| (h.serial, h.kind))
-                        .collect::<Vec<_>>(),
-                )
+                let snapshot = m.order.is_none().then(|| m.hooks.iter().filter(|h| h.active).map(|h| (h.serial, h.kind)).collect::<Vec<_>>());
+                (index, m.receiver.clone(), m.predicate.clone(), m.argument.clone(), snapshot)
             })
             .collect()
     };
-    for (index, receiver, predicate, argument, hooks) in work {
+    for (index, receiver, predicate, argument, snapshot) in work {
         if !ctx.borrow().conditions.monitors[index].active {
             continue;
         }
@@ -377,7 +413,7 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
             Value::Boolean(b) => Ok(b),
             _ => Err("predicate must return a boolean".to_owned()),
         });
-        let kind = {
+        let (kind, walk) = {
             let mut c = ctx.borrow_mut();
             let tick = c.view.tick;
             let state = &mut c.conditions.monitors[index];
@@ -403,49 +439,93 @@ pub(crate) fn fire(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>) {
             }
             let kind = selected(state.value, value);
             state.value = value;
-            kind
+            let walk = match snapshot {
+                Some(snapshot) => Walk::Snapshot(snapshot),
+                None => Walk::Copy(
+                    state
+                        .walk()
+                        .into_iter()
+                        .map(Copied::of)
+                        .collect(),
+                ),
+            };
+            (kind, walk)
         };
-        for serial in hooks.into_iter().filter(|h| h.1 == kind).map(|h| h.0) {
-            let callback = {
-                let c = ctx.borrow();
-                let state = &c.conditions.monitors[index];
-                if !state.active {
-                    break;
+        match walk {
+            Walk::Snapshot(hooks) => {
+                for serial in hooks.into_iter().filter(|h| h.1 == kind).map(|h| h.0) {
+                    let callback = {
+                        let c = ctx.borrow();
+                        let state = &c.conditions.monitors[index];
+                        if !state.active {
+                            break;
+                        }
+                        state
+                            .hooks
+                            .iter()
+                            .find(|h| h.serial == serial && h.active)
+                            .map(|h| (h.receiver.clone(), h.function.clone(), h.argument.clone(), h.id.clone()))
+                    };
+                    let Some((receiver, function, argument, hook_id)) = callback else {
+                        continue;
+                    };
+                    call_hook(lua, ctx, errors, index, kind, Copied { serial, kind, receiver, function, argument, id: hook_id });
                 }
-                state
-                    .hooks
-                    .iter()
-                    .find(|h| h.serial == serial && h.active)
-                    .map(|h| (h.receiver.clone(), h.function.clone(), h.argument.clone(), h.id.clone()))
-            };
-            let Some((receiver, function, argument, hook_id)) = callback else {
-                continue;
-            };
-            crate::sandbox::refill(lua);
-            let result = error(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let monitor = lua.create_userdata(Monitor(index, ctx.clone()))?;
-                let hook = hook_object(lua, ctx, index, serial, &hook_id, kind, argument)?;
-                match receiver {
-                    Some(r) => function.call::<Value>((r, monitor, hook)),
-                    None => function.call::<Value>((monitor, hook)),
+            }
+            Walk::Copy(hooks) => {
+                for hook in hooks {
+                    let runs = {
+                        let c = ctx.borrow();
+                        let state = &c.conditions.monitors[index];
+                        // STA64 stops the walk when a hook stops the monitor; the loader's walk
+                        // there was not traced.
+                        if !state.active {
+                            break;
+                        }
+                        // The kind is read when the walk reaches the hook, from the hook itself
+                        // while the monitor still has it; a hook removed during the walk runs on
+                        // the kind it had. A hook STA64 disabled for errors stays out.
+                        match state.hooks.iter().find(|h| h.serial == hook.serial) {
+                            Some(live) => live.active && live.kind == kind,
+                            None => hook.kind == kind,
+                        }
+                    };
+                    if runs {
+                        call_hook(lua, ctx, errors, index, kind, hook);
+                    }
                 }
-            })));
-            if let Err(err) = result {
-                let mut c = ctx.borrow_mut();
-                let tick = c.view.tick;
-                let state = &mut c.conditions.monitors[index];
-                let mut disabled = false;
-                if let Some(h) = state.hooks.iter_mut().find(|h| h.serial == serial) {
-                    h.errors += 1;
-                    h.active = h.errors < MAX_ERRORS;
-                    disabled = !h.active;
-                }
-                errors.push(format!(
-                    "condition monitor {} hook {serial} at tick {tick}: {err}{}",
-                    state.id,
-                    if disabled { " (disabled)" } else { "" }
-                ));
             }
         }
+    }
+}
+
+/// Calls one hook of monitor `index` for a poll that selected `kind`; a hook that raises is
+/// charged with the error and disabled after [`MAX_ERRORS`].
+fn call_hook(lua: &Lua, ctx: &Shared, errors: &mut Vec<String>, index: usize, kind: i64, hook: Copied) {
+    let Copied { serial, receiver, function, argument, id, .. } = hook;
+    crate::sandbox::refill(lua);
+    let result = error(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let monitor = lua.create_userdata(Monitor(index, ctx.clone()))?;
+        let hook = hook_object(lua, ctx, index, serial, &id, kind, argument)?;
+        match receiver {
+            Some(r) => function.call::<Value>((r, monitor, hook)),
+            None => function.call::<Value>((monitor, hook)),
+        }
+    })));
+    if let Err(err) = result {
+        let mut c = ctx.borrow_mut();
+        let tick = c.view.tick;
+        let state = &mut c.conditions.monitors[index];
+        let mut disabled = false;
+        if let Some(h) = state.hooks.iter_mut().find(|h| h.serial == serial) {
+            h.errors += 1;
+            h.active = h.errors < MAX_ERRORS;
+            disabled = !h.active;
+        }
+        errors.push(format!(
+            "condition monitor {} hook {serial} at tick {tick}: {err}{}",
+            state.id,
+            if disabled { " (disabled)" } else { "" }
+        ));
     }
 }
