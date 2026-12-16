@@ -5,6 +5,7 @@ status: partial
 sources:
   - crates/sta_content/src/aip.rs
   - crates/sta_ai/src/skirmish/params.rs
+  - crates/sta_ai/src/skirmish/mod.rs
   - crates/sta_ai/src/skirmish/a2_support.rs
   - crates/sta_ai/src/mission.rs
   - crates/sta64/src/game/mission_host.rs
@@ -91,6 +92,7 @@ Read from an AIP by the skirmish and mission AI:
 | `max_attack_force` | ceiling for wave sizes (raised to the minimum if lower) | 1 to 64 | 12 |
 | `patrol_one_in_n` | Armada II family, outside missions: one craft with the ODF key `scout` in this many becomes an idle scout | 1 to 1000000 | 2 |
 | `the_build_list` | standing build requests, in order | rows | none |
+| `resource_dilithium_tendency`, `resource_latinum_tendency`, `resource_metal_tendency` | Armada II family: the last tie-breaker of the resource its freighters look for first ([Resources](../odf/economy/)) | any | 0 |
 
 {/* TODO: render from sta_ai::skirmish::params once the key list is data. */}
 
@@ -101,6 +103,17 @@ Other facts:
   `/* */` comments. Real files are not always valid C (a stray `;`, a missing
   `;`); STA64 reads them leniently and reports a warning.
 - The skirmish AI stops building warships at a fixed army cap.
+- Armada II family freighters: the skirmish AI gives them Mine without a node
+  and sends its build plan, the entry it works on and the two after it, to the
+  game whenever it changes. The entry it works on is the first row it has not
+  built enough of; a row it sits on for about two minutes of plans in which
+  it could build it (unlocked and paid for), without building one more of it,
+  is passed for good. Time spent saving for a row does not count. Each freighter then picks its node by the team's resource
+  ranking ([Resources](../odf/economy/)).
+- A negative resource tendency does not lower a resource: the engines fold it
+  into the ranking as a very large number, so that resource ranks first
+  whatever the build plan and stock say (inferred from the engines'
+  unsigned comparison; STA64 does the same).
 - Armada II family idle scouts: outside missions, each computer craft whose ODF
   sets `scout` draws once, at the odds of `patrol_one_in_n`. A craft that wins
   the draw gets the scout order and no other job from the AI, and still counts

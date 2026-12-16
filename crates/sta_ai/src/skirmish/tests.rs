@@ -116,9 +116,10 @@ fn saved_skirmish_planners_continue_issuing_the_same_orders() {
 fn skirmish_freighters_choose_a_compatible_resource_even_when_the_wrong_slot_ranks_first() {
     use sta_content::resources::{DILITHIUM, METAL};
 
+    // Native names its nodes (the Armada II family's freighters choose their own, below).
     let base = sta_content::fake::db();
     let mut builder = ContentDb::builder()
-        .profile(sta_content::Profile::Sta2Classic)
+        .profile(sta_content::Profile::Native)
         .features(base.features().clone());
     for weapon in base.weapons() {
         builder = builder.weapon(weapon.clone());
@@ -206,7 +207,10 @@ fn skirmish_freighters_go_to_a_node_for_its_other_pool() {
         let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&setup, P0).unwrap());
         let mut out = Vec::new();
         ai.think_as(&sim.view(), &[], &mut out, Think::FullNow);
-        assert_eq!(mining(&out), [(vec![miner], node)], "{profile:?}");
+        // The Armada II family's computer player orders Mine without a node; the freighter's own
+        // pick (sta_sim) finds the node's other pool.
+        assert!(sim.view().units.iter().any(|u| u.id == node), "{profile:?}");
+        assert_eq!(mining(&out), [(vec![miner], EntityId::NONE)], "{profile:?}");
         let events = sim.step(&out).events;
         assert!(!events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
         // The node definitions survive a save.
@@ -281,7 +285,9 @@ fn armada_one_strategy_uses_the_game_clock_and_staggers_teams_after_reset() {
     let clock_record = postcard::to_allocvec(&(11u64, Some(13u64))).unwrap();
     let node_defs = postcard::to_allocvec(&BTreeMap::<EntityId, sta_core::ContentKey>::new()).unwrap();
     let scout_draws = postcard::to_allocvec(&BTreeMap::<EntityId, bool>::new()).unwrap();
-    legacy.data.truncate(legacy.data.len() - clock_record.len() - node_defs.len() - scout_draws.len());
+    let plan_sent = postcard::to_allocvec(&resumed.plan_sent).unwrap();
+    let plan_cursor = postcard::to_allocvec(&resumed.plan_cursor).unwrap();
+    legacy.data.truncate(legacy.data.len() - clock_record.len() - node_defs.len() - scout_draws.len() - plan_sent.len() - plan_cursor.len());
     legacy.version = 1;
     resumed.restore_state(&legacy).unwrap();
     assert_eq!((resumed.strategy_epoch, resumed.last_strategy_clock), (0, None));
@@ -1298,4 +1304,182 @@ fn a_collision_radius_of_two_keeps_a_warship_out_of_fleets() {
     // The miner keeps its role whatever the key says.
     let db = with(Some(2));
     assert_eq!(super::fleet_role(&db, db.key("fx_miner").unwrap()), Role::Miner);
+}
+
+/// The Armada II family's computer player sends what its build plan asks of each resource: the
+/// entry it works on (the first not yet built enough) and the two after it, `count x cost`,
+/// with its AIP's tendencies; again only when that changes, also across a save. Armada I sends
+/// none.
+#[test]
+fn the_resource_plan_covers_the_entry_worked_on_and_the_two_after_it() {
+    let base = sta_content::fake::db();
+    let content = |profile, tree: Option<&str>| {
+        let mut builder = ContentDb::builder().profile(profile).features(base.features().clone());
+        if let Some(text) = tree {
+            builder = builder.tech_tree(TechTree::parse("plan.tt", text).0);
+        }
+        for weapon in base.weapons() {
+            builder = builder.weapon(weapon.clone());
+        }
+        for unit in base.units() {
+            let mut unit = unit.clone();
+            if unit.odf == "fx_frigate" {
+                unit.build.cost = vec![Fixed::from_int(250), Fixed::from_int(100), Fixed::from_int(7)];
+            }
+            builder = builder.unit(unit);
+        }
+        builder.build().unwrap()
+    };
+    let text = "double resource_latinum_tendency = 0.5;\n\
+        Build_List_Element the_build_list[MAX_ELEMENTS] = {{ \"fx_miner.odf\", 1 }, { \"fx_frigate.odf\", 2 }, \
+        { \"fx_cruiser.odf\", 1 }, { \"fx_frigate.odf\", 3 }, { \"fx_cruiser.odf\", 9 }};\n";
+    // No struct header: the rows read by position (unit, count), with a warning.
+    let (aip, _) = Aip::parse("plan.aip", text);
+    assert_eq!(aip.build_list("the_build_list").map(|l| l.len()), Some(5));
+    let plans = |out: &[Command]| -> Vec<ResourcePlan> {
+        out.iter().filter_map(|c| match c.kind { CommandKind::ResourcePlan(p) => Some(p), _ => None }).collect()
+    };
+    // The last case's tree withholds the frigate: the cursor passes its rows and stops at the
+    // cruiser, which the window then counts from.
+    let withheld = "fx_station 0\nfx_yard 0\nfx_miner 0\nfx_cruiser 0\nfx_frigate -1\n";
+    let cases = [
+        (sta_content::Profile::Sta2Classic, None),
+        (sta_content::Profile::Fo4, None),
+        (sta_content::Profile::Sta1Classic, None),
+        (sta_content::Profile::Sta2Classic, Some(withheld)),
+    ];
+    for (profile, tree) in cases {
+        let setup = setup(7, content(profile, tree));
+        let mut sim = Sim::from_setup(&setup);
+        start(&mut sim, &setup);
+        let db = &setup.content;
+        sim.spawn_def(db.key("fx_miner").unwrap(), P0, Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        let cfg = || SkirmishConfig::from_setup(&setup, P0).unwrap().with_aip(&aip);
+        let mut ai = SkirmishController::new(cfg());
+        let mut out = Vec::new();
+        ai.think_as(&sim.view(), &[], &mut out, Think::FullNow);
+        let sent = plans(&out);
+        if profile == sta_content::Profile::Sta1Classic {
+            assert!(sent.is_empty(), "{profile:?}");
+            continue;
+        }
+        // The miner row is built: the window is two frigates, a cruiser and three frigates; with
+        // the frigate withheld, a cruiser, three frigates and nine cruisers.
+        let n = Fixed::from_int;
+        let costs = if tree.is_some() { [n(10 * 600 + 3 * 250), n(3 * 100), n(3 * 7)] } else { [n(5 * 250 + 600), n(5 * 100), n(5 * 7)] };
+        assert_eq!(sent, [ResourcePlan { costs, tendencies: [Fixed::ZERO, Fixed::from_f64(0.5), Fixed::ZERO] }], "{profile:?} {tree:?}");
+        if tree.is_some() {
+            // The cruiser it queued meets the cruiser goal (the first row of a unit sets it):
+            // the cursor passes the withheld frigates and every met row, and the plan empties
+            // instead of holding at a row it can never finish.
+            let mut next = Vec::new();
+            ai.think_as(&sim.view(), &[], &mut next, Think::FullNow);
+            assert_eq!(plans(&next).first().map(|p| p.costs), Some([Fixed::ZERO; 3]), "{profile:?} {tree:?}");
+            continue;
+        }
+        let mut again = Vec::new();
+        ai.think_as(&sim.view(), &[], &mut again, Think::FullNow);
+        assert!(plans(&again).is_empty(), "{profile:?}: unchanged, not sent again");
+        let mut restored = SkirmishController::new(cfg());
+        restored.restore_state(&ai.save_state().unwrap()).unwrap();
+        let mut after = Vec::new();
+        restored.think_as(&sim.view(), &[], &mut after, Think::FullNow);
+        assert!(plans(&after).is_empty(), "{profile:?}: the last plan sent is saved");
+    }
+}
+
+/// A row the planner never finishes holds the plan's cursor for a while only: after
+/// `PLAN_STALL_PLANS` plans on it in which the team could build it, with no unit of it added, the
+/// cursor passes it for good. A unit added, or the cursor moving, starts the count again; plans
+/// spent waiting (locked, or saving for its cost) do not count, however many.
+#[test]
+fn the_plan_cursor_passes_a_row_it_has_sat_on_too_long() {
+    let mut c = PlanCursor::default();
+    for _ in 0..PLAN_STALL_PLANS - 1 {
+        assert!(!c.stalled(4, 0, 10, true));
+    }
+    // One unit of it added: the count starts again.
+    assert!(!c.stalled(4, 1, 10, true));
+    for _ in 0..PLAN_STALL_PLANS - 2 {
+        assert!(!c.stalled(4, 1, 10, true));
+    }
+    assert!(c.stalled(4, 1, 10, true));
+    assert_eq!(c.floor, 5);
+    // Past the last row there is nothing to pass.
+    for _ in 0..PLAN_STALL_PLANS * 2 {
+        assert!(!c.stalled(10, 0, 10, true));
+    }
+    assert_eq!(c.floor, 5);
+    // The floor holds: with it the plan starts at the next row the counts leave open.
+    let db = sta_content::fake::db();
+    let row = |unit: &str| BuildItem { unit: unit.into(), count: Fixed::ONE, base: None, max: None, tech_level: None };
+    let rows = [row("fx_frigate"), row("fx_cruiser")];
+    let plan = |floor| SkirmishController::resource_plan(&db, &rows, &Params::default(), floor, |_| 0, |_| Some(1), |_| false);
+    assert_eq!(plan(0).1, 0);
+    assert_eq!(plan(1), (ResourcePlan { costs: [Fixed::from_int(600), Fixed::ZERO, Fixed::ZERO], tendencies: [Fixed::ZERO; 3] }, 1));
+}
+
+/// A row the team cannot pay for (or has not unlocked) is never passed, so the plan keeps asking
+/// for what it saves for; once it can, the count runs.
+#[test]
+fn the_plan_cursor_never_passes_a_row_it_is_saving_for() {
+    let mut c = PlanCursor::default();
+    for _ in 0..PLAN_STALL_PLANS * 3 {
+        assert!(!c.stalled(2, 0, 10, false));
+    }
+    assert_eq!(c.floor, 0);
+    for _ in 0..PLAN_STALL_PLANS - 1 {
+        assert!(!c.stalled(2, 0, 10, true));
+    }
+    // Waiting again in between does not lose the count.
+    assert!(!c.stalled(2, 0, 10, false));
+    assert!(c.stalled(2, 0, 10, true));
+    assert_eq!(c.floor, 3);
+
+    // In a game: a frigate row the seat cannot pay for keeps the frigate's latinum in the plan.
+    let base = sta_content::fake::db();
+    let mut builder = ContentDb::builder().profile(sta_content::Profile::Sta2Classic).features(base.features().clone());
+    for weapon in base.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    for unit in base.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_frigate" {
+            unit.build.cost = vec![Fixed::ZERO, Fixed::from_int(100_000), Fixed::ZERO];
+        }
+        builder = builder.unit(unit);
+    }
+    let setup = setup(7, builder.build().unwrap());
+    let mut sim = Sim::from_setup(&setup);
+    start(&mut sim, &setup);
+    let text = "Build_List_Element the_build_list[MAX_ELEMENTS] = {{ \"fx_frigate.odf\", 1 }};\n";
+    let (aip, _) = Aip::parse("save.aip", text);
+    let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&setup, P0).unwrap().with_aip(&aip));
+    let mut last = None;
+    for _ in 0..PLAN_STALL_PLANS + 10 {
+        let mut out = Vec::new();
+        ai.think_as(&sim.view(), &[], &mut out, Think::FullNow);
+        last = out.iter().find_map(|c| match c.kind { CommandKind::ResourcePlan(p) => Some(p), _ => None }).or(last);
+    }
+    assert_eq!(ai.plan_cursor.floor, 0);
+    assert_eq!(last.map(|p| p.costs[1]), Some(Fixed::from_int(100_000)));
+}
+
+/// A save in the middle of a stall keeps the count: restored at 100 plans, the row is passed at
+/// the same plan as without the save.
+#[test]
+fn a_saved_stall_count_carries_on_after_loading() {
+    let setup = setup(7, sta_content::fake::db());
+    let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&setup, P0).unwrap());
+    for _ in 0..100 {
+        assert!(!ai.plan_cursor.stalled(1, 0, 4, true));
+    }
+    let mut restored = SkirmishController::new(SkirmishConfig::from_setup(&setup, P0).unwrap());
+    restored.restore_state(&ai.save_state().unwrap()).unwrap();
+    assert_eq!(restored.plan_cursor, ai.plan_cursor);
+    for _ in 100..PLAN_STALL_PLANS - 1 {
+        assert!(!restored.plan_cursor.stalled(1, 0, 4, true));
+    }
+    assert!(restored.plan_cursor.stalled(1, 0, 4, true));
+    assert_eq!(restored.plan_cursor.floor, 2);
 }

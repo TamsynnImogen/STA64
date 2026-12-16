@@ -57,14 +57,16 @@ fn two_moons(profile: Profile, owner: PlayerId) -> (Sim, EntityId, EntityId, Ent
     (sim, f, far, near)
 }
 
-/// A computer player's freighter keeps a node its order named across trips (the engine drops it
-/// at the station; STA64 keeps it while the skirmish computer player names its nodes).
+/// In the Armada II family a computer player's freighter drops the node its order named when it
+/// docks, and picks again from the station once empty: the moon beside the station. A human
+/// team's freighter, and every freighter in Armada I and Native, goes back to its named node.
 #[test]
-fn a_freighter_goes_back_to_its_named_node_after_unloading() {
+fn a_computer_freighter_drops_its_node_at_the_station_and_picks_from_there() {
     for profile in A2_FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
         for owner in [HUMAN, AI] {
-            let (mut sim, f, far, _) = two_moons(profile, owner);
-            assert_eq!(node_after_unloading(&mut sim, f, 20_000), Some(far), "{profile:?} {owner:?}");
+            let (mut sim, f, far, near) = two_moons(profile, owner);
+            let expected = if owner == AI && profile.is_armada2() { near } else { far };
+            assert_eq!(node_after_unloading(&mut sim, f, 20_000), Some(expected), "{profile:?} {owner:?}");
         }
     }
 }

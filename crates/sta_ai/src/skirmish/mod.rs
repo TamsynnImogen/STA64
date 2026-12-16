@@ -79,7 +79,7 @@ use sta_content::techtree::TeamRequirement;
 use sta_content::{Aip, Availability, ContentDb, Owned, Profile, TechState, Unmet, WeaponKind};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Tick, Vec3};
 use sta_sim::SimEvent;
-use sta_sim::command::{Command, CommandKind, Order};
+use sta_sim::command::{Command, CommandKind, Order, ResourcePlan};
 use sta_sim::setup::{Controller, ControllerState, GameSetup};
 use sta_sim::view::{PlayerView, Relation, UnitFlags, UnitView, WorldView};
 use sta_sim::world::EntityKind;
@@ -102,8 +102,11 @@ const MAX_QUEUED: usize = 2;
 const DEFEND_RADIUS: i32 = 1800;
 /// Resources a miner is assumed to carry, for balancing nodes.
 const MINER_LOAD: i32 = 150;
-/// Most miners on one node.
+/// Most miners on one node (Armada I and Native; the Armada II family's freighters choose).
 const MINERS_PER_NODE: usize = 4;
+/// Build-list entries the resource plan covers: the current one and the two after it (read
+/// from the executables, static).
+const PLAN_WINDOW: usize = 3;
 /// Ticks after which an unanswered rig order is forgotten.
 const RIG_TIMEOUT: Tick = 2700;
 /// Ticks after which a sent order is no longer waiting for a rejection.
@@ -427,6 +430,50 @@ pub struct SkirmishController {
     distress: Option<distress::Distress>,
     /// Armada II family idle scouts: whether each own `scout` craft drew the scout job.
     scout_draws: BTreeMap<EntityId, bool>,
+    /// The last resource plan sent (saved from state version 5).
+    plan_sent: Option<ResourcePlan>,
+    /// Where the resource plan's cursor may stand (saved from state version 6).
+    plan_cursor: PlanCursor,
+}
+
+/// Economy plans a resource plan's cursor may sit on one row it could build, with no unit of it
+/// added, before it moves past that row (about two minutes at the default period).
+const PLAN_STALL_PLANS: u32 = 240;
+
+/// The resource plan's cursor beyond what the counts say. STA64's planner may never finish a row
+/// the AIP lists (a count above its own targets, a lost unit it does not replace); the engine's
+/// cursor is the AIP planner's own and moves on. A row the cursor has sat on for
+/// [`PLAN_STALL_PLANS`] economy plans in which the team could build it (unlocked and paid for)
+/// without a unit of it added is passed for good (interim, an STA64 rule; the engine's cursor
+/// advance was not read). Plans spent waiting for the tree or the cost do not count.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct PlanCursor {
+    /// Rows before this one are passed over.
+    floor: usize,
+    /// The row it sits on, the count built of it, and for how many plans.
+    at: usize,
+    built: usize,
+    plans: u32,
+}
+
+impl PlanCursor {
+    /// One plan at `cursor` with `built` of its unit; it counts only when the team could build
+    /// the row now (`ready`). True when that row has just been passed for good (the floor moved).
+    fn stalled(&mut self, cursor: usize, built: usize, rows: usize, ready: bool) -> bool {
+        if cursor >= rows || (cursor, built) != (self.at, self.built) {
+            *self = PlanCursor { floor: self.floor, at: cursor, built, plans: u32::from(ready) };
+            return false;
+        }
+        if !ready {
+            return false;
+        }
+        self.plans += 1;
+        if self.plans < PLAN_STALL_PLANS {
+            return false;
+        }
+        *self = PlanCursor { floor: cursor + 1, at: usize::MAX, built: 0, plans: 0 };
+        true
+    }
 }
 
 impl SkirmishController {
@@ -463,6 +510,8 @@ impl SkirmishController {
             pd_on: BTreeSet::new(),
             distress: None,
             scout_draws: BTreeMap::new(),
+            plan_sent: None,
+            plan_cursor: PlanCursor::default(),
         }
     }
 
@@ -702,7 +751,8 @@ impl SkirmishController {
         let ids: BTreeSet<EntityId> = own.iter().map(|o| o.id).collect();
         self.orders.retain(|id, _| ids.contains(id));
         let known = &self.nodes;
-        self.mining.retain(|id, node| ids.contains(id) && known.contains_key(node));
+        // A no-node Mine order (Armada II family) stays while the freighter lives.
+        self.mining.retain(|id, node| ids.contains(id) && (*node == EntityId::NONE || known.contains_key(node)));
         self.queued.retain(|id, _| ids.contains(id));
         self.rig_jobs.retain(|id, _| ids.contains(id));
         self.scout_draws.retain(|id, _| ids.contains(id));
@@ -844,6 +894,26 @@ impl SkirmishController {
             if let Some(tag) = variant_tag(key) {
                 variant_limits.entry(tag).and_modify(|n| *n = (*n).max(limit)).or_insert(limit);
             }
+        }
+        if db.profile().is_armada2() {
+            // A row the team's tree withholds or does not list can never be finished: the
+            // cursor passes it, or it would hold the window for good.
+            let never = |key: ContentKey| db.tech_tree().zip(db.unit(key)).is_some_and(|(tree, unit)| {
+                matches!(tree.availability(&unit.odf, &state), Availability::Withheld | Availability::NotListed)
+            });
+            let built = |key| list_count(&total, key);
+            let limit = |key| list_limits.get(&key).copied();
+            let (mut plan, cursor) = Self::resource_plan(&db, &rows, &self.cfg.params, self.plan_cursor.floor, built, limit, never);
+            let at = rows.get(cursor).and_then(|row| db.key(&sta_content::techtree::stem(&row.unit)));
+            let progress = at.map_or(0, built);
+            // Only a row the team could build now counts towards passing it: one it waits on
+            // (locked, or saving for its cost) keeps asking for what it needs.
+            let ready = at.is_some_and(|key| affordable(key, &reserve)
+                && db.tech_tree().zip(db.unit(key)).is_none_or(|(tree, unit)| tree.availability(&unit.odf, &state).is_available()));
+            if self.plan_cursor.stalled(cursor, progress, rows.len(), ready) {
+                (plan, _) = Self::resource_plan(&db, &rows, &self.cfg.params, self.plan_cursor.floor, built, limit, never);
+            }
+            self.send_plan(out, plan);
         }
 
         // Without an AIP, a yard's miner may be locked behind a station the
@@ -1076,12 +1146,61 @@ impl SkirmishController {
         Vec3 { x: h.x + Fixed::from_f64(dx) * r, y: h.y, z: h.z + Fixed::from_f64(dz) * r }
     }
 
+    /// What the build plan asks of each resource, for the team's resource priority (the Armada
+    /// II family engines read it at every freighter's node pick, from the AIP's build list: the
+    /// entry it works on and the two after it, `count x cost` summed, read from the executables,
+    /// static). STA64's planner has no cursor of its own: the entry it works on is the first row
+    /// it has not yet built enough of and can still build (`never`: the tree rules it out), the
+    /// closest equivalent (interim).
+    /// Returns the plan and the row it works on; rows before `floor` are passed over
+    /// ([`PlanCursor`]).
+    fn resource_plan(db: &ContentDb, rows: &[sta_content::BuildItem], params: &Params, floor: usize, built: impl Fn(ContentKey) -> usize,
+        limit: impl Fn(ContentKey) -> Option<usize>, never: impl Fn(ContentKey) -> bool) -> (ResourcePlan, usize) {
+        use sta_content::resources::{DILITHIUM, LATINUM, METAL};
+        let key = |row: &sta_content::BuildItem| db.key(&sta_content::techtree::stem(&row.unit));
+        let cursor = rows.iter().enumerate()
+            .position(|(i, row)| i >= floor && key(row).is_some_and(|k| !never(k) && limit(k).is_some_and(|n| built(k) < n)))
+            .unwrap_or(rows.len());
+        let mut sums = [0i128; 3];
+        for row in rows.iter().skip(cursor).take(PLAN_WINDOW) {
+            let Some(unit) = key(row).and_then(|k| db.unit(k)) else { continue };
+            // The engine converts the count to a whole number first (toward zero).
+            let count = i128::from(row.count.to_bits() / (1 << 32)).max(0);
+            for (slot, res) in [DILITHIUM, LATINUM, METAL].into_iter().enumerate() {
+                let cost = unit.build.cost.get(res).copied().unwrap_or(Fixed::ZERO).max(Fixed::ZERO);
+                sums[slot] += count * i128::from(cost.to_bits());
+            }
+        }
+        let costs = sums.map(|bits| Fixed::from_bits(bits.min(i128::from(i64::MAX)) as i64));
+        (ResourcePlan { costs, tendencies: params.resource_tendencies }, cursor)
+    }
+
+    /// Send the plan when it differs from the last one sent.
+    fn send_plan(&mut self, out: &mut Vec<Command>, plan: ResourcePlan) {
+        if self.plan_sent == Some(plan) {
+            return;
+        }
+        self.plan_sent = Some(plan);
+        let seq = self.seq;
+        self.seq += 1;
+        out.push(Command { player: self.cfg.player, seq, kind: CommandKind::ResourcePlan(plan) });
+    }
+
     /// Miners go to nodes; until a node has been seen they go where the map
-    /// puts one.
+    /// puts one. In the Armada II family they are told to mine without a node, as the
+    /// engines' computer player does: each freighter then picks by the team's resource
+    /// priority (`sta_sim`'s node choice), which [`Self::resource_plan`] feeds.
     fn mine(&mut self, tick: Tick, me: &PlayerView, own: &[Own], home: Vec3, out: &mut Vec<Command>) {
         let stock = |res: u8| me.resources.get(res as usize).copied().unwrap_or(Fixed::ZERO);
+        let freighters_choose = self.cfg.content.profile().is_armada2();
         for m in own.iter().filter(|o| o.role == Role::Miner && o.finished) {
             if self.mining.contains_key(&m.id) {
+                continue;
+            }
+            if freighters_choose {
+                let node = EntityId::NONE;
+                self.mining.insert(m.id, node);
+                self.issue(tick, out, vec![m.id], Order::Mine { units: vec![m.id], node }, Some(OrderKey::Mine(node)), None);
                 continue;
             }
             if self.nodes.is_empty() {

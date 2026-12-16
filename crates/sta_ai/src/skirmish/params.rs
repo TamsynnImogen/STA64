@@ -15,11 +15,13 @@
 //! | `recompute_strategy_period` | interval between Armada I strategic evaluations |
 //! | `patrol_one_in_n` | Armada II family: one craft with the `scout` flag in this many is sent scouting |
 //! | `the_build_list` | standing build requests, in order |
+//! | `resource_dilithium_tendency`, `resource_latinum_tendency`, `resource_metal_tendency` | Armada II family: the lowest part of the resource priority its freighters mine by |
 //!
 //! A key that is missing or out of range falls back to the default, so a
 //! half-written AIP still plays.
 
 use sta_content::{Aip, BuildItem};
+use sta_core::Fixed;
 
 use super::a1_goals::ArmyGoals;
 
@@ -39,6 +41,9 @@ pub const DEFAULT_SCOUT_ONE_IN: u32 = 2;
 /// Most miners any AIP can ask for.
 const MINERS_MAX: i64 = 12;
 
+/// The AIP keys of the resource tendencies, dilithium, latinum and metal.
+const RESOURCE_TENDENCIES: [&str; 3] = ["resource_dilithium_tendency", "resource_latinum_tendency", "resource_metal_tendency"];
+
 /// Tuning for one controller.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Params {
@@ -55,6 +60,9 @@ pub struct Params {
     pub scout_one_in: u32,
     /// Standing build requests (`the_build_list`), in order; empty without an AIP.
     pub build_list: Vec<BuildItem>,
+    /// `resource_dilithium_tendency`, `resource_latinum_tendency`, `resource_metal_tendency`:
+    /// the lowest part of the team's resource priority (`sta_sim::command::ResourcePlan`).
+    pub resource_tendencies: [Fixed; 3],
 }
 
 impl Default for Params {
@@ -70,6 +78,7 @@ impl Default for Params {
             army_goals: ArmyGoals::default(),
             scout_one_in: DEFAULT_SCOUT_ONE_IN,
             build_list: Vec::new(),
+            resource_tendencies: [Fixed::ZERO; 3],
         }
     }
 }
@@ -113,6 +122,11 @@ impl Params {
         // value before (STA64's own guard).
         if let Some(v) = count("patrol_one_in_n", 1, 1_000_000) {
             self.scout_one_in = v as u32;
+        }
+        for (slot, key) in RESOURCE_TENDENCIES.iter().enumerate() {
+            if let Some(v) = aip.fixed(key) {
+                self.resource_tendencies[slot] = v;
+            }
         }
         if let Some(list) = aip.build_list("the_build_list") {
             self.build_list = list;

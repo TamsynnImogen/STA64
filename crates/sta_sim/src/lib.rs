@@ -535,6 +535,10 @@ impl Sim {
                 self.events.push(SimEvent::MissionReply { player: c.player, seq: c.seq, reply: *reply });
                 return true;
             }
+            CommandKind::ResourcePlan(plan) => {
+                // Only a computer player's freighters rank resources by a plan (`economy::ai_priority`).
+                return self.ai_seats.contains(&c.player) && self.economy.set_resource_plan(c.player, *plan);
+            }
             CommandKind::Edit(e) => {
                 return match self.economy.apply_edit(c.player, e) {
                     Some(ok) => ok,
