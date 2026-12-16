@@ -175,26 +175,27 @@ fn other_freighters_end_the_work_when_no_node_is_left() {
     }
 }
 
-/// A Mine order aimed at a live object that is no node, no drop-off and no ships-weapon target
-/// (here an own craft): the Armada II family mines on without a node (inferred); elsewhere the
-/// order is refused and the old work stays.
+/// A script's Mine order aimed at a live object that is no node, no drop-off and no ships-weapon
+/// target (here an own craft): the Armada II family mines on without a node (inferred); elsewhere,
+/// and for a player's order everywhere, it is refused and the old work stays.
 #[test]
-fn a_mine_order_on_another_object_is_mine_without_a_node_in_the_armada_ii_family() {
+fn a_scripts_mine_order_on_another_object_is_mine_without_a_node_a_players_is_refused() {
     for profile in A2_FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
-        let mut sim = game(content(profile, |_| {}));
-        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
-        let other = spawn(&mut sim, "fx_miner", HUMAN, v(-300, 0));
-        let f = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
-        for _ in 0..3 {
+        for script in [false, true] {
+            let mut sim = game(content(profile, |_| {}));
+            let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+            let other = spawn(&mut sim, "fx_miner", HUMAN, v(-300, 0));
+            let f = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
+            for _ in 0..3 {
+                sim.step(&[]);
+            }
+            let order = Order::Mine { units: vec![f], node: other };
+            let kind = if script { CommandKind::ScriptOrder(order) } else { CommandKind::Order(order) };
+            sim.step(&[Command { player: HUMAN, seq: 1, kind }]);
             sim.step(&[]);
-        }
-        mine(&mut sim, HUMAN, f, other);
-        sim.step(&[]);
-        let node = sim.economy.miners.get(f).map(|m| m.node);
-        if profile.is_armada2() {
-            assert_eq!(node, Some(moon), "{profile:?}");
-        } else {
-            assert_eq!(node, None, "{profile:?}");
+            let node = sim.economy.miners.get(f).map(|m| m.node);
+            let expected = (script && profile.is_armada2()).then_some(moon);
+            assert_eq!(node, expected, "{profile:?} script {script}");
         }
     }
 }

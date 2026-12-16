@@ -195,6 +195,9 @@ pub struct Sim {
     /// Session state, identical on every peer; in the digest once any
     /// exists. Which machine runs the AI is not state and is not kept here.
     ai_seats: Vec<PlayerId>,
+    /// Whether the command being applied is a mission script's order (a `ScriptOrder`, or an
+    /// order of no seat). Set and cleared around each command; not state.
+    script_order: bool,
     /// The seats whose setup said `Control::Idle`, ascending: nobody sends their
     /// commands, so like the AI seats they are computer seats for the Armada I
     /// idle rule (`alert::a1`). Session state like `ai_seats`; in the digest
@@ -350,6 +353,7 @@ impl Sim {
             craft_names: Default::default(),
             players: Vec::new(),
             ai_seats: Vec::new(),
+            script_order: false,
             idle_seats: Vec::new(),
             content: None,
             directors_cut: false,
@@ -474,7 +478,9 @@ impl Sim {
             },
             _ => c,
         };
+        self.script_order = by_script || !c.player.is_player();
         let ok = self.apply_command(c);
+        self.script_order = false;
         if ok && let command::CommandKind::Order(o) = &c.kind {
             // Dispatch cancellation only for the actors that actually took Stand Down.
             let filtered;
@@ -583,10 +589,11 @@ impl Sim {
                 // for a transfer station first; read from the executables, static).
                 let drop_off = self.units.get(*node).is_some_and(|s| economy::is_drop_off_target(&db, s));
                 let (unlocked, attacked) = if drop_off { (unlocked, false) } else { self.mine_ships(&db, c, &unlocked, *node) };
-                // Any other live object that is no node, where no ships-weapon attack took it: the
-                // Armada II family mines on without a node (inferred: the engine's order on such a
-                // target was not read further; the script passes any live object).
-                let no_node = db.profile().is_armada2()
+                // A script's Mine on any other live object that is no node, where no ships-weapon
+                // attack took it: the Armada II family mines on without a node (inferred: the
+                // engine's order on such a target was not read further; the script passes any live
+                // object). A player's order there is refused, as before.
+                let no_node = self.script_order && db.profile().is_armada2()
                     && self.units.get(*node).is_some_and(|t| t.kind != world::EntityKind::Resource
                         || !db.unit(t.def).is_none_or(world::EntityKind::mineable_def));
                 let takers = if drop_off {

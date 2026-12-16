@@ -1819,6 +1819,7 @@ impl Sim {
             craft_names,
             players: b.players,
             ai_seats: b.ai_seats,
+            script_order: false,
             idle_seats,
             content,
             directors_cut,

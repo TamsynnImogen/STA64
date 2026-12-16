@@ -1277,17 +1277,7 @@ impl Economy {
                                         m.res = res;
                                         m.phase = Phase::ToNode;
                                     }
-                                    None if m.cargo > Fixed::ZERO
-                            && node_choice::keeps_looking(db, def, owner, world.ai_seats)
-                            && self.no_node_drop_off(db, units, id, &Miner { node: EntityId::NONE, ..m }, def) =>
-                        {
-                            // Cargo aboard and a station that takes it (the remembered one, else
-                            // the nearest; Roots only as its no-node step allows): it unloads
-                            // there first.
-                            m.node = EntityId::NONE;
-                            m.phase = Phase::ToDock;
-                        }
-                        None if node_choice::keeps_looking(db, def, owner, world.ai_seats) => {
+                                    None if node_choice::keeps_looking(db, def, owner, world.ai_seats) => {
                                         // It mines again without a node and looks every update.
                                         self.forget_station(id);
                                         m.node = EntityId::NONE;
