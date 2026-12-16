@@ -16,8 +16,9 @@
 //!   the freighter goes there whatever the nearest station is; when it is not, the freighter
 //!   forgets it and takes the nearest. An empty freighter with no node forgets it at once, so a
 //!   freighter without a node forgets it after unloading there, as does a computer player's
-//!   freighter (the engine drops its node when it reaches the station,
-//!   [`super::node_choice::drops_node_at_station`]). The no-node step runs every update on the way
+//!   freighter (the engine drops its node when it reaches the station; STA64 keeps it while the
+//!   skirmish computer player names its nodes, see `docs/todo/odf-mine-order-differences.md`).
+//!   The no-node step runs every update on the way
 //!   to the station, so a station lost on the way sends the freighter to the nearest other one, or
 //!   to a node (stock, Fleet Operations 3.x and Evolution).
 //! - Roots replaces the step a freighter with no node runs: a valid remembered station takes the

@@ -2,12 +2,13 @@
 
 ## Needs your check
 
-- [?] Bench (#1772), stock Armada II: a computer player's freighter working a far node unloads at its station and then mines the node nearest that station. Read from the executable, not run on the bench.
 - [?] Bench (#1772), stock Armada II: a half-loaded human freighter told (right-click) to unload at its only station, the station then destroyed on the way: it should turn back to a node with its load. Read from the executable, not run on the bench.
 
 ## Follow-ups
 
-- [ ] A computer player's freighter given an explicit stop: the engine's stop handler orders it to mine again without a node (under conditions not read in full); STA64 applies the "keeps looking" rule only when its mining step ends with no node, not to an explicit stop order.
-- [ ] Stock, Fleet Operations 3.x and Evolution, a human freighter with a load, no station that takes it and no node: the engine's step stops the order with the load aboard; STA64 keeps heading home and waits with the load (unloads if a station appears).
+- [ ] Skirmish AI (`sta_ai`) still names its nodes, with its own per-resource balancing and per-node cap; the original computer player orders Mine without a node. Waits on the computer player's resource priority (odf-mine-node-choice), which needs a lockstep source: without it the freighters' own pick could starve the AI of a resource.
+- [ ] A computer player's freighter drops its node when it reaches the station and picks again from there once empty (read from the executables, static). STA64 keeps the node, as the skirmish AI's named node would otherwise last one trip only; waits on the line above.
+- [ ] A computer player's freighter and the engine's stop handler: besides an explicit stop, the handler runs where the mining step ends; it orders Mine without a node only past a repair-first check and flag branches that were not read in full. STA64 applies its "keeps looking" rule only where the mining step finds no node.
+- [ ] Stock, Fleet Operations 3.x and Evolution, a human team's loaded freighter with no station that takes its load and no node: the engine's mining step falls to its per-update idle routine without changing the command; whether that ends the order is not determined (static read incomplete; bench line on #1772). STA64 keeps it heading home and waits with the load. STA64 is inconsistent here: a loaded human freighter keeps re-checking every update, an empty one ends its work.
 - [ ] Empty freighter's carried resource for the right-click test (from odf-remembered-dropoff-station): the engine keeps the last resource it carried; STA64 counts the class's first hold once the job record is gone (interim; needs the record to outlive every end of the work).
-- [ ] `Mine(unit, h)` on a live object that is neither node, transfer station nor an enemy craft the freighter can attack: the engine's order on it was not read further; STA64 does nothing.
+- [ ] A Mine order on a live object that is neither node, transfer station nor an enemy craft the freighter can attack: STA64 mines on without a node in the Armada II family (inferred); the engine's order on such a target was not read further.

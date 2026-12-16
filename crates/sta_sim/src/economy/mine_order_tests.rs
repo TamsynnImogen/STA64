@@ -1,7 +1,7 @@
 //! Mine-order rules of the Armada II family closed after the remembered station (`node_choice`,
-//! `remembered`): a computer player's freighter drops its node at the station, freighters whose
-//! stop handler mines again keep looking for a node, and a stock freighter whose station is lost
-//! on the way mines on. Authored numbers and invented names only.
+//! `remembered`): freighters whose stop handler mines again keep looking for a node (after
+//! unloading any cargo), and a stock freighter whose station is lost on the way goes on to the
+//! next station or a node. Authored numbers and invented names only.
 
 use super::node_choice_tests::{AI, HUMAN, content, game, loaded};
 use super::tests::{spawn, v};
@@ -57,23 +57,42 @@ fn two_moons(profile: Profile, owner: PlayerId) -> (Sim, EntityId, EntityId, Ent
     (sim, f, far, near)
 }
 
+/// A computer player's freighter keeps a node its order named across trips (the engine drops it
+/// at the station; STA64 keeps it while the skirmish computer player names its nodes).
 #[test]
-fn a_computer_players_freighter_picks_again_from_the_station_after_unloading() {
-    for profile in A2_FAMILY {
-        let (mut sim, f, _, near) = two_moons(profile, AI);
-        assert_eq!(node_after_unloading(&mut sim, f, 20_000), Some(near), "{profile:?}");
+fn a_freighter_goes_back_to_its_named_node_after_unloading() {
+    for profile in A2_FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        for owner in [HUMAN, AI] {
+            let (mut sim, f, far, _) = two_moons(profile, owner);
+            assert_eq!(node_after_unloading(&mut sim, f, 20_000), Some(far), "{profile:?} {owner:?}");
+        }
     }
 }
 
-#[test]
-fn a_human_freighter_and_other_profiles_go_back_to_their_node() {
-    for profile in A2_FAMILY {
-        let (mut sim, f, far, _) = two_moons(profile, HUMAN);
-        assert_eq!(node_after_unloading(&mut sim, f, 20_000), Some(far), "{profile:?}: human");
+/// The station `f` unloads at, within `steps`.
+fn unloads_at(sim: &mut Sim, f: EntityId, steps: u32) -> Option<EntityId> {
+    for _ in 0..steps {
+        sim.step(&[]);
+        if sim.economy.miners.get(f).is_some_and(|m| m.phase == Phase::Unloading) {
+            return sim.economy.docks.get(f).map(|t| t.station);
+        }
     }
-    for profile in [Profile::Sta1Classic, Profile::Native] {
-        let (mut sim, f, far, _) = two_moons(profile, AI);
-        assert_eq!(node_after_unloading(&mut sim, f, 20_000), Some(far), "{profile:?}: computer");
+    None
+}
+
+#[test]
+fn a_computer_freighter_whose_node_runs_dry_unloads_at_its_remembered_station_first() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        let mut sim = game(content(profile, |_| {}));
+        spawn(&mut sim, "fx_station", AI, v(2400, 0));
+        let far = spawn(&mut sim, "fx_station", AI, v(-2000, 0));
+        let small = spawn(&mut sim, "fx_small", NEUTRAL, v(2200, 300));
+        let f = spawn(&mut sim, "fx_miner", AI, v(2000, 0));
+        mine(&mut sim, AI, f, small);
+        mine(&mut sim, AI, f, far);
+        assert_eq!(sim.economy.remembered_of(f), Some(far), "{profile:?}");
+        // The small node runs dry with the hold part full and no other node on the map.
+        assert_eq!(unloads_at(&mut sim, f, 20_000), Some(far), "{profile:?}");
     }
 }
 
@@ -94,6 +113,23 @@ fn a_stock_freighter_whose_station_is_lost_on_the_way_mines_on() {
         sim.step(&[]);
         let m = sim.economy.miners.get(f).copied().unwrap();
         assert_eq!((m.node, m.phase, m.cargo), (moon, Phase::ToNode, Fixed::from_int(40)), "{profile:?}");
+    }
+}
+
+#[test]
+fn a_freighter_whose_remembered_station_is_lost_on_the_way_takes_the_nearest_other() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        let mut sim = game(content(profile, |_| {}));
+        let other = spawn(&mut sim, "fx_station", HUMAN, v(2400, 0));
+        let far = spawn(&mut sim, "fx_station", HUMAN, v(-3000, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(2000, 0));
+        loaded(&mut sim, f, 40);
+        mine(&mut sim, HUMAN, f, far);
+        for _ in 0..5 {
+            sim.step(&[]);
+        }
+        sim.units.get_mut(far).unwrap().owner = AI;
+        assert_eq!(unloads_at(&mut sim, f, 20_000), Some(other), "{profile:?}");
     }
 }
 
@@ -136,5 +172,29 @@ fn other_freighters_end_the_work_when_no_node_is_left() {
     for (profile, owner, marked) in cases {
         let (sim, f) = no_node(profile, owner, marked);
         assert_eq!(sim.economy.miners.get(f), None, "{profile:?} {owner:?} marked {marked}");
+    }
+}
+
+/// A Mine order aimed at a live object that is no node, no drop-off and no ships-weapon target
+/// (here an own craft): the Armada II family mines on without a node (inferred); elsewhere the
+/// order is refused and the old work stays.
+#[test]
+fn a_mine_order_on_another_object_is_mine_without_a_node_in_the_armada_ii_family() {
+    for profile in A2_FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        let mut sim = game(content(profile, |_| {}));
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+        let other = spawn(&mut sim, "fx_miner", HUMAN, v(-300, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
+        for _ in 0..3 {
+            sim.step(&[]);
+        }
+        mine(&mut sim, HUMAN, f, other);
+        sim.step(&[]);
+        let node = sim.economy.miners.get(f).map(|m| m.node);
+        if profile.is_armada2() {
+            assert_eq!(node, Some(moon), "{profile:?}");
+        } else {
+            assert_eq!(node, None, "{profile:?}");
+        }
     }
 }

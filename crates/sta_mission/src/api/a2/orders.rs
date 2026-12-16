@@ -359,7 +359,8 @@ fn mine(env: &Env, unit: EntityId, node: EntityId) -> mlua::Result<Value> {
     // Armada II family a live transfer station passes too: the freighter remembers it as its
     // drop-off (the sim's `economy::remembered`; read from the executable, static). There the
     // engine passes any other live object as well: on a craft the freighter's ships weapon
-    // attacks it (the sim's `economy::ships`; read from the executable, static).
+    // attacks it (the sim's `economy::ships`; read from the executable, static), and without
+    // such an attack the sim mines on without a node (inferred).
     let node = {
         let c = env.ctx.borrow();
         let armada2 = c.content.as_deref().is_some_and(|db| db.profile().is_armada2());

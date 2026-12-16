@@ -176,9 +176,7 @@ Each profile reads the freighter and economy keys its original game reads:
   station it keeps its load and picks a node at once; if that node gives
   another resource, the hold (one resource at a time) is emptied. Roots never unloads
   first here: it picks from where it stands and goes home when the hold is
-  full. With no node to pick it stops. A human team's freighter keeps its node
-  across trips; a computer player's freighter drops it when it reaches the
-  station and picks again from there once its hold is empty. A freighter picks again,
+  full. With no node to pick it stops. It keeps its node across trips and picks again,
   from wherever it is, when the node is gone, holds none of what it takes there,
   gets an orbital mining station, or holds no more of it than its
   `trickleAmount`. That also holds for a node a Mine order named. A freighter
@@ -187,10 +185,12 @@ Each profile reads the freighter and economy keys its original game reads:
   there too. With no node left to pick, a loaded freighter takes its cargo to
   the nearest station that takes it and stops there; in Roots it stops where it
   is and keeps the load aboard until a later order, unless it remembers a
-  station (next item). A computer player's freighter, and in Roots a freighter
+  station (next item). Whether the stock engines end the order of a human
+  team's loaded freighter that finds neither station nor node is not
+  determined; STA64 keeps it heading home. A computer player's freighter, and in Roots a freighter
   of a class with the back-to-work marker (below), does not stop for good there:
-  it waits where it is and looks for a node again every step, and starts mining
-  as soon as one is there. The check runs
+  it unloads any load at a station that takes it, then waits where it is and
+  looks for a node again every step, and starts mining as soon as one is there. The check runs
   every step: at a node's trickle floor a human
   team's freighter usually picks the same node again and goes on mining it at
   the trickle rate, while a computer player's freighter leaves only for a node
@@ -213,8 +213,9 @@ Each profile reads the freighter and economy keys its original game reads:
   - Not yet: the computer player's preference for nodes holding the resource it
     needs most, and planets on the threat map. Armada I and native content keep
     the nearest node, chosen when the order is given. The skirmish computer
-    player of the Armada II family orders Mine without a node and leaves the
-    choice to this rule; elsewhere it still names the node.
+    player still names its nodes, and its freighters keep a named node across
+    trips (the engine's computer player leaves the choice to this rule and
+    picks again from the station after each unload).
 - **Back to work** (Fleet Operations Roots). The Roots engine tests
   `explosionUnitsPerLatinum` for one marker value. A freighter that carries it
   goes back to mining when a human player stops it, and with no node to mine it

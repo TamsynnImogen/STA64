@@ -802,20 +802,22 @@ fn a_mine_order_on_an_enemy_transfer_station_is_remembered_not_attacked() {
     let mut depot = UnitDef::new("depot", "starbase");
     depot.movement = sta_content::fake::db().units().find(|u| u.odf == "fx_station").unwrap().movement;
     depot.hull = fixed(200);
-    let db = ContentDb::builder().profile(Profile::Sta2Classic)
-        .unit(harvester).unit(depot).weapon(beam).build().unwrap();
-    let mut sim = setup(db);
-    let with = spawn(&mut sim, "harvester", 0, 0);
-    let station = spawn(&mut sim, "depot", 1, 90);
-    let order = Order::Mine { units: vec![with], node: station };
-    let out = sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) }]);
-    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == with)));
-    // Taken as the Mine order (an empty hold forgets the station at its first step).
-    assert!(out.events.iter().any(|e| matches!(e, SimEvent::Ordered { units, kind: crate::event::OrderedKind::Mine, .. } if units == &vec![with])));
-    for _ in 0..5 {
-        sim.step(&[]);
+    for profile in [Profile::Sta2Classic, Profile::Fo3] {
+        let db = ContentDb::builder().profile(profile)
+            .unit(harvester.clone()).unit(depot.clone()).weapon(beam.clone()).build().unwrap();
+        let mut sim = setup(db);
+        let with = spawn(&mut sim, "harvester", 0, 0);
+        let station = spawn(&mut sim, "depot", 1, 90);
+        let order = Order::Mine { units: vec![with], node: station };
+        let out = sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) }]);
+        assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == with)));
+        // Taken as the Mine order (an empty hold forgets the station at its first step).
+        assert!(out.events.iter().any(|e| matches!(e, SimEvent::Ordered { units, kind: crate::event::OrderedKind::Mine, .. } if units == &vec![with])));
+        for _ in 0..5 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.view().unit(station).unwrap().hull[0], fixed(200), "{profile:?}");
     }
-    assert_eq!(sim.view().unit(station).unwrap().hull[0], fixed(200));
 }
 
 #[test]

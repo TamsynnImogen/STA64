@@ -702,7 +702,7 @@ impl SkirmishController {
         let ids: BTreeSet<EntityId> = own.iter().map(|o| o.id).collect();
         self.orders.retain(|id, _| ids.contains(id));
         let known = &self.nodes;
-        self.mining.retain(|id, node| ids.contains(id) && (*node == EntityId::NONE || known.contains_key(node)));
+        self.mining.retain(|id, node| ids.contains(id) && known.contains_key(node));
         self.queued.retain(|id, _| ids.contains(id));
         self.rig_jobs.retain(|id, _| ids.contains(id));
         self.scout_draws.retain(|id, _| ids.contains(id));
@@ -1076,22 +1076,12 @@ impl SkirmishController {
         Vec3 { x: h.x + Fixed::from_f64(dx) * r, y: h.y, z: h.z + Fixed::from_f64(dz) * r }
     }
 
-    /// Miners go to nodes (in the Armada II family their own step picks them); until a node has
-    /// been seen they go where the map puts one.
+    /// Miners go to nodes; until a node has been seen they go where the map
+    /// puts one.
     fn mine(&mut self, tick: Tick, me: &PlayerView, own: &[Own], home: Vec3, out: &mut Vec<Command>) {
         let stock = |res: u8| me.resources.get(res as usize).copied().unwrap_or(Fixed::ZERO);
-        // The Armada II family's computer player orders Mine without a node: the freighter's own
-        // mining step picks it, and looks again whenever its work ends (read from the
-        // executables, static; `sta_sim::economy::node_choice`).
-        let own_choice = self.cfg.content.profile().is_armada2();
         for m in own.iter().filter(|o| o.role == Role::Miner && o.finished) {
             if self.mining.contains_key(&m.id) {
-                continue;
-            }
-            if own_choice {
-                let node = EntityId::NONE;
-                self.mining.insert(m.id, node);
-                self.issue(tick, out, vec![m.id], Order::Mine { units: vec![m.id], node }, Some(OrderKey::Mine(node)), None);
                 continue;
             }
             if self.nodes.is_empty() {

@@ -583,8 +583,16 @@ impl Sim {
                 // for a transfer station first; read from the executables, static).
                 let drop_off = self.units.get(*node).is_some_and(|s| economy::is_drop_off_target(&db, s));
                 let (unlocked, attacked) = if drop_off { (unlocked, false) } else { self.mine_ships(&db, c, &unlocked, *node) };
+                // Any other live object that is no node, where no ships-weapon attack took it: the
+                // Armada II family mines on without a node (inferred: the engine's order on such a
+                // target was not read further; the script passes any live object).
+                let no_node = db.profile().is_armada2()
+                    && self.units.get(*node).is_some_and(|t| t.kind != world::EntityKind::Resource
+                        || !db.unit(t.def).is_none_or(world::EntityKind::mineable_def));
                 let takers = if drop_off {
                     self.economy.order_mine_station(&db, &self.units, c.player, &unlocked, *node, &self.ai_seats)
+                } else if no_node {
+                    self.economy.order_mine(&db, &self.units, c.player, &unlocked, EntityId::NONE)
                 } else {
                     self.economy.order_mine(&db, &self.units, c.player, &unlocked, *node)
                 };

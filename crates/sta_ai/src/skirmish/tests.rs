@@ -117,9 +117,8 @@ fn skirmish_freighters_choose_a_compatible_resource_even_when_the_wrong_slot_ran
     use sta_content::resources::{DILITHIUM, METAL};
 
     let base = sta_content::fake::db();
-    // Native: the AI names the node (the Armada II family leaves the choice to the freighter).
     let mut builder = ContentDb::builder()
-        .profile(sta_content::Profile::Native)
+        .profile(sta_content::Profile::Sta2Classic)
         .features(base.features().clone());
     for weapon in base.weapons() {
         builder = builder.weapon(weapon.clone());
@@ -168,8 +167,7 @@ fn skirmish_freighters_go_to_a_node_for_its_other_pool() {
     use sta_content::resources::DILITHIUM;
 
     // A freighter that carries only the biomatter slot, and a dilithium node that also holds some
-    // of it (invented values). The AI orders Mine without a node, as the engine's computer player
-    // does, and the freighter's own step takes it there; the node rows survive a save.
+    // of it (invented values). The AI must send it there, also after a save and restore.
     for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4] {
         let base = sta_content::fake::db();
         let mut builder = ContentDb::builder().profile(profile).features(base.features().clone());
@@ -208,15 +206,9 @@ fn skirmish_freighters_go_to_a_node_for_its_other_pool() {
         let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&setup, P0).unwrap());
         let mut out = Vec::new();
         ai.think_as(&sim.view(), &[], &mut out, Think::FullNow);
-        assert_eq!(mining(&out), [(vec![miner], EntityId::NONE)], "{profile:?}");
-        let mut events = sim.step(&out).events;
+        assert_eq!(mining(&out), [(vec![miner], node)], "{profile:?}");
+        let events = sim.step(&out).events;
         assert!(!events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{profile:?}");
-        events.extend(sim.step(&[]).events);
-        assert!(events.iter().any(|e| matches!(e, SimEvent::MinerPhase { id, node: n, .. } if *id == miner && *n == node)), "{profile:?}");
-        // Once ordered, it is not ordered again.
-        let mut again = Vec::new();
-        ai.think_as(&sim.view(), &[], &mut again, Think::FullNow);
-        assert!(mining(&again).is_empty(), "{profile:?}");
         // The node definitions survive a save.
         let mut restored = SkirmishController::new(SkirmishConfig::from_setup(&setup, P0).unwrap());
         let record = ai.save_state().unwrap();
