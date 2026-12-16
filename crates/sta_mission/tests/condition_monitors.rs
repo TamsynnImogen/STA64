@@ -300,3 +300,216 @@ fn hooks_of_one_kind_run_in_the_order_they_were_added() {
     assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["z-stop", "y-stop"]);
     assert!(rt.errors().is_empty(), "{:?}", rt.errors());
 }
+
+/// A runtime on `profile`, with `hooks` added as `OnTrue` hooks to monitor `m` in that order
+/// (`-id` unhooks `id`), and `OnStop` hooks under the same ids.
+fn hook_order(profile: sta_content::Profile, hooks: &[&str]) -> (Vec<String>, Vec<String>) {
+    let db = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+    let cfg = sta_mission::api::MissionConfig { content: Some(db), ..sta_mission::api::MissionConfig::default() };
+    let steps: String = hooks
+        .iter()
+        .map(|h| match h.strip_prefix('-') {
+            Some(id) => format!("m:unhook('{id}'); s:unhook('{id}')\n"),
+            None => format!("hook('{h}')\n"),
+        })
+        .collect();
+    let script = format!(
+        r#"
+        P = false; LOG = {{}}
+        m = Monitor('order', false, nil, function() return P end, nil)
+        s = Monitor('stops', false, nil, function() return false end, nil)
+        function hook(id)
+            m:hook(id, MonitorHook.Type.OnTrue, nil, function() LOG[#LOG+1] = id end, nil)
+            s:hook(id, MonitorHook.Type.OnStop, nil, function() LOG[#LOG+1] = id end, nil)
+        end
+        {steps}
+    "#
+    );
+    let mut rt = MissionRuntime::from_source_with("order.lua", &script, 5, cfg);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    rt.eval::<()>("P = true").unwrap();
+    tick(&mut rt, 0);
+    let polled = rt.eval::<Vec<String>>("return LOG").unwrap();
+    rt.eval::<()>("LOG = {}; s:stop()").unwrap();
+    let stopped = rt.eval::<Vec<String>>("return LOG").unwrap();
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    (polled, stopped)
+}
+
+fn roots(hooks: &[&str]) -> Vec<String> {
+    let (polled, stopped) = hook_order(sta_content::Profile::Fo4, hooks);
+    assert_eq!(polled, stopped, "a poll and stop() walk the same order");
+    polled
+}
+
+#[test]
+fn roots_hooks_in_a_shared_bucket_run_together() {
+    // alpha and bravo share a bucket of the loader's map, charlie and delta another.
+    assert_eq!(roots(&["alpha", "charlie", "bravo", "delta", "echo"]), ["alpha", "bravo", "charlie", "delta", "echo"]);
+}
+
+#[test]
+fn roots_hooks_in_separate_buckets_run_in_the_order_added() {
+    assert_eq!(roots(&["charlie", "alpha", "echo", "hotel"]), ["charlie", "alpha", "echo", "hotel"]);
+}
+
+#[test]
+fn roots_hook_added_again_runs_in_front_of_its_bucket() {
+    assert_eq!(roots(&["alpha", "charlie", "bravo", "-alpha", "alpha"]), ["bravo", "alpha", "charlie"]);
+}
+
+#[test]
+fn roots_hooks_after_the_map_grows_run_in_its_regrouped_order() {
+    let ids = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india"];
+    assert_eq!(roots(&ids), ["bravo", "alpha", "golf", "delta", "charlie", "echo", "foxtrot", "hotel", "india"]);
+}
+
+#[test]
+fn other_profiles_run_hooks_in_the_order_added() {
+    let ids = ["alpha", "charlie", "bravo", "-alpha", "alpha"];
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::FleetOps4, sta_content::Profile::Native] {
+        let (polled, stopped) = hook_order(profile, &ids);
+        assert_eq!(polled, ["charlie", "bravo", "alpha"], "{profile:?}");
+        assert_eq!(stopped, polled, "{profile:?}");
+    }
+}
+
+fn roots_runtime(script: &str) -> MissionRuntime {
+    profile_runtime(sta_content::Profile::Fo4, script)
+}
+
+fn profile_runtime(profile: sta_content::Profile, script: &str) -> MissionRuntime {
+    let db = std::sync::Arc::new(sta_content::ContentDb::builder().profile(profile).build().unwrap());
+    let cfg = sta_mission::api::MissionConfig { content: Some(db), ..sta_mission::api::MissionConfig::default() };
+    let rt = MissionRuntime::from_source_with("conditions.lua", script, 5, cfg);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    rt
+}
+
+#[test]
+fn roots_hook_unhooked_during_the_walk_still_runs() {
+    // The loader walks a copy of the hook map: a hook an earlier hook of the same walk removes
+    // still runs once, and is gone for the next poll.
+    let mut rt = roots_runtime(
+        r#"
+        P = false; LOG = {}
+        local function put(x) LOG[#LOG+1] = x end
+        first = Monitor('first', false, nil, function() return P end, nil)
+        other = Monitor('other', false, nil, function() return P end, nil)
+        first:hook('one', MonitorHook.Type.OnTrue, nil, function()
+            put('first')
+            first:unhook('later')
+            other:stop()
+        end, nil)
+        first:hook('later', MonitorHook.Type.OnTrue, nil, function() put('cancelled-hook') end, nil)
+        other:hook('other-hook', MonitorHook.Type.OnTrue, nil, function() put('cancelled-monitor') end, nil)
+    "#,
+    );
+    rt.eval::<()>("P=true").unwrap();
+    tick(&mut rt, 0);
+    assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["first", "cancelled-hook"]);
+    rt.eval::<()>("P=false").unwrap();
+    tick(&mut rt, 1);
+    rt.eval::<()>("P=true").unwrap();
+    tick(&mut rt, 2);
+    assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["first", "cancelled-hook", "first"]);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+}
+
+#[test]
+fn other_profiles_skip_a_hook_unhooked_during_the_walk() {
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::FleetOps4, sta_content::Profile::Native] {
+        let mut rt = profile_runtime(
+            profile,
+            r#"
+            P = false; LOG = {}
+            first = Monitor('first', false, nil, function() return P end, nil)
+            first:hook('one', MonitorHook.Type.OnTrue, nil, function() LOG[#LOG+1] = 'first'; first:unhook('later') end, nil)
+            first:hook('later', MonitorHook.Type.OnTrue, nil, function() LOG[#LOG+1] = 'cancelled-hook' end, nil)
+        "#,
+        );
+        rt.eval::<()>("P=true").unwrap();
+        tick(&mut rt, 0);
+        assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["first"], "{profile:?}");
+        assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    }
+}
+
+#[test]
+fn roots_hook_disabled_for_errors_stays_out_when_unhooked_during_the_walk() {
+    // `bad` raises until STA64 disables it; when an earlier hook of a later walk then unhooks
+    // it, the walk's copy must not bring it back.
+    let mut rt = roots_runtime(
+        r#"
+        U = false; LOG = {}
+        m = Monitor('errors', true, nil, function() return true end, nil)
+        m:hook('one', MonitorHook.Type.WhileTrue, nil, function() if U then m:unhook('bad') end end, nil)
+        m:hook('bad', MonitorHook.Type.WhileTrue, nil, function() LOG[#LOG+1] = 'bad'; error('boom') end, nil)
+    "#,
+    );
+    for at in 0..8 {
+        tick(&mut rt, at);
+    }
+    assert_eq!(rt.eval::<u32>("return #LOG").unwrap(), 5, "disabled after five errors");
+    let errors = rt.errors().len();
+    rt.eval::<()>("U = true").unwrap();
+    tick(&mut rt, 8);
+    assert_eq!(rt.eval::<u32>("return #LOG").unwrap(), 5, "a disabled hook must not run once unhooked");
+    assert_eq!(rt.errors().len(), errors);
+}
+
+#[test]
+fn roots_hook_added_by_the_condition_runs_in_the_same_poll() {
+    // The loader copies the hooks after the condition has run.
+    let mut rt = roots_runtime(
+        r#"
+        LOG = {}
+        m = Monitor('adds', false, nil, function(monitor)
+            monitor:hook('added', MonitorHook.Type.OnTrue, nil, function() LOG[#LOG+1] = 'added' end, nil)
+            return true
+        end, nil)
+    "#,
+    );
+    tick(&mut rt, 0);
+    assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["added"]);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+}
+
+#[test]
+fn roots_hook_kind_is_read_when_the_walk_reaches_it() {
+    // An earlier hook that changes a later hook's kind decides whether that one runs.
+    let mut rt = roots_runtime(
+        r#"
+        P = false; LOG = {}
+        m = Monitor('kinds', false, nil, function() return P end, nil)
+        m:hook('one', MonitorHook.Type.OnTrue, nil, function(monitor)
+            LOG[#LOG+1] = 'one'
+            monitor.hooks.later.hookType = MonitorHook.Type.OnFalse
+        end, nil)
+        m:hook('later', MonitorHook.Type.OnTrue, nil, function() LOG[#LOG+1] = 'later' end, nil)
+    "#,
+    );
+    rt.eval::<()>("P=true").unwrap();
+    tick(&mut rt, 0);
+    assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["one"]);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+}
+
+#[test]
+fn roots_stop_reads_each_hook_kind_when_the_walk_reaches_it() {
+    let rt = roots_runtime(
+        r#"
+        LOG = {}
+        m = Monitor('stops', false, nil, function() return false end, nil)
+        m:hook('one', MonitorHook.Type.OnStop, nil, function(monitor)
+            LOG[#LOG+1] = 'one'
+            monitor.hooks.later.hookType = MonitorHook.Type.OnTrue
+            monitor:unhook('gone')
+        end, nil)
+        m:hook('later', MonitorHook.Type.OnStop, nil, function() LOG[#LOG+1] = 'later' end, nil)
+        m:hook('gone', MonitorHook.Type.OnStop, nil, function() LOG[#LOG+1] = 'gone' end, nil)
+        m:stop()
+    "#,
+    );
+    assert_eq!(rt.eval::<Vec<String>>("return LOG").unwrap(), ["one", "gone"]);
+}
