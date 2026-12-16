@@ -1,4 +1,4 @@
-# PR #0: Freighters unload only where each game allows
+# PR #2140: Freighters unload only where each game allows
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
