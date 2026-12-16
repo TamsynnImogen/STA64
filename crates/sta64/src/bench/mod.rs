@@ -232,7 +232,7 @@ fn run_headless_inner(cfg: &LaunchConfig) -> i32 {
         // `--install-root` (and `--mod`) mount the files the frame reads: the mod's own
         // Gshroud / Gfog art, its ordnance recipes (RND-28) and, with
         // `STA64_DEV_SHADER_SHADOW=1`, its shader shadows.
-        let mounted = cfg.install_root.as_ref().map(|root| sta_vfs::Vfs::mount_install(root, cfg.active_mod.as_deref()));
+        let mounted = cfg.install_root.as_ref().map(|root| sta_content::profile::mount_install(root, cfg.active_mod.as_deref()).map(|(vfs, _)| vfs));
         if let Some(Err(e)) = &mounted
             && cfg.active_mod.is_some()
         {

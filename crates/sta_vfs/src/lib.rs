@@ -578,20 +578,14 @@ pub(crate) fn directly_under(mods: &Path, dir: &Path) -> Result<(), PathBuf> {
 const ROOTS_APP_FOLDER: &str = "settings_saves_logs";
 
 /// A save or log path inside a settings-folder copy (STA64's guard, not an
-/// engine rule): a `save`, `saves`, `log` or `logs` folder anywhere, or a
-/// `.sav`, `.log` file.
+/// engine rule), `key` lower case and relative to the copy: a top-level
+/// `save`, `saves`, `log` or `logs` folder, or a top-level `.sav` or `.log`
+/// file. Deeper folders of those names are content.
 fn is_save_or_log(key: &str) -> bool {
-    let mut parts = key.split('/').peekable();
-    while let Some(part) = parts.next() {
-        if parts.peek().is_some() {
-            if matches!(part, "save" | "saves" | "log" | "logs") {
-                return true;
-            }
-        } else if part.ends_with(".sav") || part.ends_with(".log") {
-            return true;
-        }
+    match key.split_once('/') {
+        Some((top, _)) => matches!(top, "save" | "saves" | "log" | "logs"),
+        None => key.ends_with(".sav") || key.ends_with(".log"),
     }
-    false
 }
 
 fn find_child_ci(dir: &Path, name: &str) -> Option<PathBuf> {

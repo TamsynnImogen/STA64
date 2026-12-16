@@ -398,7 +398,9 @@ fn roots_application_folder_copies_rank_last_within_their_layer() {
     t.write(&format!("{app}/mods/child/odf/shared.odf"), "child app shared");
     t.write(&format!("{app}/mods/child/odf/child_only_app.odf"), "child only app");
     t.write(&format!("{app}/mods/child/Saves/one.sav"), "a mod save");
-    t.write(&format!("{app}/mods/child/odf/stray.log"), "a mod log");
+    t.write(&format!("{app}/mods/child/mod.log"), "a mod log");
+    t.write(&format!("{app}/mods/child/odf/notes.log"), "deeper: content");
+    t.write(&format!("{app}/mods/child/textures/save/icon.tga"), "deeper: content");
 
     // Without the Roots call the folder is not content at all.
     let plain = t.mount("Child").unwrap();
@@ -415,7 +417,9 @@ fn roots_application_folder_copies_rank_last_within_their_layer() {
     let shared: Vec<&str> = v.resolve_all("odf/shared.odf").into_iter().map(|(layer, _)| layer).collect();
     assert_eq!(shared, ["Child", "Data"]);
     let all = v.list("");
-    assert!(all.iter().all(|p| !p.ends_with(".sav") && !p.ends_with(".log") && !p.contains("settings_saves_logs")), "saves and logs never mount: {all:?}");
+    assert!(all.iter().all(|p| !p.ends_with(".sav") && p != "mod.log" && !p.contains("settings_saves_logs")), "saves and logs never mount: {all:?}");
+    assert_eq!(text(&v, "odf/notes.log").as_deref(), Some("deeper: content"), "only the copy's top level is guarded");
+    assert_eq!(text(&v, "textures/save/icon.tga").as_deref(), Some("deeper: content"));
     let mut base = Vfs::mount_install(&t.0, None).unwrap();
     base.mount_roots_app_copies().unwrap();
     assert!(base.read("odf/child_only_app.odf").is_none(), "a mod's copy is mounted only with the mod");

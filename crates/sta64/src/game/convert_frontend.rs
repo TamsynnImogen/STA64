@@ -545,6 +545,27 @@ mod tests {
         let _ = std::fs::remove_dir_all(&site.tmp);
     }
 
+    /// A Roots mod's copy in the install's settings folder is part of what the campaign loader
+    /// reads, as it is part of the sim content: a mission script there is the mission's script.
+    #[test]
+    fn the_campaign_loader_reads_a_roots_mods_settings_folder_copy() {
+        let site = site("rootscopy");
+        let name = "Fleet Ops Fx";
+        let mod_dir = site.root.join("Data/Mods").join(name);
+        std::fs::create_dir_all(&mod_dir).unwrap();
+        std::fs::write(mod_dir.join("info.ini"), format!("[Mod]\nName={name}\n")).unwrap();
+        let copy = site.root.join("Data/settings_saves_logs/mods").join(name).join("missions");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join("syn_fed02.lua"), SCRIPT).unwrap();
+        let (vfs, profile) = sta_content::profile::mount_install(&site.root, Some(name)).expect("the mod mounts");
+        assert_eq!(profile, sta_content::Profile::Fo4);
+        let store = |b: &sta_mission::campaign::CampaignBook| ProgressStore::in_dir(&site.tmp, b);
+        let (cs, _) = load_campaigns_with(&vfs, Some(&site.root), Some(name), None, store).expect("campaigns");
+        let script = cs.book.campaigns.iter().flat_map(|c| &c.missions).find(|m| m.stem() == "syn_fed02").map(|m| m.script.clone());
+        assert_eq!(script, Some(sta_mission::campaign::MissionScript::Lua { path: "missions/syn_fed02.lua".into() }));
+        let _ = std::fs::remove_dir_all(&site.tmp);
+    }
+
     #[test]
     fn what_the_player_is_told_for_each_ending() {
         let state = ConversionState { kept_edited: vec!["syn_fed01".into()], ..default() };

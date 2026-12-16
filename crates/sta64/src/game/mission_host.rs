@@ -728,7 +728,9 @@ pub fn load_campaigns_with(
     store: impl FnOnce(&CampaignBook) -> ProgressStore,
 ) -> Option<(Campaigns, MissionMovies)> {
     let t0 = std::time::Instant::now();
-    let mut host_vfs = match sta_vfs::Vfs::mount_install(install_root?, active_mod) {
+    // The profile's own layers too (a Roots mod's settings-folder copy), so the scripts and the
+    // book read what the sim content reads; the profile is the one detected before they join.
+    let (mut host_vfs, profile) = match sta_content::profile::mount_install(install_root?, active_mod) {
         Ok(v) => v,
         Err(e) => {
             warn!("campaigns: cannot mount the install for the mission scripts: {e}");
@@ -738,7 +740,7 @@ pub fn load_campaigns_with(
     let own: std::collections::BTreeSet<String> = host_vfs.list("missions").into_iter().map(|p| p.to_ascii_lowercase()).collect();
     // The mod family's own base game runs the scripts it ships: the stock campaign found at the root of a
     // hand-made install is not converted under it, so nothing converted is mounted there (#1407, D6).
-    let family_base = active_mod.is_none_or(str::is_empty) && super::mission_convert::is_family_base(sta_content::Profile::detect(&host_vfs));
+    let family_base = active_mod.is_none_or(str::is_empty) && super::mission_convert::is_family_base(profile);
     let mounted = converted.filter(|_| !family_base).filter(|d| sta_mission::converted::mount(&mut host_vfs, d));
     // The book reads the same layers the scripts will be read from.
     let book = CampaignBook::load_vfs(&host_vfs);
