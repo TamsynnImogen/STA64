@@ -71,7 +71,11 @@ fn the_finder_returns_the_maps_nebulae_after_the_units() {
     let filtered: (i64, i64, i64) = rt
         .eval("return #EntityFinder():find({player = 0}), #EntityFinder():find({type = Entity.Type.Nebula}), #EntityFinder():find('Veil')")
         .unwrap();
-    assert_eq!(filtered, (1, 2, 1), "a nebula has no owner; type and label filters see it");
+    assert_eq!(filtered, (1, 2, 1), "a nebula belongs to no seat; type and label filters see it");
+    // A predicate reading the owner's number first, as broad stock finders do, sees the neutral team
+    // and leaves the nebulae out (a nil owner would raise, and a raising filter counts as passed).
+    let by_seat: i64 = rt.eval("return #EntityFinder(function(e) return e:isType(Entity.Type.GameObject) and e.player.number == 0 end):find()").unwrap();
+    assert_eq!(by_seat, 1);
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 }
 

@@ -64,6 +64,11 @@ impl Store {
     pub(crate) fn spin(&self, nebula: EntityId) -> [Fixed; 3] {
         self.spins.get(&nebula).copied().unwrap_or([Fixed::ZERO; 3])
     }
+
+    /// Every nebula's weights a script set.
+    pub(crate) fn spins(&self) -> Vec<(EntityId, [Fixed; 3])> {
+        self.spins.iter().map(|(&n, &a)| (n, a)).collect()
+    }
 }
 
 fn bad(call: &str, what: &str) -> mlua::Error {

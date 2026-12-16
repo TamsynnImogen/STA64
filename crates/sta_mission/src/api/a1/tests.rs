@@ -1758,6 +1758,9 @@ fn a_labelled_nebula_can_be_found_moved_and_removed() {
     let mut rt = runtime_with_nebulae(&s, &[(2, "Cloud"), (5, "Cloud"), (7, "Other")]);
     let h: i64 = rt.eval("return A1.GetHandle('Cloud')").unwrap();
     assert_ne!(h, 0);
+    // The handle is the shared map region number: the region index round-trips through it.
+    assert_eq!(h, i64::from(sta_sim::present::map_region_handle(2).unwrap().0));
+    assert_eq!(sta_sim::present::map_region_of(sta_core::EntityId(h as u32)), Some(2));
     assert_eq!(rt.eval::<i64>("return A1.GetHandle('cloud')").unwrap(), 0, "the label is matched with its case");
     assert!(rt.eval::<bool>("local h = A1.GetHandle('Cloud') return A1.Exists(h) and A1.IsAlive(h) and not A1.DoesNotExist(h)").unwrap());
     rt.eval::<()>("local h = A1.GetHandle('Cloud') A1.SetPosition(h, 'Q') A1.RemoveObject(h)").unwrap();

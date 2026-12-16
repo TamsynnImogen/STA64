@@ -765,6 +765,13 @@ impl MissionRuntime {
         self.inner.ctx.borrow().absent_paths.iter().map(|(k, v)| (k.clone(), *v)).collect()
     }
 
+    /// The spin weights the script set on nebulae, by the nebula's handle id (a script-made unit or a map
+    /// nebula, `sta_sim::present::map_region_of`), as the mission keeps them; a loaded game's caught-up
+    /// runtime answers them too, so the client can draw them again.
+    pub fn nebula_spins(&self) -> Vec<(sta_core::EntityId, [sta_core::Fixed; 3])> {
+        self.inner.ctx.borrow().script_text.spins()
+    }
+
     /// Unsupported API encounters, with counts ascending by name. Includes
     /// accepted operations with no effect and permissive fallback lookups
     /// (`stub global <name>` / `stub field <path>`). Lookup counts are not

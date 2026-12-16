@@ -1710,6 +1710,31 @@ mod tests {
         assert_eq!(app.world().resource::<crate::render::stock::nebula_light::ScriptNebulaSpins>().0.len(), 1);
     }
 
+    /// A restart in place (the sim's clock going back) drops the weights of the run before.
+    #[test]
+    fn a_restart_in_place_drops_the_map_nebulae_spins() {
+        use crate::sim_link::SimLink;
+        use sta_sim::command::LocalRouter;
+        use sta_sim::WorldSource;
+        let link_at = |ticks: u32| {
+            let mut sim = sta_sim::Sim::new(1);
+            for _ in 0..ticks {
+                sim.step(&[]);
+            }
+            SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), sta_core::PlayerId(0))
+        };
+        let mut app = app();
+        frozen(&mut app);
+        app.add_plugins(bevy::state::app::StatesPlugin).init_state::<crate::app::AppState>().insert_resource(link_at(5));
+        app.update();
+        send(&mut app, Presentation::NebulaSpin { nebula: sta_sim::present::map_region_handle(3).unwrap(), axes: [secs(1); 3] });
+        let kept = |app: &App| app.world().resource::<crate::render::stock::nebula_light::ScriptNebulaSpins>().0.len();
+        assert_eq!(kept(&app), 1);
+        app.insert_resource(link_at(0));
+        app.update();
+        assert_eq!(kept(&app), 0);
+    }
+
     #[test]
     fn script_transporter_requests_start_and_billboard_removals_end_the_glow() {
         let mut app = app();

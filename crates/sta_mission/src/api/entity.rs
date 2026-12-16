@@ -286,7 +286,9 @@ impl UserData for Entity {
                 let gate = if name == "owner" { super::roots_fields::gate_owner(e) } else { None };
                 let owner = match gate {
                     Some(team) => team,
-                    None => e.with(|_, u| u.map(|u| u.owner)),
+                    // A map nebula answers a team, as the loader's `player` always does: the neutral
+                    // team of the map's objects that belong to no seat (read from the loader source, static).
+                    None => e.with(|_, u| u.map(|u| u.owner)).or_else(|| e.map_nebula().map(|_| sta_sim::world::NEUTRAL)),
                 };
                 match owner {
                     Some(o) => Ok(Value::UserData(lua.create_userdata(Player { id: o, ctx: e.ctx.clone() })?)),
@@ -766,12 +768,12 @@ fn find(lua: &Lua, ctx: &Shared, filter: &Value, predicates: &[mlua::Function], 
             out.push(u.id);
         }
     }
-    // The map's nebulae after the units: the loader's finder walks every live object, and a nebula
-    // has no owner, so a player filter leaves them out (read from the loader source, static).
+    // The map's nebulae after the units: the loader's finder walks every live object (read from the
+    // loader source, static). A map nebula belongs to the neutral team, as its `player` says.
     for id in map_nebula::handles(&c) {
         let Some(i) = map_nebula::index(&c, id) else { continue };
         let pos = pos_f64(map_nebula::position(&c, i));
-        if pass_one(map_nebula::odf(&c, i), map_nebula::NEBULA_CLASS, map_nebula::label(&c, i), None, pos) {
+        if pass_one(map_nebula::odf(&c, i), map_nebula::NEBULA_CLASS, map_nebula::label(&c, i), Some(sta_sim::world::NEUTRAL), pos) {
             out.push(id);
         }
     }
