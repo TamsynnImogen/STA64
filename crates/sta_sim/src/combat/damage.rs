@@ -760,6 +760,13 @@ impl Sim {
             let now = Fixed::from_bits(r.damage[n]);
             r.damage[n] = (now.to_bits().saturating_add(points.to_bits())).clamp(0, hp.to_bits());
         });
+        // The Armada II family: a raw write that leaves a destroyed system whole (it was held by
+        // the permanent-disable flag) drops the latch; like any whole system switched off, it comes
+        // back on once the flag is cleared (read from the executable, static).
+        if latched && db.profile().is_armada2() && self.subsystems.get(id).is_some_and(|r| r.damage[n] == 0) {
+            self.subsystems.edit(id, |r| r.set_destroyed(n, false));
+            self.mark_returning(id, n);
+        }
         true
     }
 

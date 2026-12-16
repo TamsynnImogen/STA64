@@ -159,7 +159,10 @@ fn an_absent_or_destroyed_generator_stops_regeneration_in_the_armada_two_family(
 fn a_script_repair_of_a_latched_system_clears_the_latch() {
     let (mut sim, id, _) = world();
     assert!(script(&mut sim, Edit::SubsystemDamage(id, Subsystem::Weapons, Fixed::from_int(80))));
-    assert!(script(&mut sim, Edit::Subsystem(id, Subsystem::Weapons, false)));
+    // What a destroying hit leaves: switched off and latched (an Armada II `Disable*` call would
+    // also set the permanent-disable flag, which holds every repair).
+    let unit = sim.units.get_mut(id).unwrap();
+    unit.flags = unit.flags.with(crate::view::UnitFlags::WEAPONS_OFF, true);
     sim.subsystems.set_destroyed_for_test(id, 1);
     assert!(script(&mut sim, Edit::SubsystemDamage(id, Subsystem::Weapons, Fixed::from_int(-30))));
     assert!(!sim.subsystem_state(id, Subsystem::Weapons).unwrap().0, "not whole yet");

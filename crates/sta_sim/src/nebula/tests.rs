@@ -468,3 +468,22 @@ fn a_map_without_effect_nebulae_has_no_rows() {
     let mut s = sim(vec![]);
     assert!(s.nebula_contents().is_empty());
 }
+
+#[test]
+fn nebula_repair_skips_a_permanently_disabled_system_in_the_armada_ii_family() {
+    use crate::command::{Edit, SystemField};
+    let at = v(1000, 1000);
+    // Content built without a profile (STA64's own) keeps mending it.
+    for (profile, flagged, held) in [(Some(Profile::Fo4), true, true), (Some(Profile::Fo4), false, false), (Some(Profile::Sta2Classic), true, true), (None, true, false)] {
+        let mut s = sim_with(vec![neb("fx_calm", at, 300)], content_with_delay(false, profile, None));
+        let id = put(&mut s, "fx_cruiser", 1, at);
+        assert!(s.edit_subsystem_damage(id, Subsystem::Engines, Fixed::from_int(50)));
+        if flagged {
+            let edit = Edit::CraftSystem(id, Subsystem::Engines, SystemField::PermanentDisable(true));
+            s.step(&[Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(edit) }]);
+        }
+        run(&mut s, 30);
+        let damage = s.subsystem_state(id, Subsystem::Engines).unwrap().1;
+        assert_eq!(damage == Fixed::from_int(50), held, "{profile:?} flagged {flagged}: {damage:?}");
+    }
+}

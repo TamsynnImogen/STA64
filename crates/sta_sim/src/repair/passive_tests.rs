@@ -140,7 +140,8 @@ fn the_armada_ii_family_holds_script_switched_off_systems_and_brings_destroyed_o
     assert!(sim.edit_subsystem_switch(id, Subsystem::Shields, false));
     // What a hit that destroys the weapons leaves (the casualty tests cover the hit itself).
     assert!(sim.edit_subsystem_damage(id, Subsystem::Weapons, Fixed::from_int(10)));
-    assert!(sim.edit_subsystem_switch(id, Subsystem::Weapons, false));
+    let unit = sim.units.get_mut(id).unwrap();
+    unit.flags = unit.flags.with(crate::view::UnitFlags::WEAPONS_OFF, true);
     sim.subsystems.set_destroyed_for_test(id, 1);
     run(&mut sim, 60);
     assert_eq!(damage(&sim, id, Subsystem::Shields), Fixed::from_int(10), "held by the script");
