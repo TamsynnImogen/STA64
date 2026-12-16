@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use bevy::prelude::*;
 use sta_content::{ContentDb, UnitDef};
 use sta_sim::view::{UnitFlags, UnitView};
 use sta_sim::{EntityId, Fixed, PlayerId, Vec3, WorldView};

@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use bevy::prelude::*;
 use sta_content::{ContentDb, DefRef, GuiCfg};
 use sta_sim::command::{CommandKind, Order};
 use sta_sim::fake::ScriptedSource;

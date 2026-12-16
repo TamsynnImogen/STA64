@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use bevy::prelude::*;
 use sta_content::ContentDb;
 use sta_sim::command::{Command, CommandKind, Order};
 use sta_sim::setup::{Control, GameOptions, GameSetup, PlayerSetup};
