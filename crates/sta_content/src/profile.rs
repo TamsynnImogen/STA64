@@ -705,6 +705,20 @@ pub fn a2fo_camera_pan(vfs: &Vfs) -> Option<f32> {
     (0.25..=10.0).contains(&speed).then_some(speed)
 }
 
+/// Mount an install as [`Vfs::mount_install`] does, then add the layers the
+/// detected profile's engine mounts on top of the install's own: in the Roots
+/// profile ([`Profile::Fo4`]) each mod's copy in the settings folder
+/// ([`Vfs::mount_roots_app_copies`]; hook, static; ADR 0004 D2, D6). Returns the
+/// mount and the profile detected before the copies were added.
+pub fn mount_install(root: &Path, active_mod: Option<&str>) -> Result<(Vfs, Profile), sta_vfs::VfsError> {
+    let mut vfs = Vfs::mount_install(root, active_mod)?;
+    let profile = Profile::detect(&vfs);
+    if profile == Profile::Fo4 {
+        vfs.mount_roots_app_copies()?;
+    }
+    Ok((vfs, profile))
+}
+
 fn looks_like_fo(s: &str) -> bool {
     let k = s.to_ascii_lowercase();
     k.contains("fleet op") || k.contains("fleetop") || k.contains("fo4") || k.contains("fo 4")

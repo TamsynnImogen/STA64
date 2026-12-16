@@ -504,7 +504,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     // such key (read from the executable, static). In the Armada II family only the starbase class
     // reads it, with a built-in default when absent (not inherited); every other station class
     // ignores it (read from the executable, static; the Fleet Operations hooks and Roots do not
-    // read it). Native keeps it on every station.
+    // read it). Native keeps it on every station. The exact label is the whole rule: the starbase
+    // class is built on the shipyard class and no engine or hook class label is built on the
+    // starbase class (read from the executable and hooks, static), so no other label inherits it.
     if profile.is_armada2() {
         if d.class.0 == "starbase" {
             d.crew_gain = if odf.raw("maxCrewGain").is_some() {

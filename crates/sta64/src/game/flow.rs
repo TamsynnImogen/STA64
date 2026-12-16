@@ -571,8 +571,8 @@ fn remount(
         notices.write(Notice::new(Severity::Bad, "No game install is available"));
         return;
     };
-    let vfs = match sta_vfs::Vfs::mount_install(root, folder.as_deref()) {
-        Ok(v) => v,
+    let vfs = match sta_content::profile::mount_install(root, folder.as_deref()) {
+        Ok((v, _)) => v,
         Err(e) => {
             catalogue.report("Cannot load mod", &format!("{}: {e}", folder.as_deref().unwrap_or("Base game")));
             notices.write(Notice::new(Severity::Bad, format!("Cannot mount {}: {e}", folder.as_deref().unwrap_or("the base game"))));

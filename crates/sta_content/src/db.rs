@@ -3187,6 +3187,30 @@ mod tests {
         assert_eq!(required(&native, "folded").as_deref(), Some("starfarers"), "Native keeps its folded compare");
     }
 
+    /// Race numbers follow the `race#` slots: a nameless race0 still takes number zero, so the
+    /// race in slot one is a requirement, not the "first race" that means none.
+    #[test]
+    fn a_nameless_race_zero_keeps_its_number_for_required_allied_race() {
+        let dir = std::env::temp_dir().join(format!("sta_content_allied_race_slots_{}", std::process::id()));
+        let odf = dir.join("Data").join("odf");
+        std::fs::create_dir_all(&odf).unwrap();
+        for (name, text) in [
+            ("races.odf", "numberofraces = 3\nrace0 = \"blank.odf\"\nrace1 = \"second.odf\"\nrace2 = \"third.odf\"\n"),
+            ("blank.odf", "maxOfficers = 1\n"),
+            ("second.odf", "name = \"Starfarers\"\n"),
+            ("third.odf", "name = \"Wanderers\"\n"),
+            ("needs_second.odf", "classLabel = \"wingman\"\nrequiredAlliedRace = \"Starfarers\"\n"),
+        ] {
+            std::fs::write(odf.join(name), text).unwrap();
+        }
+        let vfs = sta_vfs::Vfs::mount_install(&dir, None).unwrap();
+        let (index, _) = OdfIndex::build(&vfs);
+        let (db, _) = ContentDb::load_as(&vfs, Profile::Fo3, &index).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let unit = db.unit(db.key("needs_second").unwrap()).unwrap();
+        assert_eq!(unit.required_allied_race.as_deref(), Some("starfarers"));
+    }
+
     /// `cleansingWeaponIndex` is read on colony ships in the whole Armada II family, so it moves
     /// the digest in each of those profiles, not stock Armada II alone.
     #[test]
