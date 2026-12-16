@@ -147,7 +147,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// carry (each peer plays with the tree its own install names for the level).
 /// 104 binds Ready to the selected level and its resolved rules, including the tech tree.
 /// 105 appends `CommandKind::ResourcePlan`, tag 5, a computer player's build plan.
-pub const PROTOCOL_VERSION: u16 = 105;
+/// 106 appends `CommandKind::GameSpeed`, tag 6, a mission script's game-speed setting.
+pub const PROTOCOL_VERSION: u16 = 106;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -750,6 +751,10 @@ impl TurnCommands {
             // A computer player's build plan comes from the host, which runs the computer players.
             if matches!(c.kind, CommandKind::ResourcePlan(_)) && !is_host {
                 return Err(ProtoError::Authority("resource plan from a non-host"));
+            }
+            // The game speed is the session's: only the host's mission script sets it.
+            if matches!(c.kind, CommandKind::GameSpeed(_)) && (!is_host || c.player != PlayerId::SCRIPT) {
+                return Err(ProtoError::Authority("game speed from a non-host"));
             }
         }
         Ok(())
@@ -2352,7 +2357,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 105);
+        assert_eq!(PROTOCOL_VERSION, 106);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2362,7 +2367,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0xc630_c6e6_38fa_018b;
+    const GOLDEN: u64 = 0x5232_b069_1e67_4c07;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -2924,6 +2929,17 @@ mod tests {
         assert_eq!(
             as_peer(vec![plan(1)]).authorize(PlayerId(1), false, speaks),
             Err(ProtoError::Authority("resource plan from a non-host"))
+        );
+        // The game speed: the host's script sets it, a peer may not, nor the host for a seat.
+        let speed = |seat| Command { player: seat, seq: 1, kind: CommandKind::GameSpeed(4) };
+        assert_eq!(as_host(vec![speed(PlayerId::SCRIPT)]).authorize(PlayerId(0), true, speaks), Ok(()));
+        assert_eq!(
+            as_peer(vec![speed(PlayerId(1))]).authorize(PlayerId(1), false, speaks),
+            Err(ProtoError::Authority("game speed from a non-host"))
+        );
+        assert_eq!(
+            as_host(vec![speed(PlayerId(0))]).authorize(PlayerId(0), true, speaks),
+            Err(ProtoError::Authority("game speed from a non-host"))
         );
     }
 

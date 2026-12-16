@@ -1,0 +1,4 @@
+# Roots mission Lua: game speed as shared lockstep state (part of #2028)
+
+- [?] Whether a saved game keeps a script's game-speed setting, and how a script's setting and the player's own speed choice combine: in the original both write one session setting (the last writer wins); STA64 keeps the script's setting in the snapshot and multiplies the player's match speed on top of the script's ratio to the profile's default setting (interim, an STA64 rule). Bench checklist #1772: set the speed by script, save, load and compare the pace; change the player's speed after a script set one. Not measured.
+- [ ] Multiplayer games pace turns by the lockstep turn configuration's `speed_percent`, which the client does not use; a script's speed reaches every peer's clock, but the turn pacing does not follow it yet. (#2028)

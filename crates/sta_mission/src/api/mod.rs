@@ -672,6 +672,21 @@ impl Ctx {
             .unwrap_or(view_pos)
     }
 
+    /// The session's game-speed setting as a script reads it: the latest one this script queued
+    /// this tick, else the sim's, else the profile's default setting.
+    pub fn game_speed(&self) -> i64 {
+        let queued = self.commands.iter().rev().find_map(|c| match c.kind {
+            CommandKind::GameSpeed(setting) => Some(setting),
+            _ => None,
+        });
+        if let Some(setting) = queued.or(self.view.attrs.game_speed) {
+            return i64::from(setting);
+        }
+        let profile = self.content.as_ref().map_or(sta_content::Profile::default(), |db| db.profile());
+        let rules = self.content.as_ref().map(|db| db.rules().game_speed(profile));
+        rules.unwrap_or_else(sta_content::GameSpeed::compiled).default_setting
+    }
+
     pub fn try_push(&mut self, player: PlayerId, kind: CommandKind) -> Result<u32, &'static str> {
         let seq = self.seq.get(&player).copied().unwrap_or(0)
             .checked_add(1).ok_or("command sequence exhausted")?;

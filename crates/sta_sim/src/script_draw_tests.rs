@@ -80,6 +80,7 @@ fn load_with(sim: &Sim, rows: &ScriptDrawRows) -> Result<Sim, SnapshotError> {
     // The records appended after it: the remembered drop-off stations and the resource plans.
     let mut after = postcard::to_allocvec(&sim.economy.remembered_rows()).unwrap();
     after.extend(postcard::to_allocvec(&sim.economy.plan_rows()).unwrap());
+    after.extend(postcard::to_allocvec(&sim.script_game_speed).unwrap());
     let rest = body.strip_suffix(after.as_slice()).expect("the later record is last");
     let mut out = rest.strip_suffix(own.as_slice()).expect("the record is before it").to_vec();
     out.extend(postcard::to_allocvec(rows).unwrap());

@@ -913,6 +913,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.script_draw.rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.remembered_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.plan_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.script_game_speed).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1467,6 +1468,15 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the game-speed setting a mission script set.
+        let (script_game_speed, rest): (Option<u16>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (None, rest)
+        };
+        if script_game_speed == Some(0) {
+            return Err(corrupt("a game-speed setting below one"));
+        }
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1881,6 +1891,7 @@ impl Sim {
             recycles,
             nebula_shields,
             mission_switches,
+            script_game_speed,
             script_paused,
             held_orders,
             groups,
@@ -2567,11 +2578,11 @@ mod tests {
         // No trailer is damage, not another build; the last numbered format had none and loads.
         assert!(matches!(Sim::from_snapshot(body, sim.content.clone()), Err(SnapshotError::Corrupt(_))));
         // Format 127 ends before the records appended in the development format, here twelve empty
-        // lists: the special energy maximums, the resource node flags, the script-written objects
+        // lists and an unset game speed: the special energy maximums, the resource node flags, the script-written objects
         // (three lists), the crew trade tally, the craft-system fields, the seen nodes and the draw
         // scales and seat colours (two lists), the remembered drop-off stations and the computer
-        // players' resource plans.
-        let mut numbered = body[..body.len() - 12].to_vec();
+        // players' resource plans, then the script's unset game speed.
+        let mut numbered = body[..body.len() - 13].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

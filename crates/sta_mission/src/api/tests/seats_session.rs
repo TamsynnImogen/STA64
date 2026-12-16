@@ -129,12 +129,32 @@ fn game_speed_answers_the_profile_default_setting() {
     assert_eq!(speed(rules_db(header, Profile::Sta2Classic)), 3, "other engines have no reader");
     assert_eq!(MissionRuntime::from_source("missions/T.lua", "", 1).eval::<i64>("return Game.gameSpeed").unwrap(), 3);
 
-    let rt = runtime_on(rules_db(header, Profile::Fo4), MissionConfig::default());
+}
+
+#[test]
+fn a_script_sets_the_session_speed_through_the_sim() {
+    use sta_sim::command::CommandKind;
+    use sta_sim::setup::{GameOptions, GameSetup};
+    use sta_sim::Sim;
+    let header = "int cfgDEFAULT_GAMESPEED = 7;\n";
+    let mut rt = runtime_on(rules_db(header, Profile::Fo4), MissionConfig::default());
     rt.eval::<()>("Game.gameSpeed = 0; Game.gameSpeed = -2").unwrap();
-    assert!(rt.unsupported().is_empty(), "the loader ignores a speed below one: {:?}", rt.unsupported());
-    rt.eval::<()>("Game.gameSpeed = 9").unwrap();
-    assert!(rt.unsupported().iter().any(|(k, _)| k.contains("Game.gameSpeed = n")), "{:?}", rt.unsupported());
-    assert_eq!(rt.eval::<i64>("return Game.gameSpeed").unwrap(), 7, "the session speed is unchanged");
+    assert!(rt.take_commands().is_empty(), "the loader ignores a setting below one");
+    assert_eq!(rt.eval::<i64>("return Game.gameSpeed").unwrap(), 7);
+    assert!(rt.eval::<()>("Game.gameSpeed = 'fast'").is_err());
+    rt.eval::<()>("Game.gameSpeed = 9.7").unwrap();
+    assert_eq!(rt.eval::<i64>("return Game.gameSpeed").unwrap(), 9, "the queued setting reads back at once");
+    let commands = rt.take_commands();
+    assert_eq!(commands.iter().map(|c| (c.player, c.kind.clone())).collect::<Vec<_>>(), [(PlayerId::SCRIPT, CommandKind::GameSpeed(9))]);
+    assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
+
+    // The sim keeps it, and a script that starts from that world reads it.
+    let db = Arc::new(sta_content::fake::db());
+    let mut sim = Sim::from_setup(&GameSetup { seed: 1, map: Arc::new(MapDef::empty()), content: db.clone(), players: Vec::new(), options: GameOptions::default() });
+    let view = (*sim.step(&commands).view).clone();
+    assert_eq!(view.attrs.game_speed, Some(9));
+    let later = runtime_on(rules_db(header, Profile::Fo4), MissionConfig { view: Some(view), ..MissionConfig::default() });
+    assert_eq!(later.eval::<i64>("return Game.gameSpeed").unwrap(), 9);
 }
 
 #[test]
