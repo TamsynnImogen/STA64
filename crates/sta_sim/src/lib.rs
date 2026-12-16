@@ -578,9 +578,12 @@ impl Sim {
                 {
                     return false;
                 }
-                let (unlocked, attacked) = self.mine_ships(&db, c, &unlocked, *node);
-                // Aimed at a transfer station: the freighters remember it (`economy::remembered`).
-                let takers = if self.units.get(*node).is_some_and(|s| economy::is_drop_off_target(&db, s)) {
+                // Aimed at a transfer station: the freighters remember it (`economy::remembered`),
+                // an enemy's too, before any ships-weapon attack is considered (the engine tests
+                // for a transfer station first; read from the executables, static).
+                let drop_off = self.units.get(*node).is_some_and(|s| economy::is_drop_off_target(&db, s));
+                let (unlocked, attacked) = if drop_off { (unlocked, false) } else { self.mine_ships(&db, c, &unlocked, *node) };
+                let takers = if drop_off {
                     self.economy.order_mine_station(&db, &self.units, c.player, &unlocked, *node, &self.ai_seats)
                 } else {
                     self.economy.order_mine(&db, &self.units, c.player, &unlocked, *node)

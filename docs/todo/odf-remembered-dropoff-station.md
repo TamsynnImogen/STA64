@@ -7,9 +7,9 @@
 
 ## Follow-ups
 
-- [ ] A computer player's freighter drops its node when it reaches the station to unload, and picks a new node from there after unloading (read from the executable, static). STA64 keeps the node; only the remembered station follows the engine there (forgotten after the unload).
-- [ ] Mine order on an enemy mining station, starbase or trading station: the engines take the remembered-station path before the ships-weapon attack, so a freighter with such a weapon only remembers the station (read from the executable, static). STA64 still attacks with the weapon first (`economy::ships`).
-- [ ] The stock and other Armada II family engines run their no-node mining step every tick on the way to a station; STA64 re-checks the remembered station each tick there but not "no station left, pick a node" (a stock freighter whose only station is lost on the way waits with its load instead of mining on).
+- [x] A computer player's freighter drops its node when it reaches the station to unload, and picks a new node from there after unloading (read from the executables, static; the same drop-off step in every Armada II family engine). Done in odf/mine-order-differences.
+- [x] Mine order on an enemy mining station, starbase or trading station: the freighter only remembers the station, no ships-weapon attack (read from the executable, static). Done in odf/mine-order-differences.
+- [x] The stock and other Armada II family engines run their no-node mining step every tick on the way to a station: a freighter whose station is lost on the way takes the nearest other one, or picks a node and mines on with its load (read from the executable, static). Done in odf/mine-order-differences.
 - [ ] Empty freighter's carried resource for the right-click test: the engine keeps the last resource it carried; STA64 counts the class's first hold once the job record is gone (interim).
-- [ ] Armada II `Mine(unit, craft)`: the engine passes any live object, so a craft target gives the salvage attack; STA64 still turns it into Mine without a node (interim).
-- [ ] A computer player's idle freighter: the engine's stop handler re-orders Mine without a node, which forgets the remembered station (read from the executable, static). `sta_ai` re-orders Mine at a node instead, so a station a script set stays remembered.
+- [x] Armada II `Mine(unit, craft)`: the engine passes any live object, so a craft target gives the ships-weapon attack (read from the executable, static). Done in odf/mine-order-differences.
+- [x] A computer player's idle freighter: the engine's stop handler re-orders Mine without a node, which forgets the remembered station (read from the executable, static). Done in odf/mine-order-differences: its work does not end with no node; it forgets the station and looks for a node every update, and `sta_ai` orders Mine without a node.

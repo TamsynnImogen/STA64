@@ -784,6 +784,40 @@ fn a_mine_order_on_an_enemy_ship_fires_the_freighters_weapon_for_ships() {
     assert!(sim.view().unit(enemy).unwrap().hull[0] < fixed(200));
 }
 
+/// A Mine order on an enemy transfer station only makes the freighter remember it, even with a
+/// weapon for ships: the engine tests for a transfer station first (read from the executables,
+/// static).
+#[test]
+fn a_mine_order_on_an_enemy_transfer_station_is_remembered_not_attacked() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let beam = special("extract", A2Effect::Stock(StockSpecial::Beam {
+        effect: Beam::ResourceExtraction { rate: fixed(30), conversion: fixed(1), interval: 1 },
+        drain: Fixed::ZERO, reach: fixed(200),
+    }), A2Target::Entity, false);
+    let mut harvester = ship("harvester", &["extract"]);
+    harvester.miner = true;
+    harvester.max_dilithium = fixed(40);
+    harvester.max_biomatter = Some(fixed(100));
+    harvester.weapon_for_ships = Some("extract".to_owned());
+    let mut depot = UnitDef::new("depot", "starbase");
+    depot.movement = sta_content::fake::db().units().find(|u| u.odf == "fx_station").unwrap().movement;
+    depot.hull = fixed(200);
+    let db = ContentDb::builder().profile(Profile::Sta2Classic)
+        .unit(harvester).unit(depot).weapon(beam).build().unwrap();
+    let mut sim = setup(db);
+    let with = spawn(&mut sim, "harvester", 0, 0);
+    let station = spawn(&mut sim, "depot", 1, 90);
+    let order = Order::Mine { units: vec![with], node: station };
+    let out = sim.step(&[Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(order) }]);
+    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == with)));
+    // Taken as the Mine order (an empty hold forgets the station at its first step).
+    assert!(out.events.iter().any(|e| matches!(e, SimEvent::Ordered { units, kind: crate::event::OrderedKind::Mine, .. } if units == &vec![with])));
+    for _ in 0..5 {
+        sim.step(&[]);
+    }
+    assert_eq!(sim.view().unit(station).unwrap().hull[0], fixed(200));
+}
+
 #[test]
 fn plasma_overload_delays_only_the_selected_caster_mount_at_launch() {
     let mut gun = WeaponDef::new("gun", "phaser", WeaponKind::Beam);

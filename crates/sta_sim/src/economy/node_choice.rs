@@ -154,6 +154,25 @@ pub(crate) fn stops_loaded_without_node(db: &ContentDb) -> bool {
     db.profile() == sta_content::Profile::Fo4
 }
 
+/// Whether a freighter of `owner` whose mining step finds no node keeps its Mine order without a
+/// node and looks again every update, instead of ending the work. The Armada II family engines'
+/// stop handler orders a computer player's freighter to mine again without a node, and Roots'
+/// does the same for a freighter of a marked class (`stop_resumes_mining`) whose seat no computer
+/// player runs (read from the executables, static). That order forgets the remembered station.
+pub(crate) fn keeps_looking(db: &ContentDb, def: sta_core::ContentKey, owner: PlayerId, ai_seats: &[PlayerId]) -> bool {
+    picks_in_step(db)
+        && (ai_seats.contains(&owner)
+            || db.profile() == sta_content::Profile::Fo4
+                && db.unit(def).and_then(|d| d.latinum_freighter).is_some_and(|l| l.stop_resumes_mining))
+}
+
+/// Whether a computer player's freighter drops its node when it reaches the station to unload, so
+/// it picks a node again from there once its hold is empty (the Armada II family's drop-off step,
+/// the same in every engine of it; read from the executables, static).
+pub(crate) fn drops_node_at_station(db: &ContentDb, owner: PlayerId, ai_seats: &[PlayerId]) -> bool {
+    picks_in_step(db) && ai_seats.contains(&owner)
+}
+
 /// Whether the profile runs a freighter's own node choice (the Armada II family). Armada I (not
 /// measured) and Native keep STA64's earlier rule: the nearest node, chosen at the order.
 pub(crate) fn picks_in_step(db: &ContentDb) -> bool {

@@ -318,7 +318,7 @@ fn a_destroyed_unit_with_a_dying_phase_pays_at_lethal_damage_once() {
 }
 
 #[test]
-fn a_roots_marker_freighter_with_no_node_stops() {
+fn a_roots_marker_freighter_with_no_node_stops_and_keeps_looking() {
     let mut sim = game_with_content(db(Profile::Fo4, |u| {
         if u.odf == "fx_miner" {
             u.latinum_freighter = Some(LatinumFreighter { stop_resumes_mining: true, ..latinum(1.0, 0.0) });
@@ -331,8 +331,11 @@ fn a_roots_marker_freighter_with_no_node_stops() {
     assert!(sim.unit(miner).unwrap().target.is_some());
     let out = sim.step(&[Command { player: owner, seq: 2, kind: CommandKind::Order(Order::Stop { units: vec![miner] }) }]);
     assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
-    assert!(!sim.economy.is_mining(miner));
     assert!(sim.unit(miner).unwrap().target.is_none(), "it stops");
+    // Its Mine order without a node stays: it looks for a node every update (`node_choice::keeps_looking`).
+    sim.step(&[]);
+    assert_eq!(sim.economy.miners.get(miner).map(|m| (m.node, m.phase)), Some((EntityId::NONE, super::Phase::ToNode)));
+    assert!(sim.unit(miner).unwrap().target.is_none());
 }
 
 /// The destroyed cost is charged at the dying start, at once: a script that removes the unit

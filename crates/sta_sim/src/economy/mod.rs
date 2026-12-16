@@ -960,14 +960,14 @@ impl Economy {
                 self.docks.remove(id);
                 continue;
             };
-            // Roots runs its no-node step every tick on the way to a station too, until the
-            // freighter joins the station's line (`remembered`).
-            let roots_heading_home = !node_choice::unloads_before_picking(db)
-                && m.phase == Phase::ToDock
+            // The Armada II family runs its no-node step every tick on the way to a station too,
+            // until the freighter joins the station's line (`remembered`): a station lost on the
+            // way sends it to the nearest other one, or to a node when none is left.
+            let heading_home = m.phase == Phase::ToDock
                 && m.node == EntityId::NONE
                 && self.docks.get(id).is_none_or(|t| t.joined.is_none());
             if let Some(ctx) = pick.as_mut()
-                && (matches!(m.phase, Phase::ToNode | Phase::Mining) || roots_heading_home)
+                && (matches!(m.phase, Phase::ToNode | Phase::Mining) || heading_home)
                 && (m.node == EntityId::NONE || !self.node_valid(db, units, ctx.orbited(db, units), m.node, m.res))
             {
                 if m.node == EntityId::NONE && self.no_node_drop_off(db, units, id, &m, def) {
@@ -996,6 +996,22 @@ impl Economy {
                             m.node = node;
                             m.res = res;
                             m.phase = Phase::ToNode;
+                        }
+                        None if node_choice::keeps_looking(db, def, owner, world.ai_seats) => {
+                            // Its stop handler orders it to mine again without a node: it waits
+                            // where it is with any load and looks again next update.
+                            set_target(units, id, None);
+                            self.docks.remove(id);
+                            self.forget_station(id);
+                            if m.node != EntityId::NONE || m.phase != Phase::ToNode {
+                                events.push(SimEvent::MinerPhase { id, phase: crate::event::MinerPhase::Idle, node: m.node, dock: None });
+                            }
+                            m.node = EntityId::NONE;
+                            m.unloaded = Fixed::ZERO;
+                            m.phase = Phase::ToNode;
+                            self.miners.insert(id, m);
+                            ctx.moved(db, units, id, EntityId::NONE);
+                            continue;
                         }
                         None if m.cargo > Fixed::ZERO && node_choice::stops_loaded_without_node(db) => {
                             // Roots: the order ends where the freighter is, the load aboard.
@@ -1175,6 +1191,11 @@ impl Economy {
                         if ticket.joined.is_none() {
                             ticket.joined = Some(tick);
                             self.docks.insert(id, ticket);
+                            // A computer player's freighter drops its node here and picks again
+                            // once its hold is empty (`node_choice::drops_node_at_station`).
+                            if node_choice::drops_node_at_station(db, owner, world.ai_seats) {
+                                m.node = EntityId::NONE;
+                            }
                         }
                         if !can_dock {
                             if let Some(ship) = units.get_mut(id) {
@@ -1249,6 +1270,12 @@ impl Economy {
                                     Some((node, res)) => {
                                         m.node = node;
                                         m.res = res;
+                                        m.phase = Phase::ToNode;
+                                    }
+                                    None if node_choice::keeps_looking(db, def, owner, world.ai_seats) => {
+                                        // It mines again without a node and looks every update.
+                                        self.forget_station(id);
+                                        m.node = EntityId::NONE;
                                         m.phase = Phase::ToNode;
                                     }
                                     None => {
@@ -1456,3 +1483,5 @@ mod freight_rules_tests;
 mod script_world_tests;
 #[cfg(test)]
 mod remembered_tests;
+#[cfg(test)]
+mod mine_order_tests;

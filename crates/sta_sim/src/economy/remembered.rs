@@ -3,7 +3,9 @@
 //! except where noted):
 //!
 //! - A Mine order aimed at a station of a transfer class (`starbase`, `mining`,
-//!   `trading_station`) makes the freighter remember it, whoever owns it and whatever its state.
+//!   `trading_station`) makes the freighter remember it, whoever owns it and whatever its state;
+//!   the engine tests for such a station before a freighter's weapon for ships, so an enemy's
+//!   is remembered, not attacked.
 //!   A freighter of a seat no computer player runs drops its node with it; a computer player's
 //!   keeps its node. The player gives this order by right-clicking an own, finished station that
 //!   takes the freighter's carried resource ([`crate::context`]); a mission by aiming Mine at it.
@@ -14,7 +16,10 @@
 //!   the freighter goes there whatever the nearest station is; when it is not, the freighter
 //!   forgets it and takes the nearest. An empty freighter with no node forgets it at once, so a
 //!   freighter without a node forgets it after unloading there, as does a computer player's
-//!   freighter (the engine drops its node when it reaches the station).
+//!   freighter (the engine drops its node when it reaches the station,
+//!   [`super::node_choice::drops_node_at_station`]). The no-node step runs every update on the way
+//!   to the station, so a station lost on the way sends the freighter to the nearest other one, or
+//!   to a node (stock, Fleet Operations 3.x and Evolution).
 //! - Roots replaces the step a freighter with no node runs: a valid remembered station takes the
 //!   load whatever its size; an invalid one is forgotten and the nearest station is sought only
 //!   with a full hold; with none remembered the freighter goes mining with its load. The step runs
