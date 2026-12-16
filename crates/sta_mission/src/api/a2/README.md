@@ -241,8 +241,11 @@ unit itself as the object when no target is given; MMM loader source, read).
 This is a STA64 port-compatibility policy, not native Go/Move equivalence.
 
 `Entity:giveOrder(Order.Mine)` (also with an explicit nil target) and `Mine(unit, h)` with a
-handle that is no live resource node send MINE without a node, as the engine does (read
-from the executable, static): the script chooses nothing. In the Armada II family the
+handle that is no live object send MINE without a node, as the engine does (read from the
+executable, static): the script chooses nothing. In the Armada II family `Mine(unit, h)` passes
+any live object (a transfer station is remembered as the drop-off, an enemy craft gets the
+freighter's ships-weapon attack, any other target Mine without a node in the sim for script orders, inferred);
+elsewhere a live object that is no node is MINE without a node. In the Armada II family the
 freighter's own mining step unloads any cargo, then picks its node from where it is and
 stops when there is none (`sta_sim::economy::node_choice`); Armada I and Native pick the
 nearest node when the order arrives. Explicit entity targets keep their existing behavior;

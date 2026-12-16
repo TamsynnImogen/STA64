@@ -827,10 +827,13 @@ fn mine_at_a_transfer_station_passes_it_in_the_armada_ii_family() {
         [[0.0, 0.0, 0.0], [100.0, 0.0, 0.0], [300.0, 0.0, 0.0], [5000.0, 0.0, 0.0]],
     );
     let (a, station) = (s.ids[0], s.ids[2]);
-    // The freighter remembers the station as its drop-off (the sim's `economy::remembered`); a
-    // handle that is neither node nor transfer station is still MINE without a node.
+    // The freighter remembers the station as its drop-off (the sim's `economy::remembered`); any
+    // other live object passes too (on a craft, the sim's ships-weapon attack), and a dead or
+    // absent handle is MINE without a node.
     let (_, commands) = run(&s, "A2.Mine(a, s)");
     assert_eq!(orders(&commands), vec![(PlayerId(0), Order::Mine { units: vec![a], node: station })]);
     let (_, commands) = run(&s, "A2.Mine(a, b)");
+    assert_eq!(orders(&commands), vec![(PlayerId(0), Order::Mine { units: vec![a], node: s.ids[1] })]);
+    let (_, commands) = run(&s, "A2.Mine(a, 0)");
     assert_eq!(orders(&commands), vec![(PlayerId(0), Order::Mine { units: vec![a], node: EntityId::NONE })]);
 }

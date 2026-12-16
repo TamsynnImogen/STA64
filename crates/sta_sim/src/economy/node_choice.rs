@@ -154,6 +154,18 @@ pub(crate) fn stops_loaded_without_node(db: &ContentDb) -> bool {
     db.profile() == sta_content::Profile::Fo4
 }
 
+/// Whether a freighter of `owner` whose mining step finds no node keeps its Mine order without a
+/// node and looks again every update, instead of ending the work. The Armada II family engines'
+/// stop handler orders a computer player's freighter to mine again without a node, and Roots'
+/// does the same for a freighter of a marked class (`stop_resumes_mining`) whose seat no computer
+/// player runs (read from the executables, static). That order forgets the remembered station.
+pub(crate) fn keeps_looking(db: &ContentDb, def: sta_core::ContentKey, owner: PlayerId, ai_seats: &[PlayerId]) -> bool {
+    picks_in_step(db)
+        && (ai_seats.contains(&owner)
+            || db.profile() == sta_content::Profile::Fo4
+                && db.unit(def).and_then(|d| d.latinum_freighter).is_some_and(|l| l.stop_resumes_mining))
+}
+
 /// Whether the profile runs a freighter's own node choice (the Armada II family). Armada I (not
 /// measured) and Native keep STA64's earlier rule: the nearest node, chosen at the order.
 pub(crate) fn picks_in_step(db: &ContentDb) -> bool {
@@ -372,11 +384,27 @@ pub(super) struct PickCtx<'a> {
     orbited: Option<BTreeSet<EntityId>>,
     threats: Threats,
     on_node: Option<OnNode>,
+    /// The live resource nodes without an orbital mining station, ascending id.
+    candidates: Option<std::rc::Rc<Vec<EntityId>>>,
 }
 
 impl<'a> PickCtx<'a> {
     pub(super) fn new(world: ChoiceWorld<'a>) -> Self {
-        PickCtx { world, orbited: None, threats: Threats::default(), on_node: None }
+        PickCtx { world, orbited: None, threats: Threats::default(), on_node: None, candidates: None }
+    }
+
+    /// The nodes a pick may take ([`Self::candidates`]), listed once per step.
+    fn candidates(&mut self, db: &ContentDb, units: &Entities) -> std::rc::Rc<Vec<EntityId>> {
+        if let Some(c) = &self.candidates {
+            return c.clone();
+        }
+        let orbited = self.orbited(db, units);
+        let list: Vec<EntityId> = units.iter()
+            .filter(|n| n.kind == EntityKind::Resource && !n.flags.contains(UnitFlags::DYING)
+                && db.unit(n.def).is_none_or(EntityKind::mineable_def) && !orbited.contains(&n.id))
+            .map(|n| n.id)
+            .collect();
+        self.candidates.insert(std::rc::Rc::new(list)).clone()
     }
 
     /// The nodes that have an orbital mining station.
@@ -464,10 +492,11 @@ impl Economy {
         let miner = db.unit(freighter.def)?;
         let fleet_ops = db.profile().has_fo_hook();
         let owner = freighter.owner;
-        ctx.orbited(db, units);
-        let orbited = ctx.orbited.as_ref()?;
-        let nodes = units.iter().filter(|n| n.kind == EntityKind::Resource && !n.flags.contains(UnitFlags::DYING)
-            && db.unit(n.def).is_none_or(EntityKind::mineable_def) && !orbited.contains(&n.id));
+        let candidates = ctx.candidates(db, units);
+        if candidates.is_empty() {
+            return None;
+        }
+        let nodes = candidates.iter().filter_map(|&id| units.get(id));
         if !ctx.world.ai_seats.contains(&owner) {
             let seen = |id: EntityId| {
                 let mask = self.seen_mask(id);
