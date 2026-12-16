@@ -7,7 +7,8 @@
 //!   them raw, as the loader's setters do (the amount kept within 0..1e9); a freighter with no
 //!   job gets an idle record with no node holding the write, which stays while it holds a load
 //!   or a resource other than the freighter's first;
-//! - `source` is the node of its job, `station` the station its berth ticket names, and
+//! - `source` is the node of its job, `station` the station it remembers from a Mine order aimed
+//!   at one (`remembered`), and
 //!   `droppingOff` is set while it heads for a station to unload until it joins the station's
 //!   line (the engine sets the flag while the freighter moves to the station and clears it when
 //!   it queues there);
@@ -84,7 +85,9 @@ impl Economy {
                     amount: job.map_or(Fixed::ZERO, |m| m.cargo),
                     holds,
                     source: job.map(|m| m.node).filter(|&n| units.get(n).is_some_and(|n| n.kind == EntityKind::Resource)),
-                    station: ticket.map(|t| t.station).filter(|&s| units.contains(s)),
+                    // The loader's `station` is the remembered drop-off station (`remembered`; the
+                    // loader reads the same engine field, static), not the one it is headed for.
+                    station: self.remembered_of(u.id).filter(|&s| units.contains(s)),
                     dropping_off: job.is_some_and(|m| m.phase == Phase::ToDock) && ticket.is_none_or(|t| t.joined.is_none()),
                 })
             })

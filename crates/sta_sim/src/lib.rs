@@ -579,7 +579,12 @@ impl Sim {
                     return false;
                 }
                 let (unlocked, attacked) = self.mine_ships(&db, c, &unlocked, *node);
-                let takers = self.economy.order_mine(&db, &self.units, c.player, &unlocked, *node);
+                // Aimed at a transfer station: the freighters remember it (`economy::remembered`).
+                let takers = if self.units.get(*node).is_some_and(|s| economy::is_drop_off_target(&db, s)) {
+                    self.economy.order_mine_station(&db, &self.units, c.player, &unlocked, *node, &self.ai_seats)
+                } else {
+                    self.economy.order_mine(&db, &self.units, c.player, &unlocked, *node)
+                };
                 self.clear_scripted(c.player, &takers);
                 attacked || !takers.is_empty()
             }
@@ -612,6 +617,10 @@ impl Sim {
                 self.clear_scripted(c.player, &eligible);
                 self.weapons.stop_attack(&self.units, c.player, &eligible);
                 self.alerts.clear_aims(&self.units, c.player, &eligible);
+                if !stand_down {
+                    // A stop while mining forgets the remembered station (`economy::remembered`).
+                    self.economy.forget_on_stop(&eligible);
+                }
                 self.economy.cancel(&self.units, c.player, &eligible);
                 if let Some(db) = self.content.clone() {
                     self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);

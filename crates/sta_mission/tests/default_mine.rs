@@ -254,3 +254,53 @@ fn explicit_target_is_preserved_and_an_invalid_target_does_not_order() {
         no_resource.errors()
     );
 }
+
+/// The fake content under the Roots profile (the Armada II family remembers drop-off stations).
+fn roots_content() -> Arc<ContentDb> {
+    let base = fake::db();
+    let mut builder = ContentDb::builder().profile(sta_content::Profile::Fo4).features(base.features().clone());
+    for weapon in base.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    for unit in base.units() {
+        builder = builder.unit(unit.clone());
+    }
+    Arc::new(builder.build().unwrap())
+}
+
+#[test]
+fn give_order_mine_at_a_station_makes_the_freighter_remember_it() {
+    let (mut setup, _, _) = setup(&[]);
+    let content = roots_content();
+    let mut map = (*setup.map).clone();
+    for (index, (odf, pos)) in [("fx_miner", point(0, 0, 0)), ("fx_station", point(3000, 0, 0))].into_iter().enumerate() {
+        map.objects.push(MapObject {
+            odf: odf.into(),
+            owner: Some(0),
+            pos,
+            heading: (Fixed::ZERO, Fixed::ONE),
+            label: Some(format!("obj_{index}")),
+            initial: None,
+        });
+    }
+    setup.map = Arc::new(map);
+    setup.content = content.clone();
+    let mut sim = Sim::from_setup(&setup);
+    let miner = labeled(&sim, "obj_0");
+    let station = labeled(&sim, "obj_1");
+    let mut rt = runtime(
+        &sim,
+        content,
+        // A load aboard: an empty freighter with no node forgets the station at its next step.
+        "miner = EntityFinder():findOne({ odf='fx_miner' }); miner.amount = 50; miner:giveOrder(Order.Mine, EntityFinder():findOne({ odf='fx_station' }))",
+    );
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    let commands = rt.take_commands();
+    assert_eq!(commands.len(), 2, "{commands:?}");
+    assert_eq!(commands[1].kind, CommandKind::ScriptOrder(Order::Mine { units: vec![miner], node: station }));
+    let out = sim.step(&commands);
+    assert!(!out.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })), "{:?}", out.events);
+    sim.step(&[]);
+    let row = sim.view().mission_objects.freighter(miner).cloned().expect("freighter row");
+    assert_eq!(row.station, Some(station), "the loader's `station` reads the remembered station");
+}

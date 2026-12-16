@@ -70,6 +70,8 @@ mod orbital;
 mod passive;
 mod crew;
 mod personnel;
+mod remembered;
+pub(crate) use remembered::{carried_slot, is_drop_off_target, offers_drop_off};
 pub mod recycle;
 #[cfg(test)]
 mod recycle_tests;
@@ -389,6 +391,9 @@ pub struct Economy {
     /// their data's `infinite`; ascending id. Saved, and hashed once any row exists.
     infinite: BTreeMap<EntityId, bool>,
     docks: Table<dock::Ticket>,
+    /// The drop-off station each freighter remembers from a Mine order aimed at it
+    /// ([`remembered`]), ascending freighter id. Saved, and hashed once any row exists.
+    remembered: BTreeMap<EntityId, EntityId>,
     traders: Table<trade::Merchant>,
     /// Latinum each team's cargo ships unloaded at each team's stations, `((from, to), amount)`
     /// ascending (#1445, `GetLatinumTraded`); saved, and hashed once any row exists.
@@ -538,7 +543,7 @@ impl Economy {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty()
+        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty()
     }
 
     /// A player's stock per resource id; empty until they have any.
@@ -714,6 +719,12 @@ impl Economy {
         node: EntityId,
     ) -> Vec<EntityId> {
         let explicit = if node == EntityId::NONE {
+            // A Mine order without a node forgets any remembered station ([`remembered`]).
+            for id in ids {
+                if units.get(*id).is_some_and(|u| !player.is_player() || u.owner == player) {
+                    self.forget_station(*id);
+                }
+            }
             None
         } else {
             let Some(n) = units.get(node).filter(|n| n.kind == EntityKind::Resource
@@ -949,16 +960,19 @@ impl Economy {
                 self.docks.remove(id);
                 continue;
             };
+            // Roots runs its no-node step every tick on the way to a station too, until the
+            // freighter joins the station's line (`remembered`).
+            let roots_heading_home = !node_choice::unloads_before_picking(db)
+                && m.phase == Phase::ToDock
+                && m.node == EntityId::NONE
+                && self.docks.get(id).is_none_or(|t| t.joined.is_none());
             if let Some(ctx) = pick.as_mut()
-                && matches!(m.phase, Phase::ToNode | Phase::Mining)
+                && (matches!(m.phase, Phase::ToNode | Phase::Mining) || roots_heading_home)
                 && (m.node == EntityId::NONE || !self.node_valid(db, units, ctx.orbited(db, units), m.node, m.res))
             {
-                if m.node == EntityId::NONE
-                    && m.cargo > Fixed::ZERO
-                    && node_choice::unloads_before_picking(db)
-                    && self.has_drop_off(db, units, id, m.res, cfg.unload)
-                {
-                    // Told to mine without a node: the cargo is unloaded first.
+                if m.node == EntityId::NONE && self.no_node_drop_off(db, units, id, &m, def) {
+                    // No node: the cargo is unloaded first, at the remembered station when it
+                    // takes it (`remembered`).
                     m.phase = Phase::ToDock;
                 } else {
                     let race = attrs.race(id).or_else(|| db.unit(def).map(|d| d.race.as_str())).unwrap_or("");
@@ -1112,7 +1126,8 @@ impl Economy {
                             set_target(units, id, None);
                             break;
                         }
-                        let Some(mut ticket) = self.destination(db, units, id, m.res, cfg.unload) else {
+                        let dying_ok = !node_choice::unloads_before_picking(db) && m.node == EntityId::NONE;
+                        let Some(mut ticket) = self.destination(db, units, id, m.res, cfg.unload, dying_ok) else {
                             // Retain a beamless freighter's last leg. A beam miner
                             // clears its old orbit point when there is no receiver.
                             if mining_range(db, def, Some(node_def)).is_some() {
@@ -1218,6 +1233,12 @@ impl Economy {
                                 amount: m.unloaded,
                             });
                             m.unloaded = Fixed::ZERO;
+                            // Empty with no node, it forgets its station at its next step; a
+                            // computer player's freighter dropped its node on arrival
+                            // (`remembered`).
+                            if m.node == EntityId::NONE || (pick.is_some() && world.ai_seats.contains(&owner)) {
+                                self.forget_station(id);
+                            }
                             // The Armada II family keeps a node that is still worth mining, else
                             // picks one from the station (`node_choice`); with none the work ends.
                             if let Some(ctx) = pick.as_mut()
@@ -1336,6 +1357,7 @@ impl Economy {
                 h.u64(ticket.joined.map_or(0, |tick| tick.saturating_add(1)));
             }
         }
+        self.hash_remembered(h);
         self.hash_personnel(h);
         self.hash_adjust(h);
         self.hash_trade(h);
@@ -1432,3 +1454,5 @@ mod mining_rate_tests;
 mod freight_rules_tests;
 #[cfg(test)]
 mod script_world_tests;
+#[cfg(test)]
+mod remembered_tests;

@@ -11,10 +11,10 @@ use sta_content::{MapDef, NodeIncome, Profile, UnitDef};
 use sta_core::TeamId;
 use std::sync::Arc;
 
-const HUMAN: PlayerId = PlayerId(0);
-const AI: PlayerId = PlayerId(1);
+pub(super) const HUMAN: PlayerId = PlayerId(0);
+pub(super) const AI: PlayerId = PlayerId(1);
 
-fn n(v: i32) -> Fixed {
+pub(super) fn n(v: i32) -> Fixed {
     Fixed::from_int(v)
 }
 
@@ -24,7 +24,7 @@ fn v3(x: i32, y: i32, z: i32) -> Vec3 {
 
 /// The fake content under `profile`: nodes mine at the fake freighter's rate, the station takes
 /// dilithium, plus a few invented node and freighter classes.
-fn content(profile: Profile, edit: impl Fn(&mut UnitDef)) -> sta_content::ContentDb {
+pub(super) fn content(profile: Profile, edit: impl Fn(&mut UnitDef)) -> sta_content::ContentDb {
     let base = sta_content::fake::db();
     let mut builder = sta_content::ContentDb::builder().profile(profile).features(base.features().clone());
     for weapon in base.weapons() {
@@ -64,7 +64,7 @@ fn content(profile: Profile, edit: impl Fn(&mut UnitDef)) -> sta_content::Conten
     builder.unit(small).unit(latinum).unit(low).unit(host).unit(orbital).unit(other_race).build().unwrap()
 }
 
-fn game(content: sta_content::ContentDb) -> Sim {
+pub(super) fn game(content: sta_content::ContentDb) -> Sim {
     let seat = |id: u8, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
     Sim::from_setup(&GameSetup {
         seed: 5,
@@ -86,7 +86,7 @@ fn node_of(sim: &Sim, freighter: EntityId) -> Option<EntityId> {
     sim.economy.miners.get(freighter).map(|m| m.node)
 }
 
-fn loaded(sim: &mut Sim, freighter: EntityId, cargo: i32) {
+pub(super) fn loaded(sim: &mut Sim, freighter: EntityId, cargo: i32) {
     sim.economy.miners.insert(freighter, Miner { node: EntityId::NONE, res: 0, cargo: n(cargo), unloaded: Fixed::ZERO, phase: Phase::Idle });
 }
 

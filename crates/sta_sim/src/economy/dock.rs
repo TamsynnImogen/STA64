@@ -137,8 +137,20 @@ impl Economy {
         id: EntityId,
         cargo: u8,
         fallback: Fixed,
+        dying_ok: bool,
     ) -> Option<Ticket> {
         let miner = units.get(id)?;
+        // A remembered station that takes the load wins over the nearest; one that does not is
+        // forgotten. Roots' step with no node still heads for a dying one (`remembered`).
+        let load = self.miners.get(id).map_or(Fixed::ZERO, |m| m.cargo);
+        if let Some(remembered) = self.remembered_of(id) {
+            match self.memory(db, units, id, cargo, load, fallback) {
+                super::remembered::Memory::Valid => return Some(self.book(id, remembered)),
+                super::remembered::Memory::Dying if dying_ok => return Some(self.book(id, remembered)),
+                super::remembered::Memory::Invalid => self.forget_station(id),
+                _ => {}
+            }
+        }
         if let Some(ticket) = self.docks.get(id).copied() {
             if units
                 .get(ticket.station)
@@ -180,6 +192,18 @@ impl Economy {
         };
         self.docks.insert(id, ticket);
         Some(ticket)
+    }
+
+    /// The ticket of `id` for `station`: the one it holds there, else a fresh one.
+    fn book(&mut self, id: EntityId, station: EntityId) -> Ticket {
+        match self.docks.get(id).copied() {
+            Some(ticket) if ticket.station == station => ticket,
+            _ => {
+                let ticket = Ticket { station, joined: None };
+                self.docks.insert(id, ticket);
+                ticket
+            }
+        }
     }
 
     pub(super) fn queue_ahead(

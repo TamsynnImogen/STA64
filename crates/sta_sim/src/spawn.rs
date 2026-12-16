@@ -422,6 +422,7 @@ impl Sim {
         self.engagement.remove(id);
         self.economy.remove_docks(id);
         self.economy.forget_infinite(id);
+        self.economy.forget_removed(id);
         self.script_objects.forget(id);
         self.craft_systems.forget(id);
         self.script_draw.forget(id);

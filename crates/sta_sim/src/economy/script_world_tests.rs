@@ -115,7 +115,9 @@ fn a_script_fills_an_idle_freighters_hold_and_it_delivers_it() {
     assert!(mine(&mut sim, 0, m, node));
     let row = sim.view().mission_objects.freighter(m).copied().unwrap();
     assert!(row.dropping_off, "a loaded freighter heads off to unload first");
-    assert_eq!((row.source, row.station), (Some(node), Some(station)));
+    // `station` is the remembered drop-off (`remembered`), not the station it heads for.
+    assert_eq!((row.source, row.station), (Some(node), None));
+    assert!(sim.economy.docks.get(m).is_some_and(|t| t.station == station));
     for _ in 0..3000 {
         if stock(&sim, 0) - start >= Fixed::from_int(70) {
             return;
