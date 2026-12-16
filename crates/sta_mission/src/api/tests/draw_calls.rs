@@ -68,7 +68,7 @@ fn a_seat_colour_reads_back_unclamped_and_reaches_the_simulation() {
     g.run(2);
     let before: String = g.global("BEFORE");
     let after: String = g.global("AFTER");
-    assert_eq!((before, after), ("1,1,1".into(), "0.25,2,-1".into()), "white before a write (interim)");
+    assert_eq!((before, after), ("1,1,1".into(), "0.25,2,-1".into()), "white for a seat without a map colour");
     assert!(!g.global::<bool>("BAD"));
     let rgb = [Fixed::from_f64(0.25), Fixed::from_int(2), Fixed::from_int(-1)];
     assert_eq!(g.view.appearance.seat_colours, [(PlayerId(1), rgb)]);

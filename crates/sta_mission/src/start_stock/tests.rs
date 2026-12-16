@@ -25,7 +25,7 @@ fn bare(controls: [Control; 2]) -> (Sim, WorldView, Arc<ContentDb>) {
 }
 
 fn table(human: [f32; 3], ai: [f32; 3]) -> Vec<sta_bzn::TeamStart> {
-    let t = |v: [f32; 3], crew, officers| sta_bzn::TeamStart { dilithium: v[0], latinum: v[1], metal: v[2], biomatter: 77.0, crew, officers };
+    let t = |v: [f32; 3], crew, officers| sta_bzn::TeamStart { dilithium: v[0], latinum: v[1], metal: v[2], biomatter: 77.0, crew, officers, colour: None };
     vec![t(human, 1717.0, 321), t(ai, 2828.0, 0)]
 }
 
@@ -398,4 +398,122 @@ fn an_unreadable_map_is_refused_and_does_not_fall_back_to_the_header() {
     assert!(play(&mut rt, &mut sim, &mut view, 2).is_empty());
     let listed: Vec<_> = rt.unsupported().into_iter().filter(|(n, _)| n.contains("could not be read")).collect();
     assert_eq!(listed.len(), 1, "{listed:?}");
+}
+
+/// `fake::db()` with an own-authored colour table: entry 1 and entry 2 differ, entry 3 is not set.
+fn palette_db() -> Arc<ContentDb> {
+    let entries = sta_content::team_palette::parse("empty = 0.5 0.5 0.5\nfirst = 0.25 0.5 1\nsecond = 1 0.75 0\n");
+    let palette = sta_content::TeamPalette::from_entries(&entries, sta_content::Profile::Native, Some("odf/other/teamcolor.odf"));
+    Arc::new(fake::db().with_team_palette(palette))
+}
+
+fn palette_bare(db: &Arc<ContentDb>) -> (Sim, WorldView) {
+    let seat = |n: u8, control| PlayerSetup { id: PlayerId(n), team: TeamId(n), race: "fx".into(), control };
+    let setup = GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat(0, Control::Human), seat(1, Control::Idle)], options: GameOptions::default() };
+    let sim = Sim::from_setup(&setup);
+    let view = (*sim.view()).clone();
+    (sim, view)
+}
+
+fn coloured(colours: [Option<u32>; 2]) -> Vec<SeatStart> {
+    let mut t = table([1.0, 2.0, 3.0], [4.0, 5.0, 6.0]);
+    t[0].colour = colours[0];
+    t[1].colour = colours[1];
+    from_table(&t)
+}
+
+fn rgb(c: [f64; 3]) -> [Fixed; 3] {
+    c.map(Fixed::from_f64)
+}
+
+const FIRST: [f64; 3] = [0.25, 0.5, 1.0];
+const SECOND: [f64; 3] = [1.0, 0.75, 0.0];
+
+/// Records each seat's colour as the script's first step reads it (Armada team n is seat n - 1).
+const READ_FIRST: &str = "DONE = false
+MMM.register(function()
+    if DONE then return end
+    DONE = true
+    local a, b = Player(1).color, Player(2).color
+    BEFORE = { a.r, a.g, a.b, b.r, b.g, b.b }
+end)";
+
+fn before(rt: &MissionRuntime) -> Vec<f64> {
+    rt.eval::<(f64, f64, f64, f64, f64, f64)>("return table.unpack(BEFORE)").map(|t| vec![t.0, t.1, t.2, t.3, t.4, t.5]).unwrap()
+}
+
+#[test]
+fn each_mission_seat_reads_its_map_colour_before_a_script_writes_one() {
+    let db = palette_db();
+    let (mut sim, mut view) = palette_bare(&db);
+    let mut rt = runtime(READ_FIRST, &view, &db, coloured([Some(2), Some(1)]));
+    play(&mut rt, &mut sim, &mut view, 3);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    assert_eq!(before(&rt), [SECOND, FIRST].concat(), "the first step reads each seat's map entry, not white");
+    assert_eq!(view.appearance.seat_colours, [(PlayerId(0), rgb(SECOND)), (PlayerId(1), rgb(FIRST))], "simulation state");
+    let later: (f64, f64, f64) = rt.eval("local c = Player(2).color; return c.r, c.g, c.b").unwrap();
+    assert_eq!(later, (FIRST[0], FIRST[1], FIRST[2]), "from the view");
+}
+
+#[test]
+fn a_map_colour_past_the_table_or_unset_writes_nothing() {
+    let db = palette_db();
+    let (mut sim, mut view) = palette_bare(&db);
+    let mut rt = runtime(READ_FIRST, &view, &db, coloured([Some(3), None]));
+    let sent = play(&mut rt, &mut sim, &mut view, 2);
+    assert!(!sent.iter().any(|c| matches!(c.kind, CommandKind::Edit(Edit::SeatColour(..)))));
+    assert!(view.appearance.seat_colours.is_empty());
+    assert_eq!(before(&rt), [1.0; 6], "white, as before");
+}
+
+#[test]
+fn a_script_write_on_the_first_step_wins_over_the_map_colour() {
+    let db = palette_db();
+    let (mut sim, mut view) = palette_bare(&db);
+    let script = "DONE = false
+    MMM.register(function()
+        if DONE then return end
+        DONE = true
+        Player(2).color = Color(0.125, 0.25, 0.375)
+    end)";
+    let mut rt = runtime(script, &view, &db, coloured([Some(1), Some(2)]));
+    play(&mut rt, &mut sim, &mut view, 3);
+    assert!(rt.errors().is_empty(), "{:?}", rt.errors());
+    assert_eq!(view.appearance.seat_colours, [(PlayerId(0), rgb(FIRST)), (PlayerId(1), rgb([0.125, 0.25, 0.375]))]);
+}
+
+#[test]
+fn map_colours_survive_a_save_and_a_replay_of_the_commands() {
+    let db = palette_db();
+    let (mut sim, mut view) = palette_bare(&db);
+    let mut rt = runtime("", &view, &db, coloured([Some(1), Some(2)]));
+    let mut ticks = Vec::new();
+    for _ in 0..3 {
+        let mut out = Vec::new();
+        rt.think(&view, &[], &mut out);
+        ticks.push(out.clone());
+        view = (*sim.step(&out).view).clone();
+    }
+    let want = [(PlayerId(0), rgb(FIRST)), (PlayerId(1), rgb(SECOND))];
+    assert_eq!(view.appearance.seat_colours, want);
+    let restored = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+    assert_eq!(restored.view().appearance.seat_colours, want, "saved and restored");
+    assert_eq!(restored.view().digest, sim.view().digest);
+    // A second peer (or a replay) steps the same commands without running the script.
+    let (mut peer, _) = palette_bare(&db);
+    let mut last = None;
+    for out in &ticks {
+        last = Some(peer.step(out).view.clone());
+    }
+    let last = last.unwrap();
+    assert_eq!(last.appearance.seat_colours, want, "the same on a second peer");
+    assert_eq!(last.digest, sim.view().digest);
+}
+
+#[test]
+fn a_game_without_a_mission_keeps_no_seat_colour() {
+    let db = palette_db();
+    let (mut sim, _) = palette_bare(&db);
+    let view = sim.step(&[]).view.clone();
+    assert!(view.appearance.seat_colours.is_empty(), "only a mission's start writes map colours");
 }

@@ -59,6 +59,8 @@ pub struct ContentDb {
     formations: Arc<crate::Formations>,
     /// The computer player's threat-map settings (`AI/strategic_AI_config.txt`, Armada II family).
     strategic_map: crate::StrategicMap,
+    /// The team colour table (`teamcolor.odf`, Armada II family): mission seats' colours before a script writes one.
+    team_palette: Arc<crate::TeamPalette>,
     /// Armada I's play-physics block (CON-52): only under `Sta1Classic`, and
     /// only when the file is there and usable.
     a1_play: Option<crate::A1Dynamics>,
@@ -128,6 +130,18 @@ impl ContentDb {
     /// This database with these threat-map settings, digested (D10).
     pub fn with_strategic_map(mut self, map: crate::StrategicMap) -> Self {
         self.strategic_map = map;
+        self.digest = digest_of(&self);
+        self
+    }
+
+    /// The team colour table: the mount's `teamcolor.odf` for the Armada II family, else the stock palette.
+    pub fn team_palette(&self) -> &crate::TeamPalette {
+        &self.team_palette
+    }
+
+    /// This database with this team colour table, digested (D10).
+    pub fn with_team_palette(mut self, palette: crate::TeamPalette) -> Self {
+        self.team_palette = Arc::new(palette);
         self.digest = digest_of(&self);
         self
     }
@@ -426,7 +440,10 @@ impl ContentDb {
             if profile.is_armada2() {
                 let (strategic_map, map_warnings) = crate::StrategicMap::load(vfs);
                 warnings.extend(map_warnings);
-                db.with_strategic_map(strategic_map)
+                // Mission seats take their map's colour entry from it (`sta_mission::start_stock`).
+                let (palette, palette_warnings) = crate::TeamPalette::load(vfs, profile);
+                warnings.extend(palette_warnings);
+                db.with_strategic_map(strategic_map).with_team_palette(palette)
             } else {
                 db
             }
@@ -1384,7 +1401,7 @@ impl ContentBuilder {
         let mut db = ContentDb {
             defs, profile: self.profile, features: self.features, resources,
             tech: self.tech.map(Arc::new), instant_action: Arc::default(), map_confinement, construction_confinement, has_map_confinement,
-            map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(), strategic_map: crate::StrategicMap::default(),
+            map_confinement_warnings, rules: crate::Rules::default(), formations: Arc::default(), strategic_map: crate::StrategicMap::default(), team_palette: Arc::new(crate::TeamPalette::stock()),
             a1_play: self.a1_play.filter(|_| self.profile == Profile::Sta1Classic), a1_officer_policy: false, explosions: Arc::default(), packs: Vec::new(),
             xp_denied: Arc::default(),
             race_officer_text: Arc::default(),
@@ -2668,6 +2685,7 @@ fn digest_entries(db: &ContentDb, era: ContentEra) -> Vec<DigestEntry> {
     }
     out.extend(db.formations.digest_entries());
     out.extend(db.strategic_map.digest_entries());
+    out.extend(db.team_palette.digest_entries());
     out.push(DigestEntry::new("content:profile", db.lineage()));
     out.push(DigestEntry::new("content:features", features_text(&db.features, db.profile, era, None)));
     if db.profile.is_armada2() {

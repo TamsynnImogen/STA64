@@ -428,13 +428,21 @@ pub struct TeamStart {
     pub crew: f32,
     /// The team's officer limit.
     pub officers: i32,
+    /// The team's palette entry number (its team colour): the entry of the profile's `teamcolor.odf` name
+    /// table its hulls and marks take in a mission. `None` when the record is not there or is negative.
+    pub colour: Option<u32>,
 }
 
 /// The team table of a binary map: eight blocks after the objects, block `n` for team `n + 1` (Armada team
 /// numbers; block 0 is the human seat of a mission). Two block shapes are recognised from the record
 /// structure alone (not from a profile name): the older one is two i32 (not read) and eleven records; the
 /// newer one has one extra one-byte bool record after the two i32, and when it is true an i16 and a string
-/// record (a team name) follow it, so blocks of the newer shape vary in length. The eleven records are
+/// record (a team name) follow it, so blocks of the newer shape vary in length. The two i32 close the record
+/// of the team before (team 0 for block 0): its team colour and its map colour entry numbers, so team `n`'s
+/// colour is the first i32 of block `n` (`n` from 1 to 7) and team 8's is the first of the two i32 records right
+/// after the table. Read from the executable, static (the team loader reads both numbers last and takes the
+/// colour table's entry for each), and checked against the stock Armada II and Roots campaign maps, read from
+/// data (each campaign's own race takes its race entry; teams a map leaves unused hold 0). The eleven records are
 /// dilithium, latinum and metal as f32 each followed by a zero pad, then biomatter ("supply") as f32, the
 /// officer limit as i32, the crew capacity, crew and one more f32; dilithium, latinum, metal, biomatter,
 /// the officer limit and crew are read. The two shapes cannot be mistaken for each other (the third
@@ -481,7 +489,7 @@ pub fn team_table(data: &[u8]) -> TeamTable {
     // A block is two i32 (not read), an optional extra bool record (the newer shape; a true bool is followed by
     // an i16 and a string record, a team name), then eleven records: dilithium, pad, latinum, pad, metal, pad,
     // biomatter ("supply"), officer limit (i32), crew capacity, crew, one more float. Returns the index of
-    // those eleven records and the index after the block. The two shapes cannot be confused: the third record
+    // those eleven records and the index after the block (the block starts at the two i32). The two shapes cannot be confused: the third record
     // is an f32 in one and a one-byte bool in the other.
     const TAIL: [u32; 11] = [5, 5, 5, 5, 5, 5, 5, 4, 5, 5, 5];
     let block_at = |i: usize| -> Option<(usize, usize)> {
@@ -512,29 +520,38 @@ pub fn team_table(data: &[u8]) -> TeamTable {
         let mut tails = Vec::new();
         let mut at = i;
         while let Some((t, end)) = block_at(at) {
-            tails.push(t);
+            tails.push((at, t));
             at = end;
         }
         if tails.is_empty() {
             i += 1;
         } else {
             i = at;
-            runs.push(tails);
+            runs.push((tails, at));
         }
     }
     if runs.is_empty() {
         return TeamTable::Absent;
     }
-    let [tails] = &runs[..] else { return TeamTable::Refused(runs.iter().map(Vec::len).collect()) };
+    let lengths = || runs.iter().map(|(tails, _)| tails.len()).collect();
+    let [(tails, after)] = &runs[..] else { return TeamTable::Refused(lengths()) };
     if tails.len() != 8 {
-        return TeamTable::Refused(runs.iter().map(Vec::len).collect());
+        return TeamTable::Refused(lengths());
     }
     let f = |i: usize| f32::from_le_bytes(recs[i].data.try_into().unwrap());
     let n = |i: usize| i32::from_le_bytes(recs[i].data.try_into().unwrap());
+    // Team `k + 1`'s colour closes its record: the first i32 of the next block, or the record after the table.
+    let colour = |k: usize| {
+        let at = tails.get(k + 1).map_or(*after, |&(start, _)| start);
+        recs.get(at).filter(|r| r.kind == 4).and_then(Rec::i32).and_then(|v| u32::try_from(v).ok())
+    };
     TeamTable::Found(
         tails
             .iter()
-            .map(|&t| TeamStart { dilithium: f(t), latinum: f(t + 2), metal: f(t + 4), biomatter: f(t + 6), officers: n(t + 7), crew: f(t + 9) })
+            .enumerate()
+            .map(|(k, &(_, t))| TeamStart {
+                dilithium: f(t), latinum: f(t + 2), metal: f(t + 4), biomatter: f(t + 6), officers: n(t + 7), crew: f(t + 9), colour: colour(k),
+            })
             .collect(),
     )
 }
@@ -806,14 +823,45 @@ PrjID = 4d62616b7500\r\nEntityID [1] =\r\n7\r\nteam [1] =\r\n2\r\nlabel = Baku\r
         out
     }
 
+    /// [`team_map`] with each block's two leading i32 set to `colours[n]` (team `n`'s pair) and team 8's pair
+    /// after the table, own-authored numbers.
+    fn team_map_coloured(colours: [i32; 9]) -> Vec<u8> {
+        let plain = team_map(&[[1.0, 2.0, 3.0]; 8]);
+        let start = binary_start(&plain).unwrap();
+        let mut recs: Vec<(u32, Vec<u8>)> = records(&plain, start).unwrap().into_iter().map(|r| (r.kind, r.data.to_vec())).collect();
+        // One header record, then thirteen per block.
+        for (n, &c) in colours[..8].iter().enumerate() {
+            recs[1 + 13 * n].1 = c.to_le_bytes().to_vec();
+            recs[2 + 13 * n].1 = c.to_le_bytes().to_vec();
+        }
+        recs.push((4, colours[8].to_le_bytes().to_vec()));
+        recs.push((4, colours[8].to_le_bytes().to_vec()));
+        let mut out = plain[..start].to_vec();
+        for (kind, data) in recs {
+            out.extend_from_slice(&kind.to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&data);
+        }
+        out
+    }
+
+    #[test]
+    fn team_colours_close_each_team_record() {
+        let got = team_starts(&team_map_coloured([0, 5, 9, 2, 0, 0, 0, 0, 11]));
+        let colours: Vec<_> = got.iter().map(|t| t.colour).collect();
+        assert_eq!(colours, [Some(5), Some(9), Some(2), Some(0), Some(0), Some(0), Some(0), Some(11)], "team n's pair opens block n");
+        let negative = team_starts(&team_map_coloured([0, -1, 3, 0, 0, 0, 0, 0, 0]));
+        assert_eq!((negative[0].colour, negative[1].colour), (None, Some(3)));
+    }
+
     #[test]
     fn team_starts_reads_the_eight_block_table() {
         let mut teams = vec![[4321.0, 65.0, 987.0]; 8];
         teams[0] = [1234.0, 56.0, 789.0];
         let got = team_starts(&team_map(&teams));
         assert_eq!(got.len(), 8);
-        assert_eq!(got[0], TeamStart { dilithium: 1234.0, latinum: 56.0, metal: 789.0, biomatter: 8888.0, crew: 1717.0, officers: 321 });
-        assert_eq!(got[7], TeamStart { dilithium: 4321.0, latinum: 65.0, metal: 987.0, biomatter: 8888.0, crew: 1717.0, officers: 321 });
+        assert_eq!(got[0], TeamStart { dilithium: 1234.0, latinum: 56.0, metal: 789.0, biomatter: 8888.0, crew: 1717.0, officers: 321, colour: Some(0) });
+        assert_eq!(got[7], TeamStart { dilithium: 4321.0, latinum: 65.0, metal: 987.0, biomatter: 8888.0, crew: 1717.0, officers: 321, colour: None }, "nothing after the table");
     }
 
     /// The newer block shape, own-authored: one extra bool record after the two i32, and when it is true an
@@ -854,7 +902,7 @@ PrjID = 4d62616b7500\r\nEntityID [1] =\r\n7\r\nteam [1] =\r\n2\r\nlabel = Baku\r
         for named in [[false; 8], [true, false, false, false, false, false, false, false], [true; 8]] {
             let got = team_starts(&team_map_v2(&teams, &named));
             assert_eq!(got.len(), 8, "{named:?}");
-            assert_eq!(got[0], TeamStart { dilithium: 1234.0, latinum: 56.0, metal: 789.0, biomatter: 8888.0, crew: 1717.0, officers: 321 });
+            assert_eq!(got[0], TeamStart { dilithium: 1234.0, latinum: 56.0, metal: 789.0, biomatter: 8888.0, crew: 1717.0, officers: 321, colour: Some(0) });
             assert_eq!(got[7].biomatter, 8895.0);
             assert_eq!((got[7].dilithium, got[7].crew), (4321.0, 1717.0));
         }

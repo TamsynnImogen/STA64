@@ -23,6 +23,15 @@
 //! pre-load defaults, for newer file versions); the header's `STARTING_BIOMATTER` is not read by that
 //! executable; for Armada II maps the same slot is applied by inference (its executable was not read).
 //!
+//! Team colour: every seat whose team record names a palette entry gets that entry of the content's team
+//! colour table ([`sta_content::TeamPalette`]) as `Edit::SeatColour`, the state a script's `player.color`
+//! write sets, whether or not a host placed a loadout. Rule: the original applies the lobby's colours only
+//! outside its scripted-mission game type; in a mission every team keeps the colour its map record names,
+//! the entry of the colour table, and that is what `player.color` reads before a script writes one (read from
+//! the executable and the Roots loader, static). A number past the table, or a name the file does not set,
+//! writes nothing (the seat keeps its palette colour; not read). An Armada I table carries no colour here: the
+//! client applies an Armada I map's own team colours itself.
+//!
 //! An Armada I map's own team table gives dilithium, crew and officer limit ([`from_a1_table`]); the install
 //! header's `cfgStartingDilithium`, `cfgStartingCrew` and `cfgMaxOfficers` apply only to a map without a
 //! table ([`StartStock::or_header`]). "A host placed a loadout" asks for a written crew pool or a written
@@ -67,6 +76,9 @@ pub struct SeatStart {
     /// `officers` is the cap shown at the start, including the officer gain of the stations the seat owns
     /// finished at the start (an Armada I map record): [`queue`] writes it minus those gains as the base.
     pub officers_include_stations: bool,
+    /// The team record's palette entry number (`sta_bzn::TeamStart::colour`): the seat's team colour in a
+    /// mission. `None` for an Armada I table and the header start.
+    pub colour: Option<u32>,
 }
 
 const LIMIT: f32 = 1_000_000_000.0;
@@ -140,6 +152,7 @@ pub fn from_a1_table(table: &[sta_bzn::a1::A1TeamStart]) -> Vec<SeatStart> {
             crew_capacity: Some(whole(t.max_crew)).filter(|&c| c > 0),
             officers: Some(t.officers.clamp(0, LIMIT as i32)).filter(|&o| o > 0),
             officers_include_stations: true,
+            colour: None,
         })
         .collect()
 }
@@ -169,6 +182,7 @@ pub fn from_table(table: &[sta_bzn::TeamStart]) -> Vec<SeatStart> {
             crew_capacity: None,
             officers: Some(t.officers.clamp(0, LIMIT as i32)).filter(|&o| o > 0),
             officers_include_stations: false,
+            colour: t.colour,
         })
         .collect()
 }
@@ -184,7 +198,7 @@ pub fn header_start(rules: &sta_content::Rules, seats: impl IntoIterator<Item = 
     if dilithium.is_none() && crew.is_none() && officers.is_none() {
         return Vec::new();
     }
-    seats.into_iter().map(|seat| SeatStart { seat, dilithium, max_dilithium: None, latinum: None, metal: None, biomatter: None, crew, crew_capacity: None, officers, officers_include_stations: false }).collect()
+    seats.into_iter().map(|seat| SeatStart { seat, dilithium, max_dilithium: None, latinum: None, metal: None, biomatter: None, crew, crew_capacity: None, officers, officers_include_stations: false, colour: None }).collect()
 }
 
 impl StartStock {
@@ -247,6 +261,10 @@ pub(crate) fn queue(ctx: &mut Ctx, start: StartStock) {
             seat.officers = seat.officers.map(|record| record.saturating_sub(starting_gains(ctx.content.as_deref(), p)).max(0));
         }
         shown.extend(seat.edits(placed));
+        // A mission seat is drawn in its map colour whatever placed it (see the module).
+        if let Some(rgb) = seat.colour.and_then(|i| ctx.content.as_deref()?.team_palette().entry(i)) {
+            shown.push(Edit::SeatColour(seat.seat, rgb));
+        }
     }
     show(&mut ctx.view, &shown);
     for e in &shown {
@@ -280,6 +298,14 @@ pub(crate) fn show(view: &mut WorldView, edits: &[Edit]) {
                 Err(i) => view.attrs.seats.insert(i, sta_sim::attrs::SeatView {
                     player, dilithium_cap: Some(cap), ..Default::default()
                 }),
+            }
+            continue;
+        }
+        if let Edit::SeatColour(seat, rgb) = *e {
+            let rows = &mut view.appearance.seat_colours;
+            match rows.binary_search_by_key(&seat, |row| row.0) {
+                Ok(i) => rows[i].1 = rgb,
+                Err(i) => rows.insert(i, (seat, rgb)),
             }
             continue;
         }

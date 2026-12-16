@@ -30,75 +30,18 @@ pub struct Browser {
     pub info: String,
 }
 
-/// Where the engine finds `teamcolor.odf` (the exe names the bare file; the stock
-/// A2 install and its mods carry it in `odf/other/`). Searched in this order, the
-/// topmost mod layer first within each path.
-pub const TEAMCOLOR_PATHS: [&str; 3] = ["odf/other/teamcolor.odf", "odf/system/teamcolor.odf", "odf/teamcolor.odf"];
 
-/// The stock Armada II `odf/other/teamcolor.odf` palette, used when the install and
-/// its mods carry none (Fleet Operations Roots, A1's archive format aside). Values are
-/// the engine's team table as shipped: neutral, players 1-8 by file order, then the
-/// race base colours. Federation's is a pale grey (0.9), the neutral `empty` 0.5.
-pub const STOCK_TEAMCOLOR: &str = "empty = 0.5 0.5 0.5
-white = 0.9 0.9 0.9
-red = 1.0 0.0 0.0
-blue = 0.0 0.4 1.0
-green = 0.0 1.0 0.0
-yellow = 0.9 0.9 0.0
-purple = 0.686 0.0 1.0
-cyan = 0.0 1.0 0.784
-brown = 0.6 0.4 0.0
-orange = 1.0 0.588 0.0
-pink = 1.0 0.5 0.5
-magenta = 1.0 0.0 1.0
-gray = 0.5 0.5 0.5
-black = 0.0 0.0 0.0
-ferengi = 1.0 0.588 0.0
-dominion = 0.8 0.2 1.0
-klingon = 1.0 0.2 0.2
-romulan = 0.4 1.0 0.4
-borg = 0.0 0.6 0.4
-federation = 0.9 0.9 0.9
-cardassian = 0.9 0.6 0.0
-breen = 0.0 0.7 0.0
-sona = 0.8 0.8 0.8
-alien = 0.8 0.8 0.8
-";
 
-/// The names the Armada II engine reads `teamcolor.odf` through: entry i of the colour table is the value of
-/// name i, whatever the file's order (read from the executable, static). Stock Armada II only.
-pub const ARMADA_TWO_PALETTE_NAMES: [&str; 28] = [
-    "empty", "white", "red", "blue", "green", "yellow", "purple", "cyan", "brown", "orange", "pink", "magenta", "gray", "black", "ferengi", "dominion",
-    "klingon", "romulan", "borg", "federation", "cardassian", "breen", "sona", "alien", "brickred", "burntsienna", "ceruleanblue", "species8472",
-];
 
-/// The table every Fleet Operations hook puts in place of [`ARMADA_TWO_PALETTE_NAMES`] (the same in the 3.x,
-/// 4 and Roots hooks; read from the hooks, static). The hook's read and lookup loops stop one name short, so the
-/// last name is never read or found and its entry stays the null colour: [`FLEET_OPS_PALETTE_READ`].
-pub const FLEET_OPS_PALETTE_NAMES: [&str; 25] = [
-    "empty", "mpcolor01", "mpcolor02", "mpcolor03", "mpcolor04", "mpcolor05", "mpcolor06", "mpcolor07", "mpcolor08", "mpcolor09", "mpcolor10",
-    "mpcolor11", "mpcolor12", "mpcolor13", "mpcolor14", "mpcolor15", "mpcolor16", "dominion", "klingon", "federation", "borg", "ciadan", "romulan",
-    "iconian", "noxter",
-];
 
-/// How many names of [`FLEET_OPS_PALETTE_NAMES`] the hooks read (a hook bug, followed: bug-compatible).
-pub const FLEET_OPS_PALETTE_READ: usize = FLEET_OPS_PALETTE_NAMES.len() - 1;
+
+// The tables moved to content, which reads the same file for mission seats; the client keeps its own loader.
+pub use sta_content::team_palette::{ARMADA_ONE_PALETTE_NAMES, FLEET_OPS_PALETTE_NAMES, STOCK_TEAMCOLOR, TEAMCOLOR_PATHS, palette_names};
 
 /// The colour of a table name the file does not set: the engine's null colour, a zero-initialised static
 /// (inferred black; the run-time value is a bench question).
 pub const NULL_TEAM_COLOUR: Color = Color::srgb(0.0, 0.0, 0.0);
 
-/// The fixed name table a profile's engine reads `teamcolor.odf` through, or `None` for STA64's own profile,
-/// which keeps the file's entries in file order.
-pub fn palette_names(profile: sta_content::Profile) -> Option<&'static [&'static str]> {
-    use sta_content::Profile;
-    match profile {
-        Profile::Sta1Classic => Some(&ARMADA_ONE_PALETTE_NAMES),
-        Profile::Sta2Classic => Some(&ARMADA_TWO_PALETTE_NAMES),
-        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Some(&FLEET_OPS_PALETTE_NAMES[..FLEET_OPS_PALETTE_READ]),
-        Profile::Native => None,
-    }
-}
 
 /// Team colours from `teamcolor.odf` ([`TEAMCOLOR_PATHS`]). A loaded file is read through the profile's
 /// fixed name table ([`palette_names`]), so entry i is that table's name i; numbered `mpcolorNN` entries
@@ -275,14 +218,6 @@ impl TeamColours {
     }
 }
 
-/// The names the Armada I engine reads `teamcolor.odf` through, which are also the order an Armada I map's
-/// team table numbers them (the table stores an entry number, not a name; read from the executable, static).
-/// A palette loaded under that profile has every name ([`TeamColours::from_file`]); one built otherwise may
-/// lack a name, which then has no colour here.
-pub const ARMADA_ONE_PALETTE_NAMES: [&str; 27] = [
-    "empty", "white", "red", "blue", "green", "yellow", "purple", "cyan", "brown", "orange", "pink", "magenta", "gray", "black", "ferengi", "dominion",
-    "klingon", "romulan", "borg", "federation", "cardassian", "breen", "sona", "alien", "brickred", "burntsienna", "cerulean",
-];
 
 /// The colours an Armada I map's own team table gives its teams (`sta_bzn::Map::team_colours`): the entry
 /// a team's hulls take and the entry its marks take (read from the executable, static: the map keeps both
@@ -707,6 +642,7 @@ fn hud(browser: Res<Browser>, teams: Res<TeamColours>, mut q: Query<&mut Text, W
 #[cfg(test)]
 mod team_colour_tests {
     use super::*;
+    use sta_content::team_palette::{ARMADA_TWO_PALETTE_NAMES, FLEET_OPS_PALETTE_READ};
 
     #[test]
     fn stock_palette_is_the_fallback_and_federation_is_pale() {
