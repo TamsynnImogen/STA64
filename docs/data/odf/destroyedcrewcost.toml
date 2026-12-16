@@ -7,6 +7,6 @@ purpose = "Crew deducted from owner's pool when craft is lost or captured"
 
 [support]
 status = "partial"
-note = "Fleet Operations: crew the owner loses when the unit is destroyed (unscaled); a negative value refunds. Capture and decommission not established."
+note = "Fleet Operations: crew the owner loses when the unit is destroyed (unscaled); a negative value refunds. Capture and decommission not established. Charged in the destroy step at the dying start, once, so a script removing the unit later in the same tick does not take it back; a script explode or hull write and a team elimination pay nothing."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

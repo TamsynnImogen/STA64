@@ -1036,6 +1036,7 @@ impl Sim {
                 self.retire(old);
             }
             self.inherit_builder_races(from);
+            self.grant_officer_cap_bonuses(from);
             if let Some(db) = self.content.clone() { self.fleet_built(&db, from); }
             let built: Vec<EntityId> = self.events[from..].iter().filter_map(|e| match e { SimEvent::Spawned { id } => Some(*id), _ => None }).collect();
             for id in built {
@@ -1080,8 +1081,6 @@ impl Sim {
         // Script-written fields of units that are dying or gone go with them.
         self.script_objects.retain_live(&self.units);
         self.assign_craft_names();
-        // Fleet Operations `destroyed*Cost` of the units whose dying phase started this tick.
-        self.charge_costs_of_dying();
         self.check_armada_one_victory();
         self.tick += 1;
         if !self.script_paused {

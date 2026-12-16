@@ -357,7 +357,7 @@ impl crate::Sim {
             u.owner == player && matches!(u.kind, EntityKind::Craft | EntityKind::Station)
         }).map(|u| u.id).collect();
         for id in fleet {
-            self.despawn(id, None);
+            self.despawn_eliminated(id);
         }
         self.victory.eliminate(player, &mut self.events);
     }

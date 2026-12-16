@@ -7,6 +7,6 @@ purpose = "Cap on extra weapons the craft may take over or carry"
 
 [support]
 status = "yes"
-note = "Armada II family (absent counts as zero): a weapon is added to the craft only while its extra weapons number fewer than the cap, and the tech-assimilation beam is offered only below it, so a craft without the key can never use the beam. No effect in Armada I, which has no such key."
+note = "Armada II family (absent counts as zero): a weapon is added to the craft only while its extra weapons number fewer than the cap, and the tech-assimilation beam is offered only below it, so a craft without the key can never use the beam. Roots: also the officer-limit bonus of an officer-cap carrier (see percentNebulaWarn). No effect in Armada I, which has no such key."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

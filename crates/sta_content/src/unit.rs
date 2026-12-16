@@ -480,7 +480,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     if profile.is_armada2() && max_key.is_none() && current_key.is_none() {
         d.shields.max = d.hull;
     }
-    d.crew = r.fixed("crewCost");
+    // `crewCost` is a whole number in every engine: the fraction is dropped (read from the
+    // executables, static; the Fleet Operations engine class is unchanged).
+    d.crew = Fixed::from_int(r.num("crewCost").unwrap_or(0.0).clamp(0.0, 1.0e9).trunc() as i32);
     d.maximum_crew = odf.raw("maximumCrew").map(|_| r.fixed("maximumCrew"));
     // Command-palette relay flags: Armada I reads none of them (read from the executable, static),
     // so they stay absent there and recrew follows the class alone.
@@ -855,6 +857,14 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         });
     }
     d.stats = stats(odf, &file, warnings);
+    // Roots: a class whose `percentNebulaWarn` parses bit for bit to the engine's sentinel float
+    // carries an officer-cap bonus of its `maxExtraWeapons` (read from the executable, static);
+    // no other engine or hook has the sentinel.
+    if profile == crate::Profile::Fo4
+        && odf.f32("percentNebulaWarn").is_some_and(|v| v.to_bits() == ROOTS_OFFICER_CAP_SENTINEL.to_bits())
+    {
+        d.stats.officer_cap_bonus = Some(odf.i64("maxExtraWeapons").unwrap_or(0).clamp(-1_000_000_000, 1_000_000_000));
+    }
     if armada_one {
         // Armada II family keys with no string in Armada I (read from the executable, static).
         d.stats.ship_type = None;
@@ -1051,6 +1061,10 @@ fn creation_default(odf: &Odf, key: &str, file: &str, warnings: &mut Vec<Warning
     }
 }
 
+/// The `percentNebulaWarn` value that marks a Roots officer-cap carrier, compared as the parsed
+/// 32-bit float (read from the executable, static).
+const ROOTS_OFFICER_CAP_SENTINEL: f32 = 0.12345;
+
 /// The CON-55 stat keys of a unit ODF. A value that does not parse warns and stays unset.
 fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::UnitStatsDef {
     let mut r = Reader { odf, file, warnings };
@@ -1096,6 +1110,7 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         docking_speed_factor: signed(&mut r, "dockingSpeedFactor"),
         decommission_value: whole(&mut r, "decommissionValue"),
         ai_name: name(&mut r, "aiName"),
+        officer_cap_bonus: None,
     }
 }
 

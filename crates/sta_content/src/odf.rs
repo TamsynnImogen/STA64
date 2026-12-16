@@ -696,9 +696,11 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             // CON-51: the node's income keys, typed here (the sim's use is SIM-72's). Armada I has
             // none of them (`isInfinite`, `trickle*`, `miningRate`, `amt<R>`): its moons read
             // `infinite` instead, below (read from the executable, static).
-            let stock_planet = profile == Profile::Sta2Classic && def.class.0 == "planet";
+            // Every Armada II family node kind takes the engine's node defaults; no hook reads or
+            // patches the node keys (read from the executable and hooks, static).
+            let engine_defaults = profile.is_armada2();
             def.node_income = node.as_ref().filter(|_| profile != Profile::Sta1Classic && !a1_features).and_then(|n| {
-                crate::orbital_income::resolve_node(&format!("{}.odf", stem(text)), n, stock_planet, &mut warnings)
+                crate::orbital_income::resolve_node(&format!("{}.odf", stem(text)), n, engine_defaults, &mut warnings)
             });
         }
         let file = format!("{s}.odf");
@@ -903,8 +905,9 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         // the executable, static).
         let reads_can_handle = profile != Profile::Sta1Classic && !a1_features;
         def.station_mining = crate::orbital_income::resolve_station(&file, odf, &def.class.0, def.free_unit.is_some(), reads_can_handle, &model, &mut warnings);
-        // The stock planet mining class inherits a multiplier of one (static, #1786).
-        if profile == Profile::Sta2Classic && def.class.0 == "p_mining" && odf.raw("miningMultiplier").is_none()
+        // The planet mining class inherits a multiplier of one in every Armada II family profile;
+        // no hook reads the key (read from the executable and hooks, static, #1786).
+        if profile.is_armada2() && def.class.0 == "p_mining" && odf.raw("miningMultiplier").is_none()
             && let Some(station) = &mut def.station_mining
             && station.can_handle.is_some_and(|mask| mask.contains(&true))
         {

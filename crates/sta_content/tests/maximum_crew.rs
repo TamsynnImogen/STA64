@@ -87,3 +87,15 @@ fn hash_tracks_effective_capacity_only() {
     assert_ne!(missing.hash(), zero.hash());
     assert_ne!(larger.hash(), zero.hash());
 }
+
+/// `crewCost` is a whole number in every engine: the fraction is dropped, and an absent
+/// `maximumCrew` takes that whole value (read from the executables, static).
+#[test]
+fn crew_cost_drops_its_fraction_in_every_profile() {
+    for profile in [Profile::Native, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (db, warnings) = load(profile, &format!("{CRAFT}crewCost = 37.9\n"), None);
+        assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
+        assert_eq!(ship(&db).crew, f(37), "{profile:?}");
+        assert_eq!(ship(&db).maximum_crew, None);
+    }
+}

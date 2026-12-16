@@ -5,11 +5,12 @@
 //!
 //! Rule (read from the executable, static; the key names read from data; see the CON-51
 //! content fields): per tick of a living beam the station yields
-//! `miningRate x miningMultiplier x race miningRateModifier / TICK_HZ`, limited by what
-//! remains, into the owner's stock of the node's resource; the resource is the node's
-//! (`UnitDef::resource`, the first slot with `amt<slot>` above zero) when the station's
-//! `resourcesCanHandle` names it. At or below `trickleAmount` the node holds there and
-//! yields `trickleMiningRateFraction` of that rate; an infinite node never falls.
+//! `miningRate x miningMultiplier x race miningRateModifier / TICK_HZ` into its owner's metal,
+//! whatever it drains: it drains the first resource in engine order (dilithium, latinum, metal,
+//! biomatter) that its `resourcesCanHandle` names and the node still holds, limited by what
+//! remains. At or below `trickleAmount` the node holds there and yields
+//! `trickleMiningRateFraction` of that rate; an infinite node never falls. Absent keys take the
+//! engine defaults the content reader resolves (#1786).
 //!
 //! The beam: the sim keeps no beam state (the beam is a client effect). It is alive for
 //! `duration` ticks of every `refire` ticks of the station's mining weapon (the first
@@ -18,16 +19,14 @@
 //! (not measured). A station still being built, dying, owned by nobody, or with its weapons
 //! switched off (`UnitFlags::WEAPONS_OFF`: the beam is a weapon) earns nothing.
 //!
-//! Choices, labelled: a race without `miningRateModifier` counts 1 (the engine's default
-//! was not read); the single-player difficulty modifier is not applied (not graded); only
-//! the node's own resource is mined (the station's first handled slot with an amount is not
-//! chosen yet); a station without `miningMultiplier` earns nothing (its default is copied from a
-//! template class in the engine, not read).
+//! Choices, labelled: a race without `miningRateModifier` counts 1; the single-player
+//! difficulty modifier is not applied yet (`docs/todo/economy-mining-rate.md`).
 
 use sta_content::ContentDb;
 use sta_core::{Fixed, PlayerId};
 
-use super::{Economy, RESOURCES, node_resource, per_tick, planet_trickle, is_infinite, start_amount};
+use super::{Economy, RESOURCES, mine_step, node_rate, node_trickle, per_tick};
+use sta_content::resources::METAL;
 use crate::production::orbit;
 use crate::world::{Entities, NEUTRAL};
 
@@ -75,32 +74,30 @@ impl Economy {
                 continue;
             }
             let Some(planet) = orbit::on_ring(&planets, e.pos) else { continue };
-            let Some(pd) = units.get(planet.id).and_then(|p| db.unit(p.def)) else { continue };
-            let Some(node) = pd.node_income else { continue };
-            let Some(rate) = node.mining_rate else { continue };
-            let kind = usize::from(node_resource(db, units.get(planet.id).map_or(e.def, |p| p.def))).min(RESOURCES - 1);
-            if !handles[kind] {
+            let Some(planet_def) = units.get(planet.id).map(|p| p.def) else { continue };
+            // A planet without node data holds nothing; Native content needs an authored rate.
+            let Some(node) = db.unit(planet_def).and_then(|p| p.node_income) else { continue };
+            if node.mining_rate.is_none() && !db.profile().is_armada2() {
                 continue;
             }
-            let race = race_modifiers.iter().find(|(p, _)| *p == e.owner).and_then(|(_, m)| *m).unwrap_or(Fixed::ONE);
-            let per = per_tick(product(rate, mult, race));
-            let def = units.get(planet.id).map_or(e.def, |p| p.def);
-            let left = self.nodes.get(planet.id).copied().unwrap_or_else(|| start_amount(db, def));
-            let trickle = planet_trickle(db, def);
-            let amount = if is_infinite(db, def) {
-                per
-            } else if let Some((_, fraction)) = trickle.filter(|(floor, _)| left <= *floor) {
-                // Held at the floor.
-                per * fraction
-            } else {
-                let take = per.min(left);
-                // Taking the node below its trickle amount leaves it at the amount.
-                let rest = trickle.map_or(left - take, |(floor, _)| (left - take).max(floor));
-                self.nodes.insert(planet.id, rest);
-                take
+            // The first resource in engine order that the station handles and the node still
+            // holds; none: nothing happens (read from the executable, static, #1786).
+            let Some(kind) = (0..RESOURCES as u8).find(|&r| {
+                handles[usize::from(r)] && self.left_of(db, planet.id, planet_def, r) > Fixed::ZERO
+            }) else {
+                continue;
             };
+            let race = race_modifiers.iter().find(|(p, _)| *p == e.owner).and_then(|(_, m)| *m).unwrap_or(Fixed::ONE);
+            let per = per_tick(product(node_rate(db, planet_def), mult, race));
+            let left = self.left_of(db, planet.id, planet_def, kind);
+            let infinite = self.is_infinite(db, planet.id, planet_def);
+            let (amount, rest) = mine_step(node_trickle(db, planet_def, infinite), infinite, left, per, per);
+            if let Some(rest) = rest {
+                self.set_left(db, planet.id, planet_def, kind, rest);
+            }
+            // Whatever pool it drains, the station banks metal (read from the executable, static).
             if amount > Fixed::ZERO {
-                self.slot(e.owner)[kind] = self.slot(e.owner)[kind] + amount;
+                self.slot(e.owner)[METAL] = self.slot(e.owner)[METAL] + amount;
             }
         }
     }

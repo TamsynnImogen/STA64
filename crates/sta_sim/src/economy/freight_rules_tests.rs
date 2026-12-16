@@ -334,3 +334,42 @@ fn a_roots_marker_freighter_with_no_node_stops() {
     assert!(!sim.economy.is_mining(miner));
     assert!(sim.unit(miner).unwrap().target.is_none(), "it stops");
 }
+
+/// The destroyed cost is charged at the dying start, at once: a script that removes the unit
+/// later in the same tick does not take the charge back (read from the hooks, static).
+#[test]
+fn a_unit_removed_by_a_script_in_the_tick_its_dying_phase_starts_still_pays() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = game_with_content(db_dying(profile, true, |u| {
+            if u.odf == "fx_miner" {
+                u.destroyed_cost = Some(DestroyedCost { resources: [Fixed::from_int(30), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO], crew: Fixed::ZERO });
+            }
+        }));
+        let owner = PlayerId(0);
+        let miner = spawn(&mut sim, "fx_miner", owner, v(0, 0));
+        sim.economy.set_stock(owner, [Fixed::from_int(100), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+        sim.step(&[
+            Command { player: PlayerId::BENCH, seq: 9, kind: CommandKind::Edit(Edit::Damage(miner, Fixed::from_int(100_000))) },
+            Command { player: PlayerId::BENCH, seq: 10, kind: CommandKind::Edit(Edit::Remove(miner)) },
+        ]);
+        assert!(sim.unit(miner).is_none(), "{profile:?}");
+        assert_eq!(sim.economy.stock_of(owner)[DILITHIUM], Fixed::from_int(70), "{profile:?}");
+    }
+}
+
+/// A team elimination removes the team's units without charging their destroyed cost: it never
+/// reaches the hooks' destroy routine (read from the hooks and the executable, static).
+#[test]
+fn a_team_elimination_charges_no_destroyed_cost() {
+    let mut sim = game_with_content(db(Profile::Fo4, |u| {
+        if u.odf == "fx_miner" {
+            u.destroyed_cost = Some(DestroyedCost { resources: [Fixed::from_int(30), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO], crew: Fixed::ZERO });
+        }
+    }));
+    let owner = PlayerId(0);
+    let miner = spawn(&mut sim, "fx_miner", owner, v(0, 0));
+    sim.economy.set_stock(owner, [Fixed::from_int(100), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+    sim.eliminate_objective_fleet(owner);
+    assert!(sim.unit(miner).is_none());
+    assert_eq!(sim.economy.stock_of(owner)[DILITHIUM], Fixed::from_int(100));
+}

@@ -78,6 +78,40 @@ impl Sim {
         }
     }
 
+    /// Roots officer-cap carriers finished by a producer this tick raise the producer's team's
+    /// raw officer limit by the class's bonus (read from the executable, static). Map-placed and
+    /// script-spawned units are no build and add nothing.
+    pub(crate) fn grant_officer_cap_bonuses(&mut self, from: usize) {
+        let Some(db) = self.content.clone() else { return };
+        let built: Vec<(EntityId, EntityId)> = self.events[from..]
+            .iter()
+            .filter_map(|e| match e {
+                SimEvent::Built { builder, id } => Some((*builder, *id)),
+                _ => None,
+            })
+            .collect();
+        for (builder, id) in built {
+            let Some(unit) = self.units.get(id) else { continue };
+            let Some(bonus) = db.unit(unit.def).and_then(|d| d.stats.officer_cap_bonus) else { continue };
+            let team = self.units.get(builder).map_or(unit.owner, |b| b.owner);
+            if team.is_player() {
+                self.economy.shift_officer_base(team, bonus);
+            }
+        }
+    }
+
+    /// A Roots officer-cap carrier destroyed now (the destroy step: a kill or the dying start, not
+    /// a removal) lowers its current owner's raw officer limit by the class's bonus (read from
+    /// the executable, static).
+    pub(crate) fn revoke_officer_cap_bonus(&mut self, id: EntityId) {
+        let Some(db) = self.content.clone() else { return };
+        let Some(unit) = self.units.get(id).filter(|u| u.owner.is_player()) else { return };
+        if let Some(bonus) = db.unit(unit.def).and_then(|d| d.stats.officer_cap_bonus) {
+            let owner = unit.owner;
+            self.economy.shift_officer_base(owner, -bonus);
+        }
+    }
+
     /// [`crate::command::Edit::TeamPool`].
     pub(crate) fn edit_team_pool(&mut self, player: PlayerId, op: TeamOp, x: Fixed) -> bool {
         if !self.players.iter().any(|(id, _)| *id == player) {
