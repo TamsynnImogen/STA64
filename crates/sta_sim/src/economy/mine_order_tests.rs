@@ -292,6 +292,7 @@ fn an_empty_freighter_keeps_the_last_resource_it_carried_after_its_work_ends() {
 /// executables, static). STA64 walks them by ascending entity id, and ids are handed out in
 /// creation order and never reused: the two orders are one, also for a node created by an edit
 /// after another was removed. On a tie the earlier node wins in both.
+/// (Map objects are spawned in map-file order, `spawn.rs`, so a map's nodes follow the same rule.)
 #[test]
 fn nodes_are_walked_in_creation_order_after_a_removal_and_a_later_creation() {
     for profile in A2_FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
@@ -315,5 +316,49 @@ fn nodes_are_walked_in_creation_order_after_a_removal_and_a_later_creation() {
             sim.step(&[]);
         }
         assert_eq!(sim.economy.miners.get(f).map(|m| m.node), Some(kept), "{profile:?}: the tie goes to the earlier node");
+    }
+}
+
+/// The same order given to a freighter that is mining with a part load: the engine changes only
+/// the command, so it goes on mining (no early trip home, its load kept).
+#[test]
+fn a_scripts_mine_order_on_another_object_leaves_a_mining_freighter_at_work() {
+    for profile in A2_FAMILY {
+        let mut sim = game(content(profile, |_| {}));
+        spawn(&mut sim, "fx_station", HUMAN, v(2400, 0));
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(600, 0));
+        let other = spawn(&mut sim, "fx_miner", HUMAN, v(-300, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(700, 0));
+        mine(&mut sim, HUMAN, f, moon);
+        let mut steps = 0;
+        while !sim.economy.miners.get(f).is_some_and(|m| m.phase == Phase::Mining && m.cargo > Fixed::ZERO) {
+            sim.step(&[]);
+            steps += 1;
+            assert!(steps < 5_000, "{profile:?}: never mined");
+        }
+        let before = sim.economy.miners.get(f).unwrap().cargo;
+        let order = Order::Mine { units: vec![f], node: other };
+        sim.step(&[Command { player: HUMAN, seq: 2, kind: CommandKind::ScriptOrder(order) }]);
+        let m = *sim.economy.miners.get(f).unwrap();
+        assert_eq!((m.phase, m.node), (Phase::Mining, moon), "{profile:?}");
+        assert!(m.cargo >= before, "{profile:?}: the load stays");
+    }
+}
+
+/// The work ending in the mining step (its node removed while it is on its way, hold empty)
+/// keeps the last resource too, in the Armada II family only.
+#[test]
+fn an_empty_freighter_whose_node_goes_keeps_the_last_resource() {
+    for profile in A2_FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        let mut sim = game(latinum_content(profile));
+        let node = spawn(&mut sim, "fx_latinum", NEUTRAL, v(3000, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(0, 0));
+        sim.economy.miners.insert(f, Miner { node, res: 1, cargo: Fixed::ZERO, unloaded: Fixed::ZERO, phase: Phase::ToNode });
+        sim.step(&[Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(crate::command::Edit::Kill(node)) }]);
+        for _ in 0..5 {
+            sim.step(&[]);
+        }
+        let kept = sim.economy.miners.get(f).map(|m| (m.res, m.phase));
+        assert_eq!(kept, profile.is_armada2().then_some((1, Phase::Idle)), "{profile:?}");
     }
 }

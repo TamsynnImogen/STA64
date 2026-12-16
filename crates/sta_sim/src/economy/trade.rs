@@ -1165,7 +1165,9 @@ impl Economy {
             capacity,
             amount: hold.map_or(Fixed::ZERO, |h| h.amount),
             resource,
-            carried: resource,
+            // A craft that both trades and mines: its mining record's resource when the trade
+            // hold names none.
+            carried: resource.or_else(|| self.miners.get(unit.id).map(|m| m.res)),
         })
     }
 }

@@ -820,7 +820,9 @@ impl Economy {
     /// ships-weapon target (Armada II family): the engine sets the Mine command and leaves the
     /// freighter's node and remembered station as they were; only a Mine without a target or a
     /// stop clears them (read from the executables, static). A freighter whose node is still
-    /// there heads for it again; one without a node mines on without one, keeping its station.
+    /// there goes on with it untouched (its phase, load and berth stay: the engine changes only
+    /// the command); an idle one heads for it again; one without a node mines on without one,
+    /// keeping its station.
     pub(crate) fn order_mine_keeping(
         &mut self,
         db: &ContentDb,
@@ -830,6 +832,13 @@ impl Economy {
     ) -> Vec<EntityId> {
         let mut takers = Vec::new();
         for &id in ids {
+            let working = self.miners.get(id).filter(|m| m.phase != Phase::Idle && m.node != EntityId::NONE
+                && units.get(m.node).is_some_and(|n| n.kind == EntityKind::Resource
+                    && db.unit(n.def).is_none_or(EntityKind::mineable_def)));
+            if working.is_some() && units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
+                takers.push(id);
+                continue;
+            }
             let node = self.miners.get(id).map_or(EntityId::NONE, |m| m.node);
             let station = self.remembered_of(id);
             let mut took = if node == EntityId::NONE { Vec::new() } else { self.order_mine(db, units, player, &[id], node) };
