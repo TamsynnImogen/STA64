@@ -104,7 +104,7 @@ pub fn palette_names(profile: sta_content::Profile) -> Option<&'static [&'static
 /// fixed name table ([`palette_names`]), so entry i is that table's name i; numbered `mpcolorNN` entries
 /// exist only in the Fleet Operations table. The stock palette ([`STOCK_TEAMCOLOR`]) is used, in its own
 /// order, when the file is absent. The hull shader multiplies lit texels by the colour, as the engine does.
-#[derive(Resource, Clone, Debug)]
+#[derive(Resource, Clone, Debug, PartialEq)]
 pub struct TeamColours(pub Vec<(String, Color)>);
 
 impl Default for TeamColours {
@@ -245,7 +245,7 @@ impl TeamColours {
         result
     }
 
-    fn set_seat_colour(&mut self, owner: PlayerId, colour: Color) {
+    pub(crate) fn set_seat_colour(&mut self, owner: PlayerId, colour: Color) {
         let i = usize::from(owner.0);
         if self.0.iter().any(|(name, _)| name.get(..7).is_some_and(|prefix| prefix.eq_ignore_ascii_case("mpcolor"))) {
             let name = Self::SEATS[i];
