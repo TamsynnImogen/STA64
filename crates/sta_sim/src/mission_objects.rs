@@ -60,22 +60,22 @@ fn live_def<'a>(units: &Entities, db: &'a sta_content::ContentDb, id: EntityId) 
 /// wormhole's name also starts as the one its map gives it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ScriptObjects {
-    gate_names: BTreeMap<EntityId, String>,
+    gate_names: BTreeMap<EntityId, Vec<u8>>,
     /// The written holding beam count less the live beams at the write: later beams add to it.
     beam_offsets: BTreeMap<EntityId, i64>,
     nebula_build: BTreeMap<EntityId, bool>,
 }
 
 /// The snapshot record of [`ScriptObjects`].
-pub(crate) type ScriptObjectRows = (Vec<(EntityId, String)>, Vec<(EntityId, i64)>, Vec<(EntityId, bool)>);
+pub(crate) type ScriptObjectRows = (Vec<(EntityId, Vec<u8>)>, Vec<(EntityId, i64)>, Vec<(EntityId, bool)>);
 
-/// A string cut to at most `max` bytes on a character boundary.
-pub fn cut_to(mut text: String, max: usize) -> String {
-    if text.len() > max {
-        let at = (0..=max).rev().find(|&i| text.is_char_boundary(i)).unwrap_or(0);
-        text.truncate(at);
-    }
-    text
+/// A wormhole name as the engine's buffer holds it: the bytes up to the first NUL (the engine copies a
+/// C string), then at most [`GATE_NAME_BYTES`] of them, cut byte-exact, so a character split at the cut
+/// stays split. The engine's copy has no bound and a longer name runs past its 128-byte buffer; STA64
+/// keeps what fits (read from the loader source and the executable, static).
+pub fn cut_bytes(name: &[u8]) -> Vec<u8> {
+    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len()).min(GATE_NAME_BYTES);
+    name[..end].to_vec()
 }
 
 impl ScriptObjects {
@@ -122,7 +122,7 @@ impl ScriptObjects {
         let valid = ordered(&mut names.iter().map(|r| r.0), Field::GateName)
             && ordered(&mut beams.iter().map(|r| r.0), Field::HoldingBeams)
             && ordered(&mut build.iter().map(|r| r.0), Field::AllowConstruction)
-            && names.iter().all(|r| r.1.len() <= GATE_NAME_BYTES)
+            && names.iter().all(|r| r.1.len() <= GATE_NAME_BYTES && !r.1.contains(&0))
             && beams.iter().all(|r| r.1.abs() <= 2 * BEAM_LIMIT);
         valid.then(|| ScriptObjects {
             gate_names: names.into_iter().collect(),
@@ -139,7 +139,7 @@ impl ScriptObjects {
         h.u64(self.gate_names.len() as u64);
         for (id, name) in &self.gate_names {
             h.u64(u64::from(id.0));
-            h.str(name);
+            h.bytes(name);
         }
         h.u64(self.beam_offsets.len() as u64);
         for (id, n) in &self.beam_offsets {
@@ -164,10 +164,10 @@ pub struct MissionObjectsView {
     /// The holding beam count scripts read on each unit: the live beams, plus what a script's
     /// write set it to less the beams live at the write.
     pub holding_beams: Vec<(EntityId, i64)>,
-    /// Wormhole display names: the map's, or what a script wrote over it. A wormhole with no row
-    /// has none ("").
+    /// Wormhole display names, bytes as stored: the map's, or what a script wrote over it. A
+    /// wormhole with no row has none ("").
     #[serde(default)]
-    pub gate_names: Vec<(EntityId, String)>,
+    pub gate_names: Vec<(EntityId, Vec<u8>)>,
     /// Nebula building switches scripts wrote.
     #[serde(default)]
     pub nebula_build: Vec<(EntityId, bool)>,
@@ -259,8 +259,8 @@ impl MissionObjectsView {
     }
 
     /// The display name of the wormhole `id`: the map's, or what a script wrote over it.
-    pub fn gate_name(&self, id: EntityId) -> Option<&str> {
-        self.gate_names.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.gate_names[i].1.as_str())
+    pub fn gate_name(&self, id: EntityId) -> Option<&[u8]> {
+        self.gate_names.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.gate_names[i].1.as_slice())
     }
 
     /// The building switch a script wrote on the nebula `id`.
@@ -303,7 +303,7 @@ impl Sim {
         for n in names {
             let Some(id) = placed.get(n.gate as usize).copied().flatten() else { continue };
             if live_def(&self.units, &db, id).is_some_and(|def| carries(def, Field::GateName)) {
-                self.script_objects.gate_names.insert(id, cut_to(n.name.clone(), GATE_NAME_BYTES));
+                self.script_objects.gate_names.insert(id, cut_bytes(&n.name));
             }
         }
     }
@@ -316,7 +316,7 @@ impl Sim {
         let Some(def) = live_def(&self.units, &db, id) else { return false };
         match write {
             ScriptObjectWrite::GateName(name) if carries(def, Field::GateName) => {
-                self.script_objects.gate_names.insert(id, cut_to(name.clone(), GATE_NAME_BYTES));
+                self.script_objects.gate_names.insert(id, cut_bytes(name));
             }
             ScriptObjectWrite::HoldingBeams(count) if carries(def, Field::HoldingBeams) => {
                 let live = i64::from(self.specials.holding_beam_counts(&self.units).iter().find(|r| r.0 == id).map_or(0, |r| r.1));

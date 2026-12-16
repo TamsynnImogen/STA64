@@ -453,6 +453,7 @@ impl SolMap {
                     team: o.team,
                     label: o.instance_name.clone(),
                     instance_name: String::new(),
+                    instance_name_raw: Vec::new(),
                     initial_position: Some(o.pos),
                     transform: o.transform,
                     light_colour: None,

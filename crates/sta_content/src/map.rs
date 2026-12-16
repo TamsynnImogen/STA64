@@ -231,12 +231,17 @@ pub struct WormholeLink {
 /// A wormhole's display name as the map file gives it: `gate` is an index into [`MapDef::objects`].
 /// The engine keeps the object's own 128-byte name buffer from the map (the editor sets it) and
 /// shows and answers it as written, never through the string table (read from the executable,
-/// static).
+/// static). The name is the buffer's bytes up to its NUL, as stored: not trimmed, not decoded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WormholeName {
     pub gate: u32,
-    pub name: String,
+    pub name: Vec<u8>,
 }
+
+/// A wormhole's map record carries its name buffer only above this file version; at or below it the
+/// engine reads none and the wormhole has no name (read from the executable, static; that the
+/// version compared is the map header's `version` is a structural reading).
+const WORMHOLE_NAME_VERSION: u32 = 0x86a;
 
 /// Where a player slot starts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -659,8 +664,9 @@ impl MapDef {
                 _ if key.is_some() => {
                     if class == "wormhole_obj" {
                         gates[index] = u32::try_from(map.objects.len()).ok();
-                        if let (Some(gate), false) = (gates[index], o.instance_name.is_empty()) {
-                            map.wormhole_names.push(WormholeName { gate, name: o.instance_name.clone() });
+                        let named = m.version > WORMHOLE_NAME_VERSION && !o.instance_name_raw.is_empty();
+                        if let (Some(gate), true) = (gates[index], named) {
+                            map.wormhole_names.push(WormholeName { gate, name: o.instance_name_raw.clone() });
                         }
                     }
                     map.objects.push(MapObject {
@@ -1095,31 +1101,37 @@ mod tests {
             b = b.unit(u);
         }
         let db = b.unit(crate::UnitDef::new("fx_gate", "wormhole_obj")).build().unwrap();
-        let named = |odf: &str, x: f32, name: &str| {
+        let named = |odf: &str, x: f32, name: &[u8]| {
             let mut o = obj(odf, 0, "", [x, 0.0, 0.0], [0.0, 0.0, 1.0]);
-            o.instance_name = name.into();
+            o.instance_name = String::from_utf8_lossy(name).trim().to_owned();
+            o.instance_name_raw = name.to_vec();
             o
         };
         // BZN order: a named moon, an unknown ODF, a named gate, an unnamed gate, a named gate
         // (map.objects: 0 moon, 1, 2, 3 gates).
-        let m = sta_bzn::Map {
+        let mut m = sta_bzn::Map {
+            version: WORMHOLE_NAME_VERSION + 1,
             min_extent: [0.0, -500.0, 0.0],
             size: [10000.0, 1000.0, 10000.0],
             objects: vec![
-                named("fx_moon", 1.0, "Moon Name"),
-                named("nonesuch", 2.0, "Lost"),
-                named("fx_gate", 3.0, "Quux Rift"),
-                named("fx_gate", 4.0, ""),
-                named("fx_gate", 5.0, "Corge Gate"),
+                named("fx_moon", 1.0, b"Moon Name"),
+                named("nonesuch", 2.0, b"Lost"),
+                named("fx_gate", 3.0, b"Quux Rift"),
+                named("fx_gate", 4.0, b""),
+                named("fx_gate", 5.0, b" Corge\xFF "),
             ],
             ..Default::default()
         };
         let c = MapDef::convert_bzn(&m, &db, &mut lookup(ODFS));
         assert_eq!(c.map.objects.iter().map(|o| o.odf.as_str()).collect::<Vec<_>>(), ["fx_moon", "fx_gate", "fx_gate", "fx_gate"]);
+        // The bytes as stored: blanks kept, a byte that is no UTF-8 unchanged.
         assert_eq!(
             c.map.wormhole_names,
-            [WormholeName { gate: 1, name: "Quux Rift".into() }, WormholeName { gate: 3, name: "Corge Gate".into() }]
+            [WormholeName { gate: 1, name: b"Quux Rift".to_vec() }, WormholeName { gate: 3, name: b" Corge\xFF ".to_vec() }]
         );
+        // At or below the version that added the buffer, the engine reads no name.
+        m.version = WORMHOLE_NAME_VERSION;
+        assert!(MapDef::convert_bzn(&m, &db, &mut lookup(ODFS)).map.wormhole_names.is_empty());
     }
 
     #[test]

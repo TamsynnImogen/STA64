@@ -656,8 +656,13 @@ impl Fnv {
 
     /// Length first, so adjacent strings cannot run together.
     pub(crate) fn str(&mut self, s: &str) {
+        self.bytes(s.as_bytes());
+    }
+
+    /// Length first, as [`Fnv::str`] (the same hash for the same bytes).
+    pub(crate) fn bytes(&mut self, s: &[u8]) {
         self.u64(s.len() as u64);
-        for b in s.bytes() {
+        for &b in s {
             self.0 ^= b as u64;
             self.0 = self.0.wrapping_mul(0x100_0000_01b3);
         }

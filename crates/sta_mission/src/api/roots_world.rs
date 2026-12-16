@@ -39,7 +39,7 @@
 use mlua::{AnyUserData, Lua, UserDataFields, Value};
 use sta_core::{EntityId, Fixed};
 use sta_sim::command::{Edit, FreighterHold, ScriptObjectWrite};
-use sta_sim::mission_objects::{FreighterRow, GATE_NAME_BYTES};
+use sta_sim::mission_objects::FreighterRow;
 use sta_sim::world::EntityKind;
 
 use super::entity::Entity;
@@ -296,12 +296,12 @@ pub(crate) fn freighter_station(c: &Ctx, id: EntityId) -> Option<Option<EntityId
 /// A wormhole's `name`: its display name, the one buffer the map file fills and a script write
 /// replaces, raw text never looked up in a string table ("" when neither gave one; read from the
 /// loader source and the executable, static). `None` for anything else.
-pub(crate) fn gate_name(c: &Ctx, e: &Entity) -> Option<String> {
+pub(crate) fn gate_name(c: &Ctx, e: &Entity) -> Option<Vec<u8>> {
     let id = e.key.id().filter(|&id| label_of(c, id).as_deref() == Some("wormhole_obj"))?;
-    if let Some(spawn::Overlay::Text(t)) = spawn::overlay_get(c, &EntityRef::Existing(id), "Wormhole.name") {
-        return Some(t);
+    if let Some(spawn::Overlay::Bytes(b)) = spawn::overlay_get(c, &EntityRef::Existing(id), "Wormhole.name") {
+        return Some(b);
     }
-    Some(c.view.mission_objects.gate_name(id).unwrap_or_default().to_owned())
+    Some(c.view.mission_objects.gate_name(id).unwrap_or_default().to_vec())
 }
 
 /// `name = s` on a wormhole: its display name (the engine's buffer keeps 127 bytes). False for
@@ -310,8 +310,8 @@ pub(crate) fn set_gate_name(c: &mut Ctx, e: &Entity, v: &Value) -> bool {
     let Some(id) = e.key.id().filter(|&id| label_of(c, id).as_deref() == Some("wormhole_obj")) else { return false };
     match v {
         Value::String(s) => {
-            let text = sta_sim::mission_objects::cut_to(s.to_string_lossy().to_string(), GATE_NAME_BYTES);
-            spawn::overlay_set(c, &EntityRef::Existing(id), "Wormhole.name", spawn::Overlay::Text(text.clone()));
+            let text = sta_sim::mission_objects::cut_bytes(&s.as_bytes());
+            spawn::overlay_set(c, &EntityRef::Existing(id), "Wormhole.name", spawn::Overlay::Bytes(text.clone()));
             c.edit(Edit::ScriptObject(id, ScriptObjectWrite::GateName(text)));
         }
         _ => c.unsupported("Wormhole.name = non-string"),

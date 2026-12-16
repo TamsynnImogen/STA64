@@ -83,7 +83,7 @@ fn scene_with(owner_of_globe: PlayerId, written: bool) -> Scene {
     o.orbitals = vec![OrbitalRow { id: ring, planet: globe, bearing: Fixed::from_f64(0.5) }];
     o.holding_beams = vec![(ring, 2)];
     if written {
-        o.gate_names = vec![(gate, "Old Gate".into())];
+        o.gate_names = vec![(gate, b"Old Gate".to_vec())];
         o.nebula_build = vec![(cloud, false)];
     }
     let cfg = MissionConfig { content: Some(db), view: Some(view), ..MissionConfig::default() };
@@ -241,8 +241,8 @@ fn a_wormhole_name_is_its_display_name() {
     let long: i64 = s.rt.eval("local g = U('w_gate'); g.name = string.rep('x', 200); return #g.name").unwrap();
     assert_eq!(long, 127, "the engine keeps 127 characters");
     assert_eq!(edits(&mut s.rt), [
-        CommandKind::Edit(Edit::ScriptObject(gate, ScriptObjectWrite::GateName("Far Gate".into()))),
-        CommandKind::Edit(Edit::ScriptObject(gate, ScriptObjectWrite::GateName("x".repeat(127)))),
+        CommandKind::Edit(Edit::ScriptObject(gate, ScriptObjectWrite::GateName(b"Far Gate".to_vec()))),
+        CommandKind::Edit(Edit::ScriptObject(gate, ScriptObjectWrite::GateName(vec![b'x'; 127]))),
     ], "a gate's name is no unit name edit");
 }
 
@@ -256,8 +256,9 @@ fn map_gates() -> (MissionRuntime, Vec<EntityId>) {
         map.objects.push(sta_content::MapObject { odf: "w_gate".into(), owner: None, pos, heading: (Fixed::ONE, Fixed::ZERO), label, initial: None });
     }
     map.wormhole_names = vec![
-        sta_content::WormholeName { gate: 0, name: "Quux Rift".into() },
-        sta_content::WormholeName { gate: 2, name: "Corge Gate".into() },
+        sta_content::WormholeName { gate: 0, name: b"Quux Rift".to_vec() },
+        // Blanks and a byte that is no UTF-8 are part of the name.
+        sta_content::WormholeName { gate: 2, name: b" Corge\xFF ".to_vec() },
     ];
     let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "zeta".into(), control: Control::Idle };
     let setup = GameSetup { seed: 3, map: Arc::new(map), content: db.clone(), players: vec![seat], options: GameOptions::default() };
@@ -284,14 +285,33 @@ fn a_map_wormhole_answers_the_name_its_map_gives_it() {
 #[test]
 fn a_map_wormhole_without_a_map_name_answers_empty() {
     let (rt, _) = map_gates();
-    let read: (String, String) = rt.eval("return G(1).name, G(2).name").unwrap();
-    assert_eq!(read, ("".into(), "Corge Gate".into()), "the names stay on their own gates");
+    let read: (Vec<u8>, Vec<u8>) = rt.eval("return {G(1).name:byte(1, -1)}, {G(2).name:byte(1, -1)}").unwrap();
+    assert_eq!(read, (Vec::new(), b" Corge\xFF ".to_vec()), "the names stay on their own gates, as stored");
 }
 
 #[test]
 fn a_script_name_replaces_a_map_wormhole_name() {
     let (mut rt, ids) = map_gates();
-    let read: (String, String) = rt.eval("local g = G(2); local before = g.name; g.name = 'Grault'; return before, g.name").unwrap();
-    assert_eq!(read, ("Corge Gate".into(), "Grault".into()));
-    assert_eq!(edits(&mut rt), [CommandKind::Edit(Edit::ScriptObject(ids[2], ScriptObjectWrite::GateName("Grault".into())))]);
+    let read: (Vec<u8>, Vec<u8>) =
+        rt.eval("local g = G(2); local before = g.name; g.name = ' Gr\\233ault'; return {before:byte(1, -1)}, {g.name:byte(1, -1)}").unwrap();
+    assert_eq!(read, (b" Corge\xFF ".to_vec(), b" Gr\xE9ault".to_vec()));
+    // The script's bytes as given: a byte that is no UTF-8 is not replaced.
+    assert_eq!(edits(&mut rt), [CommandKind::Edit(Edit::ScriptObject(ids[2], ScriptObjectWrite::GateName(b" Gr\xE9ault".to_vec())))]);
+}
+
+#[test]
+fn a_script_wormhole_name_is_cut_at_the_engine_byte_limit() {
+    let (mut rt, ids) = map_gates();
+    // 64 two-byte characters: the last one spans bytes 127 and 128, and the cut keeps its first byte,
+    // as the engine's byte copy does.
+    let len: i64 = rt.eval("local g = G(1); g.name = string.rep('\\195\\169', 64); return #g.name").unwrap();
+    assert_eq!(len, 127);
+    let mut want = "é".repeat(64).into_bytes();
+    want.truncate(127);
+    assert_eq!(want.last(), Some(&0xC3));
+    // A NUL ends the name, as the engine copies a C string.
+    let short: i64 = rt.eval("local g = G(0); g.name = 'ab\\0cd'; return #g.name").unwrap();
+    assert_eq!(short, 2);
+    assert_eq!(edits(&mut rt), [CommandKind::Edit(Edit::ScriptObject(ids[1], ScriptObjectWrite::GateName(want))),
+        CommandKind::Edit(Edit::ScriptObject(ids[0], ScriptObjectWrite::GateName(b"ab".to_vec())))]);
 }

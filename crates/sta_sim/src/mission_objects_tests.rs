@@ -43,12 +43,12 @@ fn reload(sim: &Sim) -> Sim {
 fn script_written_objects_are_kept_saved_and_hashed() {
     let (mut sim, [gate, cloud, ring, rock]) = sim();
     let before = sim.digest();
-    assert!(!write(&mut sim, PlayerId(0), gate, ScriptObjectWrite::GateName("Far".into())), "scripts and the bench only");
-    assert!(!write(&mut sim, PlayerId::SCRIPT, rock, ScriptObjectWrite::GateName("Far".into())), "no wormhole");
+    assert!(!write(&mut sim, PlayerId(0), gate, ScriptObjectWrite::GateName(b"Far".to_vec())), "scripts and the bench only");
+    assert!(!write(&mut sim, PlayerId::SCRIPT, rock, ScriptObjectWrite::GateName(b"Far".to_vec())), "no wormhole");
     assert!(!write(&mut sim, PlayerId::SCRIPT, rock, ScriptObjectWrite::HoldingBeams(2)), "no orbital station");
     assert!(!write(&mut sim, PlayerId::SCRIPT, gate, ScriptObjectWrite::AllowConstruction(true)), "no nebula");
     assert_eq!(sim.digest(), before, "nothing written, nothing hashed");
-    assert!(write(&mut sim, PlayerId::SCRIPT, gate, ScriptObjectWrite::GateName("é".repeat(70))));
+    assert!(write(&mut sim, PlayerId::SCRIPT, gate, ScriptObjectWrite::GateName("é".repeat(70).into_bytes())));
     assert!(write(&mut sim, PlayerId::SCRIPT, ring, ScriptObjectWrite::HoldingBeams(3)));
     assert!(write(&mut sim, PlayerId::BENCH, cloud, ScriptObjectWrite::AllowConstruction(true)));
     assert_ne!(sim.digest(), before);
@@ -56,8 +56,8 @@ fn script_written_objects_are_kept_saved_and_hashed() {
     let sim = reload(&sim);
     let view = sim.view();
     let o = &view.mission_objects;
-    // Two-byte characters: 63 of them fit in the engine's 127 bytes.
-    assert_eq!(o.gate_name(gate), Some("é".repeat(63).as_str()));
+    // Cut byte-exact at the engine's 127 bytes: the 64th two-byte character keeps its first byte.
+    assert_eq!(o.gate_name(gate), Some(&"é".repeat(70).as_bytes()[..GATE_NAME_BYTES]));
     assert_eq!((o.holding_beams(ring), o.nebula_build(cloud), o.nebula_build(gate)), (3, Some(true), None));
 }
 
@@ -67,7 +67,7 @@ fn a_removed_unit_takes_what_a_script_wrote_with_it() {
     let (mut plain, [gate, ..]) = sim();
     plain.step(&remove(gate));
     let (mut sim, _) = sim();
-    assert!(write(&mut sim, PlayerId::SCRIPT, gate, ScriptObjectWrite::GateName("Far".into())));
+    assert!(write(&mut sim, PlayerId::SCRIPT, gate, ScriptObjectWrite::GateName(b"Far".to_vec())));
     sim.step(&remove(gate));
     assert!(sim.view().mission_objects.gate_names.is_empty());
     assert!(sim.script_objects.is_empty());
@@ -78,7 +78,7 @@ fn a_removed_unit_takes_what_a_script_wrote_with_it() {
 #[test]
 fn a_dying_unit_drops_what_a_script_wrote_at_the_end_of_the_update() {
     let (mut sim, [gate, ..]) = sim();
-    assert!(write(&mut sim, PlayerId::SCRIPT, gate, ScriptObjectWrite::GateName("Far".into())));
+    assert!(write(&mut sim, PlayerId::SCRIPT, gate, ScriptObjectWrite::GateName(b"Far".to_vec())));
     let f = &mut sim.units.get_mut(gate).unwrap().flags;
     *f = f.with(UnitFlags::DYING, true);
     assert!(!write(&mut sim, PlayerId::SCRIPT, gate, ScriptObjectWrite::GateName("Near".into())), "no write on a dying unit");
@@ -112,7 +112,7 @@ fn corrupt(r: Result<Sim, SnapshotError>) -> bool {
 #[test]
 fn a_snapshot_with_bad_script_written_rows_is_refused() {
     let (sim, [gate, cloud, ring, rock]) = sim();
-    let name = |id, n: usize| (vec![(id, "x".repeat(n))], vec![], vec![]);
+    let name = |id, n: usize| (vec![(id, vec![b'x'; n])], vec![], vec![]);
     assert!(load_with(&sim, &name(gate, GATE_NAME_BYTES)).is_ok(), "the longest name loads");
     assert!(corrupt(load_with(&sim, &name(gate, GATE_NAME_BYTES + 1))), "a name past what the engine keeps");
     assert!(load_with(&sim, &(vec![], vec![(ring, 2_000_000_000)], vec![])).is_ok(), "the widest offset loads");
@@ -120,10 +120,10 @@ fn a_snapshot_with_bad_script_written_rows_is_refused() {
     let (sim2, [gate2, ..]) = self::sim();
     let mut two = sim2;
     let other = two.spawn_def(two.unit(gate2).unwrap().def, PlayerId(0), Vec3::from_f32([5000.0, 0.0, 0.0]), (Fixed::ONE, Fixed::ZERO)).unwrap();
-    let out_of_order = (vec![(other, "b".into()), (gate2, "a".into())], vec![], vec![]);
+    let out_of_order = (vec![(other, b"b".to_vec()), (gate2, b"a".to_vec())], vec![], vec![]);
     assert!(corrupt(load_with(&two, &out_of_order)), "rows out of order");
     assert!(corrupt(load_with(&sim, &name(EntityId(9999), 3))), "a unit that is gone");
-    assert!(corrupt(load_with(&sim, &(vec![(cloud, "a".into())], vec![], vec![]))), "a name on a nebula");
+    assert!(corrupt(load_with(&sim, &(vec![(cloud, b"a".to_vec())], vec![], vec![]))), "a name on a nebula");
     assert!(corrupt(load_with(&sim, &(vec![], vec![(gate, 1)], vec![]))), "beams on a wormhole");
     assert!(corrupt(load_with(&sim, &(vec![], vec![], vec![(ring, true)]))), "a building switch on a station");
     assert!(corrupt(load_with(&sim, &(vec![], vec![], vec![(rock, true)]))), "a building switch on a moon");
@@ -136,7 +136,7 @@ fn a_snapshot_with_bad_script_written_rows_is_refused() {
 #[test]
 fn a_snapshot_cut_inside_the_script_written_record_is_refused() {
     let (mut sim, [gate, ..]) = sim();
-    assert!(write(&mut sim, PlayerId::SCRIPT, gate, ScriptObjectWrite::GateName("Far".into())));
+    assert!(write(&mut sim, PlayerId::SCRIPT, gate, ScriptObjectWrite::GateName(b"Far".to_vec())));
     let bytes = sim.snapshot();
     let (body, trailer) = bytes.split_at(bytes.len() - crate::fingerprint::LEN);
     let mut cut = body[..body.len() - 4].to_vec();
@@ -158,9 +158,9 @@ fn named_gates_world() -> (Sim, [EntityId; 3]) {
         map.objects.push(sta_content::MapObject { odf: odf.into(), owner: None, pos: at(i as i32 * 900), heading: (Fixed::ONE, Fixed::ZERO), label, initial: None });
     }
     map.wormhole_names = vec![
-        sta_content::WormholeName { gate: 0, name: "Not A Gate".into() },
-        sta_content::WormholeName { gate: 1, name: "Quux Rift".into() },
-        sta_content::WormholeName { gate: 3, name: "x".repeat(200) },
+        sta_content::WormholeName { gate: 0, name: b"Not A Gate".to_vec() },
+        sta_content::WormholeName { gate: 1, name: b" Quux\xFF Rift ".to_vec() },
+        sta_content::WormholeName { gate: 3, name: vec![b'x'; 200] },
     ];
     let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "t".into(), control: Control::Idle };
     let sim = Sim::from_setup(&GameSetup { seed: 1, map: Arc::new(map), content: db, players: vec![seat], options: GameOptions::default() });
@@ -174,31 +174,31 @@ fn a_map_wormhole_starts_with_the_name_its_map_gives_it() {
     let (sim, [named, _, long]) = named_gates_world();
     let view = sim.view();
     let o = &view.mission_objects;
-    assert_eq!(o.gate_name(named), Some("Quux Rift"));
+    assert_eq!(o.gate_name(named), Some(&b" Quux\xFF Rift "[..]));
     // Cut to what the engine's buffer keeps.
-    assert_eq!(o.gate_name(long), Some("x".repeat(GATE_NAME_BYTES).as_str()));
+    assert_eq!(o.gate_name(long), Some(&[b'x'; GATE_NAME_BYTES][..]));
     // A name on an object that is no wormhole is not kept.
     assert_eq!(o.gate_names.len(), 2);
     let back = reload(&sim);
-    assert_eq!(back.view().mission_objects.gate_name(named), Some("Quux Rift"));
+    assert_eq!(back.view().mission_objects.gate_name(named), Some(&b" Quux\xFF Rift "[..]));
 }
 
 #[test]
 fn a_map_wormhole_without_a_name_has_none_beside_a_named_one() {
     let (sim, [named, plain, _]) = named_gates_world();
     let view = sim.view();
-    assert_eq!(view.mission_objects.gate_name(named), Some("Quux Rift"));
+    assert_eq!(view.mission_objects.gate_name(named), Some(&b" Quux\xFF Rift "[..]));
     assert_eq!(view.mission_objects.gate_name(plain), None);
 }
 
 #[test]
 fn a_script_name_replaces_the_map_name() {
     let (mut sim, [named, plain, _]) = named_gates_world();
-    assert_eq!(sim.view().mission_objects.gate_name(named), Some("Quux Rift"));
-    assert!(write(&mut sim, PlayerId::SCRIPT, named, ScriptObjectWrite::GateName("Corge".into())));
-    assert!(write(&mut sim, PlayerId::SCRIPT, plain, ScriptObjectWrite::GateName("Grault".into())));
+    assert_eq!(sim.view().mission_objects.gate_name(named), Some(&b" Quux\xFF Rift "[..]));
+    assert!(write(&mut sim, PlayerId::SCRIPT, named, ScriptObjectWrite::GateName(b"Corge".to_vec())));
+    assert!(write(&mut sim, PlayerId::SCRIPT, plain, ScriptObjectWrite::GateName(b"Grault".to_vec())));
     sim.step(&[]);
     let sim = reload(&sim);
     let view = sim.view();
-    assert_eq!((view.mission_objects.gate_name(named), view.mission_objects.gate_name(plain)), (Some("Corge"), Some("Grault")));
+    assert_eq!((view.mission_objects.gate_name(named), view.mission_objects.gate_name(plain)), (Some(&b"Corge"[..]), Some(&b"Grault"[..])));
 }

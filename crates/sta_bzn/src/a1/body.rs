@@ -487,6 +487,7 @@ pub(crate) fn parse_map(data: &[u8], header: Header) -> Result<Map, BznError> {
             team,
             label,
             instance_name: String::new(),
+            instance_name_raw: Vec::new(),
             initial_position: Some(position),
             transform,
             light_colour: light_colour(&recs, matrix_at + 1),
