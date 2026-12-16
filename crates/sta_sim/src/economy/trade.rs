@@ -434,7 +434,7 @@ impl Sim {
         let taken: Vec<_> = redirected.iter().map(|(id, _)| *id).collect();
         self.clear_scripted(player, &taken);
         self.weapons.stop_attack(&self.units, player, &taken);
-        self.economy.cancel(&self.units, player, &taken);
+        self.economy.cancel(self.content.as_deref(), &self.units, player, &taken);
         for (id, mut trader) in redirected {
             self.approach_warp.remove(id);
             self.watchdog.remove(id);
@@ -1156,14 +1156,18 @@ impl Economy {
     ) -> Option<super::view::CargoView> {
         let capacity = capacity(db, unit)?;
         let hold = self.traders.get(unit.id).and_then(|t| t.hold);
+        let resource = hold.and_then(|h| match h.cargo {
+            Cargo::Resource(resource) => resource.stock_slot(),
+            Cargo::Goods { .. } => None,
+        });
         Some(super::view::CargoView {
             entity: unit.id,
             capacity,
             amount: hold.map_or(Fixed::ZERO, |h| h.amount),
-            resource: hold.and_then(|h| match h.cargo {
-                Cargo::Resource(resource) => resource.stock_slot(),
-                Cargo::Goods { .. } => None,
-            }),
+            resource,
+            // A craft that both trades and mines: its mining record's resource when the trade
+            // hold names none.
+            carried: resource.or_else(|| self.miners.get(unit.id).map(|m| m.res)),
         })
     }
 }

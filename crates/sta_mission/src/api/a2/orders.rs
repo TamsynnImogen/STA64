@@ -360,7 +360,8 @@ fn mine(env: &Env, unit: EntityId, node: EntityId) -> mlua::Result<Value> {
     // drop-off (the sim's `economy::remembered`; read from the executable, static). There the
     // engine passes any other live object as well: on a craft the freighter's ships weapon
     // attacks it (the sim's `economy::ships`; read from the executable, static), and without
-    // such an attack the sim mines on without a node for a script order (inferred).
+    // such an attack the freighter keeps its node and remembered station and mines on (read
+    // from the executables, static).
     let node = {
         let c = env.ctx.borrow();
         let armada2 = c.content.as_deref().is_some_and(|db| db.profile().is_armada2());

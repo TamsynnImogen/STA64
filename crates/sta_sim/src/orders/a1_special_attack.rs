@@ -139,7 +139,7 @@ impl Sim {
     pub(crate) fn clear_orders_keeping_warp(&mut self, player: PlayerId, id: EntityId) {
         self.weapons.stop_attack(&self.units, player, &[id]);
         self.alerts.clear_aims(&self.units, player, &[id]);
-        self.economy.cancel(&self.units, player, &[id]);
+        self.economy.cancel(self.content.as_deref(), &self.units, player, &[id]);
         self.movement.clear_waypoints(id);
         self.scripted.remove(id);
     }

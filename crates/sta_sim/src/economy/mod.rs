@@ -154,6 +154,12 @@ struct Cfg {
 /// executable, static).
 const NODE_DEFAULT_RATE: i32 = 10;
 
+/// Whether an empty freighter of `def` whose last resource was `res` keeps an idle record for it
+/// ([`Economy::end_empty`]).
+fn keeps_carried(db: &ContentDb, def: ContentKey, res: u8) -> bool {
+    db.profile().is_armada2() && res != script_world::default_slot(db, def)
+}
+
 fn per_tick(per_second: Fixed) -> Fixed {
     per_second / Fixed::from_int(TICK_HZ as i32)
 }
@@ -810,6 +816,43 @@ impl Economy {
         ids
     }
 
+    /// A script's Mine order aimed at a live object that is no node, no transfer station and no
+    /// ships-weapon target (Armada II family): the engine sets the Mine command and leaves the
+    /// freighter's node and remembered station as they were; only a Mine without a target or a
+    /// stop clears them (read from the executables, static). A freighter whose node is still
+    /// there goes on with it untouched (its phase, load and berth stay: the engine changes only
+    /// the command); an idle one heads for it again; one without a node mines on without one,
+    /// keeping its station.
+    pub(crate) fn order_mine_keeping(
+        &mut self,
+        db: &ContentDb,
+        units: &Entities,
+        player: PlayerId,
+        ids: &[EntityId],
+    ) -> Vec<EntityId> {
+        let mut takers = Vec::new();
+        for &id in ids {
+            let working = self.miners.get(id).filter(|m| m.phase != Phase::Idle && m.node != EntityId::NONE
+                && units.get(m.node).is_some_and(|n| n.kind == EntityKind::Resource
+                    && db.unit(n.def).is_none_or(EntityKind::mineable_def)));
+            if working.is_some() && units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
+                takers.push(id);
+                continue;
+            }
+            let node = self.miners.get(id).map_or(EntityId::NONE, |m| m.node);
+            let station = self.remembered_of(id);
+            let mut took = if node == EntityId::NONE { Vec::new() } else { self.order_mine(db, units, player, &[id], node) };
+            if took.is_empty() {
+                took = self.order_mine(db, units, player, &[id], EntityId::NONE);
+            }
+            if let Some(station) = station.filter(|_| !took.is_empty()) {
+                self.remembered.insert(id, station);
+            }
+            takers.extend(took);
+        }
+        takers
+    }
+
     /// The nearest node with something left that a freighter of `miner` can carry and that
     /// `eligible` lets through (with the slot), and the resource it would take there.
     fn nearest_mining_node<'a>(
@@ -852,11 +895,11 @@ impl Economy {
     }
 
     /// A move or stop suspends freight work while preserving any cargo.
-    pub(crate) fn cancel(&mut self, units: &Entities, player: PlayerId, ids: &[EntityId]) {
+    pub(crate) fn cancel(&mut self, db: Option<&ContentDb>, units: &Entities, player: PlayerId, ids: &[EntityId]) {
         for &id in ids {
-            if !units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
+            let Some(def) = units.get(id).filter(|u| !player.is_player() || u.owner == player).map(|u| u.def) else {
                 continue;
-            }
+            };
             self.suspend_trade(id);
             if let Some(mut m) = self.miners.get(id).copied() {
                 self.announce.push(id);
@@ -866,9 +909,22 @@ impl Economy {
                     m.unloaded = Fixed::ZERO;
                     self.miners.insert(id, m);
                 } else {
-                    self.miners.remove(id);
+                    self.end_empty(db, def, id, m.res);
                 }
             }
+        }
+    }
+
+    /// An empty freighter's work ends. The Armada II family keeps the resource it last carried:
+    /// the engine holds it in a field of the freighter that no end of the work clears, set at
+    /// creation to its class's first hold and changed only when it takes a node of another
+    /// resource (read from the executables, static). STA64 keeps an idle record for it while it
+    /// differs from that first hold; elsewhere the record goes.
+    fn end_empty(&mut self, db: Option<&ContentDb>, def: ContentKey, id: EntityId, res: u8) {
+        if db.is_some_and(|db| keeps_carried(db, def, res)) {
+            self.miners.insert(id, Miner { node: EntityId::NONE, res, cargo: Fixed::ZERO, unloaded: Fixed::ZERO, phase: Phase::Idle });
+        } else {
+            self.miners.remove(id);
         }
     }
 
@@ -1043,7 +1099,7 @@ impl Economy {
                         None => {
                             // Nothing to mine: the work ends.
                             set_target(units, id, None);
-                            self.miners.remove(id);
+                            self.end_empty(Some(db), def, id, m.res);
                             ctx.moved(db, units, id, EntityId::NONE);
                             self.docks.remove(id);
                             events.push(SimEvent::MinerPhase { id, phase: crate::event::MinerPhase::Idle, node: m.node, dock: None });
@@ -1060,7 +1116,7 @@ impl Economy {
             if matches!(m.phase, Phase::ToNode | Phase::Mining) && node_pos.is_none() {
                 if m.cargo == Fixed::ZERO {
                     set_target(units, id, None);
-                    self.miners.remove(id);
+                    self.end_empty(Some(db), def, id, m.res);
                     if let Some(ctx) = pick.as_mut() {
                         ctx.moved(db, units, id, EntityId::NONE);
                     }
@@ -1318,9 +1374,15 @@ impl Economy {
             if m.phase != was || dock.is_some() {
                 events.push(SimEvent::MinerPhase { id, phase: m.phase.announced(), node: m.node, dock });
             }
-            // An empty idle record goes, unless it holds the resource a script wrote (it has no node).
+            // An empty idle record goes, unless it holds the resource a script wrote (it has no
+            // node), or, in the Armada II family, the resource the freighter last carried
+            // ([`Economy::end_empty`]).
+            if m.phase == Phase::Idle && m.cargo == Fixed::ZERO && keeps_carried(db, def, m.res) {
+                m.node = EntityId::NONE;
+            }
             let written = m.node == EntityId::NONE && m.res != script_world::default_slot(db, def);
-            let kept = !(m.phase == Phase::Idle && m.cargo == Fixed::ZERO && (!written || ended));
+            let kept = !(m.phase == Phase::Idle && m.cargo == Fixed::ZERO
+                && !keeps_carried(db, def, m.res) && (!written || ended));
             if kept {
                 self.miners.insert(id, m);
             } else {

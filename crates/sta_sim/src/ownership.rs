@@ -184,7 +184,7 @@ impl Sim {
         }
         self.weapons.stop_attack(&self.units, from, &[id]);
         self.weapons.ammunition.forget_markers(id);
-        self.economy.cancel(&self.units, from, &[id]);
+        self.economy.cancel(self.content.as_deref(), &self.units, from, &[id]);
         self.movement.clear(id);
         self.leave_group(id);
         self.production.clear_builder_rally(id);

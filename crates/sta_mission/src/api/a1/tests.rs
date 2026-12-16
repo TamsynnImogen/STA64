@@ -439,6 +439,7 @@ fn freighter_query_reads_dilithium_and_returns_the_native_absent_value() {
         let mut view = view.clone();
         view.mission_cargo.holds = vec![sta_sim::economy::view::CargoView {
             entity: miner, amount: Fixed::from_int(22), capacity: Fixed::from_int(70), resource: Some(resource),
+            carried: Some(resource),
         }];
         let cfg = MissionConfig { content: Some(db.clone()), view: Some(view), ..MissionConfig::default() };
         let rt = MissionRuntime::from_source_with("freighter.lua", "", 3, cfg);

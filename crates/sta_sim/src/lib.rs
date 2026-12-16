@@ -564,7 +564,7 @@ impl Sim {
                     // otherwise steer the craft back to its target).
                     self.weapons.stop_attack(&self.units, c.player, &unlocked);
                     self.alerts.clear_aims(&self.units, c.player, &unlocked);
-                    self.economy.cancel(&self.units, c.player, &unlocked);
+                    self.economy.cancel(self.content.as_deref(), &self.units, c.player, &unlocked);
                     if let Some(db) = self.content.clone() {
                         let cancel: Vec<_> = unlocked.iter().copied()
                             .filter(|&id| !self.units.get(id).is_some_and(|u| u.mobile_station))
@@ -594,16 +594,16 @@ impl Sim {
                 let drop_off = self.units.get(*node).is_some_and(|s| economy::is_drop_off_target(&db, s));
                 let (unlocked, attacked) = if drop_off { (unlocked, false) } else { self.mine_ships(&db, c, &unlocked, *node) };
                 // A script's Mine on any other live object that is no node, where no ships-weapon
-                // attack took it: the Armada II family mines on without a node (inferred: the
-                // engine's order on such a target was not read further; the script passes any live
-                // object). A player's order there is refused, as before.
+                // attack took it: the Armada II family sets the Mine command and keeps the
+                // freighter's node and remembered station (read from the executables, static;
+                // `Economy::order_mine_keeping`). A player's order there is refused, as before.
                 let no_node = self.script_order && db.profile().is_armada2()
                     && self.units.get(*node).is_some_and(|t| t.kind != world::EntityKind::Resource
                         || !db.unit(t.def).is_none_or(world::EntityKind::mineable_def));
                 let takers = if drop_off {
                     self.economy.order_mine_station(&db, &self.units, c.player, &unlocked, *node, &self.ai_seats)
                 } else if no_node {
-                    self.economy.order_mine(&db, &self.units, c.player, &unlocked, EntityId::NONE)
+                    self.economy.order_mine_keeping(&db, &self.units, c.player, &unlocked)
                 } else {
                     self.economy.order_mine(&db, &self.units, c.player, &unlocked, *node)
                 };
@@ -643,7 +643,7 @@ impl Sim {
                     // A stop while mining forgets the remembered station (`economy::remembered`).
                     self.economy.forget_on_stop(&eligible);
                 }
-                self.economy.cancel(&self.units, c.player, &eligible);
+                self.economy.cancel(self.content.as_deref(), &self.units, c.player, &eligible);
                 if let Some(db) = self.content.clone() {
                     self.production.cancel(&db, &self.units, &mut self.economy, c.player, &eligible);
                 }
@@ -727,7 +727,7 @@ impl Sim {
                     self.movement.clear_waypoints(id);
                 }
                 if !took.is_empty() {
-                    self.economy.cancel(&self.units, c.player, &took);
+                    self.economy.cancel(self.content.as_deref(), &self.units, c.player, &took);
                     self.production.cancel(&db, &self.units, &mut self.economy, c.player, &took);
                 }
                 ok

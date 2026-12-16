@@ -541,7 +541,7 @@ impl Sim {
         // Elsewhere it replaces that, like every such order; the carrier does not move.
         if !armada1 {
             self.weapons.stop_attack(&self.units, player, &ids);
-            self.economy.cancel(&self.units, player, &ids);
+            self.economy.cancel(self.content.as_deref(), &self.units, player, &ids);
             self.production.cancel(&db, &self.units, &mut self.economy, player, &ids);
             self.clear_scripted(player, &ids);
             for &id in &ids {
