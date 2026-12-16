@@ -357,7 +357,8 @@ fn mine(env: &Env, unit: EntityId, node: EntityId) -> mlua::Result<Value> {
     // A handle that is not a live resource node means MINE without a node: the freighter picks its
     // own when its hold is empty (the sim's mining step; read from the executable, static). In the
     // Armada II family a live transfer station passes too: the freighter remembers it as its
-    // drop-off (the sim's `economy::remembered`; read from the executable, static).
+    // drop-off (the sim's `economy::remembered`; read from the executable, static). Any other
+    // live object (a craft: the engine's salvage attack) is still MINE without a node (interim).
     let node = {
         let c = env.ctx.borrow();
         let armada2 = c.content.as_deref().is_some_and(|db| db.profile().is_armada2());

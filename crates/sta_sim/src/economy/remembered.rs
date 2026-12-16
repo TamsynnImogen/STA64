@@ -17,7 +17,9 @@
 //!   freighter (the engine drops its node when it reaches the station).
 //! - Roots replaces the step a freighter with no node runs: a valid remembered station takes the
 //!   load whatever its size; an invalid one is forgotten and the nearest station is sought only
-//!   with a full hold; with none remembered the freighter goes mining with its load. A remembered
+//!   with a full hold; with none remembered the freighter goes mining with its load. The step runs
+//!   again every update while the freighter heads home, so after an invalid station is forgotten
+//!   the next update already decides as with none remembered. A remembered
 //!   station that is dying is neither forgotten nor checked further there: a full hold still
 //!   heads for it (the engine's own quirk, kept).
 //!

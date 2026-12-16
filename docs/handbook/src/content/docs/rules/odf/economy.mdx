@@ -64,10 +64,12 @@ Each profile reads the freighter and economy keys its original game reads:
   longer takes the load (it is then sent to the nearest), and when its hold is
   empty with no node to mine, so a freighter without a node forgets it after
   unloading there. A move, an attack or a Mine order on a node keeps it. Roots
-  differs with no node to mine: an invalid remembered station sends the
-  freighter to the nearest station only with a full hold (otherwise it mines on
-  with its load), and while the remembered station is being destroyed a full
-  freighter still heads for it. Armada I and Native have no such rule.
+  differs with no node to mine: an invalid remembered station is forgotten and
+  sends a full freighter towards the nearest station for one step only; from
+  the next step on it decides as with none remembered, so it picks a node (and
+  unloads at the nearest station when that node gives what it carries; one of
+  another resource empties the hold) or stops with its load. While the
+  remembered station is being destroyed a full freighter still heads for it. Armada I and Native have no such rule.
 - **Starbase unloading** (Armada II family). Set `dockingHardpoint` to
   choose a separate freight berth. If you omit it, the starbase uses
   `buildHardpoint` even without a production list. A missing named node

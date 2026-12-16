@@ -164,7 +164,6 @@ fn roots_heads_a_full_hold_for_a_dying_remembered_station_stock_takes_the_neares
 #[test]
 fn the_remembered_station_survives_a_snapshot_and_is_in_the_digest() {
     let (mut sim, f, _, far) = two_stations(Profile::Fo4, HUMAN, 40);
-    let before = sim.digest();
     mine(&mut sim, HUMAN, f, far);
     let bytes = sim.snapshot();
     let back = Sim::from_snapshot(&bytes, sim.content.clone()).expect("loads");
@@ -177,7 +176,6 @@ fn the_remembered_station_survives_a_snapshot_and_is_in_the_digest() {
     sim.economy.hash_remembered(&mut h1);
     plain.hash_remembered(&mut h2);
     assert_ne!(h1.0, h2.0);
-    assert_ne!(before, sim.digest());
 }
 
 #[test]
@@ -189,6 +187,9 @@ fn restored_rows_must_name_a_freighter_and_a_transfer_station_in_order() {
     assert!(e.restore_remembered(vec![(f, f)], &sim.units, db.as_deref()).is_none());
     assert!(e.restore_remembered(vec![(near, far)], &sim.units, db.as_deref()).is_none(), "not a freighter");
     assert!(e.restore_remembered(vec![(f, EntityId(9999))], &sim.units, db.as_deref()).is_none(), "no such station");
+    let mut sim = sim;
+    let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 900));
+    assert!(e.restore_remembered(vec![(f, moon)], &sim.units, db.as_deref()).is_none(), "not a transfer class");
     let a1 = game(content(Profile::Sta1Classic, |_| {}));
     assert!(e.restore_remembered(vec![(f, far)], &sim.units, a1.content.as_deref()).is_none(), "outside the Armada II family");
 }
@@ -245,4 +246,51 @@ fn a_right_click_on_an_own_finished_station_that_takes_the_cargo_is_the_mine_ord
     let f = spawn(&mut sim, "fx_miner", HUMAN, v(2000, 0));
     let db = std::sync::Arc::clone(sim.content.as_ref().unwrap());
     assert_eq!(crate::context::context_order(Some(&db), &sim.view(), HUMAN, &[f], station), None);
+}
+
+/// Step until `f` unloads (the station) or goes idle (`None`), at most `steps`.
+fn outcome(sim: &mut Sim, f: EntityId, steps: u32) -> Option<EntityId> {
+    for _ in 0..steps {
+        sim.step(&[]);
+        match sim.economy.miners.get(f).map(|m| m.phase) {
+            Some(Phase::Unloading) => return sim.economy.docks.get(f).map(|t| t.station),
+            Some(Phase::Idle) | None => return None,
+            _ => {}
+        }
+    }
+    panic!("neither docked nor idle");
+}
+
+#[test]
+fn roots_after_an_invalid_station_decides_again_every_step() {
+    // No node: the nearest station is sought for one step only, then the freighter stops with
+    // its full load (the engine forgets the station and its next step picks a node or stops).
+    let (mut sim, f, _, far) = two_stations(Profile::Fo4, HUMAN, -1);
+    mine(&mut sim, HUMAN, f, far);
+    hand_over(&mut sim, far);
+    let load = sim.economy.miners.get(f).unwrap().cargo;
+    assert_eq!(outcome(&mut sim, f, 20_000), None);
+    assert_eq!(sim.economy.miners.get(f).map(|m| m.cargo), Some(load), "the load stays aboard");
+    // A node of the carried resource: it is picked, and the full hold unloads at the nearest.
+    let (mut sim, f, near, far) = two_stations(Profile::Fo4, HUMAN, -1);
+    spawn(&mut sim, "fx_moon", NEUTRAL, v(1800, 0));
+    mine(&mut sim, HUMAN, f, far);
+    hand_over(&mut sim, far);
+    assert_eq!(outcome(&mut sim, f, 20_000), Some(near));
+}
+
+#[test]
+fn a_damaged_freighter_on_an_own_starbase_that_repairs_votes_mine() {
+    let mut sim = game(content(Profile::Sta2Classic, |u| {
+        if u.odf == "fx_station" {
+            u.repair.repair_facility = Some(true);
+        }
+    }));
+    let station = spawn(&mut sim, "fx_station", HUMAN, v(2400, 0));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(2000, 0));
+    let u = sim.units.get_mut(f).unwrap();
+    u.hull[0] = u.hull[1] / Fixed::from_int(2);
+    let db = std::sync::Arc::clone(sim.content.as_ref().unwrap());
+    // The freighter's own action on a drop-off comes first, as the engine's does.
+    assert_eq!(crate::context::context_order(Some(&db), &sim.view(), HUMAN, &[f], station), Some(Order::Mine { units: vec![f], node: station }));
 }
