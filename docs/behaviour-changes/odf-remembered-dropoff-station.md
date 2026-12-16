@@ -1,4 +1,4 @@
-# PR #NNNN: Freighters remember a drop-off station from a Mine order aimed at it
+# PR #2146: Freighters remember a drop-off station from a Mine order aimed at it
 
 Evidence grade: read from the executables (stock Armada II, the Fleet Operations 3.x and Evolution engines, Roots' engine and the loader) and the Fleet Operations hooks, static; not run on the bench.
 
