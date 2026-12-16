@@ -859,11 +859,7 @@ impl Economy {
     ) {
         // The Armada II family's own node choice (`node_choice`): what it reads that this step
         // does not change.
-        let mut pick = (node_choice::picks_in_step(db) && !self.miners.is_empty()).then(|| node_choice::PickCtx {
-            world,
-            orbited: node_choice::orbited_nodes(db, units),
-            threats: node_choice::Threats::default(),
-        });
+        let mut pick = node_choice::picks_in_step(db).then(|| node_choice::PickCtx::new(world));
         // An occupied berth stays reserved for this tick, even if its freighter
         // drains the last cargo before the next waiter is processed.
         let mut occupied = self.docked_stations(units);
@@ -910,7 +906,7 @@ impl Economy {
             };
             if let Some(ctx) = pick.as_mut()
                 && matches!(m.phase, Phase::ToNode | Phase::Mining)
-                && (m.node == EntityId::NONE || !self.node_valid(db, units, &ctx.orbited, m.node, m.res))
+                && (m.node == EntityId::NONE || !self.node_valid(db, units, ctx.orbited(db, units), m.node, m.res))
             {
                 if m.node == EntityId::NONE && m.cargo > Fixed::ZERO {
                     // Told to mine without a node: the cargo is unloaded first.
@@ -941,6 +937,7 @@ impl Economy {
                             // Nothing to mine: the work ends.
                             set_target(units, id, None);
                             self.miners.remove(id);
+                            ctx.moved(db, units, id, EntityId::NONE);
                             self.docks.remove(id);
                             events.push(SimEvent::MinerPhase { id, phase: crate::event::MinerPhase::Idle, node: m.node, dock: None });
                             continue;
@@ -957,6 +954,9 @@ impl Economy {
                 if m.cargo == Fixed::ZERO {
                     set_target(units, id, None);
                     self.miners.remove(id);
+                    if let Some(ctx) = pick.as_mut() {
+                        ctx.moved(db, units, id, EntityId::NONE);
+                    }
                     events.push(SimEvent::MinerPhase { id, phase: crate::event::MinerPhase::Idle, node: m.node, dock: None });
                     continue;
                 }
@@ -1164,7 +1164,7 @@ impl Economy {
                             // The Armada II family keeps a node that is still worth mining, else
                             // picks one from the station (`node_choice`); with none the work ends.
                             if let Some(ctx) = pick.as_mut()
-                                && (m.node == EntityId::NONE || !self.node_valid(db, units, &ctx.orbited, m.node, m.res))
+                                && (m.node == EntityId::NONE || !self.node_valid(db, units, ctx.orbited(db, units), m.node, m.res))
                             {
                                 let race = attrs.race(id).or_else(|| db.unit(def).map(|d| d.race.as_str())).unwrap_or("");
                                 match units.get(id).and_then(|u| self.choose_node(db, units, ctx, u, race, Some(m.res))) {
@@ -1200,10 +1200,14 @@ impl Economy {
             }
             // An empty idle record goes, unless it holds the resource a script wrote (it has no node).
             let written = m.node == EntityId::NONE && m.res != script_world::default_slot(db, def);
-            if m.phase == Phase::Idle && m.cargo == Fixed::ZERO && (!written || ended) {
-                self.miners.remove(id);
-            } else {
+            let kept = !(m.phase == Phase::Idle && m.cargo == Fixed::ZERO && (!written || ended));
+            if kept {
                 self.miners.insert(id, m);
+            } else {
+                self.miners.remove(id);
+            }
+            if let Some(ctx) = pick.as_mut() {
+                ctx.moved(db, units, id, if kept { m.node } else { EntityId::NONE });
             }
         }
         // Rows of nodes that are gone go with them (the seen rows go in `record_seen`).

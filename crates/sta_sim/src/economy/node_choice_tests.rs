@@ -48,7 +48,7 @@ fn content(profile: Profile, edit: impl Fn(&mut UnitDef)) -> sta_content::Conten
         d
     };
     let small = node("fx_small", NodeIncome { amounts: [Some(n(30)), None, None, None], ..rate });
-    let low = node("fx_low", NodeIncome { amounts: [Some(n(100)), None, None, None], trickle_amount: Some(n(100)), ..rate });
+    let low = node("fx_low", NodeIncome { amounts: [Some(n(100)), None, None, None], trickle_amount: Some(n(100)), trickle_fraction: Some(Fixed::from_f64(0.5)), ..rate });
     let mut host = node("fx_host", rate);
     host.can_have_orbital_station = true;
     host.radius = n(50);
@@ -57,7 +57,7 @@ fn content(profile: Profile, edit: impl Fn(&mut UnitDef)) -> sta_content::Conten
     orbital.hull = n(100);
     let mut other_race = base.units().find(|u| u.odf == "fx_miner").unwrap().clone();
     other_race.odf = "fx_miner_other_race".into();
-    other_race.race = "species8472".into();
+    other_race.race = node_choice::ALWAYS_PREFERRED_RACE.into();
     edit(&mut other_race);
     builder.unit(small).unit(low).unit(host).unit(orbital).unit(other_race).build().unwrap()
 }
@@ -330,8 +330,15 @@ fn the_threat_spreads_to_neighbouring_cells_and_fades_below_the_floor() {
     assert_eq!(map.at((0, 2)), n(100));
     // 400 x 0.5 / 1.41 on the diagonal.
     assert_eq!(map.at((1, 1)), Fixed::from_int(200) / Fixed::from_f64(1.41));
-    // Three steps out: 50 spreads 25, not above the floor.
-    assert_eq!(map.at((0, 3)), Fixed::ZERO);
+
+    // One step out holds 40; the second cycle spreads 4 from it, written below the floor as 0.
+    let mut map = ThreatMapProbe::new(100, Fixed::from_f64(0.1), 2);
+    map.add((0, 0), n(400));
+    map.relax();
+    let one = map.at((0, 1));
+    assert!(one > n(39) && one < n(41), "{one:?}");
+    assert_eq!(map.at((0, 2)), Fixed::ZERO);
+    assert_eq!(map.at((2, 2)), Fixed::ZERO);
 }
 
 /// A threat map without a sim, for the spread rule.
@@ -361,4 +368,115 @@ fn seen_nodes_survive_a_snapshot() {
     let restored = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
     assert_eq!(restored.economy.seen_rows(), sim.economy.seen_rows());
     assert_eq!(restored.digest(), sim.digest());
+}
+
+#[test]
+fn seen_rows_with_no_bit_or_a_bit_outside_the_seats_are_refused() {
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}));
+    let node = spawn(&mut sim, "fx_moon", NEUTRAL, v(300, 0));
+    let players = [(HUMAN, TeamId(0)), (AI, TeamId(1))];
+    assert!(sim.economy.restore_seen(vec![(node, 0b11)], &sim.units, &players).is_some());
+    assert!(sim.economy.restore_seen(vec![(node, 0)], &sim.units, &players).is_none(), "no bit");
+    assert!(sim.economy.restore_seen(vec![(node, 0b100)], &sim.units, &players).is_none(), "seat 2 is not in the setup");
+}
+
+/// A freighter of `owner` working the named node `low` at its trickle floor, beside another node
+/// `other_at` away from it.
+fn trickle_floor_setup(owner: PlayerId, other_at: i32) -> (Sim, EntityId, EntityId, EntityId) {
+    let rules = sta_content::Rules::from_header("int cfgFREIGHTERS_PER_MOON = 10;\n").0;
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}).with_rules(rules));
+    spawn(&mut sim, "fx_station", owner, v(-3000, 0));
+    // The trickle node comes first: the fallback ranking keeps its first node only while no later
+    // one comes nearer than its stored score.
+    let low = spawn(&mut sim, "fx_low", NEUTRAL, v(-2600, 0));
+    let other = spawn(&mut sim, "fx_moon", NEUTRAL, v(-2600 + other_at, 0));
+    let f = spawn(&mut sim, "fx_miner", owner, v(-2700, 0));
+    assert!(super::tests::mine(&mut sim, owner.0, f, low));
+    (sim, f, low, other)
+}
+
+/// Whether `f` keeps `low` for `steps` steps, and what its owner gathered meanwhile (in the hold
+/// and unloaded).
+fn stays(sim: &mut Sim, f: EntityId, low: EntityId, steps: u32) -> (bool, Fixed) {
+    let owner = sim.units.get(f).unwrap().owner;
+    for _ in 0..steps {
+        sim.step(&[]);
+        if node_of(sim, f) != Some(low) {
+            return (false, Fixed::ZERO);
+        }
+    }
+    (true, sim.economy.miners.get(f).unwrap().cargo + sim.economy.stock_amount(owner, 0))
+}
+
+#[test]
+fn a_human_freighter_at_a_trickle_floor_keeps_mining_it_at_the_trickle_rate() {
+    let (mut sim, f, low, _) = trickle_floor_setup(HUMAN, 1500);
+    let (kept, mined) = stays(&mut sim, f, low, 600);
+    assert!(kept, "it re-picks the nearest node it has seen, the same one");
+    assert!(mined > Fixed::ZERO, "it went on mining");
+}
+
+#[test]
+fn a_computer_freighter_at_a_trickle_floor_leaves_only_for_a_node_within_the_trickle_penalty() {
+    let (mut sim, f, low, _) = trickle_floor_setup(AI, 7000);
+    let (kept, mined) = stays(&mut sim, f, low, 600);
+    assert!(kept, "the other node lies beyond the penalty");
+    assert!(mined > Fixed::ZERO, "it went on mining");
+
+    let (mut sim, f, _, other) = trickle_floor_setup(AI, 1500);
+    sim.step(&[]);
+    assert_eq!(node_of(&sim, f), Some(other));
+}
+
+#[test]
+fn freighters_at_a_trickle_floor_count_the_others_on_each_node_once_a_step() {
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}).with_strategic_map(strategic_map()));
+    spawn(&mut sim, "fx_station", AI, v(0, 0));
+    let low = spawn(&mut sim, "fx_low", NEUTRAL, v(300, 0));
+    let units: Vec<EntityId> = (0..3).map(|k| spawn(&mut sim, "fx_miner", AI, v(250 + 20 * k, 0))).collect();
+    sim.step(&[Command { player: AI, seq: 1, kind: CommandKind::Order(Order::Mine { units: units.clone(), node: low }) }]);
+    for _ in 0..5 {
+        node_choice::ON_NODE_BUILDS.with(|b| b.set(0));
+        sim.step(&[]);
+        assert!(units.iter().all(|&f| node_of(&sim, f) == Some(low)), "all three re-picked the floor node");
+        assert_eq!(node_choice::ON_NODE_BUILDS.with(std::cell::Cell::get), 1);
+    }
+}
+
+/// Cost of the per-step re-pick at trickle floors: computer freighters working nodes at their
+/// floor, an enemy group for the threat map. Run with `--ignored --nocapture`.
+#[test]
+#[ignore = "timing"]
+fn timing_computer_freighters_at_trickle_floors() {
+    let rules = sta_content::Rules::from_header("int cfgFREIGHTERS_PER_MOON = 1000;\n").0;
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}).with_rules(rules).with_strategic_map(strategic_map()));
+    spawn(&mut sim, "fx_station", AI, v(0, 0));
+    let mut nodes = Vec::new();
+    for x in [-6000, 0, 6000] {
+        for z in [-6000, 0, 6000] {
+            nodes.push((spawn(&mut sim, "fx_low", NEUTRAL, v(x, z)), v(x, z)));
+        }
+    }
+    for i in 0..60 {
+        spawn(&mut sim, "fx_cruiser", HUMAN, v(7600 + 10 * (i % 6), 7600 + 10 * (i / 6)));
+    }
+    let mut commands = Vec::new();
+    for (i, &(node, at)) in nodes.iter().enumerate() {
+        let mut units = Vec::new();
+        for k in 0..10 {
+            units.push(spawn(&mut sim, "fx_miner", AI, Vec3 { x: at.x + n(20 * k), ..at }));
+        }
+        commands.push(Command { player: AI, seq: i as u32 + 1, kind: CommandKind::Order(Order::Mine { units, node }) });
+    }
+    sim.step(&commands);
+    for _ in 0..30 {
+        sim.step(&[]);
+    }
+    let start = std::time::Instant::now();
+    for _ in 0..300 {
+        sim.step(&[]);
+    }
+    let took = start.elapsed();
+    let working = nodes.iter().map(|&(node, _)| sim.economy.miners.iter().filter(|(_, m)| m.node == node).count()).collect::<Vec<_>>();
+    eprintln!("300 steps: {took:?} ({:?} a step); freighters per node {working:?}", took / 300);
 }

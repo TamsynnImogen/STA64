@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfgRESOURCE_THREAT_PENALTY_COEFFICIENT"
 status = "partial"
-note = "Stock Armada II: a computer player's freighter adds (threat x coefficient) squared to a node's squared distance when the threat of the node's cell on its team's threat map is above 1 (economy/node_choice.rs). Absent: the engine's compiled default. The Fleet Operations hooks read one fixed cell of the map for every node (a hook bug), which moves every node alike; STA64 adds no penalty there (interim, inferred from the hook code, not measured; bench line in docs/todo/odf-mine-node-choice.md). Armada I has no such entry. Executable and hooks (static)."
+note = "Stock Armada II: a computer player's freighter adds (threat x coefficient) squared to a node's squared distance when the threat of the node's cell on its team's threat map is above the engine's threshold (economy/node_choice.rs). Absent: the engine's compiled default. The Fleet Operations hooks read one fixed cell of the map for every node (a hook bug), which moves every node alike; STA64 adds no penalty there (interim, inferred from the hook code, not measured; bench line in docs/todo/odf-mine-node-choice.md). Armada I has no such entry. Executable and hooks (static)."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

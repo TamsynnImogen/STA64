@@ -1767,7 +1767,7 @@ impl Sim {
         }
         economy.restore_docks(docks, &units, clock).ok_or_else(|| corrupt("freighter docks"))?;
         economy.restore_infinite(node_infinite_rows, &units, content.as_deref()).ok_or_else(|| corrupt("resource node infinite rows"))?;
-        economy.restore_seen(node_seen_rows, &units).ok_or_else(|| corrupt("resource node seen rows"))?;
+        economy.restore_seen(node_seen_rows, &units, &b.players).ok_or_else(|| corrupt("resource node seen rows"))?;
         economy.restore_trade(trade, &units, content.as_deref(), clock).ok_or_else(|| corrupt("cargo routes"))?;
         economy.restore_personnel(personnel_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         economy.restore_adjust(adjust_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;

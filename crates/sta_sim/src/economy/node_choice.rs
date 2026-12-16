@@ -91,7 +91,7 @@ const DIAGONAL_FALLOFF: f64 = 1.41;
 
 /// The race whose computer-player freighters rank every node in the preferred set (stock Armada II
 /// only; a lookup name the engine compares exactly, read from the executable, static).
-const ALWAYS_PREFERRED_RACE: &str = "species8472";
+pub(super) const ALWAYS_PREFERRED_RACE: &str = "species8472";
 
 /// What the pick reads besides the economy: the seats, the relations and the map.
 #[derive(Clone, Copy)]
@@ -138,7 +138,7 @@ pub(crate) fn picks_in_step(db: &ContentDb) -> bool {
 
 /// The resource nodes that have an orbital mining station: the planets an orbital station
 /// belongs to (built or being built).
-pub(super) fn orbited_nodes(db: &ContentDb, units: &Entities) -> BTreeSet<EntityId> {
+fn orbited_nodes(db: &ContentDb, units: &Entities) -> BTreeSet<EntityId> {
     let (planets, orbiters) = crate::production::orbit::from_entities(db, units);
     orbiters.iter().filter_map(|&at| crate::production::orbit::owner(&planets, at)).map(|p| p.id).collect()
 }
@@ -268,11 +268,110 @@ impl Threats {
     }
 }
 
-/// What a pick needs that does not change during a step.
+/// The live, not derelict freighters headed for or working each node, kept for one step: built
+/// at the first computer pick and moved as each freighter's record is written.
+struct OnNode {
+    /// Each counted freighter's node and `freighterSize`.
+    of: BTreeMap<EntityId, (EntityId, i64)>,
+    /// Per node: how many freighters, and their summed sizes.
+    totals: BTreeMap<EntityId, (i64, i64)>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many times a step built [`OnNode`] (tests bound the per-step cost with it).
+    pub(super) static ON_NODE_BUILDS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn size_of(def: &sta_content::UnitDef) -> i64 {
+    def.freighter_size.unwrap_or(DEFAULT_FREIGHTER_SIZE)
+}
+
+impl OnNode {
+    fn build(economy: &Economy, db: &ContentDb, units: &Entities, world: ChoiceWorld<'_>) -> Self {
+        #[cfg(test)]
+        ON_NODE_BUILDS.with(|n| n.set(n.get() + 1));
+        let mut on = OnNode { of: BTreeMap::new(), totals: BTreeMap::new() };
+        for (id, m) in economy.miners.iter() {
+            if m.node == EntityId::NONE {
+                continue;
+            }
+            if let Some(size) = Self::counted(db, units, world, id) {
+                on.add(id, m.node, size);
+            }
+        }
+        on
+    }
+
+    /// The `freighterSize` of the freighter `id` if it counts (live, not derelict, a freighter).
+    fn counted(db: &ContentDb, units: &Entities, world: ChoiceWorld<'_>, id: EntityId) -> Option<i64> {
+        let unit = units.get(id).filter(|u| !u.flags.contains(UnitFlags::DYING) && cfg_of(db, u.def).is_some())?;
+        if world.subsystems.get(id).is_some_and(|r| r.derelict) {
+            return None;
+        }
+        Some(db.unit(unit.def).map_or(DEFAULT_FREIGHTER_SIZE, size_of))
+    }
+
+    fn add(&mut self, id: EntityId, node: EntityId, size: i64) {
+        self.of.insert(id, (node, size));
+        let total = self.totals.entry(node).or_insert((0, 0));
+        total.0 += 1;
+        total.1 = total.1.saturating_add(size);
+    }
+
+    fn remove(&mut self, id: EntityId) -> Option<i64> {
+        let (node, size) = self.of.remove(&id)?;
+        if let Some(total) = self.totals.get_mut(&node) {
+            total.0 -= 1;
+            total.1 = total.1.saturating_sub(size);
+            if total.0 == 0 {
+                self.totals.remove(&node);
+            }
+        }
+        Some(size)
+    }
+
+    /// The others on `node`: everyone counted there but `id`.
+    fn others(&self, node: EntityId, id: EntityId) -> (i64, i64) {
+        let (count, sizes) = self.totals.get(&node).copied().unwrap_or((0, 0));
+        match self.of.get(&id) {
+            Some(&(own, size)) if own == node => (count - 1, sizes.saturating_sub(size)),
+            _ => (count, sizes),
+        }
+    }
+}
+
+/// What a pick needs that does not change during a step, each part worked out the first time a
+/// pick needs it.
 pub(super) struct PickCtx<'a> {
-    pub world: ChoiceWorld<'a>,
-    pub orbited: BTreeSet<EntityId>,
-    pub threats: Threats,
+    world: ChoiceWorld<'a>,
+    orbited: Option<BTreeSet<EntityId>>,
+    threats: Threats,
+    on_node: Option<OnNode>,
+}
+
+impl<'a> PickCtx<'a> {
+    pub(super) fn new(world: ChoiceWorld<'a>) -> Self {
+        PickCtx { world, orbited: None, threats: Threats::default(), on_node: None }
+    }
+
+    /// The nodes that have an orbital mining station.
+    pub(super) fn orbited(&mut self, db: &ContentDb, units: &Entities) -> &BTreeSet<EntityId> {
+        self.orbited.get_or_insert_with(|| orbited_nodes(db, units))
+    }
+
+    /// The freighter `id`'s record now heads for `node` (`EntityId::NONE`: none, or the record
+    /// went). Keeps the counts the computer picks read in step with the records.
+    pub(super) fn moved(&mut self, db: &ContentDb, units: &Entities, id: EntityId, node: EntityId) {
+        let world = self.world;
+        let Some(on) = self.on_node.as_mut() else { return };
+        on.remove(id);
+        if node != EntityId::NONE
+            && let Some(size) = OnNode::counted(db, units, world, id)
+        {
+            on.add(id, node, size);
+        }
+    }
 }
 
 impl Economy {
@@ -300,9 +399,13 @@ impl Economy {
         self.seen.iter().map(|(&id, &bits)| (id, bits)).collect()
     }
 
-    /// Restore [`Economy::seen_rows`]; `None` for rows out of order or of anything but a node.
-    pub(crate) fn restore_seen(&mut self, rows: Vec<(EntityId, u64)>, units: &Entities) -> Option<()> {
-        if rows.windows(2).any(|w| w[0].0 >= w[1].0) || !rows.iter().all(|r| units.get(r.0).is_some_and(|u| u.kind == EntityKind::Resource)) {
+    /// Restore [`Economy::seen_rows`]; `None` for rows out of order, of anything but a node,
+    /// without a bit, or with the bit of a seat the setup does not have.
+    pub(crate) fn restore_seen(&mut self, rows: Vec<(EntityId, u64)>, units: &Entities, players: &[(PlayerId, sta_core::TeamId)]) -> Option<()> {
+        let seats = players.iter().filter_map(|(p, _)| 1u64.checked_shl(u32::from(p.0))).fold(0, |all, bit| all | bit);
+        if rows.windows(2).any(|w| w[0].0 >= w[1].0)
+            || !rows.iter().all(|&(id, bits)| bits != 0 && bits & !seats == 0 && units.get(id).is_some_and(|u| u.kind == EntityKind::Resource))
+        {
             return None;
         }
         self.seen = rows.into_iter().collect();
@@ -337,8 +440,10 @@ impl Economy {
         let miner = db.unit(freighter.def)?;
         let fleet_ops = db.profile().has_fo_hook();
         let owner = freighter.owner;
+        ctx.orbited(db, units);
+        let orbited = ctx.orbited.as_ref()?;
         let nodes = units.iter().filter(|n| n.kind == EntityKind::Resource && !n.flags.contains(UnitFlags::DYING)
-            && db.unit(n.def).is_none_or(EntityKind::mineable_def) && !ctx.orbited.contains(&n.id));
+            && db.unit(n.def).is_none_or(EntityKind::mineable_def) && !orbited.contains(&n.id));
         if !ctx.world.ai_seats.contains(&owner) {
             let seen = |id: EntityId| {
                 let mask = self.seen_mask(id);
@@ -359,29 +464,17 @@ impl Economy {
         let cfg = &db.rules().cfg;
         let cap = cfg.freighters_per_moon.unwrap_or(DEFAULT_FREIGHTERS_PER_MOON);
         let coefficient = cfg.resource_threat_penalty_coefficient.unwrap_or(DEFAULT_THREAT_PENALTY_COEFFICIENT);
-        let size_of = |def: &sta_content::UnitDef| def.freighter_size.unwrap_or(DEFAULT_FREIGHTER_SIZE);
         let always_preferred = !fleet_ops && race == ALWAYS_PREFERRED_RACE;
         let trickle_penalty = squared(Fixed::from_int(TRICKLE_PENALTY_RANGE as i32));
         let nodes: Vec<&Entity> = nodes.collect();
-        // The other live, not derelict freighters headed for or working each node.
-        let mut on_node: BTreeMap<EntityId, (i64, i64)> = BTreeMap::new();
-        for (id, m) in self.miners.iter() {
-            if id == freighter.id || m.node == EntityId::NONE {
-                continue;
-            }
-            let Some(other) = units.get(id).filter(|u| !u.flags.contains(UnitFlags::DYING) && cfg_of(db, u.def).is_some()) else { continue };
-            if ctx.world.subsystems.get(id).is_some_and(|r| r.derelict) {
-                continue;
-            }
-            let entry = on_node.entry(m.node).or_insert((0, 0));
-            entry.0 += 1;
-            entry.1 += db.unit(other.def).map_or(DEFAULT_FREIGHTER_SIZE, size_of);
-        }
+        let world = ctx.world;
+        let on_node = &*ctx.on_node.get_or_insert_with(|| OnNode::build(self, db, units, world));
+        let threats = &mut ctx.threats;
         let own_size = size_of(miner);
         let mut preferred: Option<(Score, EntityId)> = None;
         let mut fallback: Option<(Score, EntityId)> = None;
         for n in nodes {
-            let (count, sizes) = on_node.get(&n.id).copied().unwrap_or((0, 0));
+            let (count, sizes) = on_node.others(n.id, freighter.id);
             let full = if fleet_ops { own_size.saturating_add(sizes) > cap } else { count >= cap };
             if full {
                 continue;
@@ -402,7 +495,7 @@ impl Economy {
                 // would widen the engine's quirk margin, which STA64 does not model.
                 0
             } else {
-                let threat = ctx.threats.of(db, units, ctx.world, owner).map_or(Fixed::ZERO, |m| m.at(n.pos));
+                let threat = threats.of(db, units, world, owner).map_or(Fixed::ZERO, |m| m.at(n.pos));
                 if threat > PENALTY_THRESHOLD { squared(sat_mul(threat, coefficient)) } else { 0 }
             };
             let low = if trickle_amount(db, n).is_some_and(|t| most <= t) { trickle_penalty } else { 0 };
