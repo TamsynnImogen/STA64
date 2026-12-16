@@ -441,16 +441,22 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         d.damage_controls = damage_controls(&mut r);
     }
     d.resupply_filter = (own == "resupplyweapon").then(|| crate::ammunition::TargetFilter::read(&mut r));
-    d.range = r.fixed("range");
+    // An absent `range` or `shotDelay` takes the weapon class's built-in root value in the Armada
+    // II family (read from the executable, static; the Evolution and Roots hooks replace the
+    // shot-delay getter, not the root). Armada I is paused and Native keeps zero.
+    d.range = if a2 && odf.raw("range").is_none() { Fixed::from_int(WEAPON_RANGE_DEFAULT) } else { r.fixed("range") };
+    let absent_delay = if a2 { sta_core::seconds_to_ticks(WEAPON_SHOT_DELAY_DEFAULT) } else { 0 };
     // Numbered `shotDelay#` keys exist only in the Fleet Operations hooks; Armada I and stock
     // Armada II read the plain key alone (read from the executable and hooks, static).
     let numbered_delays = profile.has_fo_hook() || profile == crate::Profile::Native;
-    d.refire = if odf.raw("shotDelay").is_some() || !numbered_delays {
+    d.refire = if odf.raw("shotDelay").is_some() {
         r.ticks("shotDelay")
+    } else if !numbered_delays {
+        absent_delay
     } else {
         match numbered(odf, "shotdelay").first() {
             Some((n, _)) => r.ticks(&format!("shotDelay{n}")),
-            None => 0,
+            None => absent_delay,
         }
     };
     d.fire_sound = r.text("fireSound");
@@ -735,7 +741,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
             }
         }
     } else if !matches!(own.as_str(), "wormholegen" | "separatingweapon" | "fusingweapon" | "selfdestruct")
-        && (kind != WeaponKind::Beam || d.range > Fixed::ZERO && d.effect_ticks == 0 && d.energy_cost == Fixed::ZERO)
+        && (kind != WeaponKind::Beam || odf.raw("range").is_some() && d.range > Fixed::ZERO && d.effect_ticks == 0 && d.energy_cost == Fixed::ZERO)
     {
         // A weapon that shoots but has no ordnance to read damage from.
         warnings.push(Warning::new(&file, "no ordName (or its ODF is missing): damage 0"));
@@ -935,6 +941,14 @@ fn fleet_cloak(r: &mut Reader) -> crate::def::FleetCloak {
 fn is_area_launcher(class: &str) -> bool {
     matches!(class, "areacannon" | "areamissile")
 }
+
+/// Rule: a weapon's `range` when its ODF has none: the weapon class's built-in root value in the
+/// Armada II family (read from the executable, static).
+const WEAPON_RANGE_DEFAULT: i32 = 100;
+
+/// Rule: a weapon's `shotDelay`, seconds, when its ODF has none: the weapon class's built-in root
+/// value in the Armada II family (read from the executable, static).
+const WEAPON_SHOT_DELAY_DEFAULT: f64 = 1.0;
 
 /// Rule: an area launcher with no `maxTargets` hits at most this many targets a shot; both area
 /// classes start with it in every game (read from the executables, static).
@@ -1651,9 +1665,9 @@ mod tests {
         for profile in [Fo3, FleetOps4, Fo4, Native] {
             assert_eq!(read(profile), sta_core::seconds_to_ticks(2.5), "{profile:?}");
         }
-        for profile in [Sta1Classic, Sta2Classic] {
-            assert_eq!(read(profile), 0, "{profile:?} reads the plain key only");
-        }
+        // The plain key alone: absent, Armada II takes the class default (Armada I paused: zero).
+        assert_eq!(read(Sta2Classic), sta_core::seconds_to_ticks(WEAPON_SHOT_DELAY_DEFAULT), "reads the plain key only");
+        assert_eq!(read(Sta1Classic), 0, "reads the plain key only");
     }
 }
 
@@ -1929,6 +1943,24 @@ mod look_tests {
             assert_eq!((stock.kind, stock.duration, stock.energy_cost), (fo.kind, fo.duration, fo.energy_cost));
         }
         assert!(read(crate::Profile::Sta1Classic).colonize_beam.is_none());
+    }
+
+    /// An absent `range` or `shotDelay` takes the weapon class's built-in root value in the Armada
+    /// II family; Native keeps zero; a written value wins.
+    #[test]
+    fn absent_range_and_shot_delay_take_the_class_defaults_in_the_armada_two_family() {
+        let read = |profile, text: &str| {
+            let odf = sta_odf::resolve("gun", &mut |_| Some(format!("classLabel = \"cannon\"\n{text}"))).unwrap();
+            weapon_def_for_profile("gun", &odf, None, profile, false, &mut Vec::new()).0
+        };
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let bare = read(profile, "");
+            assert_eq!((bare.range, bare.refire), (Fixed::from_int(WEAPON_RANGE_DEFAULT), sta_core::seconds_to_ticks(WEAPON_SHOT_DELAY_DEFAULT)), "{profile:?}");
+            let set = read(profile, "range = 450\nshotDelay = 2\n");
+            assert_eq!((set.range, set.refire), (Fixed::from_int(450), sta_core::seconds_to_ticks(2.0)), "{profile:?}");
+        }
+        let native = read(crate::Profile::Native, "");
+        assert_eq!((native.range, native.refire), (Fixed::ZERO, 0));
     }
 
     #[test]

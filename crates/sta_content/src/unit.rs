@@ -331,6 +331,10 @@ pub(crate) fn directional_shields(def: &mut UnitDef, odf: &Odf, file: &str, warn
     }
 }
 
+/// The sensor range of an Armada II family craft whose ODF has no `rangeScan`: the craft class's
+/// built-in root value (read from the executable, static).
+const CRAFT_SENSOR_RANGE_DEFAULT: i32 = 200;
+
 /// The crew capacity an Armada II family starbase adds when its ODF has no `maxCrewGain`: the
 /// starbase class's built-in default (read from the executable, static).
 const STARBASE_CREW_GAIN_DEFAULT: i32 = 3000;
@@ -663,7 +667,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     // from the executables and hooks, static).
     let reads_recycle_time = profile.has_fo_hook() || profile == crate::Profile::Native;
     d.repair.recycle_time = odf.raw("recycleTime").filter(|_| reads_recycle_time).map(|_| r.fixed("recycleTime").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
-    d.sensor = r.fixed("rangeScan");
+    // A craft without `rangeScan` sees as far as the craft class's built-in root value in the
+    // Armada II family (read from the executable, static); Armada I is paused, Native keeps zero.
+    d.sensor = if profile.is_armada2() && odf.raw("rangeScan").is_none() && crate::odf::CRAFT_CLASSES.contains(&d.class.0.as_str()) {
+        Fixed::from_int(CRAFT_SENSOR_RANGE_DEFAULT)
+    } else {
+        r.fixed("rangeScan")
+    };
     // No engine clamps `attackPower` (a negative value scores the unit last as a target); the
     // range here is STA64's own (interim; read from the executable, static).
     d.attack_power = odf.raw("attackPower").map(|_| r.fixed("attackPower").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
@@ -1836,6 +1846,19 @@ maxRotationSpeed = 0.5
 
     fn read_in(profile: crate::Profile, text: &str) -> UnitDef {
         unit_def_for_profile("u", &odf(text), None, None, profile, false, &mut Vec::new())
+    }
+
+    /// A craft without `rangeScan` sees as far as the craft class's root value in the Armada II
+    /// family; a planet or prop does not, and Native keeps zero.
+    #[test]
+    fn an_absent_range_scan_takes_the_craft_default_in_the_armada_two_family() {
+        use crate::Profile::*;
+        for profile in [Sta2Classic, Fo3, FleetOps4, Fo4] {
+            assert_eq!(read_in(profile, "classLabel = \"wingman\"\n").sensor, Fixed::from_int(CRAFT_SENSOR_RANGE_DEFAULT), "{profile:?}");
+            assert_eq!(read_in(profile, "classLabel = \"wingman\"\nrangeScan = 650\n").sensor, Fixed::from_int(650), "{profile:?}");
+            assert_eq!(read_in(profile, "classLabel = \"planet\"\n").sensor, Fixed::ZERO, "{profile:?}");
+        }
+        assert_eq!(read_in(Native, "classLabel = \"wingman\"\n").sensor, Fixed::ZERO);
     }
 
     #[test]
