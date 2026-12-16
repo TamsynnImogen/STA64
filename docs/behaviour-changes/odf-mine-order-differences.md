@@ -1,4 +1,4 @@
-# PR #NNNN: Mine orders: freighter node and drop-off differences closed
+# PR #2147: Mine orders: freighter node and drop-off differences closed
 
 Evidence grade: read from the executables (stock Armada II, the Fleet Operations 3.x and Evolution engines, Roots' engine), static; not run on the bench.
 
