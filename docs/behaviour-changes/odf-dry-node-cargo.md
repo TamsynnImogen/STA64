@@ -1,4 +1,4 @@
-# PR #2141: Freighters drop their cargo when their node runs dry, as each game does
+# PR #2141: Freighters drop their cargo when their node runs dry, as the Armada II family games do
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
