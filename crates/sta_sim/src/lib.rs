@@ -596,7 +596,8 @@ impl Sim {
                 // A script's Mine on any other live object that is no node, where no ships-weapon
                 // attack took it: the Armada II family sets the Mine command and keeps the
                 // freighter's node and remembered station (read from the executables, static;
-                // `Economy::order_mine_keeping`). A player's order there is refused, as before.
+                // `Economy::order_mine_keeping`). A player's order there is refused, as before, for a
+                // freighter without a weapon for ships (one with it took the attack above).
                 let no_node = self.script_order && db.profile().is_armada2()
                     && self.units.get(*node).is_some_and(|t| t.kind != world::EntityKind::Resource
                         || !db.unit(t.def).is_none_or(world::EntityKind::mineable_def));

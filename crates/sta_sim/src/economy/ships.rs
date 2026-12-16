@@ -40,6 +40,7 @@ impl Sim {
         let mut rest = Vec::new();
         let mut attackers = Vec::new();
         let mut converted = Vec::new();
+        let mut special_taken = Vec::new();
         let mut taken = false;
         for &id in units {
             let Some((unit_owner, def)) = self.unit(id).and_then(|u| Some((u.owner, db.unit(u.def)?))) else {
@@ -62,7 +63,11 @@ impl Sim {
                 Some(slot) => {
                     let Ok(slot) = u8::try_from(slot) else { continue };
                     let order = Order::Special { units: vec![id], slot, target: Target::Entity(node) };
-                    taken |= self.apply(&Command { player: c.player, seq: c.seq, kind: CommandKind::Order(order) });
+                    let took = self.apply(&Command { player: c.player, seq: c.seq, kind: CommandKind::Order(order) });
+                    if took {
+                        special_taken.push(id);
+                    }
+                    taken |= took;
                     converted.push(id);
                 }
                 None if def.hardpoints.iter().any(|h| h.weapon.key == weapon) => {
@@ -87,7 +92,18 @@ impl Sim {
         if armada2 && !converted.is_empty() {
             // The engine sets the attack command and clears the node whether or not the weapon
             // will fire: a refused attack leaves the freighter off its work (cargo and remembered
-            // station kept).
+            // station kept), and like any new command it ends what the freighter was doing
+            // (an attack, a script's order).
+            let refused: Vec<EntityId> = converted.iter().copied()
+                .filter(|&id| !special_taken.contains(&id) && self.weapons.attack_of(id) != Some(node))
+                .collect();
+            if !refused.is_empty() {
+                self.weapons.stop_attack(&self.units, c.player, &refused);
+                for &id in &refused {
+                    self.specials.a2.end_channels_of(id);
+                }
+                self.clear_scripted(c.player, &refused);
+            }
             self.economy.cancel(Some(db), &self.units, c.player, &converted);
             self.economy.drop_nodes(&converted);
             taken = true;

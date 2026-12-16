@@ -441,3 +441,50 @@ fn a_mine_order_on_an_own_craft_ends_the_work_of_a_freighter_with_a_weapon_for_s
         assert!(sim.weapons.attack_of(f).is_none(), "{profile:?}: no attack on an own craft");
     }
 }
+
+/// An idle empty record whose node is gone: Armada I and Native drop it, as before (the node and
+/// the carried resource are kept only in the Armada II family).
+#[test]
+fn an_idle_record_whose_node_is_gone_goes_outside_the_armada_two_family() {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let mut sim = game(latinum_content(profile));
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(600, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(2000, 0));
+        sim.economy.miners.insert(f, Miner { node: moon, res: 1, cargo: Fixed::ZERO, unloaded: Fixed::ZERO, phase: Phase::Idle });
+        sim.units.remove(moon);
+        sim.step(&[]);
+        assert_eq!(sim.economy.miners.get(f), None, "{profile:?}");
+    }
+}
+
+fn armed_freighters(profile: Profile) -> Sim {
+    let armed = sta_content::fake::db().units().find(|u| u.odf == "fx_frigate").unwrap().hardpoints.clone();
+    game(content(profile, |u| {
+        if u.odf == "fx_miner" {
+            u.hardpoints = armed.clone();
+            u.weapon_for_ships = Some("fx_beam".to_owned());
+        }
+    }))
+}
+
+/// An armed empty freighter keeps its node across an attack order (Armada II family), and a Mine
+/// order on an own craft then ends that attack too, as the engine's new attack command replaces
+/// the old one, while its weapon does not fire at the own craft (read from the executables,
+/// static).
+#[test]
+fn an_attack_keeps_the_node_and_a_refused_conversion_ends_the_attack() {
+    for profile in A2_FAMILY {
+        let mut sim = armed_freighters(profile);
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(600, 0));
+        let own = spawn(&mut sim, "fx_frigate", HUMAN, v(-300, 0));
+        let enemy = spawn(&mut sim, "fx_frigate", AI, v(900, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(500, 0));
+        mine(&mut sim, HUMAN, f, moon);
+        sim.step(&[Command { player: HUMAN, seq: 2, kind: CommandKind::Order(Order::Attack { units: vec![f], target: enemy }) }]);
+        assert_eq!(sim.weapons.attack_of(f), Some(enemy), "{profile:?}");
+        assert_eq!(sim.economy.miners.get(f).map(|m| m.node), Some(moon), "{profile:?}: kept across the attack");
+        mine(&mut sim, HUMAN, f, own);
+        assert_eq!(sim.weapons.attack_of(f), None, "{profile:?}: the refused conversion ends the attack");
+        assert!(!sim.economy.is_mining(f), "{profile:?}");
+    }
+}

@@ -1413,12 +1413,13 @@ impl Economy {
             // An empty idle record in that family also keeps its node while the node lives
             // ([`Economy::cancel_keeping_node`]).
             let empty_idle = m.phase == Phase::Idle && m.cargo == Fixed::ZERO;
-            if empty_idle && !keeps_node(db, units, &m) {
+            let keeps_node = empty_idle && keeps_node(db, units, &m);
+            let carried = keeps_carried(db, def, m.res);
+            if empty_idle && carried && !keeps_node {
                 m.node = EntityId::NONE;
             }
             let written = m.node == EntityId::NONE && m.res != script_world::default_slot(db, def);
-            let kept = !(empty_idle && m.node == EntityId::NONE
-                && !keeps_carried(db, def, m.res) && (!written || ended));
+            let kept = !(empty_idle && !keeps_node && !carried && (!written || ended));
             if kept {
                 self.miners.insert(id, m);
             } else {
