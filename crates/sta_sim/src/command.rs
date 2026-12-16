@@ -1156,7 +1156,8 @@ mod tests {
     /// numbers variants by position, so the one merged second really has the next tag).
     #[test]
     fn documented_edit_tags_are_unique() {
-        let src = include_str!("command.rs");
+        // a Windows checkout may have CRLF line endings
+        let src = include_str!("command.rs").replace("\r\n", "\n");
         let start = src.find("pub enum Edit {").unwrap();
         let body = &src[start..start + src[start..].find("\n}\n").unwrap()];
         let text = body.lines().map(|l| l.trim().trim_start_matches("///").trim()).collect::<Vec<_>>().join(" ");
