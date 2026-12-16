@@ -564,7 +564,7 @@ impl Sim {
                     // otherwise steer the craft back to its target).
                     self.weapons.stop_attack(&self.units, c.player, &unlocked);
                     self.alerts.clear_aims(&self.units, c.player, &unlocked);
-                    self.economy.cancel(self.content.as_deref(), &self.units, c.player, &unlocked);
+                    self.economy.cancel_keeping_node(self.content.as_deref(), &self.units, c.player, &unlocked);
                     if let Some(db) = self.content.clone() {
                         let cancel: Vec<_> = unlocked.iter().copied()
                             .filter(|&id| !self.units.get(id).is_some_and(|u| u.mobile_station))
@@ -727,7 +727,7 @@ impl Sim {
                     self.movement.clear_waypoints(id);
                 }
                 if !took.is_empty() {
-                    self.economy.cancel(self.content.as_deref(), &self.units, c.player, &took);
+                    self.economy.cancel_keeping_node(self.content.as_deref(), &self.units, c.player, &took);
                     self.production.cancel(&db, &self.units, &mut self.economy, c.player, &took);
                 }
                 ok

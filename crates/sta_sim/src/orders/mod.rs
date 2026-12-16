@@ -421,7 +421,7 @@ impl Sim {
         }
         // Like every order that replaces what a craft is doing.
         self.weapons.stop_attack(&self.units, player, &ids);
-        self.economy.cancel(self.content.as_deref(), &self.units, player, &ids);
+        self.economy.cancel_keeping_node(self.content.as_deref(), &self.units, player, &ids);
         if let Some(db) = self.content.clone() {
             self.production.cancel(&db, &self.units, &mut self.economy, player, &ids);
         }

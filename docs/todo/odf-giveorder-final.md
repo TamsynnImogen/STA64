@@ -1,0 +1,6 @@
+# Mine orders: attack conversion, kept node and load order (odf/giveorder-final)
+
+## Follow-ups
+
+- [ ] A Mine order turned attack whose weapon may not fire at the target (an own or allied craft, a planet): the engine's freighter keeps the attack command, closes on the craft and waits there without firing until a new order (a non-craft target is dropped at once); STA64's freighter stops mining and waits where it is (read from the executable, static). Needs an attack state that approaches without firing.
+- [ ] Node order after loading a saved game: every load reverses the engine's node walk order (it saves its objects in the reverse of the node order and re-registers nodes in file order; nothing re-sorts the list after a load; nodes built later are appended), so after an odd number of loads a tie between equally near nodes goes to the other node (read from the executable, static, stock Armada II; Roots' save and load routines byte-identical apart from a removed log call; the Fleet Operations hooks do not patch them). Not implemented: a save load in STA64 continues exactly as the uninterrupted match and its replay is rebuilt from tick 0, so the reversal would have to be recorded in the journal (a logged command at the load) to keep replays of loaded matches; needs that decision first.

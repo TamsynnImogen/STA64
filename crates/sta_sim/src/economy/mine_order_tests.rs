@@ -362,3 +362,82 @@ fn an_empty_freighter_whose_node_goes_keeps_the_last_resource() {
         assert_eq!(kept, profile.is_armada2().then_some((1, Phase::Idle)), "{profile:?}");
     }
 }
+
+/// An empty freighter keeps its node across a move in the Armada II family (the engine's node
+/// field is cleared only by a Mine without a target, a Mine turned attack and a stop; read from
+/// the executables, static): a script's later Mine on an object that is no node sends it back to
+/// that node, not to the nearest one. A stop clears it. Armada I and Native drop the record.
+#[test]
+fn an_empty_freighter_keeps_its_node_across_a_move_until_a_stop() {
+    for profile in A2_FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        let mut sim = game(content(profile, |_| {}));
+        let far = spawn(&mut sim, "fx_moon", NEUTRAL, v(600, 0));
+        let near = spawn(&mut sim, "fx_moon", NEUTRAL, v(2600, 300));
+        let other = spawn(&mut sim, "fx_miner", HUMAN, v(-300, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(2500, 0));
+        mine(&mut sim, HUMAN, f, far);
+        let a2 = profile.is_armada2();
+        sim.step(&[Command { player: HUMAN, seq: 2, kind: CommandKind::Order(Order::Move { units: vec![f], to: v(2400, 200), queue: false, mode: None }) }]);
+        for _ in 0..3 {
+            sim.step(&[]);
+        }
+        let kept = sim.economy.miners.get(f).map(|m| (m.node, m.phase));
+        assert_eq!(kept, a2.then_some((far, Phase::Idle)), "{profile:?}");
+        assert!(!sim.economy.is_mining(f), "{profile:?}");
+        if a2 {
+            let order = Order::Mine { units: vec![f], node: other };
+            sim.step(&[Command { player: HUMAN, seq: 3, kind: CommandKind::ScriptOrder(order) }]);
+            sim.step(&[]);
+            assert_eq!(sim.economy.miners.get(f).map(|m| m.node), Some(far), "{profile:?}: not {near:?}");
+            // Moved again, then stopped: the stop clears the node.
+            sim.step(&[Command { player: HUMAN, seq: 4, kind: CommandKind::Order(Order::Move { units: vec![f], to: v(2400, 200), queue: false, mode: None }) }]);
+            sim.step(&[Command { player: HUMAN, seq: 5, kind: CommandKind::Order(Order::Stop { units: vec![f] }) }]);
+            sim.step(&[]);
+            assert_eq!(sim.economy.miners.get(f).map(|m| m.node).filter(|&n| n != EntityId::NONE), None, "{profile:?}");
+        }
+    }
+}
+
+/// A kept node goes when the node goes: the idle record keeps nothing of it.
+#[test]
+fn a_kept_node_goes_with_the_node() {
+    let mut sim = game(content(Profile::Sta2Classic, |_| {}));
+    let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(600, 0));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(2500, 0));
+    mine(&mut sim, HUMAN, f, moon);
+    sim.step(&[Command { player: HUMAN, seq: 2, kind: CommandKind::Order(Order::Move { units: vec![f], to: v(2400, 200), queue: false, mode: None }) }]);
+    assert_eq!(sim.economy.miners.get(f).map(|m| m.node), Some(moon));
+    sim.units.remove(moon);
+    sim.step(&[]);
+    assert_eq!(sim.economy.miners.get(f).map(|m| m.node).filter(|&n| n != EntityId::NONE), None);
+}
+
+/// A Mine order on an own craft, given to a freighter whose class names a weapon for ships: the
+/// Armada II family turns it into an attack whatever the target's owner and clears the node, so
+/// the freighter stops mining even where its weapon will not fire (read from the executables,
+/// static). Armada I and Native keep STA64's rule: only an enemy is attacked, and the order on an
+/// own craft is refused, so the freighter mines on.
+#[test]
+fn a_mine_order_on_an_own_craft_ends_the_work_of_a_freighter_with_a_weapon_for_ships() {
+    let armed = sta_content::fake::db().units().find(|u| u.odf == "fx_frigate").unwrap().hardpoints.clone();
+    for profile in A2_FAMILY.into_iter().chain([Profile::Sta1Classic, Profile::Native]) {
+        let mut sim = game(content(profile, |u| {
+            if u.odf == "fx_miner" {
+                u.hardpoints = armed.clone();
+                u.weapon_for_ships = Some("fx_beam".to_owned());
+            }
+        }));
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(600, 0));
+        let own = spawn(&mut sim, "fx_frigate", HUMAN, v(-300, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(500, 0));
+        mine(&mut sim, HUMAN, f, moon);
+        assert!(sim.economy.is_mining(f), "{profile:?}");
+        mine(&mut sim, HUMAN, f, own);
+        sim.step(&[]);
+        let a2 = profile.is_armada2();
+        assert_eq!(sim.economy.is_mining(f), !a2, "{profile:?}");
+        let node = sim.economy.miners.get(f).map(|m| m.node).filter(|&n| n != EntityId::NONE);
+        assert_eq!(node, (!a2).then_some(moon), "{profile:?}");
+        assert!(sim.weapons.attack_of(f).is_none(), "{profile:?}: no attack on an own craft");
+    }
+}

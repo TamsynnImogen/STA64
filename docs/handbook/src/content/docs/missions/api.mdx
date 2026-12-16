@@ -153,11 +153,16 @@ the freighter unloads any cargo, then picks its own node (see
 family `Order.Mine` aimed at a mining station, starbase or trading station (and
 the Armada II `Mine(unit, station)`) makes the freighter remember that station
 as its drop-off, as the engine does. The Armada II `Mine(unit, h)` passes any
-other live object too, as the engine does: on an enemy craft a freighter with a
-weapon for ships attacks it with that weapon; on any other target that is no
-node a script order gives the Mine order and keeps the freighter's node and
-remembered station, as the engine does: a freighter working a node goes on
-with it, one without a node picks its own (a player's order there is refused).
+other live object too, as the engine does: a freighter with a weapon for ships
+takes it as an attack with that weapon on whatever the object is (own, allied,
+neutral or enemy), drops its node and stops mining, and its weapon fires only
+where the weapon's own target rule lets it (see
+[A freighter that mines ships](../../rules/odf/specials/)); for other freighters
+a script order on any target that is no node gives the Mine order and keeps the
+freighter's node and remembered station, as the engine does: a freighter
+working a node goes on with it, one idle since a move or an attack heads back
+to the node it kept, one without a node picks its own (a player's order there
+is refused).
 A dead or absent handle is Mine without a node.
 
 ### Other areas the host implements
