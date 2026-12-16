@@ -8,6 +8,10 @@ use crate::WorldSource;
 use sta_content::{NodeIncome, UnitDef};
 
 fn world(profile: sta_content::Profile, income: Option<NodeIncome>) -> sta_content::ContentDb {
+    world_of(profile, "planet", income)
+}
+
+fn world_of(profile: sta_content::Profile, class: &str, income: Option<NodeIncome>) -> sta_content::ContentDb {
     let base = sta_content::fake::db();
     let mut builder = sta_content::ContentDb::builder().profile(profile).features(base.features().clone());
     for unit in base.units() {
@@ -16,7 +20,7 @@ fn world(profile: sta_content::Profile, income: Option<NodeIncome>) -> sta_conte
     for weapon in base.weapons() {
         builder = builder.weapon(weapon.clone());
     }
-    let mut planet = UnitDef::new("fx_world", "planet");
+    let mut planet = UnitDef::new("fx_world", class);
     planet.resource = Some(0);
     planet.node_income = income;
     builder.unit(planet).build().unwrap()
@@ -31,7 +35,11 @@ fn left(sim: &crate::Sim, node: EntityId) -> Option<Fixed> {
 }
 
 fn run_mining(income: Option<NodeIncome>, ticks: u32) -> (crate::Sim, EntityId) {
-    let mut sim = game_with_content(world(sta_content::Profile::Native, income));
+    run_mining_as(sta_content::Profile::Native, "planet", income, ticks)
+}
+
+fn run_mining_as(profile: sta_content::Profile, class: &str, income: Option<NodeIncome>, ticks: u32) -> (crate::Sim, EntityId) {
+    let mut sim = game_with_content(world_of(profile, class, income));
     let node = spawn(&mut sim, "fx_world", NEUTRAL, v(0, 0));
     spawn(&mut sim, "fx_station", PlayerId(0), v(0, 0));
     let m = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
@@ -69,6 +77,43 @@ fn a_node_at_its_trickle_amount_holds_there_and_still_yields() {
     assert_eq!(left(&sim, node), Some(Fixed::from_int(80)));
     let got = sim.view().players.iter().find(|p| p.id == PlayerId(0)).unwrap().resources[0];
     assert!(got > Fixed::from_int(120), "{got:?}");
+}
+
+/// #1786: in the Armada II family every node kind trickles, not only planets (read from the
+/// executable, static; the hooks change none of it).
+#[test]
+fn a_moon_node_trickles_in_the_armada_two_family() {
+    let income = NodeIncome {
+        amounts: amounts(200),
+        trickle_amount: Some(Fixed::from_int(80)),
+        trickle_fraction: Some(Fixed::from_f64(0.5)),
+        ..NodeIncome::default()
+    };
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4] {
+        let (sim, node) = run_mining_as(profile, "scrap", Some(income), 6000);
+        assert_eq!(left(&sim, node), Some(Fixed::from_int(80)), "{profile:?}");
+        let got = sim.view().players.iter().find(|p| p.id == PlayerId(0)).unwrap().resources[0];
+        assert!(got > Fixed::from_int(120), "{profile:?} {got:?}");
+    }
+}
+
+/// #1786: an amount authored below the floor is raised to it, and an infinite node at or below
+/// its floor takes the trickle branch too (the engine's order, read from the executable, static).
+#[test]
+fn a_node_below_its_floor_is_raised_to_it_and_an_infinite_one_trickles_there() {
+    for infinite in [None, Some(true)] {
+        let income = NodeIncome {
+            amounts: amounts(50),
+            trickle_amount: Some(Fixed::from_int(80)),
+            trickle_fraction: Some(Fixed::from_f64(0.25)),
+            infinite,
+            ..NodeIncome::default()
+        };
+        let (sim, node) = run_mining_as(sta_content::Profile::Sta2Classic, "planet", Some(income), 3000);
+        assert_eq!(left(&sim, node), Some(Fixed::from_int(80)), "{infinite:?}");
+        let got = sim.view().players.iter().find(|p| p.id == PlayerId(0)).unwrap().resources[0];
+        assert!(got > Fixed::ZERO, "{infinite:?}");
+    }
 }
 
 #[test]

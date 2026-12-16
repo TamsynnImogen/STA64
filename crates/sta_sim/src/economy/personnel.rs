@@ -60,6 +60,17 @@ impl Economy {
         true
     }
 
+    /// Roots officer-cap carriers: add `delta` to the seat's raw officer limit, unclamped (the
+    /// original adds to the field with no bound; read from the executable, static). A seat with no
+    /// configured limit has no cap to move and keeps none.
+    pub(crate) fn shift_officer_base(&mut self, player: PlayerId, delta: i64) {
+        let Ok(i) = self.personnel.binary_search_by_key(&player, |r| r.0) else { return };
+        if let Some(limit) = self.personnel[i].2 {
+            let next = Fixed::from_bits(limit.to_bits().saturating_add(Fixed::from_int(delta as i32).to_bits()));
+            self.personnel[i].2 = Some(next.max(Fixed::from_int(-1_000_000_000)).min(Fixed::from_int(1_000_000_000)));
+        }
+    }
+
     /// `Edit::TeamCrew` for a seat: a raw write in the original (read from the
     /// executable, static), so a seat with no stock yet starts one.
     pub(crate) fn edit_team_crew(&mut self, player: PlayerId, value: Fixed) -> bool {

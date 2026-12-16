@@ -149,10 +149,36 @@ fn stock_orbital_defaults_are_resolved_before_hashing() {
     assert_eq!(def(&zero, "u_rig").station_mining.unwrap().multiplier, Some(Fixed::ZERO));
     assert_ne!(zero.hash(), base.hash());
     assert_eq!(planet(&resolve(stock, "", "miningRate=0")).trickle_fraction, None);
-    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+    // No Fleet Operations hook reads or patches these keys: the engine defaults hold there too.
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
         let db = resolve(profile, "", "");
-        assert_eq!(def(&db, "u_rig").station_mining.unwrap().multiplier, None);
-        assert_eq!(planet(&db).mining_rate, None);
-        assert_eq!(planet(&db).trickle_fraction, None);
+        assert_eq!(def(&db, "u_rig").station_mining.unwrap().multiplier, Some(Fixed::ONE), "{profile:?}");
+        assert_eq!(planet(&db).mining_rate, Some(fx(10.0)), "{profile:?}");
+        assert_eq!(planet(&db).trickle_fraction, Some(fx(0.2)), "{profile:?}");
+    }
+    let native = resolve(Profile::Native, "", "");
+    assert_eq!(def(&native, "u_rig").station_mining.unwrap().multiplier, None);
+    assert_eq!(planet(&native).mining_rate, None);
+    assert_eq!(planet(&native).trickle_fraction, None);
+}
+
+#[test]
+fn every_node_kind_takes_the_engine_node_defaults() {
+    // A moon and a nebula whose node ODF sets only a floor: the rate and the absolute trickle
+    // yield are the engine's, as for planets; a floor of zero is a floor.
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let (db, warnings) = load_as(profile, &[
+            ("u_moon.odf", "classLabel = \"scrap\"\nresource = \"rock\"\n"),
+            ("u_cloud.odf", "classLabel = \"latinum\"\nresource = \"gas\"\n"),
+            ("rock.odf", "amtdilithium = 640\ntrickleAmount = 17\n"),
+            ("gas.odf", "amtlatinum = 640\ntrickleAmount = 0\nminingRate = 4\n"),
+        ]);
+        assert!(warnings.is_empty(), "{profile:?} {warnings:?}");
+        let moon = def(&db, "u_moon").node_income.unwrap();
+        assert_eq!(moon.mining_rate, Some(fx(10.0)), "{profile:?}");
+        assert_eq!(moon.trickle_fraction, Some(fx(0.2)), "{profile:?}");
+        let cloud = def(&db, "u_cloud").node_income.unwrap();
+        assert_eq!(cloud.trickle_amount, Some(Fixed::ZERO));
+        assert_eq!(cloud.trickle_fraction, Some(fx(0.5)), "{profile:?}");
     }
 }

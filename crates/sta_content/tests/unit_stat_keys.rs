@@ -111,3 +111,30 @@ fn installed_units_obey_the_key_rules() {
         "units {units}: {with_stats} set a stat key; intrinsicValue {value}; hull target hardpoints {hull_hp}; system target hardpoints {system_hp}; heroes {hero}; shipType {ship_type}; avoidanceClass {avoidance}; selfDestruct {self_destruct}"
     );
 }
+
+/// Roots: only a `percentNebulaWarn` equal to the engine's sentinel float marks an officer-cap
+/// carrier, with its `maxExtraWeapons` (zero when absent); other values and other games do not.
+#[test]
+fn the_roots_officer_cap_sentinel_is_read_bit_for_bit_and_only_under_roots() {
+    let sentinel = sta_content::unit::ROOTS_OFFICER_CAP_SENTINEL;
+    let carrier = format!("unitName = \"x\"\nclassLabel = \"craft\"\npercentNebulaWarn = {sentinel}\nmaxExtraWeapons = 7\n");
+    let bare = format!("unitName = \"x\"\nclassLabel = \"craft\"\npercentNebulaWarn = {sentinel}\n");
+    let near = format!("unitName = \"x\"\nclassLabel = \"craft\"\npercentNebulaWarn = {}\nmaxExtraWeapons = 7\n", f32::from_bits(sentinel.to_bits() + 1));
+    let files: [(&str, &str); 4] = [("u_carrier.odf", &carrier), ("u_bare.odf", &bare), ("u_near.odf", &near), ("u_plain.odf", PLAIN)];
+    let load_as = |profile| {
+        let names: Vec<String> = files.iter().map(|f| f.0.trim_end_matches(".odf").to_owned()).collect();
+        load_with(profile, &Overrides::default(), &names, &mut |name, version| {
+            files.iter().find(|f| f.0.eq_ignore_ascii_case(name) && version == 0).map(|f| f.1.to_owned())
+        })
+        .unwrap()
+        .0
+    };
+    let roots = load_as(Profile::Fo4);
+    assert_eq!(stats(&roots, "u_carrier").officer_cap_bonus, Some(7));
+    assert_eq!(stats(&roots, "u_bare").officer_cap_bonus, Some(0));
+    assert_eq!(stats(&roots, "u_near").officer_cap_bonus, None);
+    assert_eq!(stats(&roots, "u_plain").officer_cap_bonus, None);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        assert_eq!(stats(&load_as(profile), "u_carrier").officer_cap_bonus, None, "{profile:?}");
+    }
+}

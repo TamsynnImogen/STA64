@@ -986,6 +986,13 @@ impl Races {
                 StartingResources::Normal => (r.stock, r.normal_crew),
                 StartingResources::Lots => (r.lots_stock, r.lots_crew),
             };
+            // Armada II family: a race without the key starts at zero of that resource, crew
+            // included; skirmish never falls back to the header (read from the executables,
+            // static, and no hook changes it). The originals' mission maps take the header's
+            // start instead; STA64 has no such path yet (interim, `docs/todo/odf-economy-sweep.md`).
+            if db.profile().is_armada2() {
+                crew = crew.or(Some(0));
+            }
             // A race that authors no start for the mode (Armada I's race ODFs
             // have no `normal*` keys) takes the header's: `cfgStartingDilithium`
             // and `cfgStartingCrew`, the same for every race and both modes.
@@ -1724,6 +1731,29 @@ mod tests {
         // No header keys: nothing is invented.
         let plain = races.loadout(&crate::fake::db(), "bare");
         assert_eq!((plain.stock, plain.crew), ([Fixed::ZERO; 4], None));
+    }
+
+    /// Armada II family: a race without a start key starts at zero of that resource, crew
+    /// included, and skirmish never takes the header's start (read from the executables, static).
+    #[test]
+    fn an_armada_two_family_race_without_start_keys_starts_at_zero() {
+        let (races, _) = Races::load_with(&mut loader(&[
+            ("races", "race0=bare\nrace1=own"),
+            ("bare", "name=bare\ninstantActionSlot=0"),
+            ("own", "name=own\ninstantActionSlot=1\nnormalDilithium=11\nlotsCrew=17"),
+        ]));
+        let (rules, _) = crate::Rules::from_header("int cfgStartingDilithium = 3500;\nint cfgStartingCrew = 4000;\n");
+        for profile in [crate::Profile::Sta2Classic, crate::Profile::Fo3, crate::Profile::FleetOps4, crate::Profile::Fo4] {
+            let db = ContentDb::builder().profile(profile).build().unwrap().with_rules(rules.clone());
+            for mode in [StartingResources::Normal, StartingResources::Lots] {
+                let l = races.loadout_with_mode(&db, "bare", mode);
+                assert_eq!((l.stock, l.crew), ([Fixed::ZERO; 4], Some(Fixed::ZERO)), "{profile:?} {mode:?}");
+            }
+            let own = races.loadout_with_mode(&db, "own", StartingResources::Normal);
+            assert_eq!((own.stock, own.crew), ([11, 0, 0, 0].map(Fixed::from_int), Some(Fixed::ZERO)), "{profile:?}");
+            let own = races.loadout_with_mode(&db, "own", StartingResources::Lots);
+            assert_eq!((own.stock, own.crew), ([Fixed::ZERO; 4], Some(Fixed::from_int(17))), "{profile:?}");
+        }
     }
 
     #[test]

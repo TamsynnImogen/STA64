@@ -32,6 +32,10 @@ fn content(max_crew: Option<i64>) -> Arc<ContentDb> {
         if u.odf == "fx_frigate" {
             u.build.cost = vec![n(250), n(100)];
         }
+        if u.odf == "fx_cruiser" {
+            // A Roots officer-cap carrier (the content reader sets this only under Roots).
+            u.stats.officer_cap_bonus = Some(7);
+        }
         b = b.unit(u);
     }
     for (odf, race) in [("alt_ship", "alt"), ("borg_ship", "borg"), ("frugal_ship", "frugal")] {
@@ -305,4 +309,66 @@ fn a_race_that_does_not_use_a_resource_pays_none_of_it_and_the_rest_in_full() {
     sim.step(&[Command { player: P0, seq: 5, kind: CommandKind::Order(o) }]);
     assert_eq!(sim.economy.stock_of(P0)[0], n(2000), "no dilithium for a race that does not use it");
     assert_eq!(sim.economy.stock_of(P0)[1], n(400), "latinum in full");
+}
+
+/// A cancelled build is refunded at the cost the team's race asks when cancelling, not at what
+/// was paid: every original recomputes the cost at cancel time (read from the executables and
+/// hooks, static).
+#[test]
+fn a_cancel_refunds_at_the_latinum_factor_in_force_when_cancelling() {
+    for (paid_as, cancel_as, latinum_after) in [("fx", "borg", 400), ("borg", "fx", 600)] {
+        let mut sim = game(None);
+        sim.step(&[
+            Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Cargo(P0, 0, n(2000))) },
+            Command { player: PlayerId::BENCH, seq: 2, kind: CommandKind::Edit(Edit::Cargo(P0, 1, n(500))) },
+        ]);
+        let yard = spawn(&mut sim, "fx_yard", P0);
+        assert!(script(&mut sim, Edit::PlayerRace(P0, paid_as.into())));
+        let o = Order::Build { builder: yard, what: key(&sim, "fx_frigate"), at: None };
+        sim.step(&[Command { player: P0, seq: 5, kind: CommandKind::Order(o) }]);
+        let job = sim.production_view().remove(0).jobs[0].queue_id.unwrap();
+        assert!(script(&mut sim, Edit::PlayerRace(P0, cancel_as.into())));
+        let cancel = Order::CancelBuild { builder: yard, slot: 0, job };
+        sim.step(&[Command { player: P0, seq: 6, kind: CommandKind::Order(cancel) }]);
+        assert!(sim.production.queue(yard).is_empty());
+        assert_eq!(sim.economy.stock_of(P0)[1], n(latinum_after), "paid as {paid_as}, cancelled as {cancel_as}");
+        assert_eq!(sim.economy.stock_of(P0)[0], n(2000), "dilithium back in full");
+    }
+}
+
+/// Roots officer-cap carriers: a yard's finished carrier raises its team's raw officer limit by
+/// the bonus; any carrier's destruction lowers its current owner's, unclamped, while a
+/// script-spawned one never added (read from the executable, static).
+#[test]
+fn an_officer_cap_carrier_raises_the_limit_when_built_and_lowers_it_when_destroyed() {
+    let mut sim = game(None);
+    sim.step(&[Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Cargo(P0, 0, n(5000))) }]);
+    let yard = spawn(&mut sim, "fx_yard", P0);
+    let o = Order::Build { builder: yard, what: key(&sim, "fx_cruiser"), at: None };
+    sim.step(&[Command { player: P0, seq: 2, kind: CommandKind::Order(o) }]);
+    let mut built = None;
+    for _ in 0..3000 {
+        for e in sim.step(&[]).events {
+            if let SimEvent::Built { id, .. } = e {
+                built = Some(id);
+            }
+        }
+        if built.is_some() {
+            break;
+        }
+    }
+    let ship = built.expect("built");
+    assert_eq!(sim.economy.officer_base(P0), Some(n(607)), "raised on the build");
+    assert!(script(&mut sim, Edit::Damage(ship, n(1_000_000))));
+    sim.step(&[]);
+    assert_eq!(sim.economy.officer_base(P0), Some(n(600)), "lowered on the kill");
+    // A script-spawned carrier added nothing but still subtracts; a removal subtracts nothing.
+    let spawned = spawn(&mut sim, "fx_cruiser", P0);
+    assert_eq!(sim.economy.officer_base(P0), Some(n(600)));
+    let removed = spawn(&mut sim, "fx_cruiser", P0);
+    assert!(script(&mut sim, Edit::Remove(removed)));
+    assert_eq!(sim.economy.officer_base(P0), Some(n(600)), "a removal is no destruction");
+    assert!(script(&mut sim, Edit::Damage(spawned, n(1_000_000))));
+    sim.step(&[]);
+    assert_eq!(sim.economy.officer_base(P0), Some(n(593)));
 }

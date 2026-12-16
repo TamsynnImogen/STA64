@@ -3,8 +3,9 @@
 //! The Armada II family has stations of class `p_mining` that mine their
 //! planet's resource node into the team's stock. The income rule itself is the
 //! sim's. Resolve stock Armada II defaults for working orbital stations and
-//! planet nodes here, before hashing the effective values (executable, static).
-//! Other profiles keep absent keys unset.
+//! resource nodes of every kind here, in every Armada II family profile, before hashing the
+//! effective values (executable and hooks, static: no hook reads or patches these keys).
+//! Armada I and Native keep absent keys unset.
 //!
 //! - Station (`p_mining`): `miningMultiplier`, `resourcesCanHandle`.
 //!   A station with a resolved `freighterName` also reads the resource mask.
@@ -120,14 +121,23 @@ pub(crate) fn resource_mask(
     })
 }
 
-/// Stock Armada II planet mining (static, #1786). The missing fraction denotes
-/// a base yield of two units per second, independent of the normal mining rate.
-/// Keep malformed keys distinct from omissions, and never divide by zero.
-fn stock_planet_defaults(income: &mut NodeIncome, node: &Odf) {
+/// The engine's node `miningRate` when the key is absent (read from the executable, static, #1786).
+const NODE_DEFAULT_RATE: i32 = 10;
+
+/// The engine's absolute trickle yield per second when a node has a `trickleAmount` floor but no
+/// `trickleMiningRateFraction` (read from the executable, static, #1786).
+const TRICKLE_DEFAULT_YIELD: i128 = 2;
+
+/// Armada II family node defaults, for every node kind (planets, moons, nebulae, any class whose
+/// ODF names a `resource` node; read from the executable, static, #1786). The missing fraction
+/// denotes a fixed absolute yield per second, independent of the normal mining rate; it is
+/// stored as the fraction of the rate that gives it. Keep malformed keys distinct from
+/// omissions, and never divide by zero.
+fn engine_node_defaults(income: &mut NodeIncome, node: &Odf) {
     if node.raw("miningRate").is_none() {
-        income.mining_rate = Some(Fixed::from_int(10));
+        income.mining_rate = Some(Fixed::from_int(NODE_DEFAULT_RATE));
     }
-    if income.trickle_amount.is_some_and(|amount| amount > Fixed::ZERO)
+    if income.trickle_amount.is_some()
         && node.raw("trickleMiningRateFraction").is_none()
         && let Some(rate) = income.mining_rate.filter(|rate| *rate > Fixed::ZERO)
     {
@@ -135,13 +145,13 @@ fn stock_planet_defaults(income: &mut NodeIncome, node: &Odf) {
         // authored fraction. A tiny positive rate must not overflow.
         let scale = i128::from(Fixed::ONE.to_bits());
         let divisor = i128::from(rate.to_bits());
-        let fraction = (2 * scale * scale + divisor / 2) / divisor;
+        let fraction = (TRICKLE_DEFAULT_YIELD * scale * scale + divisor / 2) / divisor;
         income.trickle_fraction = Some(Fixed::from_bits(fraction.min(1_000_000_000 * scale) as i64));
     }
 }
 
 /// The node keys; `None` when the node has none of them.
-pub(crate) fn resolve_node(file: &str, node: &Odf, stock_planet: bool, warnings: &mut Vec<Warning>) -> Option<NodeIncome> {
+pub(crate) fn resolve_node(file: &str, node: &Odf, engine_defaults: bool, warnings: &mut Vec<Warning>) -> Option<NodeIncome> {
     let infinite = node.raw("isInfinite").and_then(|raw| {
         let flag = node.bool("isInfinite");
         if flag.is_none() {
@@ -163,8 +173,8 @@ pub(crate) fn resolve_node(file: &str, node: &Odf, stock_planet: bool, warnings:
     if income.is_empty() {
         return None;
     }
-    if stock_planet {
-        stock_planet_defaults(&mut income, node);
+    if engine_defaults {
+        engine_node_defaults(&mut income, node);
     }
     Some(income)
 }

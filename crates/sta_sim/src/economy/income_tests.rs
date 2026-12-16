@@ -24,6 +24,10 @@ fn case() -> Case {
 }
 
 fn db(c: &Case, node: bool, beam: bool) -> sta_content::ContentDb {
+    db_as(sta_content::Profile::Native, c, node, beam)
+}
+
+fn db_as(profile: sta_content::Profile, c: &Case, node: bool, beam: bool) -> sta_content::ContentDb {
     let mut weapon = WeaponDef::new("o_beam", "minebm", WeaponKind::Beam);
     weapon.refire = u64::from(PERIOD);
     weapon.duration = u64::from(ALIVE);
@@ -39,7 +43,7 @@ fn db(c: &Case, node: bool, beam: bool) -> sta_content::ContentDb {
     world.can_have_orbital_station = true;
     world.node_income = node.then_some(c.node);
     let rules = Rules::default().with_race_mining(c.race.map(|m| vec![("fx".to_owned(), m)]).unwrap_or_default());
-    ContentBuilder::default().weapon(weapon).unit(station).unit(world).build().unwrap().with_rules(rules)
+    ContentBuilder::default().profile(profile).weapon(weapon).unit(station).unit(world).build().unwrap().with_rules(rules)
 }
 
 /// A planet at the origin and a station at `at` for `owner`; ticks run; the owner's metal and the node.
@@ -197,4 +201,41 @@ fn a_station_built_from_odfs_credits_metal_end_to_end() {
     // 6 x 0.6 a second is 0.12 a tick while the beam lives: its lifeSpan in ticks (27) of every
     // 51 (the shot delay), over ten periods, within a tick or two of the spawn.
     assert!(near(metal, 32.5), "{metal:?}");
+}
+
+/// #1786: the station drains the first pool in engine order that it handles and the node holds,
+/// and banks metal whatever it drains (read from the executable, static).
+#[test]
+fn a_station_drains_its_first_handled_pool_and_banks_metal() {
+    let mut c = case();
+    c.node.amounts = [Some(Fixed::from_int(30)), None, Some(Fixed::from_int(1000)), None];
+    c.station.can_handle = Some([true, false, true, false]);
+    // Native keeps the node's own resource (metal here) and banks it as itself.
+    let (sim, metal, metal_left) = run(db(&c, true, true), v(RING, 0), PlayerId(0), PERIOD * 10);
+    assert!(sim.economy.pools.is_empty(), "Native leaves the dilithium pool alone");
+    assert!(near(metal, 74.2) && near(metal_left.unwrap(), 1000.0 - 74.2), "{metal:?} {metal_left:?}");
+    let (sim, metal, metal_left) = run(db_as(sta_content::Profile::Fo4, &c, true, true), v(RING, 0), PlayerId(0), PERIOD * 10);
+    let world = sim.economy.pools.keys().next().map(|(id, _)| *id).expect("the dilithium pool was written");
+    // Dilithium first: its 30 run dry, then metal; all of it is paid as metal.
+    assert_eq!(sim.economy.pools.get(&(world, 0)).copied(), Some(Fixed::ZERO));
+    assert!(near(metal, 74.2), "{metal:?}");
+    assert!(near(metal_left.unwrap(), 1000.0 - 44.2), "{metal_left:?}");
+    let dilithium = sim.view().players.iter().find(|p| p.id == PlayerId(0)).unwrap().resources.first().copied().unwrap_or(Fixed::ZERO);
+    assert_eq!(dilithium, Fixed::ZERO);
+}
+
+/// #1786: a node without `miningRate` mines at the engine's default in every Armada II family
+/// profile (the content reader resolves it for loaded data; the sim falls back the same way).
+#[test]
+fn a_node_without_a_rate_mines_at_the_engine_default() {
+    let mut c = case();
+    c.node.mining_rate = None;
+    c.race = None;
+    // 10 x 0.5 a second for 37 of every 45 ticks over ten periods; Native needs an authored rate.
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4] {
+        let (_, metal, _) = run(db_as(profile, &c, true, true), v(RING, 0), PlayerId(0), PERIOD * 10);
+        assert!(near(metal, 61.7), "{profile:?} {metal:?}");
+    }
+    let (_, metal, _) = run(db(&c, true, true), v(RING, 0), PlayerId(0), PERIOD * 10);
+    assert_eq!(metal, Fixed::ZERO);
 }

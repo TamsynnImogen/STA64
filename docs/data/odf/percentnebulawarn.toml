@@ -7,6 +7,6 @@ purpose = "Health/crew fraction below which the nebula-death-imminent event fire
 
 [support]
 status = "partial"
-note = "Armada II family, per craft (the engine's built-in default when the class has none): the computer's warning voice while the craft's crew fraction is under it in a nebula that switches life support off, and after a tick of nebula damage while its shield and hull fractions are both under it. Roots adds two rules STA64 does not apply yet: a builder whose class sets exactly 0 still draws one element of its build display at a full queue (which element is not established), and one fixed value makes a built or destroyed craft change its team's officer limit."
+note = "Armada II family, per craft (the engine's built-in default when the class has none): the computer's warning voice while the craft's crew fraction is under it in a nebula that switches life support off, and after a tick of nebula damage while its shield and hull fractions are both under it. Roots only: a class whose value parses exactly to the engine's fixed sentinel float is an officer-cap carrier: a yard, rig or evolver of a team that finishes it raises that team's raw officer limit by its maxExtraWeapons, and its destruction (not a removal) lowers its current owner's, unclamped; map-placed and script-spawned carriers only lower. Not applied yet: a Roots builder whose class sets exactly 0 still draws one element of its build display at a full queue (which element is not established)."
 ignored = ["A1"]
 verified = { A2 = "exe", FO3 = "exe", FO4 = "exe" }

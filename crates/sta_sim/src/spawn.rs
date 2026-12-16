@@ -321,6 +321,14 @@ impl Sim {
         self.despawn_charged(id, None, cause, false)
     }
 
+    /// A unit a team elimination removes (objective-mode elimination): it explodes, but its
+    /// owner pays no `destroyed*Cost`; elimination never reaches the hooks' destroy routine
+    /// (read from the hooks and the executable, static).
+    pub(crate) fn despawn_eliminated(&mut self, id: EntityId) -> bool {
+        let cause = self.destruction_cause(id);
+        self.despawn_charged(id, None, cause, false)
+    }
+
     fn despawn_as(&mut self, id: EntityId, by: Option<EntityId>, cause: Removal) -> bool {
         self.despawn_charged(id, by, cause, true)
     }
@@ -336,6 +344,7 @@ impl Sim {
             // A unit that went through its dying phase paid when the phase started.
             if charge && !self.units.get(id).is_some_and(|u| u.flags.contains(UnitFlags::DYING)) {
                 self.charge_destroyed_cost(id);
+                self.revoke_officer_cap_bonus(id);
             }
             if let Some(killer) = by {
                 self.credit_rank_kill(id, killer);
@@ -359,21 +368,12 @@ impl Sim {
 
     /// Fleet Operations `destroyed*Cost`: the owner pays when its craft or station is destroyed
     /// (the hooks' destroy routine, static): at lethal damage, so a unit with a dying phase pays
-    /// when the phase starts ([`Sim::charge_costs_of_dying`]) and one without when it explodes.
-    /// A script's explode call or hull write pays nothing ([`Sim::despawn_by_script`]). Whether a
-    /// capture or a decommission pays is not established; neither does here (interim).
-    /// Every unit whose dying phase started this tick (its [`SimEvent::Dying`]) pays its
-    /// destroyed cost, once: whichever path dealt the lethal damage.
-    pub(crate) fn charge_costs_of_dying(&mut self) {
-        let dying: Vec<EntityId> = self.events.iter()
-            .filter_map(|e| match e { SimEvent::Dying { id, .. } => Some(*id), _ => None })
-            .collect();
-        for id in dying {
-            self.charge_destroyed_cost(id);
-        }
-    }
-
-    fn charge_destroyed_cost(&mut self, id: EntityId) {
+    /// in the step its phase starts, at once (`combat::dying`; a script that removes it later in
+    /// the same tick does not take the charge back), and one without when it explodes. A
+    /// script's explode call or hull write and a team elimination pay nothing
+    /// ([`Sim::despawn_by_script`], [`Sim::despawn_eliminated`]). Whether a capture or a
+    /// decommission pays is not established; neither does here (interim).
+    pub(crate) fn charge_destroyed_cost(&mut self, id: EntityId) {
         let Some(db) = self.content.clone() else { return };
         let Some(u) = self.units.get(id).filter(|u| {
             matches!(u.kind, crate::world::EntityKind::Craft | crate::world::EntityKind::Station) && u.owner.is_player()

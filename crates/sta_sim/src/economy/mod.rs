@@ -212,16 +212,52 @@ fn mining_rate(db: &ContentDb, cfg: &Cfg, node: ContentKey, modifier: Option<Fix
     if !db.profile().is_armada2() {
         return cfg.rate;
     }
-    let rate = db.unit(node).and_then(|d| d.node_income).and_then(|n| n.mining_rate)
-        .unwrap_or(Fixed::from_int(NODE_DEFAULT_RATE));
-    per_tick(orbital::product(rate, Fixed::ONE, modifier.unwrap_or(Fixed::ONE)))
+    per_tick(orbital::product(node_rate(db, node), Fixed::ONE, modifier.unwrap_or(Fixed::ONE)))
 }
 
-/// `(trickleAmount, trickleMiningRateFraction)` of a planet whose data names both and a positive floor.
-fn planet_trickle(db: &ContentDb, def: ContentKey) -> Option<(Fixed, Fixed)> {
-    let n = db.unit(def).filter(|d| d.class.0 == "planet")?.node_income?;
+/// The node's `miningRate` per second (absent: the engine's default, read from the executable,
+/// static, in every Armada II family profile).
+fn node_rate(db: &ContentDb, node: ContentKey) -> Fixed {
+    db.unit(node).and_then(|d| d.node_income).and_then(|n| n.mining_rate).unwrap_or(Fixed::from_int(NODE_DEFAULT_RATE))
+}
+
+/// `(trickleAmount, trickleMiningRateFraction)` of the node `def`: the floor at or below which
+/// the node holds and the share of its rate it yields there.
+///
+/// Armada II family: every node kind with a `trickleAmount` (zero included) trickles; the content
+/// reader has resolved an absent fraction to the engine's absolute yield, and a rate of zero
+/// leaves none, so the node yields nothing there (read from the executable, static, #1786).
+/// Native keeps the planet rule with both keys and a positive floor, and no trickle on an
+/// `infinite` node.
+fn node_trickle(db: &ContentDb, def: ContentKey, infinite: bool) -> Option<(Fixed, Fixed)> {
+    let d = db.unit(def)?;
+    let n = d.node_income?;
+    if db.profile().is_armada2() {
+        return Some((n.trickle_amount?, n.trickle_fraction.unwrap_or(Fixed::ZERO)));
+    }
     let (floor, fraction) = (n.trickle_amount?, n.trickle_fraction?);
-    (floor > Fixed::ZERO).then_some((floor, fraction))
+    (d.class.0 == "planet" && floor > Fixed::ZERO && !infinite).then_some((floor, fraction))
+}
+
+/// One mining step on a node holding `left` at `rate` (per tick), `limit` the most the miner can
+/// take: `(yield, what the node holds afterwards)`, `None` for an unchanged node.
+///
+/// The engine's order (read from the executable, static, #1786): at or below the trickle floor
+/// the node is set to the floor (an amount authored below it is raised to it) and yields the
+/// trickle share of the rate, not limited by what is left (an infinite node takes this branch
+/// too); otherwise an infinite node yields the rate without depleting; otherwise the yield is
+/// limited by what is left and taken off the node.
+fn mine_step(trickle: Option<(Fixed, Fixed)>, infinite: bool, left: Fixed, rate: Fixed, limit: Fixed) -> (Fixed, Option<Fixed>) {
+    if let Some((floor, fraction)) = trickle.filter(|(floor, _)| left <= *floor) {
+        return ((rate * fraction).min(limit), (left != floor).then_some(floor));
+    }
+    if infinite {
+        return (rate.min(limit), None);
+    }
+    let take = rate.min(limit).min(left);
+    // Taking the node below its floor leaves it at the floor.
+    let floor = trickle.map_or(Fixed::ZERO, |(floor, _)| floor);
+    (take, Some((left - take).max(floor)))
 }
 
 /// Whether a load fills a hold: at or above it, unless both are empty (a hold of zero for a
@@ -1018,15 +1054,12 @@ impl Economy {
                         if let (Some(range), Some(np)) = (mining_range(db, def, Some(node_def)), node_pos) {
                             set_target(units, id, orbit_point(db, id, def, pos, node_def, np, range));
                         }
-                        // CON-51: a planet's node at or below its `trickleAmount` is held there and
-                        // yields `trickleMiningRateFraction` of the miner's rate (read from the
-                        // executable, static). A node with data for only one of the two depletes as before.
+                        // CON-51, #1786: the node's trickle floor, infinity and depletion.
                         let infinite = self.is_infinite(db, m.node, node_def);
-                        let trickle = planet_trickle(db, node_def).filter(|(floor, _)| left <= *floor && !infinite);
                         let race = attrs.race(id).or_else(|| db.unit(def).map(|d| d.race.as_str())).unwrap_or("");
                         let rate = mining_rate(db, &cfg, node_def, db.rules().race_mining_rate_modifier(race));
-                        let rate = trickle.map_or(rate, |(_, fraction)| rate * fraction);
-                        let take = rate.min((capacity - m.cargo).max(Fixed::ZERO)).min(if trickle.is_some() || infinite { capacity } else { left });
+                        let room = (capacity - m.cargo).max(Fixed::ZERO);
+                        let (take, rest) = mine_step(node_trickle(db, node_def, infinite), infinite, left, rate, room);
                         // Use the resource actually selected from the node's pools.
                         if db.profile() == sta_content::Profile::Fo4
                             && let Some(unit) = db.unit(def)
@@ -1039,10 +1072,8 @@ impl Economy {
                         } else {
                             m.cargo = m.cargo + take;
                         }
-                        if !infinite && trickle.is_none() {
-                            // Taking a planet's node below its trickle amount leaves it at the amount.
-                            let floor = planet_trickle(db, node_def).map_or(Fixed::ZERO, |(floor, _)| floor);
-                            self.set_left(db, m.node, node_def, m.res, (left - take).max(floor));
+                        if let Some(rest) = rest {
+                            self.set_left(db, m.node, node_def, m.res, rest);
                         }
                         if full(capacity, m.cargo) {
                             m.phase = Phase::ToDock;

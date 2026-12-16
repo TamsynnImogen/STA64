@@ -286,6 +286,10 @@ impl Sim {
             self.approach_warp.remove(id);
             self.watchdog.remove(id);
             self.economy.cancel(&self.units, PlayerId::SCRIPT, &[id]);
+            // Fleet Operations `destroyed*Cost`: charged in the destroy step at the dying start,
+            // once (read from the hooks, static).
+            self.charge_destroyed_cost(id);
+            self.revoke_officer_cap_bonus(id);
             self.events.push(SimEvent::Dying { id, by });
         }
         now

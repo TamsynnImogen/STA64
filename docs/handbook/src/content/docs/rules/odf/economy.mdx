@@ -14,6 +14,10 @@ sources:
   - crates/sta_content/src/odf.rs
   - crates/sta_sim/src/economy/ships.rs
   - crates/sta_sim/src/economy/node_choice.rs
+  - crates/sta_sim/src/economy/orbital.rs
+  - crates/sta_content/src/orbital_income.rs
+  - crates/sta_content/src/race.rs
+  - crates/sta_sim/src/team_pool.rs
   - crates/sta_content/src/strategic_map.rs
 adr:
   - "0004 D1"
@@ -50,12 +54,22 @@ Each profile reads the freighter and economy keys its original game reads:
   mining beam's ordnance credits the owner directly. The freighter must still
   be able to mine that resource. With a missing or positive duration, cargo
   travels to the receiving station as usual.
-- **Orbital defaults** (stock Armada II). A `p_mining` station handling a
-  resource defaults to `miningMultiplier = 1`. A planet resource node with
-  income keys defaults to `miningRate = 10`. At a positive `trickleAmount`
-  threshold, omitting `trickleMiningRateFraction` gives a base rate of 2 per
-  second before multipliers when the regular rate is positive. An explicit
-  fraction of zero stops the yield at the threshold.
+- **Node and orbital defaults** (Armada II family: stock, Fleet Operations
+  and Roots alike). Any object whose ODF names a `resource` node is a node:
+  planets, moons, nebulae or a class of your own. A node without `miningRate`
+  mines at the engine's built-in rate, and a `p_mining` station without
+  `miningMultiplier` takes the neutral default.
+- **Trickle** (Armada II family, every node kind). Set `trickleAmount` to give
+  a node a floor. At or below it the node is held at the floor (an amount
+  authored below it is raised to it) and yields `trickleMiningRateFraction`
+  of its rate, whatever is left. Without the fraction it yields a fixed
+  built-in amount per second before the race and station factors. A floor of
+  `0` is a floor; an explicit fraction of `0` stops the yield there. An
+  `isInfinite` node at or below its floor trickles too.
+- **Orbital stations** (Armada II family). A `p_mining` station drains the
+  first resource in the order dilithium, latinum, metal, biomatter that its
+  `resourcesCanHandle` names and its planet's node still holds. Whatever it
+  drains, the income is banked as metal.
 - **Several resources on one node** (Armada II family). Every `amt<Resource>`
   above zero in a node ODF is a pool of its own. A freighter keeps mining the
   resource it carries while the node still has it, else takes the first
@@ -82,9 +96,25 @@ Each profile reads the freighter and economy keys its original game reads:
   banks the resource unchanged.
 - **Destroyed-unit cost** (Fleet Operations builds). When a unit takes lethal
   damage, its owner loses `destroyed<Resource>Cost` of each resource and
-  `destroyedCrewCost` crew. A negative value refunds. A pool never goes below
-  zero. A mission script that explodes a unit or sets its hull to zero costs
-  its owner nothing.
+  `destroyedCrewCost` crew, at once, when its dying phase starts; a script
+  that removes it later in the same tick does not undo that. A negative value
+  refunds. A pool never goes below zero. A mission script that explodes a unit
+  or sets its hull to zero, and a team elimination that removes its units,
+  cost the owner nothing.
+- **Start resources** (Armada II family). A race without a `normal<Resource>`,
+  `normalCrew`, `lots<Resource>` or `lotsCrew` key starts at zero of that
+  resource in a skirmish, crew included. The originals' mission maps take the
+  `RTS_CFG.h` start instead; STA64 does not do that yet (interim).
+- **Officer-cap carriers** (Roots only). Give a class one fixed sentinel value
+  in `percentNebulaWarn` (the Roots engine's; it stays the nebula warning
+  threshold too) and its `maxExtraWeapons` becomes an officer-limit bonus: a
+  yard, construction rig or evolver of a team that finishes one raises that
+  team's officer limit by it, and the craft's destruction lowers its current
+  owner's limit by the same amount. Map-placed and script-spawned craft only
+  lower it; a removal changes nothing.
+- **Cancelled builds** (Armada II family). A cancel refunds what the team's
+  race pays at that moment, so a race change in between changes the refund.
+- **`crewCost`** is a whole number in the Armada II family: the fraction is dropped.
 - **Latinum fields** (class `latinum`) never block in the Armada II family and
   Native: a station may be placed over one and craft fly through it. The class
   reads neither `canWeBuildInHere` nor `addToPathPlanner`. Armada I has no

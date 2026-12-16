@@ -1,7 +1,7 @@
 key = "miningmultiplier"
 
 [support]
-status = "partial"
-note = "Orbital station income multiplier; the engine's root default is neutral and the income is always banked as metal whatever the node's kind. STA64 gives no income when the key is absent and credits the node's own slot (dormant: stock data sets it, on metal). Armada I has no node files. Stock Armada II planet mining stations that handle resources inherit a multiplier of 1 when absent. STA64 reads it only where resourcesCanHandle is read, so not in Armada I or under the Armada I compatibility feature."
+status = "yes"
+note = "Orbital station income multiplier; absent: the engine's neutral root default in every Armada II family profile. The station drains the first resource in engine order (dilithium, latinum, metal, biomatter) that its resourcesCanHandle names and the node holds, and banks the yield as metal whatever it drains. STA64 reads it only where resourcesCanHandle is read, so not in Armada I or under the Armada I compatibility feature."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

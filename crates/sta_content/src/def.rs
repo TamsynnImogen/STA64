@@ -1225,6 +1225,9 @@ pub struct UnitStatsDef {
     pub decommission_value: Option<i32>,
     /// `aiName`: the name the AI build lists know the unit by, lower case.
     pub ai_name: Option<String>,
+    /// Roots only: the officer-cap carrier's `maxExtraWeapons` (whole number, zero when absent),
+    /// set when `percentNebulaWarn` is exactly the engine's sentinel. `None` for every other class.
+    pub officer_cap_bonus: Option<i64>,
 }
 
 /// What a nebula costs the path planner (SIM-23), from its ODF.
