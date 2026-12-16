@@ -436,15 +436,16 @@ pub struct SkirmishController {
     plan_cursor: PlanCursor,
 }
 
-/// Economy plans a resource plan's cursor may sit on one row with no unit of it added before it
-/// moves past that row (about two minutes at the default period).
+/// Economy plans a resource plan's cursor may sit on one row it could build, with no unit of it
+/// added, before it moves past that row (about two minutes at the default period).
 const PLAN_STALL_PLANS: u32 = 240;
 
 /// The resource plan's cursor beyond what the counts say. STA64's planner may never finish a row
 /// the AIP lists (a count above its own targets, a lost unit it does not replace); the engine's
 /// cursor is the AIP planner's own and moves on. A row the cursor has sat on for
-/// [`PLAN_STALL_PLANS`] economy plans without a unit of it added is passed for good (interim, an
-/// STA64 rule; the engine's cursor advance was not read).
+/// [`PLAN_STALL_PLANS`] economy plans in which the team could build it (unlocked and paid for)
+/// without a unit of it added is passed for good (interim, an STA64 rule; the engine's cursor
+/// advance was not read). Plans spent waiting for the tree or the cost do not count.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct PlanCursor {
     /// Rows before this one are passed over.
@@ -456,11 +457,14 @@ struct PlanCursor {
 }
 
 impl PlanCursor {
-    /// Count one plan at `cursor` with `built` of its unit; true when that row has just been
-    /// passed for good (the floor moved).
-    fn stalled(&mut self, cursor: usize, built: usize, rows: usize) -> bool {
+    /// One plan at `cursor` with `built` of its unit; it counts only when the team could build
+    /// the row now (`ready`). True when that row has just been passed for good (the floor moved).
+    fn stalled(&mut self, cursor: usize, built: usize, rows: usize, ready: bool) -> bool {
         if cursor >= rows || (cursor, built) != (self.at, self.built) {
-            *self = PlanCursor { floor: self.floor, at: cursor, built, plans: 1 };
+            *self = PlanCursor { floor: self.floor, at: cursor, built, plans: u32::from(ready) };
+            return false;
+        }
+        if !ready {
             return false;
         }
         self.plans += 1;
@@ -900,8 +904,13 @@ impl SkirmishController {
             let built = |key| list_count(&total, key);
             let limit = |key| list_limits.get(&key).copied();
             let (mut plan, cursor) = Self::resource_plan(&db, &rows, &self.cfg.params, self.plan_cursor.floor, built, limit, never);
-            let progress = rows.get(cursor).and_then(|row| db.key(&sta_content::techtree::stem(&row.unit))).map_or(0, built);
-            if self.plan_cursor.stalled(cursor, progress, rows.len()) {
+            let at = rows.get(cursor).and_then(|row| db.key(&sta_content::techtree::stem(&row.unit)));
+            let progress = at.map_or(0, built);
+            // Only a row the team could build now counts towards passing it: one it waits on
+            // (locked, or saving for its cost) keeps asking for what it needs.
+            let ready = at.is_some_and(|key| affordable(key, &reserve)
+                && db.tech_tree().zip(db.unit(key)).is_none_or(|(tree, unit)| tree.availability(&unit.odf, &state).is_available()));
+            if self.plan_cursor.stalled(cursor, progress, rows.len(), ready) {
                 (plan, _) = Self::resource_plan(&db, &rows, &self.cfg.params, self.plan_cursor.floor, built, limit, never);
             }
             self.send_plan(out, plan);

@@ -1389,24 +1389,25 @@ fn the_resource_plan_covers_the_entry_worked_on_and_the_two_after_it() {
 }
 
 /// A row the planner never finishes holds the plan's cursor for a while only: after
-/// `PLAN_STALL_PLANS` plans on it with no unit of it added, the cursor passes it for good. A unit
-/// added, or the cursor moving, starts the count again.
+/// `PLAN_STALL_PLANS` plans on it in which the team could build it, with no unit of it added, the
+/// cursor passes it for good. A unit added, or the cursor moving, starts the count again; plans
+/// spent waiting (locked, or saving for its cost) do not count, however many.
 #[test]
 fn the_plan_cursor_passes_a_row_it_has_sat_on_too_long() {
     let mut c = PlanCursor::default();
     for _ in 0..PLAN_STALL_PLANS - 1 {
-        assert!(!c.stalled(4, 0, 10));
+        assert!(!c.stalled(4, 0, 10, true));
     }
     // One unit of it added: the count starts again.
-    assert!(!c.stalled(4, 1, 10));
+    assert!(!c.stalled(4, 1, 10, true));
     for _ in 0..PLAN_STALL_PLANS - 2 {
-        assert!(!c.stalled(4, 1, 10));
+        assert!(!c.stalled(4, 1, 10, true));
     }
-    assert!(c.stalled(4, 1, 10));
+    assert!(c.stalled(4, 1, 10, true));
     assert_eq!(c.floor, 5);
     // Past the last row there is nothing to pass.
     for _ in 0..PLAN_STALL_PLANS * 2 {
-        assert!(!c.stalled(10, 0, 10));
+        assert!(!c.stalled(10, 0, 10, true));
     }
     assert_eq!(c.floor, 5);
     // The floor holds: with it the plan starts at the next row the counts leave open.
@@ -1416,4 +1417,69 @@ fn the_plan_cursor_passes_a_row_it_has_sat_on_too_long() {
     let plan = |floor| SkirmishController::resource_plan(&db, &rows, &Params::default(), floor, |_| 0, |_| Some(1), |_| false);
     assert_eq!(plan(0).1, 0);
     assert_eq!(plan(1), (ResourcePlan { costs: [Fixed::from_int(600), Fixed::ZERO, Fixed::ZERO], tendencies: [Fixed::ZERO; 3] }, 1));
+}
+
+/// A row the team cannot pay for (or has not unlocked) is never passed, so the plan keeps asking
+/// for what it saves for; once it can, the count runs.
+#[test]
+fn the_plan_cursor_never_passes_a_row_it_is_saving_for() {
+    let mut c = PlanCursor::default();
+    for _ in 0..PLAN_STALL_PLANS * 3 {
+        assert!(!c.stalled(2, 0, 10, false));
+    }
+    assert_eq!(c.floor, 0);
+    for _ in 0..PLAN_STALL_PLANS - 1 {
+        assert!(!c.stalled(2, 0, 10, true));
+    }
+    // Waiting again in between does not lose the count.
+    assert!(!c.stalled(2, 0, 10, false));
+    assert!(c.stalled(2, 0, 10, true));
+    assert_eq!(c.floor, 3);
+
+    // In a game: a frigate row the seat cannot pay for keeps the frigate's latinum in the plan.
+    let base = sta_content::fake::db();
+    let mut builder = ContentDb::builder().profile(sta_content::Profile::Sta2Classic).features(base.features().clone());
+    for weapon in base.weapons() {
+        builder = builder.weapon(weapon.clone());
+    }
+    for unit in base.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_frigate" {
+            unit.build.cost = vec![Fixed::ZERO, Fixed::from_int(100_000), Fixed::ZERO];
+        }
+        builder = builder.unit(unit);
+    }
+    let setup = setup(7, builder.build().unwrap());
+    let mut sim = Sim::from_setup(&setup);
+    start(&mut sim, &setup);
+    let text = "Build_List_Element the_build_list[MAX_ELEMENTS] = {{ \"fx_frigate.odf\", 1 }};\n";
+    let (aip, _) = Aip::parse("save.aip", text);
+    let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&setup, P0).unwrap().with_aip(&aip));
+    let mut last = None;
+    for _ in 0..PLAN_STALL_PLANS + 10 {
+        let mut out = Vec::new();
+        ai.think_as(&sim.view(), &[], &mut out, Think::FullNow);
+        last = out.iter().find_map(|c| match c.kind { CommandKind::ResourcePlan(p) => Some(p), _ => None }).or(last);
+    }
+    assert_eq!(ai.plan_cursor.floor, 0);
+    assert_eq!(last.map(|p| p.costs[1]), Some(Fixed::from_int(100_000)));
+}
+
+/// A save in the middle of a stall keeps the count: restored at 100 plans, the row is passed at
+/// the same plan as without the save.
+#[test]
+fn a_saved_stall_count_carries_on_after_loading() {
+    let setup = setup(7, sta_content::fake::db());
+    let mut ai = SkirmishController::new(SkirmishConfig::from_setup(&setup, P0).unwrap());
+    for _ in 0..100 {
+        assert!(!ai.plan_cursor.stalled(1, 0, 4, true));
+    }
+    let mut restored = SkirmishController::new(SkirmishConfig::from_setup(&setup, P0).unwrap());
+    restored.restore_state(&ai.save_state().unwrap()).unwrap();
+    assert_eq!(restored.plan_cursor, ai.plan_cursor);
+    for _ in 100..PLAN_STALL_PLANS - 1 {
+        assert!(!restored.plan_cursor.stalled(1, 0, 4, true));
+    }
+    assert!(restored.plan_cursor.stalled(1, 0, 4, true));
+    assert_eq!(restored.plan_cursor.floor, 2);
 }
