@@ -1,4 +1,4 @@
-# PR #0000: Roots mission Lua: game speed as shared lockstep state
+# PR #2157: Roots mission Lua: game speed as shared lockstep state
 
 Evidence grade: read from the loader source and Roots' engine, static; that every peer takes the setting is inferred (each runs the same script). Not run on the bench.
 
