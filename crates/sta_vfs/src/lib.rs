@@ -44,7 +44,7 @@ pub enum VfsError {
     #[error("mod {0:?} not found under Data/Mods")]
     ModNotFound(String),
     /// A mod name that is not one folder name under `Data/Mods` (see [`single_folder_name`]).
-    #[error("mod name {name:?} {asked_by} is not a single folder name under Data/Mods (no path parts, `.`, `..`, separators or drive, no dot or space at the end)")]
+    #[error("mod name {name:?} {asked_by} is not a single folder name under Data/Mods (no path parts, `.`, `..`, separators or drive, no dot or space at the end); rename the mod folder, or correct the name that refers to it")]
     BadModName { name: String, asked_by: String },
     /// A parent mod folder that resolves to somewhere other than directly under `Data/Mods`.
     #[error("mod {name:?} {asked_by} is a link to {target}, which is not a folder directly under Data/Mods; a parent mod must be in Data/Mods itself")]
@@ -193,6 +193,7 @@ impl Vfs {
     /// requirement must be met by this STA64 version (D4).
     pub(crate) fn mount_chain(data: &Path, chain: &[ChainMod]) -> Result<Self, VfsError> {
         let mut vfs = Vfs::default();
+        let app_folder = find_child_ci(data, ROOTS_APP_FOLDER).filter(|p| p.is_dir());
         let mut standalone = false;
         for m in chain {
             if let Some(Ok(manifest)) = manifest::manifest_text(&m.dir).map(|t| manifest::Manifest::parse(&t))
@@ -204,11 +205,12 @@ impl Vfs {
                     have: manifest::engine_version().to_string(),
                 });
             }
-            vfs.push_dir(m.name.clone(), m.dir.clone())?;
+            let app = app_folder.as_deref().and_then(|a| find_child_ci(a, "mods")).and_then(|mods| find_child_ci(&mods, &m.name));
+            vfs.push_dir_with_app_copy(m.name.clone(), m.dir.clone(), app)?;
             standalone |= m.standalone;
         }
         if !standalone {
-            vfs.push_dir("Data".into(), data.to_path_buf())?;
+            vfs.push_dir_with_app_copy("Data".into(), data.to_path_buf(), app_folder)?;
         }
         for (i, m) in chain.iter().enumerate().take(vfs.layers.len()) {
             if m.ignore_parent_maps {
@@ -227,6 +229,14 @@ impl Vfs {
 
     /// Append a lower-priority layer: a directory plus its root `*.fpq` archives.
     pub fn push_dir(&mut self, name: String, root: PathBuf) -> Result<(), VfsError> {
+        self.push_dir_with_app_copy(name, root, None)
+    }
+
+    /// [`push_dir`](Vfs::push_dir) with the layer's application-folder copy:
+    /// a second loose root whose files rank below every other source of the
+    /// layer and above the next layer down, as the Fleet Operations hook's
+    /// file system ranks them (hook, static).
+    fn push_dir_with_app_copy(&mut self, name: String, root: PathBuf, app: Option<PathBuf>) -> Result<(), VfsError> {
         let mut map = HashMap::new();
         index_dir(&root, &root, &mut map)?;
 
@@ -295,6 +305,14 @@ impl Vfs {
                 map.entry(zfs_mount_path(&z.entry(entry).name)).or_insert(Source::Zfs { archive, entry });
             }
             zfs_archives.push((path, Arc::new(z)));
+        }
+
+        if let Some(app) = app.filter(|p| p.is_dir()) {
+            let mut copy = HashMap::new();
+            index_dir(&app, &app, &mut copy)?;
+            for (key, source) in copy {
+                map.entry(key).or_insert(source);
+            }
         }
 
         Arc::make_mut(&mut self.layers).push(Layer { name, root, archives, zfs: zfs_archives, sta: sta_archives });
@@ -533,10 +551,15 @@ pub fn single_folder_name(name: &str) -> bool {
 /// link the player made from one a package unpacked. The mod the player names directly is not checked (a link
 /// to a folder elsewhere is the player's own set-up): STA64's own rule. A path that cannot be resolved is
 /// refused too.
-fn directly_under(mods: &Path, dir: &Path) -> Result<(), PathBuf> {
+pub(crate) fn directly_under(mods: &Path, dir: &Path) -> Result<(), PathBuf> {
     let (Ok(mods), Ok(real)) = (fs::canonicalize(mods), fs::canonicalize(dir)) else { return Err(dir.to_path_buf()) };
     if real.parent() == Some(mods.as_path()) { Ok(()) } else { Err(real) }
 }
+
+/// The Roots engine's application folder: the hook's per-user folder moved
+/// into the install's `Data` folder, beside the engine (hook, static). The base
+/// layer's copy is its root, a mod's copy is `mods/<name>/` under it.
+const ROOTS_APP_FOLDER: &str = "settings_saves_logs";
 
 fn find_child_ci(dir: &Path, name: &str) -> Option<PathBuf> {
     let exact = dir.join(name);

@@ -662,7 +662,10 @@ impl ContentDb {
 
     /// This database gated by `tree` (replacing any), with the digest
     /// recomputed.
-    pub fn with_tech_tree(mut self, tree: TechTree) -> ContentDb {
+    pub fn with_tech_tree(mut self, mut tree: TechTree) -> ContentDb {
+        if TechTree::fleet_ops_reader(self.profile) {
+            tree.drop_unknown_requirement_objects(|odf| self.key(odf).is_some());
+        }
         self.tech = Some(Arc::new(tree));
         self.digest = digest_of(&self);
         self

@@ -253,6 +253,36 @@ mod links {
         assert!(matches!(Vfs::mount_install(&t.0, Some("Linked")), Err(VfsError::ModOutsideMods { name, .. }) if name == "Far"));
     }
 
+    /// The manifest-based load order applies the parent rule to a dependency, and a link to a sibling mod is
+    /// that mod, not a second claim to its id (#1387, #1400).
+    #[test]
+    fn the_manifest_order_refuses_a_dependency_outside_the_mods_folder_and_counts_a_sibling_link_once() {
+        let t = Tmp::new("order_links");
+        let manifest = |id: &str, deps: &str| format!("[mod]\nid = \"{id}\"\nname = \"{id}\"\nversion = \"1.0.0\"\n[dependencies]\n{deps}");
+        t.write("Data/Mods/Real/info.ini", "[mod]\n");
+        t.write("Data/Mods/Real/manifest.toml", &manifest("real-mod", ""));
+        symlink(t.0.join("Data/Mods/Real"), t.0.join("Data/Mods/Alias")).unwrap();
+        t.write("Data/Mods/Child/info.ini", "[mod]\n");
+        t.write("Data/Mods/Child/manifest.toml", &manifest("child", "\"real-mod\" = \"*\"\n"));
+        t.write("outside/manifest.toml", &manifest("far-mod", ""));
+        symlink(t.0.join("outside"), t.0.join("Data/Mods/Escape")).unwrap();
+        t.write("Data/Mods/Reach/info.ini", "[mod]\n");
+        t.write("Data/Mods/Reach/manifest.toml", &manifest("reach", "\"far-mod\" = \"*\"\n"));
+        let (mods, _) = crate::mods::list_mods(&t.data()).unwrap();
+
+        let order = crate::order::resolve(&mods, "Child").expect("the link and its target are one mod");
+        assert_eq!(order.mods.iter().map(|m| m.folder.as_str()).collect::<Vec<_>>(), ["Child", "Real"]);
+        match crate::order::resolve(&mods, "Reach") {
+            Err(crate::order::OrderError::OutsideMods { dependent, dependency, target }) => {
+                assert_eq!((dependent.as_str(), dependency.as_str()), ("Reach", "Escape"));
+                assert!(target.ends_with("outside"), "{}", target.display());
+            }
+            other => panic!("{other:?}"),
+        }
+        // The player may still pick the linked mod itself (D1).
+        assert!(crate::order::resolve(&mods, "Escape").is_ok());
+    }
+
     #[test]
     fn a_mods_folder_that_is_itself_a_link_still_works() {
         // The player keeps the whole mods folder elsewhere and links it: the mods lie directly under what it

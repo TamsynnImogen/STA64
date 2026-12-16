@@ -198,7 +198,9 @@ pub fn list_mods(data: &Path) -> Result<(Vec<ModInfo>, Vec<String>), VfsError> {
                     .collect()
             })
             .unwrap_or_default();
-        archives.sort_by_key(|n| n.to_ascii_lowercase());
+        // Byte order, as the mount (`push_dir`) and the chain's `info.ini`
+        // read take them, so all three use the same packed `info.ini`.
+        archives.sort();
         if let Some(ini_path) = child_ci(&path, "info.ini") {
             match std::fs::read(&ini_path) {
                 Ok(b) => out.push(ModInfo::from_ini(folder, path, Ini::parse(&String::from_utf8_lossy(&b)), archives, None)),
@@ -368,6 +370,27 @@ mod tests {
         assert!(notes.is_empty(), "{notes:?}");
         let p = find_mod(&mods, "packed").unwrap();
         assert_eq!((p.name.as_str(), p.parent.as_deref(), p.info_from_archive.as_deref()), ("Packed", Some("Fleet Ops 4.0"), Some("packed.sta")));
+    }
+
+    #[test]
+    fn packed_info_ini_comes_from_the_first_archive_in_byte_order() {
+        let t = tmp("sta_order");
+        let sta = |name: &str| {
+            crate::sta_write::pack(
+                vec![("info.ini".into(), crate::sta_write::Content::Data(format!("[mod]\nName={name}\n").into_bytes()))],
+                crate::sta_write::Compression::Auto,
+            )
+            .unwrap()
+        };
+        // Byte order puts `B.sta` first; lower-case order would put `a.sta` first.
+        write(t.0.join("Data/Mods/Packed/a.sta"), &sta("Lower"));
+        write(t.0.join("Data/Mods/Packed/B.sta"), &sta("Upper"));
+        let (mods, _) = list_mods(&t.0.join("Data")).unwrap();
+        let p = find_mod(&mods, "packed").unwrap();
+        assert_eq!(p.archives, ["B.sta", "a.sta"]);
+        assert_eq!((p.name.as_str(), p.info_from_archive.as_deref()), ("Upper", Some("B.sta")));
+        let mounted = crate::Vfs::mount_install(&t.0, Some("Packed")).unwrap();
+        assert_eq!(mounted.read("info.ini").unwrap().unwrap(), b"[mod]\nName=Upper\n", "the mount takes the same copy");
     }
 
     #[test]
