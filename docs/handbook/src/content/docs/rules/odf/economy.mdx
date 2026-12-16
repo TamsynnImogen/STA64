@@ -180,7 +180,12 @@ Each profile reads the freighter and economy keys its original game reads:
   station it keeps its load and picks a node at once; if that node gives
   another resource, the hold (one resource at a time) is emptied. Roots never unloads
   first here: it picks from where it stands and goes home when the hold is
-  full. With no node to pick it stops. It keeps its node across trips and picks again,
+  full. With no node to pick it stops. An empty freighter sent elsewhere (a
+  move, an attack, any order other than a stop or a Mine) keeps its node while
+  the node lasts: it still counts on that node for a computer player's
+  freighters-per-node limit, and a mission's Mine order aimed at something
+  that is no node sends it back there. A stop, a Mine order without a node and
+  a Mine order turned attack clear it. It keeps its node across trips and picks again,
   from wherever it is, when the node is gone, holds none of what it takes there,
   gets an orbital mining station, or holds no more of it than its
   `trickleAmount`. That also holds for a node a Mine order named. A freighter
@@ -201,7 +206,9 @@ Each profile reads the freighter and economy keys its original game reads:
   not much farther away. A node with an orbital mining station is never
   picked. Distance is measured in 3D; on a tie the older node wins (the one
   created first, also when nodes are created by a mission or after another was
-  removed).
+  removed). The original reverses that order each time a saved game loads;
+  STA64 keeps creation order, so a loaded game goes on exactly as it would have
+  without the save, and only an exact tie can come out differently.
   - A freighter of a human team takes the nearest node its team has seen that
     holds something it can carry. The Fleet Operations engines also count a node
     that a higher-numbered team has seen.

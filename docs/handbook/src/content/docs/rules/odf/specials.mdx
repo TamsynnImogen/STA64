@@ -367,7 +367,20 @@ In the Armada II, Fleet Operations and native profiles a freighter can "mine" en
 ships: `weaponIndexForShips` names one of its weapons, counted from zero in
 `weapon1`, `weapon2`, ... order. A Mine order (or a right-click) on an enemy
 craft or station then attacks it with that weapon, and the mining cursor shows
-over enemies. Without the key, or with `-1`, a freighter mines resources only.
+over enemies. In the Armada II and Fleet Operations profiles a Mine order on
+any other live object that is no resource node and no transfer station (your
+own ship, an ally's, a neutral one, a planet without resources) is taken the
+same way, as the engine does: the freighter drops its node and stops mining,
+and the weapon fires only where its own target rule lets it (a special weapon
+such as an extraction beam: not at its own team or an ally, not at a planet,
+not with a full hold; a weapon on a hardpoint: only at an enemy craft or
+station). The original freighter then closes on a target it may not fire at
+and waits there; STA64's waits where it is. The original also fires at a
+neutral craft (its fire test passes one that is neither ally nor enemy);
+STA64 does not yet. A running beam of the freighter is left alone; whether
+the original ends it on this order was not read. The native profile keeps its
+earlier rule: only an enemy is attacked. Without the key, or with `-1`, a
+freighter mines resources only.
 Armada I has not been compared yet and ignores the key.
 
 ```ini title="mymod_harvester.odf"

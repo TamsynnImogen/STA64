@@ -160,6 +160,15 @@ fn keeps_carried(db: &ContentDb, def: ContentKey, res: u8) -> bool {
     db.profile().is_armada2() && res != script_world::default_slot(db, def)
 }
 
+/// Whether an empty idle record keeps its node: the Armada II family, while the node is a live
+/// resource node ([`Economy::cancel_keeping_node`]).
+fn keeps_node(db: &ContentDb, units: &Entities, m: &Miner) -> bool {
+    db.profile().is_armada2() && m.node != EntityId::NONE
+        && units.get(m.node).is_some_and(|n| n.kind == EntityKind::Resource
+            && !n.flags.contains(crate::view::UnitFlags::DYING)
+            && db.unit(n.def).is_none_or(EntityKind::mineable_def))
+}
+
 fn per_tick(per_second: Fixed) -> Fixed {
     per_second / Fixed::from_int(TICK_HZ as i32)
 }
@@ -896,6 +905,30 @@ impl Economy {
 
     /// A move or stop suspends freight work while preserving any cargo.
     pub(crate) fn cancel(&mut self, db: Option<&ContentDb>, units: &Entities, player: PlayerId, ids: &[EntityId]) {
+        self.cancel_with(db, units, player, ids, false);
+    }
+
+    /// A move, an attack or another order that is no stop and no Mine: work is suspended as by
+    /// [`Self::cancel`], and in the Armada II family an empty freighter keeps its node as well.
+    /// The engine keeps the node in a field of the freighter that only a Mine without a target,
+    /// a Mine turned attack and a stop clear (read from the executables, static); a later Mine
+    /// order on an object that is no node takes it up again ([`Self::order_mine_keeping`]), and
+    /// a computer player's node count (`node_choice`) counts it as before.
+    pub(crate) fn cancel_keeping_node(&mut self, db: Option<&ContentDb>, units: &Entities, player: PlayerId, ids: &[EntityId]) {
+        self.cancel_with(db, units, player, ids, true);
+    }
+
+    /// Clears the node of the freighters `ids` (a Mine order turned attack, `ships`); an empty
+    /// record that holds nothing else goes at its next step.
+    pub(crate) fn drop_nodes(&mut self, ids: &[EntityId]) {
+        for &id in ids {
+            if let Some(m) = self.miners.get_mut(id) {
+                m.node = EntityId::NONE;
+            }
+        }
+    }
+
+    fn cancel_with(&mut self, db: Option<&ContentDb>, units: &Entities, player: PlayerId, ids: &[EntityId], keep_node: bool) {
         for &id in ids {
             let Some(def) = units.get(id).filter(|u| !player.is_player() || u.owner == player).map(|u| u.def) else {
                 continue;
@@ -904,7 +937,7 @@ impl Economy {
             if let Some(mut m) = self.miners.get(id).copied() {
                 self.announce.push(id);
                 self.docks.remove(id);
-                if m.cargo > Fixed::ZERO {
+                if m.cargo > Fixed::ZERO || (keep_node && db.is_some_and(|db| keeps_node(db, units, &m))) {
                     m.phase = Phase::Idle;
                     m.unloaded = Fixed::ZERO;
                     self.miners.insert(id, m);
@@ -1377,12 +1410,16 @@ impl Economy {
             // An empty idle record goes, unless it holds the resource a script wrote (it has no
             // node), or, in the Armada II family, the resource the freighter last carried
             // ([`Economy::end_empty`]).
-            if m.phase == Phase::Idle && m.cargo == Fixed::ZERO && keeps_carried(db, def, m.res) {
+            // An empty idle record in that family also keeps its node while the node lives
+            // ([`Economy::cancel_keeping_node`]).
+            let empty_idle = m.phase == Phase::Idle && m.cargo == Fixed::ZERO;
+            let keeps_node = empty_idle && keeps_node(db, units, &m);
+            let carried = keeps_carried(db, def, m.res);
+            if empty_idle && carried && !keeps_node {
                 m.node = EntityId::NONE;
             }
             let written = m.node == EntityId::NONE && m.res != script_world::default_slot(db, def);
-            let kept = !(m.phase == Phase::Idle && m.cargo == Fixed::ZERO
-                && !keeps_carried(db, def, m.res) && (!written || ended));
+            let kept = !(empty_idle && !keeps_node && !carried && (!written || ended));
             if kept {
                 self.miners.insert(id, m);
             } else {

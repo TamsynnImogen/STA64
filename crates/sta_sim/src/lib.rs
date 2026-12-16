@@ -564,7 +564,7 @@ impl Sim {
                     // otherwise steer the craft back to its target).
                     self.weapons.stop_attack(&self.units, c.player, &unlocked);
                     self.alerts.clear_aims(&self.units, c.player, &unlocked);
-                    self.economy.cancel(self.content.as_deref(), &self.units, c.player, &unlocked);
+                    self.economy.cancel_keeping_node(self.content.as_deref(), &self.units, c.player, &unlocked);
                     if let Some(db) = self.content.clone() {
                         let cancel: Vec<_> = unlocked.iter().copied()
                             .filter(|&id| !self.units.get(id).is_some_and(|u| u.mobile_station))
@@ -596,7 +596,9 @@ impl Sim {
                 // A script's Mine on any other live object that is no node, where no ships-weapon
                 // attack took it: the Armada II family sets the Mine command and keeps the
                 // freighter's node and remembered station (read from the executables, static;
-                // `Economy::order_mine_keeping`). A player's order there is refused, as before.
+                // `Economy::order_mine_keeping`). A player's order there is refused, as before, for a
+                // freighter without a weapon for ships (one with it took the attack above; one
+                // whose named weapon is not mounted was dropped there and does nothing).
                 let no_node = self.script_order && db.profile().is_armada2()
                     && self.units.get(*node).is_some_and(|t| t.kind != world::EntityKind::Resource
                         || !db.unit(t.def).is_none_or(world::EntityKind::mineable_def));
@@ -727,7 +729,7 @@ impl Sim {
                     self.movement.clear_waypoints(id);
                 }
                 if !took.is_empty() {
-                    self.economy.cancel(self.content.as_deref(), &self.units, c.player, &took);
+                    self.economy.cancel_keeping_node(self.content.as_deref(), &self.units, c.player, &took);
                     self.production.cancel(&db, &self.units, &mut self.economy, c.player, &took);
                 }
                 ok
