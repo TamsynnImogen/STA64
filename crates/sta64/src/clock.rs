@@ -313,9 +313,8 @@ mod tests {
         let four_ticks = 4.0 / TICK_HZ as f64;
         let mut wall = AnimClock::default();
         wall.set_script_speed(script_speed_factor(Some(10), roots));
-        assert_eq!(wall.begin_frame(four_ticks), 8);
+        assert_eq!(frames(&mut wall, four_ticks, 1), [8]);
         wall.set_match_speed(MatchSpeed::Slow);
-        wall.set_script_speed(script_speed_factor(Some(10), roots));
         assert_eq!(frames(&mut wall, four_ticks, 1), [4], "the player's own speed multiplies on top");
         wall.set_paused(true);
         assert_eq!(wall.begin_frame(four_ticks), 0, "a pause holds whatever the speed");
