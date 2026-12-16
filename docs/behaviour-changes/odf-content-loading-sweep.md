@@ -1,4 +1,4 @@
-# PR #NNNN: content loading from the per-game sweep follows each game (Roots first)
+# PR #2133: content loading from the per-game sweep follows each game (Roots first)
 
 Evidence grade for every row: read from the executable, static (the stock
 engines and the Fleet Operations hooks), except where a row says otherwise.

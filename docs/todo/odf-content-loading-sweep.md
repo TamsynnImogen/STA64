@@ -1,4 +1,4 @@
-# Content loading from the per-game sweep (PR #NNNN)
+# Content loading from the per-game sweep (PR #2133)
 
 ## Follow-ups
 
