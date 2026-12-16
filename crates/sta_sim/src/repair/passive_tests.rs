@@ -140,7 +140,8 @@ fn the_armada_ii_family_holds_script_switched_off_systems_and_brings_destroyed_o
     assert!(sim.edit_subsystem_switch(id, Subsystem::Shields, false));
     // What a hit that destroys the weapons leaves (the casualty tests cover the hit itself).
     assert!(sim.edit_subsystem_damage(id, Subsystem::Weapons, Fixed::from_int(10)));
-    assert!(sim.edit_subsystem_switch(id, Subsystem::Weapons, false));
+    let unit = sim.units.get_mut(id).unwrap();
+    unit.flags = unit.flags.with(crate::view::UnitFlags::WEAPONS_OFF, true);
     sim.subsystems.set_destroyed_for_test(id, 1);
     run(&mut sim, 60);
     assert_eq!(damage(&sim, id, Subsystem::Shields), Fixed::from_int(10), "held by the script");
@@ -149,6 +150,14 @@ fn the_armada_ii_family_holds_script_switched_off_systems_and_brings_destroyed_o
     run(&mut sim, 460);
     assert_eq!(damage(&sim, id, Subsystem::Weapons), Fixed::ZERO);
     assert!(on(&sim, id, Subsystem::Weapons), "whole and back on");
+    // Switched off directly (no latch, not coming back under the step rule, no permanent flag):
+    // still held.
+    let (mut sim, id) = game(Profile::Sta2Classic);
+    assert!(sim.edit_subsystem_damage(id, Subsystem::Shields, Fixed::from_int(10)));
+    sim.subsystems.set_off_for_test(id);
+    run(&mut sim, 60);
+    assert_eq!(sim.craft_systems.get(id).permanent, 0);
+    assert_eq!(damage(&sim, id, Subsystem::Shields), Fixed::from_int(10), "held by the plain switch");
     let (mut sim, id) = game(Profile::Sta2Classic);
     sim.switches.edit(id, |s| s.no_repair = true);
     assert!(sim.edit_subsystem_damage(id, Subsystem::Weapons, Fixed::from_int(5)));

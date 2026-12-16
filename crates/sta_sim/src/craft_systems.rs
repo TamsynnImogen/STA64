@@ -10,10 +10,14 @@
 //!
 //! STA64 keeps the switches as before (the engine and weapon switch bits, the system switch
 //! bits) and, per craft, which systems a script took offline that the rule brings back, the
-//! permanent flags and the maxima a script wrote. A raw write has none of the side effects of the
-//! Armada II `Disable*` calls (an engine stop, emptied shields). A system switched off another way
-//! (an Armada II call, a special weapon) is not brought back by this rule; it reads as
-//! permanently disabled while its switch holds. Saved, and hashed once any row exists.
+//! permanent flags and the maxima a script wrote. A raw write has none of the side effects the
+//! STA64 handlers of the Armada II `Disable*` calls add (an engine stop, emptied shields); the
+//! engine's own permanent-disable routine has none either (read from the executable, static).
+//! Only that flag reads as permanently disabled: an Armada II `Disable*` call sets it (the call
+//! is the engine's permanent-disable routine), a special weapon's timed disable and a hit that
+//! destroys a system do not (read from the executable, static). `active = true` is raw too: it
+//! switches on even a system a hit destroyed, which then stays on at zero hit points until a hit
+//! takes it out again. Saved, and hashed once any row exists.
 
 use std::collections::BTreeMap;
 
@@ -46,8 +50,7 @@ pub(crate) struct CraftSystems(BTreeMap<EntityId, Row>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SystemRow {
     pub id: EntityId,
-    /// Bit `n`: system `n` reads as permanently disabled (the flag, or a switch the step rule
-    /// does not bring back).
+    /// Bit `n`: system `n` carries the permanent-disable flag.
     pub permanent: u8,
     /// System `n`'s maximum written for this craft.
     pub max: [Option<i32>; 5],
@@ -132,11 +135,15 @@ impl Sim {
         let bit = 1u8 << n;
         match field {
             SystemField::Active(on) => {
-                // A system a hit destroyed keeps its latch and stays off: the repair that makes it
-                // whole switches it back on ([`Sim::yard_repair_system`]). INTERIM: the original's
-                // raw write is not followed there, so a dead system cannot read as online.
+                // The Armada II family: raw, as the loader writes the flag, so a system a hit
+                // destroyed goes back on at zero hit points and loses its latch (no repair is
+                // waiting to switch it on). Elsewhere a destroyed system keeps its latch and stays
+                // off until the repair that makes it whole.
                 let latched = self.subsystems.get(id).is_some_and(|r| r.destroyed(n));
-                if !(on && latched) {
+                if on && latched && self.armada2_family() {
+                    self.subsystems.edit(id, |r| r.set_destroyed(n, false));
+                }
+                if !(on && latched) || self.armada2_family() {
                     self.set_system_switch(id, n, !on);
                 }
                 self.craft_systems.edit(id, |r| r.returning = if on { r.returning & !bit } else { r.returning | bit });
@@ -197,9 +204,54 @@ impl Sim {
         }
     }
 
-    /// What scripts read of each craft's systems, ascending id: every craft with a row or a
-    /// system switched off.
+    /// System `n` of `id` is off and comes back on under the step rule once it may.
+    pub(crate) fn mark_returning(&mut self, id: EntityId, n: usize) {
+        if self.system_switched_off(id, n) {
+            self.craft_systems.edit(id, |r| r.returning |= 1 << n);
+        }
+    }
+
+    /// Whether system `n` of `id` carries the permanent-disable flag. Every repair of the Armada
+    /// II family skips such a system and nothing switches it back on (read from the executable,
+    /// static).
+    pub(crate) fn permanently_disabled(&self, id: EntityId, n: usize) -> bool {
+        self.armada2_family() && self.craft_systems.get(id).permanent & (1 << n) != 0
+    }
+
+    /// Stock Armada II and the Fleet Operations engines and Roots: the system rules below run the
+    /// same engine code in each (read from the executables, static, same code).
+    pub(crate) fn armada2_family(&self) -> bool {
+        self.content.as_deref().is_some_and(|db| db.profile().is_armada2())
+    }
+
+    /// An Armada II `Disable<System>(on)` call in the Armada II family: the engine's
+    /// permanent-disable routine, so it sets or clears the same flag `permanentDisable` reads and
+    /// the repairs honour (read from the executable, static). Other profiles keep no row.
+    pub(crate) fn note_a2_disable(&mut self, id: EntityId, sub: Subsystem, on: bool) {
+        if !self.armada2_family()
+            || !self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station))
+        {
+            return;
+        }
+        let bit = 1u8 << crate::combat::damage::system(sub);
+        self.craft_systems.edit(id, |r| r.permanent = if on { r.permanent & !bit } else { r.permanent | bit });
+    }
+
+    /// What scripts read of each craft's systems, ascending id. The Armada II family: every craft
+    /// with a row, the flag alone. Elsewhere also every craft with a system switched off, which
+    /// reads as permanently disabled unless the step rule brings it back.
     pub(crate) fn craft_system_rows(&self) -> Vec<SystemRow> {
+        if !self.armada2_family() {
+            return self.craft_system_rows_elsewhere();
+        }
+        self.craft_systems.0.iter()
+            .filter(|(id, _)| self.units.get(**id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station)))
+            .filter(|(_, row)| row.permanent != 0 || row.max.iter().any(Option::is_some))
+            .map(|(&id, row)| SystemRow { id, permanent: row.permanent, max: row.max })
+            .collect()
+    }
+
+    fn craft_system_rows_elsewhere(&self) -> Vec<SystemRow> {
         let mut ids: Vec<EntityId> = self.craft_systems.0.keys().copied().collect();
         ids.extend(self.units.iter().filter(|u| u.flags.contains(UnitFlags::ENGINES_OFF) || u.flags.contains(UnitFlags::WEAPONS_OFF)).map(|u| u.id));
         ids.extend(self.subsystems.to_rows().into_iter().filter(|(_, r)| r.switches() != 0).map(|(id, _)| id));

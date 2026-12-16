@@ -95,12 +95,16 @@ impl Sim {
                     _ => row.off & (1 << n) == 0,
                 };
                 // Only what a hit destroyed and switched off, or a damaged working system, mends.
+                // INTERIM: the Armada II family also mends a system that is on at zero hit points
+                // (read from the executable, static); STA64 leaves it there.
                 if hp <= Fixed::ZERO || row.damage[n] <= 0 || (on && row.damage[n] >= hp.to_bits()) {
                     continue;
                 }
-                // The Armada II family: a script's switch-off (off without the destroyed latch) or
-                // a running timed one holds it.
-                if !armada_one && ((!on && !row.destroyed(n)) || self.timed_off(id, n)) {
+                // The Armada II family: the permanent-disable flag (an Armada II `Disable*` call;
+                // elsewhere a switch-off without the destroyed latch that a script's `active =
+                // false` did not make) or a running timed switch-off holds it.
+                let returning = self.craft_systems.get(id).returning & (1 << n) != 0;
+                if !armada_one && ((!on && !row.destroyed(n) && !returning) || self.permanently_disabled(id, n) || self.timed_off(id, n)) {
                     continue;
                 }
                 let per_point = modified_seconds_per_point(def, n, profile, factors, crew_fraction, false);

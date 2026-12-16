@@ -647,6 +647,7 @@ impl Sim {
                     }
                 }
                 u.flags = u.flags.with(UnitFlags::ENGINES_OFF, !on);
+                self.note_a2_disable(id, crate::command::Subsystem::Engines, on);
                 true
             }
             Edit::Weapons(id, on) => {
@@ -657,7 +658,11 @@ impl Sim {
                 } else {
                     !on
                 };
-                self.set_flag(id, UnitFlags::WEAPONS_OFF, held)
+                let done = self.set_flag(id, UnitFlags::WEAPONS_OFF, held);
+                if done {
+                    self.note_a2_disable(id, crate::command::Subsystem::Weapons, on);
+                }
+                done
             }
             Edit::MaxSpeed(id, to) => self.edit_max_speed(id, to),
             Edit::WarpSpeed(id, to) => self.edit_warp_speed(id, to),
