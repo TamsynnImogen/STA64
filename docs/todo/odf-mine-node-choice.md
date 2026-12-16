@@ -2,9 +2,9 @@
 
 ## Needs your check
 
-- [?] Bench (#1772), Fleet Operations 3.x, 4.0 and Roots: a computer player's freighter beside a strong enemy group still takes the nearest node (STA64 weighs no threat there; inferred from the hook code, not measured).
-- [?] Bench (#1772), stock Armada II: a computer player's freighter passes a nearer node under enemy strength for a farther one (the threat penalty is visible).
-- [?] Bench (#1772), any Armada II family game: a loaded freighter told to mine without a node unloads first and only then picks, from the station.
+- [x] Bench (#1772), Fleet Operations 3.x, 4.0 and Roots: a computer player's freighter beside a strong enemy group still takes the nearest node (STA64 weighs no threat there). Measured on the bench on Roots: the same freighter told to mine without a node took the nearest node with and without an enemy group parked on it. Fleet Operations 3.x and 4.0 not run (same hook routine, read from the executable).
+- [x] Bench (#1772), stock Armada II: a computer player's freighter passes a nearer node under enemy strength for a farther one (the threat penalty is visible). Measured on the bench: with an enemy group parked on the nearer node it went to the farther one, twice; with the group moved away it took the nearer one.
+- [x] Bench (#1772), any Armada II family game: a loaded freighter told to mine without a node unloads first and only then picks, from the station. Measured on the bench on stock Armada II: a loaded freighter beside a far node flew to the mining station, unloaded, and then mined the node nearest the station.
 
 ## Follow-ups
 
