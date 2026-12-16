@@ -136,6 +136,8 @@ mod tests {
         assert_eq!(app.world().get::<MarkColour>(ours).map(|c| c.0), Some(drawn));
         assert_eq!(app.world().get::<TeamColour>(theirs).map(|c| c.0), Some(Color::srgb(0.0, 1.0, 0.0)), "other seats keep theirs");
         assert!(app.world().get::<MarkColour>(theirs).is_none(), "and are not touched");
+        // The radar's blips take the seat's mark colour from the palette (`ui/radar.rs`).
+        assert_eq!(owner_mark_colour(Some(app.world().resource::<TeamColours>()), None, PlayerId(0)), Some(drawn));
 
         // Back at the front end the match's link is gone (`game::flow::clear_match`).
         app.world_mut().remove_resource::<SimLink>();

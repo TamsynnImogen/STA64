@@ -75,25 +75,51 @@ fn add_message_with_wrong_arguments_raises_and_takes_no_id() {
     assert!(matches!(presented(&mut rt)[..], [Presentation::Message { seconds: None, .. }]), "a time past what the match can count keeps the text");
 }
 
+/// A runtime on the Roots profile, whose loader shows `print` on screen.
+fn roots_rt() -> MissionRuntime {
+    let db = Arc::new(ContentDb::builder().profile(Profile::Fo4).build().unwrap());
+    MissionRuntime::from_source_with("m.lua", "", 1, MissionConfig { content: Some(db), ..MissionConfig::default() })
+}
+
 #[test]
 fn print_lines_run_down_the_left_until_cleared_and_a_full_list_clears_first() {
-    let mut rt = MissionRuntime::from_source("m.lua", "", 1);
+    let mut rt = roots_rt();
     rt.eval::<()>("print('one'); print('two', 3)").unwrap();
     assert_eq!(presented(&mut rt), vec![line(1, "one", 0), line(2, "two\t3", 1)]);
     rt.eval::<()>("clearPrint(); clearPrint(); print('again')").unwrap();
     assert_eq!(
         presented(&mut rt),
-        vec![Presentation::RemoveMessage { id: 1 }, Presentation::RemoveMessage { id: 2 }, line(3, "again", 0)],
-        "a second clear has nothing to take down; the next line is the top one"
+        vec![Presentation::RemoveMessage { id: 1 }, line(3, "again", 0), Presentation::RemoveMessage { id: 2 }],
+        "a second clear has nothing more to take down; the next line is the top one"
     );
+    // Twenty more prints in one tick: the 21st clears all twenty and takes the top line, so the
+    // clients are sent only the change.
     rt.eval::<()>("for i = 2, 21 do print('n' .. i) end").unwrap();
-    let out = presented(&mut rt);
-    assert_eq!(out[..19], (1..20).map(|row| line(3 + row as u32, &format!("n{}", row + 1), row)).collect::<Vec<_>>()[..]);
-    assert_eq!(out[19..39], (3..23).map(|id| Presentation::RemoveMessage { id }).collect::<Vec<_>>()[..], "the 21st print clears all twenty");
-    assert_eq!(out[39..], [line(23, "n21", 0)]);
+    assert_eq!(presented(&mut rt), [Presentation::RemoveMessage { id: 3 }, line(23, "n21", 0)]);
     // An overlay message and a print share the overlay ids.
     let id: u32 = rt.eval("return UI:addMessage('x', 0, 0, 0, Color(), false, 1)").unwrap();
     assert_eq!(id, 24);
+}
+
+#[test]
+fn a_tick_sends_at_most_the_line_count_of_print_lines() {
+    let mut rt = roots_rt();
+    rt.eval::<()>("for i = 1, 1000 do print('p' .. i) end").unwrap();
+    let out = presented(&mut rt);
+    let lines = out.iter().filter(|p| matches!(p, Presentation::Message { .. })).count();
+    assert_eq!((lines, out.len()), (20, 20), "the last full list only");
+    assert_eq!(out[0], line(981, "p981", 0));
+}
+
+#[test]
+fn outside_roots_print_writes_the_log_only() {
+    let mut rt = MissionRuntime::from_source("m.lua", "", 1);
+    rt.eval::<()>("print('log me'); clearPrint()").unwrap();
+    assert_eq!(presented(&mut rt), []);
+    assert!(rt.log().iter().any(|l| l == "log me"), "{:?}", rt.log());
+    // The overlay ids are untouched.
+    let id: u32 = rt.eval("return UI:addMessage('x', 0, 0, 0, Color(), false, 1)").unwrap();
+    assert_eq!(id, 1);
 }
 
 #[test]

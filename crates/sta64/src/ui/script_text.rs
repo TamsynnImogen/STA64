@@ -14,8 +14,8 @@
 //!   in the string table first; an empty text hides it. It is cleared when a match starts.
 //!
 //! STA64's own choices (interim; whether the engine's text placement scales with the resolution is
-//! not read): points are placed on the Armada II layout canvas ([`A2_CANVAS`], 1600 by 1200), the
-//! titles' canvas, in the theme's text size. The `ByLine` justifications place the block as their
+//! not read): points are pixels of a 1024 by 768 screen ([`SCRIPT_CANVAS`]) stretched over the
+//! window, in the theme's text size. The `ByLine` justifications place the block as their
 //! plain forms do. The fade's length is the title fade's, which the same overlay text runs.
 
 use bevy::prelude::*;
@@ -24,13 +24,17 @@ use sta_sim::present::Presentation;
 
 use crate::sim_link::{SimLink, SimMsg};
 use crate::ui::i18n::Strings;
-use crate::ui::presentation::{A2_CANVAS, TITLES_Z};
+use crate::ui::presentation::TITLES_Z;
 use crate::ui::sprite_font::{SpriteTextStyle, sprite_text_styled};
 use crate::ui::theme::{Theme, font_role};
 
+/// The screen a script's pixel positions are read on, stretched over the window. INTERIM (not read):
+/// the reference resolution of the engine's script text is not measured; 1024 by 768 keeps the team
+/// text's fixed point (below) on screen.
+pub const SCRIPT_CANVAS: Vec2 = Vec2::new(1024.0, 768.0);
 /// One second up from nothing or down to nothing (the overlay text's fade, as the titles').
 pub const FADE_SECS: f64 = 1.0;
-/// Where the team text line starts (read from the executable, static), on [`A2_CANVAS`].
+/// Where the team text line starts (read from the executable, static), on [`SCRIPT_CANVAS`].
 pub const TEAM_TEXT_AT: Vec2 = Vec2::new(50.0, 740.0);
 /// The team text's colour and its shadow's.
 const TEAM_TEXT_COLOUR: Color = Color::srgb(1.0, 0.0, 0.0);
@@ -43,7 +47,7 @@ const SCRIPT_TEXT_Z: i32 = TITLES_Z - 1;
 pub struct OverlayLine {
     pub id: u32,
     pub text: String,
-    /// Its point on [`A2_CANVAS`].
+    /// Its point on [`SCRIPT_CANVAS`].
     pub at: Vec2,
     pub justify: u8,
     pub rgb: [f32; 3],
@@ -72,8 +76,9 @@ impl OverlayLine {
 pub struct ScriptText {
     pub lines: Vec<OverlayLine>,
     pub team_text: String,
-    /// What was drawn last: (id, level in 256ths) per line, and the team text.
-    drawn: Option<(Vec<(u32, u16)>, String)>,
+    /// What the drawn nodes show: the lines (id and text) and the team text. A fade changes only the
+    /// colour of the drawn text.
+    drawn: Option<(Vec<(u32, String)>, String)>,
 }
 
 impl ScriptText {
@@ -169,8 +174,8 @@ fn anchored(at: Vec2, justify: u8) -> Node {
     let (justify_content, align_items) = anchor(justify);
     Node {
         position_type: PositionType::Absolute,
-        left: Val::Percent(at.x / A2_CANVAS.x * 100.0),
-        top: Val::Percent(at.y / A2_CANVAS.y * 100.0),
+        left: Val::Percent(at.x / SCRIPT_CANVAS.x * 100.0),
+        top: Val::Percent(at.y / SCRIPT_CANVAS.y * 100.0),
         width: Val::Px(0.0),
         height: Val::Px(0.0),
         justify_content,
@@ -180,6 +185,17 @@ fn anchored(at: Vec2, justify: u8) -> Node {
     }
 }
 
+/// The text node of overlay line `id`.
+#[derive(Component)]
+struct LineText(u32);
+
+/// A line's colour at its fade level.
+fn line_colour(l: &OverlayLine, now: f64) -> Color {
+    let level = l.level(now);
+    let [r, g, b] = l.rgb.map(|c| (c * level).clamp(0.0, 1.0));
+    Color::srgb(r, g, b)
+}
+
 fn draw(
     mut commands: Commands,
     theme: Res<Theme>,
@@ -187,10 +203,20 @@ fn draw(
     link: Option<Res<SimLink>>,
     mut text: ResMut<ScriptText>,
     layer: Query<(Entity, Option<&Children>), With<ScriptTextLayer>>,
+    mut drawn: Query<(&LineText, &mut crate::ui::sprite_font::SpriteText)>,
 ) {
     let now = game_seconds(link.as_deref());
-    let key = (text.lines.iter().map(|l| (l.id, (l.level(now) * 256.0) as u16)).collect::<Vec<_>>(), text.team_text.clone());
+    let key = (text.lines.iter().map(|l| (l.id, l.text.clone())).collect::<Vec<_>>(), text.team_text.clone());
     if text.drawn.as_ref() == Some(&key) {
+        // Only the fades move: recolour the drawn text where its level changed.
+        for (LineText(id), mut t) in &mut drawn {
+            if let Some(l) = text.lines.iter().find(|l| l.id == *id) {
+                let c = line_colour(l, now);
+                if t.color != c {
+                    t.color = c;
+                }
+            }
+        }
         return;
     }
     let Ok((root, kids)) = layer.single() else { return };
@@ -200,13 +226,12 @@ fn draw(
     let size = theme.text_size;
     let style = || SpriteTextStyle::role(font_role(&theme, size));
     for l in &text.lines {
-        let level = l.level(now);
-        let [r, g, b] = l.rgb.map(|c| (c * level).clamp(0.0, 1.0));
-        commands.entity(root).with_child((anchored(l.at, l.justify), children![sprite_text_styled(l.text.clone(), size, Color::srgb(r, g, b), style())]));
+        commands.entity(root).with_child((anchored(l.at, l.justify), children![(LineText(l.id), sprite_text_styled(l.text.clone(), size, line_colour(l, now), style()))]));
     }
     if !text.team_text.is_empty() {
         let shown = strings.as_deref().map_or(text.team_text.as_str(), |s| s.game_text(&text.team_text)).to_owned();
-        let shadow = TEAM_TEXT_AT + Vec2::ONE * (A2_CANVAS.y / 768.0);
+        // One screen pixel down and right.
+        let shadow = TEAM_TEXT_AT + Vec2::ONE;
         commands.entity(root).with_child((anchored(shadow, 0), children![sprite_text_styled(shown.clone(), size, TEAM_TEXT_SHADOW, style())]));
         commands.entity(root).with_child((anchored(TEAM_TEXT_AT, 0), children![sprite_text_styled(shown, size, TEAM_TEXT_COLOUR, style())]));
     }
@@ -295,5 +320,58 @@ mod tests {
         app.update();
         let t = app.world().resource::<ScriptText>();
         assert_eq!((t.lines.iter().map(|l| l.id).collect::<Vec<_>>(), t.team_text.as_str()), (vec![4], "T"));
+    }
+
+    /// The drawn nodes: (left %, top %, justify, align, text, colour) per anchored text, in spawn order.
+    fn drawn(app: &mut App) -> Vec<(Val, Val, JustifyContent, AlignItems, String, Color)> {
+        let mut q = app.world_mut().query::<(&Node, &Children)>();
+        let mut t = app.world_mut().query::<&crate::ui::sprite_font::SpriteText>();
+        let mut out = Vec::new();
+        for (n, kids) in q.iter(app.world()) {
+            for k in kids {
+                if let Ok(text) = t.get(app.world(), *k) {
+                    out.push((n.left, n.top, n.justify_content, n.align_items, text.text.clone(), text.color));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn lines_and_the_team_text_are_placed_on_the_script_canvas_and_fades_only_recolour() {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins).add_message::<SimMsg>().insert_resource(Theme::default());
+        crate::app::configure_sets(&mut app);
+        build(&mut app);
+        let plain = Presentation::Message { id: 1, text: "a".into(), x: 512, y: 192, justify: 0, rgb: [Fixed::ONE, Fixed::ZERO, Fixed::ZERO], fade: false, seconds: None };
+        let centred = Presentation::Message { id: 2, text: "b".into(), x: 256, y: 384, justify: 10, rgb: [Fixed::ZERO, Fixed::ONE, Fixed::ZERO], fade: true, seconds: None };
+        for p in [plain, centred, Presentation::TeamText { text: "T".into() }] {
+            app.world_mut().write_message(SimMsg(SimEvent::Present(p)));
+        }
+        app.update();
+        app.update();
+        let d = drawn(&mut app);
+        let find = |text: &str, colour: Color| d.iter().find(|x| x.4 == text && x.5 == colour).cloned();
+        let pct = Val::Percent;
+        // (512, 192) on 1024 by 768, top left.
+        assert_eq!(find("a", Color::srgb(1.0, 0.0, 0.0)), Some((pct(50.0), pct(25.0), JustifyContent::FlexStart, AlignItems::FlexStart, "a".into(), Color::srgb(1.0, 0.0, 0.0))), "{d:?}");
+        // Centred both ways about (256, 384); a fading line starts from nothing.
+        assert_eq!(find("b", Color::srgb(0.0, 0.0, 0.0)), Some((pct(25.0), pct(50.0), JustifyContent::Center, AlignItems::Center, "b".into(), Color::srgb(0.0, 0.0, 0.0))), "{d:?}");
+        // The team text and its shadow one pixel down and right.
+        let team = find("T", TEAM_TEXT_COLOUR).expect("team text");
+        assert_eq!((team.0, team.1), (pct(50.0 / 1024.0 * 100.0), pct(740.0 / 768.0 * 100.0)));
+        let shadow = find("T", TEAM_TEXT_SHADOW).expect("shadow");
+        assert_eq!((shadow.0, shadow.1), (pct(51.0 / 1024.0 * 100.0), pct(741.0 / 768.0 * 100.0)));
+        assert_eq!(d.len(), 4, "{d:?}");
+
+        // A fade step recolours the same text entity; nothing is respawned.
+        let mut q = app.world_mut().query_filtered::<Entity, With<LineText>>();
+        let before: Vec<Entity> = q.iter(app.world()).collect();
+        app.world_mut().resource_mut::<ScriptText>().lines.iter_mut().for_each(|l| l.shown -= FADE_SECS / 2.0);
+        app.update();
+        let after: Vec<Entity> = q.iter(app.world()).collect();
+        assert_eq!(before, after);
+        let half = drawn(&mut app).into_iter().find(|x| x.4 == "b").map(|x| x.5);
+        assert_eq!(half, Some(Color::srgb(0.0, 0.5, 0.0)));
     }
 }

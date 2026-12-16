@@ -224,6 +224,11 @@ fn pick_bodies(mut commands: Commands, link: Res<SimLink>, content: Res<ContentR
 /// What `sync_units` last drew: the view, the local player and whether a cineractive revealed the view.
 type SeenKey = (Arc<WorldView>, Option<PlayerId>, bool, Option<u32>);
 
+/// The smallest axis of a script's draw scale: a zero or negative axis would make the transform
+/// singular or mirror the model, so it is drawn this thin. INTERIM: what the original draws for them
+/// is not read.
+const MIN_SCRIPT_SCALE: f32 = 1.0 / 64.0;
+
 /// The view-spawned units `sync_units` updates in place.
 type LiveUnits = (&'static mut HullShare, &'static mut UnitOwner, Has<Cloaked>, Option<&'static mut SystemsOff>);
 
@@ -870,7 +875,7 @@ pub(crate) fn place(link: Res<SimLink>, clock: Res<AnimClock>, editing: Option<R
         let script_scale = (pose.is_none() && model_scale.is_none())
             .then(|| link.curr().appearance.script_scale(u.0))
             .flatten()
-            .map(|s| Vec3::from(s.map(|c| c.to_f32())));
+            .map(|s| Vec3::from(s.map(|c| c.to_f32())).max(Vec3::splat(MIN_SCRIPT_SCALE)));
         // Reset our overrides after their view rows disappear, even when
         // several simulation ticks have passed between rendered frames.
         let scale = if pose.is_some() || model_scale.is_some() || script_scale.is_some() {
@@ -1266,10 +1271,12 @@ mod view_tests {
         let mut both = view(1, scaled.units.clone(), Vec::new());
         both.appearance.script_scales.push((id, s));
         both.appearance.model_scales.push((id, Fixed::from_f64(0.3)));
-        let ordinary = view(2, scaled.units.clone(), Vec::new());
+        let mut flat = view(2, scaled.units.clone(), Vec::new());
+        flat.appearance.script_scales.push((id, [Fixed::ZERO, -Fixed::ONE, Fixed::from_int(3)]));
+        let ordinary = view(3, scaled.units.clone(), Vec::new());
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
-            .insert_resource(SimLink::new(Box::new(Views(vec![scaled, both.clone(), ordinary.clone()], 0)), Box::new(LocalRouter::new()), PlayerId::BENCH))
+            .insert_resource(SimLink::new(Box::new(Views(vec![scaled, both.clone(), flat.clone(), ordinary.clone()], 0)), Box::new(LocalRouter::new()), PlayerId::BENCH))
             .insert_resource(AnimClock::new(crate::clock::ClockMode::Bench { step: 0.0 }, 0))
             .add_systems(Update, place);
         let entity = app.world_mut().spawn((SimEntity(id), Transform::IDENTITY)).id();
@@ -1278,6 +1285,9 @@ mod view_tests {
         app.world_mut().resource_mut::<SimLink>().feed(Arc::new(both));
         app.update();
         assert_eq!(app.world().get::<Transform>(entity).unwrap().scale, Vec3::splat(0.3), "the class's own scale wins");
+        app.world_mut().resource_mut::<SimLink>().feed(Arc::new(flat));
+        app.update();
+        assert_eq!(app.world().get::<Transform>(entity).unwrap().scale, Vec3::new(MIN_SCRIPT_SCALE, MIN_SCRIPT_SCALE, 3.0), "zero and negative axes are drawn thin");
         app.world_mut().resource_mut::<SimLink>().feed(Arc::new(ordinary));
         app.update();
         assert_eq!(app.world().get::<Transform>(entity).unwrap().scale, Vec3::ONE);

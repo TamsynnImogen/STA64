@@ -223,6 +223,7 @@ pub(crate) fn tick_fleets(lua: &Lua, ctx: &Shared) {
 
 pub(crate) fn drain_commands(ctx: &Shared) -> Vec<Command> {
     let mut c = ctx.borrow_mut();
+    script_text::flush(&mut c);
     let commands = spawn::drain(&mut c);
     let tick = c.view.tick;
     c.edit_feedback.submit(&commands, tick);
@@ -1226,7 +1227,7 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
                     c.log.push(line.clone());
                 }
             }
-            // The Roots loader shows it on screen too (`script_text`).
+            // On Roots the loader shows it on screen too (`script_text`).
             script_text::print(&c, line)
         })?,
     )?;

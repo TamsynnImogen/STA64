@@ -11,7 +11,9 @@
 //! - `print(...)` also shows its text in one of [`PRINT_LINES`] white lines down the left of the
 //!   screen, at (50, 50 + 30 i), top-left justified, until cleared: each print takes the next line,
 //!   and a print past the last line clears them all first and starts again at the top.
-//!   `clearPrint()` clears them and starts again at the top.
+//!   `clearPrint()` clears them and starts again at the top. Only the Roots profile's loader does this
+//!   (Roots runs the mission loader whose `print` it is); on the other profiles `print` writes the
+//!   mission log only.
 //! - The team text is one buffer: a write replaces it (an empty one hides the line), a read answers
 //!   the last text written, as given.
 //!
@@ -19,7 +21,10 @@
 //! and nothing else.
 //!
 //! None of it is simulation state: each call is an [`Edit::Present`] every peer and every replay
-//! sees, and the client draws it (`ui::script_text` in `sta64`). The numbering of the overlay ids
+//! sees, and the client draws it (`ui::script_text` in `sta64`). The `print` lines go out once per
+//! tick, as the difference between what the clients were sent and what the lines hold
+//! ([`flush`]), so a script printing in a loop sends at most [`PRINT_LINES`] lines (and as many
+//! removals) a tick. The numbering of the overlay ids
 //! is STA64's (from 1; the engine counter's first value is not read), and the same on every peer.
 
 use mlua::{Lua, Table, Value};
@@ -42,8 +47,10 @@ const TOP_LEFT: u8 = 0;
 pub struct Store {
     /// The last overlay id handed out.
     last_id: u32,
-    /// The overlay id on each `print` line, if any.
-    lines: [Option<u32>; PRINT_LINES],
+    /// The overlay id and text on each `print` line, if any.
+    lines: [Option<(u32, String)>; PRINT_LINES],
+    /// The overlay id the clients were last sent for each line.
+    sent: [Option<u32>; PRINT_LINES],
     /// The line the next `print` takes.
     next_line: usize,
     /// The team text as last written.
@@ -122,8 +129,17 @@ pub(crate) fn add_message(ctx: &Shared, args: mlua::MultiValue) -> mlua::Result<
     Ok(id)
 }
 
+/// Whether this game's loader shows `print` on screen: the Roots profile's.
+fn prints_on_screen(c: &super::Ctx) -> bool {
+    c.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Fo4)
+}
+
 /// The `print` line: shown in the next free line, after clearing all of them when none is left.
+/// Nothing on screen outside the Roots profile.
 pub(crate) fn print(ctx: &Shared, line: String) -> mlua::Result<()> {
+    if !prints_on_screen(&ctx.borrow()) {
+        return Ok(());
+    }
     if ctx.borrow().script_text.next_line == PRINT_LINES {
         clear_print(ctx);
     }
@@ -131,20 +147,7 @@ pub(crate) fn print(ctx: &Shared, line: String) -> mlua::Result<()> {
     let mut c = ctx.borrow_mut();
     let slot = c.script_text.next_line;
     c.script_text.next_line += 1;
-    if let Some(old) = c.script_text.lines[slot].replace(id) {
-        c.edit(Edit::Present(Presentation::RemoveMessage { id: old }));
-    }
-    let white = [Fixed::ONE; 3];
-    c.edit(Edit::Present(Presentation::Message {
-        id,
-        text: line,
-        x: PRINT_AT.0,
-        y: PRINT_AT.1 + PRINT_STEP * slot as i32,
-        justify: TOP_LEFT,
-        rgb: white,
-        fade: false,
-        seconds: None,
-    }));
+    c.script_text.lines[slot] = Some((id, line));
     Ok(())
 }
 
@@ -152,9 +155,38 @@ pub(crate) fn print(ctx: &Shared, line: String) -> mlua::Result<()> {
 pub(crate) fn clear_print(ctx: &Shared) {
     let mut c = ctx.borrow_mut();
     c.script_text.next_line = 0;
-    let shown: Vec<u32> = c.script_text.lines.iter_mut().filter_map(Option::take).collect();
-    for id in shown {
-        c.edit(Edit::Present(Presentation::RemoveMessage { id }));
+    c.script_text.lines = Default::default();
+}
+
+/// Send the clients what changed on the `print` lines since the last flush: the line that is gone
+/// is taken down, the new one put up. Called as the tick's commands are drained.
+pub(crate) fn flush(c: &mut super::Ctx) {
+    let mut out = Vec::new();
+    let store = &mut c.script_text;
+    for slot in 0..PRINT_LINES {
+        let now = store.lines[slot].as_ref().map(|l| l.0);
+        if now == store.sent[slot] {
+            continue;
+        }
+        if let Some(old) = store.sent[slot] {
+            out.push(Presentation::RemoveMessage { id: old });
+        }
+        if let Some((id, text)) = &store.lines[slot] {
+            out.push(Presentation::Message {
+                id: *id,
+                text: text.clone(),
+                x: PRINT_AT.0,
+                y: PRINT_AT.1 + PRINT_STEP * slot as i32,
+                justify: TOP_LEFT,
+                rgb: [Fixed::ONE; 3],
+                fade: false,
+                seconds: None,
+            });
+        }
+        store.sent[slot] = now;
+    }
+    for p in out {
+        c.edit(Edit::Present(p));
     }
 }
 
