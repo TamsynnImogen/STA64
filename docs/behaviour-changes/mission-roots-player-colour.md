@@ -1,4 +1,4 @@
-# PR #0: Roots player colour reads the seat's colour before a script sets it
+# PR #2143: Roots player colour reads the seat's colour before a script sets it
 
 Evidence grade: read from the executable, static (the engine and the Roots mission loader), the map record's position checked read from data.
 
