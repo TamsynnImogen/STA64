@@ -4,11 +4,11 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    BTreeMap, BTreeSet, Command, ContentKey, Controller, ControllerState, EntityId, OrderKey, ResourcePlan,
+    BTreeMap, BTreeSet, Command, ContentKey, Controller, ControllerState, EntityId, OrderKey, PlanCursor, ResourcePlan,
     Sent, SimEvent, SkirmishController, Think, Tick, Vec3, Wave, WorldView, distress,
 };
 
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 #[derive(Serialize, Deserialize)]
 struct State {
@@ -57,6 +57,7 @@ impl Controller for SkirmishController {
         data.extend(postcard::to_allocvec(&self.node_defs).ok()?);
         data.extend(postcard::to_allocvec(&self.scout_draws).ok()?);
         data.extend(postcard::to_allocvec(&self.plan_sent).ok()?);
+        data.extend(postcard::to_allocvec(&self.plan_cursor).ok()?);
         Some(ControllerState { version: VERSION, data })
     }
 
@@ -89,6 +90,12 @@ impl Controller for SkirmishController {
         } else {
             postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI resource plan: {err}"))?
         };
+        // Version 6 adds the plan cursor's stall count; earlier states start it afresh.
+        let (plan_cursor, tail): (PlanCursor, _) = if stored.version < 6 {
+            (PlanCursor::default(), tail)
+        } else {
+            postcard::take_from_bytes(tail).map_err(|err| format!("invalid skirmish AI plan cursor: {err}"))?
+        };
         if node_defs.keys().any(|id| !state.nodes.contains_key(id)) {
             return Err("invalid skirmish AI node definitions".into());
         }
@@ -114,6 +121,7 @@ impl Controller for SkirmishController {
         self.node_defs = node_defs;
         self.scout_draws = scout_draws;
         self.plan_sent = plan_sent;
+        self.plan_cursor = plan_cursor;
         self.mining = state.mining;
         self.waves = state.waves;
         self.wave_size = state.wave_size;

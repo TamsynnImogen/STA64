@@ -106,12 +106,13 @@ Other facts:
 - Armada II family freighters: the skirmish AI gives them Mine without a node
   and sends its build plan, the entry it works on and the two after it, to the
   game whenever it changes. The entry it works on is the first row it has not
-  built enough of. Each freighter then picks its node by the team's resource
+  built enough of; a row it sits on for about two minutes of plans without
+  building one more of it is passed for good. Each freighter then picks its node by the team's resource
   ranking ([Resources](../odf/economy/)).
 - A negative resource tendency does not lower a resource: the engines fold it
   into the ranking as a very large number, so that resource ranks first
-  whatever the build plan and stock say (read from the executables, static;
-  STA64 does the same).
+  whatever the build plan and stock say (inferred from the engines'
+  unsigned comparison; STA64 does the same).
 - Armada II family idle scouts: outside missions, each computer craft whose ODF
   sets `scout` draws once, at the odds of `patrol_one_in_n`. A craft that wins
   the draw gets the scout order and no other job from the AI, and still counts

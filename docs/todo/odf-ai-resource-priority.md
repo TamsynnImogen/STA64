@@ -7,7 +7,7 @@
 
 ## Follow-ups
 
-- [ ] The build-list position: the engine's AIP keeps a cursor into the build list that its planner advances; STA64's planner has none and takes the first row it has not built enough of (interim). Roots patches several of the AIP planner's routines, which may move that cursor differently (not read).
+- [ ] The build-list position: the engine's AIP keeps a cursor into the build list that its planner advances; STA64's planner has none and takes the first row it has not built enough of, passing for good a row it has sat on for about two minutes of plans with no unit of it added (interim, an STA64 rule). A row's goal is the first row of the same unit, so a later row of a unit already built counts as met and the window skips ahead (interim). Roots patches several of the AIP planner's routines, which may move that cursor differently (not read).
 - [ ] Timing: the engine ranks with the plan as it stands at the pick; STA64's computer player sends its plan when it changes, so the sim sees it a command delay later (interim).
 - [ ] Skirmish soak on Fleet Operations 3.x, Evolution and Roots installs: check that the computer players there still gather every resource their races mine with the new ranking (only stock Armada II was soaked).
 - [ ] Mission computer players (`ScriptedAi`) send no plan: their freighters rank by the team's shortage alone. Whether the mission AI should send its AIP's plan as the skirmish AI does: open.

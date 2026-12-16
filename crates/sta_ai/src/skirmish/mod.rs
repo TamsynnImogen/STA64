@@ -432,6 +432,44 @@ pub struct SkirmishController {
     scout_draws: BTreeMap<EntityId, bool>,
     /// The last resource plan sent (saved from state version 5).
     plan_sent: Option<ResourcePlan>,
+    /// Where the resource plan's cursor may stand (saved from state version 6).
+    plan_cursor: PlanCursor,
+}
+
+/// Economy plans a resource plan's cursor may sit on one row with no unit of it added before it
+/// moves past that row (about two minutes at the default period).
+const PLAN_STALL_PLANS: u32 = 240;
+
+/// The resource plan's cursor beyond what the counts say. STA64's planner may never finish a row
+/// the AIP lists (a count above its own targets, a lost unit it does not replace); the engine's
+/// cursor is the AIP planner's own and moves on. A row the cursor has sat on for
+/// [`PLAN_STALL_PLANS`] economy plans without a unit of it added is passed for good (interim, an
+/// STA64 rule; the engine's cursor advance was not read).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct PlanCursor {
+    /// Rows before this one are passed over.
+    floor: usize,
+    /// The row it sits on, the count built of it, and for how many plans.
+    at: usize,
+    built: usize,
+    plans: u32,
+}
+
+impl PlanCursor {
+    /// Count one plan at `cursor` with `built` of its unit; true when that row has just been
+    /// passed for good (the floor moved).
+    fn stalled(&mut self, cursor: usize, built: usize, rows: usize) -> bool {
+        if cursor >= rows || (cursor, built) != (self.at, self.built) {
+            *self = PlanCursor { floor: self.floor, at: cursor, built, plans: 1 };
+            return false;
+        }
+        self.plans += 1;
+        if self.plans < PLAN_STALL_PLANS {
+            return false;
+        }
+        *self = PlanCursor { floor: cursor + 1, at: usize::MAX, built: 0, plans: 0 };
+        true
+    }
 }
 
 impl SkirmishController {
@@ -469,6 +507,7 @@ impl SkirmishController {
             distress: None,
             scout_draws: BTreeMap::new(),
             plan_sent: None,
+            plan_cursor: PlanCursor::default(),
         }
     }
 
@@ -858,7 +897,13 @@ impl SkirmishController {
             let never = |key: ContentKey| db.tech_tree().zip(db.unit(key)).is_some_and(|(tree, unit)| {
                 matches!(tree.availability(&unit.odf, &state), Availability::Withheld | Availability::NotListed)
             });
-            let plan = Self::resource_plan(&db, &rows, &self.cfg.params, |key| list_count(&total, key), |key| list_limits.get(&key).copied(), never);
+            let built = |key| list_count(&total, key);
+            let limit = |key| list_limits.get(&key).copied();
+            let (mut plan, cursor) = Self::resource_plan(&db, &rows, &self.cfg.params, self.plan_cursor.floor, built, limit, never);
+            let progress = rows.get(cursor).and_then(|row| db.key(&sta_content::techtree::stem(&row.unit))).map_or(0, built);
+            if self.plan_cursor.stalled(cursor, progress, rows.len()) {
+                (plan, _) = Self::resource_plan(&db, &rows, &self.cfg.params, self.plan_cursor.floor, built, limit, never);
+            }
             self.send_plan(out, plan);
         }
 
@@ -1098,12 +1143,14 @@ impl SkirmishController {
     /// static). STA64's planner has no cursor of its own: the entry it works on is the first row
     /// it has not yet built enough of and can still build (`never`: the tree rules it out), the
     /// closest equivalent (interim).
-    fn resource_plan(db: &ContentDb, rows: &[sta_content::BuildItem], params: &Params, built: impl Fn(ContentKey) -> usize,
-        limit: impl Fn(ContentKey) -> Option<usize>, never: impl Fn(ContentKey) -> bool) -> ResourcePlan {
+    /// Returns the plan and the row it works on; rows before `floor` are passed over
+    /// ([`PlanCursor`]).
+    fn resource_plan(db: &ContentDb, rows: &[sta_content::BuildItem], params: &Params, floor: usize, built: impl Fn(ContentKey) -> usize,
+        limit: impl Fn(ContentKey) -> Option<usize>, never: impl Fn(ContentKey) -> bool) -> (ResourcePlan, usize) {
         use sta_content::resources::{DILITHIUM, LATINUM, METAL};
         let key = |row: &sta_content::BuildItem| db.key(&sta_content::techtree::stem(&row.unit));
-        let cursor = rows.iter()
-            .position(|row| key(row).is_some_and(|k| !never(k) && limit(k).is_some_and(|n| built(k) < n)))
+        let cursor = rows.iter().enumerate()
+            .position(|(i, row)| i >= floor && key(row).is_some_and(|k| !never(k) && limit(k).is_some_and(|n| built(k) < n)))
             .unwrap_or(rows.len());
         let mut sums = [0i128; 3];
         for row in rows.iter().skip(cursor).take(PLAN_WINDOW) {
@@ -1116,7 +1163,7 @@ impl SkirmishController {
             }
         }
         let costs = sums.map(|bits| Fixed::from_bits(bits.min(i128::from(i64::MAX)) as i64));
-        ResourcePlan { costs, tendencies: params.resource_tendencies }
+        (ResourcePlan { costs, tendencies: params.resource_tendencies }, cursor)
     }
 
     /// Send the plan when it differs from the last one sent.

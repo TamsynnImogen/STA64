@@ -286,7 +286,8 @@ fn armada_one_strategy_uses_the_game_clock_and_staggers_teams_after_reset() {
     let node_defs = postcard::to_allocvec(&BTreeMap::<EntityId, sta_core::ContentKey>::new()).unwrap();
     let scout_draws = postcard::to_allocvec(&BTreeMap::<EntityId, bool>::new()).unwrap();
     let plan_sent = postcard::to_allocvec(&resumed.plan_sent).unwrap();
-    legacy.data.truncate(legacy.data.len() - clock_record.len() - node_defs.len() - scout_draws.len() - plan_sent.len());
+    let plan_cursor = postcard::to_allocvec(&resumed.plan_cursor).unwrap();
+    legacy.data.truncate(legacy.data.len() - clock_record.len() - node_defs.len() - scout_draws.len() - plan_sent.len() - plan_cursor.len());
     legacy.version = 1;
     resumed.restore_state(&legacy).unwrap();
     assert_eq!((resumed.strategy_epoch, resumed.last_strategy_clock), (0, None));
@@ -1385,4 +1386,34 @@ fn the_resource_plan_covers_the_entry_worked_on_and_the_two_after_it() {
         restored.think_as(&sim.view(), &[], &mut after, Think::FullNow);
         assert!(plans(&after).is_empty(), "{profile:?}: the last plan sent is saved");
     }
+}
+
+/// A row the planner never finishes holds the plan's cursor for a while only: after
+/// `PLAN_STALL_PLANS` plans on it with no unit of it added, the cursor passes it for good. A unit
+/// added, or the cursor moving, starts the count again.
+#[test]
+fn the_plan_cursor_passes_a_row_it_has_sat_on_too_long() {
+    let mut c = PlanCursor::default();
+    for _ in 0..PLAN_STALL_PLANS - 1 {
+        assert!(!c.stalled(4, 0, 10));
+    }
+    // One unit of it added: the count starts again.
+    assert!(!c.stalled(4, 1, 10));
+    for _ in 0..PLAN_STALL_PLANS - 2 {
+        assert!(!c.stalled(4, 1, 10));
+    }
+    assert!(c.stalled(4, 1, 10));
+    assert_eq!(c.floor, 5);
+    // Past the last row there is nothing to pass.
+    for _ in 0..PLAN_STALL_PLANS * 2 {
+        assert!(!c.stalled(10, 0, 10));
+    }
+    assert_eq!(c.floor, 5);
+    // The floor holds: with it the plan starts at the next row the counts leave open.
+    let db = sta_content::fake::db();
+    let row = |unit: &str| BuildItem { unit: unit.into(), count: Fixed::ONE, base: None, max: None, tech_level: None };
+    let rows = [row("fx_frigate"), row("fx_cruiser")];
+    let plan = |floor| SkirmishController::resource_plan(&db, &rows, &Params::default(), floor, |_| 0, |_| Some(1), |_| false);
+    assert_eq!(plan(0).1, 0);
+    assert_eq!(plan(1), (ResourcePlan { costs: [Fixed::from_int(600), Fixed::ZERO, Fixed::ZERO], tendencies: [Fixed::ZERO; 3] }, 1));
 }
