@@ -1,4 +1,4 @@
-# PR #NN: Roots Monitor hooks run in the original's bucket order
+# PR #2137: Roots Monitor hooks run in the original's bucket order
 
 Evidence grade: read from the executable, static (the Roots mission loader's hook map: hash, bucket rule, growth, and the copy a poll walks).
 
