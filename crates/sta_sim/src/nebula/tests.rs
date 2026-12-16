@@ -56,7 +56,10 @@ pub(crate) fn content_in(crew_loss: bool, profile: Option<Profile>) -> Arc<Conte
 
 pub(crate) fn content_with_delay(crew_loss: bool, profile: Option<Profile>, delay: Option<Fixed>) -> Arc<ContentDb> {
     let fake = sta_content::fake::db();
-    let (cloakers, devices) = crate::specials::fixture::defs();
+    let (mut cloakers, mut devices) = crate::specials::fixture::defs();
+    let (stock_cloakers, stock_devices) = crate::specials::fixture::stock_defs();
+    cloakers.extend(stock_cloakers);
+    devices.extend(stock_devices);
     let mut features = fake.features().clone();
     features.crew_loss_on_hit = crew_loss;
     features.shield_zero_hold = profile == Some(Profile::Sta2Classic);
@@ -420,6 +423,43 @@ fn no_cloak_inside() {
     };
     assert_eq!(cloaked(vec![]), Some(CloakState::Cloaked));
     assert_ne!(cloaked(vec![neb("fx_quiet", v(1000, 1000), 300)]), Some(CloakState::Cloaked));
+}
+
+/// Armada II family (read from the executables, static): the nebula's effect routine returns at
+/// once for a phased craft, so a fully phase-cloaked craft keeps its cloak in a `disableCloak`
+/// nebula; a plain cloak is decloaked once fully cloaked.
+#[test]
+fn a_phased_craft_takes_no_nebula_effect() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        // Cloaked outside, then moved in: the Fleet Operations decloak would also stop an engage.
+        let cloaked = |odf: &str| {
+            let mut s = sim_with(vec![neb("fx_quiet", v(1000, 1000), 300)], content_in(false, Some(profile)));
+            let id = put(&mut s, odf, 1, v(4000, 4000));
+            order(&mut s, 1, Order::Cloak { units: vec![id], on: true });
+            run(&mut s, 40);
+            s.units.get_mut(id).unwrap().pos = v(1000, 1000);
+            run(&mut s, 20);
+            s.specials.cloak_state(id)
+        };
+        assert_eq!(cloaked("fx_cloaker_phase"), Some(CloakState::Cloaked), "{profile:?}");
+        assert_ne!(cloaked("fx_cloaker_plain"), Some(CloakState::Cloaked), "{profile:?}");
+    }
+}
+
+/// Stock Armada II's nebula decloak acts only on a full cloak: an engaging craft finishes its
+/// engage first; the Fleet Operations hooks' decloak takes the engage through a full disengage
+/// at once (read from the executables and the hook DLLs, static).
+#[test]
+fn a_disable_cloak_nebula_lets_a_stock_engage_finish() {
+    for (profile, finishes) in [(Profile::Sta2Classic, true), (Profile::Fo3, false)] {
+        let mut s = sim_with(vec![neb("fx_quiet", v(1000, 1000), 300)], content_in(false, Some(profile)));
+        let id = put(&mut s, "fx_cloaker_plain", 1, v(1000, 1000));
+        let mut ev = order(&mut s, 1, Order::Cloak { units: vec![id], on: true });
+        ev.extend(run(&mut s, 40));
+        let became_cloaked = ev.iter().any(|e| matches!(e, SimEvent::CloakChanged { on: true, .. }));
+        assert_eq!(became_cloaked, finishes, "{profile:?}");
+        assert!(!matches!(s.specials.cloak_state(id), Some(CloakState::Cloaked | CloakState::Engaging(_))), "{profile:?}");
+    }
 }
 
 #[test]

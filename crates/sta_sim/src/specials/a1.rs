@@ -96,6 +96,15 @@ pub struct SpecialView {
     /// Craft whose weapons are held only by their own cloak, in entity order.
     #[serde(default)]
     pub cloak_weapon_holds: Vec<EntityId>,
+    /// Craft whose cloak-enhancer timer runs, ascending: allied craft inside a cloak enhancer's
+    /// range that are able to cloak, cloaked or not (`Specials::cloak_enhanced`). Their fire
+    /// gates are open and the renderer lights them.
+    #[serde(default)]
+    pub cloak_enhanced: Vec<EntityId>,
+    /// Craft whose Fleet Operations cloak leaves the weapons on (`disableWeapons = 0`),
+    /// ascending: the hooks' cloak tests treat them as uncloaked.
+    #[serde(default)]
+    pub cloak_fire_open: Vec<EntityId>,
     /// Active transwarp gate exits, indexed by the station that opened them.
     #[serde(default)]
     pub transwarp_exits: Vec<(EntityId, EntityId)>,
@@ -569,6 +578,8 @@ impl State {
             romulan_spies: Vec::new(),
             line_of_sight: Vec::new(),
             cloak_weapon_holds: Vec::new(),
+            cloak_enhanced: Vec::new(),
+            cloak_fire_open: Vec::new(),
             transwarp_exits: Vec::new(),
             transwarp_entries: Vec::new(),
             statuses: self

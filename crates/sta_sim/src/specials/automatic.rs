@@ -193,8 +193,15 @@ impl Sim {
     }
 
     fn eligible_automatic_caster(&self, db: &ContentDb, unit: &Entity, def: &UnitDef) -> bool {
+        // The Armada II family's computer player chooses specials under a cloak too, through the
+        // craft's ability to fire, which lets only `cloakEnable` weapons through in every cloak
+        // state ([`Sim::ready_automatic_a2`]); Armada I keeps every cloaked craft out.
+        let cloak_gate = db.profile().is_armada2();
+        let held = unit.flags.contains(UnitFlags::WEAPONS_OFF)
+            && !(cloak_gate && self.specials.cloak_only_weapon_hold(unit.id, def, &self.subsystems));
+        let cloaked = !cloak_gate && unit.flags.contains(UnitFlags::CLOAKED);
         if !matches!(unit.kind, EntityKind::Craft | EntityKind::Station) || unit.hull[0] <= Fixed::ZERO
-            || unit.is_unfinished() || unit.flags.0 & (UnitFlags::DYING | UnitFlags::WEAPONS_OFF | UnitFlags::CLOAKED).0 != 0
+            || unit.is_unfinished() || unit.flags.contains(UnitFlags::DYING) || held || cloaked
             || self.specials.stasis(unit.id, self.clock) || self.wormhole_transit.is_stuffed(unit.id)
             || self.scripted.a1_special_pending(unit.id)
             || self.alerts.state(unit.id) == AlertState::Green

@@ -249,21 +249,38 @@ impl Specials {
         rows
     }
 
-    /// Cloaked craft inside an allied cloak aura, ascending. The aura acts only on
-    /// craft already cloaked: they may fire without their cloak device holding
-    /// their weapons off, and firing does not end the cloak. It hides no craft.
-    /// Read from the executable, static.
+    /// Craft whose cloak-enhancer timer runs, ascending. Rule (Armada II family, read from the
+    /// executable, static; the Fleet Operations engines and Roots leave it): the enhancer starts
+    /// the timer on every allied craft in its range that passes the cloak ability check (its
+    /// device researched by its team, the pool holding `specialEnergyCost`, its weapons system
+    /// not switched off), cloaked or not. While it runs, every cloak fire gate is open in every
+    /// cloak state, firing does not end the cloak, and the craft is lit. It hides no craft.
+    /// INTERIM: the engine keeps the timer a short fixed time after the craft leaves the range;
+    /// STA64 ends it on the tick the craft leaves.
     pub(crate) fn cloak_enhanced(&self, db: &ContentDb, units: &crate::world::Entities, tick: Tick, dip: Diplomacy<'_>) -> Vec<EntityId> {
-        let any = self.a2.effects.iter().any(|row| row.until > tick
-            && matches!(row.status, super::Status::Stock(Status::Aura(_))));
-        if !any || self.cloak.is_empty() {
+        if !self.any_aura(tick) {
             return Vec::new();
         }
-        units.iter()
-            .filter(|e| e.kind == EntityKind::Craft && e.flags.contains(UnitFlags::CLOAKED)
-                && self.auras(db, units, tick, e, dip).any(|aura| aura == Aura::Cloak))
-            .map(|e| e.id)
-            .collect()
+        units.iter().filter(|e| self.enhanced_by_cloak_aura(db, units, tick, dip, e)).map(|e| e.id).collect()
+    }
+
+    fn any_aura(&self, tick: Tick) -> bool {
+        self.a2.effects.iter().any(|row| row.until > tick && matches!(row.status, super::Status::Stock(Status::Aura(_))))
+    }
+
+    /// [`Specials::cloak_enhanced`] for one craft.
+    pub(crate) fn enhanced_by_cloak_aura(&self, db: &ContentDb, units: &crate::world::Entities, tick: Tick, dip: Diplomacy<'_>, e: &Entity) -> bool {
+        if e.kind != EntityKind::Craft || e.hull[0] <= Fixed::ZERO || !self.any_aura(tick) {
+            return false;
+        }
+        let Some(def) = db.unit(e.def) else { return false };
+        let Some((_, device)) = crate::specials::specials_of(db, def).find(|(kind, _)| *kind == crate::specials::SpecialKind::Cloak) else { return false };
+        let switched_off = e.flags.contains(UnitFlags::WEAPONS_OFF) && self.muted.get(e.id).is_none()
+            || self.a2_held(e.id, crate::command::Subsystem::Weapons, tick);
+        !switched_off
+            && self.energy_of(e.id).unwrap_or_else(|| self.max_energy(e.id, def)) >= device.energy_cost
+            && self.auras(db, units, tick, e, dip).any(|aura| aura == Aura::Cloak)
+            && crate::specials::a1::researched_in_world(db, units, dip, e, device)
     }
 
     pub(crate) fn generated_nebulae<'a>(
@@ -1227,7 +1244,7 @@ impl Sim {
                     && u.hull[0] > Fixed::ZERO
                     && !u.is_unfinished()
                     && dip.view(shot.owner, u.owner) == crate::view::Relation::Enemy
-                    && !u.flags.contains(UnitFlags::CLOAKED)
+                    && !self.specials.hidden_from_mines(db, u)
                     && db.unit(u.def).is_some_and(|d| super::valid_def(w, d))
                     && a1::in_range(shot.at, u.pos, radius)
             })
@@ -1374,7 +1391,9 @@ impl Sim {
                 let Some(u) = self.units.get(effect.target) else {
                     return false;
                 };
-                if u.flags.contains(UnitFlags::WEAPONS_OFF) || u.hull[0] <= Fixed::ZERO {
+                let cloak_only = db.profile().is_armada2() && db.unit(u.def)
+                    .is_some_and(|def| self.specials.cloak_only_weapon_hold(u.id, def, &self.subsystems));
+                if u.flags.contains(UnitFlags::WEAPONS_OFF) && !cloak_only || u.hull[0] <= Fixed::ZERO {
                     return false;
                 }
                 if !self.specials.stasis(u.id, self.clock) {

@@ -43,7 +43,8 @@ fn the_event_names_the_device_and_a_forced_decloak_says_itself_too() {
     // The phase cloak runs dry while cloaked: the decloak it asks for is said.
     run(&mut sim, &[], 40);
     assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::SetEnergy(c, Fixed::from_int(1))));
-    let ev = run(&mut sim, &[], 3);
+    // Two ticks of drain, the short tick's request, then the disengage.
+    let ev = run(&mut sim, &[], 4);
     assert_eq!(started(&ev).iter().map(|s| s.1).collect::<Vec<_>>(), [false]);
 }
 

@@ -719,8 +719,10 @@ impl Sim {
             } else {
                 // `turnToFire = 0` (the Fleet Operations hooks only; the loader reads it under those
                 // profiles alone): the craft holds its heading while it stands and shoots (read from
-                // the hooks, static).
-                if !def.fleet_policy.hold_heading {
+                // the hooks, static). The hooks also skip the turn for every craft while it is fully
+                // cloaked by the Fleet Operations cloak, whatever `turnToFire` says (hook, static).
+                let fleet_cloaked = db.profile().has_fo_hook() && self.specials.fleet_fully_cloaked(&db, u);
+                if !def.fleet_policy.hold_heading && !fleet_cloaked {
                     plan.face = Some(t.pos);
                 }
                 None

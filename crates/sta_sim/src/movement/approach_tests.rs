@@ -396,3 +396,44 @@ fn a_craft_without_turn_to_fire_holds_its_heading_in_range() {
     assert_eq!(heading_after(true), AHEAD, "holds its heading");
     assert!(heading_after(false).0 > Fixed::from_f64(0.9), "turns to the target: {:?}", heading_after(false));
 }
+
+/// `turnToFire`: the Fleet Operations hooks also skip the stand-and-shoot turn for every craft
+/// while it is fully cloaked by the Fleet Operations cloak, whatever the key says (read from the
+/// hooks, static).
+#[test]
+fn a_craft_fully_cloaked_by_the_fleet_operations_cloak_holds_its_heading_in_range() {
+    let heading_after = |cloaked: bool| {
+        let base = db(Profile::Fo4, Some(1100));
+        let mut builder = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features());
+        for mut unit in base.units().cloned() {
+            if unit.odf == "st_seer" {
+                unit.hardpoints.push(sta_content::Hardpoint { weapon: sta_content::DefRef::new("st_veil"), node: "hp09".into(), arc: None });
+            }
+            builder = builder.unit(unit);
+        }
+        for weapon in base.weapons().cloned() {
+            builder = builder.weapon(weapon);
+        }
+        // An open Fleet Operations cloak (invented values): weapons stay on, so the attack goes on.
+        let mut veil = sta_content::WeaponDef::new("st_veil", "cloakingdeviceimp", sta_content::WeaponKind::Beam);
+        veil.disable_weapons = false;
+        veil.fleet_cloak = Some(sta_content::def::FleetCloak { initial: false, phase: false, disable_shields: false, shield_delay: 0, disable_weapons: false, drain: Fixed::ZERO });
+        let mut sim = sim(builder.weapon(veil).build().expect("consistent"));
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let s = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let t = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v(300, 0), AHEAD).unwrap();
+        let mut first = vec![Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![s], target: t }) }];
+        if cloaked {
+            first.push(Command { player: PlayerId::SCRIPT, seq: 1, kind: CommandKind::Edit(crate::command::Edit::ImmediateCloak(s)) });
+        }
+        WorldSource::step(&mut sim, &first);
+        for _ in 0..90 {
+            WorldSource::step(&mut sim, &[]);
+        }
+        let u = sim.unit(s).unwrap();
+        assert_eq!(u.speed, Fixed::ZERO, "stands in range");
+        u.heading
+    };
+    assert_eq!(heading_after(true), AHEAD, "holds its heading");
+    assert!(heading_after(false).0 > Fixed::from_f64(0.9), "turns to the target: {:?}", heading_after(false));
+}

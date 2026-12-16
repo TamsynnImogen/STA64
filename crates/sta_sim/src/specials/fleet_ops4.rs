@@ -259,7 +259,7 @@ impl Sim {
                 if !had {
                     self.specials.a2.record_effect(Effect { source: caster.id, target: caster.id, weapon: weapon.key, status, until: Tick::MAX });
                     if control.initial && self.specials.cloak_state(caster.id).is_none() {
-                        self.specials.cloak_one(db, &self.units, caster.owner, caster.id, Some(true));
+                        self.engage_cloak(db, caster.owner, caster.id);
                     }
                 }
             }

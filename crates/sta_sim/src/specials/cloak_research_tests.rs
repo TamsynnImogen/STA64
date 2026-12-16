@@ -36,7 +36,7 @@ fn a_cloak_order_waits_for_the_research_of_every_device_class_in_every_profile()
             let db = gated(profile);
             let (mut sim, c, _, _) = scene_with(world_with(Arc::clone(&db)), odf, 2000);
             run(&mut sim, &[], 1);
-            assert!(!sim.cloak_researched(&db, PlayerId(1), c, None), "{profile:?} {odf}");
+            assert!(!sim.cloak_researched(&db, c, None), "{profile:?} {odf}");
             run(&mut sim, &[cloak(1, c, true)], 2);
             assert_eq!(sim.specials.cloak_state(c), None, "cloak order before research: {profile:?} {odf}");
             run(&mut sim, &[special(1, c, 0)], 2);
@@ -44,7 +44,7 @@ fn a_cloak_order_waits_for_the_research_of_every_device_class_in_every_profile()
 
             sim.spawn_def(db.key("fx_lab").unwrap(), PlayerId(1), v(-300, 0), AHEAD).unwrap();
             run(&mut sim, &[], 1);
-            assert!(sim.cloak_researched(&db, PlayerId(1), c, None), "{profile:?} {odf}");
+            assert!(sim.cloak_researched(&db, c, None), "{profile:?} {odf}");
             run(&mut sim, &[cloak(1, c, true)], 1);
             assert!(sim.specials.cloak_state(c).is_some(), "engages once researched: {profile:?} {odf}");
         }

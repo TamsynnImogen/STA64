@@ -700,7 +700,7 @@ impl Sim {
             Order::Cloak { units, on } => {
                 let Some(db) = self.content.clone() else { return false };
                 let eligible: Vec<_> = units.iter().copied().filter(|&id| {
-                    !*on || self.cloak_researched(&db, c.player, id, None)
+                    !*on || self.cloak_researched(&db, id, None)
                 }).collect();
                 self.specials.order_cloak(&db, &self.units, c.player, &eligible, *on)
             }
@@ -741,7 +741,7 @@ impl Sim {
                             accepted = true;
                         }
                         Some(false) => {}
-                        None if self.cloak_researched(&db, c.player, id, Some(*slot)) => legacy.push(id),
+                        None if self.cloak_researched(&db, id, Some(*slot)) => legacy.push(id),
                         None => {}
                     }
                 }
@@ -833,13 +833,14 @@ impl Sim {
         // SIM-75: who is in which nebula, from the positions at the tick's start. Before the
         // warp decisions: a cap that leaves no room above impulse blocks warp (#1102).
         let nebulae = self.nebula_contents();
+        let hidden = if nebulae.is_empty() { Vec::new() } else { self.nebula_hidden(&nebulae) };
+        let nebulae = self.nebula_effects_skip_phased(nebulae);
         self.hold_nebula_sensors(&nebulae);
         let mut speed_caps = if nebulae.is_empty() { Vec::new() } else { self.nebula_speed_caps(&nebulae) };
         // Armada II family freighters carrying latinum (`speedFractionCarryingLatinum`).
         if let Some(db) = self.content.as_deref() {
             self.economy.merge_latinum_speed_caps(db, &self.units, &mut speed_caps);
         }
-        let hidden = if nebulae.is_empty() { Vec::new() } else { self.nebula_hidden(&nebulae) };
         // #1483: before the approach, so a new attack order steers this tick.
         self.step_computer_engage(&hidden);
         let mut plans = self.steer_attackers(&gravity_wells, &speed_caps);
@@ -893,7 +894,10 @@ impl Sim {
             let cloak_from = self.events.len();
             let cloak_enhanced = self.specials.cloak_enhanced(&db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
             self.decloak_attackers(&db, &cloak_enhanced);
-            self.specials.step(&mut self.units, &db, &self.subsystems, &mut self.events, &cloak_enhanced);
+            self.time_recloaks(&db);
+            let unresearched = self.unresearched_cloaks(&db);
+            self.specials.step(&mut self.units, &db, &self.subsystems, &mut self.events, &cloak_enhanced, &unresearched);
+            self.toggle_off_for_cloak(&db, cloak_from);
             self.forget_hits_of_cloakers(cloak_from);
             self.raise_alert_of_cloakers(cloak_from);
             let from = self.events.len();
@@ -992,6 +996,7 @@ impl Sim {
                 self.despawn(id, by);
             }
             self.specials.react(&mut self.units, &db, &mut self.events, from);
+            self.time_recloaks(&db);
             self.step_rank_promotions(&db);
             self.victory.step(&self.units, Some(&db), &mut lost, &mut self.events,
                 |u| self.specials.temporarily_controlled_by(u, self.clock));
@@ -1209,6 +1214,9 @@ impl Sim {
             self.specials.aura_rows(db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations))
         }).unwrap_or_default();
         let mut view = WorldView { armada_one_victory: self.victory.armada_one, mission_cargo: self.mission_cargo_view(), mission_objects: self.mission_objects_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), assault: self.assault.clone(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), ..self.attrs.view() }, active_point_defence, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows(), script_reads: self.script_reads_view() };
+        if let Some(db) = self.content.as_deref() {
+            view.a1_specials.cloak_enhanced = self.specials.cloak_enhanced(db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
+        }
         self.to_view_time(&mut view);
         view
     }

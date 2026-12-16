@@ -747,7 +747,7 @@ impl Sim {
                 }
                 Job::Scout { start, mut radius, dest, mut explored, cloaked } => {
                     if !cloaked && let Some(db) = self.content.clone() {
-                        let _ = self.specials.order_cloak(&db, &self.units, owner, &[id], true);
+                        let _ = self.engage_cloak(&db, owner, id);
                     }
                     let size = i64::from(CELL) << 32;
                     let cell = |p: Vec3| (p.x.to_bits().div_euclid(size) as i32, p.z.to_bits().div_euclid(size) as i32);

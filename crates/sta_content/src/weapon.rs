@@ -463,10 +463,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     // Operations cloak, which derives from it) drains while cloaked (read from the executable, static).
     d.energy_drain = if own == "cloakingdevice" { Fixed::ZERO } else { r.fixed("energyDrainRate") };
     d.energy_cost = r.fixed("specialEnergyCost");
-    // Roots' object constructor engages a stock device whose `stepSize` raw bits are zero; an absent key is the
-    // default 0.1 (read from the executable, static).
+    // Roots' object constructor engages a cloaking device whose `stepSize` raw bits are zero; an absent key is
+    // the default 0.1. It finds the device by a type test the Fleet Operations cloak class passes too, since the
+    // Roots hook derives that class from the stock device (read from the executable and the hook, static).
     d.cloak_when_built = profile == crate::Profile::Fo4
-        && STOCK_CLOAK_CLASSES.contains(&own.as_str())
+        && CLOAK_CLASSES.contains(&own.as_str())
         && odf.raw("stepSize").and_then(|v| v.trim().parse::<f32>().ok()).is_some_and(|v| v.to_bits() == 0);
     // Roots' stock devices drop the shields only with a nonzero `unsafeCloakDistance` (read from the
     // executable, static); no other engine reads the key.
@@ -1625,7 +1626,7 @@ mod tests {
     }
 
     #[test]
-    fn a_zero_step_size_builds_a_stock_cloak_engaged_in_roots_only() {
+    fn a_zero_step_size_builds_a_cloak_engaged_in_roots_only() {
         use crate::Profile::*;
         let read = |profile, class: &str, step: Option<&str>| {
             let text = format!("[WeaponClass]\nclassLabel = \"{class}\"\n{}", step.map_or(String::new(), |s| format!("stepSize = {s}\n")));
@@ -1635,7 +1636,7 @@ mod tests {
         for profile in [Native, Sta1Classic, Sta2Classic, Fo3, FleetOps4, Fo4] {
             for class in ["cloakingdevice", "phasecloakdevice", "cloakingdeviceimp"] {
                 for (step, zero) in [(Some("0"), true), (Some("0.0"), true), (Some("0.5"), false), (Some("-0.0"), false), (None, false)] {
-                    let want = profile == Fo4 && zero && class != "cloakingdeviceimp";
+                    let want = profile == Fo4 && zero;
                     assert_eq!(read(profile, class, step), want, "{profile:?} {class} {step:?}");
                 }
             }
