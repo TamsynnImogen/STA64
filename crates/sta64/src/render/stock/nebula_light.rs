@@ -149,6 +149,35 @@ pub struct TumbleTarget {
     pub base: Quat,
 }
 
+/// Tumble weights a mission script set on the map's nebulae (`Presentation::NebulaSpin` naming a map
+/// region), by region, until a drawn nebula of that region takes them ([`apply_script_spins`]).
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct ScriptNebulaSpins(pub std::collections::BTreeMap<u32, Vec3>);
+
+/// A script's weights replace a map nebula's own: roll, pitch and yaw are the axis weights in the
+/// engine's order (the loader's nebula fields, read from the loader source and the executable, static).
+/// A weight waits until its nebula is drawn.
+pub fn apply_script_spins(
+    mut spins: ResMut<ScriptNebulaSpins>,
+    mut glows: Query<(&mut NebulaGlow, &TumbleTarget)>,
+    regions: Query<&crate::render::stock::nebula::MapRegion>,
+) {
+    if spins.0.is_empty() {
+        return;
+    }
+    let mut applied = Vec::new();
+    for (mut glow, target) in &mut glows {
+        let Ok(region) = regions.get(target.entity) else { continue };
+        if let Some(&axes) = spins.0.get(&region.0) {
+            glow.axes = axes;
+            applied.push(region.0);
+        }
+    }
+    for r in applied {
+        spins.0.remove(&r);
+    }
+}
+
 /// One nebula's light: its keys and its phase.
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct NebulaGlow {
@@ -629,6 +658,26 @@ mod tests {
         app.update();
         let r = app.world().get::<Transform>(board).unwrap().rotation;
         assert!(r.angle_between(base * turned) < 1e-6);
+    }
+
+    /// A script's weights for a map nebula (by region) replace that nebula's own once it is drawn; another
+    /// region's nebula keeps its own, and weights for a region not drawn yet wait.
+    #[test]
+    fn script_spins_reach_the_drawn_nebula_of_their_region() {
+        use crate::render::stock::nebula::MapRegion;
+        let mut app = App::new();
+        app.init_resource::<ScriptNebulaSpins>().add_systems(Update, apply_script_spins);
+        let own = Vec3::new(0.2, 0.4, 0.6);
+        let mut nebula = |region: u32| {
+            let board = app.world_mut().spawn(MapRegion(region)).id();
+            app.world_mut().spawn((glow(&[]).with_axes([0.2, 0.4, 0.6], true), TumbleTarget { entity: board, base: Quat::IDENTITY })).id()
+        };
+        let (one, two) = (nebula(1), nebula(2));
+        app.world_mut().resource_mut::<ScriptNebulaSpins>().0.extend([(1, Vec3::new(0.5, 0.0, 2.0)), (7, Vec3::ONE)]);
+        app.update();
+        assert_eq!(app.world().get::<NebulaGlow>(one).unwrap().axes, Vec3::new(0.5, 0.0, 2.0));
+        assert_eq!(app.world().get::<NebulaGlow>(two).unwrap().axes, own);
+        assert_eq!(app.world().resource::<ScriptNebulaSpins>().0.keys().copied().collect::<Vec<_>>(), [7], "region 7 is not drawn yet");
     }
 
     #[test]

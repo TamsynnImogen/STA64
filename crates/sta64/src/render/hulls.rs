@@ -417,6 +417,7 @@ impl Plugin for HullPlugin {
             .init_resource::<HullView>()
             .init_resource::<crate::render::stock::nebula_light::NebulaLights>()
             .init_resource::<crate::render::stock::nebula_light::PointLights>()
+            .init_resource::<crate::render::stock::nebula_light::ScriptNebulaSpins>()
             .init_resource::<HullMaterials>()
             .init_resource::<fade::HullFades>()
             .init_resource::<crate::render::stock::wave_lights::FirstEnhancerColour>()
@@ -424,7 +425,7 @@ impl Plugin for HullPlugin {
             .add_plugins(crate::render::stock::hulls::StockHullsPlugin)
             .add_systems(Update, (
                 // After `Interpolate`, where this frame's shot and object lights are written.
-                toggle, crate::render::stock::nebula_light::update.after(crate::app::GameSet::Interpolate), update_view, apply.in_set(HullApply),
+                toggle, crate::render::stock::nebula_light::apply_script_spins, crate::render::stock::nebula_light::update.after(crate::app::GameSet::Interpolate), update_view, apply.in_set(HullApply),
                 update_emissive.after(crate::app::GameSet::SimLink).after(crate::clock::advance_idle_clock),
                 follow_source,
             ).chain());

@@ -106,8 +106,27 @@ pub enum Presentation {
     ChatPrompt { text: String },
     /// A nebula's three tumble weights, roll (about its front), pitch (about its right) and yaw (about its
     /// up), in place of the ones it has (the Roots loader's nebula `deltaRoll`, `deltaPitch` and
-    /// `deltaYaw`; read from the loader source and the executable, static).
+    /// `deltaYaw`; read from the loader source and the executable, static). `nebula` is a script-made
+    /// nebula unit or one of the map's nebulae by its handle ([`map_region_of`]).
     NebulaSpin { nebula: EntityId, axes: [Fixed; 3] },
+}
+
+/// Mission scripts name the map's nebulae and asteroid fields (regions, not units) by handles from here
+/// up: the handle is this plus the index into `MapDef::regions`. Unit ids stay far below it, and the
+/// scripts' pending-spawn tokens start at [`MAP_REGION_HANDLE_END`].
+pub const MAP_REGION_HANDLE_BASE: u32 = 0x3800_0000;
+
+/// The end (exclusive) of the map region handles.
+pub const MAP_REGION_HANDLE_END: u32 = 0x4000_0000;
+
+/// The map region a script handle names, if it is a region handle.
+pub fn map_region_of(id: EntityId) -> Option<u32> {
+    (MAP_REGION_HANDLE_BASE..MAP_REGION_HANDLE_END).contains(&id.0).then(|| id.0 - MAP_REGION_HANDLE_BASE)
+}
+
+/// The script handle of map region `index`.
+pub fn map_region_handle(index: u32) -> Option<EntityId> {
+    index.checked_add(MAP_REGION_HANDLE_BASE).filter(|&h| h < MAP_REGION_HANDLE_END).map(EntityId)
 }
 
 #[cfg(test)]

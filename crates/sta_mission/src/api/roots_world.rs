@@ -79,6 +79,9 @@ pub(super) fn ball_owner(lua: &Lua, e: &Entity) -> Option<mlua::Result<Value>> {
 
 /// The class label of a live unit.
 fn label_of(c: &Ctx, id: EntityId) -> Option<String> {
+    if super::map_nebula::index(c, id).is_some() {
+        return Some(super::map_nebula::NEBULA_CLASS.to_owned());
+    }
     c.alive(id).and_then(|u| c.def(u)).map(|d| d.class.0.to_ascii_lowercase())
 }
 
@@ -121,7 +124,7 @@ fn setter<F: UserDataFields<Entity>>(
 ) {
     f.add_field_function_set(key, move |lua, this: AnyUserData, v: Value| {
         let e = this.borrow::<Entity>()?;
-        let id = e.with(|c, u| u.map(|u| u.id).filter(|&id| applies(c, id)));
+        let id = e.with(|c, u| u.map(|u| u.id).or_else(|| e.key.id().filter(|&id| super::map_nebula::index(c, id).is_some())).filter(|&id| applies(c, id)));
         let Some(id) = id else {
             drop(e);
             return super::handle_fields::store(lua, &this, name(lua, key)?, v);
@@ -276,12 +279,20 @@ pub(crate) fn add_entity_fields<F: UserDataFields<Entity>>(f: &mut F) {
 
     let nebulae = |_: &Ctx, _: EntityId, l: &str| l == "nebula_obj";
     getter(f, "allowConstruction", nebulae, |_, _, c, id, _| {
-        let data = c.alive(id).and_then(|u| c.def(u)).and_then(|d| d.nebula_pathing).is_some_and(|p| p.build_inside);
+        let def = match super::map_nebula::index(c, id) {
+            Some(i) => super::map_nebula::def(c, i),
+            None => c.alive(id).and_then(|u| c.def(u)),
+        };
+        let data = def.and_then(|d| d.nebula_pathing).is_some_and(|p| p.build_inside);
         let written = held(c, id, "Nebula.allowConstruction").map(|v| v != 0.0).or_else(|| c.view.mission_objects.nebula_build(id));
         Ok(Value::Boolean(written.unwrap_or(data)))
     });
     setter(f, "allowConstruction", |c, id| label_of(c, id).as_deref() == Some("nebula_obj"), |c, id, v| {
         let on = !matches!(v, Value::Nil | Value::Boolean(false));
+        if super::map_nebula::index(c, id).is_some() {
+            c.unsupported("Nebula.allowConstruction = b on a map nebula (the sim keeps the switch for script-made nebulae only)");
+            return Ok(());
+        }
         hold(c, id, "Nebula.allowConstruction", f64::from(u8::from(on)));
         c.edit(Edit::ScriptObject(id, ScriptObjectWrite::AllowConstruction(on)));
         Ok(())

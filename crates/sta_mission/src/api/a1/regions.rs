@@ -14,12 +14,14 @@ use super::TOKEN_BASE;
 use crate::api::Ctx;
 
 /// Handles of the map's regions start here: above the scenery handles (`label_gap`), below the
-/// pending-spawn tokens; the handle is this plus the index into `MapDef::regions`.
-const REGION_BASE: u32 = 0x3800_0000;
+/// pending-spawn tokens; the handle is this plus the index into `MapDef::regions`. The Lua API's
+/// handles of the map's nebulae are the same numbers (`api::map_nebula`).
+const REGION_BASE: u32 = sta_sim::present::MAP_REGION_HANDLE_BASE;
+const _: () = assert!(sta_sim::present::MAP_REGION_HANDLE_END == TOKEN_BASE);
 
 /// The index a region handle names.
 pub(super) fn index(id: EntityId) -> Option<u32> {
-    (REGION_BASE..TOKEN_BASE).contains(&id.0).then(|| id.0 - REGION_BASE)
+    sta_sim::present::map_region_of(id)
 }
 
 /// The handle of the first region with the given exact label that is still there.
@@ -47,6 +49,12 @@ pub(super) fn location(c: &Ctx, id: EntityId) -> Option<Vec3> {
     if present(c, id) != Some(true) {
         return None;
     }
+    region_location(c, i)
+}
+
+/// Where region `i` is for a script: a belt field's live centre, its latest queued move, where the sim
+/// drew it after a move, else its authored centre.
+pub(crate) fn region_location(c: &Ctx, i: u32) -> Option<Vec3> {
     if let Ok(row) = c.view.field_centres.binary_search_by_key(&i, |r| r.0) {
         return Some(c.view.field_centres[row].1);
     }

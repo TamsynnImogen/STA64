@@ -1504,3 +1504,4 @@ mod seats_session;
 mod world_names;
 mod sim_reads;
 mod draw_calls;
+mod map_nebulae;
