@@ -1,4 +1,4 @@
-# PR #2142: Roots freighters with no node left keep their load or dock at their remembered station
+# PR #2142: Roots freighters with no node left stop with their load aboard
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|

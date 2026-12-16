@@ -641,3 +641,23 @@ fn outside_roots_a_dry_node_with_no_node_left_sends_the_cargo_home() {
         assert_eq!(sim.economy.stock_amount(HUMAN, 0), n(30), "{profile:?}: the dilithium banked");
     }
 }
+
+/// A full hold changes nothing: with no remembered station (STA64 never sets one) Roots' step
+/// does not look for a station, so a full Roots freighter with no node left stops too.
+#[test]
+fn a_full_roots_freighter_with_no_node_left_stops_with_its_load() {
+    let mut sim = game(content(Profile::Fo4, |_| {}));
+    spawn(&mut sim, "fx_station", HUMAN, v(0, 0));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(300, 0));
+    let db = sim.content.clone().unwrap();
+    let def = sim.units.get(f).unwrap().def;
+    let capacity = capacity_for(&db, def, 0, cfg_of(&db, def).unwrap().capacity);
+    sim.economy.miners.insert(f, Miner { node: EntityId::NONE, res: 0, cargo: capacity, unloaded: Fixed::ZERO, phase: Phase::Idle });
+    assert!(mine_anywhere(&mut sim, HUMAN, f), "the order is taken");
+    for _ in 0..3000 {
+        sim.step(&[]);
+    }
+    let m = *sim.economy.miners.get(f).expect("the load is kept on an idle record");
+    assert_eq!((m.cargo, m.phase), (capacity, Phase::Idle), "stopped with a full hold");
+    assert_eq!(sim.economy.stock_amount(HUMAN, 0), Fixed::ZERO, "nothing banked");
+}
