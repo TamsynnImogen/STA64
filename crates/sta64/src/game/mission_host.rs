@@ -424,6 +424,15 @@ fn share_removals(handle: Option<Res<MissionHandle>>, mut commands: Commands) {
     }
 }
 
+/// A new or loaded mission's runtime gives the map nebulae's spin weights it keeps: a loaded game's
+/// caught-up script set them before the save, and no presentation event carries them again.
+pub(crate) fn share_nebula_spins(handle: Option<Res<MissionHandle>>, spins: Option<ResMut<crate::render::stock::nebula_light::ScriptNebulaSpins>>) {
+    let (Some(handle), Some(mut spins)) = (handle.filter(|h| h.is_changed()), spins) else { return };
+    spins.0 = handle.with(|rt| rt.nebula_spins()).into_iter()
+        .filter_map(|(id, axes)| Some((sta_sim::present::map_region_of(id)?, Vec3::from(axes.map(|a| a.to_f32())))))
+        .collect();
+}
+
 /// The sim of a launched mission starts stepping (or, back at the front end, is not held for ever).
 fn release_sim(mut commands: Commands) {
     commands.remove_resource::<crate::sim_link::SimHeld>();
@@ -785,7 +794,7 @@ impl Plugin for MissionHostPlugin {
             .add_message::<Notice>()
             .add_systems(OnEnter(AppState::InGame), (start_clock, begin_mission, release_sim).chain())
             .add_systems(OnEnter(AppState::FrontEnd), release_sim)
-            .add_systems(Update, share_removals)
+            .add_systems(Update, (share_removals, share_nebula_spins))
             .add_systems(OnEnter(AppState::FrontEnd), finish_mission.after(crate::frontend::screens::enter_front_end))
             .add_systems(
                 Update,
@@ -809,5 +818,43 @@ impl Plugin for MissionHostPlugin {
                 )
                     .in_set(GameSet::Ui),
             );
+    }
+}
+
+#[cfg(test)]
+mod spin_tests {
+    use super::*;
+    use crate::render::stock::nebula_light::ScriptNebulaSpins;
+
+    fn handle(rt: MissionRuntime) -> MissionHandle {
+        MissionHandle {
+            runtime: Arc::new(Mutex::new(rt)),
+            seats: Arc::new(Mutex::new(Seats { hub: sta_ai::MissionAiHub::new(sta_ai::AipLibrary::default()), ai: Vec::new() })),
+            removals: ScriptRemovals::default(),
+            trace: Arc::new(Mutex::new(Trace::default())),
+        }
+    }
+
+    /// A new or loaded mission replaces the client's spins with the ones its runtime keeps: a map
+    /// nebula's (by region) and nothing stale from before; a script-made unit's is not drawn.
+    #[test]
+    fn a_loaded_missions_runtime_gives_the_map_nebulae_their_spins_again() {
+        let mut app = App::new();
+        app.insert_resource(ScriptNebulaSpins([(9, Vec3::ONE)].into_iter().collect())).add_systems(Update, share_nebula_spins);
+        let region = sta_sim::present::map_region_handle(2).unwrap();
+        let cfg = sta_mission::api::MissionConfig {
+            regions: vec![sta_content::Region {
+                kind: sta_content::RegionKind::Nebula,
+                odf: "m_haze".into(),
+                shape: sta_content::RegionShape::Sphere { centre: sta_core::Vec3::ZERO, radius: sta_core::Fixed::from_int(100) },
+            }; 3],
+            ..Default::default()
+        };
+        let rt = MissionRuntime::from_source_with("missions/T.lua", "", 1, cfg);
+        rt.eval::<()>("local n = EntityFinder():find()[3]; n.deltaYaw = 2; n.deltaRoll = 0.5").unwrap();
+        assert_eq!(rt.nebula_spins(), [(region, [sta_core::Fixed::from_f64(0.5), sta_core::Fixed::ZERO, sta_core::Fixed::from_int(2)])]);
+        app.insert_resource(handle(rt));
+        app.update();
+        assert_eq!(app.world().resource::<ScriptNebulaSpins>().0.iter().map(|(&r, &a)| (r, a)).collect::<Vec<_>>(), [(2, Vec3::new(0.5, 0.0, 2.0))]);
     }
 }

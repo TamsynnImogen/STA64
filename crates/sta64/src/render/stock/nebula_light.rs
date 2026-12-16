@@ -149,6 +149,37 @@ pub struct TumbleTarget {
     pub base: Quat,
 }
 
+/// Tumble weights a mission script set on the map's nebulae (`Presentation::NebulaSpin` naming a map
+/// region), by region, for as long as the region is there ([`apply_script_spins`]). A restart clears
+/// them; a loaded game takes them from its mission (`mission_host::share_nebula_spins`).
+#[derive(Resource, Default, Debug, Clone, PartialEq)]
+pub struct ScriptNebulaSpins(pub std::collections::BTreeMap<u32, Vec3>);
+
+/// A script's weights replace a map nebula's own: roll, pitch and yaw are the axis weights in the
+/// engine's order (the loader's nebula fields, read from the loader source and the executable, static).
+/// Every drawn nebula of a region with weights takes them (a nebula drawn again later too); one without
+/// goes back to its own. The weights of a region the sim removed are dropped.
+pub fn apply_script_spins(
+    link: Option<Res<crate::sim_link::SimLink>>,
+    mut spins: ResMut<ScriptNebulaSpins>,
+    mut glows: Query<(&mut NebulaGlow, &TumbleTarget)>,
+    regions: Query<&crate::render::stock::nebula::MapRegion>,
+) {
+    if let Some(link) = link {
+        let rows = &link.curr().region_rows;
+        if !spins.0.is_empty() && rows.iter().any(|(i, r)| r.removed && spins.0.contains_key(i)) {
+            spins.0.retain(|i, _| !rows.iter().any(|(j, r)| j == i && r.removed));
+        }
+    }
+    for (mut glow, target) in &mut glows {
+        let Ok(region) = regions.get(target.entity) else { continue };
+        let axes = spins.0.get(&region.0).copied().unwrap_or(glow.own_axes);
+        if glow.axes != axes {
+            glow.axes = axes;
+        }
+    }
+}
+
 /// One nebula's light: its keys and its phase.
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct NebulaGlow {
@@ -167,6 +198,8 @@ pub struct NebulaGlow {
     pub phase: f64,
     /// The axis weights `a0..a2` (all 0: no tumble).
     pub axes: Vec3,
+    /// The nebula's own weights, which a script's may replace for a while ([`apply_script_spins`]).
+    pub own_axes: Vec3,
     /// The rotation the steps have composed so far (identity at the start).
     pub tumble: Quat,
     /// The last game cycle seen, if any.
@@ -191,6 +224,7 @@ impl NebulaGlow {
             radius,
             phase: 0.0,
             axes: Vec3::ZERO,
+            own_axes: Vec3::ZERO,
             tumble: Quat::IDENTITY,
             cycle: None,
             sheds_light: true,
@@ -206,6 +240,7 @@ impl NebulaGlow {
     /// This nebula's axis weights (`draws` each in [0, 1), ignored when `turns` is false: Roots).
     pub fn with_axes(mut self, draws: [f32; 3], turns: bool) -> NebulaGlow {
         self.axes = if turns { Vec3::from(draws.map(|d| d.clamp(0.0, 1.0))) } else { Vec3::ZERO };
+        self.own_axes = self.axes;
         self
     }
 
@@ -629,6 +664,52 @@ mod tests {
         app.update();
         let r = app.world().get::<Transform>(board).unwrap().rotation;
         assert!(r.angle_between(base * turned) < 1e-6);
+    }
+
+    /// A script's weights for a map nebula (by region) replace that nebula's own while they are kept, also
+    /// on a nebula drawn again later; another region's nebula keeps its own; without them (a restart, a
+    /// load) a nebula goes back to its own; the sim removing the region drops its weights.
+    #[test]
+    fn script_spins_reach_the_drawn_nebula_of_their_region_while_kept() {
+        use crate::render::stock::nebula::MapRegion;
+        let mut app = App::new();
+        app.init_resource::<ScriptNebulaSpins>().add_systems(Update, apply_script_spins);
+        let own = Vec3::new(0.2, 0.4, 0.6);
+        let nebula = |app: &mut App, region: u32| {
+            let board = app.world_mut().spawn(MapRegion(region)).id();
+            app.world_mut().spawn((glow(&[]).with_axes([0.2, 0.4, 0.6], true), TumbleTarget { entity: board, base: Quat::IDENTITY })).id()
+        };
+        let axes = |app: &App, e: Entity| app.world().get::<NebulaGlow>(e).unwrap().axes;
+        let (one, two) = (nebula(&mut app, 1), nebula(&mut app, 2));
+        let script = Vec3::new(0.5, 0.0, 2.0);
+        app.world_mut().resource_mut::<ScriptNebulaSpins>().0.extend([(1, script), (7, Vec3::ONE)]);
+        app.update();
+        assert_eq!((axes(&app, one), axes(&app, two)), (script, own));
+        app.world_mut().despawn(one);
+        let again = nebula(&mut app, 1);
+        app.update();
+        assert_eq!(axes(&app, again), script, "a nebula drawn again takes the kept weights");
+        assert_eq!(app.world().resource::<ScriptNebulaSpins>().0.len(), 2, "kept, region 7 too");
+        app.world_mut().resource_mut::<ScriptNebulaSpins>().0.clear();
+        app.update();
+        assert_eq!(axes(&app, again), own, "cleared: back to its own weights");
+
+        // The sim removes region 1: its weights go.
+        use sta_content::{ContentDb, MapDef, Region, RegionKind, RegionShape};
+        use sta_sim::command::{Command, CommandKind, Edit, RegionEdit};
+        use sta_sim::WorldSource;
+        let db = std::sync::Arc::new(ContentDb::builder().unit(sta_content::UnitDef::new("m_haze", "nebula_obj")).build().unwrap());
+        let mut map = MapDef::empty();
+        let haze = Region { kind: RegionKind::Nebula, odf: "m_haze".into(), shape: RegionShape::Sphere { centre: sta_core::Vec3::ZERO, radius: sta_core::Fixed::from_int(100) } };
+        map.regions = vec![haze.clone(), haze];
+        let seat = sta_sim::setup::PlayerSetup { id: sta_core::PlayerId(0), team: sta_core::TeamId(0), race: "zeta".into(), control: sta_sim::setup::Control::Idle };
+        let setup = sta_sim::setup::GameSetup { seed: 1, map: std::sync::Arc::new(map), content: db, players: vec![seat], options: Default::default() };
+        let mut sim = sta_sim::Sim::from_setup(&setup);
+        sim.step(&[Command { player: sta_core::PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::Region(RegionEdit::Remove(1))) }]);
+        app.insert_resource(crate::sim_link::SimLink::new(Box::new(sim), Box::new(sta_sim::command::LocalRouter::new()), sta_core::PlayerId(0)));
+        app.world_mut().resource_mut::<ScriptNebulaSpins>().0.extend([(0, script), (1, script)]);
+        app.update();
+        assert_eq!(app.world().resource::<ScriptNebulaSpins>().0.keys().copied().collect::<Vec<_>>(), [0], "region 1 is gone");
     }
 
     #[test]

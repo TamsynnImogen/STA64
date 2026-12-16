@@ -18,7 +18,7 @@
 //! | `WaitForKey` | Resume the mission's Enter wait after the presentation panels close | `ScriptReply::EnterKeyDone` |
 //! | `Message`, `RemoveMessage`, `TeamText` | overlay text and the HUD's team text line ([`super::script_text`]) | the Roots loader's source and the executable, static; whether the engine's placement scales with the resolution **not read** |
 //! | `ChatPrompt` | the open chat box's prompt (`cheats::input`) | executable, static |
-//! | `Music`, `StopMusic`, `Effect`, `NebulaSpin`, other `Call`s | Handled in other lanes or listed once in [`Unhandled`] | |
+//! | `Music`, `StopMusic`, `Effect`, `NebulaSpin` of a script-made nebula, other `Call`s | Handled in other lanes or listed once in [`Unhandled`] | |
 //!
 //! While a cineractive is on, the HUD and the notices are hidden and the fog layers are not drawn (the cinematic view's render list holds no HUD panel and the terrain pass draws fog and shroud only in the RTS view: Refit, read from the executable, static), and its end clears the fade.
 //!
@@ -550,6 +550,7 @@ pub(crate) struct MissionSettings<'w> {
     view: ResMut<'w, crate::render::cull::ScriptView>,
     enter: ResMut<'w, EnterWaits>,
     glows: ResMut<'w, crate::render::fx::stock_transport::TransporterSlots>,
+    spins: Option<ResMut<'w, crate::render::stock::nebula_light::ScriptNebulaSpins>>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -571,7 +572,7 @@ pub(crate) fn consume(
     mut bridge: MessageWriter<BridgeScene>,
     mut settings: MissionSettings,
 ) {
-    let MissionSettings { mute, view, enter, glows } = &mut settings;
+    let MissionSettings { mute, view, enter, glows, spins } = &mut settings;
     for SimMsg(e) in events.read() {
         let SimEvent::Present(p) = e else { continue };
         if let Some(log) = log.as_mut() {
@@ -696,10 +697,16 @@ pub(crate) fn consume(
                 && matches!(args.as_slice(), [Arg::Text(_), Arg::Text(_)]) => {}
             // Drawn by `script_text` (overlay messages, team text) and the chat box (`cheats::input`).
             Presentation::Message { .. } | Presentation::RemoveMessage { .. } | Presentation::TeamText { .. } | Presentation::ChatPrompt { .. } => {}
-            // No drawn nebula carries a script handle yet (the map's nebulae are regions): kept as a gap.
-            Presentation::NebulaSpin { .. } => {
-                unhandled.note("NebulaSpin");
-            }
+            // A map nebula's handle names its region: its drawn nebula takes the weights. A script-made
+            // nebula unit has no tumbling billboards drawn yet: kept as a gap.
+            Presentation::NebulaSpin { nebula, axes } => match (sta_sim::present::map_region_of(*nebula), spins.as_mut()) {
+                (Some(region), Some(spins)) => {
+                    spins.0.insert(region, Vec3::from(axes.map(|a| a.to_f32())));
+                }
+                _ => {
+                    unhandled.note("NebulaSpin");
+                }
+            },
             // Shown elsewhere (movies, MED-03; the camera, camera_cinematic).
             Presentation::Movie { .. } | Presentation::StopMovie | Presentation::BridgeMovie { .. } | Presentation::StopBridgeMovie
             | Presentation::Shot { .. } | Presentation::CameraOffset { .. } => {}
@@ -878,9 +885,15 @@ fn clear_sounds_on_restart(
     mut stop: MessageWriter<StopScriptSound>,
     mut mute: ResMut<crate::audio::SoundMute>,
     mut view: ResMut<crate::render::cull::ScriptView>,
+    spins: Option<ResMut<crate::render::stock::nebula_light::ScriptNebulaSpins>>,
 ) {
     let Some(link) = link else { return };
     if sounds.restarted(link.curr().tick) {
+        // The run before's weights go: the loader zeroes every nebula's weights at mission start, and
+        // the new run's script sends its own again. The mission handle stays, so nothing re-shares them.
+        if let Some(mut spins) = spins {
+            spins.0.clear();
+        }
         // The new run sets its own view limits.
         *view = default();
         // The new run's intro mutes (and un-mutes) for itself.
@@ -1605,6 +1618,7 @@ impl Plugin for PresentationPlugin {
             .init_resource::<CineractiveState>()
             .init_resource::<CineractiveClock>()
             .init_resource::<Unhandled>()
+            .init_resource::<crate::render::stock::nebula_light::ScriptNebulaSpins>()
             .init_resource::<crate::audio::SoundMute>()
             .init_resource::<PendingMovies>()
             .init_resource::<BridgeState>()
@@ -1681,6 +1695,45 @@ mod tests {
 
     fn script_glows(app: &App) -> Vec<u32> {
         app.world().resource::<crate::render::fx::stock_transport::TransporterSlots>().ids().map(|e| e.0).collect()
+    }
+
+    /// A map nebula's spin goes to its region's drawn nebula; a script-made nebula unit's stays a gap.
+    #[test]
+    fn nebula_spins_of_map_nebulae_wait_for_their_region() {
+        let mut app = app();
+        let axes = [Fixed::from_f64(0.5), Fixed::ZERO, secs(2)];
+        send(&mut app, Presentation::NebulaSpin { nebula: sta_sim::present::map_region_handle(3).unwrap(), axes });
+        let spins = &app.world().resource::<crate::render::stock::nebula_light::ScriptNebulaSpins>().0;
+        assert_eq!(spins.get(&3), Some(&Vec3::new(0.5, 0.0, 2.0)));
+        assert_eq!(app.world().resource::<Unhandled>().count("NebulaSpin"), 0);
+        send(&mut app, Presentation::NebulaSpin { nebula: sta_sim::EntityId(12), axes });
+        assert_eq!(app.world().resource::<Unhandled>().count("NebulaSpin"), 1);
+        assert_eq!(app.world().resource::<crate::render::stock::nebula_light::ScriptNebulaSpins>().0.len(), 1);
+    }
+
+    /// A restart in place (the sim's clock going back) drops the weights of the run before.
+    #[test]
+    fn a_restart_in_place_drops_the_map_nebulae_spins() {
+        use crate::sim_link::SimLink;
+        use sta_sim::command::LocalRouter;
+        use sta_sim::WorldSource;
+        let link_at = |ticks: u32| {
+            let mut sim = sta_sim::Sim::new(1);
+            for _ in 0..ticks {
+                sim.step(&[]);
+            }
+            SimLink::new(Box::new(sim), Box::new(LocalRouter::new()), sta_core::PlayerId(0))
+        };
+        let mut app = app();
+        frozen(&mut app);
+        app.add_plugins(bevy::state::app::StatesPlugin).init_state::<crate::app::AppState>().insert_resource(link_at(5));
+        app.update();
+        send(&mut app, Presentation::NebulaSpin { nebula: sta_sim::present::map_region_handle(3).unwrap(), axes: [secs(1); 3] });
+        let kept = |app: &App| app.world().resource::<crate::render::stock::nebula_light::ScriptNebulaSpins>().0.len();
+        assert_eq!(kept(&app), 1);
+        app.insert_resource(link_at(0));
+        app.update();
+        assert_eq!(kept(&app), 0);
     }
 
     #[test]

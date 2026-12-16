@@ -93,6 +93,7 @@ mod player;
 mod ignored;
 mod taint;
 mod label_gap;
+mod map_nebula;
 mod timer;
 mod transwarp;
 mod objectives;

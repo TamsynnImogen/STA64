@@ -75,6 +75,8 @@ pub(super) fn getter<F: UserDataFields<Entity>>(f: &mut F, key: &'static str, ap
     f.add_field_function_get(key, move |lua, this| {
         let e = this.borrow::<Entity>()?;
         let found = e.with(|c, u| u.map(|u| (u.id, c.def(u).map(|d| d.class.0.to_ascii_lowercase()).unwrap_or_default())));
+        // A map nebula's handle reads as a nebula (`map_nebula`).
+        let found = found.or_else(|| e.map_nebula().and(e.key.id()).map(|id| (id, super::map_nebula::NEBULA_CLASS.to_owned())));
         let Some((id, label)) = found else { return Ok(Value::Nil) };
         let ctx = e.ctx.clone();
         let c = ctx.borrow();

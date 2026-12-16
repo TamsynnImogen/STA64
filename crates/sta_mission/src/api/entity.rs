@@ -10,6 +10,7 @@ use sta_sim::view::{UnitFlags, UnitView};
 use super::player::{player_of, Player};
 use super::entity_action::{parse_order, AttrEdit, EntityAction};
 use super::entity_ref::EntityRef;
+use super::map_nebula;
 use super::spawn;
 use super::{dist, point_of, pos_f64, to_vec3, vector, Ctx, Shared};
 
@@ -44,6 +45,18 @@ impl Entity {
         let c = self.ctx.borrow();
         let u = self.key.id().and_then(|id| c.alive(id)).or_else(|| self.key.hint());
         f(&c, u)
+    }
+
+    /// The map nebula this handle names, while the map still has it ([`map_nebula`]).
+    pub(crate) fn map_nebula(&self) -> Option<u32> {
+        let c = self.ctx.borrow();
+        self.key.id().and_then(|id| map_nebula::index(&c, id))
+    }
+
+    /// The nebula whose spin weights this handle reads and writes: a live script-made nebula unit or one
+    /// of the map's nebulae.
+    fn spin_target(&self) -> Option<EntityId> {
+        self.with(|c, u| u.filter(|u| is_nebula(c, u)).map(|u| u.id)).or_else(|| self.map_nebula().and(self.key.id()))
     }
 }
 
@@ -176,9 +189,12 @@ impl UserData for Entity {
     fn add_fields<F: UserDataFields<Self>>(f: &mut F) {
         f.add_field_method_get("id", |_, e| Ok(e.key.id().map(|id| id.0)));
         f.add_field_method_get("pending", |_, e| Ok(e.key.pending()));
-        f.add_field_method_get("valid", |_, e| Ok(e.with(|_, u| u.is_some())));
-        f.add_field_method_get("destroyed", |_, e| Ok(e.with(|_, u| u.is_none())));
+        f.add_field_method_get("valid", |_, e| Ok(e.with(|_, u| u.is_some()) || e.map_nebula().is_some()));
+        f.add_field_method_get("destroyed", |_, e| Ok(e.with(|_, u| u.is_none()) && e.map_nebula().is_none()));
         f.add_field_method_get("position", |lua, e| {
+            if let Some(i) = e.map_nebula() {
+                return vector(lua, pos_f64(map_nebula::position(&e.ctx.borrow(), i)));
+            }
             vector(lua, e.with(|_, u| u.map(|u| pos_f64(u.pos)).unwrap_or_default()))
         });
         f.add_field_method_get("forward", |lua, e| {
@@ -270,7 +286,9 @@ impl UserData for Entity {
                 let gate = if name == "owner" { super::roots_fields::gate_owner(e) } else { None };
                 let owner = match gate {
                     Some(team) => team,
-                    None => e.with(|_, u| u.map(|u| u.owner)),
+                    // A map nebula answers a team, as the loader's `player` always does: the neutral
+                    // team of the map's objects that belong to no seat (read from the loader source, static).
+                    None => e.with(|_, u| u.map(|u| u.owner)).or_else(|| e.map_nebula().map(|_| sta_sim::world::NEUTRAL)),
                 };
                 match owner {
                     Some(o) => Ok(Value::UserData(lua.create_userdata(Player { id: o, ctx: e.ctx.clone() })?)),
@@ -449,14 +467,14 @@ impl UserData for Entity {
         // on anything else the names are unknown fields, stored on the handle.
         for (axis, name) in ["deltaRoll", "deltaPitch", "deltaYaw"].into_iter().enumerate() {
             f.add_field_function_get(name, move |lua, this: AnyUserData| {
-                let nebula = this.borrow::<Entity>()?.with(|c, u| u.filter(|u| is_nebula(c, u)).map(|u| u.id));
+                let nebula = this.borrow::<Entity>()?.spin_target();
                 match nebula {
                     Some(id) => Ok(Value::Number(this.borrow::<Entity>()?.ctx.borrow().script_text.spin(id)[axis].to_f32().into())),
                     None => Ok(super::handle_fields::stored(&this, &Value::String(lua.create_string(name)?))?.unwrap_or(Value::Nil)),
                 }
             });
             f.add_field_function_set(name, move |lua, this: AnyUserData, value: Value| {
-                let nebula = this.borrow::<Entity>()?.with(|c, u| u.filter(|u| is_nebula(c, u)).map(|u| u.id));
+                let nebula = this.borrow::<Entity>()?.spin_target();
                 let Some(id) = nebula else {
                     return super::handle_fields::store(lua, &this, Value::String(lua.create_string(name)?), value);
                 };
@@ -475,13 +493,18 @@ impl UserData for Entity {
         // Converted MMM scripts compare this property with file names such
         // as "fente.odf", while content keys remain canonical stems.
         f.add_field_method_get("odf", |_, e| Ok(e.with(|c, u| {
-            let name = u.map(|u| c.odf_name(u)).unwrap_or_default();
+            let nebula = e.key.id().and_then(|id| map_nebula::index(c, id));
+            let name = nebula.map(|i| map_nebula::odf(c, i).to_owned()).or_else(|| u.map(|u| c.odf_name(u))).unwrap_or_default();
             if name.is_empty() || odf_stem(&name) != name { name } else { format!("{name}.odf") }
         })));
         f.add_field_method_get("label", |_, e| {
             Ok(match &e.key {
                 EntityRef::Spawn(h) if e.key.pending() => h.inherit_label.as_ref().map(|(_, l)| l.clone()),
-                key => key.id().and_then(|id| e.ctx.borrow().labels.get(&id).cloned()),
+                key => key.id().and_then(|id| {
+                    let c = e.ctx.borrow();
+                    let nebula = map_nebula::index(&c, id).map(|i| map_nebula::label(&c, i).map(str::to_owned));
+                    nebula.unwrap_or_else(|| c.labels.get(&id).cloned())
+                }),
             })
         });
         // MMM `cloaked` (read-only): the engine's "is cloaked" test, true in every cloak state:
@@ -568,6 +591,9 @@ impl UserData for Entity {
 
     fn add_methods<M: UserDataMethods<Self>>(m: &mut M) {
         m.add_method("isType", |_, e, t: Value| {
+            if e.map_nebula().is_some() {
+                return Ok(is_type_value(map_nebula::NEBULA_CLASS, &t));
+            }
             Ok(e.with(|c, u| match u.and_then(|u| c.def(u)) {
                 Some(d) => is_type_value(&d.class.0, &t),
                 None => u.is_some() && is_type_value("", &t),
@@ -707,17 +733,15 @@ fn find(lua: &Lua, ctx: &Shared, filter: &Value, predicates: &[mlua::Function], 
     // Filter fields may execute Lua and queue edits. Borrow the view only
     // after all such lookups finish, as with the predicates below.
     let c = ctx.borrow();
-    let pass = |u: &UnitView, lab: Option<&str>| -> bool {
-        let def = c.def(u);
-        let name = c.odf_name(u);
-        let cls = def.map(|d| d.class.0.as_str()).unwrap_or("");
-        if any_name.as_ref().is_some_and(|a| !(lab.is_some_and(|l| ci(l, a)) || ci(odf_stem(&name), odf_stem(a)) || ci(cls, a))) {
+    // One candidate's ODF name, class label, map label, owner and place.
+    let pass_one = |name: &str, cls: &str, lab: Option<&str>, own: Option<sta_core::PlayerId>, pos: (f64, f64, f64)| -> bool {
+        if any_name.as_ref().is_some_and(|a| !(lab.is_some_and(|l| ci(l, a)) || ci(odf_stem(name), odf_stem(a)) || ci(cls, a))) {
             return false;
         }
         if label.as_deref().is_some_and(|l| !lab.is_some_and(|x| ci(x, l))) {
             return false;
         }
-        if odf.as_deref().is_some_and(|o| !ci(odf_stem(&name), odf_stem(o))) {
+        if odf.as_deref().is_some_and(|o| !ci(odf_stem(name), odf_stem(o))) {
             return false;
         }
         if class.as_deref().is_some_and(|k| !ci(cls, k)) {
@@ -726,10 +750,14 @@ fn find(lua: &Lua, ctx: &Shared, filter: &Value, predicates: &[mlua::Function], 
         if ty.as_ref().is_some_and(|t| !is_type_value(cls, t)) {
             return false;
         }
-        if owner.is_some_and(|o| u.owner != o) {
+        if owner.is_some_and(|o| own != Some(o)) {
             return false;
         }
-        !circle.is_some_and(|(p, r)| dist(pos_f64(u.pos), p) > r)
+        !circle.is_some_and(|(p, r)| dist(pos, p) > r)
+    };
+    let pass = |u: &UnitView, lab: Option<&str>| -> bool {
+        let cls = c.def(u).map(|d| d.class.0.as_str()).unwrap_or("");
+        pass_one(&c.odf_name(u), cls, lab, Some(u.owner), pos_f64(u.pos))
     };
     let mut out = Vec::new();
     for u in &c.view.units {
@@ -738,6 +766,15 @@ fn find(lua: &Lua, ctx: &Shared, filter: &Value, predicates: &[mlua::Function], 
         }
         if pass(u, c.labels.get(&u.id).map(String::as_str)) {
             out.push(u.id);
+        }
+    }
+    // The map's nebulae after the units: the loader's finder walks every live object (read from the
+    // loader source, static). A map nebula belongs to the neutral team, as its `player` says.
+    for id in map_nebula::handles(&c) {
+        let Some(i) = map_nebula::index(&c, id) else { continue };
+        let pos = pos_f64(map_nebula::position(&c, i));
+        if pass_one(map_nebula::odf(&c, i), map_nebula::NEBULA_CLASS, map_nebula::label(&c, i), Some(sta_sim::world::NEUTRAL), pos) {
+            out.push(id);
         }
     }
     out.sort();

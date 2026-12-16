@@ -61,7 +61,7 @@ mod searches;
 mod seams;
 mod subsystems;
 mod proximity;
-mod regions;
+pub(super) mod regions;
 mod teams;
 mod unit_state;
 mod warp;
