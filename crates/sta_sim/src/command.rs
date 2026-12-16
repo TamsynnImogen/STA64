@@ -682,8 +682,9 @@ pub enum SystemField {
 /// What an [`Edit::ScriptObject`] writes (appended variants only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScriptObjectWrite {
-    /// A wormhole's display name; the sim keeps what the engine's buffer keeps.
-    GateName(String),
+    /// A wormhole's display name, bytes as the script gave them; the sim keeps what the engine's
+    /// buffer keeps.
+    GateName(Vec<u8>),
     /// An orbital station's holding beam count; later beams add to and leave it.
     HoldingBeams(i64),
     /// A nebula's building switch.
@@ -1135,7 +1136,7 @@ mod tests {
             (Edit::NodeInfinite(EntityId(3), false), 72),
             (Edit::FieldTimeLeft(EntityId(3), Fixed::ONE), 73),
             (Edit::OrbitBearing(EntityId(3), -Fixed::ONE), 74),
-            (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::GateName("Far".into())), 75),
+            (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::GateName(b"Far".to_vec())), 75),
             (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::HoldingBeams(-2)), 75),
             (Edit::ScriptReplace { request: 9, old: EntityId(3), odf: ContentKey(4) }, 76),
             (Edit::CraftSystem(EntityId(3), Subsystem::Sensors, SystemField::Active(false)), 77),

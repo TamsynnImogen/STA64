@@ -175,6 +175,10 @@ impl Records {
     }
     /// A zero-padded text buffer of `n` bytes.
     fn buffer(&mut self, field: &'static str, s: &str, n: usize) -> Result<(), WriteError> {
+        self.bytes_buffer(field, s.as_bytes(), n)
+    }
+
+    fn bytes_buffer(&mut self, field: &'static str, s: &[u8], n: usize) -> Result<(), WriteError> {
         if s.len() >= n {
             return Err(WriteError::TooLong {
                 field,
@@ -182,7 +186,7 @@ impl Records {
                 max: n - 1,
             });
         }
-        let mut b = s.as_bytes().to_vec();
+        let mut b = s.to_vec();
         b.resize(n, 0);
         self.rec(2, &b);
         Ok(())
@@ -249,8 +253,12 @@ fn binary(map: &Map) -> Result<Vec<u8>, WriteError> {
         );
         r.i32(o.team);
         r.buffer("label", &o.label, LABEL.max(o.label.len() + 1))?;
-        if !o.instance_name.is_empty() {
-            r.buffer("instance name", &o.instance_name, 128)?;
+        // The stored bytes while they still read as `instance_name`, so a round trip keeps them as
+        // written; a name edited since is written as edited.
+        let raw = &o.instance_name_raw;
+        let name = if !raw.is_empty() && String::from_utf8_lossy(raw).trim() == o.instance_name { raw } else { o.instance_name.as_bytes() };
+        if !name.is_empty() {
+            r.bytes_buffer("instance name", name, 128)?;
         }
         let references = o.a2_references;
         r.rec(8, &references.map_or(0, |refs| refs.object).to_le_bytes());
@@ -474,6 +482,30 @@ mod tests {
         assert!(crate::parse(&bytes).unwrap().objects.iter().all(|o| o.instance_name.is_empty()));
     }
 
+    /// `instance_name_raw` keeps the buffer's bytes up to the NUL as stored (blanks and bytes that
+    /// are no UTF-8 included), and a write gives them back unless the name was edited since.
+    #[test]
+    fn a_binary_maps_instance_name_bytes_are_kept_as_stored() {
+        let bytes = write(&sample(true)).unwrap();
+        let recs = records(&bytes);
+        let label = recs.iter().position(|(k, r)| *k == 2 && r.len() == 8 + 40 && bytes[r.start + 8..].starts_with(b"Baku")).expect("label record");
+        let mut buffer = b"  Gr\xE9ault \0junk".to_vec();
+        buffer.resize(128, 0);
+        let mut out = bytes[..recs[label].1.end].to_vec();
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&128u32.to_le_bytes());
+        out.extend_from_slice(&buffer);
+        out.extend_from_slice(&bytes[recs[label].1.end..]);
+        let mut map = crate::parse(&out).unwrap();
+        assert_eq!(map.objects[0].instance_name_raw, b"  Gr\xE9ault ");
+        assert_eq!(map.objects[0].instance_name, "Gr\u{FFFD}ault");
+        let again = crate::parse(&write(&map).unwrap()).unwrap();
+        assert_eq!(again.objects[0].instance_name_raw, b"  Gr\xE9ault ", "written back as stored");
+        map.objects[0].instance_name = "Garply".into();
+        let edited = crate::parse(&write(&map).unwrap()).unwrap();
+        assert_eq!(edited.objects[0].instance_name_raw, b"Garply", "an edited name is written as edited");
+    }
+
     /// Truncated and damaged maps, and the finder over arbitrary records, never panic.
     #[test]
     fn damaged_maps_and_random_records_never_panic_the_name_reader() {
@@ -544,6 +576,7 @@ mod tests {
                     team: 2,
                     label: "Baku".into(),
                     instance_name: String::new(),
+                    instance_name_raw: Vec::new(),
                     initial_position: Some([15.5, -4.0, 33.0]),
                     transform: [
                         0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0, 15.5, -4.0, 33.0,
@@ -558,6 +591,7 @@ mod tests {
                     team: 0,
                     label: String::new(),
                     instance_name: String::new(),
+                    instance_name_raw: Vec::new(),
                     initial_position: Some([1.0, 2.0, 3.0]),
                     transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 3.0],
                     light_colour: None,

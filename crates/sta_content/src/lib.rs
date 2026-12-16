@@ -246,7 +246,7 @@ pub use map::SceneryLight;
 pub use map::SceneryPlanet;
 pub use map::StartPos;
 pub use map::RegionLabel;
-pub use map::WormholeLink;
+pub use map::{WormholeLink, WormholeName};
 pub use sta_core::ContentKey;
 pub use sta_core::Fixed;
 pub use sta_core::Vec3;

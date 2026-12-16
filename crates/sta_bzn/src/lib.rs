@@ -62,6 +62,9 @@ pub struct MapObject {
     /// buffer after the label, `instance_name`; empty when the map gives none). Not the
     /// script label. Text-format maps are not read for it.
     pub instance_name: String,
+    /// The same buffer as stored: its bytes up to the first NUL, neither trimmed nor decoded
+    /// (the engine keeps and shows them as written; read from the executable, static).
+    pub instance_name_raw: Vec<u8>,
     /// Prefix `pos`, separate from the final transform; absent when unavailable.
     /// Uses the returned map's coordinates, including A1 resize conversion.
     pub initial_position: Option<[f32; 3]>,
@@ -328,7 +331,8 @@ fn parse_binary(recs: &[Rec]) -> Map {
         if let Some(l) = recs.get(j).filter(|r| r.is_string()) {
             o.label = l.text();
         }
-        o.instance_name = instance_name(recs, j + 1);
+        o.instance_name_raw = instance_name_raw(recs, j + 1);
+        o.instance_name = String::from_utf8_lossy(&o.instance_name_raw).trim().to_owned();
         if let Some((offset, t)) = recs[j..(j + 6).min(recs.len())].iter().enumerate().find(|(_, r)| r.kind == 11 && r.data.len() == 48) {
             let f = t.floats();
             o.transform.copy_from_slice(&f[..12]);
@@ -359,16 +363,23 @@ fn object_starts(recs: &[Rec], k: usize) -> bool {
 /// The object's display name: the first 128-byte string record from `from` on, before the next
 /// object record and within 40 records (read from data on the installed Armada II maps: at
 /// most one such buffer per object; the distance from the label differs by object class). Cut at the first NUL and trimmed; a blank buffer or none gives an empty string.
+#[cfg(test)]
 fn instance_name(recs: &[Rec], from: usize) -> String {
+    String::from_utf8_lossy(&instance_name_raw(recs, from)).trim().to_owned()
+}
+
+/// The bytes of [`instance_name`]'s buffer up to its first NUL, as stored.
+fn instance_name_raw(recs: &[Rec], from: usize) -> Vec<u8> {
     for k in from..recs.len().min(from.saturating_add(40)) {
         if object_starts(recs, k) {
             break;
         }
         if recs[k].kind == 2 && recs[k].data.len() == 128 {
-            return recs[k].text().trim().to_owned();
+            let data = recs[k].data;
+            return data[..data.iter().position(|&c| c == 0).unwrap_or(data.len())].to_vec();
         }
     }
-    String::new()
+    Vec::new()
 }
 
 /// [`instance_name`] over `(kind, data)` pairs, for tests of other modules.
@@ -721,6 +732,7 @@ fn parse_text(text: &str) -> Map {
             team: get("team").and_then(|v| v.parse().ok()).unwrap_or(0),
             label: get("label").unwrap_or_default(),
             instance_name: String::new(),
+            instance_name_raw: Vec::new(),
             initial_position,
             transform: t,
             light_colour: match (get("lightColorRed"), get("lightColorGreen"), get("lightColorBlue")) {

@@ -222,8 +222,9 @@ impl UserData for Entity {
         f.add_field_method_get("maxCrew", |_, e| Ok(e.num("Entity.maxCrew", |u| u.crew.map_or(0.0, |c| c[1].to_f32() as f64))));
         // MMM binds `name` on craft and wormholes only. A craft answers the name a script gave it,
         // else the name the simulation drew from its class's `possibleCraftNames` with the repeat
-        // suffix, else ""; a wormhole answers the name a script gave it, else "" (read from the
-        // loader source; the drawn name from the executable, static). On other classes `name` is
+        // suffix, else ""; a wormhole answers its one name buffer: what a script wrote, else the
+        // name its map file gives it, else "" (read from the loader source; the drawn name and
+        // the wormhole's buffer from the executable, static). On other classes `name` is
         // an unknown field: it reads what this handle stored, else the counted stub.
         f.add_field_function_get("name", |lua, this| {
             let (kind, value) = {

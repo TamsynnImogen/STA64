@@ -44,6 +44,8 @@ enum OverlayKey {
 pub(super) enum Overlay {
     Num(f64),
     Text(String),
+    /// A byte string kept as the script gave it (a wormhole's name).
+    Bytes(Vec<u8>),
 }
 
 fn overlay_key(actor: &EntityRef) -> Option<OverlayKey> {
@@ -72,7 +74,7 @@ pub(super) fn overlay_get(c: &Ctx, actor: &EntityRef, attr: &'static str) -> Opt
 pub(super) fn overlay_num(c: &Ctx, actor: &EntityRef, attr: &'static str) -> Option<f64> {
     match overlay_get(c, actor, attr)? {
         Overlay::Num(v) => Some(v),
-        Overlay::Text(_) => None,
+        Overlay::Text(_) | Overlay::Bytes(_) => None,
     }
 }
 
