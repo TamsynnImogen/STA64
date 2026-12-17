@@ -496,6 +496,14 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     let fo_hook = profile.has_fo_hook();
     d.preserve_status = fo_hook && r.flag("preserveStatus") == Some(true);
     if fo_hook {
+        d.status_match = crate::def::StatusMatch {
+            weapon_type: own.clone(),
+            button_slot: odf.i64("buttonSlot").unwrap_or(0),
+            ordnance: odf.str("ordName").map(|name| stem(name).trim().to_ascii_lowercase()).filter(|name| !name.is_empty()),
+            affector_type: (own == "rangedobjectaffector").then(|| odf.i64("affectorType").unwrap_or(0)),
+        };
+    }
+    if fo_hook {
         d.fleet_policy = crate::def::FleetWeaponPolicy {
             override_subsystem: r.flag("overrideSubSystem") == Some(true),
             override_cease_fire: r.flag("overrideCeaseFire") == Some(true),
@@ -1507,6 +1515,44 @@ mod tests {
         for profile in [Sta1Classic, Sta2Classic, Fo3] {
             assert_eq!(read(profile), None, "{profile:?} has no effect");
         }
+    }
+
+    #[test]
+    fn preserve_status_equivalence_is_read_for_the_hook_profiles() {
+        use crate::Profile::*;
+        use crate::def::StatusMatch;
+        let resolve = |name: &str, text: &'static str| sta_odf::resolve(name, &mut |_| Some(text.to_owned())).unwrap();
+        let field = resolve("field", "[WeaponClass]\nclassLabel = \"rangedobjectaffector\"\nbuttonSlot = 4\naffectorType = 2\n");
+        let gun = resolve("gun", "[WeaponClass]\nclassLabel = \"launcher\"\nordName = \"Slug.odf\"\n");
+        let read = |odf, profile| weapon_def_for_profile("w", odf, None, profile, false, &mut Vec::new()).0;
+        for profile in [Fo3, FleetOps4, Fo4] {
+            assert_eq!(read(&field, profile).status_match, StatusMatch { weapon_type: "rangedobjectaffector".into(), button_slot: 4, ordnance: None, affector_type: Some(2) }, "{profile:?}");
+            assert_eq!(read(&gun, profile).status_match, StatusMatch { weapon_type: "launcher".into(), button_slot: 0, ordnance: Some("slug".into()), affector_type: None }, "{profile:?}");
+        }
+        for profile in [Sta1Classic, Sta2Classic, Native] {
+            assert_eq!(read(&field, profile).status_match, StatusMatch::default(), "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn equivalent_weapons_share_type_slot_and_ordnance_or_affector_type() {
+        use crate::def::StatusMatch;
+        let w = |kind: &str, slot, ordnance: Option<&str>, affector| {
+            let mut d = WeaponDef::new("w", kind, WeaponKind::Beam);
+            d.status_match = StatusMatch { weapon_type: kind.into(), button_slot: slot, ordnance: ordnance.map(str::to_owned), affector_type: affector };
+            d
+        };
+        let beam = w("beam", 1, Some("ray"), None);
+        assert!(beam.equivalent(&w("beam", 1, Some("ray"), None)));
+        assert!(!beam.equivalent(&w("beam", 2, Some("ray"), None)), "buttonSlot");
+        assert!(!beam.equivalent(&w("beam", 1, Some("glow"), None)), "ordnance");
+        assert!(!beam.equivalent(&w("beam", 1, None, None)), "one without ordnance");
+        assert!(!beam.equivalent(&w("cannon", 1, Some("ray"), None)), "weapon type");
+        assert!(w("beam", 0, None, None).equivalent(&w("beam", 0, None, None)), "both without ordnance");
+        let field = w("rangedobjectaffector", 1, None, Some(3));
+        assert!(field.equivalent(&w("rangedobjectaffector", 6, Some("ray"), Some(3))), "affectorType alone");
+        assert!(!field.equivalent(&w("rangedobjectaffector", 1, None, Some(4))));
+        assert!(!field.equivalent(&w("rangedobjectaffector", 1, None, None)));
     }
 
     #[test]
