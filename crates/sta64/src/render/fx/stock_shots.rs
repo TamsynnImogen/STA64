@@ -442,6 +442,8 @@ pub struct StockShot {
     travel: f32,
     range: f32,
     ignore_shield: bool,
+    /// The weapon's `beneficial` flag (a beam that helps its target draws no hull impact where no shield is up).
+    beneficial: bool,
     /// `BEAM_MISS_LIFETIME` in ticks, when the header sets it.
     miss: Option<f32>,
     /// The firing hardpoint's node, and the target hardpoint chosen at fire, as entities of the posed
@@ -850,6 +852,7 @@ impl StockShots<'_, '_> {
             travel: spec.travel,
             range: def.range.to_f32(),
             ignore_shield: def.base.ignore_shield.unwrap_or(false),
+            beneficial: def.base.beneficial == Some(true),
             miss,
             node,
             native_mount: native_muzzle.map(|_| hardpoint),
@@ -1116,7 +1119,8 @@ pub(super) fn update_shots(
                     let absorbed = at_end_life.is_none() && !body.planet && !s.ignore_shield && ctx.shield_hits_stock() && fractions.before(s.shooter, s.weapon, id, s.fired).is_some();
                     let flash = ctx.shield_hits_stock() && ctx.content.as_ref().zip(link.curr().unit(id)).is_some_and(|(c, u)| stock_shield_hits::a1_flash(&c.0, link.curr(), u, s.weapon, 0.0));
                     if !absorbed && !flash && stock_flares::hull_hit(body, s.ignore_shield) {
-                        if let Some(spec) = spec {
+                        let helps = ctx.content.as_ref().is_some_and(|c| stock_flares::beneficial_skips_impact(c.0.profile(), s.beneficial, body));
+                        if let Some(spec) = spec.filter(|_| !helps) {
                             let flare = Flare {
                                 kind: FlareKind::Impact,
                                 object: id,
