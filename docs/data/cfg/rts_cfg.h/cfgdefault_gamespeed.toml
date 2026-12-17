@@ -1,6 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfgDEFAULT_GAMESPEED"
 status = "partial"
-note = "Read on the Roots profile only (other profiles use the compiled default), with the engine's compiled default where the header leaves it out: the speed setting mission Lua's Game.gameSpeed answers. A session does not start at it yet; STA64's normal speed is real time."
+note = "Read on the Roots profile only (other profiles use the compiled default), with the engine's compiled default where the header leaves it out: the speed setting mission Lua's Game.gameSpeed answers until a script sets one. A session does not start at it yet; STA64's normal speed is real time and stands for this setting, so a script's setting scales the clock by its ratio to it."
 ignored = ["A2"]
 verified = { A2 = "exe", Roots = "exe" }

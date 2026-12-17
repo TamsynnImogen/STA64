@@ -2,7 +2,7 @@
 
 use mlua::{Lua, MetaMethod, MultiValue, UserData, UserDataFields, UserDataMethods, UserDataRef, Value};
 use sta_core::{Fixed, PlayerId};
-use sta_sim::command::{Edit, TeamOp};
+use sta_sim::command::{CommandKind, Edit, TeamOp};
 use sta_sim::view::Relation;
 use sta_sim::TICK_HZ;
 
@@ -442,14 +442,10 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
                 "allowWarp" => Value::Boolean(b.game_switches[0]),
                 "ferengiCanSteal" => Value::Boolean(b.game_switches[1]),
                 "ferengiCanTrade" => Value::Boolean(b.game_switches[2]),
-                // MMM answers the session's speed setting (read from the loader source). The
-                // session speed does not reach the script here yet: a session runs at the
-                // profile's default setting (`Rules::game_speed`) until it does.
-                "gameSpeed" => {
-                    let profile = b.content.as_ref().map_or(sta_content::Profile::default(), |db| db.profile());
-                    let rules = b.content.as_ref().map(|db| db.rules().game_speed(profile));
-                    Value::Integer(rules.unwrap_or_else(sta_content::GameSpeed::compiled).default_setting)
-                }
+                // MMM answers the session's speed setting (read from the loader source): the
+                // setting a script set (the sim's, or one this script queued this tick), else the
+                // profile's default setting (`Rules::game_speed`).
+                "gameSpeed" => Value::Integer(b.game_speed()),
                 "updateTime" => Value::Number(b.roots.update_time),
                 _ => {
                     drop(b);
@@ -483,12 +479,20 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
                 "allowWarp" => Some((0, "Game.allowWarp", MissionSwitch::AllowWarp)),
                 "ferengiCanSteal" => Some((1, "Game.ferengiCanSteal", MissionSwitch::FerengiSteal)),
                 "ferengiCanTrade" => Some((2, "Game.ferengiCanTrade", MissionSwitch::FerengiTrade)),
-                // The loader ignores a speed below one (read from its source); any other value
-                // waits for a session speed request from scripts.
+                // The loader ignores a setting below one (read from its source); any other value
+                // becomes the session's speed setting on every peer (`CommandKind::GameSpeed`).
+                // The engine keeps the setting unclamped; STA64 saturates it at 65535.
                 "gameSpeed" => {
-                    let below_one = match v { Value::Integer(n) => n < 1, Value::Number(n) => n.is_nan() || n < 1.0, _ => false };
-                    if !below_one {
-                        c.borrow_mut().unsupported("Game.gameSpeed = n (waits for a session speed request)");
+                    let setting = match v {
+                        Value::Integer(n) => n,
+                        Value::Number(n) if !n.is_nan() => n as i64,
+                        _ => return Err(mlua::Error::runtime("Game.gameSpeed requires a number")),
+                    };
+                    if setting >= 1 {
+                        let setting = u16::try_from(setting).unwrap_or(u16::MAX);
+                        let mut c = c.borrow_mut();
+                        c.try_push(PlayerId::SCRIPT, CommandKind::GameSpeed(setting)).map_err(mlua::Error::runtime)?;
+                        c.game_speed_written = Some(setting);
                     }
                     return Ok(());
                 }

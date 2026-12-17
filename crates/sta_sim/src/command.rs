@@ -51,6 +51,11 @@ pub enum CommandKind {
     /// A computer player's build plan for its freighters' node choice
     /// (`economy::node_choice`): only a seat a computer player runs may send it. Appended tag 5.
     ResourcePlan(ResourcePlan),
+    /// A mission script's game-speed setting (`Game.gameSpeed = n`, n at least one): the speed
+    /// is the setting times the profile's `GAMESPEED_SCALING`, relative to real time. The engines
+    /// keep the setting raw and unclamped (read from the executable, static). Only
+    /// [`PlayerId::SCRIPT`](sta_core::PlayerId::SCRIPT) sends it, from the host. Appended tag 6.
+    GameSpeed(u16),
 }
 
 /// What a computer player's build plan asks of each resource, for its freighters' node
@@ -1150,6 +1155,15 @@ mod tests {
         let kind = CommandKind::ResourcePlan(ResourcePlan { costs: [Fixed::ONE; 3], tendencies: [Fixed::ZERO; 3] });
         let bytes = postcard::to_allocvec(&kind).unwrap();
         assert_eq!(bytes[0], 5);
+        assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
+        assert_eq!(kind.order(), None);
+    }
+
+    #[test]
+    fn game_speed_appends_command_tag_6() {
+        let kind = CommandKind::GameSpeed(9);
+        let bytes = postcard::to_allocvec(&kind).unwrap();
+        assert_eq!(bytes, [6, 9]);
         assert_eq!(postcard::from_bytes::<CommandKind>(&bytes).unwrap(), kind);
         assert_eq!(kind.order(), None);
     }

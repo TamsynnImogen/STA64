@@ -502,6 +502,10 @@ pub(crate) struct Ctx {
     /// What MMM's `Game` switches were last set to: `[allowWarp, ferengiCanSteal, ferengiCanTrade]`
     /// (all on until a script turns one off).
     pub game_switches: [bool; 3],
+    /// The last game-speed setting this script wrote (`Game.gameSpeed = n`): the loader reads
+    /// back the stored setting at once, before the sim has applied the command (delay turns).
+    /// Rebuilt with the rest of the context when a save replays the mission trace.
+    pub game_speed_written: Option<u16>,
     /// Roots loader fields the view does not show, and `Game.updateTime` ([`roots_fields`]).
     pub(crate) roots: roots_fields::Store,
     /// What Roots scripts wrote to `accel` and `alpha` ([`roots_objects`]).
@@ -624,6 +628,7 @@ impl Ctx {
             player_names: BTreeMap::new(),
             slot_kinds: cfg.slot_kinds,
             game_switches: [true; 3],
+            game_speed_written: None,
             roots: roots_fields::Store::default(),
             motion: roots_objects::Store::default(),
             production: roots_production::Store::default(),
@@ -670,6 +675,17 @@ impl Ctx {
                 _ => None,
             })
             .unwrap_or(view_pos)
+    }
+
+    /// The session's game-speed setting as a script reads it: the last one this script wrote,
+    /// else the sim's, else the profile's default setting.
+    pub fn game_speed(&self) -> i64 {
+        if let Some(setting) = self.game_speed_written.or(self.view.attrs.game_speed) {
+            return i64::from(setting);
+        }
+        let profile = self.content.as_ref().map_or(sta_content::Profile::default(), |db| db.profile());
+        let rules = self.content.as_ref().map(|db| db.rules().game_speed(profile));
+        rules.unwrap_or_else(sta_content::GameSpeed::compiled).default_setting
     }
 
     pub fn try_push(&mut self, player: PlayerId, kind: CommandKind) -> Result<u32, &'static str> {
