@@ -89,7 +89,8 @@ impl Sim {
                 // The engine's new-command check takes an attack without a target from a craft
                 // whose class has the COMBAT type bit and that has a weapon list, and that list
                 // holds the specials too: there is no regular-weapon test (read from the
-                // executable, static).
+                // executable, static). Only the Armada II family gets here: the function returns
+                // at the top for Armada I and Native, which keep their specials as they were.
                 None if !def.combat_orders_refused => {
                     order(self, Order::AttackAny { units: vec![id] });
                 }

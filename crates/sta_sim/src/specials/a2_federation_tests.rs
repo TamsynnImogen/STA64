@@ -410,7 +410,7 @@ fn galaxy_rendezvous_from(separation: i32) {
 /// the COMBAT bit and only a special, which the engine counts as a weapon list (read from the
 /// executable, static).
 #[test]
-fn an_integration_that_switches_to_attack_cancels_the_fusion() {
+fn an_integration_that_switches_to_attack_takes_the_attack_and_the_fusion_lapses_without_replacement() {
     let mut sim = world_with_fuse_switch(Profile::Sta2Classic, Fixed::ZERO, 60, |_| {}, None);
     let galaxy = spawn(&mut sim, "fgalaxy", 0, 0);
     let split = sim.step(&[cast(0, galaxy, 0, Target::None)]);

@@ -272,6 +272,22 @@ fn the_attack_without_a_target_after_a_special_needs_the_combat_bit() {
     }
 }
 
+/// Armada I and Native keep their specials as they were: a craft with only specials takes no
+/// attack without a target after one (the rule read from the executable covers the Armada II
+/// family only).
+#[test]
+fn a_specials_only_craft_takes_no_follow_up_attack_outside_the_armada_two_family() {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let mut s = scene(profile, "st_pure", |_| {});
+        let enemy = s.enemy;
+        cast(&mut s, 0, Target::Entity(enemy));
+        assert!(job(&s).is_none(), "{profile:?}");
+        let friend = s.friend;
+        cast(&mut s, 1, Target::Entity(friend));
+        assert!(!matches!(job(&s), Some(Job::AttackAny)), "{profile:?}");
+    }
+}
+
 /// A Mine order turned attack drops the freighter's warp: the attack command replaces its warp
 /// move whatever `warpEnable` says, and a weapon without the key also clears the warp request
 /// (read from the executable, static). No stop order runs for it: with `switchToAttack` and
