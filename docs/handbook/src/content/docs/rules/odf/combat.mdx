@@ -345,9 +345,9 @@ centre, the first listed winning a tie. That node is where the shot starts,
 where its muzzle is drawn, and the firing node its hit location measures from.
 Range and arc are tested once for the weapon, from the ship's centre.
 
-- A weapon with no usable node does not fire and does not reload: a ship behind
-  a planet holds its fire until the line clears, and does not pick a target it
-  cannot shoot at.
+- A weapon with no usable node does not fire and does not reload. A ship does not
+  pick a target that lies behind a planet; a ship ordered to attack one keeps
+  closing until it has a line of fire, even when the target is in range.
 - Only the planet class blocks, by its bounding sphere; background planets and
   moons do not. A planet never blocks a shot at itself.
 - A slot without `weaponHardpoints#`, or one naming only nodes the model lacks,
@@ -357,9 +357,9 @@ Range and arc are tested once for the weapon, from the ship's centre.
   else from the first weapon slot's list. In Fleet Operations 3.x a ship
   without `extraWeaponHardpoints` gives such a weapon no list, so it never fires
   (interim, not measured in the game).
-- A Fleet Operations cannon with `HardpointShift` alternates between its best
-  two usable nodes in the original; STA64 draws the alternation but launches
-  each shot from the nearest usable node for now.
+- A Fleet Operations cannon with `HardpointShift` passes over the node it fired
+  from last unless no other node is usable, so its shots alternate between its
+  best two usable nodes; the end of its firing cycle starts it over.
 
 Armada I and Native fire from the slot's first node, or the centre, and ignore
 planets in the way.

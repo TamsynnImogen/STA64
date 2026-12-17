@@ -628,6 +628,9 @@ pub struct Weapons {
     mounts: Table<Vec<Mount>>,
     pub(super) cannon_cycles: BTreeMap<(EntityId, u8), CannonProgress>,
     pub(super) cannon_history: BTreeMap<(EntityId, u8), Vec<EntityId>>,
+    /// `HardpointShift` mounts: the node of the weapon's list each fired from last, which its
+    /// next shot passes over unless no other node is usable (`fire_node`).
+    shift_nodes: BTreeMap<(EntityId, u8), u16>,
     shots: Vec<Shot>,
     /// Beams whose life has not ended (`beam_damage_at_end`), in the order they fired.
     beams: Vec<Beam>,
@@ -693,6 +696,7 @@ impl Weapons {
             mounts: Table::from_rows(r.mounts)?,
             cannon_cycles: BTreeMap::new(),
             cannon_history: BTreeMap::new(),
+            shift_nodes: BTreeMap::new(),
             shots: r.shots,
             beams: Vec::new(),
             next_shot: r.next_shot,
@@ -708,6 +712,21 @@ impl Weapons {
         })
     }
 
+    /// The `HardpointShift` mounts' last nodes, as the snapshot stores them (a record of its own).
+    pub(crate) fn shift_nodes_rec(&self) -> Vec<((EntityId, u8), u16)> {
+        self.shift_nodes.iter().map(|(&mount, &node)| (mount, node)).collect()
+    }
+
+    /// Puts back [`Weapons::shift_nodes_rec`]; `None` (a corrupt record) when the rows do not
+    /// ascend or name a mount whose unit is gone.
+    pub(crate) fn restore_shift_nodes(&mut self, rows: Vec<((EntityId, u8), u16)>, units: &Entities) -> Option<()> {
+        if !rows.windows(2).all(|w| w[0].0 < w[1].0) || rows.iter().any(|((id, _), _)| !units.contains(*id)) {
+            return None;
+        }
+        self.shift_nodes = rows.into_iter().collect();
+        Some(())
+    }
+
     pub(crate) fn cannon_progress_rec(&self) -> CannonProgressRec {
         self.cannon_cycles.iter().map(|(&mount, &progress)| (mount, progress)).collect()
     }
@@ -716,6 +735,7 @@ impl Weapons {
         self.ammunition.forget(id);
         self.turret_angles.retain(|&(unit, _), _| unit != id);
         self.cannon_cycles.retain(|&(shooter, _), _| shooter != id);
+        self.shift_nodes.retain(|&(shooter, _), _| shooter != id);
         self.cannon_history.retain(|&(shooter, _), targets| {
             targets.retain(|&target| target != id);
             shooter != id && !targets.is_empty()
@@ -1167,6 +1187,7 @@ impl Weapons {
             && self.turret_angles.is_empty()
             && self.cannon_cycles.is_empty()
             && self.cannon_history.is_empty()
+            && self.shift_nodes.is_empty()
             && self.shots.is_empty()
             && self.beams.is_empty()
             && self.next_shot == 0
@@ -1216,6 +1237,15 @@ impl Weapons {
                 h.u64(u64::from(cycle.next));
                 h.u64(u64::from(cycle.reset_at.is_some()));
                 h.u64(cycle.reset_at.unwrap_or(0));
+            }
+        }
+        if !self.shift_nodes.is_empty() {
+            h.str("shift_nodes");
+            h.u64(self.shift_nodes.len() as u64);
+            for (&(id, mount), &node) in &self.shift_nodes {
+                h.u64(u64::from(id.0));
+                h.u64(u64::from(mount));
+                h.u64(u64::from(node));
             }
         }
         h.u64(self.shots.len() as u64);
@@ -1359,6 +1389,7 @@ impl Weapons {
             self.mounts.remove(id);
         }
         self.cannon_cycles.retain(|&(id, _), _| units.contains(id));
+        self.shift_nodes.retain(|&(id, _), _| units.contains(id));
 
         self.pd
             .step(tick, units, db, teams, &mut self.shots, specials, subsystems, &mut self.ammunition, rng, events);
@@ -1593,8 +1624,12 @@ impl Weapons {
                 if let Some(mount) = turret {
                     arc = arc.with_traverse(mount.yaw_limits, mount.pitch_limits);
                 }
+                // `HardpointShift`: the node fired from last, forgotten once the cannon cycle resets.
+                let shift = w.fleet_policy.shift_hardpoint;
+                let skip = self.shift_nodes.get(&(u.id, i as u8)).copied().filter(|_| shift
+                    && !self.cannon_cycles.get(&(u.id, i as u8)).and_then(|p| p.reset_at).is_some_and(|reset| tick >= reset));
                 // The node a shot at `t` leaves from; `None`: no usable node, no shot (`fire_node`).
-                let fires_from = |t: &Entity| super::fire_node::choose(db, def, i, u, t, planets());
+                let fires_from = |t: &Entity| super::fire_node::choose(db, def, i, u, t, planets(), skip);
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
                 use sta_content::stock_special::Aura;
                 let (damage_factor, range_factor) = specials.auras(db, units, tick, u, teams)
@@ -1632,7 +1667,7 @@ impl Weapons {
                             && arc.allows(u, target.pos))
                 } else if trigger {
                     let primary_only = arc.custom.is_some() && w.cannon_targets.is_some_and(|rule| rule.primary);
-                    self.pick(db, u, w.range * range_factor, arc, &|t| fires_from(t).is_some(), units, teams, perception, seen, (switches, derelicts), (opportunity, alerts), masked, primary_only, &mut scored)
+                    self.pick(db, u, w.range * range_factor, arc, &|t| fires_from(t).is_some(), planets(), units, teams, perception, seen, (switches, derelicts), (opportunity, alerts), masked, primary_only, &mut scored)
                 } else {
                     None
                 };
@@ -1705,6 +1740,7 @@ impl Weapons {
                         let factor = crew * upgrade;
                         let progress = self.cannon_cycles.entry((u.id, i as u8)).or_default();
                         if w.fleet_policy.shift_hardpoint && progress.reset_at.is_some_and(|reset| tick >= reset) {
+                            self.shift_nodes.remove(&(u.id, i as u8));
                             events.push(SimEvent::CannonMuzzleReset {
                                 shooter: u.id, weapon: w.key, hardpoint: i as u8,
                             });
@@ -1737,6 +1773,9 @@ impl Weapons {
                 }
                 for (t, muzzle) in first.into_iter().chain(targets) {
                     if !self.ammunition.spend(u, def, w.ammunition_cost) { break; }
+                    if shift && let Some(node) = muzzle.index() {
+                        self.shift_nodes.insert((u.id, i as u8), node);
+                    }
                     events.push(SimEvent::Fired {
                         shooter: u.id,
                         weapon: w.key,
@@ -2014,6 +2053,7 @@ impl Weapons {
         arc: ArcGate,
         // Whether a node of the mount can fire at the target (`fire_node`).
         clear: &dyn Fn(&Entity) -> bool,
+        planets: &super::fire_node::Planets,
         units: &'a Entities,
         teams: crate::relations::Diplomacy<'_>,
         perception: &Table<PlayerId>,
@@ -2085,7 +2125,9 @@ impl Weapons {
             let best = match *scored {
                 Some((r, best)) if r == reach => best.and_then(|id| units.get(id)),
                 _ => {
-                    let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches), derelicts) && !self.screened(u.id, t.id) && returns(t));
+                    // Armada II family: a candidate behind a planet (from the unit's centre) is
+                    // passed over before the best is chosen (read from the executable, static).
+                    let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches), derelicts) && !self.screened(u.id, t.id) && returns(t) && !planets.block(u.pos, t.pos, t.id));
                     let best = super::targeting::best(db, u, reach, true, candidates);
                     *scored = Some((reach, best.map(|t| t.id)));
                     best

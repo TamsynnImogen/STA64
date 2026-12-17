@@ -294,7 +294,15 @@ pub(crate) fn spawn_fx(
                     && (def.fleet_policy.shift_hardpoint
                         || def.raw.class_label().is_some_and(|class| class.eq_ignore_ascii_case("cannonimp")));
                 let roll = if fired { rolled.get(&index).copied().unwrap_or_default() } else { ShotRoll::default() };
-                let muzzle = if cannon {
+                // Armada II family: the node the simulation fired from (`ShotNodes`), `HardpointShift`
+                // alternation included; without it the drawing's own choice.
+                let fired_from = roll.firing.and_then(|index| {
+                    let unit = content.0.unit(link.curr().unit(*shooter)?.def)?;
+                    stock.firing_muzzle(*shooter, unit, *hardpoint, index)
+                });
+                let muzzle = if fired_from.is_some() {
+                    fired_from
+                } else if cannon {
                     let key = (*shooter, *weapon, *hardpoint);
                     let shifted = def.fleet_policy.shift_hardpoint && matches!(target, Target::Entity(_));
                     let previous = if shifted { cannon_muzzles.get(&key).copied() } else { None };
@@ -305,11 +313,7 @@ pub(crate) fn spawn_fx(
                     }
                     chosen
                 } else {
-                    // Armada II family: the node the simulation fired from (`ShotNodes`).
-                    roll.firing.and_then(|index| {
-                        let unit = content.0.unit(link.curr().unit(*shooter)?.def)?;
-                        stock.firing_muzzle(*shooter, unit, *hardpoint, index)
-                    })
+                    None
                 };
                 // Mining visuals synthesise shots without a firing notification.
                 // A missing mount or sprite only suppresses the extra flash.

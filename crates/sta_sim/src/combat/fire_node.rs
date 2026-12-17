@@ -11,12 +11,16 @@
 //! - **No usable node, no shot.** An empty list (an absent or empty `weaponHardpoints#`, a
 //!   list of names the model lacks) or every node blocked: the weapon does not fire, does not
 //!   reload and makes no sound; target choice passes over a target no node can fire at.
+//! - **`HardpointShift`** (the Fleet Operations hooks' cannon class, read from the hooks,
+//!   static): the node the mount fired from last is passed over unless no other node is
+//!   usable, so shots alternate between the best two usable nodes; the cannon cycle's reset
+//!   forgets it.
 //! - **Planet test.** Every unit of the planet class other than the target itself, a sphere
 //!   of its bounding radius: blocked when the segment comes strictly closer to its centre than
 //!   that radius.
 //! - **Launch point.** The chosen node is where the shot starts, the shooter's firing node for
 //!   the hit location's facing blend and aim node, and what the client draws the muzzle at
-//!   ([`crate::event::SimEvent::FiringNode`]).
+//!   ([`crate::event::SimEvent::ShotNodes`]).
 //!
 //! Armada I and Native keep their own rules: every shot leaves from the unit's centre here.
 
@@ -80,7 +84,8 @@ impl Muzzle {
 
 /// The muzzle a shot from mount `slot` of `def` (on `shooter`) at `target` leaves from, or
 /// `None` when the weapon has no usable node and does not fire (see the module notes).
-pub(crate) fn choose(db: &ContentDb, def: &UnitDef, slot: usize, shooter: &Entity, target: &Entity, planets: &Planets) -> Option<Muzzle> {
+/// `skip`: a `HardpointShift` mount's last node, taken only when no other node is usable.
+pub(crate) fn choose(db: &ContentDb, def: &UnitDef, slot: usize, shooter: &Entity, target: &Entity, planets: &Planets, skip: Option<u16>) -> Option<Muzzle> {
     if !db.profile().is_armada2() {
         return Some(Muzzle::Centre);
     }
@@ -91,10 +96,15 @@ pub(crate) fn choose(db: &ContentDb, def: &UnitDef, slot: usize, shooter: &Entit
         return (!hit.resolved && !planets.block(shooter.pos, target.pos, target.id)).then_some(Muzzle::Centre);
     }
     let mut best: Option<(u128, u16, Vec3)> = None;
+    let mut last = None;
     for (index, &local) in nodes.iter().enumerate() {
         let Ok(index) = u16::try_from(index) else { break };
         let at = on_unit(shooter, local);
         if planets.block(at, target.pos, target.id) {
+            continue;
+        }
+        if Some(index) == skip {
+            last = Some(Muzzle::Node { index, at });
             continue;
         }
         let distance = distance_sq(at, target.pos);
@@ -102,7 +112,7 @@ pub(crate) fn choose(db: &ContentDb, def: &UnitDef, slot: usize, shooter: &Entit
             best = Some((distance, index, at));
         }
     }
-    best.map(|(_, index, at)| Muzzle::Node { index, at })
+    best.map(|(_, index, at)| Muzzle::Node { index, at }).or(last)
 }
 
 /// `local` (scaled model space) on `unit` in world space.

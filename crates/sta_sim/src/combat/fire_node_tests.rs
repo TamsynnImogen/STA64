@@ -169,6 +169,151 @@ fn armada_one_and_native_choose_no_node() {
         let (u, t) = (sim.unit(duel.shooter).unwrap(), sim.unit(duel.target).unwrap());
         let def = duel.db.unit(u.def).unwrap();
         let planets = crate::combat::fire_node::Planets::of(&duel.db, &sim.units);
-        assert_eq!(crate::combat::fire_node::choose(&duel.db, def, 0, u, t, &planets), Some(crate::combat::fire_node::Muzzle::Centre), "{profile:?}");
+        assert_eq!(crate::combat::fire_node::choose(&duel.db, def, 0, u, t, &planets, None), Some(crate::combat::fire_node::Muzzle::Centre), "{profile:?}");
+    }
+}
+
+#[test]
+fn a_hardpoint_shift_cannon_alternates_between_its_best_two_usable_nodes() {
+    // Three nodes: the near one, the far one, and one nearer still than the far one.
+    let middle = v3(30, 120);
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let fired = |shift: bool| {
+            let mut duel = duel(profile, vec![FAR, NEAR, middle], true);
+            let mut w = duel.db.weapon(duel.db.key("bolt").unwrap()).unwrap().clone();
+            w.fleet_policy.shift_hardpoint = shift;
+            let rebuilt = rebuild(&duel.db, w);
+            duel = Duel { sim: duel_sim(&rebuilt), db: rebuilt, shooter: duel.shooter, target: duel.target };
+            let order = crate::command::Command { player: PlayerId(0), seq: 0, kind: crate::command::CommandKind::Order(crate::command::Order::Attack { units: vec![duel.shooter], target: duel.target }) };
+            let mut nodes = Vec::new();
+            for tick in 0..200 {
+                let cmds = if tick == 0 { vec![order.clone()] } else { Vec::new() };
+                for e in duel.sim.step(&cmds).events {
+                    if let SimEvent::ShotNodes { shooter, firing, .. } = e && shooter == duel.shooter {
+                        nodes.push(firing);
+                    }
+                }
+            }
+            nodes
+        };
+        let shifted = fired(true);
+        assert!(shifted.len() >= 4, "{profile:?}: {shifted:?}");
+        assert!(shifted.iter().step_by(2).all(|n| *n == Some(1)) && shifted.iter().skip(1).step_by(2).all(|n| *n == Some(2)),
+            "{profile:?}: the best and second best alternate: {shifted:?}");
+        let plain = fired(false);
+        assert!(!plain.is_empty() && plain.iter().all(|n| *n == Some(1)), "{profile:?}: without the flag the best every time: {plain:?}");
+    }
+}
+
+#[test]
+fn a_hardpoint_shift_cannon_reuses_its_last_node_when_no_other_is_usable() {
+    let mut duel = duel(Profile::Fo4, vec![FAR, NEAR], true);
+    let (u, t) = (duel.sim.unit(duel.shooter).unwrap().clone(), duel.sim.unit(duel.target).unwrap().clone());
+    let def = duel.db.unit(u.def).unwrap().clone();
+    let db = Arc::clone(&duel.db);
+    let pick = |skip, planets: &crate::combat::fire_node::Planets| crate::combat::fire_node::choose(&db, &def, 0, &u, &t, planets, skip).and_then(|m| m.index());
+    assert_eq!(pick(Some(1), &crate::combat::fire_node::Planets::of(&db, &duel.sim.units)), Some(0), "the last node is passed over");
+    duel.planet(v3(30, 100)); // across the far node's line only
+    assert_eq!(pick(Some(1), &crate::combat::fire_node::Planets::of(&db, &duel.sim.units)), Some(1), "no other usable node: the last one fires again");
+}
+
+/// `db` with `weapon` in place of its weapon of the same name.
+fn rebuild(db: &ContentDb, weapon: WeaponDef) -> Arc<ContentDb> {
+    let mut builder = ContentDb::builder().profile(db.profile()).features(db.features().clone());
+    for def in db.units() {
+        builder = builder.unit(def.clone());
+    }
+    for def in db.weapons() {
+        builder = builder.weapon(if def.odf == weapon.odf { weapon.clone() } else { def.clone() });
+    }
+    Arc::new(builder.build().unwrap())
+}
+
+/// A sim on `db` with the shooter and target of [`duel`] at their places.
+fn duel_sim(db: &Arc<ContentDb>) -> Sim {
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 3, map: Arc::new(MapDef::empty()), content: Arc::clone(db), players: vec![seat(0), seat(1)], options: GameOptions::default() });
+    sim.spawn_def(db.key("ship").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ZERO, Fixed::ONE)).unwrap();
+    sim.spawn_def(db.key("hulk").unwrap(), PlayerId(1), v3(0, 200), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    sim
+}
+
+/// The approach scene's content with a planet class added.
+fn with_planet(profile: Profile) -> Arc<ContentDb> {
+    let base = crate::movement::approach_tests::db(profile, Some(1100));
+    let mut builder = ContentDb::builder().profile(profile).features(base.features().clone());
+    for def in base.units() {
+        builder = builder.unit(def.clone());
+    }
+    for def in base.weapons() {
+        builder = builder.weapon(def.clone());
+    }
+    let mut planet = UnitDef::new("fx_world", "planet");
+    planet.planet_role = Some(sta_content::PlanetRole::Producer);
+    planet.radius = Fixed::from_int(25);
+    Arc::new(builder.unit(planet).build().unwrap().with_rules(base.rules().clone()))
+}
+
+#[test]
+fn an_ordered_attacker_behind_a_planet_keeps_closing() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let db = with_planet(profile);
+        let mut sim = crate::movement::approach_tests::sim_with(Arc::clone(&db));
+        let ahead = (Fixed::ZERO, Fixed::ONE);
+        let s = sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), Vec3::ZERO, ahead).unwrap();
+        let t = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v3(0, 300), ahead).unwrap();
+        sim.spawn_def(db.key("fx_world").unwrap(), crate::world::NEUTRAL, v3(0, 150), ahead).unwrap();
+        let order = crate::command::Command { player: PlayerId(1), seq: 0, kind: crate::command::CommandKind::Order(crate::command::Order::Attack { units: vec![s], target: t }) };
+        let mut moved = false;
+        for tick in 0..90 {
+            let cmds = if tick == 0 { vec![order.clone()] } else { Vec::new() };
+            sim.step(&cmds);
+            moved |= sim.unit(s).unwrap().speed > Fixed::ZERO;
+        }
+        // In range (the scene without the planet stands still: `approach_tests`), but the planet
+        // is across the line: the attacker keeps closing instead of standing silent.
+        assert!(moved, "{profile:?}");
+    }
+}
+
+#[test]
+fn target_choice_passes_over_a_target_behind_a_planet() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let db = with_planet(profile);
+        let mut sim = crate::movement::approach_tests::sim_with(Arc::clone(&db));
+        let ahead = (Fixed::ZERO, Fixed::ONE);
+        sim.spawn_def(db.key("st_seer").unwrap(), PlayerId(1), Vec3::ZERO, ahead).unwrap();
+        let hidden = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v3(0, 150), ahead).unwrap();
+        let clear = sim.spawn_def(db.key("st_target").unwrap(), PlayerId(2), v3(300, 0), ahead).unwrap();
+        sim.spawn_def(db.key("fx_world").unwrap(), crate::world::NEUTRAL, v3(0, 90), ahead).unwrap();
+        let mut first = None;
+        for _ in 0..200 {
+            for e in sim.step(&[]).events {
+                if let SimEvent::Fired { shooter: EntityId(1), target: crate::event::Target::Entity(t), .. } = e {
+                    first.get_or_insert(t);
+                }
+            }
+        }
+        assert_eq!(first, Some(clear), "{profile:?}: not the nearer {hidden:?} behind the planet");
+    }
+}
+
+#[test]
+fn a_hardpoint_shift_cannon_s_last_node_survives_a_snapshot() {
+    let base = duel(Profile::Fo4, vec![FAR, NEAR], true);
+    let mut w = base.db.weapon(base.db.key("bolt").unwrap()).unwrap().clone();
+    w.fleet_policy.shift_hardpoint = true;
+    let db = rebuild(&base.db, w);
+    let mut sim = duel_sim(&db);
+    let (s, t) = (base.shooter, base.target);
+    let order = crate::command::Command { player: PlayerId(0), seq: 0, kind: crate::command::CommandKind::Order(crate::command::Order::Attack { units: vec![s], target: t }) };
+    sim.step(&[order]);
+    while sim.weapons.shift_nodes_rec().is_empty() {
+        sim.step(&[]);
+    }
+    let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(&db))).unwrap();
+    assert_eq!(restored.weapons.shift_nodes_rec(), sim.weapons.shift_nodes_rec());
+    for _ in 0..90 {
+        assert_eq!(restored.step(&[]).view.digest, sim.step(&[]).view.digest);
     }
 }
