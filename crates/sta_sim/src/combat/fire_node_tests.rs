@@ -317,3 +317,30 @@ fn a_hardpoint_shift_cannon_s_last_node_survives_a_snapshot() {
         assert_eq!(restored.step(&[]).view.digest, sim.step(&[]).view.digest);
     }
 }
+
+#[test]
+fn a_mount_whose_weapon_changed_forgets_the_last_node() {
+    let base = duel(Profile::Fo4, vec![FAR, NEAR], true);
+    let mut w = base.db.weapon(base.db.key("bolt").unwrap()).unwrap().clone();
+    w.fleet_policy.shift_hardpoint = true;
+    let db = rebuild(&base.db, w);
+    let bolt = db.key("bolt").unwrap();
+    // The mount last fired the near node: with that weapon still mounted the next shot passes it
+    // over; with another weapon there now (gained in play, replaced) the entry is stale.
+    for (last_weapon, expected) in [(bolt, Some(0)), (ContentKey(u32::MAX), Some(1))] {
+        let mut sim = duel_sim(&db);
+        let (s, t) = (base.shooter, base.target);
+        sim.weapons.shift_nodes.insert((s, 0), (last_weapon, 1));
+        let order = crate::command::Command { player: PlayerId(0), seq: 0, kind: crate::command::CommandKind::Order(crate::command::Order::Attack { units: vec![s], target: t }) };
+        let mut first = None;
+        for tick in 0..200 {
+            let cmds = if tick == 0 { vec![order.clone()] } else { Vec::new() };
+            for e in sim.step(&cmds).events {
+                if let SimEvent::ShotNodes { shooter, firing, .. } = e && shooter == s {
+                    first.get_or_insert(firing);
+                }
+            }
+        }
+        assert_eq!(first, Some(expected), "last fired by {last_weapon:?}");
+    }
+}

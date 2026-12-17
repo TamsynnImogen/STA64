@@ -191,7 +191,7 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<Vec<(EntityId, bool)>>(&mut rest, &mut out);
     cut::<Vec<crate::economy::ShipAttackRow>>(&mut rest, &mut out);
     cut::<Vec<(EntityId, crate::repair::dock::DockMotion)>>(&mut rest, &mut out);
-    cut::<Vec<((EntityId, u8), u16)>>(&mut rest, &mut out);
+    cut::<crate::combat::weapons::ShiftNodesRec>(&mut rest, &mut out);
     // The build fingerprint trailer of the development format: kept by `with`, dropped by `before`.
     assert_eq!(rest.len(), crate::fingerprint::LEN, "the chain ends with the build fingerprint");
     out.push(rest.to_vec());

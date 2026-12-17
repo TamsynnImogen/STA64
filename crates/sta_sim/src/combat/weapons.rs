@@ -500,6 +500,8 @@ fn cannon_cycle_uses_indexed_reloads_and_resets_after_ready_idle_time() {
 }
 
 pub(crate) type CannonProgressRec = Vec<((EntityId, u8), CannonProgress)>;
+/// [`Weapons::shift_nodes_rec`]: per mount, the weapon and the node it fired from last.
+pub(crate) type ShiftNodesRec = Vec<((EntityId, u8), (ContentKey, u16))>;
 
 /// The numbered `shotDelay#` cycle of a Fleet Operations cannon. The Evolution and Roots hooks replace
 /// the engine's shot-delay getter with the cycle; the 3.x hook keeps the stock getter, so its cannons fire
@@ -628,9 +630,10 @@ pub struct Weapons {
     mounts: Table<Vec<Mount>>,
     pub(super) cannon_cycles: BTreeMap<(EntityId, u8), CannonProgress>,
     pub(super) cannon_history: BTreeMap<(EntityId, u8), Vec<EntityId>>,
-    /// `HardpointShift` mounts: the node of the weapon's list each fired from last, which its
-    /// next shot passes over unless no other node is usable (`fire_node`).
-    shift_nodes: BTreeMap<(EntityId, u8), u16>,
+    /// `HardpointShift` mounts: the weapon and the node of its list each fired from last, which
+    /// its next shot passes over unless no other node is usable (`fire_node`). A mount whose
+    /// weapon is now another (gained in play, replaced) has its entry dropped before it fires.
+    shift_nodes: BTreeMap<(EntityId, u8), (ContentKey, u16)>,
     shots: Vec<Shot>,
     /// Beams whose life has not ended (`beam_damage_at_end`), in the order they fired.
     beams: Vec<Beam>,
@@ -713,13 +716,13 @@ impl Weapons {
     }
 
     /// The `HardpointShift` mounts' last nodes, as the snapshot stores them (a record of its own).
-    pub(crate) fn shift_nodes_rec(&self) -> Vec<((EntityId, u8), u16)> {
+    pub(crate) fn shift_nodes_rec(&self) -> ShiftNodesRec {
         self.shift_nodes.iter().map(|(&mount, &node)| (mount, node)).collect()
     }
 
     /// Puts back [`Weapons::shift_nodes_rec`]; `None` (a corrupt record) when the rows do not
     /// ascend or name a mount whose unit is gone.
-    pub(crate) fn restore_shift_nodes(&mut self, rows: Vec<((EntityId, u8), u16)>, units: &Entities) -> Option<()> {
+    pub(crate) fn restore_shift_nodes(&mut self, rows: ShiftNodesRec, units: &Entities) -> Option<()> {
         if !rows.windows(2).all(|w| w[0].0 < w[1].0) || rows.iter().any(|((id, _), _)| !units.contains(*id)) {
             return None;
         }
@@ -1242,9 +1245,10 @@ impl Weapons {
         if !self.shift_nodes.is_empty() {
             h.str("shift_nodes");
             h.u64(self.shift_nodes.len() as u64);
-            for (&(id, mount), &node) in &self.shift_nodes {
+            for (&(id, mount), &(weapon, node)) in &self.shift_nodes {
                 h.u64(u64::from(id.0));
                 h.u64(u64::from(mount));
+                h.u64(u64::from(weapon.0));
                 h.u64(u64::from(node));
             }
         }
@@ -1626,7 +1630,10 @@ impl Weapons {
                 }
                 // `HardpointShift`: the node fired from last, forgotten once the cannon cycle resets.
                 let shift = w.fleet_policy.shift_hardpoint;
-                let skip = self.shift_nodes.get(&(u.id, i as u8)).copied().filter(|_| shift
+                if self.shift_nodes.get(&(u.id, i as u8)).is_some_and(|&(weapon, _)| weapon != w.key) {
+                    self.shift_nodes.remove(&(u.id, i as u8));
+                }
+                let skip = self.shift_nodes.get(&(u.id, i as u8)).map(|&(_, node)| node).filter(|_| shift
                     && !self.cannon_cycles.get(&(u.id, i as u8)).and_then(|p| p.reset_at).is_some_and(|reset| tick >= reset));
                 // The node a shot at `t` leaves from; `None`: no usable node, no shot (`fire_node`).
                 let fires_from = |t: &Entity| super::fire_node::choose(db, def, i, u, t, planets(), skip);
@@ -1774,7 +1781,7 @@ impl Weapons {
                 for (t, muzzle) in first.into_iter().chain(targets) {
                     if !self.ammunition.spend(u, def, w.ammunition_cost) { break; }
                     if shift && let Some(node) = muzzle.index() {
-                        self.shift_nodes.insert((u.id, i as u8), node);
+                        self.shift_nodes.insert((u.id, i as u8), (w.key, node));
                     }
                     events.push(SimEvent::Fired {
                         shooter: u.id,

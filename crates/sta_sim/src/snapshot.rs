@@ -1499,7 +1499,7 @@ impl Sim {
             (Vec::new(), rest)
         };
         // Appended in the development format: the `HardpointShift` mounts' last nodes.
-        let (shift_node_rows, rest): (Vec<((EntityId, u8), u16)>, _) = if format > PRE_DEV_FORMAT {
+        let (shift_node_rows, rest): (crate::combat::weapons::ShiftNodesRec, _) = if format > PRE_DEV_FORMAT {
             postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
         } else {
             (Vec::new(), rest)
