@@ -1,4 +1,4 @@
-# PR #0: Mine orders: the follow-up attack counts specials as weapons, as in the original
+# PR #2164: Mine orders: the follow-up attack counts specials as weapons, as in the original
 
 Evidence grade: read from the executable, static (stock Armada II family).
 
