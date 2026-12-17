@@ -255,6 +255,22 @@ fn a_tractor_tows_in_three_dimensions_at_the_excess_distance_per_second_in_every
     }
 }
 
+#[test]
+fn armada_one_tractor_replaces_unpowered_drift_without_accelerating_the_wreck() {
+    let (mut sim, _, target) = tractor(Profile::Sta1Classic);
+    // An engine-disabled craft can coast opposite its heading. Cancelling only
+    // the scalar speed leaves the residual vector to double on each new pull.
+    let wreck = sim.units.get_mut(target).unwrap();
+    sim.black_hole_drift.set_velocity(wreck, Vec3 { x: -Fixed::ONE, ..Vec3::ZERO });
+    for _ in 0..60 {
+        sim.step(&[]);
+        let wreck = sim.units.get(target).unwrap();
+        assert_eq!(sim.black_hole_drift.velocity(wreck), Vec3::ZERO);
+        assert!(wreck.pos.x >= Fixed::from_int(50));
+        assert_eq!(beams(&sim), 1);
+    }
+}
+
 /// A tractor beam ends once the centres are more than two and a half weapon ranges apart, in three dimensions
 /// (before: the Armada II family ended it at the weapon range on the plane).
 #[test]

@@ -224,6 +224,11 @@ impl Sim {
                     // represent its direction, and would otherwise add a second coast.
                     if pulled || !armada1 {
                         u.speed = Fixed::ZERO;
+                        if armada1 {
+                            // A1 stores the difference between the drift vector and
+                            // forward velocity. Reset both parts when the tow takes over.
+                            self.black_hole_drift.remove(target.id);
+                        }
                     }
                     if !armada1 {
                         u.omega = Fixed::ZERO;
