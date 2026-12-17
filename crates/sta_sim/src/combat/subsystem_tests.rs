@@ -506,3 +506,32 @@ fn system_view_lists_damaged_or_switched_off_systems_as_health_shares() {
     assert_eq!(v[0].on, [true, true, true, true, false]);
     assert_eq!(WorldSource::system_view(&sim), v);
 }
+
+#[test]
+fn shield_percent_reaches_a_helper_object_of_the_engines_craft_class() {
+    let mut b = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features());
+    let mut helper = UnitDef::new("helper", "fx_helper_class");
+    helper.hull = Fixed::from_int(100);
+    helper.shields.max = Fixed::from_int(80);
+    helper.race = "fx".into();
+    b = b.unit(helper);
+    let d = Arc::new(b.build().unwrap());
+    let mut sim = Sim::from_setup(&setup(&d));
+    let at = Vec3 { x: Fixed::ZERO, y: Fixed::ZERO, z: Fixed::ZERO };
+    let id = sim.spawn_def(d.key("helper").unwrap(), PlayerId(1), at, (Fixed::ZERO, Fixed::ONE)).unwrap();
+    assert_eq!(sim.units.get(id).unwrap().kind, crate::world::EntityKind::Prop);
+    assert!(script(&mut sim, Edit::ShieldPercent(id, fx(0.5))), "a helper object takes the fraction");
+    assert!(now(&sim, id) <= Fixed::from_int(41), "{:?}", sim.units.get(id).unwrap().shields);
+    assert!(script(&mut sim, Edit::ShieldPercent(id, Fixed::ONE)));
+    assert!(!edit(&mut sim, PlayerId(1), Edit::ShieldPercent(id, Fixed::ONE)), "still the script's edit only");
+}
+
+#[test]
+fn shield_percent_refuses_a_shot_and_a_ship_with_no_hull() {
+    let (mut sim, id, _) = world();
+    sim.units.get_mut(id).unwrap().kind = crate::world::EntityKind::Projectile;
+    assert!(!script(&mut sim, Edit::ShieldPercent(id, Fixed::ONE)), "a shot");
+    let (mut sim, id, _) = world();
+    sim.units.get_mut(id).unwrap().hull[0] = Fixed::ZERO;
+    assert!(!script(&mut sim, Edit::ShieldPercent(id, Fixed::ONE)), "a ship with no hull");
+}

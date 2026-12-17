@@ -681,14 +681,27 @@ impl Sim {
         self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station) && u.hull[0] > Fixed::ZERO)
     }
 
+    /// The units a script's shield fraction reaches: a ship or station with hull left, or any
+    /// prop or resource; never a shot. The engine's craft class also holds its planets and hidden
+    /// helper objects, and the Roots loader's `shields` setter writes their pool with no hull or
+    /// kind check (read from the executable, static). STA64 keeps refusing a ship or station
+    /// with no hull left, where the original writes it.
+    fn shield_script_target(&self, id: EntityId) -> bool {
+        self.units.get(id).is_some_and(|u| match u.kind {
+            EntityKind::Craft | EntityKind::Station => u.hull[0] > Fixed::ZERO,
+            EntityKind::Projectile => false,
+            EntityKind::Resource | EntityKind::Prop => true,
+        })
+    }
+
     /// `SetShieldPercent`: every pool in use to `fraction` of the maximum.
     /// Rule read from the executable (static): current = max x fraction. For a
     /// directional unit every facing gets it (not measured).
     pub(crate) fn edit_shield_percent(&mut self, id: EntityId, fraction: Fixed) -> bool {
-        if !self.live_ship(id) {
+        if !self.shield_script_target(id) {
             return false;
         }
-        let u = self.units.get_mut(id).expect("live ship");
+        let u = self.units.get_mut(id).expect("shield target");
         u.shields.set_fraction(fraction.clamp(Fixed::ZERO, Fixed::ONE));
         true
     }
