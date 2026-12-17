@@ -1,4 +1,4 @@
-# PR #0000: Replace and promotion carry weapon timers to equivalent weapons, as in the original
+# PR #2160: Replace and promotion carry weapon timers to equivalent weapons, as in the original
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
