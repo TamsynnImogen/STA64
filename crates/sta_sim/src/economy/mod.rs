@@ -80,6 +80,7 @@ mod recycle_tests;
 mod script_world;
 mod seat;
 mod ships;
+pub(crate) use ships::ShipAttackRow;
 pub(crate) mod trade;
 pub mod view;
 

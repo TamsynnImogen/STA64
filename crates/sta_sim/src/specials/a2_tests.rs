@@ -2292,3 +2292,54 @@ fn a_converted_mine_order_ends_a_running_beam_only_when_it_needs_a_target() {
         assert_eq!(hit, moved, "{profile:?} needTarget {need_target}");
     }
 }
+
+/// What follows the first shot of a converted Mine attack (stock Armada II; read from the
+/// executable, static): the attack command ends there. `switchToAttack` (absent: on) turns it
+/// into an attack on an enemy target, or one without a target when the ordnance sets
+/// `forceInvalidateTarget`; with the key off, `needTarget` stops the freighter, and without
+/// either it returns to its previous command: one that was mining goes on mining.
+#[test]
+fn the_first_shot_of_a_converted_mine_attack_hands_over_as_the_engine_does() {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    // (switchToAttack, needTarget, forceInvalidateTarget) -> (attacks the target, attack without
+    // a target, mining again)
+    let cases = [
+        (None, false, false, (true, false, false)),
+        (Some(true), false, true, (false, true, false)),
+        (Some(false), true, false, (false, false, false)),
+        (Some(false), false, false, (false, false, true)),
+    ];
+    for (switch, need, invalid, expected) in cases {
+        let mut beam = special("extract", A2Effect::Stock(StockSpecial::Beam {
+            effect: Beam::ResourceExtraction { rate: fixed(30), conversion: fixed(1), interval: 1 },
+            drain: Fixed::ZERO, reach: fixed(200),
+        }), A2Target::Entity, false);
+        beam.base.switch_to_attack = switch;
+        beam.base.need_target = Some(need);
+        beam.base.force_invalidate_target = Some(invalid);
+        let mut gun = WeaponDef::new("gun", "gun", WeaponKind::Beam);
+        gun.range = fixed(300);
+        let mut harvester = ship("harvester", &["extract", "gun"]);
+        harvester.miner = true;
+        harvester.max_dilithium = fixed(40);
+        harvester.max_biomatter = Some(fixed(1000));
+        harvester.weapon_for_ships = Some("extract".to_owned());
+        let db = ContentDb::builder().profile(Profile::Sta2Classic).unit(harvester).unit(ship("target", &[]))
+            .unit(UnitDef::new("moon", "planet")).weapon(beam).weapon(gun).build().unwrap();
+        let mut sim = setup(db);
+        let h = spawn(&mut sim, "harvester", 0, 0);
+        let moon = spawn(&mut sim, "moon", 7, -150);
+        let enemy = spawn(&mut sim, "target", 1, 90);
+        sim.step(&[mine_on(h, moon)]);
+        assert!(sim.economy.is_mining(h), "{switch:?} {need} {invalid}");
+        let out = sim.step(&[mine_on(h, enemy)]);
+        assert!(fired_by(&out, h), "{switch:?} {need} {invalid}");
+        let any = matches!(sim.scripted.job(h), Some(crate::orders::Job::AttackAny));
+        let got = (
+            sim.weapons.attack_of(h) == Some(enemy) && !any,
+            any,
+            sim.economy.is_mining(h),
+        );
+        assert_eq!(got, expected, "{switch:?} {need} {invalid}");
+    }
+}

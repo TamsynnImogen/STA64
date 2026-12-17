@@ -100,7 +100,7 @@ impl Economy {
         self.remembered.retain(|_, station| *station != id);
         // A converted Mine attack of or on it ends (`ships`).
         self.ship_attacks.remove(&id);
-        self.ship_attacks.retain(|_, (target, _)| *target != id);
+        self.ship_attacks.retain(|_, (target, _, _)| *target != id);
     }
 
     /// A stop of `ids`: the mining ones forget their station.

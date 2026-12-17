@@ -791,12 +791,15 @@ impl Sim {
                     {
                         Some(true) => {
                             accepted = true;
-                            self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target);
+                            // A converted Mine attack runs its own follow-up (`economy::ships`).
+                            if !self.mine_cast {
+                                self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target);
+                            }
                         }
                         // `special_order_approach`: out of reach, the order is kept and the craft
                         // closes in. It replaces the craft's orders; without `warpEnable` it also
                         // ends the warp (a stop), with it the warp is left alone.
-                        Some(false) if self.a2_special_wants_approach(&db, c.player, id, *slot, *target) => {
+                        Some(false) if !self.mine_cast && self.a2_special_wants_approach(&db, c.player, id, *slot, *target) => {
                             if self.special_warp_enabled(&db, id, *slot) {
                                 self.clear_orders_keeping_warp(c.player, id);
                             } else {

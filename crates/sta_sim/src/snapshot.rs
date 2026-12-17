@@ -1486,7 +1486,7 @@ impl Sim {
             (Vec::new(), rest)
         };
         // Appended in the development format: the converted Mine attacks.
-        let (ship_attack_rows, rest): (Vec<(EntityId, EntityId, crate::view::Relation)>, _) = if format > PRE_DEV_FORMAT {
+        let (ship_attack_rows, rest): (Vec<crate::economy::ShipAttackRow>, _) = if format > PRE_DEV_FORMAT {
             postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
         } else {
             (Vec::new(), rest)

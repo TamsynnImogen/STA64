@@ -37,7 +37,12 @@ use crate::Sim;
 /// The converted Mine attacks of the Armada II family: freighter, its target and the freighter's
 /// view of the target's owner when the order was given, ascending freighter id. Saved, and hashed
 /// once any row exists. Any later order of the freighter ends its row ([`Economy::cancel`]).
-pub(crate) type ShipAttacks = BTreeMap<EntityId, (EntityId, Relation)>;
+pub(crate) type ShipAttacks = BTreeMap<EntityId, (EntityId, Relation, bool)>;
+
+/// A saved row: freighter, target, the view at order time, and whether the freighter was mining
+/// before the order (its previous command, which a special without `switchToAttack` and
+/// `needTarget` returns to).
+pub(crate) type ShipAttackRow = (EntityId, EntityId, Relation, bool);
 
 impl Economy {
     /// Ends the converted attacks of `ids` (a new order).
@@ -50,29 +55,29 @@ impl Economy {
     /// The target of `id`'s converted Mine attack, if it runs one.
     #[cfg(test)]
     pub(crate) fn ship_attack(&self, id: EntityId) -> Option<EntityId> {
-        self.ship_attacks.get(&id).map(|&(t, _)| t)
+        self.ship_attacks.get(&id).map(|&(t, _, _)| t)
     }
 
     /// The rows for the snapshot, ascending freighter id.
-    pub(crate) fn ship_attack_rows(&self) -> Vec<(EntityId, EntityId, Relation)> {
-        self.ship_attacks.iter().map(|(&f, &(t, r))| (f, t, r)).collect()
+    pub(crate) fn ship_attack_rows(&self) -> Vec<ShipAttackRow> {
+        self.ship_attacks.iter().map(|(&f, &(t, r, m))| (f, t, r, m)).collect()
     }
 
     /// Restore [`Self::ship_attack_rows`]; `None` for rows out of order, outside the Armada II
     /// family, or of anything but a freighter aimed at another unit.
-    pub(crate) fn restore_ship_attacks(&mut self, rows: Vec<(EntityId, EntityId, Relation)>, units: &Entities, db: Option<&ContentDb>) -> Option<()> {
+    pub(crate) fn restore_ship_attacks(&mut self, rows: Vec<ShipAttackRow>, units: &Entities, db: Option<&ContentDb>) -> Option<()> {
         if rows.windows(2).any(|w| w[0].0 >= w[1].0) {
             return None;
         }
         if !rows.is_empty() {
             let db = db.filter(|db| db.profile().is_armada2())?;
-            let ok = rows.iter().all(|&(f, t, _)| f != t && units.contains(t)
+            let ok = rows.iter().all(|&(f, t, _, _)| f != t && units.contains(t)
                 && units.get(f).and_then(|u| db.unit(u.def)).is_some_and(|d| d.weapon_for_ships.is_some()));
             if !ok {
                 return None;
             }
         }
-        self.ship_attacks = rows.into_iter().map(|(f, t, r)| (f, (t, r))).collect();
+        self.ship_attacks = rows.into_iter().map(|(f, t, r, m)| (f, (t, r, m))).collect();
         Some(())
     }
 
@@ -82,10 +87,11 @@ impl Economy {
         }
         h.u64(0x7368_6970_6174_6b73);
         h.u64(self.ship_attacks.len() as u64);
-        for (&f, &(t, r)) in &self.ship_attacks {
+        for (&f, &(t, r, m)) in &self.ship_attacks {
             h.u64(u64::from(f.0));
             h.u64(u64::from(t.0));
             h.u64(r as u64);
+            h.u64(u64::from(m));
         }
     }
 }
@@ -150,6 +156,7 @@ impl Sim {
         let mut special_taken = Vec::new();
         let mut kept = Vec::new();
         let mut pending = Vec::new();
+        let mut shots = Vec::new();
         let mut taken = false;
         for &id in units {
             let Some((unit_owner, def)) = self.unit(id).and_then(|u| Some((u.owner, db.unit(u.def)?))) else {
@@ -170,6 +177,7 @@ impl Sim {
                 continue;
             }
             let relation = dip.view(unit_owner, owner);
+            let was_mining = self.economy.is_mining(id);
             // The engine keeps a craft target while that view holds, and drops any other at once.
             let held = armada2 && id != node && self.units.get(node).is_some_and(|t| keeps_target(db, def, t));
             match weapon {
@@ -192,8 +200,11 @@ impl Sim {
                     self.mine_cast = false;
                     if took {
                         special_taken.push(id);
+                        if armada2 {
+                            shots.push((id, slot, was_mining));
+                        }
                     } else if held {
-                        pending.push((id, node, relation));
+                        pending.push((id, node, relation, was_mining));
                     }
                     taken |= took;
                     converted.push(id);
@@ -206,13 +217,13 @@ impl Sim {
                         attackers.push(id);
                     }
                     if held {
-                        pending.push((id, node, relation));
+                        pending.push((id, node, relation, was_mining));
                     }
                     converted.push(id);
                 }
                 ShipsWeapon::Unmounted if armada2 => {
                     if held {
-                        pending.push((id, node, relation));
+                        pending.push((id, node, relation, was_mining));
                     }
                     converted.push(id);
                 }
@@ -237,8 +248,11 @@ impl Sim {
             }
             self.economy.cancel(Some(db), &self.units, c.player, &converted);
             self.economy.drop_nodes(&converted);
-            for (id, target, relation) in pending {
-                self.economy.ship_attacks.insert(id, (target, relation));
+            for (id, target, relation, was_mining) in pending {
+                self.economy.ship_attacks.insert(id, (target, relation, was_mining));
+            }
+            for (id, slot, was_mining) in shots {
+                self.after_converted_shot(db, c.player, id, slot, node, was_mining);
             }
             taken = true;
         }
@@ -254,8 +268,8 @@ impl Sim {
         if self.economy.ship_attacks.is_empty() {
             return;
         }
-        let rows: Vec<_> = self.economy.ship_attacks.iter().map(|(&f, &(t, r))| (f, t, r)).collect();
-        for (id, target, relation) in rows {
+        let rows = self.economy.ship_attack_rows();
+        for (id, target, relation, was_mining) in rows {
             let Some((owner, def)) = self.units.get(id).filter(|u| u.hull[0] > sta_core::Fixed::ZERO && !u.flags.contains(UnitFlags::DYING))
                 .and_then(|u| Some((u.owner, db.unit(u.def)?)))
             else {
@@ -293,7 +307,7 @@ impl Sim {
                     if took {
                         self.economy.ship_attacks.remove(&id);
                         self.set_target(id, None);
-                        self.after_commanded_special(db, (owner, 0), id, slot, Target::Entity(target));
+                        self.after_converted_shot(db, owner, id, slot, target, was_mining);
                     } else {
                         let reach = self.a2_special_in_reach(db, id, slot, Target::Entity(target));
                         self.set_target(id, (!reach).then_some(at));
@@ -310,6 +324,22 @@ impl Sim {
                     self.economy.ship_attacks.remove(&id);
                 }
             }
+        }
+    }
+
+    /// What follows the first shot of a converted Mine attack: the engine ends the attack command
+    /// there (read from the executable, static). With `switchToAttack` (absent: on) or
+    /// `needTarget`, the special order's follow-up ([`Sim::after_commanded_special`]: an attack
+    /// on an enemy target, else one without a target, or a stop). With neither, the freighter
+    /// returns to its previous command: a freighter that was mining goes on as after a Mine
+    /// order without a node (its node was cleared), any other one stays where it is.
+    fn after_converted_shot(&mut self, db: &ContentDb, player: sta_core::PlayerId, id: EntityId, slot: u8, target: EntityId, was_mining: bool) {
+        self.after_commanded_special(db, (player, 0), id, slot, Target::Entity(target));
+        let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { return };
+        let Some((_, _, w)) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)) else { return };
+        if !w.base.switch_to_attack.unwrap_or(true) && !w.base.need_target.unwrap_or(false) && was_mining {
+            let order = Order::Mine { units: vec![id], node: EntityId::NONE };
+            self.apply_command(&Command { player, seq: 0, kind: CommandKind::Order(order) });
         }
     }
 }
