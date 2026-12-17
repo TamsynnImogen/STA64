@@ -260,11 +260,11 @@ fn a_cloak_with_the_key_off_stops_a_craft_in_an_attack_state_only() {
 }
 
 /// The attack without a target that follows a special needs the COMBAT type bit: the engine's
-/// new-command check asks for it (read from the executable, static). STA64 also still asks for a
-/// regular weapon (open: the engine's check counts the specials).
+/// new-command check asks for it, and counts the specials as weapons, so a craft with only
+/// specials takes it too (read from the executable, static).
 #[test]
 fn the_attack_without_a_target_after_a_special_needs_the_combat_bit() {
-    for (caster, takes) in [("st_caster", true), ("st_pure", false), ("st_mute", false)] {
+    for (caster, takes) in [("st_caster", true), ("st_pure", true), ("st_mute", false)] {
         let mut s = scene(Profile::Sta2Classic, caster, |_| {});
         let friend = s.friend;
         cast(&mut s, 1, Target::Entity(friend));
@@ -297,4 +297,29 @@ fn a_converted_mine_shot_ends_the_warp_move_and_the_freighter_holds() {
         assert!(s.sim.unit(me).unwrap().target.is_none(), "warpEnable {warp_enable:?}: holds");
         assert_eq!(s.sim.economy.ship_attack(me), None, "warpEnable {warp_enable:?}: the shot ended the attack");
     }
+}
+
+/// A converted Mine attack that has to close on its target, with `warpEnable` on: the weapon
+/// does not clear the warp request ([`crate::economy`]'s `leave_warp_for_ships_weapon` returns
+/// early), so the warp ends through the later path, where the Mine order replaces the craft's
+/// course and scripted orders, and the attack stays pending on its target (read from the
+/// executable, static).
+#[test]
+fn a_converted_mine_attack_with_warp_enable_ends_the_warp_on_the_mine_path() {
+    let mut s = scene(Profile::Sta2Classic, "st_miner", |w| {
+        w.base.warp_enable = Some(true);
+        w.base.switch_to_attack = Some(false);
+        w.base.need_target = Some(false);
+    });
+    let (me, enemy) = (s.me, s.enemy);
+    s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: v(0, 6000), queue: false })]);
+    for _ in 0..60 {
+        s.sim.step(&[]);
+    }
+    assert!(s.sim.scripted.is_warp(me), "warping first");
+    // The target is far ahead and out of reach: the converted attack has to approach it.
+    s.sim.unit_mut(enemy).unwrap().pos = v(0, 5000);
+    s.sim.step(&[order(ME, Order::Mine { units: vec![me], node: enemy })]);
+    assert_eq!(s.sim.economy.ship_attack(me), Some(enemy), "the converted attack waits on its target");
+    assert!(!s.sim.scripted.is_warp(me) && !s.sim.approach_warp.contains(me), "the warp ended with the old course");
 }

@@ -69,6 +69,16 @@ fn world_with_gate(profile: Profile, drain: Fixed, duration: sta_core::Tick) -> 
 }
 
 fn world_with_source(profile: Profile, drain: Fixed, duration: sta_core::Tick, edit: impl Fn(&mut UnitDef)) -> Sim {
+    world_with_fuse_switch(profile, drain, duration, edit, Some(false))
+}
+
+fn world_with_fuse_switch(
+    profile: Profile,
+    drain: Fixed,
+    duration: sta_core::Tick,
+    edit: impl Fn(&mut UnitDef),
+    fuse_switch_to_attack: Option<bool>,
+) -> Sim {
     let mut gate = special("gate", A2Effect::TranswarpGate, A2Target::Point);
     gate.a2_special.as_mut().unwrap().duration = duration;
     gate.federation = Some(FederationWeaponDef::Gate {
@@ -83,10 +93,14 @@ fn world_with_source(profile: Profile, drain: Fixed, duration: sta_core::Tick, e
         },
         A2Target::Immediate,
     );
+    // As the stock data: the fusion does not turn into an attack.
+    fuse.base.switch_to_attack = fuse_switch_to_attack;
     fuse.federation = Some(FederationWeaponDef::Integrate {
         combined: "fgalaxy".into(),
         parts: ["fsaucer".into(), "fbbridge".into()],
     });
+    let mut split = special("split", A2Effect::GalaxySeparate, A2Target::Immediate);
+    split.base.switch_to_attack = Some(false);
     let mut destruct = special(
         "destruct",
         A2Effect::SelfDestruct(fixed(90)),
@@ -129,11 +143,7 @@ fn world_with_source(profile: Profile, drain: Fixed, duration: sta_core::Tick, e
             A2Target::Entity,
         ))
         .weapon(destruct)
-        .weapon(special(
-            "split",
-            A2Effect::GalaxySeparate,
-            A2Target::Immediate,
-        ))
+        .weapon(split)
         .weapon(fuse)
         .build()
         .unwrap();
@@ -393,6 +403,46 @@ fn galaxy_rendezvous_from(separation: i32) {
             .iter()
             .any(|u| sim.content.as_ref().unwrap().unit(u.def).unwrap().odf == "fgalaxy")
     );
+}
+
+/// A fusion special that switches to attack ends in the follow-up attack without a target, which
+/// is the saucer's new order: the fusion is cancelled and neither half is replaced. The saucer has
+/// the COMBAT bit and only a special, which the engine counts as a weapon list (read from the
+/// executable, static).
+#[test]
+fn an_integration_that_switches_to_attack_cancels_the_fusion() {
+    let mut sim = world_with_fuse_switch(Profile::Sta2Classic, Fixed::ZERO, 60, |_| {}, None);
+    let galaxy = spawn(&mut sim, "fgalaxy", 0, 0);
+    let split = sim.step(&[cast(0, galaxy, 0, Target::None)]);
+    let find = |odf: &str| {
+        split
+            .view
+            .units
+            .iter()
+            .find(|u| sim.content.as_ref().unwrap().unit(u.def).unwrap().odf == odf)
+            .unwrap()
+            .id
+    };
+    let (saucer, bridge) = (find("fsaucer"), find("fbbridge"));
+    for (id, x) in [(saucer, -180), (bridge, 180)] {
+        sim.units.get_mut(id).unwrap().pos = at(x);
+    }
+    // Looked at before the tick: an attack without a target ends by itself when no enemy is seen.
+    assert!(sim.apply_command(&cast(0, saucer, 0, Target::None)));
+    assert!(
+        matches!(sim.scripted.job(saucer), Some(crate::orders::Job::AttackAny)),
+        "the saucer takes the attack without a target"
+    );
+    for _ in 0..600 {
+        let out = sim.step(&[]);
+        assert!(
+            !out.events.iter().any(|e| matches!(e, SimEvent::Replaced { old, .. } if *old == saucer || *old == bridge)),
+            "neither half is replaced"
+        );
+    }
+    assert!(sim.view().unit(saucer).is_some() && sim.view().unit(bridge).is_some());
+    // The saucer's travel is gone with the attack, so the fusion lapses at its duration.
+    assert!(sim.specials.a2.federation.is_empty(), "the fusion is cancelled");
 }
 
 #[test]
