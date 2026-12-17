@@ -9,3 +9,4 @@
 | Shield hit | Legacy Stock | First frame faced the default pole and mesh groups shared an atlas | Face the impact immediately and draw each group with its own UVs and texture. Hook models also draw their hit sprites | Model data and hook trigger (static). Sprite timing needs comparison |
 | Promotion cue | Fleet Operations | Simultaneous local promotions could sum identical audio | One local cue per audio update, spatial destruction sounds independent | STA64 mix policy, cue selection from the hook (static) |
 | MCP seat handoff | Local instant action | A tick-zero claim could drop the match speed | Keep the setup setting in the replay and reserve its sequence before the first order | Reproduced during the retest |
+| Freight queue | Legacy | A derelict at the front could block the line forever | Suspend its work and retain its hold. Following ships can advance | Reproduced with a disabled freighter |

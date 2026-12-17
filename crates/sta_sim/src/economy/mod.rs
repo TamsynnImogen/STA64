@@ -1012,6 +1012,17 @@ impl Economy {
         rng: &mut crate::Rng,
         events: &mut Vec<SimEvent>,
     ) {
+        let ids: Vec<EntityId> = self.miners.iter().map(|(id, _)| id).collect();
+        // A derelict cannot advance its queue ticket. Release its claim before
+        // computing occupancy so it cannot strand every later arrival. Retain
+        // the cargo for salvage or recrewing. Engine damage alone is temporary.
+        for &id in &ids {
+            if world.subsystems.get(id).is_some_and(|row| row.derelict)
+                && self.miners.get(id).is_some_and(|m| m.phase != Phase::Idle)
+            {
+                self.cancel(Some(db), units, PlayerId::SCRIPT, &[id]);
+            }
+        }
         // The Armada II family's own node choice (`node_choice`): what it reads that this step
         // does not change.
         let mut pick = node_choice::picks_in_step(db).then(|| node_choice::PickCtx::new(world));
@@ -1024,7 +1035,6 @@ impl Economy {
             let (phase, node) = self.miners.get(id).map_or((Phase::Idle, id), |m| (m.phase, m.node));
             events.push(SimEvent::MinerPhase { id, phase: phase.announced(), node, dock: None });
         }
-        let ids: Vec<EntityId> = self.miners.iter().map(|(id, _)| id).collect();
         // Mining is persisted, so it is the admission record across snapshots. Resolve old
         // snapshots with multiple miners on one node to the first incumbent deterministically.
         let mut working: BTreeMap<EntityId, EntityId> = BTreeMap::new();

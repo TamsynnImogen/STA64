@@ -1133,6 +1133,11 @@ fn a_rotated_yard_guides_a_new_hull_out_before_rally_steering() {
         sim.step(&[]);
     }
     assert!(sim.repairs.guided(ship));
+    let destination = v(-400, 600);
+    sim.step(&[cmd(P0, 99, CommandKind::Order(Order::Move {
+        units: vec![ship], to: destination, queue: false, mode: None,
+    }))]);
+    assert!(sim.repairs.guided(ship), "a new order must not cancel the output corridor");
     let mut copy = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
     for _ in 0..200 {
         let start = sim.units.get(ship).unwrap().pos;
@@ -1146,4 +1151,6 @@ fn a_rotated_yard_guides_a_new_hull_out_before_rally_steering() {
     assert_eq!(sim.digest(), copy.digest());
     assert!(!sim.repairs.guided(ship));
     assert!(sim.units.get(ship).unwrap().pos.x > Fixed::from_int(115));
+    for _ in 0..1800 { sim.step(&[]); }
+    assert!(sim.units.get(ship).unwrap().pos.x < Fixed::ZERO, "the new order must survive launch");
 }

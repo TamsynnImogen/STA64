@@ -228,3 +228,24 @@ fn a_node_whose_odf_says_is_infinite_never_falls_for_a_miner() {
     // Past the floor's 1 percent trickle by far: it never fell to the floor.
     assert!(got > Fixed::from_int(200), "{got:?}");
 }
+
+#[test]
+fn a_derelict_at_the_head_of_the_line_keeps_its_cargo_and_releases_the_next_freighter() {
+    let mut sim = game_with_content(world(sta_content::Profile::Sta1Classic, None));
+    let player = PlayerId(0);
+    let node = spawn(&mut sim, "fx_moon", NEUTRAL, v(500, 0));
+    let station = spawn(&mut sim, "refinery", player, v(0, 0));
+    let lost = spawn(&mut sim, "fx_miner", player, v(200, 0));
+    let next = spawn(&mut sim, "fx_miner", player, v(0, 0));
+    for id in [lost, next] {
+        sim.economy.miners.insert(id, Miner {
+            node, res: 0, cargo: Fixed::from_int(15), unloaded: Fixed::ZERO, phase: Phase::ToDock,
+        });
+        sim.economy.docks.insert(id, dock::Ticket { station, joined: Some(0), motion: None });
+    }
+    sim.subsystems.edit(lost, |row| row.derelict = true);
+    sim.step(&[]);
+    assert_eq!(sim.economy.cargo(lost), Some(Fixed::from_int(15)));
+    assert!(sim.economy.docks.get(lost).is_none());
+    assert!(sim.economy.stock_amount(player, 0) > Fixed::ZERO);
+}

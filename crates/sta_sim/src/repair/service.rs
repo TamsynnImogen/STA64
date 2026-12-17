@@ -511,6 +511,11 @@ impl Sim {
             _ => return,
         };
         for &id in units {
+            // Steer to the new target only after clearing the hull. Otherwise
+            // collision resolution can eject a ship from inside the builder.
+            if matches!(self.repairs.motion(id), Some(DockMotion::Launching { .. } | DockMotion::Leaving)) {
+                continue;
+            }
             if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
                 self.repairs.end(id);
             }
