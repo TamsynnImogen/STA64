@@ -8,7 +8,8 @@
 //!
 //! - Unit: `hidden`, `invalidAsTarget`, and a lifetime in seconds from
 //!   `autoExpireTime` (read in the Fleet Operations profiles and Native only; Armada I and
-//!   stock Armada II have no such key), else `lifeTimer`.
+//!   stock Armada II have no such key) on any class but a utritium ball, and on a ball its
+//!   `lifeTimer` (no other class reads that key here).
 //! - Weapon with `classLabel = "replaceweapon"`: a [`ReplaceDef`].
 //!   `replacement<i>class<j>` is class `j` of entry `i`, `replacement<i>condition`
 //!   the source ODF the entry applies to, `replacement<i>class<j>randomweight`
@@ -219,9 +220,10 @@ pub fn invalid_as_target(odf: &sta_odf::Odf) -> bool {
     flag(odf, "invalidAsTarget")
 }
 
-/// Lifetime in ticks: `autoExpireTime` where `auto_expire` (the Fleet Operations hooks read it,
-/// Armada I and stock Armada II do not: read from the executables and hooks, static), else, for
-/// a utritium ball (`u_ball_obj`), its `lifeTimer`; `None` when neither applies.
+/// Lifetime in ticks: for a utritium ball (`u_ball_obj`) its `lifeTimer`; for any other class
+/// `autoExpireTime` where `auto_expire` (the Fleet Operations hooks read it on craft classes,
+/// Armada I and stock Armada II do not: read from the executables and hooks, static); `None`
+/// when neither applies.
 ///
 /// The hooks count a non-zero `autoExpireTime` down from the first tick and expire the craft at
 /// zero or below, so a negative one expires it on the first tick (read from the hooks, static).
@@ -230,10 +232,11 @@ pub fn invalid_as_target(odf: &sta_odf::Odf) -> bool {
 /// and hooks, static). A ball without a positive `lifeTimer` gets `None` here; the sim expires
 /// it on its first update.
 pub fn life_ticks(odf: &sta_odf::Odf, class: &str, auto_expire: bool) -> Option<Tick> {
-    if auto_expire && let Some(ticks) = auto_expire_ticks(odf) {
-        return Some(ticks);
+    if class.eq_ignore_ascii_case(U_BALL_CLASS) {
+        // The ball is no craft: the hooks' `autoExpireTime` countdown does not run on it.
+        return life_timer_ticks(odf);
     }
-    if class.eq_ignore_ascii_case(U_BALL_CLASS) { life_timer_ticks(odf) } else { None }
+    if auto_expire { auto_expire_ticks(odf) } else { None }
 }
 
 /// The utritium ball class label, the one class whose objects expire by `lifeTimer` whether hidden
@@ -315,22 +318,23 @@ mod tests {
     }
 
     #[test]
-    fn lifetime_prefers_auto_expire_and_reads_life_timer_on_utritium_balls_only() {
+    fn a_ball_lives_by_its_life_timer_and_other_classes_by_auto_expire_time() {
         let ball = |text: &str, hooked| life_ticks(&odf(text), U_BALL_CLASS, hooked);
-        assert_eq!(ball("autoExpireTime = 0.5\nlifeTimer = 9\n", true), Some(15));
-        assert_eq!(ball("autoExpireTime = 0.5\nlifeTimer = 9\n", false), Some(270), "Armada I and II read no autoExpireTime");
-        assert_eq!(ball("autoExpireTime = 0.5\n", false), None);
-        assert_eq!(ball("autoExpireTime = -1\nlifeTimer = 9\n", true), Some(1), "negative: the first tick");
+        assert_eq!(ball("autoExpireTime = 0.5\nlifeTimer = 9\n", true), Some(270), "no craft: no autoExpireTime");
+        assert_eq!(ball("autoExpireTime = 0.5\nlifeTimer = 9\n", false), Some(270));
+        assert_eq!(ball("autoExpireTime = 0.5\n", true), None);
         assert_eq!(ball("lifeTimer = 1\n", true), Some(30));
         assert_eq!(ball("lifeTimer = 0\n", true), None, "the sim expires it on its first update");
-        assert_eq!(ball("autoExpireTime = 0\nlifeTimer = 1\n", true), Some(30));
         assert_eq!(ball("maxHealth = 1\n", true), None);
-        // Any other class: no engine reads `lifeTimer` on it.
+        let pod = |text: &str, hooked| life_ticks(&odf(text), "pod", hooked);
+        assert_eq!(pod("autoExpireTime = 0.5\nlifeTimer = 9\n", true), Some(15));
+        assert_eq!(pod("autoExpireTime = -1\nlifeTimer = 9\n", true), Some(1), "negative: the first tick");
+        assert_eq!(pod("autoExpireTime = 0.5\nlifeTimer = 9\n", false), None, "Armada I and II read no autoExpireTime");
+        // No other class reads `lifeTimer`.
         for hooked in [false, true] {
-            assert_eq!(life_ticks(&odf("lifeTimer = 9\n"), "pod", hooked), None);
+            assert_eq!(pod("lifeTimer = 9\n", hooked), None);
             assert_eq!(life_ticks(&odf("lifeTimer = 9\n"), "craft", hooked), None);
         }
-        assert_eq!(life_ticks(&odf("autoExpireTime = 0.5\nlifeTimer = 9\n"), "pod", true), Some(15));
         assert_eq!(life_timer_ticks(&odf("autoExpireTime = 0.5\nlifeTimer = 9\n")), Some(270), "lifeTimer alone");
         assert_eq!(life_timer_ticks(&odf("autoExpireTime = 0.5\n")), None);
     }

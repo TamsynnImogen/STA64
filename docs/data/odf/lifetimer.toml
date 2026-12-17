@@ -3,7 +3,7 @@ key = "lifeTimer"
 [manual]
 engine = "A2"
 kind = "float"
-purpose = "Seconds before the object is removed; 0 means permanent"
+purpose = "Seconds before the object is removed; what 0 means depends on the class"
 
 [support]
 status = "partial"

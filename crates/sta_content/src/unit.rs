@@ -364,7 +364,8 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         crate::lifecycle::life_timer_ticks(odf)
     } else {
         let hooked = profile.has_fo_hook() || profile == crate::Profile::Native;
-        d.auto_expire = hooked && crate::lifecycle::auto_expire_ticks(odf).is_some();
+        let ball = d.class.0.eq_ignore_ascii_case(crate::lifecycle::U_BALL_CLASS);
+        d.auto_expire = hooked && !ball && crate::lifecycle::auto_expire_ticks(odf).is_some();
         crate::lifecycle::life_ticks(odf, &d.class.0, hooked)
     };
     d.a1_scout = odf.bool("scout") == Some(true);

@@ -494,3 +494,34 @@ fn a_black_hole_loss_charges_the_destroyed_cost_once() {
         assert_eq!(metal(&sim), before, "{profile:?}: paid when its dying phase started");
     }
 }
+
+/// Stock Armada II reads no `destroyed*Cost`: the same black-hole loss, loaded from an ODF that
+/// sets the key, charges nothing (read from the executable, static).
+#[test]
+fn a_stock_black_hole_loss_charges_nothing() {
+    use sta_content::resources::METAL;
+    // The craft as the stock loader reads it from an ODF that sets the key.
+    let files = [("boat", "classLabel = \"wingman\"\nmaxHealth = 100\ndestroyedMetalCost = -50\n")];
+    let stems: Vec<String> = files.iter().map(|(n, _)| (*n).to_owned()).collect();
+    let mut read = |name: &str, _| files.iter().find(|(f, _)| format!("{f}.odf") == name).map(|(_, t)| (*t).to_owned());
+    let loaded = sta_content::odf::load_with(Profile::Sta2Classic, &Default::default(), &stems, &mut read).unwrap().0;
+    let mut boat = loaded.unit(loaded.key("boat").unwrap()).unwrap().clone();
+    assert_eq!(boat.destroyed_cost, None);
+    boat.movement = MoveStats::from_f32(60.0, 1.0, 1.0, 1.0, 1.0);
+    let mut hole = UnitDef::new("hole", "blackhole_obj");
+    hole.black_hole = Some(sta_content::def::BlackHoleDef { radius: n(100), event_radius: n(10), force: n(50) });
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features())
+        .unit(boat).unit(hole).build().unwrap());
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 5, map: Arc::new(sta_content::MapDef::empty()), content: db.clone(),
+        players: vec![PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "st".into(), control: Control::Idle }],
+        options: GameOptions::default(),
+    });
+    let heading = (Fixed::ZERO, Fixed::ONE);
+    sim.spawn_def(db.key("hole").unwrap(), PlayerId::BENCH, Vec3::ZERO, heading).unwrap();
+    let lost = sim.spawn_def(db.key("boat").unwrap(), PlayerId(1), at(0, 400, 10), heading).unwrap();
+    sim.economy.set_stock(PlayerId(1), [n(100), Fixed::ZERO, n(100), Fixed::ZERO]);
+    assert_eq!(sim.step_black_holes(), vec![PlayerId(1)]);
+    assert!(sim.unit(lost).is_none());
+    assert_eq!(sim.economy.stock_of(PlayerId(1))[METAL], n(100));
+}
