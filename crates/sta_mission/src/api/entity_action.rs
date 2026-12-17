@@ -30,6 +30,8 @@ pub(crate) enum OrderIntent {
     AttackPoint { at: Vec3 },
     /// MINE; `None`: no node, the freighter picks its own (the sim's mining step).
     Mine { node: Option<EntityRef> },
+    /// MINE with the unit itself as the object (`giveOrder(Order.Mine, number)`).
+    MineSelf,
     Special { slot: u8, target: TargetRef },
     /// A command the engine carries out without reading its target (`engine_command`): scout,
     /// search and destroy, repair, the alerts, and the autonomy levels (the level, then Stop).
@@ -42,6 +44,11 @@ pub(crate) enum OrderIntent {
 #[derive(Debug, Clone)]
 pub(crate) enum EntityAction {
     Order(OrderIntent),
+    /// `giveOrder(order)` or `giveOrder(order, number)`: the engine gives the order with the unit
+    /// itself as the object, and only to a live craft (ships, stations and the rest of the engine's
+    /// craft class tree); on anything else, or a dying craft, it does nothing (read from the
+    /// executable, static).
+    SelfOrder(OrderIntent),
     Remove,
     /// `invincible = b`: the per-object invincible flag (`Edit::Invincible`).
     Invincible(bool),
@@ -173,6 +180,7 @@ impl EntityAction {
                 | OrderIntent::Patrol { .. }
                 | OrderIntent::Stop
                 | OrderIntent::Mine { node: None }
+                | OrderIntent::MineSelf
                 | OrderIntent::AttackPoint { .. }
                 | OrderIntent::Special { .. }
                 | OrderIntent::Engine(_)
@@ -186,6 +194,8 @@ impl EntityAction {
             | Self::ForceOntoMap(_)
             | Self::PerceivedTeam(_)
             | Self::Attr(_)
+            // A form without a unit names no other object.
+            | Self::SelfOrder(_)
             | Self::WormholeExpireOnClose => Vec::new(),
         }
     }
@@ -241,6 +251,10 @@ pub(crate) fn parse_order(ctx: &Shared, args: &MultiValue) -> Result<OrderIntent
             // empty (the sim's mining step), as the engine does.
             let node = if matches!(target, Value::Nil) {
                 None
+            } else if matches!(target, Value::Integer(_) | Value::Number(_)) {
+                // A number: MMM hands the engine the unit itself as the object (MMM loader source,
+                // read), and the engine's Mine case treats it as any live object that is no node.
+                return Ok(OrderIntent::MineSelf);
             } else {
                 Some(target_entity(&target).ok_or_else(|| "giveOrder Mine: no target entity".to_owned())?)
             };

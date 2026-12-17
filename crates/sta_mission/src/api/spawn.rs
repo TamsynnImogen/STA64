@@ -466,6 +466,10 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
             let gate = c.alive(id).and_then(|u| c.def(u)).is_some_and(|d| d.class.0 == "wormhole_obj");
             gate && super::edit_feedback::queue(c, "Entity.expireOnClose", Edit::Wormhole(WormholeEdit::ExpireOnClose(id))).is_ok()
         }
+        EntityAction::SelfOrder(intent) => {
+            let craft = c.alive(id).is_some_and(|unit| super::a2::queries::engine_craft(c, unit));
+            craft && dispatch(c, EntityRef::Existing(id), EntityAction::Order(intent))
+        }
         EntityAction::Order(intent) => match intent {
             OrderIntent::Move { to, queue } => c.order(id, |units| Order::Move { units, to, queue, mode: None }),
             OrderIntent::MoveWarp { to, queue } => c.order(id, |units| Order::MoveWarp { units, to, queue }),
@@ -479,7 +483,8 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
             }),
             OrderIntent::Patrol { points } => c.order(id, |units| Order::Patrol { units, points }),
             OrderIntent::AttackPoint { at } => c.order(id, |units| Order::AttackPoint { units, at }),
-            // STA64 has no auto-special match option: its setup always allows the special-weapon level.
+            // The engine sets the special-weapon level only while the match allows automatic special
+            // weapons, on by default; STA64 has no such option yet and plays the default.
             OrderIntent::Engine(command) => command.orders(id).into_iter().all(|order| c.order(id, |_| order)),
             OrderIntent::Stop => c.order(id, |units| Order::Stop { units }),
             OrderIntent::Attack { target } => match target.id() {
@@ -487,6 +492,7 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
                 None => false,
             },
             OrderIntent::Mine { node: None } => c.order(id, |units| Order::Mine { units, node: EntityId::NONE }),
+            OrderIntent::MineSelf => c.order(id, |units| Order::Mine { units, node: id }),
             OrderIntent::Mine { node: Some(node) } => match node.id() {
                 Some(node) => c.order(id, |units| Order::Mine { units, node }),
                 None => false,

@@ -449,6 +449,45 @@ fn a_mine_order_on_an_own_craft_ends_the_work_of_a_freighter_with_a_weapon_for_s
     }
 }
 
+/// A script's Mine order whose target is the freighter itself (Roots `giveOrder(Order.Mine, n)`).
+/// The engine's Mine case treats it as any other live object that is no node: a freighter whose
+/// class names a weapon for ships turns it into an attack on itself, which its weapon refuses
+/// (own team), and its node is cleared; any other freighter keeps its node and mines on. A craft
+/// that is no freighter is left alone (read from the executable, static).
+#[test]
+fn a_scripts_mine_order_on_the_freighter_itself_follows_the_other_object_rule() {
+    let armed = sta_content::fake::db().units().find(|u| u.odf == "fx_frigate").unwrap().hardpoints.clone();
+    for (profile, with_weapon) in A2_FAMILY.into_iter().flat_map(|p| [(p, true), (p, false)]) {
+        let mut sim = game(content(profile, |u| {
+            if with_weapon && u.odf == "fx_miner" {
+                u.hardpoints = armed.clone();
+                u.weapon_for_ships = Some("fx_beam".to_owned());
+            }
+        }));
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(600, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(500, 0));
+        mine(&mut sim, HUMAN, f, moon);
+        assert!(sim.economy.is_mining(f), "{profile:?}");
+        let (hull, pos) = (sim.unit(f).unwrap().hull[0], sim.unit(f).unwrap().pos);
+        let order = Order::Mine { units: vec![f], node: f };
+        sim.step(&[Command { player: HUMAN, seq: 2, kind: CommandKind::ScriptOrder(order) }]);
+        for _ in 0..60 {
+            sim.step(&[]);
+        }
+        let node = sim.economy.miners.get(f).map(|m| m.node).filter(|&n| n != EntityId::NONE);
+        if with_weapon {
+            assert!(!sim.economy.is_mining(f), "{profile:?}: the work ends");
+            assert_eq!(node, None, "{profile:?}: the node is cleared");
+            // The engine keeps itself as the attack target at range zero: it neither moves nor fires.
+            assert_eq!(sim.unit(f).unwrap().pos, pos, "{profile:?}: holds");
+            assert_eq!(sim.unit(f).unwrap().hull[0], hull, "{profile:?}: never fires at itself");
+        } else {
+            assert_eq!(node, Some(moon), "{profile:?}: the node is kept");
+            assert!(sim.economy.is_mining(f), "{profile:?}: mines on");
+        }
+    }
+}
+
 /// An idle empty record whose node is gone: Armada I and Native drop it, as before (the node and
 /// the carried resource are kept only in the Armada II family).
 #[test]
