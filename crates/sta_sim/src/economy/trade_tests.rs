@@ -180,6 +180,9 @@ fn built_cargo_ship_shuttles_and_pays_both_owners_after_reload() {
     assert!(command(&mut sim, ship, TradeAction::Auto(home)));
     assert!(!command(&mut sim, ship, TradeAction::Auto(home)));
     assert!(command(&mut sim, ship, TradeAction::Auto(away)));
+    // A trading freighter aims itself: move-goal displacement leaves it alone.
+    until(&mut sim, |sim| sim.unit(ship).unwrap().target.is_some());
+    assert!(!sim.on_plain_move(sim.unit(ship).unwrap()));
     until(&mut sim, |sim| {
         hold(sim, ship).is_some_and(|h| h.amount < n(40))
     });

@@ -38,19 +38,19 @@ affect separation.
 ## Move goals inside a stopped object
 
 In Armada II and the Fleet Operations profiles, a craft whose move goal lies
-inside a stopped craft, station or planet near the moving craft (not near the
-goal) has its goal turned toward that object's
-edge, keeping the distance it still has to fly. The goal is worked out again
+inside a stopped craft, station or planet (not a background planet) near the
+moving craft (not near the goal) has its goal turned toward that object's edge,
+keeping the distance it still has to fly. The goal is worked out again
 each tick from the last one, so it leaves the object over a few ticks and the
 craft ends beside the object instead of pushing into it. The test sphere is
 the two objects' full bounding radii added together.
 
 - An object counts while it is stopped or nearly so (a fixed engine threshold).
 - `avoidanceClass = 0` on an object's class opts it out; any other value, or
-  none, lets it displace goals. Moons, black holes, fields and nebulae never
-  do.
+  none, lets it displace goals. Moons, background planets, black holes, fields
+  and nebulae never do.
 - Craft of the moving craft's own group never displace its goal, so a group
-  stays together.
+  stays together. A formation follower's slot point is not displaced.
 - A class with `is_starbase = 1`, and any moving station, never has its goal
   displaced.
 - A goal on the straight line from the craft through the object's centre is

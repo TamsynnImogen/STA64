@@ -624,6 +624,8 @@ fn a_freighter_whose_weapon_for_ships_is_not_mounted_stops_mining_and_closes_in(
         if a2 {
             sim.step(&[]);
             assert_eq!(sim.unit(f).unwrap().target.map(|t| t.x), Some(sim.unit(enemy).unwrap().pos.x), "{profile:?}");
+            // It aims itself: move-goal displacement leaves its approach alone.
+            assert!(!sim.on_plain_move(sim.unit(f).unwrap()), "{profile:?}");
             // A cloaked target is approached by where it is.
             let e = sim.units.get_mut(enemy).unwrap();
             e.flags = e.flags.with(crate::view::UnitFlags::CLOAKED, true);

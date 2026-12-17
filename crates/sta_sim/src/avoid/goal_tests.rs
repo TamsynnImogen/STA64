@@ -61,6 +61,7 @@ fn db(profile: Profile) -> Arc<ContentDb> {
             .unit(starbase)
             .unit(still("tq_depot", "starbase", Some(7)))
             .unit(still("tq_world", "planet", None))
+            .unit(still("tq_backdrop", "planet_obj", None))
             .unit(still("tq_rock", "moon", Some(10)))
             .unit(still("tq_hole", "blackhole", None))
             .build()
@@ -163,8 +164,8 @@ fn a_parked_craft_is_no_longer_shoved_and_the_goal_leaves_it_over_ticks() {
 }
 
 #[test]
-fn class_zero_moons_and_black_holes_never_displace() {
-    for obstacle in ["tq_opt_out", "tq_rock", "tq_hole"] {
+fn class_zero_moons_black_holes_and_background_planets_never_displace() {
+    for obstacle in ["tq_opt_out", "tq_rock", "tq_hole", "tq_backdrop"] {
         let (t, goal) = one_tick(Profile::Sta2Classic, obstacle, "tq_cutter", p3(300, 0, 10));
         assert_eq!(t, Some(goal), "{obstacle}");
     }
