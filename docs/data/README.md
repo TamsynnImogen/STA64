@@ -69,7 +69,9 @@ Fields that would be empty are left out. Key and entry names only, never values 
   no grade; `ignored` already says what STA64 does there). The single word stays the shorthand for
   "the same in every game", and a table whose words all agree is written as that word. The key
   table and the counts also use one overall word for a table: the common word when the games
-  agree, else `partial` when some game applies the key (`yes` or `partial`), else `parsed`. When
+  agree, else `partial` when some game applies the key (`yes` or `partial`), else `parsed` (so one
+  game `parsed` and the rest `no` is `parsed`). A table is never empty: a key ignored in every
+  profile takes one word. When
   you finish a key for a game, set that game's word.
 - `ignored`: the profiles where the key has no effect in the original and STA64 takes nothing
   from it, from `A1`, `A2`, `FO3`, `FO4`, `Roots` (Armada I, stock Armada II, Fleet Operations 3.x,

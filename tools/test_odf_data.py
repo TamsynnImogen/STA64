@@ -132,9 +132,50 @@ class PerGameStatus(unittest.TestCase):
                               'ignored = ["A1"]\n', "A1, which is in `ignored`"),
                              ('status = { FO = "yes" }\n', "bad status entry"),
                              ('status = { A1 = "maybe" }\n', "bad status entry"),
-                             ('status = ["yes"]\n', "must be a word")]:
+                             ('status = ["yes"]\n', "must be a word"),
+                             ('status = {}\n', "status table is empty"),
+                             ('status = {}\nignored = ["A1", "A2", "FO3", "FO4", "Roots"]\n', "must be one word"),
+                             ('status = { A1 = "yes" }\nignored = ["A1", "A2", "FO3", "FO4", "Roots"]\n',
+                              "must be one word")]:
             with self.subTest(support=support), self.assertRaisesRegex(o.DataError, msg):
                 self.load(support)
+
+
+    def test_one_game_parsed_and_the_rest_no_is_parsed(self):
+        self.assertEqual(o.overall_status({"A1": "parsed", "A2": "no"}), "parsed")
+        with self.assertRaises(o.DataError):
+            o.overall_status({})
+
+    def test_a_config_entry_takes_a_table_too(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(Path(d) / "rts_cfg.h" / "some_entry.toml",
+                  'file = "RTS_CFG.h"\nentry = "SOME_ENTRY"\n'
+                  'status = { A2 = "yes", FO3 = "no", FO4 = "no", Roots = "no" }\nignored = ["A1"]\n')
+            [c] = o.load_cfg(Path(d))
+            self.assertEqual(c["status"], "partial")
+            self.assertEqual(c["games"], {"A2": "yes", "FO3": "no", "FO4": "no", "Roots": "no"})
+            self.assertIn('status = { A2 = "yes", FO3 = "no", FO4 = "no", Roots = "no" }', o.cfg_text(c))
+
+    def test_the_key_table_and_the_counts_carry_the_per_game_words(self):
+        import odf_progress
+        with tempfile.TemporaryDirectory() as d:
+            write(Path(d) / "mixed.toml", 'key = "mixed"\n[support]\n'
+                  'status = { A2 = "no", FO3 = "yes", FO4 = "yes", Roots = "partial" }\nignored = ["A1"]\n')
+            write(Path(d) / "plain.toml", 'key = "plain"\n[support]\nstatus = "yes"\n')
+            keys = o.load_keys(Path(d))
+        scan = {"mixed": dict(key="mixed", A1="1", A2="1", FO="1", kind="int"),
+                "plain": dict(key="plain", A1="1", A2="1", FO="0", kind="int"),
+                "none": dict(key="none", A1="0", A2="1", FO="0", kind="int")}
+        rows = {r[0]: r for r in o.key_rows(keys, scan)}
+        self.assertEqual(o.KEY_COLUMNS[10], "sta64_games")
+        self.assertEqual(rows["mixed"][7], "partial")
+        self.assertEqual(rows["mixed"][10], "A2:no;FO3:yes;FO4:yes;Roots:partial")
+        self.assertEqual(rows["plain"][10], "")
+        counts = odf_progress.per_game(keys, list(rows.values()))
+        self.assertEqual(counts["A1"], dict(yes=1, partial=0, parsed=0, no=0, ignored=1))
+        self.assertEqual(counts["A2"], dict(yes=1, partial=0, parsed=0, no=2, ignored=0))
+        self.assertEqual(counts["Roots"], dict(yes=0, partial=1, parsed=0, no=0, ignored=0))
+        self.assertEqual(counts["FO3"], dict(yes=1, partial=0, parsed=0, no=0, ignored=0))
 
 
 class Join(unittest.TestCase):

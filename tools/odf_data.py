@@ -139,6 +139,11 @@ def parse_status(value, ignored: list, where: str):
     if not isinstance(value, dict):
         raise DataError(f"{where}: status must be a word ({', '.join(STATUSES)}) "
                         "or a table of profile = word")
+    if not live:
+        raise DataError(f"{where}: every profile is in `ignored`, so status must be one word, not a table")
+    if not value:
+        raise DataError(f"{where}: status table is empty (name every profile not in `ignored`, "
+                        "or use one word)")
     for game, word in value.items():
         if game not in PROFILES or word not in STATUSES:
             raise DataError(f"{where}: bad status entry {game} = {word!r} "
@@ -158,6 +163,8 @@ def overall_status(per_game: dict) -> str:
     when some game applies it (`yes` or `partial`: applied for some profiles only), else `parsed`
     (read somewhere, applied nowhere)."""
     words = set(per_game.values())
+    if not words:
+        raise DataError("overall_status needs at least one game")
     if len(words) == 1:
         return words.pop()
     if words & {"yes", "partial"}:
