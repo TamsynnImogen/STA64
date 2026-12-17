@@ -28,7 +28,7 @@ pub(in crate::api::a2) fn craft_family(class: &str) -> Option<bool> {
 /// (ships, stations and every producer, the `planet` class and mine arrays included; read from
 /// the executable, static: the class tree in `README.md`). A class the family table does not
 /// know falls back to STA64's kind (a craft or station); with no content a unit is a craft.
-pub(in crate::api::a2) fn engine_craft(c: &Ctx, u: &UnitView) -> bool {
+pub(in crate::api) fn engine_craft(c: &Ctx, u: &UnitView) -> bool {
     c.def(u).is_none_or(|d| {
         craft_family(&d.class.0).unwrap_or_else(|| matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station))
     })

@@ -42,6 +42,11 @@ pub(crate) enum OrderIntent {
 #[derive(Debug, Clone)]
 pub(crate) enum EntityAction {
     Order(OrderIntent),
+    /// `giveOrder(order)` or `giveOrder(order, number)`: the engine gives the order with the unit
+    /// itself as the object, and only to a live craft (ships, stations and the rest of the engine's
+    /// craft class tree); on anything else, or a dying craft, it does nothing (read from the
+    /// executable, static).
+    SelfOrder(OrderIntent),
     Remove,
     /// `invincible = b`: the per-object invincible flag (`Edit::Invincible`).
     Invincible(bool),
@@ -186,6 +191,8 @@ impl EntityAction {
             | Self::ForceOntoMap(_)
             | Self::PerceivedTeam(_)
             | Self::Attr(_)
+            // A form without a unit names no other object.
+            | Self::SelfOrder(_)
             | Self::WormholeExpireOnClose => Vec::new(),
         }
     }

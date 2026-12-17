@@ -681,8 +681,19 @@ impl UserData for Entity {
 /// `unit:giveOrder(Order.X, target?, queue?)`. Orders the sim has no
 /// command for are counted in `Ctx::unsupported`.
 fn give_order(ctx: &Shared, key: EntityRef, args: &MultiValue) {
+    // Without a unit (no second argument, or a number) MMM hands the engine the caller itself as
+    // the object, through the call that acts only on a live craft (MMM loader source, read; the
+    // engine call read from the executable, static).
+    let without_unit = matches!(args.get(1), None | Some(Value::Nil | Value::Integer(_) | Value::Number(_)));
+    if without_unit && let Some(id) = key.id() {
+        let c = ctx.borrow();
+        if !c.alive(id).is_some_and(|unit| super::a2::queries::engine_craft(&c, unit)) {
+            return;
+        }
+    }
     let parsed = parse_order(ctx, args);
     match parsed {
+        Ok(intent) if without_unit => { spawn::queue_action(&mut ctx.borrow_mut(), key, EntityAction::SelfOrder(intent)); }
         Ok(intent) => { spawn::queue_action(&mut ctx.borrow_mut(), key, EntityAction::Order(intent)); }
         Err(reason) => ctx.borrow_mut().unsupported(&reason),
     }

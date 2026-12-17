@@ -1,0 +1,3 @@
+# Follow-ups from mission giveOrder on non-craft callers (mission/giveorder-noncraft)
+
+- [ ] Match option "automatic special weapons" (Armada II family): the original's game setup has it in the multiplayer advanced options, on by default (also in campaign), and the engine sets a craft's special-weapon autonomy (the player's buttons, `CommandAllShips`, `SetCommandWhatWhoVO`, `giveOrder(Order.SpecialWeapon*)`) only while it is on. STA64 has no such option and always plays the default, so nothing differs until a match turns it off. Add the setup field and the menu item, then gate `Order::Autonomy { kind: SpecialWeapon }` on it. (read from the executable, static)

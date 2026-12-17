@@ -141,7 +141,12 @@ player's input would. This keeps scripts deterministic in lockstep.
 `giveOrder` with `Order.MoveLow`, `MoveMedium` or `MoveHigh` sets the unit's
 movement autonomy, and with `Order.SpecialWeaponNone`, `SpecialWeaponMedium` or
 `SpecialWeaponHigh` its special-weapon autonomy; the unit then stops. Neither
-is a move or a special attack. `Order.RedAlert`, `YellowAlert` and `GreenAlert`
+is a move or a special attack. The special-weapon level is set as with the
+original's automatic special weapons option at its default (on); STA64 has no
+such match option yet. `giveOrder(order)` and `giveOrder(order, number)` act
+only on a live craft (ships, stations, yards and the rest of the engine's craft
+classes); on any other object, such as a wormhole or a nebula, or on a dying
+unit they do nothing and are not counted, as in the original. `Order.RedAlert`, `YellowAlert` and `GreenAlert`
 set the unit's alert as the player's buttons do. `Order.Scout`,
 `SearchAndDestroy` and `Repair` ignore any target given with them, as the
 engine does. `Order.Go`, `GoWarp` and `Patrol` take a `Path(name)`: the unit
