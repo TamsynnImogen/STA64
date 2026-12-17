@@ -1,4 +1,4 @@
-# PR #TBD: Roots keys: yards place new units ahead of them when the build point is missing, as in the original
+# PR #2172: Roots keys: yards place new units ahead of them when the build point is missing, as in the original
 
 Evidence grade: read from the executable, static (stock Armada II; the Fleet
 Operations builds and Roots run the same routine unchanged). Armada I and Native
