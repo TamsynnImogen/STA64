@@ -791,11 +791,8 @@ fn step_sim(
     // peer, nothing desyncs.
     if let Some(content) = &content {
         let speed = content.0.rules().game_speed(content.0.profile());
-        clock.set_game_speed(if cinematic.is_some_and(|cam| cam.locked) {
-            crate::clock::cineractive_speed_factor(speed)
-        } else {
-            crate::clock::game_speed_factor(link.real_curr().attrs.game_speed, speed)
-        });
+        let cineractive = cinematic.is_some_and(|cam| cam.locked);
+        clock.set_game_speed(crate::clock::wall_pace(link.real_curr().attrs.game_speed, speed, cineractive));
     }
     clock.end_frame();
 }

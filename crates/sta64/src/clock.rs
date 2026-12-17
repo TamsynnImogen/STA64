@@ -85,13 +85,23 @@ pub fn game_speed_factor(setting: Option<u16>, speed: sta_content::GameSpeed) ->
     }
 }
 
-/// The pace while a cineractive runs: the engines' speed modifier is 1.0 whatever the setting
-/// in their cineractive mode (Roots: the mode the cineractive sets, read from the executable,
-/// static; Armada I the same), so the sim runs at real time, which against STA64's 1x (the default
-/// setting times `GAMESPEED_SCALING`) is the inverse of that product.
-pub fn cineractive_speed_factor(speed: sta_content::GameSpeed) -> f64 {
-    let modifier = speed.default_setting as f64 * f64::from(speed.scaling.to_f32());
-    if modifier.is_finite() && modifier > 0.0 { 1.0 / modifier } else { 1.0 }
+/// The pace a session starts at, relative to real time: the profile's default setting times
+/// `GAMESPEED_SCALING` (`cfgDEFAULT_GAMESPEED`, read from the executable, static), worked out in
+/// single precision as the engine does, so the compiled values give real time exactly. STA64's 1x
+/// and the session's setting ([`game_speed_factor`]) are relative to this pace.
+pub fn session_pace(speed: sta_content::GameSpeed) -> f64 {
+    let pace = speed.default_setting as f32 * speed.scaling.to_f32();
+    if pace.is_finite() && pace > 0.0 { f64::from(pace) } else { 1.0 }
+}
+
+/// The wall-clock pace of the sim, relative to real time, that the clock is set to each frame
+/// ([`AnimClock::set_game_speed`]): the session's setting relative to the default
+/// ([`game_speed_factor`]) times the session's own pace ([`session_pace`]). While a cineractive
+/// runs it is real time exactly, whatever the setting and the pace: the engines' speed modifier is
+/// 1.0 in their cineractive mode (Roots: the cineractive's constructor sets the view mode the
+/// modifier tests; Armada I the same; read from the executable, static).
+pub fn wall_pace(setting: Option<u16>, speed: sta_content::GameSpeed, cineractive: bool) -> f64 {
+    if cineractive { 1.0 } else { game_speed_factor(setting, speed) * session_pace(speed) }
 }
 
 /// Anim time: sim time at the last tick plus `alpha` ticks. Stands while
@@ -326,14 +336,41 @@ mod tests {
         wall.set_game_speed(f64::NAN);
         assert_eq!(frames(&mut wall, four_ticks, 1), [4], "a bad factor falls back to 1x");
         // A cineractive runs at real time: 1x where the default setting's modifier is one.
-        assert_eq!(cineractive_speed_factor(sta_content::GameSpeed { default_setting: 4, scaling: sta_content::Fixed::from_f64(0.25) }), 1.0);
-        assert_eq!(cineractive_speed_factor(sta_content::GameSpeed { default_setting: 2, scaling: sta_content::Fixed::ONE }), 0.5);
-        assert_eq!(cineractive_speed_factor(sta_content::GameSpeed { default_setting: 0, scaling: sta_content::Fixed::ONE }), 1.0);
         wall.set_paused(true);
         assert_eq!(wall.begin_frame(four_ticks), 0, "a pause holds whatever the speed");
         let mut bench = AnimClock::new(ClockMode::Bench { step: four_ticks }, 0);
         bench.set_game_speed(2.0);
         assert_eq!(bench.begin_frame(1.0), 4, "a bench clock keeps its fixed step");
+    }
+
+    #[test]
+    fn a_session_starts_at_the_default_setting_times_the_scaling() {
+        use sta_content::{Fixed, GameSpeed, Profile, Rules};
+        assert_eq!(session_pace(GameSpeed::compiled()), 1.0, "the compiled values are real time exactly");
+        let doubled = GameSpeed { default_setting: 6, ..GameSpeed::compiled() };
+        assert_eq!(session_pace(doubled), 2.0);
+        let halved = GameSpeed { default_setting: 3, scaling: Fixed::from_f64(1.0 / 6.0) };
+        assert!((session_pace(halved) - 0.5).abs() < 1e-6);
+        assert_eq!(session_pace(GameSpeed { default_setting: 0, ..GameSpeed::compiled() }), 1.0);
+        // Through the pace the clock is set to: the session's own pace, then a setting relative to it.
+        let four_ticks = 4.0 / TICK_HZ as f64;
+        let mut wall = AnimClock::default();
+        wall.set_game_speed(wall_pace(None, doubled, false));
+        assert_eq!(frames(&mut wall, four_ticks, 1), [8], "no setting written: the session's default pace");
+        wall.set_game_speed(wall_pace(Some(3), doubled, false));
+        assert_eq!(frames(&mut wall, four_ticks, 1), [4], "half the default setting: half the session's pace");
+        // A cineractive runs at real time exactly, also where the header sets another pace.
+        let header = Rules::from_header("int cfgDEFAULT_GAMESPEED = 6;\nfloat GAMESPEED_SCALING = 0.5;\n").0;
+        let roots = header.game_speed(Profile::Fo4);
+        assert_eq!(wall_pace(None, roots, false), 3.0);
+        assert_eq!(wall_pace(Some(12), roots, false), 6.0);
+        assert_eq!(wall_pace(Some(12), roots, true), 1.0);
+        wall.set_game_speed(wall_pace(Some(12), roots, true));
+        assert_eq!(frames(&mut wall, four_ticks, 1), [4]);
+        // Every other profile ignores the keys: real time at the default setting.
+        for other in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Sta1Classic] {
+            assert_eq!(wall_pace(None, header.game_speed(other), false), 1.0, "{other:?}");
+        }
     }
 
     /// Run frames of `dt` and return the ticks each frame ran.
