@@ -251,9 +251,14 @@ impl Sim {
                         && !unit.flags.contains(UnitFlags::CLOAKED)
                         && !unit.flags.contains(UnitFlags::DYING)
                         && !claimed.contains(&unit.id)
+                        && self.active_tractor_for(&db, unit.id).is_none()
                         && self.is_derelict(unit.id) == Some(true)
                 })
-                .min_by_key(|unit| (crate::combat::weapons::flat(pos, unit.pos).1, unit.id));
+                // The salvage search includes altitude (Armada II executable, static).
+                .min_by_key(|unit| {
+                    let dy = u128::from(pos.y.to_bits().abs_diff(unit.pos.y.to_bits()));
+                    (crate::group::dist_sq_xz(pos, unit.pos).saturating_add(dy * dy), unit.id)
+                });
             let Some(target) = target else {
                 self.set_target(id, Some(exit_point(pos, bounds)));
                 continue;
@@ -466,6 +471,36 @@ mod tests {
                 .is_some_and(|&amount| amount > Fixed::ZERO)
         );
         assert!(sim.economy.stock_of(NEUTRAL).is_empty());
+    }
+
+    #[test]
+    fn a_late_derelict_is_found_by_distance_including_altitude() {
+        let (mut sim, db, wreck) = scenario();
+        sim.step(&[]);
+        let scav = sim.ferengi.actors.iter().find(|(_, role)| **role == FerengiRole::Scavenger).unwrap().0;
+        let origin = sim.units.get(scav).unwrap().pos;
+        let other = sim.spawn_def(db.key("wreck").unwrap(), PlayerId(1), origin, (Fixed::ZERO, Fixed::ONE)).unwrap();
+        sim.units.get_mut(other).unwrap().pos.y = Fixed::from_int(180);
+        sim.units.get_mut(wreck).unwrap().pos = Vec3 {
+            x: origin.x * Fixed::from_f64(0.9), z: origin.z * Fixed::from_f64(0.9), ..origin
+        };
+        let ship = sim.units.get_mut(wreck).unwrap();
+        ship.flags = ship.flags.with(UnitFlags::ENGINES_OFF, true);
+        for _ in 0..TICK_HZ { sim.step(&[]); }
+        assert_eq!(sim.is_derelict(wreck), Some(false));
+        assert!(sim.scavenger_tractor(&db, scav).unwrap().2.is_none());
+        let disable = |id, seq| Command {
+            player: PlayerId::SCRIPT, seq, kind: CommandKind::Edit(Edit::UnitCrew(id, Fixed::ZERO)),
+        };
+        sim.step(&[disable(wreck, 1), disable(other, 2)]);
+        for _ in 0..TICK_HZ {
+            if let Some(target) = sim.scavenger_tractor(&db, scav).and_then(|s| s.2) {
+                assert_eq!(target, wreck);
+                return;
+            }
+            sim.step(&[]);
+        }
+        panic!("no tow");
     }
 
     #[test]

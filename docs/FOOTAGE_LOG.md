@@ -58,6 +58,8 @@ are player numbers; numbers are rounded to 3 decimals; a field that is not known
 | `pause` | the game is paused or resumed | `on`, `reason` (a pause still on when the match or the app ended is closed with it, never with a false resume) |
 | `destroyed` | a unit the local player saw is destroyed | `id`, `by`, `class`, `owner` |
 | `shields_down` | a seen unit's shields fail on a facing; once per unit and facing until that shield reads above zero again (the sim raises the event on every hit while it is down) | `id`, `facing` (0 fore, 1 aft, 2 port, 3 starboard), `class`, `owner` |
+| `mining` | the local freighter changes work phase | `id`, `phase`, `dock` (world position on entry, otherwise null) |
+| `promotion` | a local craft gains rank | `id`, `owner` |
 | `built` | a unit is finished | `id`, `builder`, `class`, `owner` |
 | `cloak` | a unit cloaks or decloaks | `id`, `on`, `class`, `owner` |
 | `fight` | a fight starts or stops anywhere the local player can see | `on`, `units` (fighting now), `reason` (an `off` written because the match or the app ended) |

@@ -7,6 +7,7 @@ use sta_content::ContentDb;
 use sta_core::{ContentKey, EntityId, Fixed, Vec3};
 
 use super::{DOCK_ARRIVE, Economy, Phase, dist, mining_range, per_tick, reach};
+use crate::repair::dock::{DockFrame, DockMotion};
 use crate::view::{ProducerRow, UnitFlags};
 use crate::world::{Entities, Entity, Table};
 
@@ -14,6 +15,7 @@ use crate::world::{Entities, Entity, Table};
 pub(super) struct Ticket {
     pub station: EntityId,
     pub joined: Option<u64>,
+    pub motion: Option<DockMotion>,
 }
 
 pub(crate) type DockRec = Vec<(EntityId, EntityId, Option<u64>)>;
@@ -41,24 +43,56 @@ impl Berth {
             };
         };
         let (x, z) = turn(station.heading, point.offset);
+        let heading = turn(station.heading, point.dir);
+        // Armada I offsets the queue behind the node (executable, static).
+        // Free ship placement still uses the node itself.
+        let buffer = if db.profile() == sta_content::Profile::Sta1Classic {
+            def.and_then(|d| d.stats.docking_buffer).unwrap_or(Fixed::from_int(70))
+        } else { Fixed::ZERO };
         Self {
             pos: Vec3 {
-                x: station.pos.x + x,
+                x: station.pos.x + x - heading.0 * buffer,
                 y: station.pos.y + point.height,
-                z: station.pos.z + z,
+                z: station.pos.z + z - heading.1 * buffer,
             },
-            heading: turn(station.heading, point.dir),
+            heading,
             extent,
             authored: true,
         }
     }
 
+    /// Keep normal steering outside the station. Use the yard's guided motion for the
+    /// last leg. Clearance includes the offset so even a recessed node clears the hull.
+    /// The node is authored. The corridor length and motion for mining are interim.
+    pub(super) fn corridor(&self, db: &ContentDb, ship: ContentKey, station: Vec3) -> Option<DockFrame> {
+        if !self.authored || db.profile() == sta_content::Profile::Native {
+            return None;
+        }
+        let width = span(db, ship, true);
+        let clearance = dist(station, self.pos) + width;
+        Some(DockFrame {
+            entry: self.waiting_point(clearance),
+            exit: self.along(self.extent + clearance),
+            a1_limits: (db.profile() == sta_content::Profile::Sta1Classic).then(|| {
+                let stats = &db.unit(ship).expect("miner definition").stats;
+                // Dock speed multiplier and yaw cap (Armada I executable, static).
+                (stats.docking_speed_factor.unwrap_or(Fixed::from_int(2)),
+                 stats.docking_yaw.unwrap_or(Fixed::from_f64(0.48)))
+            }),
+            heading: self.heading,
+            point: self.pos,
+        })
+    }
+
     pub(super) fn waiting_point(&self, waiting_span: Fixed) -> Vec3 {
-        let distance = self.extent + waiting_span;
+        self.along(-self.extent - waiting_span)
+    }
+
+    fn along(&self, distance: Fixed) -> Vec3 {
         Vec3 {
-            x: self.pos.x - self.heading.0 * distance,
+            x: self.pos.x + self.heading.0 * distance,
             y: self.pos.y,
-            z: self.pos.z - self.heading.1 * distance,
+            z: self.pos.z + self.heading.1 * distance,
         }
     }
 }
@@ -105,7 +139,7 @@ pub(super) fn rate(
     let def = db.unit(station.def)?;
     // Orbital processors remain compatible with Native economy fixtures.
     // Armada II's PlanetMiningBase is a separate class without a transfer interface.
-    if !def.receives_freight()
+    if !def.receives_freight_in(db.profile())
         && !(db.profile() == sta_content::Profile::Native && def.class.0 == "p_mining")
     {
         return None;
@@ -119,6 +153,31 @@ pub(super) fn rate(
 }
 
 impl Economy {
+    pub(crate) fn guiding_miner(&self, id: EntityId) -> bool {
+        self.docks.get(id).is_some_and(|ticket| ticket.motion.is_some())
+    }
+
+    pub(crate) fn freight_motions(&self) -> Vec<(EntityId, DockMotion)> {
+        self.docks.iter().filter_map(|(id, ticket)| Some((id, ticket.motion?))).collect()
+    }
+
+    pub(crate) fn restore_freight_motions(&mut self, rows: Vec<(EntityId, DockMotion)>) -> Option<()> {
+        for (id, motion) in rows {
+            let ticket = self.docks.get_mut(id)?;
+            let miner = self.miners.get(id)?;
+            ticket.joined?;
+            let valid = match motion {
+                DockMotion::Aligning { t, .. } => miner.phase == Phase::ToDock && (Fixed::ZERO..Fixed::ONE).contains(&t),
+                DockMotion::Leaving => miner.phase == Phase::Unloading && miner.cargo == Fixed::ZERO,
+                DockMotion::Docked => miner.phase == Phase::Unloading,
+                DockMotion::Launching { .. } => false,
+            };
+            if !valid || ticket.motion.is_some() { return None; }
+            ticket.motion = Some(motion);
+        }
+        Some(())
+    }
+
     /// Only a freighter's assigned facility is passable during docking.
     pub(crate) fn collision_dock_of(&self, id: EntityId) -> Option<EntityId> {
         self.docks.get(id).map(|ticket| ticket.station).or_else(|| self.trade_dock_of(id))
@@ -189,6 +248,7 @@ impl Economy {
         let ticket = Ticket {
             station: station.id,
             joined: None,
+            motion: None,
         };
         self.docks.insert(id, ticket);
         Some(ticket)
@@ -199,7 +259,7 @@ impl Economy {
         match self.docks.get(id).copied() {
             Some(ticket) if ticket.station == station => ticket,
             _ => {
-                let ticket = Ticket { station, joined: None };
+                let ticket = Ticket { station, joined: None, motion: None };
                 self.docks.insert(id, ticket);
                 ticket
             }
@@ -267,7 +327,13 @@ impl Economy {
                 .get_mut(id)
                 .filter(|m| m.phase == Phase::Unloading)
             {
-                miner.phase = Phase::ToDock;
+                miner.phase = if miner.cargo > Fixed::ZERO {
+                    Phase::ToDock
+                } else if miner.node == EntityId::NONE {
+                    Phase::Idle
+                } else {
+                    Phase::ToNode
+                };
                 miner.unloaded = Fixed::ZERO;
                 self.announce.push(id);
             }
@@ -325,7 +391,7 @@ impl Economy {
                     && joined.is_none_or(|arrival| arrival <= tick)
                     && (phase != Phase::Unloading
                         || (joined.is_some() && occupied.insert(station))))
-                .then_some((id, Ticket { station, joined }))
+                .then_some((id, Ticket { station, joined, motion: None }))
             })
             .collect::<Option<Vec<_>>>()?;
         let docks = Table::from_rows(rows)?;

@@ -137,6 +137,10 @@ impl Repairs {
         }
     }
 
+    pub(crate) fn launch(&mut self, ship: EntityId, yard: EntityId, exit: crate::Vec3) {
+        self.set_motion(ship, yard, DockMotion::Launching { exit });
+    }
+
     pub(crate) fn guided(&self, ship: EntityId) -> bool {
         self.motion(ship).is_some()
     }
@@ -174,7 +178,7 @@ impl Repairs {
                 || units.get(yard).is_none_or(|u| u.kind != EntityKind::Station)
                 || self.beam_of(ship).is_some()
                 || match motion {
-                    DockMotion::Leaving => self.yard_of(ship).is_some(),
+                    DockMotion::Leaving | DockMotion::Launching { .. } => self.yard_of(ship).is_some(),
                     DockMotion::Docked => self.queue(yard).first() != Some(&ship),
                     DockMotion::Aligning { t, .. } => self.queue(yard).first() != Some(&ship)
                         || t < Fixed::ZERO || t >= Fixed::ONE,
@@ -285,6 +289,10 @@ impl Repairs {
                     }
                     DockMotion::Docked => h.u64(1),
                     DockMotion::Leaving => h.u64(2),
+                    DockMotion::Launching { exit } => {
+                        h.u64(3);
+                        for value in [exit.x, exit.y, exit.z] { h.fixed(value); }
+                    }
                 }
             }
         }
@@ -656,9 +664,21 @@ impl Sim {
 
     fn step_repair_departures(&mut self, db: &ContentDb) {
         let leaving: Vec<_> = self.repairs.motions.iter().filter_map(|&(ship, yard, motion)| {
-            (motion == DockMotion::Leaving).then_some((ship, yard))
+            match motion {
+                DockMotion::Leaving => Some((ship, yard, None)),
+                DockMotion::Launching { exit } => Some((ship, yard, Some(exit))),
+                _ => None,
+            }
         }).collect();
-        for (ship, yard) in leaving {
+        for (ship, yard, launch) in leaving {
+            if let Some(exit) = launch {
+                if let Some(u) = self.units.get_mut(ship).filter(|u| alive(u)) {
+                    if !u.mobile() || !super::dock::launch_step(u, exit) { continue; }
+                    if u.target == Some(exit) { u.target = None; }
+                }
+                self.repairs.end(ship);
+                continue;
+            }
             let frame = self.units.get(ship).zip(self.units.get(yard)).and_then(|(u, y)| {
                 if !alive(u) || !self.repair_yard_ok(db, yard, u.owner) { return None; }
                 DockFrame::new(y, db.unit(y.def)?, db.unit(u.def)?, Fixed::ZERO)

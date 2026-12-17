@@ -589,7 +589,7 @@ impl Sim {
             if !a1_mover && !u.mobile() && !drifts(db, u) {
                 continue;
             }
-            if self.repairs.guided(u.id) || (stock_gates && self.wormhole_transit.in_transit(u.id))
+            if self.repairs.guided(u.id) || self.economy.guiding_miner(u.id) || (stock_gates && self.wormhole_transit.in_transit(u.id))
                 || self.wormhole_transit.is_stuffed(u.id)
             {
                 u.a1_flight = None;
@@ -747,7 +747,7 @@ impl Sim {
         }
         if self.confinement.is_active() {
             for u in self.units.iter_mut() {
-                if !self.repairs.guided(u.id) && !self.wormhole_transit.is_stuffed(u.id) && self.confinement.ticks(u) {
+                if !self.repairs.guided(u.id) && !self.economy.guiding_miner(u.id) && !self.wormhole_transit.is_stuffed(u.id) && self.confinement.ticks(u) {
                     let previous = u.pos;
                     let radius = db.and_then(|db| db.unit(u.def)).map_or(Fixed::ZERO, |d| d.radius * Fixed::from_int(3) / Fixed::from_int(4));
                     crate::avoid::constrain_position(&mut self.confinement, u, previous, radius, obstacles, self.economy.collision_dock_of(u.id));

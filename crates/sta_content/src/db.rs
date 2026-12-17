@@ -1587,6 +1587,11 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         blast_canon(&mut rule, blast);
         c.raw("self_destruct_blast", &group(&mut rule));
     }
+    if db.profile() == Profile::Sta1Classic {
+        if let Some(buffer) = u.stats.docking_buffer { c.fixed("dockingBuffer", buffer); }
+        if let Some(yaw) = u.stats.docking_yaw { c.fixed("dockingYaw", yaw); }
+        if let Some(factor) = u.stats.docking_speed_factor { c.fixed("dockingSpeedFactor", factor); }
+    }
     if let Some(rates) = u.freight_transfer {
         c.list("freight_transfer", rates.into_iter().map(fixed_text));
         if let Some(berth) = u.dock.as_ref().filter(|p| p.node.is_some()) {

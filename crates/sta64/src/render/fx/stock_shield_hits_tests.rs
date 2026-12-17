@@ -980,7 +980,7 @@ fn the_cap_model_is_dropped_and_loaded_again_when_the_mounted_files_change_and_a
         .init_resource::<CapLoadState>();
     app.add_systems(Update, reset_on_remount.run_if(resource_exists_and_changed::<crate::viewer::Mounted>));
     app.update();
-    let assets = ShieldCapAssets { mesh: default(), texture: default(), flipbook: None, r_db: 4.0, smooth_ripple: false };
+    let assets = ShieldCapAssets { extras: default(), mesh: default(), texture: default(), flipbook: None, r_db: 4.0, smooth_ripple: false };
     app.insert_resource(assets);
     app.world_mut().resource_mut::<CapLoadState>().tried = true;
     app.update();
@@ -1139,7 +1139,7 @@ fn gpu_the_cap_adds_in_its_level_colour_in_its_cell_with_the_pole_at_the_hit_and
     let geo = cap_geometry(&authored_model()).unwrap();
     let r_db = geo.r_db;
     let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(geo.mesh);
-    app.insert_resource(ShieldCapAssets { mesh, texture, flipbook: geo.flipbook, r_db, smooth_ripple: geo.smooth_ripple });
+    app.insert_resource(ShieldCapAssets { extras: default(), mesh, texture, flipbook: geo.flipbook, r_db, smooth_ripple: geo.smooth_ripple });
     app.insert_resource(SpriteTables(Arc::new(flipbook_table())));
     app.insert_resource(AnimClock::new(crate::clock::ClockMode::Wall, 0));
     // The production visual spawn and flipbook, and the production frame and cut (`cap_frame`, `cap_live`).
@@ -1376,5 +1376,27 @@ fn roots_scales_the_shield_drawing_by_a_crafts_non_zero_shield_scale() {
     // No other game reads the key.
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Native] {
         assert_eq!(shield_draw_scale(profile, Some(&big)), 1.0, "{profile:?}");
+    }
+}
+
+#[test]
+fn legacy_caps_keep_their_uvs_and_never_paint_the_hit_atlas_on_another_surface() {
+    let mut model = authored_model();
+    let NodeKind::Mesh(mesh) = &mut model.nodes[1].kind else { unreachable!() };
+    mesh.groups[0].maps.diffuse = Some(DEFAULT_MODEL.into());
+    model.flipbooks[0].1 = "tex4x4".into();
+    let mut backing = cap_mesh(5);
+    backing.groups[0].maps.diffuse = Some("backing".into());
+    model.nodes[0].children.push(4);
+    model.nodes.push(node("back", Some(0), vec![], NodeKind::Mesh(backing)));
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::Fo4, Profile::FleetOps4] {
+        let parts = cap_parts(&model, profile);
+        assert_eq!(parts.len(), 2);
+        assert!(!parts[0].smooth_ripple);
+        assert_eq!(parts[0].mesh.indices().unwrap().len(), 3 * RIM);
+        assert_eq!(parts[0].flipbook, model.flipbooks.first().map(|(_, a, t)| (a.clone(), *t)));
+        assert_eq!(parts[1].texture.as_deref(), Some("backing"));
+        assert!(parts[1].flipbook.is_none());
+        assert_eq!(parts[1].mesh.indices().unwrap().len(), 15);
     }
 }

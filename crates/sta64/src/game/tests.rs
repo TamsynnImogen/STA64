@@ -418,7 +418,7 @@ fn install_skirmish_freighter_mines_a_moon() {
         // that supplies their authored rate. Give this mining fixture a nearby berth.
         if supported {
             let takes_cargo = |def: &sta_content::UnitDef| {
-                def.receives_freight() && def.freight_transfer
+                def.receives_freight_in(db.profile()) && def.freight_transfer
                     .is_none_or(|rates| rates[resource] > sta_sim::Fixed::ZERO)
             };
             let berth = db.units().filter(|d| takes_cargo(d) && !sta_sim::world::EntityKind::orderable_def(d))
@@ -784,4 +784,47 @@ fn install_map_resource_objects_are_pickable_top_down() {
             }
         }
     }
+}
+
+/// The template, controller and tractor must work together in the actual mount.
+/// The fixture uses a small empty map and a crewed ship selected by capability.
+#[test]
+fn install_salvage_of_a_derelict() {
+    use sta_content::def::FerengiRole;
+    use sta_sim::command::{Command, CommandKind, Edit};
+    use sta_sim::{Fixed, Vec3};
+    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let root = found.root_string();
+    let m = found.mod_string();
+    let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
+    let (index, _) = sta_content::OdfIndex::build(&vfs);
+    let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+    let (mut game, _) = setup(Opponent::Skirmish);
+    let mut map = sta_content::MapDef::empty();
+    map.bounds = (Vec3::from_f32([-1100., -250., -1100.]), Vec3::from_f32([1100., 250., 1100.]));
+    game.map = Arc::new(map);
+    game.content = Arc::new(db);
+    game.players.truncate(1);
+    game.players[0].control = Control::Idle;
+    let db = &game.content;
+    let mut sim = sta_sim::Sim::from_setup(&game);
+    let role = |key| db.unit(key).is_some_and(|d| d.ferengi_role == Some(FerengiRole::Scavenger));
+    let def = db.units().find(|d| d.mines() && d.crew > Fixed::ZERO && d.movement.max_speed > Fixed::ZERO).expect("crewed freighter");
+    let at = Vec3::ZERO;
+    let id = sim.spawn_def(def.key, PlayerId(0), at, (Fixed::ZERO, Fixed::ONE)).unwrap();
+    sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(id, Fixed::ZERO)) }]);
+    let spawned = sim.view().units.iter().any(|u| role(u.def));
+    if !db.profile().is_armada2() || !db.units().any(|d| role(d.key)) {
+        assert!(!spawned);
+        return;
+    }
+    assert!(spawned);
+    assert_eq!(sim.is_derelict(id), Some(true));
+    let mut moved = false;
+    for _ in 0..3600 {
+        sim.step(&[]);
+        let Some(unit) = sim.view().unit(id).cloned() else { assert!(moved); return };
+        moved |= unit.pos != at;
+    }
+    panic!("salvage did not finish, moved={moved}");
 }

@@ -38,7 +38,7 @@ fn the_craft_at_the_berth_comes_first_then_the_line_by_the_tick_it_joined() {
     let mut eco = Economy::default();
     for (id, phase, joined) in [(b, MinerPhase::ToDock, Some(3)), (a, MinerPhase::Unloading, Some(5)), (c, MinerPhase::ToDock, None)] {
         eco.miners.insert(id, miner(phase));
-        eco.docks.insert(id, dock::Ticket { station, joined });
+        eco.docks.insert(id, dock::Ticket { station, joined, motion: None });
     }
     eco.traders.insert(d, Merchant { dock: Some(Dock { station, joined: Some(4), phase: None }), ..Merchant::default() });
     let rows = rows(&eco, &units);

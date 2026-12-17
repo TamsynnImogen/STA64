@@ -86,6 +86,16 @@ Each profile reads the freighter and economy keys its original game reads:
   ahead of the yard along its forward axis, at a distance proportional to the
   model's bounding radius, not at its centre. Armada I and Native have no such
   rule: a missing node puts the unit at the yard's centre.
+- **Armada I freight.** Only a `mining` station takes dilithium.
+  It has a positive default transfer rate. Set `dilithiumTransferRate = 0`
+  to disable unloading. A freighter keeps its load while no processor is
+  available. The queue point lies behind `dockingHardpoint` by
+  `dockingBuffer` along the node axis. The craft's `dockingSpeedFactor`
+  controls guided speed and `yawRotationRate` limits turns on approach.
+- **Legacy berth motion.** At a resolved berth the freighter approaches
+  from behind the node and departs along its forward axis. Leave room
+  on both sides for the largest hull. The clearance and path shape are
+  provisional. A readable mining model without the node uses its origin.
 - **Starbase unloading** (Armada II family). Set `dockingHardpoint` to
   choose a separate freight berth. If you omit it, the starbase uses
   `buildHardpoint` even without a production list. A missing named node

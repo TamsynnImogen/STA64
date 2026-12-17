@@ -898,12 +898,13 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
                 warnings.push(Warning::new(&file, format!("freighterName {name} is not a defined unit; no free unit")));
             }
         }
-        if def.receives_freight() {
+        if def.receives_freight_in(profile) {
             let keys: [_; crate::resources::SLOTS] = std::array::from_fn(|slot| crate::resources::odf_key(slot, "", "TransferRate"));
             let mut rates = keys.each_ref().map(|key| crate::orbital_income::read_nonneg(&file, odf, key, &mut warnings));
-            // Armada I has just the dilithium bank.
-            if profile == Profile::Sta1Classic && rates[0].is_none() {
-                rates[0] = Some(Fixed::from_int(15));
+            // Armada I's mining class reads only dilithiumTransferRate (executable, static).
+            if profile == Profile::Sta1Classic {
+                rates[0].get_or_insert(Fixed::from_int(100));
+                rates[1..].fill(None);
             }
             // A Native definition without transfer keys retains its default
             // rates, including the synthetic pack shared with fake::db().
@@ -1489,6 +1490,30 @@ mod tests {
             assert!(d.can_mine_resource(crate::resources::DILITHIUM), "{profile:?}");
             let own = if profile == Profile::Native { Fixed::from_int(44) } else { Fixed::ZERO };
             assert_eq!(d.mining_rate, own, "{profile:?}");
+        }
+    }
+
+    #[test]
+    fn transfer_classes_and_resources_follow_the_engine() {
+        let files = [
+            ("port.odf", "classLabel = \"starbase\"\ndilithiumTransferRate = 17\n"),
+            ("refinery.odf", "classLabel = \"mining\"\nmetalTransferRate = 19\n"),
+            ("closed.odf", "classLabel = \"mining\"\ndilithiumTransferRate = 0\n"),
+        ];
+        let read = |name: &str, _| files.iter().find(|(f, _)| *f == name).map(|(_, text)| (*text).to_owned());
+        for profile in Profile::ALL {
+            let (db, _) = load_with(profile, &Overrides::default(), &["port".into(), "refinery".into(), "closed".into()], &mut { read }).unwrap();
+            let rates = |name| db.unit(db.key(name).unwrap()).unwrap().freight_transfer;
+            assert_eq!(rates("closed").unwrap()[0], Fixed::ZERO);
+            let mining = rates("refinery").unwrap();
+            if profile == Profile::Sta1Classic {
+                assert!(rates("port").is_none());
+                assert!(mining[0] > Fixed::ZERO);
+                assert_eq!(mining[crate::resources::METAL], Fixed::ZERO);
+            } else {
+                assert_eq!(rates("port").unwrap()[0], Fixed::from_int(17));
+                assert_eq!(mining[crate::resources::METAL], Fixed::from_int(19));
+            }
         }
     }
 

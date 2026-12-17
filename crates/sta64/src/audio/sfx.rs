@@ -232,9 +232,13 @@ fn run_sfx(
 
     let mut want: Vec<(String, SimVec3)> = Vec::new();
     let mut rings: Vec<(f32, String, SimVec3)> = Vec::new();
+    let mut promoted = false;
     for SimMsg(ev) in msgs.read() {
         match ev {
-            SimEvent::RankPromoted { owner, .. } if me == Some(*owner) => {
+            SimEvent::RankPromoted { owner, .. } if me == Some(*owner) && !promoted => {
+                // Requests in one audio update start on the same sample. A group promotion
+                // must not multiply the gain of the non-spatial cue (STA64 mixer policy).
+                promoted = true;
                 // The clean Fleet Ops hook plays its promotion cue for the local team (static).
                 out.write(PlaySound { name: "rankup.wav".to_owned(), at: None, bus: Bus::Ui });
             }
@@ -433,6 +437,31 @@ mod tests {
             }
         }
         all
+    }
+
+    #[test]
+    fn fleet_promotions_share_one_cue_per_mix_and_leave_the_station_blast_spatial() {
+        let timeline = FIRING.replace("fx_frigate", "fx_station");
+        let db = sta_content::fake::db();
+        let mut b = sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).features(db.features().clone());
+        for weapon in db.weapons() { b = b.weapon(weapon.clone()); }
+        for unit in db.units() {
+            let mut unit = unit.clone();
+            if unit.odf == "fx_station" { unit.sounds.explode = Some("station_blast".into()); }
+            b = b.unit(unit);
+        }
+        let (mut app, log) = scene_in(b.build().unwrap(), &timeline, Some(PlayerId(0)));
+        for owner in [0, 0, 1] {
+            app.world_mut().write_message(SimMsg(SimEvent::RankPromoted { id: EntityId(1), owner: PlayerId(owner) }));
+        }
+        let played = run(&mut app, &log, 30);
+        assert_eq!(played.iter().filter(|(name, _, _)| name == "station_blast").count(), 1, "{played:?}");
+        assert!(played.contains(&("station_blast".into(), Bus::Sfx, Some([0.0, 0.0, 600.0]))));
+        assert_eq!(played.iter().filter(|(_, bus, pos)| *bus == Bus::Ui && pos.is_none()).count(), 1, "{played:?}");
+        app.world_mut().write_message(SimMsg(SimEvent::RankPromoted { id: EntityId(2), owner: PlayerId(1) }));
+        assert!(run(&mut app, &log, 2).is_empty());
+        app.world_mut().write_message(SimMsg(SimEvent::RankPromoted { id: EntityId(1), owner: PlayerId(0) }));
+        assert_eq!(run(&mut app, &log, 2).len(), 1);
     }
 
     #[test]

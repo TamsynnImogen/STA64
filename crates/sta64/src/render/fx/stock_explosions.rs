@@ -368,7 +368,7 @@ pub struct ExplosionSprite {
 
 /// A cluster node: sprite, offset from the cluster's centre, size, colour, camera-facing.
 #[derive(Debug, Clone)]
-struct ClusterNode {
+pub(super) struct ClusterNode {
     sprite: String,
     offset: Vec3,
     size: Vec2,
@@ -476,7 +476,7 @@ fn mirror(p: [f32; 3]) -> Vec3 {
 }
 
 /// The sprite nodes of a model, with their textures.
-fn cluster(model: &sta_assets::model::Model, table: &SpriteTable, assets: &mut ExplosionAssets, loader: &mut crate::render::textures::LoaderParams) -> Vec<ClusterNode> {
+pub(super) fn cluster(model: &sta_assets::model::Model, table: &SpriteTable, assets: &mut ExplosionAssets, loader: &mut crate::render::textures::LoaderParams) -> Vec<ClusterNode> {
     let mut out = Vec::new();
     for (i, node) in model.nodes.iter().enumerate() {
         if !matches!(node.kind, sta_assets::model::NodeKind::Sprite) {
@@ -504,7 +504,7 @@ fn node_scale(n: &ClusterNode) -> Vec3 {
 }
 
 /// Spawn the cluster's sprite quads under `parent`. Each quad plays its own flipbook (`animate_sprites`).
-fn spawn_cluster(cmds: &mut Commands, parent: Entity, nodes: &[ClusterNode], quad: &Handle<Mesh>, mats: &mut Assets<StockShotMaterial>) {
+pub(super) fn spawn_cluster(cmds: &mut Commands, parent: Entity, nodes: &[ClusterNode], quad: &Handle<Mesh>, mats: &mut Assets<StockShotMaterial>) {
     for n in nodes {
         let Some(texture) = n.texture.clone() else { continue };
         let params = ShotParams { rect: Vec4::ZERO, flags: Vec4::ZERO, tint: n.colour.extend(1.0) };
@@ -588,12 +588,14 @@ fn animate_sprites(
     clock: Res<AnimClock>,
     tables: Res<SpriteTables>,
     fireballs: Query<&StockExplosion>,
+    caps: Query<&super::stock_shield_hits::SpriteStart>,
     mut sprites: Query<(&ExplosionSprite, &ChildOf, &MeshMaterial3d<StockShotMaterial>, &mut Visibility)>,
     mut mats: ResMut<Assets<StockShotMaterial>>,
 ) {
     for (s, parent, m, mut vis) in &mut sprites {
-        let Ok(x) = fireballs.get(parent.parent()) else { continue };
-        let age = secs_since(&clock, x.born);
+        let born = fireballs.get(parent.parent()).map(|x| x.born).or_else(|_| caps.get(parent.parent()).map(|x| x.0));
+        let Ok(born) = born else { continue };
+        let age = secs_since(&clock, born);
         let uv = tables.0.sprite(&s.sprite).and_then(|sp| once_uv(&tables.0, sp, age));
         let look = node_look(&tables.0, s.animation.as_deref(), s.colour, age);
         let drawn = uv.zip(look);
@@ -650,7 +652,7 @@ impl Plugin for StockExplosionsPlugin {
             (
                 spawn_explosions,
                 update_explosions,
-                (attach_visuals, animate_sprites).chain().run_if(visuals_ready),
+                (attach_visuals, animate_sprites.after(super::stock_shield_hits::attach_visuals)).chain().run_if(visuals_ready),
                 skip_visuals.run_if(not(visuals_ready)),
                 update_rings,
                 super::stock_rumble::shake_camera,

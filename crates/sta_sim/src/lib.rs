@@ -1132,6 +1132,9 @@ impl Sim {
             // Apply producer settings after the class defaults.
             self.inherit_builder_ai(from, completed.free_units);
             self.cloak_built_units(from);
+            for (unit, yard, exit) in completed.launches {
+                self.repairs.launch(unit, yard, exit);
+            }
             for (unit, rally) in completed.gate_rallies {
                 self.movement.set_waypoints(unit, vec![rally]);
             }

@@ -1101,3 +1101,49 @@ fn cancel_rejects_stale_slots_foreign_builders_and_same_class_replacements() {
     assert!(build(&mut resumed, yard, "fx_frigate", None));
     assert_no_effect(&mut resumed, cancel(0, P0));
 }
+
+#[test]
+fn a_rotated_yard_guides_a_new_hull_out_before_rally_steering() {
+    let base = sta_content::fake::db();
+    let mut b = ContentDb::builder().profile(sta_content::Profile::Sta2Classic).features(base.features().clone());
+    for weapon in base.weapons() { b = b.weapon(weapon.clone()); }
+    for unit in base.units() {
+        let mut unit = unit.clone();
+        if unit.odf == "fx_yard" {
+            unit.radius = Fixed::from_int(90);
+            unit.launch = Some(sta_content::LaunchPoint {
+                offset: (Fixed::from_int(10), Fixed::ZERO), height: Fixed::ZERO,
+                dir: (Fixed::ZERO, Fixed::ONE), clear: Fixed::from_int(135), node: Some("bay".into()),
+            });
+        } else if unit.odf == "fx_frigate" {
+            unit.radius = Fixed::from_int(25);
+            unit.build.ticks = 4;
+        }
+        b = b.unit(unit);
+    }
+    let db = Arc::new(b.build().unwrap());
+    let mut sim = game_with_content(db.clone());
+    let yard = spawn(&mut sim, "fx_yard", Vec3::ZERO);
+    sim.units.get_mut(yard).unwrap().heading = (Fixed::ONE, Fixed::ZERO);
+    fund(&mut sim, 5000);
+    let ship = sim.units.next_id();
+    assert!(build(&mut sim, yard, "fx_frigate", None));
+    for _ in 0..10 {
+        if sim.units.contains(ship) { break; }
+        sim.step(&[]);
+    }
+    assert!(sim.repairs.guided(ship));
+    let mut copy = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+    for _ in 0..200 {
+        let start = sim.units.get(ship).unwrap().pos;
+        sim.step(&[]);
+        copy.step(&[]);
+        let end = sim.units.get(ship).unwrap().pos;
+        assert!(end.x >= start.x && end.x - start.x < Fixed::from_int(20));
+        assert_eq!(end.z, Fixed::from_int(-10));
+        if !sim.repairs.guided(ship) { break; }
+    }
+    assert_eq!(sim.digest(), copy.digest());
+    assert!(!sim.repairs.guided(ship));
+    assert!(sim.units.get(ship).unwrap().pos.x > Fixed::from_int(115));
+}

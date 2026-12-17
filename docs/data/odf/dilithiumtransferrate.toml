@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Dilithium per second moved from a freighter to the station; 0 hides the order"
 
 [support]
-status = "partial"
-note = "Resource transfer rate built from the resource name; above zero, the station (classes mining, trading_station, starbase in the Armada II family; no hook changes the choice) takes freighters carrying it. Armada I reads it for mining stations only; the Armada II family also for trading stations and starbases, default none (read from the executable, static). STA64's absent default under Armada I differs from the original's."
+status = "yes"
+note = "Armada I uses this rate only on mining stations and supplies a positive class default. The Armada II family takes dilithium at mining stations, trading stations and starbases with a positive rate. Omission in that family gives no transfer (executable, static)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

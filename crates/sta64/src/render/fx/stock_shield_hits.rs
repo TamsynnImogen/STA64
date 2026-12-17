@@ -43,9 +43,9 @@
 //!   from the whole shield pool while the beam remains attached (static); a detached cap keeps its last tint.
 //! - **Blend.** Added exactly (the texture's alpha darkens nothing; measured), two-sided, depth test on
 //!   (measured), depth write off (INTERIM: not established).
-//! - **Edges.** The default cap's 32-pixel animation frames produce visible polygonal edges on large
-//!   targets. STA64 reconstructs that expanding ring continuously on a finer spherical cap. Mod caps
-//!   with their own textures and animations use the authored art with a soft rim and silhouette.
+//! - **Layers.** Legacy meshes keep their own texture, UVs and animation. A model's sprite
+//!   nodes play from the hit (hook trigger, static, sprite timing interim). Only native
+//!   content can request the continuous reconstruction of the standard ring.
 //! - **Animation and life.** The model's material names a texture flipbook (a sprite-table animation); its cell
 //!   is picked from the game clock, the same for every cap, frozen while the game is paused, a new hit does not
 //!   start at cell 0 (measured on shot sheets at one window size; the same evaluator for model-material flipbooks: read from the executable, static; the rule is [`flipbook_rect`]'s). A cap lives `shieldDuration` seconds ([`DEFAULT_DURATION`] without the key),
@@ -355,8 +355,13 @@ pub fn database_radius(model: &Model) -> Option<f32> {
 }
 
 /// The cap's geometry from `model`: its finest level of detail only (INTERIM: LOD by distance is not read).
+#[cfg(test)]
 pub fn cap_geometry(model: &Model) -> Option<CapGeometry> {
-    let r_db = database_radius(model).filter(|r| *r > 0.0)?;
+    cap_parts(model, Profile::Native).into_iter().next()
+}
+
+fn cap_parts(model: &Model, profile: Profile) -> Vec<CapGeometry> {
+    let Some(r_db) = database_radius(model).filter(|r| *r > 0.0) else { return Vec::new() };
     // A node is hidden when it, or an ancestor, is a coarser level of detail.
     let coarse: BTreeSet<usize> = model.coarse_lods().into_iter().collect();
     let hidden = |mut i: usize| {
@@ -371,17 +376,18 @@ pub fn cap_geometry(model: &Model) -> Option<CapGeometry> {
         }
         false
     };
-    let (mut pos, mut uv, mut idx): (Vec<[f32; 3]>, Vec<[f32; 2]>, Vec<u32>) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut texture, mut flipbook) = (None, None);
+    let mut parts = Vec::new();
     for (i, n) in model.nodes.iter().enumerate() {
         let NodeKind::Mesh(m) = &n.kind else { continue };
-        if hidden(i) {
-            continue;
-        }
+        if hidden(i) { continue; }
+        // A secondary surface can be a dark backing with its own UV range.
+        // Never sample the impact atlas on it. Animation bindings are per node.
+        let flipbook = model.flipbooks.iter().find(|(node, _, _)| node.eq_ignore_ascii_case(&n.name))
+            .map(|(_, a, o)| (a.clone(), *o));
         let w = model.model_transform(i);
-        let mut remap: HashMap<(u32, u32), u32> = HashMap::new();
-        let mut used = false;
         for g in &m.groups {
+            let (mut pos, mut uv, mut idx) = (Vec::new(), Vec::new(), Vec::new());
+            let mut remap: HashMap<(u32, u32), u32> = HashMap::new();
             for face in &g.faces {
                 let corners: Vec<Option<u32>> = face
                     .iter()
@@ -397,25 +403,23 @@ pub fn cap_geometry(model: &Model) -> Option<CapGeometry> {
                     .collect();
                 if let [Some(a), Some(b), Some(c)] = corners[..] {
                     idx.extend([a, b, c]);
-                    used = true;
                 }
             }
-            if texture.is_none() {
-                texture = g.maps.diffuse.clone();
+            if !idx.is_empty() {
+                parts.push(cap_surface(pos, uv, idx, g.maps.diffuse.clone(), flipbook.clone(), r_db, profile));
             }
         }
-        if used && flipbook.is_none() {
-            flipbook = model.flipbooks.iter().find(|(node, _, _)| node.eq_ignore_ascii_case(&n.name)).map(|(_, a, o)| (a.clone(), *o));
-        }
     }
-    if idx.is_empty() {
-        return None;
-    }
-    // The first flipbook of the model when none belongs to a drawn node.
-    let flipbook = flipbook.or_else(|| model.flipbooks.first().map(|(_, a, o)| (a.clone(), *o)));
+    parts
+}
+
+fn cap_surface(
+    mut pos: Vec<[f32; 3]>, mut uv: Vec<[f32; 2]>, mut idx: Vec<u32>,
+    texture: Option<String>, flipbook: Option<(String, f32)>, r_db: f32, profile: Profile,
+) -> CapGeometry {
     let axial = |p: &[f32; 3]| Vec3::from(*p).dot(POLE);
     let (mut rim, mut pole) = pos.iter().map(axial).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), z| (lo.min(z), hi.max(z)));
-    let smooth_ripple = pole > 0.0 && rim > 0.0 && pole - rim > 1e-4
+    let smooth_ripple = profile == Profile::Native && pole > 0.0 && rim > 0.0 && pole - rim > 1e-4
         && texture.as_deref().is_some_and(|name| name.eq_ignore_ascii_case(DEFAULT_MODEL))
         && flipbook.as_ref().is_some_and(|(name, _)| name.eq_ignore_ascii_case("tex4x4"));
     if smooth_ripple {
@@ -428,7 +432,7 @@ pub fn cap_geometry(model: &Model) -> Option<CapGeometry> {
     let depth = pole - rim;
     let falloff: Vec<[f32; 4]> = pos.iter().map(|p| {
         let from_rim = if depth > 1e-4 { ((axial(p) - rim) / depth).clamp(0.0, 1.0) } else { 1.0 };
-        [from_rim, 1.0, 1.0, 1.0]
+        if profile == Profile::Native { [from_rim, 1.0, 1.0, 1.0] } else { [1.0; 4] }
     }).collect();
     let normals: Vec<[f32; 3]> = pos.iter().map(|p| Vec3::from(*p).normalize_or(POLE).to_array()).collect();
     let mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
@@ -437,7 +441,7 @@ pub fn cap_geometry(model: &Model) -> Option<CapGeometry> {
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uv)
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, falloff)
         .with_inserted_indices(Indices::U32(idx));
-    Some(CapGeometry { mesh, texture, flipbook, r_db, smooth_ripple })
+    CapGeometry { mesh, texture, flipbook, r_db, smooth_ripple }
 }
 
 /// The cap's mesh, texture and flipbook, once loaded (or, in the tests, authored).
@@ -448,7 +452,25 @@ pub struct ShieldCapAssets {
     pub flipbook: Option<(String, f32)>,
     pub r_db: f32,
     pub(super) smooth_ripple: bool,
+    pub(super) extras: CapExtras,
 }
+
+#[derive(Clone, Default)]
+pub(super) struct CapExtras {
+    layers: Vec<(Handle<Mesh>, Handle<Image>, Option<(String, f32)>)>,
+    sprites: Vec<super::stock_explosions::ClusterNode>,
+    quad: Option<Handle<Mesh>>,
+    legacy: bool,
+}
+
+#[derive(Component)]
+pub(super) struct CapSurface {
+    root: Entity,
+    layer: usize,
+}
+
+#[derive(Component)]
+pub(super) struct SpriteStart(pub f64);
 
 // ---------------------------------------------------------------------------------------------
 // Caps
@@ -748,10 +770,22 @@ pub(super) fn attach_visuals(
 ) {
     for (e, cap) in &caps {
         let assets = assets_for_cap(&assets, models.as_deref(), cap);
-        let style = if assets.smooth_ripple { 2.0 } else { 1.0 };
+        let style = if assets.extras.legacy { 0.0 } else if assets.smooth_ripple { 2.0 } else { 1.0 };
         let params = ShotParams { rect: Vec4::new(0.0, 0.0, 1.0, 1.0), flags: Vec4::Y * style, tint: cap.colour.extend(1.0) };
         let material = mats.add(StockShotMaterial { params, texture: assets.texture.clone() });
-        let child = cmds.spawn((CapMesh, Mesh3d(assets.mesh.clone()), MeshMaterial3d(material), Transform::IDENTITY, bevy::camera::visibility::NoFrustumCulling, ChildOf(e))).id();
+        // The update system ran before this child existed. Face the incoming shot on its first frame too.
+        let turn = Transform::from_rotation(Quat::from_rotation_arc(POLE, cap.dir.try_normalize().unwrap_or(POLE)));
+        let child = cmds.spawn((CapMesh, CapSurface { root: e, layer: 0 }, Mesh3d(assets.mesh.clone()), MeshMaterial3d(material),
+            turn, bevy::camera::visibility::NoFrustumCulling, ChildOf(e))).id();
+        for (index, (mesh, texture, _)) in assets.extras.layers.iter().enumerate() {
+            let material = mats.add(StockShotMaterial { params, texture: texture.clone() });
+            cmds.spawn((CapSurface { root: e, layer: index + 1 }, Mesh3d(mesh.clone()), MeshMaterial3d(material),
+                Transform::IDENTITY, bevy::camera::visibility::NoFrustumCulling, ChildOf(child)));
+        }
+        if let Some(quad) = &assets.extras.quad {
+            cmds.entity(child).insert(SpriteStart(cap.born));
+            super::stock_explosions::spawn_cluster(&mut cmds, child, &assets.extras.sprites, quad, &mut mats);
+        }
         cmds.entity(e).insert(CapVisual(child));
     }
 }
@@ -760,7 +794,7 @@ pub(super) fn attach_visuals(
 pub(super) fn animate_caps(
     clock: Res<AnimClock>, tables: Option<Res<SpriteTables>>, assets: Res<ShieldCapAssets>,
     models: Option<Res<ShieldCapModels>>,
-    caps: Query<&ShieldCap>, visuals: Query<(&MeshMaterial3d<StockShotMaterial>, &ChildOf), With<CapMesh>>,
+    caps: Query<&ShieldCap>, visuals: Query<(&MeshMaterial3d<StockShotMaterial>, &CapSurface)>,
     mut mats: ResMut<Assets<StockShotMaterial>>,
 ) {
     let now = clock.now();
@@ -770,14 +804,19 @@ pub(super) fn animate_caps(
     };
     let default_rect = frame(&assets);
     let mut model_rects = HashMap::new();
-    for (h, parent) in &visuals {
-        let Ok(cap) = caps.get(parent.parent()) else { continue };
+    for (h, surface) in &visuals {
+        let Ok(cap) = caps.get(surface.root) else { continue };
         let Some(material) = mats.get(&h.0) else { continue };
         let model = models.as_ref().and_then(|models| models.0.get_key_value(cap.model.as_deref()?));
         let assets = model.map_or(assets.as_ref(), |(_, assets)| assets);
         let mut params = material.params;
         params.tint = cap.colour.extend(1.0);
-        if assets.smooth_ripple {
+        if surface.layer > 0 {
+            let Some((_, _, animation)) = assets.extras.layers.get(surface.layer - 1) else { continue };
+            if let Some(tables) = &tables {
+                params.rect = flipbook_rect(&tables.0, animation.as_ref().map(|(a, o)| (a.as_str(), *o)), now as f32);
+            }
+        } else if assets.smooth_ripple {
             params.flags.z = ((now * TICK_HZ as f64 - cap.born) as f32 / cap.life).clamp(0.0, 1.0);
         } else {
             let rect = model.map_or(default_rect, |(name, assets)| {
@@ -821,17 +860,29 @@ pub(super) fn load_assets(
     mut loader: crate::render::textures::LoaderParams,
     mut meshes: ResMut<Assets<Mesh>>,
     mut state: ResMut<CapLoadState>,
+    tables: Option<Res<SpriteTables>>,
 ) {
     state.tried = true;
     let profile = content.0.profile();
     let default = default_cap_model(profile);
+    let mut sprite_cache = super::stock_explosions::ExplosionAssets::default();
+    let mut quad = None;
     let mut load = |name: &str| {
         let (_, model) = super::mining_beam::load_named_model(&vfs.0, name, "shield hit model")?;
-        let geo = cap_geometry(&model)?;
-        let texture = loader.loader().colour(geo.texture.as_deref()?, false)?;
+        let mut parts = cap_parts(&model, profile).into_iter().filter_map(|geo| {
+            let texture = loader.loader().colour(geo.texture.as_deref()?, false)?;
+            Some((geo, texture))
+        });
+        let (geo, texture) = parts.next()?;
+        let layers = parts.map(|(g, t)| (meshes.add(g.mesh), t, g.flipbook)).collect();
+        let sprites = tables.as_ref().filter(|_| profile.has_fo_hook()).map_or_else(Vec::new, |tables| {
+            super::stock_explosions::cluster(&model, &tables.0, &mut sprite_cache, &mut loader)
+        });
+        let quad = (!sprites.is_empty()).then(|| quad.get_or_insert_with(|| meshes.add(super::stock_explosions::cluster_quad())).clone());
         Some(ShieldCapAssets {
             mesh: meshes.add(geo.mesh), texture, flipbook: geo.flipbook,
             r_db: geo.r_db, smooth_ripple: geo.smooth_ripple,
+            extras: CapExtras { layers, sprites, quad, legacy: profile != Profile::Native },
         })
     };
     let Some(assets) = load(default) else {

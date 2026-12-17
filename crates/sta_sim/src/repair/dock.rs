@@ -11,13 +11,16 @@ pub(crate) enum DockMotion {
     Aligning { start: Vec3, heading: (Fixed, Fixed), t: Fixed },
     Docked,
     Leaving,
+    /// The production node has its own output axis, independent of repair.
+    Launching { exit: Vec3 },
 }
 
-pub(super) struct DockFrame {
+pub(crate) struct DockFrame {
     pub point: Vec3,
     pub heading: (Fixed, Fixed),
     pub entry: Vec3,
     pub exit: Vec3,
+    pub a1_limits: Option<(Fixed, Fixed)>,
 }
 
 impl DockFrame {
@@ -58,7 +61,12 @@ impl DockFrame {
         // OutputQueueManager (0053a200): clear the hardpoint's plane by
         // 1.1 times the sum of the two bounding radii, along the craft nose.
         let exit = add(origin, mul(axis, (bay.radius + craft.radius) * Fixed::from_f64(1.1)));
-        Some(Self { point, heading, entry, exit })
+        Some(Self { point, heading, entry, exit, a1_limits: None })
+    }
+
+    fn speed(&self, craft: &Entity) -> Fixed {
+        let factor = self.a1_limits.map_or(Fixed::from_f64(2.5), |(factor, _)| factor);
+        craft.stats.combat_speed.max(Fixed::ONE) * factor.max(Fixed::ZERO)
     }
 
     /// The native Hermite tangents are 0.4 times the chord, using the incoming
@@ -79,9 +87,36 @@ impl DockFrame {
                 mul(b, three * sq - two * t),
             ))
         };
-        let speed = queue_speed(craft);
+        let speed = self.speed(craft);
         let dt = tick_step(speed) / length(derivative(t)).max(Fixed::ONE);
-        let t = (t + dt).min(Fixed::ONE);
+        let mut next = (t + dt).min(Fixed::ONE);
+        if let Some((_, yaw)) = self.a1_limits {
+            // Limit progress around a bend as well as forward distance. Compare
+            // tangent directions in the sim plane. The spline is STA64's.
+            let limit = tick_step(yaw.max(Fixed::ZERO));
+            let (x, z) = craft.heading;
+            let turn = |u| {
+                let nose = derivative(u);
+                crate::kinematics::atan2(x * nose.z - z * nose.x, x * nose.x + z * nose.z).abs()
+            };
+            if turn(next) > limit {
+                let mut high = next;
+                next = t;
+                for _ in 0..10 {
+                    let mid = (next + high) / Fixed::from_int(2);
+                    if turn(mid) > limit { high = mid; } else { next = mid; }
+                }
+                if next == t {
+                    // A cusp or a heading error at a moving dock. Turn in place.
+                    let nose = derivative(high);
+                    let angle = crate::kinematics::atan2(x * nose.z - z * nose.x, x * nose.x + z * nose.z);
+                    craft.heading = crate::kinematics::rotate_by(craft.heading, angle.clamp(-limit, limit));
+                    craft.speed = Fixed::ZERO;
+                    return t;
+                }
+            }
+        }
+        let t = next;
         let sq = t * t;
         let cube = sq * t;
         craft.pos = add(start, add(mul(delta, three * sq - two * cube),
@@ -96,7 +131,7 @@ impl DockFrame {
     pub fn depart(&self, craft: &mut Entity) -> bool {
         let axis = Vec3 { x: craft.heading.0, y: Fixed::ZERO, z: craft.heading.1 };
         let distance = dot(sub(self.exit, craft.pos), axis);
-        let speed = queue_speed(craft);
+        let speed = self.speed(craft);
         let step = tick_step(speed);
         craft.pos = add(craft.pos, mul(axis, step.min(distance.max(Fixed::ZERO))));
         craft.speed = speed;
@@ -104,8 +139,21 @@ impl DockFrame {
     }
 }
 
-fn queue_speed(craft: &Entity) -> Fixed {
-    craft.stats.combat_speed.max(Fixed::ONE) * Fixed::from_f64(2.5)
+/// Keep a new hull on its build axis until normal steering and station collision
+/// can take over. The build node is authored, the speed ramp is interim.
+pub(super) fn launch_step(craft: &mut Entity, exit: Vec3) -> bool {
+    let delta = sub(exit, craft.pos);
+    let remaining = length(delta);
+    let top = craft.stats.max_speed;
+    let accel = (craft.stats.forward_accel * top).max(top);
+    craft.speed = (craft.speed + tick_step(accel)).min(top);
+    let step = tick_step(craft.speed);
+    if remaining <= step {
+        craft.pos = exit;
+        return true;
+    }
+    craft.pos = add(craft.pos, mul(delta, step / remaining));
+    false
 }
 
 fn tick_step(speed: Fixed) -> Fixed {

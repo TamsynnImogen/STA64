@@ -1,7 +1,7 @@
 key = "yawRotationRate"
 
 [support]
-status = "no"
-note = "Armada I: turn-rate cap while a craft follows a docking path (read by Armada I only; STA64 does not apply it yet, #2004)."
+status = "partial"
+note = "Armada I caps the turn rate along the guided mining approach. Other queue paths remain open under #2004."
 ignored = ["A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

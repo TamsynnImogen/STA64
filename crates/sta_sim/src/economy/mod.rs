@@ -53,6 +53,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use sta_content::ContentDb;
+use crate::repair::dock::DockMotion;
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3, TICK_HZ};
 
 use crate::command::{Edit, TeamOp};
@@ -1285,14 +1286,16 @@ impl Economy {
                             .map(|other| dock::span(db, other.def, berth.authored))
                             .fold(Fixed::ZERO, |sum, width| sum + width);
                         let can_dock = ahead == Fixed::ZERO && !occupied.contains(&ticket.station);
+                        let corridor = berth.corridor(db, def, at);
                         let target = if can_dock {
-                            berth.pos
+                            corridor.as_ref().map_or(berth.pos, |frame| frame.entry)
                         } else {
-                            berth.waiting_point(ahead + dock::span(db, def, berth.authored))
+                            let extra = corridor.as_ref().map_or(Fixed::ZERO, |_| dist(at, berth.pos) + dock::span(db, def, true));
+                            berth.waiting_point(extra + ahead + dock::span(db, def, berth.authored))
                         };
                         let target = units.get(id).and_then(|ship| confinement.active_volume(ship))
                             .map_or(target, |volume| volume.check(target, true).position);
-                        if dist(pos, target) > arrive {
+                        if ticket.motion.is_none() && dist(pos, target) > arrive {
                             steer(units, id, target);
                             break;
                         }
@@ -1307,6 +1310,24 @@ impl Economy {
                             }
                             break;
                         }
+                        if let Some(frame) = corridor {
+                            let ship = units.get_mut(id).expect("approaching freighter");
+                            ship.target = None;
+                            ship.omega = Fixed::ZERO;
+                            if !ship.mobile() { break; }
+                            let (start, heading, t) = match ticket.motion {
+                                Some(DockMotion::Aligning { start, heading, t }) => (start, heading, t),
+                                _ => (ship.pos, ship.heading, Fixed::ZERO),
+                            };
+                            let t = frame.approach(ship, start, heading, t);
+                            if t < Fixed::ONE {
+                                ticket.motion = Some(DockMotion::Aligning { start, heading, t });
+                                self.docks.insert(id, ticket);
+                                break;
+                            }
+                            ticket.motion = Some(DockMotion::Docked);
+                            self.docks.insert(id, ticket);
+                        }
                         occupied.insert(ticket.station);
                         dock = Some(berth.pos);
                         m.phase = Phase::Unloading;
@@ -1317,8 +1338,18 @@ impl Economy {
                         }
                     }
                     Phase::Unloading => {
+                        // An empty hold keeps its collision exemption and reserves the
+                        // berth until the craft clears the output plane.
+                        let leaving = self.docks.get(id).is_some_and(|t| t.motion == Some(DockMotion::Leaving));
+                        if leaving && let Some(station) = self.docks.get(id).and_then(|t| units.get(t.station))
+                            && let Some(frame) = dock::Berth::of(db, station).corridor(db, def, station.pos)
+                            && let Some(ship) = units.get_mut(id)
+                            && (!ship.mobile() || !frame.depart(ship))
+                        {
+                            break;
+                        }
                         // Armada I releases the berth at capacity and leaves the remaining cargo aboard.
-                        if stock_full {
+                        if stock_full && !leaving {
                             self.docks.remove(id);
                             if m.unloaded > Fixed::ZERO {
                                 events.push(SimEvent::Delivered { player: owner, resource: m.res, amount: m.unloaded });
@@ -1328,40 +1359,50 @@ impl Economy {
                             set_target(units, id, None);
                             break;
                         }
-                        let transfer = self.docks.get(id).and_then(|ticket| units.get(ticket.station))
-                            .and_then(|station| {
-                                let rate = dock::rate(db, station, units.get(id)?, m.res, cfg.unload)?;
-                                Some((rate, dock::Berth::of(db, station), station.def))
-                            });
-                        let Some((rate, berth, station_def)) = transfer else {
-                            self.docks.remove(id);
-                            m.unloaded = Fixed::ZERO;
-                            m.phase = Phase::ToDock;
-                            continue;
-                        };
-                        if let Some(ship) = units.get_mut(id) {
-                            ship.target = None;
-                            if berth.authored {
-                                ship.pos = berth.pos;
-                                ship.heading = berth.heading;
-                                ship.speed = Fixed::ZERO;
-                                ship.omega = Fixed::ZERO;
+                        if !leaving {
+                            let transfer = self.docks.get(id).and_then(|ticket| units.get(ticket.station))
+                                .and_then(|station| {
+                                    let rate = dock::rate(db, station, units.get(id)?, m.res, cfg.unload)?;
+                                    Some((rate, dock::Berth::of(db, station), station.def))
+                                });
+                            let Some((rate, berth, station_def)) = transfer else {
+                                self.docks.remove(id);
+                                m.unloaded = Fixed::ZERO;
+                                m.phase = Phase::ToDock;
+                                continue;
+                            };
+                            if let Some(ship) = units.get_mut(id) {
+                                ship.target = None;
+                                if berth.authored {
+                                    ship.pos = berth.pos;
+                                    ship.heading = berth.heading;
+                                    ship.speed = Fixed::ZERO;
+                                    ship.omega = Fixed::ZERO;
+                                }
+                            }
+                            let give = rate.min(m.cargo);
+                            m.cargo = m.cargo - give;
+                            m.unloaded = m.unloaded + give;
+                            let (slot, banked) = Self::banked(db, station_def, m.res, give);
+                            self.credit_stock(Some(db), owner, slot, banked);
+                            if m.cargo == Fixed::ZERO {
+                                events.push(SimEvent::Delivered {
+                                    player: owner,
+                                    resource: m.res,
+                                    amount: m.unloaded,
+                                });
+                                m.unloaded = Fixed::ZERO;
+                                if let Some(ticket) = self.docks.get_mut(id)
+                                    && ticket.motion == Some(DockMotion::Docked)
+                                {
+                                    ticket.motion = Some(DockMotion::Leaving);
+                                    break;
+                                }
                             }
                         }
-                        let give = rate.min(m.cargo);
-                        m.cargo = m.cargo - give;
-                        m.unloaded = m.unloaded + give;
-                        let (slot, banked) = Self::banked(db, station_def, m.res, give);
-                        self.credit_stock(Some(db), owner, slot, banked);
                         if m.cargo == Fixed::ZERO {
                             self.docks.remove(id);
                             dock = None;
-                            events.push(SimEvent::Delivered {
-                                player: owner,
-                                resource: m.res,
-                                amount: m.unloaded,
-                            });
-                            m.unloaded = Fixed::ZERO;
                             // Empty with no node, it forgets its station at its next step; a
                             // computer player's freighter dropped its node on arrival
                             // (`remembered`).
@@ -1500,6 +1541,16 @@ impl Economy {
                 h.u64(u64::from(id.0));
                 h.u64(u64::from(ticket.station.0));
                 h.u64(ticket.joined.map_or(0, |tick| tick.saturating_add(1)));
+                match ticket.motion {
+                    Some(DockMotion::Aligning { start, heading, t }) => {
+                        h.str("freight-in");
+                        for value in [start.x, start.y, start.z, heading.0, heading.1, t] { h.fixed(value); }
+                    }
+                    Some(DockMotion::Docked) => h.str("freight-docked"),
+                    Some(DockMotion::Leaving) => h.str("freight-out"),
+                    Some(DockMotion::Launching { .. }) => unreachable!("production motion in mining ticket"),
+                    None => {}
+                }
             }
         }
         self.hash_remembered(h);
