@@ -7,6 +7,6 @@ purpose = "Starting latinum at Normal resource setting; defaults from RTS_CFG.h"
 
 [support]
 status = "yes"
-note = "Race start stock for this resource at the normal or lots setup level. Armada II family: absent counts as zero and skirmish never falls back to the header; only mission maps take their start from the header and the map's team table. Armada I has no such key."
+note = "Race start stock for this resource at the normal or lots setup level. Armada II family: absent counts as zero and skirmish never falls back to the header; mission maps place no race start and take the map's team table (the originals pre-load the header start first; STA64 does that in Armada I only). Armada I has no such key."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
