@@ -1,5 +1,9 @@
 # Target score and beneficial specials (#2180)
 
+## Needs your check
+
+- [?] Bench, stock Armada II: a craft at green alert (holding fire) ordered to use a special that is not beneficial on an enemy out of reach: do its regular weapons fire at that enemy while it closes in? STA64 holds them.
+
 ## Follow-ups
 
 - [ ] Commanded special: the engine also refuses the special's target as the regular weapons' target when the path to it is blocked by a planet; STA64 has no such test here.

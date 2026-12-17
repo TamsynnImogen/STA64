@@ -78,6 +78,11 @@ fn sim(db: ContentDb, computer: bool) -> Sim {
 /// when asked, a second enemy nearer; the special ordered at `aim` ("friend" or "enemy"). Whom the
 /// caster's regular weapons fired at in five seconds, while the special is still held.
 fn regular_targets(profile: Profile, help: WeaponDef, computer: bool, allied_gun: bool, aim: &str) -> (Vec<EntityId>, [EntityId; 3]) {
+    regular_targets_at(profile, help, computer, allied_gun, aim, false)
+}
+
+/// [`regular_targets`], the caster first set to green alert when `green`.
+fn regular_targets_at(profile: Profile, help: WeaponDef, computer: bool, allied_gun: bool, aim: &str, green: bool) -> (Vec<EntityId>, [EntityId; 3]) {
     let mut sim = sim(db(profile, help, allied_gun), computer);
     let db = Arc::clone(sim.content.as_ref().unwrap());
     let (caster_def, other) = (db.key("fx_caster").unwrap(), db.key("fx_other").unwrap());
@@ -91,6 +96,11 @@ fn regular_targets(profile: Profile, help: WeaponDef, computer: bool, allied_gun
         u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
     }
     sim.units.get_mut(enemy).unwrap().shields.now[0] = n(50);
+    if green {
+        let alert = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Alert { units: vec![caster], level: crate::command::AlertState::Green }) };
+        WorldSource::step(&mut sim, &[alert]);
+        assert!(!sim.opportunity_fire_allowed(caster), "{profile:?}: green holds fire");
+    }
     let target = if aim == "friend" { friend } else { enemy };
     let order = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![caster], slot: 0, target: Target::Entity(target) }) };
     let mut fired = Vec::new();
@@ -153,5 +163,15 @@ fn a_special_that_is_not_beneficial_turns_the_regular_weapons_on_its_target() {
             let (fired, [_, enemy, _]) = regular_targets(profile, special(A2Effect::SensorJammer, false), computer, false, "enemy");
             assert_eq!(fired, [enemy], "{profile:?}, computer {computer}");
         }
+    }
+}
+
+/// A craft that holds its fire (green alert) does not fire its regular weapons at its held
+/// special's target either (STA64's choice; not traced in the original).
+#[test]
+fn a_craft_holding_fire_does_not_fire_at_its_special_target() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let (fired, _) = regular_targets_at(profile, special(A2Effect::SensorJammer, false), false, false, "enemy", true);
+        assert!(fired.is_empty(), "{profile:?}: {fired:?}");
     }
 }

@@ -174,10 +174,13 @@ pub(crate) fn score(db: &ContentDb, t: &Entity) -> Fixed {
 }
 
 /// The best target of `u` among `candidates` within `reach` (centre
-/// distance): highest score above [`score_floor`], then nearer, then lower id.
+/// distance): highest score (above [`score_floor`] in the Armada II family), then nearer, then
+/// lower id.
 /// `fire`: `reach` is a weapon reach, tested as the weapons do
 /// ([`super::weapons::in_fire_reach`]); otherwise a scan distance, centre to centre.
 pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
+    // The floor is the Armada II family's; Armada I (paused) and Native keep STA64's earlier pick.
+    let floor = db.profile().is_armada2();
     let mut out: Option<(Fixed, Fixed, &Entity)> = None;
     for t in candidates {
         let (dx, dz) = (t.pos.x - u.pos.x, t.pos.z - u.pos.z);
@@ -186,7 +189,7 @@ pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, can
             continue;
         }
         let s = score(db, t);
-        if s <= score_floor() {
+        if floor && s <= score_floor() {
             continue;
         }
         let better = match out {
@@ -201,8 +204,8 @@ pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, can
 }
 
 /// The nearest of `candidates` within scan distance `reach` (centre to centre), then the lower
-/// id: an attack without a commanded target falls back to it when no candidate beats the
-/// [`score_floor`] (read from the executable, static; the engine measures the nearest from
+/// id: in the Armada II family an attack without a commanded target falls back to it when no
+/// candidate beats the [`score_floor`] (read from the executable, static; the engine measures the nearest from
 /// surface to surface, STA64 from the centres).
 pub(crate) fn nearest<'a>(u: &Entity, reach: Fixed, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
     candidates

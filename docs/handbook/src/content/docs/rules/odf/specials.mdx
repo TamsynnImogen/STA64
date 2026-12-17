@@ -156,7 +156,12 @@ weapon changes what the craft is doing, by keys of the weapon:
   the craft's regular weapons take that unit as their target only when the
   special is not beneficial and the unit is visible to the craft's owner;
   otherwise they fire at the enemy they would pick when idle, or at nothing.
-  So a beneficial special never turns its craft's guns on the ally it helps.
+  So a beneficial special never turns its craft's guns on the ally it helps,
+  and a craft closing in on the target of any other special fires only at
+  that target: other enemies in reach are left alone until it is in reach
+  (Roots alone keeps firing at them). A craft that holds its fire does not
+  fire at the special's target either (STA64's choice; the original is not
+  traced there).
   Stock Armada II makes one exception: a computer player's craft takes the
   special's target for its regular weapons whatever the special (they fire
   only if they may target allies). The Fleet Operations builds remove that

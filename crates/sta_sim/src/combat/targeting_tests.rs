@@ -555,3 +555,22 @@ fn an_attack_without_a_target_falls_back_to_the_nearest() {
     WorldSource::step(&mut sim, &[]);
     assert_eq!(sim.weapons.attack_of(s), Some(t));
 }
+
+/// The -1 floor (and so the nearest fallback behind it) is the Armada II family's: Armada I
+/// (paused) and Native keep STA64's earlier pick, where any score can be the best. Invented values.
+#[test]
+fn the_score_floor_is_the_armada_two_familys_only() {
+    for profile in [Profile::Sta1Classic, Profile::Native, Profile::Sta2Classic, Profile::Fo4] {
+        let mut sim = approach_tests::sim(powered_db(profile, &[("st_shunned", Some(-2.0))]));
+        let db = Arc::clone(sim.content.as_ref().unwrap());
+        let s = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+        let t = sim.spawn_def(db.key("st_shunned").unwrap(), PlayerId(2), v(0, 250), AHEAD).unwrap();
+        let target = sim.units.get_mut(t).unwrap();
+        target.hull[0] = Fixed::ONE;
+        target.shields.now[0] = Fixed::ONE;
+        let u = sim.units.get(s).unwrap();
+        let best = super::targeting::best(&db, u, Fixed::from_int(400), false, sim.units.iter().filter(|e| e.id == t)).map(|e| e.id);
+        let floor = profile.is_armada2();
+        assert_eq!(best, (!floor).then_some(t), "{profile:?}");
+    }
+}

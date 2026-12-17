@@ -1037,9 +1037,13 @@ impl Weapons {
     }
 
     /// The order's target the regular weapons of `id` fire at: its attack order's, else the
-    /// target its held commanded special gives them.
-    fn ordered_target(&self, id: EntityId) -> Option<EntityId> {
+    /// target its held commanded special gives them, unless the unit holds its fire
+    /// (`Opportunity::No`; STA64's choice, not traced in the original).
+    fn ordered_target(&self, id: EntityId, opportunity: Opportunity) -> Option<EntityId> {
         self.attack.get(id).copied().or_else(|| {
+            if opportunity == Opportunity::No {
+                return None;
+            }
             self.special_fire.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.special_fire[i].1)
         })
     }
@@ -1607,7 +1611,7 @@ impl Weapons {
                 // reach never shrinks below nothing. How the original uses a negative factor for reach is
                 // not traced: STA64's choice.
                 let (range_factor, enhancer) = (range_factor.max(Fixed::ZERO), range_factor);
-                let trigger = opportunity != Opportunity::No || self.ordered_target(u.id).is_some() || self.guard_target(u.id).is_some();
+                let trigger = opportunity != Opportunity::No || self.ordered_target(u.id, opportunity).is_some() || self.guard_target(u.id).is_some();
                 let rogue = specials.rogue(u.id, tick);
                 let cannon_search = !resupply && trigger && !temporary && w.cannon_targets.is_some();
                 let point_aim = point_order.filter(|_| artillery);
@@ -2052,14 +2056,14 @@ impl Weapons {
         if let Some(t) = self.guard_target(u.id).and_then(|t| units.get(t)).filter(|t| hittable(t)) {
             return Some(t);
         }
-        if let Some(t) = self.ordered_target(u.id).and_then(|t| units.get(t)) {
+        if let Some(t) = self.ordered_target(u.id, opportunity).and_then(|t| units.get(t)) {
             // SIM-36: on Roots a weapon that cannot reach the ordered target
             // fires at another enemy in range (measured; stock does not).
             if hittable(t) || primary_only || !db.features().attack_opportunity_fire {
                 return hittable(t).then_some(t);
             }
         }
-        let ordered = self.ordered_target(u.id);
+        let ordered = self.ordered_target(u.id, opportunity);
         if !teams.is_seat(u.owner) || opportunity == Opportunity::No {
             return None;
         }
