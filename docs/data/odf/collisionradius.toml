@@ -7,5 +7,5 @@ purpose = "Collision radius override; no effect in the Armada II family and Flee
 
 [support]
 status = "partial"
-note = "Parsed; never used as a size. Armada I writes it into a radius field that only its avoidance yield test reads, which the stock header switches off; passing ships cleared a craft with a large value exactly as without it (measured). The Armada II family and Fleet Operations read no size from it. STA64 excludes warships with one exact value from the AI in every profile; only the Roots engine has an AI gate, and its rule is the low-byte test on any object the AI would add (see the TODO file)."
+note = "Parsed; never used as a size. Armada I writes it into a radius field that only its avoidance yield test reads, which the stock header switches off; passing ships cleared a craft with a large value exactly as without it (measured). The Armada II family and Fleet Operations read no size from it. Only the Roots engine has an AI gate: an object the AI would add becomes an AI agent only when the low byte of its collision radius is not zero. STA64 differs in every profile: it keeps warships with one exact value out of the skirmish AI (sta_ai skirmish), a rule no original has outside Roots and not the Roots rule there (docs-odf-sweep-key-corrections.md)."
 verified = { A2 = "exe", FO3 = "exe", FO4 = "exe", A1 = "bench", Roots = "exe" }

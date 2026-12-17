@@ -6,7 +6,7 @@ kind = "int"
 purpose = "Replace weapon: Fleet Operations 3.x requires that much crew in the pool and spends nothing; Fleet Operations 4.0 loads it and never uses it; Roots reads its low byte as a flag in a rule tied to the owner's production queue (only partly traced)"
 
 [support]
-status = "partial"
-note = "Fleet Operations 3.x: checked, not spent. Fleet Operations 4.0 reads it and never uses it. Roots uses it as a different flag tied to the owner's production queue (only partly traced): not implemented."
+status = { FO3 = "yes", Roots = "no" }
+note = "Replace weapon. Fleet Operations 3.x: the weapon works only while the team's crew pool holds at least this many, and nothing is spent; STA64 applies this (sta_sim replacement.rs). Fleet Operations 4.0 reads it and never uses it. Roots uses it as a different flag tied to the owner's production queue (only partly traced): not implemented, waiting for a bench run."
 ignored = ["A1", "A2", "FO4"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
