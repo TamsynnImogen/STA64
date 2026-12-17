@@ -159,10 +159,12 @@ fn percent_of(rate: Fixed, base: Fixed) -> Fixed {
     Fixed::from_bits(mul(rate, base).to_bits() / 100)
 }
 
-/// No hit points left, or (Armada I) destroyed and not whole again yet.
+/// No hit points left, or (Armada I) destroyed and not whole again yet. A system the class gives
+/// no hit points in the Armada II family ([`UnitDef::systems_absent`]) is dead for good: no
+/// re-enable brings back a system whose maximum is zero (read from the executable, static).
 fn system_dead(def: &UnitDef, row: &SubsystemRow, n: usize) -> bool {
     let hp = def.system_hit_points[n];
-    hp > Fixed::ZERO && (row.damage[n] >= hp.to_bits() || row.destroyed(n))
+    def.systems_absent & (1 << n) != 0 || hp > Fixed::ZERO && (row.damage[n] >= hp.to_bits() || row.destroyed(n))
 }
 
 /// The Armada II family: system `n` is on at zero hit points (a script switched on a system a

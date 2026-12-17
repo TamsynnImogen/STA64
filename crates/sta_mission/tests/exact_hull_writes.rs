@@ -364,7 +364,7 @@ fn huge_finite_health_values_clamp_and_respect_immortal_lethal_rules() {
         commands[1].kind,
         CommandKind::Edit(Edit::Hull(b, Fixed::from_f64(-1e300)))
     );
-    assert_eq!(commands[2].kind, CommandKind::Edit(Edit::Immortal(c, true)));
+    assert_eq!(commands[2].kind, CommandKind::Edit(Edit::Invincible(c, true)));
     assert_eq!(
         commands[3].kind,
         CommandKind::Edit(Edit::Hull(c, Fixed::from_f64(-1e300)))
@@ -381,14 +381,10 @@ fn huge_finite_health_values_clamp_and_respect_immortal_lethal_rules() {
         out.view.unit(a).unwrap().hull[1]
     );
     assert!(out.view.unit(b).is_none());
-    assert_eq!(out.view.unit(c).unwrap().hull[0], Fixed::ONE);
-    assert!(
-        out.view
-            .unit(c)
-            .unwrap()
-            .flags
-            .contains(UnitFlags::IMMORTAL)
-    );
+    // The invincible flag drops the decrease (`CraftCannotDie` would floor it instead).
+    assert_eq!(out.view.unit(c).unwrap().hull[0], out.view.unit(c).unwrap().hull[1]);
+    assert!(out.view.script_reads.is_invincible(c));
+    assert!(!out.view.unit(c).unwrap().flags.contains(UnitFlags::IMMORTAL));
     assert_eq!(out.view.unit(a).unwrap().shields, shields_a);
     assert_eq!(out.view.unit(c).unwrap().shields, shields_c);
     rt.think(&out.view, &out.events, &mut Vec::new());
@@ -397,7 +393,7 @@ fn huge_finite_health_values_clamp_and_respect_immortal_lethal_rules() {
         .unwrap();
     let lethal = rt.take_commands();
     assert_eq!(lethal.len(), 2);
-    assert_eq!(lethal[0].kind, CommandKind::Edit(Edit::Immortal(c, false)));
+    assert_eq!(lethal[0].kind, CommandKind::Edit(Edit::Invincible(c, false)));
     assert_eq!(
         lethal[1].kind,
         CommandKind::Edit(Edit::Hull(c, Fixed::from_f64(-1e300)))

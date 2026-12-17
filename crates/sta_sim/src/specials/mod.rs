@@ -248,6 +248,9 @@ pub struct Specials {
     energy: Table<Fixed>,
     /// Pool maximums a mission wrote (`Edit::MaxSpecialEnergy`); the definition's otherwise.
     max: Table<Fixed>,
+    /// Per-object invincible states a mission wrote (`Edit::Invincible`); the class's `invincible`
+    /// flag otherwise ([`Specials::invincible`]).
+    invincible: Table<bool>,
     cloak: Table<CloakState>,
     /// Fleet Operations cloaks asked to engage with too little special energy: the request stays
     /// and engages once the pool holds the cost (the hooks keep the trigger; stock drops it).
@@ -299,11 +302,13 @@ impl Specials {
         Self::weapons_destroyed(id, def, subsystems) || db.profile().is_armada2() && subsystems.get(id).is_some_and(|s| s.destroyed(index))
     }
 
-    /// The craft's weapons system is destroyed or the craft is derelict.
-    fn weapons_destroyed(id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
+    /// The craft's weapons system is destroyed, absent (the class gives it no hit points in the
+    /// Armada II family, so nothing brings it online) or the craft is derelict.
+    pub(crate) fn weapons_destroyed(id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
         let index = crate::combat::damage::system(crate::command::Subsystem::Weapons);
         let health = def.system_hit_points[index];
-        subsystems.get(id).is_some_and(|s| s.derelict || (health > Fixed::ZERO && s.damage[index] >= health.to_bits()))
+        def.systems_absent & (1 << index) != 0
+            || subsystems.get(id).is_some_and(|s| s.derelict || (health > Fixed::ZERO && s.damage[index] >= health.to_bits()))
     }
 
     /// The craft's weapons are held by its own cloak only: not destroyed, derelict or switched
@@ -349,7 +354,7 @@ impl Specials {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.energy.is_empty() && self.max.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty()
+        self.energy.is_empty() && self.max.is_empty() && self.invincible.is_empty() && self.cloak.is_empty() && self.pending.is_empty() && self.recloak.is_empty() && self.muted.is_empty() && self.a1.is_empty() && self.a2.is_empty()
     }
 
     pub fn energy_of(&self, id: EntityId) -> Option<Fixed> {
@@ -394,6 +399,37 @@ impl Specials {
             return None;
         }
         self.max = Table::from_rows(rows)?;
+        Some(())
+    }
+
+    /// The engine's per-object invincible flag: what a mission last wrote (the Roots `invincible`
+    /// field), else the class's `invincible` flag, which the Fleet Operations hooks copy into it
+    /// when the object is created. While set, the craft's damage routine returns before any
+    /// shield, hull, system or crew damage, a script's system `Damage*` included, and the health
+    /// setter drops any decrease; the object stays a target and a destroy call still removes it
+    /// (read from the executable and the hooks, static). Not `CraftCannotDie`
+    /// ([`crate::view::UnitFlags::IMMORTAL`]), which keeps its own rules.
+    pub(crate) fn invincible(&self, db: Option<&ContentDb>, unit: &crate::world::Entity) -> bool {
+        self.invincible.get(unit.id).copied().unwrap_or_else(|| crate::combat::damage::invincible(db, unit))
+    }
+
+    /// `Edit::Invincible`: false for anything gone or dying.
+    pub(crate) fn set_invincible(&mut self, units: &Entities, id: EntityId, on: bool) -> bool {
+        if !units.get(id).is_some_and(|u| !u.flags.contains(crate::view::UnitFlags::DYING)) {
+            return false;
+        }
+        self.invincible.insert(id, on);
+        true
+    }
+
+    /// The written invincible states, ascending id, for the snapshot.
+    pub(crate) fn invincible_rows(&self) -> Vec<(EntityId, bool)> {
+        self.invincible.iter().map(|(i, on)| (i, *on)).collect()
+    }
+
+    /// Restore [`Specials::invincible_rows`]; `None` for rows out of order.
+    pub(crate) fn restore_invincible(&mut self, rows: Vec<(EntityId, bool)>) -> Option<()> {
+        self.invincible = Table::from_rows(rows)?;
         Some(())
     }
 
@@ -510,6 +546,13 @@ impl Specials {
                 h.fixed(*m);
             }
         }
+        if !self.invincible.is_empty() {
+            h.u64(self.invincible.len() as u64);
+            for (id, on) in self.invincible.iter() {
+                h.u64(id.0 as u64);
+                h.u64(u64::from(*on));
+            }
+        }
     }
 
     pub(crate) fn to_rec(&self) -> SpecialsRec {
@@ -534,6 +577,7 @@ impl Specials {
             recloak_due: Vec::new(),
             muted: Table::from_rows(r.muted.into_iter().map(|i| (i, ())).collect())?,
             max: Table::default(),
+            invincible: Table::default(),
             started: Vec::new(),
             crew_delay: Vec::new(),
             a1: a1::State::from_rec(r.a1)?,
@@ -835,6 +879,7 @@ impl Specials {
             .iter()
             .map(|r| r.0)
             .chain(self.max.iter().map(|r| r.0))
+            .chain(self.invincible.iter().map(|r| r.0))
             .chain(self.cloak.iter().map(|r| r.0))
             .chain(self.muted.iter().map(|r| r.0))
             .chain(self.pending.iter().map(|r| r.0))
@@ -844,6 +889,7 @@ impl Specials {
         for id in gone {
             self.energy.remove(id);
             self.max.remove(id);
+            self.invincible.remove(id);
             self.cloak.remove(id);
             self.muted.remove(id);
             self.pending.remove(id);

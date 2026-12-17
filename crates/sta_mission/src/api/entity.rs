@@ -530,11 +530,12 @@ impl UserData for Entity {
                     && sta_sim::specials::a1_weapon_researched(&c.view, db, u.id, w)
             }))
         });
+        // The engine's per-object invincible flag, apart from `CraftCannotDie`.
         f.add_field_method_get("invincible", |_, e| {
-            Ok(e.with(|_, u| u.is_some_and(|u| u.flags.contains(UnitFlags::IMMORTAL))))
+            Ok(e.with(|c, u| u.is_some_and(|u| c.view.script_reads.is_invincible(u.id))))
         });
         f.add_field_method_set("invincible", |_, e, on: bool| {
-            spawn::queue_action(&mut e.ctx.borrow_mut(), e.key.clone(), EntityAction::Immortal(on));
+            spawn::queue_action(&mut e.ctx.borrow_mut(), e.key.clone(), EntityAction::Invincible(on));
             Ok(())
         });
         // `hull = v` is `hullValue = v * maxHull` (the same engine setter, so no destroy at 0); the

@@ -535,7 +535,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     // Every game reads a system's hit points as a whole number: fractions truncate, zero or less
     // is no system, and a craft whose ODF leaves the key out keeps the engine's minimal system
     // (read from the executables, static). STA64's own profile keeps absent as no system.
-    let craft_systems = profile != crate::Profile::Native && has_craft_systems(class);
+    let craft_systems = profile != crate::Profile::Native && has_craft_systems_in(profile, class);
     d.system_hit_points = SYSTEM_HIT_POINT_KEYS.map(|key| match r.num(key) {
         // STA64's own profile keeps fractional hit points.
         Some(v) if profile == crate::Profile::Native => Fixed::from_f64(v.max(0.0)),
@@ -543,7 +543,8 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         None if craft_systems => Fixed::from_int(ROOT_SYSTEM_HIT_POINTS),
         None => Fixed::ZERO,
     });
-    d.shield_generator_absent = profile.is_armada2() && has_craft_systems(class) && d.system_hit_points[2] <= Fixed::ZERO;
+    d.shield_generator_absent = profile.is_armada2() && has_craft_systems_in(profile, class) && d.system_hit_points[2] <= Fixed::ZERO;
+    d.systems_absent = absent_systems(profile, class, &d.system_hit_points);
     d.casualty = crate::def::CasualtyDef {
         // Armada I has no such key (read from the executable, static).
         shield_protection: r.odf.raw("shieldProtection").filter(|_| !single_pool).map(|_| r.fixed("shieldProtection")),
@@ -1034,6 +1035,12 @@ pub const ROOT_SYSTEM_HIT_POINTS: i32 = 1;
 
 /// Whether objects of `class` carry the five systems in the original games: ships and stations
 /// (the engines' craft classes), not planets, resources or props.
+/// [`has_craft_systems`] in `profile`: the Armada II family's research station is a producer,
+/// and so a craft, with the same system set-up (read from the executable, static).
+fn has_craft_systems_in(profile: crate::Profile, class: &str) -> bool {
+    has_craft_systems(class) || profile.is_armada2() && class.trim().eq_ignore_ascii_case("research")
+}
+
 fn has_craft_systems(class: &str) -> bool {
     let class = class.trim().to_ascii_lowercase();
     crate::odf::CRAFT_CLASSES.contains(&class.as_str()) || matches!(class.as_str(), "colony" | "trading_station")
@@ -1056,8 +1063,18 @@ pub(crate) fn add_system_hit_point_bonus<'a>(units: impl Iterator<Item = &'a mut
         for hp in unit.system_hit_points.iter_mut().filter(|hp| **hp > Fixed::ZERO) {
             *hp = (*hp + bonus).max(Fixed::ZERO);
         }
-        unit.shield_generator_absent |= profile.is_armada2() && has_craft_systems(unit.class.0.as_str()) && unit.system_hit_points[2] <= Fixed::ZERO;
+        unit.shield_generator_absent |= profile.is_armada2() && has_craft_systems_in(profile, unit.class.0.as_str()) && unit.system_hit_points[2] <= Fixed::ZERO;
+        unit.systems_absent |= absent_systems(profile, unit.class.0.as_str(), &unit.system_hit_points);
     }
+}
+
+/// [`crate::def::UnitDef::systems_absent`]: the Armada II family's craft and stations, one bit
+/// per system the ODF gives no hit points.
+fn absent_systems(profile: crate::Profile, class: &str, hit_points: &[Fixed; 5]) -> u8 {
+    if !profile.is_armada2() || !has_craft_systems_in(profile, class) {
+        return 0;
+    }
+    (0..5).filter(|&n| hit_points[n] <= Fixed::ZERO).fold(0, |bits, n| bits | 1 << n)
 }
 
 /// A list of quoted names as written; an empty `""` keeps its place. Text
@@ -2062,8 +2079,15 @@ maxRotationSpeed = 0.5
             let root = Fixed::from_int(ROOT_SYSTEM_HIT_POINTS);
             assert_eq!(d.system_hit_points, [Fixed::from_int(37), Fixed::ZERO, Fixed::ZERO, root, root], "{profile:?}");
             assert_eq!(d.shield_generator_absent, profile.is_armada2(), "{profile:?}: an authored generator with no hit points");
+            assert_eq!(d.systems_absent, if profile.is_armada2() { 0b110 } else { 0 }, "{profile:?}: the weapons and generator start offline");
             let planet = unit_def_for_profile("u", &odf("classLabel = \"planet\"\n"), None, None, profile, false, &mut Vec::new());
             assert_eq!(planet.system_hit_points, [Fixed::ZERO; 5], "{profile:?}: a planet has no systems");
+            assert_eq!(planet.systems_absent, 0, "{profile:?}: a planet has no systems to start offline");
+            let lab = unit_def_for_profile("u", &odf("classLabel = \"research\"\nweaponsHitPoints = 0\n"), None, None, profile, false, &mut Vec::new());
+            if profile.is_armada2() {
+                assert_eq!(lab.system_hit_points, [root, Fixed::ZERO, root, root, root], "{profile:?}: a research station has the craft's systems");
+            }
+            assert_eq!(lab.systems_absent, if profile.is_armada2() { 0b10 } else { 0 }, "{profile:?}");
         }
         let native = unit_def_for_profile("u", &odf(text), None, None, crate::Profile::Native, false, &mut Vec::new());
         assert!((native.system_hit_points[0] - Fixed::from_f64(37.9)).abs() < Fixed::from_f64(0.001), "Native keeps the fraction");

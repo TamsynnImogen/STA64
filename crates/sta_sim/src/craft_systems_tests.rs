@@ -326,3 +326,98 @@ fn an_armada_two_script_damage_beyond_the_system_goes_to_the_hull_past_the_shiel
     sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(80)))]);
     assert_eq!(sim.units.get(ship).unwrap().hull[0], Fixed::from_int(100), "Native: the rest is dropped");
 }
+
+/// A craft of the Armada II family whose class gives engines and sensors no hit points
+/// (`systems_absent`, set by the loader): both start offline, the class's other systems on.
+fn sim_absent(profile: Profile) -> (Sim, EntityId) {
+    let mut ship = UnitDef::new("t_hulk", "craft");
+    ship.hull = Fixed::from_int(100);
+    ship.system_hit_points = [Fixed::ZERO, Fixed::from_int(50), Fixed::from_int(50), Fixed::from_int(50), Fixed::ZERO];
+    ship.systems_absent = 0b1_0001;
+    let db = Arc::new(ContentDb::builder().profile(profile).unit(ship).build().unwrap());
+    let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "t".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 1, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat], options: GameOptions::default() });
+    let ship = sim.spawn_def(db.key("t_hulk").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+    (sim, ship)
+}
+
+#[test]
+fn a_system_the_class_gives_no_hit_points_starts_offline_and_an_enable_call_leaves_it_off() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, ship) = sim_absent(profile);
+        assert!(sim.system_switched_off(ship, 0) && sim.system_switched_off(ship, 4), "{profile:?}: no hit points, offline at spawn");
+        assert!((1..4).all(|n| !sim.system_switched_off(ship, n)), "{profile:?}: the others start on");
+        assert!(sim.units.get(ship).unwrap().flags.contains(UnitFlags::ENGINES_OFF), "{profile:?}: it cannot move");
+        sim.step(&[cmd(Edit::Engines(ship, true)), cmd(Edit::Subsystem(ship, Subsystem::Sensors, true))]);
+        for _ in 0..5 {
+            sim.step(&[]);
+        }
+        assert!(sim.system_switched_off(ship, 0) && sim.system_switched_off(ship, 4), "{profile:?}: the enable call only clears the flag; nothing brings it on");
+        assert_eq!(permanent(&sim, ship), 0, "{profile:?}");
+        // A script's raw `active = true` writes the online state as the loader does.
+        sim.step(&[write(Subsystem::Engines, SystemField::Active(true))(ship)]);
+        assert!(!sim.system_switched_off(ship, 0), "{profile:?}: the raw write switches it on");
+    }
+}
+
+#[test]
+fn armada_one_and_native_never_start_a_system_offline() {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let (sim, ship) = sim_absent(profile);
+        assert!((0..5).all(|n| !sim.system_switched_off(ship, n)), "{profile:?}");
+    }
+}
+
+/// The per-object invincible flag (the Roots `invincible` field) stops a script's system
+/// `Damage*` before the system takes it; `CraftCannotDie` does not. It is its own state: saved,
+/// and the other flag stays clear.
+#[test]
+fn a_script_system_damage_returns_for_an_invincible_craft_but_not_for_one_that_cannot_die() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (mut sim, ship, _) = sim_on(profile);
+        sim.step(&[cmd(Edit::Invincible(ship, true))]);
+        assert!(sim.view().script_reads.is_invincible(ship), "{profile:?}");
+        assert!(!sim.units.get(ship).unwrap().flags.contains(UnitFlags::IMMORTAL), "{profile:?}: not CraftCannotDie");
+        sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(1_000))), cmd(Edit::Damage(ship, Fixed::from_int(30)))]);
+        assert_eq!(sim.subsystems.get(ship).map_or(0, |r| r.damage[4]), 0, "{profile:?}: the system takes nothing");
+        assert!(!sim.system_switched_off(ship, 4), "{profile:?}");
+        assert_eq!(sim.units.get(ship).unwrap().hull[0], Fixed::from_int(100), "{profile:?}: nor the hull");
+        let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+        assert!(back.view().script_reads.is_invincible(ship) && back.digest() == sim.digest(), "{profile:?}: saved");
+        // CraftCannotDie alone: the system takes the points and goes off.
+        sim.step(&[cmd(Edit::Invincible(ship, false)), cmd(Edit::Immortal(ship, true))]);
+        sim.step(&[cmd(Edit::SubsystemDamage(ship, Subsystem::Sensors, Fixed::from_int(10)))]);
+        assert!(sim.subsystems.get(ship).map_or(0, |r| r.damage[4]) > Fixed::from_int(9).to_bits(), "{profile:?}: CraftCannotDie does not block it (less what repair mended)");
+        assert!(!sim.view().script_reads.is_invincible(ship), "{profile:?}");
+    }
+}
+
+/// Re-crewing a derelict switches its systems back on, but not one the class gives no hit
+/// points: no re-enable brings back a system whose maximum is zero.
+#[test]
+fn recrewing_a_derelict_leaves_a_system_with_no_hit_points_offline() {
+    let (mut sim, ship) = sim_absent(Profile::Fo4);
+    let db = sim.content.clone().unwrap();
+    let def = db.unit(sim.units.get(ship).unwrap().def).unwrap().clone();
+    sim.subsystems.edit(ship, |r| r.derelict = true);
+    let mut t = sim.units.get(ship).unwrap().clone();
+    let mut ctx = crate::combat::casualty::Ctx {
+        upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng,
+        switches: &sim.switches, colonies: &mut sim.colonies, timed: None,
+    };
+    crate::combat::casualty::clear_derelict(&mut t, &def, &mut ctx);
+    *sim.units.get_mut(ship).unwrap() = t;
+    assert!(sim.system_switched_off(ship, 0) && sim.system_switched_off(ship, 4), "absent systems stay offline");
+    assert!((1..4).all(|n| !sim.system_switched_off(ship, n)), "the others come back");
+}
+
+/// The cloak's weapons hold lifts onto the weapons' own state: a class with no weapons hit
+/// points keeps them off, as a destroyed system does.
+#[test]
+fn the_cloak_hold_lifts_without_switching_on_weapons_with_no_hit_points() {
+    let (sim, ship) = sim_absent(Profile::Fo4);
+    let mut def = sim.content.as_deref().unwrap().unit(sim.units.get(ship).unwrap().def).unwrap().clone();
+    assert!(!crate::specials::Specials::weapons_destroyed(ship, &def, &sim.subsystems), "weapons with hit points are whole");
+    def.systems_absent |= 0b10;
+    assert!(crate::specials::Specials::weapons_destroyed(ship, &def, &sim.subsystems), "weapons with no hit points count as out");
+}

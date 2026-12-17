@@ -1593,7 +1593,7 @@ impl Sim {
             }
             // Type 10 takes the same hull-damage path as type 0 (read from the executable, static).
             0 | 10 if !self.specials.a2_invulnerable(id, self.clock)
-                && !self.units.get(id).is_some_and(|u| crate::combat::damage::invincible(self.content.as_deref(), u)) => {
+                && !self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u)) => {
                 let u = self.units.get_mut(id)?;
                 let floor = if u.flags.contains(UnitFlags::IMMORTAL) {
                     Fixed::ONE

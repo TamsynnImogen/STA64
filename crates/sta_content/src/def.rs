@@ -958,6 +958,11 @@ pub struct UnitDef {
     /// it is never online and the craft never regenerates shields (read from the executables,
     /// static). Content built in code leaves it off.
     pub shield_generator_absent: bool,
+    /// The Armada II family: bit `n` set when the ODF gives system `n` (in
+    /// [`UnitDef::system_hit_points`] order) no hit points (zero or less after the bonus). The
+    /// engine starts such a system offline and never brings it online itself (read from the
+    /// executables, static). Content built in code leaves it empty.
+    pub systems_absent: u8,
     /// The keys of the engine's crew-casualty model (SIM-39).
     pub casualty: CasualtyDef,
     /// Authored repair metadata only; no profile or runtime policy is implied.
@@ -1496,6 +1501,7 @@ impl UnitDef {
             sane_crew_loss: false,
             system_hit_points: [Fixed::ZERO; 5],
             shield_generator_absent: false,
+            systems_absent: 0,
             casualty: CasualtyDef::default(),
             repair: RepairDef::default(),
             repair_attachment: None,

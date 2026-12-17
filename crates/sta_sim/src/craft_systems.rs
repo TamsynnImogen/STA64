@@ -241,21 +241,43 @@ impl Sim {
     /// permanent-disable routine with the flag cleared, which only clears the flag. The system
     /// comes back at the next update under the step rule, when it is whole and no timed disable
     /// runs (read from the executable, static). True when the call is handled so; other profiles
-    /// switch the system on at once. INTERIM: so does a class that gives the system no hit
-    /// points. The original never brings such a system online at all (it starts offline), which
-    /// STA64 does not model, so the call keeps switching it on there
-    /// (`docs/todo/mission-roots-engines-final.md`).
+    /// switch the system on at once. A system the class gives no hit points started offline
+    /// ([`Sim::absent_systems_off`]) and stays off: the step rule never brings back a system
+    /// whose maximum is zero, nor one whose maximum a script wrote as zero. Content built in code
+    /// that gives a system no hit points without marking it absent models no such system and
+    /// keeps the immediate switch.
     pub(crate) fn a2_enable_clears_flag(&mut self, id: EntityId, sub: Subsystem) -> bool {
         let n = crate::combat::damage::system(sub);
         if !self.armada2_family()
             || !self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station) && !u.flags.contains(UnitFlags::DYING))
-            || !self.system_points(id, n).is_some_and(|[_, max, full]| max > Fixed::ZERO && full > Fixed::ZERO)
+            || !self.system_points(id, n).is_some_and(|[_, _, full]| full > Fixed::ZERO || self.system_absent(id, n))
         {
             return false;
         }
         self.note_a2_disable(id, sub, true);
         self.mark_returning(id, n);
         true
+    }
+
+    /// A new craft or station of the Armada II family starts each system its class gives no hit
+    /// points offline ([`sta_content::UnitDef::systems_absent`]): the engine's system set-up
+    /// writes the system's online state as "hit points above zero" and every craft copies its
+    /// class's systems (read from the executables, static). Nothing in the engine brings such a
+    /// system back; a script's raw `active = true` still does.
+    pub(crate) fn absent_systems_off(&mut self, id: EntityId) {
+        if !self.armada2_family() {
+            return;
+        }
+        let Some(u) = self.units.get(id).filter(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station)) else { return };
+        let Some(absent) = self.content.as_deref().and_then(|db| db.unit(u.def)).map(|d| d.systems_absent) else { return };
+        for n in (0..5).filter(|n| absent & (1 << n) != 0) {
+            self.set_system_switch(id, n, true);
+        }
+    }
+
+    /// Whether the class of `id` has no system `n` ([`sta_content::UnitDef::systems_absent`]).
+    fn system_absent(&self, id: EntityId, n: usize) -> bool {
+        self.units.get(id).and_then(|u| self.content.as_deref()?.unit(u.def)).is_some_and(|d| d.systems_absent & (1 << n) != 0)
     }
 
     /// What scripts read of each craft's systems, ascending id. The Armada II family: every craft

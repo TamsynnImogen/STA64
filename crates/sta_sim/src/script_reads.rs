@@ -29,6 +29,9 @@ pub struct ScriptReadsView {
     /// Craft whose systems read as permanently disabled or have a maximum a script wrote,
     /// ascending id ([`crate::craft_systems`]).
     pub systems: Vec<crate::craft_systems::SystemRow>,
+    /// Units with the per-object invincible flag ([`crate::specials::Specials::invincible`]),
+    /// ascending id.
+    pub invincible: Vec<EntityId>,
 }
 
 /// A wormhole gate's link state ([`ScriptReadsView::gates`]).
@@ -71,6 +74,10 @@ impl ScriptReadsView {
         self.wormhole_travel.binary_search_by_key(&team, |r| r.0).is_ok_and(|i| self.wormhole_travel[i].1)
     }
 
+    pub fn is_invincible(&self, id: EntityId) -> bool {
+        self.invincible.binary_search(&id).is_ok()
+    }
+
     pub fn systems(&self, id: EntityId) -> Option<&crate::craft_systems::SystemRow> {
         self.systems.binary_search_by_key(&id, |r| r.id).ok().map(|i| &self.systems[i])
     }
@@ -95,6 +102,7 @@ impl Sim {
             wormhole_travel: self.wormhole_links.travel_rows(),
             traded: self.economy.other_traded_rows(),
             systems: self.craft_system_rows(),
+            invincible: self.units.iter().filter(|u| self.specials.invincible(self.content.as_deref(), u)).map(|u| u.id).collect(),
         }
     }
 

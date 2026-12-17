@@ -914,6 +914,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.economy.remembered_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.plan_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.script_game_speed).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.specials.invincible_rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1477,6 +1478,12 @@ impl Sim {
         if script_game_speed == Some(0) {
             return Err(corrupt("a game-speed setting below one"));
         }
+        // Appended in the development format: the per-object invincible flags missions wrote.
+        let (invincible_rows, rest): (Vec<(EntityId, bool)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1753,6 +1760,7 @@ impl Sim {
             .ok_or_else(|| corrupt("specials"))?;
         specials.restore_fleet_cloak(fleet_cloak_rows).ok_or_else(|| corrupt("Fleet Operations cloak rows"))?;
         specials.restore_max(energy_max_rows).ok_or_else(|| corrupt("special energy maximum rows"))?;
+        specials.restore_invincible(invincible_rows).ok_or_else(|| corrupt("invincible flag rows"))?;
         specials.a1.restore_mines(stock_mine_rows, content.as_deref(), clock)
             .ok_or_else(|| corrupt("stock anti-matter mine flight rows"))?;
         let start_effects = crate::start_effects::StartEffects::from_rec(effect_rows, |id| units.contains(id))
@@ -2581,8 +2589,9 @@ mod tests {
         // lists and an unset game speed: the special energy maximums, the resource node flags, the script-written objects
         // (three lists), the crew trade tally, the craft-system fields, the seen nodes and the draw
         // scales and seat colours (two lists), the remembered drop-off stations and the computer
-        // players' resource plans, then the script's unset game speed.
-        let mut numbered = body[..body.len() - 13].to_vec();
+        // players' resource plans, then the script's unset game speed and the invincible flags (an
+        // empty list).
+        let mut numbered = body[..body.len() - 14].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

@@ -1096,6 +1096,7 @@ impl Sim {
                 if let (Some(db), Some(unit)) = (self.content.as_deref(), self.units.get(id)) {
                     self.ferengi.register(db, unit);
                 }
+                self.absent_systems_off(id);
                 self.default_autonomy(id);
                 self.default_alert(id);
                 self.register_fleet_cloak(id);

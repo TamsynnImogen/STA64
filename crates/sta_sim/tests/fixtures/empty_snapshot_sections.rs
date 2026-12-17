@@ -63,6 +63,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // freighters' remembered drop-off stations
     0, // computer players' resource plans
     0, // the game-speed setting a mission script set (none)
+    0, // per-object invincible flags missions wrote
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

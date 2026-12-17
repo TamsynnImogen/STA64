@@ -686,6 +686,11 @@ pub enum Edit {
     /// ([`crate::script_draw`]). Rejected for a seat the match does not have. SCRIPT/BENCH only.
     /// Appended tag 79.
     SeatColour(PlayerId, [Fixed; 3]),
+    /// `entity.invincible = b` (the Roots loader): the engine's per-object invincible flag, which
+    /// blocks every damage and any hull decrease but not a destroy call
+    /// ([`crate::specials::Specials::invincible`]); not `CraftCannotDie` ([`Edit::Immortal`]).
+    /// Rejected for anything gone or dying. SCRIPT/BENCH only. Appended tag 80.
+    Invincible(EntityId, bool),
 }
 
 /// What an [`Edit::CraftSystem`] writes (appended variants only).
@@ -1184,6 +1189,7 @@ mod tests {
             (Edit::CraftSystem(EntityId(3), Subsystem::Weapons, SystemField::MaxHitpoints(-7)), 77),
             (Edit::EntityScale(EntityId(3), [Fixed::ONE, -Fixed::ONE, Fixed::ZERO]), 78),
             (Edit::SeatColour(PlayerId(2), [Fixed::from_int(2), Fixed::ZERO, -Fixed::ONE]), 79),
+            (Edit::Invincible(EntityId(3), true), 80),
         ];
         for (edit, tag) in edits {
             let bytes = postcard::to_allocvec(&edit).unwrap();
@@ -1211,7 +1217,7 @@ mod tests {
         tags.dedup();
         assert_eq!(tags.len(), n, "an edit tag is documented twice");
         // The newest ones encode as documented.
-        for (edit, tag) in [(Edit::ImmediateCloak(EntityId(3)), 63u8), (Edit::BuildQueue(EntityId(3), BuildQueueEdit::Pop), 64), (Edit::BuildFreighter { request: 1, station: EntityId(3) }, 65), (Edit::RepairTarget(EntityId(3), EntityId(4)), 66), (Edit::ScriptFleet { units: vec![EntityId(3)] }, 67), (Edit::MaxSpecialEnergy(EntityId(3), Fixed::ONE), 68), (Edit::NodeAmount(EntityId(3), 0, Fixed::ONE), 69), (Edit::ColonyShip(EntityId(3), ColonyCounter::Colonists, Fixed::ONE), 70), (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(1)), 71), (Edit::NodeInfinite(EntityId(3), true), 72), (Edit::FieldTimeLeft(EntityId(3), Fixed::ONE), 73), (Edit::OrbitBearing(EntityId(3), Fixed::ONE), 74), (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::AllowConstruction(true)), 75), (Edit::ScriptReplace { request: 1, old: EntityId(3), odf: ContentKey(4) }, 76), (Edit::CraftSystem(EntityId(3), Subsystem::Shields, SystemField::MaxHitpoints(5)), 77), (Edit::EntityScale(EntityId(3), [Fixed::ONE; 3]), 78), (Edit::SeatColour(PlayerId(0), [Fixed::ONE; 3]), 79)] {
+        for (edit, tag) in [(Edit::ImmediateCloak(EntityId(3)), 63u8), (Edit::BuildQueue(EntityId(3), BuildQueueEdit::Pop), 64), (Edit::BuildFreighter { request: 1, station: EntityId(3) }, 65), (Edit::RepairTarget(EntityId(3), EntityId(4)), 66), (Edit::ScriptFleet { units: vec![EntityId(3)] }, 67), (Edit::MaxSpecialEnergy(EntityId(3), Fixed::ONE), 68), (Edit::NodeAmount(EntityId(3), 0, Fixed::ONE), 69), (Edit::ColonyShip(EntityId(3), ColonyCounter::Colonists, Fixed::ONE), 70), (Edit::FreighterHold(EntityId(3), FreighterHold::Resource(1)), 71), (Edit::NodeInfinite(EntityId(3), true), 72), (Edit::FieldTimeLeft(EntityId(3), Fixed::ONE), 73), (Edit::OrbitBearing(EntityId(3), Fixed::ONE), 74), (Edit::ScriptObject(EntityId(3), ScriptObjectWrite::AllowConstruction(true)), 75), (Edit::ScriptReplace { request: 1, old: EntityId(3), odf: ContentKey(4) }, 76), (Edit::CraftSystem(EntityId(3), Subsystem::Shields, SystemField::MaxHitpoints(5)), 77), (Edit::EntityScale(EntityId(3), [Fixed::ONE; 3]), 78), (Edit::SeatColour(PlayerId(0), [Fixed::ONE; 3]), 79), (Edit::Invincible(EntityId(3), false), 80)] {
             assert_eq!(postcard::to_allocvec(&edit).unwrap()[0], tag, "{edit:?}");
         }
     }

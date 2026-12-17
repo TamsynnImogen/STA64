@@ -699,7 +699,7 @@ fn pending_edits_use_allocated_ids_and_keep_no_actions_after_their_first_dispatc
     let (survivor, removed) = (EntityId(survivor), EntityId(removed));
     assert_eq!(edits.len(), 3);
     assert!(edits.iter().all(|c| c.player == PlayerId::SCRIPT));
-    assert_eq!(edits[0].kind, CommandKind::Edit(Edit::Immortal(survivor, true)));
+    assert_eq!(edits[0].kind, CommandKind::Edit(Edit::Invincible(survivor, true)));
     assert_eq!(
         edits[1].kind,
         CommandKind::Edit(Edit::HullValue(
@@ -711,7 +711,7 @@ fn pending_edits_use_allocated_ids_and_keep_no_actions_after_their_first_dispatc
     assert_eq!(edits[2].kind, CommandKind::Edit(Edit::Remove(removed)));
     let output = sim.step(&edits);
     let unit = output.view.unit(survivor).unwrap();
-    assert!(unit.flags.contains(sta_sim::view::UnitFlags::IMMORTAL));
+    assert!(output.view.script_reads.is_invincible(survivor) && !unit.flags.contains(sta_sim::view::UnitFlags::IMMORTAL), "the invincible flag, not CraftCannotDie");
     assert_eq!(unit.hull[0], unit.hull[1], "an invincible unit ignores a lower hit-point value");
     assert!(output.view.unit(removed).is_none());
     assert!(!output.events.iter().any(|e| matches!(e, SimEvent::Rejected { .. })));
