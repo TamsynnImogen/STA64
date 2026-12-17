@@ -9,6 +9,7 @@
 //! as good as none; both take the stated fallback: the builder's centre,
 //! facing ahead, clear once outside the model's bounding circle (or
 //! [`DEFAULT_CLEAR`] when no model is found). `root` is the model origin.
+//! The Armada II family differs: see [`launch_point`].
 
 use std::collections::BTreeMap;
 
@@ -139,10 +140,25 @@ pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut 
     warnings
 }
 
+/// Node a producer launches from when `buildHardpoint` is absent in the Armada II family
+/// (fixed lookup name of the producer's geometry setup; read from the executable, static).
+const DEFAULT_BUILD_NODE: &str = "hp01";
+
+/// Distance ahead of the producer's origin, in bounding radii, where a unit appears when its build
+/// node is not found (Armada II family; read from the executable, static).
+const BUILD_FALLBACK_AHEAD: f32 = 1.5;
+
 /// The launch point of `def` from its model (`None`: model not readable).
-pub fn launch_point(def: &UnitDef, sod: Option<&Sod>) -> LaunchPoint {
-    let name = def.raw.str("buildHardpoint").map(str::trim).filter(|s| !s.is_empty());
-    point_at(def, sod, name)
+///
+/// Armada II family: an absent key tries [`DEFAULT_BUILD_NODE`]; a node not found in the model
+/// (including an authored empty value) puts the unit [`BUILD_FALLBACK_AHEAD`] radii ahead of the
+/// producer's origin, facing ahead. Armada I and Native keep the builder's centre.
+pub fn launch_point(def: &UnitDef, sod: Option<&Sod>, profile: Profile) -> LaunchPoint {
+    let key = def.raw.str("buildHardpoint").map(str::trim);
+    if !profile.is_armada2() {
+        return point_at(def, sod, key.filter(|s| !s.is_empty()), false);
+    }
+    point_at(def, sod, Some(key.unwrap_or(DEFAULT_BUILD_NODE)), true)
 }
 
 /// Node a mining station's free unit appears at when `dockingHardpoint` is absent.
@@ -156,7 +172,7 @@ pub const DEFAULT_DOCK_NODE: &str = "dock";
 /// (interim, not measured).
 pub fn dock_point(def: &UnitDef, sod: Option<&Sod>) -> LaunchPoint {
     let name = def.raw.str("dockingHardpoint").map(str::trim).filter(|s| !s.is_empty()).unwrap_or(DEFAULT_DOCK_NODE);
-    point_at(def, sod, Some(name))
+    point_at(def, sod, Some(name), false)
 }
 
 // Armada II starbases default to their build node (class reader, static).
@@ -167,7 +183,7 @@ fn station_dock(def: &UnitDef, sod: Option<&Sod>, profile: Profile) -> LaunchPoi
         return dock_point(def, sod);
     }
     let name = def.raw.str("dockingHardpoint").or_else(|| def.raw.str("buildHardpoint"));
-    let mut point = point_at(def, sod, name.map(str::trim));
+    let mut point = point_at(def, sod, name.map(str::trim), false);
     if point.node.is_none() && sod.is_some() {
         // point_at already returned the origin and forward axis.
         point.node = Some("root".into());
@@ -178,7 +194,8 @@ fn station_dock(def: &UnitDef, sod: Option<&Sod>, profile: Profile) -> LaunchPoi
 /// Interim fallback distance ahead of the station for a missing dock node.
 pub const DOCK_FALLBACK_AHEAD: i32 = 100;
 
-fn point_at(def: &UnitDef, sod: Option<&Sod>, name: Option<&str>) -> LaunchPoint {
+/// `ahead`: a node not found puts the point [`BUILD_FALLBACK_AHEAD`] radii ahead, not at the centre.
+fn point_at(def: &UnitDef, sod: Option<&Sod>, name: Option<&str>, ahead: bool) -> LaunchPoint {
     let scale = def.scale.to_f32();
     let scale = if scale > 0.0 { scale } else { 1.0 };
     let Some(sod) = sod else {
@@ -220,13 +237,16 @@ fn point_at(def: &UnitDef, sod: Option<&Sod>, name: Option<&str>) -> LaunchPoint
                 node: Some(n.to_owned()),
             }
         }
-        None => LaunchPoint {
-            offset: (Fixed::ZERO, Fixed::ZERO),
-            height: Fixed::ZERO,
-            dir: (Fixed::ZERO, Fixed::ONE),
-            clear: fx(clear),
-            node: None,
-        },
+        None => {
+            let ahead = if ahead { BUILD_FALLBACK_AHEAD * clear } else { 0.0 };
+            LaunchPoint {
+                offset: (Fixed::ZERO, fx(ahead)),
+                height: Fixed::ZERO,
+                dir: (Fixed::ZERO, Fixed::ONE),
+                clear: fx(clear.max(ahead)),
+                node: None,
+            }
+        }
     }
 }
 
@@ -271,13 +291,13 @@ pub fn attach<'a>(
             _ => None,
         });
         if !u.build.list.is_empty() {
-            u.launch = Some(launch_point(u, sod.as_ref()));
+            u.launch = Some(launch_point(u, sod.as_ref(), profile));
         }
         if u.free_unit.is_some() || u.receives_freight() {
             u.dock = Some(station_dock(u, sod.as_ref(), profile));
         }
         if has_generator {
-            let point = point_at(u, sod.as_ref(), Some("gate"));
+            let point = point_at(u, sod.as_ref(), Some("gate"), false);
             u.transwarp_gate = point.node.is_some().then_some(point);
         }
         if has_torpedo && let Some(sod) = sod.as_ref() {
