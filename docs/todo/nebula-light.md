@@ -7,7 +7,7 @@
 
 ## Follow-ups
 
-- [ ] Pulse rate: the original steps the tumble phase once per game cycle (one per drawn frame in a single-player game), so its pulse follows the frame rate; STA64 steps at a fixed rate of game time (interim). Measure the original's rate on the bench and set the rate from it (#1785).
+- [x] Pulse rate: the original steps the tumble phase once per game cycle (one per drawn frame in a single-player game), so its pulse follows the frame rate; STA64 steps at a fixed rate of game time (interim). Measure the original's rate on the bench and set the rate from it (#1785). (done: odf/roots-nebula-render; static: one step per drawn frame, the refresh rate in fullscreen; STA64 keeps 60 per second of time played)
 - [x] The nebula puffs tumble (see `nebula-tumble.md`).
 - [ ] Nebula lights on planets and asteroid rocks: Nebula lights on planets (bench): park a planet inside a lit nebula's light range in stock Armada II and see whether the planet's ground brightens with the pulse; if it does, let nebula point lights light planets. (settled: Planets draw through the ordinary craft mesh path after setting up their ground and atmosphere passes, so whether a nebula's point light reaches them depends on the planet material's lighting model, which is not settled statically. Asteroid fields stay on the vertex-buffer path that takes no point lights; read from the executable, static)
 - [x] At most 8 nebula lights (nearest the camera) reach the hulls at once; the original has no limit. (accepted: Cap of eight nebula lights is a deliberate limit)

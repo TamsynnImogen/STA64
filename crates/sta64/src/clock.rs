@@ -121,6 +121,8 @@ pub struct AnimClock {
     wall: f64,
     /// Seconds the last frame added to `wall`.
     frame_dt: f64,
+    /// Seconds of frames shown while the game ran ([`played`](Self::played)).
+    played: f64,
     /// The next frame adds no time and runs [`OPENING_TICKS`] (the sim starts with the first frame shown).
     skip_dt: bool,
 }
@@ -157,7 +159,7 @@ impl AnimClock {
     pub const MAX_TICKS_PER_FRAME: u32 = 8;
 
     pub fn new(mode: ClockMode, seed: u64) -> AnimClock {
-        AnimClock { mode, game_speed: 1.0, tick: 0, debt: 0.0, alpha: 0.0, paused: false, seed, wall: 0.0, frame_dt: 0.0, skip_dt: false }
+        AnimClock { mode, game_speed: 1.0, tick: 0, debt: 0.0, alpha: 0.0, paused: false, seed, wall: 0.0, frame_dt: 0.0, played: 0.0, skip_dt: false }
     }
 
     pub fn mode(&self) -> ClockMode {
@@ -193,6 +195,14 @@ impl AnimClock {
     /// counts frame steps, so it repeats too.
     pub fn wall(&self) -> f64 {
         self.wall
+    }
+
+    /// Seconds of frames shown while the game was not paused, at the frames' own pace (not scaled by
+    /// the game speed; a bench clock counts its frame steps). The pace of what the originals step
+    /// once per drawn game cycle: their cycles run once per drawn frame, skip the pause and only
+    /// scale their time step by the game speed (read from the executables, static).
+    pub fn played(&self) -> f64 {
+        self.played
     }
 
     /// Seconds the last frame added to [`wall`](Self::wall); the step for
@@ -245,6 +255,7 @@ impl AnimClock {
         if self.paused {
             return 0;
         }
+        self.played += dt;
         self.debt += match self.mode {
             ClockMode::Wall => dt * self.game_speed,
             ClockMode::Bench { .. } => dt,
@@ -311,6 +322,20 @@ pub(crate) fn splitmix64(mut z: u64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn played_time_skips_the_pause_and_ignores_the_game_speed() {
+        let mut clock = AnimClock::new(ClockMode::Wall, 0);
+        clock.set_game_speed(2.0);
+        clock.begin_frame(0.5);
+        clock.end_frame();
+        assert_eq!(clock.played(), 0.5, "not scaled by the game speed");
+        clock.set_paused(true);
+        clock.begin_frame(0.25);
+        clock.end_frame();
+        assert_eq!(clock.played(), 0.5, "paused: no time played");
+        assert_eq!(clock.wall(), 0.75, "wall time runs on");
+    }
 
     #[test]
     fn the_players_choice_writes_the_session_setting_and_the_clock_follows_the_setting_alone() {

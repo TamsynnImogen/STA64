@@ -279,11 +279,13 @@ fn attach_models(
     }
 }
 
-/// Each frame: the point lights of the tracked special ordnance in flight (#1989). An ordnance whose definition sets
-/// `lightColor` carries its light while it lives, in every game (read from the executables, static; the rule of
-/// `render/stock/nebula_light.rs`'s shot lights); the stock shots do not draw these, so they are collected here. Fields
-/// and reflectors are not ordnance in flight and carry none. Like the shot's own drawing, an ordnance the player cannot
-/// see sheds no light.
+/// Each frame: the point lights of the tracked special ordnance in flight (#1989), and of the black hole creators and
+/// flux waves the Stock look draws ([`super::scaled_ordnance`]). An ordnance whose definition sets `lightColor` carries
+/// its light while it lives and is shown, in every game (read from the executables, static; the rule of
+/// `render/stock/nebula_light.rs`'s shot lights; the black hole creator and the flux wave are ordnance classes); the
+/// stock shots do not draw these, so they are collected here. A black hole creator or flux wave is shown while its model
+/// is drawn. Fields and reflectors are not ordnance in flight and carry none. Like the shot's own drawing, an ordnance
+/// the player cannot see sheds no light.
 #[allow(clippy::type_complexity)]
 pub(crate) fn collect_ordnance_lights(
     link: Option<Res<SimLink>>,
@@ -307,6 +309,16 @@ pub(crate) fn collect_ordnance_lights(
             });
             if seen {
                 now.push(crate::render::stock::nebula_light::StockPointLight::new(flight_point(&link, effect, alpha), light));
+            }
+        }
+        let ticks = clock.as_deref().map_or(0.0, |c| c.now() * f64::from(sta_sim::TICK_HZ));
+        for row in &link.curr().appearance.scaled_shots {
+            let Some(light) = content.0.weapon(row.weapon).and_then(|w| w.look.light.as_ref()) else { continue };
+            let seen = local.as_ref().and_then(|l| l.0).is_none_or(|p| {
+                p == row.owner || fog.as_ref().is_none_or(|f| f.grid.visible_at(row.at.x.to_f32(), row.at.z.to_f32()))
+            });
+            if seen && super::scaled_ordnance::drawn_scale(&content.0, row, ticks).is_some() {
+                now.push(crate::render::stock::nebula_light::StockPointLight::new(to_bevy(row.at.to_f32()), light));
             }
         }
     }
