@@ -21,7 +21,7 @@
 //! | `colonize` | ordnance class `ColonizerPod`: `partySize` (default 100), `orbitRange` (SIM-30) |
 //! | `base` (CON-54) | weapon: `hitChance` (+ rows), `stopToHitModifier`, `toHitStopModifier`, `impulseToHitModifier`, `toHitImpulseModifier`, `warpToHitModifier`, `toHitWarpModifier`, `slowToHitModifier`, `toHitSlowModifier`, `targetEnemyCraft`, `targetEnemyBuildings`, `targetAlliedCraft`, `targetAlliedBuildings`, `targetEnemyPlanets`, `targetEnemyPlanetsOnly`, `targetLocation`, `AItargetLocation`, `needTarget`, `beneficial`, `switchToAttack`, `cloakEnable`, `warpEnable`, `crewAffectsWeaponDelay`, `ignoreValidAsTarget`, `regularWeaponDelay`; ordnance: rows of `damageBase`, `damageVariance`, `damageThreshold`, `shieldCrewModifier`, `hullCrewModifier`, and `ignoreShield`, `forceInvalidateTarget`, `canAttackStations`, `specialValue`, `shieldDuration`, `omegaTurn`, `seekTime`, `lifeSpan` (torpedo classes only; seconds, the sim reads it under `ordnance_flight`), `shotAccel`, `detectRadius`, `travelTimeFraction` |
 //! | `look` | render data ([`ShotLook`]). Only the resolved Roots direct-credit rule enters the digest: ordnance `Sprite`, `spriteDuration`, `Radius`, `Length`, `lifeSpan` (every class), `travelTimeFraction` (beam classes, default 0.1), `flareSprite` / `flareRadiusMultiplier` (class `phaser`, defaults `pflare` / 1.4), `lightColor` with `lightFalloffStart` / `lightFalloffRange` (defaults 100 / 5) |
-//! | hardpoint arc | `restrictFireArc = 1` with `fireArc` as the half-width in radians (absent: [`A2_FIRE_ARC_DEFAULT`]; zero or less: never fires); in Armada I the fixed bow wedge [`A1_RESTRICTED_ARC_SLOPE`] (no `fireArc` key) |
+//! | hardpoint arc | `restrictFireArc = 1` with `fireArc` as the half-width in radians (absent: [`A2_FIRE_ARC_DEFAULT`]; zero or less: never fires; above pi: every angle); the Armada II family tests the 3-D angle from the shooter's centre, strictly, and Roots turns the arc to the rear when `fireEventID` names an event other than the table's first ([`WeaponDef::rear_arc`]); in Armada I the fixed bow wedge [`A1_RESTRICTED_ARC_SLOPE`] (no `fireArc` key) |
 //! | A1 specials | A1-provenance launch/ordnance classes and their class-specific keys, decoded in [`a1_special`]; launch `specialEnergyCost` precedes ordnance |
 
 mod muzzle_flash;
@@ -128,6 +128,11 @@ pub(crate) const A2_FIRE_ARC_DEFAULT: f64 = 0.58;
 /// number, which the engines read as zero) never fires, because the engines' arc test is a
 /// strict `angle < fireArc` (read from the executable, static). A dot product never exceeds one.
 pub(crate) const CLOSED_ARC: FireArc = FireArc { dir: (Fixed::ZERO, Fixed::ONE), min_dot: Fixed::from_int(2) };
+
+/// An Armada II arc every target passes: an authored `fireArc` above pi, which the engines'
+/// strict `angle < fireArc` passes at every angle up to pi (read from the executable, static).
+/// A cosine is never below minus one.
+pub(crate) const OPEN_ARC: FireArc = FireArc { dir: (Fixed::ZERO, Fixed::ONE), min_dot: Fixed::from_int(-2) };
 
 /// Armada I's restricted arc: `cos(atan(slope)) = 1 / sqrt(1 + slope^2)`. Only correctly
 /// rounded operations (multiply, add, square root, divide), so every platform gets the same
@@ -641,7 +646,9 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         // class's, and test `angle < fireArc`: zero or less never passes. Native keeps its open
         // arc for an absent or non-positive value.
         Some(true) if profile == crate::Profile::Native => r.num("fireArc").filter(|a| *a > 0.0).map(fire_arc),
+        // Above pi every angle passes, a target dead astern included; exactly pi does not pass it.
         Some(true) => match if r.odf.raw("fireArc").is_some() { r.num("fireArc").unwrap_or(0.0) } else { A2_FIRE_ARC_DEFAULT } {
+            half if half > std::f64::consts::PI => Some(OPEN_ARC),
             half if half > 0.0 => Some(fire_arc(half)),
             _ => Some(CLOSED_ARC),
         },

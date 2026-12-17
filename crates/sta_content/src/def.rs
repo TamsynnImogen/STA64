@@ -1875,6 +1875,12 @@ pub struct WeaponDef {
     /// Explicit weapon override for legacy hardpoint arcs. An omitted value
     /// takes the firing unit's effective setting.
     pub legacy_fire_arcs: Option<bool>,
+    /// Roots (Fo4) only: the weapon's restricted arc is about the shooter's rear axis, not its
+    /// bow. Set when `restrictFireArc` is on and `fireEventID` names an entry of the events
+    /// table other than its first (the engine keeps the event's id in that slot and flips the
+    /// arc test's sign when it is not zero; read from the executable, static). Resolved once
+    /// the events table is known ([`ContentDb::with_game_events`](crate::ContentDb::with_game_events)).
+    pub rear_arc: bool,
     /// `resourceweapon` class only (SIM-24): what the weapon adds to its
     /// owner's stock and who it works for. `None` for every other class.
     pub resource: Option<ResourceWeaponDef>,
@@ -2578,6 +2584,7 @@ impl WeaponDef {
             damage_variance: Fixed::ZERO,
             features: None,
             legacy_fire_arcs: None,
+            rear_arc: false,
             resource: None,
             replace: None,
             colonize: None,

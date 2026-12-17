@@ -7,6 +7,6 @@ purpose = "Firing arc in radians around the hardpoint facing; 0 means full circl
 
 [support]
 status = "partial"
-note = "Weapon half-angle in radians, used only with restrictFireArc. Armada II family: absent means the weapon reader's own fixed default (not the parent class's value); zero, a negative value or a non-number never passes the arc test, so the weapon never fires; STA64 follows both (Native keeps an open arc). The original tests the three-dimensional angle with a strict comparison; STA64 tests a flat angle. Armada I has no such key. Executable (static); Fleet Operations derived, Roots adds a rear-arc flag."
+note = "Weapon half-angle in radians, used only with restrictFireArc. Armada II family: absent means the weapon reader's own fixed default (not the parent class's value); zero, a negative value or a non-number never passes the arc test, so the weapon never fires; above pi every target passes, one dead astern included, while exactly pi does not pass it. The test is the three-dimensional angle from the shooter's centre, with a strict comparison; STA64 follows all of this (Native keeps an open arc for an absent or non-positive value and its flat wedge). Limits: STA64 craft have no hull pitch. Armada I has no such key. Executable and hooks (static); Roots adds a rear-arc flag (fireEventID)."
 ignored = ["A1"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

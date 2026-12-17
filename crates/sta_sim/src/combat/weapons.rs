@@ -3,7 +3,8 @@
 //!
 //! - Each armed entity has one mount per hardpoint of its definition. A mount
 //!   fires when its weapon is ready, the target is alive, inside the weapon's
-//!   range and inside the hardpoint's arc ([`in_arc`]).
+//!   range and inside the hardpoint's arc ([`in_arc`]; in the Armada II family the engines'
+//!   strict 3-D test, [`in_cone`]; artillery fire at a point ignores it there).
 //!   In a seated game the target must also be in the shooter's team's current
 //!   sensor visibility; an allied spotter can supply that vision.
 //! - A beam hits on the tick it fires and is drawn for `duration` ticks (the
@@ -131,12 +132,47 @@ pub fn in_arc(heading: (Fixed, Fixed), arc: Option<FireArc>, from: Vec3, to: Vec
     ax * dir.0 + az * dir.1 >= arc.min_dot
 }
 
+/// The Armada II engines' arc test (stock, Fleet Operations, Roots): `to` is inside when the
+/// angle between the arc's axis and the 3-D line from the shooter's centre `from` to `to` is
+/// strictly below the half-width, that is when its cosine is strictly above `arc.min_dot`.
+/// `facing` is the shooter's facing `(x, z)`; STA64 craft have no hull pitch, so the axis is
+/// level and a target above or below the shooter sits at a wider angle than its bearing. A
+/// target at the shooter's centre counts as dead astern (the engines' angle is pi there), so
+/// only an arc wider than pi takes it. Evidence: read from the executable, static (the arc is
+/// tested from the shooter's centre, not from the firing node).
+///
+/// Exact integer maths on the raw bits: the dot product and the scaled threshold are compared
+/// in 128 bits, the length is an integer square root, so every platform agrees.
+pub fn in_cone(facing: (Fixed, Fixed), arc: FireArc, from: Vec3, to: Vec3) -> bool {
+    let right = (facing.1, -facing.0);
+    let ax = arc.dir.0 * right.0 + arc.dir.1 * facing.0;
+    let az = arc.dir.0 * right.1 + arc.dir.1 * facing.1;
+    let d = |p: Fixed, q: Fixed| i128::from(q.to_bits()) - i128::from(p.to_bits());
+    let (dx, dy, dz) = (d(from.x, to.x), d(from.y, to.y), d(from.z, to.z));
+    let length2 = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy)).saturating_add(dz.saturating_mul(dz));
+    // Q64.64 under the root, so the root is in the bits' own Q32.32 scale.
+    let length = i128::try_from((length2.max(0) as u128).isqrt()).unwrap_or(i128::MAX);
+    if length == 0 {
+        return arc.min_dot < -Fixed::ONE;
+    }
+    let dot = i128::from(ax.to_bits()) * dx + i128::from(az.to_bits()) * dz;
+    dot > i128::from(arc.min_dot.to_bits()) * length
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct ArcGate {
     legacy: Option<FireArc>,
     custom: Option<sta_content::fire_arcs::CustomArc>,
     /// Traverse limits in radians in the same hull-local frame as the arc.
     traverse: Option<[[Fixed; 2]; 2]>,
+    /// The Armada II family: the hardpoint arc takes the engines' 3-D test ([`in_cone`]).
+    cone: bool,
+    /// Roots: the arc is about the rear axis ([`sta_content::WeaponDef::rear_arc`]).
+    rear: bool,
+    /// The Armada II family, a unit that never moves: its arc is about the world's +z axis,
+    /// whatever its heading. The engines give such a craft no movement control, and that
+    /// control answers the fixed axis as its facing (read from the executable, static).
+    world_axis: bool,
 }
 
 impl ArcGate {
@@ -145,11 +181,35 @@ impl ArcGate {
             legacy,
             custom: weapon.custom_arc.filter(|_| db.rules().custom_fire_arcs()),
             traverse: None,
+            cone: db.profile().is_armada2(),
+            rear: weapon.rear_arc,
+            world_axis: false,
         }
     }
 
+    /// The gate of a mount on a unit of definition `unit`: [`for_mount`](Self::for_mount) with
+    /// the Armada II family's facing rule for units that never move.
+    pub(super) fn for_unit_mount(db: &ContentDb, unit: &sta_content::UnitDef, weapon: &sta_content::WeaponDef, legacy: Option<FireArc>) -> Self {
+        let mut gate = Self::for_mount(db, weapon, legacy);
+        gate.world_axis = gate.cone && unit.movement.max_speed <= Fixed::ZERO;
+        gate
+    }
+
+    /// Whether the hardpoint arc is the Armada II family's, which point fire ignores.
+    pub(super) fn engine_cone(self) -> bool {
+        self.cone && self.custom.is_none()
+    }
+
     pub(super) fn allows(self, owner: &Entity, target: Vec3) -> bool {
-        let in_arc = self.custom.map_or_else(|| in_arc(owner.heading, self.legacy, owner.pos, target),
+        let legacy = |heading: (Fixed, Fixed)| match self.legacy {
+            Some(arc) if self.cone => {
+                let facing = if self.world_axis { (Fixed::ZERO, Fixed::ONE) } else { heading };
+                let facing = if self.rear { (-facing.0, -facing.1) } else { facing };
+                in_cone(facing, arc, owner.pos, target)
+            }
+            arc => in_arc(heading, arc, owner.pos, target),
+        };
+        let in_arc = self.custom.map_or_else(|| legacy(owner.heading),
             |arc| arc.allows(owner.heading, owner.pos, target));
         in_arc && self.traverse.is_none_or(|[yaw, pitch]| {
             let [azimuth, angle] = turret_bearing(owner, target, Fixed::ZERO);
@@ -1466,7 +1526,7 @@ impl Weapons {
                 }
                 let affordable = self.ammunition.affordable(u, def, w.ammunition_cost);
                 if affordable == 0 { continue; }
-                let mut arc = ArcGate::for_mount(db, w, hardpoint_arc);
+                let mut arc = ArcGate::for_unit_mount(db, def, w, hardpoint_arc);
                 if let Some(mount) = turret {
                     arc.traverse = Some([mount.yaw_limits.map(radians), mount.pitch_limits.map(radians)]);
                 }
@@ -1535,7 +1595,10 @@ impl Weapons {
                 let impact = if artillery {
                     point_aim.or_else(|| first.map(|target| target.pos)).filter(|&at| {
                         (teams.players.is_empty() || sight.covers(u.owner, at))
-                            && flat(u.pos, at).1 <= w.range * range_factor && arc.allows(u, at)
+                            && flat(u.pos, at).1 <= w.range * range_factor
+                            // The Armada II engines test no arc at a point target (read from
+                            // the executable, static); Armada I and Native keep theirs.
+                            && (point_aim.is_some() && arc.engine_cone() || arc.allows(u, at))
                     })
                 } else {
                     None

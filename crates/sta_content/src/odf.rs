@@ -630,9 +630,11 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         }
         let (weapon_features, fire_arcs) = features_of(&format!("{s}.odf"), odf, &Overrides::default(), &mut warnings);
         def.features = Some(weapon_features);
-        // Armada I applies its restricted arc whatever the A2X arc switch says (the profile
-        // leaves that switch off); a weapon's own `Feature_fire_arcs` key still decides.
-        def.legacy_fire_arcs = fire_arcs.or((profile == Profile::Sta1Classic && arc.is_some()).then_some(true));
+        // Armada I and the Armada II family apply a restricted arc whatever the A2X arc switch
+        // says (their profiles leave that switch off): the engines test it for every weapon with
+        // `restrictFireArc` (read from the executables, static). A weapon's own
+        // `Feature_fire_arcs` key still decides.
+        def.legacy_fire_arcs = fire_arcs.or((profile != Profile::Native && arc.is_some()).then_some(true));
         lookups.share(&mut def.base);
         weapon_arcs.insert(stem(s), arc);
         weapon_names.insert(stem(s));
@@ -1259,7 +1261,8 @@ mod tests {
     }
 
     /// #1765: an Armada I weapon with `restrictFireArc` fires inside the fixed bow wedge and
-    /// ignores `fireArc`; the Armada II family keeps `fireArc` and its arc switch. Invented values.
+    /// ignores `fireArc`; the Armada II family keeps `fireArc`. Both apply a restricted arc
+    /// with the A2X arc switch off, as the engines do. Invented values.
     #[test]
     fn armada_one_restricted_weapons_take_the_fixed_bow_wedge() {
         let files = [
@@ -1274,7 +1277,7 @@ mod tests {
         let pinned = crate::weapon::a1_restricted_arc().min_dot;
         assert_eq!(pinned.to_bits(), 3715280668);
         let wedge = pinned.to_f32() as f64;
-        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::FleetOps4] {
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
             let (db, _) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
             let ship = db.unit(db.key("ship").unwrap()).unwrap();
             let arcs: Vec<_> = ship.hardpoints.iter().map(|h| h.arc.map(|a| a.min_dot.to_f32() as f64)).collect();
@@ -1287,7 +1290,7 @@ mod tests {
                 // No `fireArc`: the engines' fixed default half-width.
                 assert!((arcs[0].unwrap() - crate::weapon::A2_FIRE_ARC_DEFAULT.cos()).abs() < 1e-4, "{profile:?}");
                 assert!((arcs[1].unwrap() - 1.5f64.cos()).abs() < 1e-4, "{profile:?}");
-                assert_eq!(enabled, [false, false, false], "{profile:?}");
+                assert_eq!(enabled, [true, true, false], "{profile:?}");
             }
         }
     }
@@ -1299,11 +1302,13 @@ mod tests {
     #[test]
     fn armada_two_fire_arc_defaults_and_closed_arcs() {
         let files = [
-            ("ship", "classLabel = \"craft\"\nweapon1 = \"bare\"\nweaponHardPoints1 = \"hp01\"\nweapon2 = \"zero\"\nweaponHardPoints2 = \"hp02\"\nweapon3 = \"word\"\nweaponHardPoints3 = \"hp03\"\nweapon4 = \"free\"\nweaponHardPoints4 = \"hp04\"\n"),
+            ("ship", "classLabel = \"craft\"\nweapon1 = \"bare\"\nweaponHardPoints1 = \"hp01\"\nweapon2 = \"zero\"\nweaponHardPoints2 = \"hp02\"\nweapon3 = \"word\"\nweaponHardPoints3 = \"hp03\"\nweapon4 = \"free\"\nweaponHardPoints4 = \"hp04\"\n\
+                weapon5 = \"round\"\nweaponHardPoints5 = \"hp05\"\n"),
             ("bare", "classLabel = \"cannon\"\nwpnName = \"B\"\nrestrictFireArc = 1\n"),
             ("zero", "classLabel = \"cannon\"\nwpnName = \"Z\"\nrestrictFireArc = 1\nfireArc = 0\n"),
             ("word", "classLabel = \"cannon\"\nwpnName = \"W\"\nrestrictFireArc = 1\nfireArc = wide\n"),
             ("free", "classLabel = \"cannon\"\nwpnName = \"F\"\nfireArc = 0.2\n"),
+            ("round", "classLabel = \"cannon\"\nwpnName = \"R\"\nrestrictFireArc = 1\nfireArc = 3.2\n"),
         ];
         let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
         let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
@@ -1312,7 +1317,7 @@ mod tests {
             let ship = db.unit(db.key("ship").unwrap()).unwrap();
             let arcs: Vec<_> = ship.hardpoints.iter().map(|h| h.arc).collect();
             if profile == Profile::Native {
-                assert_eq!(arcs, [None, None, None, None]);
+                assert_eq!(arcs[..4], [None, None, None, None]);
                 continue;
             }
             let default = arcs[0].expect("default arc");
@@ -1320,6 +1325,8 @@ mod tests {
             assert_eq!(arcs[1], Some(crate::weapon::CLOSED_ARC), "{profile:?}");
             assert_eq!(arcs[2], Some(crate::weapon::CLOSED_ARC), "{profile:?}");
             assert_eq!(arcs[3], None, "{profile:?}");
+            // Above pi every angle passes the strict test, a target dead astern included.
+            assert_eq!(arcs[4], Some(crate::weapon::OPEN_ARC), "{profile:?}");
         }
     }
 
