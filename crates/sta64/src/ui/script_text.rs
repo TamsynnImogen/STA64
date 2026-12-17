@@ -11,7 +11,7 @@
 //!   other one shows and goes at once. Its time is game time (the loader counts it on the game
 //!   clock), so it stands while the game is paused.
 //! - The team text is one line low on the left ([`TEAM_TEXT_AT`]) in red on a black shadow, looked up
-//!   in the string table first; an empty text hides it. It is cleared when a match starts.
+//!   in the string table first; an empty text hides it. It is cleared when a match starts or a save loads (the original saves no on-screen text and a load wipes it).
 //!
 //! - Points are in the GUI canvas (`RTS_CFG.h`'s `cfgSCREEN_WIDTH` x `cfgSCREEN_HEIGHT`, the titles'
 //!   canvas; [`SCRIPT_CANVAS`]), stretched over the window per axis.
@@ -345,6 +345,26 @@ mod tests {
     fn a_point_low_on_the_canvas_is_on_screen() {
         let n = anchored(Vec2::new(1200.0, 1080.0), 10);
         assert_eq!((n.left, n.top), (Val::Percent(75.0), Val::Percent(90.0)));
+    }
+
+    #[test]
+    fn a_load_leaves_no_script_text() {
+        use crate::app::AppState;
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, bevy::state::app::StatesPlugin)).init_state::<AppState>().add_message::<SimMsg>();
+        crate::app::configure_sets(&mut app);
+        build(&mut app);
+        // A load leaves the running match for the front end, then enters the loading state.
+        for to in [AppState::FrontEnd, AppState::Loading] {
+            let mut text = app.world_mut().resource_mut::<ScriptText>();
+            text.apply(&message(5, false, None), 0.0);
+            text.apply(&Presentation::TeamText { text: "T".into() }, 0.0);
+            assert!(!app.world().resource::<ScriptText>().lines.is_empty());
+            app.world_mut().resource_mut::<NextState<AppState>>().set(to);
+            app.update();
+            let t = app.world().resource::<ScriptText>();
+            assert!(t.lines.is_empty() && t.team_text.is_empty(), "{to:?}: nothing of the old text stays");
+        }
     }
 
     #[test]

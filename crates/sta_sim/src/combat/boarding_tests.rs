@@ -961,3 +961,16 @@ fn stop_transport_ends_only_the_senders_carriers_and_other_families_still_end_on
     w.sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Stop { units }) }]);
     assert_eq!(w.sim.transports().target_of(w.carrier), None, "Armada II family: an order replaces the transport");
 }
+
+/// The invincible flag stops damage, not boarding (read from the executable, static).
+#[test]
+fn an_invincible_craft_can_be_boarded_and_taken() {
+    let mut w = world(1, 300);
+    w.make_derelict(w.target);
+    w.sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(crate::command::Edit::Invincible(w.target, true)) }]);
+    assert!(w.sim.view().script_reads.is_invincible(w.target));
+    assert!(w.order());
+    w.run(rules(&w.db).action_delay);
+    assert_eq!(w.owner(w.target), PlayerId(0), "taken");
+    assert!(w.crew(w.target) > 0.0);
+}

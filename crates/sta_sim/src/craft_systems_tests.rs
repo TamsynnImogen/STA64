@@ -421,3 +421,29 @@ fn the_cloak_hold_lifts_without_switching_on_weapons_with_no_hit_points() {
     def.systems_absent |= 0b10;
     assert!(crate::specials::Specials::weapons_destroyed(ship, &def, &sim.subsystems), "weapons with no hit points count as out");
 }
+
+/// The original's life-support drain looks only at whether the system is online: a class with
+/// no life-support hit points (never online) loses crew from the start when `lifeSupportLoss`
+/// is positive, and none when it is zero (read from the executable, static).
+#[test]
+fn a_class_with_no_life_support_hit_points_drains_crew_from_the_start() {
+    for (loss, drains) in [(2.0, true), (0.0, false)] {
+        let mut ship = UnitDef::new("t_hulk", "craft");
+        ship.hull = Fixed::from_int(100);
+        ship.crew = Fixed::from_int(100);
+        ship.maximum_crew = Some(Fixed::from_int(100));
+        ship.system_hit_points = [Fixed::from_int(50), Fixed::from_int(50), Fixed::from_int(50), Fixed::ZERO, Fixed::from_int(50)];
+        ship.systems_absent = 0b0_1000;
+        ship.casualty.life_support_loss = Fixed::from_f64(loss);
+        let db = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic).features({ let mut f = Profile::Sta2Classic.features(); f.crew_loss_on_hit = true; f }).unit(ship).build().unwrap());
+        let seat = PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "t".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup { seed: 1, map: Arc::new(MapDef::empty()), content: db.clone(), players: vec![seat], options: GameOptions::default() });
+        let id = sim.spawn_def(db.key("t_hulk").unwrap(), PlayerId(0), Vec3::ZERO, (Fixed::ONE, Fixed::ZERO)).unwrap();
+        assert!(sim.system_switched_off(id, 3), "never online");
+        for _ in 0..30 {
+            sim.step(&[]);
+        }
+        let crew = sim.units.get(id).unwrap().crew.unwrap()[0];
+        assert_eq!(crew < Fixed::from_int(100), drains, "loss {loss}");
+    }
+}

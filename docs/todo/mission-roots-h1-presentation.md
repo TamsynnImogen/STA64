@@ -8,4 +8,4 @@
 - [?] `entity.scale` before a script writes one answers (1, 1, 1); the original's starting value is not read (interim). (#2028, H1)
 - [?] A seat colour a script wrote is drawn from the palette entry of that seat; an Armada I map's own team table still wins where it applies. No Armada I mission writes one; not measured. (#2028, H1)
 - [?] `entity.scale` with a zero or negative axis is drawn 1/64 thin on that axis (interim, `render/units.rs` `MIN_SCRIPT_SCALE`); what the original draws for them is not read. (#2028, H1)
-- [ ] After a save loads, the client does not get the team text and the untimed overlay lines back: replay them from the mission state on load (the mission keeps the team text and the `print` lines, not the `UI:addMessage` texts). (#2028, H1)
+- [x] After a save loads the screen has no overlay messages, `print` lines, titles or team text, as in the original: the engine's overlay list is not saved and is emptied when the old game closes, so STA64 does not replay messages (read from the executable and the loader source, static). Test: `ui::script_text` `a_load_leaves_no_script_text`. (#2028, H1)
