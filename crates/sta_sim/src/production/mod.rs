@@ -118,7 +118,7 @@ pub fn stand_ring(db: &ContentDb, units: &Entities, what: ContentKey, rig: Entit
     site::footprint(db, what).max(body(what)) + rig_body + Fixed::from_int(STAND_GAP)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 struct Item {
     id: BuildQueueId,
     def: ContentKey,
@@ -130,6 +130,17 @@ struct Item {
     /// The build time in ticks, taken when the job starts ([`job_ticks`]); `None` before.
     ticks: Option<u64>,
 }
+
+/// Equal by the saved state: the build time a job took is worked out again from its item and
+/// the match's modifier on load, so it is a cache and not compared.
+impl PartialEq for Item {
+    fn eq(&self, other: &Item) -> bool {
+        let Item { id, def, owner, done, started, paid, ticks: _ } = *self;
+        (id, def, owner, done, started, paid) == (other.id, other.def, other.owner, other.done, other.started, other.paid)
+    }
+}
+
+impl Eq for Item {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Deploy {
