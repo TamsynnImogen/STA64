@@ -143,6 +143,7 @@ impl crate::Sim {
         let Some(id) = super::free_unit::spawn(&mut self.units, &db, &mut self.economy, station, &mut self.confinement, &mut self.events) else {
             return false;
         };
+        self.absent_systems_off(id);
         // As a free freighter after a weld: the class defaults, then the station's settings. It
         // also takes the station's race override.
         if let Some(unit) = self.units.get(id) {

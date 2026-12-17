@@ -391,3 +391,33 @@ fn a_script_system_damage_returns_for_an_invincible_craft_but_not_for_one_that_c
         assert!(!sim.view().script_reads.is_invincible(ship), "{profile:?}");
     }
 }
+
+/// Re-crewing a derelict switches its systems back on, but not one the class gives no hit
+/// points: no re-enable brings back a system whose maximum is zero.
+#[test]
+fn recrewing_a_derelict_leaves_a_system_with_no_hit_points_offline() {
+    let (mut sim, ship) = sim_absent(Profile::Fo4);
+    let db = sim.content.clone().unwrap();
+    let def = db.unit(sim.units.get(ship).unwrap().def).unwrap().clone();
+    sim.subsystems.edit(ship, |r| r.derelict = true);
+    let mut t = sim.units.get(ship).unwrap().clone();
+    let mut ctx = crate::combat::casualty::Ctx {
+        upgrades: &Default::default(), subsystems: &mut sim.subsystems, rng: &mut sim.rng,
+        switches: &sim.switches, colonies: &mut sim.colonies, timed: None,
+    };
+    crate::combat::casualty::clear_derelict(&mut t, &def, &mut ctx);
+    *sim.units.get_mut(ship).unwrap() = t;
+    assert!(sim.system_switched_off(ship, 0) && sim.system_switched_off(ship, 4), "absent systems stay offline");
+    assert!((1..4).all(|n| !sim.system_switched_off(ship, n)), "the others come back");
+}
+
+/// The cloak's weapons hold lifts onto the weapons' own state: a class with no weapons hit
+/// points keeps them off, as a destroyed system does.
+#[test]
+fn the_cloak_hold_lifts_without_switching_on_weapons_with_no_hit_points() {
+    let (sim, ship) = sim_absent(Profile::Fo4);
+    let mut def = sim.content.as_deref().unwrap().unit(sim.units.get(ship).unwrap().def).unwrap().clone();
+    assert!(!crate::specials::Specials::weapons_destroyed(ship, &def, &sim.subsystems), "weapons with hit points are whole");
+    def.systems_absent |= 0b10;
+    assert!(crate::specials::Specials::weapons_destroyed(ship, &def, &sim.subsystems), "weapons with no hit points count as out");
+}

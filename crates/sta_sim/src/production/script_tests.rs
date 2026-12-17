@@ -41,6 +41,8 @@ fn content() -> Arc<ContentDb> {
     hauler.hull = Fixed::from_int(100);
     hauler.crew = Fixed::from_int(50);
     hauler.maximum_crew = Some(Fixed::from_int(50));
+    // No engine hit points: it starts with its engines offline, however it is made.
+    hauler.systems_absent = 1;
     let mut rig = UnitDef::new("q_rig", "constructionrig");
     rig.race = "fx".into();
     rig.hull = Fixed::from_int(100);
@@ -150,6 +152,7 @@ fn build_freighter_makes_the_free_freighter_now_at_no_cost() {
     for (_, id) in &made {
         let u = sim.units.get(*id).unwrap();
         assert_eq!((u.def, u.owner), (hauler, OWNER));
+        assert!(u.flags.contains(crate::view::UnitFlags::ENGINES_OFF), "a system with no hit points starts offline");
     }
     assert_eq!(sim.units.get(mine).unwrap().crew.unwrap()[0], Fixed::from_int(150), "its crew came from the station");
     assert_eq!(stock(&sim), Fixed::from_int(100), "no charge");

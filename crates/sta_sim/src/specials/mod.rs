@@ -302,11 +302,13 @@ impl Specials {
         Self::weapons_destroyed(id, def, subsystems) || db.profile().is_armada2() && subsystems.get(id).is_some_and(|s| s.destroyed(index))
     }
 
-    /// The craft's weapons system is destroyed or the craft is derelict.
-    fn weapons_destroyed(id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
+    /// The craft's weapons system is destroyed, absent (the class gives it no hit points in the
+    /// Armada II family, so nothing brings it online) or the craft is derelict.
+    pub(crate) fn weapons_destroyed(id: EntityId, def: &sta_content::UnitDef, subsystems: &crate::combat::damage::Subsystems) -> bool {
         let index = crate::combat::damage::system(crate::command::Subsystem::Weapons);
         let health = def.system_hit_points[index];
-        subsystems.get(id).is_some_and(|s| s.derelict || (health > Fixed::ZERO && s.damage[index] >= health.to_bits()))
+        def.systems_absent & (1 << index) != 0
+            || subsystems.get(id).is_some_and(|s| s.derelict || (health > Fixed::ZERO && s.damage[index] >= health.to_bits()))
     }
 
     /// The craft's weapons are held by its own cloak only: not destroyed, derelict or switched
