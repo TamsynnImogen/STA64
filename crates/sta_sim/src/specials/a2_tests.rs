@@ -1459,6 +1459,54 @@ fn the_view_names_the_craft_each_aura_reaches() {
     assert!(rows.windows(2).all(|w| (w[0].unit, w[0].kind) < (w[1].unit, w[1].kind)), "sorted, one row per craft and kind");
 }
 
+/// Roots: the weapon enhancer skips an allied craft tagged with one of two `avoidanceClass` values, the sensor scrambler
+/// one of two others (one value is shared); the other profiles skip nobody. Invented ODF names; the tags are the rule's.
+#[test]
+fn roots_auras_skip_allies_by_their_avoidance_class() {
+    use crate::view::{AuraKind, AuraRow};
+    use sta_content::stock_special::{Aura, StockSpecial};
+    let aura = |name: &str, effect| {
+        let mut w = special(name, A2Effect::Stock(StockSpecial::Aura { effect, interval: 1 }), A2Target::Immediate, false);
+        w.energy_cost = Fixed::ZERO;
+        w.range = fixed(300);
+        w
+    };
+    for profile in [Profile::Fo4, Profile::Sta2Classic, Profile::FleetOps4] {
+        let mut b = ContentDb::builder().profile(profile)
+            .unit(ship("booster", &["boost", "jam"]))
+            .weapon(aura("boost", Aura::Weapons { damage: fixed(2), range: Fixed::ONE }))
+            .weapon(aura("jam", Aura::Sensors { fraction: Fixed::ONE }));
+        for (name, class) in [("plain", None), ("tag_enhancer", Some(125)), ("tag_scrambler", Some(123)), ("tag_both", Some(124)), ("tag_other", Some(5))] {
+            let mut u = ship(name, &[]);
+            u.stats.avoidance_class = class;
+            b = b.unit(u);
+        }
+        let db = b.build().unwrap();
+        let (kb, kj) = (db.key("boost").unwrap(), db.key("jam").unwrap());
+        let mut sim = setup(db);
+        let booster = spawn(&mut sim, "booster", 0, 0);
+        let ids: Vec<(&str, EntityId)> = ["plain", "tag_enhancer", "tag_scrambler", "tag_both", "tag_other"]
+            .into_iter().enumerate().map(|(i, n)| (n, spawn(&mut sim, n, 0, 50 + 10 * i as i32))).collect();
+        sim.step(&[cast(0, booster, 0, Target::None)]);
+        sim.step(&[cast(0, booster, 1, Target::None)]);
+        let rows = sim.view().aura_rows.clone();
+        let roots = profile == Profile::Fo4;
+        for (name, id) in ids {
+            let weapons = rows.contains(&AuraRow { unit: id, kind: AuraKind::Weapons, weapon: kb });
+            let sensors = rows.contains(&AuraRow { unit: id, kind: AuraKind::Sensors, weapon: kj });
+            let (skip_weapons, skip_sensors) = match name {
+                "tag_enhancer" => (true, false),
+                "tag_scrambler" => (false, true),
+                "tag_both" => (true, true),
+                _ => (false, false),
+            };
+            assert_eq!(weapons, !(roots && skip_weapons), "{profile:?} {name} weapons {rows:?}");
+            assert_eq!(sensors, !(roots && skip_sensors), "{profile:?} {name} sensors {rows:?}");
+        }
+        assert!(rows.iter().any(|r| r.unit == booster), "{profile:?}: the caster itself is untagged");
+    }
+}
+
 fn insanity_owner(profile: Profile, rows: Vec<(String, sta_content::RaceBoarding)>, target_crew: Fixed) -> PlayerId {
     use sta_content::stock_special::StockSpecial;
     let mad = special("insanity_fixture", A2Effect::Stock(StockSpecial::Insanity), A2Target::Entity, false);

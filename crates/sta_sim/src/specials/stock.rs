@@ -213,7 +213,7 @@ impl Specials {
                 return None;
             }
             match weapon.a2_special?.effect {
-                A2Effect::Stock(StockSpecial::Aura { effect, .. }) => Some(effect),
+                A2Effect::Stock(StockSpecial::Aura { effect, .. }) if !aura_skips(db, target, effect) => Some(effect),
                 _ => None,
             }
         })
@@ -234,11 +234,13 @@ impl Specials {
                 Some(A2Effect::Stock(StockSpecial::Aura { effect: Aura::Sensors { .. }, .. })) => AuraKind::Sensors,
                 _ => continue,
             };
+            let effect = if kind == AuraKind::Weapons { Aura::Weapons { damage: Fixed::ONE, range: Fixed::ONE } } else { Aura::Sensors { fraction: Fixed::ONE } };
             let Some(source) = units.get(row.source) else { continue };
             for e in units.iter() {
                 if e.kind == EntityKind::Craft
                     && dip.confirmed_ally(source.owner, e.owner)
                     && a1::in_range(source.pos, e.pos, weapon.range)
+                    && !aura_skips(db, e, effect)
                     && !rows.iter().any(|r| r.unit == e.id && r.kind == kind)
                 {
                     rows.push(AuraRow { unit: e.id, kind, weapon: row.weapon });
@@ -1566,3 +1568,23 @@ fn point_travel(from: Vec3, to: Vec3, speed: Fixed) -> Tick {
 
 /// How far inside the map a quantum singularity must open (read from the executable, static).
 const SINGULARITY_MAP_MARGIN: i32 = 100;
+
+/// Roots (`Fo4`): the `avoidanceClass` values that keep an allied craft out of the weapon enhancer's
+/// and the sensor scrambler's aura. Rule (read from the Roots executable, static): the enhancer
+/// skips an ally of the first two values, the scrambler an ally of the last two; the cloak aura and
+/// the other profiles skip nobody (they read the key for obstacle avoidance only).
+const ROOTS_ENHANCER_SKIP_CLASSES: [i32; 2] = [124, 125];
+const ROOTS_SCRAMBLER_SKIP_CLASSES: [i32; 2] = [123, 124];
+
+/// Whether `aura` passes over `target` for its `avoidanceClass` tag (Roots only).
+fn aura_skips(db: &ContentDb, target: &Entity, aura: Aura) -> bool {
+    if db.profile() != sta_content::Profile::Fo4 {
+        return false;
+    }
+    let skipped: &[i32] = match aura {
+        Aura::Weapons { .. } => &ROOTS_ENHANCER_SKIP_CLASSES,
+        Aura::Sensors { .. } => &ROOTS_SCRAMBLER_SKIP_CLASSES,
+        _ => return false,
+    };
+    db.unit(target.def).and_then(|d| d.stats.avoidance_class).is_some_and(|c| skipped.contains(&c))
+}

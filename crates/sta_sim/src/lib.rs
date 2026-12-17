@@ -57,6 +57,8 @@ mod mission_switches_tests;
 #[cfg(test)]
 mod game_speed_tests;
 #[cfg(test)]
+mod below_grid_tests;
+#[cfg(test)]
 mod warp_override_tests;
 #[cfg(test)]
 mod speed_override_tests;

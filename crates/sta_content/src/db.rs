@@ -1951,6 +1951,13 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     {
         c.fixed("distance_below_grid", tag);
     }
+    // Placement below the grid (read by `sta_sim::spawn`): the resolved flag and its depth, Armada II family only.
+    if db.profile().is_armada2() && u.moves_below_combat_area() {
+        c.flag("move_below_combat_area", true);
+        if let Some(depth) = u.stats.distance_below_grid {
+            c.fixed("depth_below_grid", depth);
+        }
+    }
     // `defaultSpecialWeaponAutonomy` sets a new craft's special-weapon autonomy (read by `sta_sim::spawn`); only when set.
     if let Some(level) = u.stats.default_special_weapon_autonomy {
         c.int("default_special_weapon_autonomy", level);

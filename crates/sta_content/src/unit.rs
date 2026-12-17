@@ -1143,6 +1143,7 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         avoidance_class: whole(&mut r, "avoidanceClass"),
         collision_radius: signed(&mut r, "collisionRadius"),
         distance_below_grid: signed(&mut r, "distanceBelowGrid"),
+        move_below_combat_area: r.flag("moveBelowCombatArea"),
         shield_pad: signed(&mut r, "shieldPad"),
         max_extra_weapons: whole(&mut r, "maxExtraWeapons"),
         extra_weapon_hardpoints: list("extraWeaponHardpoints"),
