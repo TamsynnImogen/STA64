@@ -1,4 +1,4 @@
-# Target score and beneficial specials (#NNNN)
+# Target score and beneficial specials (#2180)
 
 ## Follow-ups
 
