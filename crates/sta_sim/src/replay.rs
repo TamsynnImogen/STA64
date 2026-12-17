@@ -933,8 +933,9 @@ mod tests {
         // The Roots content hash, and below the digest it enters, since a craft without system
         // keys keeps the engine's minimal systems (the recording carried those of its day; content
         // from before that change is not kept loadable, pre-alpha). Re-pinned when a craft without
-        // `rangeScan` took the class's built-in sensor range (it enters the digest too).
-        replay.content_hash = 0x071a_1777_12b2_163f;
+        // `rangeScan` took the class's built-in sensor range (it enters the digest too), and when
+        // the digest recorded a craft with no physics file as having no movement control (#2173).
+        replay.content_hash = 0x9a3f_9f56_139b_59e6;
         let spawn = Command {
             player: PlayerId::BENCH,
             seq: 1,
@@ -945,7 +946,7 @@ mod tests {
                 heading: (Fixed::ZERO, Fixed::ONE),
             }),
         };
-        let digest = 9_178_055_250_640_350_006;
+        let digest = 9_796_479_929_030_996_107;
         replay.log_step(0, &[spawn], 1, digest, 1);
         let played = Replay::decode(&replay.encode())
             .unwrap()

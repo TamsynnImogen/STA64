@@ -236,6 +236,53 @@ fn arc_maths() {
     assert!(in_arc(east, None, o, v(-5, 0, 5)));
 }
 
+/// The Armada II family's arc: 3-D from the shooter's centre and strict, where the flat wedge
+/// of Armada I and Native is level and takes its edge.
+#[test]
+fn cone_maths() {
+    let o = v(0, 0, 0);
+    let arc = |min_dot: Fixed| FireArc { dir: (Fixed::ZERO, Fixed::ONE), min_dot };
+    // About cos(0.58), the engines' default half-width.
+    let narrow = arc(Fixed::from_f64(0.8365));
+    assert!(in_cone(AHEAD, narrow, o, v(0, 0, 10)));
+    assert!(in_cone(AHEAD, narrow, o, v(6, 0, 10)));
+    assert!(!in_cone(AHEAD, narrow, o, v(7, 0, 10)));
+    // Straight ahead on the plane but 45 degrees up: inside the flat wedge, outside the cone.
+    assert!(in_arc(AHEAD, Some(narrow), o, v(0, 10, 10)));
+    assert!(!in_cone(AHEAD, narrow, o, v(0, 10, 10)));
+    assert!(in_cone(AHEAD, narrow, o, v(0, 5, 10)));
+    // On the edge (90 degrees off a half-width of 90): the flat wedge takes it, the cone does not.
+    let half = arc(Fixed::ZERO);
+    assert!(in_arc(AHEAD, Some(half), o, v(10, 0, 0)));
+    assert!(!in_cone(AHEAD, half, o, v(10, 0, 0)));
+    assert!(in_cone(AHEAD, half, o, v(10, 0, 1)));
+    // Dead astern: a half-width of exactly pi fails it, a wider one passes; so for a target at
+    // the shooter's centre.
+    let pi = arc(-Fixed::ONE);
+    let open = arc(Fixed::from_int(-2));
+    assert!(!in_cone(AHEAD, pi, o, v(0, 0, -10)));
+    assert!(in_cone(AHEAD, pi, o, v(1, 0, -10)));
+    assert!(in_cone(AHEAD, open, o, v(0, 0, -10)));
+    assert!(!in_cone(AHEAD, pi, o, o));
+    assert!(in_cone(AHEAD, open, o, o));
+    assert!(in_arc(AHEAD, Some(narrow), o, o), "the flat wedge keeps a target at the centre");
+    // Far apart: no overflow in the wide maths.
+    assert!(in_cone(AHEAD, narrow, v(-30_000, 0, -30_000), v(-30_000, 100, 30_000)));
+    // Facing east, a rear axis looks west.
+    let west = (-Fixed::ONE, Fixed::ZERO);
+    assert!(in_cone(west, narrow, o, v(-10, 0, 1)));
+    assert!(!in_cone(west, narrow, o, v(10, 0, 1)));
+    // INTERIM pitched cone: the height drops out, the bearing stays strict; straight above is
+    // on the axis; the shooter's own centre is still dead astern.
+    assert!(in_pitched_cone(AHEAD, narrow, o, v(0, 10, 10)));
+    assert!(in_pitched_cone(AHEAD, narrow, o, v(0, 100, 1)));
+    assert!(in_pitched_cone(AHEAD, narrow, o, v(0, 50, 0)));
+    assert!(!in_pitched_cone(AHEAD, narrow, o, v(7, 30, 10)));
+    assert!(!in_pitched_cone(AHEAD, half, o, v(10, 5, 0)));
+    assert!(!in_pitched_cone(AHEAD, pi, o, o));
+    assert!(!in_pitched_cone(AHEAD, arc(Fixed::from_int(2)), o, v(0, 50, 0)), "a closed arc stays closed");
+}
+
 #[test]
 fn orders_are_checked() {
     let (mut sim, s, t) = firing(v(2000, 0, 2350));

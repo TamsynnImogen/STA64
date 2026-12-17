@@ -915,6 +915,13 @@ pub struct UnitDef {
     pub model: String,
     pub scale: Fixed,
     pub movement: MoveStats,
+    /// Under the Armada II engine: whether the craft has a movement control. The engine gives a
+    /// craft one only when its physics file reads with a positive `combatSpeed`; with no file, an
+    /// unreadable one or `combatSpeed` absent, zero or less it gets none (read from the
+    /// executable, static). Read from the value as written, so a positive value below the
+    /// simulation's number resolution still counts. `true` outside the Armada II family and
+    /// for content built in code.
+    pub movement_control: bool,
     /// Maximum hull strength (`maxHealth`).
     pub hull: Fixed,
     /// Resolved shockwave of this unit's Armada II self-destruct explosion.
@@ -1503,6 +1510,7 @@ impl UnitDef {
             model: String::new(),
             scale: Fixed::ONE,
             movement: MoveStats::STATIC,
+            movement_control: true,
             hull: Fixed::ZERO,
             self_destruct_blast: None,
             shields: ShieldDef::default(),
@@ -1893,6 +1901,15 @@ pub struct WeaponDef {
     /// Explicit weapon override for legacy hardpoint arcs. An omitted value
     /// takes the firing unit's effective setting.
     pub legacy_fire_arcs: Option<bool>,
+    /// Roots (Fo4) only: the weapon's restricted arc is about the shooter's rear axis, not its
+    /// bow. Set when `restrictFireArc` is on and `fireEventID` names an entry of the events
+    /// table other than its first (the engine keeps the event's id in that slot and flips the
+    /// arc test's sign when it is not zero; read from the executable, static). Resolved once
+    /// the events table is known ([`ContentDb::with_game_events`](crate::ContentDb::with_game_events)).
+    pub rear_arc: bool,
+    /// Roots (Fo4) only, a weapon with `restrictFireArc`: the event `fireEventID` names, which
+    /// [`rear_arc`](Self::rear_arc) is resolved from.
+    pub rear_arc_event: Option<String>,
     /// `resourceweapon` class only (SIM-24): what the weapon adds to its
     /// owner's stock and who it works for. `None` for every other class.
     pub resource: Option<ResourceWeaponDef>,
@@ -2596,6 +2613,8 @@ impl WeaponDef {
             damage_variance: Fixed::ZERO,
             features: None,
             legacy_fire_arcs: None,
+            rear_arc: false,
+            rear_arc_event: None,
             resource: None,
             replace: None,
             colonize: None,

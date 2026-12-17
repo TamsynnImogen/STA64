@@ -6,7 +6,7 @@ kind = "event"
 purpose = "Event name stored on the weapon; no game plays it when the weapon fires"
 
 [support]
-status = "no"
-note = "No effect in Armada I, stock Armada II, Fleet Operations 3.x or 4.0. The Roots engine reads a non-empty valid event and flips the weapon's fire arc to the rear: an interim quirk, not copied. Not read by STA64."
+status = "yes"
+note = "No effect in Armada I, stock Armada II, Fleet Operations 3.x or 4.0, and no game plays the event when the weapon fires. In Roots a weapon with restrictFireArc whose fireEventID names an event of the events table other than its first fires inside its arc about the rear axis instead of the bow (the engine keeps the event's place in the table and tests it against zero, so the first entry and an unknown name count as no flag). STA64 follows this in the Roots profile."
 ignored = ["A1", "A2", "FO3", "FO4"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -207,3 +207,69 @@ fn installed_stock_artillery_fires_its_shockwave() {
         eprintln!("{profile:?} {} fired {} and its shockwave arrived", class.odf, weapon.odf);
     }
 }
+
+/// The Armada II engines test no arc at a point target: a restricted shell fires at a point
+/// behind the gunship. Aimed at a unit there it does not; Armada I keeps its arc for both.
+#[test]
+fn armada_two_point_fire_ignores_the_restricted_arc() {
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        for at_unit in [false, true] {
+            let mut artillery = WeaponDef::new("shell", "artillery", WeaponKind::Projectile);
+            artillery.base.targets.location = Some(true);
+            artillery.range = fx(400);
+            artillery.shot_speed = fx(300);
+            artillery.refire = 45;
+            artillery.legacy_fire_arcs = Some(true);
+            artillery.ground_ordnance = Some(GroundOrdnance {
+                explosion: "blast".into(), radius: fx(80), life: 180,
+                blast: Some(SelfDestructBlast { damage: fx(120), radius_factor: Fixed::ONE, rate: fx(120), variance: Fixed::ZERO, crew_loss: Default::default() }),
+            });
+            let mut ship = UnitDef::new("gunship", "craft");
+            let bow = sta_content::FireArc { dir: (Fixed::ZERO, Fixed::ONE), min_dot: Fixed::from_f64(0.5) };
+            ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("shell"), node: "hp01".into(), arc: Some(bow) }];
+            ship.movement = MoveStats::from_f32(100.0, 1.0, 1.0, 1.0, 0.2);
+            ship.hull = fx(1000);
+            ship.sensor = fx(400);
+            let mut dummy = UnitDef::new("dummy", "craft");
+            dummy.hull = fx(1000);
+            dummy.sensor = fx(400);
+            let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+                .weapon(artillery).unit(ship).unit(dummy).build().unwrap());
+            let seat = |n| PlayerSetup { id: PlayerId(n), team: TeamId(n), race: "test".into(), control: Control::Human };
+            let mut sim = Sim::from_setup(&GameSetup {
+                seed: 5, map: Arc::new(MapDef::empty()), content: db.clone(),
+                players: vec![seat(0), seat(1)], options: GameOptions::default(),
+            });
+            let ship = spawn(&mut sim, &db, "gunship", 0, point(0, 0));
+            let aim = point(0, -250);
+            let victim = spawn(&mut sim, &db, "dummy", 1, aim);
+            let stop = Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(Edit::Engines(ship, false)) };
+            let fire = order(1, if at_unit { Order::Attack { units: vec![ship], target: victim } } else { Order::AttackPoint { units: vec![ship], at: aim } });
+            let mut fired = false;
+            for i in 0..120 {
+                let batch = if i == 0 { vec![stop.clone(), fire.clone()] } else { Vec::new() };
+                let out = sim.step(&batch);
+                fired |= out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == ship));
+            }
+            assert_eq!(sim.unit(ship).unwrap().heading, (Fixed::ZERO, Fixed::ONE), "{profile:?}");
+            assert_eq!(fired, profile != Profile::Sta1Classic && !at_unit, "{profile:?}, at a unit: {at_unit}");
+        }
+    }
+}
+
+/// Fire at a point skips only the Armada II hardpoint arc: a turret's traverse still limits it.
+#[test]
+fn point_fire_keeps_the_turret_traverse() {
+    let (mut sim, db) = game(Profile::Sta2Classic, 400);
+    let ship = spawn(&mut sim, &db, "gunship", 0, point(0, 0));
+    let entity = sim.unit(ship).unwrap();
+    let (unit, weapon) = (db.unit(entity.def).unwrap(), db.weapon(db.key("shell").unwrap()).unwrap());
+    let bow = sta_content::FireArc { dir: (Fixed::ZERO, Fixed::ONE), min_dot: Fixed::from_f64(0.5) };
+    let gate = super::weapons::ArcGate::for_unit_mount(&db, unit, weapon, Some(bow));
+    let (ahead, astern) = (point(0, 250), point(0, -250));
+    assert!(gate.allows_point(entity, astern), "no hardpoint arc at a point");
+    assert!(!gate.allows(entity, astern));
+    let turret = gate.with_traverse([fx(-45), fx(45)], [fx(-90), fx(90)]);
+    assert!(turret.allows_point(entity, ahead));
+    assert!(!turret.allows_point(entity, astern), "the traverse still holds");
+}

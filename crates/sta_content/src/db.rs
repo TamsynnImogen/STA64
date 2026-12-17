@@ -74,7 +74,8 @@ pub struct ContentDb {
     /// `insufficientOfficersEvent` by race key and ODF stem (presentation only: never in the digest).
     race_officer_events: Arc<[(String, String)]>,
     /// The install's game event names in file order (`events.dat`, else `events.odf`): an event's
-    /// id is its place here. Presentation and mod-script lookups only: never in the digest.
+    /// id is its place here. Presentation and mod-script lookups, and the Roots rear arcs, which
+    /// the weapons' digest records ([`WeaponDef::rear_arc`]); the names are never digested.
     game_events: Arc<[String]>,
     gift_denied: Arc<[(String, u8)]>,
     /// Explosion definitions the units name and the `ART_CFG.h` chunk settings (#1153).
@@ -224,9 +225,29 @@ impl ContentDb {
     }
 
     /// This database with these game event names, in file order, as the events file would give them.
+    /// Resolves the Roots rear arcs that name an event ([`WeaponDef::rear_arc`](crate::WeaponDef)).
     pub fn with_game_events(mut self, names: Vec<String>) -> Self {
-        self.game_events = Arc::from(names);
+        self.set_game_events(Arc::from(names));
         self
+    }
+
+    fn set_game_events(&mut self, names: Arc<[String]>) {
+        self.game_events = names;
+        // Roots (Fo4): a restricted weapon whose `fireEventID` names an event other than the
+        // table's first fires about the rear axis. The engine stores the event's id (its place
+        // in the table, from 0) or 0 when the name finds none, and tests the id against zero, so
+        // the first entry counts as no flag (read from the executable, static).
+        let fo4 = self.profile == Profile::Fo4;
+        let events = self.game_events.clone();
+        for (_, def) in &mut self.defs {
+            let Def::Weapon(weapon) = def else { continue };
+            weapon.rear_arc = fo4 && weapon.rear_arc_event.as_deref()
+                .and_then(|name| events.iter().position(|event| event == name))
+                .is_some_and(|id| id > 0);
+        }
+        if fo4 {
+            self.digest = digest_of(self);
+        }
     }
 
     /// This database with these race officer text keys, as the race ODFs would give them.
@@ -366,7 +387,7 @@ impl ContentDb {
         db.race_log_labels = Arc::from(races.log_label_table());
         db.race_script = Arc::from(races.script_values());
         db.race_officer_events = Arc::from(races.officer_event_table());
-        db.game_events = sta_assets::audio::Events::load(vfs).block_names().iter().cloned().collect();
+        db.set_game_events(sta_assets::audio::Events::load(vfs).block_names().iter().cloned().collect());
         if profile.has_fo_hook() {
             db.xp_denied = Arc::from(races.xp_denied_races());
             db.gift_denied = Arc::from(races.gift_denied());
@@ -1460,7 +1481,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         key: _, odf: _, class: _, ammunition: _, rank: _, modules: _, fighter: _, yard_vanish: _, yard_research: _, original_class: _, fleet_policy: _, overlay_model: _, mount_nodes: _, is_starbase: _, planet_role: _, planet_crew_gain: _, planet_crew_modifier: _,
         a1_base_officers: _, a1_officer_upgrade_gain: _, trade_station: _, trade_cargo_capacity: _, ferengi_role: _, attack_modes_off: _, combat_orders_refused: _,
         planet_colonizable: _, planet_civilian_population_modifier: _, planet_max_population: _, cleansing_weapon: _, weapon_for_ships: _, can_have_orbital_station: _, fleet_cap: _, required_allied_race: _, buildable_by_owner_race_only: _, orbit_time: _, a1_borg: _, a1_combat_dynamics: _, a1_attack_paths: _, station_mining: _, node_income: _, race: _,
-        model: _, scale: _, movement: _, hull: _, self_destruct_blast: _, shields: _, shield_facings: _, shields_as_armour: _, initial_hull: _, initial_shields: _,
+        model: _, scale: _, movement: _, movement_control: _, hull: _, self_destruct_blast: _, shields: _, shield_facings: _, shields_as_armour: _, initial_hull: _, initial_shields: _,
         crew: _, maximum_crew: _, facility: _, has_crew: _, sensor: _, hardpoints: _, turret_mounts: _, native_muzzles: _, mine_aim: _, hit_hardpoints: _, torpedo_origins: _, a1_beam_hardpoints: _, shield_geometry: _, build: _, launch: _, radius: _, sphere_radius: _,
         free_unit: _, dock: _, transwarp_gate: _, is_transwarp_gate: _, wormhole_transit: _, sounds: _, fx: _, special_energy_max: _, special_energy_rate: _, miner: _, miner_off: _, mining_resources: _,
         max_dilithium: _, max_latinum: _, max_metal: _, max_biomatter: _, holds: _, mining_rate: _, transfer_rate: _, freight_transfer: _, freight_conversion: _, latinum_freighter: _, mine_array: _, destroyed_cost: _, resource: _, features: _,
@@ -1473,6 +1494,10 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     let name = |r: &crate::DefRef| quoted(&r.odf.to_ascii_lowercase());
     let m = &u.movement;
     let mut c = Canon::new();
+    // Only when off, so units with a control keep their digest.
+    if !u.movement_control {
+        c.flag("no_movement_control", true);
+    }
     c.text("class", &u.class.0)
         .text("race", &u.race)
         .flag("starbase", u.is_starbase)
@@ -2146,6 +2171,8 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     // Every field, as in `unit_text`.
     let WeaponDef {
         legacy_fire_arcs: _, // The owning unit's hardpoint digest records the effective gate.
+        rear_arc: _, // Below, only when set, so other weapons keep their digest.
+        rear_arc_event: _, // Digested through `rear_arc`.
         key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
         duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, cloak_when_built: _, cloak_keeps_shields: _, initial_shot_delay_modifier: _, a1_utritium_scale: _, special_wave: _, // Presentation only (#1989).
@@ -2156,6 +2183,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     let mut c = Canon::new();
     if let Some(tech) = &w.assimilatable {
         c.text("assimilatable", tech);
+    }
+    if w.rear_arc {
+        c.flag("rear_arc", true);
     }
     c
         .text("class", &w.class.0)
@@ -3160,6 +3190,34 @@ mod tests {
         assert_eq!(db.game_event_id("beta"), None, "names are matched exactly");
         let bare = crate::fake::db();
         assert_eq!(bare.clone().with_game_events(vec!["Alpha".into()]).digest(), bare.digest());
+    }
+
+    /// Roots (Fo4) turns a restricted weapon's arc to the rear when its `fireEventID` names an
+    /// event other than the table's first; the first entry, an unknown name, an unrestricted
+    /// weapon and every other profile keep the bow. The flag moves the weapon's digest.
+    /// Invented names.
+    #[test]
+    fn roots_rear_arc_follows_the_fire_event_id() {
+        let files = [
+            ("aft", "classLabel = cannon\nrestrictFireArc = 1\nfireEventID = \"Second\"\n"),
+            ("first", "classLabel = cannon\nrestrictFireArc = 1\nfireEventID = \"First\"\n"),
+            ("unknown", "classLabel = cannon\nrestrictFireArc = 1\nfireEventID = \"Nowhere\"\n"),
+            ("open", "classLabel = cannon\nfireEventID = \"Second\"\n"),
+        ];
+        let stems: Vec<String> = files.iter().map(|(stem, _)| (*stem).into()).collect();
+        let events = || vec!["First".to_owned(), "Second".to_owned()];
+        for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Native] {
+            let (db, _) = crate::odf::load_with(profile, &crate::Overrides::default(), &stems, &mut |name, version| {
+                files.iter().find(|(stem, _)| version == 0 && name == format!("{stem}.odf")).map(|(_, body)| (*body).to_owned())
+            }).unwrap();
+            let before = db.digest().clone();
+            let db = db.with_game_events(events());
+            let rear = |stem: &str| db.weapon(db.key(stem).unwrap()).unwrap().rear_arc;
+            assert_eq!([rear("aft"), rear("first"), rear("unknown"), rear("open")], [profile == Profile::Fo4, false, false, false], "{profile:?}");
+            assert_eq!(*db.digest() != before, profile == Profile::Fo4, "{profile:?}");
+            // Setting the table again leaves the flag as it is.
+            assert_eq!(db.clone().with_game_events(events()).digest(), db.digest(), "{profile:?}");
+        }
     }
 
     /// #1763: a unit whose `race` matches a race only with letter case ignored warns once, naming
