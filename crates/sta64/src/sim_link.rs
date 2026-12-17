@@ -344,6 +344,9 @@ impl SimLink {
     /// An observer of a local match chooses the pace as well.
     pub(crate) fn submit_game_speed(&mut self, setting: u16) {
         self.submit_local(CommandKind::GameSpeed(setting));
+        if let Some(seat) = self.mcp.as_mut().filter(|seat| seat.player == self.player) {
+            seat.reserve_setup_sequence(self.seq);
+        }
     }
 
     pub(crate) fn submit_mission_reply(&mut self, reply: sta_sim::present::MissionReply) {

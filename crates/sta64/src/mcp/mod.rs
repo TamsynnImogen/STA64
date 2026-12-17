@@ -123,13 +123,20 @@ impl SeatControl {
         Ok(seq)
     }
 
-    /// Drop commands which were already in the local router at handoff and
+    /// Match setup may already have queued a speed choice for this seat.
+    pub(crate) fn reserve_setup_sequence(&mut self, next: u32) {
+        self.next_seq = self.next_seq.max(next);
+    }
+
+    /// Drop controller commands already in the local router at handoff and
     /// apply the MCP player's orders in the ordinary tick/replay batch.
     pub(crate) fn merge_orders(&mut self, batch: &mut Vec<Command>) -> Vec<u32> {
         if !self.claimed() {
             return Vec::new();
         }
-        batch.retain(|command| command.player != self.player);
+        // A tick-zero claim may precede the first batch. GameSpeed belongs to
+        // session setup and must survive handoff, including in the replay.
+        batch.retain(|command| command.player != self.player || matches!(command.kind, CommandKind::GameSpeed(_)));
         let submitted = self.pending.iter().map(|command| command.seq).collect();
         batch.append(&mut self.pending);
         batch.sort_by_key(Command::sort_key);

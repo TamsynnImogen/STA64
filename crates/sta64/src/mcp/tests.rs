@@ -226,3 +226,20 @@ fn stdio_client_observes_and_moves_a_ship_through_the_game_schedule() {
     drop(app);
     assert!(!endpoint.exists());
 }
+
+#[test]
+fn claiming_on_tick_zero_keeps_the_selected_match_speed_in_the_replay() {
+    let (link, _, ours, _) = match_link();
+    let mut link = link.with_mcp_seat(HUMAN, (Vec3::ZERO, Vec3::ZERO));
+    link.submit_game_speed(6);
+    let seat = link.mcp.as_mut().unwrap();
+    seat.claim(Instant::now()).unwrap();
+    let seq = seat.enqueue(Order::Stop { units: vec![ours] }).unwrap();
+    link.tick().unwrap();
+    assert_eq!(link.real_curr().attrs.game_speed, Some(6));
+    let log = &link.replay().unwrap().commands;
+    assert_eq!(log.len(), 2);
+    assert!(matches!(log[0].command.kind, CommandKind::GameSpeed(6)));
+    assert_ne!(log[0].command.seq, seq);
+    assert_eq!(log[1].command.seq, seq);
+}
