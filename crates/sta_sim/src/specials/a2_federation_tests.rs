@@ -441,8 +441,17 @@ fn an_integration_that_switches_to_attack_cancels_the_fusion() {
         );
     }
     assert!(sim.view().unit(saucer).is_some() && sim.view().unit(bridge).is_some());
-    // The saucer's travel is gone with the attack, so the fusion lapses at its duration.
-    assert!(sim.specials.a2.federation.is_empty(), "the fusion is cancelled");
+    // The saucer's travel is gone with the attack, so the halves never meet: the fusion record
+    // stays until its duration runs out (STA64 does not cancel it at the order), and no half is
+    // replaced even then.
+    for _ in 0..(120 * u64::from(TICK_HZ)) {
+        let out = sim.step(&[]);
+        assert!(
+            !out.events.iter().any(|e| matches!(e, SimEvent::Replaced { old, .. } if *old == saucer || *old == bridge)),
+            "neither half is replaced"
+        );
+    }
+    assert!(sim.specials.a2.federation.is_empty(), "the fusion lapses at its duration");
 }
 
 #[test]
