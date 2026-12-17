@@ -1,4 +1,4 @@
-# PR #0: Nebulae tumble at a fixed pace of play; black hole creators and flux waves shed their light
+# PR #2197: Nebulae tumble at a fixed pace of play; black hole creators and flux waves shed their light
 
 Evidence grade: read from the executables, static (every game; the Fleet Operations engines and Roots run the same routines), unless the row says otherwise.
 
