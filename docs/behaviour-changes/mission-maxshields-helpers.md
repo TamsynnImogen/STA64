@@ -1,4 +1,4 @@
-# PR #0: Roots mission Lua: script max shields on helper objects, and shield writes on units with no hull, as in the original
+# PR #2169: Roots mission Lua: script max shields on helper objects, and shield writes on units with no hull, as in the original
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
