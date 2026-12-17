@@ -472,6 +472,32 @@ pub struct BuildDef {
     /// slots included, or empty when no slot sets either key. A build-page filter only
     /// ([`crate::build_availability`]).
     pub availability: Vec<crate::build_availability::AvailabilitySlot>,
+    /// `buildTime` as read, seconds in single precision, as its bit pattern ([`BuildDef::seconds`]):
+    /// the engines multiply this value by the game-setup modifier. `None` for content built in
+    /// code, whose time is `ticks`.
+    pub seconds_bits: Option<u32>,
+    /// Which of its times the game-setup build-time modifier scales ([`crate::build_time`]).
+    /// Content built in code scales nothing.
+    pub setup_scale: crate::build_time::SetupScale,
+}
+
+impl BuildDef {
+    /// `buildTime` as read, in seconds.
+    pub fn seconds(&self) -> Option<f32> {
+        self.seconds_bits.map(f32::from_bits)
+    }
+
+    /// The build time in ticks, at least one, in a match whose build-time modifier is `factor`
+    /// ([`crate::build_time::modifier`]; `None` where the profile has none): the seconds as read
+    /// times the factor, rounded half up, for an item the modifier scales; else `ticks`.
+    pub fn ticks_with(&self, factor: Option<f32>) -> Tick {
+        let ticks = match factor {
+            Some(factor) if self.setup_scale.build => crate::build_time::scaled_ticks(
+                self.seconds().unwrap_or(self.ticks as f32 / sta_core::TICK_HZ as f32), factor),
+            _ => self.ticks,
+        };
+        ticks.max(1)
+    }
 }
 
 /// A unit voice topic: one slot of the original engine's per-class captain voice, read from the

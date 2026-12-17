@@ -286,7 +286,7 @@ fn sample_header() -> Header {
             SeatRec { id: PlayerId(3), team: TeamId(2), race: "d".into(), control: ControlRec::Remote },
             SeatRec { id: PlayerId(4), team: TeamId(2), race: "e".into(), control: ControlRec::RemoteAi("r".into()) },
         ],
-        options: GameOptions { officer_limit: 5, directors_cut: true, allow_warp: false,
+        options: GameOptions { officer_limit: 5, directors_cut: true, allow_warp: false, build_time_percent: 150,
             armada_one_diplomacy: Some(crate::setup::ArmadaOneDiplomacy::Teams), ..GameOptions::default() },
         starts: StartRec::Races { loadouts: 9 },
         seed: 77,
@@ -298,7 +298,7 @@ fn sample_header() -> Header {
     }
 }
 
-const GOLDEN_HEADER: &str = "056275696c64ef9bafcdf8acd19101066e617469766502087061636b206f6e65087061636b2074776f066e617469766507696e7374616c6c046d6f6473066d6170732f782a0001016d01730203050000016100010101620202616902010163030302016401040201650401720005010001010001094d0100d209ae2c80e2cfaa060464657363";
+const GOLDEN_HEADER: &str = "056275696c64ef9bafcdf8acd19101066e617469766502087061636b206f6e65087061636b2074776f066e617469766507696e7374616c6c046d6f6473066d6170732f782a0001016d017302030500000161000101016202026169020101630303020164010402016504017200050100010100960101094d0100d209ae2c80e2cfaa060464657363";
 const GOLDEN_SEAT_CONTROLLER: &str = "010102616903020908";
 const GOLDEN_JOURNAL: &str = "ac020200011e0200";
 const GOLDEN_IN_FLIGHT: &str = "0501000400010107";
@@ -459,6 +459,49 @@ fn a_save_keeps_the_warp_option_and_a_header_that_disagrees_is_refused() {
     // under a profile the option does not count for, the field is ignored and does not refuse
     let ignored = forged(|h, _| h.options.allow_warp = false);
     assert!(loads(&ignored).is_ok_and(|l| !l.sim.match_warp_off()));
+}
+
+/// A save keeps the game setup's build-time modifier in its header and its snapshot; a header
+/// that says another value than the snapshot is refused; Armada I, which has no modifier,
+/// ignores the field.
+#[test]
+fn a_save_keeps_the_build_time_modifier_and_a_header_that_disagrees_is_refused() {
+    let map = Arc::new(sta_content::MapDef::empty());
+    for (profile, counts) in [(sta_content::Profile::Fo4, true), (sta_content::Profile::Sta2Classic, true), (sta_content::Profile::Sta1Classic, false)] {
+        let content = Arc::new(ContentDb::builder().profile(profile).build().unwrap());
+        let game = |build_time_percent: u16| {
+            let setup = GameSetup {
+                seed: 3,
+                map: Arc::clone(&map),
+                content: Arc::clone(&content),
+                players: vec![
+                    PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Human },
+                    PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "fx".into(), control: Control::Idle },
+                ],
+                options: GameOptions { build_time_percent, ..GameOptions::default() },
+            };
+            let mut sim = Sim::from_setup(&setup);
+            let mut replay = Replay::new(&setup);
+            replay.digests.push((0, sim.digest()));
+            for t in 0..10 {
+                let out = sim.step(&[]);
+                replay.log_step(t, &[], out.view.tick, out.view.digest, 5);
+            }
+            save_of(&sim, &replay, &InFlight { next_seq: 0, commands: Vec::new() }, false)
+        };
+        let load = |bytes: &[u8]| load(bytes, Arc::clone(&content), Some(MapSource { hash: 7, map: Arc::clone(&map) }));
+        let bytes = game(50);
+        let back = load(&bytes).expect("the save loads");
+        let counted = if counts { 50 } else { 100 };
+        assert_eq!((back.header.options.build_time_percent, back.sim.production.build_time_percent(), back.replay.options.build_time_percent),
+            (50, counted, 50), "{profile:?}");
+        let lied = forge(&bytes, |h, _| h.options.build_time_percent = 100);
+        if counts {
+            assert!(matches!(load(&lied), Err(SaveError::Invalid(why)) if why.contains("build-time modifier")), "{profile:?}");
+        } else {
+            assert!(load(&lied).is_ok(), "{profile:?}: the field is ignored");
+        }
+    }
 }
 
 #[test]

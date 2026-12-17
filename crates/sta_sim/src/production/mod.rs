@@ -160,6 +160,10 @@ pub struct Production {
     welds: Table<Weld>,
     research: Table<research::Attachment>,
     officer_upgrades: Table<u32>,
+    /// The match's build-time modifier in percent, where it counts and is not the default
+    /// (`GameOptions::build_time_percent`): set at the start, never changed. `None` builds in
+    /// the items' own times.
+    setup_build_time: Option<u16>,
 }
 
 #[derive(Default)]
@@ -233,8 +237,11 @@ impl crate::Sim {
     }
 }
 
-fn ticks_of(db: &ContentDb, def: ContentKey) -> u64 {
-    db.unit(def).map_or(1, |d| d.build.ticks.max(1))
+/// The build time of `def` in ticks, at least one, in a match with the build-time modifier
+/// `setup` ([`Production::setup_build_time`]): every producer, queue, weld and script reads it here.
+fn ticks_of(db: &ContentDb, def: ContentKey, setup: Option<u16>) -> u64 {
+    let factor = setup.and_then(|percent| sta_content::build_time::modifier(db.profile(), percent));
+    db.unit(def).map_or(1, |d| d.build.ticks_with(factor))
 }
 
 /// Take the whole cost of `def` from `p`, or nothing.
@@ -326,6 +333,32 @@ impl Production {
             None => { self.queues.insert(builder.id, vec![item]); }
         }
         true
+    }
+
+    /// Sets the match's build-time modifier, at the start or from a snapshot: `percent` as it
+    /// counts for the content (`GameOptions::build_time_counted`).
+    pub(crate) fn set_build_time(&mut self, percent: u16) {
+        self.setup_build_time = (percent != sta_content::build_time::DEFAULT_PERCENT).then_some(percent);
+    }
+
+    /// The match's build-time modifier in percent, as it counts for the content.
+    pub(crate) fn build_time_percent(&self) -> u16 {
+        self.setup_build_time.unwrap_or(sta_content::build_time::DEFAULT_PERCENT)
+    }
+
+    /// The factor the match's build-time modifier sets for `db`'s profile, or `None` where it
+    /// scales nothing.
+    pub(crate) fn build_time_factor(&self, db: &ContentDb) -> Option<f32> {
+        self.setup_build_time.and_then(|percent| sta_content::build_time::modifier(db.profile(), percent))
+    }
+
+    /// The match's build-time modifier, only where it is not the default, so matches without it
+    /// digest as before.
+    pub(crate) fn hash_build_time(&self, h: &mut Fnv) {
+        if let Some(percent) = self.setup_build_time {
+            h.str("build-time");
+            h.u64(u64::from(percent));
+        }
     }
 
     pub(crate) fn has_digest_state(&self) -> bool {
@@ -742,6 +775,7 @@ impl Production {
         }
 
         let yards: Vec<EntityId> = self.queues.iter().map(|(id, _)| id).collect();
+        let setup = self.setup_build_time;
         for yard in yards {
             if paused(yard) { continue; }
             let Some(y) = units.get(yard) else {
@@ -762,7 +796,7 @@ impl Production {
             {
                 head.done = head.done.saturating_add(1);
                 let delay = portal.map_or(0, sta_content::UnitDef::wormhole_open_ticks);
-                if head.done >= ticks_of(db, head.def).saturating_add(delay) {
+                if head.done >= ticks_of(db, head.def, setup).saturating_add(delay) {
                     // Static hook evidence (#1681). Capacity includes the completing head.
                     let repeat = deferred && !evolves && !single_use && repeat_active(yard)
                         && builder.is_some_and(|d| q.len() < db.build_queue_limit(d) as usize);
@@ -956,7 +990,7 @@ impl Production {
                 Weld {
                     builder: rig,
                     done: 0,
-                    ticks: ticks_of(db, d.def),
+                    ticks: ticks_of(db, d.def, self.setup_build_time),
                 },
             );
             events.push(SimEvent::BuildStarted {
@@ -1147,6 +1181,8 @@ mod queue_limit_tests;
 
 #[cfg(test)]
 mod push_build_tests;
+#[cfg(test)]
+mod build_time_tests;
 #[cfg(test)]
 mod provided_tests;
 

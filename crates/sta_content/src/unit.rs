@@ -735,7 +735,15 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         cost.pop();
     }
     d.build.cost = cost;
-    d.build.ticks = r.ticks("buildTime");
+    // `buildTime`, seconds in single precision; absent, the Armada II family's root template
+    // gives 5.0 ([`crate::build_time::DEFAULT_SECONDS`]; read from the executables, static).
+    let seconds = r.num("buildTime").map(|s| s as f32)
+        .or(profile.is_armada2().then_some(crate::build_time::DEFAULT_SECONDS));
+    d.build.ticks = sta_core::seconds_to_ticks(f64::from(seconds.unwrap_or(0.0).max(0.0)));
+    d.build.seconds_bits = seconds.map(f32::to_bits);
+    let flag = |r: &mut Reader<'_>, key| r.flag(key).unwrap_or(false);
+    let (ship, evolve, trade_station) = (flag(&mut r, "ship"), flag(&mut r, "evolve"), flag(&mut r, "trade_station"));
+    d.build.setup_scale = crate::build_time::SetupScale::of(profile, &file, ship, evolve, trade_station);
     d.build.officers = r.fixed("officerCost");
     let item_limit = build_item_limit(profile);
     for (_, raw) in numbered(odf, "builditem").into_iter().filter(|(index, _)| item_limit.is_none_or(|limit| *index < limit)) {

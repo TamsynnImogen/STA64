@@ -1385,6 +1385,7 @@ impl Sim {
         if self.production.has_digest_state() {
             self.production.hash_into(&mut h);
         }
+        self.production.hash_build_time(&mut h);
         if !self.victory.is_empty() {
             self.victory.hash_into(&mut h);
         }

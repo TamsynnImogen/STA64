@@ -724,9 +724,11 @@ fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
     run(&mut live, &[cloak(1, c, true)], 40);
     let mut bytes = live.snapshot();
     bytes.truncate(bytes.len() - crate::fingerprint::LEN);
+    // The development format's build-time modifier is last (one byte, 100).
+    assert_eq!(bytes.pop(), Some(100));
     // The development format's special energy maximums, resource node flags and script-written
     // objects, the crew trade tally, the craft-system fields, the seen nodes and the draw scales and seat
-    // colours, the remembered drop-off stations, the resource plans, the script's game speed, the invincible flags, the converted Mine attacks, freight motions and `HardpointShift` nodes are last (seventeen empty records), the format-127 mine arrays before them (an empty list), the format-126
+    // colours, the remembered drop-off stations, the resource plans, the script's game speed, the invincible flags, the converted Mine attacks, freight motions and `HardpointShift` nodes come before it (seventeen empty records), the format-127 mine arrays before them (an empty list), the format-126
     // attitudes before those (an empty list), the format-125 aim nodes before those (an empty
     // list), the format-123 hit locations before those (two empty lists), the format-122 section
     // before those: no pending request and no timer, two empty lists.

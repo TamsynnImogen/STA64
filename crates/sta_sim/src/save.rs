@@ -386,6 +386,11 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
     if warp_off != sim.match_warp_off {
         return bad("the warp option differs");
     }
+    // the modifier as it counts for this content (Armada I has none)
+    let build_time = sim.content.as_deref().map_or(options.build_time_percent, |db| options.build_time_counted(db));
+    if build_time != sim.production.build_time_percent() {
+        return bad("the build-time modifier differs");
+    }
     let a1_diplomacy = options.armada_one_diplomacy.filter(|_| sim.armada1());
     if a1_diplomacy != sim.victory.armada_one.map(|mode| mode.mode) {
         return bad("the Armada I multiplayer diplomacy mode differs");

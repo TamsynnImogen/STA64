@@ -67,6 +67,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // converted Mine attacks
     0, // guided freight motions
     0, // `HardpointShift` mounts' last nodes
+    100, // the build-time modifier (the default, in percent)
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

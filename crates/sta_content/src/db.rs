@@ -1490,7 +1490,7 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     } = u;
     // `stats` (CON-55): only the keys a sim rule reads are digested (the planet keys
     // under SIM-73's target-mask switch, below); the rest is typed only.
-    let crate::BuildDef { cost: _, ticks: _, officers: _, list: _, queue_limit: _, availability: _ } = &u.build;
+    let crate::BuildDef { cost: _, ticks: _, officers: _, list: _, queue_limit: _, availability: _, seconds_bits: _, setup_scale: _ } = &u.build;
     let name = |r: &crate::DefRef| quoted(&r.odf.to_ascii_lowercase());
     let m = &u.movement;
     let mut c = Canon::new();
@@ -1584,6 +1584,16 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     // elsewhere), so content without it digests as before; an explicit zero digests too.
     if let Some(v) = m.backward_accel {
         c.fixed("backward_accel", v);
+    }
+    // `buildTime` as read only where it says more than `build_ticks` (the build-time modifier
+    // multiplies the read seconds), and which times that modifier scales only where it scales
+    // one, so content without them digests as before.
+    if let Some(bits) = u.build.seconds_bits.filter(|&bits| (u.build.ticks as f32 / sta_core::TICK_HZ as f32).to_bits() != bits) {
+        c.raw("build_seconds", &format!("{bits:08x}"));
+    }
+    let scale = u.build.setup_scale;
+    if scale != crate::build_time::SetupScale::default() {
+        c.raw("setup_scale", &format!("{{build={};recycle={}}}", u8::from(scale.build), u8::from(scale.recycle)));
     }
     // The Armada II engine's control class and Borg keys: only where the class is not
     // smooth, so content without them digests as before.

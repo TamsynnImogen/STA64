@@ -323,6 +323,7 @@ impl Sim {
         if self.production.has_digest_state() {
             self.production.hash_into(&mut h);
         }
+        self.production.hash_build_time(&mut h);
         // SIM-30: population and crew income feed the economy.
         if !self.colonies.is_empty() {
             self.colonies.hash_into(&mut h);

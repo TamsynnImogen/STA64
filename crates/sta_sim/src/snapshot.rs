@@ -918,6 +918,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.economy.ship_attack_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.freight_motions()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.weapons.shift_nodes_rec()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.production.build_time_percent()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1504,6 +1505,16 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the match's build-time modifier, in percent as it
+        // counts for the content (`GameOptions::build_time_counted`).
+        let (build_time_percent, rest): (u16, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (sta_content::build_time::DEFAULT_PERCENT, rest)
+        };
+        if content.as_deref().is_some_and(|db| sta_content::build_time::normalize(db.profile(), build_time_percent) != build_time_percent) {
+            return Err(corrupt("a build-time modifier the profile's slider cannot hold"));
+        }
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1849,6 +1860,7 @@ impl Sim {
         let zero_shield_holds = crate::combat::damage::ZeroShieldHolds::from_rows(zero_shield_holds_rec.rows, clock, &units, content.as_deref())
             .ok_or_else(|| corrupt("shield zero holds"))?;
         let mut production = crate::production::Production::from_rec(&b.production).ok_or_else(|| corrupt("production"))?;
+        production.set_build_time(build_time_percent);
         production.restore_rotations(station_rotations, &units, content.as_deref()).ok_or_else(|| corrupt("station placement rotations"))?;
         production.restore_research(research, &units, content.as_deref()).ok_or_else(|| corrupt("research pods"))?;
         production.restore_officer_upgrades(officer_upgrades, &units, content.as_deref()).ok_or_else(|| corrupt("officer upgrades"))?;
@@ -2614,8 +2626,10 @@ mod tests {
         // (three lists), the crew trade tally, the craft-system fields, the seen nodes and the draw
         // scales and seat colours (two lists), the remembered drop-off stations and the computer
         // players' resource plans, then the script's unset game speed, the invincible flags and the
-        // converted Mine attacks, freight motions and `HardpointShift` nodes (four empty lists).
-        let mut numbered = body[..body.len() - 17].to_vec();
+        // converted Mine attacks, freight motions and `HardpointShift` nodes (four empty lists), and the
+        // build-time modifier (one byte, 100).
+        assert_eq!(body.last(), Some(&100));
+        let mut numbered = body[..body.len() - 18].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

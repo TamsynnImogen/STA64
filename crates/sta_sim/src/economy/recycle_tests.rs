@@ -453,3 +453,54 @@ fn a_decommission_charges_no_destroyed_cost() {
     let cost = sta_content::DestroyedCost { resources: [Fixed::from_int(200), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO], crew: Fixed::ZERO };
     assert_eq!(gained(Some(cost)), gained(None));
 }
+
+/// Ticks an in-place recycle of `fx_cruiser` (300 build ticks) takes in a match of `profile` with
+/// the build-time modifier at `percent`.
+fn recycle_ticks(profile: Profile, percent: u16, patch: impl Fn(&mut UnitDef)) -> u32 {
+    let d = db_profile(profile, |u| {
+        if u.odf == "fx_cruiser" {
+            u.repair.recycles_in_place = Some(true);
+            patch(u);
+        }
+    });
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
+    let options = GameOptions { build_time_percent: percent, ..GameOptions::default() };
+    let mut sim = Sim::from_setup(&GameSetup { seed: 4, map: Arc::new(sta_content::MapDef::empty()), content: Arc::clone(&d), players: vec![seat(1), seat(2)], options });
+    let ship = sim.spawn_def(d.key("fx_cruiser").unwrap(), PlayerId(1), v(0, 600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let c = Command { player: PlayerId(1), seq: 9, kind: CommandKind::Order(Order::Decommission { units: vec![ship], yard: None }) };
+    assert!(!rejected(&sim.step(&[c]).events));
+    (1..2000).find(|_| {
+        sim.step(&[]);
+        sim.unit(ship).is_none()
+    }).expect("the recycle ends")
+}
+
+/// Stock Armada II recycles for a share of the scaled build time: a ship or evolve item recycles
+/// in half the time at 50 %; anything else does not change.
+#[test]
+fn stock_recycle_takes_its_share_of_the_scaled_build_time() {
+    let ship = |u: &mut UnitDef| u.build.setup_scale = sta_content::build_time::SetupScale { build: true, recycle: true };
+    let full = recycle_ticks(Profile::Sta2Classic, 100, ship);
+    let half = recycle_ticks(Profile::Sta2Classic, 50, ship);
+    assert!(full.abs_diff(2 * half) <= 2, "{full} vs {half}");
+    assert_eq!(recycle_ticks(Profile::Sta2Classic, 50, |_| {}), full, "not a ship or evolve item");
+    assert_eq!(recycle_ticks(Profile::Sta1Classic, 50, ship), recycle_ticks(Profile::Sta1Classic, 100, ship), "Armada I has no modifier");
+}
+
+/// The hooks scale their recycle time (`recycleTime` here) by their own class test: ship or trade
+/// station, not evolve.
+#[test]
+fn hook_recycle_scales_ships_and_trade_stations_not_evolve_items() {
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let scaled = |build, recycle| move |u: &mut UnitDef| {
+            u.repair.recycle_time = Some(Fixed::from_int(2));
+            u.build.setup_scale = sta_content::build_time::SetupScale { build, recycle };
+        };
+        let full = recycle_ticks(profile, 100, scaled(true, true));
+        assert!(full.abs_diff(60) <= 2, "{profile:?}: recycleTime 2 s, {full}");
+        let half = recycle_ticks(profile, 50, scaled(true, true));
+        assert!(half.abs_diff(30) <= 2, "{profile:?}: {half}");
+        assert_eq!(recycle_ticks(profile, 50, scaled(true, false)), full, "{profile:?}: an evolve item is not scaled");
+        assert!(recycle_ticks(profile, 50, scaled(false, true)).abs_diff(30) <= 2, "{profile:?}: a trade station is");
+    }
+}

@@ -11,6 +11,9 @@ sources:
   - crates/sta_sim/src/economy/dock.rs
   - crates/sta_sim/src/economy/node_choice.rs
   - crates/sta_sim/src/economy/recycle.rs
+  - crates/sta_content/src/build_time.rs
+  - crates/sta_sim/src/production/mod.rs
+  - crates/sta_sim/src/setup.rs
   - crates/sta_sim/src/economy/freight_rules.rs
   - crates/sta_sim/src/production/site.rs
   - crates/sta_sim/src/spawn.rs
@@ -322,6 +325,29 @@ metalRecyclingFraction = 0.5
   classes is not measured). Armada I has its own decommission rule, not
   modelled here. The native profile reads the key as written (off when
   absent).
+- **Build time.** `buildTime` is in seconds. In the Armada II family an item
+  without it takes the engine's default of five seconds; in the Armada I
+  profile and the native profile it finishes on the next tick.
+- **The build-time modifier (match option).** The Armada II family has a
+  game-setup build-time modifier, agreed before the match starts: 100 percent
+  by default, 5 to 295 percent in steps of 5 in stock Armada II and the native
+  profile, 5 to 200 percent in the Fleet Operations profiles. It scales the
+  build time of every item whose class sets `ship = 1` or `evolve = 1`, from
+  any producer; other items (stations without `ship`, research, trade goods)
+  keep their time. The engine exempts one item by a fixed lookup name.
+  Recycling follows: stock Armada II and the native profile recycle for
+  `DECONSTRUCT_PERCENT_TIME` of the scaled build time; the Fleet Operations
+  profiles scale `recycleTime` (or build time times that share) for items with
+  `ship = 1` or `trade_station = 1`, but not `evolve = 1`, as their hooks do.
+  Armada I has no such modifier. Saves, replays and network games carry the
+  value. The set-up screens do not offer it yet.
+
+  ```ini
+  // mymod_frigate.odf: 40 seconds, 20 at a 50 percent modifier
+  classLabel = "craft"
+  ship = 1
+  buildTime = 40
+  ```
 - **Recycling fractions.** `dilithiumRecyclingFraction` and
   `metalRecyclingFraction` set what a yard pays back; absent or negative, the
   yard's race fraction applies.

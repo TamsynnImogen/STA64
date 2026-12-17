@@ -7,6 +7,6 @@ purpose = "Seconds needed to decommission the craft"
 
 [support]
 status = "yes"
-note = "Fleet Operations hook key: seconds to decommission the craft. No effect in Armada I or stock Armada II, which have no such key."
+note = "Fleet Operations hook key: seconds to decommission the craft; absent, build time times DECONSTRUCT_PERCENT_TIME. The game-setup build-time modifier scales it for items flagged ship or trade_station (read from the hooks, static): applied. No effect in Armada I or stock Armada II, which have no such key."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

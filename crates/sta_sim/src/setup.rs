@@ -89,6 +89,13 @@ pub struct GameOptions {
     /// static). The sim reads the tree from its content, so this only records the choice.
     #[serde(default)]
     pub tech_level: u32,
+    /// The game setup's build-time modifier, in percent (`sta_content::build_time`): the build
+    /// time of every ship and evolve item, and recycle times, scale by it. The Armada II family
+    /// and Native offer it, each profile within its own slider's range
+    /// (`sta_content::build_time::range`); Armada I has none and ignores it. 100 by default, the
+    /// original's (read from the executables and hooks, static).
+    #[serde(default = "build_time_default")]
+    pub build_time_percent: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -101,10 +108,14 @@ fn on() -> bool {
     true
 }
 
+fn build_time_default() -> u16 {
+    sta_content::build_time::DEFAULT_PERCENT
+}
+
 impl Default for GameOptions {
     fn default() -> Self {
         GameOptions { starting_resources: Default::default(), officer_limit: 0, directors_cut: false, allow_warp: true, armada_one_diplomacy: None,
-            tech_level: sta_content::tech_level::DEFAULT_TECH_LEVEL }
+            tech_level: sta_content::tech_level::DEFAULT_TECH_LEVEL, build_time_percent: sta_content::build_time::DEFAULT_PERCENT }
     }
 }
 
@@ -124,6 +135,19 @@ impl GameOptions {
     /// belongs to.
     pub(crate) fn warp_option_counts(content: &sta_content::ContentDb) -> bool {
         content.profile() == sta_content::Profile::Sta2Classic
+    }
+
+    /// Whether a match on `content` has the build-time modifier to choose
+    /// ([`GameOptions::build_time_percent`]): every profile but Armada I. The set-up screens show
+    /// the slider, within `sta_content::build_time::range`, when this is true.
+    pub fn build_time_offered(content: &sta_content::ContentDb) -> bool {
+        sta_content::build_time::range(content.profile()).is_some()
+    }
+
+    /// The build-time modifier as it counts for a match on `content`: the percent the profile's
+    /// slider can hold, and the default where the profile has no modifier.
+    pub fn build_time_counted(&self, content: &sta_content::ContentDb) -> u16 {
+        sta_content::build_time::normalize(content.profile(), self.build_time_percent)
     }
 }
 
