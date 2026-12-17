@@ -6,6 +6,6 @@ kind = "int"
 purpose = "Minimum move distance below which the craft refuses to move"
 
 [support]
-status = "partial"
-note = "Stop and steer radius. Armada II family: read only with a positive combatSpeed; absent takes the craft root class value, which STA64 uses. Gap, Armada II family: with a physics file whose combatSpeed is not positive the class keeps its parent's value in the original; STA64 makes the unit static (later.md). Armada I: the radius STA64 uses matches, but the original never turns onto a goal inside its turning circle and ends the order only within this radius, which STA64 does not follow (SIM-66, later-2026-11-14-15-merges.md). Native keeps STA64's own default."
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Stop and steer radius. Armada II family: read only with a positive combatSpeed; absent takes the craft root class value, which STA64 uses. A physics file whose combatSpeed is absent, zero or less leaves the craft without a flight control, so it never moves; STA64 makes such a unit static (with a load warning when the file sets a positive `impulseSpeed`), which matches; the Fleet Operations hooks and the Roots engine leave the rule unchanged (executable, static). Whether such a craft may hold a move order is tracked in docs/todo/odf-roots-combatspeed.md. Armada I: the radius STA64 uses matches, but the original never turns onto a goal inside its turning circle and ends the order only within this radius, which STA64 does not follow (SIM-66, later-2026-11-14-15-merges.md). Native keeps STA64's own default."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
