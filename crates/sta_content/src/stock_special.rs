@@ -96,6 +96,8 @@ pub enum Beam {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aura {
     Cloak,
+    /// `damageFactor` in `0..=10`; `rangeFactor` in `-10..=10`, negative only for Roots' hit roll. The
+    /// lower bound is STA64's choice, mirroring the upper one; the original's bound is not traced.
     Weapons { damage: Fixed, range: Fixed },
     Sensors { fraction: Fixed },
 }
@@ -593,7 +595,11 @@ pub(crate) fn parse(
                     0 => Aura::Cloak,
                     1 => Aura::Weapons {
                         damage: factor(launcher, "damageFactor"),
-                        range: factor(launcher, "rangeFactor"),
+                        // Kept negative: Roots' hit roll reads a negative factor (read from the
+                        // executable, static); the reach clamps it at zero (`sta_sim` weapons). The
+                        // -10 bound is STA64's choice, mirroring the upper one; the original's bound
+                        // is not traced.
+                        range: Fixed::from_f64(launcher.num("rangeFactor").unwrap_or(1.0).clamp(-10.0, 10.0)),
                     },
                     2 => Aura::Sensors {
                         fraction: factor(launcher, "percentReduction").min(Fixed::ONE),
@@ -793,4 +799,32 @@ pub(crate) fn parse(
         _ => return None,
     };
     Some((effect, duration))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn weapon_aura(range: &str) -> Aura {
+        let odf = sta_odf::resolve("x", &mut |_| Some(format!("affectorType = 1\nrangeFactor = {range}\n"))).unwrap();
+        let mut warnings = Vec::new();
+        let mut launcher = Reader { odf: &odf, file: "w.odf", warnings: &mut warnings };
+        match parse(&mut launcher, None, "rangedobjectaffector", None, false) {
+            Some((StockSpecial::Aura { effect, .. }, _)) => effect,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// A weapon enhancer keeps a negative `rangeFactor` for Roots' hit roll, within `-10..=10`.
+    #[test]
+    fn a_weapon_aura_keeps_a_negative_range_factor() {
+        let range = |text| match weapon_aura(text) {
+            Aura::Weapons { range, .. } => range,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(range("-0.5"), Fixed::from_f64(-0.5));
+        assert_eq!(range("-40"), Fixed::from_int(-10));
+        assert_eq!(range("40"), Fixed::from_int(10));
+        assert_eq!(range("1.5"), Fixed::from_f64(1.5));
+    }
 }
