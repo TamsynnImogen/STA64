@@ -83,14 +83,16 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
                     && !w.raw.bool("special").unwrap_or(false)
                     && !sta_sim::specials::is_special(w))
         });
-    let specials = specials_in_view(db, def, view, u.id)
+    let entries = special_list(db, def, view, u.id);
+    let mut specials: Vec<(u8, SpecialKind)> = specials_in_view(db, def, view, u.id)
         .enumerate()
         .filter_map(|(slot, (kind, weapon))| {
-            // A1's speed rail has five authored places. A2's palette includes
-            // higher button slots, including the stock self-destruct command.
+            // A1's speed rail has five authored places. In the Armada II family a special
+            // weapon has a button only when it holds an entry of the special-weapon list
+            // (`special_list`); Native hides slot -1 only.
             (slot <= u8::MAX as usize
                 && (kind != SpecialKind::A1(sta_content::A1SpecialKind::DetectCloak))
-                && weapon.raw.i64("buttonSlot") != Some(-1)
+                && entries.as_ref().map_or(weapon.raw.i64("buttonSlot") != Some(-1), |e| e.get(slot).is_some_and(Option::is_some))
                 && (!matches!(kind, SpecialKind::A1(_))
                     || db.profile() != sta_content::Profile::Sta1Classic
                         && !db.weapon_features(weapon).a1_compat
@@ -98,6 +100,9 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
                 && !super::avatar::choice_weapon(db, def, kind, weapon)).then_some((slot as u8, kind))
         })
         .collect();
+    if let Some(entries) = &entries {
+        specials.sort_by_key(|(slot, _)| entries.get(*slot as usize).copied().flatten());
+    }
     let t = transport_state(db, def, kind, u);
     let transport_has_crew = t.shown && u.crew.is_some_and(|crew| crew[0] > Fixed::ZERO)
         && (db.profile() != sta_content::Profile::Sta1Classic || view.a1_specials.copies.binary_search(&u.id).is_err());
@@ -123,6 +128,56 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
         recrew_ready,
         specials,
     }
+}
+
+/// Entries in the Armada II family's special-weapon button list (stock A2, FO 3.x, FO 4, Roots): the engine
+/// sizes it at seven in every one of them; the FO hooks widen only the build list (read from the executables
+/// and hooks, static).
+pub(crate) const SPECIAL_LIST_LEN: usize = 7;
+
+/// A weapon's `buttonSlot` in the Armada II family: absent inherits the parent class, and the root weapon
+/// template sets 1 (read from the executable, static).
+pub(crate) fn button_slot(weapon: &sta_content::WeaponDef) -> i64 {
+    weapon.raw.i64("buttonSlot").unwrap_or(1)
+}
+
+/// Places a craft's special weapons, given their `buttonSlot`s in weapon order, into the special-weapon list
+/// as the Armada II family engine does: a slot of zero or below gets no entry; otherwise the entry the slot
+/// names when it lies in the list and is still free, else the highest free entry; with every entry taken, none
+/// (read from the executable, static). Returns each weapon's entry.
+pub(crate) fn place_specials(slots: impl IntoIterator<Item = i64>) -> Vec<Option<usize>> {
+    let mut taken = [false; SPECIAL_LIST_LEN];
+    slots
+        .into_iter()
+        .map(|slot| {
+            if slot <= 0 {
+                return None;
+            }
+            let entry = usize::try_from(slot)
+                .ok()
+                .filter(|&e| e < SPECIAL_LIST_LEN && !taken[e])
+                .or_else(|| (0..SPECIAL_LIST_LEN).rev().find(|&e| !taken[e]))?;
+            taken[entry] = true;
+            Some(entry)
+        })
+        .collect()
+}
+
+/// The special-weapon list entry of each of a unit's specials (in [`specials_in_view`] order), in the Armada
+/// II family; `None` in Native and Armada I, whose palettes follow their own rules.
+pub(crate) fn special_list(db: &ContentDb, def: &sta_content::UnitDef, view: &sta_sim::WorldView, id: EntityId) -> Option<Vec<Option<usize>>> {
+    db.profile()
+        .is_armada2()
+        .then(|| place_specials(specials_in_view(db, def, view, id).map(|(_, weapon)| button_slot(weapon))))
+}
+
+/// The special-weapon list entry of the selection's special `slot` (the first own selected unit's list;
+/// selections share only the specials every unit has at that slot). `None` outside the Armada II family or
+/// without an entry.
+pub(crate) fn selected_special_entry(feed: &HudFeed, slot: u8) -> Option<usize> {
+    let db = feed.content.as_deref()?;
+    let u = feed.selected_units().into_iter().find(|u| u.owner == feed.player)?;
+    special_list(db, feed.def(u)?, &feed.view, u.id)?.get(slot as usize).copied().flatten()
 }
 
 /// What the HUD says about one unit's transport command: whether the button is shown (a crewed ship or
@@ -333,6 +388,72 @@ mod tests {
     use sta_sim::command::{CommandKind, Order, Target};
     use sta_sim::{EntityId, PlayerId, Vec3, WorldView};
     use std::sync::Arc;
+
+    #[test]
+    fn the_special_list_takes_the_named_entry_else_the_highest_free_one() {
+        // Slot 0 and below: none; in range and free: that entry; taken or out of range: the highest free one.
+        assert_eq!(place_specials([0, -1, 1, 3, 3, 312]), vec![None, None, Some(1), Some(3), Some(6), Some(5)]);
+        // Seven entries: an eighth weapon gets no button, and entry 0 fills last.
+        assert_eq!(place_specials([1; 8]), vec![Some(1), Some(6), Some(5), Some(4), Some(3), Some(2), Some(0), None]);
+        assert_eq!(place_specials([7, 6]), vec![Some(6), Some(5)]);
+    }
+
+    /// A craft whose specials carry the given `buttonSlot`s (`None`: no key). Invented names.
+    fn special_slots_feed(profile: sta_content::Profile, slots: &[Option<i64>]) -> HudFeed {
+        use sta_content::{A2Effect, A2SpecialDef, A2Target};
+        let mut build = ContentDb::builder().profile(profile).features(profile.features());
+        let mut ship = UnitDef::new("slot_ship", "craft");
+        ship.special_energy_max = Fixed::from_int(10);
+        for (index, slot) in slots.iter().enumerate() {
+            let name = format!("slot_special_{index}");
+            let mut weapon = WeaponDef::new(&name, "myotron", WeaponKind::Projectile);
+            weapon.a2_special = Some(A2SpecialDef {
+                target: A2Target::Immediate, effect: A2Effect::RestoreShields(Fixed::ONE),
+                duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
+            });
+            weapon.raw = Arc::new(sta_odf::resolve(&name, &mut |_| Some(slot.map_or(String::new(), |n| format!("buttonSlot = {n}\n")))).unwrap());
+            ship.hardpoints.push(Hardpoint { weapon: DefRef::new(&name), node: String::new(), arc: None });
+            build = build.weapon(weapon);
+        }
+        let db = Arc::new(build.unit(ship).build().unwrap());
+        let unit = UnitView {
+            id: EntityId(1), def: db.key("slot_ship").unwrap(), owner: PlayerId(1),
+            pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO,
+            hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
+            crew: None, energy: None, autonomy: None,
+            flags: UnitFlags::SELECTABLE, progress: None,
+        };
+        HudFeed {
+            view: Arc::new(WorldView { units: vec![unit], ..Default::default() }),
+            player: PlayerId(1), selected: vec![EntityId(1)], content: Some(db), ..Default::default()
+        }
+    }
+
+    #[test]
+    fn armada_two_family_special_buttons_follow_the_seven_entry_list() {
+        use sta_content::Profile;
+        // Weapon order: slot 0, no key (root template 1), 3, 3 again, 312, -1.
+        let slots = [Some(0), None, Some(3), Some(3), Some(312), Some(-1)];
+        for profile in Profile::ALL {
+            let feed = special_slots_feed(profile, &slots);
+            let shown: Vec<u8> = shared(&feed).specials.iter().map(|(slot, _)| *slot).collect();
+            if profile.is_armada2() {
+                // No button for slot 0 or -1; the others by list entry: 1, 3, 5 (312), 6 (the second 3).
+                assert_eq!(shown, vec![1, 2, 4, 3], "{profile:?}");
+                let entries: Vec<_> = (0..6).map(|slot| selected_special_entry(&feed, slot)).collect();
+                assert_eq!(entries, vec![None, Some(1), Some(3), Some(6), Some(5), None], "{profile:?}");
+            } else {
+                // Native and Armada I keep their own rules: only slot -1 is hidden here, in weapon order.
+                assert_eq!(shown, vec![0, 1, 2, 3, 4], "{profile:?}");
+                assert_eq!(selected_special_entry(&feed, 1), None, "{profile:?}");
+            }
+        }
+        // Eight specials: seven buttons in the Armada II family, the eighth has no free entry.
+        for profile in Profile::ALL {
+            let shown = shared(&special_slots_feed(profile, &[Some(1); 8])).specials.len();
+            assert_eq!(shown, if profile.is_armada2() { 7 } else { 8 }, "{profile:?}");
+        }
+    }
 
     #[test]
     fn welding_constructor_keeps_stop_but_loses_move_mine_and_build() {

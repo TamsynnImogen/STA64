@@ -437,3 +437,39 @@ fn a_craft_fully_cloaked_by_the_fleet_operations_cloak_holds_its_heading_in_rang
     assert_eq!(heading_after(true), AHEAD, "holds its heading");
     assert!(heading_after(false).0 > Fixed::from_f64(0.9), "turns to the target: {:?}", heading_after(false));
 }
+
+/// Roots leaves a weapon whose `buttonSlot` is the range-skip value out of the engagement range, wherever it
+/// is mounted; other profiles count every weapon. Invented names.
+#[test]
+fn roots_leaves_a_range_skip_button_slot_weapon_out_of_the_engagement_range() {
+    let gun = |name: &str, range: i32, slot: Option<i64>| {
+        let mut w = WeaponDef::new(name, "phaser", WeaponKind::Beam);
+        w.range = n(range);
+        w.damage = n(1);
+        w.status_match.button_slot = slot.unwrap_or(0);
+        w
+    };
+    let ship = |name: &str, mounts: &[&str]| {
+        let mut u = UnitDef::new(name, "craft");
+        u.hardpoints = mounts.iter().map(|m| sta_content::Hardpoint { weapon: sta_content::DefRef::new(*m), node: String::new(), arc: None }).collect();
+        u
+    };
+    for profile in Profile::ALL {
+        let db = ContentDb::builder()
+            .profile(profile)
+            .features(profile.features())
+            .weapon(gun("rs_short", 300, None))
+            .weapon(gun("rs_long", 900, Some(9999)))
+            .unit(ship("rs_second", &["rs_short", "rs_long"]))
+            .unit(ship("rs_first", &["rs_long", "rs_short"]))
+            .unit(ship("rs_only", &["rs_long"]))
+            .build()
+            .unwrap();
+        let range = |odf: &str| super::approach::attack_range(&db, db.unit(db.key(odf).unwrap()).unwrap());
+        let roots = profile == Profile::Fo4;
+        let skipped = if roots { n(300) } else { n(900) };
+        assert_eq!(range("rs_second"), Some(skipped), "{profile:?}: a later weapon");
+        assert_eq!(range("rs_first"), Some(skipped), "{profile:?}: the first weapon");
+        assert_eq!(range("rs_only"), (!roots).then_some(n(900)), "{profile:?}: every weapon skipped, no range");
+    }
+}
