@@ -431,3 +431,28 @@ fn a_rotated_armada_one_repair_queue_uses_its_own_buffer_and_exit() {
     }
     panic!("repair did not complete, at berth {at_berth}");
 }
+
+#[test]
+fn a_derelict_on_approach_releases_the_repair_queue() {
+    let db = db_on(Some(sta_content::Profile::Sta1Classic), |u| {
+        if u.odf == "fx_cruiser" {
+            u.crew = Fixed::from_int(80);
+            u.maximum_crew = Some(u.crew);
+        }
+    });
+    let mut w = world(db.clone(), 500);
+    let next = w.sim.spawn_def(db.key("fx_cruiser").unwrap(), PlayerId(1), v(100, 600), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    for ship in [w.ship, next] {
+        w.sim.units.get_mut(ship).unwrap().hull[0] = Fixed::from_int(600);
+    }
+    assert!(!rejected(&w.order(vec![w.ship, next], Some(w.yard))));
+    assert_eq!(w.sim.repairs.queue(w.yard), &[w.ship, next]);
+    w.sim.step(&[Command {
+        player: PlayerId::SCRIPT,
+        seq: 0,
+        kind: CommandKind::Edit(crate::command::Edit::UnitCrew(w.ship, Fixed::ZERO)),
+    }]);
+    w.sim.step(&[]);
+    assert_eq!(w.sim.is_derelict(w.ship), Some(true));
+    assert_eq!(w.sim.repairs.queue(w.yard), &[next]);
+}

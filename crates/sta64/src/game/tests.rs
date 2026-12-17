@@ -790,7 +790,8 @@ fn install_map_resource_objects_are_pickable_top_down() {
 }
 
 /// The template, controller and tractor must work together in the actual mount.
-/// The fixture uses a small empty map and a crewed ship selected by capability.
+/// Use a crewed ship selected by capability. On Armada I carry one neutral
+/// map placement into the test arena when the selected map supplies one.
 #[test]
 fn install_salvage_of_a_derelict() {
     use sta_content::def::FerengiRole;
@@ -805,6 +806,23 @@ fn install_salvage_of_a_derelict() {
     let (mut game, _) = setup(Opponent::Skirmish);
     let mut map = sta_content::MapDef::empty();
     map.bounds = (Vec3::from_f32([-1100., -250., -1100.]), Vec3::from_f32([1100., 250., 1100.]));
+    let classic = db.profile() == sta_content::Profile::Sta1Classic;
+    if classic && let Some(name) = sta_testkit::a_map(&vfs) {
+        let raw = vfs.read(&format!("bzn/{name}.bzn")).unwrap().unwrap();
+        let bzn = sta_bzn::parse(&raw).unwrap();
+        let (source, _) = sta_content::MapDef::from_bzn_in(&bzn, &db, &vfs, &index);
+        let scavenger = |odf: &str| db.key(odf).and_then(|k| db.unit(k))
+            .is_some_and(|d| d.ferengi_role == Some(FerengiRole::Scavenger));
+        let authored = bzn.objects.iter().filter(|o| o.team == 0 && scavenger(&o.odf)).count();
+        let mut placements = source.objects.into_iter().filter(|o| o.owner.is_none() && scavenger(&o.odf));
+        assert_eq!(placements.clone().count(), authored);
+        eprintln!("Neutral salvage placements in {name}: {authored}");
+        if let Some(mut actor) = placements.next() {
+            actor.pos = Vec3::from_f32([550., 0., 0.]);
+            map.objects.push(actor);
+        }
+    }
+    let placed = !map.objects.is_empty();
     game.map = Arc::new(map);
     game.content = Arc::new(db);
     game.players.truncate(1);
@@ -819,7 +837,7 @@ fn install_salvage_of_a_derelict() {
     let spawned = sim.view().units.iter().any(|u| role(u.def));
     let configured = db.units().any(|d| role(d.key));
     eprintln!("salvage profile {:?}, scavenger role {configured}, spawned {spawned}", db.profile());
-    if !db.profile().is_armada2() || !configured {
+    if !(placed || db.profile().is_armada2() && configured) {
         assert!(!spawned);
         return;
     }

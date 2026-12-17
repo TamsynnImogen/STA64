@@ -572,9 +572,12 @@ impl Sim {
             let mut waiting = if head { Fixed::ZERO } else { Fixed::from_int(50) };
             for ship in ships {
                 let owner = self.units.get(ship).map(|u| u.owner);
-                let valid = owner.is_some_and(|o| self.repair_yard_ok(&db, yard, o))
-                    && self.units.get(ship).is_some_and(|u| alive(u) && u.kind == EntityKind::Craft);
                 let motion = self.repairs.motion(ship);
+                // A crewless craft cannot approach the yard. A craft already
+                // inside can still receive crew from the yard.
+                let stranded = motion != Some(DockMotion::Docked) && self.is_derelict(ship) == Some(true);
+                let valid = !stranded && owner.is_some_and(|o| self.repair_yard_ok(&db, yard, o))
+                    && self.units.get(ship).is_some_and(|u| alive(u) && u.kind == EntityKind::Craft);
                 if !valid || !self.needs_repair(&db, ship) {
                     // Roots: the yard refills the special energy of the ship it just finished
                     // (the docked head of its queue; changelog, not measured).
