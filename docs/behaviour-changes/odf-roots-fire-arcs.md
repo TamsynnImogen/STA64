@@ -1,4 +1,4 @@
-# PR #PRNUM: Roots keys: restricted fire arcs apply in the Armada II family, as in the original
+# PR #2173: Roots keys: restricted fire arcs apply in the Armada II family, as in the original
 
 Evidence grade for every row: read from the executables and hooks, static (stock Armada II,
 both Fleet Operations hook builds, Roots).
