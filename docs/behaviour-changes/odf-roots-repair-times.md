@@ -1,4 +1,4 @@
-# PR #0: Roots keys: subsystem repair times follow the original in passive repair too
+# PR #2170: Roots keys: subsystem repair times follow the original in passive repair too
 
 Evidence grade: read from the executable, static (stock Armada II; the Fleet Operations 4 and Roots executables hold the same routine, Fleet Operations 3 graded from its hook map only).
 
