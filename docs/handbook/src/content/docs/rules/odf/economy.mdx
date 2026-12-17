@@ -4,6 +4,7 @@ description: Resource keys, freighters, yards, build lists and recycling per gam
 status: works
 sources:
   - crates/sta_content/src/build_availability.rs
+  - crates/sta_content/src/launch.rs
   - crates/sta_content/src/resources.rs
   - crates/sta_content/src/freight.rs
   - crates/sta_sim/src/economy/mod.rs
@@ -78,6 +79,13 @@ Each profile reads the freighter and economy keys its original game reads:
   unloads at the nearest station when that node gives what it carries; one of
   another resource empties the hold) or stops with its load. While the
   remembered station is being destroyed a full freighter still heads for it. Armada I and Native have no such rule.
+- **Build point** (Armada II family). A yard's new unit appears at the model
+  node `buildHardpoint` names, facing along that node's forward axis. If you
+  omit the key, the game tries a fixed default node of the model first. When
+  that node is missing from the model, or the key is empty, the unit appears
+  ahead of the yard along its forward axis, at a distance proportional to the
+  model's bounding radius, not at its centre. Armada I and Native have no such
+  rule: a missing node puts the unit at the yard's centre.
 - **Starbase unloading** (Armada II family). Set `dockingHardpoint` to
   choose a separate freight berth. If you omit it, the starbase uses
   `buildHardpoint` even without a production list. A missing named node
