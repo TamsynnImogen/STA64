@@ -420,18 +420,17 @@ impl Warp {
 const RANGE_SKIP_BUTTON_SLOT: i64 = 9999;
 
 /// The attack range of a unit: the longest weapon that attacks units (not a tool), if any. Roots (`Fo4`)
-/// leaves out every weapon after the first whose `buttonSlot` is [`RANGE_SKIP_BUTTON_SLOT`]; the first weapon
-/// counts whatever its slot (read from the executable, static).
+/// leaves out every weapon whose `buttonSlot` is [`RANGE_SKIP_BUTTON_SLOT`] (read from the executable,
+/// static); with every weapon left out there is no range, as for an unarmed craft.
 pub(crate) fn attack_range(db: &ContentDb, def: &UnitDef) -> Option<Fixed> {
     let roots = db.profile() == sta_content::Profile::Fo4;
     def.hardpoints
         .iter()
-        .enumerate()
-        .filter_map(|(i, hp)| db.weapon(hp.weapon.key).map(|w| (i, w)))
+        .filter_map(|hp| db.weapon(hp.weapon.key))
         // `status_match` carries the weapon's `buttonSlot` in every hook profile, Roots included.
-        .filter(|(i, w)| !(roots && *i > 0 && w.status_match.button_slot == RANGE_SKIP_BUTTON_SLOT))
-        .filter(|(_, w)| crate::combat::weapons::attacks_units(w) && w.resource.is_none())
-        .map(|(_, w)| w.range)
+        .filter(|w| !(roots && w.status_match.button_slot == RANGE_SKIP_BUTTON_SLOT))
+        .filter(|w| crate::combat::weapons::attacks_units(w) && w.resource.is_none())
+        .map(|w| w.range)
         .max()
 }
 

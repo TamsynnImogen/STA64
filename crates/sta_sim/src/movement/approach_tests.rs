@@ -438,8 +438,8 @@ fn a_craft_fully_cloaked_by_the_fleet_operations_cloak_holds_its_heading_in_rang
     assert!(heading_after(false).0 > Fixed::from_f64(0.9), "turns to the target: {:?}", heading_after(false));
 }
 
-/// Roots leaves a weapon whose `buttonSlot` is the range-skip value out of the engagement range, except the
-/// first weapon; other profiles count every weapon. Invented names.
+/// Roots leaves a weapon whose `buttonSlot` is the range-skip value out of the engagement range, wherever it
+/// is mounted; other profiles count every weapon. Invented names.
 #[test]
 fn roots_leaves_a_range_skip_button_slot_weapon_out_of_the_engagement_range() {
     let gun = |name: &str, range: i32, slot: Option<i64>| {
@@ -462,11 +462,14 @@ fn roots_leaves_a_range_skip_button_slot_weapon_out_of_the_engagement_range() {
             .weapon(gun("rs_long", 900, Some(9999)))
             .unit(ship("rs_second", &["rs_short", "rs_long"]))
             .unit(ship("rs_first", &["rs_long", "rs_short"]))
+            .unit(ship("rs_only", &["rs_long"]))
             .build()
             .unwrap();
         let range = |odf: &str| super::approach::attack_range(&db, db.unit(db.key(odf).unwrap()).unwrap());
-        let skipped = if profile == Profile::Fo4 { n(300) } else { n(900) };
+        let roots = profile == Profile::Fo4;
+        let skipped = if roots { n(300) } else { n(900) };
         assert_eq!(range("rs_second"), Some(skipped), "{profile:?}: a later weapon");
-        assert_eq!(range("rs_first"), Some(n(900)), "{profile:?}: the first weapon always counts");
+        assert_eq!(range("rs_first"), Some(skipped), "{profile:?}: the first weapon");
+        assert_eq!(range("rs_only"), (!roots).then_some(n(900)), "{profile:?}: every weapon skipped, no range");
     }
 }

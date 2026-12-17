@@ -1,6 +1,12 @@
 # Roots keys: special-weapon buttons placed as in the original (PR #2179)
 
+## Needs your check
+
+- [?] Roots engagement range: what the original does when every weapon of a craft holds the range-skip `buttonSlot` is not traced; STA64 gives such a craft no attack range, as an unarmed one. An earlier note (an author's remark, not read from the executable) said the first weapon is never skipped; STA64 skips it too until that is traced.
+
 ## Follow-ups
+
+- [ ] Roots engagement range: add a Fo4 test that reads the range-skip `buttonSlot` through a parsed weapon ODF (the current test sets `status_match` by hand).
 
 - [ ] Special-weapon buttons, selection: the Armada II family engine unites the special lists of the selected units; STA64 still keeps only the specials every selected unit has at the same sim slot. (fix: The palette shows the union of the selected units' special-weapon lists; read from the executable, static)
 - [ ] Special-weapon buttons, possible gate: the engine lists a special only when the weapon is possible for the craft; STA64 places every special it knows, so an impossible one can take a list place. Trace what makes a weapon possible first.
