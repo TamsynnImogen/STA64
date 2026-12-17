@@ -3,7 +3,7 @@
 ## Needs your check
 
 - [?] `Planet.oldRace` reads the race of the seat that holds the planet and nil for a planet no seat holds. The engine keeps the last holder's race after a planet is lost and changes it only once the old population has gone over to the new race; STA64 has no per-race population yet.
-- [?] `IonStorm.state` reads Open and `timeLeft` the class's `lifeTimer` for a storm or ball no special weapon made (placed on the map or by a script): STA64 runs no life for those, and a `timeLeft` write on one is counted.
+- [?] `IonStorm.state` reads Open and `timeLeft` the class's `lifeTimer` for a storm or ball no special weapon made (placed on the map or by a script): STA64 runs no life for those storms (such a ball now expires by its class timer, odf/roots-lifetime-loss), and a `timeLeft` write on one is counted.
 - [?] `Nebula.allowConstruction` reads the class's `canWeBuildInHere` until a script writes it; the write is kept and saved with the match. Map nebulae are regions with no handle, and a nebula a special weapon makes does not block building in STA64, so the switch changes nothing yet.
 - [?] `PlanetMiningBase.numberOfHoldingBeams` counts the holding beams on the station; a write sets the count, saved with the match (later beams add to and leave it). STA64 has no rule that stops a held orbital station.
 - [?] `Wormhole.name` is kept and saved with the match; no HUD text shows it yet.

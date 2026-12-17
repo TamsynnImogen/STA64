@@ -974,3 +974,23 @@ fn an_invincible_craft_can_be_boarded_and_taken() {
     assert_eq!(w.owner(w.target), PlayerId(0), "taken");
     assert!(w.crew(w.target) > 0.0);
 }
+
+/// A capture never reaches the hooks' destroy routine: neither the old owner nor the captor pays
+/// the class's `destroyed*Cost` (read from the hooks and the executable, static).
+#[test]
+fn a_capture_charges_no_destroyed_cost() {
+    use sta_content::resources::DILITHIUM;
+    let cost = sta_content::DestroyedCost { resources: [Fixed::from_int(30), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO], crew: Fixed::ZERO };
+    let db = db_for(Profile::Fo4, None, true, &|key, u| if key == "beta" { u.destroyed_cost = Some(cost) }, |r| r);
+    let mut w = world_with(db, PlayerId(1), "beta", 300);
+    w.make_derelict(w.target);
+    for seat in [PlayerId(0), PlayerId(1)] {
+        w.sim.economy.set_stock(seat, [Fixed::from_int(100), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO]);
+    }
+    assert!(w.order());
+    w.run(rules(&w.db).action_delay);
+    assert_eq!(w.owner(w.target), PlayerId(0), "taken");
+    for seat in [PlayerId(0), PlayerId(1)] {
+        assert_eq!(w.sim.economy.stock_of(seat)[DILITHIUM], Fixed::from_int(100), "{seat:?}");
+    }
+}

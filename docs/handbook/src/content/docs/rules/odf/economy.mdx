@@ -158,7 +158,9 @@ Each profile reads the freighter and economy keys its original game reads:
   that removes it later in the same tick does not undo that. A negative value
   refunds. A pool never goes below zero. A mission script that explodes a unit
   or sets its hull to zero, and a team elimination that removes its units,
-  cost the owner nothing.
+  cost the owner nothing. A unit a black hole swallows costs its owner the same
+  as one destroyed by damage. A capture (the captor keeps the unit) and a
+  decommission cost nobody anything.
 - **Start resources** (Armada II family). A race without a `normal<Resource>`,
   `normalCrew`, `lots<Resource>` or `lotsCrew` key starts at zero of that
   resource in a skirmish, crew included. The originals' mission maps take the

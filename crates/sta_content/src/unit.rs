@@ -365,7 +365,7 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     } else {
         let hooked = profile.has_fo_hook() || profile == crate::Profile::Native;
         d.auto_expire = hooked && crate::lifecycle::auto_expire_ticks(odf).is_some();
-        crate::lifecycle::life_ticks(odf, hooked)
+        crate::lifecycle::life_ticks(odf, &d.class.0, hooked)
     };
     d.a1_scout = odf.bool("scout") == Some(true);
     d.confinement = crate::confinement::from_odf(odf, &file, warnings);
@@ -1221,6 +1221,26 @@ mod tests {
         }
     }
 
+    /// An ion storm with `lifeTimer` 0 or absent holds for no time and ends once grown, not permanent
+    /// (read from the executable, static); every other class but a nebula and a utritium ball
+    /// gets no life from the key. Invented values.
+    #[test]
+    fn an_ion_storm_with_life_timer_zero_ends_at_once() {
+        for profile in crate::Profile::ALL {
+            let def = |text: &str| unit_def_for_profile("u", &odf(text), None, None, profile, false, &mut Vec::new());
+            for text in ["classLabel = \"ionstorm_obj\"\nlifeTimer = 0\n", "classLabel = \"ionstorm_obj\"\n"] {
+                let hazard = def(text).special_hazard.unwrap();
+                let storm = hazard.storm.unwrap();
+                assert_eq!(hazard.lifetime, 0, "{profile:?}");
+                assert_eq!(storm.life(hazard.lifetime), 2 * sta_core::Tick::from(storm.steps) + 1, "{profile:?}");
+                assert_eq!(storm.count_at(storm.life(0), 0), None, "{profile:?}: gone");
+            }
+            assert_eq!(def("classLabel = \"pod\"\nhidden = 1\nlifeTimer = 5\n").life, None, "{profile:?}");
+            let ball = def("classLabel = \"u_ball_obj\"\nlifeTimer = 0.7\n").life;
+            assert_eq!(ball, Some(21), "{profile:?}");
+        }
+    }
+
     /// R5: the ion storm reads its growth keys (defaults 2 and 1, every profile); the utritium ball, which reads
     /// `scalingCount` and never uses it, gets none. Invented values.
     #[test]
@@ -1307,7 +1327,7 @@ maxRotationSpeed = 0.5
         let read = |profile| unit_def_for_profile("debris", &debris, None, None, profile, false, &mut Vec::new()).life;
         assert_eq!(read(crate::Profile::Fo4), Some(60), "Roots counts lifeTimer down");
         assert_eq!(read(crate::Profile::FleetOps4), Some(30), "elsewhere the start-helper rule, autoExpireTime first");
-        assert_eq!(read(crate::Profile::Sta2Classic), Some(60), "stock Armada II reads no autoExpireTime");
+        assert_eq!(read(crate::Profile::Sta2Classic), None, "stock Armada II reads neither key on the class");
     }
 
     #[test]

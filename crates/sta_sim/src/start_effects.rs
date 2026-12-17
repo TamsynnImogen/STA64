@@ -82,6 +82,12 @@ impl StartEffects {
         self.add(Row { at, id, act: Act::Expire });
     }
 
+    /// Drop the pending expiry of `id`, keeping its replacement rows: for an object whose life
+    /// something else times.
+    pub(crate) fn drop_expiry(&mut self, id: EntityId) {
+        self.rows.retain(|r| r.id != id || r.act != Act::Expire);
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
@@ -154,7 +160,12 @@ impl Sim {
         let kind = self.owner_kind(u.owner);
         if crate::combat::a1_area_cannon::is_area_hazard(&db, def) {
             self.start_effects.expire(id, self.clock.saturating_add(def.life.unwrap_or(1).max(1)));
-        } else if (def.hidden || def.auto_expire || roots_latinum(&db, def)) && let Some(life) = def.life {
+        } else if expires_by_class(&db, def) {
+            // The ball's update counts down before it tests, so it goes in its `life`-th update
+            // (a row due at `clock` runs in the next step); one without a positive `lifeTimer`
+            // in its first.
+            self.start_effects.expire(id, self.clock.saturating_add(def.life.unwrap_or(1).max(1) - 1));
+        } else if (def.auto_expire || roots_latinum(&db, def) || def.hidden && is_u_ball(def)) && let Some(life) = def.life {
             self.start_effects.expire(id, self.clock + life);
         }
         for (i, hp) in def.hardpoints.iter().enumerate().take(256) {
@@ -261,6 +272,18 @@ impl Sim {
 /// Roots: a `latinum` object (latinum nebula, debris field) counts its `lifeTimer` down and is
 /// removed when it runs out (read from the executable, static). The other engines give the class
 /// no countdown.
+fn is_u_ball(def: &sta_content::UnitDef) -> bool {
+    def.class.0.eq_ignore_ascii_case(sta_content::lifecycle::U_BALL_CLASS)
+}
+
+/// The Armada II family (and Native) expire every utritium ball by its timer, hidden or visible,
+/// counted in game time, and one with `lifeTimer` 0 or absent on its first update: the ball's own
+/// update counts the class `lifeTimer` down and expires it at zero (read from the executable,
+/// static; the hooks leave it unchanged). Armada I keeps its hidden-only rule here (not measured).
+fn expires_by_class(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
+    (db.profile().is_armada2() || db.profile() == sta_content::Profile::Native) && is_u_ball(def)
+}
+
 fn roots_latinum(db: &ContentDb, def: &sta_content::UnitDef) -> bool {
     db.profile() == sta_content::Profile::Fo4 && def.class.0.eq_ignore_ascii_case("latinum")
 }
@@ -362,6 +385,15 @@ mod tests {
         ReplaceEntry { condition: condition.map(str::to_owned), classes }
     }
 
+    /// A utritium ball (`u_ball_obj`), hidden or visible, with the lifetime its `lifeTimer` gives.
+    fn ball(name: &str, life: Option<Tick>, hidden: bool) -> UnitDef {
+        let mut d = UnitDef::new(name, sta_content::lifecycle::U_BALL_CLASS);
+        d.hidden = hidden;
+        d.life = life;
+        d.hull = Fixed::from_int(100);
+        d
+    }
+
     fn db() -> ContentDb {
         let mut plain = UnitDef::new("plain", "craft");
         plain.hull = Fixed::from_int(10);
@@ -387,7 +419,10 @@ mod tests {
             .unit(pod("fresh_ai", Some(30), &[]))
             .unit(pod("fresh_a", None, &[]))
             .unit(pod("fresh_b", None, &[]))
-            .unit(pod("fleeting", Some(15), &[]))
+            .unit(ball("fleeting", Some(15), true))
+            .unit(ball("glow", Some(21), false))
+            .unit(ball("spark", None, false))
+            .unit(pod("lingering", Some(15), &[]))
             .unit(pod("gated", None, &["need_officers"]))
             .unit(pod("unitcap", None, &[]))
             .unit(plain)
@@ -432,17 +467,67 @@ mod tests {
         v
     }
 
+    /// The Armada II family expires a utritium ball by its timer whether it is hidden or visible,
+    /// and one with `lifeTimer` 0 or absent on its first update (read from the executable, static).
+    #[test]
+    fn a_visible_u_ball_expires_by_its_life_timer() {
+        let (mut sim, db) = game(&[(0, Control::Human)]);
+        let glow = put(&mut sim, &db, "glow", PlayerId(0));
+        // 0.7 seconds: 21 ticks.
+        for _ in 0..20 {
+            sim.step(&[]);
+        }
+        assert!(sim.unit(glow).is_some());
+        let out = sim.step(&[]);
+        assert!(sim.unit(glow).is_none(), "gone at tick 21");
+        assert!(!out.events.iter().any(|e| matches!(e, crate::SimEvent::Destroyed { .. })), "expiry is not a death");
+    }
+
+    #[test]
+    fn a_u_ball_without_life_timer_expires_at_once() {
+        let (mut sim, db) = game(&[(0, Control::Human)]);
+        let spark = put(&mut sim, &db, "spark", PlayerId(0));
+        sim.step(&[]);
+        assert!(sim.unit(spark).is_none(), "its first update expires it");
+    }
+
+    /// No engine reads `lifeTimer` on a pod or craft: only `autoExpireTime` under the hooks ends one
+    /// (read from the executables and hooks, static).
+    #[test]
+    fn a_hidden_craft_with_only_life_timer_stays() {
+        for profile in [sta_content::Profile::Native, sta_content::Profile::Sta1Classic, sta_content::Profile::Sta2Classic,
+            sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4]
+        {
+            let content = Arc::new(ContentDb::builder().profile(profile).unit(pod("lingering", Some(15), &[])).build().unwrap());
+            let setup = GameSetup {
+                seed: 5,
+                map: Arc::new(sta_content::fake::two_bases()),
+                content: content.clone(),
+                players: vec![PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "fx".into(), control: Control::Human }],
+                options: GameOptions::default(),
+            };
+            let mut sim = Sim::from_setup(&setup);
+            let id = put(&mut sim, &content, "lingering", PlayerId(0));
+            for _ in 0..60 {
+                sim.step(&[]);
+            }
+            assert!(sim.unit(id).is_some(), "{profile:?}");
+        }
+    }
+
     #[test]
     fn hidden_objects_expire_after_their_lifetime_and_others_do_not() {
         let (mut sim, db) = game(&[(0, Control::Human)]);
         put(&mut sim, &db, "fleeting", PlayerId(0));
         put(&mut sim, &db, "plain", PlayerId(0));
-        for _ in 0..15 {
+        put(&mut sim, &db, "lingering", PlayerId(0));
+        // A hidden ball goes in its 15th update; a hidden pod with only a `lifeTimer` stays.
+        for _ in 0..14 {
             sim.step(&[]);
         }
-        assert_eq!(names(&sim, &db), ["fleeting", "plain"]);
+        assert_eq!(names(&sim, &db), ["fleeting", "lingering", "plain"]);
         let out = sim.step(&[]);
-        assert_eq!(names(&sim, &db), ["plain"]);
+        assert_eq!(names(&sim, &db), ["lingering", "plain"]);
         assert!(!out.events.iter().any(|e| matches!(e, crate::SimEvent::Destroyed { .. })), "expiry is not a death");
     }
 

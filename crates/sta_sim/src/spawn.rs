@@ -280,7 +280,15 @@ impl Sim {
         self.despawn_as(id, None, Removal::Removed)
     }
 
+    /// A craft a black hole swallows. The hooks' destroy routine runs for it as for any other
+    /// destruction, so its owner pays its `destroyed*Cost` and loses its officer-cap share, once:
+    /// a unit already in its dying phase paid when the phase started (Fleet Operations hooks,
+    /// read from the hooks and the executable, static; the key is read only there).
     pub(crate) fn despawn_into_black_hole(&mut self, id: EntityId, centre: Vec3) -> bool {
+        if self.units.get(id).is_some_and(|u| !u.flags.contains(UnitFlags::DYING)) {
+            self.charge_destroyed_cost(id);
+            self.revoke_officer_cap_bonus(id);
+        }
         self.despawn_as(id, None, Removal::BlackHole { centre })
     }
 
@@ -392,8 +400,9 @@ impl Sim {
     /// in the step its phase starts, at once (`combat::dying`; a script that removes it later in
     /// the same tick does not take the charge back), and one without when it explodes. A
     /// script's explode call or hull write and a team elimination pay nothing
-    /// ([`Sim::despawn_by_script`], [`Sim::despawn_eliminated`]). Whether a capture or a
-    /// decommission pays is not established; neither does here (interim).
+    /// ([`Sim::despawn_by_script`], [`Sim::despawn_eliminated`]); a black-hole loss pays
+    /// ([`Sim::despawn_into_black_hole`]). A capture or a decommission never reaches that
+    /// routine and pays nothing (read from the hooks and the executable, static).
     pub(crate) fn charge_destroyed_cost(&mut self, id: EntityId) {
         let Some(db) = self.content.clone() else { return };
         let Some(u) = self.units.get(id).filter(|u| {

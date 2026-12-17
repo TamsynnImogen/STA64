@@ -789,6 +789,18 @@ fn an_invincible_class_takes_no_damage_and_ignores_hull_decreases() {
     assert!(sim.units.contains(id), "it stays in play and targetable");
 }
 
+/// The invincible flag is read by the damage routine and the health setter only: a script's
+/// explode call still ends an invincible class (read from the executable, static).
+#[test]
+fn an_invincible_class_still_explodes_on_a_script_explode() {
+    use crate::command::Edit;
+    let flagged = db(&Cfg { profile: Profile::Fo4, invincible: true, ..Cfg::default() });
+    let (mut sim, id) = sim(&flagged, 4);
+    assert!(sim.apply_edit(PlayerId::SCRIPT, &Edit::Kill(id)));
+    sim.step(&[]);
+    assert!(sim.units.get(id).is_none_or(|u| u.flags.contains(crate::view::UnitFlags::DYING)), "it explodes");
+}
+
 /// A unit of `c` and its definition, for rolls on a given draw.
 fn roll_target(c: &Cfg) -> (crate::world::Entity, UnitDef) {
     let d = db(c);

@@ -59,6 +59,13 @@ Part of [ODF files](../). The key table is on that page.
   `latinum` (a latinum nebula or a debris field) with `lifeTimer` above 0 is
   removed that many seconds after it appears. The other games give the class
   no countdown.
+- **Utritium balls** (`u_ball_obj`, Armada II family). A ball goes, without an
+  explosion, when its `lifeTimer` runs out, whether it is hidden or visible; one
+  with `lifeTimer = 0` or no key goes on its first update, so `0` does not mean
+  permanent here. Only nebulae (and, in Roots, `latinum` objects) treat `0` as
+  permanent. The timers count game time: they stop while the game is paused and
+  follow the game speed. No other class reads `lifeTimer`: a pod or ship with
+  only a `lifeTimer` stays (a Fleet Operations unit expires by `autoExpireTime`).
 
 ## Station clearance in Armada II
 
@@ -187,7 +194,8 @@ An ion storm grows when it appears: a counter starts at 1 and rises by 1 every
 simulation step while it is below `scalingCount` (default 2), and the model is
 drawn at the counter times `scalingStepSize` (default 1). The storm then holds
 for its `lifeTimer`, shrinks back the same way and goes; it harms craft until it
-starts to shrink. A fractional `scalingCount` ends at the next whole count. The
+starts to shrink. With `lifeTimer = 0` or no key it holds for no time at all:
+it is not permanent. A fractional `scalingCount` ends at the next whole count. The
 utritium ball reads `scalingCount` but nothing uses it.
 
 A computer override's ordnance (class `override`) draws its `particleArt` model

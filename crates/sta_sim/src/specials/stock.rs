@@ -1083,6 +1083,9 @@ impl Sim {
                             status: super::Status::Stock(Status::Field { started: self.clock }),
                             until: self.clock.saturating_add(life.max(1)),
                         });
+                        // The field's effect is its one timer (a script may rewrite it), so the
+                        // class expiry a spawned ball gets is dropped.
+                        self.start_effects.drop_expiry(id);
                     }
                 }
             }
