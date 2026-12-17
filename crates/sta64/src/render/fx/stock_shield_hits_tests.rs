@@ -1400,3 +1400,28 @@ fn legacy_caps_keep_their_uvs_and_never_paint_the_hit_atlas_on_another_surface()
         assert_eq!(parts[1].mesh.indices().unwrap().len(), 15);
     }
 }
+
+#[test]
+fn simultaneous_hits_face_their_own_contact_on_the_first_frame() {
+    let mut app = App::new();
+    app.init_resource::<Assets<StockShotMaterial>>()
+        .insert_resource(ShieldCapAssets {
+            mesh: default(), texture: default(), flipbook: None, r_db: 5.0,
+            smooth_ripple: false, extras: CapExtras { legacy: true, ..default() },
+        })
+        .add_systems(Update, attach_visuals);
+    let impacts = [Vec3::X, Vec3::NEG_Y, Vec3::Z].map(|dir| {
+        let id = app.world_mut().spawn(ShieldCap {
+            target: EntityId(4), shooter: EntityId(3), weapon: ContentKey(2),
+            follows: None, born: 0.0, life: 10.0, model: None,
+            fraction: 0.3, colour: Vec3::ONE, dir, shown: true,
+        }).id();
+        (id, dir)
+    });
+    app.update();
+    for (root, dir) in impacts {
+        let visual = app.world().get::<CapVisual>(root).unwrap().0;
+        let turn = app.world().get::<Transform>(visual).unwrap().rotation;
+        assert!((turn * POLE - dir).length() < 1e-5);
+    }
+}
