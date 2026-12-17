@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Pulse amplitude of the red part of the nebula light"
 
 [support]
-status = "partial"
-note = "Nebula light pulse amplitude (absent: 0): colour + sin(divisor x phase) x range, floored at 0. Applied in the Stock look only."
+status = "yes"
+note = "Nebula light pulse amplitude (absent: 0), read by every game: colour + sin(divisor x phase) x range, floored at 0. STA64 applies it in the Stock look. How fast the pulse runs is the tumble phase's rate, graded under the phase keys."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

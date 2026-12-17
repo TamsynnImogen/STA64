@@ -7,5 +7,5 @@ purpose = "Distance from the craft at which the warp sprite appears"
 
 [support]
 status = "partial"
-note = "Transwarp drive: the drive object is placed this far ahead and the owner moves there; fusing weapon: formation spacing. STA64 does not read it for the transwarp drive and uses it as the fusion gather reach. Read in all five games."
+note = "Transwarp drive: the drive object is placed this far ahead and the owner moves there; fusing weapon: formation spacing. Read in all five games. STA64 uses it as the fusion gather reach only; the transwarp drive does not read it and the fused formation spacing is not built (docs-odf-verdicts-d7.md, effects-per-game.md), in every profile."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
