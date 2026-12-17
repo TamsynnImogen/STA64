@@ -81,7 +81,7 @@ fn load_with(sim: &Sim, rows: &ScriptDrawRows) -> Result<Sim, SnapshotError> {
     // invincible flags and the converted Mine attacks.
     let mut after = postcard::to_allocvec(&sim.economy.remembered_rows()).unwrap();
     after.extend(postcard::to_allocvec(&sim.economy.plan_rows()).unwrap());
-    after.extend(postcard::to_allocvec(&sim.script_game_speed).unwrap());
+    after.extend(postcard::to_allocvec(&sim.game_speed_setting).unwrap());
     after.extend(postcard::to_allocvec(&sim.specials.invincible_rows()).unwrap());
     after.extend(postcard::to_allocvec(&sim.economy.ship_attack_rows()).unwrap());
     let rest = body.strip_suffix(after.as_slice()).expect("the later record is last");

@@ -913,7 +913,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.script_draw.rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.remembered_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.plan_rows()).expect("snapshot serialises"));
-        out.extend(postcard::to_allocvec(&self.script_game_speed).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.game_speed_setting).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.specials.invincible_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.ship_attack_rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
@@ -1471,12 +1471,12 @@ impl Sim {
             (Vec::new(), rest)
         };
         // Appended in the development format: the game-speed setting a mission script set.
-        let (script_game_speed, rest): (Option<u16>, _) = if format > PRE_DEV_FORMAT {
+        let (game_speed_setting, rest): (Option<u16>, _) = if format > PRE_DEV_FORMAT {
             postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
         } else {
             (None, rest)
         };
-        if script_game_speed == Some(0) {
+        if game_speed_setting == Some(0) {
             return Err(corrupt("a game-speed setting below one"));
         }
         // Appended in the development format: the per-object invincible flags missions wrote.
@@ -1908,7 +1908,7 @@ impl Sim {
             recycles,
             nebula_shields,
             mission_switches,
-            script_game_speed,
+            game_speed_setting,
             script_paused,
             held_orders,
             groups,

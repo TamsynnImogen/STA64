@@ -51,10 +51,12 @@ pub enum CommandKind {
     /// A computer player's build plan for its freighters' node choice
     /// (`economy::node_choice`): only a seat a computer player runs may send it. Appended tag 5.
     ResourcePlan(ResourcePlan),
-    /// A mission script's game-speed setting (`Game.gameSpeed = n`, n at least one): the speed
-    /// is the setting times the profile's `GAMESPEED_SCALING`, relative to real time. The engines
-    /// keep the setting raw and unclamped (read from the executable, static). Only
-    /// [`PlayerId::SCRIPT`](sta_core::PlayerId::SCRIPT) sends it, from the host. Appended tag 6.
+    /// The session's game-speed setting (`Game.gameSpeed = n` from a mission script, or the
+    /// player's own speed control; n at least one): the speed is the setting times the profile's
+    /// `GAMESPEED_SCALING`, relative to real time. Script and player write the one setting and
+    /// the last writer wins; the engines keep it raw and unclamped (read from the executable,
+    /// static). [`PlayerId::SCRIPT`](sta_core::PlayerId::SCRIPT) or a player seat sends it; in a
+    /// network game only the host (`sta_net` authorizes). Appended tag 6.
     GameSpeed(u16),
 }
 

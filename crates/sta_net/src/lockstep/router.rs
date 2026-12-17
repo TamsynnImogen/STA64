@@ -502,8 +502,8 @@ impl LockstepRouter {
         self.ours.get(&tick).copied()
     }
 
-    /// The current turn timing; `delay_turns` and `speed_percent` follow the
-    /// host's scheduled changes.
+    /// The current turn timing; `delay_turns` follows the host's scheduled changes. The wall
+    /// pace of turns is the sim's game-speed setting, not the router's.
     pub fn config(&self) -> TurnConfig {
         self.cfg
     }
@@ -1738,7 +1738,8 @@ impl LockstepRouter {
         match &s.action {
             Action::Pause => {}
             Action::SetDelay(d) => self.cfg.delay_turns = *d,
-            Action::SetSpeed(p) => self.cfg.speed_percent = *p,
+            // Retired: refused on the wire; the game speed is the sim's setting.
+            Action::SetSpeed(_) => {}
             Action::Drop {
                 slot,
                 last_turn,

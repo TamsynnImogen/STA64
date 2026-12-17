@@ -62,8 +62,9 @@ pub struct AttrsView {
     /// The mission-wide switches (LUA-41); the default when none was sent.
     #[serde(default)]
     pub mission_switches: crate::mission_switches::MissionSwitches,
-    /// The game-speed setting a mission script set (`CommandKind::GameSpeed`); `None` means the
-    /// profile's default setting. Clients pace their clock by it, mission Lua reads it.
+    /// The session's game-speed setting, last written by a mission script or the player's speed
+    /// control (`CommandKind::GameSpeed`); `None` means the profile's default setting. Clients
+    /// pace their clock by it, mission Lua reads it.
     #[serde(default)]
     pub game_speed: Option<u16>,
     /// The match option "warp allowed" is off for this match (#1102, #1402): derived from the sim's own flag

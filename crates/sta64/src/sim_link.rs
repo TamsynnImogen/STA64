@@ -339,6 +339,13 @@ impl SimLink {
         self.submit_local(kind);
     }
 
+    /// The player's speed choice: a write of the session's game-speed setting
+    /// (`CommandKind::GameSpeed`), the one a mission script writes too, the last writer winning.
+    /// An observer of a local match chooses the pace as well.
+    pub(crate) fn submit_game_speed(&mut self, setting: u16) {
+        self.submit_local(CommandKind::GameSpeed(setting));
+    }
+
     pub(crate) fn submit_mission_reply(&mut self, reply: sta_sim::present::MissionReply) {
         if !self.observer {
             self.submit_local(CommandKind::MissionReply(reply));
@@ -729,6 +736,9 @@ impl Plugin for SimLinkPlugin {
     }
 }
 
+/// The admiral's log, the content and the scripted camera, which `step_sim` reads when present.
+type StepExtras<'w> = (Option<ResMut<'w, crate::ui::admirals_log::AdmiralsLog>>, Option<Res<'w, ContentRes>>, Option<Res<'w, crate::input::camera_cinematic::CinematicCamera>>);
+
 #[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
 fn step_sim(
     mut trace: Option<ResMut<radar_trace::Trace>>,
@@ -741,7 +751,7 @@ fn step_sim(
     mut selection: ResMut<Selection>,
     mut selection_changed: MessageWriter<SelectionChanged>,
     removals: Option<Res<ScriptRemovals>>,
-    (mut admirals_log, content): (Option<ResMut<crate::ui::admirals_log::AdmiralsLog>>, Option<Res<ContentRes>>),
+    (mut admirals_log, content, cinematic): StepExtras<'_>,
 ) {
     for kind in queue.0.drain(..) {
         link.submit(kind);
@@ -772,10 +782,17 @@ fn step_sim(
         }
         hit_shields.publish(events, link.real_curr(), &mut out);
     }
-    // A mission script's game speed is lockstep state; every peer paces its clock by it.
+    // The session's game speed is lockstep state (a script's and the player's writes alike);
+    // every peer paces its clock by it, so every peer's turns run at the same wall pace. A
+    // cineractive runs at real time whatever the setting. Whether one runs is the client's
+    // cinematic camera, which follows the sim's presentation events but is also released by the
+    // host's own `CineractiveReleased` reply: peers may pace differently for a few frames around
+    // a cineractive's start or end. Pacing only, never sim state: lockstep stalls the faster
+    // peer, nothing desyncs.
     if let Some(content) = &content {
         let speed = content.0.rules().game_speed(content.0.profile());
-        clock.set_script_speed(crate::clock::script_speed_factor(link.real_curr().attrs.game_speed, speed));
+        let cineractive = cinematic.is_some_and(|cam| cam.locked);
+        clock.set_game_speed(crate::clock::wall_pace(link.real_curr().attrs.game_speed, speed, cineractive));
     }
     clock.end_frame();
 }

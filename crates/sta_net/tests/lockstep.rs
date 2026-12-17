@@ -501,11 +501,9 @@ fn scheduled_delay_changes_keep_the_stream_gap_free() {
         assert_eq!(p.router().config().delay_turns, 6);
     }
     r.peers[0].router_mut().schedule(Action::SetDelay(1));
-    r.peers[0].router_mut().schedule(Action::SetSpeed(250));
     r.run_to(900, true);
     for p in &r.peers {
         assert_eq!(p.router().config().delay_turns, 1);
-        assert_eq!(p.router().config().speed_percent, 250);
     }
     for i in 0..2 {
         assert!(!r.events(i).iter().any(|e| matches!(e, RouterEvent::Protocol { .. })));
@@ -516,6 +514,35 @@ fn scheduled_delay_changes_keep_the_stream_gap_free() {
 // ---------------------------------------------------------------------------
 // Stalls
 // ---------------------------------------------------------------------------
+
+/// #2028: the game speed is one lockstep setting. The host's own speed control and its mission
+/// script write it with `CommandKind::GameSpeed`, the last writer winning; every peer applies each
+/// write at the same tick, so every peer paces its turns by the same setting from the same tick.
+#[test]
+fn the_game_speed_reaches_every_peer_at_the_same_tick_and_the_last_writer_wins() {
+    let mut r = room(2, cfg(3, 2));
+    r.spawn_forces(2);
+    r.run_to(30, false);
+    let speed = |player, seq, setting| Command { player, seq, kind: CommandKind::GameSpeed(setting) };
+    let host_seq = r.next_seq(PlayerId(0));
+    r.peers[0].submit(speed(PlayerId(0), host_seq, 6));
+    r.run_to(90, false);
+    for p in &r.peers {
+        assert_eq!(p.sim().view().attrs.game_speed, Some(6), "the host's control reached every peer");
+    }
+    let script_seq = r.next_seq(PlayerId::SCRIPT);
+    r.peers[0].submit(speed(PlayerId::SCRIPT, script_seq, 2));
+    r.run_to(150, false);
+    let applied: Vec<_> = r.peers.iter().map(|p| applied_tick(p, PlayerId::SCRIPT, script_seq)).collect();
+    assert!(applied[0].is_some() && applied.iter().all(|t| *t == applied[0]), "{applied:?}");
+    for p in &r.peers {
+        assert_eq!(p.sim().view().attrs.game_speed, Some(2), "the script's later write wins");
+    }
+    for i in 0..2 {
+        assert!(!r.events(i).iter().any(|e| matches!(e, RouterEvent::Protocol { .. })));
+    }
+    assert_in_sync(&r);
+}
 
 #[test]
 fn a_silent_peer_stalls_the_others_and_nothing_diverges() {
@@ -1140,8 +1167,8 @@ fn a_flood_of_requests_cannot_stall_the_game() {
     r.spawn_forces(2);
     r.run_to(30, true);
     for _ in 0..30 {
-        r.peers[1].router_mut().request(Action::SetSpeed(100));
-        r.peers[0].router_mut().schedule(Action::SetSpeed(100));
+        r.peers[1].router_mut().request(Action::SetDelay(2));
+        r.peers[0].router_mut().schedule(Action::SetDelay(2));
     }
     r.run_to(400, true);
     for i in 0..3 {
