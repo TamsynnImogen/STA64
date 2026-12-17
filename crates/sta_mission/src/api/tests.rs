@@ -375,8 +375,7 @@ fn give_order_without_a_unit_does_nothing_on_a_non_craft_caller() {
     let dying_view = Arc::new(dying_view);
     for caller in ["gateway", "post", "shuttle", "dying"] {
         let name = if caller == "dying" { "shuttle" } else { caller };
-        // Mine with a number is a form STA64 does not map (counted); it is left out of the second form.
-        let calls: String = forms.iter().map(|o| if *o == "Order.Mine" { format!("U:giveOrder({o})\n") } else { format!("U:giveOrder({o}); U:giveOrder({o}, 3)\n") }).collect();
+        let calls: String = forms.iter().map(|o| format!("U:giveOrder({o}); U:giveOrder({o}, 3)\n")).collect();
         let mut rt = MissionRuntime::from_source_with("missions/T.lua", &format!("U = EntityFinder():findOne('{name}')\nassert(U)"), 1, cfg.clone());
         if caller == "dying" {
             rt.think(&dying_view, &[], &mut Vec::new());
@@ -396,11 +395,15 @@ fn give_order_without_a_unit_does_nothing_on_a_non_craft_caller() {
         } else {
             let id = if caller == "post" { post } else { ship };
             // The autonomy orders are two each (the level, then Stop).
-            assert_eq!(ordered.len(), 2 * forms.len() - 1 + 4, "{caller}: {ordered:?}");
+            assert_eq!(ordered.len(), 2 * forms.len() + 4, "{caller}: {ordered:?}");
             assert!(ordered.iter().all(|&u| u == id), "{caller}: {ordered:?}");
         }
         assert!(rt.unsupported().is_empty(), "{caller}: {:?}", rt.unsupported());
     }
+    // With a number, Mine targets the unit itself.
+    let mut rt = MissionRuntime::from_source_with("missions/T.lua", "EntityFinder():findOne('shuttle'):giveOrder(Order.Mine, 1)", 1, cfg.clone());
+    let mine: Vec<_> = rt.take_commands().into_iter().map(|c| c.kind).collect();
+    assert!(matches!(&mine[..], [CommandKind::Order(Order::Mine { units, node }) | CommandKind::ScriptOrder(Order::Mine { units, node })] if units == &[ship] && *node == ship), "{mine:?}");
     // A nil second argument is the object form, which the engine does not limit to craft: on a
     // non-craft caller `Go` with nil is still counted, as on a craft.
     let mut rt = MissionRuntime::from_source_with("missions/T.lua", "EntityFinder():findOne('gateway'):giveOrder(Order.Go, nil)", 1, cfg);

@@ -492,6 +492,7 @@ fn dispatch(c: &mut Ctx, actor: EntityRef, action: EntityAction) -> bool {
                 None => false,
             },
             OrderIntent::Mine { node: None } => c.order(id, |units| Order::Mine { units, node: EntityId::NONE }),
+            OrderIntent::MineSelf => c.order(id, |units| Order::Mine { units, node: id }),
             OrderIntent::Mine { node: Some(node) } => match node.id() {
                 Some(node) => c.order(id, |units| Order::Mine { units, node }),
                 None => false,

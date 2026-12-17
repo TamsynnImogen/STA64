@@ -7,3 +7,4 @@ unit without a target, and the engine's craft class tree), with the MMM loader s
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
 | `giveOrder(order)` and `giveOrder(order, number)` on an object that is no craft (a wormhole, a nebula, an asteroid field) or on a dying unit | Roots | the order was sent (and refused or counted by the sim) | nothing happens, nothing is counted | the engine passes the unit itself as the object through a call that acts only on a live craft |
+| `giveOrder(Order.Mine, number)` | Roots | counted, no order | a mine order whose object is the unit itself: a freighter with a weapon for ships stops mining and holds without firing, any other freighter mines on, other craft ignore it | the number form passes the unit itself as the object, and the engine's mine order treats it as any live object that is no node |

@@ -30,6 +30,8 @@ pub(crate) enum OrderIntent {
     AttackPoint { at: Vec3 },
     /// MINE; `None`: no node, the freighter picks its own (the sim's mining step).
     Mine { node: Option<EntityRef> },
+    /// MINE with the unit itself as the object (`giveOrder(Order.Mine, number)`).
+    MineSelf,
     Special { slot: u8, target: TargetRef },
     /// A command the engine carries out without reading its target (`engine_command`): scout,
     /// search and destroy, repair, the alerts, and the autonomy levels (the level, then Stop).
@@ -178,6 +180,7 @@ impl EntityAction {
                 | OrderIntent::Patrol { .. }
                 | OrderIntent::Stop
                 | OrderIntent::Mine { node: None }
+                | OrderIntent::MineSelf
                 | OrderIntent::AttackPoint { .. }
                 | OrderIntent::Special { .. }
                 | OrderIntent::Engine(_)
@@ -248,6 +251,10 @@ pub(crate) fn parse_order(ctx: &Shared, args: &MultiValue) -> Result<OrderIntent
             // empty (the sim's mining step), as the engine does.
             let node = if matches!(target, Value::Nil) {
                 None
+            } else if matches!(target, Value::Integer(_) | Value::Number(_)) {
+                // A number: MMM hands the engine the unit itself as the object (MMM loader source,
+                // read), and the engine's Mine case treats it as any live object that is no node.
+                return Ok(OrderIntent::MineSelf);
             } else {
                 Some(target_entity(&target).ok_or_else(|| "giveOrder Mine: no target entity".to_owned())?)
             };
