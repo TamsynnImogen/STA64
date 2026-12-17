@@ -587,6 +587,12 @@ fn gpu_a_stock_explosion_draws_through_the_real_pipeline_without_a_render_error(
     app.world_mut().spawn((Mesh3d(ring), MeshMaterial3d(material), Transform::from_xyz(0.0, 0.0, 0.0).with_scale(Vec3::splat(1.5)), bevy::camera::visibility::NoFrustumCulling));
     app.finish();
     app.cleanup();
+    // As in the cap test, let the render world extract the meshes and prepare
+    // their materials before requesting the single screenshot.
+    for _ in 0..60 {
+        app.update();
+        assert!(app.world().resource::<Messages<AppExit>>().is_empty(), "a render error ended the app");
+    }
     let frames = Arc::new(Mutex::new(Vec::<Image>::new()));
     let out = Arc::clone(&frames);
     app.world_mut().spawn(Screenshot::image(target)).observe(move |shot: On<ScreenshotCaptured>| out.lock().unwrap().push(shot.image.clone()));

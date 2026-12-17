@@ -400,11 +400,14 @@ fn install_skirmish_freighter_mines_a_moon() {
         }
         let Some(kind) = kinds.get(nth).map(|k| (*k).clone()) else { break };
         let (_, moon_id, moon_pos, offered, moon_radius) = moons.iter().find(|m| m.0 == kind).cloned().unwrap();
-        // The start gives an outpost; its freighter (the Federation's `fminer`) is built there.
-        // Put one beside the moon, on the side of the map's centre, as if built.
-        // (`fminer` in stock A2 and FO, `ffreight` in Classic.)
-        let key = ["fminer", "ffreight"].iter().filter_map(|n| db.key(n)).find(|&k| db.unit(k).is_some_and(|d| d.mines())).expect("the Federation miner");
-        let miner = db.unit(key).expect("freighter definition");
+        // Prefer a mobile, crewed miner from the selected side. Mods can rename
+        // the freighter and can split the resources between different classes.
+        let miner = db.units().filter(|d| d.mines() && d.crew > sta_sim::Fixed::ZERO && d.movement.max_speed > sta_sim::Fixed::ZERO)
+            .min_by_key(|d| {
+                let supports = offered.iter().enumerate().any(|(s, &yes)| yes && d.can_mine_resource(s));
+                (!cfg.race.as_ref().is_some_and(|race| d.race.eq_ignore_ascii_case(race)), !supports, d.key)
+            }).expect("a crewed mining ship");
+        let key = miner.key;
         // The resource it takes there: the first one the moon gives that it can carry.
         let carried = (0..sta_content::resources::SLOTS).find(|&s| offered[s] && miner.can_mine_resource(s));
         let supported = carried.is_some();
@@ -422,7 +425,7 @@ fn install_skirmish_freighter_mines_a_moon() {
                     .is_none_or(|rates| rates[resource] > sta_sim::Fixed::ZERO)
             };
             let berth = db.units().filter(|d| takes_cargo(d) && !sta_sim::world::EntityKind::orderable_def(d))
-                .min_by_key(|d| (!d.odf.starts_with('f'), d.radius))
+                .min_by_key(|d| (!d.race.eq_ignore_ascii_case(&miner.race), d.radius))
                 .unwrap_or_else(|| panic!("no transfer station for {kind} resource {resource}"));
             let gap = (moon_radius + berth.radius).to_f32() + 480.0;
             let dock_pos = sta_sim::Vec3::from_f32([
