@@ -919,6 +919,8 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.economy.freight_motions()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.weapons.shift_nodes_rec()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.production.build_time_percent()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.economy.beam_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.economy.mining_difficulty_rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1515,6 +1517,18 @@ impl Sim {
         if content.as_deref().is_some_and(|db| sta_content::build_time::normalize(db.profile(), build_time_percent) != build_time_percent) {
             return Err(corrupt("a build-time modifier the profile's slider cannot hold"));
         }
+        // Appended in the development format: the freighters' mining shots and the campaign
+        // difficulty factor on the human seats' mining.
+        let (mining_shot_rows, rest): (Vec<crate::economy::BeamRow>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
+        let (mining_difficulty_rows, rest): (Vec<(PlayerId, i64)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1841,6 +1855,8 @@ impl Sim {
         economy.restore_infinite(node_infinite_rows, &units, content.as_deref()).ok_or_else(|| corrupt("resource node infinite rows"))?;
         economy.restore_seen(node_seen_rows, &units, &b.players).ok_or_else(|| corrupt("resource node seen rows"))?;
         economy.restore_remembered(remembered_rows, &units, content.as_deref()).ok_or_else(|| corrupt("remembered drop-off stations"))?;
+        economy.restore_beams(mining_shot_rows, &units, content.as_deref()).ok_or_else(|| corrupt("mining shots"))?;
+        economy.restore_mining_difficulty(mining_difficulty_rows, content.as_deref()).ok_or_else(|| corrupt("mining difficulty"))?;
         economy.restore_plans(plan_rows).ok_or_else(|| corrupt("computer players' resource plans"))?;
         economy.restore_ship_attacks(ship_attack_rows, &units, content.as_deref()).ok_or_else(|| corrupt("converted Mine attacks"))?;
         economy.restore_trade(trade, &units, content.as_deref(), clock).ok_or_else(|| corrupt("cargo routes"))?;
@@ -2627,9 +2643,10 @@ mod tests {
         // scales and seat colours (two lists), the remembered drop-off stations and the computer
         // players' resource plans, then the script's unset game speed, the invincible flags and the
         // converted Mine attacks, freight motions and `HardpointShift` nodes (four empty lists), and the
-        // build-time modifier (one byte, 100).
-        assert_eq!(body.last(), Some(&100));
-        let mut numbered = body[..body.len() - 18].to_vec();
+        // build-time modifier (one byte, 100), then the mining shots and the mining difficulty (two
+        // empty lists).
+        assert_eq!(body[body.len() - 3], 100);
+        let mut numbered = body[..body.len() - 20].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

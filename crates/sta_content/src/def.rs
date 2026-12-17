@@ -1887,6 +1887,11 @@ pub struct WeaponDef {
     /// shields up under this cloak; the other Armada II family engines always drop them (read
     /// from the executables, static). STA64 reads an absent key as zero.
     pub cloak_keeps_shields: bool,
+    /// A mining beam (ordnance class `minebm`) whose ordnance sets no `lifeSpan`: each pulse lives
+    /// until its freighter stops working the node, where [`duration`](WeaponDef::duration) reads
+    /// zero (the root ordnance template's life is effectively endless; read from the executable,
+    /// static). False for every other weapon.
+    pub endless_mining_beam: bool,
     /// `initialShotDelayModifier` (a Roots key): `None` when absent, which
     /// the engine treats as -1 (see `sta_sim::combat::weapons`).
     pub initial_shot_delay_modifier: Option<Fixed>,
@@ -2625,6 +2630,7 @@ impl WeaponDef {
             decloak_on_hit: false,
             cloak_when_built: false,
             cloak_keeps_shields: false,
+            endless_mining_beam: false,
             initial_shot_delay_modifier: None,
             ignore_shot_delay_effects: false,
             ordnance_defence: false,

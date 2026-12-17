@@ -391,6 +391,14 @@ fn cross_check(sim: &Sim, seats: &[SeatRec], options: &GameOptions, map: &MapDef
     if build_time != sim.production.build_time_percent() {
         return bad("the build-time modifier differs");
     }
+    // the campaign difficulty as it counts for this content and the human seats
+    let humans = seats.iter().filter(|s| matches!(s.control, ControlRec::Human)).map(|s| s.id);
+    let difficulty: Vec<(PlayerId, i64)> = sim.content.as_deref()
+        .map(|db| crate::economy::mining_difficulty_of(db, options, humans).into_iter().map(|(p, f)| (p, f.to_bits())).collect())
+        .unwrap_or_default();
+    if difficulty != sim.economy.mining_difficulty_rows() {
+        return bad("the campaign difficulty differs");
+    }
     let a1_diplomacy = options.armada_one_diplomacy.filter(|_| sim.armada1());
     if a1_diplomacy != sim.victory.armada_one.map(|mode| mode.mode) {
         return bad("the Armada I multiplayer diplomacy mode differs");

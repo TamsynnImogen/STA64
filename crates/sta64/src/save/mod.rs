@@ -597,7 +597,9 @@ fn read_for_load(env: &Env<'_>, screen: Option<&ScreenData>, path: &std::path::P
     };
     let launch = if header.kind == GameKind::Mission {
         let campaigns = env.campaigns.as_deref().ok_or("the game's campaigns are not loaded")?;
-        let launch = MissionLaunch::from_save(campaigns, &header.mission, header.seed)?;
+        let mut launch = MissionLaunch::from_save(campaigns, &header.mission, header.seed)?;
+        // A retry of the loaded mission starts on the level it was saved on.
+        launch.difficulty = header.options.campaign_difficulty.unwrap_or_default();
         if launch.map != setup.map.name || Some(launch.player()) != header.local_seat {
             return Err("the mission's map or player changed".into());
         }

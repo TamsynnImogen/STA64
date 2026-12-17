@@ -13,15 +13,18 @@
 //! `trickleMiningRateFraction` of that rate; an infinite node never falls. Absent keys take the
 //! engine defaults the content reader resolves (#1786).
 //!
-//! The beam: the sim keeps no beam state (the beam is a client effect). It is alive for
-//! `duration` ticks of every `refire` ticks of the station's mining weapon (the first
-//! hardpoint whose weapon is class `minebm`), counted from tick 0: a function of the tick,
-//! so nothing is saved. Its phase against the client's drawn pulse is not synchronised
+//! The beam: the sim keeps no beam state (the beam is a client effect). Armada II family: the
+//! station's mining weapon (the first hardpoint whose weapon is class `minebm`) fires every shot delay, counted from tick
+//! 0, and each shot lives its ordnance's `lifeSpan` (at least one tick; a shot without one never
+//! ends): every live shot yields the rate, so shots add up when they outlive the shot delay, as a
+//! freighter's do ([`super::beam_window`]; read from the executable, static). Native content keeps
+//! one pulse of `lifeSpan` every shot delay. A function of the
+//! tick, so nothing is saved. Its phase against the client's drawn pulse is not synchronised
 //! (not measured). A station still being built, dying, owned by nobody, or with its weapons
 //! switched off (`UnitFlags::WEAPONS_OFF`: the beam is a weapon) earns nothing.
 //!
-//! Choices, labelled: a race without `miningRateModifier` counts 1; the single-player
-//! difficulty modifier is not applied yet (`docs/todo/economy-mining-rate.md`).
+//! Choices, labelled: a race without `miningRateModifier` counts 1. The single-player campaign's
+//! difficulty factor on the human player's mining applies here too ([`super::beam_window`]).
 
 use sta_content::ContentDb;
 use sta_core::{Fixed, PlayerId};
@@ -34,12 +37,17 @@ use crate::world::{Entities, NEUTRAL};
 /// The class of the mining beam's ordnance, as for freighters.
 const BEAM_CLASS: &str = "minebm";
 
-/// Whether the station's beam is alive on `tick`: the first mining weapon's pulse.
-fn beam_alive(db: &ContentDb, def: &sta_content::UnitDef, tick: u64) -> bool {
+/// How many of the station's mining shots live on `tick`: those of its first mining weapon. Native
+/// content keeps one pulse of `lifeSpan` every shot delay (none without a `lifeSpan`).
+fn live_shots(db: &ContentDb, def: &sta_content::UnitDef, tick: u64) -> u64 {
     let Some(w) = def.hardpoints.iter().find_map(|h| db.weapon(h.weapon.key).filter(|w| w.class.0 == BEAM_CLASS)) else {
-        return false;
+        return 0;
     };
-    tick % w.refire.max(1) < w.duration
+    if db.profile().is_armada2() {
+        super::beam_window::station_live_shots(w, tick)
+    } else {
+        u64::from(tick % w.refire.max(1) < w.duration)
+    }
 }
 
 /// Beyond this a factor or the running product is cut, so a mod's extreme values cannot
@@ -71,7 +79,8 @@ impl Economy {
             let Some(d) = db.unit(e.def).filter(|d| orbit::is_orbital(d)) else { continue };
             let Some(station) = d.station_mining else { continue };
             let (Some(mult), Some(handles)) = (station.multiplier, station.can_handle) else { continue };
-            if !beam_alive(db, d, tick) {
+            let shots = live_shots(db, d, tick);
+            if shots == 0 {
                 continue;
             }
             let Some(planet) = orbit::on_ring(&planets, e.pos) else { continue };
@@ -93,7 +102,8 @@ impl Economy {
             };
             let Some(kind) = kind else { continue };
             let race = race_modifiers.iter().find(|(p, _)| *p == e.owner).and_then(|(_, m)| *m).unwrap_or(Fixed::ONE);
-            let per = per_tick(product(node_rate(db, planet_def), mult, race));
+            let race = (race * self.difficulty_factor(e.owner).unwrap_or(Fixed::ONE)).min(Fixed::from_int(FACTOR_CAP));
+            let per = per_tick(product(node_rate(db, planet_def), mult, race)) * Fixed::from_int(shots as i32);
             let left = self.left_of(db, planet.id, planet_def, kind);
             let infinite = self.is_infinite(db, planet.id, planet_def);
             let (amount, rest) = mine_step(node_trickle(db, planet_def, infinite), infinite, left, per, per);

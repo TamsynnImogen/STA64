@@ -752,6 +752,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
                 // the sim and the drawn beam both read it (read from data; the kind is unchanged).
                 if ord_class.as_deref() == Some(MINING_BEAM_CLASS) {
                     d.duration = o.ticks("lifespan");
+                    d.endless_mining_beam = o.num("lifespan").is_none();
                     // Its drawn size: `radiusScale` (default 1) and `lengthScale` (a length divisor; 1 if
                     // absent or not positive) of the ordnance, read from data.
                     let radius = o.num("radiusScale").filter(|v| *v > 0.0).unwrap_or(1.0);

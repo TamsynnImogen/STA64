@@ -23,6 +23,7 @@ sources:
   - crates/sta_sim/src/economy/remembered.rs
   - crates/sta_sim/src/economy/node_choice.rs
   - crates/sta_sim/src/economy/orbital.rs
+  - crates/sta_sim/src/economy/beam_window.rs
   - crates/sta_sim/src/economy/ai_priority.rs
   - crates/sta_ai/src/skirmish/mod.rs
   - crates/sta_content/src/orbital_income.rs
@@ -111,6 +112,24 @@ Each profile reads the freighter and economy keys its original game reads:
   `10` when the node has none) times its race's `miningRateModifier` (`1`
   when the race has none). A `miningRate` in the freighter's own ODF is read
   by no game; only native content uses it (else `15` a second).
+- **Mining beam pulses** (Armada II family). A freighter earns only while one of
+  its mining beam's shots lives. The freighter working the node fires its
+  mining weapon every `shotDelay` of that weapon, without waiting for the
+  last shot to end, and each shot lives the mining ordnance's `lifeSpan`; every
+  live shot mines the rate. So a `lifeSpan` shorter than the shot delay leaves
+  gaps, and a longer one makes shots overlap and add up. A mining ordnance
+  without `lifeSpan` keeps every shot alive while the freighter works the node.
+  Orbital stations count their shots the same way. A freighter without a
+  mining beam mines every tick. In STA64 a shot stops mining when its
+  freighter stops working the node; in the originals it mines on for the rest
+  of its life (interim).
+- **Campaign difficulty** (Armada II family). In a single-player campaign
+  mission the human player's freighter and orbital income is multiplied by
+  `RTS_CFG.h`'s `EASY_MINING_MODIFIER` on easy and `HARD_MINING_MODIFIER` on
+  hard and hardcore (the engine's built-in values when the header sets none),
+  on top of `miningRateModifier`. Computer players, skirmish and network games
+  never take it. STA64 reads the level from the settings file's
+  `campaign_difficulty` line; no options screen shows it yet.
 - **Direct credit** (Roots). An explicit `spriteDuration = 0` on the selected
   mining beam's ordnance credits the owner directly. The freighter must still
   be able to mine that resource. With a missing or positive duration, cargo

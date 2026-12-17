@@ -883,12 +883,15 @@ pub struct Settings {
     /// Ships and stations become map icons when the camera is far out (STA64's own addition; default off for every game
     /// and look, the stock games draw models at every zoom). Off: no icons and no Tab icon mode.
     pub strategic_icons: bool,
+    /// The level a single-player campaign mission starts on (`GameOptions::campaign_difficulty`;
+    /// the settings file's `campaign_difficulty`, default normal). No options screen shows it yet.
+    pub campaign_difficulty: sta_content::Difficulty,
     pub(crate) deployment: super::super::deployment::Options,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, button_volume: 100.0, scroll_speed: 50.0, keyboard_scroll_speed: None, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, render_scale: crate::render::render_scale::RenderScale::Automatic, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true, strategic_icons: false, deployment: Default::default() }
+        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, button_volume: 100.0, scroll_speed: 50.0, keyboard_scroll_speed: None, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, render_scale: crate::render::render_scale::RenderScale::Automatic, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true, strategic_icons: false, campaign_difficulty: sta_content::Difficulty::Normal, deployment: Default::default() }
     }
 }
 

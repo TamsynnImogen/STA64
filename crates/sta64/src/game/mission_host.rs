@@ -111,6 +111,8 @@ pub struct MissionLaunch {
     aips: sta_ai::AipLibrary,
     /// The seats' start values from the map's team table.
     start_stock: sta_mission::start_stock::StartStock,
+    /// The difficulty the player starts the mission on (`GameOptions::campaign_difficulty`).
+    pub difficulty: sta_content::Difficulty,
 }
 
 impl std::fmt::Debug for MissionLaunch {
@@ -163,6 +165,7 @@ impl MissionLaunch {
             scenery: campaigns.host.map_label_gaps(c, m, &Default::default()),
             aips: campaigns.host.aip_library(),
             start_stock: campaigns.host.start_stock(c, m),
+            difficulty: sta_content::Difficulty::default(),
         })
     }
 
@@ -171,9 +174,11 @@ impl MissionLaunch {
         self.seat.0
     }
 
-    /// The game over `map`: the campaign's seats ([`map_setup`]).
+    /// The game over `map`: the campaign's seats ([`map_setup`]), on the player's difficulty.
     pub fn setup(&self, map: MapDef, content: Arc<ContentDb>) -> GameSetup {
-        map_setup(map, content, self.seed)
+        let mut setup = map_setup(map, content, self.seed);
+        setup.options.campaign_difficulty = Some(self.difficulty);
+        setup
     }
 
     /// A stand-in setup for the loading phase, before the map view has converted the map: it
@@ -384,11 +389,12 @@ fn on_start_mission(
     info: Option<ResMut<LoadInfo>>,
     progress: Option<ResMut<LoadProgress>>,
     browser: Option<ResMut<crate::map::MapBrowser>>,
+    settings: Option<Res<crate::frontend::screens::Settings>>,
 ) {
     let Some(StartMission { campaign, mission }) = starts.read().last().cloned() else { return };
     let Some(campaigns) = campaigns else { return };
     let launch = match MissionLaunch::new(&campaigns, &campaign, mission) {
-        Ok(l) => l,
+        Ok(l) => MissionLaunch { difficulty: settings.as_deref().map(|s| s.campaign_difficulty).unwrap_or_default(), ..l },
         Err(e) => {
             warn!("mission: {e}");
             notices.write(Notice::new(Severity::Bad, format!("Cannot start: {e}")));
