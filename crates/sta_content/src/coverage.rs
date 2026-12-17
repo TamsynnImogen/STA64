@@ -79,7 +79,7 @@ pub const READ_ODF_KEYS: &[&str] = &[
     "selfdestruct", "missiledetonator", "defaultgreenalert", "alwaysusespecialweapons", "damagedscan",
     "avoidanceclass", "collisionradius", "shieldpad", "maxextraweapons", "canattackplanets",
     "canonlyattackplanets", "recyclesinplace", "shipisbuiltbyevolution", "shipisbuiltbyships", "healthrate",
-    "percentnebulawarn", "dockingspeedfactor", "decommissionvalue", "ainame",
+    "percentnebulawarn", "dockingspeedfactor", "dockingbuffer", "yawrotationrate", "decommissionvalue", "ainame",
     // SIM-65: read by the path planner.
     "addtoplanner",
     // The ranged object affector (#1354): kind, factors and interval.

@@ -897,6 +897,18 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         });
     }
     d.stats = stats(odf, &file, warnings);
+    if profile == crate::Profile::Sta1Classic {
+        // Mining station queue and craft path follower (Armada I executable, static).
+        if matches!(d.class.0.as_str(), "mining" | "shipyard") {
+            d.stats.docking_buffer = odf.f32("dockingBuffer").filter(|x| x.is_finite()).map(|x| Fixed::from_f64(x.into()));
+        }
+        if d.class.0 == "freighter" || phys.is_some() {
+            let flight = |key| phys.and_then(|p| p.f32(key)).or_else(|| odf.f32(key))
+                .filter(|x| x.is_finite()).map(|x| Fixed::from_f64(x.into()));
+            d.stats.docking_speed_factor = flight("dockingSpeedFactor");
+            d.stats.docking_yaw = flight("yawRotationRate");
+        }
+    }
     // Roots: a class whose `percentNebulaWarn` parses bit for bit to the engine's sentinel float
     // carries an officer-cap bonus of its `maxExtraWeapons` (read from the executable, static);
     // no other engine or hook has the sentinel.
@@ -1166,6 +1178,8 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         built_by_ships: r.flag("shipIsBuiltByShips"),
         health_rate: signed(&mut r, "healthRate"),
         percent_nebula_warn: signed(&mut r, "percentNebulaWarn"),
+        docking_buffer: None,
+        docking_yaw: None,
         docking_speed_factor: signed(&mut r, "dockingSpeedFactor"),
         decommission_value: whole(&mut r, "decommissionValue"),
         ai_name: name(&mut r, "aiName"),

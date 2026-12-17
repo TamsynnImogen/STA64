@@ -808,9 +808,10 @@ fn resolve_after_variance(t: &mut Entity, def: &UnitDef, db: &ContentDb, ctx: &m
                 } else {
                     ctx.subsystems.edit(t.id, |r| r.damage[n] = hp.to_bits());
                     set_off(t, ctx, n);
-                    // The Armada II family switches a destroyed system back on only when it is
-                    // whole again (read from the executables, static): the same latch as Armada I.
-                    if db.profile().is_armada2() {
+                    // Hazards also reach this path in Armada I. Like a weapon hit,
+                    // destruction must be distinguished from a scripted switch-off
+                    // so the system comes back online when fully repaired.
+                    if db.profile() == sta_content::Profile::Sta1Classic || db.profile().is_armada2() {
                         ctx.subsystems.edit(t.id, |r| r.set_destroyed(n, true));
                     }
                     hull = now - hp;

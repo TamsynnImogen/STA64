@@ -2,7 +2,8 @@
 //! own objects.
 //!
 //! [`Sim::from_setup`] places the map's objects only. [`Sim::from_setup_with_starts`]
-//! then gives every seat that has a start position its race's [`Loadout`]
+//! uses the race start instead of the seat’s map fleet for Armada I Standard
+//! and adds the race start in other profiles. Each seat with a start gets its [`Loadout`]
 //! (`sta_content::Races`): the units on the start's spawn grid
 //! ([`START_SPACING`] apart, the first authored entry nearest the start) and
 //! the starting stock; hidden helper pods and effects then run their
@@ -32,7 +33,18 @@ impl Sim {
     /// [`Sim::from_setup_with_warnings`], then each seat's starting forces on
     /// its start position (`MapDef::start_for(seat id)`).
     pub fn from_setup_with_starts(s: &GameSetup, races: &Races) -> (Sim, Vec<Warning>) {
-        let (mut sim, mut warnings) = Sim::from_setup_with_warnings(s);
+        // Armada I Standard and Map are alternative starting forces (manual,
+        // Instant Action setup). Restrict replacement to participating seats
+        // with a usable race start. Leave neutral actors and map-only loads alone.
+        let mut standard_seats = Vec::new();
+        if s.content.profile() == sta_content::Profile::Sta1Classic && s.map.mission.is_none() {
+            for p in &s.players {
+                if s.map.start_for(p.id.0).is_some() && !match_loadout(s, races, &p.race).units.is_empty() {
+                    standard_seats.push(p.id);
+                }
+            }
+        }
+        let (mut sim, mut warnings) = Sim::spawn_setup(s, &standard_seats);
         let mut warned = BTreeSet::new();
         for p in &s.players {
             let Some(start) = s.map.start_for(p.id.0) else { continue };
@@ -143,6 +155,34 @@ mod tests {
             players: vec![player(0), player(1), player(2)],
             options: GameOptions::default(),
         }
+    }
+
+    #[test]
+    fn armada_one_standard_start_replaces_only_the_participating_map_fleet() {
+        let mut s = setup();
+        let map = Arc::make_mut(&mut s.map);
+        let template = map.objects[0].clone();
+        for (odf, owner) in [
+            ("fx_station", Some(0)), ("fx_frigate", Some(1)),
+            ("fx_station", Some(2)), ("fx_frigate", None),
+        ] {
+            map.objects.push(sta_content::MapObject {
+                odf: odf.into(), owner, label: None, ..template.clone()
+            });
+        }
+        let fleet = |s: &GameSetup, sim: Sim| sim.view().units.iter()
+            .filter(|u| matches!(s.content.name(u.def), Some("fx_station" | "fx_frigate")))
+            .map(|u| u.owner).collect::<Vec<_>>();
+        assert_eq!(fleet(&s, Sim::from_setup_with_starts(&s, &Races::default()).0).len(), 4);
+        let mut b = sta_content::ContentDb::builder().profile(sta_content::Profile::Sta1Classic);
+        for w in s.content.weapons() { b = b.weapon(w.clone()); }
+        for u in s.content.units() { b = b.unit(u.clone()); }
+        s.content = Arc::new(b.build().unwrap());
+        assert_eq!(fleet(&s, Sim::from_setup(&s)).len(), 4);
+        let (standard, _) = Sim::from_setup_with_starts(&s, &Races::default());
+        assert_eq!(fleet(&s, standard), [PlayerId(2), crate::world::NEUTRAL]);
+        Arc::make_mut(&mut s.map).mission = Some("fixture".into());
+        assert_eq!(fleet(&s, Sim::from_setup_with_starts(&s, &Races::default()).0).len(), 4);
     }
 
     #[test]

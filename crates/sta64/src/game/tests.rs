@@ -400,11 +400,14 @@ fn install_skirmish_freighter_mines_a_moon() {
         }
         let Some(kind) = kinds.get(nth).map(|k| (*k).clone()) else { break };
         let (_, moon_id, moon_pos, offered, moon_radius) = moons.iter().find(|m| m.0 == kind).cloned().unwrap();
-        // The start gives an outpost; its freighter (the Federation's `fminer`) is built there.
-        // Put one beside the moon, on the side of the map's centre, as if built.
-        // (`fminer` in stock A2 and FO, `ffreight` in Classic.)
-        let key = ["fminer", "ffreight"].iter().filter_map(|n| db.key(n)).find(|&k| db.unit(k).is_some_and(|d| d.mines())).expect("the Federation miner");
-        let miner = db.unit(key).expect("freighter definition");
+        // Prefer a mobile, crewed miner from the selected side. Mods can rename
+        // the freighter and can split the resources between different classes.
+        let miner = db.units().filter(|d| d.mines() && d.crew > sta_sim::Fixed::ZERO && d.movement.max_speed > sta_sim::Fixed::ZERO)
+            .min_by_key(|d| {
+                let supports = offered.iter().enumerate().any(|(s, &yes)| yes && d.can_mine_resource(s));
+                (!cfg.race.as_ref().is_some_and(|race| d.race.eq_ignore_ascii_case(race)), !supports, d.key)
+            }).expect("a crewed mining ship");
+        let key = miner.key;
         // The resource it takes there: the first one the moon gives that it can carry.
         let carried = (0..sta_content::resources::SLOTS).find(|&s| offered[s] && miner.can_mine_resource(s));
         let supported = carried.is_some();
@@ -418,11 +421,11 @@ fn install_skirmish_freighter_mines_a_moon() {
         // that supplies their authored rate. Give this mining fixture a nearby berth.
         if supported {
             let takes_cargo = |def: &sta_content::UnitDef| {
-                def.receives_freight() && def.freight_transfer
+                def.receives_freight_in(db.profile()) && def.freight_transfer
                     .is_none_or(|rates| rates[resource] > sta_sim::Fixed::ZERO)
             };
             let berth = db.units().filter(|d| takes_cargo(d) && !sta_sim::world::EntityKind::orderable_def(d))
-                .min_by_key(|d| (!d.odf.starts_with('f'), d.radius))
+                .min_by_key(|d| (!d.race.eq_ignore_ascii_case(&miner.race), d.radius))
                 .unwrap_or_else(|| panic!("no transfer station for {kind} resource {resource}"));
             let gap = (moon_radius + berth.radius).to_f32() + 480.0;
             let dock_pos = sta_sim::Vec3::from_f32([
@@ -784,4 +787,67 @@ fn install_map_resource_objects_are_pickable_top_down() {
             }
         }
     }
+}
+
+/// The template, controller and tractor must work together in the actual mount.
+/// Use a crewed ship selected by capability. On Armada I carry one neutral
+/// map placement into the test arena when the selected map supplies one.
+#[test]
+fn install_salvage_of_a_derelict() {
+    use sta_content::def::FerengiRole;
+    use sta_sim::command::{Command, CommandKind, Edit};
+    use sta_sim::{Fixed, Vec3};
+    let Some(found) = crate::testsupport::install_with_mod(sta_testkit::Kind::Any) else { return };
+    let root = found.root_string();
+    let m = found.mod_string();
+    let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some(m.as_str()).filter(|m| !m.is_empty())).unwrap();
+    let (index, _) = sta_content::OdfIndex::build(&vfs);
+    let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+    let (mut game, _) = setup(Opponent::Skirmish);
+    let mut map = sta_content::MapDef::empty();
+    map.bounds = (Vec3::from_f32([-1100., -250., -1100.]), Vec3::from_f32([1100., 250., 1100.]));
+    let classic = db.profile() == sta_content::Profile::Sta1Classic;
+    if classic && let Some(name) = sta_testkit::a_map(&vfs) {
+        let raw = vfs.read(&format!("bzn/{name}.bzn")).unwrap().unwrap();
+        let bzn = sta_bzn::parse(&raw).unwrap();
+        let (source, _) = sta_content::MapDef::from_bzn_in(&bzn, &db, &vfs, &index);
+        let scavenger = |odf: &str| db.key(odf).and_then(|k| db.unit(k))
+            .is_some_and(|d| d.ferengi_role == Some(FerengiRole::Scavenger));
+        let authored = bzn.objects.iter().filter(|o| o.team == 0 && scavenger(&o.odf)).count();
+        let mut placements = source.objects.into_iter().filter(|o| o.owner.is_none() && scavenger(&o.odf));
+        assert_eq!(placements.clone().count(), authored);
+        eprintln!("Neutral salvage placements in {name}: {authored}");
+        if let Some(mut actor) = placements.next() {
+            actor.pos = Vec3::from_f32([550., 0., 0.]);
+            map.objects.push(actor);
+        }
+    }
+    let placed = !map.objects.is_empty();
+    game.map = Arc::new(map);
+    game.content = Arc::new(db);
+    game.players.truncate(1);
+    game.players[0].control = Control::Idle;
+    let db = &game.content;
+    let mut sim = sta_sim::Sim::from_setup(&game);
+    let role = |key| db.unit(key).is_some_and(|d| d.ferengi_role == Some(FerengiRole::Scavenger));
+    let def = db.units().find(|d| d.mines() && d.crew > Fixed::ZERO && d.movement.max_speed > Fixed::ZERO).expect("crewed freighter");
+    let at = Vec3::ZERO;
+    let id = sim.spawn_def(def.key, PlayerId(0), at, (Fixed::ZERO, Fixed::ONE)).unwrap();
+    sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(id, Fixed::ZERO)) }]);
+    let spawned = sim.view().units.iter().any(|u| role(u.def));
+    let configured = db.units().any(|d| role(d.key));
+    eprintln!("salvage profile {:?}, scavenger role {configured}, spawned {spawned}", db.profile());
+    if !(placed || db.profile().is_armada2() && configured) {
+        assert!(!spawned);
+        return;
+    }
+    assert!(spawned);
+    assert_eq!(sim.is_derelict(id), Some(true));
+    let mut moved = false;
+    for _ in 0..3600 {
+        sim.step(&[]);
+        let Some(unit) = sim.view().unit(id).cloned() else { assert!(moved); return };
+        moved |= unit.pos != at;
+    }
+    panic!("salvage did not finish, moved={moved}");
 }

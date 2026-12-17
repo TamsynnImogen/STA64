@@ -744,6 +744,7 @@ impl Economy {
             let turn = super::dock::Ticket {
                 station: station.id,
                 joined: dock.joined.or(Some(tick)),
+                motion: None,
             };
             let ahead = self
                 .trade_queue_ahead(id, turn)

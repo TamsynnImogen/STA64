@@ -14,6 +14,7 @@ sources:
   - crates/sta_sim/src/economy/freight_rules.rs
   - crates/sta_sim/src/production/site.rs
   - crates/sta_sim/src/spawn.rs
+  - crates/sta_sim/src/ferengi.rs
   - crates/sta_content/src/odf.rs
   - crates/sta_sim/src/economy/ships.rs
   - crates/sta_sim/src/economy/remembered.rs
@@ -86,6 +87,18 @@ Each profile reads the freighter and economy keys its original game reads:
   ahead of the yard along its forward axis, at a distance proportional to the
   model's bounding radius, not at its centre. Armada I and Native have no such
   rule: a missing node puts the unit at the yard's centre.
+- **Armada I freight.** Only a `mining` station takes dilithium.
+  It has a positive default transfer rate. Set `dilithiumTransferRate = 0`
+  to disable unloading. A freighter keeps its load while no processor is
+  available. The queue point lies behind `dockingHardpoint` by
+  `dockingBuffer` along the node axis. The craft's `dockingSpeedFactor`
+  controls guided speed and `yawRotationRate` limits turns on approach.
+- **Legacy berth motion.** At a resolved berth the freighter approaches
+  from behind the node and departs along its forward axis. Leave room
+  on both sides for the largest hull. The clearance and path shape are
+  provisional. On leaving a moon, the freighter checks the current entry
+  or queue point to decide when to stop circling. A readable mining
+  model without the node uses its origin.
 - **Starbase unloading** (Armada II family). Set `dockingHardpoint` to
   choose a separate freight berth. If you omit it, the starbase uses
   `buildHardpoint` even without a production list. A missing named node
@@ -357,3 +370,20 @@ metalRecyclingFraction = 0.5
 - **Class label.** `label` names every object of the class that is made
   without a label of its own: a map object without one, or a script's spawn.
   Scripts find it by that name. All profiles.
+
+
+## Scavengers on a map
+
+For Armada I, place a neutral craft with class label `scavenger`,
+`aiName` set to `SalvageProcess` and a working tractor weapon.
+An empty map gets no automatic scavengers. An owned craft keeps its owner.
+The Armada II family also supports ambient dispatch when the mount supplies
+the recognised template and the session permits it. Trader visits are
+independent of salvage.
+
+A scavenger looks for a derelict player craft. A crewed craft with its
+engines disabled is still crewed. A wreck already under tow is unavailable.
+The tractor moves a claimed wreck to the map edge. In Armada I the pull
+replaces the wreck’s unpowered drift once the tow line is taut. The ship
+can still spin. Search intervals and
+edge behaviour still need comparison with the originals.

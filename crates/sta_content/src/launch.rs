@@ -180,7 +180,11 @@ pub fn dock_point(def: &UnitDef, sod: Option<&Sod>) -> LaunchPoint {
 // model keeps the simulation's no-model approach instead.
 fn station_dock(def: &UnitDef, sod: Option<&Sod>, profile: Profile) -> LaunchPoint {
     if !profile.is_armada2() || def.class.0 != "starbase" {
-        return dock_point(def, sod);
+        let mut point = dock_point(def, sod);
+        if profile != Profile::Native && def.class.0 == "mining" && point.node.is_none() && sod.is_some() {
+            point.node = Some("root".into());
+        }
+        return point;
     }
     let name = def.raw.str("dockingHardpoint").or_else(|| def.raw.str("buildHardpoint"));
     let mut point = point_at(def, sod, name.map(str::trim), false);
@@ -276,7 +280,7 @@ pub fn attach<'a>(
         u.hit_hardpoints = Default::default();
         u.torpedo_origins.clear();
         u.a1_beam_hardpoints = Default::default();
-        if u.build.list.is_empty() && u.free_unit.is_none() && u.research_slots.is_empty() && !u.receives_freight()
+        if u.build.list.is_empty() && u.free_unit.is_none() && u.research_slots.is_empty() && !u.receives_freight_in(profile)
             && !has_generator && !mine_target && !has_torpedo && !has_phaser && !beam_target && !hit_target
         {
             continue;
@@ -293,7 +297,7 @@ pub fn attach<'a>(
         if !u.build.list.is_empty() {
             u.launch = Some(launch_point(u, sod.as_ref(), profile));
         }
-        if u.free_unit.is_some() || u.receives_freight() {
+        if u.free_unit.is_some() || u.receives_freight_in(profile) {
             u.dock = Some(station_dock(u, sod.as_ref(), profile));
         }
         if has_generator {

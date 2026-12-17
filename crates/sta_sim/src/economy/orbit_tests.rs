@@ -550,3 +550,96 @@ fn saved_mining_and_unloading_expose_their_effects_without_changing_ticks() {
         }
     }
 }
+
+#[test]
+fn guided_freighters_share_a_rotated_berth_and_leave_before_navigation_resumes() {
+    use crate::repair::dock::DockMotion;
+    use sta_content::Profile;
+    for (profile, heading) in [
+        (Profile::Sta1Classic, (Fixed::ONE, Fixed::ZERO)),
+        (Profile::Sta2Classic, (Fixed::ZERO, Fixed::ONE)),
+        (Profile::Fo4, (-Fixed::ONE, Fixed::ZERO)),
+    ] {
+        let mut port = sta_content::UnitDef::new("refinery", "mining");
+        port.radius = Fixed::from_int(110);
+        port.hull = Fixed::from_int(500);
+        port.dock = Some(sta_content::def::LaunchPoint {
+            offset: (Fixed::from_int(18), Fixed::ZERO), height: Fixed::from_int(4),
+            dir: (Fixed::ZERO, Fixed::ONE), clear: port.radius, node: Some("bay".into()),
+        });
+        let mut sim = orbit_content(orbit_builder(Some(profile), RANGE, Some(25)).unit(port));
+        let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+        let station = spawn(&mut sim, "refinery", PlayerId(0), v(900, 0));
+        sim.units.get_mut(station).unwrap().heading = heading;
+        let miners = [0, 1, 2].map(|i| spawn(&mut sim, "fx_orbiter", PlayerId(0), v(250, 120 * i)));
+        sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Mine { units: miners.to_vec(), node: moon }) }]);
+        let mut cleared = std::collections::BTreeSet::new();
+        let mut saved = [false; 3];
+        let mut replay: Option<(Sim, usize)> = None;
+        for _ in 0..8000 {
+            let before = miners.map(|id| sim.units.get(id).unwrap().pos);
+            sim.step(&[]);
+            if let Some((copy, remaining)) = &mut replay {
+                copy.step(&[]);
+                assert_eq!(sim.digest(), copy.digest());
+                *remaining -= 1;
+                if *remaining == 0 { replay = None; }
+            }
+            let mut active = 0;
+            for (id, from) in miners.into_iter().zip(before) {
+                let Some(motion) = sim.economy.docks.get(id).and_then(|t| t.motion) else { continue };
+                active += 1;
+                let ship = sim.units.get(id).unwrap();
+                assert!(dist(from, ship.pos) < Fixed::from_int(25), "{profile:?}: jump during {motion:?}");
+                let index = match motion {
+                    DockMotion::Launching { .. } => unreachable!(),
+                    DockMotion::Aligning { .. } => 0,
+                    DockMotion::Docked => {
+                        assert_eq!(ship.heading, heading);
+                        assert_eq!(ship.pos.y, Fixed::from_int(4));
+                        1
+                    }
+                    DockMotion::Leaving => {
+                        if dist(ship.pos, v(900, 0)) > Fixed::from_int(140) { cleared.insert(id); }
+                        2
+                    }
+                };
+                if !saved[index] {
+                    let resumed = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).unwrap();
+                    assert_eq!(resumed.digest(), sim.digest());
+                    replay = Some((resumed, 16));
+                    saved[index] = true;
+                }
+            }
+            assert!(active <= 1);
+            if cleared.len() == miners.len() { break; }
+        }
+        assert_eq!(cleared.len(), miners.len(), "{profile:?} {saved:?}, {:?}", sim.economy.freight_motions());
+        assert!(saved.into_iter().all(|s| s));
+    }
+}
+
+/// A rotated refinery can be well outside the orbit while its approach lies
+/// inside. A ship already there must not be steered back around the moon.
+#[test]
+fn the_guided_entry_inside_the_orbit_takes_over_from_mining() {
+    let mut port = sta_content::UnitDef::new("close_port", "mining");
+    port.radius = Fixed::from_int(100);
+    port.hull = Fixed::from_int(500);
+    port.dock = Some(sta_content::def::LaunchPoint {
+        offset: (Fixed::ZERO, Fixed::ZERO), height: Fixed::ZERO,
+        dir: (Fixed::ZERO, Fixed::ONE), clear: port.radius, node: Some("bay".into()),
+    });
+    let mut sim = orbit_content(orbit_builder(Some(sta_content::Profile::Sta1Classic), 120, Some(25)).unit(port));
+    let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+    let station = spawn(&mut sim, "close_port", PlayerId(0), v(40, 280));
+    sim.units.get_mut(station).unwrap().heading = (Fixed::from_int(3) / Fixed::from_int(5), Fixed::from_int(4) / Fixed::from_int(5));
+    let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(-450, 0));
+    assert!(mine(&mut sim, 0, miner, moon));
+    until(&mut sim, miner, MinerPhase::ToDock, 3000);
+    let entry = v(-152, 24);
+    sim.units.get_mut(miner).unwrap().pos = entry;
+    sim.step(&[]);
+    assert!(sim.economy.guiding_miner(miner), "the miner at the entry returned to orbit");
+    until(&mut sim, miner, MinerPhase::Unloading, 3000);
+}

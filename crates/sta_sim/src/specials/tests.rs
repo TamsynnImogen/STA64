@@ -726,12 +726,12 @@ fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
     bytes.truncate(bytes.len() - crate::fingerprint::LEN);
     // The development format's special energy maximums, resource node flags and script-written
     // objects, the crew trade tally, the craft-system fields, the seen nodes and the draw scales and seat
-    // colours, the remembered drop-off stations, the resource plans, the script's game speed, the invincible flags and the converted Mine attacks are last (fifteen empty records), the format-127 mine arrays before them (an empty list), the format-126
+    // colours, the remembered drop-off stations, the resource plans, the script's game speed, the invincible flags, the converted Mine attacks and freight motions are last (sixteen empty records), the format-127 mine arrays before them (an empty list), the format-126
     // attitudes before those (an empty list), the format-125 aim nodes before those (an empty
     // list), the format-123 hit locations before those (two empty lists), the format-122 section
     // before those: no pending request and no timer, two empty lists.
-    assert_eq!(bytes[bytes.len() - 22..], [0; 22]);
-    bytes.truncate(bytes.len() - 22);
+    assert_eq!(bytes[bytes.len() - 23..], [0; 23]);
+    bytes.truncate(bytes.len() - 23);
     bytes[4..6].copy_from_slice(&121u16.to_le_bytes());
     let (restored, recorded) =
         Sim::from_snapshot_with_digest(&bytes, live.content().cloned()).unwrap();

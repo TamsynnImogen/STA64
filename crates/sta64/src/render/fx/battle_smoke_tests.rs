@@ -526,7 +526,7 @@ fn battle_app() -> App {
     let cap = cap_geometry(&model).expect("the authored cap");
     let (mesh, texture) = (cap.mesh, image.clone());
     let cap_mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(mesh);
-    app.insert_resource(ShieldCapAssets { mesh: cap_mesh, texture, flipbook: cap.flipbook, r_db: cap.r_db, smooth_ripple: cap.smooth_ripple });
+    app.insert_resource(ShieldCapAssets { extras: default(), mesh: cap_mesh, texture, flipbook: cap.flipbook, r_db: cap.r_db, smooth_ripple: cap.smooth_ripple });
     // As a successful load leaves it: the first frame's try on the empty mount found no cap (#1471 then falls back
     // to the procedural ripple), the authored one stands in for the mount's.
     app.insert_resource(CapLoadState { tried: true, loaded: true });

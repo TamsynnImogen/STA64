@@ -7,5 +7,5 @@ purpose = "Model hardpoint where freighters dock and mining-station units appear
 
 [support]
 status = "partial"
-note = "Selects the freight dock. Armada II-family starbases default to buildHardpoint. An unresolved starbase node on a readable model uses the model origin. An unreadable model keeps the existing approach. Mining stations have their own node default and still use the interim free-unit spawn distance when it is missing."
+note = "Selects the freight dock. Armada II-family starbases default to buildHardpoint. Legacy mining stations and Armada II-family starbases use the model origin when the named node is absent on a readable model. An unreadable model keeps the fallback approach. Guided travel at an authored berth is interim."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -167,6 +167,7 @@ pub(crate) struct Completions {
     pub replaced_builders: Vec<(EntityId, EntityId)>,
     pub free_units: Vec<(EntityId, EntityId)>,
     pub gate_rallies: Vec<(EntityId, Vec3)>,
+    pub launches: Vec<(EntityId, EntityId, Vec3)>,
     pub replaced_pods: Vec<EntityId>,
 }
 
@@ -813,7 +814,13 @@ impl Production {
                                 unit.target = rally.or(out.exit);
                             }
                         }
+                        let guide = db.profile() != sta_content::Profile::Native && portal.is_none()
+                            && !single_use && y.kind == EntityKind::Station && unit.kind == EntityKind::Craft
+                            && unit.orderable() && builder.and_then(|b| b.launch.as_ref()).is_some_and(|p| p.node.is_some());
                         let id = units.spawn(unit);
+                        if guide && let Some(exit) = out.exit {
+                            completed.launches.push((id, yard, exit));
+                        }
                         if let Some(link) = attachment {
                             self.research.insert(id, link);
                         }

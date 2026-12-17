@@ -1234,6 +1234,10 @@ pub struct UnitStatsDef {
     pub health_rate: Option<Fixed>,
     /// `percentNebulaWarn` (Armada II).
     pub percent_nebula_warn: Option<Fixed>,
+    /// Armada I queue point offset along the dock axis.
+    pub docking_buffer: Option<Fixed>,
+    /// Armada I docking path turn limit, radians per second.
+    pub docking_yaw: Option<Fixed>,
     /// `dockingSpeedFactor` (Armada I).
     pub docking_speed_factor: Option<Fixed>,
     /// `decommissionValue` (Armada I).
@@ -1400,6 +1404,11 @@ impl UnitDef {
     /// Armada II creates a freighter transfer interface for these classes.
     pub fn receives_freight(&self) -> bool {
         matches!(self.class.0.as_str(), "starbase" | "mining" | "trading_station")
+    }
+
+    /// Armada I reads the transfer interface on mining stations alone (executable, static).
+    pub fn receives_freight_in(&self, profile: crate::Profile) -> bool {
+        if profile == crate::Profile::Sta1Classic { self.class.0 == "mining" } else { self.receives_freight() }
     }
 
     /// Armada II mobile producers such as Mother are authored as ships

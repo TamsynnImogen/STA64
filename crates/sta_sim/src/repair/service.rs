@@ -137,6 +137,10 @@ impl Repairs {
         }
     }
 
+    pub(crate) fn launch(&mut self, ship: EntityId, yard: EntityId, exit: crate::Vec3) {
+        self.set_motion(ship, yard, DockMotion::Launching { exit });
+    }
+
     pub(crate) fn guided(&self, ship: EntityId) -> bool {
         self.motion(ship).is_some()
     }
@@ -174,7 +178,7 @@ impl Repairs {
                 || units.get(yard).is_none_or(|u| u.kind != EntityKind::Station)
                 || self.beam_of(ship).is_some()
                 || match motion {
-                    DockMotion::Leaving => self.yard_of(ship).is_some(),
+                    DockMotion::Leaving | DockMotion::Launching { .. } => self.yard_of(ship).is_some(),
                     DockMotion::Docked => self.queue(yard).first() != Some(&ship),
                     DockMotion::Aligning { t, .. } => self.queue(yard).first() != Some(&ship)
                         || t < Fixed::ZERO || t >= Fixed::ONE,
@@ -285,6 +289,10 @@ impl Repairs {
                     }
                     DockMotion::Docked => h.u64(1),
                     DockMotion::Leaving => h.u64(2),
+                    DockMotion::Launching { exit } => {
+                        h.u64(3);
+                        for value in [exit.x, exit.y, exit.z] { h.fixed(value); }
+                    }
                 }
             }
         }
@@ -503,6 +511,11 @@ impl Sim {
             _ => return,
         };
         for &id in units {
+            // Steer to the new target only after clearing the hull. Otherwise
+            // collision resolution can eject a ship from inside the builder.
+            if matches!(self.repairs.motion(id), Some(DockMotion::Launching { .. } | DockMotion::Leaving)) {
+                continue;
+            }
             if self.units.get(id).is_some_and(|u| !player.is_player() || u.owner == player) {
                 self.repairs.end(id);
             }
@@ -526,8 +539,7 @@ impl Sim {
             let repairing = line.first().copied().filter(|&head| match self.repairs.motion(head) {
                 Some(motion) => motion == DockMotion::Docked,
                 None => self.units.get(head).is_some_and(|u| {
-                    let framed = db.profile().is_armada2()
-                        && db.unit(u.def).zip(db.unit(y.def)).is_some_and(|(craft, bay)| DockFrame::new(y, bay, craft, Fixed::ZERO).is_some());
+                    let framed = db.unit(u.def).zip(db.unit(y.def)).is_some_and(|(craft, bay)| DockFrame::new(db.profile(), y, bay, craft, Fixed::ZERO).is_some());
                     let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
                     !framed && surface(u, radius(u), y, radius(y)) <= dock_reach
                 }),
@@ -560,9 +572,12 @@ impl Sim {
             let mut waiting = if head { Fixed::ZERO } else { Fixed::from_int(50) };
             for ship in ships {
                 let owner = self.units.get(ship).map(|u| u.owner);
-                let valid = owner.is_some_and(|o| self.repair_yard_ok(&db, yard, o))
-                    && self.units.get(ship).is_some_and(|u| alive(u) && u.kind == EntityKind::Craft);
                 let motion = self.repairs.motion(ship);
+                // A crewless craft cannot approach the yard. A craft already
+                // inside can still receive crew from the yard.
+                let stranded = motion != Some(DockMotion::Docked) && self.is_derelict(ship) == Some(true);
+                let valid = !stranded && owner.is_some_and(|o| self.repair_yard_ok(&db, yard, o))
+                    && self.units.get(ship).is_some_and(|u| alive(u) && u.kind == EntityKind::Craft);
                 if !valid || !self.needs_repair(&db, ship) {
                     // Roots: the yard refills the special energy of the ship it just finished
                     // (the docked head of its queue; changelog, not measured).
@@ -579,9 +594,8 @@ impl Sim {
                     continue;
                 }
                 let (Some(u), Some(y)) = (self.units.get(ship), self.units.get(yard)) else { continue };
-                if db.profile().is_armada2()
-                    && let (Some(craft), Some(bay)) = (db.unit(u.def), db.unit(y.def))
-                    && let Some(frame) = DockFrame::new(y, bay, craft, waiting)
+                if let (Some(craft), Some(bay)) = (db.unit(u.def), db.unit(y.def))
+                    && let Some(frame) = DockFrame::new(db.profile(), y, bay, craft, waiting)
                 {
                     waiting = waiting + (craft.radius * Fixed::from_int(2)).max(Fixed::from_int(25));
                     if head {
@@ -656,12 +670,24 @@ impl Sim {
 
     fn step_repair_departures(&mut self, db: &ContentDb) {
         let leaving: Vec<_> = self.repairs.motions.iter().filter_map(|&(ship, yard, motion)| {
-            (motion == DockMotion::Leaving).then_some((ship, yard))
+            match motion {
+                DockMotion::Leaving => Some((ship, yard, None)),
+                DockMotion::Launching { exit } => Some((ship, yard, Some(exit))),
+                _ => None,
+            }
         }).collect();
-        for (ship, yard) in leaving {
+        for (ship, yard, launch) in leaving {
+            if let Some(exit) = launch {
+                if let Some(u) = self.units.get_mut(ship).filter(|u| alive(u)) {
+                    if !u.mobile() || !super::dock::launch_step(u, exit) { continue; }
+                    if u.target == Some(exit) { u.target = None; }
+                }
+                self.repairs.end(ship);
+                continue;
+            }
             let frame = self.units.get(ship).zip(self.units.get(yard)).and_then(|(u, y)| {
                 if !alive(u) || !self.repair_yard_ok(db, yard, u.owner) { return None; }
-                DockFrame::new(y, db.unit(y.def)?, db.unit(u.def)?, Fixed::ZERO)
+                DockFrame::new(db.profile(), y, db.unit(y.def)?, db.unit(u.def)?, Fixed::ZERO)
             });
             if let Some(frame) = &frame {
                 let u = self.units.get_mut(ship).expect("valid repair ship");

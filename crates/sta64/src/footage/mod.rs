@@ -586,6 +586,12 @@ fn log_events(
             resolve_seen(id, &st.seen, now, |id| link.prev().unit(id).or_else(|| curr.unit(id)).map(|u| Seen { class: class_of(u, db), owner: u.owner.0 }))
         });
         match ev {
+            SimEvent::RankPromoted { id, owner } if Some(*owner) == me => {
+                log.emit("promotion", json!({"id": id.0, "owner": owner.0}));
+            }
+            SimEvent::MinerPhase { id, phase, dock, .. } if curr.unit(*id).is_some_and(|u| Some(u.owner) == me) => {
+                log.emit("mining", json!({"id": id.0, "phase": phase, "dock": dock.map(|p| p.to_f32())}));
+            }
             SimEvent::Destroyed { id, by, .. } => {
                 if let Some(Some(s)) = &seen {
                     log.emit("destroyed", json!({"id": id.0, "by": by.map(|b| b.0), "class": s.class, "owner": s.owner}));

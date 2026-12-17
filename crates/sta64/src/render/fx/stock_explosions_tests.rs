@@ -587,6 +587,12 @@ fn gpu_a_stock_explosion_draws_through_the_real_pipeline_without_a_render_error(
     app.world_mut().spawn((Mesh3d(ring), MeshMaterial3d(material), Transform::from_xyz(0.0, 0.0, 0.0).with_scale(Vec3::splat(1.5)), bevy::camera::visibility::NoFrustumCulling));
     app.finish();
     app.cleanup();
+    // As in the cap test, let the render world extract the meshes and prepare
+    // their materials before requesting the single screenshot.
+    for _ in 0..60 {
+        app.update();
+        assert!(app.world().resource::<Messages<AppExit>>().is_empty(), "a render error ended the app");
+    }
     let frames = Arc::new(Mutex::new(Vec::<Image>::new()));
     let out = Arc::clone(&frames);
     app.world_mut().spawn(Screenshot::image(target)).observe(move |shot: On<ScreenshotCaptured>| out.lock().unwrap().push(shot.image.clone()));
@@ -694,4 +700,23 @@ fn a_self_destruct_explodes_with_its_own_definition_and_radius_else_the_fireball
     let (bare, _) = destruct_content(None);
     let r = self_destruct_request(&bare, bare.key("t_ship").unwrap(), EntityId(7), Vec3::ZERO, Vec3::Z, 60.0, 0.0).unwrap();
     assert_eq!((r.explosion.name.as_str(), r.radius), ("boom_ship", 60.0), "no selfDestruct definition: the fireball");
+}
+
+#[test]
+fn overlapping_destruction_stages_expire_independently_of_the_hull_size() {
+    let mut app = App::new();
+    app.add_plugins(MinimalPlugins).insert_resource(AnimClock::default()).init_resource::<ExplosionQueue>();
+    app.add_systems(Update, (spawn_explosions, update_explosions).chain());
+    for (unit, radius, seconds) in [(1, 10., 0.3), (2, 80., 1.4), (3, 200., 0.7), (3, 200., 2.5)] {
+        let mut request = request_for(unit, 0., Vec3::X, explosion("stage", Some(seconds), None, None, None), None);
+        request.radius = radius;
+        app.world_mut().resource_mut::<ExplosionQueue>().0.push(request);
+    }
+    app.update();
+    for (ticks, expected) in [(15, vec![2, 3, 3]), (15, vec![2, 3]), (30, vec![3]), (30, vec![])] {
+        for _ in 0..ticks { step(&mut app); }
+        let mut live = app.world_mut().query::<&StockExplosion>().iter(app.world()).map(|x| x.unit.0).collect::<Vec<_>>();
+        live.sort_unstable();
+        assert_eq!(live, expected);
+    }
 }

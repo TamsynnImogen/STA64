@@ -7,6 +7,12 @@ use crate::world::NEUTRAL;
 use crate::WorldSource;
 use sta_content::{NodeIncome, UnitDef};
 
+fn refinery() -> UnitDef {
+    let mut unit = UnitDef::new("refinery", "mining");
+    unit.hull = Fixed::from_int(100);
+    unit
+}
+
 fn world(profile: sta_content::Profile, income: Option<NodeIncome>) -> sta_content::ContentDb {
     world_of(profile, "planet", income)
 }
@@ -23,7 +29,7 @@ fn world_of(profile: sta_content::Profile, class: &str, income: Option<NodeIncom
     let mut planet = UnitDef::new("fx_world", class);
     planet.resource = Some(0);
     planet.node_income = income;
-    builder.unit(planet).build().unwrap()
+    builder.unit(planet).unit(refinery()).build().unwrap()
 }
 
 fn amounts(dilithium: i32) -> [Option<Fixed>; RESOURCES] {
@@ -126,6 +132,28 @@ fn an_infinite_node_never_falls() {
 }
 
 #[test]
+fn armada_one_waits_with_its_load_until_a_processor_exists() {
+    let mut sim = game_with_content(world(sta_content::Profile::Sta1Classic, None));
+    let player = PlayerId(0);
+    let node = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+    spawn(&mut sim, "fx_station", player, v(0, 0));
+    let ship = spawn(&mut sim, "fx_miner", player, v(0, 0));
+    assert!(mine(&mut sim, 0, ship, node));
+    for _ in 0..600 { sim.step(&[]); }
+    assert_eq!(sim.economy.stock_amount(player, 0), Fixed::ZERO);
+    assert!(sim.economy.cargo(ship).unwrap() > Fixed::ZERO);
+    assert!(sim.economy.docks.get(ship).is_none());
+    let receiver = spawn(&mut sim, "refinery", player, v(50, 0));
+    for _ in 0..600 {
+        sim.step(&[]);
+        if let Some(ticket) = sim.economy.docks.get(ship) {
+            assert_eq!(ticket.station, receiver);
+        }
+    }
+    assert!(sim.economy.stock_amount(player, 0) > Fixed::ZERO);
+}
+
+#[test]
 fn a_full_armada_one_stock_releases_the_berth_and_retains_the_remaining_cargo() {
     use crate::command::{Command, CommandKind, TeamOp};
 
@@ -134,7 +162,7 @@ fn a_full_armada_one_stock_releases_the_berth_and_retains_the_remaining_cargo() 
     let mut sim = game_with_content(world(profile, None).with_rules(rules));
     let node = spawn(&mut sim, "fx_world", NEUTRAL, v(0, 0));
     let player = PlayerId(0);
-    spawn(&mut sim, "fx_station", player, v(0, 0));
+    spawn(&mut sim, "refinery", player, v(0, 0));
     let freighter = spawn(&mut sim, "fx_miner", player, v(0, 0));
     assert!(mine(&mut sim, player.0, freighter, node));
     for _ in 0..3000 {
@@ -168,9 +196,9 @@ fn an_inexhaustible_armada_one_moon_delivers_without_depleting() {
     moon.resource = Some(0);
     moon.a1_infinite_moon = true;
     moon.node_income = Some(NodeIncome { amounts: amounts(200), ..NodeIncome::default() });
-    let mut sim = game_with_content(builder.unit(moon).build().unwrap());
+    let mut sim = game_with_content(builder.unit(moon).unit(refinery()).build().unwrap());
     let node = spawn(&mut sim, "fx_inexhaustible", NEUTRAL, v(0, 0));
-    spawn(&mut sim, "fx_station", PlayerId(0), v(0, 0));
+    spawn(&mut sim, "refinery", PlayerId(0), v(0, 0));
     let freighter = spawn(&mut sim, "fx_miner", PlayerId(0), v(0, 0));
     assert!(mine(&mut sim, 0, freighter, node));
     for _ in 0..3000 { sim.step(&[]); }
@@ -199,4 +227,25 @@ fn a_node_whose_odf_says_is_infinite_never_falls_for_a_miner() {
     let got = sim.view().players.iter().find(|p| p.id == PlayerId(0)).unwrap().resources[0];
     // Past the floor's 1 percent trickle by far: it never fell to the floor.
     assert!(got > Fixed::from_int(200), "{got:?}");
+}
+
+#[test]
+fn a_derelict_at_the_head_of_the_line_keeps_its_cargo_and_releases_the_next_freighter() {
+    let mut sim = game_with_content(world(sta_content::Profile::Sta1Classic, None));
+    let player = PlayerId(0);
+    let node = spawn(&mut sim, "fx_moon", NEUTRAL, v(500, 0));
+    let station = spawn(&mut sim, "refinery", player, v(0, 0));
+    let lost = spawn(&mut sim, "fx_miner", player, v(200, 0));
+    let next = spawn(&mut sim, "fx_miner", player, v(0, 0));
+    for id in [lost, next] {
+        sim.economy.miners.insert(id, Miner {
+            node, res: 0, cargo: Fixed::from_int(15), unloaded: Fixed::ZERO, phase: Phase::ToDock,
+        });
+        sim.economy.docks.insert(id, dock::Ticket { station, joined: Some(0), motion: None });
+    }
+    sim.subsystems.edit(lost, |row| row.derelict = true);
+    sim.step(&[]);
+    assert_eq!(sim.economy.cargo(lost), Some(Fixed::from_int(15)));
+    assert!(sim.economy.docks.get(lost).is_none());
+    assert!(sim.economy.stock_amount(player, 0) > Fixed::ZERO);
 }

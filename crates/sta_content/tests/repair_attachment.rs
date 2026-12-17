@@ -283,13 +283,26 @@ fn starbase_freight_dock_uses_the_build_node_only_when_no_dock_is_named() {
         let load =
             |dock: &str| station(profile, "starbase", &format!("{build}{dock}"), Some(&model));
         let base = load("");
-        let point = unit(&base).dock.as_ref().unwrap();
         let explicit = load("dockingHardpoint = RepairDock");
+        // A mining station never inherits the build node. Legacy games
+        // resolve a missing dock on a readable model to the model origin.
+        let mining = station(profile, "mining", build, Some(&model));
+        let berth = unit(&mining).dock.as_ref().unwrap();
+        let expected = (profile != Profile::Native).then_some("root");
+        assert_eq!(berth.node.as_deref(), expected, "{profile:?}");
+        assert_eq!(berth.offset, (Fixed::ZERO, Fixed::ZERO));
+        assert_eq!(berth.height, Fixed::ZERO);
+        let unreadable = station(profile, "mining", build, None);
+        assert!(unit(&unreadable).dock.as_ref().unwrap().node.is_none());
+        if profile == Profile::Sta1Classic {
+            assert!(unit(&base).dock.is_none());
+            assert!(unit(&explicit).dock.is_none());
+            continue;
+        }
+        let point = unit(&base).dock.as_ref().unwrap();
         let selected = unit(&explicit).dock.as_ref().unwrap();
         assert_eq!(selected.offset, (fx(12.0), fx(66.0)), "{profile:?}");
         assert_eq!(selected.height, fx(42.0));
-        let mining = station(profile, "mining", build, Some(&model));
-        assert!(unit(&mining).dock.as_ref().unwrap().node.is_none());
         if !profile.is_armada2() {
             assert!(point.node.is_none(), "{profile:?}");
             continue;
