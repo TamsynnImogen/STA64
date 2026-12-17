@@ -1,4 +1,4 @@
-# PR #NNNN: Roots keys: the hit roll always hits targets with engines offline and derelicts, as in the original
+# PR #2171: Roots keys: the hit roll always hits targets with engines offline and derelicts, as in the original
 
 Evidence grade for every row: read from the executable, static. Not measured.
 

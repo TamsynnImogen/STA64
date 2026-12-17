@@ -1,4 +1,4 @@
-# Roots keys: the hit roll always hits targets with engines offline and derelicts (PR #NNNN, part of #883)
+# Roots keys: the hit roll always hits targets with engines offline and derelicts (PR #2171, part of #883)
 
 ## Needs your check
 
