@@ -9,6 +9,7 @@ sources:
   - crates/sta_sim/src/kinematics/borg.rs
   - crates/sta_sim/src/kinematics.rs
   - crates/sta_sim/src/avoid.rs
+  - crates/sta_sim/src/avoid/goal.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -33,6 +34,30 @@ such a craft out of its path obstacle filter, and ranks obstacles by
 `avoidanceClass` (a moving obstacle of a lower class than the craft's own is
 ignored unless it is stopped); STA64 models neither yet, so both keys only
 affect separation.
+
+## Move goals inside a stopped object
+
+In Armada II and the Fleet Operations profiles, a craft whose move goal lies
+inside a stopped craft, station or planet near the moving craft (not near the
+goal) has its goal turned toward that object's
+edge, keeping the distance it still has to fly. The goal is worked out again
+each tick from the last one, so it leaves the object over a few ticks and the
+craft ends beside the object instead of pushing into it. The test sphere is
+the two objects' full bounding radii added together.
+
+- An object counts while it is stopped or nearly so (a fixed engine threshold).
+- `avoidanceClass = 0` on an object's class opts it out; any other value, or
+  none, lets it displace goals. Moons, black holes, fields and nebulae never
+  do.
+- Craft of the moving craft's own group never displace its goal, so a group
+  stays together.
+- A class with `is_starbase = 1`, and any moving station, never has its goal
+  displaced.
+- A goal on the straight line from the craft through the object's centre is
+  left as it is, as in the original; a goal exactly at the centre is left as
+  it is too (STA64's choice: the original's result is undefined there).
+
+Armada I and Native do not apply this rule.
 
 ## Flight control of a physics file
 

@@ -1351,6 +1351,14 @@ impl UnitDef {
         Fixed::from_f64(self.raw.f32("footprintBuffer").filter(|v| v.is_finite()).map_or(default, f64::from))
     }
 
+    /// Whether a stopped object of this class displaces another craft's move goal
+    /// (`avoidanceClass`, Armada II family): only zero opts out. Absent, the class default
+    /// applies, non-zero for craft, stations and planets, the only classes the rule reads
+    /// (read from the executable, static).
+    pub fn displaces_goals(&self) -> bool {
+        self.stats.avoidance_class.is_none_or(|v| v != 0)
+    }
+
     /// Armada II's yard model animates on dock/undock unless the ODF opts out.
     pub fn animates_repair(&self, profile: crate::Profile) -> bool {
         profile.is_armada2() && self.is_repair_facility(profile) && !self.receives_freight()

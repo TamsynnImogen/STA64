@@ -664,6 +664,9 @@ fn detours(p: Vec3, dir: (Fixed, Fixed), c: Vec3, ring: Fixed, y: Fixed, far: Fi
     [first, second].map(|(rx, rz)| Vec3 { x: c.x + rx * ring, y, z: c.z + rz * ring })
 }
 
+mod goal;
+#[cfg(test)]
+mod goal_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
