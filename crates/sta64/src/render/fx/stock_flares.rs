@@ -121,7 +121,8 @@ pub fn hull_hit(body: &Body, ignore_shield: bool) -> bool {
 
 /// Whether a beneficial beam on a target with no shield up skips the hull impact effect, as the beam's update does
 /// in the original (read from the executable, static, Armada II family; Armada I reads the flag in its own two
-/// places, not followed yet). The beam, its muzzle flare and its effect on the target are drawn as before.
+/// places, not followed yet; the Fleet Operations hooks: no patch found, derived; Native: STA64's choice, follows
+/// the Armada II family). The beam, its muzzle flare and its effect on the target are drawn as before.
 pub fn beneficial_skips_impact(profile: sta_content::Profile, beneficial: bool, body: &Body) -> bool {
     beneficial && !body.shields_up && profile != sta_content::Profile::Sta1Classic
 }
