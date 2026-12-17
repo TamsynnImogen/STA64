@@ -1,4 +1,4 @@
-# Firing nodes per shot and planets in the line of fire (#NUMBER, part of #883)
+# Firing nodes per shot and planets in the line of fire (#2181, part of #883)
 
 ## Needs your check
 

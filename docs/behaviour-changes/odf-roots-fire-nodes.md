@@ -1,4 +1,4 @@
-# PR #NUMBER: Roots keys: firing nodes per shot and planets in the line of fire, as in the original
+# PR #2181: Roots keys: firing nodes per shot and planets in the line of fire, as in the original
 
 Evidence grade for every row: read from the executables and hooks, static (stock Armada II,
 both Fleet Operations hook builds, Roots), except the FO 3.x row (read from the hook, static;
