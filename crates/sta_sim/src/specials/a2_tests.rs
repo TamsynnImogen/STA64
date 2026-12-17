@@ -2419,3 +2419,76 @@ fn an_invincible_craft_loses_crew_to_a_crew_drain_but_no_hull_to_a_hull_drain() 
         assert_eq!(u.hull[0], hull, "type {system}: hull");
     }
 }
+
+/// The points of engine damage a craft under a timed hyper effect (`repair` factor, `None`: no
+/// effect) mends in 60 ticks of passive repair, plus those a yard's pass (`repair_systems_and_hull`)
+/// mends in 60 ticks, plus whether the effect holds. Invented values: engines 10 seconds a point.
+fn repair_under_chant(profile: Profile, repair: Option<Fixed>) -> (Fixed, Fixed, bool) {
+    let mut chant = special("chant", A2Effect::DeathChant { fire: Fixed::ONE, repair: repair.unwrap_or(Fixed::ONE), damage: Fixed::ONE, speed: Fixed::ONE }, A2Target::Entity, false);
+    chant.a2_special.as_mut().unwrap().duration = 10_000;
+    let mut craft = ship("patient", &[]);
+    craft.repair.system_times[0] = Some(fixed(10));
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(ship("caster", &["chant"])).unit(craft).weapon(chant).build().unwrap();
+    let mut sim = setup(db);
+    let caster = spawn(&mut sim, "caster", 0, 0);
+    let patient = spawn(&mut sim, "patient", 0, 50);
+    if repair.is_some() {
+        for _ in 0..4 {
+            sim.step(&[cast(0, caster, 0, Target::Entity(patient))]);
+        }
+    }
+    let held = sim.specials.a2_chant(sim.content().unwrap(), patient, sim.tick).is_some();
+    let db = sim.content().unwrap().clone();
+    let damage = |sim: &Sim| sim.subsystem_state(patient, Subsystem::Engines).unwrap().1;
+    assert!(sim.edit_subsystem_damage(patient, Subsystem::Engines, fixed(50)));
+    for _ in 0..60 {
+        sim.step(&[]);
+    }
+    let passive = fixed(50) - damage(&sim);
+    assert!(sim.edit_subsystem_damage(patient, Subsystem::Engines, passive));
+    sim.repair_systems_and_hull(&db, patient, Fixed::ONE);
+    let yard = fixed(50) - damage(&sim);
+    (passive, yard, held)
+}
+
+/// Roots keys, subsystem repair times: the timed hyper effect's repair factor divides the modified
+/// time in passive repair too (read from the executable, static; the routine serves passive, yard
+/// and repair ship alike), so factor 2 mends twice the points.
+#[test]
+fn the_timed_hyper_effect_speeds_up_passive_repair_in_the_armada_two_family() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let (plain, _, held) = repair_under_chant(profile, None);
+        let (fast, _, held_fast) = repair_under_chant(profile, Some(fixed(2)));
+        assert!(!held && held_fast, "{profile:?}");
+        assert!(plain > Fixed::ZERO, "{profile:?}");
+        let ratio = fast.to_bits() as f64 / plain.to_bits() as f64;
+        assert!((ratio - 2.0).abs() < 0.05, "{profile:?}: {plain:?} against {fast:?}");
+    }
+}
+
+/// A yard's pass speeds up by the same factor as before the passive path shared the rule: the
+/// systems' share of the pass is the same as the passive repair's, per second.
+#[test]
+fn the_timed_hyper_effect_still_speeds_up_a_yard_pass_by_its_factor() {
+    let (_, plain, _) = repair_under_chant(Profile::Fo4, None);
+    let (_, fast, _) = repair_under_chant(Profile::Fo4, Some(fixed(2)));
+    assert!(plain > Fixed::ZERO);
+    let ratio = fast.to_bits() as f64 / plain.to_bits() as f64;
+    assert!((ratio - 2.0).abs() < 0.05, "{plain:?} against {fast:?}");
+}
+
+/// Armada I keeps its own rule: the hyper effect does not enter its passive repair. A factor of
+/// zero or less is ignored (STA64's own guard; the original divides without one).
+#[test]
+fn passive_repair_ignores_the_hyper_effect_in_armada_one_and_for_a_non_positive_factor() {
+    let (plain, _, _) = repair_under_chant(Profile::Sta1Classic, None);
+    let (with, _, _) = repair_under_chant(Profile::Sta1Classic, Some(fixed(2)));
+    assert_eq!(plain, with);
+    for factor in [Fixed::ZERO, fixed(-1)] {
+        let (plain, plain_yard, _) = repair_under_chant(Profile::Fo4, None);
+        let (with, with_yard, held) = repair_under_chant(Profile::Fo4, Some(factor));
+        assert!(held);
+        assert_eq!((plain, plain_yard), (with, with_yard));
+    }
+}

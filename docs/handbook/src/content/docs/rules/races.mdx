@@ -132,7 +132,8 @@ Stock Armada II, Fleet Operations and Roots mend damaged systems on their own
 too, every system at once, while the ship is alive, not derelict and allowed to
 repair. Each hit point takes the system's `<system>RepairTime` (seconds per
 point) times the race's `repairStrength` times the crew-status factor
-(`repairYellow` at yellow crew, `repairRed` at red). A system a script switched
+(`repairYellow` at yellow crew, `repairRed` at red), divided by the repair factor of
+the ship's timed hyper effect while one runs (the same at yards and repair ships). A system a script switched
 off, or one a special weapon holds off for a while, waits. A destroyed system
 mends too and comes back on once whole. A system without a `<system>RepairTime`
 takes one second a point, here and at yards and repair ships; STA64's own

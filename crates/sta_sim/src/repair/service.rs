@@ -731,17 +731,16 @@ impl Sim {
     /// per second by their modified repair time, hull at 100 times `healthRate`, both times
     /// `scale` (1 at a yard, the repair ship's `repairRate` for a beam; read from the
     /// executable, static).
-    pub(super) fn repair_systems_and_hull(&mut self, db: &ContentDb, id: EntityId, scale: Fixed) {
+    pub(crate) fn repair_systems_and_hull(&mut self, db: &ContentDb, id: EntityId, scale: Fixed) {
         let Some(u) = self.units.get(id) else { return };
         let Some(def) = db.unit(u.def) else { return };
         let shield_rate = def.shields.recharge * Fixed::from_int(TICK_HZ as i32);
         let health_rate = def.stats.health_rate.unwrap_or_else(|| mul(shield_rate, crate::combat::damage::DEFAULT_HEALTH_RATE_SHARE));
-        let scale = match self.specials.a2_chant(db, id, self.clock) {
-            Some(sta_content::A2Effect::DeathChant { repair, .. }) if repair > Fixed::ZERO => {
-                mul(scale, Fixed::ONE / repair)
-            }
-            _ => scale,
-        };
+        // The timed hyper effect divides each system's modified time, as in passive repair; the
+        // hull is scaled by its reciprocal as before (whether the original speeds it up is not
+        // traced).
+        let hyper = self.hyper_repair_factor(db, id);
+        let hull_scale = hyper.map_or(scale, |repair| mul(scale, Fixed::ONE / repair));
         // Systems, by their modified repair time.
         let (factors, crew_fraction) = self.repair_factors(db, id);
         let budget = mul(per_tick(Fixed::from_int(100)), scale);
@@ -750,14 +749,14 @@ impl Sim {
             if def.system_hit_points[n] <= Fixed::ZERO || row.damage[n] <= 0 {
                 continue;
             }
-            let per_point = super::passive::modified_seconds_per_point(def, n, db.profile(), factors, crew_fraction, true);
+            let per_point = super::passive::modified_seconds_per_point(def, n, db.profile(), factors, crew_fraction, true, hyper);
             let healed = super::passive::points_mended(budget, per_point);
             self.yard_repair_system(id, n, healed);
         }
         let Some(u) = self.units.get_mut(id) else { return };
         // Hull, at 100 times `healthRate`.
         if health_rate > Fixed::ZERO {
-            let gain = mul(mul(per_tick(health_rate), Fixed::from_int(100)), scale);
+            let gain = mul(mul(per_tick(health_rate), Fixed::from_int(100)), hull_scale);
             u.hull[0] = (u.hull[0] + gain).min(u.hull[1]);
         }
     }

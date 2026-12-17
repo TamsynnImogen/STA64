@@ -38,7 +38,9 @@ pub(crate) const ABSENT_SECONDS_PER_POINT: Fixed = Fixed::ONE;
 /// of zero or less; without the key: Native, and Armada I at yards and repair ships, as before,
 /// since only the Armada II family's default was read). A time too large for the fixed-point
 /// range is the slowest repair, never an instant one. `service`: a yard's or repair ship's repair.
-pub(crate) fn modified_seconds_per_point(def: &UnitDef, n: usize, profile: Profile, factors: RepairTimeFactors, crew_fraction: Fixed, service: bool) -> Option<Fixed> {
+/// `hyper`: the repair factor of the craft's timed hyper effect that divides the time (see
+/// [`Sim::hyper_repair_factor`]).
+pub(crate) fn modified_seconds_per_point(def: &UnitDef, n: usize, profile: Profile, factors: RepairTimeFactors, crew_fraction: Fixed, service: bool, hyper: Option<Fixed>) -> Option<Fixed> {
     let hp = def.system_hit_points[n];
     let per_point = match def.repair.system_times[n] {
         Some(authored) => seconds_per_hit_point(authored, hp, profile),
@@ -50,7 +52,7 @@ pub(crate) fn modified_seconds_per_point(def: &UnitDef, n: usize, profile: Profi
     if per_point <= Fixed::ZERO {
         return None;
     }
-    match a2_modified_system_time(per_point, crew_fraction, factors, None) {
+    match a2_modified_system_time(per_point, crew_fraction, factors, hyper) {
         Some(t) if t > Fixed::ZERO => Some(t),
         Some(_) => None,
         None => Some(slowest),
@@ -87,6 +89,9 @@ impl Sim {
             let Some(def) = db.unit(u.def) else { continue };
             let flags = u.flags;
             let (factors, crew_fraction) = self.repair_factors(db, id);
+            // The timed hyper effect divides the modified time in passive repair too (read from
+            // the executable, static: one routine serves all three repair paths).
+            let hyper = if armada_one { None } else { self.hyper_repair_factor(db, id) };
             for n in 0..5 {
                 let hp = def.system_hit_points[n];
                 let on = match n {
@@ -108,9 +113,20 @@ impl Sim {
                 if !armada_one && ((!on && !row.destroyed(n) && !returning) || self.permanently_disabled(id, n) || self.timed_off(id, n)) {
                     continue;
                 }
-                let per_point = modified_seconds_per_point(def, n, profile, factors, crew_fraction, false);
+                let per_point = modified_seconds_per_point(def, n, profile, factors, crew_fraction, false, hyper);
                 self.yard_repair_system(id, n, points_mended(tick, per_point));
             }
+        }
+    }
+
+    /// The repair factor of the timed hyper effect on `id` (its second value), the divisor of
+    /// the modified repair time (read from the executable, static; no upgrade or research term
+    /// enters). A factor of zero or less is ignored: STA64's own guard, the original divides
+    /// without one.
+    pub(crate) fn hyper_repair_factor(&self, db: &ContentDb, id: EntityId) -> Option<Fixed> {
+        match self.specials.a2_chant(db, id, self.clock) {
+            Some(sta_content::A2Effect::DeathChant { repair, .. }) if repair > Fixed::ZERO => Some(repair),
+            _ => None,
         }
     }
 

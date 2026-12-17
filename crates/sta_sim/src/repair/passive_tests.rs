@@ -173,7 +173,7 @@ fn an_out_of_range_time_never_repairs_at_once() {
     def.repair.system_times[1] = Some(Fixed::from_int(1 << 30));
     let huge = super::RepairTimeFactors { strength: Fixed::from_int(1 << 20), yellow: Fixed::ONE, red: Fixed::ONE, crew_yellow_status: Fixed::ZERO, crew_red_status: Fixed::ZERO };
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic] {
-        let t = super::passive::modified_seconds_per_point(&def, 1, profile, huge, Fixed::ONE, true);
+        let t = super::passive::modified_seconds_per_point(&def, 1, profile, huge, Fixed::ONE, true, None);
         assert_eq!(t, Some(Fixed::from_bits(i64::MAX)), "{profile:?}");
         assert!(super::passive::points_mended(Fixed::ONE, t) < Fixed::ONE);
     }
