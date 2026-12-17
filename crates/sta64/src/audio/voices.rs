@@ -221,6 +221,9 @@ pub struct SpecialVoice {
     pub speak: bool,
     /// `attackSpeech`: on, the order says the attack line, else the acknowledge line.
     pub attack: bool,
+    /// The order switches a running toggle weapon off (the original's order activate flag is clear): it
+    /// says the acknowledge line whatever `attackSpeech` says.
+    pub deactivate: bool,
 }
 
 fn is_fleet_ops(profile: Profile) -> bool {
@@ -237,11 +240,13 @@ pub fn topic_for_order(profile: Profile, kind: OrderKind, who: Speaker) -> Optio
         OrderKind::Stop => Line::Topic(VoiceTopic::Stop),
         OrderKind::Attack => Line::Topic(VoiceTopic::Attack),
         // The Armada II family's special-weapon order: the weapon's `speakOnAttack` off is silent, its
-        // `attackSpeech` says eventAttack, else eventAcknowledge. INTERIM: every special order is taken as
-        // an engage; the original's disengage of the same order says eventAcknowledge.
+        // `attackSpeech` says eventAttack, else eventAcknowledge; an order that switches a toggle weapon off
+        // (the order's activate flag clear) says eventAcknowledge whatever `attackSpeech` is (read from the
+        // executable, static; Armada II, Fleet Operations 3.x and 4, Roots). INTERIM: only a point defence
+        // toggle is known to be on; the other switches have no view state.
         OrderKind::Special(_) if profile.is_armada2() => match who.special {
             Some(s) if !s.speak => return None,
-            Some(s) if s.attack => Line::Topic(VoiceTopic::Attack),
+            Some(s) if s.attack && !s.deactivate => Line::Topic(VoiceTopic::Attack),
             _ => Line::Topic(VoiceTopic::Acknowledge),
         },
         // Armada I reads neither key; its special order is answered as the build-type orders (INTERIM:
@@ -512,6 +517,7 @@ fn run_voices(
     let owned = |id: EntityId| view.unit(id).or_else(|| link.prev().unit(id)).is_some_and(|u| u.owner == me);
     // Fights first, so a select in the same frame already knows the unit was in combat.
     let mut hits = Vec::new();
+    let mut beneficial_hits = Vec::new();
     let mut cloaks = Vec::new();
     let mut nebula = Vec::new();
     let mut builds = Vec::new();
@@ -526,6 +532,9 @@ fn run_voices(
             SimEvent::NebulaWarning { id } => nebula.push((*id, NEBULA_DEATH_IMMINENT)),
             SimEvent::Hit { target, by, weapon, .. } => {
                 hits.push((*target, *by));
+                if db.weapon(*weapon).is_some_and(|w| w.base.beneficial == Some(true)) {
+                    beneficial_hits.push((*target, *by));
+                }
                 if let Some(name) = db.weapon(*weapon).and_then(|w| w.sounds.shot_info.clone()) {
                     shot_events.push((*target, name));
                 }
@@ -575,7 +584,7 @@ fn run_voices(
             OrderKind::Special(slot) => view.unit(id).and_then(|u| db.unit(u.def)).and_then(|d| sta_sim::specials::specials_indexed_in_view(db, d, view, id).nth(usize::from(slot))),
             _ => None,
         }
-        .map(|(_, _, w)| SpecialVoice { speak: w.sounds.speak_on_attack, attack: w.sounds.attack_speech });
+        .map(|(_, _, w)| SpecialVoice { speak: w.sounds.speak_on_attack, attack: w.sounds.attack_speech, deactivate: w.toggle && matches!(o.kind, OrderKind::Special(slot) if view.point_defence_on(id, slot)) });
         let who = Speaker { station: def_of(id).is_some_and(is_facility), has_shipyard: has_shipyard(), special };
         // A tender assisting a friendly ship is giving service. A yard is
         // irrelevant to that acknowledgement. The sim still judges beam eligibility.
@@ -682,6 +691,11 @@ fn run_voices(
         }
     }
     for (target, by) in hits {
+        // Fleet Operations' hit hooks skip the hit-on-your-unit and shooter-side lines for a beneficial weapon
+        // (read from the hooks, static); stock Armada II plays them for every hit.
+        if is_fleet_ops(profile) && beneficial_hits.contains(&(target, by)) {
+            continue;
+        }
         let owner_of = |id: &EntityId| view.unit(*id).or_else(|| link.prev().unit(*id)).map(|u| u.owner);
         if owner_of(&target) != Some(me) || owner_of(&by).is_none_or(|o| o == me) {
             continue;
@@ -787,6 +801,10 @@ mod tests {
             shot.sounds.shot_info = Some(event.into());
             builder = builder.weapon(shot);
         }
+        // A beneficial shot with no event of its own (a heal).
+        let mut heal = sta_content::WeaponDef::new("heal_shot", "photontorpedo", sta_content::WeaponKind::Projectile);
+        heal.base.beneficial = Some(true);
+        builder = builder.weapon(heal);
         for (name, class) in [("yard", "shipyard"), ("rig", "constructionrig"), ("lab", "research")] {
             builder = builder.unit(UnitDef::new(name, class));
         }
@@ -1006,7 +1024,7 @@ mod tests {
 
     #[test]
     fn a_special_order_follows_the_weapons_speak_on_attack_and_attack_speech() {
-        let with = |speak, attack| Speaker { special: Some(SpecialVoice { speak, attack }), ..Speaker::default() };
+        let with = |speak, attack| Speaker { special: Some(SpecialVoice { speak, attack, deactivate: false }), ..Speaker::default() };
         let t = |p, w| topic_for_order(p, OrderKind::Special(0), w);
         for p in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
             assert_eq!(t(p, with(false, true)), None, "speakOnAttack off: silent ({p:?})");
@@ -1014,7 +1032,16 @@ mod tests {
             assert_eq!(t(p, with(true, false)), Some(Line::Topic(VoiceTopic::Acknowledge)));
             assert_eq!(t(p, Speaker::default()), Some(Line::Topic(VoiceTopic::Acknowledge)));
         }
+        // Switching a toggle weapon off says the acknowledge line even with `attackSpeech` on; `speakOnAttack` off
+        // keeps it silent; the same order that switches on says the attack line.
+        let off = |speak, attack| Speaker { special: Some(SpecialVoice { speak, attack, deactivate: true }), ..Speaker::default() };
+        for p in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(t(p, off(true, true)), Some(Line::Topic(VoiceTopic::Acknowledge)), "toggle off ({p:?})");
+            assert_eq!(t(p, off(true, false)), Some(Line::Topic(VoiceTopic::Acknowledge)));
+            assert_eq!(t(p, off(false, true)), None, "toggle off, speakOnAttack off ({p:?})");
+        }
         // Armada I reads neither key.
+        assert_eq!(t(Profile::Sta1Classic, off(true, true)), Some(Line::Topic(VoiceTopic::Acknowledge)));
         assert_eq!(t(Profile::Sta1Classic, with(false, true)), Some(Line::Topic(VoiceTopic::Acknowledge)));
     }
 
@@ -1401,6 +1428,35 @@ mod tests {
         }
         // Each alert once: the second waits for the first (priority 1), the repeat is inside its interval.
         assert_eq!(all, ["BaseUnderAttack", "EnemyEngaged"]);
+    }
+
+    /// A hit by a beneficial weapon plays neither the fleet-engaged nor the base-under-attack line under the Fleet
+    /// Operations profiles (their hit hooks skip it); the stock Armada II engine plays them for every hit.
+    #[test]
+    fn a_beneficial_hit_is_silent_under_fleet_operations_only() {
+        let hit = |at: u32, target: u32, weapon: &str, db: &ContentDb| {
+            format!("{{ at: {at}, event: {{ Hit: {{ target: {target}, by: 9, weapon: {}, facing: 0, shield: 0, hull: 5, at: {{ x: 0, y: 0, z: 0 }} }} }} }}", db.key(weapon).unwrap().0)
+        };
+        for profile in ALL_PROFILES {
+            let db = db(profile);
+            // The beneficial hits come first, and the plain hit on the ship after them, to show the line is only skipped.
+            let events = [hit(20, 4, "heal_shot", &db), hit(21, 1, "heal_shot", &db)].join(",");
+            let mut r = rig_as(&WORLD.replace("events: []", &format!("events: [{events}]")), profile);
+            let mut all = Vec::new();
+            for _ in 0..40 {
+                all.extend(r.frame());
+            }
+            let expected: &[&str] = if is_fleet_ops(profile) { &[] } else { &["BaseUnderAttack", "EnemyEngaged"] };
+            assert_eq!(all, expected, "{profile:?}");
+            let events = [hit(20, 4, "shot_plain", &db), hit(21, 1, "shot_plain", &db)].join(",");
+            let mut r = rig_as(&WORLD.replace("events: []", &format!("events: [{events}]")), profile);
+            let mut all = Vec::new();
+            for _ in 0..40 {
+                all.extend(r.frame());
+            }
+            all.retain(|n| n != "ShotSpark");
+            assert_eq!(all, ["BaseUnderAttack", "EnemyEngaged"], "{profile:?}: a hit by a plain weapon still announces");
+        }
     }
 
     /// #2020: a hit triggers its ordnance's `shotInfo` event at the unit hit, in every profile: heard for the local
