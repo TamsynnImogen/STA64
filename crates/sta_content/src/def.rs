@@ -1338,6 +1338,9 @@ pub struct NebulaEffects {
     /// `nebulaType` (default 0; the Armada II family's engine reads it, Armada I selects by
     /// name). See [`NebulaKind`] for what each value does.
     pub kind: i32,
+    /// `lifeTimer`: the nebula's own update (the first is 1) in which it is deleted; `None` for 0 or
+    /// no key, a permanent nebula. See [`crate::lifecycle::nebula_expiry`].
+    pub expiry: Option<Tick>,
 }
 
 impl NebulaEffects {

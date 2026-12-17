@@ -1779,6 +1779,10 @@ fn unit_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
         if n.kind != 0 {
             canon.int("nebula_type", n.kind);
         }
+        // Likewise only for a nebula that runs out.
+        if let Some(expiry) = n.expiry {
+            canon.int("expiry", expiry);
+        }
         c.raw("nebula_effects", &group(&mut canon));
     }
     if let Some(hole) = u.black_hole

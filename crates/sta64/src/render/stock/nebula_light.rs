@@ -239,7 +239,7 @@ fn unit_draw(seed: u64, n: u64) -> f32 {
 pub fn attach_unit_nebula(commands: &mut Commands, unit: Entity, id: sta_sim::EntityId, odf: &sta_odf::Odf, turns: bool) -> Entity {
     let seed = u64::from(id.0) ^ 0x51a7_c3e9_0d24_86bf;
     let start = start_orientation([unit_draw(seed, 1), unit_draw(seed, 2), unit_draw(seed, 3)]);
-    let radius = sta_content::nebula_radius(odf);
+    let radius = sta_content::nebula_draw_radius(odf);
     let pivot = commands.spawn((
         Transform::from_rotation(start),
         Visibility::Inherited,

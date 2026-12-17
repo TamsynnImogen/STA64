@@ -165,6 +165,10 @@ impl Sim {
             // (a row due at `clock` runs in the next step); one without a positive `lifeTimer`
             // in its first.
             self.start_effects.expire(id, self.clock.saturating_add(def.life.unwrap_or(1).max(1) - 1));
+        } else if let Some(expiry) = def.nebula_effects.and_then(|n| n.expiry) {
+            // A nebula unit (a script's) runs out as a map nebula does (`regions`): it goes in its
+            // `expiry`-th update, and a row due at `clock` runs in the next step.
+            self.start_effects.expire(id, self.clock.saturating_add(expiry - 1));
         } else if (def.auto_expire || roots_latinum(&db, def) || def.hidden && is_u_ball(def)) && let Some(life) = def.life {
             self.start_effects.expire(id, self.clock + life);
         }

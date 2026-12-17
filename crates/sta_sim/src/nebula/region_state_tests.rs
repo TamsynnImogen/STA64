@@ -119,3 +119,90 @@ fn region_state_is_saved_hashed_and_replayed() {
     assert_eq!(played.digest(), digest);
     assert!(played.region_states.is_removed(0));
 }
+
+/// A map nebula whose class sets `lifeTimer` goes when it runs out: two seconds of updates take the
+/// timer to zero, the next below it, and the one after deletes the nebula; 0 or no key stays (read
+/// from the executables, static).
+#[test]
+fn a_map_nebula_goes_when_its_life_timer_runs_out() {
+    let mut sim = sim_with(vec![neb("fx_fading", v(1000, 1000), 200), neb("fx_burn", v(3000, 3000), 200)], content(false));
+    let inside = put(&mut sim, "fx_cruiser", 1, v(1000, 1000));
+    run(&mut sim, 61);
+    assert!(sim.view().region_rows.is_empty(), "still there after 61 updates");
+    run(&mut sim, 1);
+    assert_eq!(sim.view().region_rows, [(0, crate::RegionState { removed: true, drawn: v(1000, 1000) })], "gone in the 62nd");
+    run(&mut sim, 1);
+    assert_eq!(loss(&mut sim, inside), Fixed::ZERO, "no effect left");
+    run(&mut sim, 300);
+    assert_eq!(sim.view().region_rows.len(), 1, "a nebula without lifeTimer stays");
+}
+
+/// A negative `lifeTimer` is below zero at once: the nebula goes in its first update.
+#[test]
+fn a_map_nebula_with_a_negative_life_timer_goes_at_once() {
+    let mut sim = sim_with(vec![neb("fx_spent", v(1000, 1000), 200)], content(false));
+    let inside = put(&mut sim, "fx_cruiser", 1, v(1000, 1000));
+    run(&mut sim, 1);
+    assert!(sim.view().region_rows.iter().any(|(i, r)| *i == 0 && r.removed));
+    assert_eq!(loss(&mut sim, inside), Fixed::ZERO);
+}
+
+/// The timer counts game time: a script pause holds it.
+#[test]
+fn a_paused_game_holds_the_nebula_timer() {
+    let mut sim = sim_with(vec![neb("fx_fading", v(1000, 1000), 200)], content(false));
+    sim.script_paused = true;
+    run(&mut sim, 200);
+    assert!(sim.view().region_rows.is_empty(), "the clock did not move");
+    sim.script_paused = false;
+    run(&mut sim, 62);
+    assert_eq!(sim.view().region_rows.len(), 1);
+}
+
+/// A nebula a mission moved runs out too, and its effect leaves as a removal's does.
+#[test]
+fn a_moved_nebula_runs_out_like_a_removed_one() {
+    let mut sim = sim_with(vec![neb("fx_fading", v(1000, 1000), 200)], content(false));
+    assert!(edit(&mut sim, RegionEdit::Move(0, v(3000, 3000))));
+    run(&mut sim, 61);
+    assert_eq!(sim.view().region_rows, [(0, crate::RegionState { removed: true, drawn: v(3000, 3000) })]);
+}
+
+/// The removal is a region row, so a snapshot taken before the timer ran out runs it out on time.
+#[test]
+fn a_snapshot_keeps_the_nebula_timer() {
+    let mut sim = sim_with(vec![neb("fx_fading", v(1000, 1000), 200)], content(false));
+    run(&mut sim, 30);
+    let mut loaded = Sim::from_snapshot(&sim.snapshot(), Some(Arc::clone(sim.content().unwrap()))).unwrap();
+    run(&mut loaded, 31);
+    assert!(loaded.view().region_rows.is_empty());
+    run(&mut loaded, 1);
+    assert_eq!(loaded.view().region_rows.len(), 1);
+    run(&mut sim, 32);
+    assert_eq!(sim.digest(), loaded.digest());
+}
+
+/// An `effectRadius` of 0 has no effect, not even on a craft at the centre (read from the
+/// executables, static).
+#[test]
+fn a_nebula_of_radius_zero_has_no_effect() {
+    let mut sim = sim_with(vec![neb("fx_burn", v(1000, 1000), 0)], content(false));
+    let centre = put(&mut sim, "fx_cruiser", 1, v(1000, 1000));
+    assert_eq!(loss(&mut sim, centre), Fixed::ZERO);
+}
+
+/// A nebula unit (a script's) runs out by the same rule as a map nebula, counted from its first
+/// update.
+#[test]
+fn a_nebula_unit_goes_when_its_life_timer_runs_out() {
+    let mut sim = sim_with(Vec::new(), content(false));
+    run(&mut sim, 5);
+    let haze = put(&mut sim, "fx_fading", 1, v(1000, 1000));
+    let lasting = put(&mut sim, "fx_burn", 1, v(3000, 3000));
+    run(&mut sim, 61);
+    assert!(sim.unit(haze).is_some(), "still there after 61 updates");
+    run(&mut sim, 1);
+    assert!(sim.unit(haze).is_none(), "gone in its 62nd");
+    run(&mut sim, 300);
+    assert!(sim.unit(lasting).is_some(), "no lifeTimer: stays");
+}

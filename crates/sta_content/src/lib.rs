@@ -183,7 +183,7 @@ pub use race::SeatRaceRule;
 pub use race::StartingResources;
 pub use race::dominant_race;
 pub use map::field_radius;
-pub use map::nebula_radius;
+pub use map::{NEBULA_DRAW_RADIUS, nebula_draw_radius, nebula_radius};
 pub use repair_geometry::RepairAttachment;
 pub use def::ResearchSlot;
 pub use def::ResearchBuildSlot;

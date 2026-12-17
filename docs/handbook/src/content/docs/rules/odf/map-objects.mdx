@@ -4,6 +4,8 @@ description: Nebulae, starfields, asteroid fields, wormholes and station clearan
 status: works
 sources:
   - crates/sta_sim/src/nebula.rs
+  - crates/sta_sim/src/regions.rs
+  - crates/sta_content/src/map.rs
   - crates/sta64/src/render/space.rs
   - crates/sta64/src/render/spin.rs
   - crates/sta_content/src/lifecycle.rs
@@ -55,6 +57,21 @@ Part of [ODF files](../). The key table is on that page.
   point (not a circle), once for each kind of nebula the ship is in: a ship in
   two different kinds of nebula takes `damage` twice, one outside any nebula
   takes nothing.
+- **Nebula reach** (`effectRadius`, every game). A nebula, ion storm or
+  utritium ball acts on craft within its `effectRadius` of its centre, taken
+  as written with no lower or upper limit. A value of `0`, or no key anywhere
+  in the ODF's parent chain, gives an object with no effect at all, not even
+  at its centre. STA64 still draws such a nebula, at a size of its own.
+- **Nebula lifetime** (`lifeTimer` on a nebula class, every game). A nebula
+  with `lifeTimer = 0` or no key stays for the whole game. One with a positive
+  value goes when that many seconds of game time have passed since the map
+  started (a moment more: it goes on the update after its timer drops below
+  zero); a negative value removes it on its first update. It goes as a
+  mission's removal takes a nebula: its drawing and its effect vanish together,
+  and a nebula a mission had moved leaves its effect behind at the map position
+  and at its last place, as a removal does there. For example, a
+  `lifeTimer = 120` nebula clears two minutes into the match. The timer stops
+  while the game is paused and follows the game speed.
 - **Latinum objects in Roots.** Under the Roots profile an object of class
   `latinum` (a latinum nebula or a debris field) with `lifeTimer` above 0 is
   removed that many seconds after it appears. The other games give the class

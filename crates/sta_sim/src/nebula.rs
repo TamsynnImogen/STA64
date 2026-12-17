@@ -192,6 +192,11 @@ fn covers_centre(cx: Fixed, cz: Fixed, centre: Vec3, radius: Fixed) -> bool {
 /// The map's nebula regions that have effects, as moved and removed by a mission (`states`).
 fn region_fields<'a>(db: &'a ContentDb, regions: &'a [Region], states: &'a RegionStates) -> impl Iterator<Item = Field> + 'a {
     states.contributions(regions).filter_map(move |(i, centre, radius, sign)| {
+        // An `effectRadius` of 0 has no effect, not even at the centre (read from the executables,
+        // static).
+        if radius <= Fixed::ZERO {
+            return None;
+        }
         let key = db.key(&regions[i as usize].odf)?;
         effects(db, key)?;
         Some(Field { key, centre, radius, sign })

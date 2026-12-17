@@ -1601,7 +1601,7 @@ fn rebuild(
             let key = o.odf.to_ascii_lowercase();
             let entry = gas.entry(key.clone()).or_insert_with(|| {
                 let latinum = odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("latinum"));
-                let radius = if latinum { FIELD_RADIUS } else { crate::ui::radar_layers::nebula_radius(odf) };
+                let radius = if latinum { FIELD_RADIUS } else { crate::ui::radar_layers::nebula_draw_radius(odf) };
                 (crate::render::nebula::recipe(&vfs.0, &key), radius, Vec::new(), Vec::new())
             });
             if entry.0.is_some() {
@@ -1628,7 +1628,7 @@ fn rebuild(
             let start_draws = [axis_rng.next(), axis_rng.next(), axis_rng.next()];
             nebula_start = Some(crate::render::stock::nebula_light::start_orientation(start_draws));
             let axis_draws = [axis_rng.next(), axis_rng.next(), axis_rng.next()];
-            let stock_glow = crate::render::stock::nebula_light::NebulaGlow::from_keys(|k| odf.f32(k), k_draw, crate::ui::radar_layers::nebula_radius(odf))
+            let stock_glow = crate::render::stock::nebula_light::NebulaGlow::from_keys(|k| odf.f32(k), k_draw, crate::ui::radar_layers::nebula_draw_radius(odf))
                 .with_axes(axis_draws, content.profile() != sta_content::Profile::Fo4)
                 .with_light(a1_light_switch.is_none_or(|show| {
                     crate::render::stock::nebula_light::a1_sheds_light(show, odf.i64("one_in_n_chance_of_light_source"), rng.next())
@@ -1788,7 +1788,7 @@ fn rebuild(
         let background_obj = odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("background_obj"));
         let nebula = odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj"));
         let parent = if nebula {
-            sight_gate(&mut commands, root, &mut fog_regions, Some(sta_content::RegionKind::Nebula), o, crate::ui::radar_layers::nebula_radius(odf), gates_start_hidden)
+            sight_gate(&mut commands, root, &mut fog_regions, Some(sta_content::RegionKind::Nebula), o, crate::ui::radar_layers::nebula_draw_radius(odf), gates_start_hidden)
         } else {
             root
         };
@@ -1799,7 +1799,7 @@ fn rebuild(
         }
         // A stock nebula drawn as billboards: its puffs fade near and behind others.
         if odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("nebula_obj")) {
-            let radius = crate::ui::radar_layers::nebula_radius(odf);
+            let radius = crate::ui::radar_layers::nebula_draw_radius(odf);
             commands.entity(entity).insert(crate::render::nebula::NebulaBoards { radius });
             // The glow's phase turns these puffs from the nebula's random start orientation, which
             // replaces the map's (`render::stock::nebula_light`).

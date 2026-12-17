@@ -19,6 +19,15 @@
 //! Nebulae are a different effect (speed coefficient, disabled systems) and
 //! not handled here. A map without asteroid fields takes the early return and
 //! its digests do not change.
+//!
+//! # Nebula lifetime
+//!
+//! A map nebula whose class sets a non-zero `lifeTimer` goes when the timer runs out, as a mission's
+//! removal takes it ([`state`]); one with 0 or no key stays (read from the executables, static; the
+//! same in every game). The update it goes in is [`sta_content::lifecycle::nebula_expiry`], counted
+//! in game time from the first update of the match: the timer stops with the pause and follows the
+//! game speed. Nothing new is saved: the removal is a region row, and the clock says which nebulae
+//! are due.
 
 use sta_content::{Region, RegionKind, RegionShape};
 
@@ -50,6 +59,24 @@ pub fn solids_where(regions: &[Region], keep: impl Fn(usize) -> bool) -> Vec<Sol
 }
 
 impl Sim {
+    /// Take away the map nebulae whose `lifeTimer` ran out by this update (see the module).
+    pub(crate) fn step_nebula_lifetimes(&mut self) {
+        let Some(db) = self.content.as_deref() else { return };
+        // The update this step runs: the first update of the match runs at clock 0.
+        let update = self.clock.saturating_add(1);
+        let due: Vec<u32> = self.regions.iter().enumerate().filter_map(|(i, r)| {
+            let i = u32::try_from(i).ok()?;
+            if r.kind != RegionKind::Nebula || self.region_states.is_removed(i) {
+                return None;
+            }
+            let expiry = db.key(&r.odf).and_then(|k| db.unit(k)).and_then(|d| d.nebula_effects).and_then(|n| n.expiry)?;
+            (update >= expiry).then_some(i)
+        }).collect();
+        for i in due {
+            self.region_states.remove(&self.regions, i);
+        }
+    }
+
     /// Push every moving unit out of the asteroid fields (X and Z only).
     pub(crate) fn push_out_of_fields(&mut self) {
         let solids = solids(&self.regions);

@@ -895,6 +895,7 @@ impl Sim {
             self.step_a1_timers(&db);
         }
         self.step_start_effects();
+        self.step_nebula_lifetimes();
         self.refresh_ship_upgrades();
         self.hold_welding_builders();
         self.constrain_targets();

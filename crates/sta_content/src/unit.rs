@@ -907,7 +907,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     if matches!(d.class.0.as_str(), "ionstorm_obj" | "u_ball_obj" | "nebula_obj") {
         let mut reader = Reader { odf, file: &file, warnings };
         d.special_hazard = Some(crate::stock_special::Hazard {
-            radius: Fixed::from_f64(reader.num("effectRadius").unwrap_or(100.0).clamp(0.0, 100_000.0)),
+            // No clamp and no default in the engines: 0 (and a chain without the key) has no effect
+            // (read from the executables, static; the missing default inferred). The upper bound is
+            // STA64's own guard; no shipped value comes near it.
+            radius: Fixed::from_f64(reader.num("effectRadius").unwrap_or(0.0).clamp(0.0, 100_000.0)),
             damage: hazard_damage(&d.class.0, profile, reader.fixed("damageValue")),
             lifetime: reader.ticks("lifeTimer"),
             // The utritium ball reads `scalingCount` and never uses it; the nebula has neither key (read from the
@@ -1058,6 +1061,7 @@ fn nebula_effects(r: &mut Reader) -> crate::NebulaEffects {
         speed_limit: (limit >= Fixed::ZERO).then_some(limit),
         max_speed_fraction: (fraction > Fixed::ZERO).then_some(fraction),
         kind: r.num("nebulaType").map_or(0, |v| v.trunc() as i32),
+        expiry: crate::lifecycle::nebula_expiry(r.num("lifeTimer")),
     }
 }
 
