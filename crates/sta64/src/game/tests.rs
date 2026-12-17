@@ -817,7 +817,9 @@ fn install_salvage_of_a_derelict() {
     let id = sim.spawn_def(def.key, PlayerId(0), at, (Fixed::ZERO, Fixed::ONE)).unwrap();
     sim.step(&[Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(Edit::UnitCrew(id, Fixed::ZERO)) }]);
     let spawned = sim.view().units.iter().any(|u| role(u.def));
-    if !db.profile().is_armada2() || !db.units().any(|d| role(d.key)) {
+    let configured = db.units().any(|d| role(d.key));
+    eprintln!("salvage profile {:?}, scavenger role {configured}, spawned {spawned}", db.profile());
+    if !db.profile().is_armada2() || !configured {
         assert!(!spawned);
         return;
     }
