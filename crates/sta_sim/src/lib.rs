@@ -1045,6 +1045,9 @@ impl Sim {
             if !nebulae.is_empty() {
                 killed.extend(self.nebula_damage(&db, &nebulae));
             }
+            // A nebula whose timer ran out goes at the end of its update: its effects of this update
+            // (taken from the grid before anything moves) have applied (read from the executables, static).
+            self.step_nebula_lifetimes();
             // #1100: hits on units already dying shorten their phase; this tick's kills start
             // theirs under `dying_phase` and are removed when it ends, the others now.
             self.shorten_dying(from);

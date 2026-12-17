@@ -11,7 +11,7 @@
 
 ## Follow-ups
 
-- [ ] Map-placed nebula expiry (every profile; dormant in shipped data): a nebula whose `lifeTimer` is above 0 is deleted when the timer runs out, 0 is permanent; a test with one nebula of a few seconds. Continues `map-objects-visible.md` (the map nebula `lifeTimer` item). (build-ready: every engine, executable, static)
+- [x] Map-placed nebula expiry (every profile; dormant in shipped data): a nebula whose `lifeTimer` is above 0 is deleted when the timer runs out, 0 is permanent; a test with one nebula of a few seconds. Continues `map-objects-visible.md` (the map nebula `lifeTimer` item). (build-ready: every engine, executable, static) (done: odf/roots-nebula)
 - [ ] Shield remodulation and the invincible flag (Armada II family): while the timed invincibility holds, script hull decreases and nebula damage are dropped too, and when it ends the object's invincible state is cleared, so a class- or script-invincible object loses it. Test: a class-invincible pod remodulated, then expired, takes damage. (build-ready: executable and hooks, static)
 - [ ] `destroyed*Cost` cost factor m (#1993): unchanged, see `odf-m2-combat-economy.md` (the scaling item).
 - [ ] A utritium ball that no special weapon made (placed on the map, a start helper, a script's) now expires by its class timer, but its mission `timeLeft` still reads the class's `lifeTimer` and a write is counted; read and write the live expiry row instead. Continues `mission-r3-part2.md` (the `timeLeft` item).

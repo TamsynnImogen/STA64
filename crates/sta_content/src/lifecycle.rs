@@ -257,6 +257,24 @@ pub fn life_timer_ticks(odf: &sta_odf::Odf) -> Option<Tick> {
     Some(sta_core::seconds_to_ticks(secs as f64).max(1))
 }
 
+/// A nebula's `lifeTimer` (seconds) as the update, counted from its first (1), in which the nebula
+/// is deleted; `None` for 0 or no key, which leaves it in place for good.
+///
+/// Rule (read from the executables, static; the same in every game): each update of a nebula whose
+/// class `lifeTimer` is not 0 first deletes it when its timer is below zero, else takes the update's
+/// time off the timer. So a positive timer of `n` updates' worth deletes it in the update after the
+/// one that took it below zero, and a negative one in its first update.
+pub fn nebula_expiry(life_timer: Option<f64>) -> Option<Tick> {
+    let secs = life_timer.filter(|v| v.is_finite() && *v != 0.0)?;
+    if secs < 0.0 {
+        return Some(1);
+    }
+    // After `floor(n)` updates the timer is still at or above zero; the next takes it below zero and
+    // the one after that deletes the nebula.
+    // `as` saturates: a timer beyond the clock's range never runs out within a game.
+    Some(((secs * sta_core::TICK_HZ as f64).floor() as Tick).saturating_add(2))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,6 +333,16 @@ mod tests {
         let r = replace_def(&odf("classLabel = \"replaceweapon\"\nrequiredDilithium = 12.5\nrequiredBiomatter = 3\n")).unwrap();
         assert_eq!(r.options.required, [Fixed::from_f64(12.5), Fixed::ZERO, Fixed::ZERO, Fixed::from_int(3)]);
         assert_eq!(replace_def(&odf("classLabel = \"replaceweapon\"\n")).unwrap().options.required, [Fixed::ZERO; 4]);
+    }
+
+    #[test]
+    fn a_nebula_goes_in_the_second_update_after_its_life_timer_runs_out() {
+        assert_eq!(nebula_expiry(None), None, "no key: permanent");
+        assert_eq!(nebula_expiry(Some(0.0)), None, "0: permanent");
+        assert_eq!(nebula_expiry(Some(2.0)), Some(62), "a whole number of updates");
+        assert_eq!(nebula_expiry(Some(2.01)), Some(62), "part of an update");
+        assert_eq!(nebula_expiry(Some(-3.0)), Some(1), "already below zero");
+        assert_eq!(nebula_expiry(Some(1e300)), Some(Tick::MAX), "a huge timer saturates");
     }
 
     #[test]

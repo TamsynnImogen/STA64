@@ -807,11 +807,24 @@ fn wormhole_links(m: &sta_bzn::Map, gates: &[Option<u32>], warnings: &mut Vec<Wa
 /// Class label of the weapon that swaps a marker for another object.
 const REPLACE_CLASS: &str = "replaceweapon";
 
-/// A nebula's radius, world units: `effectRadius` when in range, else the default. The one
-/// reading of the key: the sim's region conversion, the map view and the minimap all use it.
+/// A nebula's effect radius, world units: `effectRadius` as written (through the parent chain), 0
+/// without one. Rule (read from the executables, static; every game): no clamp; the nebula marks the
+/// grid cells whose centre lies within the radius, so 0 covers only a cell centred exactly on it; the
+/// class constructor writes no default, so a chain without the key leaves it 0 (inferred). A negative
+/// radius is taken as 0 (STA64's).
 pub fn nebula_radius(odf: &sta_odf::Odf) -> f32 {
-    odf.f32("effectRadius").filter(|r| *r > 10.0 && *r < 5000.0).unwrap_or(300.0)
+    odf.f32("effectRadius").filter(|r| r.is_finite()).unwrap_or(0.0).max(0.0)
 }
+
+/// The size STA64 draws a nebula's gas and fades its puffs at, world units: its [`nebula_radius`],
+/// or [`NEBULA_DRAW_RADIUS`] for one without an effect radius. The originals draw a nebula by its
+/// model and never size the drawing by `effectRadius`, so this is STA64's own.
+pub fn nebula_draw_radius(odf: &sta_odf::Odf) -> f32 {
+    Some(nebula_radius(odf)).filter(|r| *r > 0.0).unwrap_or(NEBULA_DRAW_RADIUS)
+}
+
+/// STA64's drawing size for a nebula without an effect radius ([`nebula_draw_radius`]).
+pub const NEBULA_DRAW_RADIUS: f32 = 300.0;
 
 /// An asteroid field's radius, world units: `fieldRadius` when positive, else the default; the
 /// one reading, shared like [`nebula_radius`].
@@ -860,9 +873,12 @@ mod tests {
     fn the_nebula_and_belt_radius_keys_have_one_reading() {
         let odf = |text: &str| sta_odf::resolve("t", &mut |_| Some(text.to_owned())).unwrap();
         assert_eq!(nebula_radius(&odf("effectRadius = 450\n")), 450.0);
-        assert_eq!(nebula_radius(&odf("")), 300.0);
-        assert_eq!(nebula_radius(&odf("effectRadius = 5\n")), 300.0);
-        assert_eq!(nebula_radius(&odf("effectRadius = 9000\n")), 300.0);
+        assert_eq!(nebula_radius(&odf("")), 0.0, "no key: no effect");
+        assert_eq!(nebula_radius(&odf("effectRadius = 5\n")), 5.0, "no clamp");
+        assert_eq!(nebula_radius(&odf("effectRadius = 9000\n")), 9000.0, "no clamp");
+        assert_eq!(nebula_radius(&odf("effectRadius = -40\n")), 0.0);
+        assert_eq!(nebula_draw_radius(&odf("")), NEBULA_DRAW_RADIUS);
+        assert_eq!(nebula_draw_radius(&odf("effectRadius = 9000\n")), 9000.0);
         assert_eq!(field_radius(&odf("fieldRadius = 125\n")), 125.0);
         assert_eq!(field_radius(&odf("")), 200.0);
         assert_eq!(field_radius(&odf("fieldRadius = 0\n")), 200.0);

@@ -99,6 +99,8 @@ pub(crate) fn content_with_delay(crew_loss: bool, profile: Option<Profile>, dela
         ("fx_danger2", format!("{calm}nebulaType = 2\n")),
         ("fx_hide", format!("{calm}nebulaType = 3\n")),
         ("fx_sap", format!("{calm}disableCrew = 1\n")),
+        ("fx_fading", format!("{calm}damageValue = 60\ndamageVariance = 0\nlifeTimer = 2\n")),
+        ("fx_spent", format!("{calm}damageValue = 60\ndamageVariance = 0\nlifeTimer = -1\n")),
     ] {
         b = b.unit(nebula(odf, &text));
     }

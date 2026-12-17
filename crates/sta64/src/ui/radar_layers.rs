@@ -100,7 +100,7 @@ impl MapKeys {
 }
 
 /// The shared gameplay and map-view radius readers.
-pub use sta_content::{field_radius, nebula_radius};
+pub use sta_content::{field_radius, nebula_draw_radius};
 
 /// The edge in texels of a class-rule object whose definition has no `mapSize` key (read from the
 /// executable, static; no data key carries it).
