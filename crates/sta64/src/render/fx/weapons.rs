@@ -261,8 +261,9 @@ pub(crate) fn spawn_fx(
         .map(|s| SimEvent::Fired { shooter: s.shooter, weapon: s.weapon, hardpoint: 0, target: Target::Entity(s.node) })
         .collect();
     let batch: Vec<&SimEvent> = msgs.read().map(|m| &m.0).collect();
-    // The hit location each Armada II family shot rolled when it was made, which its drawing aims at.
-    let rolled = rolled_locations(&batch);
+    // The hit location each Armada II family shot rolled when it was made, which its drawing aims at,
+    // and the nodes the simulation chose for it.
+    let rolled = shot_rolls(&batch);
     for (index, (ev, fired)) in batch.into_iter().map(|ev| (ev, true)).chain(mined.iter().map(|m| (m, false))).enumerate() {
         match ev {
             SimEvent::CannonMuzzleReset { shooter, weapon, hardpoint } => {
@@ -292,7 +293,16 @@ pub(crate) fn spawn_fx(
                 let cannon = content.0.profile().has_fo_hook()
                     && (def.fleet_policy.shift_hardpoint
                         || def.raw.class_label().is_some_and(|class| class.eq_ignore_ascii_case("cannonimp")));
-                let muzzle = if cannon {
+                let roll = if fired { rolled.get(&index).copied().unwrap_or_default() } else { ShotRoll::default() };
+                // Armada II family: the node the simulation fired from (`ShotNodes`), `HardpointShift`
+                // alternation included; without it the drawing's own choice.
+                let fired_from = roll.firing.and_then(|index| {
+                    let unit = content.0.unit(link.curr().unit(*shooter)?.def)?;
+                    stock.firing_muzzle(*shooter, unit, *hardpoint, index)
+                });
+                let muzzle = if fired_from.is_some() {
+                    fired_from
+                } else if cannon {
                     let key = (*shooter, *weapon, *hardpoint);
                     let shifted = def.fleet_policy.shift_hardpoint && matches!(target, Target::Entity(_));
                     let previous = if shifted { cannon_muzzles.get(&key).copied() } else { None };
@@ -332,8 +342,7 @@ pub(crate) fn spawn_fx(
                         });
                     }
                 }
-                let location = if fired { rolled.get(&index).copied() } else { None };
-                if stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *shooter, *weapon, *hardpoint, target, muzzle, location) {
+                if stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *shooter, *weapon, *hardpoint, target, muzzle, roll) {
                     continue;
                 }
                 let from = from + muzzle.map_or(Vec3::ZERO, |(_, offset)| offset);
@@ -402,7 +411,7 @@ pub(crate) fn spawn_fx(
                     && let Some(def) = content.0.weapon(*weapon).filter(|d| super::a1::beam_per_hit(d))
                 {
                     let hardpoint = stock.nearest_hardpoint(&link, *by, def, *target, alpha);
-                    stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *by, *weapon, hardpoint, &Target::Entity(*target), None, None);
+                    stock.try_spawn(&mut cmds, &link, &clock, &offsets, def, *by, *weapon, hardpoint, &Target::Entity(*target), None, ShotRoll::default());
                 }
                 // The earliest matching shot in flight has arrived.
                 let hit = live
@@ -569,21 +578,36 @@ fn apply_alpha(clock: Res<AnimClock>, mats: Option<ResMut<Assets<FxQuadMaterial>
     }
 }
 
-/// The hit location each `Fired` of `batch` rolled, by the `Fired`'s place in the batch. The
-/// simulation sends a shot's `HitLocationRolled` after its `Fired` and before the next `Fired`
-/// of that mount at that target, so two shots of one mount at one target in the same batch
-/// each keep their own location (a shot that missed rolls none).
-fn rolled_locations(batch: &[&SimEvent]) -> std::collections::BTreeMap<usize, u8> {
+/// What the simulation chose for one shot when it was made (Armada II family): the hit location
+/// it rolled, the node of its weapon it leaves from and the node of the location it flies to.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct ShotRoll {
+    pub(super) location: Option<u8>,
+    pub(super) firing: Option<u16>,
+    pub(super) aim: Option<u16>,
+}
+
+/// What each `Fired` of `batch` chose, by the `Fired`'s place in the batch. The simulation sends
+/// a shot's `HitLocationRolled` and `ShotNodes` after its `Fired` and before the next `Fired` of
+/// that mount at that target, so two shots of one mount at one target in the same batch each
+/// keep their own (a shot that missed rolls no location).
+fn shot_rolls(batch: &[&SimEvent]) -> std::collections::BTreeMap<usize, ShotRoll> {
     let mut last_fired = std::collections::BTreeMap::new();
-    let mut rolled = std::collections::BTreeMap::new();
+    let mut rolled: std::collections::BTreeMap<usize, ShotRoll> = std::collections::BTreeMap::new();
     for (index, ev) in batch.iter().enumerate() {
         match ev {
             SimEvent::Fired { shooter, weapon, hardpoint, target: Target::Entity(id) } => {
                 last_fired.insert((*shooter, *weapon, *hardpoint, *id), index);
             }
             SimEvent::HitLocationRolled { shooter, weapon, hardpoint, target, location } => {
-                if let Some(fired) = last_fired.remove(&(*shooter, *weapon, *hardpoint, *target)) {
-                    rolled.insert(fired, *location);
+                if let Some(&fired) = last_fired.get(&(*shooter, *weapon, *hardpoint, *target)) {
+                    rolled.entry(fired).or_default().location = Some(*location);
+                }
+            }
+            SimEvent::ShotNodes { shooter, weapon, hardpoint, target, firing, aim } => {
+                if let Some(&fired) = last_fired.get(&(*shooter, *weapon, *hardpoint, *target)) {
+                    let roll = rolled.entry(fired).or_default();
+                    (roll.firing, roll.aim) = (*firing, *aim);
                 }
             }
             _ => {}
@@ -610,12 +634,14 @@ mod tests {
         let (shooter, target, weapon) = (EntityId(1), EntityId(2), ContentKey(7));
         let fired = SimEvent::Fired { shooter, weapon, hardpoint: 0, target: Target::Entity(target) };
         let rolled = |location| SimEvent::HitLocationRolled { shooter, weapon, hardpoint: 0, target, location };
+        let nodes = |firing, aim| SimEvent::ShotNodes { shooter, weapon, hardpoint: 0, target, firing: Some(firing), aim };
         let (first, second, missed) = (rolled(2), rolled(6), fired.clone());
-        let batch = [&fired, &first, &missed, &fired, &second];
-        let locations = rolled_locations(&batch);
-        assert_eq!(locations.get(&0), Some(&2), "the first shot keeps its own location");
-        assert_eq!(locations.get(&2), None, "a shot that missed rolled none");
-        assert_eq!(locations.get(&3), Some(&6));
+        let (first_nodes, missed_nodes, second_nodes) = (nodes(1, Some(3)), nodes(0, None), nodes(2, Some(0)));
+        let batch = [&fired, &first, &first_nodes, &missed, &missed_nodes, &fired, &second, &second_nodes];
+        let rolls = shot_rolls(&batch);
+        assert_eq!(rolls.get(&0), Some(&ShotRoll { location: Some(2), firing: Some(1), aim: Some(3) }), "the first shot keeps its own");
+        assert_eq!(rolls.get(&3), Some(&ShotRoll { location: None, firing: Some(0), aim: None }), "a shot that missed rolled no location");
+        assert_eq!(rolls.get(&5), Some(&ShotRoll { location: Some(6), firing: Some(2), aim: Some(0) }));
     }
 
     fn timeline(db: &sta_content::ContentDb) -> String {

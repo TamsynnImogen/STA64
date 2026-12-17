@@ -154,6 +154,13 @@ pub enum SimEvent {
     /// gave it in the seat's name ([`CommandKind::ScriptOrder`](crate::command::CommandKind)),
     /// the same on every peer and in replays. Not hashed. Appended to preserve event tags.
     Ordered { units: Vec<EntityId>, player: PlayerId, seq: u32, kind: OrderedKind, by_script: bool },
+    /// After a [`SimEvent::Fired`] at a unit (and its [`SimEvent::HitLocationRolled`], if any),
+    /// before that mount's next `Fired` at that target, Armada II family: `firing`, the node of
+    /// the weapon's resolved list the shot leaves from (`combat::fire_node`); `aim`, the node of
+    /// the rolled location's resolved aim list it flies to. Indices count the listed names the
+    /// unit's model has, in list order (`root` included). Sent when either is known. Appended to
+    /// preserve event tags.
+    ShotNodes { shooter: EntityId, weapon: ContentKey, hardpoint: u8, target: EntityId, firing: Option<u16>, aim: Option<u16> },
 }
 
 /// The order kinds [`SimEvent::Ordered`] reports.

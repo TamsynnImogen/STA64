@@ -28,6 +28,9 @@ sources:
   - crates/sta_sim/src/orders/missile_detonator.rs
   - crates/sta64/src/render/turrets.rs
   - crates/sta64/src/render/fx/stock_shots.rs
+  - crates/sta_sim/src/combat/fire_node.rs
+  - crates/sta_sim/src/combat/flight.rs
+  - crates/sta64/src/render/fx/weapons.rs
   - crates/sta64/src/render/fx/impacts.rs
 adr:
   - "0004 D1"
@@ -259,8 +262,7 @@ does not have are dropped; an empty list aims at the model's centre.
   critical hits aim at the centre.
 - In the Armada II family the location is rolled when the shot is fired, the
   shot flies to that location's node and the hit lands there. The shooter's
-  firing node is the node of the weapon's `weaponHardpoints#` list nearest the
-  target. A shot or beam that a reflector sends back rolls its location again
+  firing node is the node the shot leaves from (see [Firing nodes](#firing-nodes)). A shot or beam that a reflector sends back rolls its location again
   on the ship it now hits. With `cfgFACING_WEIGHT` above 0 in `RTS_CFG.h`, that
   share of the roll favours locations whose nodes are near the shooter
   (`cfgFACING_CONSTANT` sets how fast the pull falls off with distance). The
@@ -332,6 +334,42 @@ In Armada II and Fleet Operations a weapon ODF without `range` or `shotDelay`,
 and a craft without `rangeScan`, takes the class's built-in value, as the
 originals do; Native reads an absent key as zero. Write the keys out to be sure
 of the value.
+
+## Firing nodes
+
+In Armada II and Fleet Operations each shot leaves from one node of its weapon's
+`weaponHardpoints#` list. Names the model does not have are dropped. Of the
+rest, a node is usable when no planet lies across the line from the node to the
+target's centre; the shot leaves from the usable node nearest the target's
+centre, the first listed winning a tie. That node is where the shot starts,
+where its muzzle is drawn, and the firing node its hit location measures from.
+Range and arc are tested once for the weapon, from the ship's centre.
+
+- A weapon with no usable node does not fire and does not reload. A ship does not
+  pick a target that lies behind a planet; a ship ordered to attack one keeps
+  closing until it has a line of fire, even when the target is in range.
+- Only the planet class blocks, by its bounding sphere; background planets and
+  moons do not. A planet never blocks a shot at itself.
+- A slot without `weaponHardpoints#`, or one naming only nodes the model lacks,
+  never fires: there is no fallback to the model's centre. Name `root` to fire
+  from the centre.
+- A weapon gained in play fires from `extraWeaponHardpoints` (Fleet Operations),
+  else from the first weapon slot's list. In Fleet Operations 3.x a ship
+  without `extraWeaponHardpoints` gives such a weapon no list, so it never fires
+  (interim, not measured in the game).
+- A Fleet Operations cannon with `HardpointShift` passes over the node it fired
+  from last unless no other node is usable, so its shots alternate between its
+  best two usable nodes; the end of its firing cycle starts it over.
+
+Armada I and Native fire from the slot's first node, or the centre, and ignore
+planets in the way.
+
+```ini title="mymod_cruiser.odf"
+weapon1 = "mymod_phaser"
+weaponHardpoints1 = "hp_phaser_dorsal" "hp_phaser_ventral" "hp_phaser_aft"
+weapon2 = "mymod_torpedo"
+weaponHardpoints2 = "root"
+```
 
 ## Numbered weapon slots
 

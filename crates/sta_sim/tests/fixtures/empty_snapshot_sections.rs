@@ -66,6 +66,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // per-object invincible flags missions wrote
     0, // converted Mine attacks
     0, // guided freight motions
+    0, // `HardpointShift` mounts' last nodes
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

@@ -375,6 +375,7 @@ fn hit_hardpoints(def: &UnitDef, sod: &Sod, profile: Profile) -> crate::target_h
             .collect(),
         extra_origins: crate::target_hardpoints::extra_weapon_nodes(def, profile).into_iter().filter_map(node_offset).collect(),
         locations: std::array::from_fn(|i| lists[i].iter().filter(|n| !n.is_empty()).filter_map(|n| node_offset(n)).collect()),
+        resolved: true,
     }
 }
 

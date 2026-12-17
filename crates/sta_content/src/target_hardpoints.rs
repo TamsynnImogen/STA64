@@ -23,12 +23,18 @@
 //!   hardpoint list of the unit's first weapon slot, which is the stock rule for every such
 //!   weapon.
 //!   Armada I and stock Armada II do not read the key (ignored on purpose). INTERIM: with the
-//!   key absent FO 3.x's hook takes no valid list, and what it then does is not measured; the
-//!   stock fallback stands in.
+//!   key absent FO 3.x's hook hands the weapon no valid list (read from the hook, static; what
+//!   the game then does is not measured): the gained weapon takes an empty list and never
+//!   fires, the one rule below.
 //!
-//! - **Firing node.** A weapon whose hardpoint list names several nodes fires each shot from
-//!   the listed node nearest its target; that node is the shooter's firing node for the aim
-//!   and the facing blend.
+//! - **Firing node (Armada II family).** Each shot leaves from one node of the weapon's list:
+//!   of the names the model has, the nodes whose line to the target's centre no planet blocks,
+//!   the one nearest the target's centre, the first listed winning ties. Reach and arc are
+//!   tested once for the weapon, from the unit's centre. A weapon with no such node does not
+//!   fire: an absent or empty `weaponHardpoints#` and a list of names the model lacks give an
+//!   empty list (no fallback to the model root), so that weapon never fires (read from the
+//!   executable, static). That node is the shot's launch point and the shooter's firing node
+//!   for the aim and the facing blend (`sta_sim::combat::fire_node`).
 //! - **When the location is rolled (Armada II family).** When the shot is made, not when it
 //!   lands: the location and the aim node are chosen at fire, the shot flies to that node and
 //!   the hit is applied there.
@@ -85,19 +91,22 @@ impl AimLocation {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HitHardpoints {
     /// Per authored weapon mount, its firing nodes in list order (every name of its
-    /// `weaponHardpoints#` list the model has); a mount with none is left out (it fires from
-    /// the unit's centre).
+    /// `weaponHardpoints#` list the model has); a mount with none is left out (it never fires).
     pub origins: Vec<(usize, Vec<Vec3>)>,
     /// The firing nodes of a weapon the unit gains in play ([`extra_weapon_nodes`], the names
     /// the model has, in list order).
     pub extra_origins: Vec<Vec3>,
     /// Per location in [`LocationAims::all`] order, the aim nodes in list order.
     pub locations: [Vec<Vec3>; 7],
+    /// The lists were resolved against the unit's model. Without a model (a test definition, a
+    /// missing file) a weapon fires from the unit's centre.
+    pub resolved: bool,
 }
 
 impl HitHardpoints {
     /// The firing nodes of mount `slot` (a slot past `authored` is a weapon gained in play);
-    /// empty when it has none (the unit's centre).
+    /// empty when it has none (with [`Self::resolved`] it never fires, else it fires from the
+    /// unit's centre).
     pub fn firing_nodes(&self, slot: usize, authored: usize) -> &[Vec3] {
         if slot >= authored {
             return &self.extra_origins;
@@ -111,7 +120,7 @@ impl HitHardpoints {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.origins.is_empty() && self.extra_origins.is_empty() && self.locations.iter().all(Vec::is_empty)
+        !self.resolved && self.origins.is_empty() && self.extra_origins.is_empty() && self.locations.iter().all(Vec::is_empty)
     }
 }
 
@@ -138,21 +147,26 @@ pub fn aim_names(stats: &UnitStatsDef, profile: Profile, location: AimLocation) 
 /// The node names a weapon `def` gains in play fires from: the whole `extraWeaponHardpoints`
 /// list where the profile reads it and it names something, else the whole hardpoint list of
 /// the unit's first weapon slot (the stock rule; the Fleet Operations hooks pass every listed
-/// name, read from the hooks, static). Empty: the unit has neither (the unit's centre).
+/// name, read from the hooks, static). Empty: the unit has neither, or FO 3.x without the key
+/// (INTERIM, see the module notes).
 pub fn extra_weapon_nodes(def: &UnitDef, profile: Profile) -> Vec<&str> {
     let listed: Vec<&str> = def.stats.extra_weapon_hardpoints.iter().map(String::as_str).filter(|n| !n.is_empty()).collect();
     if reads_extra_weapon_hardpoints(profile) && !listed.is_empty() {
         return listed;
     }
+    if profile == Profile::Fo3 {
+        return Vec::new();
+    }
     if def.hardpoints.is_empty() { Vec::new() } else { mount_nodes(def, 0) }
 }
 
 /// The node names of authored mount `slot`, in list order: the whole `weaponHardpoints#`
-/// list, or its one node. Empty past the authored mounts.
+/// list, or its one node. Empty past the authored mounts, and in the Armada II family for a
+/// slot without names (`UnitDef::mount_nodes` keeps its empty list).
 fn mount_nodes(def: &UnitDef, slot: usize) -> Vec<&str> {
     let listed = def.mount_nodes.iter().find(|(index, _)| *index as usize == slot).map(|(_, names)| names);
     match (listed, def.hardpoints.get(slot)) {
-        (Some(names), _) if !names.is_empty() => names.iter().map(String::as_str).collect(),
+        (Some(names), _) => names.iter().map(String::as_str).collect(),
         (_, Some(hp)) => vec![hp.node.as_str()],
         (_, None) => Vec::new(),
     }
@@ -160,8 +174,8 @@ fn mount_nodes(def: &UnitDef, slot: usize) -> Vec<&str> {
 
 /// Every node a weapon at mount `slot` of `def` may fire from, in list order: its own
 /// hardpoint list, or for a slot past the authored ones (a weapon gained in play)
-/// [`extra_weapon_nodes`]. The original fires each shot from the listed node nearest the
-/// target (read from the executable, static).
+/// [`extra_weapon_nodes`]. The original fires each shot from one of them (see the module
+/// notes).
 pub fn weapon_nodes(def: &UnitDef, profile: Profile, slot: usize) -> Vec<&str> {
     if slot < def.hardpoints.len() { mount_nodes(def, slot) } else { extra_weapon_nodes(def, profile) }
 }
@@ -294,7 +308,9 @@ mod tests {
         let def = armed();
         for profile in Profile::ALL {
             assert_eq!(weapon_node(&def, profile, 1), Some("slot_two"), "an authored slot keeps its own node");
-            assert_eq!(weapon_node(&def, profile, 2), Some("slot_one"), "{profile:?}");
+            // INTERIM (FO 3.x): its hook hands a gained weapon no list without the key.
+            let gained = if profile == Profile::Fo3 { None } else { Some("slot_one") };
+            assert_eq!(weapon_node(&def, profile, 2), gained, "{profile:?}");
         }
         assert_eq!(weapon_node(&UnitDef::new("bare", "cruiser"), Profile::Fo4, 0), None, "no weapon slot: the centre");
     }
@@ -306,8 +322,17 @@ mod tests {
         for profile in Profile::ALL {
             assert_eq!(weapon_nodes(&def, profile, 0), ["slot_one", "slot_one_b"], "{profile:?}");
             assert_eq!(weapon_nodes(&def, profile, 1), ["slot_two"], "{profile:?}");
-            assert_eq!(weapon_nodes(&def, profile, 2), ["slot_one", "slot_one_b"], "{profile:?}: the first slot's whole list");
+            let gained: &[&str] = if profile == Profile::Fo3 { &[] } else { &["slot_one", "slot_one_b"] };
+            assert_eq!(weapon_nodes(&def, profile, 2), gained, "{profile:?}: the first slot's whole list");
         }
+    }
+
+    #[test]
+    fn an_armada_two_family_slot_without_names_has_no_node() {
+        let mut def = armed();
+        def.mount_nodes = vec![(1, Vec::new())];
+        assert!(weapon_nodes(&def, Profile::Fo4, 1).is_empty(), "no fallback to the slot's node or the root");
+        assert_eq!(weapon_nodes(&def, Profile::Fo4, 0), ["slot_one"]);
     }
 
     #[test]

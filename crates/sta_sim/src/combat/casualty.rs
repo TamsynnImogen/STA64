@@ -246,32 +246,10 @@ pub(crate) fn facing_shares(firing: sta_core::Vec3, t: &Entity, hit: &sta_conten
     shares
 }
 
-/// Squared distance between two points in raw fixed-point bits, exact and overflow-free.
-fn distance_sq(a: sta_core::Vec3, b: sta_core::Vec3) -> u128 {
-    [(a.x, b.x), (a.y, b.y), (a.z, b.z)].into_iter()
-        .map(|(p, q)| { let d = p.to_bits().abs_diff(q.to_bits()) as u128; d * d })
-        .fold(0u128, u128::saturating_add)
-}
-
-/// `local` (scaled model space) on `unit` in world space.
-fn on_unit(unit: &Entity, local: sta_core::Vec3) -> sta_core::Vec3 {
-    let offset = crate::group::rotate_offset(local, unit.heading);
-    sta_core::Vec3 { x: unit.pos.x + offset.x, y: unit.pos.y + offset.y, z: unit.pos.z + offset.z }
-}
-
 /// The index of the node of `nodes` (scaled model space on `unit`) nearest `from` (world
 /// space); the first listed wins ties. `None`: no nodes.
 fn nearest_node(nodes: &[sta_core::Vec3], unit: &Entity, from: sta_core::Vec3) -> Option<usize> {
-    nodes.iter().enumerate().map(|(i, &local)| (distance_sq(on_unit(unit, local), from), i)).min().map(|(_, i)| i)
-}
-
-/// The firing node of a shot from mount `slot` of `def` (on `shooter`) at a target centred at
-/// `target`, world space: the mount's listed node nearest the target, the first listed winning
-/// ties; the shooter's centre when the mount has none (read from the executable, static).
-/// INTERIM: the original passes over a node out of range or arc first; every node counts here.
-pub(crate) fn firing_node(def: &UnitDef, slot: usize, shooter: &Entity, target: sta_core::Vec3) -> sta_core::Vec3 {
-    let nodes = def.hit_hardpoints.firing_nodes(slot, def.hardpoints.len());
-    nearest_node(nodes, shooter, target).map_or(shooter.pos, |i| on_unit(shooter, nodes[i]))
+    nodes.iter().enumerate().map(|(i, &local)| (super::fire_node::distance_sq(super::fire_node::on_unit(unit, local), from), i)).min().map(|(_, i)| i)
 }
 
 /// The aim node of a shot whose hit was rolled to `location` on `t`: the index of that

@@ -36,11 +36,13 @@
 //! - **Beam timeline** (measured for the grow, full and retract times, no fade). Over
 //!   `lifeSpan`: the end grows out of the muzzle over the first `travelTimeFraction`, the beam is
 //!   full, the start retracts into the end over the last fraction. No brightness fade. The start
-//!   is the firing hardpoint's node of the posed model, followed live; without the node the
-//!   unit's centre (INTERIM).
+//!   is the firing hardpoint's node of the posed model, followed live: in the Armada II family the
+//!   node the simulation fired from (`SimEvent::ShotNodes`, `sta_sim::combat::fire_node`); without
+//!   the node the unit's centre (INTERIM).
 //! - **Beam end**, per tick (measured): a planet's bounding sphere towards the muzzle; a craft with
 //!   shields up whose ordnance does not `ignoreShield` the shield ellipsoid, found with the shield
-//!   hit's own ellipsoid ([`Body::shield_frame`]); a craft otherwise the node of the hit location's
+//!   hit's own ellipsoid ([`Body::shield_frame`]); a craft otherwise the aim node the simulation chose
+//!   (`SimEvent::ShotNodes`), else the node of the hit location's
 //!   aim list nearest the muzzle at fire, first listed winning ties, the centre when the list names no
 //!   node of the model (read from the executable, static; the lists per profile are
 //!   `sta_content::target_hardpoints`: `hullTargetHardpoints` and `criticalTargetHardpoints` have no
@@ -88,7 +90,7 @@ use sta_sim::{ContentKey, EntityId, SimEvent, TICK_HZ, Tick};
 
 use super::stock_flares::{self, Anchor, Flare, FlareKind, FlareSpec, NodeParticles};
 use super::stock_shield_hits::{self, BeamFractions, CapOrigin, CapRequest, ShieldCapQueue};
-use super::weapons::{point, shifted, shot_seed};
+use super::weapons::{point, shifted, shot_seed, ShotRoll};
 use crate::app::GameSet;
 use crate::clock::AnimClock;
 use crate::render::profile::{Effect, ProfileEffects, RenderProfile};
@@ -668,6 +670,24 @@ impl StockShots<'_, '_> {
         Some((node, self.node_offset(unit, node)?))
     }
 
+    /// Node `index` of `names` on `unit`, counting only the names its model has (`root` always
+    /// counts), as the simulation's resolved lists count them, and where it is now. `None` for
+    /// `root` (the unit's origin) or a name the drawn model lacks.
+    pub(super) fn listed_node(&self, unit: EntityId, names: &[&str], index: u16) -> Option<(Entity, Vec3)> {
+        let name = names.iter().filter(|name| !name.is_empty())
+            .filter(|name| name.eq_ignore_ascii_case("root") || self.find_node(unit, name).is_some())
+            .nth(usize::from(index))?;
+        let node = self.find_node(unit, name)?;
+        Some((node, self.node_offset(unit, node)?))
+    }
+
+    /// The node the simulation fired mount `slot` from (`SimEvent::ShotNodes`): `index` of the
+    /// slot's resolved list (`sta_content::target_hardpoints::weapon_nodes`).
+    pub(super) fn firing_muzzle(&self, unit: EntityId, def: &sta_content::UnitDef, slot: u8, index: u16) -> Option<(Entity, Vec3)> {
+        let profile = self.content.as_deref().map_or(sta_content::Profile::Native, |c| c.0.profile());
+        self.listed_node(unit, &sta_content::target_hardpoints::weapon_nodes(def, profile, usize::from(slot)), index)
+    }
+
     pub(super) fn cannon_muzzle(
         &self, unit: EntityId, def: &sta_content::UnitDef, slot: u8, direction: Vec3, previous: Option<Entity>,
     ) -> Option<(Entity, Vec3)> {
@@ -723,9 +743,10 @@ impl StockShots<'_, '_> {
         weapon: ContentKey,
         hardpoint: u8,
         target: &Target,
-        cannon_muzzle: Option<(Entity, Vec3)>,
-        location: Option<u8>,
+        chosen_muzzle: Option<(Entity, Vec3)>,
+        roll: ShotRoll,
     ) -> bool {
+        let location = roll.location;
         let (Some(tables), Some(content)) = (self.tables.as_deref(), self.content.as_deref()) else { return false };
         let Some(spec) = stock_spec(self.look(), def, &tables.0) else { return false };
         let alpha = clock.alpha();
@@ -751,7 +772,7 @@ impl StockShots<'_, '_> {
             }
             _ => None,
         };
-        let muzzle_node = cannon_muzzle.or_else(|| content.0.unit(shooter_view.def)
+        let muzzle_node = chosen_muzzle.or_else(|| content.0.unit(shooter_view.def)
             .and_then(|unit| self.muzzle_offset(shooter, unit, hardpoint)));
         let (node, offset) = muzzle_node.map_or((None, Vec3::ZERO), |(node, offset)| (Some(node), offset));
         let native_muzzle = self.native_muzzle(link, shooter, hardpoint);
@@ -774,6 +795,11 @@ impl StockShots<'_, '_> {
                         location_by_weights(d, f64::from(seed) / 10.24 * 100.0)
                     });
                     let names = aim_names(&d.stats, content.0.profile(), at);
+                    // The aim node the simulation chose; without it the one nearest the muzzle.
+                    if let Some(aim) = roll.aim {
+                        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+                        return self.listed_node(*id, &names, aim).map(|(node, _)| node);
+                    }
                     names.iter().filter(|n| !n.is_empty())
                         .filter_map(|name| {
                             let node = self.find_node(*id, name)?;

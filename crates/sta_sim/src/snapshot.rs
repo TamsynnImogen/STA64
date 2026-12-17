@@ -917,6 +917,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.specials.invincible_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.ship_attack_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.economy.freight_motions()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.weapons.shift_nodes_rec()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1497,6 +1498,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the `HardpointShift` mounts' last nodes.
+        let (shift_node_rows, rest): (crate::combat::weapons::ShiftNodesRec, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1691,6 +1698,7 @@ impl Sim {
             .ok_or_else(|| corrupt("ammunition or resupply weapon state"))?;
         weapons.restore_cannon_progress(cannon_progress, &units, content.as_deref()).ok_or_else(|| corrupt("CannonImp cycle"))?;
         weapons.restore_cannon_history(cannon_history, &units, content.as_deref()).ok_or_else(|| corrupt("CannonImp target history"))?;
+        weapons.restore_shift_nodes(shift_node_rows, &units).ok_or_else(|| corrupt("HardpointShift nodes"))?;
         if content.as_ref().is_some_and(|db| db.profile().is_armada2()) {
             weapons.restore_legacy_damage(legacy_damage_through).ok_or_else(|| corrupt("legacy weapon damage"))?;
         } else if legacy_damage_through.is_some_and(|through| through != 0) {
@@ -2601,13 +2609,13 @@ mod tests {
 
         // No trailer is damage, not another build; the last numbered format had none and loads.
         assert!(matches!(Sim::from_snapshot(body, sim.content.clone()), Err(SnapshotError::Corrupt(_))));
-        // Format 127 ends before the records appended in the development format, here fifteen empty
+        // Format 127 ends before the records appended in the development format, here sixteen empty
         // lists and an unset game speed: the special energy maximums, the resource node flags, the script-written objects
         // (three lists), the crew trade tally, the craft-system fields, the seen nodes and the draw
         // scales and seat colours (two lists), the remembered drop-off stations and the computer
         // players' resource plans, then the script's unset game speed, the invincible flags and the
-        // converted Mine attacks and freight motions (three empty lists).
-        let mut numbered = body[..body.len() - 16].to_vec();
+        // converted Mine attacks, freight motions and `HardpointShift` nodes (four empty lists).
+        let mut numbered = body[..body.len() - 17].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

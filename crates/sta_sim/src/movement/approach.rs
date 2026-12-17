@@ -646,6 +646,8 @@ impl Sim {
         let seats = !self.players.is_empty();
         let seen = if attacks.is_empty() || !seats { Vec::new() } else { crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), crate::relations::Diplomacy::new(&self.players, &self.relations), &self.specials, &self.subsystems, self.clock).shared };
         let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
+        // Armada II family: planets across the line of fire (`combat::fire_node`); empty elsewhere.
+        let planets = if attacks.is_empty() { Default::default() } else { crate::combat::fire_node::Planets::of(&db, &self.units) };
         for (id, tid) in attacks {
             if self.scripted.a1_special_detouring(id) || db.profile() == sta_content::Profile::Sta2Classic && self.wormhole_transit.in_transit(id) {
                 continue;
@@ -718,7 +720,10 @@ impl Sim {
             } else {
                 centre > range
             };
-            let closer = a1_band.map_or(d > w - buffer - r_t || out_of_reach, |(distance, range)| {
+            // Armada II family: a planet across the line from the attacker's centre to the target
+            // keeps it closing, whatever the distance (read from the executable, static).
+            let blocked = planets.block(u.pos, t.pos, t.id);
+            let closer = a1_band.map_or(d > w - buffer - r_t || out_of_reach || blocked, |(distance, range)| {
                 distance > range - Fixed::from_int(50)
             });
             let goal = if closer {
