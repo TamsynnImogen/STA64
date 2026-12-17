@@ -71,7 +71,7 @@ pub fn attach<'a>(
     for unit in units {
         unit.repair_attachment = None;
         let authored = unit.repair.repair_hardpoint.as_deref();
-        let default_node = (profile.is_armada2() && unit.is_repair_facility(profile)).then_some("repair");
+        let default_node = ((profile.is_armada2() || profile == crate::Profile::Sta1Classic && unit.class.0 == "shipyard") && unit.is_repair_facility(profile)).then_some("repair");
         let Some(node) = authored.or(default_node) else {
             continue;
         };

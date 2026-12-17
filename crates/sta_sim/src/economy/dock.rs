@@ -70,15 +70,11 @@ impl Berth {
         }
         let width = span(db, ship, true);
         let clearance = dist(station, self.pos) + width;
+        let craft = db.unit(ship)?;
         Some(DockFrame {
             entry: self.waiting_point(clearance),
             exit: self.along(self.extent + clearance),
-            a1_limits: (db.profile() == sta_content::Profile::Sta1Classic).then(|| {
-                let stats = &db.unit(ship).expect("miner definition").stats;
-                // Dock speed multiplier and yaw cap (Armada I executable, static).
-                (stats.docking_speed_factor.unwrap_or(Fixed::from_int(2)),
-                 stats.docking_yaw.unwrap_or(Fixed::from_f64(0.48)))
-            }),
+            a1_limits: (db.profile() == sta_content::Profile::Sta1Classic).then(|| DockFrame::limits(craft)),
             heading: self.heading,
             point: self.pos,
         })

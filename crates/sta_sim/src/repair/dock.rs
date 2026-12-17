@@ -24,7 +24,29 @@ pub(crate) struct DockFrame {
 }
 
 impl DockFrame {
-    pub fn new(yard: &Entity, bay: &UnitDef, craft: &UnitDef, waiting: Fixed) -> Option<Self> {
+    pub(crate) fn limits(craft: &UnitDef) -> (Fixed, Fixed) {
+        (craft.stats.docking_speed_factor.unwrap_or(Fixed::from_int(2)),
+         craft.stats.docking_yaw.unwrap_or(Fixed::from_f64(0.48)))
+    }
+
+    pub fn new(profile: sta_content::Profile, yard: &Entity, bay: &UnitDef, craft: &UnitDef, waiting: Fixed) -> Option<Self> {
+        if profile == sta_content::Profile::Sta1Classic {
+            use crate::group::{rotate_offset, unit_vec_xz};
+            let node = bay.repair_attachment?;
+            let forward = rotate_offset(node.axes[2], yard.heading);
+            let heading = unit_vec_xz(forward.x, forward.z).unwrap_or(yard.heading);
+            let origin = add(yard.pos, rotate_offset(scale_position(node.origin, bay.scale), yard.heading));
+            // Armada I offsets the repair queue behind the named hardpoint (executable, static).
+            // The absent buffer and clearance are interim. Do not apply Armada II repairSide.
+            let point = sub(origin, mul(forward, bay.stats.docking_buffer.unwrap_or(Fixed::ZERO)));
+            let span = bay.radius + craft.radius + length(sub(point, yard.pos)) + Fixed::from_int(25);
+            let axis = Vec3 { x: heading.0, y: Fixed::ZERO, z: heading.1 };
+            return Some(Self {
+                point, heading, entry: sub(point, mul(axis, span + waiting)),
+                exit: add(point, mul(axis, span)), a1_limits: Some(Self::limits(craft)),
+            });
+        }
+        if !profile.is_armada2() { return None; }
         // Shipyard::InitializeGeometry (004bb2c0) creates a forward node at
         // 1.5 times the yard's radius when the SOD has no named node.
         let (local, forward) = match bay.repair_attachment {

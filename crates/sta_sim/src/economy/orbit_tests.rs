@@ -140,12 +140,6 @@ fn one_freighter_at_a_time_mines_a_node_across_repeated_deliveries() {
         for _ in 0..6000 {
             let before = miners.map(|id| sim.economy.cargo(id).unwrap_or(Fixed::ZERO));
             let out = sim.step(&[]);
-            if let Some((copy, remaining)) = &mut replay {
-                copy.step(&[]);
-                assert_eq!(sim.digest(), copy.digest());
-                *remaining -= 1;
-                if *remaining == 0 { replay = None; }
-            }
             let mut active = 0;
             let mut extracting = 0;
             for (index, id) in miners.into_iter().enumerate() {

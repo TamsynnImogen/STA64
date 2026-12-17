@@ -2601,13 +2601,13 @@ mod tests {
 
         // No trailer is damage, not another build; the last numbered format had none and loads.
         assert!(matches!(Sim::from_snapshot(body, sim.content.clone()), Err(SnapshotError::Corrupt(_))));
-        // Format 127 ends before the records appended in the development format, here thirteen empty
+        // Format 127 ends before the records appended in the development format, here fifteen empty
         // lists and an unset game speed: the special energy maximums, the resource node flags, the script-written objects
         // (three lists), the crew trade tally, the craft-system fields, the seen nodes and the draw
         // scales and seat colours (two lists), the remembered drop-off stations and the computer
         // players' resource plans, then the script's unset game speed, the invincible flags and the
-        // converted Mine attacks (two empty lists).
-        let mut numbered = body[..body.len() - 15].to_vec();
+        // converted Mine attacks and freight motions (three empty lists).
+        let mut numbered = body[..body.len() - 16].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

@@ -894,10 +894,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     d.stats = stats(odf, &file, warnings);
     if profile == crate::Profile::Sta1Classic {
         // Mining station queue and craft path follower (Armada I executable, static).
-        if d.class.0 == "mining" {
+        if matches!(d.class.0.as_str(), "mining" | "shipyard") {
             d.stats.docking_buffer = odf.f32("dockingBuffer").filter(|x| x.is_finite()).map(|x| Fixed::from_f64(x.into()));
         }
-        if d.class.0 == "freighter" {
+        if d.class.0 == "freighter" || phys.is_some() {
             let flight = |key| phys.and_then(|p| p.f32(key)).or_else(|| odf.f32(key))
                 .filter(|x| x.is_finite()).map(|x| Fixed::from_f64(x.into()));
             d.stats.docking_speed_factor = flight("dockingSpeedFactor");

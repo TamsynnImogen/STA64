@@ -2,6 +2,6 @@ key = "yawRotationRate"
 
 [support]
 status = "partial"
-note = "Armada I caps the turn rate along the guided mining approach. Other queue paths remain open under #2004."
+note = "Armada I caps the turn rate along the guided mining and repair approaches. Other queue paths remain open under #2004."
 ignored = ["A2", "FO3", "FO4", "Roots"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

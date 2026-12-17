@@ -534,8 +534,7 @@ impl Sim {
             let repairing = line.first().copied().filter(|&head| match self.repairs.motion(head) {
                 Some(motion) => motion == DockMotion::Docked,
                 None => self.units.get(head).is_some_and(|u| {
-                    let framed = db.profile().is_armada2()
-                        && db.unit(u.def).zip(db.unit(y.def)).is_some_and(|(craft, bay)| DockFrame::new(y, bay, craft, Fixed::ZERO).is_some());
+                    let framed = db.unit(u.def).zip(db.unit(y.def)).is_some_and(|(craft, bay)| DockFrame::new(db.profile(), y, bay, craft, Fixed::ZERO).is_some());
                     let radius = |e: &Entity| db.unit(e.def).map_or(Fixed::ZERO, |d| d.radius);
                     !framed && surface(u, radius(u), y, radius(y)) <= dock_reach
                 }),
@@ -587,9 +586,8 @@ impl Sim {
                     continue;
                 }
                 let (Some(u), Some(y)) = (self.units.get(ship), self.units.get(yard)) else { continue };
-                if db.profile().is_armada2()
-                    && let (Some(craft), Some(bay)) = (db.unit(u.def), db.unit(y.def))
-                    && let Some(frame) = DockFrame::new(y, bay, craft, waiting)
+                if let (Some(craft), Some(bay)) = (db.unit(u.def), db.unit(y.def))
+                    && let Some(frame) = DockFrame::new(db.profile(), y, bay, craft, waiting)
                 {
                     waiting = waiting + (craft.radius * Fixed::from_int(2)).max(Fixed::from_int(25));
                     if head {
@@ -681,7 +679,7 @@ impl Sim {
             }
             let frame = self.units.get(ship).zip(self.units.get(yard)).and_then(|(u, y)| {
                 if !alive(u) || !self.repair_yard_ok(db, yard, u.owner) { return None; }
-                DockFrame::new(y, db.unit(y.def)?, db.unit(u.def)?, Fixed::ZERO)
+                DockFrame::new(db.profile(), y, db.unit(y.def)?, db.unit(u.def)?, Fixed::ZERO)
             });
             if let Some(frame) = &frame {
                 let u = self.units.get_mut(ship).expect("valid repair ship");

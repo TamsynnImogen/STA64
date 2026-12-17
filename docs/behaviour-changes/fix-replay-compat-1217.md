@@ -3,7 +3,7 @@
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
 | Freight eligibility and omission of `dilithiumTransferRate` | Sta1Classic | Every transfer class gained a positive fallback | Only mining stations take dilithium and use the mining default | Only the mining class reads the key (executable, static) |
-| `dockingHardpoint`, `dockingBuffer`, `dockingSpeedFactor`, `yawRotationRate` | Legacy | Freight snapped into place and released its berth inside the station | Resolved berths guide entry and release after exit. Armada I applies the offset and path limits | Authored axes and class keys (data and executable, static). Corridor and spline timing interim |
+| `dockingHardpoint`, `dockingBuffer`, `dockingSpeedFactor`, `yawRotationRate` | Legacy | Freight snapped into place and released its berth inside the station | Resolved berths guide entry and release after exit. Armada I applies the offset and path limits to freight and repair | Authored axes and class keys (data and executable, static). Corridor and spline timing interim |
 | Production departure | Legacy | A rally could turn a ship inside the builder | Follow the resolved launch axis before steering to the rally | Model node read from data, acceleration interim |
 | Salvage target | Armada II family | Planar distance and no check for an ordinary tow | Include altitude and skip ships under tow | Derelict search (executable, static) |
 | Shield hit | Legacy Stock | First frame faced the default pole and mesh groups shared an atlas | Face the impact immediately and draw each group with its own UVs and texture. Hook models also draw their hit sprites | Model data and hook trigger (static). Sprite timing needs comparison |

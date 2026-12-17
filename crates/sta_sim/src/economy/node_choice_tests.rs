@@ -35,7 +35,10 @@ pub(super) fn content(profile: Profile, edit: impl Fn(&mut UnitDef)) -> sta_cont
         let mut unit = unit.clone();
         match unit.odf.as_str() {
             "fx_moon" => unit.node_income = Some(rate),
-            "fx_station" => unit.station_mining = Some(sta_content::StationMining { multiplier: None, can_handle: Some([true, false, false, false]) }),
+            "fx_station" => {
+                if profile == Profile::Sta1Classic { unit.class.0 = "mining".into(); }
+                unit.station_mining = Some(sta_content::StationMining { multiplier: None, can_handle: Some([true, false, false, false]) });
+            }
             _ => {}
         }
         edit(&mut unit);

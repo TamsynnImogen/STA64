@@ -394,3 +394,40 @@ fn armada_one_yards_read_repair_time_for_the_whole_system() {
     // 100 / 0.5 = 200 points a second (capped at the 100 missing) against 100 / 50 = 2.
     assert!(lost[0] == 100.0 && lost[1] < 3.0, "{lost:?}");
 }
+
+#[test]
+fn a_rotated_armada_one_repair_queue_uses_its_own_buffer_and_exit() {
+    let db = db_on(Some(sta_content::Profile::Sta1Classic), |u| {
+        if u.odf == "fx_yard" {
+            u.radius = Fixed::from_int(75);
+            u.scale = Fixed::ONE;
+            u.stats.docking_buffer = Some(Fixed::from_int(20));
+            u.repair_attachment = Some(sta_content::repair_geometry::RepairAttachment {
+                origin: v(0, 35), axes: [v(1, 0), Vec3 { y: Fixed::ONE, ..Vec3::ZERO }, v(0, 1)],
+            });
+        }
+    });
+    let mut w = world(db, 0);
+    let (ship, yard) = (w.ship, w.yard);
+    w.sim.units.get_mut(yard).unwrap().heading = (Fixed::ONE, Fixed::ZERO);
+    let craft = w.sim.units.get_mut(ship).unwrap();
+    craft.pos = v(-200, 0);
+    craft.heading = (Fixed::ONE, Fixed::ZERO);
+    craft.hull[0] = Fixed::from_int(600);
+    assert!(!rejected(&w.order(vec![ship], Some(yard))));
+    let mut at_berth = false;
+    for _ in 0..1800 {
+        w.sim.step(&[]);
+        let u = w.sim.unit(ship).unwrap();
+        if w.sim.repairs.guided(ship) && u.pos == v(15, 0) {
+            at_berth = true;
+            assert_eq!(u.heading, (Fixed::ONE, Fixed::ZERO));
+        }
+        if at_berth && !w.sim.repairs.guided(ship) {
+            assert!(u.pos.x > Fixed::from_int(75));
+            assert!(w.whole(ship));
+            return;
+        }
+    }
+    panic!("repair did not complete, at berth {at_berth}");
+}
