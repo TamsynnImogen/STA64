@@ -13,7 +13,7 @@
 //! - **Slots** ([`slot`]): a key the profile's engine does not read is absent; a name the
 //!   events table does not have (exact case) stands for its first, empty event: silence.
 //! - **Fleet Operations combat variants** ([`fo_variant`], Fo3, FleetOps4, Fo4), from the unit's
-//!   [`combat_situation`] and the time it was last attacked.
+//!   [`combat_situation`] as last assessed (every 2 s, or when a counted unit dies) and the time it was last attacked.
 //! - **Builds**, Armada II family: the producer's advisor line as a build starts and as it ends
 //!   ([`construction_line`], with the Fleet Operations `constructionVoice`), the local player's own only.
 //! - **Separation**: a separating weapon's `eventFire`, said by the local player's craft as it separates.
@@ -160,25 +160,54 @@ fn attack_power(def: &UnitDef) -> f32 {
     def.attack_power.map_or(ATTACK_POWER_DEFAULT, |p| p.to_f32())
 }
 
+/// How often a unit's combat situation is reassessed: when 2.0 s of game time have passed since its last assessment
+/// (read from the executable, static: the stock combat assessment the Fleet Operations hooks read, the same in the
+/// Roots engine).
+pub const REASSESS_TICKS: sta_sim::Tick = 2 * sta_sim::TICK_HZ as sta_sim::Tick;
+
 /// The combat situation of `id` that the Fleet Operations variants read (read from the executable, static: the stock
-/// combat assessment, kept by the hooks). Only an armed unit assesses one; an unarmed unit has none. It counts the
-/// other live units within a square on the map plane whose half-side is the larger of the unit's sensor range and its
-/// longest weapon range: the enemy ones, their summed `attackPower`, and the summed `attackPower` of the friendly
-/// ones; neutral units do not count. INTERIM: the original reassesses every 2 s; this counts the units the local
-/// player sees, as the view stands.
-pub fn combat_situation(db: &sta_content::ContentDb, view: &sta_sim::WorldView, me: PlayerId, id: EntityId) -> Combat {
-    let (Some(unit), Some(def)) = (view.unit(id), view.unit(id).and_then(|u| db.unit(u.def))) else { return Combat::default() };
+/// combat assessment, kept by the hooks), with the units it counted. Only an armed unit assesses one; an unarmed unit
+/// has none. It counts the other live units within a square on the map plane (not a circle) whose half-side is the
+/// larger of the unit's scan range times its team's sensor upgrade and its longest regular weapon range (special
+/// weapons do not count): the enemy ones, their summed `attackPower`, and the summed `attackPower` of the friendly
+/// ones; neutral units do not count, nor does a unit that is decloaking. It counts the units the local player's team
+/// sees. The scan range is the one the sensors use now (a nebula's or a disabled sensor's override), as the fog's.
+/// The voice state keeps it between assessments (`assess_combat`).
+pub fn combat_situation(
+    db: &sta_content::ContentDb,
+    view: &sta_sim::WorldView,
+    upgrades: &sta_sim::ship_upgrades::ShipUpgrades,
+    me: PlayerId,
+    id: EntityId,
+) -> Option<(Combat, Vec<EntityId>)> {
+    let unit = view.unit(id)?;
+    let def = db.unit(unit.def)?;
     if !sta_sim::combat::weapons::armed(db, def) {
-        return Combat::default();
+        return None;
     }
-    let reach = def.hardpoints.iter().filter_map(|h| db.weapon(h.weapon.key)).map(|w| w.range.to_f32()).fold(def.sensor.to_f32(), f32::max);
+    let scan = match view.sensor_range_overrides.binary_search_by_key(&id, |row| row.0) {
+        Ok(i) => view.sensor_range_overrides[i].1,
+        Err(_) => def.sensor,
+    };
+    let scan = scan.to_f32() * upgrades.sensor_multiplier(unit.owner).to_f32();
+    let reach = def
+        .hardpoints
+        .iter()
+        .filter_map(|h| db.weapon(h.weapon.key))
+        .filter(|w| sta_sim::combat::weapons::attacks_units(w))
+        .map(|w| w.range.to_f32())
+        .fold(scan, f32::max);
     let at = unit.pos.to_f32();
     let mut c = Combat::default();
+    let mut counted = Vec::new();
     for u in crate::render::units::drawn_units(view, Some(me), false) {
         let Some(d) = db.unit(u.def) else { continue };
         let kind = sta_sim::world::EntityKind::of_def(d);
         let alive = u.hull[0] > sta_sim::Fixed::ZERO && !u.flags.contains(sta_sim::view::UnitFlags::DYING);
-        if u.id == id || !alive || !matches!(kind, sta_sim::world::EntityKind::Craft | sta_sim::world::EntityKind::Station) {
+        // A decloaking unit is skipped unless the team sees cloaked units; STA64's Armada II family has no team-wide
+        // sight of cloaked units, so it is always skipped there.
+        let decloaking = view.cloak_of(u.id).is_some_and(|row| row.phase == sta_sim::view::CloakPhase::Disengaging);
+        if u.id == id || !alive || decloaking || !matches!(kind, sta_sim::world::EntityKind::Craft | sta_sim::world::EntityKind::Station) {
             continue;
         }
         let p = u.pos.to_f32();
@@ -188,12 +217,21 @@ pub fn combat_situation(db: &sta_content::ContentDb, view: &sta_sim::WorldView, 
         let power = attack_power(d);
         if sta_sim::context::is_friend(view, unit.owner, u.owner) {
             c.friendly_power += power;
+            counted.push(u.id);
         } else if u.owner.is_player() {
             c.enemies += 1;
             c.enemy_power += power;
+            counted.push(u.id);
         }
     }
-    c
+    Some((c, counted))
+}
+
+/// A unit's last combat assessment: when it was made (game clock), what it found and the units it counted.
+struct Assessment {
+    at: sta_sim::Tick,
+    combat: Combat,
+    counted: Vec<EntityId>,
 }
 
 /// What a unit says: one of its voice topics, or a fixed advisor line.
@@ -380,6 +418,8 @@ struct VoiceState {
     race: Option<String>,
     /// The simulation tick the waiting build heads were last looked at.
     heads_tick: Option<sta_sim::Tick>,
+    /// The local player's armed units' combat situations, Fleet Operations only ([`assess_combat`]).
+    situations: HashMap<EntityId, Assessment>,
 }
 
 /// Whether a waiting build of `item` says its team race's `insufficientOfficersEvent` (Armada II family; read from the
@@ -428,7 +468,7 @@ impl Plugin for VoicePlugin {
             .init_resource::<VoiceConfig>()
             .init_resource::<VoiceState>()
             .init_resource::<Selection>()
-            .add_systems(Update, (sync_race, run_voices).chain().in_set(GameSet::Audio).before(play_sounds));
+            .add_systems(Update, (sync_race, assess_combat, run_voices).chain().in_set(GameSet::Audio).before(play_sounds));
     }
 }
 
@@ -455,6 +495,52 @@ fn sync_race(
         resolver.0.set_race(race.as_deref());
         st.race.clone_from(&race);
         *sent = Some(race);
+    }
+}
+
+/// Keep the local player's armed units' combat situations as the original engine does (Fo3, FleetOps4, Fo4; read from
+/// the executable, static): a unit reassesses when [`REASSESS_TICKS`] of game time have passed since its last
+/// assessment, or at once when a unit it tracks has died; otherwise a line reads the last one. The engine tracks the
+/// units its target choice keeps (best target, nearest, and so on); STA64 takes every unit the assessment counted. A
+/// unit assesses from the first frame it is armed. Presentation only: nothing here reaches the simulation.
+fn assess_combat(
+    link: Option<Res<SimLink>>,
+    scene: Option<Res<crate::frontend::scene::MenuScene>>,
+    content: Option<Res<ContentRes>>,
+    local: Option<Res<LocalPlayer>>,
+    mut st: ResMut<VoiceState>,
+) {
+    let (Some(link), Some(content), None) = (link, content, scene) else {
+        st.situations.clear();
+        return;
+    };
+    let db = &content.0;
+    if !is_fleet_ops(db.profile()) {
+        st.situations.clear();
+        return;
+    }
+    let me: PlayerId = local.and_then(|l| l.0).unwrap_or(link.player());
+    let view = link.curr();
+    let now = view.clock;
+    let gone = |id: EntityId| view.unit(id).is_none_or(|u| u.hull[0] <= sta_sim::Fixed::ZERO || u.flags.contains(sta_sim::view::UnitFlags::DYING));
+    st.situations.retain(|&id, _| view.unit(id).is_some_and(|u| u.owner == me));
+    let mut upgrades = None;
+    for u in view.units.iter().filter(|u| u.owner == me) {
+        let due = st.situations.get(&u.id).is_none_or(|a| {
+            now < a.at || now - a.at >= REASSESS_TICKS || a.counted.iter().any(|&c| gone(c))
+        });
+        if !due {
+            continue;
+        }
+        let upgrades = upgrades.get_or_insert_with(|| crate::render::fog::view_upgrades(db, view));
+        match combat_situation(db, view, upgrades, me, u.id) {
+            Some((combat, counted)) => {
+                st.situations.insert(u.id, Assessment { at: now, combat, counted });
+            }
+            None => {
+                st.situations.remove(&u.id);
+            }
+        }
     }
 }
 
@@ -560,7 +646,8 @@ fn run_voices(
     }
     let mut speak = |st: &mut VoiceState, id: EntityId, line: Line, move_dist_sq: Option<f32>| {
         let Some(def) = def_of(id) else { return };
-        let situation = if is_fleet_ops(profile) { combat_situation(db, view, me, id) } else { Combat::default() };
+        // Fleet Operations only: the situation of the last assessment, not a count made for this line.
+        let situation = st.situations.get(&id).map_or_else(Combat::default, |a| a.combat);
         let combat = Combat { since_combat: st.last_combat.get(&id).map(|t| now - t), ..situation };
         let Some(name) = say(profile, def, line, &combat, move_dist_sq, &known) else { return };
         if let Line::Topic(t) = line
@@ -773,15 +860,7 @@ mod tests {
         tender.movement = cruiser.movement;
         tweak(&mut cruiser);
         let mut sep = sta_content::WeaponDef::new("sep", "separatingweapon", sta_content::WeaponKind::Beam);
-        sep.a2_special = Some(sta_content::A2SpecialDef {
-            effect: sta_content::A2Effect::GalaxySeparate,
-            target: sta_content::A2Target::Immediate,
-            duration: 1,
-            flight: 1,
-            max_targets: 1,
-            hit_condition: 0,
-            projectile: false,
-        });
+        sep.a2_special = sep_special();
         sep.sounds.event_fire = Some("Separate".into());
         let mut galaxy = UnitDef::new("galaxy", "craft");
         galaxy.movement = cruiser.movement;
@@ -801,6 +880,14 @@ mod tests {
         let mut heal = sta_content::WeaponDef::new("heal_shot", "photontorpedo", sta_content::WeaponKind::Projectile);
         heal.base.beneficial = Some(true);
         builder = builder.weapon(heal);
+        // A long-range special weapon (on no unit unless a test adds it) and a sensor upgrade pod (x1.5).
+        let mut lance = sta_content::WeaponDef::new("lance", "lance", sta_content::WeaponKind::Beam);
+        lance.range = sta_sim::Fixed::from_int(2000);
+        lance.a2_special = sep_special();
+        builder = builder.weapon(lance);
+        let mut sensor_pod = UnitDef::new("sensor_pod", "starbase");
+        sensor_pod.system_upgrade = Some(sta_content::SystemUpgrade { system: sta_content::UpgradeSystem::Sensors, tier: 2, multiplier: sta_sim::Fixed::from_f64(1.5) });
+        builder = builder.unit(sensor_pod);
         for (name, class) in [("yard", "shipyard"), ("rig", "constructionrig"), ("lab", "research")] {
             builder = builder.unit(UnitDef::new(name, class));
         }
@@ -818,6 +905,18 @@ mod tests {
             .unit(pod)
             .build()
             .unwrap()
+    }
+
+    fn sep_special() -> Option<sta_content::A2SpecialDef> {
+        Some(sta_content::A2SpecialDef {
+            effect: sta_content::A2Effect::GalaxySeparate,
+            target: sta_content::A2Target::Immediate,
+            duration: 1,
+            flight: 1,
+            max_targets: 1,
+            hit_condition: 0,
+            projectile: false,
+        })
     }
 
     const WORLD: &str = r#"{ units: [
@@ -884,6 +983,18 @@ mod tests {
         fn select(&mut self, units: &[u32]) {
             self.app.world_mut().resource_mut::<Selection>().0 = units.iter().map(|&u| EntityId(u)).collect();
             self.app.world_mut().write_message(SelectionChanged);
+        }
+
+        /// Frames until the game clock reaches `tick`, discarding the log.
+        fn until(&mut self, tick: sta_sim::Tick) {
+            while self.app.world().resource::<SimLink>().curr().clock < tick {
+                self.frame();
+            }
+        }
+
+        fn move_far(&mut self, unit: u32) {
+            let to = Some(sta_sim::Vec3::from_f32([0.0, 0.0, 2000.0]));
+            self.app.world_mut().write_message(OrderIssued { units: vec![EntityId(unit)], kind: OrderKind::Move, to });
         }
 
         /// Frames until `secs` have passed (0.1 s each), discarding the log.
@@ -1186,6 +1297,118 @@ mod tests {
             r.select(&[1]);
             assert_eq!(r.frame(), [said], "enemy at {at:?}");
         }
+    }
+
+    /// A unit placed beside the cruiser: its definition, owner, position on the map plane, and the ticks it appears
+    /// and leaves at.
+    type Placed<'a> = (&'a str, u32, (i32, i32), u64, Option<u64>);
+
+    /// The cruiser at the origin and the `units` around it.
+    fn world_of(units: &[Placed]) -> String {
+        let mut out = String::from(r#"{ id: 1, def: "cruiser", owner: 0, hull: 84, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] },"#);
+        for (n, (def, owner, (x, z), at, until)) in units.iter().enumerate() {
+            let until = until.map_or(String::new(), |t| format!("until: {t}, "));
+            out += &format!(r#"{{ id: {}, def: "{def}", owner: {owner}, hull: 84, {until}rails: [{{ at: {at}, pos: {{ x: {x}, y: 0, z: {z} }} }}] }},"#, 10 + n);
+        }
+        format!("{{ units: [{out}], events: [] }}")
+    }
+
+    fn flees(c: &mut UnitDef) {
+        armed(c);
+        c.sensor = sta_sim::Fixed::from_int(500);
+        c.sounds.voice.set(VoiceTopic::MoveFleeCombat, Some("CruiserFlee".into()));
+    }
+
+    #[test]
+    fn the_fo_combat_situation_is_reassessed_every_two_seconds() {
+        // An enemy appears next to the cruiser 0.5 s in: a long move at 1.0 s reads the assessment made before it came,
+        // one after 2 s the next. Stock Armada II has no combat variants.
+        let world = world_of(&[("warbird", 1, (100, 0), 15, None)]);
+        for (profile, before, after) in [
+            (Profile::Fo4, "CruiserMove", "CruiserFlee"),
+            (Profile::Fo3, "CruiserMove", "CruiserFlee"),
+            (Profile::FleetOps4, "CruiserMove", "CruiserFlee"),
+            (Profile::Sta2Classic, "CruiserMove", "CruiserMove"),
+        ] {
+            let mut r = rig_with(&world, profile, flees);
+            r.until(30);
+            r.move_far(1);
+            assert_eq!(r.frame(), [before], "{profile:?} at 1 s");
+            r.until(2 * 30 + 12);
+            r.move_far(1);
+            assert_eq!(r.frame(), [after], "{profile:?} after 2 s");
+        }
+    }
+
+    #[test]
+    fn a_counted_units_death_reassesses_at_once() {
+        let tweak = |c: &mut UnitDef| {
+            armed(c);
+            c.sensor = sta_sim::Fixed::from_int(500);
+            c.attack_power = Some(sta_sim::Fixed::from_f64(0.9));
+            c.sounds.voice.set(VoiceTopic::SelectCombat, Some("CruiserCombat".into()));
+            c.sounds.voice.set(VoiceTopic::SelectEasyCombat, Some("CruiserEasy".into()));
+        };
+        // Two enemies (1.0 / 0.9: the normal line); one dies at 0.5 s and a third arrives at 0.7 s. At 1.0 s the death
+        // has reassessed (one enemy, 0.5 / 0.9: the easy line) and the newcomer is not counted yet.
+        let world = world_of(&[("warbird", 1, (100, 0), 0, None), ("warbird", 1, (0, 100), 0, Some(15)), ("warbird", 1, (-100, 0), 21, None)]);
+        let mut r = rig_with(&world, Profile::Fo4, tweak);
+        r.select(&[1]);
+        assert_eq!(r.frame(), ["CruiserCombat"], "two enemies");
+        r.until(30);
+        r.select(&[1]);
+        assert_eq!(r.frame(), ["CruiserEasy"], "after the death, before the next assessment");
+        // The newcomer waits for the next assessment: two enemies again, the normal line.
+        r.until(3 * 30);
+        r.select(&[1]);
+        assert_eq!(r.frame(), ["CruiserCombat"], "2 s after the death");
+    }
+
+    #[test]
+    fn a_special_weapons_range_does_not_widen_the_combat_situation() {
+        let lance = |special: bool| {
+            move |c: &mut UnitDef| {
+                flees(c);
+                if special {
+                    c.hardpoints.push(sta_content::Hardpoint { weapon: sta_content::DefRef::new("lance"), node: String::new(), arc: None });
+                }
+            }
+        };
+        // The enemy at 1000 is past the sensor range (500) and within the special's 2000.
+        for special in [false, true] {
+            let mut r = rig_with(&world_of(&[("warbird", 1, (1000, 0), 0, None)]), Profile::Fo4, lance(special));
+            r.move_far(1);
+            assert_eq!(r.frame(), ["CruiserMove"], "special weapon {special}");
+        }
+    }
+
+    #[test]
+    fn the_teams_sensor_upgrade_widens_the_combat_situation() {
+        // The enemy at 700: past the sensor range (500), within it times the pod's 1.5. Another player's pod does not
+        // count for the cruiser's team.
+        for (pod_owner, said) in [(None, "CruiserMove"), (Some(0), "CruiserFlee"), (Some(1), "CruiserMove")] {
+            let mut units = vec![("warbird", 1, (700, 0), 0, None)];
+            if let Some(owner) = pod_owner {
+                units.push(("sensor_pod", owner, (0, 3000), 0, None));
+            }
+            let mut r = rig_with(&world_of(&units), Profile::Fo4, flees);
+            r.move_far(1);
+            assert_eq!(r.frame(), [said], "pod owned by {pod_owner:?}");
+        }
+    }
+
+    #[test]
+    fn a_decloaking_unit_is_not_counted() {
+        use sta_sim::WorldSource;
+        let db = db_with(Profile::Fo4, flees);
+        let source = ScriptedSource::from_json5(&world_of(&[("warbird", 1, (100, 0), 0, None)]), &db).unwrap();
+        let mut view = (*source.view()).clone();
+        let enemies = |view: &sta_sim::WorldView| {
+            combat_situation(&db, view, &sta_sim::ship_upgrades::ShipUpgrades::default(), PlayerId(0), EntityId(1)).map(|(c, _)| c.enemies)
+        };
+        assert_eq!(enemies(&view), Some(1), "seen");
+        view.cloak_rows = vec![sta_sim::view::CloakRow { id: EntityId(10), phase: sta_sim::view::CloakPhase::Disengaging, left: 5, total: 10 }];
+        assert_eq!(enemies(&view), Some(0), "decloaking");
     }
 
     #[test]

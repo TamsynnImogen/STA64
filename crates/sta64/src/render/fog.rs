@@ -430,6 +430,15 @@ impl FogGrid {
     }
 }
 
+/// The research upgrades of every team, from the live, finished upgrade pods the view holds (as the simulation
+/// derives them from its own units).
+pub fn view_upgrades(db: &ContentDb, view: &WorldView) -> sta_sim::ship_upgrades::ShipUpgrades {
+    sta_sim::ship_upgrades::ShipUpgrades::from_defs(db, view.units.iter()
+        .filter(|u| u.hull[0] > sta_sim::Fixed::ZERO && !u.flags.contains(UnitFlags::DYING)
+            && u.progress.is_none_or(|p| p >= sta_sim::Fixed::ONE))
+        .map(|u| (u.owner, u.def)))
+}
+
 /// The discs `(x, z, radius)` that `player`'s team sees through: each of its units
 /// that has a sensor (`UnitDef::sensor`, or [`DEFAULT_SENSOR`] for units with no
 /// definition; not projectiles, which the view marks by not being selectable).
@@ -445,12 +454,7 @@ pub fn sensor_discs(view: &WorldView, player: PlayerId, content: Option<&Content
                 None => view.player(to).is_some_and(|t| t.team == from.team),
             }
     };
-    let upgrades = content.map(|db| sta_sim::ship_upgrades::ShipUpgrades::from_defs(db,
-        view.units.iter()
-            .filter(|u| u.hull[0] > sta_sim::Fixed::ZERO && !u.flags.contains(UnitFlags::DYING)
-                && u.progress.is_none_or(|p| p >= sta_sim::Fixed::ONE))
-            .map(|u| (u.owner, u.def))
-    ));
+    let upgrades = content.map(|db| view_upgrades(db, view));
     view.units
         .iter()
         .filter(|u| view.player(u.owner).is_some_and(|o| ally(me, o.id) && ally(o, player)))
