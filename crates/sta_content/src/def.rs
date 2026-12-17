@@ -1100,8 +1100,10 @@ pub struct UnitDef {
     /// `invalidAsTarget = 1`: automatic target selection skips it.
     pub invalid_as_target: bool,
     /// `attackPower` (SIM-36): how much enemies want to shoot it; automatic
-    /// target choice prefers the highest `attackPower / current shields`.
-    /// `None` when the ODF has no such key.
+    /// target choice prefers the highest `attackPower / current shields`
+    /// (stock), `attackPower / (current hull + current shields)` under the
+    /// Fleet Operations hooks. May be zero or negative. `None` when the ODF
+    /// has no such key.
     pub attack_power: Option<Fixed>,
     /// `freighterSize` (the Fleet Operations hooks only): how much of a node's computer-player
     /// freighter allowance this freighter takes. `None` when the ODF has no such key.

@@ -2,9 +2,14 @@
 //!
 //! **Target choice** (`target_score`). A craft picks one target for all its
 //! regular weapons: its attack order's, else the visible enemy within its
-//! longest regular weapon range with the highest `attackPower / current
-//! shields` (`attackPower` alone below one point of shields); each weapon then
+//! longest regular weapon range with the highest score; each weapon then
 //! fires at that one target when it is in that weapon's range and arc.
+//! The score is `attackPower / current shields` (`attackPower` alone below one
+//! point of shields) in stock Armada II; the Fleet Operations hooks (Fo3,
+//! FleetOps4, Fo4) patch it to `attackPower / (current hull + current
+//! shields)` with no low-shield case. In every profile the best slot starts at
+//! -1 and a candidate must score strictly higher, so a score of -1 or less is
+//! never picked (read from the executable and the three hooks, static).
 //! Read from the executable (stock A2 and the Roots engine, the same code,
 //! static); measured on stock and Roots + STA2 Classic with
 //! candidates differing in class, shields-hull and distance: a Galaxy and a
@@ -134,16 +139,42 @@ fn default_attack_power() -> Fixed {
     Fixed::ONE / Fixed::from_int(2)
 }
 
-/// The engine's score of an enemy: `attackPower / current shields`, or
-/// `attackPower` below one point of shields.
+/// The score a candidate must beat to be picked: the engine's best slot starts at -1 and a
+/// score must be strictly higher, so -1 or less is never picked (read from the executable,
+/// stock and the Roots engine alike, static).
+fn score_floor() -> Fixed {
+    -Fixed::ONE
+}
+
+/// `a / b` without wrapping: clamped to the representable range, and a division by zero
+/// signed by `a` (the engine's floats give an infinity). `0 / 0` (a NaN in the engine, which
+/// never compares higher) gives the lowest value, below the floor.
+fn saturating_div(a: Fixed, b: Fixed) -> Fixed {
+    if b == Fixed::ZERO {
+        return Fixed::from_bits(if a > Fixed::ZERO { i64::MAX } else { i64::MIN });
+    }
+    let q = (i128::from(a.to_bits()) << 32) / i128::from(b.to_bits());
+    Fixed::from_bits(q.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64)
+}
+
+/// The engine's score of an enemy. Stock Armada II: `attackPower / current shields`, or
+/// `attackPower` below one point of shields. The Fleet Operations hooks (Fo3, FleetOps4,
+/// Fo4) replace the division with `attackPower / (current hull + current shields)` and drop
+/// the low-shield case (read from the three hooks' patch of the score, static).
 pub(crate) fn score(db: &ContentDb, t: &Entity) -> Fixed {
     let power = db.unit(t.def).and_then(|d| d.attack_power).unwrap_or_else(default_attack_power);
     let shields = t.shields.now.iter().fold(Fixed::ZERO, |a, s| a + *s);
-    if shields >= Fixed::ONE { power / shields } else { power }
+    if db.profile().has_fo_hook() {
+        saturating_div(power, t.hull[0] + shields)
+    } else if shields >= Fixed::ONE {
+        saturating_div(power, shields)
+    } else {
+        power
+    }
 }
 
 /// The best target of `u` among `candidates` within `reach` (centre
-/// distance): highest score, then nearer, then lower id.
+/// distance): highest score above [`score_floor`], then nearer, then lower id.
 /// `fire`: `reach` is a weapon reach, tested as the weapons do
 /// ([`super::weapons::in_fire_reach`]); otherwise a scan distance, centre to centre.
 pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
@@ -155,6 +186,9 @@ pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, can
             continue;
         }
         let s = score(db, t);
+        if s <= score_floor() {
+            continue;
+        }
         let better = match out {
             None => true,
             Some((bs, bd, _)) => s > bs || (s == bs && d < bd),
@@ -164,6 +198,21 @@ pub(crate) fn best<'a>(db: &ContentDb, u: &Entity, reach: Fixed, fire: bool, can
         }
     }
     out.map(|o| o.2)
+}
+
+/// The nearest of `candidates` within scan distance `reach` (centre to centre), then the lower
+/// id: an attack without a commanded target falls back to it when no candidate beats the
+/// [`score_floor`] (read from the executable, static; the engine measures the nearest from
+/// surface to surface, STA64 from the centres).
+pub(crate) fn nearest<'a>(u: &Entity, reach: Fixed, candidates: impl Iterator<Item = &'a Entity>) -> Option<&'a Entity> {
+    candidates
+        .map(|t| {
+            let (dx, dz) = (t.pos.x - u.pos.x, t.pos.z - u.pos.z);
+            ((dx * dx + dz * dz).sqrt(), t)
+        })
+        .filter(|(d, _)| *d <= reach)
+        .min_by_key(|(d, t)| (*d, t.id))
+        .map(|(_, t)| t)
 }
 
 /// The derelicts automatic target picks pass over. Armada I (`a1_compat`): a unit of a seat a

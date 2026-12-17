@@ -996,6 +996,8 @@ impl Sim {
             self.weapons.set_hidden(hidden);
             let guard_fire = self.guard_fire_targets();
             self.weapons.set_guard_fire(guard_fire);
+            let special_fire = self.special_fire_targets(&db);
+            self.weapons.set_special_fire(special_fire);
             let crew_delay = self.crew_weapon_delays(&db);
             self.weapons.set_crew_delay(crew_delay);
             let cease_fire = self.fleet_cease_fire();

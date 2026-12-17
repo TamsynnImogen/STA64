@@ -152,6 +152,15 @@ weapon changes what the craft is doing, by keys of the weapon:
   (`combat = 1`). With the
   key off, `needTarget = 1` leaves the craft stopped and `needTarget = 0`
   leaves its order alone (a cloak stops a craft that is in an attack state).
+- `beneficial` (absent: off). While a special ordered at a unit waits to fire,
+  the craft's regular weapons take that unit as their target only when the
+  special is not beneficial and the unit is visible to the craft's owner;
+  otherwise they fire at the enemy they would pick when idle, or at nothing.
+  So a beneficial special never turns its craft's guns on the ally it helps.
+  Stock Armada II makes one exception: a computer player's craft takes the
+  special's target for its regular weapons whatever the special (they fire
+  only if they may target allies). The Fleet Operations builds remove that
+  exception.
 - Armada I reads `switchToAttack` but its specials are not changed here.
 
 `toggle` (absent: off) decides whether ordering an active special again, with

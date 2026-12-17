@@ -652,6 +652,10 @@ pub struct Weapons {
     /// alert level and without an attack order, so without the approach. Ascending guard id. Set by
     /// the sim before each step from the guard orders, alerts and hits; not state of its own.
     guard_fire: Vec<(EntityId, EntityId)>,
+    /// The regular weapons' target of each craft holding a commanded special
+    /// (`Sim::special_fire_targets`): fired at as an attack order's target is. Ascending
+    /// craft id. Set by the sim before each step; not state of its own.
+    special_fire: Vec<(EntityId, EntityId)>,
 }
 
 /// [`Weapons`] as the snapshot stores it (SIM-10).
@@ -696,6 +700,7 @@ impl Weapons {
             ended: Vec::new(),
             crew_delay: Vec::new(),
             guard_fire: Vec::new(),
+            special_fire: Vec::new(),
         })
     }
 
@@ -1022,6 +1027,21 @@ impl Weapons {
 
     fn guard_target(&self, id: EntityId) -> Option<EntityId> {
         self.guard_fire.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.guard_fire[i].1)
+    }
+
+    /// The regular weapons' targets of crafts holding a commanded special, for the next step.
+    pub(crate) fn set_special_fire(&mut self, mut rows: Vec<(EntityId, EntityId)>) {
+        rows.sort();
+        rows.dedup_by_key(|r| r.0);
+        self.special_fire = rows;
+    }
+
+    /// The order's target the regular weapons of `id` fire at: its attack order's, else the
+    /// target its held commanded special gives them.
+    fn ordered_target(&self, id: EntityId) -> Option<EntityId> {
+        self.attack.get(id).copied().or_else(|| {
+            self.special_fire.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.special_fire[i].1)
+        })
     }
 
     pub(crate) fn hold_fire(&mut self, mut ids: Vec<EntityId>) {
@@ -1587,7 +1607,7 @@ impl Weapons {
                 // reach never shrinks below nothing. How the original uses a negative factor for reach is
                 // not traced: STA64's choice.
                 let (range_factor, enhancer) = (range_factor.max(Fixed::ZERO), range_factor);
-                let trigger = opportunity != Opportunity::No || self.attack_of(u.id).is_some() || self.guard_target(u.id).is_some();
+                let trigger = opportunity != Opportunity::No || self.ordered_target(u.id).is_some() || self.guard_target(u.id).is_some();
                 let rogue = specials.rogue(u.id, tick);
                 let cannon_search = !resupply && trigger && !temporary && w.cannon_targets.is_some();
                 let point_aim = point_order.filter(|_| artillery);
@@ -2032,14 +2052,14 @@ impl Weapons {
         if let Some(t) = self.guard_target(u.id).and_then(|t| units.get(t)).filter(|t| hittable(t)) {
             return Some(t);
         }
-        if let Some(t) = self.attack.get(u.id).and_then(|&t| units.get(t)) {
+        if let Some(t) = self.ordered_target(u.id).and_then(|t| units.get(t)) {
             // SIM-36: on Roots a weapon that cannot reach the ordered target
             // fires at another enemy in range (measured; stock does not).
             if hittable(t) || primary_only || !db.features().attack_opportunity_fire {
                 return hittable(t).then_some(t);
             }
         }
-        let ordered = self.attack.get(u.id).copied();
+        let ordered = self.ordered_target(u.id);
         if !teams.is_seat(u.owner) || opportunity == Opportunity::No {
             return None;
         }

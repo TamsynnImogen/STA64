@@ -439,3 +439,119 @@ fn a_craft_with_only_a_colonising_weapon_does_not_fight() {
     assert_eq!(shots, 0);
     assert_eq!(sim.weapons.attack_of(c), None);
 }
+
+/// The approach scene plus unarmed targets `name` with the `attackPower` given (authored data).
+fn powered_db(profile: Profile, targets: &[(&str, Option<f64>)]) -> ContentDb {
+    let base = approach_tests::db(profile, Some(1100));
+    let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        b = b.unit(u.clone());
+    }
+    for (name, power) in targets {
+        let mut t = base.unit(base.key("st_target").unwrap()).unwrap().clone();
+        t.odf = (*name).into();
+        t.attack_power = power.map(Fixed::from_f64);
+        // Shields that hold what a test sets, without recharging.
+        t.shields = sta_content::ShieldDef { max: Fixed::from_int(10_000), recharge: Fixed::ZERO };
+        b = b.unit(t);
+    }
+    b.build().expect("consistent").with_rules(base.rules().clone())
+}
+
+/// An idle shooter (id 1) at the origin and the targets given as (name, x, z, hull now,
+/// shields now); whom it fired at within three seconds.
+fn idle_picks(profile: Profile, defs: &[(&str, Option<f64>)], placed: &[(&str, i32, i32, i32, i32)]) -> Vec<EntityId> {
+    let mut sim = approach_tests::sim(powered_db(profile, defs));
+    let db = Arc::clone(sim.content.as_ref().unwrap());
+    sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    for &(name, x, z, hull, shields) in placed {
+        let id = sim.spawn_def(db.key(name).unwrap(), PlayerId(2), v(x, z), AHEAD).unwrap();
+        let t = sim.units.get_mut(id).unwrap();
+        t.hull[0] = Fixed::from_int(hull);
+        t.shields.now[0] = Fixed::from_int(shields);
+        t.flags = t.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+    }
+    targets_of_shooter(&mut sim, Vec::new(), 30 * 3)
+}
+
+const FLEET_OPS: [Profile; 3] = [Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// The Fleet Operations hooks score `attackPower / (current hull + current shields)`: of two
+/// targets with the same shields the one with less hull is picked, though farther. Stock Armada
+/// II divides by shields alone, so the two tie and the nearer is picked (read from the executable
+/// and the three hooks, static). Invented values.
+#[test]
+fn fleet_ops_scores_by_hull_plus_shields_stock_by_shields_alone() {
+    let defs = [("st_power", Some(1.0))];
+    // id 2: much hull, near; id 3: little hull, farther.
+    let scene = [("st_power", -100, 250, 5000, 100), ("st_power", 100, 350, 50, 100)];
+    assert_eq!(idle_picks(Profile::Sta2Classic, &defs, &scene)[0], EntityId(2), "stock: a tie on shields, the nearer");
+    for profile in FLEET_OPS {
+        assert_eq!(idle_picks(profile, &defs, &scene)[0], EntityId(3), "{profile:?}: less hull scores higher");
+    }
+    // Below one point of shields stock scores `attackPower` alone; the hooks still divide.
+    let bare = [("st_power", -100, 250, 5000, 0), ("st_power", 100, 350, 50, 0)];
+    assert_eq!(idle_picks(Profile::Sta2Classic, &defs, &bare)[0], EntityId(2));
+    for profile in FLEET_OPS {
+        assert_eq!(idle_picks(profile, &defs, &bare)[0], EntityId(3), "{profile:?}");
+    }
+}
+
+/// The best slot starts at -1 and must be beaten strictly, so a target scoring -1 or less is never
+/// picked: an idle ship holds fire at it in every Armada II profile (read from the executable,
+/// static). Invented values.
+#[test]
+fn a_target_scoring_minus_one_or_less_is_never_picked() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        // Stock: -2 / 1 shield; the hooks: -2 / (1 hull + 1 shield) = -1, not above the floor.
+        let shunned = [("st_shunned", Some(-2.0))];
+        assert!(idle_picks(profile, &shunned, &[("st_shunned", 0, 250, 1, 1)]).is_empty(), "{profile:?}");
+        // A score just above the floor is picked.
+        let low = [("st_low", Some(-0.5))];
+        assert_eq!(idle_picks(profile, &low, &[("st_low", 0, 250, 1, 1)]), [EntityId(2)], "{profile:?}");
+    }
+}
+
+/// A negative `attackPower` above the floor ranks below every non-negative score but is still
+/// picked when it is alone. Invented values.
+#[test]
+fn a_negative_attack_power_ranks_last_but_is_picked_alone() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let defs = [("st_low", Some(-1.0)), ("st_zero", Some(0.0))];
+        let scene = [("st_low", 0, 200, 500, 500), ("st_zero", 0, 350, 500, 500)];
+        assert_eq!(idle_picks(profile, &defs, &scene)[0], EntityId(3), "{profile:?}");
+        assert_eq!(idle_picks(profile, &defs, &scene[..1]), [EntityId(2)], "{profile:?}");
+    }
+}
+
+/// Without `attackPower` in the ODF chain the craft class's root value, 0.5, applies (read from the
+/// executable, static): it beats 0.4 and loses to 0.6 at the same shields. Invented values.
+#[test]
+fn an_absent_attack_power_scores_one_half() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let defs = [("st_plain", None), ("st_less", Some(0.4)), ("st_more", Some(0.6))];
+        let less = [("st_less", 0, 200, 500, 500), ("st_plain", 0, 350, 500, 500)];
+        assert_eq!(idle_picks(profile, &defs, &less)[0], EntityId(3), "{profile:?}");
+        let more = [("st_plain", 0, 200, 500, 500), ("st_more", 0, 350, 500, 500)];
+        assert_eq!(idle_picks(profile, &defs, &more)[0], EntityId(3), "{profile:?}");
+    }
+}
+
+/// An attack without a commanded target takes the best-scoring enemy, else the nearest: a target
+/// scoring at or below the floor is still attacked when it is the only one (read from the
+/// executable, static). Invented values.
+#[test]
+fn an_attack_without_a_target_falls_back_to_the_nearest() {
+    let mut sim = approach_tests::sim(powered_db(Profile::Sta2Classic, &[("st_shunned", Some(-2.0))]));
+    let db = Arc::clone(sim.content.as_ref().unwrap());
+    let s = sim.spawn_def(db.key("st_destroy").unwrap(), PlayerId(1), v(0, 0), AHEAD).unwrap();
+    let t = sim.spawn_def(db.key("st_shunned").unwrap(), PlayerId(2), v(0, 800), AHEAD).unwrap();
+    sim.units.get_mut(t).unwrap().shields.now[0] = Fixed::ONE;
+    let order = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::AttackAny { units: vec![s] }) };
+    WorldSource::step(&mut sim, &[order]);
+    WorldSource::step(&mut sim, &[]);
+    assert_eq!(sim.weapons.attack_of(s), Some(t));
+}

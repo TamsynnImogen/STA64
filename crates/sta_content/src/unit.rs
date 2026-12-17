@@ -682,9 +682,11 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     } else {
         r.fixed("rangeScan")
     };
-    // No engine clamps `attackPower` (a negative value scores the unit last as a target); the
-    // range here is STA64's own (interim; read from the executable, static).
-    d.attack_power = odf.raw("attackPower").map(|_| r.fixed("attackPower").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
+    // No engine clamps `attackPower`: zero and negative values are kept, and a target scoring -1
+    // or less is never the best-scoring pick (`sta_sim::combat::targeting`; read from the
+    // executable, static). The magnitude bound of one million is STA64's own, so the score
+    // stays inside fixed point.
+    d.attack_power = odf.raw("attackPower").map(|_| Fixed::from_f64(r.num("attackPower").unwrap_or(0.0).clamp(-1.0e6, 1.0e6)));
     // Only the Fleet Operations hooks read it (a whole number; read from the hooks, static); the
     // range is STA64's own.
     d.freighter_size = if profile.has_fo_hook() { r.num("freighterSize").map(|v| v.trunc().clamp(-1.0e6, 1.0e6) as i64) } else { None };
@@ -1565,6 +1567,17 @@ maxRotationSpeed = 0.5
 
         let (d, _) = unit("classLabel = \"craft\"\n");
         assert!(d.nebula_effects.is_none());
+    }
+
+    /// `attackPower` keeps zero and negative values (no engine clamps it; read from the
+    /// executable, static); only STA64's magnitude bound applies. Absent stays unset, so the
+    /// sim's class default applies. Invented values.
+    #[test]
+    fn attack_power_keeps_negative_values_and_stays_unset_when_absent() {
+        assert_eq!(unit("classLabel = \"craft\"\nattackPower = -2.5\n").0.attack_power, Some(Fixed::from_f64(-2.5)));
+        assert_eq!(unit("classLabel = \"craft\"\nattackPower = 0\n").0.attack_power, Some(Fixed::ZERO));
+        assert_eq!(unit("classLabel = \"craft\"\nattackPower = -9000000\n").0.attack_power, Some(Fixed::from_int(-1_000_000)));
+        assert_eq!(unit("classLabel = \"craft\"\n").0.attack_power, None);
     }
 
     /// A negative nebula `damageValue` is kept as written: the engine deals any non-zero value.

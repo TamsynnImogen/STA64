@@ -127,6 +127,41 @@ impl Sim {
         }
     }
 
+    /// The regular weapons' target of each craft holding a commanded special (Armada II family;
+    /// read from the executable and the three Fleet Operations hooks, static). The special's
+    /// unit target becomes the target the craft's regular weapons fire at when it is visible to
+    /// the craft's owner and the special is not `beneficial`; stock Armada II also gives it to a
+    /// computer player's craft whatever the special. The Fleet Operations hooks drop that
+    /// computer-player case, so under them a beneficial special never turns the regular weapons
+    /// on the unit it helps. Without a row the craft picks its target as it would idle (an
+    /// enemy, or none). Not followed: the engine's blocked-path test, and its flag that keeps
+    /// the last commanded special's `beneficial` for later orders.
+    pub(crate) fn special_fire_targets(&mut self, db: &ContentDb) -> Vec<(EntityId, EntityId)> {
+        if self.scripted.special_attacks.is_empty() || !db.profile().is_armada2() {
+            return Vec::new();
+        }
+        let held: Vec<(EntityId, u8, EntityId)> = self.scripted.special_attacks.iter()
+            .filter_map(|(id, process)| match process.target {
+                Target::Entity(t) if t != id && self.live_special_target(t) => Some((id, process.slot, t)),
+                _ => None,
+            })
+            .collect();
+        if held.is_empty() {
+            return Vec::new();
+        }
+        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
+        let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(db), dip, &self.specials, &self.subsystems, self.clock).shared;
+        let computer_case = !db.profile().has_fo_hook();
+        held.into_iter().filter_map(|(id, slot, target)| {
+            let owner = self.units.get(id)?.owner;
+            let beneficial = self.a1_script_special(db, id, slot)?.base.beneficial == Some(true);
+            let visible = self.players.is_empty()
+                || visibility.iter().find(|(p, _)| *p == owner).is_some_and(|(_, ids)| ids.binary_search(&target).is_ok());
+            let computer = computer_case && self.ai_seats.contains(&owner);
+            ((visible && !beneficial) || computer).then_some((id, target))
+        }).collect()
+    }
+
     /// Whether `id`'s special in `slot` has `warpEnable` on (absent: off).
     pub(crate) fn special_warp_enabled(&self, db: &ContentDb, id: EntityId, slot: u8) -> bool {
         self.units.get(id).and_then(|u| db.unit(u.def))
