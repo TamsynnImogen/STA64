@@ -412,7 +412,8 @@ one; there is no fallback from one to the other. Both are `Radius` times
 `explosionHit` instead draws its usual impact particle on a bare hull, with
 `explosionSprite` as its sprite, `explosionSizeFactor` times its usual size, for
 `explosionDuration` seconds (default 1); without `explosionSprite` the usual
-sprite stays. A beam with an `explosionHit` draws no particle. A `unibeam` is built on the phaser
+sprite stays. A beam with an `explosionHit` draws no particle. A beam with `beneficial = 1` draws no
+impact particle on a target that has no shield up, in the Armada II family (not Armada I). A `unibeam` is built on the phaser
 class: it is drawn as a phaser and shows its `flareSprite` muzzle flare like one.
 
 In normal play the client uses the struck facing at the end of the hit's

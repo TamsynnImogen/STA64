@@ -397,6 +397,12 @@ fn with_pulse(rules: ShotCfg, at_end: bool, flight: bool, pulse: WeaponDef) -> C
             w.look.flare = None;
             w
         })
+        .weapon({
+            let mut w = phaser();
+            w.odf = "w_phaser_heal".into();
+            w.base.beneficial = Some(true);
+            w
+        })
         .weapon(pulse)
         .weapon({
             // under `ordnance_flight` a torpedo needs a life of its own (`lifeSpan`, seconds)
@@ -1286,6 +1292,48 @@ fn the_impact_flare_appears_on_hull_hits_only() {
     }
 }
 
+/// A beneficial beam draws no impact flare where no shield is up (Armada II family); Armada I, an ordinary beam
+/// and a beneficial beam on a shielded target (a shield cap, never the flare) are as before.
+#[test]
+fn a_beneficial_beam_on_an_unshielded_target_draws_no_impact_flare() {
+    use sta_content::Profile;
+    let cases = [
+        (Profile::Sta2Classic, false, "w_phaser_heal", 0),
+        (Profile::Fo4, false, "w_phaser_heal", 0),
+        (Profile::Native, false, "w_phaser_heal", 0),
+        (Profile::Fo3, false, "w_phaser_heal", 0),
+        (Profile::Sta2Classic, false, "w_phaser", 1),
+        (Profile::Sta1Classic, false, "w_phaser_heal", 1),
+        (Profile::Sta2Classic, true, "w_phaser_heal", 0),
+    ];
+    for (profile, shields, weapon, want) in cases {
+        let mut setup = Setup::new(ShotCfg::default()).fire(4, weapon, 0);
+        let db = content(ShotCfg::default());
+        let mut r = sta_content::Rules::default();
+        r.shots = ShotCfg::default();
+        let mut builder = ContentBuilder::default().profile(profile);
+        for w in ["w_phaser", "w_phaser_heal", "w_pulse", "w_torp", "w_tractor", "w_art"] {
+            builder = builder.weapon(db.weapon(db.key(w).unwrap()).unwrap().clone());
+        }
+        for u in ["t_ship", "t_target"] {
+            builder = builder.unit(db.unit(db.key(u).unwrap()).unwrap().clone());
+        }
+        setup.db = builder.build().unwrap().with_rules(r);
+        setup.shields = shields;
+        let mut app = setup.app(Some(RenderProfile::Stock));
+        let mut impacts: Vec<Flare> = Vec::new();
+        for _ in 0..45 {
+            app.update();
+            for f in of_kind(&flares(&mut app), FlareKind::Impact) {
+                if !impacts.iter().any(|g| g.born == f.born) {
+                    impacts.push(f);
+                }
+            }
+        }
+        assert_eq!(impacts.len(), want, "{profile:?}, shields up {shields}, {weapon}");
+    }
+}
+
 #[test]
 fn a_beam_at_a_point_and_the_other_classes_raise_no_impact_flare() {
     let setup = Setup::new(ShotCfg::default()).fire(4, "w_pulse", 1).fire(4, "w_torp", 2).fire(4, "w_art", 4).fire(4, "w_tractor", 3).fire_at_point(4, "w_phaser", 0);
@@ -1725,6 +1773,7 @@ fn authored_shot(path: ShotPath, geom: Geom, radius: f32, sprite: &str) -> Stock
         travel: 0.0,
         range: 1000.0,
         ignore_shield: false,
+        beneficial: false,
         miss: None,
         node: None,
         native_mount: None,

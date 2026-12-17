@@ -25,7 +25,8 @@
 //!   is not a craft ([`hull_hit`]). With shields up the shield hit takes its place (a later slice).
 //!   A white sprite of a constant name ([`IMPACT_SPRITE`]), half size [`IMPACT_SIZE_FACTOR`] times
 //!   `Radius`, [`IMPACT_LIFE`] seconds (measured), at the impact point in the target's frame, so it
-//!   follows the target. Under the Fleet Operations hooks an ordnance with an `explosionHit` draws that explosion
+//!   follows the target. A beneficial beam on a target with no shield up draws none ([`beneficial_skips_impact`];
+//!   read from the executable, static; not Armada I). Under the Fleet Operations hooks an ordnance with an `explosionHit` draws that explosion
 //!   instead, and one without takes its sprite, size factor and life from `explosionSprite`,
 //!   `explosionSizeFactor` and `explosionDuration` ([`impact_spec`]; read from the hooks, static).
 //! - **What the view says.** Shields up is the view's unit having any shield facing above zero at that
@@ -116,6 +117,13 @@ pub fn impact_spec(def: &sta_content::WeaponDef, radius: f32) -> Option<FlareSpe
 /// target that is not a craft.
 pub fn hull_hit(body: &Body, ignore_shield: bool) -> bool {
     body.planet || ignore_shield || !body.shields_up
+}
+
+/// Whether a beneficial beam on a target with no shield up skips the hull impact effect, as the beam's update does
+/// in the original (read from the executable, static, Armada II family; Armada I reads the flag in its own two
+/// places, not followed yet). The beam, its muzzle flare and its effect on the target are drawn as before.
+pub fn beneficial_skips_impact(profile: sta_content::Profile, beneficial: bool, body: &Body) -> bool {
+    beneficial && !body.shields_up && profile != sta_content::Profile::Sta1Classic
 }
 
 /// What a shot needs to raise a flare: its sprite, half size and life in ticks.
