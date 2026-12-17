@@ -148,17 +148,21 @@ nothing.
 
 Under Fleet Operations a combat variant that names an unknown event says its
 base line instead; an absent variant is silent under 4.x and says the base line
-under 3.x. An armed unit picks a combat variant from the enemy craft and
-stations you can see within a square around it on the map, as wide each way as
-its sensor range or its longest weapon range, whichever is larger; an unarmed
-unit never picks one. Selecting it says the easy, normal or hard line by the
-enemies' total `attackPower` against the friendly units' total there plus its
-own (below 0.6, above 1.5; a class without the key counts 0.5). Neutral units
-do not count. Repairing says the repair line while enemies are there, and a move
-of more than 500 units says the flee line. Selecting it within 60 seconds after
-an enemy last hit it, with no enemies there, says the after-combat line; firing
-does not count, and cloaking forgets the hit. Armada I does not repeat the same
-kind of line in quick succession.
+under 3.x. An armed unit picks a combat variant from its combat situation: the
+enemy craft and stations you can see within a square around it on the map (not
+a circle), as wide each way as its sensor range times your sensor upgrade or its
+longest regular weapon range, whichever is larger. Special weapons' ranges do
+not count, nor do dying or decloaking units. The unit reassesses its situation
+at a fixed interval of game time, and at once when a unit it counted dies; a
+line in between reads the last assessment, so an enemy that has just arrived
+may not count yet. An unarmed unit never picks a variant. Selecting it says the
+easy, normal or hard line by the enemies' total `attackPower` against the
+friendly units' total there plus its own, at fixed thresholds (a class without
+the key counts 0.5). Neutral units do not count. Repairing says the repair line
+while enemies are there, and a long move says the flee line. Selecting it for a
+fixed time after an enemy last hit it, with no enemies there, says the
+after-combat line; firing does not count, and cloaking forgets the hit. Armada I
+does not repeat the same kind of line in quick succession.
 
 ### Special-weapon orders
 
@@ -205,10 +209,10 @@ announces the end of a build only, at the new unit.
 
 :::note[Unverified]
 Which unit of a group speaks when the first one cannot carry out the order was
-not measured. The original reassesses a unit's surroundings every two seconds
-and applies its full target test; STA64 counts what you see when the line is
-said. An order that switches a special weapon off says the same as one that
-switches it on.
+not measured. The original reassesses at once when one of the units its target
+choice keeps an eye on dies; STA64 does so when any unit it counted dies. An
+order that switches a special weapon off says the same as one that switches it
+on.
 :::
 
 ## What is not finished
