@@ -2267,6 +2267,34 @@ fn a_converted_mine_order_closes_on_a_ship_it_may_not_fire_at_and_drops_it_on_a_
     }
 }
 
+/// A capture and a converted Mine attack: a captured freighter is stopped by the capture itself
+/// (its order goes with the old owner), so the attack ends at once; a captured target changes
+/// only the freighter's view of the owner, which the attack's next step reads and drops the
+/// target on (read from the executable, static).
+#[test]
+fn a_captured_freighter_ends_the_converted_attack_at_once_and_a_captured_target_at_the_next_step() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        for freighter_taken in [true, false] {
+            let mut sim = harvester_game(profile, true);
+            let h = spawn(&mut sim, "harvester", 0, 0);
+            let friend = spawn(&mut sim, "target", 1, 1500);
+            assert!(sim.set_relation(PlayerId(0), PlayerId(1), crate::view::Relation::Ally));
+            sim.step(&[mine_on(h, friend)]);
+            assert_eq!(sim.economy.ship_attack(h), Some(friend), "{profile:?}");
+            if freighter_taken {
+                assert!(sim.transfer_owner(PlayerId::SCRIPT, h, PlayerId(1)));
+                assert_eq!(sim.economy.ship_attack(h), None, "{profile:?}: ends with the capture");
+            } else {
+                // Taken by a side the freighter sees otherwise (its own side counts as allied).
+                assert!(sim.transfer_owner(PlayerId::SCRIPT, friend, crate::world::NEUTRAL));
+                assert_eq!(sim.economy.ship_attack(h), Some(friend), "{profile:?}: kept until the next step");
+                sim.step(&[]);
+                assert_eq!(sim.economy.ship_attack(h), None, "{profile:?}: dropped at the next step");
+            }
+        }
+    }
+}
+
 /// A Mine order turned attack while the freighter's extraction beam runs: a beam that needs a
 /// target is switched off and fired at the new target; one that does not keeps running and the
 /// order changes nothing else (read from the executable, static). Native: a running beam keeps

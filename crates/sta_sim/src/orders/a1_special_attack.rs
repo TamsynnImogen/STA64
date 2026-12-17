@@ -178,7 +178,7 @@ impl Sim {
         {
             self.finish_a1_special_attack(id);
             if commanded {
-                self.after_commanded_special(db, (player, 0), id, slot, target);
+                self.after_commanded_special(db, (player, 0), id, slot, target, false);
             }
             return;
         }

@@ -177,7 +177,11 @@ impl Sim {
                 continue;
             }
             let relation = dip.view(unit_owner, owner);
+            let enemy = dip.is_enemy(unit_owner, owner);
             let was_mining = self.economy.is_mining(id);
+            if armada2 {
+                self.leave_warp_for_ships_weapon(db, def, id);
+            }
             // The engine keeps a craft target while that view holds, and drops any other at once.
             let held = armada2 && id != node && self.units.get(node).is_some_and(|t| keeps_target(db, def, t));
             match weapon {
@@ -213,7 +217,7 @@ impl Sim {
                     // The Armada II family attacks any craft or station: the weapon's target
                     // masks decide whether it fires (a neutral passes, an own or allied unit
                     // only where the weapon targets allies). Native: an enemy only.
-                    if held || !armada2 && craft && id != node && dip.is_enemy(unit_owner, owner) {
+                    if held || !armada2 && craft && id != node && enemy {
                         attackers.push(id);
                     }
                     if held {
@@ -252,6 +256,12 @@ impl Sim {
                 self.economy.ship_attacks.insert(id, (target, relation, was_mining));
             }
             for (id, slot, was_mining) in shots {
+                // The attack command replaces the freighter's course and any scripted order (its
+                // path starts at the craft's own position), so what follows the shot starts from
+                // a craft that holds (read from the executable, static).
+                self.clear_scripted(c.player, &[id]);
+                self.set_target(id, None);
+                self.movement.clear_waypoints(id);
                 self.after_converted_shot(db, c.player, id, slot, node, was_mining);
             }
             taken = true;
@@ -327,6 +337,24 @@ impl Sim {
         }
     }
 
+    /// The converted order on a weapon without `warpEnable` (absent counts as off) drops the
+    /// freighter's warp before anything else, also when a running beam then leaves the order as
+    /// it was: the engine clears the craft's warp request, which ends a warp move and takes the
+    /// craft out of warp, and nothing else (read from the executable, static). STA64 ends the
+    /// warp course and the warp phase directly: the stop order's other effects do not apply.
+    fn leave_warp_for_ships_weapon(&mut self, db: &ContentDb, def: &sta_content::UnitDef, id: EntityId) {
+        let warp_enable = def.weapon_for_ships.as_deref().and_then(|name| db.key(name))
+            .and_then(|key| db.weapon(key)).and_then(|w| w.base.warp_enable);
+        if warp_enable == Some(true) {
+            return;
+        }
+        if matches!(self.scripted.job(id), Some(crate::orders::Job::Warp)) {
+            self.scripted.remove(id);
+        }
+        let fast = self.units.get(id).is_some_and(|u| u.mobile() && u.speed > u.stats.max_speed);
+        self.approach_warp.stop(id, fast);
+    }
+
     /// What follows the first shot of a converted Mine attack: the engine ends the attack command
     /// there (read from the executable, static). With `switchToAttack` (absent: on) or
     /// `needTarget`, the special order's follow-up ([`Sim::after_commanded_special`]: an attack
@@ -334,7 +362,8 @@ impl Sim {
     /// returns to its previous command: a freighter that was mining goes on as after a Mine
     /// order without a node (its node was cleared), any other one stays where it is.
     fn after_converted_shot(&mut self, db: &ContentDb, player: sta_core::PlayerId, id: EntityId, slot: u8, target: EntityId, was_mining: bool) {
-        self.after_commanded_special(db, (player, 0), id, slot, Target::Entity(target));
+        // The warp went when the order was given ([`Self::leave_warp_for_ships_weapon`]).
+        self.after_commanded_special(db, (player, 0), id, slot, Target::Entity(target), true);
         let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def)) else { return };
         let Some((_, _, w)) = crate::specials::with_assimilated(db, def, self.specials.assimilated(id)).nth(usize::from(slot)) else { return };
         if !w.base.switch_to_attack.unwrap_or(true) && !w.base.need_target.unwrap_or(false) && was_mining {

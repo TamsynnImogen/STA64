@@ -32,8 +32,9 @@ fn special(name: &str, effect: A2Effect, target: A2Target) -> WeaponDef {
 }
 
 /// The approach scene plus `st_caster` (a pulse gun, then specials `zap` at an enemy, `heal` at an
-/// ally and `burst` on itself, slots 0 to 2), `st_mute` (the same without the COMBAT bit) and
-/// `st_plain` (a target). `zap` is changed by `edit`.
+/// ally and `burst` on itself, slots 0 to 2), `st_mute` (the same without the COMBAT bit),
+/// `st_pure` (the specials without the gun), `st_miner` (`st_caster` as a freighter whose weapon
+/// for ships is `zap`) and `st_plain` (a target). `zap` is changed by `edit`.
 fn db(profile: Profile, edit: impl Fn(&mut WeaponDef)) -> Arc<ContentDb> {
     let base = approach_tests::db(profile, Some(1100));
     let mut caster = base.units().find(|u| u.odf == "st_seer").unwrap().clone();
@@ -45,6 +46,16 @@ fn db(profile: Profile, edit: impl Fn(&mut WeaponDef)) -> Arc<ContentDb> {
     let mut mute: UnitDef = caster.clone();
     mute.odf = "st_mute".into();
     mute.combat_orders_refused = true;
+    // Specials only: no regular weapon.
+    let mut pure: UnitDef = caster.clone();
+    pure.odf = "st_pure".into();
+    pure.hardpoints.retain(|h| ["zap", "heal", "burst"].contains(&h.weapon.odf.as_str()));
+    // A freighter whose weapon for ships is `zap`.
+    let mut miner: UnitDef = caster.clone();
+    miner.odf = "st_miner".into();
+    miner.miner = true;
+    miner.max_dilithium = Fixed::from_int(40);
+    miner.weapon_for_ships = Some("zap".to_owned());
     let mut zap = special("zap", A2Effect::Myotron, A2Target::Entity);
     edit(&mut zap);
     let mut b = ContentDb::builder().profile(base.profile()).features(base.features().clone());
@@ -55,7 +66,7 @@ fn db(profile: Profile, edit: impl Fn(&mut WeaponDef)) -> Arc<ContentDb> {
     ]) {
         b = b.weapon(w);
     }
-    for u in base.units().cloned().chain([caster, mute]) {
+    for u in base.units().cloned().chain([caster, mute, pure, miner]) {
         b = b.unit(u);
     }
     Arc::new(b.build().unwrap().with_rules(base.rules().clone()))
@@ -245,5 +256,45 @@ fn a_cloak_with_the_key_off_stops_a_craft_in_an_attack_state_only() {
         assert_eq!(attacking(&s), None, "attack first {attack_first}");
         // Not in an attack state (a move): the order stays.
         assert_eq!(s.sim.unit(me).unwrap().target.is_some(), !attack_first, "attack first {attack_first}");
+    }
+}
+
+/// The attack without a target that follows a special goes to a craft whose class has the COMBAT
+/// type bit, also when its only weapons are specials: the engine's new-command check asks for the
+/// bit and a weapon list, which holds the specials too (read from the executable, static).
+#[test]
+fn the_attack_without_a_target_after_a_special_needs_the_combat_bit_not_a_regular_weapon() {
+    for (caster, takes) in [("st_caster", true), ("st_pure", true), ("st_mute", false)] {
+        let mut s = scene(Profile::Sta2Classic, caster, |_| {});
+        let friend = s.friend;
+        cast(&mut s, 1, Target::Entity(friend));
+        assert_eq!(matches!(job(&s), Some(Job::AttackAny)), takes, "{caster}");
+    }
+}
+
+/// A Mine order turned attack drops the freighter's warp: the attack command replaces its warp
+/// move whatever `warpEnable` says, and a weapon without the key also clears the warp request
+/// (read from the executable, static). No stop order runs for it: with `switchToAttack` and
+/// `needTarget` off the freighter holds where the shot left it.
+#[test]
+fn a_converted_mine_shot_ends_the_warp_move_and_the_freighter_holds() {
+    for warp_enable in [None, Some(true)] {
+        let mut s = scene(Profile::Sta2Classic, "st_miner", |w| {
+            w.base.warp_enable = warp_enable;
+            w.base.switch_to_attack = Some(false);
+            w.base.need_target = Some(false);
+        });
+        let (me, enemy) = (s.me, s.enemy);
+        s.sim.step(&[order(ME, Order::MoveWarp { units: vec![me], to: v(0, 6000), queue: false })]);
+        for _ in 0..60 {
+            s.sim.step(&[]);
+        }
+        assert!(s.sim.scripted.is_warp(me), "warping first");
+        s.sim.unit_mut(enemy).unwrap().pos = s.sim.unit(me).unwrap().pos;
+        s.sim.step(&[order(ME, Order::Mine { units: vec![me], node: enemy })]);
+        let warping = s.sim.scripted.is_warp(me) || s.sim.approach_warp.phase(me) == Some(crate::movement::approach::IN_WARP);
+        assert!(!warping, "warpEnable {warp_enable:?}");
+        assert!(s.sim.unit(me).unwrap().target.is_none(), "warpEnable {warp_enable:?}: holds");
+        assert_eq!(s.sim.economy.ship_attack(me), None, "warpEnable {warp_enable:?}: the shot ended the attack");
     }
 }

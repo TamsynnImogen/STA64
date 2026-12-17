@@ -793,7 +793,7 @@ impl Sim {
                             accepted = true;
                             // A converted Mine attack runs its own follow-up (`economy::ships`).
                             if !self.mine_cast {
-                                self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target);
+                                self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target, false);
                             }
                         }
                         // `special_order_approach`: out of reach, the order is kept and the craft
@@ -820,7 +820,7 @@ impl Sim {
                 for &id in &legacy {
                     let took = self.weapons.order_special(self.clock, &db, &self.units, &mut self.specials, &mut self.rng, &mut self.events, c.player, &[id], *slot);
                     if took {
-                        self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target);
+                        self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target, false);
                     }
                     toggled |= took;
                 }

@@ -114,13 +114,17 @@ weapon changes what the craft is doing, by keys of the weapon:
 
 - `warpEnable` (absent: off). A special on a weapon without it ends the
   craft's warp. The special order replaces the craft's movement and attack
-  orders.
+  orders. A freighter's Mine order turned attack (`weaponIndexForShips`) ends
+  a warp move with the course it replaces, and a weapon without the key drops
+  the warp even when a running beam keeps the order as it was.
 - A special ordered at a unit or a point out of reach is kept: the craft closes
   in and fires once in reach, then takes the follow-up below. A new order
   cancels it.
 - `switchToAttack` (absent: on). Once the special has fired, an enemy target
   whose ordnance does not set `forceInvalidateTarget` becomes an attack order
-  on it; any other special becomes an attack order without a target. With the
+  on it; any other special becomes an attack order without a target, which a
+  craft takes when its class has the COMBAT type bit (`combat = 1`), also when
+  its only weapons are specials. With the
   key off, `needTarget = 1` leaves the craft stopped and `needTarget = 0`
   leaves its order alone (a cloak stops a craft that is in an attack state).
 - Armada I reads `switchToAttack` but its specials are not changed here.
