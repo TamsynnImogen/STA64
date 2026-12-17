@@ -11,6 +11,10 @@ key falls in exactly one column, tested in this order:
 - not in game: no data scan of that game knows the key;
 - unverified: none of the above.
 
+A second table counts, per profile, the keys that game knows by their status in that game: the
+per-game word of a key graded per game, the one word otherwise, *ignored* where the profile is in
+`ignored`, and `no` for a key without a `[support]` table.
+
     python3 tools/odf_progress.py            # print the tables
 
 The counts are not committed (every pull request would change them); `tools/odf_data.py render`
@@ -25,6 +29,7 @@ import odf_data  # noqa: E402
 
 PROFILES = odf_data.PROFILES
 READ = ("yes", "partial", "parsed")
+STATUSES = odf_data.STATUSES
 
 
 def in_game(row: list, profile: str) -> bool:
@@ -65,6 +70,31 @@ def progress(keys: dict = None, rows: list = None):
     return counts, n
 
 
+def per_game(keys: dict = None, rows: list = None) -> dict:
+    """{profile: {yes, partial, parsed, no, ignored: count}} over the keys each game knows."""
+    keys = odf_data.load_keys() if keys is None else keys
+    rows = odf_data.key_rows(keys) if rows is None else rows
+    counts = {p: dict.fromkeys(STATUSES + ("ignored",), 0) for p in PROFILES}
+    for row in rows:
+        ent = keys.get(odf_data.norm_key(row[0]))
+        sup = ent["support"] if ent else None
+        for p in PROFILES:
+            if not in_game(row, p):
+                continue
+            if sup and p in sup["ignored"]:
+                counts[p]["ignored"] += 1
+            else:
+                counts[p][status_in(sup, p)] += 1
+    return counts
+
+
+def status_in(sup, profile: str) -> str:
+    """The key's status in one profile not in its `ignored` list (`no` without a [support] table)."""
+    if not sup:
+        return "no"
+    return (sup.get("games") or {}).get(profile, sup["status"])
+
+
 def lines(keys: dict = None, rows: list = None) -> list:
     """Markdown: keys per STA64 status, keys ignored somewhere, and the per-profile progress table."""
     keys = odf_data.load_keys() if keys is None else keys
@@ -80,6 +110,12 @@ def lines(keys: dict = None, rows: list = None) -> list:
     for p in PROFILES:
         c = counts[p]
         out.append(f"| {p} | {c['verified']} | {c['ignored']} | {c['not_in_game']} | {c['unverified']} | {n} |")
+    games = per_game(keys, rows)
+    out += ["", "Status per game, over the keys that game knows:", "",
+            "| profile | yes | partial | parsed | no | ignored | keys |", "|---|---:|---:|---:|---:|---:|---:|"]
+    for p in PROFILES:
+        c = games[p]
+        out.append(f"| {p} | " + " | ".join(str(c[s]) for s in STATUSES + ("ignored",)) + f" | {sum(c.values())} |")
     return out
 
 

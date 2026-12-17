@@ -26,6 +26,16 @@ const foMark = (r: (typeof rows)[number]) => {
 // Line-break points in long keys and value kinds (after '_' or ';', and between
 // camelCase words), so one long key does not fix the width of its whole column.
 const breakParts = (s: string) => s.split(/(?<=[_;])|(?<=[a-z>])(?=[A-Z<])/);
+// Per-game STA64 status of a key whose games differ (`A1:no;A2:yes;FO3:yes`), grouped by word:
+// `A1 no; A2, FO3 yes`. Empty when every game has the overall word.
+const perGame = (games: string) => {
+  const byWord = new Map<string, string[]>();
+  for (const part of games.split(';').filter(Boolean)) {
+    const [g, w] = part.split(':');
+    byWord.set(w, [...(byWord.get(w) ?? []), g]);
+  }
+  return [...byWord].map(([w, gs]) => `${gs.join(', ')} ${w}`).join('; ');
+};
 const games = (r: (typeof rows)[number]) =>
   [r.a1, r.a2, r.fo, r.ext].map((v, i) => (v !== '0' ? ['a1', 'a2', 'fo', 'ext'][i] : '')).filter(Boolean).join(' ');
 ---
@@ -78,7 +88,10 @@ const games = (r: (typeof rows)[number]) =>
           <td class={r.fo === 'x' || foBuilds(r).length ? 'ignored' : undefined} title={r.fo === 'x' || foBuilds(r).length ? IGNORED_TITLE : undefined}>{foMark(r)}</td>
           <td>{mark(r.ext)}</td>
           <td>{breakParts(r.kind).map((p, i) => (i ? <><wbr />{p}</> : p))}</td>
-          <td title={r.note || undefined} class={`st-${r.sta64}`}>{r.sta64}</td>
+          <td title={r.note || undefined} class={`st-${r.sta64}`}>
+            {r.sta64}
+            {r.games && <span class="per-game">{perGame(r.games)}</span>}
+          </td>
           <td class="purpose">{r.purpose}</td>
         </tr>
       ))}
@@ -162,5 +175,6 @@ const games = (r: (typeof rows)[number]) =>
   .st-yes { color: var(--sl-color-green-high); }
   .st-partial, .st-parsed { color: var(--sl-color-orange-high); }
   .st-no { color: var(--sl-color-gray-3); }
+  .per-game { display: block; font-size: var(--sl-text-xs); color: var(--sl-color-gray-3); }
   td.ignored { color: var(--sl-color-gray-3); font-style: italic; }
 </style>

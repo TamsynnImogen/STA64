@@ -5,7 +5,8 @@ Layout (docs/data/README.md has the full description):
 
 - `docs/data/odf/<key>.toml`: one ODF key. `key` (its spelling), then up to two tables:
   `[manual]` (`engine` tags, `kind`, `purpose`: attribution from the modding manual) and
-  `[support]` (`status`, `note`, `ignored`, `verified`: STA64's graded support). The file name is
+  `[support]` (`status`, `note`, `ignored`, `verified`: STA64's graded support; `status` is one word
+  for every game, or a table with one word per game that is not ignored). The file name is
   the normalised key (`norm_key`), with `#` written `@` and `<`/`>` written `{`/`}` (`file_name`).
 - `docs/data/cfg/<file>/<entry>.toml`: one entry of a config header (`RTS_CFG.h`, ...): `file`,
   `entry`, `status`, `note`, `ignored`, `verified`. Directory and file names are lower case.
@@ -125,6 +126,53 @@ def parse_verified(value, where: str) -> dict:
     return {g: value[g] for g in PROFILES if g in value}
 
 
+def parse_status(value, ignored: list, where: str):
+    """`status`: one word for every game, or {profile: word} for each profile not in `ignored`.
+
+    Returns (overall, per_game). `per_game` holds a word for every profile not ignored; `overall` is
+    the one word the key table and the counts use (`overall_status`)."""
+    live = [g for g in PROFILES if g not in ignored]
+    if isinstance(value, str):
+        if value not in STATUSES:
+            raise DataError(f"{where}: bad status {value!r} (use {', '.join(STATUSES)})")
+        return value, {g: value for g in live}
+    if not isinstance(value, dict):
+        raise DataError(f"{where}: status must be a word ({', '.join(STATUSES)}) "
+                        "or a table of profile = word")
+    for game, word in value.items():
+        if game not in PROFILES or word not in STATUSES:
+            raise DataError(f"{where}: bad status entry {game} = {word!r} "
+                            f"(use <{'|'.join(PROFILES)}> = <{'|'.join(STATUSES)}>)")
+        if game in ignored:
+            raise DataError(f"{where}: status names {game}, which is in `ignored` (leave it out)")
+    missing = [g for g in live if g not in value]
+    if missing:
+        raise DataError(f"{where}: status table lacks {', '.join(missing)} "
+                        "(name every profile not in `ignored`)")
+    per_game = {g: value[g] for g in live}
+    return overall_status(per_game), per_game
+
+
+def overall_status(per_game: dict) -> str:
+    """One word for a key graded per game: the common word when every game agrees; else `partial`
+    when some game applies it (`yes` or `partial`: applied for some profiles only), else `parsed`
+    (read somewhere, applied nowhere)."""
+    words = set(per_game.values())
+    if len(words) == 1:
+        return words.pop()
+    if words & {"yes", "partial"}:
+        return "partial"
+    return "parsed"
+
+
+def games_text(sup) -> str:
+    """`A1:no;A2:yes;...` for a key graded per game whose games differ; empty when they agree."""
+    per_game = (sup or {}).get("games") or {}
+    if len(set(per_game.values())) < 2:
+        return ""
+    return ";".join(f"{g}:{per_game[g]}" for g in PROFILES if g in per_game)
+
+
 def ignored_text(games) -> str:
     return ";".join(g for g in PROFILES if g in games)
 
@@ -153,7 +201,11 @@ def toml_str(s: str) -> str:
 
 
 def support_lines(sup: dict) -> list:
-    out = [f"status = {toml_str(sup['status'])}"]
+    per_game = sup.get("games") or {}
+    if len(set(per_game.values())) > 1:
+        out = ["status = { " + ", ".join(f"{g} = {toml_str(w)}" for g, w in per_game.items()) + " }"]
+    else:
+        out = [f"status = {toml_str(sup['status'])}"]
     if sup.get("note"):
         out.append(f"note = {toml_str(sup['note'])}")
     if sup.get("ignored"):
@@ -187,13 +239,12 @@ def check_support(sup: dict, where: str) -> dict:
     unknown = set(sup) - set(SUPPORT_FIELDS)
     if unknown:
         raise DataError(f"{where}: unknown field(s) {', '.join(sorted(unknown))} in [support]")
-    if sup.get("status") not in STATUSES:
-        raise DataError(f"{where}: bad status {sup.get('status')!r} (use {', '.join(STATUSES)})")
     note = sup.get("note", "")
     if not isinstance(note, str):
         raise DataError(f"{where}: note must be a string")
-    return dict(status=sup["status"], note=note,
-                ignored=parse_ignored(sup.get("ignored", []), where),
+    ignored = parse_ignored(sup.get("ignored", []), where)
+    status, games = parse_status(sup.get("status"), ignored, where)
+    return dict(status=status, games=games, note=note, ignored=ignored,
                 verified=parse_verified(sup.get("verified", {}), where))
 
 
@@ -322,7 +373,7 @@ def fold_templates(scan: dict, keys: dict) -> dict:
     return out
 
 
-KEY_COLUMNS = ["key", "A1", "A2", "FO", "EXT", "kind", "purpose", "sta64", "sta64_note", "ignored"]
+KEY_COLUMNS = ["key", "A1", "A2", "FO", "EXT", "kind", "purpose", "sta64", "sta64_note", "ignored", "sta64_games"]
 
 
 def key_rows(keys: dict = None, scan: dict = None) -> list:
@@ -330,7 +381,8 @@ def key_rows(keys: dict = None, scan: dict = None) -> list:
 
     Game columns: `1` the key exists there (scan, or the manual's engine tags for A2 and FO), `4`
     Fleet Operations 4.0 only, `?` the manual is unsure, `0` not known, `x` a known key that has no
-    effect in that game and is ignored by STA64 (FO: only when every Fleet Operations build ignores it)."""
+    effect in that game and is ignored by STA64 (FO: only when every Fleet Operations build ignores it).
+    `sta64` is the overall status, `sta64_games` the per-game words (`A1:no;A2:yes`) when they differ."""
     keys = load_keys() if keys is None else keys
     scan = fold_templates(load_scan() if scan is None else scan, keys)
     rows = []
@@ -357,13 +409,26 @@ def key_rows(keys: dict = None, scan: dict = None) -> list:
         if fo_present and set(FO_BUILDS) <= ignored:
             flags["FO"] = "x"
         rows.append([name, flags["A1"], flags["A2"], flags["FO"], flags["EXT"], kind,
-                     mn["purpose"] if mn else "", st, note, ignored_text(ignored)])
+                     mn["purpose"] if mn else "", st, note, ignored_text(ignored), games_text(sup)])
     rows.sort(key=lambda r: r[0].lower())
     return rows
 
 
 def md_cell(s) -> str:
     return str(s).replace("|", "\\|").replace("\n", " ")
+
+
+def status_breakdown(games: str) -> str:
+    """`A1:no;A2:yes;FO3:yes` -> `A1 no; A2, FO3 yes` (games grouped by word, in profile order)."""
+    by_word = {}
+    for part in filter(None, games.split(";")):
+        g, _, w = part.partition(":")
+        by_word.setdefault(w, []).append(g)
+    return "; ".join(f"{', '.join(gs)} {w}" for w, gs in by_word.items())
+
+
+def status_cell(overall: str, games: str) -> str:
+    return f"{overall} ({status_breakdown(games)})" if games else overall
 
 
 def keys_md(rows) -> list:
@@ -378,7 +443,9 @@ def keys_md(rows) -> list:
         "A2FOExtensions engine extension. *STA64* is graded from code review (the `[support]` table of",
         "the key's file in `docs/data/odf/`): `yes` read and applied, `partial` applied with limits,",
         "`parsed` read into a typed value but nothing uses it yet, `no` not read. A `no` without `x`",
-        "is not implemented yet; with `x` it is the original's behaviour.",
+        "is not implemented yet; with `x` it is the original's behaviour. A key graded per game whose",
+        "games differ shows the overall word and the per-game words, e.g. `partial (A1 no; A2, FO3, FO4,",
+        "Roots yes)`; the overall word is `partial` when some game applies the key, else `parsed`.",
         "Generated by `tools/odf_data.py render`; edit the key files in `docs/data/odf/`, not this file.",
         "",
         "| key | A1 | A2 | FO | EXT | kind | STA64 | note | purpose |",
@@ -389,7 +456,7 @@ def keys_md(rows) -> list:
         partial = r[9] and r[3] not in ("0", "x") and any(g in r[9].split(";") for g in FO_BUILDS)
         note = (f"x: {r[9]}. " if partial else "") + r[8]
         lines.append(f"| `{md_cell(r[0])}` | " + " | ".join(f)
-                     + f" | {md_cell(r[5])} | {r[7]} | {md_cell(note.strip())} | {md_cell(r[6])} |")
+                     + f" | {md_cell(r[5])} | {status_cell(r[7], r[10])} | {md_cell(note.strip())} | {md_cell(r[6])} |")
     return lines
 
 
@@ -471,7 +538,8 @@ def import_csv(support: Path = None, manual: Path = None, cfg: Path = None,
     for nk in sorted(changed):
         d = existing[nk]
         entry = dict(key=d["key"], manual=d.get("manual"),
-                     support=check_support(d["support"], nk) if d.get("support") is not None else None)
+                     support=check_support({f: v for f, v in d["support"].items() if f in SUPPORT_FIELDS}, nk)
+                     if d.get("support") is not None else None)
         (odf_dir / file_name(nk)).write_text(key_text(entry), encoding="utf-8", newline="\n")
     n = len(changed)
     if cfg:
