@@ -99,8 +99,18 @@ pub(super) fn pending_spawns(c: &Ctx) -> Vec<Rc<SpawnHandle>> {
         .outstanding
         .values()
         .filter(|h| matches!(h.state.get(), SpawnStatus::Queued | SpawnStatus::Submitted(_)))
+        .filter(|h| !removed_pending(c, h.request))
         .cloned()
         .collect()
+}
+
+/// Whether the script has removed the pending spawn `request` already: the original adds and
+/// removes at once, so `EntityFinder` no longer lists it, as it drops a removed live unit
+/// ([`is_killed`]).
+fn removed_pending(c: &Ctx, request: u64) -> bool {
+    c.spawns.actions.iter().any(|q| {
+        matches!(q.action, EntityAction::Remove) && matches!(&q.actor, EntityRef::Spawn(h) if h.request == request)
+    })
 }
 
 /// Lists `id` as a scripted removal (a call the original performs silently), next to `Entity.remove`'s.

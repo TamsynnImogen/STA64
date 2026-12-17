@@ -986,6 +986,30 @@ fn assignments_on_a_unit_added_this_tick_are_held_and_read_back_until_it_lands()
 }
 
 #[test]
+fn shields_on_every_craft_class_object_skip_a_spawn_removed_at_once() {
+    // A Roots opening idiom: add a unit, remove it, then set the shields of every object of the
+    // engine's craft class, which also holds planets and hidden helper objects.
+    let mut g = game(
+        "MMM.register(function()
+            if DONE == true then return end
+            local n = Entity.add('fx_frigate', Player(0), Vector(500, 0, 500))
+            Entity.remove(n)
+            local all = EntityFinder(function(e) return e:isType(Entity.Type.Craft) end):find()
+            COUNT = #all
+            for _, v in pairs(all) do v.shields = 1.0 end
+            DONE = true
+        end)",
+    );
+    g.run(4);
+    assert!(g.global::<bool>("DONE"));
+    let after: f64 = g.rt.eval("return #EntityFinder(function(e) return e:isType(Entity.Type.Craft) end):find()").unwrap();
+    assert_eq!(g.global::<f64>("COUNT"), after, "the removed spawn is not listed");
+    let names: Vec<String> = g.rt.unsupported().into_iter().map(|(n, _)| n).collect();
+    assert!(!names.iter().any(|n| n.contains("Entity.shields") || n.contains("pending")), "{names:?}");
+    assert!(g.rt.errors().is_empty(), "{:?}", g.rt.errors());
+}
+
+#[test]
 fn entity_forward_and_omega_queue_sim_edits_and_bad_input_is_recorded() {
     let mut g = game(
         "MMM.register(function()
