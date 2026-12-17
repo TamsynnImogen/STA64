@@ -182,13 +182,34 @@ fn a_snapshot_keeps_the_nebula_timer() {
     assert_eq!(sim.digest(), loaded.digest());
 }
 
-/// An `effectRadius` of 0 has no effect, not even on a craft at the centre (read from the
-/// executables, static).
+/// A nebula's grid covers the cells whose centre lies within its `effectRadius` (distance squared
+/// at most the radius squared), so one of radius 0 placed exactly on a cell centre still covers that
+/// one cell and no other.
 #[test]
-fn a_nebula_of_radius_zero_has_no_effect() {
-    let mut sim = sim_with(vec![neb("fx_burn", v(1000, 1000), 0)], content(false));
-    let centre = put(&mut sim, "fx_cruiser", 1, v(1000, 1000));
-    assert_eq!(loss(&mut sim, centre), Fixed::ZERO);
+fn a_nebula_of_radius_zero_covers_only_the_cell_on_its_centre() {
+    let mut sim = sim_with(vec![neb("fx_burn", v(1025, 1025), 0)], content(false));
+    let same_cell = put(&mut sim, "fx_cruiser", 1, v(1010, 1040));
+    let next_cell = put(&mut sim, "fx_cruiser", 1, v(1075, 1025));
+    assert!(loss(&mut sim, same_cell) > Fixed::ZERO);
+    assert_eq!(loss(&mut sim, next_cell), Fixed::ZERO);
+}
+
+/// The nebula's last update still acts: its effects come from the grid at the start of the update
+/// and the timer deletes it at the end (read from the executables, static).
+#[test]
+fn a_running_out_nebula_still_acts_in_its_last_update() {
+    let mut sim = sim_with(vec![neb("fx_fading", v(1000, 1000), 200)], content(false));
+    let inside = put(&mut sim, "fx_cruiser", 1, v(1000, 1000));
+    // Shields take the damage first: count both.
+    let left = |sim: &Sim| sim.unit(inside).map(|u| u.hull[0] + u.shields.now[0]).unwrap();
+    run(&mut sim, 61);
+    let before = left(&sim);
+    run(&mut sim, 1);
+    assert!(left(&sim) < before, "the 62nd update still burns");
+    assert!(sim.view().region_rows.iter().any(|(i, r)| *i == 0 && r.removed), "and ends with the nebula gone");
+    let after = left(&sim);
+    run(&mut sim, 1);
+    assert!(left(&sim) >= after, "nothing taken in the 63rd");
 }
 
 /// A nebula unit (a script's) runs out by the same rule as a map nebula, counted from its first
@@ -199,10 +220,10 @@ fn a_nebula_unit_goes_when_its_life_timer_runs_out() {
     run(&mut sim, 5);
     let haze = put(&mut sim, "fx_fading", 1, v(1000, 1000));
     let lasting = put(&mut sim, "fx_burn", 1, v(3000, 3000));
-    run(&mut sim, 61);
-    assert!(sim.unit(haze).is_some(), "still there after 61 updates");
+    run(&mut sim, 62);
+    assert!(sim.unit(haze).is_some(), "still there through its 62nd update, which still acts");
     run(&mut sim, 1);
-    assert!(sim.unit(haze).is_none(), "gone in its 62nd");
+    assert!(sim.unit(haze).is_none(), "gone before its 63rd acts");
     run(&mut sim, 300);
     assert!(sim.unit(lasting).is_some(), "no lifeTimer: stays");
 }

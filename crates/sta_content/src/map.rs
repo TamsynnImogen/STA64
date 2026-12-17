@@ -808,9 +808,10 @@ fn wormhole_links(m: &sta_bzn::Map, gates: &[Option<u32>], warnings: &mut Vec<Wa
 const REPLACE_CLASS: &str = "replaceweapon";
 
 /// A nebula's effect radius, world units: `effectRadius` as written (through the parent chain), 0
-/// without one. Rule (read from the executables, static; every game): the area-effect object class
-/// applies no clamp, and a radius of 0 has no effect; the class constructor writes no default, so a
-/// chain without the key leaves it 0 (inferred). A negative radius reaches nothing (inferred), as 0.
+/// without one. Rule (read from the executables, static; every game): no clamp; the nebula marks the
+/// grid cells whose centre lies within the radius, so 0 covers only a cell centred exactly on it; the
+/// class constructor writes no default, so a chain without the key leaves it 0 (inferred). A negative
+/// radius is taken as 0 (STA64's).
 pub fn nebula_radius(odf: &sta_odf::Odf) -> f32 {
     odf.f32("effectRadius").filter(|r| r.is_finite()).unwrap_or(0.0).max(0.0)
 }

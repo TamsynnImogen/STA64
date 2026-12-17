@@ -907,8 +907,9 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     if matches!(d.class.0.as_str(), "ionstorm_obj" | "u_ball_obj" | "nebula_obj") {
         let mut reader = Reader { odf, file: &file, warnings };
         d.special_hazard = Some(crate::stock_special::Hazard {
-            // No clamp and no default in the engines: 0 (and a chain without the key) has no effect
-            // (read from the executables, static; the missing default inferred). The upper bound is
+            // No clamp and no default in the engines: an ion storm's or ball's craft search skips 0
+            // (and a chain without the key) (read from the executables, static; the missing default
+            // inferred). The upper bound is
             // STA64's own guard; no shipped value comes near it.
             radius: Fixed::from_f64(reader.num("effectRadius").unwrap_or(0.0).clamp(0.0, 100_000.0)),
             damage: hazard_damage(&d.class.0, profile, reader.fixed("damageValue")),

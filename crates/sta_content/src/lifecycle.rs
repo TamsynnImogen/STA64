@@ -271,7 +271,8 @@ pub fn nebula_expiry(life_timer: Option<f64>) -> Option<Tick> {
     }
     // After `floor(n)` updates the timer is still at or above zero; the next takes it below zero and
     // the one after that deletes the nebula.
-    Some((secs * sta_core::TICK_HZ as f64).floor() as Tick + 2)
+    // `as` saturates: a timer beyond the clock's range never runs out within a game.
+    Some(((secs * sta_core::TICK_HZ as f64).floor() as Tick).saturating_add(2))
 }
 
 #[cfg(test)]
@@ -341,6 +342,7 @@ mod tests {
         assert_eq!(nebula_expiry(Some(2.0)), Some(62), "a whole number of updates");
         assert_eq!(nebula_expiry(Some(2.01)), Some(62), "part of an update");
         assert_eq!(nebula_expiry(Some(-3.0)), Some(1), "already below zero");
+        assert_eq!(nebula_expiry(Some(1e300)), Some(Tick::MAX), "a huge timer saturates");
     }
 
     #[test]

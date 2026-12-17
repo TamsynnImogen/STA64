@@ -59,14 +59,17 @@ Part of [ODF files](../). The key table is on that page.
   takes nothing.
 - **Nebula reach** (`effectRadius`, every game). A nebula, ion storm or
   utritium ball acts on craft within its `effectRadius` of its centre, taken
-  as written with no lower or upper limit. A value of `0`, or no key anywhere
-  in the ODF's parent chain, gives an object with no effect at all, not even
-  at its centre. STA64 still draws such a nebula, at a size of its own.
+  as written with no lower or upper limit; no key anywhere in the ODF's parent
+  chain counts as `0`. An ion storm or ball with `0` reaches no craft. A nebula
+  acts on the map's grid cells whose centre lies within its radius, so with `0`
+  it covers only a cell whose centre is exactly its own position. STA64 still
+  draws such a nebula, at a size of its own.
 - **Nebula lifetime** (`lifeTimer` on a nebula class, every game). A nebula
   with `lifeTimer = 0` or no key stays for the whole game. One with a positive
   value goes when that many seconds of game time have passed since the map
-  started (a moment more: it goes on the update after its timer drops below
-  zero); a negative value removes it on its first update. It goes as a
+  started (a moment more: it goes at the end of the update after its timer
+  drops below zero, which still applies its effects); a negative value removes
+  it at the end of its first update. It goes as a
   mission's removal takes a nebula: its drawing and its effect vanish together,
   and a nebula a mission had moved leaves its effect behind at the map position
   and at its last place, as a removal does there. For example, a

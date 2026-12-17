@@ -7,5 +7,5 @@ purpose = "Radius of the area effect, independent of the model size"
 
 [support]
 status = "yes"
-note = "Area-effect object radius (nebula, ion storm, utritium ball), read in all five games (executables, static): taken as written with no clamp, inherited through the parent chain; 0 means no effect, not even at the centre, and a chain without the key leaves it 0 (the missing default inferred: the class constructor writes none). STA64 applies it so; a nebula without a radius is still drawn, at STA64's own size."
+note = "Area-effect object radius (nebula, ion storm, utritium ball), read in all five games (executables, static): taken as written with no clamp, inherited through the parent chain, and a chain without the key leaves it 0 (the missing default inferred: the class constructor writes none). An ion storm or ball with 0 searches for no craft at all. A nebula marks the grid cells whose centre lies within the radius, so with 0 only a cell whose centre is exactly the nebula's position. STA64 applies both; a nebula without a radius is still drawn, at STA64's own size."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
