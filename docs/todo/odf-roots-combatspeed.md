@@ -1,4 +1,4 @@
-# Physics file without a positive combatSpeed (PR #TBD)
+# Physics file without a positive combatSpeed (PR #2190)
 
 ## Follow-ups
 
