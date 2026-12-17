@@ -424,3 +424,28 @@ fn warp_entry_checks_altitude_and_hull_overlap() {
         );
     }
 }
+
+/// The invincible flag is no black hole rule: the well destroys an invincible craft and only
+/// `CraftCannotDie` spares one (read from the executable, static).
+#[test]
+fn an_invincible_craft_is_still_destroyed_by_a_black_hole() {
+    use crate::command::Edit;
+    use crate::view::UnitFlags;
+    let db = a2_black_hole_fixture(true);
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 5, map: Arc::new(sta_content::MapDef::empty()), content: db.clone(),
+        players: vec![PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "st".into(), control: Control::Idle }],
+        options: GameOptions::default(),
+    });
+    let heading = (Fixed::ZERO, Fixed::ONE);
+    sim.spawn_def(db.key("well").unwrap(), PlayerId::BENCH, Vec3::ZERO, heading).unwrap();
+    let invincible = sim.spawn_def(db.key("craft").unwrap(), PlayerId(1), at(0, 400, 10), heading).unwrap();
+    let immortal = sim.spawn_def(db.key("craft").unwrap(), PlayerId(1), at(0, 80, -5), heading).unwrap();
+    sim.units.get_mut(immortal).unwrap().flags = sim.units.get(immortal).unwrap().flags.with(UnitFlags::IMMORTAL, true);
+    sim.apply_edit(PlayerId::SCRIPT, &Edit::Invincible(invincible, true));
+    sim.apply_edit(PlayerId::SCRIPT, &Edit::Invincible(immortal, true));
+    assert!(sim.view().script_reads.is_invincible(invincible));
+    sim.step_black_holes();
+    assert!(sim.unit(invincible).is_none(), "destroyed");
+    assert!(sim.unit(immortal).is_some(), "CraftCannotDie spares it");
+}

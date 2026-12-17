@@ -2371,3 +2371,51 @@ fn the_first_shot_of_a_converted_mine_attack_hands_over_as_the_engine_does() {
         assert_eq!(got, expected, "{switch:?} {need} {invalid}");
     }
 }
+
+fn script_edit(edit: Edit) -> Command {
+    Command { player: PlayerId::SCRIPT, seq: 0, kind: CommandKind::Edit(edit) }
+}
+
+/// The per-object invincible flag is read by the damage routine and the health setter only
+/// (read from the executable, static): a self-destruct still ends an invincible craft, and only
+/// `CraftCannotDie` refuses it.
+#[test]
+fn an_invincible_craft_can_self_destruct_but_one_that_cannot_die_cannot() {
+    let mut sim = world();
+    let invincible = spawn(&mut sim, "caster", 0, 0);
+    let immortal = spawn(&mut sim, "caster", 0, 0);
+    sim.step(&[script_edit(Edit::Invincible(invincible, true)), script_edit(Edit::Immortal(immortal, true))]);
+    sim.step(&[cast(0, invincible, 3, Target::None), cast(0, immortal, 3, Target::None)]);
+    for _ in 0..(8 + crate::combat::dying::DYING_STANDING_TICKS + crate::combat::dying::DYING_LATE_TICKS) {
+        sim.step(&[]);
+    }
+    assert!(sim.view().unit(invincible).is_none(), "the countdown ended it");
+    assert!(sim.view().unit(immortal).is_some(), "CraftCannotDie refuses it");
+}
+
+/// A timed drain on crew (type 7) reaches an invincible craft; one on the hull (type 10) does
+/// not (read from the executable, static: `TimedDrain` takes hull through the health setter).
+#[test]
+fn an_invincible_craft_loses_crew_to_a_crew_drain_but_no_hull_to_a_hull_drain() {
+    for (system, crew_falls) in [(7, true), (10, false)] {
+        let drain = special("drain", A2Effect::MicroDrain { system, per_second: fixed(40) }, A2Target::Entity, false);
+        let db = ContentDb::builder().profile(Profile::Sta2Classic)
+            .unit(ship("caster", &["drain"])).unit(ship("target", &[])).weapon(drain)
+            .build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 50);
+        sim.step(&[script_edit(Edit::Invincible(target, true))]);
+        let (crew, hull) = {
+            let u = sim.units.get(target).unwrap();
+            (u.crew.unwrap()[0], u.hull[0])
+        };
+        sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        for _ in 0..6 {
+            sim.step(&[]);
+        }
+        let u = sim.units.get(target).unwrap();
+        assert_eq!(u.crew.unwrap()[0] < crew, crew_falls, "type {system}: crew");
+        assert_eq!(u.hull[0], hull, "type {system}: hull");
+    }
+}
