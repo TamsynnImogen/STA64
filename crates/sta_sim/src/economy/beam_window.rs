@@ -65,7 +65,8 @@ fn mining_weapon(db: &ContentDb, def: ContentKey, res: u8) -> Option<&sta_conten
 
 /// Shots a station's mining weapon `w` has alive on `tick`, its shots fired every shot delay from
 /// tick 0 and each living `lifeSpan` worth of ticks (at least one); a shot without a `lifeSpan`
-/// never ends, up to [`MAX_LIVE`].
+/// never ends, up to [`MAX_LIVE`]. INTERIM, STA64's own: those endless shots are counted from tick
+/// 0, not from when the station was finished (no shipped station lacks a `lifeSpan`).
 pub(super) fn station_live_shots(w: &sta_content::WeaponDef, tick: Tick) -> u64 {
     let delay = w.refire.max(1);
     let newest = tick / delay;
@@ -114,9 +115,10 @@ impl Economy {
         self.beams.iter().map(|(&id, c)| (id, c.res, c.next_shot, c.ends.clone())).collect()
     }
 
-    /// Restore [`Self::beam_rows`]; `None` for rows out of order, with an unknown resource, for
-    /// anything but a live mining freighter of the Armada II family, or with no live shot and no
-    /// pending delay (never saved).
+    /// Restore [`Self::beam_rows`]; `None` for rows out of order, with an unknown resource or a
+    /// resource the freighter has no mining beam for, for anything but a live mining freighter of
+    /// the Armada II family, or with shot ends out of order or more than [`MAX_LIVE`] of them. A row
+    /// whose shots have all ended is kept; the next step drops it.
     pub(crate) fn restore_beams(&mut self, rows: Vec<BeamRow>, units: &Entities, db: Option<&ContentDb>) -> Option<()> {
         if rows.windows(2).any(|w| w[0].0 >= w[1].0) {
             return None;
@@ -197,17 +199,22 @@ impl Economy {
 /// machine's player controls takes the level's factor; nobody else does, and there is none on
 /// normal. Ascending seat.
 pub(crate) fn mining_difficulty(s: &crate::setup::GameSetup) -> Vec<(PlayerId, Fixed)> {
-    let humans = s.players.iter().filter(|p| p.control == crate::setup::Control::Human).map(|p| p.id);
-    mining_difficulty_of(&s.content, &s.options, humans)
+    use crate::setup::Control;
+    let networked = s.players.iter().any(|p| matches!(p.control, Control::Remote | Control::RemoteAi(_)));
+    let humans = s.players.iter().filter(|p| p.control == Control::Human).map(|p| p.id);
+    mining_difficulty_of(&s.content, &s.options, networked, humans)
 }
 
-/// [`mining_difficulty`] from its parts: the content, the options and the human seats.
+/// [`mining_difficulty`] from its parts: the content, the options, whether any seat is played on
+/// another machine (then the game is not single-player and nobody takes a factor, as the engine's
+/// single-player test says; read from the executable, static) and the human seats.
 pub(crate) fn mining_difficulty_of(
     db: &ContentDb,
     options: &crate::setup::GameOptions,
+    networked: bool,
     humans: impl Iterator<Item = PlayerId>,
 ) -> Vec<(PlayerId, Fixed)> {
-    let Some(level) = options.campaign_difficulty else { return Vec::new() };
+    let Some(level) = options.campaign_difficulty.filter(|_| !networked) else { return Vec::new() };
     if !db.profile().is_armada2() {
         return Vec::new();
     }

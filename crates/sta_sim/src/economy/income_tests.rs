@@ -295,7 +295,7 @@ fn an_armada2_family_station_counts_every_live_shot() {
 fn the_campaign_difficulty_scales_the_human_players_station() {
     let normal = 74.0;
     let easy = paid_with(sta_content::Profile::Sta2Classic, u64::from(ALIVE), Some(sta_content::Difficulty::Easy));
-    assert!(near(easy, normal * sta_content::CfgRules::DEFAULT_EASY_MINING_MODIFIER), "{easy:?}");
+    assert!(near(easy, normal * f64::from(sta_content::CfgRules::DEFAULT_EASY_MINING_MODIFIER.to_f32())), "{easy:?}");
     let hard = paid_with(sta_content::Profile::Fo4, u64::from(ALIVE), Some(sta_content::Difficulty::Hardcore));
-    assert!(near(hard, normal * sta_content::CfgRules::DEFAULT_HARD_MINING_MODIFIER), "{hard:?}");
+    assert!(near(hard, normal * f64::from(sta_content::CfgRules::DEFAULT_HARD_MINING_MODIFIER.to_f32())), "{hard:?}");
 }

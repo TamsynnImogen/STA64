@@ -1024,10 +1024,10 @@ impl CfgRules {
 
     /// `EASY_MINING_MODIFIER` when the header does not set it: the engine's own value (read from
     /// the executable, static).
-    pub const DEFAULT_EASY_MINING_MODIFIER: f64 = 2.0;
+    pub const DEFAULT_EASY_MINING_MODIFIER: Fixed = Fixed::from_int(2);
     /// `HARD_MINING_MODIFIER` when the header does not set it: the engine's own value (read from
     /// the executable, static).
-    pub const DEFAULT_HARD_MINING_MODIFIER: f64 = 0.5;
+    pub const DEFAULT_HARD_MINING_MODIFIER: Fixed = Fixed::from_bits(Fixed::ONE.to_bits() / 2);
 
     /// The factor a single-player campaign's difficulty puts on the human player's mining, freighter
     /// and orbital income alike: easy takes `EASY_MINING_MODIFIER`, hard and hardcore take
@@ -1037,9 +1037,9 @@ impl CfgRules {
     pub fn mining_difficulty_factor(&self, difficulty: crate::Difficulty) -> Option<Fixed> {
         match difficulty {
             crate::Difficulty::Normal => None,
-            crate::Difficulty::Easy => Some(self.easy_mining_modifier.unwrap_or(Fixed::from_f64(Self::DEFAULT_EASY_MINING_MODIFIER))),
+            crate::Difficulty::Easy => Some(self.easy_mining_modifier.unwrap_or(Self::DEFAULT_EASY_MINING_MODIFIER)),
             crate::Difficulty::Hard | crate::Difficulty::Hardcore => {
-                Some(self.hard_mining_modifier.unwrap_or(Fixed::from_f64(Self::DEFAULT_HARD_MINING_MODIFIER)))
+                Some(self.hard_mining_modifier.unwrap_or(Self::DEFAULT_HARD_MINING_MODIFIER))
             }
         }
     }

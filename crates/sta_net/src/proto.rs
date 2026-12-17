@@ -602,6 +602,15 @@ pub struct Start {
 }
 
 impl Start {
+    /// The match options as every peer sets up its sim: a network game is never a single-player
+    /// campaign, so a campaign difficulty is dropped whatever the message says (it would scale
+    /// only the seat each peer marks as its own, and the peers would part).
+    pub fn game_options(&self) -> GameOptions {
+        let mut options = self.options.clone();
+        options.campaign_difficulty = None;
+        options
+    }
+
     /// The players as the peer in seat `me` sets up its sim: its own seat
     /// is human; computer players run on the host only and arrive like
     /// remote input everywhere else, but every peer keeps them as AI seats
@@ -3079,6 +3088,17 @@ mod tests {
         };
         assert_eq!(game(50), game(50));
         assert_ne!(game(50), game(100));
+    }
+
+    /// A network game is never a single-player campaign: every peer sets up its sim without the
+    /// campaign difficulty, whatever the start message carries (each peer marks only its own seat
+    /// human, so a factor would part the peers).
+    #[test]
+    fn a_network_start_drops_the_campaign_difficulty() {
+        let mut sent = start();
+        sent.options.campaign_difficulty = Some(sta_content::Difficulty::Easy);
+        assert_eq!(sent.game_options().campaign_difficulty, None);
+        assert_eq!(sent.game_options().build_time_percent, sent.options.build_time_percent, "nothing else changes");
     }
 
     #[test]

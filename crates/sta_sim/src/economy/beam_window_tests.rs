@@ -218,7 +218,7 @@ fn yields(profile: Profile, zero: Control, difficulty: Option<Difficulty>, cfg: 
 fn the_campaign_difficulty_scales_only_the_human_players_mining() {
     for profile in A2_FAMILY {
         // The engine's own factors when the header sets none.
-        let (easy, hard) = (sta_content::CfgRules::DEFAULT_EASY_MINING_MODIFIER, sta_content::CfgRules::DEFAULT_HARD_MINING_MODIFIER);
+        let (easy, hard) = (f64::from(sta_content::CfgRules::DEFAULT_EASY_MINING_MODIFIER.to_f32()), f64::from(sta_content::CfgRules::DEFAULT_HARD_MINING_MODIFIER.to_f32()));
         for (level, factor) in [(Difficulty::Easy, easy), (Difficulty::Normal, 1.0), (Difficulty::Hard, hard), (Difficulty::Hardcore, hard)] {
             let (human, computer) = yields(profile, Control::Human, Some(level), |_| {});
             assert!(near(human, f64::from(RATE) * factor), "{profile:?} {level:?}: {human}");
@@ -234,6 +234,8 @@ fn the_campaign_difficulty_scales_only_the_human_players_mining() {
         // Not a campaign (skirmish, network): no factor. A seat played elsewhere: none.
         assert!(near(yields(profile, Control::Human, None, |_| {}).0, f64::from(RATE)));
         assert!(near(yields(profile, Control::Remote, Some(Difficulty::Easy), |_| {}).0, f64::from(RATE)));
+        // A game with a seat played on another machine is not single-player: nobody takes it.
+        assert!(near(networked_yield(profile), f64::from(RATE)), "{profile:?}");
     }
     // Armada I has no such factor.
     let (human, _) = yields(Profile::Sta1Classic, Control::Human, Some(Difficulty::Easy), |_| {});
@@ -243,8 +245,9 @@ fn the_campaign_difficulty_scales_only_the_human_players_mining() {
 #[test]
 fn a_saved_campaign_keeps_its_difficulty() {
     let mut sim = game(content(Profile::Fo4, None, |_| {}), Control::Human, Some(Difficulty::Hard));
-    let hard = sta_content::CfgRules::DEFAULT_HARD_MINING_MODIFIER;
-    assert_eq!(sim.economy.mining_difficulty_rows(), vec![(PlayerId(0), Fixed::from_f64(hard).to_bits())]);
+    let hard_factor = sta_content::CfgRules::DEFAULT_HARD_MINING_MODIFIER;
+    assert_eq!(sim.economy.mining_difficulty_rows(), vec![(PlayerId(0), hard_factor.to_bits())]);
+    let hard = f64::from(hard_factor.to_f32());
     let miner = start(&mut sim, 0);
     let back = Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).expect("the snapshot loads");
     assert_eq!(back.economy.mining_difficulty_rows(), sim.economy.mining_difficulty_rows());
@@ -255,4 +258,19 @@ fn a_saved_campaign_keeps_its_difficulty() {
     let normal = game(content(Profile::Fo4, None, |_| {}), Control::Human, Some(Difficulty::Normal));
     let hard = game(content(Profile::Fo4, None, |_| {}), Control::Human, Some(Difficulty::Hard));
     assert_ne!(normal.digest(), hard.digest());
+}
+
+/// Seat 0's yield per second on easy when seat 0 is played here and seat 1 on another machine.
+fn networked_yield(profile: Profile) -> f64 {
+    let seat = |id, control| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 3,
+        map: Arc::new(MapDef::empty()),
+        content: Arc::new(content(profile, None, |_| {})),
+        players: vec![seat(0, Control::Human), seat(1, Control::Remote)],
+        options: GameOptions { campaign_difficulty: Some(Difficulty::Easy), ..GameOptions::default() },
+    });
+    assert!(sim.economy.mining_difficulty_rows().is_empty());
+    let miner = start(&mut sim, 0);
+    gained(&mut sim, miner, u64::from(TICK_HZ))
 }
