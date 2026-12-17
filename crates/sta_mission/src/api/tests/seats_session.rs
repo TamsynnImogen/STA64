@@ -146,6 +146,7 @@ fn a_script_sets_the_session_speed_through_the_sim() {
     assert_eq!(rt.eval::<i64>("return Game.gameSpeed").unwrap(), 9, "the queued setting reads back at once");
     let commands = rt.take_commands();
     assert_eq!(commands.iter().map(|c| (c.player, c.kind.clone())).collect::<Vec<_>>(), [(PlayerId::SCRIPT, CommandKind::GameSpeed(9))]);
+    assert_eq!(rt.eval::<i64>("return Game.gameSpeed").unwrap(), 9, "still read back after the queue is taken, before the sim applies it");
     assert!(rt.unsupported().is_empty(), "{:?}", rt.unsupported());
 
     // The sim keeps it, and a script that starts from that world reads it.

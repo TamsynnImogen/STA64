@@ -67,8 +67,9 @@ impl MatchSpeed {
 /// keeps) sets, relative to the session's default setting. The engines run the simulation at the
 /// setting times `GAMESPEED_SCALING` of real time (read from the executable, static); STA64's 1x
 /// stands for the profile's default setting, so a script's setting scales the clock by its ratio
-/// to that default, and the player's own match speed multiplies on top (an STA64 rule: the original
-/// has one setting for both). 1 until a script sets one.
+/// to that default. Interim: the player's own match speed multiplies on top; in the original the
+/// player's choice and the script write the one session setting and the last writer wins
+/// (docs/todo/mission-roots-gamespeed.md). 1 until a script sets one.
 pub fn script_speed_factor(setting: Option<u16>, speed: sta_content::GameSpeed) -> f64 {
     match setting {
         Some(n) if speed.default_setting > 0 => f64::from(n) / speed.default_setting as f64,
@@ -306,13 +307,13 @@ mod tests {
 
     #[test]
     fn a_script_speed_scales_wall_ticks_by_its_ratio_to_the_default_setting() {
-        let roots = sta_content::GameSpeed { default_setting: 5, scaling: sta_content::Fixed::ONE };
-        assert_eq!(script_speed_factor(None, roots), 1.0);
-        assert_eq!(script_speed_factor(Some(5), roots), 1.0);
-        assert_eq!(script_speed_factor(Some(10), roots), 2.0);
+        let rules = sta_content::GameSpeed { default_setting: 4, scaling: sta_content::Fixed::ONE };
+        assert_eq!(script_speed_factor(None, rules), 1.0);
+        assert_eq!(script_speed_factor(Some(4), rules), 1.0);
+        assert_eq!(script_speed_factor(Some(8), rules), 2.0);
         let four_ticks = 4.0 / TICK_HZ as f64;
         let mut wall = AnimClock::default();
-        wall.set_script_speed(script_speed_factor(Some(10), roots));
+        wall.set_script_speed(script_speed_factor(Some(8), rules));
         assert_eq!(frames(&mut wall, four_ticks, 1), [8]);
         wall.set_match_speed(MatchSpeed::Slow);
         assert_eq!(frames(&mut wall, four_ticks, 1), [4], "the player's own speed multiplies on top");

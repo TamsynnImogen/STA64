@@ -490,7 +490,9 @@ pub(crate) fn install(lua: &Lua, ctx: &Shared) -> mlua::Result<()> {
                     };
                     if setting >= 1 {
                         let setting = u16::try_from(setting).unwrap_or(u16::MAX);
-                        c.borrow_mut().try_push(PlayerId::SCRIPT, CommandKind::GameSpeed(setting)).map_err(mlua::Error::runtime)?;
+                        let mut c = c.borrow_mut();
+                        c.try_push(PlayerId::SCRIPT, CommandKind::GameSpeed(setting)).map_err(mlua::Error::runtime)?;
+                        c.game_speed_written = Some(setting);
                     }
                     return Ok(());
                 }
