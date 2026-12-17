@@ -15,7 +15,7 @@
 
 ## Follow-ups
 
-- [ ] `invincible` script property (odf-m2-fo-build-replacement.md:6): mapping it onto the class flag needs a per-object flag next to the cannot-die one; the unit flags have no free bit and formats are frozen until alpha.
+- [x] `invincible` script property (odf-m2-fo-build-replacement.md:6): mapping it onto the class flag needs a per-object flag next to the cannot-die one; the unit flags have no free bit and formats are frozen until alpha. (done in #2158: the script property is a per-object flag, `Edit::Invincible`, apart from the cannot-die flag; test in `craft_systems_tests.rs`)
 - [x] `repair/service.rs` keeps its own copy of the default `healthRate` share; use `combat::damage`'s constant there once #2116 is merged (not touched here to stay out of its functions). (done: `service.rs` reads `DEFAULT_HEALTH_RATE_SHARE`, odf/roots-system-keys)
 - [ ] Modified repair time: the Armada II family divides it by the team's repair upgrade factor; STA64 passes none in passive, yard and repair-ship repair (`a2_modified_system_time(.., None)`). Wire the upgrade in when repair upgrades are modelled.
 - [ ] Stock cloak in the Armada II family: suppress the shields-down effect while the cloak holds the shields at zero (render side).
