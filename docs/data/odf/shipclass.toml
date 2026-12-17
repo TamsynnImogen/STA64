@@ -6,7 +6,7 @@ kind = "enum"
 purpose = "Class word used for the Admiral's Log statistics"
 
 [support]
-status = "partial"
+status = "yes"
 note = "Read by the Ships screen's filter buttons: absent gives the smallest-craft word, a starbase is forced to the station word, an unknown word leaves the engine's field unwritten (no defined value), so STA64 gives the smallest-craft word as its own choice. Roots: a producer class with a buildHardpoint is forced to the repair word, whatever this key or the station flag says, and counts as a ship in the log. Classic looks only. Roots and Armada II family rule (executable, static): Word that files a craft under the Ships screen filters of the statistics log: absent gives the smallest-craft word; a starbase is always the station word; an unknown word leaves the field unwritten, so its value is undefined (fresh, not zeroed allocation). Roots: a producer class with a build hardpoint is forced to the repair word whatever this key or the station flag says. Stock A2, FO 3.x, FO 4: same as Roots without the producer rule. Armada I: not read. STA64: none: STA64 matches in Sta2Classic, Fo3, FleetOps4, Fo4 (crates/sta_content/src/admirals_log/individual.rs; grade yes). For an unknown word the original has no defined value: keep STA64's smallest-craft default as its own choice, say so in the key note (the engine does not keep a previous value), and drop the bench question. Tracked: items: admirals-log-screens.md:15."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
