@@ -784,7 +784,11 @@ fn step_sim(
     }
     // The session's game speed is lockstep state (a script's and the player's writes alike);
     // every peer paces its clock by it, so every peer's turns run at the same wall pace. A
-    // cineractive runs at real time whatever the setting.
+    // cineractive runs at real time whatever the setting. Whether one runs is the client's
+    // cinematic camera, which follows the sim's presentation events but is also released by the
+    // host's own `CineractiveReleased` reply: peers may pace differently for a few frames around
+    // a cineractive's start or end. Pacing only, never sim state: lockstep stalls the faster
+    // peer, nothing desyncs.
     if let Some(content) = &content {
         let speed = content.0.rules().game_speed(content.0.profile());
         clock.set_game_speed(if cinematic.is_some_and(|cam| cam.locked) {
