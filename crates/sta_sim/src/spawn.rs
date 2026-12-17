@@ -25,6 +25,10 @@ use crate::{Removal, Sim, SimEvent};
 impl Sim {
     /// [`Sim::from_setup`], with the map objects it skipped.
     pub fn from_setup_with_warnings(s: &GameSetup) -> (Sim, Vec<Warning>) {
+        Self::spawn_setup(s, &[])
+    }
+
+    pub(crate) fn spawn_setup(s: &GameSetup, standard_seats: &[PlayerId]) -> (Sim, Vec<Warning>) {
         let mut sim = Sim::new(s.seed);
         let mut players: Vec<_> = s.players.iter().map(|p| (p.id, p.team)).collect();
         players.sort();
@@ -89,6 +93,13 @@ impl Sim {
                 continue;
             };
             let owner = o.owner.map_or(NEUTRAL, PlayerId);
+            if standard_seats.contains(&owner)
+                && s.content.unit(key).is_some_and(|d| matches!(EntityKind::of_def(d), EntityKind::Craft | EntityKind::Station))
+            {
+                // Keep the map index stable for links between later objects.
+                placed.push(None);
+                continue;
+            }
             let id = sim
                 .spawn_unqueued_def(key, owner, o.pos, o.heading)
                 .expect("key resolved to a unit");

@@ -151,3 +151,43 @@ fn federation_specials_load_from_the_armada_one_install() {
         assert_eq!(special, if kind == K::PointDefense { SpecialKind::PointDefence } else { SpecialKind::A1(kind) });
     }
 }
+
+/// With a real standard loadout, no authored fleet should be added on top.
+/// Exercise the selected map and its companion rather than a blank arena.
+#[test]
+fn standard_fleet_on_a_selected_instant_action_map() {
+    let Ok(root) = std::env::var("STA64_TEST_A1_INSTALL") else { return };
+    let Ok(stem) = std::env::var("STA64_TEST_MAP") else { return };
+    let vfs = Vfs::mount_install(Path::new(&root), None).unwrap();
+    let (index, _) = OdfIndex::build(&vfs);
+    let db = Arc::new(ContentDb::load(&vfs, &index).unwrap().0);
+    assert_eq!(db.profile(), Profile::Sta1Classic);
+    let bytes = vfs.read(&format!("bzn/{stem}.bzn")).unwrap().unwrap();
+    let source = sta_bzn::parse(&bytes).unwrap();
+    let map = sta_content::MapDef::convert_bzn_named_in(&source, &stem, &db, &vfs, &index).map;
+    if map.mission.is_some() || map.starts.len() < 2 { return; }
+    let races = Races::load(&vfs, &index).0;
+    let players = sta_content::race::skirmish_races(&races, &db).into_iter().take(2)
+        .enumerate().map(|(i, race)| PlayerSetup {
+            id: PlayerId(i as u8), team: TeamId(i as u8), race, control: Control::Idle,
+        }).collect::<Vec<_>>();
+    assert_eq!(players.len(), 2);
+    let setup = GameSetup {
+        seed: 3, map: Arc::new(map), content: db.clone(), players, options: GameOptions::default(),
+    };
+    let authored = Sim::from_setup(&setup).view();
+    let (sim, _) = Sim::from_setup_with_starts(&setup, &races);
+    let start = sim.view();
+    let outside = |id| setup.players.iter().all(|p| p.id != id);
+    let untouched = |u: &sta_sim::view::UnitView| (u.owner, u.def, u.pos);
+    assert_eq!(authored.units.iter().filter(|u| outside(u.owner)).map(untouched).collect::<Vec<_>>(),
+        start.units.iter().filter(|u| outside(u.owner)).map(untouched).collect::<Vec<_>>());
+    for seat in &setup.players {
+        let loadout = races.loadout(&db, &seat.race);
+        assert!(!loadout.units.is_empty());
+        let actual = start.units.iter().filter(|u| u.owner == seat.id).map(|u| u.def).collect::<Vec<_>>();
+        eprintln!("{stem}, seat {:?}, map {}, standard {}, received {}", seat.id,
+            authored.units.iter().filter(|u| u.owner == seat.id).count(), loadout.units.len(), actual.len());
+        assert_eq!(actual, loadout.units);
+    }
+}
