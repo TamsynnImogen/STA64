@@ -3,8 +3,7 @@
 //! The stock Armada II profile enables these rules based on static reads of
 //! the executable (`weapon_hit_roll`, `weapon_target_damage`).
 //!
-//! **Hit roll.** A shot at a craft that can move hits when a uniform draw in
-//! `0..1` is at most
+//! **Hit roll.** A shot hits when a uniform draw in `0..1` is at most
 //!
 //! ```text
 //! hitChance(target) + s * impulseToHitModifier + (1 - s) * stopToHitModifier
@@ -14,17 +13,25 @@
 //! where `hitChance(target)` is the `hitChance` row for the target's ODF, else
 //! the key's own value, else 1; `s` and `t` are the shooter's and the target's
 //! speed as a fraction of their top speed, capped at 1. A shooter or target
-//! with no top speed contributes neither of its two terms. A target that
-//! cannot move is always hit (our reading of the original's "always hit"
-//! test, which checks two flags we have not identified). A sensor-interference
+//! with no top speed contributes neither of its two terms. A sensor-interference
 //! aura on the target lowers the chance by its fraction.
 //!
+//! Before the roll, in this order, a target is always hit, with no draw, when it
+//! is not a craft or station, when its engines are offline (no engine system,
+//! engines destroyed, switched off by a script or held by a timed disable), or
+//! when it is a derelict (read from the executable, static; the same routine in
+//! stock Armada II, Fleet Operations 3 and 4). A target with no top speed is
+//! always hit too (our reading of the original's division by a zero combat
+//! speed, not measured).
+//!
 //! **Roots** (`hitChanceMod` on the weapon, absent 0): Roots' executable keeps
-//! this roll with three changes. With mode 1 or 2 a craft or station that
-//! cannot move is rolled as a stopped target; with mode 2 or more the sensor
-//! interference does not apply; and a chance of one or more hits without a
-//! draw. Not reproduced: with a mode below 2 the original also adds the
-//! shooter's weapon-enhancer amount when it is negative.
+//! this roll with these changes (read from the executable, static). A derelict is
+//! checked first and always hit in every mode; with mode 1 or 2 a target whose
+//! engines are offline is rolled instead of always hit, and a craft or station
+//! that cannot move is rolled as a stopped target. With a mode below 2 a negative
+//! `rangeFactor` of the shooter's weapon enhancer raises the chance by its
+//! magnitude; with mode 2 or more neither that nor the sensor interference
+//! applies. A chance of one or more hits without a draw.
 //!
 //! **Damage.** A hit does the ordnance's `damageBase` row for the target's
 //! ODF when it has one, else the plain value.
@@ -90,16 +97,41 @@ fn roots_mode(db: &ContentDb, weapon: &WeaponDef) -> Option<i32> {
     (db.profile() == sta_content::Profile::Fo4).then_some(weapon.base.hit_chance_mode)
 }
 
+/// What the hit roll needs to know of the target beyond its entity, resolved by the caller.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TargetState {
+    /// Its engines are online: it has an engine system that is not destroyed, switched off or
+    /// held by a timed disable.
+    pub engines_online: bool,
+    /// It is a derelict.
+    pub derelict: bool,
+}
+
+impl Default for TargetState {
+    fn default() -> Self {
+        TargetState { engines_online: true, derelict: false }
+    }
+}
+
 /// The chance, before the draw, that `weapon` fired by `shooter` hits `target`.
 /// `None`: the target is always hit and no draw is made.
-pub fn hit_chance(db: &ContentDb, weapon: &WeaponDef, shooter: &Entity, target: &Entity) -> Option<Fixed> {
+pub fn hit_chance(db: &ContentDb, weapon: &WeaponDef, shooter: &Entity, target: &Entity, state: TargetState) -> Option<Fixed> {
+    // The sure hits, in the original's order (read from the executable, static): a target that is
+    // not a craft; Roots: a derelict, then engines offline unless `hitChanceMod` is 1 or 2;
+    // elsewhere: engines offline, then a derelict.
+    if !matches!(target.kind, EntityKind::Craft | EntityKind::Station) {
+        return None;
+    }
+    let mode = roots_mode(db, weapon);
+    let rolls_offline = mode.is_some_and(|mode| mode == 1 || mode == 2);
+    if state.derelict || (!state.engines_online && !rolls_offline) {
+        return None;
+    }
     // Roots: with `hitChanceMod` 1 or 2 a craft or station that cannot move is rolled, as a
     // stopped target, instead of always hit (read from the executable, static).
-    let rolls_still = roots_mode(db, weapon).is_some_and(|mode| mode == 1 || mode == 2)
-        && matches!(target.kind, EntityKind::Craft | EntityKind::Station);
     let t = match speed_fraction(target) {
         Some(t) => t,
-        None if rolls_still => Fixed::ZERO,
+        None if rolls_offline => Fixed::ZERO,
         None => return None,
     };
     let base = &weapon.base;
@@ -113,19 +145,27 @@ pub fn hit_chance(db: &ContentDb, weapon: &WeaponDef, shooter: &Entity, target: 
     Some(chance)
 }
 
-/// Does the shot hit? Draws once from `draw` only when the target can be missed.
+/// Does the shot hit? Draws once from `draw` only when the target can be missed. The target's
+/// engines are online and it is not a derelict; no scrambler, no weapon enhancer.
 pub fn will_hit(db: &ContentDb, weapon: &WeaponDef, shooter: &Entity, target: &Entity, draw: impl FnOnce() -> Fixed) -> bool {
-    !misses(db, weapon, hit_chance(db, weapon, shooter, target), Fixed::ZERO, draw)
+    let chance = hit_chance(db, weapon, shooter, target, TargetState::default());
+    !misses(db, weapon, chance, Fixed::ZERO, Fixed::ONE, draw)
 }
 
 /// Does a shot with `chance` (`None`: always hits) miss, when the target's sensors are scrambled by
-/// `scrambled`? The scrambler lowers the chance. Roots: a weapon with `hitChanceMod` 2 or more ignores
-/// the scrambler, and a chance of one or more hits without a draw (read from the executable,
-/// static). Elsewhere the draw is made whenever the target can be missed.
-pub(super) fn misses(db: &ContentDb, weapon: &WeaponDef, chance: Option<Fixed>, scrambled: Fixed, draw: impl FnOnce() -> Fixed) -> bool {
+/// `scrambled` and the shooter's weapon enhancer has the range factor `enhancer` (1 without one)?
+/// The scrambler lowers the chance. Roots (read from the executable, static): a weapon with
+/// `hitChanceMod` below 2 also takes a negative `enhancer` off the chance, raising it; one with 2 or
+/// more ignores both; and a chance of one or more hits without a draw. Elsewhere the draw is made
+/// whenever the target can be missed and the enhancer does not count.
+pub(super) fn misses(db: &ContentDb, weapon: &WeaponDef, chance: Option<Fixed>, scrambled: Fixed, enhancer: Fixed, draw: impl FnOnce() -> Fixed) -> bool {
     let Some(chance) = chance else { return false };
     let mode = roots_mode(db, weapon);
-    let chance = if mode.is_some_and(|mode| mode >= 2) { chance } else { chance - scrambled };
+    let chance = match mode {
+        Some(mode) if mode >= 2 => chance,
+        Some(_) if enhancer < Fixed::ZERO => chance - scrambled - enhancer,
+        _ => chance - scrambled,
+    };
     if mode.is_some() && chance >= Fixed::ONE {
         return false;
     }

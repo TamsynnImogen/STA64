@@ -59,6 +59,11 @@ fn masks(on: bool, weapon: impl Fn(&mut WeaponDef), unit: impl Fn(&mut sta_conte
 /// Returns `(shots fired, hits, damage of the first hit)` of the cruiser over
 /// `ticks` ticks, and the final digest.
 fn fight(db: ContentDb, target_def: &str, ticks: u64) -> (usize, usize, Option<Fixed>, u64) {
+    fight_with(db, target_def, ticks, |_, _, _| {})
+}
+
+/// As [`fight`], with `prep(sim, target, tick)` run before every step.
+fn fight_with(db: ContentDb, target_def: &str, ticks: u64, prep: impl Fn(&mut Sim, EntityId, u64)) -> (usize, usize, Option<Fixed>, u64) {
     let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Idle };
     let (cruiser, target) = (db.key("fx_cruiser").unwrap(), db.key(target_def).unwrap());
     let setup = GameSetup { seed: 7, map: Arc::new(sta_content::MapDef::empty()), content: Arc::new(db), players: vec![seat(1), seat(2)], options: GameOptions::default() };
@@ -68,6 +73,7 @@ fn fight(db: ContentDb, target_def: &str, ticks: u64) -> (usize, usize, Option<F
     let order = Command { player: PlayerId(1), seq: 0, kind: CommandKind::Order(Order::Attack { units: vec![shooter], target }) };
     let (mut fired, mut hits, mut first) = (0, 0, None);
     for t in 0..ticks {
+        prep(&mut sim, target, t);
         let cmds = if t == 0 { vec![order.clone()] } else { Vec::new() };
         for e in sim.step(&cmds).events {
             match e {
@@ -375,7 +381,7 @@ fn roots_modes_two_and_up_ignore_the_scrambler_and_a_sure_hit_draws_nothing() {
         draws.set(0);
         let db = weapon(profile, mode);
         let w = db.weapons().next().unwrap();
-        assert_eq!(crate::combat::hit_roll::misses(&db, w, sure, half, || draw(at)), misses, "{profile:?} mode {mode}");
+        assert_eq!(crate::combat::hit_roll::misses(&db, w, sure, half, Fixed::ONE, || draw(at)), misses, "{profile:?} mode {mode}");
         assert_eq!(draws.get(), drawn, "{profile:?} mode {mode}: draws");
     }
     // Stock Armada II draws even at a sure chance; Roots does not.
@@ -383,7 +389,136 @@ fn roots_modes_two_and_up_ignore_the_scrambler_and_a_sure_hit_draws_nothing() {
         draws.set(0);
         let db = weapon(profile, 0);
         let w = db.weapons().next().unwrap();
-        assert!(!crate::combat::hit_roll::misses(&db, w, sure, Fixed::ZERO, || draw(at)), "{profile:?}");
+        assert!(!crate::combat::hit_roll::misses(&db, w, sure, Fixed::ZERO, Fixed::ONE, || draw(at)), "{profile:?}");
         assert_eq!(draws.get(), drawn, "{profile:?}: draws");
+    }
+}
+
+/// How the target is put out of action before each step, for the sure-hit tests.
+#[derive(Debug, Clone, Copy)]
+enum Crippled {
+    No,
+    EnginesOff,
+    TimedDisable,
+    Derelict,
+}
+
+fn cripple(how: Crippled) -> impl Fn(&mut Sim, EntityId, u64) {
+    move |sim, target, tick| match how {
+        Crippled::No => {}
+        Crippled::EnginesOff => {
+            if let Some(u) = sim.units.get_mut(target) {
+                u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
+            }
+        }
+        Crippled::TimedDisable if tick == 0 => {
+            let until = sim.clock + 100_000;
+            sim.specials.hold_a2_for_test(target, crate::command::Subsystem::Engines, until);
+        }
+        Crippled::TimedDisable => {}
+        Crippled::Derelict => sim.subsystems.edit(target, |r| r.derelict = true),
+    }
+}
+
+fn zero_chance(mode: i32) -> impl Fn(&mut WeaponDef) {
+    move |w: &mut WeaponDef| {
+        w.base.hit_chance = Some(table(0.0, &[]));
+        w.base.hit_chance_mode = mode;
+    }
+}
+
+/// Armada II family: a craft whose engines are offline, switched off or held by a timed disable,
+/// is always hit, with no draw; the same craft with its engines online is rolled.
+#[test]
+fn a_target_with_its_engines_offline_is_always_hit() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        let (fired, hits, ..) = fight_with(in_profile(profile, zero_chance(0)), "fx_frigate", TICKS, cripple(Crippled::No));
+        assert!(fired > 3, "{profile:?}: {fired} shots");
+        assert_eq!(hits, 0, "{profile:?}: engines online, rolled at a zero chance");
+        for how in [Crippled::EnginesOff, Crippled::TimedDisable] {
+            let (fired, hits, ..) = fight_with(in_profile(profile, zero_chance(0)), "fx_frigate", TICKS, cripple(how));
+            assert!(fired > 3 && fired - hits <= 2, "{profile:?} {how:?}: {fired} shots, {hits} hits");
+        }
+    }
+}
+
+/// A derelict is always hit: in the Armada II family and, checked first, in every Roots mode.
+#[test]
+fn a_derelict_target_is_always_hit_in_every_roots_mode() {
+    use sta_content::Profile;
+    for (profile, mode) in [(Profile::Sta2Classic, 0), (Profile::FleetOps4, 0), (Profile::Fo4, 0), (Profile::Fo4, 1), (Profile::Fo4, 2)] {
+        let (fired, hits, ..) = fight_with(in_profile(profile, zero_chance(mode)), "fx_frigate", TICKS, cripple(Crippled::Derelict));
+        assert!(fired > 3 && fired - hits <= 2, "{profile:?} mode {mode}: {fired} shots, {hits} hits");
+    }
+}
+
+/// Roots: a target with its engines offline is always hit unless `hitChanceMod` is 1 or 2, which
+/// roll it with the normal target term.
+#[test]
+fn roots_modes_one_and_two_roll_a_target_with_its_engines_offline() {
+    use sta_content::Profile;
+    for mode in [0, 3] {
+        let (fired, hits, ..) = fight_with(in_profile(Profile::Fo4, zero_chance(mode)), "fx_frigate", TICKS, cripple(Crippled::EnginesOff));
+        assert!(fired > 3 && fired - hits <= 2, "mode {mode}: {fired} shots, {hits} hits");
+    }
+    for mode in [1, 2] {
+        let (fired, hits, ..) = fight_with(in_profile(Profile::Fo4, zero_chance(mode)), "fx_frigate", TICKS, cripple(Crippled::EnginesOff));
+        assert!(fired > 3, "mode {mode}: {fired} shots");
+        assert_eq!(hits, 0, "mode {mode}: rolled at a zero chance");
+        // The target is at rest and can move: its stop term counts, as for any rolled target.
+        let stop = move |w: &mut WeaponDef| {
+            zero_chance(mode)(w);
+            w.base.to_hit.to_hit_stop = Some(Fixed::from_int(2));
+        };
+        let (fired, hits, ..) = fight_with(in_profile(Profile::Fo4, stop), "fx_frigate", TICKS, cripple(Crippled::EnginesOff));
+        assert!(fired > 3 && fired - hits <= 2, "mode {mode}: the target term, {fired} shots, {hits} hits");
+    }
+}
+
+/// Roots: under a mode below 2, a negative weapon-enhancer range factor on the shooter raises the
+/// chance by its magnitude; mode 2 and up, a positive factor and the other games ignore it.
+#[test]
+fn roots_takes_a_negative_weapon_enhancer_off_the_chance_below_mode_two() {
+    use sta_content::Profile;
+    let weapon = |profile, mode| {
+        let mut w = WeaponDef::new("gun", "phaser", sta_content::WeaponKind::Beam);
+        w.base.hit_chance_mode = mode;
+        ContentDb::builder().profile(profile).weapon(w).build().unwrap()
+    };
+    let half = Some(Fixed::from_f64(0.5));
+    let at = Fixed::from_f64(0.75);
+    for (profile, mode, enhancer, misses) in [
+        (Profile::Fo4, 0, -0.5, false),
+        (Profile::Fo4, 1, -0.5, false),
+        (Profile::Fo4, 2, -0.5, true),
+        (Profile::Fo4, 0, 0.5, true),
+        (Profile::Fo4, 0, 1.0, true),
+        (Profile::Sta2Classic, 0, -0.5, true),
+        (Profile::FleetOps4, 0, -0.5, true),
+    ] {
+        let db = weapon(profile, mode);
+        let w = db.weapons().next().unwrap();
+        let drawn = std::cell::Cell::new(false);
+        let got = crate::combat::hit_roll::misses(&db, w, half, Fixed::ZERO, Fixed::from_f64(enhancer), || { drawn.set(true); at });
+        assert_eq!(got, misses, "{profile:?} mode {mode} enhancer {enhancer}");
+        // Raised to a sure chance, Roots makes no draw.
+        assert_eq!(drawn.get(), misses, "{profile:?} mode {mode} enhancer {enhancer}: draw");
+    }
+}
+
+/// Armada I and the native rules make no hit roll: the hit-roll keys still change nothing there,
+/// whether the target's engines are offline or it is a derelict.
+#[test]
+fn armada_one_and_native_keep_no_hit_roll_for_crippled_targets() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        assert!(!profile.features().weapon_hit_roll, "{profile:?}");
+        for how in [Crippled::No, Crippled::EnginesOff, Crippled::Derelict] {
+            let plain = fight_with(in_profile(profile, |_| {}), "fx_frigate", TICKS, cripple(how));
+            let keyed = fight_with(in_profile(profile, zero_chance(1)), "fx_frigate", TICKS, cripple(how));
+            assert!(plain.0 > 3 && plain.1 > 3, "{profile:?} {how:?}: {plain:?}");
+            assert_eq!(plain, keyed, "{profile:?} {how:?}");
+        }
     }
 }

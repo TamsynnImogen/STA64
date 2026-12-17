@@ -1480,6 +1480,10 @@ impl Weapons {
                         )),
                         _ => None,
                     }).unwrap_or((Fixed::ONE, Fixed::ONE));
+                // The aura keeps a negative `rangeFactor` for Roots' hit roll (`hit_roll::misses`); the
+                // reach never shrinks below nothing. How the original uses a negative factor for reach is
+                // not traced: STA64's choice.
+                let (range_factor, enhancer) = (range_factor.max(Fixed::ZERO), range_factor);
                 let trigger = opportunity != Opportunity::No || self.attack_of(u.id).is_some() || self.guard_target(u.id).is_some();
                 let rogue = specials.rogue(u.id, tick);
                 let cannon_search = !resupply && trigger && !temporary && w.cannon_targets.is_some();
@@ -1620,11 +1624,15 @@ impl Weapons {
                         .filter_map(|aura| match aura { Aura::Sensors { fraction } => Some(fraction), _ => None })
                         .max().unwrap_or(Fixed::ZERO);
                     let chance = if features.weapon_hit_roll {
-                        super::hit_roll::hit_chance(db, w, u, t)
+                        let state = super::hit_roll::TargetState {
+                            engines_online: !t.flags.contains(UnitFlags::ENGINES_OFF) && !specials.engines_held(t.id, tick),
+                            derelict: subsystems.get(t.id).is_some_and(|r| r.derelict),
+                        };
+                        super::hit_roll::hit_chance(db, w, u, t, state)
                     } else {
                         (interference > Fixed::ZERO && t.stats.max_speed > Fixed::ZERO).then_some(Fixed::ONE)
                     };
-                    if super::hit_roll::misses(db, w, chance, interference, || draw(rng)) {
+                    if super::hit_roll::misses(db, w, chance, interference, enhancer, || draw(rng)) {
                         // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
                         continue;
                     }
