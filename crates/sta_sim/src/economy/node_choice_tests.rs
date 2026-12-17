@@ -726,3 +726,23 @@ fn a_full_roots_freighter_with_no_node_left_stops_with_its_load() {
     assert_eq!((m.cargo, m.phase), (capacity, Phase::Idle), "stopped with a full hold");
     assert_eq!(sim.economy.stock_amount(HUMAN, 0), Fixed::ZERO, "nothing banked");
 }
+
+/// Two freighters sent off their node by a move keep it (Armada II family) and still count for a
+/// computer player's freighters-per-node limit, as the engine counts every craft whose node field
+/// names the node (read from the executables, static): a third freighter picks the far node.
+#[test]
+fn freighters_that_kept_their_node_count_for_the_computer_cap() {
+    let (mut sim, f, near, far) = cap_setup(Profile::Sta2Classic, None, 0, false);
+    let others: Vec<EntityId> = (0..2).map(|i| spawn(&mut sim, "fx_miner", AI, v(-200, 100 * i))).collect();
+    for &o in &others {
+        let order = Order::Mine { units: vec![o], node: near };
+        sim.step(&[Command { player: AI, seq: 1, kind: CommandKind::Order(order) }]);
+    }
+    let away = Order::Move { units: others.clone(), to: v(-3000, 0), queue: false, mode: None };
+    sim.step(&[Command { player: AI, seq: 2, kind: CommandKind::Order(away) }]);
+    for &o in &others {
+        assert_eq!(sim.economy.miners.get(o).map(|m| (m.node, m.phase)), Some((near, Phase::Idle)));
+    }
+    assert!(mine_anywhere(&mut sim, AI, f));
+    assert_eq!(node_of(&sim, f), Some(far));
+}

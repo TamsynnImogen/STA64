@@ -9,7 +9,8 @@
 //! - **`switchToAttack` and `needTarget`**, after a commanded special fires (STA64 fires on
 //!   the order, so the follow-up runs when the special took): with `switchToAttack` (absent
 //!   on), an enemy target whose ordnance does not set `forceInvalidateTarget` becomes an
-//!   attack order on it, any other special an attack order without a target. With the key
+//!   attack order on it, any other special an attack order without a target (taken by a craft
+//!   with the COMBAT type bit and a regular weapon). With the key
 //!   off, `needTarget` on stops the craft and `needTarget` off (absent) leaves its order,
 //!   except that a cloak stops a craft in an attack state.
 //!   Toggles (self-destruct, regeneration) and Fleet Operations rams take no follow-up: a
@@ -46,7 +47,9 @@ impl Sim {
     }
 
     /// What follows a commanded special of `id` in `slot` that took (see the module docs).
-    pub(crate) fn after_commanded_special(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, slot: u8, target: Target) {
+    /// `warp_left`: the order already dropped the craft's warp (a converted Mine attack), so no
+    /// stop ends it here.
+    pub(crate) fn after_commanded_special(&mut self, db: &ContentDb, (player, seq): (PlayerId, u32), id: EntityId, slot: u8, target: Target, warp_left: bool) {
         if !db.profile().is_armada2() {
             return;
         }
@@ -66,7 +69,7 @@ impl Sim {
             this.apply_command(&Command { player, seq, kind: CommandKind::Order(order) })
         };
         let mut stopped = false;
-        if w.base.warp_enable != Some(true) && (self.approach_warp.contains(id) || self.scripted.is_warp(id)) {
+        if !warp_left && w.base.warp_enable != Some(true) && (self.approach_warp.contains(id) || self.scripted.is_warp(id)) {
             order(self, Order::Stop { units: vec![id] });
             stopped = true;
         }
@@ -83,8 +86,14 @@ impl Sim {
                 Some(t) => {
                     order(self, Order::Attack { units: vec![id], target: t });
                 }
-                // A craft with no weapon has nothing to attack with.
-                None if crate::combat::weapons::armed(db, def) => {
+                // The engine's new-command check takes an attack without a target from a craft
+                // whose class has the COMBAT type bit and that has a weapon list, and that list
+                // holds the specials too (read from the executable, static). STA64 still asks for
+                // a regular weapon as well: its attack without a target would take a craft whose
+                // only weapons are specials off a running special's own travel (a separated
+                // craft's rejoin), which the engine's attack command was not read to do. Open,
+                // `docs/todo/odf-giveorder-final.md`.
+                None if !def.combat_orders_refused && crate::combat::weapons::armed(db, def) => {
                     order(self, Order::AttackAny { units: vec![id] });
                 }
                 None => {}

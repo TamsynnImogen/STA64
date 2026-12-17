@@ -29,6 +29,8 @@ pub(super) struct Channel {
     pub until: Tick,
     pub next_pulse: Tick,
     pub holding: bool,
+    /// Cast by a converted Mine attack: a neutral target passes (`economy::ships`).
+    pub mine: bool,
 }
 
 impl Sim {
@@ -79,6 +81,7 @@ impl Sim {
                 &target,
                 Diplomacy::new(&self.players, &self.relations),
                 reach,
+                channel.mine,
             )
             || self.assimilation_refused(rule, channel.target)
             || matches!(rule.effect, A2Effect::TractorBeam(_)) && !self.is_match_flag(channel.target)

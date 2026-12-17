@@ -213,11 +213,21 @@ fn allowed(w: &WeaponDef, rule: A2SpecialDef, def: &UnitDef, relation: Relation)
     }
 }
 
+/// A converted Mine attack's special (`economy::ships`) also takes a neutral craft or station:
+/// the engine's generic fire test checks allies and enemies only, so a target that is neither
+/// passes on to the weapon's own test (the stock extraction beam: a craft that is no planet; read
+/// from the executables, static). Every other special order keeps [`allowed`].
+fn neutral_passes(def: &UnitDef, relation: Relation) -> bool {
+    relation == Relation::Neutral && def.planet_role.is_none()
+        && matches!(EntityKind::of_def(def), EntityKind::Craft | EntityKind::Station)
+}
+
 fn valid_def(w: &WeaponDef, def: &UnitDef) -> bool {
     !def.hidden && (!def.invalid_as_target || w.base.ignore_valid_as_target == Some(true)
         || matches!(w.federation, Some(sta_content::FederationWeaponDef::OmegaTractor)))
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn target_ok(
     db: &ContentDb,
     w: &WeaponDef,
@@ -226,11 +236,13 @@ pub(super) fn target_ok(
     target: &Entity,
     dip: Diplomacy<'_>,
     reach: Option<Fixed>,
+    mine: bool,
 ) -> bool {
     target.hull[0] > Fixed::ZERO
         && !target.is_unfinished()
         && db.unit(target.def).is_some_and(|def| {
-            valid_def(w, def) && (allowed(w, rule, def, dip.view(caster.owner, target.owner))
+            let relation = dip.view(caster.owner, target.owner);
+            valid_def(w, def) && (allowed(w, rule, def, relation) || mine && neutral_passes(def, relation)
                 || (matches!(rule.effect, A2Effect::TractorBeam(_)) && target.kind == EntityKind::Craft
                     && crate::ferengi::has_role(db, caster, sta_content::def::FerengiRole::Scavenger)))
         })
@@ -241,7 +253,7 @@ pub(super) fn target_ok(
 /// [`target_ok`] with the reach of [`special_in_reach`] (a ram needs none): the test for an
 /// ordered special, the automatic picks and the units a special's area takes.
 pub(crate) fn target_in_reach(db: &ContentDb, w: &WeaponDef, rule: A2SpecialDef, caster: &Entity, t: &Entity, dip: Diplomacy<'_>, range: Fixed) -> bool {
-    target_ok(db, w, rule, caster, t, dip, None) && (rule.effect.is_ram() || special_in_reach(db, caster, t, range))
+    target_ok(db, w, rule, caster, t, dip, None, false) && (rule.effect.is_ram() || special_in_reach(db, caster, t, range))
 }
 
 /// Whether unit `t` is within the special's `range` of `caster` for an order to take: the
@@ -369,6 +381,16 @@ pub fn a2_special_target_ok(
 }
 
 impl State {
+    /// Whether `id` runs a sustained beam from its special in `slot`.
+    pub(crate) fn channel_running(&self, id: EntityId, slot: u8) -> bool {
+        self.channels.iter().any(|c| c.source == id && c.slot == slot)
+    }
+
+    /// Switch off the sustained beam `id` runs from its special in `slot`, if any.
+    pub(crate) fn end_channel(&mut self, id: EntityId, slot: u8) {
+        self.channels.retain(|c| c.source != id || c.slot != slot);
+    }
+
     /// End the toggled-on specials of `id`: its switched-on auras and boosts and its sustained
     /// beams ([`crate::Sim::toggle_off_for_cloak`]).
     pub(crate) fn end_toggles(&mut self, id: EntityId) {
@@ -832,7 +854,7 @@ impl Sim {
         let dip = Diplomacy::new(&self.players, &self.relations);
         match (rule.target, target) {
             (A2Target::Entity, Target::Entity(t)) => self.units.get(t)
-                .is_some_and(|t| target_ok(db, w, rule, caster, t, dip, None) && !self.assimilation_refused(rule, t.id)),
+                .is_some_and(|t| target_ok(db, w, rule, caster, t, dip, None, false) && !self.assimilation_refused(rule, t.id)),
             (A2Target::Point, Target::Point(at)) => self.bounds.is_none_or(|(min, max)| at.x >= min.x && at.x <= max.x && at.z >= min.z && at.z <= max.z),
             _ => false,
         }
@@ -945,7 +967,9 @@ impl Sim {
                 let Some(t) = self
                     .units
                     .get(target)
-                    .filter(|t| target_in_reach(db, w, rule, &caster, t, dip, w.range) && !self.assimilation_refused(rule, t.id))
+                    .filter(|t| target_ok(db, w, rule, &caster, t, dip, None, self.mine_cast)
+                        && (rule.effect.is_ram() || special_in_reach(db, &caster, t, w.range))
+                        && !self.assimilation_refused(rule, t.id))
                 else {
                     return Some(false);
                 };
@@ -1131,6 +1155,7 @@ impl Sim {
                     holding: matches!(rule.effect, A2Effect::HoldingBeam { .. }),
                     until,
                     next_pulse: self.clock.saturating_add(delay),
+                    mine: self.mine_cast,
                 });
             } else {
                 self.specials.a2.shots.push(Shot {

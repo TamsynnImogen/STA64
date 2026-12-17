@@ -114,13 +114,17 @@ weapon changes what the craft is doing, by keys of the weapon:
 
 - `warpEnable` (absent: off). A special on a weapon without it ends the
   craft's warp. The special order replaces the craft's movement and attack
-  orders.
+  orders. A freighter's Mine order turned attack (`weaponIndexForShips`) ends
+  a warp move with the course it replaces, and a weapon without the key drops
+  the warp even when a running beam keeps the order as it was.
 - A special ordered at a unit or a point out of reach is kept: the craft closes
   in and fires once in reach, then takes the follow-up below. A new order
   cancels it.
 - `switchToAttack` (absent: on). Once the special has fired, an enemy target
   whose ordnance does not set `forceInvalidateTarget` becomes an attack order
-  on it; any other special becomes an attack order without a target. With the
+  on it; any other special becomes an attack order without a target, which a
+  craft with a regular weapon takes when its class has the COMBAT type bit
+  (`combat = 1`). With the
   key off, `needTarget = 1` leaves the craft stopped and `needTarget = 0`
   leaves its order alone (a cloak stops a craft that is in an attack state).
 - Armada I reads `switchToAttack` but its specials are not changed here.
@@ -371,15 +375,25 @@ over enemies. In the Armada II and Fleet Operations profiles a Mine order on
 any other live object that is no resource node and no transfer station (your
 own ship, an ally's, a neutral one, a planet without resources) is taken the
 same way, as the engine does: the freighter drops its node and stops mining,
-and the weapon fires only where its own target rule lets it (a special weapon
-such as an extraction beam: not at its own team or an ally, not at a planet,
-not with a full hold; a weapon on a hardpoint: only at an enemy craft or
-station). The original freighter then closes on a target it may not fire at
-and waits there; STA64's waits where it is. The original also fires at a
-neutral craft (its fire test passes one that is neither ally nor enemy);
-STA64 does not yet. A running beam of the freighter is left alone; whether
-the original ends it on this order was not read. The native profile keeps its
-earlier rule: only an enemy is attacked. Without the key, or with `-1`, a
+and the weapon fires only where its own target rule lets it. That rule takes a
+neutral ship: the original's fire test checks allies and enemies only, so on
+this order a special weapon such as an extraction beam also fires at a neutral
+craft (not at its own team or an ally, not at a planet, not with a full hold),
+and a weapon on a hardpoint fires at an enemy or a neutral craft or station
+(at an own or allied one only where its `targetAllied...` keys allow). A ship
+or station target is kept while the freighter's view of its owner stays as it
+was: where the weapon may not fire, the freighter closes on it and waits
+within reach; when that view changes, the target is dropped and the freighter
+stops where it is. A planet without resources is kept the same way by a weapon
+with `targetEnemyPlanets` or `targetEnemyPlanetsOnly` (the latter keeps planets
+only); any other target is dropped at once and the freighter stops where it is. If the named
+weapon is a toggled beam that is already running, the order switches it off and
+fires it at the new target when the weapon has `needTarget = 1`; otherwise the
+beam runs on (the freighter still drops its node and stops mining). A weapon the freighter's class
+names but STA64 has no mount for never fires, but the freighter still stops
+mining and closes on a ship target. A plain special order (the weapon's button)
+keeps the general rule and does not take a neutral target. The native profile
+keeps its earlier rule: only an enemy is attacked. Without the key, or with `-1`, a
 freighter mines resources only.
 Armada I has not been compared yet and ignores the key.
 

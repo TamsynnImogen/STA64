@@ -200,6 +200,9 @@ pub struct Sim {
     /// Whether the command being applied is a mission script's order (a `ScriptOrder`, or an
     /// order of no seat). Set and cleared around each command; not state.
     script_order: bool,
+    /// True while a converted Mine attack casts its special: a neutral target passes, as the
+    /// engine's generic fire test passes it (`economy::ships`). Not part of the state.
+    mine_cast: bool,
     /// The seats whose setup said `Control::Idle`, ascending: nobody sends their
     /// commands, so like the AI seats they are computer seats for the Armada I
     /// idle rule (`alert::a1`). Session state like `ai_seats`; in the digest
@@ -360,6 +363,7 @@ impl Sim {
             players: Vec::new(),
             ai_seats: Vec::new(),
             script_order: false,
+            mine_cast: false,
             idle_seats: Vec::new(),
             content: None,
             directors_cut: false,
@@ -607,6 +611,10 @@ impl Sim {
                 // Aimed at a transfer station: the freighters remember it (`economy::remembered`),
                 // an enemy's too, before any ships-weapon attack is considered (the engine tests
                 // for a transfer station first; read from the executables, static).
+                // Any Mine order ends a converted Mine attack (`economy::ships`), a drop-off one too.
+                let owned: Vec<EntityId> = unlocked.iter().copied()
+                    .filter(|&id| self.units.get(id).is_some_and(|u| !c.player.is_player() || u.owner == c.player)).collect();
+                self.economy.end_ship_attacks(&owned);
                 let drop_off = self.units.get(*node).is_some_and(|s| economy::is_drop_off_target(&db, s));
                 let (unlocked, attacked) = if drop_off { (unlocked, false) } else { self.mine_ships(&db, c, &unlocked, *node) };
                 // A script's Mine on any other live object that is no node, where no ships-weapon
@@ -764,6 +772,10 @@ impl Sim {
                 let cease_fire = self.fleet_cease_fire();
                 let mut seen = std::collections::BTreeSet::new();
                 for &id in units.iter().filter(|&&id| seen.insert(id)) {
+                    // A new special order ends a converted Mine attack (`economy::ships`).
+                    if self.units.get(id).is_some_and(|u| !c.player.is_player() || u.owner == c.player) {
+                        self.economy.end_ship_attacks(&[id]);
+                    }
                     // `special_order_approach`: a new special order replaces one still closing in.
                     if db.features().special_order_approach && self.units.get(id).is_some_and(|u| u.owner == c.player) {
                         self.scripted.drop_special_attack(id);
@@ -779,12 +791,15 @@ impl Sim {
                     {
                         Some(true) => {
                             accepted = true;
-                            self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target);
+                            // A converted Mine attack runs its own follow-up (`economy::ships`).
+                            if !self.mine_cast {
+                                self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target, false);
+                            }
                         }
                         // `special_order_approach`: out of reach, the order is kept and the craft
                         // closes in. It replaces the craft's orders; without `warpEnable` it also
                         // ends the warp (a stop), with it the warp is left alone.
-                        Some(false) if self.a2_special_wants_approach(&db, c.player, id, *slot, *target) => {
+                        Some(false) if !self.mine_cast && self.a2_special_wants_approach(&db, c.player, id, *slot, *target) => {
                             if self.special_warp_enabled(&db, id, *slot) {
                                 self.clear_orders_keeping_warp(c.player, id);
                             } else {
@@ -805,7 +820,7 @@ impl Sim {
                 for &id in &legacy {
                     let took = self.weapons.order_special(self.clock, &db, &self.units, &mut self.specials, &mut self.rng, &mut self.events, c.player, &[id], *slot);
                     if took {
-                        self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target);
+                        self.after_commanded_special(&db, (c.player, c.seq), id, *slot, *target, false);
                     }
                     toggled |= took;
                 }
@@ -1058,6 +1073,9 @@ impl Sim {
         let colony_crew = self.content.as_deref().map(|db| self.colony_crew_income(db)).unwrap_or_default();
         if let Some(db) = self.content.clone() {
             self.grant_one_time_resources(&db);
+        }
+        if let Some(db) = self.content.clone() {
+            self.step_ship_attacks(&db);
         }
         if let Some(db) = &self.content {
             let world = economy::ChoiceWorld {

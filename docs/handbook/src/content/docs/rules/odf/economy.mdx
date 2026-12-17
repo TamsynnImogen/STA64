@@ -185,7 +185,9 @@ Each profile reads the freighter and economy keys its original game reads:
   the node lasts: it still counts on that node for a computer player's
   freighters-per-node limit, and a mission's Mine order aimed at something
   that is no node sends it back there. A stop, a Mine order without a node and
-  a Mine order turned attack clear it. It keeps its node across trips and picks again,
+  a Mine order turned attack clear it; a freighter whose Mine order turned into
+  an attack leaves its work for good and may close on a ship it is not allowed
+  to fire at (see [A freighter that mines ships](../specials/)). It keeps its node across trips and picks again,
   from wherever it is, when the node is gone, holds none of what it takes there,
   gets an orbital mining station, or holds no more of it than its
   `trickleAmount`. That also holds for a node a Mine order named. A freighter

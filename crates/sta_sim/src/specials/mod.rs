@@ -62,6 +62,7 @@ pub use a1::{EffectView, ScrambleView, SpecialView, StatusKind, StatusView, a1_s
 pub use a1::researched_in_view as a1_weapon_researched;
 pub(crate) use a1::pd_enabled;
 pub use a2::{a2_special_can_snap_to_entity, galaxy_separation_product, a2_special_ready, a2_special_researched, a2_special_target_ok};
+pub(crate) use a2::special_in_reach as a2_special_in_reach_of;
 
 /// The special abilities the sim knows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
