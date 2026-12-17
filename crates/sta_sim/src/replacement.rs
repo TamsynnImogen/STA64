@@ -38,7 +38,9 @@ fn reverses_tech(profile: sta_content::Profile, mode: i64) -> bool {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Mount {
     ready: Tick,
-    children: Vec<EntityId>,
+    /// The `concurrentChilds` child slots, as the hooks keep them: a slot is freed when its
+    /// child is gone or has changed owner, and a new child takes the first free slot.
+    children: Vec<Option<EntityId>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -59,7 +61,9 @@ impl Replacements {
         self.0.remove(id);
         for (_, actor) in self.0.iter_mut() {
             for (_, mount) in &mut actor.mounts {
-                mount.children.retain(|&child| child != id);
+                for slot in &mut mount.children {
+                    if *slot == Some(id) { *slot = None; }
+                }
             }
         }
     }
@@ -72,14 +76,21 @@ impl Replacements {
         Record(self.0.iter().map(|(id, actor)| (id, actor.clone())).collect())
     }
 
-    pub(crate) fn restore(record: Record, units: &Entities) -> Option<Self> {
+    /// Refuses a mount with more child slots than its weapon's `concurrentChilds`.
+    pub(crate) fn restore(record: Record, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {
+        let cap = |id: EntityId, index: usize| db.map(|db| units.get(id).and_then(|unit| db.unit(unit.def))
+            .and_then(|def| db.weapon(def.hardpoints.get(index)?.weapon.key))
+            .and_then(|weapon| weapon.replace.as_ref())
+            .map_or(0, |rule| rule.options.concurrent_children));
+        let bad_mount = |id: EntityId, index: usize, mount: &Mount| {
+            let live: Vec<EntityId> = mount.children.iter().flatten().copied().collect();
+            cap(id, index).is_some_and(|cap| mount.children.len() > cap)
+                || live.iter().enumerate().any(|(i, child)| !units.contains(*child) || live[..i].contains(child))
+        };
         if record.0.iter().any(|(id, actor)| {
             !units.contains(*id)
                 || !actor.mounts.windows(2).all(|pair| pair[0].0 < pair[1].0)
-                || actor.mounts.iter().any(|(_, mount)| {
-                    !mount.children.windows(2).all(|pair| pair[0] < pair[1])
-                        || mount.children.iter().any(|&child| !units.contains(child))
-                })
+                || actor.mounts.iter().any(|(index, mount)| bad_mount(*id, *index, mount))
         }) {
             return None;
         }
@@ -99,7 +110,7 @@ impl Replacements {
                 hash.u64(mount.ready);
                 hash.u64(mount.children.len() as u64);
                 for child in &mount.children {
-                    hash.u64(u64::from(child.0));
+                    hash.u64(child.map_or(0, |child| u64::from(child.0) + 1));
                 }
             }
         }
@@ -157,22 +168,54 @@ impl Sim {
                 .is_some_and(|aip| aip.int("checkTechnologyAvailable") == Some(0))
     }
 
+    /// The Fleet Operations hooks' weapon-state copy, run by a replacement weapon, a rank-up and
+    /// `Entity:replace` alike (read from the hooks, static): for each old hardpoint whose weapon sets
+    /// `preserveStatus` (the old weapon's flag only), in hardpoint order, every new hardpoint whose
+    /// weapon is its equivalent ([`WeaponDef::equivalent`]) takes its state, so a later old
+    /// hardpoint overwrites an earlier one. A weapon passes its shot timer only; a replacement
+    /// weapon also its live children, up to the smaller `concurrentChilds` of the two. A new
+    /// weapon without an equivalent keeps the state it was built with. Stock Armada II and
+    /// Armada I have no such copy.
     fn copy_preserved_weapons(&mut self, db: &ContentDb, source: &Entity, new: EntityId) {
         if !db.profile().has_fo_hook() { return; }
         let (Some(old_def), Some(new_def)) = (db.unit(source.def), self.units.get(new).and_then(|u| db.unit(u.def))) else { return };
-        let mut used = vec![false; old_def.hardpoints.len()];
-        for (to, new_mount) in new_def.hardpoints.iter().enumerate() {
-            if !db.weapon(new_mount.weapon.key).is_some_and(|weapon| weapon.preserve_status) { continue; }
-            let Some(from) = old_def.hardpoints.iter().enumerate()
-                .position(|(i, mount)| !used[i] && mount.weapon.key == new_mount.weapon.key) else { continue };
-            used[from] = true;
-            self.weapons.copy_preserved_mount(source.id, new, from, to, new_def.hardpoints.len());
-            let special_slot = |def, mount| specials_indexed(db, def)
-                .position(|(i, kind, _)| i == mount && matches!(kind, SpecialKind::A2(_))).and_then(|slot| u8::try_from(slot).ok());
-            if let (Some(from), Some(to)) = (special_slot(old_def, from), special_slot(new_def, to)) {
-                self.specials.copy_preserved_a2(source.id, new, from, to);
+        let special_slot = |def, mount| specials_indexed(db, def)
+            .position(|(i, kind, _)| i == mount && matches!(kind, SpecialKind::A2(_))).and_then(|slot| u8::try_from(slot).ok());
+        for (from, old_mount) in old_def.hardpoints.iter().enumerate() {
+            let Some(old_weapon) = db.weapon(old_mount.weapon.key).filter(|weapon| weapon.preserve_status) else { continue };
+            for (to, new_mount) in new_def.hardpoints.iter().enumerate() {
+                let Some(new_weapon) = db.weapon(new_mount.weapon.key).filter(|weapon| old_weapon.equivalent(weapon)) else { continue };
+                self.weapons.copy_preserved_mount(source.id, new, from, to, new_def.hardpoints.len());
+                if let (Some(from), Some(to)) = (special_slot(old_def, from), special_slot(new_def, to)) {
+                    self.specials.copy_preserved_a2(source.id, new, from, to);
+                }
+                if let (Some(old_rule), Some(new_rule)) = (&old_weapon.replace, &new_weapon.replace) {
+                    let mut mount = self.replacements.mount(source.id, from).cloned().unwrap_or_default();
+                    self.free_moved_children(&mut mount, source.owner);
+                    let cap = new_rule.options.concurrent_children;
+                    mount.children.truncate(old_rule.options.concurrent_children.min(cap));
+                    mount.children.resize(cap, None);
+                    self.replacements.set_mount(new, to, mount);
+                }
             }
         }
+    }
+
+    /// Frees the child slots whose child is gone or no longer `owner`'s (the hooks free a slot
+    /// when its child dies or changes team; read from the hooks, static).
+    fn free_moved_children(&self, mount: &mut Mount, owner: PlayerId) {
+        for slot in &mut mount.children {
+            if slot.is_some_and(|child| self.units.get(child).is_none_or(|u| u.owner != owner)) {
+                *slot = None;
+            }
+        }
+    }
+
+    /// Links a replacement to its source class and the class it began as, keeping any weapon
+    /// state already carried to it.
+    fn link_replacement(&mut self, new: EntityId, parent: ContentKey, original: ContentKey) {
+        let mounts = self.replacements.0.get(new).map(|actor| actor.mounts.clone()).unwrap_or_default();
+        self.replacements.0.insert(new, Actor { parent: Some(parent), original: Some(original), mounts });
     }
 
     fn copy_replacement_stats(&mut self, db: &ContentDb, source: &Entity, new: EntityId, energy: Option<[Fixed; 2]>) {
@@ -237,7 +280,7 @@ impl Sim {
         self.weapons.promote_attacker(id, new, crate::combat::weapons::armed(db, next));
         self.dying.replace_attacker(id, new);
         let original = self.replacements.0.get(id).and_then(|actor| actor.original).unwrap_or(source.def);
-        self.replacements.0.insert(new, Actor { parent: Some(source.def), original: Some(original), mounts: Vec::new() });
+        self.link_replacement(new, source.def, original);
         self.fleet_ops4.replace_carrier(id, new);
         self.retire(id);
         self.events.push(SimEvent::Replaced { old: id, new, select: true });
@@ -255,6 +298,7 @@ impl Sim {
     ///   without engine hit points starts still (read from the executable, static);
     /// - ordnance and beams in flight at the old unit, which go on to the new one;
     /// - the cloaking device's state, when both have one;
+    /// - the state of `preserveStatus` weapons, as a rank-up does (`copy_preserved_weapons`);
     /// - a mining freighter's load, capped at the new hold, when the new class mines it;
     /// - on Roots, the old craft's experience less its class's `nextRankXP`, a negative remainder
     ///   included (a plain subtraction, read from the executable, static).
@@ -292,12 +336,13 @@ impl Sim {
             }
         }
         if craft {
+            self.copy_preserved_weapons(&db, &source, new);
             self.weapons.retarget_replacement_shots(old, new);
             self.specials.carry_cloak(&db, &mut self.units, &source, new);
         }
         if linked {
             let original = self.replacements.0.get(old).and_then(|actor| actor.original).unwrap_or(source.def);
-            self.replacements.0.insert(new, Actor { parent: Some(source.def), original: Some(original), mounts: Vec::new() });
+            self.link_replacement(new, source.def, original);
         }
         self.retire(old);
         if linked {
@@ -409,9 +454,10 @@ impl Sim {
         if manual && self.clock < mount.ready {
             return false;
         }
-        mount.children.retain(|&child| self.units.get(child).is_some_and(|u| u.owner == source.owner));
+        self.free_moved_children(&mut mount, source.owner);
+        mount.children.resize(options.concurrent_children, None);
         let room = if options.concurrent_children == 0 { usize::MAX }
-            else { options.concurrent_children.saturating_sub(mount.children.len()) };
+            else { mount.children.iter().filter(|slot| slot.is_none()).count() };
         if room == 0 {
             return false;
         }
@@ -494,7 +540,7 @@ impl Sim {
             if options.transfer_extra_weapons {
                 self.specials.copy_fleet_extra_weapons(id, new, self.clock);
             }
-            self.replacements.0.insert(new, Actor { parent: Some(source.def), original: Some(original), mounts: Vec::new() });
+            self.link_replacement(new, source.def, original);
             let new_vessel = self.units.get(new).is_some_and(|unit| {
                 matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
             });
@@ -551,7 +597,10 @@ impl Sim {
         if options.keep_owner {
             mount.ready = self.clock.saturating_add(weapon.refire);
             if options.concurrent_children > 0 {
-                mount.children.extend(spawned.iter().copied());
+                let mut spawned = spawned.iter().copied();
+                for slot in mount.children.iter_mut().filter(|slot| slot.is_none()) {
+                    *slot = spawned.next();
+                }
             }
             self.replacements.set_mount(id, index, mount);
         } else {
@@ -1158,3 +1207,7 @@ mod tests {
 #[cfg(test)]
 #[path = "script_replace_tests.rs"]
 mod script_replace_tests;
+
+#[cfg(test)]
+#[path = "preserve_status_tests.rs"]
+mod preserve_status_tests;

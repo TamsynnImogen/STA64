@@ -2139,7 +2139,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
         duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, cloak_when_built: _, cloak_keeps_shields: _, initial_shot_delay_modifier: _, a1_utritium_scale: _, special_wave: _, // Presentation only (#1989).
-        ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, ordnance_defence_targets: _, cannon_cycle: _, cannon_targets: _, a1_area_cannon: _, area_launcher: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, fleet_cloak: _, fleet_cloak_reveal: _, preserve_status: _, activate_on_team_change: _, toggle: _, starts_toggled_on: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, sounds: _, features: _, raw: _,
+        ignore_shot_delay_effects: _, ordnance_defence: _, ordnance_name: _, ordnance_defence_targets: _, cannon_cycle: _, cannon_targets: _, a1_area_cannon: _, area_launcher: _, fleet_policy: _, ground_ordnance: _, replacement_keeps_log: _, replacement_log_creation: _, hull_impact: _, shield_impact: _, uni_ordnance: _, fleet_cloak: _, fleet_cloak_reveal: _, preserve_status: _, status_match: _, activate_on_team_change: _, toggle: _, starts_toggled_on: _, crew_loss: _, damage_variance: _, resource: _, replace: _, colonize: _, colonize_beam: _, base: _, sounds: _, features: _, raw: _,
     } = w;
     // `base` (CON-54): only the keys a sim rule reads are digested, and only for a
     // weapon whose switch for that rule is on (SIM-73, below); the rest is typed only.
@@ -2403,6 +2403,11 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         }
     }
     if w.preserve_status { c.flag("preserve_status", true); }
+    if w.status_match != crate::def::StatusMatch::default() {
+        let m = &w.status_match;
+        c.raw("status_match", &group(Canon::new().text("type", &m.weapon_type).int("slot", m.button_slot)
+            .text("ordnance", m.ordnance.as_deref().unwrap_or("")).int("affector", m.affector_type.unwrap_or(-1)).flag("affects", m.affector_type.is_some())));
+    }
     if w.replacement_keeps_log { c.flag("replacement_keeps_log", true); }
     if w.replacement_log_creation != 0 { c.int("replacement_log_creation", w.replacement_log_creation); }
     if let Some(targets) = w.cannon_targets {

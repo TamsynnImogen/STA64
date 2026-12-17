@@ -1840,6 +1840,9 @@ pub struct WeaponDef {
     pub fleet_cloak: Option<FleetCloak>,
     pub fleet_cloak_reveal: Tick,
     pub preserve_status: bool,
+    /// What makes another weapon class this one's equivalent when a replacement or a rank-up
+    /// carries `preserveStatus` weapon state over ([`WeaponDef::equivalent`]).
+    pub status_match: StatusMatch,
     /// `activateOnTeamChange` (an FO mod key, default 0): the weapon's special
     /// is engaged for its new owner after a completed team change (SIM-29).
     pub activate_on_team_change: bool,
@@ -2454,7 +2457,36 @@ pub struct ResourceWeaponDef {
     pub always_ai: bool,
 }
 
+/// The keys the Fleet Operations hooks compare to find a weapon's equivalent in another class
+/// (read from the hooks and the executable, static). Filled for the hook profiles only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatusMatch {
+    /// The weapon's own `classLabel`, lower case: the engines' weapon type, one per class label
+    /// read (executable, static).
+    pub weapon_type: String,
+    /// `buttonSlot`, 0 when absent.
+    pub button_slot: i64,
+    /// `ordName`, lower case, without `.odf`; `None` without ordnance.
+    pub ordnance: Option<String>,
+    /// `affectorType` of a ranged object affector (`rangedobjectaffector`); `None` for other classes.
+    pub affector_type: Option<i64>,
+}
+
 impl WeaponDef {
+    /// Whether `other` is this weapon's equivalent, the test the Fleet Operations hooks use to carry
+    /// `preserveStatus` state to a new class: a ranged object affector matches another one with the
+    /// same `affectorType`; any other weapon one of the same weapon type, the same `buttonSlot` and the
+    /// same ordnance (or both none). Not the ODF name or the hardpoint (read from the hooks and the
+    /// executable, static).
+    pub fn equivalent(&self, other: &WeaponDef) -> bool {
+        let (a, b) = (&self.status_match, &other.status_match);
+        match (a.affector_type, b.affector_type) {
+            (Some(x), Some(y)) => x == y,
+            (None, None) => a.weapon_type == b.weapon_type && a.button_slot == b.button_slot && a.ordnance == b.ordnance,
+            _ => false,
+        }
+    }
+
     /// The impact explosion the Fleet Operations hooks build for a hit: `explosionShieldHit` while the target's
     /// shields are above zero after the hit, else `explosionHit`; no fallback between the two (read from the hooks,
     /// static). Only the beam and photon torpedo hits build them, which the reader keeps to.
@@ -2532,6 +2564,7 @@ impl WeaponDef {
             hull_impact: None,
             shield_impact: None,
             preserve_status: false,
+            status_match: StatusMatch::default(),
             activate_on_team_change: false,
             toggle: false,
             starts_toggled_on: false,

@@ -987,21 +987,30 @@ impl Weapons {
         }
     }
 
+    /// Carries a hardpoint's shot timer to a new unit's hardpoint. A Fleet Operations cannon also
+    /// passes the delay its timer counts down (the tick held here covers both), not its place in
+    /// the delay cycle or its target list: the new cannon starts its cycle at the first delay
+    /// (read from the hooks, static).
+    /// An old hardpoint without a timer is ready, and passes that on over the new weapon's
+    /// initial delay.
     pub(crate) fn copy_preserved_mount(&mut self, old: EntityId, new: EntityId, from: usize, to: usize, mount_count: usize) {
-        if let Some(mount) = self.mounts.get(old).and_then(|mounts| mounts.get(from)).cloned() {
-            if self.mounts.get(new).is_none() { self.mounts.insert(new, vec![Mount { ready: 0 }; mount_count]); }
-            if let Some(slot) = self.mounts.get_mut(new).and_then(|mounts| mounts.get_mut(to)) { *slot = mount; }
+        let mount = self.mounts.get(old).and_then(|mounts| mounts.get(from)).copied().unwrap_or(Mount { ready: 0 });
+        if self.mounts.get(new).is_none() {
+            if mount.ready == 0 { return; }
+            self.mounts.insert(new, vec![Mount { ready: 0 }; mount_count]);
         }
-        if let (Ok(from), Ok(to)) = (u8::try_from(from), u8::try_from(to))
-            && let Some(progress) = self.cannon_cycles.get(&(old, from)).copied()
-        {
-            self.cannon_cycles.insert((new, to), progress);
-        }
-        if let (Ok(from), Ok(to)) = (u8::try_from(from), u8::try_from(to))
-            && let Some(history) = self.cannon_history.get(&(old, from)).cloned()
-        {
-            self.cannon_history.insert((new, to), history);
-        }
+        if let Some(slot) = self.mounts.get_mut(new).and_then(|mounts| mounts.get_mut(to)) { *slot = mount; }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mount_ready(&self, id: EntityId, index: usize) -> Option<u64> {
+        self.mounts.get(id).and_then(|mounts| mounts.get(index)).map(|mount| mount.ready)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_cannon_progress(&mut self, id: EntityId, index: u8, next: u32) {
+        self.cannon_cycles.insert((id, index), CannonProgress { next, reset_at: None });
+        self.cannon_history.insert((id, index), vec![id]);
     }
 
     /// Is the PD weapon at hardpoint `i` of `unit` switched on (energy model)?

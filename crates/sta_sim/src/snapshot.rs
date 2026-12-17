@@ -1809,7 +1809,7 @@ impl Sim {
         economy.restore_trade_display(trade_display, content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic), armada2)
             .ok_or_else(|| corrupt("invalid trade display state"))?;
         economy.restore_crew_traded(crew_traded_rows, armada2).ok_or_else(|| corrupt("crew trade rows"))?;
-        let replacements = crate::replacement::Replacements::restore(replacement_rec, &units)
+        let replacements = crate::replacement::Replacements::restore(replacement_rec, &units, content.as_deref())
             .ok_or_else(|| corrupt("replacement weapon state"))?;
         let ranks = crate::ranks::RankProgress::restore(rank_rows, &units, content.as_deref())
             .ok_or_else(|| corrupt("Fleet Operations experience"))?;
