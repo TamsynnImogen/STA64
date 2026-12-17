@@ -150,7 +150,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 106 appends `CommandKind::GameSpeed`, tag 6, a mission script's game-speed setting.
 /// 107 lets the host's own seat send `CommandKind::GameSpeed` (the player's speed control) and
 /// retires the turn stream's own speed: `Action::SetSpeed` is refused and `speed_percent` is 100.
-pub const PROTOCOL_VERSION: u16 = 107;
+/// 108 adds the game setup's build-time modifier to `GameOptions`, which the lobby state and the
+/// start message carry.
+pub const PROTOCOL_VERSION: u16 = 108;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -1974,6 +1976,7 @@ mod tests {
                 let mut options = GameOptions::default();
                 options.directors_cut = true;
                 options.tech_level = 2;
+                options.build_time_percent = 50;
                 // not the default, so the golden pins the field (#1102)
                 options.allow_warp = false;
                 options.armada_one_diplomacy = Some(sta_sim::setup::ArmadaOneDiplomacy::Teams);
@@ -2364,7 +2367,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 107);
+        assert_eq!(PROTOCOL_VERSION, 108);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2374,7 +2377,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x6f75_8222_d1db_5e57;
+    const GOLDEN: u64 = 0x2034_96c1_ba56_e235;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -3042,6 +3045,39 @@ mod tests {
         let mut on = sta_sim::Sim::from_setup(&setup);
         on.step(&[]);
         assert_ne!(on.digest(), host.digest());
+    }
+
+    /// The game setup's build-time modifier travels in the lobby state and the start message,
+    /// and a peer that had another value would not be in the same game (protocol 108).
+    #[test]
+    fn the_build_time_modifier_travels_and_peers_agree() {
+        use sta_sim::WorldSource;
+        let wire = |m: &Message| decode(&encode(m).unwrap()).unwrap();
+        let lobby = |build_time_percent: u16| {
+            let mut options = GameOptions::default();
+            options.build_time_percent = build_time_percent;
+            Message::Lobby(LobbyState { rules: RulesDigest([0; 32]), map: MapRef { name: "m".into(), digest: 1 }, options, seats: Vec::new(), closed: false })
+        };
+        for percent in [100, 75] {
+            let Message::Lobby(l) = wire(&lobby(percent)) else { panic!("a lobby") };
+            assert_eq!(l.options.build_time_percent, percent);
+        }
+        assert_ne!(encode(&lobby(100)).unwrap(), encode(&lobby(75)).unwrap(), "the modifier is on the wire");
+        let sent = start();
+        assert_eq!(sent.options.build_time_percent, 50, "the sample is not the default");
+        let Message::Start(got) = wire(&Message::Start(sent.clone())) else { panic!("a start") };
+        assert_eq!(got.options.build_time_percent, 50);
+        let content = std::sync::Arc::new(sta_content::ContentDb::builder().profile(sta_content::Profile::Fo4).build().unwrap());
+        let game = |percent: u16| {
+            let mut options = got.options.clone();
+            options.build_time_percent = percent;
+            let setup = sta_sim::setup::GameSetup { seed: got.seed, map: std::sync::Arc::new(MapDef::empty()), content: std::sync::Arc::clone(&content), players: got.player_setups(PlayerId(0)), options };
+            let mut sim = sta_sim::Sim::from_setup(&setup);
+            sim.step(&[]);
+            sim.digest()
+        };
+        assert_eq!(game(50), game(50));
+        assert_ne!(game(50), game(100));
     }
 
     #[test]

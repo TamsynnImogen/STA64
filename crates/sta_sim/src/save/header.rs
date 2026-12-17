@@ -19,7 +19,8 @@ pub const MAGIC: [u8; 4] = *b"STAG";
 /// Version 4: `GameOptions` gained the tech level.
 /// Version 5: the prefix carries the writing build's sim fingerprint (the snapshot and replay
 /// formats are frozen until the first alpha; the fingerprint refuses other builds' saves).
-pub const CONTAINER_VERSION: u16 = 5;
+/// Version 6: `GameOptions` gained the build-time modifier.
+pub const CONTAINER_VERSION: u16 = 6;
 
 /// Largest header a file may declare. The encoded header is checked against it
 /// at save and at load, before any allocation sized by the file.

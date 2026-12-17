@@ -16,7 +16,9 @@
 //!   surface. The original puts it in the yard's repair queue; here each yard has its own
 //!   decommission queue, the head is taken, the others hold [`WAIT_GAP`] off (ours).
 //! - *Time (S, D).* The recycle takes the unit's build time times `DECONSTRUCT_PERCENT_TIME`
-//!   (`RTS_CFG.h`; absent: stock Armada II's 0.67, ours).
+//!   (`RTS_CFG.h`; absent: stock Armada II's 0.67, ours). The match's build-time modifier
+//!   scales it (S): stock Armada II takes the share of the scaled build time, the Fleet
+//!   Operations hooks scale their recycle time by their own class test.
 //! - *Refund (S, D).* Dilithium and metal cost times the yard's `dilithiumRecyclingFraction` /
 //!   `metalRecyclingFraction`, else the yard's race's `recycleDilithiumFraction` /
 //!   `recycleMetalFraction`; in place, the unit's race's (default 0.8, S). Biomatter cost times
@@ -289,6 +291,7 @@ impl Sim {
         }
         let Some(db) = self.content.clone() else { return };
         let percent = db.rules().cfg.deconstruct_percent_time.unwrap_or(DEFAULT_DECONSTRUCT).max(Fixed::ZERO);
+        let factor = self.production.build_time_factor();
         let mut heads: Vec<EntityId> = Vec::new();
         let mut done: Vec<EntityId> = Vec::new();
         for (id, job) in self.recycles.jobs.clone() {
@@ -303,10 +306,19 @@ impl Sim {
                 continue;
             }
             // FO/Roots `recycleTime` (seconds) where set, else build time x the header's share.
-            let ticks = match def.repair.recycle_time {
+            // Stock Armada II takes the share of the build time the build-time modifier already
+            // scaled; the hooks scale their recycle time by it afterwards, by their own class
+            // test (`sta_content::build_time::SetupScale`; read from the executable and hooks,
+            // static).
+            let hooks = db.profile().has_fo_hook();
+            let build = if hooks { def.build.ticks } else { def.build.ticks_with(factor) };
+            let mut ticks = match def.repair.recycle_time {
                 Some(t) => mul(t, Fixed::from_int(sta_core::TICK_HZ as i32)),
-                None => mul(Fixed::from_int(def.build.ticks.min(i32::MAX as u64) as i32), percent),
+                None => mul(Fixed::from_int(build.min(i32::MAX as u64) as i32), percent),
             };
+            if hooks && def.build.setup_scale.recycle && let Some(factor) = factor {
+                ticks = mul(ticks, Fixed::from_f64(f64::from(factor)));
+            }
             let start = |left: Option<Tick>| left.unwrap_or_else(|| (ticks.to_bits() >> 32).max(0) as Tick);
             let left = match job.yard {
                 None => Some(start(job.left)),

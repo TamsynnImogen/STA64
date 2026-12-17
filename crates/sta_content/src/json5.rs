@@ -172,6 +172,8 @@ mod tests {
             // Features equal to the database's are the same as none.
             for u in [&mut a, &mut b] {
                 u.raw = Default::default();
+                // The fake, built in code, keeps ticks only; the build time digests the same.
+                u.build.seconds_bits = None;
                 u.sounds.explode = None;
                 u.fx.damage.clear();
                 u.features = None;

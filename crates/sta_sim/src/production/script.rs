@@ -32,7 +32,7 @@ use std::collections::BTreeMap;
 use sta_content::ContentDb;
 use sta_core::EntityId;
 
-use super::{Production, finished, ticks_of};
+use super::{Production, finished, job_ticks};
 use crate::command::BuildQueueEdit;
 use crate::economy::Economy;
 use crate::view::ProducerRow;
@@ -50,7 +50,7 @@ impl Production {
             let r = Row::entry(rows, yard);
             r.queue = queue.iter().map(|job| job.def).collect();
             r.building = queue.first().filter(|job| job.started).map(|job| {
-                let ticks = ticks_of(db, job.def);
+                let ticks = job_ticks(db, job, self.build_time_factor());
                 [job.done.min(ticks), ticks]
             });
         }
@@ -110,8 +110,9 @@ impl Production {
                 }
             }
             BuildQueueEdit::Complete => {
+                let factor = self.build_time_factor();
                 if let Some(head) = self.queues.get_mut(id).and_then(|q| q.first_mut()).filter(|job| job.started) {
-                    head.done = head.done.max(ticks_of(db, head.def).saturating_sub(1));
+                    head.done = head.done.max(job_ticks(db, head, factor).saturating_sub(1));
                 } else if let Some((_, weld)) = self.welds.iter_mut().find(|(_, w)| w.builder == id) {
                     weld.done = weld.done.max(weld.ticks.saturating_sub(1));
                 }

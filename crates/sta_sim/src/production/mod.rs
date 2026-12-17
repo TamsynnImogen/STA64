@@ -118,7 +118,7 @@ pub fn stand_ring(db: &ContentDb, units: &Entities, what: ContentKey, rig: Entit
     site::footprint(db, what).max(body(what)) + rig_body + Fixed::from_int(STAND_GAP)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 struct Item {
     id: BuildQueueId,
     def: ContentKey,
@@ -127,7 +127,20 @@ struct Item {
     done: u64,
     started: bool,
     paid: bool,
+    /// The build time in ticks, taken when the job starts ([`job_ticks`]); `None` before.
+    ticks: Option<u64>,
 }
+
+/// Equal by the saved state: the build time a job took is worked out again from its item and
+/// the match's modifier on load, so it is a cache and not compared.
+impl PartialEq for Item {
+    fn eq(&self, other: &Item) -> bool {
+        let Item { id, def, owner, done, started, paid, ticks: _ } = *self;
+        (id, def, owner, done, started, paid) == (other.id, other.def, other.owner, other.done, other.started, other.paid)
+    }
+}
+
+impl Eq for Item {}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Deploy {
@@ -160,6 +173,18 @@ pub struct Production {
     welds: Table<Weld>,
     research: Table<research::Attachment>,
     officer_upgrades: Table<u32>,
+    /// The match's build-time modifier, where it counts and is not the default
+    /// (`GameOptions::build_time_percent`): set at the start, never changed. `None` builds in
+    /// the items' own times.
+    setup_build_time: Option<BuildTimeSetup>,
+}
+
+/// The match's build-time modifier: the percent as it counts for the content, and the factor
+/// it sets for the content's profile, worked out once.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct BuildTimeSetup {
+    percent: u16,
+    factor: Option<f32>,
 }
 
 #[derive(Default)]
@@ -233,8 +258,16 @@ impl crate::Sim {
     }
 }
 
-fn ticks_of(db: &ContentDb, def: ContentKey) -> u64 {
-    db.unit(def).map_or(1, |d| d.build.ticks.max(1))
+/// The build time of `def` in ticks, at least one, in a match whose build-time modifier sets
+/// `factor` ([`Production::build_time_factor`]): every producer, queue, weld and script reads it
+/// here or through [`job_ticks`].
+fn ticks_of(db: &ContentDb, def: ContentKey, factor: Option<f32>) -> u64 {
+    db.unit(def).map_or(1, |d| d.build.ticks_with(factor))
+}
+
+/// A queued job's build time in ticks: the time it took when it started, else its item's.
+fn job_ticks(db: &ContentDb, job: &Item, factor: Option<f32>) -> u64 {
+    job.ticks.unwrap_or_else(|| ticks_of(db, job.def, factor))
 }
 
 /// Take the whole cost of `def` from `p`, or nothing.
@@ -318,7 +351,7 @@ impl Production {
             return false;
         }
         self.last_job_id = id;
-        let item = Item { id: BuildQueueId(id), def: what, owner, done: 0, started: false, paid };
+        let item = Item { id: BuildQueueId(id), def: what, owner, done: 0, started: false, paid, ticks: None };
         let priority = db.unit(what).is_some_and(|product| product.fleet_policy.priority_build);
         match self.queues.get_mut(builder.id) {
             Some(q) if priority => insert_priority(q, item),
@@ -326,6 +359,43 @@ impl Production {
             None => { self.queues.insert(builder.id, vec![item]); }
         }
         true
+    }
+
+    /// Sets the match's build-time modifier, at the start or from a snapshot: `percent` as it
+    /// counts for the content (`GameOptions::build_time_counted`), its factor worked out once
+    /// for `db`'s profile. Jobs restored already started take their build time here.
+    pub(crate) fn set_build_time(&mut self, db: Option<&ContentDb>, percent: u16) {
+        self.setup_build_time = (percent != sta_content::build_time::DEFAULT_PERCENT).then(|| BuildTimeSetup {
+            percent,
+            factor: db.and_then(|db| sta_content::build_time::modifier(db.profile(), percent)),
+        });
+        let factor = self.build_time_factor();
+        if let Some(db) = db {
+            for (_, queue) in self.queues.iter_mut() {
+                for job in queue.iter_mut().filter(|job| job.started && job.ticks.is_none()) {
+                    job.ticks = Some(ticks_of(db, job.def, factor));
+                }
+            }
+        }
+    }
+
+    /// The match's build-time modifier in percent, as it counts for the content.
+    pub(crate) fn build_time_percent(&self) -> u16 {
+        self.setup_build_time.map_or(sta_content::build_time::DEFAULT_PERCENT, |setup| setup.percent)
+    }
+
+    /// The factor the match's build-time modifier sets, or `None` where it scales nothing.
+    pub(crate) fn build_time_factor(&self) -> Option<f32> {
+        self.setup_build_time.and_then(|setup| setup.factor)
+    }
+
+    /// The match's build-time modifier, only where it is not the default, so matches without it
+    /// digest as before.
+    pub(crate) fn hash_build_time(&self, h: &mut Fnv) {
+        if let Some(setup) = self.setup_build_time {
+            h.str("build-time");
+            h.u64(u64::from(setup.percent));
+        }
     }
 
     pub(crate) fn has_digest_state(&self) -> bool {
@@ -742,6 +812,7 @@ impl Production {
         }
 
         let yards: Vec<EntityId> = self.queues.iter().map(|(id, _)| id).collect();
+        let factor = self.build_time_factor();
         for yard in yards {
             if paused(yard) { continue; }
             let Some(y) = units.get(yard) else {
@@ -762,7 +833,7 @@ impl Production {
             {
                 head.done = head.done.saturating_add(1);
                 let delay = portal.map_or(0, sta_content::UnitDef::wormhole_open_ticks);
-                if head.done >= ticks_of(db, head.def).saturating_add(delay) {
+                if head.done >= job_ticks(db, head, factor).saturating_add(delay) {
                     // Static hook evidence (#1681). Capacity includes the completing head.
                     let repeat = deferred && !evolves && !single_use && repeat_active(yard)
                         && builder.is_some_and(|d| q.len() < db.build_queue_limit(d) as usize);
@@ -834,7 +905,7 @@ impl Production {
                         if repeat && let Some(job) = self.last_job_id.checked_add(1) {
                             self.last_job_id = job;
                             self.queues.get_mut(yard).expect("listed").push(Item {
-                                id: BuildQueueId(job), def, owner, done: 0, started: false, paid: false,
+                                id: BuildQueueId(job), def, owner, done: 0, started: false, paid: false, ticks: None,
                             });
                         }
                         if evolves || single_use {
@@ -871,6 +942,7 @@ impl Production {
                 head.paid = true;
                 head.started = true;
                 head.done = 0;
+                head.ticks = Some(ticks_of(db, head.def, factor));
                 events.push(SimEvent::BuildStarted {
                     builder: yard,
                     what: head.def,
@@ -936,7 +1008,7 @@ impl Production {
                 // Starting the build turns the embryo at the site into a
                 // cocoon (read from the executable, static). The product is constructed only when the build finishes.
                 self.last_job_id = id.0;
-                self.queues.insert(rig, vec![Item { id, def: d.def, owner: d.owner, done: 0, started: true, paid: true }]);
+                self.queues.insert(rig, vec![Item { id, def: d.def, owner: d.owner, done: 0, started: true, paid: true, ticks: Some(ticks_of(db, d.def, self.build_time_factor())) }]);
                 events.push(SimEvent::BuildStarted { builder: rig, what: d.def });
                 continue;
             }
@@ -956,7 +1028,7 @@ impl Production {
                 Weld {
                     builder: rig,
                     done: 0,
-                    ticks: ticks_of(db, d.def),
+                    ticks: ticks_of(db, d.def, self.build_time_factor()),
                 },
             );
             events.push(SimEvent::BuildStarted {
@@ -1101,6 +1173,7 @@ impl Production {
                     done,
                     started,
                     paid,
+                    ticks: None,
                 });
             }
             p.queues.insert(EntityId(*id), items);
@@ -1147,6 +1220,8 @@ mod queue_limit_tests;
 
 #[cfg(test)]
 mod push_build_tests;
+#[cfg(test)]
+mod build_time_tests;
 #[cfg(test)]
 mod provided_tests;
 

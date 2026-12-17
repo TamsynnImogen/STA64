@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Commands-config relay: Shows the Evolve menu, replacing Build"
 
 [support]
-status = "partial"
-note = "Opens the evolve menu. The original also applies a game-setup build-time modifier to such classes; not modelled. Armada I has no such key. Executable (static)."
+status = "yes"
+note = "Opens the evolve menu. The game-setup build-time modifier also scales the build time of such classes (stock Armada II and the hooks), and in stock Armada II their recycle time; the hooks' recycle rule does not test it. Applied. Armada I has no such key. Executable (static)."
 ignored = ["A1"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
