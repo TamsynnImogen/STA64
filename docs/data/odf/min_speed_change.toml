@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Smallest step of the nebula's tumble phase, which also drives its light pulse"
 
 [support]
-status = "partial"
-note = "Nebula tumble phase step (absent: the engine's default), read by every game: turns the stock billboard puffs by the nebula's axis weights (none in Roots) and drives the nebula light pulse. Each nebula starts at a random orientation. STA64 applies the step, the puff turn and the pulse (Stock look). Interim in every profile: the original steps the phase once per game cycle, so its rate follows the frame rate in single play; STA64 steps at a fixed rate of game time (nebula-light.md)."
+status = "yes"
+note = "Nebula tumble phase step (absent: the engine's default), read by every game: turns the stock billboard puffs by the nebula's axis weights (none in Roots, so there it drives only the light pulse) and drives the nebula light pulse. Each nebula starts at a random orientation. The original steps the phase once per game cycle while the nebula is drawn; a cycle runs once per drawn frame, none in the pause, and the game speed does not change how many run (executables, static); in fullscreen the frames follow the display's refresh. STA64 applies the step, the puff turn and the pulse (Stock look) at the pace of a 60 Hz display in time played: stopped by the pause, unchanged by the game speed, the same on every screen (nebula-light.md)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "exe" }

@@ -7,5 +7,5 @@ purpose = "Extra distance over which the glow fades to zero"
 
 [support]
 status = "partial"
-note = "Distance past the falloff start over which the ordnance or object light fades linearly to nothing; engine default when absent. Drawn on the Stock hulls for the shots the Stock look draws and the special ordnance it tracks in flight."
+note = "Distance past the falloff start over which the ordnance or object light fades linearly to nothing; engine default when absent. Drawn on the Stock hulls for the shots the Stock look draws, the special ordnance it tracks in flight and the black hole creator and flux wave; the rest of the special ordnance carries no light yet (see lightColor)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

@@ -20,6 +20,8 @@ sources:
   - crates/sta64/src/render/stock/object_lights.rs
   - crates/sta64/src/render/stock/wave_lights.rs
   - crates/sta64/src/render/fx/a1.rs
+  - crates/sta64/src/render/fx/scaled_ordnance.rs
+  - crates/sta64/src/clock.rs
   - crates/sta64/src/render/fx/stock_shots.rs
   - crates/sta64/src/render/planet.rs
   - crates/sta64/src/render/planet_rules.rs
@@ -287,6 +289,11 @@ defaults a nebula turns by a fraction of a degree per step at most. Roots
 does not tumble its nebulae; the pulse still runs there. The Remaster look's
 gas volume does not tumble.
 
+The original takes one step per frame it draws, so its tumble and pulse ran
+at the display's refresh rate. STA64 takes 60 steps per second of play, the
+pace of a 60 Hz display, on every screen. The steps stop while the game is
+paused and do not speed up with the game speed, as in the original.
+
 ```ini title="mymod_nebula.odf"
 red_glow = 0.2
 green_glow = 0.4
@@ -346,7 +353,9 @@ hardpoint. The light is full up to `lightFalloffStart` and fades to nothing over
 the next `lightFalloffRange` (defaults 100 and 5), the same rule as a nebula's.
 An ordnance without `lightColor` sheds no light. The special-weapon ordnance the
 Stock look follows in flight (most Armada I special weapons) carries
-it too; the Fleet Operations hook classes' ordnance does not light yet.
+it too, and so do a black hole creator and a flux wave while their models are
+drawn. Mines, the nebula creator, the repulsion field and wave and the
+Fleet Operations hook classes' ordnance do not light yet.
 
 Under the Fleet Operations profiles (and Native) any other object that sets
 `lightColor` carries the same light at its centre, for example a glowing moon. A

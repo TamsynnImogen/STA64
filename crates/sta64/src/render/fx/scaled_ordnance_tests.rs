@@ -120,3 +120,42 @@ fn a_black_hole_is_its_model_at_its_place_growing_with_the_clock_until_the_sim_d
     assert!(sizes.windows(2).take(15).all(|w| w[1] >= w[0]), "it grows: {sizes:?}");
     assert_eq!(app.world_mut().query::<&ScaledOrdnance>().iter(app.world()).count(), 0, "gone with its row");
 }
+
+/// A black hole creator is an ordnance: one that sets `lightColor` lights the hulls around it while it is drawn, as a
+/// shot does (read from the executables, static); one without the key sheds none.
+#[test]
+fn a_black_hole_with_a_light_colour_sheds_its_light_while_drawn() {
+    use crate::render::stock::nebula_light::PointLights;
+    let mut lit = hole();
+    lit.look.light = Some(sta_content::ShotLight { color: [0.5, 0.25, 1.0], falloff_start: 200.0, falloff_range: 100.0 });
+    for (weapon, expect_light) in [(lit, true), (hole(), false)] {
+        let db = ContentDb::builder().weapon(weapon).unit(UnitDef::new("t_ship", "cruiser")).build().unwrap();
+        let text = "{ units: [{ id: 1, def: \"t_ship\", owner: 0, hull: 100, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }], events: [] }";
+        let inner = ScriptedSource::from_json5(text, &db).unwrap();
+        let source = Holes { inner, weapon: db.key("w_hole").unwrap() };
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(0.5 / TICK_HZ as f64)))
+            .add_plugins(SimLinkPlugin)
+            .insert_resource(ContentRes(Arc::new(db)))
+            .insert_resource(SimLink::new(Box::new(source), Box::new(LocalRouter::new()), PlayerId(0)))
+            .init_resource::<PointLights>()
+            .add_systems(Update, super::super::a1::collect_ordnance_lights.in_set(GameSet::Interpolate));
+        configure_sets(&mut app);
+        let mut frames_lit = 0;
+        for _ in 0..80 {
+            app.update();
+            let lights = &app.world().resource::<PointLights>().ordnance;
+            match &lights[..] {
+                [] => {}
+                [l] => {
+                    assert_eq!((l.at, l.colour), (Vec3::new(0.0, 0.0, -40.0), Vec3::new(0.5, 0.25, 1.0)));
+                    frames_lit += 1;
+                }
+                more => panic!("{more:?}"),
+            }
+        }
+        assert_eq!(frames_lit > 20, expect_light, "lit frames: {frames_lit}");
+        assert!(app.world().resource::<PointLights>().ordnance.is_empty(), "gone with its row");
+    }
+}

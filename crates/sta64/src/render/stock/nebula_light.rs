@@ -22,11 +22,14 @@
 //!   and a draw in `[0, one_in_n_chance_of_light_source)` comes out 0 ([`a1_sheds_light`]; read from the executable,
 //!   static). The Armada II family never reads `one_in_n_chance_of_light_source`: every nebula there has its light.
 //!   A nebula without a light still tumbles.
+//! - The phase steps once per game cycle, and a game cycle runs once per drawn frame (read from the executables,
+//!   static, every game): with the pause no cycle runs, and the game speed scales only the cycle's time step, not how
+//!   many there are. In fullscreen the frames wait for the display's refresh, so the step rate is the refresh rate.
+//!   STA64 steps [`CYCLES_PER_SECOND`] times per second of time played (frames shown while not paused,
+//!   [`crate::clock::AnimClock::played`]): the pace of a 60 Hz display, the same on every screen, stopped by the pause
+//!   and not changed by the game speed (STA64's choice of rate; a faster display would tumble the original faster).
 //!
-//! STA64's own choices (INTERIM, see the TODO file): the original steps the phase once per game cycle, which in a
-//! single-player game is once per drawn frame; STA64 steps it [`CYCLES_PER_SECOND`] times per second of
-//! game time, so the pulse does not run faster on a faster screen (the original's rate on a given
-//! machine is not measured). The shader lights each pixel where the engine lit each vertex. At most
+//! STA64's own choices (INTERIM, see the TODO file): the shader lights each pixel where the engine lit each vertex. At most
 //! [`MAX_LIGHTS`] point lights (the nearest to the camera, nebulae, shots and objects together) light the
 //! hulls at once; the original's limit is not traced. `K` and the axis weights are drawn from the map object's id, not from the engine's random
 //! sequence.
@@ -90,7 +93,8 @@ pub const DEFAULT_STEP_RANGE: f32 = 0.619;
 pub const K_BASE: f32 = 0.0005;
 /// The spread of `K` above [`K_BASE`] (read from the executable, static).
 pub const K_SPREAD: f32 = 0.015;
-/// Game cycles per second of game time at which STA64 steps the phase. INTERIM: not measured, see the module.
+/// Game cycles per second of time played at which STA64 steps the phase: the pace of a 60 Hz display (see the
+/// module).
 pub const CYCLES_PER_SECOND: f64 = 60.0;
 /// Most cycles one frame catches up; a longer stall is dropped (STA64's).
 const MAX_CYCLES_PER_FRAME: i64 = 30;
@@ -338,7 +342,7 @@ impl NebulaGlow {
         self.falloff_start + self.falloff_range
     }
 
-    /// Advance to game time `now` (seconds): every cycle passed is a step while `drawn`, none while not.
+    /// Advance to time played `now` (seconds): every cycle passed is a step while `drawn`, none while not.
     pub fn advance(&mut self, now: f64, drawn: bool) {
         let cycle = (now * CYCLES_PER_SECOND).floor() as i64;
         let last = self.cycle.replace(cycle).unwrap_or(cycle);
@@ -451,7 +455,7 @@ pub(crate) fn update(
     materials: Option<ResMut<Assets<crate::render::hulls::HullMaterial>>>,
 ) {
     let stock = matches!((profile, effects), (Some(p), Some(e)) if e.implementation(*p, crate::render::profile::Effect::Hulls) == crate::render::profile::RenderProfile::Stock);
-    let now = clock.as_deref().map_or(0.0, crate::clock::AnimClock::now);
+    let now = clock.as_deref().map_or(0.0, crate::clock::AnimClock::played);
     let cam = camera.single().ok();
     let in_view = |c: Vec3, r: f32| cam.is_none_or(|(f, _)| f.intersects_sphere(&Sphere { center: Vec3A::from(c), radius: r }, false));
     let eye = cam.map_or(Vec3::ZERO, |(_, t)| t.translation());
@@ -563,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn the_phase_holds_while_out_of_view_and_follows_game_time() {
+    fn the_phase_holds_while_out_of_view_and_follows_time_played() {
         let mut g = glow(&[("min_speed_change", 0.01), ("speed_change_range", 0.0)]);
         g.advance(1.0, true);
         assert_eq!(g.phase, 0.0, "the first frame only notes the cycle");
@@ -574,7 +578,7 @@ mod tests {
         assert!((g.phase - 0.01 * cycles).abs() < 1e-6, "{}", g.phase);
         let held = g.phase;
         g.advance(2.0, true);
-        assert_eq!(g.phase, held, "paused game time: no step");
+        assert_eq!(g.phase, held, "no time played (paused): no step");
     }
 
     #[test]
@@ -792,6 +796,37 @@ mod tests {
         app.update();
         assert!(app.world().resource::<ScriptNebulaSpins>().1.is_empty(), "gone once shown: dropped");
         assert!(app.world().resource::<ScriptNebulaSpins>().2.is_empty());
+    }
+
+    /// The update steps the phase by time played: at twice the game speed a quarter second of frames
+    /// is 15 cycles (not the 30 that half a second of game time would give), and a paused frame none.
+    #[test]
+    fn the_update_steps_by_time_played_not_game_time() {
+        use crate::clock::{AnimClock, ClockMode};
+        let mut app = App::new();
+        app.init_resource::<NebulaLights>().init_resource::<crate::render::hulls::HullView>()
+            .insert_resource(AnimClock::new(ClockMode::Wall, 0))
+            .add_systems(Update, update);
+        let nebula = app.world_mut().spawn((glow(&[("min_speed_change", 0.01), ("speed_change_range", 0.0)]), GlobalTransform::IDENTITY)).id();
+        let phase = |app: &App| app.world().get::<NebulaGlow>(nebula).unwrap().phase;
+        let frame = |app: &mut App, dt: f64| {
+            let mut clock = app.world_mut().resource_mut::<AnimClock>();
+            for _ in 0..clock.begin_frame(dt) {
+                clock.ticked();
+            }
+            clock.end_frame();
+            app.update();
+        };
+        app.world_mut().resource_mut::<AnimClock>().set_game_speed(2.0);
+        frame(&mut app, 0.25);
+        let first = phase(&app);
+        frame(&mut app, 0.25);
+        let cycles = (phase(&app) - first) / 0.01;
+        assert!((cycles - 15.0).abs() < 1e-6, "{cycles} cycles");
+        app.world_mut().resource_mut::<AnimClock>().set_paused(true);
+        let held = phase(&app);
+        frame(&mut app, 0.25);
+        assert_eq!(phase(&app), held, "paused: no step");
     }
 
     /// A script-made nebula unit gets a turned pivot with the board fade, and a light that tumbles it: still
