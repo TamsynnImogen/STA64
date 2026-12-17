@@ -263,6 +263,8 @@ fn a_ship_out_of_range_travels_there_first() {
     assert!(sim.colonies().row(planet).is_none(), "not a colonizer yet");
     run(&mut sim, 30 * 10);
     assert!(sim.unit(s).unwrap().pos.x < n(3000));
+    // A colony ship aims itself: move-goal displacement leaves its approach alone.
+    assert!(!sim.on_plain_move(sim.unit(s).unwrap()));
     run(&mut sim, 30 * 60);
     assert!(sim.colonies().row(planet).is_some());
     run(&mut sim, 30 * 50);

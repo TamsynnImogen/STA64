@@ -53,7 +53,6 @@ impl Economy {
     }
 
     /// The target of `id`'s converted Mine attack, if it runs one.
-    #[cfg(test)]
     pub(crate) fn ship_attack(&self, id: EntityId) -> Option<EntityId> {
         self.ship_attacks.get(&id).map(|&(t, _, _)| t)
     }

@@ -1,0 +1,270 @@
+//! Move-goal displacement off stopped objects (`avoidanceClass`, Armada II family).
+//! Invented definitions and numbers.
+
+use std::sync::Arc;
+
+use sta_content::{ContentDb, MoveStats, Profile, UnitDef};
+use sta_core::{EntityId, Fixed, PlayerId, TeamId, Vec3};
+
+use super::goal::displaced;
+use crate::command::{Command, CommandKind, Order};
+use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
+use crate::{Sim, WorldSource};
+
+fn n(v: i32) -> Fixed {
+    Fixed::from_int(v)
+}
+
+fn p3(x: i32, y: i32, z: i32) -> Vec3 {
+    Vec3 { x: n(x), y: n(y), z: n(z) }
+}
+
+fn fl(x: Fixed) -> f64 {
+    x.to_f32() as f64
+}
+
+fn dist(a: Vec3, b: Vec3) -> f64 {
+    let (x, y, z) = (a.x - b.x, a.y - b.y, a.z - b.z);
+    fl((x * x + y * y + z * z).sqrt())
+}
+
+/// Full radius of every test object: two make a displacement radius of 40.
+const RADIUS: i32 = 20;
+
+fn ship(name: &str, class: &str, avoidance: Option<i32>) -> UnitDef {
+    let mut d = UnitDef::new(name, class);
+    d.race = "tq".into();
+    d.movement = MoveStats::from_f32(140.0, 1.0, 1.0, 1.0, 1.0);
+    d.movement.combat_speed = n(70);
+    d.radius = n(RADIUS);
+    d.hull = n(100_000);
+    d.stats.avoidance_class = avoidance;
+    d
+}
+
+fn still(name: &str, class: &str, avoidance: Option<i32>) -> UnitDef {
+    let mut d = ship(name, class, avoidance);
+    d.movement = MoveStats::STATIC;
+    d
+}
+
+fn db(profile: Profile) -> Arc<ContentDb> {
+    let mut starbase = ship("tq_mobile_base", "craft", None);
+    starbase.is_starbase = true;
+    Arc::new(
+        ContentDb::builder()
+            .profile(profile)
+            .features(profile.features())
+            .unit(ship("tq_cutter", "craft", None))
+            .unit(ship("tq_tag_one", "craft", Some(1)))
+            .unit(ship("tq_opt_out", "craft", Some(0)))
+            .unit(starbase)
+            .unit(still("tq_depot", "starbase", Some(7)))
+            .unit(still("tq_world", "planet", None))
+            .unit(still("tq_backdrop", "planet_obj", None))
+            .unit(still("tq_rock", "moon", Some(10)))
+            .unit(still("tq_hole", "blackhole", None))
+            .build()
+            .expect("consistent"),
+    )
+}
+
+fn sim(profile: Profile) -> Sim {
+    let seat = |id| PlayerSetup { id: PlayerId(id), team: TeamId(1), race: "tq".into(), control: Control::Idle };
+    Sim::from_setup(&GameSetup {
+        seed: 3,
+        map: Arc::new(sta_content::MapDef::empty()),
+        content: db(profile),
+        players: vec![seat(1), seat(2)],
+        options: GameOptions::default(),
+    })
+}
+
+fn put(sim: &mut Sim, def: &str, at: Vec3) -> EntityId {
+    let key = sim.content().unwrap().key(def).unwrap();
+    sim.spawn_def(key, PlayerId(1), at, (n(1), n(0))).unwrap()
+}
+
+fn go(sim: &mut Sim, ids: &[EntityId], to: Vec3) {
+    let kind = CommandKind::Order(Order::Move { units: ids.to_vec(), to, queue: false, mode: None });
+    sim.step(&[Command { player: PlayerId(1), seq: 0, kind }]);
+}
+
+fn run(sim: &mut Sim, ticks: u32) {
+    for _ in 0..ticks {
+        sim.step(&[]);
+    }
+}
+
+fn pos(sim: &Sim, id: EntityId) -> Vec3 {
+    sim.unit(id).unwrap().pos
+}
+
+fn target(sim: &Sim, id: EntityId) -> Option<Vec3> {
+    sim.unit(id).unwrap().target
+}
+
+const DISPLACING: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
+
+/// A mover at the origin ordered to a goal inside an obstacle 300 away; one application of
+/// the rule to the goal the order holds. Returns the target after it and before it.
+fn one_tick(profile: Profile, obstacle: &str, mover: &str, goal: Vec3) -> (Option<Vec3>, Vec3) {
+    let mut sim = sim(profile);
+    put(&mut sim, obstacle, p3(300, 0, 0));
+    let m = put(&mut sim, mover, p3(0, 0, 0));
+    go(&mut sim, &[m], goal);
+    sim.unit_mut(m).unwrap().target = Some(goal);
+    sim.displace_move_goals();
+    (target(&sim, m), goal)
+}
+
+#[test]
+fn formula_turns_the_goal_toward_the_edge_at_the_same_distance() {
+    let got = displaced(p3(0, 0, 0), p3(100, 0, 0), n(50), p3(100, 0, 10)).unwrap();
+    // (100, 0, 50) scaled to |(100, 0, 10)|.
+    // |(100, 0, 10)| / |(100, 0, 50)|, worked by hand.
+    let scale = 100.498_756 / 111.803_399;
+    assert!((fl(got.x) - 100.0 * scale).abs() < 1e-3, "{got:?}");
+    assert!((fl(got.z) - 50.0 * scale).abs() < 1e-3, "{got:?}");
+    assert_eq!(got.y, Fixed::ZERO);
+    // On the line through the centre (beyond or before it): unchanged.
+    assert_eq!(displaced(p3(0, 0, 0), p3(100, 0, 0), n(50), p3(110, 0, 0)), None);
+    assert_eq!(displaced(p3(0, 0, 0), p3(100, 0, 0), n(50), p3(80, 0, 0)), None);
+    // At the centre: STA64 leaves it (undefined in the original).
+    assert_eq!(displaced(p3(0, 0, 0), p3(100, 0, 0), n(50), p3(100, 0, 0)), None);
+}
+
+#[test]
+fn a_parked_craft_displaces_the_goal_in_every_armada2_profile() {
+    for profile in DISPLACING {
+        let (t, goal) = one_tick(profile, "tq_tag_one", "tq_cutter", p3(300, 0, 10));
+        let t = t.expect("still moving");
+        assert_ne!(t, goal, "{profile:?}");
+        assert_eq!(fl(t.y), 0.0);
+        // Same travel distance from the mover's position this tick.
+        assert!((dist(t, p3(0, 0, 0)) - dist(goal, p3(0, 0, 0))).abs() < 1.0, "{profile:?} {t:?}");
+    }
+}
+
+#[test]
+fn a_parked_craft_is_no_longer_shoved_and_the_goal_leaves_it_over_ticks() {
+    for profile in DISPLACING {
+        let mut sim = sim(profile);
+        let parked = put(&mut sim, "tq_cutter", p3(300, 0, 0));
+        let mover = put(&mut sim, "tq_cutter", p3(0, 0, 0));
+        go(&mut sim, &[mover], p3(300, 0, 10));
+        // The persisted goal iterates out of the sphere while the craft is still on its way.
+        run(&mut sim, 15);
+        let t = target(&sim, mover).expect("still on the way");
+        assert!(dist(t, p3(300, 0, 0)) >= 40.0 - 1e-3, "{profile:?} goal still inside: {t:?}");
+        run(&mut sim, 600);
+        assert_eq!(pos(&sim, parked), p3(300, 0, 0), "{profile:?}: the parked craft was shoved");
+        assert!(dist(pos(&sim, mover), p3(300, 0, 0)) >= 30.0, "{profile:?}");
+    }
+}
+
+#[test]
+fn class_zero_moons_black_holes_and_background_planets_never_displace() {
+    for obstacle in ["tq_opt_out", "tq_rock", "tq_hole", "tq_backdrop"] {
+        let (t, goal) = one_tick(Profile::Sta2Classic, obstacle, "tq_cutter", p3(300, 0, 10));
+        assert_eq!(t, Some(goal), "{obstacle}");
+    }
+}
+
+#[test]
+fn stations_and_planets_displace() {
+    for obstacle in ["tq_depot", "tq_world"] {
+        let (t, goal) = one_tick(Profile::Fo4, obstacle, "tq_cutter", p3(300, 0, 10));
+        assert_ne!(t, Some(goal), "{obstacle}");
+    }
+}
+
+#[test]
+fn a_starbase_mover_skips_the_rule() {
+    let (t, goal) = one_tick(Profile::Sta2Classic, "tq_cutter", "tq_mobile_base", p3(300, 0, 10));
+    assert_eq!(t, Some(goal));
+}
+
+#[test]
+fn a_moving_obstacle_counts_only_at_or_below_the_stopped_speed() {
+    for (speed, displaces) in [(6, false), (5, true)] {
+        let mut sim = sim(Profile::Sta2Classic);
+        let o = put(&mut sim, "tq_cutter", p3(300, 0, 0));
+        let m = put(&mut sim, "tq_cutter", p3(0, 0, 0));
+        go(&mut sim, &[m], p3(300, 0, 10));
+        sim.unit_mut(m).unwrap().target = Some(p3(300, 0, 10));
+        sim.unit_mut(o).unwrap().speed = n(speed);
+        sim.displace_move_goals();
+        assert_eq!(target(&sim, m) != Some(p3(300, 0, 10)), displaces, "speed {speed}");
+    }
+}
+
+#[test]
+fn only_obstacles_near_the_mover_count() {
+    let mut sim = sim(Profile::Sta2Classic);
+    put(&mut sim, "tq_cutter", p3(600, 0, 0));
+    let m = put(&mut sim, "tq_cutter", p3(0, 0, 0));
+    go(&mut sim, &[m], p3(600, 0, 10));
+    sim.unit_mut(m).unwrap().target = Some(p3(600, 0, 10));
+    sim.displace_move_goals();
+    assert_eq!(target(&sim, m), Some(p3(600, 0, 10)), "600 away: outside the search box");
+    sim.unit_mut(m).unwrap().pos = p3(150, 0, 0);
+    sim.displace_move_goals();
+    assert_ne!(target(&sim, m), Some(p3(600, 0, 10)), "450 away: inside it");
+}
+
+#[test]
+fn a_member_of_the_movers_group_never_displaces_its_goal() {
+    let mut sim = sim(Profile::Sta2Classic);
+    let a = put(&mut sim, "tq_cutter", p3(0, 0, 0));
+    let b = put(&mut sim, "tq_cutter", p3(0, 0, 80));
+    go(&mut sim, &[a, b], p3(2000, 0, 0));
+    let group = sim.group_of(a).map(|g| g.id);
+    assert!(group.is_some() && group == sim.group_of(b).map(|g| g.id));
+    // B stopped in front of A, A's goal inside it: a group member is skipped.
+    sim.unit_mut(b).unwrap().pos = p3(300, 0, 0);
+    sim.unit_mut(b).unwrap().speed = Fixed::ZERO;
+    sim.unit_mut(a).unwrap().target = Some(p3(300, 0, 10));
+    sim.displace_move_goals();
+    assert_eq!(target(&sim, a), Some(p3(300, 0, 10)));
+}
+
+#[test]
+fn a_group_ordered_into_a_parked_craft_stays_together_and_leaves_it_in_place() {
+    for profile in DISPLACING {
+        let mut sim = sim(profile);
+        let parked = put(&mut sim, "tq_cutter", p3(900, 0, 0));
+        let ids = [
+            put(&mut sim, "tq_cutter", p3(0, 0, -70)),
+            put(&mut sim, "tq_cutter", p3(0, 0, 0)),
+            put(&mut sim, "tq_cutter", p3(0, 0, 70)),
+        ];
+        go(&mut sim, &ids, p3(900, 0, 10));
+        let group = sim.group_of(ids[0]).map(|g| g.id);
+        assert!(group.is_some());
+        let mut last = [None; 3];
+        for _ in 0..900 {
+            sim.step(&[]);
+            for (k, id) in ids.into_iter().enumerate() {
+                let g = sim.group_of(id).map(|g| g.id);
+                assert!(g.is_none() || g == group, "{profile:?}: the group split");
+                last[k] = target(&sim, id).or(last[k]);
+            }
+        }
+        assert_eq!(pos(&sim, parked), p3(900, 0, 0), "{profile:?}: the parked craft was shoved");
+        for (id, goal) in ids.into_iter().zip(last) {
+            let goal = goal.expect("each member had a goal");
+            // No member's goal stays inside the parked craft (radius sum 40).
+            assert!(dist(goal, p3(900, 0, 0)) >= 40.0 - 1e-3, "{profile:?}: {id:?} aimed into it: {goal:?}");
+            assert!(dist(pos(&sim, id), p3(900, 0, 0)) < 400.0, "{profile:?}: a member strayed");
+        }
+    }
+}
+
+#[test]
+fn armada1_and_native_keep_their_rules() {
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let (t, goal) = one_tick(profile, "tq_tag_one", "tq_cutter", p3(300, 0, 10));
+        assert_eq!(t, Some(goal), "{profile:?}");
+    }
+}

@@ -1,0 +1,163 @@
+//! Move-goal displacement off stopped objects (Armada II family, `avoidanceClass`).
+//!
+//! Every tick, before routing, a craft on a plain move whose goal lies strictly inside a
+//! stopped craft, station or planet near it has its goal turned toward the edge of that
+//! obstacle, keeping the distance it has to travel. The new goal replaces the order's goal,
+//! so the rule works again from it on the next tick and the goal leaves the obstacle over a
+//! few ticks. Read from the executable, static, the same in stock Armada II, Fleet
+//! Operations 3.x, Evolution and Roots:
+//!
+//! - the obstacle is within [`SEARCH_HALF`] of the **mover** in X and Z (not of the goal);
+//! - it is alive, not the mover, a craft, station or planet whose class has a non-zero
+//!   `avoidanceClass` ([`sta_content::UnitDef::displaces_goals`]); moons, black holes,
+//!   fields and nebulae never displace a goal;
+//! - it is stopped: speed at most [`STOPPED_SPEED`];
+//! - it is not in the mover's movement group (the original skips the mover's own fleet,
+//!   ADR 0011 G1), so a group never displaces its own slots (G5, G8);
+//! - the goal is strictly within the sum of the two full bounding radii, in 3-D.
+//!
+//! The first such obstacle counts. A mover whose class is `is_starbase`, and every
+//! station mover, skips the rule. STA64 keeps its own push of goals out of solids
+//! (planets, stations) after it (G11).
+//!
+//! STA64 choices: the first obstacle is the lowest id (the engine's order is its range
+//! tree's); a goal exactly at the obstacle's centre is left as it is (undefined in the
+//! original). A goal on the line through the mover and the obstacle's centre comes out
+//! unchanged by the formula, as in the original. A "plain move" is a craft with a target
+//! and none of the jobs that aim it themselves (attack, scripted order, mining, mining a
+//! ship, trade, docking, colonizing, repair, construction, wormhole transit): the original
+//! applies the rule to its move and idle command only. INTERIM: formation followers (their
+//! slot points, and a follower flying a solo point) are not displaced, and not held when
+//! the point lies inside such an obstacle (the original's follow branch).
+
+use sta_core::{EntityId, Fixed, Vec3};
+
+use crate::Sim;
+use crate::world::EntityKind;
+
+/// Half-size in X and Z of the box round the mover searched for obstacles, units (read from
+/// the executable, static).
+const SEARCH_HALF: i32 = 500;
+
+/// An obstacle at or below this speed, units per second, counts as stopped (read from the
+/// executable, static).
+const STOPPED_SPEED: i32 = 5;
+
+fn length(x: Fixed, y: Fixed, z: Fixed) -> Fixed {
+    (x * x + y * y + z * z).sqrt()
+}
+
+/// One application of the rule: `goal`, inside the sphere of `radius` round `centre`, turned
+/// toward the sphere's edge as seen from `mover`, at the same distance from `mover`. `None`:
+/// unchanged (goal at the centre, or no direction to the edge point).
+pub(crate) fn displaced(mover: Vec3, centre: Vec3, radius: Fixed, goal: Vec3) -> Option<Vec3> {
+    let (gx, gy, gz) = (goal.x - centre.x, goal.y - centre.y, goal.z - centre.z);
+    let off = length(gx, gy, gz);
+    if off == Fixed::ZERO {
+        return None;
+    }
+    let edge = Vec3 {
+        x: centre.x + gx * radius / off,
+        y: centre.y + gy * radius / off,
+        z: centre.z + gz * radius / off,
+    };
+    let (ex, ey, ez) = (edge.x - mover.x, edge.y - mover.y, edge.z - mover.z);
+    let to_edge = length(ex, ey, ez);
+    if to_edge == Fixed::ZERO {
+        return None;
+    }
+    let travel = length(goal.x - mover.x, goal.y - mover.y, goal.z - mover.z);
+    let out = Vec3 {
+        x: mover.x + ex * travel / to_edge,
+        y: mover.y + ey * travel / to_edge,
+        z: mover.z + ez * travel / to_edge,
+    };
+    (out != goal).then_some(out)
+}
+
+impl Sim {
+    /// Whether `u` flies a target no other system aims for it (see the module notes).
+    pub(crate) fn on_plain_move(&self, u: &crate::world::Entity) -> bool {
+        u.target.is_some()
+            && self.scripted.job(u.id).is_none()
+            && self.weapons.attack_of(u.id).is_none()
+            && !self.production.is_deploying(u.id)
+            && !self.production.is_welding(u.id)
+            && !self.economy.is_mining(u.id)
+            && self.economy.ship_attack(u.id).is_none()
+            && !self.economy.trading(u.id)
+            && self.economy.collision_dock_of(u.id).is_none()
+            && self.colonies.process(u.id).is_none()
+            && !self.repairs.guided(u.id)
+            && !self.wormhole_transit.in_transit(u.id)
+    }
+
+    /// Displace the move goals of craft whose goal lies inside a stopped obstacle (module
+    /// notes). Armada II family only.
+    pub(crate) fn displace_move_goals(&mut self) {
+        let Some(db) = self.content.clone() else { return };
+        if !db.profile().is_armada2() {
+            return;
+        }
+        let half = Fixed::from_int(SEARCH_HALF);
+        let stopped = Fixed::from_int(STOPPED_SPEED);
+        let dying = |u: &crate::world::Entity| u.flags.contains(crate::view::UnitFlags::DYING);
+        let group_of = |id: EntityId| self.groups.of_entity(id).map(|g| g.id);
+        let obstacles: Vec<(EntityId, Vec3, Fixed, Option<crate::group::GroupId>)> = self
+            .units
+            .iter()
+            .filter(|o| !dying(o) && o.speed <= stopped)
+            .filter_map(|o| {
+                let d = db.unit(o.def)?;
+                let kind = match o.kind {
+                    EntityKind::Craft | EntityKind::Station => true,
+                    // The Planet class only: background planets (class default 0) never count.
+                    EntityKind::Resource => d.class.0 == "planet",
+                    _ => false,
+                };
+                (kind && d.displaces_goals()).then_some((o.id, o.pos, d.radius, group_of(o.id)))
+            })
+            .collect();
+        if obstacles.is_empty() {
+            return;
+        }
+        let mut moved = Vec::new();
+        for u in self.units.iter() {
+            if u.kind != EntityKind::Craft || u.mobile_station || dying(u) || !self.on_plain_move(u) {
+                continue;
+            }
+            let Some(d) = db.unit(u.def) else { continue };
+            if d.is_starbase {
+                continue;
+            }
+            let Some(goal) = u.target else { continue };
+            let group = self.groups.of_entity(u.id);
+            // Formation followers keep their slot and solo points (module notes).
+            if group.is_some_and(|g| g.leader != u.id && g.mode == crate::command::MoveMode::Formation) {
+                continue;
+            }
+            let group = group.map(|g| g.id);
+            let hit = obstacles.iter().find(|&&(id, at, r, other)| {
+                let reach = d.radius + r;
+                id != u.id
+                    && reach > Fixed::ZERO
+                    && (at.x - u.pos.x).abs() <= half
+                    && (at.z - u.pos.z).abs() <= half
+                    // Per-axis test first: squares overflow far out.
+                    && (goal.x - at.x).abs() < reach
+                    && (goal.y - at.y).abs() < reach
+                    && (goal.z - at.z).abs() < reach
+                    && length(goal.x - at.x, goal.y - at.y, goal.z - at.z) < reach
+                    && (group.is_none() || other != group)
+            });
+            if let Some(&(_, at, r, _)) = hit
+                && let Some(to) = displaced(u.pos, at, d.radius + r, goal)
+            {
+                moved.push((u.id, to));
+            }
+        }
+        for (id, to) in moved {
+            self.set_target(id, Some(to));
+        }
+    }
+}

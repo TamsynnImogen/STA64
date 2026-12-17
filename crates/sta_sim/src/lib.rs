@@ -922,6 +922,8 @@ impl Sim {
         let gate_pairs = self.gate_pairs();
         let gate_goers = self.wormhole_goers(&gate_pairs);
         self.apply_formation_solo_targets();
+        // Before routing: the displaced goal replaces the order's own (Armada II family).
+        self.displace_move_goals();
         let mut routed = self.route_orders(&gravity_wells, &plans);
         let followers = self.update_and_steer_formation_followers(&gravity_wells, &routed);
         routed.extend(followers);
