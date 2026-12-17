@@ -386,7 +386,7 @@ pub(in crate::ui::hud) fn buttons(feed: &HudFeed, page: Page, native: &NativeCom
         }
     }
     // The stock palette is a grid: a command sits at the cell its `preferredPosition` names, a menu opener at a
-    // fixed cell (`menu_opener_key`), and the special weapons follow in `buttonSlot` order. Empty cells are
+    // fixed cell (`menu_opener_key`), and the special weapons follow in special-list order. Empty cells are
     // compacted away (read from the executable, static; reproduces the stock Roots station and ship bars). The native command-type priority
     // (`command_rank`) only breaks ties between commands that share a cell.
     buttons.sort_by_key(|b| {
@@ -437,11 +437,15 @@ fn fixed_opener(feed: &HudFeed, name: &str) -> Option<bool> {
     })
 }
 
-/// The `buttonSlot` of the special weapon a button fires; `i64::MAX` when the weapon names none, so that it
-/// follows the numbered ones. Read from data (the weapon ODF key); the order itself is the stock palette's slot
-/// order (read from the executable, static).
+/// Where the special weapon a button fires sorts among the specials: in the Armada II family its entry in the
+/// special-weapon list (`commands::special_list`: the `buttonSlot` entry, or the highest free one; read from the
+/// executable, static); in Native its `buttonSlot`, `i64::MAX` when the weapon names none, so that it follows
+/// the numbered ones.
 fn special_button_slot(feed: &HudFeed, act: &Act) -> Option<i64> {
     let (Act::Special(slot) | Act::Target(TargetMode::Special(slot))) = act else { return None };
+    if feed.content.as_deref().is_some_and(|db| db.profile().is_armada2()) {
+        return Some(super::commands::selected_special_entry(feed, *slot).map_or(i64::MAX, |e| e as i64));
+    }
     Some(model::selected_special_weapon(feed, *slot).and_then(|w| w.raw.i64("buttonSlot")).unwrap_or(i64::MAX))
 }
 

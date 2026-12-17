@@ -324,6 +324,11 @@ in 3D. The same reach decides whether an ordered special takes its target, and
 where an attack approach stops. A large target can be hit from farther away than
 a small one. Armada I and Native measure centre to centre, with the range alone.
 
+The range an attack approach closes to is that of the craft's longest weapon
+that attacks units. Under Roots rules a weapon whose `buttonSlot` holds one
+fixed range-skip value does not count, unless it is the craft's first weapon;
+the other games count every weapon.
+
 In Armada II and Fleet Operations a weapon ODF without `range` or `shotDelay`,
 and a craft without `rangeScan`, takes the class's built-in value, as the
 originals do; Native reads an absent key as zero. Write the keys out to be sure

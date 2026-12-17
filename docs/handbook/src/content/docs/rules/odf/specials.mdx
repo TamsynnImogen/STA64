@@ -19,6 +19,7 @@ sources:
   - crates/sta_sim/src/nebula/shields.rs
   - crates/sta64/src/render/fx/stock_cloak.rs
   - crates/sta64/src/ui/hud/stock/mod.rs
+  - crates/sta64/src/ui/hud/commands.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/mine_array.rs
   - crates/sta_sim/src/mine_array.rs
@@ -106,6 +107,30 @@ Part of [ODF files](../). The key table is on that page.
   angle (a fraction counts; below 1, one try per ring). A spot must lie at
   least 100 inside the map. Set all four keys: the original games leave them
   unset when absent, STA64 reads 0.
+
+## Special-weapon buttons
+
+In the Armada II family (stock Armada II and every Fleet Operations build) a
+ship's special weapons share a list of seven button places. The engine fills it
+in weapon order from each weapon's `buttonSlot`:
+
+- a slot of zero or below gives no button;
+- a slot from 1 to 6 takes that place when it is still free;
+- a slot that is taken, or 7 and above, takes the highest free place;
+- with all seven places taken, the weapon has no button.
+
+A weapon without `buttonSlot` has slot 1, the value of the base weapon
+template. The special buttons appear in place order after the commands. Class
+abilities such as colonizing, cloak detection or self-destruct reach the
+palette through their commands, not through the weapon's button.
+
+```ini title="mypod_shield.odf (weapon)"
+special = 1
+buttonSlot = 2
+```
+
+Armada I places its specials on the rail at 1 to 5 instead, and Native shows
+every special except one with `buttonSlot = -1`, ordered by slot.
 
 ## What a special does to the caster's orders
 
