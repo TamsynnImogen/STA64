@@ -915,6 +915,7 @@ impl Sim {
         out.extend(postcard::to_allocvec(&self.economy.plan_rows()).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.script_game_speed).expect("snapshot serialises"));
         out.extend(postcard::to_allocvec(&self.specials.invincible_rows()).expect("snapshot serialises"));
+        out.extend(postcard::to_allocvec(&self.economy.ship_attack_rows()).expect("snapshot serialises"));
         crate::fingerprint::append(&mut out);
         out
     }
@@ -1484,6 +1485,12 @@ impl Sim {
         } else {
             (Vec::new(), rest)
         };
+        // Appended in the development format: the converted Mine attacks.
+        let (ship_attack_rows, rest): (Vec<(EntityId, EntityId, crate::view::Relation)>, _) = if format > PRE_DEV_FORMAT {
+            postcard::take_from_bytes(rest).map_err(corrupt_postcard)?
+        } else {
+            (Vec::new(), rest)
+        };
         let a1 = content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta1Classic);
         if !a1_exploration.valid(bounds) || (!a1 && legacy_a1_scouting)
             || (!a1_exploration.is_empty() && (!a1 || legacy_a1_scouting))
@@ -1809,6 +1816,7 @@ impl Sim {
         economy.restore_seen(node_seen_rows, &units, &b.players).ok_or_else(|| corrupt("resource node seen rows"))?;
         economy.restore_remembered(remembered_rows, &units, content.as_deref()).ok_or_else(|| corrupt("remembered drop-off stations"))?;
         economy.restore_plans(plan_rows).ok_or_else(|| corrupt("computer players' resource plans"))?;
+        economy.restore_ship_attacks(ship_attack_rows, &units, content.as_deref()).ok_or_else(|| corrupt("converted Mine attacks"))?;
         economy.restore_trade(trade, &units, content.as_deref(), clock).ok_or_else(|| corrupt("cargo routes"))?;
         economy.restore_personnel(personnel_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
         economy.restore_adjust(adjust_rows, &b.players).map_err(|why| SnapshotError::Corrupt(why.into()))?;
@@ -1846,6 +1854,7 @@ impl Sim {
             players: b.players,
             ai_seats: b.ai_seats,
             script_order: false,
+            mine_cast: false,
             idle_seats,
             content,
             directors_cut,
@@ -2585,13 +2594,13 @@ mod tests {
 
         // No trailer is damage, not another build; the last numbered format had none and loads.
         assert!(matches!(Sim::from_snapshot(body, sim.content.clone()), Err(SnapshotError::Corrupt(_))));
-        // Format 127 ends before the records appended in the development format, here twelve empty
+        // Format 127 ends before the records appended in the development format, here thirteen empty
         // lists and an unset game speed: the special energy maximums, the resource node flags, the script-written objects
         // (three lists), the crew trade tally, the craft-system fields, the seen nodes and the draw
         // scales and seat colours (two lists), the remembered drop-off stations and the computer
-        // players' resource plans, then the script's unset game speed and the invincible flags (an
-        // empty list).
-        let mut numbered = body[..body.len() - 14].to_vec();
+        // players' resource plans, then the script's unset game speed, the invincible flags and the
+        // converted Mine attacks (two empty lists).
+        let mut numbered = body[..body.len() - 15].to_vec();
         numbered[4..6].copy_from_slice(&PRE_DEV_FORMAT.to_le_bytes());
         let back = Sim::from_snapshot(&numbered, sim.content.clone()).expect("format 127 loads");
         assert_eq!((back.digest(), back.snapshot()), (sim.digest(), bytes));

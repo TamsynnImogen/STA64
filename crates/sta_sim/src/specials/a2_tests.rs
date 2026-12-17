@@ -2180,3 +2180,113 @@ fn the_engage_ends_switched_on_auras_and_boosts() {
         assert_eq!(toggles(&sim), 0, "{profile:?}: the engage switched them off");
     }
 }
+
+/// A harvester whose weapon for ships is an extraction beam (`needTarget` as given), a plain
+/// ship class and a planet without resources, in `profile`.
+fn harvester_game(profile: Profile, need_target: bool) -> Sim {
+    use sta_content::stock_special::{Beam, StockSpecial};
+    let mut beam = special("extract", A2Effect::Stock(StockSpecial::Beam {
+        effect: Beam::ResourceExtraction { rate: fixed(30), conversion: fixed(1), interval: 1 },
+        drain: Fixed::ZERO, reach: fixed(200),
+    }), A2Target::Entity, false);
+    beam.base.need_target = Some(need_target);
+    let mut harvester = ship("harvester", &["extract"]);
+    harvester.miner = true;
+    harvester.max_dilithium = fixed(40);
+    harvester.max_biomatter = Some(fixed(1000));
+    harvester.weapon_for_ships = Some("extract".to_owned());
+    let mut rock = UnitDef::new("rock", "planet");
+    rock.planet_role = Some(sta_content::PlanetRole::Background);
+    rock.hull = fixed(200);
+    let db = ContentDb::builder().profile(profile).unit(harvester).unit(ship("target", &[])).unit(rock)
+        .weapon(beam).build().unwrap();
+    setup(db)
+}
+
+fn mine_on(id: EntityId, node: EntityId) -> Command {
+    Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Mine { units: vec![id], node }) }
+}
+
+fn fired_by(out: &crate::view::TickOutput, id: EntityId) -> bool {
+    out.events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, .. } if *shooter == id))
+}
+
+/// A Mine order turned attack fires the extraction beam at a neutral ship in the Armada II
+/// family: the engine's generic fire test passes a target that is neither ally nor enemy, and the
+/// beam's own test takes any craft that is no planet and no ally (read from the executables,
+/// static). A plain special order on that ship is still refused (the general rule is unchanged),
+/// and Armada I and Native keep the enemy-only rule.
+#[test]
+fn a_converted_mine_order_fires_the_beam_at_a_neutral_ship() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4, Profile::Sta1Classic, Profile::Native] {
+        let mut sim = harvester_game(profile, true);
+        let h = spawn(&mut sim, "harvester", 0, 0);
+        let other = spawn(&mut sim, "harvester", 0, 20);
+        let neutral = spawn(&mut sim, "target", 7, 90);
+        let out = sim.step(&[cast(0, other, 0, Target::Entity(neutral))]);
+        assert!(!fired_by(&out, other), "{profile:?}: a plain special order refuses a neutral");
+        let out = sim.step(&[mine_on(h, neutral)]);
+        let a2 = profile.is_armada2();
+        assert_eq!(fired_by(&out, h), a2, "{profile:?}");
+        for _ in 0..3 {
+            sim.step(&[]);
+        }
+        assert_eq!(sim.view().unit(neutral).unwrap().hull[0] < fixed(200), a2, "{profile:?}: the beam runs on");
+    }
+}
+
+/// A Mine order turned attack on a ship the beam may not fire at (here an ally's): the engine's
+/// freighter keeps the target, closes on it and waits without firing; when its view of the owner
+/// changes, the target is dropped and the freighter stops where it is. A planet without resources
+/// is no craft and is dropped at once (read from the executables, static).
+#[test]
+fn a_converted_mine_order_closes_on_a_ship_it_may_not_fire_at_and_drops_it_on_a_new_relation() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut sim = harvester_game(profile, true);
+        let h = spawn(&mut sim, "harvester", 0, 0);
+        let friend = spawn(&mut sim, "target", 1, 1500);
+        assert!(sim.set_relation(PlayerId(0), PlayerId(1), crate::view::Relation::Ally));
+        let out = sim.step(&[mine_on(h, friend)]);
+        assert!(!fired_by(&out, h), "{profile:?}");
+        assert_eq!(sim.economy.ship_attack(h), Some(friend), "{profile:?}");
+        let mut fired = false;
+        for _ in 0..600 {
+            fired |= fired_by(&sim.step(&[]), h);
+        }
+        let x = sim.view().unit(h).unwrap().pos.x;
+        assert!(!fired, "{profile:?}");
+        assert!(x > fixed(1000) && x < fixed(1500), "{profile:?}: waits within reach, {x:?}");
+        assert!(sim.set_relation(PlayerId(0), PlayerId(1), crate::view::Relation::Enemy));
+        sim.step(&[]);
+        assert_eq!(sim.economy.ship_attack(h), None, "{profile:?}: dropped on the new relation");
+        let rock = spawn(&mut sim, "rock", 1, 400);
+        sim.step(&[mine_on(h, rock)]);
+        assert_eq!(sim.economy.ship_attack(h), None, "{profile:?}: a planet is dropped at once");
+    }
+}
+
+/// A Mine order turned attack while the freighter's extraction beam runs: a beam that needs a
+/// target is switched off and fired at the new target; one that does not keeps running and the
+/// order changes nothing else (read from the executable, static). Native: a running beam keeps
+/// running and the new order's cast is refused, as before.
+#[test]
+fn a_converted_mine_order_ends_a_running_beam_only_when_it_needs_a_target() {
+    for (profile, need_target, moved) in [
+        (Profile::Sta2Classic, true, true), (Profile::Fo4, true, true),
+        (Profile::Sta2Classic, false, false), (Profile::Native, true, false),
+    ] {
+        let mut sim = harvester_game(profile, need_target);
+        let h = spawn(&mut sim, "harvester", 0, 0);
+        let first = spawn(&mut sim, "target", 1, 90);
+        let second = spawn(&mut sim, "target", 1, -90);
+        sim.step(&[mine_on(h, first)]);
+        sim.step(&[]);
+        sim.step(&[mine_on(h, second)]);
+        let before = sim.view().unit(second).unwrap().hull[0];
+        for _ in 0..3 {
+            sim.step(&[]);
+        }
+        let hit = sim.view().unit(second).unwrap().hull[0] < before;
+        assert_eq!(hit, moved, "{profile:?} needTarget {need_target}");
+    }
+}

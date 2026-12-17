@@ -92,7 +92,7 @@ fn load_with(sim: &Sim, rows: &ScriptObjectRows) -> Result<Sim, SnapshotError> {
     let (body, trailer) = bytes.split_at(bytes.len() - crate::fingerprint::LEN);
     let own = postcard::to_allocvec(&sim.script_objects.rows()).unwrap();
     // The records appended after it: the crew trade tally, the craft-system fields, the seen nodes and
-    // the draw scales and seat colours, the remembered drop-off stations, the resource plans and the invincible flags.
+    // the draw scales and seat colours, the remembered drop-off stations, the resource plans, the invincible flags and the converted Mine attacks.
     let mut after = postcard::to_allocvec(&sim.economy.crew_traded_rows()).unwrap();
     after.extend(postcard::to_allocvec(&sim.craft_systems.rows()).unwrap());
     after.extend(postcard::to_allocvec(&sim.economy.seen_rows()).unwrap());
@@ -101,6 +101,7 @@ fn load_with(sim: &Sim, rows: &ScriptObjectRows) -> Result<Sim, SnapshotError> {
     after.extend(postcard::to_allocvec(&sim.economy.plan_rows()).unwrap());
     after.extend(postcard::to_allocvec(&sim.script_game_speed).unwrap());
     after.extend(postcard::to_allocvec(&sim.specials.invincible_rows()).unwrap());
+    after.extend(postcard::to_allocvec(&sim.economy.ship_attack_rows()).unwrap());
     let rest = body.strip_suffix(after.as_slice()).expect("the later records are last");
     let mut out = rest.strip_suffix(own.as_slice()).expect("the record is before them").to_vec();
     out.extend(postcard::to_allocvec(rows).unwrap());

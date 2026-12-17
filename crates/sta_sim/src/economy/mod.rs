@@ -411,6 +411,8 @@ pub struct Economy {
     /// The drop-off station each freighter remembers from a Mine order aimed at it
     /// ([`remembered`]), ascending freighter id. Saved, and hashed once any row exists.
     remembered: BTreeMap<EntityId, EntityId>,
+    /// The converted Mine attacks ([`ships::ShipAttacks`]).
+    ship_attacks: ships::ShipAttacks,
     /// Each computer player's build plan for its freighters' node choice ([`ai_priority`]),
     /// ascending seat. Saved, and hashed once any exists.
     plans: BTreeMap<PlayerId, crate::command::ResourcePlan>,
@@ -563,7 +565,7 @@ impl Economy {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty() && self.plans.is_empty()
+        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty() && self.ship_attacks.is_empty() && self.plans.is_empty()
     }
 
     /// A player's stock per resource id; empty until they have any.
@@ -934,6 +936,7 @@ impl Economy {
                 continue;
             };
             self.suspend_trade(id);
+            self.ship_attacks.remove(&id);
             if let Some(mut m) = self.miners.get(id).copied() {
                 self.announce.push(id);
                 self.docks.remove(id);
@@ -1499,6 +1502,7 @@ impl Economy {
             }
         }
         self.hash_remembered(h);
+        self.hash_ship_attacks(h);
         self.hash_plans(h);
         self.hash_personnel(h);
         self.hash_adjust(h);

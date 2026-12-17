@@ -189,6 +189,7 @@ pub(crate) fn split(bytes: &[u8]) -> Vec<Vec<u8>> {
     cut::<crate::economy::PlanRows>(&mut rest, &mut out);
     cut::<Option<u16>>(&mut rest, &mut out);
     cut::<Vec<(EntityId, bool)>>(&mut rest, &mut out);
+    cut::<Vec<(EntityId, EntityId, crate::view::Relation)>>(&mut rest, &mut out);
     // The build fingerprint trailer of the development format: kept by `with`, dropped by `before`.
     assert_eq!(rest.len(), crate::fingerprint::LEN, "the chain ends with the build fingerprint");
     out.push(rest.to_vec());

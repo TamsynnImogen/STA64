@@ -200,6 +200,9 @@ pub struct Sim {
     /// Whether the command being applied is a mission script's order (a `ScriptOrder`, or an
     /// order of no seat). Set and cleared around each command; not state.
     script_order: bool,
+    /// True while a converted Mine attack casts its special: a neutral target passes, as the
+    /// engine's generic fire test passes it (`economy::ships`). Not part of the state.
+    mine_cast: bool,
     /// The seats whose setup said `Control::Idle`, ascending: nobody sends their
     /// commands, so like the AI seats they are computer seats for the Armada I
     /// idle rule (`alert::a1`). Session state like `ai_seats`; in the digest
@@ -360,6 +363,7 @@ impl Sim {
             players: Vec::new(),
             ai_seats: Vec::new(),
             script_order: false,
+            mine_cast: false,
             idle_seats: Vec::new(),
             content: None,
             directors_cut: false,
@@ -764,6 +768,10 @@ impl Sim {
                 let cease_fire = self.fleet_cease_fire();
                 let mut seen = std::collections::BTreeSet::new();
                 for &id in units.iter().filter(|&&id| seen.insert(id)) {
+                    // A new special order ends a converted Mine attack (`economy::ships`).
+                    if self.units.get(id).is_some_and(|u| !c.player.is_player() || u.owner == c.player) {
+                        self.economy.end_ship_attacks(&[id]);
+                    }
                     // `special_order_approach`: a new special order replaces one still closing in.
                     if db.features().special_order_approach && self.units.get(id).is_some_and(|u| u.owner == c.player) {
                         self.scripted.drop_special_attack(id);
@@ -1058,6 +1066,9 @@ impl Sim {
         let colony_crew = self.content.as_deref().map(|db| self.colony_crew_income(db)).unwrap_or_default();
         if let Some(db) = self.content.clone() {
             self.grant_one_time_resources(&db);
+        }
+        if let Some(db) = self.content.clone() {
+            self.step_ship_attacks(&db);
         }
         if let Some(db) = &self.content {
             let world = economy::ChoiceWorld {
