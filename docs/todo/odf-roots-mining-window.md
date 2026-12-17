@@ -1,4 +1,4 @@
-# Mining: beam pulses and the campaign difficulty (PR #NN)
+# Mining: beam pulses and the campaign difficulty (PR #2194)
 
 ## Needs your check
 

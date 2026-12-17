@@ -1,4 +1,4 @@
-# PR #NN: Mining: beam pulses and the campaign difficulty, as in the original
+# PR #2194: Mining: beam pulses and the campaign difficulty, as in the original
 
 Evidence grade: read from the executable, static (stock Armada II); the Fleet Operations hooks and Roots leave both rules alone (derived).
 
