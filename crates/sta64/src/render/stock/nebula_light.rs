@@ -798,6 +798,37 @@ mod tests {
         assert!(app.world().resource::<ScriptNebulaSpins>().2.is_empty());
     }
 
+    /// The update steps the phase by time played: at twice the game speed a quarter second of frames
+    /// is 15 cycles (not the 30 that half a second of game time would give), and a paused frame none.
+    #[test]
+    fn the_update_steps_by_time_played_not_game_time() {
+        use crate::clock::{AnimClock, ClockMode};
+        let mut app = App::new();
+        app.init_resource::<NebulaLights>().init_resource::<crate::render::hulls::HullView>()
+            .insert_resource(AnimClock::new(ClockMode::Wall, 0))
+            .add_systems(Update, update);
+        let nebula = app.world_mut().spawn((glow(&[("min_speed_change", 0.01), ("speed_change_range", 0.0)]), GlobalTransform::IDENTITY)).id();
+        let phase = |app: &App| app.world().get::<NebulaGlow>(nebula).unwrap().phase;
+        let frame = |app: &mut App, dt: f64| {
+            let mut clock = app.world_mut().resource_mut::<AnimClock>();
+            for _ in 0..clock.begin_frame(dt) {
+                clock.ticked();
+            }
+            clock.end_frame();
+            app.update();
+        };
+        app.world_mut().resource_mut::<AnimClock>().set_game_speed(2.0);
+        frame(&mut app, 0.25);
+        let first = phase(&app);
+        frame(&mut app, 0.25);
+        let cycles = (phase(&app) - first) / 0.01;
+        assert!((cycles - 15.0).abs() < 1e-6, "{cycles} cycles");
+        app.world_mut().resource_mut::<AnimClock>().set_paused(true);
+        let held = phase(&app);
+        frame(&mut app, 0.25);
+        assert_eq!(phase(&app), held, "paused: no step");
+    }
+
     /// A script-made nebula unit gets a turned pivot with the board fade, and a light that tumbles it: still
     /// without weights (Roots), turning once the script sets them.
     #[test]

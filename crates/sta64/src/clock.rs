@@ -200,7 +200,9 @@ impl AnimClock {
     /// Seconds of frames shown while the game was not paused, at the frames' own pace (not scaled by
     /// the game speed; a bench clock counts its frame steps). The pace of what the originals step
     /// once per drawn game cycle: their cycles run once per drawn frame, skip the pause and only
-    /// scale their time step by the game speed (read from the executables, static).
+    /// scale their time step by the game speed (read from the executables, static). A frame with no
+    /// sim to step ([`advance_idle`](Self::advance_idle): a map shown before its sim is linked, the
+    /// model viewer) plays no time either.
     pub fn played(&self) -> f64 {
         self.played
     }
