@@ -1,4 +1,4 @@
-# PR #0000: Game speed: one shared setting for player and script, and turns that follow it
+# PR #2161: Game speed: one shared setting for player and script, and turns that follow it
 
 Evidence grade: read from the executable, static (Armada I's speed field and its message; the cineractive mode in Roots and Armada I); that Roots' options write the script's field is inferred. Not run on the bench.
 

@@ -736,6 +736,9 @@ impl Plugin for SimLinkPlugin {
     }
 }
 
+/// The admiral's log, the content and the scripted camera, which `step_sim` reads when present.
+type StepExtras<'w> = (Option<ResMut<'w, crate::ui::admirals_log::AdmiralsLog>>, Option<Res<'w, ContentRes>>, Option<Res<'w, crate::input::camera_cinematic::CinematicCamera>>);
+
 #[allow(clippy::too_many_arguments)] // Bevy injects these system parameters.
 fn step_sim(
     mut trace: Option<ResMut<radar_trace::Trace>>,
@@ -748,7 +751,7 @@ fn step_sim(
     mut selection: ResMut<Selection>,
     mut selection_changed: MessageWriter<SelectionChanged>,
     removals: Option<Res<ScriptRemovals>>,
-    (mut admirals_log, content, cinematic): (Option<ResMut<crate::ui::admirals_log::AdmiralsLog>>, Option<Res<ContentRes>>, Option<Res<crate::input::camera_cinematic::CinematicCamera>>),
+    (mut admirals_log, content, cinematic): StepExtras<'_>,
 ) {
     for kind in queue.0.drain(..) {
         link.submit(kind);
