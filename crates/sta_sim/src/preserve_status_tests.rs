@@ -240,3 +240,26 @@ fn an_unmatched_weapon_keeps_its_own_state() {
     reload(&mut sim, &db, new, 0, 7);
     assert_eq!(sim.weapons.mount_ready(new, 0), Some(sim.clock + 7));
 }
+
+#[test]
+fn a_ready_old_special_clears_the_new_specials_recharge() {
+    let mut specials = crate::specials::Specials::default();
+    let (old, new) = (EntityId(1), EntityId(2));
+    specials.a2_cooling_rows().push((new, 0, 90));
+    specials.copy_preserved_a2(old, new, 0, 0);
+    assert!(specials.a2_cooling_rows().is_empty(), "the ready old special clears the new row");
+    specials.a2_cooling_rows().push((old, 0, 40));
+    specials.copy_preserved_a2(old, new, 0, 0);
+    assert_eq!(specials.a2_cooling_rows().as_slice(), [(old, 0, 40), (new, 0, 40)]);
+}
+
+#[test]
+fn a_restored_mount_with_more_child_slots_than_its_cap_is_refused() {
+    let db = content(Profile::Fo4, &[("rx_one", &["rx_spawner_small"])]);
+    let mut sim = world(&db);
+    let id = spawn(&mut sim, &db, "rx_one");
+    sim.replacements.set_mount(id, 0, Mount { ready: 0, children: vec![None; 2] });
+    assert!(super::Replacements::restore(sim.replacements.record(), &sim.units, Some(&db)).is_some());
+    sim.replacements.set_mount(id, 0, Mount { ready: 0, children: vec![None; 3] });
+    assert!(super::Replacements::restore(sim.replacements.record(), &sim.units, Some(&db)).is_none());
+}

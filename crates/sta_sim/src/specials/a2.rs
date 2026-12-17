@@ -631,6 +631,11 @@ impl Specials {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn a2_cooling_rows(&mut self) -> &mut Vec<(EntityId, u8, Tick)> {
+        &mut self.a2.cooling
+    }
+
     /// Carries a special's recharge; an old special that is ready makes the new one ready.
     pub(crate) fn copy_preserved_a2(&mut self, old: EntityId, new: EntityId, from: u8, to: u8) {
         let until = self.a2.cooling.binary_search_by_key(&(old, from), |row| (row.0, row.1)).ok().map(|index| self.a2.cooling[index].2);

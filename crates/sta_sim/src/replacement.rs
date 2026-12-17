@@ -76,14 +76,21 @@ impl Replacements {
         Record(self.0.iter().map(|(id, actor)| (id, actor.clone())).collect())
     }
 
-    pub(crate) fn restore(record: Record, units: &Entities) -> Option<Self> {
+    /// Refuses a mount with more child slots than its weapon's `concurrentChilds`.
+    pub(crate) fn restore(record: Record, units: &Entities, db: Option<&ContentDb>) -> Option<Self> {
+        let cap = |id: EntityId, index: usize| db.map(|db| units.get(id).and_then(|unit| db.unit(unit.def))
+            .and_then(|def| db.weapon(def.hardpoints.get(index)?.weapon.key))
+            .and_then(|weapon| weapon.replace.as_ref())
+            .map_or(0, |rule| rule.options.concurrent_children));
+        let bad_mount = |id: EntityId, index: usize, mount: &Mount| {
+            let live: Vec<EntityId> = mount.children.iter().flatten().copied().collect();
+            cap(id, index).is_some_and(|cap| mount.children.len() > cap)
+                || live.iter().enumerate().any(|(i, child)| !units.contains(*child) || live[..i].contains(child))
+        };
         if record.0.iter().any(|(id, actor)| {
             !units.contains(*id)
                 || !actor.mounts.windows(2).all(|pair| pair[0].0 < pair[1].0)
-                || actor.mounts.iter().any(|(_, mount)| {
-                    let live: Vec<EntityId> = mount.children.iter().flatten().copied().collect();
-                    live.iter().enumerate().any(|(i, child)| !units.contains(*child) || live[..i].contains(child))
-                })
+                || actor.mounts.iter().any(|(index, mount)| bad_mount(*id, *index, mount))
         }) {
             return None;
         }
