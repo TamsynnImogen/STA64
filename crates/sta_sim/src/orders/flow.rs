@@ -88,12 +88,10 @@ impl Sim {
                 }
                 // The engine's new-command check takes an attack without a target from a craft
                 // whose class has the COMBAT type bit and that has a weapon list, and that list
-                // holds the specials too (read from the executable, static). STA64 still asks for
-                // a regular weapon as well: its attack without a target would take a craft whose
-                // only weapons are specials off a running special's own travel (a separated
-                // craft's rejoin), which the engine's attack command was not read to do. Open,
-                // `docs/todo/odf-giveorder-final.md`.
-                None if !def.combat_orders_refused && crate::combat::weapons::armed(db, def) => {
+                // holds the specials too: there is no regular-weapon test (read from the
+                // executable, static). Only the Armada II family gets here: the function returns
+                // at the top for Armada I and Native, which keep their specials as they were.
+                None if !def.combat_orders_refused => {
                     order(self, Order::AttackAny { units: vec![id] });
                 }
                 None => {}
