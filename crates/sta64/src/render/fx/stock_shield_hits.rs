@@ -455,9 +455,11 @@ pub struct ShieldCapAssets {
     pub(super) extras: CapExtras,
 }
 
+type CapLayer = (Handle<Mesh>, Handle<Image>, Option<(String, f32)>);
+
 #[derive(Clone, Default)]
 pub(super) struct CapExtras {
-    layers: Vec<(Handle<Mesh>, Handle<Image>, Option<(String, f32)>)>,
+    layers: Vec<CapLayer>,
     sprites: Vec<super::stock_explosions::ClusterNode>,
     quad: Option<Handle<Mesh>>,
     legacy: bool,
