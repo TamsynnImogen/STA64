@@ -1,4 +1,4 @@
-# PR #0: Nebulae run out by their lifeTimer and reach as far as their effectRadius says
+# PR #2196: Nebulae run out by their lifeTimer and reach as far as their effectRadius says
 
 Evidence grade: read from the executables, static (every game; the Fleet Operations engines and Roots run the same routines), unless the row says otherwise.
 
