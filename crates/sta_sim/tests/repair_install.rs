@@ -61,6 +61,10 @@ fn check_repair(db: Arc<ContentDb>, yard_name: &str) {
         assert!(!result.events.iter().any(|event| matches!(event, SimEvent::Rejected { seq: 20, .. })), "{yard_name} rally");
     }
     sim.step(&[Command { player: PlayerId::BENCH, seq: 0, kind: CommandKind::Edit(Edit::Hull(ship, damaged)) }]);
+    // Passive hull regeneration continues en route. Step the identical
+    // damaged craft without an order to isolate the yard's contribution.
+    let mut passive = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+    passive.step(&[]);
     let order = sta_sim::context::context_order(Some(&db), &sim.view(), player, &[ship], yard).expect("right click on a repair yard");
     assert!(matches!(order, Order::Repair { yard: Some(id), .. } if id == yard));
     let result = sim.step(&[Command { player, seq: 1, kind: CommandKind::Order(order) }]);
@@ -72,6 +76,11 @@ fn check_repair(db: Arc<ContentDb>, yard_name: &str) {
         sim.step(&[]);
         let view = sim.view();
         let docked = view.unit(yard).unwrap().flags.contains(sta_sim::view::UnitFlags::DOCKED);
+        passive.step(&[]);
+        if !saw_docked {
+            assert_eq!(view.unit(ship).unwrap().hull, passive.view().unit(ship).unwrap().hull,
+                "{yard_name}: service starts after alignment");
+        }
         if a2 && docked && !saw_docked {
             let unit = view.unit(ship).unwrap();
             let station = db.unit(yard_def).unwrap();
@@ -89,22 +98,24 @@ fn check_repair(db: Arc<ContentDb>, yard_name: &str) {
             let magnitude = (forward.z * forward.z + forward.x * forward.x).sqrt();
             assert!((unit.heading.0 - forward.z / magnitude).abs() < Fixed::from_f64(0.0001), "{yard_name}");
             assert!((unit.heading.1 + forward.x / magnitude).abs() < Fixed::from_f64(0.0001), "{yard_name}");
-            assert_eq!(unit.hull[0], damaged, "service starts after alignment");
-            saw_docked = true;
+        }
+        if docked && !saw_docked {
             saved = Some(Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap());
         } else if let Some(loaded) = &mut saved {
             loaded.step(&[]);
             assert_eq!(sim.digest(), loaded.digest(), "{yard_name} after saving at the dock");
         }
-        if !a2 && sim.repairs().yard_of(ship).is_none() { break; }
-        if a2 && sim.repairs().is_empty() && sim.unit(ship).unwrap().target.is_none() { break; }
+        saw_docked |= docked;
+        // The queue releases the ship before the controlled departure ends.
+        if sim.repairs().is_empty() && sim.unit(ship).unwrap().target.is_none() { break; }
     }
     assert!(sim.repairs().is_empty(), "{yard_name}: {:?}", sim.view().unit(ship));
     let unit = sim.view().unit(ship).unwrap().clone();
     assert_eq!(unit.hull, [max_hull, max_hull]);
+    assert!(passive.view().unit(ship).unwrap().hull[0] < max_hull, "{yard_name}: yard beat passive repair");
+    assert!(saw_docked, "{yard_name}: reached the repair attachment");
+    assert!(!sim.view().unit(yard).unwrap().flags.contains(sta_sim::view::UnitFlags::DOCKED));
     if a2 {
-        assert!(saw_docked, "{yard_name}: reached the repair attachment");
-        assert!(!sim.view().unit(yard).unwrap().flags.contains(sta_sim::view::UnitFlags::DOCKED));
         assert!((unit.pos.x - rally.x).abs() < Fixed::from_int(60) && (unit.pos.z - rally.z).abs() < Fixed::from_int(60),
             "{yard_name}: reached the rally {rally:?} from {unit:?}");
     }
