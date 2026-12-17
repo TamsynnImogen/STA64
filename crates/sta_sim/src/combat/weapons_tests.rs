@@ -272,6 +272,15 @@ fn cone_maths() {
     let west = (-Fixed::ONE, Fixed::ZERO);
     assert!(in_cone(west, narrow, o, v(-10, 0, 1)));
     assert!(!in_cone(west, narrow, o, v(10, 0, 1)));
+    // INTERIM pitched cone: the height drops out, the bearing stays strict; straight above is
+    // on the axis; the shooter's own centre is still dead astern.
+    assert!(in_pitched_cone(AHEAD, narrow, o, v(0, 10, 10)));
+    assert!(in_pitched_cone(AHEAD, narrow, o, v(0, 100, 1)));
+    assert!(in_pitched_cone(AHEAD, narrow, o, v(0, 50, 0)));
+    assert!(!in_pitched_cone(AHEAD, narrow, o, v(7, 30, 10)));
+    assert!(!in_pitched_cone(AHEAD, half, o, v(10, 5, 0)));
+    assert!(!in_pitched_cone(AHEAD, pi, o, o));
+    assert!(!in_pitched_cone(AHEAD, arc(Fixed::from_int(2)), o, v(0, 50, 0)), "a closed arc stays closed");
 }
 
 #[test]

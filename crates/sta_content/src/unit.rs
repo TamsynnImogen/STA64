@@ -75,6 +75,11 @@ pub(crate) fn a2_movement(phys: Option<&Odf>, combat: Option<&Odf>, file: &str, 
     // and hooks, static), so a plain move never warps here. Armada I and Native keep them.
     (m.too_close_for_warp, m.heading_close_for_warp) = (Fixed::ZERO, Fixed::ZERO);
     if m.max_speed <= Fixed::ZERO {
+        // No speed, but a positive `combatSpeed` still gives the craft its movement control,
+        // whose facing its fire arcs follow ([`MoveStats::has_a2_control`]).
+        if combat_ok && let Some(v) = (Reader { odf: ph, file, warnings }).num("combatSpeed") {
+            m.combat_speed = Fixed::from_f64(v);
+        }
         return m;
     }
     let mut r = Reader { odf: ph, file, warnings };

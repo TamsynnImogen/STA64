@@ -230,6 +230,15 @@ impl MoveStats {
         }
     }
 
+    /// Under the Armada II engine: whether the craft has a movement control. The engine gives a
+    /// craft one only when its physics file reads with a positive `combatSpeed`; with no file, an
+    /// unreadable one or `combatSpeed` absent, zero or less it gets none (read from the executable,
+    /// static). The loader keeps a positive `combatSpeed` in `combat_speed` only in that case, so
+    /// a positive value marks the control, whatever `impulseSpeed` says.
+    pub fn has_a2_control(&self) -> bool {
+        self.combat_speed > Fixed::ZERO
+    }
+
     /// Whether any smooth-physics field differs from what
     /// [`from_f32`](MoveStats::from_f32) gives. Hashes add those fields only
     /// then, so content without the keys hashes as before.
@@ -1881,6 +1890,9 @@ pub struct WeaponDef {
     /// arc test's sign when it is not zero; read from the executable, static). Resolved once
     /// the events table is known ([`ContentDb::with_game_events`](crate::ContentDb::with_game_events)).
     pub rear_arc: bool,
+    /// Roots (Fo4) only, a weapon with `restrictFireArc`: the event `fireEventID` names, which
+    /// [`rear_arc`](Self::rear_arc) is resolved from.
+    pub rear_arc_event: Option<String>,
     /// `resourceweapon` class only (SIM-24): what the weapon adds to its
     /// owner's stock and who it works for. `None` for every other class.
     pub resource: Option<ResourceWeaponDef>,
@@ -2585,6 +2597,7 @@ impl WeaponDef {
             features: None,
             legacy_fire_arcs: None,
             rear_arc: false,
+            rear_arc_event: None,
             resource: None,
             replace: None,
             colonize: None,

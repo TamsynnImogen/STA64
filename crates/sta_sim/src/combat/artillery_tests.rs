@@ -256,3 +256,20 @@ fn armada_two_point_fire_ignores_the_restricted_arc() {
         }
     }
 }
+
+/// Fire at a point skips only the Armada II hardpoint arc: a turret's traverse still limits it.
+#[test]
+fn point_fire_keeps_the_turret_traverse() {
+    let (mut sim, db) = game(Profile::Sta2Classic, 400);
+    let ship = spawn(&mut sim, &db, "gunship", 0, point(0, 0));
+    let entity = sim.unit(ship).unwrap();
+    let (unit, weapon) = (db.unit(entity.def).unwrap(), db.weapon(db.key("shell").unwrap()).unwrap());
+    let bow = sta_content::FireArc { dir: (Fixed::ZERO, Fixed::ONE), min_dot: Fixed::from_f64(0.5) };
+    let gate = super::weapons::ArcGate::for_unit_mount(&db, unit, weapon, Some(bow));
+    let (ahead, astern) = (point(0, 250), point(0, -250));
+    assert!(gate.allows_point(entity, astern), "no hardpoint arc at a point");
+    assert!(!gate.allows(entity, astern));
+    let turret = gate.with_traverse([fx(-45), fx(45)], [fx(-90), fx(90)]);
+    assert!(turret.allows_point(entity, ahead));
+    assert!(!turret.allows_point(entity, astern), "the traverse still holds");
+}

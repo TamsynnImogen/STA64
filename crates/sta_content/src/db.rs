@@ -241,10 +241,9 @@ impl ContentDb {
         let events = self.game_events.clone();
         for (_, def) in &mut self.defs {
             let Def::Weapon(weapon) = def else { continue };
-            weapon.rear_arc = fo4 && weapon.raw.bool("restrictFireArc") == Some(true)
-                && weapon.raw.str("fireEventID").map(str::trim)
-                    .and_then(|name| events.iter().position(|event| event == name))
-                    .is_some_and(|id| id > 0);
+            weapon.rear_arc = fo4 && weapon.rear_arc_event.as_deref()
+                .and_then(|name| events.iter().position(|event| event == name))
+                .is_some_and(|id| id > 0);
         }
         if fo4 {
             self.digest = digest_of(self);
@@ -2162,6 +2161,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     let WeaponDef {
         legacy_fire_arcs: _, // The owning unit's hardpoint digest records the effective gate.
         rear_arc: _, // Below, only when set, so other weapons keep their digest.
+        rear_arc_event: _, // Digested through `rear_arc`.
         key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
         duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, cloak_when_built: _, cloak_keeps_shields: _, initial_shot_delay_modifier: _, a1_utritium_scale: _, special_wave: _, // Presentation only (#1989).

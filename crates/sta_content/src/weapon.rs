@@ -654,6 +654,11 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
         },
         _ => None,
     };
+    // Roots keeps the event `fireEventID` names in a slot its arc test reads: resolved against the
+    // events table into `rear_arc` (read from the executable, static).
+    if profile == crate::Profile::Fo4 && arc.is_some() {
+        d.rear_arc_event = r.text("fireEventID").map(|name| name.trim().to_owned()).filter(|name| !name.is_empty());
+    }
 
     if let Some(ord) = ordnance {
         let mut o = Reader { odf: ord, file: &file, warnings };

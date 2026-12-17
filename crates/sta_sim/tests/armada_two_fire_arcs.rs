@@ -1,6 +1,7 @@
 //! Restricted fire arcs in the Armada II family (stock, Fleet Operations 3.x and 4, Roots): a
 //! weapon with `restrictFireArc` fires only at targets inside `fireArc` of its shooter's bow,
-//! tested in 3-D from the shooter's centre and strictly; Roots turns the arc to the rear when
+//! tested from the shooter's centre and strictly (in 3-D for a unit with no movement control,
+//! with the axis pitched toward the target for one that moves, INTERIM); Roots turns the arc to the rear when
 //! `fireEventID` names an event other than the events table's first. Armada I keeps its flat
 //! bow wedge, Native its own switch. Read from the executables, static. Invented values.
 
@@ -14,17 +15,24 @@ use sta_sim::{Sim, SimEvent, WorldSource};
 
 const A2_FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4];
 
+/// The ship's physics file: a usual one, none (no movement control in the Armada II
+/// engines), or one with a positive `combatSpeed` and no `impulseSpeed` (a control, no speed).
+const MOVES: Option<&str> = Some("impulseSpeed = 50\ncombatSpeed = 40\nforwardAccel = 0.5\n");
+const STILL: Option<&str> = None;
+const CONTROLLED_STILL: Option<&str> = Some("impulseSpeed = 0\ncombatSpeed = 40\n");
+
 /// A ship with one restricted cannon (half-width 0.5 rad, about 29 degrees), and a target ship.
-/// `extra` goes into the cannon's ODF; `still` gives the ship no physics file, so it never moves.
-fn content(profile: Profile, extra: &str, still: bool) -> Arc<ContentDb> {
+/// `extra` goes into the cannon's ODF; `physics` is the ship's physics file, if any.
+fn content(profile: Profile, extra: &str, physics: Option<&str>) -> Arc<ContentDb> {
     let class = if profile == Profile::Sta1Classic { "wingman" } else { "craft" };
-    let physics = if still { "" } else { "physicsFile = \"ship_phys\"\n" };
+    let phys_body = physics.unwrap_or("");
+    let physics = if physics.is_some() { "physicsFile = \"ship_phys\"\n" } else { "" };
     let ship = format!("classLabel = \"{class}\"\nmaxHealth = 500\nrangeScan = 1200\nweapon1 = \"gun\"\nweaponHardPoints1 = \"hp01\"\n{physics}");
     let gun = format!("classLabel = \"cannon\"\nrange = 650\nrestrictFireArc = 1\nfireArc = 0.5\nshotDelay = 1\nordName = \"round\"\n{extra}");
     let target = format!("classLabel = \"{class}\"\nmaxHealth = 100000\n");
     let files = [
         ("ship", ship.as_str()),
-        ("ship_phys", "impulseSpeed = 50\ncombatSpeed = 40\nforwardAccel = 0.5\n"),
+        ("ship_phys", phys_body),
         ("gun", gun.as_str()),
         ("round", "classLabel = \"photontorpedo\"\ndamageBase = 1\n"),
         ("target", target.as_str()),
@@ -65,17 +73,28 @@ const AHEAD: [f32; 3] = [0.0, 0.0, 400.0];
 const ASTERN: [f32; 3] = [0.0, 0.0, -400.0];
 /// Straight ahead on the plane, 45 degrees up: inside a flat 29-degree wedge, outside the cone.
 const ABOVE: [f32; 3] = [0.0, 300.0, 300.0];
+/// Close and well above the bow: about 80 degrees up.
+const OVERHEAD: [f32; 3] = [0.0, 300.0, 50.0];
 /// 30 degrees to starboard, a little outside the half-width.
 const BESIDE: [f32; 3] = [200.0, 0.0, 346.0];
 
 #[test]
-fn restricted_weapons_fire_only_inside_their_arc_in_three_dimensions() {
+fn restricted_weapons_fire_only_inside_their_arc() {
     for profile in A2_FAMILY {
-        let db = content(profile, "", false);
+        let db = content(profile, "", MOVES);
         assert!(fires(&db, AHEAD, NORTH), "{profile:?}");
         assert!(!fires(&db, ASTERN, NORTH), "{profile:?}");
         assert!(!fires(&db, BESIDE, NORTH), "{profile:?}");
-        assert!(!fires(&db, ABOVE, NORTH), "{profile:?}");
+        // INTERIM: a craft that moves has its axis pitched toward the target, so a target above
+        // the bow is inside, even close by; the bearing still limits it.
+        assert!(fires(&db, ABOVE, NORTH), "{profile:?}");
+        assert!(fires(&db, OVERHEAD, NORTH), "{profile:?}");
+        assert!(!fires(&db, [200.0, 300.0, 346.0], NORTH), "{profile:?}");
+        // A unit with no movement control keeps the full 3-D test.
+        let still = content(profile, "", STILL);
+        assert!(fires(&still, AHEAD, NORTH), "{profile:?}");
+        assert!(!fires(&still, ABOVE, NORTH), "{profile:?}");
+        assert!(!fires(&still, OVERHEAD, NORTH), "{profile:?}");
         // The arc turns with the ship.
         let east = (Fixed::ONE, Fixed::ZERO);
         assert!(fires(&db, [400.0, 0.0, 0.0], east), "{profile:?}");
@@ -85,7 +104,7 @@ fn restricted_weapons_fire_only_inside_their_arc_in_three_dimensions() {
 
 #[test]
 fn armada_one_keeps_its_flat_bow_wedge() {
-    let db = content(Profile::Sta1Classic, "", false);
+    let db = content(Profile::Sta1Classic, "", MOVES);
     assert!(fires(&db, AHEAD, NORTH));
     assert!(!fires(&db, ASTERN, NORTH));
     // Level wedge: a target above the bow is inside.
@@ -95,7 +114,7 @@ fn armada_one_keeps_its_flat_bow_wedge() {
 #[test]
 fn native_restricted_arc_follows_its_switch_as_before() {
     // Native's arc switch is on by default and its arc is the flat wedge.
-    let db = content(Profile::Native, "", false);
+    let db = content(Profile::Native, "", MOVES);
     assert!(fires(&db, AHEAD, NORTH));
     assert!(!fires(&db, ASTERN, NORTH));
     assert!(fires(&db, ABOVE, NORTH));
@@ -104,13 +123,13 @@ fn native_restricted_arc_follows_its_switch_as_before() {
 #[test]
 fn roots_rear_flag_turns_the_arc_astern() {
     for profile in A2_FAMILY {
-        let db = content(profile, "fireEventID = \"Second\"\n", false);
+        let db = content(profile, "fireEventID = \"Second\"\n", MOVES);
         let rear = profile == Profile::Fo4;
         assert_eq!(fires(&db, ASTERN, NORTH), rear, "{profile:?}");
         assert_eq!(fires(&db, AHEAD, NORTH), !rear, "{profile:?}");
         // The table's first entry, or a name it lacks, is no flag.
         for event in ["First", "Missing"] {
-            let db = content(profile, &format!("fireEventID = \"{event}\"\n"), false);
+            let db = content(profile, &format!("fireEventID = \"{event}\"\n"), MOVES);
             assert!(fires(&db, AHEAD, NORTH), "{profile:?} {event}");
             assert!(!fires(&db, ASTERN, NORTH), "{profile:?} {event}");
         }
@@ -118,15 +137,19 @@ fn roots_rear_flag_turns_the_arc_astern() {
 }
 
 #[test]
-fn units_that_never_move_take_their_arc_about_world_z() {
+fn units_with_no_movement_control_take_their_arc_about_world_z() {
     let east = (Fixed::ONE, Fixed::ZERO);
     for profile in A2_FAMILY {
-        let db = content(profile, "", true);
+        let db = content(profile, "", STILL);
         assert!(fires(&db, AHEAD, east), "{profile:?}");
         assert!(!fires(&db, [400.0, 0.0, 0.0], east), "{profile:?}");
+        // No speed but a positive `combatSpeed`: the control exists, so the heading counts.
+        let db = content(profile, "", CONTROLLED_STILL);
+        assert!(fires(&db, [400.0, 0.0, 0.0], east), "{profile:?}");
+        assert!(!fires(&db, AHEAD, east), "{profile:?}");
     }
     // Native keeps the unit's heading.
-    let db = content(Profile::Native, "", true);
+    let db = content(Profile::Native, "", STILL);
     assert!(fires(&db, [400.0, 0.0, 0.0], east));
     assert!(!fires(&db, AHEAD, east));
 }

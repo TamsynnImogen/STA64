@@ -82,16 +82,20 @@ A weapon with `restrictFireArc = 1` fires only at targets within `fireArc`
 radians of the bow, either side. Under the Armada II, Fleet Operations and Roots
 profiles this holds whatever the arc switch says, as in the original games:
 
-- The angle is measured in three dimensions from the ship's centre to the
-  target's centre, so a target well above or below the bow can be outside the
-  arc. A target exactly on the edge is outside.
+- The angle is measured from the ship's centre to the target's centre. A
+  target exactly on the edge is outside. For a unit that moves, the arc tilts
+  toward the target's height, so only the bearing counts (interim: STA64 ships
+  do not pitch toward their targets as the original's do). A unit that never
+  moves measures the angle in three dimensions, so a target well above or below
+  it can be outside.
 - A weapon that leaves `fireArc` out gets the original engine's own narrow
   default arc, not an open one. A `fireArc` of 0 or less never fires; one above
   pi fires all round.
 - The arc also limits which targets the weapon picks. Artillery fired at a
-  point on the ground ignores it.
-- A unit that never moves (no usable physics file) has its arc about the map's
-  forward axis, whatever way it was placed.
+  point on the ground ignores it; a turret's traverse limits still apply.
+- A unit that never moves (no usable physics file, or one whose `combatSpeed`
+  is absent, zero or less) has its arc about the map's forward axis, whatever
+  way it was placed.
 - Roots only: when `fireEventID` names an event of the events table other than
   its first, the arc is about the stern instead of the bow.
 
