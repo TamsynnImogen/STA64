@@ -681,17 +681,12 @@ impl Sim {
         self.units.get(id).is_some_and(|u| matches!(u.kind, EntityKind::Craft | EntityKind::Station) && u.hull[0] > Fixed::ZERO)
     }
 
-    /// The units a script's shield fraction reaches: a ship or station with hull left, or any
-    /// prop or resource; never a shot. The engine's craft class also holds its planets and hidden
-    /// helper objects, and the Roots loader's `shields` setter writes their pool with no hull or
-    /// kind check (read from the executable, static). STA64 keeps refusing a ship or station
-    /// with no hull left, where the original writes it.
+    /// The units a script's shield writes reach (fraction and maximum): any ship, station, prop
+    /// or resource, with or without hull left; never a shot. Both stock setters accept any object
+    /// of the engine's craft class (ships, planets, hidden helpers) that is not flagged as
+    /// removed, with no hull or kind check (read from the executable, static).
     fn shield_script_target(&self, id: EntityId) -> bool {
-        self.units.get(id).is_some_and(|u| match u.kind {
-            EntityKind::Craft | EntityKind::Station => u.hull[0] > Fixed::ZERO,
-            EntityKind::Projectile => false,
-            EntityKind::Resource | EntityKind::Prop => true,
-        })
+        self.units.get(id).is_some_and(|u| !matches!(u.kind, EntityKind::Projectile))
     }
 
     /// `SetShieldPercent`: every pool in use to `fraction` of the maximum.
@@ -709,10 +704,10 @@ impl Sim {
     /// `SetMaxShields`: the maximum and every pool in use to `max` (read from
     /// the executable, static; negative reads as 0).
     pub(crate) fn edit_max_shields(&mut self, id: EntityId, max: Fixed) -> bool {
-        if !self.live_ship(id) {
+        if !self.shield_script_target(id) {
             return false;
         }
-        let u = self.units.get_mut(id).expect("live ship");
+        let u = self.units.get_mut(id).expect("shield target");
         let max = max.max(Fixed::ZERO).min(Fixed::from_int(1_000_000_000));
         u.shields.max = max;
         u.shields.set_fraction(Fixed::ONE);
