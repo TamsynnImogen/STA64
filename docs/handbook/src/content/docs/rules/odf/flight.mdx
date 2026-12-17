@@ -62,8 +62,10 @@ Armada I and Native do not apply this rule.
 ## Flight control of a physics file
 
 Under the Armada II and Fleet Operations profiles a craft's `physicsFile`
-counts only when it sets a positive `combatSpeed`. Without one the craft never
-moves, whatever its `impulseSpeed`, as in the original engine. With one, a
+counts only when it sets a positive `combatSpeed`. Without one the craft has
+no flight control: it never moves or turns, and the file's other keys
+(`impulseSpeed`, `tooCloseToTurn`, `pathLeadDistance` and the rest) are
+ignored, as in the original engine. With one, a
 physics file that leaves out `impulseSpeed`, `tooCloseToTurn` or
 `pathLeadDistance` gets the original engine's own value for each, so the craft
 moves; a negative `pathLeadDistance` counts by its size.

@@ -54,7 +54,11 @@ const A2_ROOT_PATH_LEAD_SQUARED: f32 = 30.0;
 /// ODF the physics file's `combatPhysicsFile` names, where it resolves.
 ///
 /// - The file counts only with `combatSpeed > 0`; otherwise the craft gets no
-///   control and never moves (read from the executable, static).
+///   control: it never moves or turns, and the file's other keys are ignored. STA64 makes
+///   the unit static, with a load warning only when the file sets a positive `impulseSpeed`.
+///   The class then keeps its parent's speeds, `tooCloseToTurn` and `pathLeadDistance`, which nothing
+///   that moves or steers a craft without a control reads (read from the executables and
+///   the Fleet Operations hooks, static; the same in every Armada II family game).
 /// - `physics` picks the control class ([`FlightControl::of_value`]); a Borg
 ///   craft's keys are read into [`BorgFlight`].
 /// - Absent `impulseSpeed`, `tooCloseToTurn` and `pathLeadDistance` take the craft root
@@ -1861,11 +1865,18 @@ maxRotationSpeed = 0.5
     }
 
     /// Armada II engine: a physics file counts only with `combatSpeed > 0`;
-    /// otherwise the craft never moves, whatever its `impulseSpeed`. Native
+    /// otherwise the craft never moves or turns, whatever its other keys say. Native
     /// keeps moving at `impulseSpeed`. Invented values.
     #[test]
     fn a2_physics_file_needs_positive_combat_speed() {
-        for text in ["impulseSpeed = 60\nphysics = \"smooth\"\n", "impulseSpeed = 60\ncombatSpeed = 0\nphysics = \"smooth\"\n"] {
+        // Absent, zero and negative `combatSpeed`; the last file also sets every motion and turn
+        // key, which the engine then ignores: no speed, no turning, no combat speed.
+        for text in [
+            "impulseSpeed = 60\nphysics = \"smooth\"\n",
+            "impulseSpeed = 60\ncombatSpeed = 0\nphysics = \"smooth\"\n",
+            "impulseSpeed = 60\ncombatSpeed = -5\nphysics = \"borg\"\nwarpSpeed = 200\nturnOmega = 2\nturnAlpha = 1\n\
+             tooCloseToTurn = 12\npathLeadDistance = 90\nbraccelControlStiffness = 3\n",
+        ] {
             let ph = odf(text);
             let mut w = Vec::new();
             assert_eq!(a2_movement(Some(&ph), None, "p.odf", &mut w), MoveStats::STATIC, "{text}");

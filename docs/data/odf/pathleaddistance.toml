@@ -6,6 +6,6 @@ kind = "int"
 purpose = "Distance to destination at which the craft stops path-following and aims straight at it"
 
 [support]
-status = { A1 = "yes", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
-note = "Chase-point lead. Armada I: STA64 matches. Armada II family: read only with a positive combatSpeed; absent takes the craft root class value, the same lead as Armada I; the engine keeps the square, so a negative value acts as its size. STA64 follows both. Gap, Armada II family: with a physics file whose combatSpeed is not positive the class keeps its parent's lead in the original; STA64 makes the unit static (later.md). Native keeps STA64's own default."
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+status = "yes"
+note = "Chase-point lead. Armada I: STA64 matches. Armada II family: read only with a positive combatSpeed; absent takes the craft root class value, the same lead as Armada I; the engine keeps the square, so a negative value acts as its size. STA64 follows both. A physics file whose combatSpeed is absent, zero or less leaves the craft without a flight control, so it never moves and its lead has no effect; STA64 makes such a unit static (with a load warning when the file sets a positive `impulseSpeed`), which matches; the Fleet Operations hooks and the Roots engine leave the rule unchanged (executable, static). Native keeps STA64's own default."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
