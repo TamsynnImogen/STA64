@@ -291,7 +291,7 @@ impl Sim {
         }
         let Some(db) = self.content.clone() else { return };
         let percent = db.rules().cfg.deconstruct_percent_time.unwrap_or(DEFAULT_DECONSTRUCT).max(Fixed::ZERO);
-        let factor = self.production.build_time_factor(&db);
+        let factor = self.production.build_time_factor();
         let mut heads: Vec<EntityId> = Vec::new();
         let mut done: Vec<EntityId> = Vec::new();
         for (id, job) in self.recycles.jobs.clone() {

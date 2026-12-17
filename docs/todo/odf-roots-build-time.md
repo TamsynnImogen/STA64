@@ -1,5 +1,9 @@
 # Roots keys: game-setup build-time modifier (PR #2182)
 
+## Needs your check
+
+- [?] Fleet Operations profiles: the build-time factor is percent / 100 rounded once to single precision; the hook's Delphi arithmetic precision is inferred, not read. Bench: a ship at a non-default modifier finishes on the same tick in the original.
+
 ## Follow-ups
 
 - [ ] Set-up screens for the build-time modifier: a slider (or cycle button) in Instant Action Advanced and the host's lobby, within `sta_content::build_time::range` per profile, a presets key `build_time_percent=`, strings, and tests as for the warp option (lobby sync, preset round trip, ignored where not offered). Until then the option keeps its default in play; saves, replays and the protocol already carry it.

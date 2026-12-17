@@ -45,7 +45,7 @@ fn content(profile: Profile) -> Arc<ContentDb> {
 }
 
 fn ticks(db: &ContentDb, name: &str, percent: u16) -> u64 {
-    ticks_of(db, db.key(name).unwrap(), Some(percent))
+    ticks_of(db, db.key(name).unwrap(), sta_content::build_time::modifier(db.profile(), percent))
 }
 
 #[test]

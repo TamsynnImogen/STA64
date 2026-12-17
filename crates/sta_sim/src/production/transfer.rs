@@ -57,7 +57,7 @@ impl Production {
                 || child_unit.owner != unit.owner
                 || child_unit.flags.contains(UnitFlags::DYING)
                 || child_unit.progress.is_none_or(|p| p < Fixed::ZERO || p >= Fixed::ONE)
-                || weld.ticks != super::ticks_of(db?, child_unit.def, self.setup_build_time)
+                || weld.ticks != super::ticks_of(db?, child_unit.def, self.build_time_factor())
                 || weld.done >= weld.ticks
                 || self.queues.get(child).is_some()
                 || self.deploys.get(child).is_some()
@@ -86,7 +86,7 @@ impl Production {
             }
             let def = db?.unit(item.def)?;
             if item.started {
-                if index != 0 || !item.paid || item.done >= super::ticks_of(db?, item.def, self.setup_build_time) {
+                if index != 0 || !item.paid || item.done >= super::job_ticks(db?, item, self.build_time_factor()) {
                     return None;
                 }
             } else if item.done != 0 {

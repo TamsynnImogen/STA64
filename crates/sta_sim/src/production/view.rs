@@ -1,7 +1,7 @@
 //! Immutable production presentation, derived from persisted queue/site records.
 //! This optional `WorldSource` view leaves serialized `WorldView` unchanged.
 
-use super::{Production, launch, orbit, research, ticks_of};
+use super::{Production, job_ticks, launch, orbit, research};
 use crate::{command::BuildQueueId, world::Entities};
 use sta_content::ContentDb;
 use sta_core::{ContentKey, EntityId, Fixed, Vec3};
@@ -97,7 +97,7 @@ impl Production {
                 .map(|job| ProductionJobView {
                     queue_id: Some(job.id),
                     def: job.def,
-                    progress: progress(job.done, ticks_of(db, job.def, self.setup_build_time)),
+                    progress: progress(job.done, job_ticks(db, job, self.build_time_factor())),
                     paid: job.paid,
                     started: job.started,
                 })
@@ -108,7 +108,7 @@ impl Production {
             let launch = db.unit(unit.def).and_then(|builder| db.launch_wormhole(builder).map(|gate| (builder, gate)));
             let portal = launch.and_then(|(builder, gate)| {
                 let head = queue.first().filter(|job| job.started)?;
-                let elapsed = head.done.checked_sub(ticks_of(db, head.def, self.setup_build_time))?;
+                let elapsed = head.done.checked_sub(job_ticks(db, head, self.build_time_factor()))?;
                 let out = launch::through_wormhole(builder, unit.pos, unit.heading);
                 Some(LaunchPortalView { def: gate.key, pos: out.pos, heading: out.heading, open: progress(elapsed, gate.wormhole_open_ticks()) })
             });

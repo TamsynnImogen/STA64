@@ -49,15 +49,18 @@ pub fn normalize(profile: Profile, percent: u16) -> u16 {
 }
 
 /// The factor a match with `percent` multiplies a scaled build time by, or `None` where the
-/// profile has no modifier. Stock Armada II computes slider position × 0.05, the hooks
-/// percent × 0.01, both in single precision (read from the executables and hooks, static);
-/// Native follows stock Armada II.
+/// profile has no modifier. Stock Armada II computes slider position × 0.05 in single
+/// precision (read from the executable, static); the hooks set percent × 0.01 (read from the
+/// hooks, static), here rounded once to single precision (the precision is inferred). Native
+/// follows stock Armada II.
 pub fn modifier(profile: Profile, percent: u16) -> Option<f32> {
     let percent = normalize(profile, percent);
     match profile {
         Profile::Sta1Classic => None,
         Profile::Sta2Classic | Profile::Native => Some(f32::from(percent / 5) * 0.05),
-        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Some(f32::from(percent) * 0.01),
+        // The hook form's Delphi code divides in extended precision and stores a single
+        // (inferred from the form's types; the exact precision was not read): rounded once.
+        Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4 => Some((f64::from(percent) / 100.0) as f32),
     }
 }
 

@@ -53,7 +53,7 @@ impl Sim {
         sim.idle_seats.dedup();
         sim.directors_cut = s.options.directors_cut && s.content.profile() == sta_content::Profile::Sta1Classic;
         sim.match_warp_off = !s.options.allow_warp && crate::setup::GameOptions::warp_option_counts(&s.content);
-        sim.production.set_build_time(s.options.build_time_counted(&s.content));
+        sim.production.set_build_time(Some(&s.content), s.options.build_time_counted(&s.content));
         sim.content = Some(Arc::clone(&s.content));
         if s.content.profile() == sta_content::Profile::Sta1Classic {
             sim.victory.armada_one = s.options.armada_one_diplomacy.map(crate::victory::ArmadaOneVictory::new);

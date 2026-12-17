@@ -123,7 +123,7 @@ fn a_priority_build_goes_straight_behind_the_job_in_progress() {
 
 #[test]
 fn a_priority_build_goes_first_when_the_head_has_not_started() {
-    let item = |id, started| Item { id: BuildQueueId(id), def: ContentKey(id as u32), owner: OWNER, done: 0, started, paid: false };
+    let item = |id, started| Item { id: BuildQueueId(id), def: ContentKey(id as u32), owner: OWNER, done: 0, started, paid: false, ticks: None };
     let mut waiting = vec![item(1, false), item(2, false)];
     insert_priority(&mut waiting, item(3, false));
     assert_eq!(waiting.iter().map(|i| i.id.0).collect::<Vec<_>>(), [3, 1, 2]);

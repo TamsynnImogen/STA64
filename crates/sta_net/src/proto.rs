@@ -3053,6 +3053,16 @@ mod tests {
     fn the_build_time_modifier_travels_and_peers_agree() {
         use sta_sim::WorldSource;
         let wire = |m: &Message| decode(&encode(m).unwrap()).unwrap();
+        let lobby = |build_time_percent: u16| {
+            let mut options = GameOptions::default();
+            options.build_time_percent = build_time_percent;
+            Message::Lobby(LobbyState { rules: RulesDigest([0; 32]), map: MapRef { name: "m".into(), digest: 1 }, options, seats: Vec::new(), closed: false })
+        };
+        for percent in [100, 75] {
+            let Message::Lobby(l) = wire(&lobby(percent)) else { panic!("a lobby") };
+            assert_eq!(l.options.build_time_percent, percent);
+        }
+        assert_ne!(encode(&lobby(100)).unwrap(), encode(&lobby(75)).unwrap(), "the modifier is on the wire");
         let sent = start();
         assert_eq!(sent.options.build_time_percent, 50, "the sample is not the default");
         let Message::Start(got) = wire(&Message::Start(sent.clone())) else { panic!("a start") };
