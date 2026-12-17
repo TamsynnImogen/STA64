@@ -517,7 +517,8 @@ fn run_voices(
     let owned = |id: EntityId| view.unit(id).or_else(|| link.prev().unit(id)).is_some_and(|u| u.owner == me);
     // Fights first, so a select in the same frame already knows the unit was in combat.
     let mut hits = Vec::new();
-    let mut beneficial_hits = Vec::new();
+    // The hits that announce: under Fleet Operations a beneficial weapon's hit does not (read from the hooks, static).
+    let mut alert_hits = Vec::new();
     let mut cloaks = Vec::new();
     let mut nebula = Vec::new();
     let mut builds = Vec::new();
@@ -532,8 +533,8 @@ fn run_voices(
             SimEvent::NebulaWarning { id } => nebula.push((*id, NEBULA_DEATH_IMMINENT)),
             SimEvent::Hit { target, by, weapon, .. } => {
                 hits.push((*target, *by));
-                if db.weapon(*weapon).is_some_and(|w| w.base.beneficial == Some(true)) {
-                    beneficial_hits.push((*target, *by));
+                if !(is_fleet_ops(profile) && db.weapon(*weapon).is_some_and(|w| w.base.beneficial == Some(true))) {
+                    alert_hits.push((*target, *by));
                 }
                 if let Some(name) = db.weapon(*weapon).and_then(|w| w.sounds.shot_info.clone()) {
                     shot_events.push((*target, name));
@@ -690,12 +691,7 @@ fn run_voices(
             out.write(PlaySound { name, at: None, bus: Bus::Voice });
         }
     }
-    for (target, by) in hits {
-        // Fleet Operations' hit hooks skip the hit-on-your-unit and shooter-side lines for a beneficial weapon
-        // (read from the hooks, static); stock Armada II plays them for every hit.
-        if is_fleet_ops(profile) && beneficial_hits.contains(&(target, by)) {
-            continue;
-        }
+    for (target, by) in alert_hits {
         let owner_of = |id: &EntityId| view.unit(*id).or_else(|| link.prev().unit(*id)).map(|u| u.owner);
         if owner_of(&target) != Some(me) || owner_of(&by).is_none_or(|o| o == me) {
             continue;
@@ -1439,7 +1435,15 @@ mod tests {
         };
         for profile in ALL_PROFILES {
             let db = db(profile);
-            // The beneficial hits come first, and the plain hit on the ship after them, to show the line is only skipped.
+            // A plain and a beneficial hit by the same shooter on the same unit in one frame: only the plain one announces.
+            let events = [hit(20, 1, "heal_shot", &db), hit(20, 1, "shot_plain", &db)].join(",");
+            let mut r = rig_as(&WORLD.replace("events: []", &format!("events: [{events}]")), profile);
+            let mut mixed = Vec::new();
+            for _ in 0..40 {
+                mixed.extend(r.frame());
+            }
+            mixed.retain(|n| n != "ShotSpark");
+            assert_eq!(mixed, ["EnemyEngaged"], "{profile:?}: the plain hit still announces beside a beneficial one");
             let events = [hit(20, 4, "heal_shot", &db), hit(21, 1, "heal_shot", &db)].join(",");
             let mut r = rig_as(&WORLD.replace("events: []", &format!("events: [{events}]")), profile);
             let mut all = Vec::new();
