@@ -585,6 +585,13 @@ fn a_freighter_whose_weapon_for_ships_is_not_mounted_stops_mining_and_closes_in(
         if a2 {
             sim.step(&[]);
             assert_eq!(sim.unit(f).unwrap().target.map(|t| t.x), Some(sim.unit(enemy).unwrap().pos.x), "{profile:?}");
+            // A cloaked target is approached by where it is.
+            let e = sim.units.get_mut(enemy).unwrap();
+            e.flags = e.flags.with(crate::view::UnitFlags::CLOAKED, true);
+            sim.units.get_mut(enemy).unwrap().pos.x = Fixed::from_int(4200);
+            sim.step(&[]);
+            assert_eq!(sim.economy.ship_attack(f), Some(enemy), "{profile:?}");
+            assert_eq!(sim.unit(f).unwrap().target.map(|t| t.x), Some(Fixed::from_int(4200)), "{profile:?}");
         }
     }
 }
@@ -605,5 +612,71 @@ fn an_empty_freighter_keeps_its_node_across_a_scripted_patrol() {
         let kept = sim.economy.miners.get(f).map(|m| (m.node, m.phase));
         assert_eq!(kept, profile.is_armada2().then_some((moon, Phase::Idle)), "{profile:?}");
         assert!(!sim.economy.is_mining(f), "{profile:?}");
+    }
+}
+
+/// A converted attack's row goes with its target or its freighter when either is removed, so a
+/// snapshot taken after that loads (no row names a unit that is gone).
+#[test]
+fn a_converted_attack_goes_with_a_removed_target_and_the_snapshot_loads() {
+    let mut sim = armed_freighters(Profile::Sta2Classic);
+    let yard = spawn(&mut sim, "fx_yard", HUMAN, v(3000, 0));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(500, 0));
+    let g = spawn(&mut sim, "fx_miner", HUMAN, v(400, 0));
+    mine(&mut sim, HUMAN, f, yard);
+    mine(&mut sim, HUMAN, g, f);
+    assert_eq!((sim.economy.ship_attack(f), sim.economy.ship_attack(g)), (Some(yard), Some(f)));
+    assert!(sim.despawn_removed(yard));
+    assert_eq!(sim.economy.ship_attack(f), None);
+    assert!(sim.despawn_removed(f));
+    assert_eq!(sim.economy.ship_attack(g), None);
+    assert!(Sim::from_snapshot(&sim.snapshot(), sim.content.clone()).is_ok());
+}
+
+/// Every later Mine order ends a converted attack, one aimed at a transfer station too (which
+/// only makes the freighter remember the station).
+#[test]
+fn a_mine_order_on_a_transfer_station_ends_a_converted_attack() {
+    let mut sim = armed_freighters(Profile::Sta2Classic);
+    let yard = spawn(&mut sim, "fx_yard", HUMAN, v(3000, 0));
+    let station = spawn(&mut sim, "fx_station", HUMAN, v(-3000, 0));
+    let f = spawn(&mut sim, "fx_miner", HUMAN, v(500, 0));
+    mine(&mut sim, HUMAN, f, yard);
+    assert_eq!(sim.economy.ship_attack(f), Some(yard));
+    mine(&mut sim, HUMAN, f, station);
+    assert_eq!(sim.economy.ship_attack(f), None);
+}
+
+/// A planet without resources is kept as the target of a weapon that takes planets
+/// (`targetEnemyPlanets`), and dropped at once otherwise (read from the executables, static).
+#[test]
+fn a_planet_is_kept_only_by_a_weapon_that_takes_planets() {
+    for takes in [false, true] {
+        let base = sta_content::fake::db();
+        let armed = base.units().find(|u| u.odf == "fx_frigate").unwrap().hardpoints.clone();
+        let mut builder = sta_content::ContentDb::builder().profile(Profile::Sta2Classic).features(base.features().clone());
+        for weapon in base.weapons() {
+            let mut weapon = weapon.clone();
+            if weapon.odf == "fx_beam" {
+                weapon.base.targets.enemy_planets = Some(takes);
+            }
+            builder = builder.weapon(weapon);
+        }
+        for unit in base.units() {
+            let mut unit = unit.clone();
+            if unit.odf == "fx_miner" {
+                unit.hardpoints = armed.clone();
+                unit.weapon_for_ships = Some("fx_beam".to_owned());
+            }
+            builder = builder.unit(unit);
+        }
+        let mut rock = sta_content::UnitDef::new("fx_rock", "planet");
+        rock.planet_role = Some(sta_content::PlanetRole::Background);
+        rock.hull = Fixed::from_int(500);
+        let mut sim = game(builder.unit(rock).build().unwrap());
+        let planet = spawn(&mut sim, "fx_rock", NEUTRAL, v(3000, 0));
+        let f = spawn(&mut sim, "fx_miner", HUMAN, v(500, 0));
+        mine(&mut sim, HUMAN, f, planet);
+        assert_eq!(sim.economy.ship_attack(f), takes.then_some(planet), "takes planets: {takes}");
     }
 }

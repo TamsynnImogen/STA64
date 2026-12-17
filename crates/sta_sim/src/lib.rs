@@ -611,6 +611,10 @@ impl Sim {
                 // Aimed at a transfer station: the freighters remember it (`economy::remembered`),
                 // an enemy's too, before any ships-weapon attack is considered (the engine tests
                 // for a transfer station first; read from the executables, static).
+                // Any Mine order ends a converted Mine attack (`economy::ships`), a drop-off one too.
+                let owned: Vec<EntityId> = unlocked.iter().copied()
+                    .filter(|&id| self.units.get(id).is_some_and(|u| !c.player.is_player() || u.owner == c.player)).collect();
+                self.economy.end_ship_attacks(&owned);
                 let drop_off = self.units.get(*node).is_some_and(|s| economy::is_drop_off_target(&db, s));
                 let (unlocked, attacked) = if drop_off { (unlocked, false) } else { self.mine_ships(&db, c, &unlocked, *node) };
                 // A script's Mine on any other live object that is no node, where no ships-weapon

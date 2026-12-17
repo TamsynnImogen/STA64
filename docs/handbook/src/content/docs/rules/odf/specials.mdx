@@ -380,11 +380,12 @@ and a weapon on a hardpoint fires at an enemy or a neutral craft or station
 or station target is kept while the freighter's view of its owner stays as it
 was: where the weapon may not fire, the freighter closes on it and waits
 within reach; when that view changes, the target is dropped and the freighter
-stops where it is. Any other target (a planet without resources, an
-asteroid) is dropped at once and the freighter stops where it is. If the named
+stops where it is. A planet without resources is kept the same way by a weapon
+with `targetEnemyPlanets` or `targetEnemyPlanetsOnly` (the latter keeps planets
+only); any other target is dropped at once and the freighter stops where it is. If the named
 weapon is a toggled beam that is already running, the order switches it off and
 fires it at the new target when the weapon has `needTarget = 1`; otherwise the
-beam runs on and the order changes nothing else. A weapon the freighter's class
+beam runs on (the freighter still drops its node and stops mining). A weapon the freighter's class
 names but STA64 has no mount for never fires, but the freighter still stops
 mining and closes on a ship target. A plain special order (the weapon's button)
 keeps the general rule and does not take a neutral target. The native profile

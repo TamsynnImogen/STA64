@@ -101,6 +101,21 @@ enum ShipsWeapon {
     Unmounted,
 }
 
+/// Whether the converted attack keeps `target` (the engine's target test for a commanded weapon):
+/// a craft or station, unless the weapon takes planets only (`targetEnemyPlanetsOnly`), or a
+/// planet when the weapon takes planets (`targetEnemyPlanets` or `targetEnemyPlanetsOnly`);
+/// anything else is dropped at once (read from the executables, static).
+fn keeps_target(db: &ContentDb, freighter: &sta_content::UnitDef, target: &crate::world::Entity) -> bool {
+    let masks = freighter.weapon_for_ships.as_deref().and_then(|name| db.key(name)).and_then(|key| db.weapon(key))
+        .map(|w| w.base.targets).unwrap_or_default();
+    let planets_only = masks.enemy_planets_only == Some(true);
+    if db.unit(target.def).is_some_and(|d| d.planet_role.is_some()) {
+        planets_only || masks.enemy_planets == Some(true)
+    } else {
+        matches!(target.kind, EntityKind::Craft | EntityKind::Station) && !planets_only
+    }
+}
+
 fn ships_weapon(db: &ContentDb, def: &sta_content::UnitDef) -> Option<ShipsWeapon> {
     let weapon = def.weapon_for_ships.as_deref().and_then(|name| db.key(name))?;
     Some(match crate::specials::specials_indexed(db, def).position(|(_, _, w)| w.key == weapon) {
@@ -117,7 +132,6 @@ impl Sim {
         -> (Vec<EntityId>, bool)
     {
         let armada2 = db.profile().is_armada2();
-        self.economy.end_ship_attacks(units);
         let Some((owner, kind)) = self.unit(node)
             .filter(|t| !t.flags.contains(UnitFlags::DYING)
                 && (t.hull[0] > sta_core::Fixed::ZERO || !matches!(t.kind, EntityKind::Craft | EntityKind::Station)))
@@ -157,7 +171,7 @@ impl Sim {
             }
             let relation = dip.view(unit_owner, owner);
             // The engine keeps a craft target while that view holds, and drops any other at once.
-            let held = armada2 && craft && id != node;
+            let held = armada2 && id != node && self.units.get(node).is_some_and(|t| keeps_target(db, def, t));
             match weapon {
                 ShipsWeapon::Special(slot) => {
                     // A toggled weapon running already: one that needs a target is switched off
@@ -250,7 +264,7 @@ impl Sim {
             };
             let weapon = ships_weapon(db, def);
             let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
-            let live = self.units.get(target).filter(|t| matches!(t.kind, EntityKind::Craft | EntityKind::Station)
+            let live = self.units.get(target).filter(|t| keeps_target(db, def, t)
                 && t.hull[0] > sta_core::Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)
                 && dip.view(owner, t.owner) == relation);
             let Some(at) = live.map(|t| t.pos) else {

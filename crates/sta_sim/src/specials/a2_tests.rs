@@ -2228,6 +2228,8 @@ fn a_converted_mine_order_fires_the_beam_at_a_neutral_ship() {
         let out = sim.step(&[mine_on(h, neutral)]);
         let a2 = profile.is_armada2();
         assert_eq!(fired_by(&out, h), a2, "{profile:?}");
+        // The command ends with the first shot: no row stays to fire again (static).
+        assert_eq!(sim.economy.ship_attack(h), None, "{profile:?}");
         for _ in 0..3 {
             sim.step(&[]);
         }
