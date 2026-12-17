@@ -369,12 +369,19 @@ fn give_order_without_a_unit_does_nothing_on_a_non_craft_caller() {
     let (post, ship) = (spawn(&mut sim, "post"), spawn(&mut sim, "shuttle"));
     let cfg = MissionConfig { content: Some(db.clone()), view: Some((*sim.view()).clone()), ..MissionConfig::default() };
     let forms = ["Order.Stop", "Order.GreenAlert", "Order.Scout", "Order.Mine", "Order.SpecialAttack", "Order.MoveHigh", "Order.SpecialWeaponHigh"];
-    for caller in ["gateway", "post", "shuttle"] {
-        // Both forms of every order that takes no unit: alone, and with a number.
+    // The same craft as seen while it is dying.
+    let mut dying_view = (*sim.view()).clone();
+    dying_view.units.iter_mut().filter(|u| u.id == ship).for_each(|u| u.flags.0 |= sta_sim::view::UnitFlags::DYING.0);
+    let dying_view = Arc::new(dying_view);
+    for caller in ["gateway", "post", "shuttle", "dying"] {
+        let name = if caller == "dying" { "shuttle" } else { caller };
         // Mine with a number is a form STA64 does not map (counted); it is left out of the second form.
-        let calls: String = forms.iter().map(|o| if *o == "Order.Mine" { format!("u:giveOrder({o})\n") } else { format!("u:giveOrder({o}); u:giveOrder({o}, 3)\n") }).collect();
-        let script = format!("local u = EntityFinder():findOne('{caller}')\nassert(u)\n{calls}");
-        let mut rt = MissionRuntime::from_source_with("missions/T.lua", &script, 1, cfg.clone());
+        let calls: String = forms.iter().map(|o| if *o == "Order.Mine" { format!("U:giveOrder({o})\n") } else { format!("U:giveOrder({o}); U:giveOrder({o}, 3)\n") }).collect();
+        let mut rt = MissionRuntime::from_source_with("missions/T.lua", &format!("U = EntityFinder():findOne('{name}')\nassert(U)"), 1, cfg.clone());
+        if caller == "dying" {
+            rt.think(&dying_view, &[], &mut Vec::new());
+        }
+        rt.eval::<()>(&calls).unwrap();
         assert!(rt.errors().is_empty(), "{caller}: {:?}", rt.errors());
         let ordered: Vec<EntityId> = rt.take_commands().into_iter().flat_map(|c| match c.kind {
             CommandKind::Order(order) | CommandKind::ScriptOrder(order) => match order {
@@ -384,8 +391,8 @@ fn give_order_without_a_unit_does_nothing_on_a_non_craft_caller() {
             },
             other => panic!("{caller}: not an order: {other:?}"),
         }).collect();
-        if caller == "gateway" {
-            assert!(ordered.is_empty(), "a non-craft takes no order: {ordered:?}");
+        if caller == "gateway" || caller == "dying" {
+            assert!(ordered.is_empty(), "a non-craft or dying unit takes no order: {ordered:?}");
         } else {
             let id = if caller == "post" { post } else { ship };
             // The autonomy orders are two each (the level, then Stop).
@@ -394,6 +401,11 @@ fn give_order_without_a_unit_does_nothing_on_a_non_craft_caller() {
         }
         assert!(rt.unsupported().is_empty(), "{caller}: {:?}", rt.unsupported());
     }
+    // A nil second argument is the object form, which the engine does not limit to craft: on a
+    // non-craft caller `Go` with nil is still counted, as on a craft.
+    let mut rt = MissionRuntime::from_source_with("missions/T.lua", "EntityFinder():findOne('gateway'):giveOrder(Order.Go, nil)", 1, cfg);
+    assert!(rt.take_commands().is_empty());
+    assert_eq!(rt.unsupported(), [("giveOrder Go: no point".to_owned(), 1)]);
 }
 
 /// Roots (#2028 C2): MMM hands the engine's command the point, object or path as given; scout,

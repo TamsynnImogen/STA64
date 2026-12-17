@@ -683,8 +683,9 @@ impl UserData for Entity {
 fn give_order(ctx: &Shared, key: EntityRef, args: &MultiValue) {
     // Without a unit (no second argument, or a number) MMM hands the engine the caller itself as
     // the object, through the call that acts only on a live craft (MMM loader source, read; the
-    // engine call read from the executable, static).
-    let without_unit = matches!(args.get(1), None | Some(Value::Nil | Value::Integer(_) | Value::Number(_)));
+    // engine call read from the executable, static). A nil second argument selects the object
+    // form instead, which has no such check: it keeps the object form's handling below.
+    let without_unit = matches!(args.get(1), None | Some(Value::Integer(_) | Value::Number(_)));
     if without_unit && let Some(id) = key.id() {
         let c = ctx.borrow();
         if !c.alive(id).is_some_and(|unit| super::a2::queries::engine_craft(&c, unit)) {

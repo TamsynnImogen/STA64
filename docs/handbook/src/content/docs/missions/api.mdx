@@ -146,7 +146,8 @@ original's automatic special weapons option at its default (on); STA64 has no
 such match option yet. `giveOrder(order)` and `giveOrder(order, number)` act
 only on a live craft (ships, stations, yards and the rest of the engine's craft
 classes); on any other object, such as a wormhole or a nebula, or on a dying
-unit they do nothing and are not counted, as in the original. `Order.RedAlert`, `YellowAlert` and `GreenAlert`
+unit they do nothing and are not counted, as in the original. A `nil` second
+argument is the form with an object, not one of these two. `Order.RedAlert`, `YellowAlert` and `GreenAlert`
 set the unit's alert as the player's buttons do. `Order.Scout`,
 `SearchAndDestroy` and `Repair` ignore any target given with them, as the
 engine does. `Order.Go`, `GoWarp` and `Patrol` take a `Path(name)`: the unit
