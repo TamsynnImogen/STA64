@@ -724,7 +724,10 @@ fn a_snapshot_of_the_format_before_the_fleet_cloak_rows_loads_with_none() {
     run(&mut live, &[cloak(1, c, true)], 40);
     let mut bytes = live.snapshot();
     bytes.truncate(bytes.len() - crate::fingerprint::LEN);
-    // The development format's build-time modifier is last (one byte, 100).
+    // The development format's mining shots and mining difficulty are last (two empty lists), after
+    // the build-time modifier (one byte, 100).
+    assert_eq!(bytes.pop(), Some(0));
+    assert_eq!(bytes.pop(), Some(0));
     assert_eq!(bytes.pop(), Some(100));
     // The development format's special energy maximums, resource node flags and script-written
     // objects, the crew trade tally, the craft-system fields, the seen nodes and the draw scales and seat

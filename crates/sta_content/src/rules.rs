@@ -922,6 +922,36 @@ impl LegacyStart {
     }
 }
 
+/// A single-player campaign's difficulty level, chosen by the player. The Armada II family engines
+/// know four levels; hardcore counts as hard wherever a rule reads the level through the engine's
+/// usual query (read from the executable, static).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum Difficulty {
+    Easy,
+    #[default]
+    Normal,
+    Hard,
+    Hardcore,
+}
+
+impl Difficulty {
+    pub const ALL: [Difficulty; 4] = [Difficulty::Easy, Difficulty::Normal, Difficulty::Hard, Difficulty::Hardcore];
+
+    /// Stable lower-case key, for settings files.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Difficulty::Easy => "easy",
+            Difficulty::Normal => "normal",
+            Difficulty::Hard => "hard",
+            Difficulty::Hardcore => "hardcore",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|d| d.key().eq_ignore_ascii_case(key.trim()))
+    }
+}
+
 /// The other `RTS_CFG.h` keys STA2 Classic Enhanced Gameplay changes against
 /// STA2 Classic (six of the eight changed lines CON-34's coverage report
 /// finds in the installed headers; the other two are [`AutonomyRules`]),
@@ -973,6 +1003,11 @@ pub struct CfgRules {
     /// `cfgRESOURCE_THREAT_PENALTY_COEFFICIENT` (float): scales the threat a computer player's
     /// freighter weighs against a node's distance when it picks its own node.
     pub resource_threat_penalty_coefficient: Option<Fixed>,
+    /// `EASY_MINING_MODIFIER` (float): the factor on the human player's mining in a single-player
+    /// campaign mission on the easy level ([`mining_difficulty_factor`](CfgRules::mining_difficulty_factor)).
+    pub easy_mining_modifier: Option<Fixed>,
+    /// `HARD_MINING_MODIFIER` (float): the same on the hard and hardcore levels.
+    pub hard_mining_modifier: Option<Fixed>,
 }
 
 impl CfgRules {
@@ -987,8 +1022,30 @@ impl CfgRules {
         self.base_crew_per_sec.unwrap_or(Fixed::from_int(Self::DEFAULT_CREW_PER_SEC)).max(Fixed::ZERO)
     }
 
+    /// `EASY_MINING_MODIFIER` when the header does not set it: the engine's own value (read from
+    /// the executable, static).
+    pub const DEFAULT_EASY_MINING_MODIFIER: Fixed = Fixed::from_int(2);
+    /// `HARD_MINING_MODIFIER` when the header does not set it: the engine's own value (read from
+    /// the executable, static).
+    pub const DEFAULT_HARD_MINING_MODIFIER: Fixed = Fixed::from_bits(Fixed::ONE.to_bits() / 2);
+
+    /// The factor a single-player campaign's difficulty puts on the human player's mining, freighter
+    /// and orbital income alike: easy takes `EASY_MINING_MODIFIER`, hard and hardcore take
+    /// `HARD_MINING_MODIFIER` (the engine reads hardcore as hard here), normal none; each the
+    /// header's value, else the engine's. Armada II family only (read from the executable, static;
+    /// the Fleet Operations hooks and Roots leave the rule alone, derived). `None`: no factor.
+    pub fn mining_difficulty_factor(&self, difficulty: crate::Difficulty) -> Option<Fixed> {
+        match difficulty {
+            crate::Difficulty::Normal => None,
+            crate::Difficulty::Easy => Some(self.easy_mining_modifier.unwrap_or(Self::DEFAULT_EASY_MINING_MODIFIER)),
+            crate::Difficulty::Hard | crate::Difficulty::Hardcore => {
+                Some(self.hard_mining_modifier.unwrap_or(Self::DEFAULT_HARD_MINING_MODIFIER))
+            }
+        }
+    }
+
     /// The keys, in the order of [`texts`](CfgRules::texts).
-    pub const KEYS: [&'static str; 13] = [
+    pub const KEYS: [&'static str; 15] = [
         "BASE_CREW_PER_SEC",
         "HARD_AI_COST_HANDICAP",
         "HARD_AI_SPEED_HANDICAP",
@@ -1002,11 +1059,13 @@ impl CfgRules {
         "MAP_EDGE_BUFFER",
         "cfgFREIGHTERS_PER_MOON",
         "cfgRESOURCE_THREAT_PENALTY_COEFFICIENT",
+        "EASY_MINING_MODIFIER",
+        "HARD_MINING_MODIFIER",
     ];
 
     /// Each value as the digest renders it (`unset` when absent), in
     /// [`KEYS`](CfgRules::KEYS) order.
-    fn texts(&self) -> [String; 13] {
+    fn texts(&self) -> [String; 15] {
         let real = |v: Option<Fixed>| v.map_or_else(|| "unset".to_owned(), crate::digest::fixed_text);
         let int = |v: Option<i64>| v.map_or_else(|| "unset".to_owned(), |v| v.to_string());
         [
@@ -1023,6 +1082,8 @@ impl CfgRules {
             real(self.map_edge_buffer),
             int(self.freighters_per_moon),
             real(self.resource_threat_penalty_coefficient),
+            real(self.easy_mining_modifier),
+            real(self.hard_mining_modifier),
         ]
     }
 
@@ -1047,6 +1108,8 @@ impl CfgRules {
         let biomatter_recycle_fraction = real("cfgBIOMATTER_RECYCLE_FRACTION");
         let map_edge_buffer = real("MAP_EDGE_BUFFER");
         let resource_threat_penalty_coefficient = real("cfgRESOURCE_THREAT_PENALTY_COEFFICIENT");
+        let easy_mining_modifier = real("EASY_MINING_MODIFIER");
+        let hard_mining_modifier = real("HARD_MINING_MODIFIER");
         let mut int = |key: &str| {
             cfg.raw(key)?;
             let v = cfg.i64(key).map(|v| v.clamp(-1_000_000_000, 1_000_000_000));
@@ -1071,6 +1134,8 @@ impl CfgRules {
             use_system_hitpoints: int(USE_SYSTEM_HITPOINTS_KEY),
             freighters_per_moon: int("cfgFREIGHTERS_PER_MOON"),
             resource_threat_penalty_coefficient,
+            easy_mining_modifier,
+            hard_mining_modifier,
         }
     }
 }
@@ -2825,6 +2890,8 @@ mod cfg_tests {
         rules.cfg.map_edge_buffer = Some(Fixed::from_int(100));
         rules.cfg.freighters_per_moon = Some(4);
         rules.cfg.resource_threat_penalty_coefficient = Some(Fixed::ONE);
+        rules.cfg.easy_mining_modifier = Some(Fixed::from_int(3));
+        rules.cfg.hard_mining_modifier = Some(Fixed::ONE);
         rules.fields.planet_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.fields.black_hole_dewarp_radius_multiplier = Some(Fixed::ONE);
         rules.custom_fire_arcs = Some(false);

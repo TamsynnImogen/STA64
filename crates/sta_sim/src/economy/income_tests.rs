@@ -239,3 +239,63 @@ fn a_node_without_a_rate_mines_at_the_engine_default() {
     let (_, metal, _) = run(db(&c, true, true), v(RING, 0), PlayerId(0), PERIOD * 10);
     assert_eq!(metal, Fixed::ZERO);
 }
+
+/// Metal paid over ten whole periods by a station of `profile` whose shots live `life` ticks,
+/// with the campaign `difficulty`.
+fn paid_with(profile: sta_content::Profile, life: u64, difficulty: Option<sta_content::Difficulty>) -> Fixed {
+    let mut c = case();
+    c.node.amounts = [None, None, Some(Fixed::from_int(100_000)), None];
+    let mut db = db_as(profile, &c, true, true);
+    let mut w = db.weapons().find(|w| w.odf == "o_beam").unwrap().clone();
+    w.duration = life;
+    let mut b = ContentBuilder::default().profile(profile).weapon(w);
+    for u in db.units() {
+        b = b.unit(u.clone());
+    }
+    let rules = db.rules().clone();
+    db = b.build().unwrap().with_rules(rules);
+    let seat = |id, control| crate::setup::PlayerSetup { id: PlayerId(id), team: sta_core::TeamId(id), race: "fx".into(), control };
+    let options = crate::setup::GameOptions { campaign_difficulty: difficulty, ..Default::default() };
+    let mut sim = crate::Sim::from_setup(&crate::setup::GameSetup {
+        seed: 3,
+        map: std::sync::Arc::new(sta_content::MapDef::empty()),
+        content: std::sync::Arc::new(db),
+        players: vec![seat(0, crate::setup::Control::Human), seat(1, crate::setup::Control::Idle)],
+        options,
+    });
+    spawn(&mut sim, "o_world", NEUTRAL, v(0, 0));
+    spawn(&mut sim, "o_station", PlayerId(0), v(RING, 0));
+    for _ in 0..PERIOD * 2 {
+        sim.step(&[]);
+    }
+    let metal = |sim: &crate::Sim| sim.view().players.iter().find(|p| p.id == PlayerId(0)).unwrap().resources.get(2).copied().unwrap_or(Fixed::ZERO);
+    let before = metal(&sim);
+    for _ in 0..PERIOD * 10 {
+        sim.step(&[]);
+    }
+    metal(&sim) - before
+}
+
+#[test]
+fn an_armada2_family_station_counts_every_live_shot() {
+    // 6 x 0.5 x 2 = 6 a second, 0.2 a tick per live shot.
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo4] {
+        assert!(near(paid_with(profile, u64::from(ALIVE), None), 74.0), "{profile:?}");
+        // Shots that live two periods overlap: two live at every tick.
+        assert!(near(paid_with(profile, u64::from(PERIOD) * 2, None), 180.0), "{profile:?}");
+        // A shot of no life still mines the tick it is fired on.
+        assert!(near(paid_with(profile, 0, None), 2.0), "{profile:?}");
+    }
+    // Native keeps one pulse a period, and none without a life.
+    assert!(near(paid_with(sta_content::Profile::Native, u64::from(PERIOD) * 2, None), 90.0));
+    assert_eq!(paid_with(sta_content::Profile::Native, 0, None), Fixed::ZERO);
+}
+
+#[test]
+fn the_campaign_difficulty_scales_the_human_players_station() {
+    let normal = 74.0;
+    let easy = paid_with(sta_content::Profile::Sta2Classic, u64::from(ALIVE), Some(sta_content::Difficulty::Easy));
+    assert!(near(easy, normal * f64::from(sta_content::CfgRules::DEFAULT_EASY_MINING_MODIFIER.to_f32())), "{easy:?}");
+    let hard = paid_with(sta_content::Profile::Fo4, u64::from(ALIVE), Some(sta_content::Difficulty::Hardcore));
+    assert!(near(hard, normal * f64::from(sta_content::CfgRules::DEFAULT_HARD_MINING_MODIFIER.to_f32())), "{hard:?}");
+}

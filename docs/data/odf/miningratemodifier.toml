@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Faction-wide multiplier on resource mining speed"
 
 [support]
-status = "partial"
-note = "Race factor on freighter mining (the freighter's race) and on orbital station income (the owner's race); absent counts 1. The single-player difficulty factor on top is not applied yet. Armada I has no reader, so STA64 ignores it there."
+status = "yes"
+note = "Race factor on freighter mining (the freighter's race) and on orbital station income (the owner's race); absent counts 1. In a single-player campaign mission the human player's mining also takes the difficulty factor from RTS_CFG.h (STA64 reads the level from the settings file; no options control yet). Armada I has no reader, so STA64 ignores it there."
 ignored = ["A1"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

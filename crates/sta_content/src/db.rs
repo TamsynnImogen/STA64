@@ -2188,6 +2188,7 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
         legacy_fire_arcs: _, // The owning unit's hardpoint digest records the effective gate.
         rear_arc: _, // Below, only when set, so other weapons keep their digest.
         rear_arc_event: _, // Digested through `rear_arc`.
+        endless_mining_beam: _, // Below, only when set (the sim reads it), as `cloak_keeps_shields`.
         key: _, odf: _, class: _, kind: _, range: _, damage: _, refire: _, shot_speed: _, ammunition_cost: _, resupply_filter: _, custom_arc: _, damage_controls: _,
         duration: _, fire_sound: _, fx: _, shot_scale: _, look: _, effect_ticks: _, energy_drain: _, energy_cost: _, a1_special: _, a2_special: _, federation: _, stock_object: _, stock_secondary: _, assimilatable: _,
         disable_weapons: _, decloak_on_hit: _, cloak_when_built: _, cloak_keeps_shields: _, initial_shot_delay_modifier: _, a1_utritium_scale: _, special_wave: _, // Presentation only (#1989).
@@ -2241,6 +2242,10 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
     // nonzero `unsafeCloakDistance` sets it, so such content digests differently (and stably).
     if w.cloak_keeps_shields {
         c.flag("cloak_keeps_shields", true);
+    }
+    // Only when set, so content whose mining beams have a `lifeSpan` keeps its digest.
+    if w.endless_mining_beam {
+        c.flag("endless_mining_beam", true);
     }
     // SIM-29, SIM-39: only when set, so content without the keys keeps its digest.
     if w.activate_on_team_change {

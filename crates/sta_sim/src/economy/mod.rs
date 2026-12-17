@@ -64,6 +64,8 @@ use crate::world::{Entities, EntityKind, Fnv, Table};
 pub const RESOURCES: usize = 4;
 
 mod ai_priority;
+mod beam_window;
+pub(crate) use beam_window::{BeamRow, mining_difficulty, mining_difficulty_of};
 pub(crate) use ai_priority::PlanRows;
 pub(crate) mod dock;
 mod freight_rules;
@@ -226,14 +228,16 @@ fn carriable_slot(db: &ContentDb, miner: &sta_content::UnitDef, node_def: Conten
     (0..RESOURCES as u8).find(|&r| offered[usize::from(r)] && miner.can_mine_resource(usize::from(r)))
 }
 
-/// Per tick, what a freighter of `def` takes from the node `node` before the trickle and the
-/// limits: Armada II family, the node's `miningRate` (absent: 10) times the freighter's race
-/// `miningRateModifier` (`modifier`; absent: 1); otherwise the freighter's own rate (Native) or 15.
-fn mining_rate(db: &ContentDb, cfg: &Cfg, node: ContentKey, modifier: Option<Fixed>) -> Fixed {
+/// Per tick, what one live mining shot of a freighter of `def` takes from the node `node` before the
+/// trickle and the limits: Armada II family, the node's `miningRate` (absent: 10) times the
+/// freighter's race `miningRateModifier` (`modifier`; absent: 1) times the campaign difficulty
+/// factor of its owner (`difficulty`; [`beam_window`]); otherwise the freighter's own rate (Native)
+/// or 15.
+fn mining_rate(db: &ContentDb, cfg: &Cfg, node: ContentKey, modifier: Option<Fixed>, difficulty: Option<Fixed>) -> Fixed {
     if !db.profile().is_armada2() {
         return cfg.rate;
     }
-    per_tick(orbital::product(node_rate(db, node), Fixed::ONE, modifier.unwrap_or(Fixed::ONE)))
+    per_tick(orbital::product(node_rate(db, node), difficulty.unwrap_or(Fixed::ONE), modifier.unwrap_or(Fixed::ONE)))
 }
 
 /// The node's `miningRate` per second (absent: the engine's default, read from the executable,
@@ -432,6 +436,12 @@ pub struct Economy {
     trade_display_to: Option<PlayerId>,
     /// Armada I per-team dilithium limits loaded from a campaign map.
     a1_dilithium_caps: Vec<(PlayerId, Fixed)>,
+    /// Each Armada II family freighter's mining weapon: its next shot and its live shots
+    /// ([`beam_window`]), ascending id. Saved, and hashed once any exists.
+    beams: BTreeMap<EntityId, beam_window::BeamClock>,
+    /// The single-player campaign's difficulty factor on each human seat's mining
+    /// ([`beam_window::mining_difficulty`]), ascending seat. Saved, and hashed once any exists.
+    mining_difficulty: Vec<(PlayerId, Fixed)>,
     /// Miners whose work was ended or redirected by an order since the last step: announced
     /// there. Empty between steps, not part of the state.
     announce: Vec<EntityId>,
@@ -567,7 +577,7 @@ impl Economy {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty() && self.ship_attacks.is_empty() && self.plans.is_empty()
+        self.stock.is_empty() && self.nodes.is_empty() && self.pools.is_empty() && self.miners.is_empty() && self.personnel.is_empty() && self.adjust.is_empty() && self.traders.is_empty() && self.latinum_traded.is_empty() && self.other_traded.is_empty() && self.trade_display_to.is_none() && self.a1_dilithium_caps.is_empty() && self.infinite.is_empty() && self.remembered.is_empty() && self.ship_attacks.is_empty() && self.plans.is_empty() && self.beams.is_empty() && self.mining_difficulty.is_empty()
     }
 
     /// A player's stock per resource id; empty until they have any.
@@ -1013,6 +1023,7 @@ impl Economy {
         events: &mut Vec<SimEvent>,
     ) {
         let ids: Vec<EntityId> = self.miners.iter().map(|(id, _)| id).collect();
+        self.tidy_beams(units, tick);
         // A derelict cannot advance its queue ticket. Release its claim before
         // computing occupancy so it cannot strand every later arrival. Retain
         // the cargo for salvage or recrewing. Engine damage alone is temporary.
@@ -1232,7 +1243,11 @@ impl Economy {
                         // CON-51, #1786: the node's trickle floor, infinity and depletion.
                         let infinite = self.is_infinite(db, m.node, node_def);
                         let race = attrs.race(id).or_else(|| db.unit(def).map(|d| d.race.as_str())).unwrap_or("");
-                        let rate = mining_rate(db, &cfg, node_def, db.rules().race_mining_rate_modifier(race));
+                        let mut rate = mining_rate(db, &cfg, node_def, db.rules().race_mining_rate_modifier(race), self.difficulty_factor(owner));
+                        // Armada II family: only while mining-beam shots live, each shot mining the rate.
+                        if let Some(shots) = self.beam_shots(db, def, id, m.res, tick) {
+                            rate = rate * Fixed::from_int(shots as i32);
+                        }
                         let room = (capacity - m.cargo).max(Fixed::ZERO);
                         let (take, rest) = mine_step(node_trickle(db, node_def, infinite), infinite, left, rate, room);
                         // Use the resource actually selected from the node's pools.
@@ -1565,6 +1580,8 @@ impl Economy {
             }
         }
         self.hash_remembered(h);
+        self.hash_beams(h);
+        self.hash_mining_difficulty(h);
         self.hash_ship_attacks(h);
         self.hash_plans(h);
         self.hash_personnel(h);
@@ -1657,6 +1674,8 @@ mod node_tests;
 mod node_choice_tests;
 #[cfg(test)]
 mod income_tests;
+#[cfg(test)]
+mod beam_window_tests;
 #[cfg(test)]
 mod mining_rate_tests;
 #[cfg(test)]

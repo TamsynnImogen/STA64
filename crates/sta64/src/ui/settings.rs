@@ -19,6 +19,8 @@
 //! - `player_name` and `relay`, the multiplayer name and relay address last used (UI-11);
 //! - `stock_folder`, a stock Armada II folder whose engine files a mod's mission conversion reads when the
 //!   install's own root has none (set by hand; no picker; empty or absent: none);
+//! - `campaign_difficulty = easy | normal | hard | hardcore`, the level single-player campaign missions start
+//!   on (set by hand; no control on the options screens yet; absent: normal);
 //! - `intro = true | false` ([`IntroSettings`]);
 //! - `version = 1`.
 //!
@@ -169,6 +171,8 @@ impl Stored {
                     s.settings.stock_folder = value.chars().filter(|c| !c.is_control()).take(400).collect();
                     true
                 }
+                "campaign_difficulty" => sta_content::Difficulty::from_key(value)
+                    .map(|level| s.settings.campaign_difficulty = level).is_some(),
                 "window_size" => crate::frontend::screens::WindowSize::from_key(value)
                     .map(|size| s.settings.window_size = size).is_some(),
                 "hud_layout" => crate::ui::hud::stock::layout::HudFit::from_key(value)
@@ -255,6 +259,9 @@ impl Stored {
         }
         if !st.stock_folder.is_empty() {
             let _ = writeln!(t, "stock_folder = {}", st.stock_folder);
+        }
+        if st.campaign_difficulty != sta_content::Difficulty::default() {
+            let _ = writeln!(t, "campaign_difficulty = {}", st.campaign_difficulty.key());
         }
         t += &self.bindings.to_text();
         t
@@ -804,10 +811,25 @@ mod tests {
         s.settings.master = 12.5;
         s.settings.lcars_ui = true;
         s.settings.stock_folder = "/stock/folder with spaces".into();
+        s.settings.campaign_difficulty = sta_content::Difficulty::Hardcore;
         s.intro = false;
         let (back, w) = Stored::parse(&s.to_text());
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn campaign_difficulty_defaults_to_normal_and_reads_every_level() {
+        use sta_content::Difficulty;
+        assert_eq!(Stored::default().settings.campaign_difficulty, Difficulty::Normal);
+        assert!(!Stored::default().to_text().contains("campaign_difficulty"), "the default is not written");
+        for level in Difficulty::ALL {
+            let (stored, warnings) = Stored::parse(&format!("campaign_difficulty = {}\n", level.key()));
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(stored.settings.campaign_difficulty, level);
+        }
+        let (bad, warnings) = Stored::parse("campaign_difficulty = brutal\n");
+        assert_eq!((bad.settings.campaign_difficulty, warnings.len()), (Difficulty::Normal, 1));
     }
 
     #[test]

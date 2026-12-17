@@ -1171,7 +1171,7 @@ impl Peer {
             map,
             content,
             players: start.player_setups(me),
-            options: start.options.clone(),
+            options: start.game_options(),
         };
         let mut peer = Peer::with_sim(start, &setup, sim, me, transport)
             .map_err(|e| CatchUpError::Router(e.to_string()))?;

@@ -152,7 +152,8 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// retires the turn stream's own speed: `Action::SetSpeed` is refused and `speed_percent` is 100.
 /// 108 adds the game setup's build-time modifier to `GameOptions`, which the lobby state and the
 /// start message carry.
-pub const PROTOCOL_VERSION: u16 = 108;
+/// 109 adds the campaign difficulty to `GameOptions` (always unset in a network game).
+pub const PROTOCOL_VERSION: u16 = 109;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -601,6 +602,15 @@ pub struct Start {
 }
 
 impl Start {
+    /// The match options as every peer sets up its sim: a network game is never a single-player
+    /// campaign, so a campaign difficulty is dropped whatever the message says (it would scale
+    /// only the seat each peer marks as its own, and the peers would part).
+    pub fn game_options(&self) -> GameOptions {
+        let mut options = self.options.clone();
+        options.campaign_difficulty = None;
+        options
+    }
+
     /// The players as the peer in seat `me` sets up its sim: its own seat
     /// is human; computer players run on the host only and arrive like
     /// remote input everywhere else, but every peer keeps them as AI seats
@@ -2367,7 +2377,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 108);
+        assert_eq!(PROTOCOL_VERSION, 109);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2377,7 +2387,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x2034_96c1_ba56_e235;
+    const GOLDEN: u64 = 0xe69c_8548_53d8_e1f1;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -3078,6 +3088,17 @@ mod tests {
         };
         assert_eq!(game(50), game(50));
         assert_ne!(game(50), game(100));
+    }
+
+    /// A network game is never a single-player campaign: every peer sets up its sim without the
+    /// campaign difficulty, whatever the start message carries (each peer marks only its own seat
+    /// human, so a factor would part the peers).
+    #[test]
+    fn a_network_start_drops_the_campaign_difficulty() {
+        let mut sent = start();
+        sent.options.campaign_difficulty = Some(sta_content::Difficulty::Easy);
+        assert_eq!(sent.game_options().campaign_difficulty, None);
+        assert_eq!(sent.game_options().build_time_percent, sent.options.build_time_percent, "nothing else changes");
     }
 
     #[test]

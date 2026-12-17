@@ -1,0 +1,6 @@
+file = "RTS_CFG.h"
+entry = "EASY_MINING_MODIFIER"
+status = "yes"
+note = "Factor on the human player's freighter and orbital mining in a single-player campaign mission on the easy level, on top of the race miningRateModifier; absent: the engine's built-in value. Computer players, skirmish and network games never take it. STA64 reads the level from the settings file (no options control yet)."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

@@ -89,7 +89,7 @@ impl Peer {
             map,
             content,
             players: start.player_setups(me),
-            options: start.options.clone(),
+            options: start.game_options(),
         };
         let sim = Sim::from_setup(&setup);
         Peer::with_sim(start, &setup, sim, me, transport)
@@ -124,7 +124,7 @@ impl Peer {
             map,
             content,
             players: start.player_setups(me),
-            options: start.options.clone(),
+            options: start.game_options(),
         };
         let sim = Sim::from_setup(&setup);
         let router = LockstepRouter::spectator(start, me, transport)?;

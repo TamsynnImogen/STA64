@@ -40,6 +40,8 @@ fn orbit_builder(profile: Option<sta_content::Profile>, range: i32, too_close: O
     let mut beam = WeaponDef::new("fx_minebeam", "minebm", WeaponKind::Projectile);
     beam.range = Fixed::from_int(range);
     beam.refire = 45;
+    // Each shot lives until the next, so the freighter mines every tick (`beam_window`).
+    beam.duration = 45;
     let mut orbiter = base.units().find(|u| u.odf == "fx_miner").unwrap().clone();
     orbiter.odf = "fx_orbiter".into();
     orbiter.radius = Fixed::from_int(10);

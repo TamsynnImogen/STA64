@@ -96,6 +96,12 @@ pub struct GameOptions {
     /// original's (read from the executables and hooks, static).
     #[serde(default = "build_time_default")]
     pub build_time_percent: u16,
+    /// The difficulty the player chose for a single-player campaign mission; `None` for every
+    /// other game (skirmish, network). In the Armada II family it scales the human player's mining
+    /// (`economy::mining_difficulty`; read from the executable, static); it changes nothing else
+    /// yet.
+    #[serde(default)]
+    pub campaign_difficulty: Option<sta_content::Difficulty>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -115,7 +121,7 @@ fn build_time_default() -> u16 {
 impl Default for GameOptions {
     fn default() -> Self {
         GameOptions { starting_resources: Default::default(), officer_limit: 0, directors_cut: false, allow_warp: true, armada_one_diplomacy: None,
-            tech_level: sta_content::tech_level::DEFAULT_TECH_LEVEL, build_time_percent: sta_content::build_time::DEFAULT_PERCENT }
+            tech_level: sta_content::tech_level::DEFAULT_TECH_LEVEL, build_time_percent: sta_content::build_time::DEFAULT_PERCENT, campaign_difficulty: None }
     }
 }
 

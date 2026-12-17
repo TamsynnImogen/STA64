@@ -1,0 +1,11 @@
+# PR #2194: Mining: beam pulses and the campaign difficulty, as in the original
+
+Evidence grade: read from the executable, static (stock Armada II); the Fleet Operations hooks and Roots leave both rules alone (derived).
+
+| key / rule | profiles | before (STA64) | after | why |
+|---|---|---|---|---|
+| freighter mining with a mining beam (`lifeSpan`, `shotDelay`) | Sta2Classic, Fo3, FleetOps4, Fo4 | mined the rate every tick of its work at the node | mines only while one of its mining-beam shots lives; a shot is fired every shot delay of the mining weapon and lives the ordnance's `lifeSpan`, and overlapping shots each mine the rate. Where the shot delay is longer than the life, income drops by that share; where it is shorter, shots overlap and income rises | the engines credit mining only from a live mining-beam ordnance and fire it again on the weapon timer without waiting for the last shot |
+| orbital station income, shots that outlive the shot delay | Sta2Classic, Fo3, FleetOps4, Fo4 | one pulse per shot delay, never more than one live | every live shot pays, so overlapping shots add up | same rule as freighters |
+| mining ordnance with `lifeSpan` 0 | Sta2Classic, Fo3, FleetOps4, Fo4 | a station earned nothing | a shot mines the tick it is fired on | the engine deletes the beam only after the frame it mined on |
+| mining ordnance without `lifeSpan` | Sta2Classic, Fo3, FleetOps4, Fo4 | a station earned nothing; a freighter mined every tick | every shot lives on while the freighter works the node (a station: for good), and the shots add up (STA64 counts at most a thousand) | the root ordnance template's life is effectively endless |
+| single-player campaign difficulty | Sta2Classic, Fo3, FleetOps4, Fo4 | no difficulty level; mining never scaled | a campaign mission starts on the level of the settings file's `campaign_difficulty` (default normal): easy multiplies the human player's freighter and orbital income by `EASY_MINING_MODIFIER`, hard and hardcore by `HARD_MINING_MODIFIER` (built-in values when the header has none); computer players, skirmish and network games are unchanged | the engines read the level in the mining routine for the local human team in single-player games only |

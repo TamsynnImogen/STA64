@@ -1446,7 +1446,7 @@ impl Session {
             map: info.def.clone(),
             content: self.selected.clone(),
             players: start.player_setups(self.me),
-            options: start.options.clone(),
+            options: start.game_options(),
         };
         let inner = self.transport.take().ok_or("The connection is closed.")?;
         let transport: Box<dyn Transport> = Box::new(Early { first: std::mem::take(&mut self.early), inner });
