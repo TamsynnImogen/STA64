@@ -1,4 +1,4 @@
-# PR #NN: Roots keys: stopped craft and planets displace move goals, as in the original
+# PR #2174: Roots keys: stopped craft and planets displace move goals, as in the original
 
 Evidence grade for every row: read from the executable, static (stock Armada II; Fleet
 Operations 3.x, Evolution and Roots run the same routines unchanged). Armada I and Native
