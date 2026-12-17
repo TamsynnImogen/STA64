@@ -186,6 +186,14 @@ impl Sim {
     ) -> Option<EntityId> {
         let content = self.content.as_ref()?;
         let def = content.unit(key).filter(|d| d.a1_officer_upgrade_gain.is_none())?;
+        // The Armada II family places a flagged class at `y = -distanceBelowGrid`, whatever height it is given
+        // (read from the executable, static). Only the flag sinks: Roots' positive `distanceBelowGrid` on craft
+        // and stations is an AI tag.
+        let pos = if content.profile().is_armada2() && def.moves_below_combat_area() {
+            Vec3 { y: -def.stats.distance_below_grid.unwrap_or(Fixed::ZERO), ..pos }
+        } else {
+            pos
+        };
         let id = self.units.spawn(Entity::from_def(
             def,
             content.features(),

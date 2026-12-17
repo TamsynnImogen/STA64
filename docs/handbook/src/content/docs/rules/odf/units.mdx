@@ -109,3 +109,13 @@ changes whitespace unless you ask it to group the keys.
 Mods you adapt for STA64 should still load on their original engine. Add only
 keys the original engines ignore, or leave them out (D3).
 :::
+
+## Objects placed below the grid
+
+In the Armada II family a class with `moveBelowCombatArea` true is placed at
+`y = -distanceBelowGrid`, whatever height the map or script gives it; a
+negative depth raises it. Only the black hole class sets the flag when the
+file has none; moons, wormholes and latinum do not. `distanceBelowGrid` alone
+sinks nothing: Roots uses a positive value on craft and stations as an AI
+grouping tag. The black hole's pull follows its height, so a sunk hole also
+pulls downward. Armada I keeps the given height.

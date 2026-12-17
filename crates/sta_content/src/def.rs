@@ -1183,6 +1183,9 @@ pub struct UnitStatsDef {
     pub collision_radius: Option<Fixed>,
     /// `distanceBelowGrid`: a shared AI build-list identity in the Roots profile when positive.
     pub distance_below_grid: Option<Fixed>,
+    /// `moveBelowCombatArea` as written: a flagged class is placed at `y = -distanceBelowGrid` (Armada II
+    /// family). Absent, the class default applies ([`UnitDef::moves_below_combat_area`]).
+    pub move_below_combat_area: Option<bool>,
     /// `shieldPad`.
     pub shield_pad: Option<Fixed>,
     /// `maxExtraWeapons` (Armada II).
@@ -1332,6 +1335,13 @@ pub const STARBASE_FOOTPRINT_BUFFER: f64 = 100.0;
 pub const ROOTS_SOUTH_BUFFER: f64 = 0.1;
 
 impl UnitDef {
+    /// Whether the class is placed below the grid (`moveBelowCombatArea`). Absent, only the black hole
+    /// class sets it; moons, wormholes, latinum and every other class do not (read from the executable,
+    /// static). `distanceBelowGrid` alone never counts: Roots uses a positive value as an AI tag.
+    pub fn moves_below_combat_area(&self) -> bool {
+        self.stats.move_below_combat_area.unwrap_or(self.class.0 == "blackhole_obj")
+    }
+
     /// Armada II's directional class margins, in west, south, east, north order:
     /// each widens the model box on its model-local side. Absent keys are 0,
     /// except `southBuffer` under Roots (see [`ROOTS_SOUTH_BUFFER`]).

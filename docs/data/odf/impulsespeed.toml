@@ -7,5 +7,5 @@ purpose = "Craft speed on move orders without targets or when chasing moving tar
 
 [support]
 status = "partial"
-note = "Class-level physics, all games. Armada II family: with a positive combatSpeed an absent impulseSpeed takes the craft root class value (no craft class overrides it) and the unit moves; STA64 follows. An explicit value of zero or less keeps a static unit in STA64, while the original gives it a control capped at no speed (interim)."
+note = "Class-level physics, all games. Armada II family: with a positive combatSpeed an absent impulseSpeed takes the craft root class value (no craft class overrides it) and the unit moves; STA64 follows. An explicit value of zero or less with a positive combatSpeed: the original keeps a control that cannot move and turns at its full turn rate (the at-rest speed ratio is undefined); every shipped file of this shape has zero turn keys, so STA64's static unit matches. A mod with non-zero turn keys differs: kept as STA64's choice. Executable (static)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

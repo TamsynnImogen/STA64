@@ -7,5 +7,5 @@ purpose = "Places the object below the map plane (description absent in the guid
 
 [support]
 status = "partial"
-note = "Applied for wormhole gates only. In the Armada II family the black-hole class sets it by default and moons do not; Armada I sinks moons, the black hole and wormholes (paused). Not applied to black holes yet: see `distanceBelowGrid`. Executable (static)."
+note = "Armada II family: a flagged class is placed at y = minus distanceBelowGrid (done, every creation path); the black-hole class sets it by default, moons, wormholes and latinum do not. Also read for wormhole gates. Armada I sinks moons, the black hole and wormholes (paused). See `distanceBelowGrid`. Executable (static)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
