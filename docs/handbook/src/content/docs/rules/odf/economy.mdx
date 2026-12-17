@@ -166,8 +166,10 @@ Each profile reads the freighter and economy keys its original game reads:
   decommission cost nobody anything.
 - **Start resources** (Armada II family). A race without a `normal<Resource>`,
   `normalCrew`, `lots<Resource>` or `lotsCrew` key starts at zero of that
-  resource in a skirmish, crew included. The originals' mission maps take the
-  `RTS_CFG.h` start instead; STA64 does not do that yet (interim).
+  resource in a skirmish, crew included. Mission maps take no race start:
+  each team starts with the map's team table (the originals pre-load the
+  `RTS_CFG.h` start first; STA64 does that only in Armada I, so an Armada II
+  family mission map without a team table starts bare, interim).
 - **Officer-cap carriers** (Roots only). Give a class one fixed sentinel value
   in `percentNebulaWarn` (the Roots engine's; it stays the nebula warning
   threshold too) and its `maxExtraWeapons` becomes an officer-limit bonus: a
