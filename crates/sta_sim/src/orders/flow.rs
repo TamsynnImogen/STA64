@@ -10,7 +10,7 @@
 //!   the order, so the follow-up runs when the special took): with `switchToAttack` (absent
 //!   on), an enemy target whose ordnance does not set `forceInvalidateTarget` becomes an
 //!   attack order on it, any other special an attack order without a target (taken by a craft
-//!   with the COMBAT type bit, a special counting as its weapon). With the key
+//!   with the COMBAT type bit and a regular weapon). With the key
 //!   off, `needTarget` on stops the craft and `needTarget` off (absent) leaves its order,
 //!   except that a cloak stops a craft in an attack state.
 //!   Toggles (self-destruct, regeneration) and Fleet Operations rams take no follow-up: a
@@ -87,10 +87,13 @@ impl Sim {
                     order(self, Order::Attack { units: vec![id], target: t });
                 }
                 // The engine's new-command check takes an attack without a target from a craft
-                // whose class has the COMBAT type bit and that has a weapon list; that list holds
-                // every weapon the class names, specials included, so the special that just fired
-                // is enough (read from the executable, static).
-                None if !def.combat_orders_refused => {
+                // whose class has the COMBAT type bit and that has a weapon list, and that list
+                // holds the specials too (read from the executable, static). STA64 still asks for
+                // a regular weapon as well: its attack without a target would take a craft whose
+                // only weapons are specials off a running special's own travel (a separated
+                // craft's rejoin), which the engine's attack command was not read to do. Open,
+                // `docs/todo/odf-giveorder-final.md`.
+                None if !def.combat_orders_refused && crate::combat::weapons::armed(db, def) => {
                     order(self, Order::AttackAny { units: vec![id] });
                 }
                 None => {}

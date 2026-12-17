@@ -259,12 +259,12 @@ fn a_cloak_with_the_key_off_stops_a_craft_in_an_attack_state_only() {
     }
 }
 
-/// The attack without a target that follows a special goes to a craft whose class has the COMBAT
-/// type bit, also when its only weapons are specials: the engine's new-command check asks for the
-/// bit and a weapon list, which holds the specials too (read from the executable, static).
+/// The attack without a target that follows a special needs the COMBAT type bit: the engine's
+/// new-command check asks for it (read from the executable, static). STA64 also still asks for a
+/// regular weapon (open: the engine's check counts the specials).
 #[test]
-fn the_attack_without_a_target_after_a_special_needs_the_combat_bit_not_a_regular_weapon() {
-    for (caster, takes) in [("st_caster", true), ("st_pure", true), ("st_mute", false)] {
+fn the_attack_without_a_target_after_a_special_needs_the_combat_bit() {
+    for (caster, takes) in [("st_caster", true), ("st_pure", false), ("st_mute", false)] {
         let mut s = scene(Profile::Sta2Classic, caster, |_| {});
         let friend = s.friend;
         cast(&mut s, 1, Target::Entity(friend));

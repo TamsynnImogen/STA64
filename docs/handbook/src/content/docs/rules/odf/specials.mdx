@@ -123,8 +123,8 @@ weapon changes what the craft is doing, by keys of the weapon:
 - `switchToAttack` (absent: on). Once the special has fired, an enemy target
   whose ordnance does not set `forceInvalidateTarget` becomes an attack order
   on it; any other special becomes an attack order without a target, which a
-  craft takes when its class has the COMBAT type bit (`combat = 1`), also when
-  its only weapons are specials. With the
+  craft with a regular weapon takes when its class has the COMBAT type bit
+  (`combat = 1`). With the
   key off, `needTarget = 1` leaves the craft stopped and `needTarget = 0`
   leaves its order alone (a cloak stops a craft that is in an attack state).
 - Armada I reads `switchToAttack` but its specials are not changed here.
