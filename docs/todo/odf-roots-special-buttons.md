@@ -1,4 +1,4 @@
-# Roots keys: special-weapon buttons placed as in the original (PR #NN)
+# Roots keys: special-weapon buttons placed as in the original (PR #2179)
 
 ## Follow-ups
 

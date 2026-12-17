@@ -1,4 +1,4 @@
-# PR #NN: Roots keys: special-weapon buttons placed as in the original
+# PR #2179: Roots keys: special-weapon buttons placed as in the original
 
 Evidence grade: read from the executable, static.
 
