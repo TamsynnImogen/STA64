@@ -2461,7 +2461,8 @@ pub struct ResourceWeaponDef {
 /// (read from the hooks and the executable, static). Filled for the hook profiles only.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct StatusMatch {
-    /// The weapon's own `classLabel` (its weapon type), lower case.
+    /// The weapon's own `classLabel`, lower case. The engines compare a type code each weapon
+    /// class's prototype sets, one per class label in the constructors read (executable, static).
     pub weapon_type: String,
     /// `buttonSlot`, 0 when absent.
     pub button_slot: i64,

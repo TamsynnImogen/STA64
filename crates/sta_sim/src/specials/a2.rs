@@ -631,13 +631,14 @@ impl Specials {
         })
     }
 
+    /// Carries a special's recharge; an old special that is ready makes the new one ready.
     pub(crate) fn copy_preserved_a2(&mut self, old: EntityId, new: EntityId, from: u8, to: u8) {
-        if let Ok(index) = self.a2.cooling.binary_search_by_key(&(old, from), |row| (row.0, row.1)) {
-            let until = self.a2.cooling[index].2;
-            match self.a2.cooling.binary_search_by_key(&(new, to), |r| (r.0, r.1)) {
-                Ok(index) => self.a2.cooling[index].2 = until,
-                Err(index) => self.a2.cooling.insert(index, (new, to, until)),
-            }
+        let until = self.a2.cooling.binary_search_by_key(&(old, from), |row| (row.0, row.1)).ok().map(|index| self.a2.cooling[index].2);
+        match (self.a2.cooling.binary_search_by_key(&(new, to), |r| (r.0, r.1)), until) {
+            (Ok(index), Some(until)) => self.a2.cooling[index].2 = until,
+            (Err(index), Some(until)) => self.a2.cooling.insert(index, (new, to, until)),
+            (Ok(index), None) => { self.a2.cooling.remove(index); }
+            (Err(_), None) => {}
         }
     }
     pub(crate) fn launch_stock_artillery(&mut self, tick: Tick, caster: &Entity, weapon: &WeaponDef, at: Vec3) {

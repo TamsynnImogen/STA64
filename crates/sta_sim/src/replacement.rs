@@ -38,7 +38,9 @@ fn reverses_tech(profile: sta_content::Profile, mode: i64) -> bool {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Mount {
     ready: Tick,
-    children: Vec<EntityId>,
+    /// The `concurrentChilds` child slots, as the hooks keep them: a slot is freed when its
+    /// child is gone or has changed owner, and a new child takes the first free slot.
+    children: Vec<Option<EntityId>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -59,7 +61,9 @@ impl Replacements {
         self.0.remove(id);
         for (_, actor) in self.0.iter_mut() {
             for (_, mount) in &mut actor.mounts {
-                mount.children.retain(|&child| child != id);
+                for slot in &mut mount.children {
+                    if *slot == Some(id) { *slot = None; }
+                }
             }
         }
     }
@@ -77,8 +81,8 @@ impl Replacements {
             !units.contains(*id)
                 || !actor.mounts.windows(2).all(|pair| pair[0].0 < pair[1].0)
                 || actor.mounts.iter().any(|(_, mount)| {
-                    !mount.children.windows(2).all(|pair| pair[0] < pair[1])
-                        || mount.children.iter().any(|&child| !units.contains(child))
+                    let live: Vec<EntityId> = mount.children.iter().flatten().copied().collect();
+                    live.iter().enumerate().any(|(i, child)| !units.contains(*child) || live[..i].contains(child))
                 })
         }) {
             return None;
@@ -99,7 +103,7 @@ impl Replacements {
                 hash.u64(mount.ready);
                 hash.u64(mount.children.len() as u64);
                 for child in &mount.children {
-                    hash.u64(u64::from(child.0));
+                    hash.u64(child.map_or(0, |child| u64::from(child.0) + 1));
                 }
             }
         }
@@ -180,9 +184,22 @@ impl Sim {
                 }
                 if let (Some(old_rule), Some(new_rule)) = (&old_weapon.replace, &new_weapon.replace) {
                     let mut mount = self.replacements.mount(source.id, from).cloned().unwrap_or_default();
-                    mount.children.truncate(old_rule.options.concurrent_children.min(new_rule.options.concurrent_children));
+                    self.free_moved_children(&mut mount, source.owner);
+                    let cap = new_rule.options.concurrent_children;
+                    mount.children.truncate(old_rule.options.concurrent_children.min(cap));
+                    mount.children.resize(cap, None);
                     self.replacements.set_mount(new, to, mount);
                 }
+            }
+        }
+    }
+
+    /// Frees the child slots whose child is gone or no longer `owner`'s (the hooks free a slot
+    /// when its child dies or changes team; read from the hooks, static).
+    fn free_moved_children(&self, mount: &mut Mount, owner: PlayerId) {
+        for slot in &mut mount.children {
+            if slot.is_some_and(|child| self.units.get(child).is_none_or(|u| u.owner != owner)) {
+                *slot = None;
             }
         }
     }
@@ -430,9 +447,10 @@ impl Sim {
         if manual && self.clock < mount.ready {
             return false;
         }
-        mount.children.retain(|&child| self.units.get(child).is_some_and(|u| u.owner == source.owner));
+        self.free_moved_children(&mut mount, source.owner);
+        mount.children.resize(options.concurrent_children, None);
         let room = if options.concurrent_children == 0 { usize::MAX }
-            else { options.concurrent_children.saturating_sub(mount.children.len()) };
+            else { mount.children.iter().filter(|slot| slot.is_none()).count() };
         if room == 0 {
             return false;
         }
@@ -572,7 +590,10 @@ impl Sim {
         if options.keep_owner {
             mount.ready = self.clock.saturating_add(weapon.refire);
             if options.concurrent_children > 0 {
-                mount.children.extend(spawned.iter().copied());
+                let mut spawned = spawned.iter().copied();
+                for slot in mount.children.iter_mut().filter(|slot| slot.is_none()) {
+                    *slot = spawned.next();
+                }
             }
             self.replacements.set_mount(id, index, mount);
         } else {

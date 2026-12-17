@@ -174,18 +174,60 @@ fn a_cannon_carries_its_timer_but_restarts_its_delay_cycle() {
 }
 
 #[test]
-fn a_replacement_weapon_carries_its_timer_and_children_up_to_the_smaller_cap() {
+fn a_replacement_weapon_carries_its_timer_and_child_slots_up_to_the_smaller_cap() {
     let db = content(Profile::Fo4, &[("rx_one", &["rx_spawner"]), ("rx_two", &["rx_spawner_small"]), ("rx_child", &[])]);
     let mut sim = world(&db);
     let id = spawn(&mut sim, &db, "rx_one");
     let children: Vec<EntityId> = (0..3).map(|_| spawn(&mut sim, &db, "rx_child")).collect();
     let ready = sim.clock + 50;
-    sim.replacements.set_mount(id, 0, Mount { ready, children: children.clone() });
+    // Slot 0 is free: the slots keep their places, so only the child in slot 1 fits the new cap of 2.
+    sim.replacements.set_mount(id, 0, Mount { ready, children: vec![None, Some(children[0]), Some(children[1])] });
     let new = script_replace(&mut sim, &db, id, "rx_two");
     let mount = sim.replacements.mount(new, 0).expect("the carried mount");
-    assert_eq!((mount.ready, mount.children.as_slice()), (ready, &children[..2]));
+    assert_eq!((mount.ready, mount.children.as_slice()), (ready, &[None, Some(children[0])][..]));
     // The replacement link keeps the carried mount.
     assert_eq!(sim.replacements.0.get(new).and_then(|a| a.parent), db.key("rx_one"));
+    // A child that is gone frees its slot in place.
+    sim.replacements.remove(children[0]);
+    assert_eq!(sim.replacements.mount(new, 0).unwrap().children, [None, None]);
+}
+
+#[test]
+fn a_child_that_changed_owner_frees_its_slot_before_the_copy() {
+    let db = content(Profile::Fo4, &[("rx_one", &["rx_spawner"]), ("rx_two", &["rx_spawner"]), ("rx_child", &[])]);
+    let mut sim = world(&db);
+    let id = spawn(&mut sim, &db, "rx_one");
+    let kept = spawn(&mut sim, &db, "rx_child");
+    let lost = spawn(&mut sim, &db, "rx_child");
+    sim.units.get_mut(lost).unwrap().owner = PlayerId(2);
+    sim.replacements.set_mount(id, 0, Mount { ready: 0, children: vec![Some(lost), Some(kept)] });
+    let new = script_replace(&mut sim, &db, id, "rx_two");
+    assert_eq!(sim.replacements.mount(new, 0).unwrap().children, [None, Some(kept), None]);
+}
+
+#[test]
+fn a_ready_old_weapon_makes_the_new_one_ready_over_its_initial_delay() {
+    let db = content(Profile::Fo4, &[("rx_one", &["rx_beam"]), ("rx_two", &["rx_beam_kept"])]);
+    let mut sim = world(&db);
+    let old = spawn(&mut sim, &db, "rx_one");
+    let new = spawn(&mut sim, &db, "rx_two");
+    // The new weapon's own initial delay, and an old weapon with no timer at all.
+    reload(&mut sim, &db, new, 0, 80);
+    let source = sim.units.get(old).unwrap().clone();
+    sim.copy_preserved_weapons(&db, &source, new);
+    assert_eq!(sim.weapons.mount_ready(new, 0), Some(0));
+}
+
+#[test]
+fn a_carried_timer_survives_save_and_load() {
+    let db = content(Profile::Fo4, &[("rx_one", &["rx_beam"]), ("rx_two", &["rx_beam_kept"])]);
+    let mut sim = world(&db);
+    let id = spawn(&mut sim, &db, "rx_one");
+    reload(&mut sim, &db, id, 0, 100);
+    let new = script_replace(&mut sim, &db, id, "rx_two");
+    let loaded = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+    assert_eq!(loaded.weapons.mount_ready(new, 0), sim.weapons.mount_ready(new, 0));
+    assert_eq!(loaded.digest(), sim.digest());
 }
 
 #[test]

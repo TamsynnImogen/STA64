@@ -991,11 +991,15 @@ impl Weapons {
     /// passes the delay its timer counts down (the tick held here covers both), not its place in
     /// the delay cycle or its target list: the new cannon starts its cycle at the first delay
     /// (read from the hooks, static).
+    /// An old hardpoint without a timer is ready, and passes that on over the new weapon's
+    /// initial delay.
     pub(crate) fn copy_preserved_mount(&mut self, old: EntityId, new: EntityId, from: usize, to: usize, mount_count: usize) {
-        if let Some(mount) = self.mounts.get(old).and_then(|mounts| mounts.get(from)).cloned() {
-            if self.mounts.get(new).is_none() { self.mounts.insert(new, vec![Mount { ready: 0 }; mount_count]); }
-            if let Some(slot) = self.mounts.get_mut(new).and_then(|mounts| mounts.get_mut(to)) { *slot = mount; }
+        let mount = self.mounts.get(old).and_then(|mounts| mounts.get(from)).copied().unwrap_or(Mount { ready: 0 });
+        if self.mounts.get(new).is_none() {
+            if mount.ready == 0 { return; }
+            self.mounts.insert(new, vec![Mount { ready: 0 }; mount_count]);
         }
+        if let Some(slot) = self.mounts.get_mut(new).and_then(|mounts| mounts.get_mut(to)) { *slot = mount; }
     }
 
     #[cfg(test)]
