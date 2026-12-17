@@ -433,3 +433,23 @@ fn restoring_an_earlier_fractional_refund_keeps_its_original_cost_basis() {
     assert_eq!(w.sim.digest(), resumed.digest());
     assert_eq!(w.stock(2) - before, Fixed::from_int(300));
 }
+
+/// A decommission never reaches the hooks' destroy routine: it returns the recycle share and the
+/// owner pays no `destroyed*Cost` (read from the hooks, static).
+#[test]
+fn a_decommission_charges_no_destroyed_cost() {
+    let gained = |cost: Option<sta_content::DestroyedCost>| {
+        let d = db_profile(Profile::Fo4, move |u| if u.odf == "fx_cruiser" {
+            u.repair.recycles_in_place = Some(true);
+            u.destroyed_cost = cost;
+        });
+        let mut w = world(d, 600);
+        let (ship, before) = (w.ship, w.stock(0));
+        assert!(!rejected(&w.order(vec![ship], None)));
+        w.run(60 * 30);
+        assert!(w.sim.unit(ship).is_none(), "recycled");
+        w.stock(0) - before
+    };
+    let cost = sta_content::DestroyedCost { resources: [Fixed::from_int(200), Fixed::ZERO, Fixed::ZERO, Fixed::ZERO], crew: Fixed::ZERO };
+    assert_eq!(gained(Some(cost)), gained(None));
+}

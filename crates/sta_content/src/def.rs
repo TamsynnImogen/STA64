@@ -1109,8 +1109,9 @@ pub struct UnitDef {
     /// `freighterSize` (the Fleet Operations hooks only): how much of a node's computer-player
     /// freighter allowance this freighter takes. `None` when the ODF has no such key.
     pub freighter_size: Option<i64>,
-    /// `autoExpireTime` (read in the Fleet Operations profiles and Native only), else
-    /// `lifeTimer`, in ticks; the object removes itself that long after it appears (SIM-28).
+    /// In ticks: `autoExpireTime` (read in the Fleet Operations profiles and Native only) on any
+    /// class but a utritium ball, a ball's `lifeTimer`, or (Roots) a latinum object's
+    /// `lifeTimer`; the object removes itself that long after it appears (SIM-28).
     pub life: Option<Tick>,
     /// `life` comes from a non-zero `autoExpireTime`: the Fleet Operations hooks count it down for
     /// every craft class and expire the unit at zero, visible or not (read from the hooks, static).

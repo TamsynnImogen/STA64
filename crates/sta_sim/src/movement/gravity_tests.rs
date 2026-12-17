@@ -449,3 +449,79 @@ fn an_invincible_craft_is_still_destroyed_by_a_black_hole() {
     assert!(sim.unit(invincible).is_none(), "destroyed");
     assert!(sim.unit(immortal).is_some(), "CraftCannotDie spares it");
 }
+
+/// A black-hole loss reaches the hooks' destroy routine, so the owner pays the class's
+/// `destroyed*Cost` (here a refund) as for any other destroy, class-invincible or not; a unit
+/// already in its dying phase paid at its start and pays nothing more (read from the hooks and
+/// the executable, static). The key is read under the hooks only (`sta_content::freight`).
+#[test]
+fn a_black_hole_loss_charges_the_destroyed_cost_once() {
+    use crate::view::UnitFlags;
+    use sta_content::resources::METAL;
+    let refund = |metal: i32| sta_content::DestroyedCost {
+        resources: [Fixed::ZERO, Fixed::ZERO, n(metal), Fixed::ZERO], crew: Fixed::ZERO,
+    };
+    for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut craft = UnitDef::new("craft", "craft");
+        craft.hull = n(100);
+        craft.movement = MoveStats::from_f32(60.0, 1.0, 1.0, 1.0, 1.0);
+        craft.fleet_policy.invincible = true;
+        craft.destroyed_cost = Some(refund(-50));
+        let mut well = UnitDef::new("well", "blackhole_obj");
+        well.black_hole = Some(sta_content::def::BlackHoleDef { radius: n(100), event_radius: n(10), force: n(50) });
+        let db = Arc::new(ContentDb::builder().profile(profile).features(profile.features())
+            .unit(craft).unit(well).build().unwrap());
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 5, map: Arc::new(sta_content::MapDef::empty()), content: db.clone(),
+            players: vec![PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "st".into(), control: Control::Idle }],
+            options: GameOptions::default(),
+        });
+        let heading = (Fixed::ZERO, Fixed::ONE);
+        sim.spawn_def(db.key("well").unwrap(), PlayerId::BENCH, Vec3::ZERO, heading).unwrap();
+        let lost = sim.spawn_def(db.key("craft").unwrap(), PlayerId(1), at(0, 400, 10), heading).unwrap();
+        sim.economy.set_stock(PlayerId(1), [n(100), Fixed::ZERO, n(100), Fixed::ZERO]);
+        let metal = |sim: &Sim| sim.economy.stock_of(PlayerId(1))[METAL];
+        let before = metal(&sim);
+        assert_eq!(sim.step_black_holes(), vec![PlayerId(1)], "{profile:?}");
+        assert!(sim.unit(lost).is_none(), "{profile:?}: the invincible flag does not spare it");
+        assert_eq!(metal(&sim), before + n(50), "{profile:?}: the owner is refunded");
+
+        let dying = sim.spawn_def(db.key("craft").unwrap(), PlayerId(1), at(0, 400, 10), heading).unwrap();
+        let unit = sim.units.get_mut(dying).unwrap();
+        unit.flags = unit.flags.with(UnitFlags::DYING, true);
+        let before = metal(&sim);
+        assert!(sim.despawn_into_black_hole(dying, Vec3::ZERO));
+        assert_eq!(metal(&sim), before, "{profile:?}: paid when its dying phase started");
+    }
+}
+
+/// Stock Armada II reads no `destroyed*Cost`: the same black-hole loss, loaded from an ODF that
+/// sets the key, charges nothing (read from the executable, static).
+#[test]
+fn a_stock_black_hole_loss_charges_nothing() {
+    use sta_content::resources::METAL;
+    // The craft as the stock loader reads it from an ODF that sets the key.
+    let files = [("boat", "classLabel = \"wingman\"\nmaxHealth = 100\ndestroyedMetalCost = -50\n")];
+    let stems: Vec<String> = files.iter().map(|(n, _)| (*n).to_owned()).collect();
+    let mut read = |name: &str, _| files.iter().find(|(f, _)| format!("{f}.odf") == name).map(|(_, t)| (*t).to_owned());
+    let loaded = sta_content::odf::load_with(Profile::Sta2Classic, &Default::default(), &stems, &mut read).unwrap().0;
+    let mut boat = loaded.unit(loaded.key("boat").unwrap()).unwrap().clone();
+    assert_eq!(boat.destroyed_cost, None);
+    boat.movement = MoveStats::from_f32(60.0, 1.0, 1.0, 1.0, 1.0);
+    let mut hole = UnitDef::new("hole", "blackhole_obj");
+    hole.black_hole = Some(sta_content::def::BlackHoleDef { radius: n(100), event_radius: n(10), force: n(50) });
+    let db = Arc::new(ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features())
+        .unit(boat).unit(hole).build().unwrap());
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 5, map: Arc::new(sta_content::MapDef::empty()), content: db.clone(),
+        players: vec![PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "st".into(), control: Control::Idle }],
+        options: GameOptions::default(),
+    });
+    let heading = (Fixed::ZERO, Fixed::ONE);
+    sim.spawn_def(db.key("hole").unwrap(), PlayerId::BENCH, Vec3::ZERO, heading).unwrap();
+    let lost = sim.spawn_def(db.key("boat").unwrap(), PlayerId(1), at(0, 400, 10), heading).unwrap();
+    sim.economy.set_stock(PlayerId(1), [n(100), Fixed::ZERO, n(100), Fixed::ZERO]);
+    assert_eq!(sim.step_black_holes(), vec![PlayerId(1)]);
+    assert!(sim.unit(lost).is_none());
+    assert_eq!(sim.economy.stock_of(PlayerId(1))[METAL], n(100));
+}
