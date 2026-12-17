@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Hit-chance adjustment applied when the target is stationary"
 
 [support]
-status = "partial"
+status = { A1 = "no", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
 note = "Hit roll term for the target's stopped share. STA64 implements the Armada II speed-share rule, also inside the Roots roll; the Armada I variant (binary stopped state, where the key is unused) is not implemented. Roots and Armada II family rule (executable, static): Target term of the hit roll: one minus the target's speed share, times the value. Stock A2, FO 3.x, FO 4: a target whose engines are offline (no engine system, destroyed, switched off or held by a timed disable) or a derelict is always hit, so the term never applies to it. Roots: with hitChanceMod 1 or 2 an engines-offline target is rolled with the normal share, and a target with zero combat speed takes the full value (counts as stopped). STA64 matches in every Armada II family profile (combat/hit_roll.rs), except a target with a tiny positive combat speed, which the original rolls with the full value and STA64 always hits (see hitChance). Armada I (paused): added only when the target is in the stopped state. Tracked: odf-m2-combat-economy.md:19 (done); odf-verdicts-d5-weapons.md:13."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

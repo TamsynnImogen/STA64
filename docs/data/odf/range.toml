@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Maximum firing range in map units; needed for self-targeting weapons"
 
 [support]
-status = "partial"
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
 note = "The Armada II family tests the 3D distance between centres against the range plus both bounding radii, for regular fire and for a special's target (measured on stock Armada II); STA64 follows it there (`fire_reach_radii`), and its attack approach stops by the same reach. Armada I tests squared centre distance against the squared range, without radii; STA64 there compares the flat centre distance with the range alone. Absent range is the weapon class's positive root default in the Armada II family, which STA64 takes (Armada I paused, Native zero). Roots and Armada II family rule (executable, static): A weapon may fire when the 3-D distance between the centres is at most range plus the shooter's and the target's bounding radius; the same reach gates a special's target and ends the attack approach. Absent: a positive root default. Stock A2, FO 3.x, FO 4: same as Roots (measured on stock A2). Armada I (paused): squared centre distance against squared range, radii and 3-D not read (bench). STA64: none: STA64 matches for Sta2Classic, Fo3, FleetOps4, Fo4 (fire_reach_radii on in all four; grade yes for the reach rule). Sta1Classic bench stays (paused). Tracked: items: odf-verdicts-d5-weapons.md:23; odf-verdicts-d5-weapons.md:14."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
