@@ -77,6 +77,15 @@ pub fn script_speed_factor(setting: Option<u16>, speed: sta_content::GameSpeed) 
     }
 }
 
+/// The pace a session starts at, relative to real time: the profile's default setting times
+/// `GAMESPEED_SCALING` (`cfgDEFAULT_GAMESPEED`, read from the executable, static), worked out in
+/// single precision as the engine does, so the compiled values (3 and a third) give real time
+/// exactly. STA64's 1x and a script's setting ([`script_speed_factor`]) are relative to this pace.
+pub fn session_pace(speed: sta_content::GameSpeed) -> f64 {
+    let pace = speed.default_setting as f32 * speed.scaling.to_f32();
+    if pace.is_finite() && pace > 0.0 { f64::from(pace) } else { 1.0 }
+}
+
 /// Anim time: sim time at the last tick plus `alpha` ticks. Stands while
 /// the sim is paused.
 #[derive(Resource, Debug, Clone)]
@@ -322,6 +331,21 @@ mod tests {
         let mut bench = AnimClock::new(ClockMode::Bench { step: four_ticks }, 0);
         bench.set_script_speed(3.0);
         assert_eq!(bench.begin_frame(1.0), 4, "a bench clock keeps its fixed step");
+    }
+
+    #[test]
+    fn a_session_starts_at_the_default_setting_times_the_scaling() {
+        assert_eq!(session_pace(sta_content::GameSpeed::compiled()), 1.0, "the compiled values are real time exactly");
+        let doubled = sta_content::GameSpeed { default_setting: 6, ..sta_content::GameSpeed::compiled() };
+        assert_eq!(session_pace(doubled), 2.0);
+        let halved = sta_content::GameSpeed { default_setting: 3, scaling: sta_content::Fixed::from_f64(1.0 / 6.0) };
+        assert!((session_pace(halved) - 0.5).abs() < 1e-6);
+        let mut wall = AnimClock::default();
+        wall.set_script_speed(script_speed_factor(None, doubled) * session_pace(doubled));
+        let four_ticks = 4.0 / TICK_HZ as f64;
+        assert_eq!(frames(&mut wall, four_ticks, 1), [8], "no script setting: the session's own default pace");
+        let unset = sta_content::GameSpeed { default_setting: 0, ..sta_content::GameSpeed::compiled() };
+        assert_eq!(session_pace(unset), 1.0);
     }
 
     /// Run frames of `dt` and return the ticks each frame ran.

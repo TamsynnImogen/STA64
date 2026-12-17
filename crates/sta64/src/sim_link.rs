@@ -772,10 +772,12 @@ fn step_sim(
         }
         hit_shields.publish(events, link.real_curr(), &mut out);
     }
-    // A mission script's game speed is lockstep state; every peer paces its clock by it.
+    // A mission script's game speed is lockstep state; every peer paces its clock by it, relative
+    // to the pace the profile's default setting gives (`crate::clock::session_pace`).
     if let Some(content) = &content {
         let speed = content.0.rules().game_speed(content.0.profile());
-        clock.set_script_speed(crate::clock::script_speed_factor(link.real_curr().attrs.game_speed, speed));
+        let factor = crate::clock::script_speed_factor(link.real_curr().attrs.game_speed, speed) * crate::clock::session_pace(speed);
+        clock.set_script_speed(factor);
     }
     clock.end_frame();
 }
