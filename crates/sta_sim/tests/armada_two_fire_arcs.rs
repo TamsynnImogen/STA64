@@ -20,6 +20,8 @@ const A2_FAMILY: [Profile; 4] = [Profile::Sta2Classic, Profile::Fo3, Profile::Fl
 const MOVES: Option<&str> = Some("impulseSpeed = 50\ncombatSpeed = 40\nforwardAccel = 0.5\n");
 const STILL: Option<&str> = None;
 const CONTROLLED_STILL: Option<&str> = Some("impulseSpeed = 0\ncombatSpeed = 40\n");
+/// A positive `combatSpeed` far below the simulation's number resolution: still a control.
+const TINY_COMBAT_SPEED: Option<&str> = Some("impulseSpeed = 0\ncombatSpeed = 0.0000000000001\n");
 
 /// A ship with one restricted cannon (half-width 0.5 rad, about 29 degrees), and a target ship.
 /// `extra` goes into the cannon's ODF; `physics` is the ship's physics file, if any.
@@ -143,10 +145,16 @@ fn units_with_no_movement_control_take_their_arc_about_world_z() {
         let db = content(profile, "", STILL);
         assert!(fires(&db, AHEAD, east), "{profile:?}");
         assert!(!fires(&db, [400.0, 0.0, 0.0], east), "{profile:?}");
-        // No speed but a positive `combatSpeed`: the control exists, so the heading counts.
-        let db = content(profile, "", CONTROLLED_STILL);
-        assert!(fires(&db, [400.0, 0.0, 0.0], east), "{profile:?}");
-        assert!(!fires(&db, AHEAD, east), "{profile:?}");
+        // No speed but a positive `combatSpeed`, however small: the control exists, so the
+        // heading counts.
+        for physics in [CONTROLLED_STILL, TINY_COMBAT_SPEED] {
+            let db = content(profile, "", physics);
+            assert!(db.unit(db.key("ship").unwrap()).unwrap().movement_control, "{profile:?} {physics:?}");
+            assert!(fires(&db, [400.0, 0.0, 0.0], east), "{profile:?} {physics:?}");
+            assert!(!fires(&db, AHEAD, east), "{profile:?} {physics:?}");
+        }
+        let still = content(profile, "", STILL);
+        assert!(!still.unit(still.key("ship").unwrap()).unwrap().movement_control, "{profile:?}");
     }
     // Native keeps the unit's heading.
     let db = content(Profile::Native, "", STILL);

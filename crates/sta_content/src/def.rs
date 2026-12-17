@@ -230,15 +230,6 @@ impl MoveStats {
         }
     }
 
-    /// Under the Armada II engine: whether the craft has a movement control. The engine gives a
-    /// craft one only when its physics file reads with a positive `combatSpeed`; with no file, an
-    /// unreadable one or `combatSpeed` absent, zero or less it gets none (read from the executable,
-    /// static). The loader keeps a positive `combatSpeed` in `combat_speed` only in that case, so
-    /// a positive value marks the control, whatever `impulseSpeed` says.
-    pub fn has_a2_control(&self) -> bool {
-        self.combat_speed > Fixed::ZERO
-    }
-
     /// Whether any smooth-physics field differs from what
     /// [`from_f32`](MoveStats::from_f32) gives. Hashes add those fields only
     /// then, so content without the keys hashes as before.
@@ -924,6 +915,13 @@ pub struct UnitDef {
     pub model: String,
     pub scale: Fixed,
     pub movement: MoveStats,
+    /// Under the Armada II engine: whether the craft has a movement control. The engine gives a
+    /// craft one only when its physics file reads with a positive `combatSpeed`; with no file, an
+    /// unreadable one or `combatSpeed` absent, zero or less it gets none (read from the
+    /// executable, static). Read from the value as written, so a positive value below the
+    /// simulation's number resolution still counts. `true` outside the Armada II family and
+    /// for content built in code.
+    pub movement_control: bool,
     /// Maximum hull strength (`maxHealth`).
     pub hull: Fixed,
     /// Resolved shockwave of this unit's Armada II self-destruct explosion.
@@ -1494,6 +1492,7 @@ impl UnitDef {
             model: String::new(),
             scale: Fixed::ONE,
             movement: MoveStats::STATIC,
+            movement_control: true,
             hull: Fixed::ZERO,
             self_destruct_blast: None,
             shields: ShieldDef::default(),

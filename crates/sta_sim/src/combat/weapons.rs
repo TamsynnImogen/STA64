@@ -214,7 +214,7 @@ impl ArcGate {
     /// the Armada II family's facing rule for units with no movement control.
     pub(super) fn for_unit_mount(db: &ContentDb, unit: &sta_content::UnitDef, weapon: &sta_content::WeaponDef, legacy: Option<FireArc>) -> Self {
         let mut gate = Self::for_mount(db, weapon, legacy);
-        gate.world_axis = gate.cone && !unit.movement.has_a2_control();
+        gate.world_axis = gate.cone && !unit.movement_control;
         gate
     }
 

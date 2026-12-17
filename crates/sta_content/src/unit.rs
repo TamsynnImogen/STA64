@@ -75,8 +75,8 @@ pub(crate) fn a2_movement(phys: Option<&Odf>, combat: Option<&Odf>, file: &str, 
     // and hooks, static), so a plain move never warps here. Armada I and Native keep them.
     (m.too_close_for_warp, m.heading_close_for_warp) = (Fixed::ZERO, Fixed::ZERO);
     if m.max_speed <= Fixed::ZERO {
-        // No speed, but a positive `combatSpeed` still gives the craft its movement control,
-        // whose facing its fire arcs follow ([`MoveStats::has_a2_control`]).
+        // No speed, but a positive `combatSpeed` is still the class's value, as the engine reads
+        // it (it also gives the craft its movement control, `UnitDef::movement_control`).
         if combat_ok && let Some(v) = (Reader { odf: ph, file, warnings }).num("combatSpeed") {
             m.combat_speed = Fixed::from_f64(v);
         }
@@ -937,6 +937,8 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         d.a1_borg = borg;
     } else if profile.is_armada2() {
         d.movement = a2_movement(phys, combat, &file, warnings);
+        // `a2_movement` has warned about the key already.
+        d.movement_control = phys.is_some_and(|ph| Reader { odf: ph, file: &file, warnings: &mut Vec::new() }.num("combatSpeed").is_some_and(|v| v > 0.0));
     } else {
         // Native: STA64's own model reads no control class (`physics`).
         d.movement = movement(phys, &file, warnings);
