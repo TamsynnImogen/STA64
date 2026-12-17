@@ -148,7 +148,9 @@ pub const MAGIC: [u8; 4] = *b"S64N";
 /// 104 binds Ready to the selected level and its resolved rules, including the tech tree.
 /// 105 appends `CommandKind::ResourcePlan`, tag 5, a computer player's build plan.
 /// 106 appends `CommandKind::GameSpeed`, tag 6, a mission script's game-speed setting.
-pub const PROTOCOL_VERSION: u16 = 106;
+/// 107 lets the host's own seat send `CommandKind::GameSpeed` (the player's speed control) and
+/// retires the turn stream's own speed: `Action::SetSpeed` is refused and `speed_percent` is 100.
+pub const PROTOCOL_VERSION: u16 = 107;
 /// Magic, version and body length.
 pub const HEADER_LEN: usize = 10;
 /// Largest frame, header included.
@@ -200,8 +202,9 @@ pub const HIGH_LATENCY_DELAY_TURNS: u8 = 5;
 pub const TICKS_PER_TURN_RANGE: (u8, u8) = (1, 15);
 /// Bounds of [`TurnConfig::delay_turns`].
 pub const DELAY_TURNS_RANGE: (u8, u8) = (1, 30);
-/// Bounds of [`TurnConfig::speed_percent`].
-pub const SPEED_PERCENT_RANGE: (u16, u16) = (25, 400);
+/// Bounds of [`TurnConfig::speed_percent`]: retired at 100. The session's game speed is lockstep
+/// sim state (`CommandKind::GameSpeed`), which every peer paces its turns by.
+pub const SPEED_PERCENT_RANGE: (u16, u16) = (100, 100);
 
 /// Why a frame was refused. Every malformed input ends here, never in a
 /// panic.
@@ -544,7 +547,9 @@ pub struct TurnConfig {
     pub ticks_per_turn: u8,
     /// Turns from issuing a command to applying it (a sender's lead).
     pub delay_turns: u8,
-    /// Wall-clock pace, percent of `TICK_HZ`. The sim does not see it.
+    /// Retired, always 100: the wall-clock pace of turns follows the session's game-speed
+    /// setting, which the sim keeps (`CommandKind::GameSpeed`), so every peer's turns run at the
+    /// same pace from the same tick. Kept so the field's position does not move.
     pub speed_percent: u16,
 }
 
@@ -752,8 +757,9 @@ impl TurnCommands {
             if matches!(c.kind, CommandKind::ResourcePlan(_)) && !is_host {
                 return Err(ProtoError::Authority("resource plan from a non-host"));
             }
-            // The game speed is the session's: only the host's mission script sets it.
-            if matches!(c.kind, CommandKind::GameSpeed(_)) && (!is_host || c.player != PlayerId::SCRIPT) {
+            // The game speed is the session's: the host's mission script or the host's own speed
+            // control sets it, never a peer and never the host in another seat's name.
+            if matches!(c.kind, CommandKind::GameSpeed(_)) && (!is_host || (c.player != PlayerId::SCRIPT && c.player != sender)) {
                 return Err(ProtoError::Authority("game speed from a non-host"));
             }
         }
@@ -776,7 +782,8 @@ pub enum Action {
     Pause,
     /// New [`TurnConfig::delay_turns`] ("changed the network latency").
     SetDelay(u8),
-    /// New [`TurnConfig::speed_percent`] ("changed the game speed").
+    /// Retired and refused: the game speed is the sim's setting, which the host's own seat or
+    /// its mission script writes with `CommandKind::GameSpeed`. Kept so later tags do not move.
     SetSpeed(u16),
     /// Host only. The seat's records up to `last_turn` count, later ones are
     /// discarded; from `last_turn + 1` it is eliminated or played by the
@@ -1124,7 +1131,7 @@ fn action(a: &Action) -> Result<(), ProtoError> {
     match a {
         Action::Pause => Ok(()),
         Action::SetDelay(d) => in_range(*d, DELAY_TURNS_RANGE, "delay_turns"),
-        Action::SetSpeed(p) => in_range(*p, SPEED_PERCENT_RANGE, "speed_percent"),
+        Action::SetSpeed(_) => Err(ProtoError::Invalid("game speed is the sim's setting")),
         Action::Drop { slot, then, .. } => {
             seat_id(*slot)?;
             drop_choice(then)
@@ -2052,7 +2059,7 @@ mod tests {
                 },
                 Scheduled {
                     by: PlayerId(0),
-                    action: Action::SetSpeed(150),
+                    action: Action::Pause,
                 },
                 Scheduled {
                     by: PlayerId(0),
@@ -2160,7 +2167,7 @@ mod tests {
                 digest: None,
             }),
             Message::Request(Action::Pause),
-            Message::Request(Action::SetSpeed(50)),
+            Message::Request(Action::SetDelay(3)),
             Message::Resume { by: PlayerId(1) },
             Message::DropVote(DropVote {
                 slot: PlayerId(3),
@@ -2357,7 +2364,7 @@ mod tests {
     #[test]
     fn golden_encoding_is_pinned() {
         let all: Vec<u8> = samples().iter().flat_map(|m| encode(m).unwrap()).collect();
-        assert_eq!(PROTOCOL_VERSION, 106);
+        assert_eq!(PROTOCOL_VERSION, 107);
         assert_eq!(
             fnv1a64(&all),
             GOLDEN,
@@ -2367,7 +2374,7 @@ mod tests {
 
     /// The header carries the protocol number,
     /// so a new number changes this value too (run the test, copy the left side).
-    const GOLDEN: u64 = 0x5232_b069_1e67_4c07;
+    const GOLDEN: u64 = 0x6f75_8222_d1db_5e57;
 
     /// Tags are positional and never move: NET-04 appended 22 to 28 after
     /// `Sections` (21), the last tag of protocol 2.
@@ -2930,15 +2937,17 @@ mod tests {
             as_peer(vec![plan(1)]).authorize(PlayerId(1), false, speaks),
             Err(ProtoError::Authority("resource plan from a non-host"))
         );
-        // The game speed: the host's script sets it, a peer may not, nor the host for a seat.
+        // The game speed: the host's script or the host's own control sets it; a peer may not,
+        // nor the host in another seat's name.
         let speed = |seat| Command { player: seat, seq: 1, kind: CommandKind::GameSpeed(4) };
         assert_eq!(as_host(vec![speed(PlayerId::SCRIPT)]).authorize(PlayerId(0), true, speaks), Ok(()));
+        assert_eq!(as_host(vec![speed(PlayerId(0))]).authorize(PlayerId(0), true, speaks), Ok(()));
         assert_eq!(
             as_peer(vec![speed(PlayerId(1))]).authorize(PlayerId(1), false, speaks),
             Err(ProtoError::Authority("game speed from a non-host"))
         );
         assert_eq!(
-            as_host(vec![speed(PlayerId(0))]).authorize(PlayerId(0), true, speaks),
+            as_host(vec![speed(PlayerId(2))]).authorize(PlayerId(0), true, speaks),
             Err(ProtoError::Authority("game speed from a non-host"))
         );
     }

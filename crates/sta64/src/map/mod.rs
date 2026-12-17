@@ -1347,9 +1347,8 @@ fn rebuild(
     // machine's own copy of the map, refused unless it is the host's map.
     let mut net_match = net.take();
     let instant = instant.filter(|_| mission_launch.is_none() && net_match.is_none());
-    if let Some(active) = &instant {
-        clock.set_match_speed(active.speed);
-    }
+    // A new match starts at the session's default pace until its first step reads the setting.
+    clock.set_game_speed(1.0);
     // A network or instant-action game (and a command-line skirmish) plays with the tree of its
     // tech level; a campaign mission and a map opened without a match with the tree the map
     // names (`techTreeFilename`). A tree the install lacks leaves the default one, with a log line.
@@ -2068,7 +2067,13 @@ fn rebuild(
                 .filter(|&seat| is_match && !authoring && !is_mission &&
                 setup.players.iter().any(|player| player.id == seat &&
                     matches!(player.control, sta_sim::setup::Control::Human | sta_sim::setup::Control::Ai(_) | sta_sim::setup::Control::Idle)));
-            let link = if let Some(seat) = authorized { link.with_mcp_seat(seat, map_def.bounds) } else { link };
+            let mut link = if let Some(seat) = authorized { link.with_mcp_seat(seat, map_def.bounds) } else { link };
+            // The player's speed choice is a write of the session's game-speed setting, the one a
+            // mission script writes too, on the first tick. A loaded game's link is replaced by the
+            // saved one, which keeps the setting the session had.
+            if let Some(setting) = instant.as_ref().and_then(|active| active.speed.setting(content.rules().game_speed(content.profile()))) {
+                link.submit_game_speed(setting);
+            }
             if authoring {
                 commands.insert_resource(link);
             } else {

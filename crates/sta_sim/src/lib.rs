@@ -310,10 +310,11 @@ pub struct Sim {
     nebula_shields: nebula::NebulaShields,
     /// Mission-wide switches (LUA-41), saved; hashed only when not the default.
     mission_switches: mission_switches::MissionSwitches,
-    /// The game-speed setting a mission script set (`CommandKind::GameSpeed`); `None` until one
-    /// does, when the session runs at the profile's default setting. Lockstep state: the replay
-    /// and the snapshot keep it, so every peer and a restored game run at the same speed.
-    script_game_speed: Option<u16>,
+    /// The session's game-speed setting (`CommandKind::GameSpeed`), written by a mission script
+    /// and by the player's speed control alike, the last writer winning; `None` until one does,
+    /// when the session runs at the profile's default setting. Lockstep state: the replay and
+    /// the snapshot keep it, so every peer and a restored game run at the same speed.
+    game_speed_setting: Option<u16>,
     /// A script has the world paused (`script_pause`); saved, and in the digest while it is.
     script_paused: bool,
     /// Orders given while paused, applied in turn on the first step after the pause; saved and hashed.
@@ -419,7 +420,7 @@ impl Sim {
             recycles: Default::default(),
             nebula_shields: Default::default(),
             mission_switches: Default::default(),
-            script_game_speed: None,
+            game_speed_setting: None,
             script_paused: false,
             held_orders: Vec::new(),
             groups: Default::default(),
@@ -547,12 +548,16 @@ impl Sim {
                 return true;
             }
             CommandKind::GameSpeed(setting) => {
-                // Only the mission script sets the session speed; the loader ignores a setting
+                // One session setting that the mission script and the player's own speed control
+                // both write, the last writer winning: in the engines both store the same
+                // session field (read from the executable, static). Who may send it in a network
+                // game is the lockstep layer's rule (the host); the loader ignores a setting
                 // below one (read from its source, static).
-                if c.player != PlayerId::SCRIPT || *setting < 1 {
+                let writer = c.player == PlayerId::SCRIPT || c.player == PlayerId::BENCH || c.player.is_player();
+                if !writer || *setting < 1 {
                     return false;
                 }
-                self.script_game_speed = Some(*setting);
+                self.game_speed_setting = Some(*setting);
                 return true;
             }
             CommandKind::ResourcePlan(plan) => {
@@ -1295,7 +1300,7 @@ impl Sim {
         let aura_rows = self.content.as_deref().map(|db| {
             self.specials.aura_rows(db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations))
         }).unwrap_or_default();
-        let mut view = WorldView { armada_one_victory: self.victory.armada_one, mission_cargo: self.mission_cargo_view(), mission_objects: self.mission_objects_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), assault: self.assault.clone(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, game_speed: self.script_game_speed, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), ..self.attrs.view() }, active_point_defence, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows(), script_reads: self.script_reads_view() };
+        let mut view = WorldView { armada_one_victory: self.victory.armada_one, mission_cargo: self.mission_cargo_view(), mission_objects: self.mission_objects_view(), construction_counts, ammunition, allied_repair_yards: self.fleet_ops4.ally_yards.iter().copied().collect(), tick: self.tick, clock: self.clock, digest: self.digest(), units, players, collect_latinum: self.collect_latinum.clone(), match_flags: self.match_flag_view(), a1_hero_flags: self.a1_hero_flags_view(), planet_majority: self.planet_majority.clone(), defended_planets: self.defended_planets.clone(), assault: self.assault.clone(), trade_display: self.economy.trade_display(), disabled_map_lights: self.disabled_map_lights.iter().cloned().collect(), visibility, scanned, sensor_range_overrides, perceived_owners, real_owners, dock_queued, retained_footprints: self.fleet_ops4.rules.retained_footprints.clone(), cease_fire_until: self.fleet_ops4.rules.cease_fire_until, refit_log: self.fleet_ops4.rules.refit_log.values().copied().collect(), appearance: self.appearance_view(), colonies: self.colony_views(), attrs: crate::attrs::AttrsView { names: self.switches.names(), seats: self.seat_views(), impulse: self.impulse_overrides(), warp: self.warp_overrides(), alerts: self.alerts.levels(), enemy_hit: self.alerts.hits(), ally_attacks: self.alerts.ally_rows().to_vec(), special_forces: self.switches.special_forces(), mission_switches: self.mission_switches, game_speed: self.game_speed_setting, match_warp_off: self.match_warp_off, move_modes: self.groups.move_mode_rows(), attack_modes: self.attack_modes.iter().map(|(id, mode)| (id, *mode)).collect(), priority_repairs: self.repairs.priority_rows().to_vec(), a1_order_modes: self.a1_order_modes(), held_systems: self.held_system_rows(), group_targets: self.groups.target_rows(&self.units, crate::group::a1::is_a1_profile(self.content.as_deref())), latinum_traded: self.economy.latinum_traded_rows(), order_rows: self.order_rows(), ..self.attrs.view() }, active_point_defence, recrewing: self.recrew.active_ids(), a1_specials: self.specials.effect_view(self.clock, &self.units, self.content.as_deref(), &self.subsystems), warp_rows: self.warp_rows(), craft_names: self.craft_names.rows(), cloak_rows: self.specials.cloak_rows(self.content.as_deref(), &self.units), beam_rows: self.weapons.beam_rows(), shot_rows: self.weapons.shot_rows(), region_rows: self.region_states.rows().collect(), transport_rows: self.transports.pairs().collect(), wormhole_gates, transit_rows, field_centres: self.belts.centres(&self.regions), aura_rows, producer_rows: self.producer_rows(), script_reads: self.script_reads_view() };
         if let Some(db) = self.content.as_deref() {
             view.a1_specials.cloak_enhanced = self.specials.cloak_enhanced(db, &self.units, self.clock, relations::Diplomacy::new(&self.players, &self.relations));
         }
@@ -1479,7 +1484,7 @@ impl Sim {
         self.craft_systems.hash_into(&mut h);
         self.script_draw.hash_into(&mut h);
         // The script's game-speed setting (nothing is hashed before a script sets one).
-        if let Some(setting) = self.script_game_speed {
+        if let Some(setting) = self.game_speed_setting {
             h.str("script-game-speed-v1");
             h.u64(u64::from(setting));
         }

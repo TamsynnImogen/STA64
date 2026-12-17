@@ -808,7 +808,6 @@ struct Resume<'w, 's> {
     queue: Option<ResMut<'w, CommandQueue>>,
     camera: Query<'w, 's, &'static mut Orbit, MainCamera>,
     fog: Option<ResMut<'w, FogMemory>>,
-    clock: Option<ResMut<'w, crate::clock::AnimClock>>,
     active: Option<Res<'w, ActiveMatch>>,
     scene: Option<Res<'w, crate::frontend::scene::MenuScene>>,
     mining: MessageWriter<'w, crate::render::mining::MiningRestore>,
@@ -856,9 +855,6 @@ fn finish_pending_load(
     }
     if let Some(mut f) = r.fog {
         f.import = p.record.explored;
-    }
-    if let Some(mut clock) = r.clock {
-        clock.set_match_speed(p.record.speed);
     }
     if !p.left_out.is_empty() {
         notices.write(Notice::new(Severity::Warn, format!("Loaded with defaults for: {}", p.left_out.join(", "))));

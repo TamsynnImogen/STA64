@@ -30,7 +30,8 @@ pub struct ClientRecord {
     pub camera: Option<CameraRec>,
     /// The local seat's explored memory.
     pub explored: Option<ExploredRecord>,
-    /// The match's tick pacing.
+    /// The player's speed choice at the match's setup, kept for the setup it restores; the
+    /// session's game-speed setting itself is sim state and comes back with the snapshot.
     pub speed: MatchSpeed,
     /// The setup's shroud and fog choice (presentation only, so it is the client's to keep).
     pub fog: SetupFog,

@@ -91,15 +91,15 @@ hard-coded in the router.
 | `ticks_per_turn` | 3 (100 ms at `TICK_HZ` 30) | 1..=15 | host setting; `Start.turn`; fixed for a game |
 | `delay_turns`, normal | 2 | 1..=30 | host setting; `Start.turn`; `Action::SetDelay` |
 | `delay_turns`, High Latency | 5 | 1..=30 | host setting; the comms-menu box picks it |
-| `speed_percent` | 100 | 25..=400 | `Start.turn`; `Action::SetSpeed` |
+| `speed_percent` | 100 | retired, 100 only (protocol 107) | `Start.turn` |
 | ping interval | 1 s | | host setting |
 | delay adaptation window | 10 s | | host setting |
 | stall before the drop dialog | 3 s | | client setting |
 | connection lost after silence | 15 s (Refit's figure) | | transport setting (NET-03) |
 | digests kept for comparison | 64 turns | | router setting (NET-02) |
 
-The speed range is not from the games (their speeds are not in data); it only
-bounds what a host may set. With the defaults a command applies 200 to
+The game speed is not a turn setting: it is the session's game-speed setting, lockstep sim
+state (section 3.3). With the defaults a command applies 200 to
 300 ms after the click (two turns of delay plus up to one turn of waiting for
 the turn to close), about what Armada II's ~233 ms send interval felt like,
 and 500 to 600 ms with High Latency. A 100 ms turn is the compromise between
@@ -137,13 +137,21 @@ gain; it remains available as a setting.
   cannot run that turn without the host's record, so a change can never
   arrive after a peer has passed its turn, and the host's log, which is the
   replay, holds every change.
-- A non-host asks with `Request(Action)` (pause, speed, delay); the host
+- A non-host asks with `Request(Action)` (pause, delay); the host
   validates it and puts it in its next record with `by` set to the asker for
   the announcement. `by` is for display; authority comes from the record
   being the host's. Drops are never requested; they are voted (section 8).
-- Speed is wall-clock pace only: the sim always advances in whole ticks, and
-  `speed_percent` changes how many ticks per second the client asks for. The
-  sim never sees it, so it cannot desync.
+- Speed is the session's game-speed setting, which the sim keeps:
+  `CommandKind::GameSpeed` from the host's own seat (the player's speed
+  control) or the host's mission script (`Game.gameSpeed`), the last writer
+  winning, as in the originals, where both write one session setting. A peer
+  that sends it is refused. Every peer applies a write at the same tick and
+  paces its turns by the setting from then on, so every peer's wall clock runs
+  at the same pace. The sim still advances in whole ticks; the setting changes
+  how many ticks per second the client asks for. A cineractive runs at real
+  time whatever the setting, as in the originals. `Action::SetSpeed` and
+  `TurnConfig::speed_percent` are retired since protocol 107: the action is
+  refused and the field is 100.
 - Pause stops every peer before the turn whose record carries it. Nothing in
   the sim changes while paused and no peer advances, so `Resume { by }` is a
   plain host message, effective on receipt; peers resuming at slightly

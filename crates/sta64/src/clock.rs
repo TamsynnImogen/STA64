@@ -27,7 +27,9 @@ pub enum ClockMode {
     Bench { step: f64 },
 }
 
-/// Tick pacing for a local Instant Action match.
+/// The player's game-speed choice for a local Instant Action match. It is no clock state of its
+/// own: at the start of the match it becomes a write of the session's game-speed setting
+/// ([`MatchSpeed::setting`]), the same setting a mission script writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum MatchSpeed {
     Slow,
@@ -54,27 +56,40 @@ impl MatchSpeed {
         }
     }
 
-    fn multiplier(self) -> f64 {
-        match self {
-            Self::Slow => 0.5,
-            Self::Normal => 1.0,
-            Self::Fast => 2.0,
-        }
+    /// The session setting this choice writes, `None` for the profile's default setting (no
+    /// write). STA64's 1x stands for the default setting, so 0.5x and 2x are half and twice it,
+    /// rounded and at least one (an STA64 rule: the shell's own setting steps are not offered).
+    pub fn setting(self, speed: sta_content::GameSpeed) -> Option<u16> {
+        let default = speed.default_setting.clamp(1, i64::from(u16::MAX)) as u32;
+        let setting = match self {
+            Self::Slow => default.div_ceil(2),
+            Self::Normal => return None,
+            Self::Fast => default * 2,
+        };
+        Some(u16::try_from(setting).unwrap_or(u16::MAX).max(1))
     }
 }
 
-/// The pace a mission script's game-speed setting (`Game.gameSpeed`, lockstep state the sim
-/// keeps) sets, relative to the session's default setting. The engines run the simulation at the
-/// setting times `GAMESPEED_SCALING` of real time (read from the executable, static); STA64's 1x
-/// stands for the profile's default setting, so a script's setting scales the clock by its ratio
-/// to that default. Interim: the player's own match speed multiplies on top; in the original the
-/// player's choice and the script write the one session setting and the last writer wins
-/// (docs/todo/mission-roots-gamespeed.md). 1 until a script sets one.
-pub fn script_speed_factor(setting: Option<u16>, speed: sta_content::GameSpeed) -> f64 {
+/// The pace the session's game-speed setting (lockstep state the sim keeps, written by a mission
+/// script's `Game.gameSpeed` and by the player's speed choice alike, the last writer winning) sets,
+/// relative to the session's default setting. The engines run the simulation at the setting
+/// times `GAMESPEED_SCALING` of real time (read from the executable, static); STA64's 1x stands
+/// for the profile's default setting, so the setting scales the clock by its ratio to that
+/// default. 1 until someone writes one.
+pub fn game_speed_factor(setting: Option<u16>, speed: sta_content::GameSpeed) -> f64 {
     match setting {
         Some(n) if speed.default_setting > 0 => f64::from(n) / speed.default_setting as f64,
         _ => 1.0,
     }
+}
+
+/// The pace while a cineractive runs: the engines' speed modifier is 1.0 whatever the setting
+/// in their cineractive mode (Roots: the mode the cineractive sets, read from the executable,
+/// static; Armada I the same), so the sim runs at real time, which against STA64's 1x (the default
+/// setting times `GAMESPEED_SCALING`) is the inverse of that product.
+pub fn cineractive_speed_factor(speed: sta_content::GameSpeed) -> f64 {
+    let modifier = speed.default_setting as f64 * f64::from(speed.scaling.to_f32());
+    if modifier.is_finite() && modifier > 0.0 { 1.0 / modifier } else { 1.0 }
 }
 
 /// Anim time: sim time at the last tick plus `alpha` ticks. Stands while
@@ -82,9 +97,8 @@ pub fn script_speed_factor(setting: Option<u16>, speed: sta_content::GameSpeed) 
 #[derive(Resource, Debug, Clone)]
 pub struct AnimClock {
     mode: ClockMode,
-    speed: MatchSpeed,
-    /// The speed a mission script set, relative to the session's default ([`script_speed_factor`]).
-    script_speed: f64,
+    /// The session's game speed relative to its default setting ([`game_speed_factor`]).
+    game_speed: f64,
     /// Ticks the sim has run.
     tick: Tick,
     /// Frame time not yet turned into ticks, in seconds.
@@ -131,7 +145,7 @@ impl AnimClock {
     pub const MAX_TICKS_PER_FRAME: u32 = 8;
 
     pub fn new(mode: ClockMode, seed: u64) -> AnimClock {
-        AnimClock { mode, speed: MatchSpeed::Normal, script_speed: 1.0, tick: 0, debt: 0.0, alpha: 0.0, paused: false, seed, wall: 0.0, frame_dt: 0.0, skip_dt: false }
+        AnimClock { mode, game_speed: 1.0, tick: 0, debt: 0.0, alpha: 0.0, paused: false, seed, wall: 0.0, frame_dt: 0.0, skip_dt: false }
     }
 
     pub fn mode(&self) -> ClockMode {
@@ -146,14 +160,10 @@ impl AnimClock {
         }
     }
 
-    pub fn set_match_speed(&mut self, speed: MatchSpeed) {
-        self.speed = speed;
-    }
-
-    /// Pace wall-clock ticks by a mission script's speed as well ([`script_speed_factor`]); a
-    /// bench clock keeps its fixed step.
-    pub fn set_script_speed(&mut self, factor: f64) {
-        self.script_speed = if factor.is_finite() && factor > 0.0 { factor } else { 1.0 };
+    /// Pace wall-clock ticks by the session's game speed ([`game_speed_factor`]); a bench clock
+    /// keeps its fixed step.
+    pub fn set_game_speed(&mut self, factor: f64) {
+        self.game_speed = if factor.is_finite() && factor > 0.0 { factor } else { 1.0 };
     }
 
     /// Anim time in seconds: sim time at the last tick plus alpha of a tick.
@@ -224,7 +234,7 @@ impl AnimClock {
             return 0;
         }
         self.debt += match self.mode {
-            ClockMode::Wall => dt * self.speed.multiplier() * self.script_speed,
+            ClockMode::Wall => dt * self.game_speed,
             ClockMode::Bench { .. } => dt,
         };
         ((self.debt * TICK_HZ as f64) as u32).min(Self::MAX_TICKS_PER_FRAME)
@@ -291,36 +301,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn instant_action_speed_scales_wall_ticks_and_keeps_fixed_bench_steps() {
-        let two_ticks = 2.0 / TICK_HZ as f64;
-        for (speed, label, expected) in [(MatchSpeed::Slow, "0.5x", 1), (MatchSpeed::Normal, "1x", 2), (MatchSpeed::Fast, "2x", 4)] {
-            assert_eq!(speed.label(), label);
-            let mut wall = AnimClock::default();
-            wall.set_match_speed(speed);
-            assert_eq!(wall.begin_frame(two_ticks), expected);
-            assert_eq!(wall.wall(), two_ticks);
-            let mut bench = AnimClock::new(ClockMode::Bench { step: two_ticks }, 0);
-            bench.set_match_speed(speed);
-            assert_eq!(bench.begin_frame(123.0), 2);
+    fn the_players_choice_writes_the_session_setting_and_the_clock_follows_the_setting_alone() {
+        let rules = sta_content::GameSpeed { default_setting: 3, scaling: sta_content::Fixed::ONE };
+        for (speed, label, setting) in [(MatchSpeed::Slow, "0.5x", Some(2)), (MatchSpeed::Normal, "1x", None), (MatchSpeed::Fast, "2x", Some(6))] {
+            assert_eq!((speed.label(), speed.setting(rules)), (label, setting));
         }
-    }
-
-    #[test]
-    fn a_script_speed_scales_wall_ticks_by_its_ratio_to_the_default_setting() {
-        let rules = sta_content::GameSpeed { default_setting: 4, scaling: sta_content::Fixed::ONE };
-        assert_eq!(script_speed_factor(None, rules), 1.0);
-        assert_eq!(script_speed_factor(Some(4), rules), 1.0);
-        assert_eq!(script_speed_factor(Some(8), rules), 2.0);
+        let one = sta_content::GameSpeed { default_setting: 1, ..rules };
+        assert_eq!(MatchSpeed::Slow.setting(one), Some(1), "never below one");
+        let rules = sta_content::GameSpeed { default_setting: 4, ..rules };
+        assert_eq!(game_speed_factor(None, rules), 1.0);
+        assert_eq!(game_speed_factor(Some(4), rules), 1.0);
+        assert_eq!(game_speed_factor(Some(8), rules), 2.0);
         let four_ticks = 4.0 / TICK_HZ as f64;
         let mut wall = AnimClock::default();
-        wall.set_script_speed(script_speed_factor(Some(8), rules));
+        wall.set_game_speed(game_speed_factor(Some(8), rules));
         assert_eq!(frames(&mut wall, four_ticks, 1), [8]);
-        wall.set_match_speed(MatchSpeed::Slow);
-        assert_eq!(frames(&mut wall, four_ticks, 1), [4], "the player's own speed multiplies on top");
+        assert_eq!(wall.wall(), four_ticks, "wall time stays real time");
+        // A later write (the script's after the player's, or the other way) replaces the pace;
+        // nothing multiplies on top.
+        wall.set_game_speed(game_speed_factor(Some(1), rules));
+        assert_eq!(frames(&mut wall, four_ticks, 1), [1]);
+        wall.set_game_speed(f64::NAN);
+        assert_eq!(frames(&mut wall, four_ticks, 1), [4], "a bad factor falls back to 1x");
+        // A cineractive runs at real time: 1x where the default setting's modifier is one.
+        assert_eq!(cineractive_speed_factor(sta_content::GameSpeed { default_setting: 4, scaling: sta_content::Fixed::from_f64(0.25) }), 1.0);
+        assert_eq!(cineractive_speed_factor(sta_content::GameSpeed { default_setting: 2, scaling: sta_content::Fixed::ONE }), 0.5);
+        assert_eq!(cineractive_speed_factor(sta_content::GameSpeed { default_setting: 0, scaling: sta_content::Fixed::ONE }), 1.0);
         wall.set_paused(true);
         assert_eq!(wall.begin_frame(four_ticks), 0, "a pause holds whatever the speed");
         let mut bench = AnimClock::new(ClockMode::Bench { step: four_ticks }, 0);
-        bench.set_script_speed(3.0);
+        bench.set_game_speed(2.0);
         assert_eq!(bench.begin_frame(1.0), 4, "a bench clock keeps its fixed step");
     }
 
