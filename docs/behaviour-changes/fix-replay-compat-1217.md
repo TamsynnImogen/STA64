@@ -1,4 +1,4 @@
-# PR #TBD: Freighter delivery, controlled departures and legacy shield materials
+# PR #2177: Freighter delivery, controlled departures and legacy shield materials
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
