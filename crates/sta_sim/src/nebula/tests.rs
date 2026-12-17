@@ -487,3 +487,26 @@ fn nebula_repair_skips_a_permanently_disabled_system_in_the_armada_ii_family() {
         assert_eq!(damage == Fixed::from_int(50), held, "{profile:?} flagged {flagged}: {damage:?}");
     }
 }
+
+#[test]
+fn armada_one_weapons_destroyed_by_a_nebula_resume_after_full_repair() {
+    let profile = Profile::Sta1Classic;
+    let mut craft = UnitDef::new("fx_tug", "craft");
+    craft.hull = f(100.);
+    craft.crew = f(50.);
+    craft.maximum_crew = Some(f(50.));
+    craft.system_hit_points[1] = Fixed::ONE;
+    craft.casualty.system_hit_percent[1] = f(100.);
+    craft.casualty.hull_hit_percent = Some(Fixed::ZERO);
+    craft.repair.system_times[1] = Some(Fixed::ONE);
+    let db = ContentDb::builder().profile(profile).features(profile.features())
+        .unit(craft).unit(nebula("fx_burn", "damageValue = 60\ndamageVariance = 0\n")).build().unwrap();
+    let at = v(1000, 1000);
+    let mut sim = sim_with(vec![neb("fx_burn", at, 100)], Arc::new(db));
+    let tug = put(&mut sim, "fx_tug", 1, at);
+    sim.step(&[]);
+    assert!(!sim.subsystem_state(tug, Subsystem::Weapons).unwrap().0);
+    sim.units.get_mut(tug).unwrap().pos = v(1500, 1500);
+    run(&mut sim, 60);
+    assert_eq!(sim.subsystem_state(tug, Subsystem::Weapons), Some((true, Fixed::ZERO)));
+}
