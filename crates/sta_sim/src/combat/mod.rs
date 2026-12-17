@@ -52,3 +52,5 @@ pub(crate) mod engine_timing_tests;
 mod first_shot_tests;
 #[cfg(test)]
 mod targeting_tests;
+#[cfg(test)]
+mod special_fire_tests;

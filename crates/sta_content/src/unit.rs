@@ -682,9 +682,13 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     } else {
         r.fixed("rangeScan")
     };
-    // No engine clamps `attackPower` (a negative value scores the unit last as a target); the
-    // range here is STA64's own (interim; read from the executable, static).
-    d.attack_power = odf.raw("attackPower").map(|_| r.fixed("attackPower").max(Fixed::ZERO).min(Fixed::from_int(1_000_000)));
+    // No Armada II family engine clamps `attackPower`: zero and negative values are kept, and a
+    // target scoring -1 or less is never the best-scoring pick (`sta_sim::combat::targeting`; read
+    // from the executable, static). Armada I (paused) and Native keep STA64's earlier floor of
+    // zero. The magnitude bound of one million is STA64's own, so the score stays inside fixed
+    // point.
+    let low = if profile.is_armada2() { -1.0e6 } else { 0.0 };
+    d.attack_power = odf.raw("attackPower").map(|_| Fixed::from_f64(r.num("attackPower").unwrap_or(0.0).clamp(low, 1.0e6)));
     // Only the Fleet Operations hooks read it (a whole number; read from the hooks, static); the
     // range is STA64's own.
     d.freighter_size = if profile.has_fo_hook() { r.num("freighterSize").map(|v| v.trunc().clamp(-1.0e6, 1.0e6) as i64) } else { None };
@@ -1579,6 +1583,27 @@ maxRotationSpeed = 0.5
 
         let (d, _) = unit("classLabel = \"craft\"\n");
         assert!(d.nebula_effects.is_none());
+    }
+
+    /// `attackPower` keeps zero and negative values in the Armada II family (no engine clamps it;
+    /// read from the executable, static); only STA64's magnitude bound applies. Armada I (paused)
+    /// and Native keep the earlier floor of zero. Absent stays unset, so the sim's class default
+    /// applies. Invented values.
+    #[test]
+    fn attack_power_keeps_negative_values_in_the_armada_two_family_and_stays_unset_when_absent() {
+        use crate::Profile::*;
+        let read = |profile, text: &str| unit_def_for_profile("u", &odf(text), None, None, profile, false, &mut Vec::new()).attack_power;
+        for profile in [Sta2Classic, Fo3, FleetOps4, Fo4] {
+            assert_eq!(read(profile, "classLabel = \"craft\"\nattackPower = -2.5\n"), Some(Fixed::from_f64(-2.5)), "{profile:?}");
+            assert_eq!(read(profile, "classLabel = \"craft\"\nattackPower = 0\n"), Some(Fixed::ZERO), "{profile:?}");
+            assert_eq!(read(profile, "classLabel = \"craft\"\nattackPower = -9000000\n"), Some(Fixed::from_int(-1_000_000)), "{profile:?}");
+        }
+        for profile in [Sta1Classic, Native] {
+            assert_eq!(read(profile, "classLabel = \"craft\"\nattackPower = -2.5\n"), Some(Fixed::ZERO), "{profile:?}");
+        }
+        for profile in crate::Profile::ALL {
+            assert_eq!(read(profile, "classLabel = \"craft\"\n"), None, "{profile:?}");
+        }
     }
 
     /// A negative nebula `damageValue` is kept as written: the engine deals any non-zero value.

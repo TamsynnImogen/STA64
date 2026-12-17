@@ -718,7 +718,13 @@ impl Sim {
                     let derelicts = targeting::Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
                     let ok = |t: &Entity| targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts);
                     let current = self.weapons.attack_of(id).and_then(|t| self.units.get(t)).filter(|t| ok(t) && flat(pos, t.pos) <= reach).map(|t| t.id);
-                    let pick = current.or_else(|| targeting::best(&db, u, reach, false, self.units.iter().filter(|t| ok(t))).map(|t| t.id));
+                    // The best-scoring candidate, else (Armada II family) the nearest: a score at or
+                    // below the floor is no best.
+                    let pick = current.or_else(|| {
+                        targeting::best(&db, u, reach, false, self.units.iter().filter(|t| ok(t)))
+                            .or_else(|| db.profile().is_armada2().then(|| targeting::nearest(u, reach, self.units.iter().filter(|t| ok(t)))).flatten())
+                            .map(|t| t.id)
+                    });
                     match pick {
                         Some(t) => {
                             if matches!(job, Job::TacticalAttackPoint { .. } | Job::TacticalAttack) {

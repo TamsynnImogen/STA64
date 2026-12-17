@@ -357,6 +357,34 @@ fires, and it still fires at enemies in reach. STA64 follows that in every
 game profile. Under Native rules the key also hides the attack button and
 refuses the player's order.
 
+## Whom a craft fires at on its own
+
+A craft without an attack order picks one target for all its regular weapons:
+the visible enemy in its weapon reach with the highest score, worked out from
+the candidate's `attackPower` (absent: the parent's value, else the craft
+class's built-in value):
+
+- Stock Armada II: `attackPower` divided by the candidate's current shields,
+  or `attackPower` alone while its shields are below one point. A dangerous
+  ship with its shields down is shot first.
+- Fleet Operations 3.x, 4 and Roots: `attackPower` divided by the
+  candidate's current hull plus current shields, with no special case for
+  empty shields. Of two ships with the same shields, the one with less hull
+  left is shot first.
+- Every Armada II profile: a score of -1 or less is never picked, so an idle
+  or moving craft holds its fire at such a unit. An attack order from a script
+  or the AI without a target still takes the nearest such unit when nothing
+  scores higher.
+
+The value is not clamped. `0` makes a unit the last choice among ordinary
+targets, and a negative value ranks it below even those; set it low enough
+(for example `-1000` on a unit with little hull and shields) and automatic fire
+ignores it altogether. STA64 caps the magnitude at one million.
+
+```ini title="decoy_buoy.odf"
+attackPower = -1000
+```
+
 ## Weapon delays, hit chance and impact explosions
 
 A special weapon's `regularWeaponDelay` (seconds) holds the craft's other,

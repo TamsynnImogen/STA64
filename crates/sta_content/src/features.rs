@@ -116,7 +116,9 @@ pub struct Features {
     pub builder_hold_fire: bool,
     /// A craft picks one target for all its weapons: the enemy in range with
     /// the highest `attackPower / current shields` (stock A2, SIM-36; read
-    /// from the executable, measured). Off: each weapon takes the nearest.
+    /// from the executable, measured; the Fleet Operations hooks divide by
+    /// current hull plus shields, see `sta_sim::combat::targeting`). Off: each
+    /// weapon takes the nearest.
     pub target_score: bool,
     /// An idle craft attacks whoever hit it or an ally in its sensor range in
     /// the last second, or joins an ally that fired (SIM-36; stock read from
