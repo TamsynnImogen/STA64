@@ -1624,6 +1624,9 @@ impl Weapons {
                         .filter_map(|aura| match aura { Aura::Sensors { fraction } => Some(fraction), _ => None })
                         .max().unwrap_or(Fixed::ZERO);
                     let chance = if features.weapon_hit_roll {
+                        // `engines_held` also counts Armada I's stasis hold, which the Armada II family
+                        // gets only from a special whose ordnance has Armada I's stasis class; whether
+                        // the original clears the engines flag there is not traced (todo).
                         let state = super::hit_roll::TargetState {
                             engines_online: !t.flags.contains(UnitFlags::ENGINES_OFF) && !specials.engines_held(t.id, tick),
                             derelict: subsystems.get(t.id).is_some_and(|r| r.derelict),

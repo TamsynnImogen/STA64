@@ -96,7 +96,8 @@ pub enum Beam {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Aura {
     Cloak,
-    /// `damageFactor` in `0..=10`; `rangeFactor` in `-10..=10`, negative only for Roots' hit roll.
+    /// `damageFactor` in `0..=10`; `rangeFactor` in `-10..=10`, negative only for Roots' hit roll. The
+    /// lower bound is STA64's choice, mirroring the upper one; the original's bound is not traced.
     Weapons { damage: Fixed, range: Fixed },
     Sensors { fraction: Fixed },
 }
@@ -595,7 +596,9 @@ pub(crate) fn parse(
                     1 => Aura::Weapons {
                         damage: factor(launcher, "damageFactor"),
                         // Kept negative: Roots' hit roll reads a negative factor (read from the
-                        // executable, static); the reach clamps it at zero (`sta_sim` weapons).
+                        // executable, static); the reach clamps it at zero (`sta_sim` weapons). The
+                        // -10 bound is STA64's choice, mirroring the upper one; the original's bound
+                        // is not traced.
                         range: Fixed::from_f64(launcher.num("rangeFactor").unwrap_or(1.0).clamp(-10.0, 10.0)),
                     },
                     2 => Aura::Sensors {
