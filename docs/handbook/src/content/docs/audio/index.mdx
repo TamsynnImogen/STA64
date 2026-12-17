@@ -165,9 +165,14 @@ kind of line in quick succession.
 In Armada II and Fleet Operations the special weapon's own keys decide what an
 order to use it says. `speakOnAttack = 0` makes it silent; the default is on,
 and a self-destruct never speaks on its order. Otherwise `attackSpeech = 1`
-says `eventAttack` and `attackSpeech = 0` says `eventAcknowledge`. Absent,
+says `eventAttack` and `attackSpeech = 0` says `eventAcknowledge`; an order that
+switches a toggle weapon off always says `eventAcknowledge`. Absent,
 `attackSpeech` is on unless the weapon is `beneficial`. Armada I reads neither
 key and says `eventAcknowledge`.
+
+In Fleet Operations 3.x and 4 and Roots, a hit by a `beneficial` weapon does not
+play the enemy-engaged or base-under-attack alert on the unit it hits; stock
+Armada II plays them for every hit.
 
 A separating weapon's `eventFire` names the line your craft says as it
 separates. A name the event table does not have says nothing.

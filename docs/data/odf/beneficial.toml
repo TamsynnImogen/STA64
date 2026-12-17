@@ -7,5 +7,5 @@ purpose = "Weapon helps allies, so owner does not attack the target with other w
 
 [support]
 status = "partial"
-note = "The engine copies the flag into the AI's combat situation for a commanded special (approach as for a friendly cast) and defaults the attack voice line to the opposite of it. STA64 applies it only to Fleet Operations point defence; the AI approach and the voice default are not applied. Armada I reads it in two consumers that were not traced."
+note = "The engine copies the flag into the AI's combat situation for a commanded special (approach as for a friendly cast) and defaults the attack voice line to the opposite of it. STA64 applies it only to Fleet Operations point defence; the AI approach is not applied. Fleet Operations 3.x and 4 and Roots (hit hooks, static): a hit by a beneficial weapon plays neither the hit-on-your-unit alert (enemy engaged, base under attack, planet attack) nor the shooter-side line; STA64 skips the alerts it has under Fo3, FleetOps4 and Fo4. Stock Armada II plays them for every hit. Armada I reads it in two consumers that were not traced."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
