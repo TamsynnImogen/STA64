@@ -58,7 +58,21 @@ Fields that would be empty are left out. Key and entry names only, never values 
 
 - `status`: `yes` the key is read and its value is applied; `partial` applied with a stated limit,
   or only for some profiles or classes; `parsed` read into a typed value that nothing uses yet;
-  `no` (or no `[support]` table) not read.
+  `no` (or no `[support]` table) not read. One word grades every profile not in `ignored`. Where
+  the grade differs between games, `status` is a table with one word per profile instead:
+
+  ```toml
+  status = { A1 = "no", A2 = "yes", FO3 = "yes", FO4 = "partial", Roots = "yes" }
+  ```
+
+  The table names every profile that is not in `ignored` and none that is (an ignored profile has
+  no grade; `ignored` already says what STA64 does there). The single word stays the shorthand for
+  "the same in every game", and a table whose words all agree is written as that word. The key
+  table and the counts also use one overall word for a table: the common word when the games
+  agree, else `partial` when some game applies the key (`yes` or `partial`), else `parsed` (so one
+  game `parsed` and the rest `no` is `parsed`). A table is never empty: a key ignored in every
+  profile takes one word. When
+  you finish a key for a game, set that game's word.
 - `ignored`: the profiles where the key has no effect in the original and STA64 takes nothing
   from it, from `A1`, `A2`, `FO3`, `FO4`, `Roots` (Armada I, stock Armada II, Fleet Operations 3.x,
   Fleet Operations 4.0, Roots). The key table shows `x` when the scan or manual confirms the key
@@ -89,10 +103,11 @@ The fields mean what they mean in a key file's `[support]` table.
 
 ## Progress
 
-`python3 tools/odf_progress.py` counts the keys STA64 reads (status `yes`, `partial` or
+`python3 tools/odf_progress.py` counts the keys STA64 reads (overall status `yes`, `partial` or
 `parsed`) per profile. Each key counts once, in the first column that applies: *ignored* (the
 profile is in `ignored`), *verified* (it has a grade there), *not in game* (the data scan of that
-game does not know the key), *unverified*.
+game does not know the key), *unverified*. A second table counts, per profile, the keys that
+game knows by their status in that game (`yes`, `partial`, `parsed`, `no`, or *ignored*).
 
 ## Line endings and encoding
 

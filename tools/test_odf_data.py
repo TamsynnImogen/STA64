@@ -67,6 +67,7 @@ class RoundTrip(unittest.TestCase):
             self.assertEqual(k["key"], "weapon1Name")
             self.assertEqual(k["manual"], dict(engine="A2;FO4?", kind="string", purpose="Ünïcode purpose"))
             self.assertEqual(k["support"], dict(status="partial", note='a "quoted", comma\\note',
+                                                games={"A2": "partial", "FO3": "partial", "Roots": "partial"},
                                                 ignored=["A1", "FO4"], verified={"A1": "bench", "A2": "exe"}))
             self.assertIsNone(keys["onlysupport"]["manual"])
             [c] = o.load_cfg(d / "cfg")
@@ -100,6 +101,83 @@ class RoundTrip(unittest.TestCase):
                 o.load_keys(d / "odf")
 
 
+class PerGameStatus(unittest.TestCase):
+    def load(self, support: str):
+        with tempfile.TemporaryDirectory() as d:
+            write(Path(d) / "k.toml", 'key = "k"\n[support]\n' + support)
+            return o.load_keys(Path(d))["k"]["support"]
+
+    def test_a_word_stands_for_every_game_not_ignored(self):
+        sup = self.load('status = "yes"\nignored = ["A1"]\n')
+        self.assertEqual(sup["status"], "yes")
+        self.assertEqual(sup["games"], {"A2": "yes", "FO3": "yes", "FO4": "yes", "Roots": "yes"})
+
+    def test_a_table_gives_one_word_per_game_and_an_overall_word(self):
+        for table, overall in [('A1 = "no", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes"', "partial"),
+                               ('A1 = "parsed", A2 = "no", FO3 = "no", FO4 = "no", Roots = "no"', "parsed"),
+                               ('A1 = "partial", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial"',
+                                "partial")]:
+            with self.subTest(table=table):
+                self.assertEqual(self.load(f"status = {{ {table} }}\n")["status"], overall)
+        sup = self.load('status = { A2 = "no", FO3 = "yes", FO4 = "yes", Roots = "yes" }\nignored = ["A1"]\n')
+        self.assertEqual(sup["status"], "partial")
+        self.assertEqual(o.games_text(sup), "A2:no;FO3:yes;FO4:yes;Roots:yes")
+        self.assertEqual(o.status_cell(sup["status"], o.games_text(sup)), "partial (A2 no; FO3, FO4, Roots yes)")
+        self.assertEqual(o.support_lines(sup)[0],
+                         'status = { A2 = "no", FO3 = "yes", FO4 = "yes", Roots = "yes" }')
+
+    def test_bad_tables_are_refused(self):
+        for support, msg in [('status = { A1 = "yes" }\n', "lacks A2"),
+                             ('status = { A1 = "no", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }\n'
+                              'ignored = ["A1"]\n', "A1, which is in `ignored`"),
+                             ('status = { FO = "yes" }\n', "bad status entry"),
+                             ('status = { A1 = "maybe" }\n', "bad status entry"),
+                             ('status = ["yes"]\n', "must be a word"),
+                             ('status = {}\n', "status table is empty"),
+                             ('status = {}\nignored = ["A1", "A2", "FO3", "FO4", "Roots"]\n', "must be one word"),
+                             ('status = { A1 = "yes" }\nignored = ["A1", "A2", "FO3", "FO4", "Roots"]\n',
+                              "must be one word")]:
+            with self.subTest(support=support), self.assertRaisesRegex(o.DataError, msg):
+                self.load(support)
+
+
+    def test_one_game_parsed_and_the_rest_no_is_parsed(self):
+        self.assertEqual(o.overall_status({"A1": "parsed", "A2": "no"}), "parsed")
+        with self.assertRaises(o.DataError):
+            o.overall_status({})
+
+    def test_a_config_entry_takes_a_table_too(self):
+        with tempfile.TemporaryDirectory() as d:
+            write(Path(d) / "rts_cfg.h" / "some_entry.toml",
+                  'file = "RTS_CFG.h"\nentry = "SOME_ENTRY"\n'
+                  'status = { A2 = "yes", FO3 = "no", FO4 = "no", Roots = "no" }\nignored = ["A1"]\n')
+            [c] = o.load_cfg(Path(d))
+            self.assertEqual(c["status"], "partial")
+            self.assertEqual(c["games"], {"A2": "yes", "FO3": "no", "FO4": "no", "Roots": "no"})
+            self.assertIn('status = { A2 = "yes", FO3 = "no", FO4 = "no", Roots = "no" }', o.cfg_text(c))
+
+    def test_the_key_table_and_the_counts_carry_the_per_game_words(self):
+        import odf_progress
+        with tempfile.TemporaryDirectory() as d:
+            write(Path(d) / "mixed.toml", 'key = "mixed"\n[support]\n'
+                  'status = { A2 = "no", FO3 = "yes", FO4 = "yes", Roots = "partial" }\nignored = ["A1"]\n')
+            write(Path(d) / "plain.toml", 'key = "plain"\n[support]\nstatus = "yes"\n')
+            keys = o.load_keys(Path(d))
+        scan = {"mixed": dict(key="mixed", A1="1", A2="1", FO="1", kind="int"),
+                "plain": dict(key="plain", A1="1", A2="1", FO="0", kind="int"),
+                "none": dict(key="none", A1="0", A2="1", FO="0", kind="int")}
+        rows = {r[0]: r for r in o.key_rows(keys, scan)}
+        self.assertEqual(o.KEY_COLUMNS[10], "sta64_games")
+        self.assertEqual(rows["mixed"][7], "partial")
+        self.assertEqual(rows["mixed"][10], "A2:no;FO3:yes;FO4:yes;Roots:partial")
+        self.assertEqual(rows["plain"][10], "")
+        counts = odf_progress.per_game(keys, list(rows.values()))
+        self.assertEqual(counts["A1"], dict(yes=1, partial=0, parsed=0, no=0, ignored=1))
+        self.assertEqual(counts["A2"], dict(yes=1, partial=0, parsed=0, no=2, ignored=0))
+        self.assertEqual(counts["Roots"], dict(yes=0, partial=1, parsed=0, no=0, ignored=0))
+        self.assertEqual(counts["FO3"], dict(yes=1, partial=0, parsed=0, no=0, ignored=0))
+
+
 class Join(unittest.TestCase):
     def test_manual_tags_scan_and_ignored_make_the_game_columns(self):
         keys = {
@@ -110,8 +188,8 @@ class Join(unittest.TestCase):
         scan = {"a": dict(key="akey", A1="1", A2="0", FO="0", kind="int"),
                 "b": dict(key="bKey", A1="1", A2="1", FO="1", kind="bool")}
         rows = {r[0]: r for r in o.key_rows(keys, scan)}
-        self.assertEqual(rows["aKey"], ["aKey", "1", "1", "4", "0", "int", "p", "no", "", ""])
-        self.assertEqual(rows["bKey"], ["bKey", "x", "1", "x", "0", "bool", "", "yes", "n", "A1;FO3;FO4;Roots"])
+        self.assertEqual(rows["aKey"], ["aKey", "1", "1", "4", "0", "int", "p", "no", "", "", ""])
+        self.assertEqual(rows["bKey"], ["bKey", "x", "1", "x", "0", "bool", "", "yes", "n", "A1;FO3;FO4;Roots", ""])
 
     def test_only_confirmed_present_keys_get_the_ignored_marker(self):
         support = dict(status="yes", note="", ignored=["A1", "A2", "FO3", "FO4", "Roots"], verified={})
@@ -122,7 +200,7 @@ class Join(unittest.TestCase):
                 keys = {"sample": dict(key="sample", manual=dict(engine=engine, kind="", purpose=""), support=support)}
                 [row] = o.key_rows(keys, {})
                 self.assertEqual(row[1:4], expected)
-                self.assertEqual(row[-1], "A1;A2;FO3;FO4;Roots")
+                self.assertEqual(row[9], "A1;A2;FO3;FO4;Roots")
                 if row[3] == "0":
                     self.assertNotIn("x: A1;A2;FO3;FO4;Roots", o.keys_md([row])[-1])
 

@@ -24,12 +24,14 @@ const docs = defineCollection({
 // The key table is rendered from the per-key files in docs/data/odf/ and the install scan
 // docs/data/odf_scan.csv by `tools/odf_data.py render`, which `npm run dev` and `npm run build`
 // run first (predev/prebuild); the rendered docs/data/generated/odf_keys.csv is not committed.
-// Columns: key,A1,A2,FO,EXT,kind,purpose,sta64,sta64_note,ignored. Game columns hold
+// Columns: key,A1,A2,FO,EXT,kind,purpose,sta64,sta64_note,ignored,sta64_games. Game columns hold
 // 1 (key exists there), 4 (Fleet Operations 4.0 only), ? (source unsure), 0, or
 // x (no effect in that game, so STA64 ignores it there on purpose; FO only when
 // every Fleet Operations build ignores it). sta64 is yes, partial, parsed or no
 // (graded from code review). ignored lists the games where the key is ignored on
 // purpose, from A1, A2, FO3, FO4, Roots (the cell is not read by the table when the FO column is x).
+// sta64_games is set only for a key graded per game whose games differ: `A1:no;A2:yes;...`
+// (sta64 is then its overall word).
 const presence = z.enum(['0', '1', '?', '4', 'x']);
 const odfKeys = defineCollection({
   loader: file('../data/generated/odf_keys.csv', {
@@ -46,6 +48,7 @@ const odfKeys = defineCollection({
         sta64: r.sta64,
         note: r.sta64_note,
         ignored: r.ignored ?? '',
+        games: r.sta64_games ?? '',
       })),
   }),
   schema: z.object({
@@ -59,6 +62,7 @@ const odfKeys = defineCollection({
     sta64: z.enum(['yes', 'partial', 'parsed', 'no']),
     note: z.string(),
     ignored: z.string(),
+    games: z.string(),
   }),
 });
 
