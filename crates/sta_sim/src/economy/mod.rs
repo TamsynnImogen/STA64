@@ -1273,22 +1273,6 @@ impl Economy {
                         let station = units.get(ticket.station).expect("selected transfer station");
                         let at = station.pos;
                         let berth = dock::Berth::of(db, station);
-                        // Off a moon the freighter keeps circling until the station lies on its
-                        // outer side, then peels off (read from the executable, static; the
-                        // latinum nebula and planets leave at once).
-                        // (Not when the station lies inside the orbit band, or the freighter sits on the
-                        // node's centre: there is no outer side to wait for.)
-                        if ticket.joined.is_none()
-                            && let (Some(range), Some(np)) = (mining_range(db, def, Some(node_def)), node_pos)
-                            && db.unit(node_def).is_none_or(|d| d.class.0 != "latinum")
-                            && dist(pos, np) <= range * ORBIT_BAND
-                            && dist(at, np) > range * ORBIT_BAND
-                            && (at.x - pos.x) * (pos.x - np.x) + (at.z - pos.z) * (pos.z - np.z) <= Fixed::ZERO
-                            && let Some(p) = orbit_point(db, id, def, pos, node_def, np, range)
-                        {
-                            set_target(units, id, Some(p));
-                            break;
-                        }
                         let arrive = dock::arrival(db, def, berth.authored);
                         let ahead = self.queue_ahead(id, ticket)
                             .chain(self.trade_queue_ahead(id, ticket))
@@ -1305,6 +1289,23 @@ impl Economy {
                         };
                         let target = units.get(id).and_then(|ship| confinement.active_volume(ship))
                             .map_or(target, |volume| volume.check(target, true).position);
+                        // Circle the moon until the destination is on the outer side
+                        // (executable, static). Guided ships steer to the entry or queue
+                        // slot, which can be inside the orbit even with a distant station.
+                        // Testing the centre instead can alternate orbit and approach
+                        // every few ticks. Leave ordinary centre-based steering intact.
+                        let peel = if corridor.is_some() { target } else { at };
+                        if ticket.joined.is_none()
+                            && let (Some(range), Some(np)) = (mining_range(db, def, Some(node_def)), node_pos)
+                            && db.unit(node_def).is_none_or(|d| d.class.0 != "latinum")
+                            && dist(pos, np) <= range * ORBIT_BAND
+                            && dist(peel, np) > range * ORBIT_BAND
+                            && (peel.x - pos.x) * (pos.x - np.x) + (peel.z - pos.z) * (pos.z - np.z) <= Fixed::ZERO
+                            && let Some(p) = orbit_point(db, id, def, pos, node_def, np, range)
+                        {
+                            set_target(units, id, Some(p));
+                            break;
+                        }
                         if ticket.motion.is_none() && dist(pos, target) > arrive {
                             steer(units, id, target);
                             break;

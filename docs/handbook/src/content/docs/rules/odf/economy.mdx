@@ -96,7 +96,9 @@ Each profile reads the freighter and economy keys its original game reads:
 - **Legacy berth motion.** At a resolved berth the freighter approaches
   from behind the node and departs along its forward axis. Leave room
   on both sides for the largest hull. The clearance and path shape are
-  provisional. A readable mining model without the node uses its origin.
+  provisional. On leaving a moon, the freighter checks the current entry
+  or queue point to decide when to stop circling. A readable mining
+  model without the node uses its origin.
 - **Starbase unloading** (Armada II family). Set `dockingHardpoint` to
   choose a separate freight berth. If you omit it, the starbase uses
   `buildHardpoint` even without a production list. A missing named node

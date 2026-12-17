@@ -618,3 +618,28 @@ fn guided_freighters_share_a_rotated_berth_and_leave_before_navigation_resumes()
         assert!(saved.into_iter().all(|s| s));
     }
 }
+
+/// A rotated refinery can be well outside the orbit while its approach lies
+/// inside. A ship already there must not be steered back around the moon.
+#[test]
+fn the_guided_entry_inside_the_orbit_takes_over_from_mining() {
+    let mut port = sta_content::UnitDef::new("close_port", "mining");
+    port.radius = Fixed::from_int(100);
+    port.hull = Fixed::from_int(500);
+    port.dock = Some(sta_content::def::LaunchPoint {
+        offset: (Fixed::ZERO, Fixed::ZERO), height: Fixed::ZERO,
+        dir: (Fixed::ZERO, Fixed::ONE), clear: port.radius, node: Some("bay".into()),
+    });
+    let mut sim = orbit_content(orbit_builder(Some(sta_content::Profile::Sta1Classic), 120, Some(25)).unit(port));
+    let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
+    let station = spawn(&mut sim, "close_port", PlayerId(0), v(40, 280));
+    sim.units.get_mut(station).unwrap().heading = (Fixed::from_int(3) / Fixed::from_int(5), Fixed::from_int(4) / Fixed::from_int(5));
+    let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(-450, 0));
+    assert!(mine(&mut sim, 0, miner, moon));
+    until(&mut sim, miner, MinerPhase::ToDock, 3000);
+    let entry = v(-152, 24);
+    sim.units.get_mut(miner).unwrap().pos = entry;
+    sim.step(&[]);
+    assert!(sim.economy.guiding_miner(miner), "the miner at the entry returned to orbit");
+    until(&mut sim, miner, MinerPhase::Unloading, 3000);
+}
