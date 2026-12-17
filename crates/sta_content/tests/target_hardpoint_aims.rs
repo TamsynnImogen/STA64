@@ -169,3 +169,42 @@ fn every_armada_two_family_game_keeps_each_mount_s_whole_firing_list() {
         assert_eq!(hit.extra_origins, extra, "{profile:?}: the key's list, else the first slot's whole list");
     }
 }
+
+#[test]
+fn an_armada_two_family_slot_without_a_usable_name_has_no_firing_node() {
+    // The first mount has no list, the second names only nodes the model lacks, the third
+    // names one it has.
+    let armed = "classLabel = wingman\nunitName = \"Ship\"\nbasename = \"fx_ship\"\nScaleSOD = 1\n\
+        weapon1 = \"w_gun\"\nweapon2 = \"w_gun\"\nweaponHardpoints2 = \"no_such_node\" \"nor_this\"\n\
+        weapon3 = \"w_gun\"\nweaponHardpoints3 = \"hull_pt\"\n";
+    let fixture = Fixture::new(armed)
+        .with_file("w_gun.odf", "wpnName = \"Gun\"\nclassLabel = \"cannon\"\nordName = \"o_shot\"\nrange = 500\n")
+        .with_file("o_shot.odf", "classLabel = \"photontorpedo\"\ndamageBase = 20\nshotSpeed = 300\n");
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = fixture.load(profile);
+        let ship = unit(&db);
+        let hit = &ship.hit_hardpoints;
+        assert!(hit.resolved, "{profile:?}");
+        assert_eq!(hit.origins, [(2, vec![v([0.0, 5.0, 0.0])])], "{profile:?}: no fallback to the model root");
+        assert!(hit.firing_nodes(0, 3).is_empty() && hit.firing_nodes(1, 3).is_empty(), "{profile:?}");
+        assert!(sta_content::target_hardpoints::weapon_nodes(ship, profile, 0).is_empty(), "{profile:?}: no names");
+        // Without `extraWeaponHardpoints` a gained weapon takes the first slot's list (empty
+        // here), and under FO 3.x no list at all (INTERIM).
+        assert!(hit.extra_origins.is_empty(), "{profile:?}");
+    }
+    let db = fixture.load(Profile::Native);
+    assert_eq!(sta_content::target_hardpoints::weapon_nodes(unit(&db), Profile::Native, 0), ["root"], "Native keeps the root");
+}
+
+#[test]
+fn fleet_operations_3_gives_a_gained_weapon_no_list_without_the_key() {
+    let armed = "classLabel = wingman\nunitName = \"Ship\"\nbasename = \"fx_ship\"\nScaleSOD = 1\n\
+        weapon1 = \"w_gun\"\nweaponHardpoints1 = \"crew_pt\"\n";
+    let fixture = Fixture::new(armed)
+        .with_file("w_gun.odf", "wpnName = \"Gun\"\nclassLabel = \"cannon\"\nordName = \"o_shot\"\nrange = 500\n")
+        .with_file("o_shot.odf", "classLabel = \"photontorpedo\"\ndamageBase = 20\nshotSpeed = 300\n");
+    assert!(unit(&fixture.load(Profile::Fo3)).hit_hardpoints.extra_origins.is_empty(), "INTERIM: no list, no shot");
+    for profile in [Profile::Sta2Classic, Profile::FleetOps4, Profile::Fo4] {
+        assert_eq!(unit(&fixture.load(profile)).hit_hardpoints.extra_origins, [v([10.0, 0.0, 0.0])], "{profile:?}: the first slot's list");
+    }
+}

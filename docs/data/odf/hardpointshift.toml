@@ -6,6 +6,7 @@ kind = "bool"
 purpose = "Alternates between the best hardpoints each shot"
 
 [support]
-status = "yes"
+status = "partial"
+note = "Fleet Operations cannons: with the flag the node used last is skipped unless no other node is usable, so shots alternate between the best and second best usable nodes (read from the hooks, static). STA64 draws the alternation; INTERIM: the simulation launches every shot from the nearest usable node. Tracked: items: odf-roots-fire-nodes.md."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

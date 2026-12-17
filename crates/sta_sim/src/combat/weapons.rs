@@ -8,6 +8,10 @@
 //!   [`in_pitched_cone`] (INTERIM); artillery fire at a point ignores it there).
 //!   In a seated game the target must also be in the shooter's team's current
 //!   sensor visibility; an allied spotter can supply that vision.
+//! - Armada II family: each shot leaves from one node of the weapon's list, the usable node
+//!   nearest the target (a planet across a node's line of fire makes it unusable); a weapon
+//!   with no usable node does not fire, does not reload and passes over that target
+//!   ([`super::fire_node`]).
 //! - A beam hits on the tick it fires and is drawn for `duration` ticks (the
 //!   client derives `fire.end` as the `Fired` tick plus `duration`). A
 //!   projectile flies at `shot_speed` toward its target's current position and
@@ -1439,21 +1443,13 @@ impl Weapons {
         // Armada II's beam routine, kept by the FO engines (read from the executable and the
         // hook, static): a hiding nebula's screen or a planet across the beam cancels it.
         let stock_beams = db.profile().is_armada2();
-        let planets: Vec<_> = if stock_beams && !self.beams.is_empty() {
-            units.iter().filter_map(|unit| {
-                let def = db.unit(unit.def)?;
-                (def.planet_role == Some(sta_content::PlanetRole::Producer) && def.radius > Fixed::ZERO)
-                    .then_some((unit.id, unit.pos, def.radius))
-            }).collect()
-        } else {
-            Vec::new()
-        };
+        // The planets that block a line of fire this tick (`fire_node`), found when first needed.
+        let planets = std::cell::OnceCell::new();
+        let planets = || planets.get_or_init(|| super::fire_node::Planets::of(db, units));
         let mut lasting = Vec::with_capacity(self.beams.len());
         for b in std::mem::take(&mut self.beams) {
             let Some((s, t)) = beam_holds(db, units, specials, &b) else { continue };
-            if stock_beams && (self.screened(s.id, t.id) || planets.iter().any(|&(id, centre, radius)| {
-                id != t.id && super::ordnance_motion::sphere_blocks_segment(s.pos, t.pos, centre, radius)
-            })) {
+            if stock_beams && (self.screened(s.id, t.id) || planets().block(s.pos, t.pos, t.id)) {
                 continue;
             }
             if b.ends > tick {
@@ -1597,6 +1593,8 @@ impl Weapons {
                 if let Some(mount) = turret {
                     arc = arc.with_traverse(mount.yaw_limits, mount.pitch_limits);
                 }
+                // The node a shot at `t` leaves from; `None`: no usable node, no shot (`fire_node`).
+                let fires_from = |t: &Entity| super::fire_node::choose(db, def, i, u, t, planets());
                 let masked = db.weapon_features(w).weapon_target_masks.then_some(w);
                 use sta_content::stock_special::Aura;
                 let (damage_factor, range_factor) = specials.auras(db, units, tick, u, teams)
@@ -1634,7 +1632,7 @@ impl Weapons {
                             && arc.allows(u, target.pos))
                 } else if trigger {
                     let primary_only = arc.custom.is_some() && w.cannon_targets.is_some_and(|rule| rule.primary);
-                    self.pick(db, u, w.range * range_factor, arc, units, teams, perception, seen, (switches, derelicts), (opportunity, alerts), masked, primary_only, &mut scored)
+                    self.pick(db, u, w.range * range_factor, arc, &|t| fires_from(t).is_some(), units, teams, perception, seen, (switches, derelicts), (opportunity, alerts), masked, primary_only, &mut scored)
                 } else {
                     None
                 };
@@ -1657,10 +1655,12 @@ impl Weapons {
                 } else {
                     Vec::new()
                 };
-                let mut targets = spread.into_iter().chain(target.filter(|_| !cannon_search && a1_area.is_none()));
+                // A target no node can fire at gets no shot (artillery fires at a point).
+                let mut targets = spread.into_iter().chain(target.filter(|_| !cannon_search && a1_area.is_none()))
+                    .filter_map(|t| Some((t, if artillery { super::fire_node::Muzzle::Centre } else { fires_from(t)? })));
                 let first = targets.next();
                 let impact = if artillery {
-                    point_aim.or_else(|| first.map(|target| target.pos)).filter(|&at| {
+                    point_aim.or_else(|| first.map(|(target, _)| target.pos)).filter(|&at| {
                         (teams.players.is_empty() || sight.covers(u.owner, at))
                             && flat(u.pos, at).1 <= w.range * range_factor
                             && if point_aim.is_some() { arc.allows_point(u, at) } else { arc.allows(u, at) }
@@ -1672,7 +1672,7 @@ impl Weapons {
                     continue;
                 }
                 // A second mount does not move it, except onto the ordered target.
-                if let Some(t) = first
+                if let Some((t, _)) = first
                     && !resupply && armada1 && !area_hazard && (alerts.aim_of(u.id).is_none() || self.attack.get(u.id) == Some(&t.id) || self.guard_target(u.id) == Some(t.id))
                 {
                     alerts.set_aim(u.id, t.id);
@@ -1735,7 +1735,7 @@ impl Weapons {
                     }
                     continue;
                 }
-                for t in first.into_iter().chain(targets) {
+                for (t, muzzle) in first.into_iter().chain(targets) {
                     if !self.ammunition.spend(u, def, w.ammunition_cost) { break; }
                     events.push(SimEvent::Fired {
                         shooter: u.id,
@@ -1763,13 +1763,17 @@ impl Weapons {
                     } else {
                         (interference > Fixed::ZERO && t.stats.max_speed > Fixed::ZERO).then_some(Fixed::ONE)
                     };
+                    let shot_nodes = |aim: Option<u16>| (muzzle.index().is_some() || aim.is_some()).then_some(SimEvent::ShotNodes {
+                        shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id, firing: muzzle.index(), aim,
+                    });
                     if super::hit_roll::misses(db, w, chance, interference, enhancer, || draw(rng)) {
                         // A miss fires and does no damage: no shot is flown and no `Hit` is sent.
+                        events.extend(shot_nodes(None));
                         continue;
                     }
                     // Armada II family: a craft's shot at a craft or station rolls its hit location
                     // now and carries it to the hit (static executable; `casualty::roll_at_fire`).
-                    // The firing node is the mount's listed node nearest the target, and the shot
+                    // The firing node is the one the shot leaves from (`fire_node`), and the shot
                     // aims at the rolled location's node nearest that (with no shooting craft,
                     // nearest the target's centre).
                     let rolled = (stock_upgrades && features.crew_loss_on_hit
@@ -1777,7 +1781,7 @@ impl Weapons {
                         .then(|| db.unit(t.def)).flatten()
                         .map(|victim| {
                             let firing = matches!(u.kind, EntityKind::Craft | EntityKind::Station)
-                                .then(|| super::casualty::firing_node(def, i, u, t.pos));
+                                .then(|| muzzle.at(u));
                             let row = subsystems.get(t.id).unwrap_or_default();
                             let at = super::casualty::roll_at_fire(db, Some((&*specials, tick)), firing, t, victim, &row, rng);
                             (at, super::casualty::aim_node(victim, at, t, firing.unwrap_or(t.pos)))
@@ -1788,6 +1792,7 @@ impl Weapons {
                             shooter: u.id, weapon: w.key, hardpoint: i as u8, target: t.id, location: at.index(),
                         });
                     }
+                    events.extend(shot_nodes(rolled.and_then(|(_, node)| node)));
                     let base_damage = if features.weapon_target_damage { super::hit_roll::damage_for(db, w, t) } else { w.damage };
                     let team_damage = if stock_upgrades && w.kind == WeaponKind::Projectile {
                         Fixed::ONE
@@ -1803,9 +1808,9 @@ impl Weapons {
                         self.next_shot += 1;
                         let step = w.shot_speed / Fixed::from_int(TICK_HZ as i32);
                         let pose = turret.and_then(|mount| self.turret_angles.get(&(u.id, mount.slot)).copied());
-                        let muzzle = super::muzzle::native(def, i, u.pos, u.heading, pose)
+                        let native = super::muzzle::native(def, i, u.pos, u.heading, pose)
                             .map(|at| (at, turret.is_some()));
-                        let (pos, flight) = super::flight::launch(db, w, u, i, t, tick, muzzle);
+                        let (pos, flight) = super::flight::launch(db, w, u, i, t, tick, native, muzzle);
                         self.shots.push(Shot {
                             id: self.next_shot,
                             shooter: u.id,
@@ -2007,6 +2012,8 @@ impl Weapons {
         u: &Entity,
         range: Fixed,
         arc: ArcGate,
+        // Whether a node of the mount can fire at the target (`fire_node`).
+        clear: &dyn Fn(&Entity) -> bool,
         units: &'a Entities,
         teams: crate::relations::Diplomacy<'_>,
         perception: &Table<PlayerId>,
@@ -2052,6 +2059,7 @@ impl Weapons {
                 && !t.flags.contains(UnitFlags::DYING)
                 && in_fire_reach(db, u, t, range)
                 && arc.allows(u, t.pos)
+                && clear(t)
         };
         if let Some(t) = self.guard_target(u.id).and_then(|t| units.get(t)).filter(|t| hittable(t)) {
             return Some(t);
@@ -2146,3 +2154,7 @@ mod hit_location_rec_tests;
 #[cfg(test)]
 #[path = "hit_aim_tests.rs"]
 mod hit_aim_tests;
+
+#[cfg(test)]
+#[path = "fire_node_tests.rs"]
+mod fire_node_tests;

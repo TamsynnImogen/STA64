@@ -1,0 +1,119 @@
+//! The node a shot leaves from, and planets in the line of fire (Armada II family).
+//!
+//! Rules, read from the executable (static) of stock Armada II; the Fleet Operations hooks
+//! (FO 3.x, FO 4) and Roots' own engine keep these routines unchanged:
+//!
+//! - **Node pick.** Over the weapon's resolved node list in list order
+//!   (`sta_content::target_hardpoints::HitHardpoints::firing_nodes`), a node is usable when no
+//!   planet blocks the segment from the node to the target's centre; the shot leaves from the
+//!   usable node nearest the target's centre, the first listed winning ties. Reach and arc are
+//!   tested for the weapon from the unit's centre (`weapons`), not per node.
+//! - **No usable node, no shot.** An empty list (an absent or empty `weaponHardpoints#`, a
+//!   list of names the model lacks) or every node blocked: the weapon does not fire, does not
+//!   reload and makes no sound; target choice passes over a target no node can fire at.
+//! - **Planet test.** Every unit of the planet class other than the target itself, a sphere
+//!   of its bounding radius: blocked when the segment comes strictly closer to its centre than
+//!   that radius.
+//! - **Launch point.** The chosen node is where the shot starts, the shooter's firing node for
+//!   the hit location's facing blend and aim node, and what the client draws the muzzle at
+//!   ([`crate::event::SimEvent::FiringNode`]).
+//!
+//! Armada I and Native keep their own rules: every shot leaves from the unit's centre here.
+
+use sta_content::{ContentDb, UnitDef};
+use sta_core::{EntityId, Fixed, Vec3};
+
+use crate::world::{Entities, Entity};
+
+/// The planets that may block a line of fire this tick: id, centre and bounding radius.
+#[derive(Debug, Default)]
+pub(crate) struct Planets(Vec<(EntityId, Vec3, Fixed)>);
+
+impl Planets {
+    /// Every unit of the planet class with a bounding radius, in the Armada II family (empty
+    /// elsewhere). The engines' planet query answers yes for the planet class only; background
+    /// planets and moons do not block (read from the executable, static).
+    pub(crate) fn of(db: &ContentDb, units: &Entities) -> Self {
+        if !db.profile().is_armada2() {
+            return Self::default();
+        }
+        Self(units.iter().filter_map(|unit| {
+            let def = db.unit(unit.def)?;
+            (def.planet_role == Some(sta_content::PlanetRole::Producer) && def.radius > Fixed::ZERO)
+                .then_some((unit.id, unit.pos, def.radius))
+        }).collect())
+    }
+
+    /// Whether a planet other than `target` lies across the segment from `from` to `to`.
+    pub(crate) fn block(&self, from: Vec3, to: Vec3, target: EntityId) -> bool {
+        self.0.iter().any(|&(id, centre, radius)| id != target && super::ordnance_motion::sphere_blocks_segment(from, to, centre, radius))
+    }
+}
+
+/// Where a shot leaves from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Muzzle {
+    /// The unit's centre: a profile outside the Armada II family, or a unit whose model was not
+    /// read.
+    Centre,
+    /// Node `index` of the weapon's resolved list, at `at` (world space).
+    Node { index: u16, at: Vec3 },
+}
+
+impl Muzzle {
+    /// The muzzle's world position on `shooter`.
+    pub(crate) fn at(self, shooter: &Entity) -> Vec3 {
+        match self {
+            Self::Centre => shooter.pos,
+            Self::Node { at, .. } => at,
+        }
+    }
+
+    /// The node's index in the weapon's resolved list, if a node fires.
+    pub(crate) fn index(self) -> Option<u16> {
+        match self {
+            Self::Centre => None,
+            Self::Node { index, .. } => Some(index),
+        }
+    }
+}
+
+/// The muzzle a shot from mount `slot` of `def` (on `shooter`) at `target` leaves from, or
+/// `None` when the weapon has no usable node and does not fire (see the module notes).
+pub(crate) fn choose(db: &ContentDb, def: &UnitDef, slot: usize, shooter: &Entity, target: &Entity, planets: &Planets) -> Option<Muzzle> {
+    if !db.profile().is_armada2() {
+        return Some(Muzzle::Centre);
+    }
+    let hit = &def.hit_hardpoints;
+    let nodes = hit.firing_nodes(slot, def.hardpoints.len());
+    if nodes.is_empty() {
+        // Without a model STA64 has no nodes to choose from: the unit's centre stands in.
+        return (!hit.resolved && !planets.block(shooter.pos, target.pos, target.id)).then_some(Muzzle::Centre);
+    }
+    let mut best: Option<(u128, u16, Vec3)> = None;
+    for (index, &local) in nodes.iter().enumerate() {
+        let Ok(index) = u16::try_from(index) else { break };
+        let at = on_unit(shooter, local);
+        if planets.block(at, target.pos, target.id) {
+            continue;
+        }
+        let distance = distance_sq(at, target.pos);
+        if best.is_none_or(|(nearest, _, _)| distance < nearest) {
+            best = Some((distance, index, at));
+        }
+    }
+    best.map(|(_, index, at)| Muzzle::Node { index, at })
+}
+
+/// `local` (scaled model space) on `unit` in world space.
+pub(crate) fn on_unit(unit: &Entity, local: Vec3) -> Vec3 {
+    let offset = crate::group::rotate_offset(local, unit.heading);
+    Vec3 { x: unit.pos.x + offset.x, y: unit.pos.y + offset.y, z: unit.pos.z + offset.z }
+}
+
+/// Squared distance between two points in raw fixed-point bits, exact and overflow-free.
+pub(crate) fn distance_sq(a: Vec3, b: Vec3) -> u128 {
+    [(a.x, b.x), (a.y, b.y), (a.z, b.z)].into_iter()
+        .map(|(p, q)| { let d = p.to_bits().abs_diff(q.to_bits()) as u128; d * d })
+        .fold(0u128, u128::saturating_add)
+}

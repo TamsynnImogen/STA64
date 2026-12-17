@@ -122,15 +122,21 @@ fn ticks(seconds: Fixed) -> u64 {
     (t >> 32).max(0) as u64
 }
 
+/// Where a shot from `mount` of `shooter` starts and how it flies. `node`: the node it leaves
+/// from (`fire_node`, the Armada II family), which is its start in every case.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn launch(
     db: &ContentDb, w: &WeaponDef, shooter: &Entity, mount: usize, target: &Entity, tick: u64,
-    native_muzzle: Option<(Vec3, bool)>,
+    native_muzzle: Option<(Vec3, bool)>, node: super::fire_node::Muzzle,
 ) -> (Vec3, Option<Flight>) {
-    let origin = native_muzzle.map_or(shooter.pos, |(at, _)| at);
+    let from_node = matches!(node, super::fire_node::Muzzle::Node { .. });
+    let origin = if from_node { node.at(shooter) } else { native_muzzle.map_or(shooter.pos, |(at, _)| at) };
     let Some(life) = life_ticks(db.profile(), db.weapon_features(w), w) else {
         return (origin, None);
     };
-    let (at, heading) = if stock(db.profile()) {
+    let (at, heading) = if from_node {
+        (origin, lead(origin, target, w.shot_speed))
+    } else if stock(db.profile()) {
         let offset = db.unit(shooter.def).and_then(|d| {
             let i = d.torpedo_origins.binary_search_by_key(&mount, |(i, _)| *i).ok()?;
             Some(crate::group::rotate_offset(d.torpedo_origins[i].1, shooter.heading))

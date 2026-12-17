@@ -700,9 +700,11 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
         }
         let nodes = odf.raw(&format!("weaponHardPoints{n}")).map(words).unwrap_or_default();
         let node = nodes.first().cloned().unwrap_or_else(|| "root".to_owned());
-        // Every game keeps a slot's whole list: each shot leaves from its node nearest the
-        // target (read from the executable, static; `target_hardpoints::weapon_nodes`).
-        if nodes.len() > 1 {
+        // Every game keeps a slot's whole list: each shot leaves from one of its nodes (read
+        // from the executable, static; `target_hardpoints::weapon_nodes`). The Armada II family
+        // has no fallback to the model root: a slot without names keeps its empty list and
+        // never fires (read from the executable, static).
+        if nodes.len() > 1 || nodes.is_empty() && profile.is_armada2() {
             d.mount_nodes.push((n, nodes));
         }
         // `STA64_fireArc<N>`: this slot's own half-width (radians), where stock ODFs
