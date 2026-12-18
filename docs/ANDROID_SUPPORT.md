@@ -45,8 +45,13 @@ issue #250 implements this boundary, with build evidence tracked below.
    dispatcher also observes this gate, since pointer observers run outside
    `GameSet::Ui`; stale pointer press tracking and theme messages are discarded.
 5. Package the shared native library in a small NativeActivity APK. No legacy
-   game data, alternate gameplay code or unrestricted storage permission is
-   included. Keep Android automation separate from mandatory desktop CI.
+   game data or alternate gameplay code is included. The storage permissions
+   the Game data folder screen asks for are declared in the manifest and
+   requested only when the player picks a folder in shared storage (see
+   [the compatibility matrix](ANDROID_COMPATIBILITY.md)). The activity is
+   `singleTask`, and a second activity started in a running process ends that
+   process, because winit builds one event loop per process. Keep Android
+   automation separate from mandatory desktop CI.
 
 Touch gestures, safe-area layouts, Android audio-focus integration and SAF
 installation are subsequent boundaries, not grounds for duplicating gameplay.

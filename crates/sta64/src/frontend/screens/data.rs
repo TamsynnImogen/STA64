@@ -673,6 +673,33 @@ impl SetupDraft {
     }
 
     /// Resolve random choices against the match seed and the map's authored starts.
+    /// Why [`Self::to_setup`] gives no setup, in plain words (`None` when it gives one).
+    pub fn setup_problem(&self, data: &ScreenData) -> Option<String> {
+        let Some(map) = data.maps.get(self.map) else {
+            return Some(format!("no map is chosen (map {} of {})", self.map, data.maps.len()));
+        };
+        let assault = matches!(map.def.objective, sta_content::MapObjective::Assault { .. });
+        let starts = self.row_slots(map, self.random_placement && !assault);
+        let races = data.races_for_map(self.map);
+        let human_count = self.seats.iter().filter(|s| s.control == SeatControl::Human).count();
+        if starts.len() < 2 {
+            return Some(format!("{} has {} usable starts; a match needs two", map.def.name, starts.len()));
+        }
+        if starts.len() != self.seats.len() {
+            return Some(format!("{} has {} starts but the setup has {} seats", map.def.name, starts.len(), self.seats.len()));
+        }
+        if human_count != usize::from(!self.observing) {
+            return Some(format!("{human_count} seats are yours; a match needs {}", usize::from(!self.observing)));
+        }
+        if races.is_empty() {
+            return Some(format!("the install has no playable sides for {}", map.def.name));
+        }
+        if let Some(seat) = self.seats.iter().find(|s| s.race != RANDOM_SIDE && !races.iter().any(|r| r.eq_ignore_ascii_case(&s.race))) {
+            return Some(format!("side {:?} is not one of {}", seat.race, races.join(", ")));
+        }
+        None
+    }
+
     pub fn to_setup(&self, data: &ScreenData) -> Option<GameSetup> {
         let map = data.maps.get(self.map)?;
         let assault = matches!(map.def.objective, sta_content::MapObjective::Assault { .. });
@@ -874,6 +901,10 @@ pub struct Settings {
     /// A stock Armada II folder whose engine files a mod's mission conversion reads when the install's own root has
     /// none (`stock_folder` of the settings file); empty until the player names one. No picker: the file is edited by hand.
     pub stock_folder: String,
+    /// The game data folder the player picked (`game_folder` of the settings file): a launch
+    /// with no game beside the executable (on Android, in the app's own storage) and no
+    /// `--install-root` loads this one. Empty: none picked.
+    pub game_folder: String,
     /// The mouse cursor's size factor (UI-45; 0.5 to 3, default 1): the install's cursor art
     /// is drawn this many times its texture size.
     pub cursor_scale: f32,
@@ -891,7 +922,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, button_volume: 100.0, scroll_speed: 50.0, keyboard_scroll_speed: None, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, render_scale: crate::render::render_scale::RenderScale::Automatic, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), cursor_scale: 1.0, cinematic_window: true, strategic_icons: false, campaign_difficulty: sta_content::Difficulty::Normal, deployment: Default::default() }
+        Settings { master: 80.0, music: 60.0, effects: 80.0, voice: 80.0, button_volume: 100.0, scroll_speed: 50.0, keyboard_scroll_speed: None, window_size: WindowSize::Automatic, fullscreen: false, vsync: true, show_fps: false, msaa: None, graphics_detail: None, shadows: None, bloom: None, render_scale: crate::render::render_scale::RenderScale::Automatic, lcars_ui: false, hud_fit: crate::ui::hud::stock::layout::HudFit::Centred, player_name: String::new(), relay: String::new(), stock_folder: String::new(), game_folder: String::new(), cursor_scale: 1.0, cinematic_window: true, strategic_icons: false, campaign_difficulty: sta_content::Difficulty::Normal, deployment: Default::default() }
     }
 }
 

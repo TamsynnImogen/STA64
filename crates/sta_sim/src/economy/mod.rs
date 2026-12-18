@@ -488,7 +488,8 @@ impl crate::Sim {
                     Phase::Unloading => {
                         let ticket = self.economy.docks.get(id)?;
                         let station = self.units.get(ticket.station)?;
-                        Some(dock::Berth::of(db, station).pos)
+                        let craft = self.units.get(id)?.def;
+                        Some(dock::Berth::for_craft(db, station, craft).pos)
                     }
                     _ => return None,
                 };
@@ -1287,7 +1288,7 @@ impl Economy {
                         };
                         let station = units.get(ticket.station).expect("selected transfer station");
                         let at = station.pos;
-                        let berth = dock::Berth::of(db, station);
+                        let berth = dock::Berth::for_craft(db, station, def);
                         let arrive = dock::arrival(db, def, berth.authored);
                         let ahead = self.queue_ahead(id, ticket)
                             .chain(self.trade_queue_ahead(id, ticket))
@@ -1368,7 +1369,7 @@ impl Economy {
                         // berth until the craft clears the output plane.
                         let leaving = self.docks.get(id).is_some_and(|t| t.motion == Some(DockMotion::Leaving));
                         if leaving && let Some(station) = self.docks.get(id).and_then(|t| units.get(t.station))
-                            && let Some(frame) = dock::Berth::of(db, station).corridor(db, def, station.pos)
+                            && let Some(frame) = dock::Berth::for_craft(db, station, def).corridor(db, def, station.pos)
                             && let Some(ship) = units.get_mut(id)
                             && (!ship.mobile() || !frame.depart(ship))
                         {
@@ -1389,7 +1390,7 @@ impl Economy {
                             let transfer = self.docks.get(id).and_then(|ticket| units.get(ticket.station))
                                 .and_then(|station| {
                                     let rate = dock::rate(db, station, units.get(id)?, m.res, cfg.unload)?;
-                                    Some((rate, dock::Berth::of(db, station), station.def))
+                                    Some((rate, dock::Berth::for_craft(db, station, def), station.def))
                                 });
                             let Some((rate, berth, station_def)) = transfer else {
                                 self.docks.remove(id);
@@ -1418,7 +1419,8 @@ impl Economy {
                                     amount: m.unloaded,
                                 });
                                 m.unloaded = Fixed::ZERO;
-                                if let Some(ticket) = self.docks.get_mut(id)
+                                if dock::Berth::guided_exit(db)
+                                    && let Some(ticket) = self.docks.get_mut(id)
                                     && ticket.motion == Some(DockMotion::Docked)
                                 {
                                     ticket.motion = Some(DockMotion::Leaving);

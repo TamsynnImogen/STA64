@@ -83,10 +83,14 @@ This classification is about work required, not compatibility status:
   APIs. Platform integration belongs at the client boundary.
 - Use the existing `SimLink` and command stream for touch/gamepad actions. Camera
   gestures and map navigation must not accidentally submit orders.
-- Keep game data in app-private storage by default. For user-selected imports,
-  use Android's [Storage Access Framework](https://developer.android.com/training/data-storage/shared/documents-files)
-  and copy/validate selected content into managed app storage as appropriate;
-  do not request broad `MANAGE_EXTERNAL_STORAGE` access.
+- Game data is looked for in app-private storage first, then in the folder the
+  player picked on the Game data folder screen, then in the app's own folder in
+  shared storage. Reading a picked folder anywhere in shared storage asks for
+  "All files access" (`MANAGE_EXTERNAL_STORAGE`; the storage read permission
+  before Android 11), the player's decision for sideloaded builds. A store build,
+  where that permission is not allowed, needs an importer through Android's
+  [Storage Access Framework](https://developer.android.com/training/data-storage/shared/documents-files)
+  that copies selected content into app storage (not built).
 - A successful cross-compile is only a build result. GPU formats, Lua's native
   build, input, audio, lifecycle, memory, and frame pacing require on-device
   verification.

@@ -555,6 +555,8 @@ fn saved_mining_and_unloading_expose_their_effects_without_changing_ticks() {
 
 #[test]
 fn guided_freighters_share_a_rotated_berth_and_leave_before_navigation_resumes() {
+    // Armada I freighters turn away under normal steering, so they have no guided
+    // leaving phase: they count as cleared once they are away from the station empty.
     use crate::repair::dock::DockMotion;
     use sta_content::Profile;
     for (profile, heading) in [
@@ -575,8 +577,10 @@ fn guided_freighters_share_a_rotated_berth_and_leave_before_navigation_resumes()
         sim.units.get_mut(station).unwrap().heading = heading;
         let miners = [0, 1, 2].map(|i| spawn(&mut sim, "fx_orbiter", PlayerId(0), v(250, 120 * i)));
         sim.step(&[Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Mine { units: miners.to_vec(), node: moon }) }]);
+        let a1 = profile == Profile::Sta1Classic;
         let mut cleared = std::collections::BTreeSet::new();
-        let mut saved = [false; 3];
+        let mut docked = std::collections::BTreeSet::new();
+        let mut saved = [false, false, a1];
         let mut replay: Option<(Sim, usize)> = None;
         for _ in 0..8000 {
             let before = miners.map(|id| sim.units.get(id).unwrap().pos);
@@ -589,6 +593,11 @@ fn guided_freighters_share_a_rotated_berth_and_leave_before_navigation_resumes()
             }
             let mut active = 0;
             for (id, from) in miners.into_iter().zip(before) {
+                if a1 && docked.contains(&id) && sim.economy.docks.get(id).is_none() {
+                    let ship = sim.units.get(id).unwrap();
+                    assert!(dist(from, ship.pos) < Fixed::from_int(25), "{profile:?}: jump after leaving the berth");
+                    if dist(ship.pos, v(900, 0)) > Fixed::from_int(140) { cleared.insert(id); }
+                }
                 let Some(motion) = sim.economy.docks.get(id).and_then(|t| t.motion) else { continue };
                 active += 1;
                 let ship = sim.units.get(id).unwrap();
@@ -599,9 +608,18 @@ fn guided_freighters_share_a_rotated_berth_and_leave_before_navigation_resumes()
                     DockMotion::Docked => {
                         assert_eq!(ship.heading, heading);
                         assert_eq!(ship.pos.y, Fixed::from_int(4));
+                        if a1 {
+                            // Alongside the station, not inside its hull.
+                            let flat = Vec3 { y: Fixed::ZERO, ..ship.pos };
+                            assert!(dist(flat, v(900, 0)) >= Fixed::from_int(110 + 10 - 1), "{profile:?}: unloading inside the station at {}", dist(flat, v(900, 0)).to_f32());
+                            docked.insert(id);
+                        }
                         1
                     }
                     DockMotion::Leaving => {
+                        assert!(!a1, "Armada I freighters do not leave along the dock axis");
+                        // It pulls away under its own power, never faster than it can cruise.
+                        assert!(ship.speed <= ship.stats.max_speed, "{profile:?}: flung out of the berth at {}", ship.speed.to_f32());
                         if dist(ship.pos, v(900, 0)) > Fixed::from_int(140) { cleared.insert(id); }
                         2
                     }
@@ -634,12 +652,16 @@ fn the_guided_entry_inside_the_orbit_takes_over_from_mining() {
     });
     let mut sim = orbit_content(orbit_builder(Some(sta_content::Profile::Sta1Classic), 120, Some(25)).unit(port));
     let moon = spawn(&mut sim, "fx_moon", NEUTRAL, v(0, 0));
-    let station = spawn(&mut sim, "close_port", PlayerId(0), v(40, 280));
+    // Placed so the Armada I berth, which stops clear of the hull, still has its entry inside the orbit.
+    let station = spawn(&mut sim, "close_port", PlayerId(0), v(88, 344));
     sim.units.get_mut(station).unwrap().heading = (Fixed::from_int(3) / Fixed::from_int(5), Fixed::from_int(4) / Fixed::from_int(5));
     let miner = spawn(&mut sim, "fx_orbiter", PlayerId(0), v(-450, 0));
     assert!(mine(&mut sim, 0, miner, moon));
     until(&mut sim, miner, MinerPhase::ToDock, 3000);
-    let entry = v(-152, 24);
+    let db = sim.content.clone().unwrap();
+    let (port, craft) = (sim.units.get(station).unwrap().clone(), sim.units.get(miner).unwrap().def);
+    let entry = super::dock::Berth::for_craft(&db, &port, craft).corridor(&db, craft, port.pos).unwrap().entry;
+    assert!(dist(entry, v(0, 0)) <= Fixed::from_int(120) * ORBIT_BAND, "the entry is meant to lie inside the orbit band: {:?}", entry);
     sim.units.get_mut(miner).unwrap().pos = entry;
     sim.step(&[]);
     assert!(sim.economy.guiding_miner(miner), "the miner at the entry returned to orbit");

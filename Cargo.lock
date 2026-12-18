@@ -5933,6 +5933,7 @@ dependencies = [
  "bevy",
  "getrandom 0.4.3",
  "image",
+ "jni 0.21.1",
  "kira",
  "mlua",
  "naga",

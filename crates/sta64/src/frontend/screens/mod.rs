@@ -23,6 +23,7 @@ use bevy::window::PrimaryWindow;
 use sta_sim::setup::GameSetup;
 
 mod data;
+pub(crate) mod game_folder;
 mod mod_actions;
 mod mod_manager;
 pub mod frame;
@@ -71,6 +72,8 @@ pub enum Screen {
     JoinGame,
     /// The room: seat table, chat, launch (UI-11).
     Lobby,
+    /// Browse to the game data folder (`game_folder`).
+    GameFolder,
 }
 
 /// The pages opened from frontend Options.
@@ -281,6 +284,16 @@ impl Plugin for ScreensPlugin {
                 .in_set(GameSet::Ui)
                 .after(crate::ui::theme::KitSet)
                 .run_if(in_state(Screen::SettingsPage(OptionsPage::Sound))))
+            .init_resource::<game_folder::FolderBrowser>()
+            // WindowPlugin registers it in the game; headless hosts have none.
+            .add_message::<bevy::window::AppLifecycle>()
+            .add_systems(OnEnter(Screen::GameFolder), game_folder::enter)
+            .add_systems(Update, (game_folder::on_resume, game_folder::on_lists, game_folder::on_buttons, game_folder::rebuild)
+                .chain()
+                .in_set(GameSet::Ui)
+                .after(rebuild)
+                .run_if(in_state(AppState::FrontEnd))
+                .run_if(in_state(Screen::GameFolder)))
             .add_systems(Update, preview::sync_preview
                 .in_set(GameSet::Ui)
                 .after(rebuild)
@@ -639,6 +652,12 @@ pub(crate) fn on_buttons(
                         }
                     }
                     start.write(StartGame(setup, launch.speed, launch.launch_colours(&data), launch.fog, launch.mcp_player(&data)));
+                } else {
+                    let why = launch.setup_problem(&data).unwrap_or_else(|| "the setup is not complete".into());
+                    warn!("launch: cannot start: {why}");
+                    if let Some(notices) = &mut notices {
+                        notices.write(Notice::new(Severity::Bad, format!("Cannot start: {why}")));
+                    }
                 }
             }
             Act::Exit => {

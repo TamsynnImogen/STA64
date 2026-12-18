@@ -19,6 +19,8 @@
 //! - `player_name` and `relay`, the multiplayer name and relay address last used (UI-11);
 //! - `stock_folder`, a stock Armada II folder whose engine files a mod's mission conversion reads when the
 //!   install's own root has none (set by hand; no picker; empty or absent: none);
+//! - `game_folder`, the game data folder picked on the Game data folder screen: used when no
+//!   `--install-root` is given and no game is found next to the executable (empty or absent: none);
 //! - `campaign_difficulty = easy | normal | hard | hardcore`, the level single-player campaign missions start
 //!   on (set by hand; no control on the options screens yet; absent: normal);
 //! - `intro = true | false` ([`IntroSettings`]);
@@ -171,6 +173,10 @@ impl Stored {
                     s.settings.stock_folder = value.chars().filter(|c| !c.is_control()).take(400).collect();
                     true
                 }
+                "game_folder" => {
+                    s.settings.game_folder = value.chars().filter(|c| !c.is_control()).take(1000).collect();
+                    true
+                }
                 "campaign_difficulty" => sta_content::Difficulty::from_key(value)
                     .map(|level| s.settings.campaign_difficulty = level).is_some(),
                 "window_size" => crate::frontend::screens::WindowSize::from_key(value)
@@ -259,6 +265,9 @@ impl Stored {
         }
         if !st.stock_folder.is_empty() {
             let _ = writeln!(t, "stock_folder = {}", st.stock_folder);
+        }
+        if !st.game_folder.is_empty() {
+            let _ = writeln!(t, "game_folder = {}", st.game_folder);
         }
         if st.campaign_difficulty != sta_content::Difficulty::default() {
             let _ = writeln!(t, "campaign_difficulty = {}", st.campaign_difficulty.key());

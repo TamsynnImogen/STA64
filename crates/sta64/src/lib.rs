@@ -246,7 +246,8 @@ pub fn run(mut cfg: LaunchConfig) {
                 maps
             }
             Err(e) => {
-                eprintln!("front end: no content ({e}); the screens show nothing to play");
+                eprintln!("front end: no content ({e}); opening the Game data folder screen");
+                screens.start = frontend::screens::Screen::GameFolder;
                 let mut b = map::browser(&vfs, None, browser.mount_summary.clone());
                 b.dirty = false;
                 b
@@ -325,8 +326,18 @@ pub fn run(mut cfg: LaunchConfig) {
     }
 }
 
+/// The activity's entry (what `#[bevy_main]` generates, plus a guard). Android can start a
+/// second activity in a process whose engine already runs: the launcher icon after the
+/// installer's "Open", or a relaunch after Back left the process alive. winit builds one
+/// event loop per process and Bevy keeps the first activity, so that second start would
+/// hang on a dead window. End the process instead: the next launch starts clean.
 #[cfg(target_os = "android")]
-#[bevy_main]
-fn main() {
+#[unsafe(no_mangle)]
+fn android_main(android_app: bevy::android::android_activity::AndroidApp) {
+    if bevy::android::ANDROID_APP.set(android_app).is_err() {
+        eprintln!("sta64: a second activity in a running process; exiting so the next launch starts clean");
+        std::process::exit(0);
+    }
     run(platform::android_launch_config());
+    std::process::exit(0);
 }

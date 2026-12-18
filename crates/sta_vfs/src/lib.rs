@@ -153,28 +153,13 @@ impl Vfs {
     ///
     /// `active_mod` is a folder name under `Data/Mods`; `None` mounts only `Data`.
     /// Without a Data child, `None` also permits a flat root containing ZFS files.
-    /// A loose-file A2 root requires odf/bzn directories and either Armada2.exe
-    /// or the original game's game_cfg.h and misc/gui_glob16x12.cfg files.
+    /// A loose-file A2 root requires odf/bzn directories and either an Armada II
+    /// family executable ([`A2_EXECUTABLES`]) or the original game's game_cfg.h and
+    /// misc/gui_glob16x12.cfg files.
     /// A requested mod is never silently ignored by falling back to a flat root.
     pub fn mount_install(install_root: &Path, active_mod: Option<&str>) -> Result<Self, VfsError> {
         let Some(data) = find_child_ci(install_root, "Data") else {
-            let flat_a1 = active_mod.is_none()
-                && fs::read_dir(install_root).is_ok_and(|entries| {
-                    entries.flatten().any(|entry| {
-                        let path = entry.path();
-                        path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zfs")) && path.is_file()
-                    })
-                });
-            let flat_a2 = active_mod.is_none()
-                && find_child_ci(install_root, "odf").is_some_and(|p| p.is_dir())
-                && find_child_ci(install_root, "bzn").is_some_and(|p| p.is_dir())
-                && (find_child_ci(install_root, "Armada2.exe").is_some_and(|p| p.is_file())
-                    || (find_child_ci(install_root, "game_cfg.h").is_some_and(|p| p.is_file())
-                        && find_child_ci(install_root, "misc")
-                            .filter(|p| p.is_dir())
-                            .and_then(|p| find_child_ci(&p, "gui_glob16x12.cfg"))
-                            .is_some_and(|p| p.is_file())));
-            if !flat_a1 && !flat_a2 {
+            if active_mod.is_some() || !is_flat_install(install_root) {
                 return Err(VfsError::NoDataDir(install_root.to_path_buf()));
             }
             let mut vfs = Vfs { flat_install: true, ..Vfs::default() };
@@ -575,6 +560,72 @@ pub(crate) fn directly_under(mods: &Path, dir: &Path) -> Result<(), PathBuf> {
 /// into the install's `Data` folder, beside the engine (hook, static). The
 /// hook mounts a mod's copy, `mods/<name>/` under it; its root holds the
 /// player's saves, logs and settings and is never content.
+/// Executables that mark an Armada II family game folder: the stock game's, and the
+/// renamed copy Fleet Operations 4 keeps in `Data` and in each mod folder (read from
+/// installs). Only their presence is checked; they are never read or run (ADR 0004 D2).
+pub const A2_EXECUTABLES: [&str; 2] = ["Armada2.exe", "ArmadaL.exe"];
+
+/// An original flat Armada I root (ZFS archives beside the executable) or a loose-file
+/// Armada II root: odf and bzn folders plus an Armada II family executable
+/// ([`A2_EXECUTABLES`]) or the original game's game_cfg.h and misc/gui_glob16x12.cfg.
+fn is_flat_install(dir: &Path) -> bool {
+    let flat_a1 = fs::read_dir(dir).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let path = entry.path();
+            path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("zfs")) && path.is_file()
+        })
+    });
+    flat_a1
+        || (find_child_ci(dir, "odf").is_some_and(|p| p.is_dir())
+            && find_child_ci(dir, "bzn").is_some_and(|p| p.is_dir())
+            && (has_a2_executable(dir)
+                || (find_child_ci(dir, "game_cfg.h").is_some_and(|p| p.is_file())
+                    && find_child_ci(dir, "misc")
+                        .filter(|p| p.is_dir())
+                        .and_then(|p| find_child_ci(&p, "gui_glob16x12.cfg"))
+                        .is_some_and(|p| p.is_file()))))
+}
+
+/// Whether `install_root` holds a game [`Vfs::mount_install`] mounts without a mod: a
+/// `Data` folder or a flat original root. A cheap look at the folder, not a mount.
+pub fn is_install(install_root: &Path) -> bool {
+    find_child_ci(install_root, "Data").is_some() || is_flat_install(install_root)
+}
+
+/// The game a folder the player points at holds ([`install_for_folder`]), when it holds one.
+pub fn game_in_folder(dir: &Path) -> Option<(PathBuf, Option<String>)> {
+    let (root, active_mod) = install_for_folder(dir);
+    is_install(&root).then_some((root, active_mod))
+}
+
+fn has_a2_executable(dir: &Path) -> bool {
+    A2_EXECUTABLES.iter().any(|exe| find_child_ci(dir, exe).is_some_and(|p| p.is_file()))
+}
+
+/// The install and mod a game folder belongs to, for a launch that finds its content
+/// next to its own executable. Fleet Operations keeps a complete game folder in `Data`
+/// and in every `Data/Mods/<mod>`: a folder of that shape with an Armada II family
+/// executable in it resolves to the install above `Data` (with that mod active).
+/// Any other folder is its own install, without a mod.
+pub fn install_for_folder(dir: &Path) -> (PathBuf, Option<String>) {
+    let named = |p: Option<&Path>, name: &str| {
+        p.and_then(Path::file_name).and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(name))
+    };
+    if has_a2_executable(dir) {
+        if named(Some(dir), "data") && let Some(root) = dir.parent() {
+            return (root.to_path_buf(), None);
+        }
+        let mods = dir.parent();
+        let data = mods.and_then(Path::parent);
+        if named(mods, "mods") && named(data, "data")
+            && let (Some(root), Some(name)) = (data.and_then(Path::parent), dir.file_name().and_then(|n| n.to_str()))
+        {
+            return (root.to_path_buf(), Some(name.to_owned()));
+        }
+    }
+    (dir.to_path_buf(), None)
+}
+
 const ROOTS_APP_FOLDER: &str = "settings_saves_logs";
 
 /// A save or log path inside a settings-folder copy (STA64's guard, not an
@@ -759,6 +810,46 @@ mod tests {
             Vfs::mount_install(&root, Some("A")),
             Err(VfsError::ParentCycle(_))
         ));
+    }
+
+    #[test]
+    fn a_fleet_ops_game_folder_resolves_to_its_install_and_mod() {
+        let root = tmp("fo-folders");
+        write(root.join("FleetOpsHook.dll"), "");
+        write(root.join("Data/ArmadaL.exe"), "");
+        write(root.join("Data/Mods/Some Mod/armadal.EXE"), "");
+        write(root.join("Data/Mods/No Exe/info.ini"), "[Mod]\n");
+        assert_eq!(install_for_folder(&root), (root.clone(), None));
+        assert_eq!(install_for_folder(&root.join("Data")), (root.clone(), None));
+        assert_eq!(install_for_folder(&root.join("Data/Mods/Some Mod")), (root.clone(), Some("Some Mod".into())));
+        // Without a game executable the folder is taken as it is.
+        let bare = root.join("Data/Mods/No Exe");
+        assert_eq!(install_for_folder(&bare), (bare.clone(), None));
+    }
+
+    #[test]
+    fn a_flat_folder_with_the_fleet_ops_executable_mounts() {
+        let root = tmp("flat-armadal");
+        write(root.join("odf/a.odf"), "");
+        write(root.join("bzn/m.bzn"), "");
+        assert!(matches!(Vfs::mount_install(&root, None), Err(VfsError::NoDataDir(_))));
+        write(root.join("ArmadaL.exe"), "");
+        assert!(Vfs::mount_install(&root, None).is_ok_and(|vfs| vfs.flat_install));
+    }
+
+    #[test]
+    fn a_picked_folder_is_a_game_only_when_it_mounts() {
+        let empty = tmp("picked-empty");
+        fs::create_dir_all(&empty).unwrap();
+        assert!(!is_install(&empty) && game_in_folder(&empty).is_none());
+        let root = tmp("picked-fo");
+        let game = root.join("Data/Mods/Some Mod");
+        write(game.join("ArmadaL.exe"), "");
+        assert_eq!(game_in_folder(&game), Some((root.clone(), Some("Some Mod".into()))));
+        assert_eq!(game_in_folder(&root), Some((root.clone(), None)));
+        let flat = tmp("picked-a1");
+        write(flat.join("a.zfs"), "");
+        assert!(is_install(&flat));
     }
 
     /// Mounts STA64_TEST_INSTALL, with an optional nonempty STA64_TEST_MOD.

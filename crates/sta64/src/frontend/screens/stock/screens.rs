@@ -752,6 +752,8 @@ fn settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
             if ctx.stock_look() {
                 act_button(p, ctx, b, Slot::OptionsEntry(4), &cap(ctx, "mod_manager", "Mod manager"), Act::PickMod);
             }
+            let folder_entry = if ctx.stock_look() { 5 } else { 4 };
+            act_button(p, ctx, b, Slot::OptionsEntry(folder_entry), &tr("Game data folder"), Act::Goto(Screen::GameFolder));
         } else {
             p.spawn((Placed(Slot::OptionsBody), Node {
                 align_items: AlignItems::Center,
@@ -765,6 +767,7 @@ fn settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
                 if ctx.stock_look() {
                     p.spawn((kit_button(t, &cap(ctx, "mod_manager", "Mod manager"), body.width() * 0.55), Act::PickMod));
                 }
+                p.spawn((kit_button(t, &tr("Game data folder"), body.width() * 0.55), Act::Goto(Screen::GameFolder)));
             });
         }
         Screen::Main
@@ -798,6 +801,7 @@ fn a1_settings(p: &mut Box_, ctx: &Ctx, b: Vec2, page: Option<OptionsPage>) {
         if ctx.stock_look() {
             entries.push((cap(ctx, "mod_manager", "Mod manager"), Act::PickMod));
         }
+        entries.push((tr("Game data folder"), Act::Goto(Screen::GameFolder)));
         for (i, (label, act)) in entries.into_iter().enumerate() {
             let r = r_px(280.0, 140.0 + i as f32 * 52.0, 240.0, 36.0);
             let mut bt = at_height(t, r.height());

@@ -44,3 +44,5 @@ png = "0.18"
 # The Android activity glue is enabled only for the native Android target.
 [target.'cfg(target_os = "android")'.dependencies]
 bevy = { workspace = true, features = ["android-native-activity"] }
+# Asks for storage access through the activity (platform/android_storage.rs); already in the tree via audio.
+jni = "0.21"

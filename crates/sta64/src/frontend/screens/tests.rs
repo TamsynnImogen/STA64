@@ -149,12 +149,15 @@ fn entering_the_front_end_shows_the_main_screen() {
 #[test]
 fn every_screen_is_reached_by_state_and_replaces_the_last() {
     let mut app = app();
-    let want: [(Screen, &str, usize); 6] = [
+    let want: [(Screen, &str, usize); 7] = [
         (Screen::SinglePlayer, "Single player", 6),
         (Screen::Setup, "Instant action", 2 * 2 + 8 + 11),
         (Screen::MapSelect, "Select map", 2),
         (Screen::MapEditorPicker, "Map editor", 2),
-        (Screen::Settings, "Options", 1),
+        // Previous menu and Game data folder.
+        (Screen::Settings, "Options", 2),
+        // Open, Up, Places, Use this folder, Previous menu.
+        (Screen::GameFolder, "Game data folder", 5),
         (Screen::ModSelect, "Mods", 5 + usize::from(cfg!(target_os = "linux"))),
     ];
     for (s, title, buttons) in want {
@@ -227,6 +230,19 @@ fn exit_asks_the_app_to_quit() {
     let mut app = app();
     press(&mut app, Act::Exit);
     assert_eq!(app.world().resource::<Seen>().exits, 1);
+}
+
+#[test]
+fn a_setup_that_cannot_start_says_why() {
+    let data = ScreenData::fake();
+    let mut d = SetupDraft::new(&data);
+    d.set_map(&data, 1);
+    assert_eq!(d.setup_problem(&data), None);
+    d.seats[1].race = "nobody".into();
+    assert!(d.to_setup(&data).is_none());
+    assert!(d.setup_problem(&data).unwrap().contains("\"nobody\""), "{:?}", d.setup_problem(&data));
+    d.map = data.maps.len();
+    assert!(d.setup_problem(&data).unwrap().starts_with("no map is chosen"));
 }
 
 #[test]

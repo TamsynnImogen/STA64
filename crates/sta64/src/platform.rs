@@ -3,6 +3,9 @@
 use bevy::prelude::*;
 use std::path::PathBuf;
 
+#[cfg(target_os = "android")]
+pub mod android_storage;
+
 #[cfg(not(target_os = "android"))]
 pub fn default_install_root() -> Option<PathBuf> {
     if std::env::var_os("STA64_SESSION").is_some()
@@ -29,10 +32,42 @@ pub fn default_install_root() -> Option<PathBuf> {
 
 #[cfg(target_os = "android")]
 pub fn android_launch_config() -> crate::app::LaunchConfig {
+    let (install_root, active_mod) = launch_install();
     crate::app::LaunchConfig {
-        install_root: default_install_root(),
+        install_root,
+        active_mod,
         ..default()
     }
+}
+
+/// The game data folder the player picked (`game_folder` of the settings file), if any.
+pub fn picked_game_folder() -> Option<PathBuf> {
+    let file = config_dir()?.join(crate::ui::settings::FILE_NAME);
+    let folder = crate::ui::settings::load(&file).0.settings.game_folder;
+    (!folder.trim().is_empty()).then(|| PathBuf::from(folder.trim()))
+}
+
+/// The folders a launch without `--install-root` looks for the game in, best first: the
+/// executable's folder (on Android the app's own `content` folder), then the folder the
+/// player picked, then (Android) the app's folder in shared storage, which a computer
+/// can copy a game into over USB with no permission.
+pub fn install_candidates() -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = default_install_root().into_iter().collect();
+    found.extend(picked_game_folder());
+    #[cfg(target_os = "android")]
+    found.extend(bevy::android::ANDROID_APP.get().and_then(|app| app.external_data_path()));
+    found
+}
+
+/// The install and mod a launch without `--install-root` mounts: the first candidate
+/// ([`install_candidates`]) that holds a game ([`sta_vfs::game_in_folder`]). With none,
+/// the first candidate as it is: the front end then opens the Game data folder screen.
+pub fn launch_install() -> (Option<PathBuf>, Option<String>) {
+    let candidates = install_candidates();
+    if let Some((root, active_mod)) = candidates.iter().find_map(|dir| sta_vfs::game_in_folder(dir)) {
+        return (Some(root), active_mod);
+    }
+    (candidates.into_iter().next(), None)
 }
 
 pub fn surface_cache_dir() -> Option<PathBuf> {
@@ -128,7 +163,21 @@ pub fn data_dir() -> Option<PathBuf> {
 }
 
 /// Local session logs and crash reports. Keep diagnostics outside mod content.
+/// On Android: `Documents/STA64/logs` in shared storage when the player allowed file access
+/// (a file manager reaches it, for sending a log), else the app's folder in shared storage,
+/// else private storage.
 pub(crate) fn diagnostics_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        let shared = PathBuf::from(android_storage::SHARED_STORAGE).join("Documents").join("STA64");
+        let app_folder = bevy::android::ANDROID_APP.get().and_then(|app| app.external_data_path());
+        for base in std::iter::once(shared).chain(app_folder).chain(private_data_dir()) {
+            let logs = base.join("logs");
+            if std::fs::create_dir_all(&logs).is_ok() {
+                return logs;
+            }
+        }
+    }
     #[cfg(target_os = "android")]
     let base = private_data_dir();
     #[cfg(not(target_os = "android"))]

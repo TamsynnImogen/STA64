@@ -149,11 +149,15 @@ impl DockFrame {
         t
     }
 
-    /// True when the craft has cleared the output plane.
+    /// True when the craft has cleared the output plane. It pulls away from rest with its
+    /// own acceleration and never exceeds its cruise speed, so normal steering takes over
+    /// at a speed the ship could have reached itself. The ramp is STA64's (interim).
     pub fn depart(&self, craft: &mut Entity) -> bool {
         let axis = Vec3 { x: craft.heading.0, y: Fixed::ZERO, z: craft.heading.1 };
         let distance = dot(sub(self.exit, craft.pos), axis);
-        let speed = self.speed(craft);
+        let top = self.speed(craft).min(craft.stats.max_speed.max(Fixed::ONE));
+        let accel = (craft.stats.forward_accel * craft.stats.max_speed).max(Fixed::ONE);
+        let speed = (craft.speed.max(Fixed::ZERO) + tick_step(accel)).min(top);
         let step = tick_step(speed);
         craft.pos = add(craft.pos, mul(axis, step.min(distance.max(Fixed::ZERO))));
         craft.speed = speed;

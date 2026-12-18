@@ -516,7 +516,7 @@ impl Profile {
                 }
                 continue;
             }
-            if has_child(&l.root, "odf", true) || has_child(&l.root, "odf.fpq", false) || has_child(&l.root, "armada2.exe", false) {
+            if has_child(&l.root, "odf", true) || has_child(&l.root, "odf.fpq", false) || sta_vfs::A2_EXECUTABLES.iter().any(|exe| has_child(&l.root, exe, false)) {
                 has_data = true;
             }
             if looks_like_fo(&l.name) {

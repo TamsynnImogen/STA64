@@ -61,6 +61,42 @@ impl Berth {
         }
     }
 
+    /// The berth for one freighter. Armada I unloads alongside the station, never inside
+    /// it: when the queue offset behind the node would leave the two hulls overlapping,
+    /// the stop moves further back along the dock axis until they only touch. The node
+    /// and offset are authored; the hull clearance is STA64's (interim, not measured).
+    pub(super) fn for_craft(db: &ContentDb, station: &Entity, craft: ContentKey) -> Self {
+        let mut berth = Self::of(db, station);
+        if !berth.authored || db.profile() != sta_content::Profile::Sta1Classic {
+            return berth;
+        }
+        let Some(radius) = db.unit(craft).map(|d| d.radius) else { return berth };
+        let clear = berth.extent + radius;
+        let (hx, hz) = berth.heading;
+        let (ox, oz) = (berth.pos.x - station.pos.x, berth.pos.z - station.pos.z);
+        // Distance d back along the axis with |o - h·d| = clear (h is a unit vector).
+        let along = ox * hx + oz * hz;
+        if ox * ox + oz * oz >= clear * clear {
+            return berth;
+        }
+        let disc = along * along - (ox * ox + oz * oz) + clear * clear;
+        if disc <= Fixed::ZERO {
+            return berth;
+        }
+        let back = along + disc.sqrt();
+        if back > Fixed::ZERO {
+            berth.pos.x = berth.pos.x - hx * back;
+            berth.pos.z = berth.pos.z - hz * back;
+        }
+        berth
+    }
+
+    /// Armada I freighters turn away from their berth under normal steering; the other
+    /// profiles leave along the dock axis through the output plane (executable, static).
+    pub(super) fn guided_exit(db: &ContentDb) -> bool {
+        db.profile() != sta_content::Profile::Sta1Classic
+    }
+
     /// Keep normal steering outside the station. Use the yard's guided motion for the
     /// last leg. Clearance includes the offset so even a recessed node clears the hull.
     /// The node is authored. The corridor length and motion for mining are interim.

@@ -264,11 +264,17 @@ const BENCH_STEP: f64 = 1.0 / 60.0;
 
 impl LaunchConfig {
     /// The process's own arguments, with the install root defaulting to the
-    /// executable's directory, like the original game.
+    /// executable's directory, like the original game. Placed in a Fleet Operations
+    /// `Data` or mod folder, it mounts the install above it, with that mod. With no
+    /// game there, the game data folder the player picked ([`crate::platform::launch_install`]).
     pub fn from_env() -> LaunchConfig {
         let mut cfg = LaunchConfig::parse(std::env::args().skip(1));
         if cfg.install_root.is_none() {
-            cfg.install_root = crate::platform::default_install_root();
+            let (root, active_mod) = crate::platform::launch_install();
+            cfg.install_root = root;
+            if cfg.active_mod.is_none() {
+                cfg.active_mod = active_mod;
+            }
         }
         cfg
     }

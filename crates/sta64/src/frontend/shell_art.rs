@@ -212,7 +212,7 @@ fn backdrop_stems_for(screen: Screen, style: ShellStyle) -> &'static [&'static s
             Screen::SinglePlayer => &[A1_SINGLE_PICTURE],
             Screen::Missions => &[A1_SINGLE_PICTURE, A1_MISSION_PANEL],
             Screen::Setup | Screen::Advanced | Screen::Lobby => &[A1_SETUP_PICTURE],
-            Screen::Settings | Screen::SettingsPage(_) | Screen::MapSelect | Screen::MapEditorPicker | Screen::ModSelect | Screen::Multiplayer | Screen::HostGame | Screen::JoinGame => &[A1_LOAD_PICTURE],
+            Screen::Settings | Screen::SettingsPage(_) | Screen::GameFolder | Screen::MapSelect | Screen::MapEditorPicker | Screen::ModSelect | Screen::Multiplayer | Screen::HostGame | Screen::JoinGame => &[A1_LOAD_PICTURE],
             _ => &[],
         };
     }
@@ -225,7 +225,7 @@ fn backdrop_stems_for(screen: Screen, style: ShellStyle) -> &'static [&'static s
         Screen::MapSelect => &[MAP_PICKER_PICTURE],
         Screen::MapEditorPicker if fleet_ops => &[FO_MAP_EDITOR_PICTURE, MAP_PICKER_PICTURE],
         Screen::MapEditorPicker => &[MAP_PICKER_PICTURE],
-        Screen::Settings => &[OPTIONS_PICTURE],
+        Screen::Settings | Screen::GameFolder => &[OPTIONS_PICTURE],
         Screen::SettingsPage(OptionsPage::Graphics) if fleet_ops => &[FO_GRAPHICS_PICTURE, OPTIONS_PICTURE],
         Screen::SettingsPage(OptionsPage::Sound) if fleet_ops => &[FO_SOUND_PICTURE, OPTIONS_PICTURE],
         Screen::SettingsPage(OptionsPage::Game) if fleet_ops => &[FO_GAME_PICTURE, OPTIONS_PICTURE],

@@ -204,6 +204,8 @@ pub fn spawn(commands: &mut Commands, screen: Screen, ctx: &Ctx, camera: Option<
         Screen::ModSelect => super::mod_manager::spawn(commands, ctx, camera),
         // Drawn by `frontend::campaign` (UI-25) and `frontend::lobby` (UI-11), which have their own systems.
         Screen::Missions | Screen::Briefing | Screen::Debrief | Screen::Multiplayer | Screen::HostGame | Screen::JoinGame | Screen::Lobby => {}
+        // Drawn by `game_folder`.
+        Screen::GameFolder => {}
     }
 }
 
@@ -557,6 +559,7 @@ fn settings(ctx: &Ctx) -> impl Bundle {
         });
         p.spawn((row(t.gap), children![cell(&t, 240.0, &tr("LCARS interface")), (toggle(&t, &tr("On"), s.lcars_ui, 220.0), SettingToggle(SettingKey::LcarsUi))]));
         p.spawn(label(&t, &tr("Off uses the game/mod default.")));
+        p.spawn((button(&t, &tr("Game data folder"), 300.0), Act::Goto(Screen::GameFolder)));
         p.spawn((button(&t, &tr("Previous menu"), 220.0), Act::Goto(Screen::Main)));
     })
 }

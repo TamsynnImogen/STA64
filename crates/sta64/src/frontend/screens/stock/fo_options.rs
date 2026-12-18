@@ -135,12 +135,13 @@ pub(super) fn hub(p: &mut Box_<'_>, ctx: &Ctx, b: Vec2) {
     heading(p, ctx, scale, Slot::OptionsTitle, &super::cap(ctx, "options", "Options"));
 
     // Centered column of 241x30 pill buttons matching the Options form's inner frame (executable, static).
-    let entries: [(String, Act); 5] = [
+    let entries: [(String, Act); 6] = [
         (super::cap(ctx, "graphics", "Graphics Settings"), Act::Goto(Screen::SettingsPage(OptionsPage::Graphics))),
         (super::cap(ctx, "sound", "Sound Settings"), Act::Goto(Screen::SettingsPage(OptionsPage::Sound))),
         (super::cap(ctx, "game", "Game Settings"), Act::Goto(Screen::SettingsPage(OptionsPage::Game))),
         (super::cap(ctx, "mod_manager", "Mod Loader"), Act::PickMod),
         (OptionsPage::Controls.title(), Act::Goto(Screen::SettingsPage(OptionsPage::Controls))),
+        (crate::ui::i18n::tr("Game data folder"), Act::Goto(Screen::GameFolder)),
     ];
     let btn_w = 241.0;
     let btn_h = 30.0;
