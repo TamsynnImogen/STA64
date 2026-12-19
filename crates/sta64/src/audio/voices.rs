@@ -189,7 +189,7 @@ fn shield_pool(db: &sta_content::ContentDb, def: &UnitDef, u: &sta_sim::UnitView
 /// The voice state keeps it between assessments (`assess_combat`).
 ///
 /// The units it tracks are the ones the engine's assessment keeps in its slots: the friendly unit with the lowest
-/// shield fraction (Roots skips cloaked ones and ones without shields there) and the one with the most shields, and,
+/// shield fraction (Roots skips cloaking or cloaked ones and ones without shields there) and the one with the most shields, and,
 /// among the enemies within the circle of that half-side, the best target by the Fleet Operations hooks' score
 /// (`attackPower / (hull + shields)`), the nearest by surface distance and the one with the most shields. Ties go to
 /// the first in STA64's unit order (the engine's to the first in its spatial-grid walk); the engine's further
@@ -257,7 +257,9 @@ pub fn combat_situation(
         if sta_sim::context::is_friend(view, unit.owner, u.owner) {
             c.friendly_power += power;
             let fraction = if max_shields < SHIELD_FRACTION_MIN_MAX { 0.0 } else { shields / max_shields };
-            if !(roots && (u.flags.contains(sta_sim::view::UnitFlags::CLOAKED) || max_shields == 0.0)) {
+            // The Roots engine's skip takes any cloak state that is not off (engaging or cloaked; a decloaking unit is
+            // not counted at all).
+            if !(roots && (view.cloak_of(u.id).is_some() || max_shields == 0.0)) {
                 lower(&mut weakest_ally, fraction, u.id);
             }
             higher(&mut strongest_ally, shields, u.id);
@@ -1475,6 +1477,15 @@ mod tests {
         };
         assert_eq!(tracked(Profile::FleetOps4, &allies, &unshielded), Some(vec![EntityId(10), EntityId(11)]));
         assert_eq!(tracked(Profile::Fo4, &allies, &unshielded), Some(vec![EntityId(10)]));
+        // Roots also skips a friend whose cloak is engaging there (it keeps the most-shields slot); the other games
+        // do not.
+        let engaging = |view: &mut sta_sim::WorldView| {
+            shields(10, 50, 100)(view);
+            shields(11, 80, 100)(view);
+            view.cloak_rows = vec![sta_sim::view::CloakRow { id: EntityId(10), phase: sta_sim::view::CloakPhase::Engaging, left: 5, total: 10 }];
+        };
+        assert_eq!(tracked(Profile::Fo4, &allies, &engaging), Some(vec![EntityId(11)]));
+        assert_eq!(tracked(Profile::Fo3, &allies, &engaging), Some(vec![EntityId(10), EntityId(11)]));
         // Enemies in the circle: the best score, the nearest and the most shields, each its own unit here.
         let enemies = [("warbird", 1, (300, 0), 0, None), ("warbird", 1, (0, 100), 0, None), ("warbird", 1, (-200, 0), 0, None), ("warbird", 1, (0, -400), 0, None)];
         let spread = |view: &mut sta_sim::WorldView| {

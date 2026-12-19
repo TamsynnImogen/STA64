@@ -113,7 +113,7 @@ sprite `<configured name>.<n>` and layout key `<panel>_<n>`; zero does not mean
 one full-panel sprite. Info panels have three variants: 0 for no selection, 1
 for a single object or a group up to eight, 2 for a builder display or a larger
 group. A builder display leaves out the race icon (`infoSingleRaceIconArea`,
-`infoSingleRaceIconDisplayArea`) while the builder's queue holds the engine's queue limit; in Roots a
+`infoSingleRaceIconDisplayArea`) while the builder's queue holds as many items as the card has queue slots; in Roots a
 class with `percentNebulaWarn = 0` keeps it. Six resource ids (numbered 0 to 5,
 in the order of the game's resource list) take a rectangle `resource_<id>` unless the flag
 `no<Name>` is set. The full list of keys the HUD reads, panel by panel, is

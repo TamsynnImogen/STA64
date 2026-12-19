@@ -7,7 +7,7 @@
 
 ## Follow-ups
 
-- [ ] `eventAcknowledge`, Armada II family: an order that switches off a toggled weapon other than a point defence says the attack line when `attackSpeech` is on; wire the voice to the toggles' on state once the simulation's toggle-off orders expose it (#2112).
+- [ ] `eventAcknowledge`, Armada II family: an order that switches off a toggled weapon other than a point defence says the attack line when `attackSpeech` is on; wire the voice to the toggles' on state once the simulation's toggle-off orders expose it; #2209 adds an on/off state for button-style resource weapons, so re-check the gap when it merges (#2112).
 - [ ] `insufficientOfficersEvent`, FO 4 and Roots: a build order refused at queue time for a producer whose race pays on queue says no line; the hooks say the race's event there (or the dilithium, crew or resource line first, in the hooks' order) (#2112).
 - [ ] `insufficientOfficersEvent`, FO 4 and Roots: a replacement weapon refused for its officers or resources says no line; the hooks say the matching refusal line (#2112).
 - [ ] `eventMoveFleeCombat`, `eventRepairCombat`: the engine's further target-validity tests and its per-team filter on the enemy slots of a combat situation are not repeated (the filter's meaning is not established) (#2112).

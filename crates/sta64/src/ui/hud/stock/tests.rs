@@ -2690,7 +2690,7 @@ fn a_full_build_queue_hides_the_builder_cards_race_icon_unless_roots_keeps_it() 
             .collect();
         feed.production = vec![ProductionView { builder: yard, jobs, site: None, portal: None, research: None, officer_upgrades: None }];
         *app.world_mut().resource_mut::<HudFeed>() = feed;
-        app.update();
+        // One frame: the card is built and its race icon set in the same frame, so a full yard never flashes it.
         app.update();
         app.world_mut()
             .query::<(&GuiImage, &Visibility)>()

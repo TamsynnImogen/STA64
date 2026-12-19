@@ -164,9 +164,9 @@ pub(in crate::ui::hud) struct QueueRaceIcon(EntityId, bool);
 /// (read from the executable, static; the same in every Armada II family engine).
 const RACE_ICON_QUEUE_SIZE: usize = 10;
 
-/// The Armada II family's builder card leaves the race icon out while the producer's build queue holds
-/// [`RACE_ICON_QUEUE_SIZE`] or more items; Roots keeps it for a class whose `percentNebulaWarn` is exactly zero (read
-/// from the executables, static).
+/// The builder card leaves the race icon out while the producer's build queue holds [`RACE_ICON_QUEUE_SIZE`] or more
+/// items, in every profile that draws the card (the Armada II family's engines; read from the executables, static);
+/// Roots keeps it for a class whose `percentNebulaWarn` is exactly zero (`race_icon_at_full_queue`).
 pub(in crate::ui::hud) fn update_race_icon(feed: Res<HudFeed>, mut icons: Query<(&QueueRaceIcon, &mut Visibility)>) {
     for (&QueueRaceIcon(id, keep), mut visibility) in &mut icons {
         let queued = feed.production.iter().find(|p| p.builder == id).map_or(0, |p| p.jobs.iter().filter(|j| j.queue_id.is_some()).count());
