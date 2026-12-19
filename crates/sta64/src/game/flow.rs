@@ -492,10 +492,9 @@ pub(crate) struct FrontEndData {
 
 /// The front end's playlist. The Fleet Operations hooks (FO 3.x, FO 4, Roots) play
 /// `RTS_CFG.h`'s `cfgSOUND_SHELL_MUSIC` on the menus (the key is read by the hooks, static;
-/// the value is read from data: `shell.ogg` in FO 4 and Roots, `Mfed300.wav` in the STA2
-/// Classic mods). Elsewhere, or when the key is absent or empty, the first playable race's
-/// single-player track as before (INTERIM: the Armada I and II executables' own menu track
-/// has not been read).
+/// the value is read from data). Elsewhere, or when the key is absent or empty, the first
+/// playable race's single-player track as before (INTERIM: the Armada I and II executables'
+/// own menu track has not been read).
 pub(crate) fn menu_playlist(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>, race_track: Option<String>) -> Vec<String> {
     use sta_content::Profile;
     let hook = matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4);

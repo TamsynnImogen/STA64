@@ -651,20 +651,20 @@ fn a_remount_invalidates_the_name_caches() {
 fn the_fleet_ops_hooks_play_the_headers_shell_music_on_the_menus() {
     use sta_assets::cfg_h::CfgH;
     use sta_content::Profile;
-    let borg = || Some("Borg.ogg".to_owned());
-    let roots = CfgH::parse("#define cfgSOUND_SHELL_MUSIC \"shell.ogg\"\n#define cfgSOUND_LOADING_MUSIC \"loading.mp3\"\n");
-    let classic_mod = CfgH::parse("#define cfgSOUND_SHELL_MUSIC \"Mfed300.wav\"\n");
+    let borg = || Some("race_theme.ogg".to_owned());
+    let fo4 = CfgH::parse("#define cfgSOUND_SHELL_MUSIC \"menu_theme.ogg\"\n#define cfgSOUND_LOADING_MUSIC \"load_theme.mp3\"\n");
+    let other_mod = CfgH::parse("#define cfgSOUND_SHELL_MUSIC \"alt_theme.wav\"\n");
     for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
-        assert_eq!(menu_playlist(profile, Some(&roots), borg()), vec!["shell.ogg".to_owned()], "{profile:?}");
-        assert_eq!(menu_playlist(profile, Some(&classic_mod), borg()), vec!["Mfed300.wav".to_owned()], "{profile:?}");
+        assert_eq!(menu_playlist(profile, Some(&fo4), borg()), vec!["menu_theme.ogg".to_owned()], "{profile:?}");
+        assert_eq!(menu_playlist(profile, Some(&other_mod), borg()), vec!["alt_theme.wav".to_owned()], "{profile:?}");
         // Absent or empty key, or no header: the race track as before.
-        assert_eq!(menu_playlist(profile, Some(&CfgH::parse("")), borg()), vec!["Borg.ogg".to_owned()]);
-        assert_eq!(menu_playlist(profile, Some(&CfgH::parse("#define cfgSOUND_SHELL_MUSIC \"\"\n")), borg()), vec!["Borg.ogg".to_owned()]);
-        assert_eq!(menu_playlist(profile, None, borg()), vec!["Borg.ogg".to_owned()]);
+        assert_eq!(menu_playlist(profile, Some(&CfgH::parse("")), borg()), vec!["race_theme.ogg".to_owned()]);
+        assert_eq!(menu_playlist(profile, Some(&CfgH::parse("#define cfgSOUND_SHELL_MUSIC \"\"\n")), borg()), vec!["race_theme.ogg".to_owned()]);
+        assert_eq!(menu_playlist(profile, None, borg()), vec!["race_theme.ogg".to_owned()]);
     }
     // The key is a hook key: the stock executables and Native keep their rule.
     for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native] {
-        assert_eq!(menu_playlist(profile, Some(&roots), borg()), vec!["Borg.ogg".to_owned()], "{profile:?}");
+        assert_eq!(menu_playlist(profile, Some(&fo4), borg()), vec!["race_theme.ogg".to_owned()], "{profile:?}");
     }
     assert!(menu_playlist(Profile::Sta2Classic, None, None).is_empty());
 }
