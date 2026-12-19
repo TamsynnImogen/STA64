@@ -1,4 +1,4 @@
-# ODF: special-weapon buttons, toggles and resource weapons per game (PR #NN)
+# ODF: special-weapon buttons, toggles and resource weapons per game (PR #2209)
 
 ## Follow-ups
 

@@ -1,4 +1,4 @@
-# PR #NN: ODF: special-weapon buttons, toggles and resource weapons per game
+# PR #2209: ODF: special-weapon buttons, toggles and resource weapons per game
 
 Evidence grade for every row: read from the executable and the Fleet Operations hooks, static, unless the row says otherwise.
 
