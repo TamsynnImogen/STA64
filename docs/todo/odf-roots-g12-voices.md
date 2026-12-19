@@ -1,4 +1,4 @@
-# Combat voices and nebula warnings per game (PR #NNNN)
+# Combat voices and nebula warnings per game (PR #2210)
 
 ## Needs your check
 
