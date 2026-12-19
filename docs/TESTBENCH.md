@@ -1093,6 +1093,33 @@ target/release/examples/sim_ticks capture <folder> 3000 digests.txt
 
 Time on a quiet machine (no build running) and compare two builds of the same profile.
 
+It also prints the load time and the first tick apart from the steady state, the steady
+heap allocations per tick (a counting allocator) and, on Linux, the peak resident memory.
+`--mod <name>` mounts a mod in scene mode; `--json <file>` writes the numbers as one object.
+In scene mode the peak memory includes the bench's per-tick view history, which grows with
+the tick count, so compare it only between runs of the same length.
+
+### Fleet scenes
+
+`bench/scenes/fleet-<profile>-<n>.ini` are battles of `n` ships a side (5, 25 and 75) for the
+Armada I (`a1`), Armada II (`a2`) and Fleet Operations 4 (`fo4`, mounted with
+`--mod "Fleet Ops 4.0"`) profiles. Every ship attacks its opposite number and is immortal, so
+the fight stays at full strength for the whole run. `tools/sim_fleet_bench.py` runs every
+scene whose install it is given, three times each, keeps the median run and writes one JSON
+file; `compare` then checks two such files:
+
+```sh
+tools/agent-cargo build --release -p sta_bench --example sim_ticks
+python3 tools/sim_fleet_bench.py run --a1 <root> --a2 <root> --fo <root> --out before.json
+python3 tools/sim_fleet_bench.py run --a1 <root> --a2 <root> --fo <root> --out after.json
+python3 tools/sim_fleet_bench.py compare before.json after.json
+```
+
+`compare` fails when a final digest changed (the change is not exact) or when the mean tick
+time or the steady allocations per tick rose by more than `--tolerance` (default 10%). The
+scenes need the installs, so this is a developer-machine check, not a CI job. Keep the
+result files outside the repository.
+
 ## Install digest goldens (`sta-bench golden`, TOOL-12)
 
 ```sh
