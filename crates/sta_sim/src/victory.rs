@@ -18,6 +18,22 @@
 //! available Latinum reaches the amount in its map metadata.
 //! Colonize Planets maps end when a team owns a majority of the playable
 //! planets present at map load.
+//!
+//! Profile differences: Collect Latinum, Colonize Planets and Assault are
+//! Armada II (`Sta2Classic`) modes, set up from the map's objective; Armada I
+//! (`Sta1Classic`) multiplayer uses [`ArmadaOneVictory`], where the surviving
+//! seats win once they are all mutual allies (and, in Alliances mode, have all
+//! agreed to share the win). Each of these modes latches its first result:
+//! once its `winners` is set it never changes. Elimination is permanent too, but
+//! the elimination result is worked out afresh on each query.
+//!
+//! [`Sim::winners`] asks the modes in a fixed order (Collect Latinum, Colonize
+//! Planets, Assault, then elimination) and returns the first result. Every
+//! mode's state is in the digest (`hash_into`) and the snapshot. The `valid`
+//! checks reject a restored snapshot whose mode state could not have come from
+//! play: wrong profile, unsorted or unknown seats, a result without a deadline.
+//!
+//! [`Sim::winners`]: crate::Sim::winners
 
 use std::collections::BTreeMap;
 
@@ -36,6 +52,7 @@ pub struct PlanetMajority {
 }
 
 impl PlanetMajority {
+    /// Planets a team must own to win: a strict majority of those present at map load.
     pub fn required(&self) -> usize {
         self.planets.len() / 2 + 1
     }
@@ -72,6 +89,8 @@ pub struct Assault {
 }
 
 impl Assault {
+    /// Snapshot check: Armada II only, a non-negative deadline, and a result only when
+    /// there is a deadline, naming team 0 seats in ascending order.
     pub(crate) fn valid(&self, sim: &crate::Sim) -> bool {
         self.duration >= Fixed::ZERO
             && sim.content.as_ref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic)
@@ -102,6 +121,7 @@ pub struct CollectLatinum {
 }
 
 impl CollectLatinum {
+    /// The mode for a map whose goal is positive; a zero or negative goal means no such mode.
     pub(crate) fn new(goal: Fixed) -> Option<Self> {
         (goal > Fixed::ZERO).then_some(Self { goal, winners: None })
     }
@@ -151,10 +171,13 @@ impl ArmadaOneVictory {
         1_u8.checked_shl(u32::from(player.0)).unwrap_or(0)
     }
 
+    /// Whether `player` may share an allied win: always in Teams mode, and in
+    /// Alliances mode only once the seat has opted in.
     pub fn allows(&self, player: PlayerId) -> bool {
         player.is_player() && (self.mode == ArmadaOneDiplomacy::Teams || self.consent & Self::seat_bit(player) != 0)
     }
 
+    /// Whether `player` is among the winners; `None` while the game is not over.
     pub fn won(&self, player: PlayerId) -> Option<bool> {
         self.winners.map(|mask| mask & Self::seat_bit(player) != 0)
     }
@@ -183,14 +206,18 @@ pub struct VictoryRec {
 }
 
 impl Victory {
+    /// Nothing recorded yet: no seat eliminated and no Armada I mode. An empty one is left
+    /// out of the digest.
     pub fn is_empty(&self) -> bool {
         self.eliminated.is_empty() && self.armada_one.is_none()
     }
 
+    /// Whether `p` has been eliminated (permanent).
     pub fn is_eliminated(&self, p: PlayerId) -> bool {
         self.eliminated.binary_search(&p).is_ok()
     }
 
+    /// The eliminated seats, ascending id.
     pub fn eliminated(&self) -> &[PlayerId] {
         &self.eliminated
     }
@@ -203,6 +230,8 @@ impl Victory {
         units.iter().any(|u| Self::counts_as_asset(db, u) && previous(u).unwrap_or(u.owner) == p)
     }
 
+    /// Whether the unit keeps its owner alive: a craft or station whose definition
+    /// does not exclude it from victory (`fleet_policy.excluded_from_victory`).
     pub(crate) fn counts_as_asset(db: Option<&sta_content::ContentDb>, unit: &crate::world::Entity) -> bool {
         matches!(unit.kind, EntityKind::Craft | EntityKind::Station)
             && !db.and_then(|db| db.unit(unit.def)).is_some_and(|def| def.fleet_policy.excluded_from_victory)
@@ -228,6 +257,8 @@ impl Victory {
         }
     }
 
+    /// Marks `player` eliminated and emits [`SimEvent::PlayerEliminated`], once; a
+    /// repeated call does nothing.
     pub(crate) fn eliminate(&mut self, player: PlayerId, events: &mut Vec<SimEvent>) {
         if let Err(at) = self.eliminated.binary_search(&player) {
             self.eliminated.insert(at, player);
@@ -268,12 +299,14 @@ impl Victory {
         }
     }
 
+    /// The eliminated seats for the snapshot. The Armada I mode is not part of this row.
     pub fn to_rec(&self) -> VictoryRec {
         VictoryRec {
             eliminated: self.eliminated.iter().map(|p| p.0).collect(),
         }
     }
 
+    /// Rebuilds from a snapshot row, sorting and de-duplicating the seats.
     pub fn from_rec(r: &VictoryRec) -> Victory {
         let mut eliminated: Vec<PlayerId> = r.eliminated.iter().map(|&p| PlayerId(p)).collect();
         eliminated.sort();
@@ -283,6 +316,9 @@ impl Victory {
 }
 
 impl crate::Sim {
+    /// Armada I Alliances mode: `player` opts in to (or out of) a shared allied win.
+    /// Refused (false) outside that mode, after the game is decided, and for an idle
+    /// or unknown seat.
     pub(crate) fn set_allied_victory(&mut self, player: PlayerId, allow: bool) -> bool {
         let Some(mode) = &mut self.victory.armada_one else { return false };
         if mode.mode != ArmadaOneDiplomacy::Alliances || mode.winners.is_some() || !player.is_player()
@@ -295,6 +331,9 @@ impl crate::Sim {
         true
     }
 
+    /// Armada I: latches the winners once at most one seat has finished, living craft
+    /// or stations, or once all such seats are mutual allies (in Alliances mode, all
+    /// opted in). Idle seats are left out.
     pub(crate) fn check_armada_one_victory(&mut self) {
         let Some(mode) = &mut self.victory.armada_one else { return };
         if mode.winners.is_some() {
@@ -337,6 +376,8 @@ impl crate::Sim {
         self.victory.winners(Diplomacy::new(&self.players, &self.relations))
     }
 
+    /// Armada II Assault: once the deadline has passed with no winner by elimination,
+    /// team 0's remaining active seats win.
     pub(crate) fn check_assault(&mut self) {
         let Some(mode) = self.assault.as_mut().filter(|mode| mode.winners.is_none() && mode.duration > Fixed::ZERO) else { return };
         let elapsed = i128::from(self.clock.saturating_add(1)) * i128::from(Fixed::ONE.to_bits());
@@ -352,6 +393,8 @@ impl crate::Sim {
         }
     }
 
+    /// Removes every craft and station of `player` and eliminates the seat (a mission
+    /// objective that takes a whole fleet out).
     pub(crate) fn eliminate_objective_fleet(&mut self, player: PlayerId) {
         let fleet: Vec<_> = self.units.iter().filter(|u| {
             u.owner == player && matches!(u.kind, EntityKind::Craft | EntityKind::Station)
@@ -362,6 +405,8 @@ impl crate::Sim {
         self.victory.eliminate(player, &mut self.events);
     }
 
+    /// Armada II Colonize Planets: records the colonisable planets present at map load,
+    /// which fixes the majority for the whole match.
     pub(crate) fn init_planet_majority(&mut self, setup: &crate::setup::GameSetup) {
         if setup.content.profile() == sta_content::Profile::Sta2Classic
             && setup.map.objective == sta_content::MapObjective::ColonizePlanets
@@ -373,6 +418,8 @@ impl crate::Sim {
         }
     }
 
+    /// Latches the first team whose non-eliminated seats own [`PlanetMajority::required`]
+    /// of the starting planets (dying planets do not count).
     pub(crate) fn check_planet_majority(&mut self) {
         let Some(mode) = self.planet_majority.as_mut().filter(|mode| mode.winners.is_none()) else { return };
         let mut totals = BTreeMap::<TeamId, usize>::new();
@@ -392,6 +439,8 @@ impl crate::Sim {
         }
     }
 
+    /// Latches every active seat of each team whose combined Latinum stock has reached
+    /// the goal. Eliminated and idle seats neither count towards a total nor win.
     pub(crate) fn check_collect_latinum(&mut self) {
         let Some(mode) = self.collect_latinum.as_mut().filter(|mode| mode.winners.is_none()) else { return };
         let active = |player: PlayerId| {
