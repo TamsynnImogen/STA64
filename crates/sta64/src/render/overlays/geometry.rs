@@ -1,3 +1,10 @@
+//! Screen-space geometry for the unit status gauges (shield, hull and special energy bars)
+//! drawn over each unit by [`super`].
+//!
+//! A unit's gauges sit on the screen rectangle of its projected model bounds
+//! ([`ModelBounds`]), not on its click radius, and their bar height and gap are in pixels
+//! ([`GaugeStyle`]), so they keep their size at every zoom. [`project`] turns the bounds into
+//! that rectangle and gives up when the unit crosses the camera's near plane.
 use bevy::prelude::*;
 
 /// Scaled local model bounds in Bevy coordinates, independent of click radius.

@@ -1,4 +1,23 @@
-//! Desktop supervisor. Nothing in this process initializes a renderer.
+//! `sta64-maintenance`, the desktop supervisor that sits beside the game executable.
+//! Nothing in this process initialises a renderer, so it still works when the game's
+//! graphics cannot start.
+//!
+//! The first argument picks the job:
+//!
+//! - `run`: start through the updater, which may stage, trial and roll back a new build
+//!   ([`update`]).
+//! - `managed`: launch `sta64` as a child, keep its log, classify how it ended and offer
+//!   a bug report after a crash ([`session`]).
+//! - `sessions`, `resume`, `export`: list, reopen or export saved report drafts
+//!   ([`draft`]).
+//! - anything else: open the local report page for the session named by
+//!   `STA64_SESSION` ([`web`], [`report`]); skipped in automated runs.
+//!
+//! State lives under the user data directory's `maintenance` folder (`STA64_MAINTENANCE`
+//! overrides it), one `session-*` folder per launch. A bug report is sent or saved only
+//! when the player chooses to, and its text and log excerpts pass through [`report::clean`]
+//! first (the contact field the player types is the one thing left as written). The
+//! updater's own network use is described in [`update`].
 mod draft;
 mod mods;
 mod report;
@@ -155,6 +174,8 @@ impl Settings {
         save(&root.join("settings.json"), self)
     }
 }
+/// Whether this run has no player to ask: CI, a bench or headless run, or a Linux
+/// session with no display. Automated runs never open the report page.
 fn automated() -> bool {
     [
         "CI",
@@ -171,6 +192,8 @@ fn automated() -> bool {
             && env::var_os("WAYLAND_DISPLAY").is_none()
 }
 
+/// The default state folder: `<user data dir>/sta64/maintenance`, from `STA64_DATA_DIR`,
+/// `XDG_DATA_HOME`, `LOCALAPPDATA` or the home folder, in that order.
 fn local_root() -> Option<PathBuf> {
     let get = |key: &str| {
         env::var_os(key)

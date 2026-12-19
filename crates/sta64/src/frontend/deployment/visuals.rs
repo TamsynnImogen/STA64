@@ -1,3 +1,19 @@
+//! The deployment cinematic: what the player sees while a deployment holds the tick loop
+//! (see [`super`]).
+//!
+//! It draws on its own render layer (`LOADING_LAYER`), behind the briefing camera, and
+//! never touches simulation entities apart from the arrival flashes parented to them:
+//!
+//! - [`spawn`] builds the scene once: star field, travel streaks and the departing
+//!   fleet's models with their engine glows.
+//! - [`pose`] moves the camera and ships along the shot each frame, and
+//!   [`animate_engines`] pulses the glows.
+//! - [`arrival`] puts a fading flash on each ship's real unit as it arrives
+//!   (`ARRIVAL_SECONDS`).
+//! - [`clean`] removes all of it once the deployment ends.
+//!
+//! All of it is presentation: it reads the deployment and the unit entities, writes no
+//! simulation state, and runs on real time (`Time<Real>`), not on ticks.
 use std::sync::Arc;
 
 use bevy::camera::visibility::RenderLayers;

@@ -1,3 +1,12 @@
+//! One supervised game launch (the `managed` job): start the engine, keep a bounded and
+//! redacted copy of its log, classify how it ended, and offer a bug report when it did not
+//! end normally.
+//!
+//! Each launch gets a private `session-<time>-<nonce>` folder. File locks in it (`lock`,
+//! `child`, `dialog.lock`) mark a session as live, so a second supervisor never reports on
+//! or deletes a game that is still running. A `pending` file stays until the report decision
+//! is made, and an interrupted session is offered again at the next launch.
+
 use super::*;
 use std::{
     ffi::OsString,
@@ -7,6 +16,10 @@ use std::{
     time::Instant,
 };
 
+/// How the game ended, as the report and the crash prompt name it: a normal exit or a
+/// requested restart, an external termination, a native crash (by signal or Windows
+/// exception code), a graphics start-up failure, a Rust panic (from the game's
+/// `crash.txt`), or an unexpected termination when nothing else fits.
 fn classify(status: ExitStatus, dir: &Path) -> &'static str {
     if status.success() {
         return if dir.join("restart").exists() {
@@ -49,6 +62,7 @@ fn classify(status: ExitStatus, dir: &Path) -> &'static str {
     }
     "unexpected termination"
 }
+/// Whether to offer a report for an ending of this kind under the player's report setting.
 fn prompt(mode: &Mode, kind: &str) -> bool {
     match kind {
         "restart" => false,
@@ -57,6 +71,8 @@ fn prompt(mode: &Mode, kind: &str) -> bool {
     }
 }
 
+/// Takes an exclusive, non-blocking file lock, creating the file if needed. The lock
+/// lasts as long as the returned handle; failing means another process holds it.
 pub fn lock(path: &Path) -> Result<File> {
     let f = File::options()
         .create(true)
@@ -69,6 +85,9 @@ pub fn lock(path: &Path) -> Result<File> {
 }
 // A still-running sibling session (including a child orphaned by its
 // supervisor) must never be reported or aged out.
+/// Goes through earlier session folders: returns the ones that ended without a report
+/// decision (still `pending`, or with an unfinished draft) and deletes the supervisor's own
+/// files from finished ones beyond the newest `retain`.
 fn recover(root: &Path, retain: usize) -> Vec<PathBuf> {
     let dirs = draft::sessions(root);
     let days = Settings::load(root).draft_days;
@@ -126,6 +145,7 @@ fn offer(root: &Path, dir: &Path) -> bool {
         }
     }
 }
+/// Bytes of the game's stderr kept in `engine.log`: only the most recent part is retained.
 const LOG_LIMIT: usize = 262144;
 
 // A retained suffix can begin after the sensitive marker on a long line.
@@ -181,6 +201,11 @@ fn collect(mut pipe: impl Read, path: PathBuf) {
         report::clean(&String::from_utf8_lossy(complete_lines(&tail, partial))),
     );
 }
+/// The `managed` job: recovers earlier sessions, creates this launch's session folder,
+/// starts `sta64` with `args`, collects its stderr, and when it exits records the outcome in
+/// `exit.json` and offers a report if the setting asks for one. Under `STA64_TRIAL` it also
+/// confirms or fails a staged update, depending on whether the new build reports itself ready
+/// in time. Returns the exit code to pass on.
 pub fn supervise(root: &Path, args: Vec<OsString>) -> Result<i32> {
     let settings = Settings::load(root);
     let updates = update::installation(root)?;
