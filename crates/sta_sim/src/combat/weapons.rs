@@ -2184,12 +2184,24 @@ impl crate::Sim {
         if !db.features().crew_weapon_delay && !db.weapons().any(|w| db.weapon_features(w).crew_weapon_delay) {
             return Vec::new();
         }
+        // Runs twice a tick over every crewed unit. A match has only a few races, and
+        // `race_repair_of` allocates for each lookup, so each race's rules are looked up
+        // once per call. The answer depends on the race string alone, so the memo is exact.
+        let mut repairs: Vec<(&str, sta_content::RaceRepair)> = Vec::new();
         self.units
             .iter()
             .filter_map(|u| {
                 let crew = u.crew?;
                 let race = self.unit_race(u.id).unwrap_or("");
-                let factor = crew_delay_factor(db.rules().race_repair_of(race).unwrap_or_default(), crew);
+                let repair = match repairs.iter().find(|(r, _)| *r == race) {
+                    Some(&(_, repair)) => repair,
+                    None => {
+                        let repair = db.rules().race_repair_of(race).unwrap_or_default();
+                        repairs.push((race, repair));
+                        repair
+                    }
+                };
+                let factor = crew_delay_factor(repair, crew);
                 (factor != Fixed::ONE).then_some((u.id, factor))
             })
             .collect()
