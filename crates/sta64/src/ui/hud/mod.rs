@@ -208,6 +208,7 @@ impl Plugin for HudPlugin {
                         stock::refresh,
                         stock::update_values,
                         stock::update_selection_readouts,
+                        stock::update_race_icon,
                         readouts::update,
                         stock::update_hull_tints,
                         stock::update_a1_tints,

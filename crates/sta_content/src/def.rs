@@ -1277,6 +1277,9 @@ pub struct UnitStatsDef {
     /// Roots only: the officer-cap carrier's `maxExtraWeapons` (whole number, zero when absent),
     /// set when `percentNebulaWarn` is exactly the engine's sentinel. `None` for every other class.
     pub officer_cap_bonus: Option<i64>,
+    /// Roots only: the class's `percentNebulaWarn` is exactly zero, so the single-selection builder card keeps
+    /// showing the race icon when the class's build queue is full. `false` for every other class.
+    pub race_icon_at_full_queue: bool,
 }
 
 /// What a nebula costs the path planner (SIM-23), from its ODF.

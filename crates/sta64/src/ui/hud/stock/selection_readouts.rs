@@ -135,6 +135,7 @@ pub(super) fn spawn(
     }
     // Both the team tint and the emblem's sprite name come from the selected object.
     // The original only draws a backing when the mounted CFG names one.
+    let queue = QueueRaceIcon(id, def.stats.race_icon_at_full_queue);
     if let Some(sprite) = layout.name("infoSingleRaceIconBackground")
         && let Some(rect) = layout.at(origin, "infoSingleRaceIconArea")
     {
@@ -143,6 +144,7 @@ pub(super) fn spawn(
             GuiImage::new(sprite),
             LiveTint::Race(id),
             Pickable::IGNORE,
+            queue,
         ));
     }
     if let Some(rect) = layout.at(origin, "infoSingleRaceIconDisplayArea") {
@@ -150,7 +152,28 @@ pub(super) fn spawn(
         image.names = emblem_names(&def.race);
         commands
             .entity(root)
-            .with_child((node(rect), image, LiveTint::Race(id), Pickable::IGNORE));
+            .with_child((node(rect), image, LiveTint::Race(id), Pickable::IGNORE, queue));
+    }
+}
+
+/// The builder card's race icon (backing and emblem) of a producer, and whether its class keeps it at a full queue.
+#[derive(Component, Clone, Copy)]
+pub(in crate::ui::hud) struct QueueRaceIcon(EntityId, bool);
+
+/// The build queue size at which the builder card stops drawing the race icon: its ten queue slots cover that place
+/// (read from the executable, static; the same in every Armada II family engine).
+const RACE_ICON_QUEUE_SIZE: usize = 10;
+
+/// The builder card leaves the race icon out while the producer's build queue holds [`RACE_ICON_QUEUE_SIZE`] or more
+/// items, in every profile that draws the card (the Armada II family's engines; read from the executables, static);
+/// Roots keeps it for a class whose `percentNebulaWarn` is exactly zero (`race_icon_at_full_queue`).
+pub(in crate::ui::hud) fn update_race_icon(feed: Res<HudFeed>, mut icons: Query<(&QueueRaceIcon, &mut Visibility)>) {
+    for (&QueueRaceIcon(id, keep), mut visibility) in &mut icons {
+        let queued = feed.production.iter().find(|p| p.builder == id).map_or(0, |p| p.jobs.iter().filter(|j| j.queue_id.is_some()).count());
+        let next = if queued >= RACE_ICON_QUEUE_SIZE && !keep { Visibility::Hidden } else { Visibility::Inherited };
+        if *visibility != next {
+            *visibility = next;
+        }
     }
 }
 

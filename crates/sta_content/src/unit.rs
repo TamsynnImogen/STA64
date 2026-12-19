@@ -940,6 +940,10 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     {
         d.stats.officer_cap_bonus = Some(odf.i64("maxExtraWeapons").unwrap_or(0).clamp(-1_000_000_000, 1_000_000_000));
     }
+    // Roots: a class whose `percentNebulaWarn` parses bit for bit to +0.0 keeps the builder card's race icon at a
+    // full build queue, which every other engine hides there (read from the executable, static).
+    d.stats.race_icon_at_full_queue = profile == crate::Profile::Fo4
+        && odf.f32("percentNebulaWarn").is_some_and(|v| v.to_bits() == 0.0f32.to_bits());
     if armada_one {
         // Armada II family keys with no string in Armada I (read from the executable, static).
         d.stats.ship_type = None;
@@ -1208,6 +1212,7 @@ fn stats(odf: &Odf, file: &str, warnings: &mut Vec<Warning>) -> crate::def::Unit
         decommission_value: whole(&mut r, "decommissionValue"),
         ai_name: name(&mut r, "aiName"),
         officer_cap_bonus: None,
+        race_icon_at_full_queue: false,
     }
 }
 

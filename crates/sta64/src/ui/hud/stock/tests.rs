@@ -2659,6 +2659,52 @@ infoSingleRaceIconDisplayArea = 405 20 80 80
 }
 
 #[test]
+fn a_full_build_queue_hides_the_builder_cards_race_icon_unless_roots_keeps_it() {
+    use crate::ui::gui_sprites::GuiImage;
+    use sta_sim::production::view::{ProductionJobView, ProductionView};
+
+    let base = content();
+    let emblem_shown = |keep: bool, queued: u64| {
+        let mut db = ContentDb::builder().profile(base.profile()).features(base.features().clone());
+        for weapon in base.weapons() {
+            db = db.weapon(weapon.clone());
+        }
+        for def in base.units() {
+            let mut def = def.clone();
+            if def.odf == "fx_yard" {
+                def.race = "federation".into();
+                def.stats.race_icon_at_full_queue = keep;
+            }
+            db = db.unit(def);
+        }
+        let db = Arc::new(db.build().unwrap());
+        let cfg = inherited_config("", "infoSingleRaceIconDisplayArea = 405 20 80 80\n");
+        let mut app = app_with_content_and_config(db.clone(), cfg, UiProfile::Armada2);
+        let mut feed = app.world().resource::<HudFeed>().clone();
+        let unit = &mut Arc::make_mut(&mut feed.view).units[0];
+        unit.def = db.key("fx_yard").unwrap();
+        let yard = unit.id;
+        let item = db.key("fx_yard").unwrap();
+        let jobs = (0..queued)
+            .map(|n| ProductionJobView { queue_id: Some(sta_sim::command::BuildQueueId(n)), def: item, progress: Fixed::ZERO, paid: false, started: n == 0 })
+            .collect();
+        feed.production = vec![ProductionView { builder: yard, jobs, site: None, portal: None, research: None, officer_upgrades: None }];
+        *app.world_mut().resource_mut::<HudFeed>() = feed;
+        // One frame: the card is built and its race icon set in the same frame, so a full yard never flashes it.
+        app.update();
+        app.world_mut()
+            .query::<(&GuiImage, &Visibility)>()
+            .iter(app.world())
+            .find(|(image, _)| image.names.iter().any(|name| name == "federation_icon"))
+            .map(|(_, visibility)| *visibility != Visibility::Hidden)
+            .expect("the builder card has a race icon")
+    };
+    assert!(emblem_shown(false, 9), "nine queued");
+    assert!(!emblem_shown(false, 10), "a full queue covers it");
+    assert!(emblem_shown(true, 10), "Roots: a zero percentNebulaWarn keeps it");
+}
+
+#[test]
 fn roots_hosted_classic_uses_medium_card_readouts_and_live_values() {
     use crate::ui::gui_sprites::GuiImage;
     use crate::ui::hud::readouts::{Readout, ReadoutTarget};

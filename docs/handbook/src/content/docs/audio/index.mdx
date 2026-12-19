@@ -148,14 +148,19 @@ nothing.
 
 Under Fleet Operations a combat variant that names an unknown event says its
 base line instead; an absent variant is silent under 4.x and says the base line
-under 3.x. An armed unit picks a combat variant from its combat situation: the
+under 3.x. A unit with any weapon, special weapons included, picks a combat
+variant from its combat situation: the
 enemy craft and stations you can see within a square around it on the map (not
 a circle), as wide each way as its sensor range times your sensor upgrade or its
 longest regular weapon range, whichever is larger. Special weapons' ranges do
 not count, nor do dying or decloaking units. The unit reassesses its situation
-at a fixed interval of game time, and at once when a unit it counted dies; a
-line in between reads the last assessment, so an enemy that has just arrived
-may not count yet. An unarmed unit never picks a variant. Selecting it says the
+at a fixed interval of game time, and at once when one of the units it keeps an
+eye on dies: the friendly unit with the lowest shield fraction (Roots leaves out
+cloaked and unshielded ones there) and the one with the most shields, and, among
+the enemies within a circle of that reach, the best target, the nearest and the
+one with the most shields. A line in between reads the last assessment, so an
+enemy that has just arrived, or one that has just died elsewhere in the square,
+may still count as it did. A unit without any weapon never picks a variant. Selecting it says the
 easy, normal or hard line by the enemies' total `attackPower` against the
 friendly units' total there plus its own, at fixed thresholds (a class without
 the key counts 0.5). Neutral units do not count. Repairing says the repair line
@@ -209,10 +214,10 @@ announces the end of a build only, at the new unit.
 
 :::note[Unverified]
 Which unit of a group speaks when the first one cannot carry out the order was
-not measured. The original reassesses at once when one of the units its target
-choice keeps an eye on dies; STA64 does so when any unit it counted dies. An
-order that switches a special weapon off says the same as one that switches it
-on.
+not measured. When two units tie for one of the units a combat situation keeps
+an eye on, the original takes the first in its own search order and STA64 the
+first in its unit order. An order that switches a special weapon other than a
+point defence off says the same as one that switches it on.
 :::
 
 ## What is not finished
