@@ -356,7 +356,7 @@ fn cancelling_an_unpaid_repeat_or_removing_its_yard_cannot_refund_it() {
 }
 
 #[test]
-fn mounted_repeat_produces_a_second_ship_on_an_authored_yard() {
+fn mounted_repeat_produces_a_second_ship_on_an_authored_yard_in_roots_only() {
     let Some(found) = sta_testkit::install_with_mod(sta_testkit::Kind::ModFamily) else {
         return;
     };
@@ -364,10 +364,8 @@ fn mounted_repeat_produces_a_second_ship_on_an_authored_yard() {
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     assert!(matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4));
-    // Only Roots repeats (a patch of its own executable).
-    if db.profile() != Profile::Fo4 {
-        return;
-    }
+    // Only Roots repeats (a patch of its own executable); a FleetOps4 yard finishes the one ship.
+    let repeats = db.profile() == Profile::Fo4;
     let db = Arc::new(db);
     let mut exercised = 0;
     for yard in db.units().filter(|unit| {
@@ -486,11 +484,16 @@ fn mounted_repeat_produces_a_second_ship_on_an_authored_yard() {
                     })
                     .count();
                 if completed >= 2 {
+                    assert!(repeats, "{:?}: a yard repeated", db.profile());
                     return;
                 }
                 if queue(&sim, yard_id).is_empty() {
                     break;
                 }
+            }
+            if !repeats {
+                assert_eq!(completed, 1, "{:?}: the one ship, no repeat", db.profile());
+                return;
             }
         }
     }

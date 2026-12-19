@@ -282,9 +282,14 @@ impl Sim {
     }
 
     pub(super) fn fleet_repair_effects(&mut self, target: EntityId) {
+        // A remodulation this drops ends like one that runs out: it clears the invincible flag.
+        let remodulated = self.specials.a2.effects.iter().any(|e| e.target == target && e.status == A2Status::Remodulate);
         self.specials.a2.effects.retain(|effect| effect.target != target || matches!(effect.status,
             A2Status::Disable(_) | A2Status::Destruct(_) | A2Status::Regenerate(_)
                 | A2Status::Stock(super::stock::Status::Assimilated(_))));
+        if remodulated {
+            self.end_remodulation(target);
+        }
         self.stop_order(target);
     }
 

@@ -646,3 +646,27 @@ fn the_armada_two_engineering_team_does_not_cap_shields_returned_at_one() {
         assert_eq!(sim.units.get(id).unwrap().shields.now[0], Fixed::from_int(150), "{profile:?}: never lowered");
     }
 }
+
+/// Directional shields: each facing is raised to `shieldsReturned` times its own cap, not times
+/// the total maximum.
+#[test]
+fn the_engineering_team_raises_each_shield_facing_to_its_own_cap() {
+    let mut patient = craft("patient", &[]);
+    patient.shields.max = Fixed::from_int(100);
+    let profile = Profile::Native;
+    let db = ContentDb::builder().profile(profile).features(profile.features()).unit(patient).build().unwrap();
+    let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "test".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 3, map: Arc::new(MapDef::empty()), content: Arc::new(db), players: vec![seat], options: GameOptions::default(),
+    });
+    let id = spawn(&mut sim, "patient", 1, 0);
+    let db = sim.content().unwrap().clone();
+    {
+        let shields = &mut sim.units.get_mut(id).unwrap().shields;
+        shields.directional = true;
+        shields.facing_template = Some([40, 20, 20, 20].map(Fixed::from_int));
+        shields.now = [Fixed::ZERO; 4];
+    }
+    sim.a1_engineering(&db, id, Fixed::ONE / Fixed::from_int(2));
+    assert_eq!(sim.units.get(id).unwrap().shields.now, [20, 10, 10, 10].map(Fixed::from_int));
+}

@@ -45,10 +45,10 @@ impl Sim {
             // The Armada II family raises the shields to `shieldsReturned` times their maximum
             // when they are lower and never lowers them; the factor is not capped at one, so a
             // value above one lifts them over their maximum (read from the executable, static).
-            let threshold = unit.shields.max * shields_returned;
             let pools = if unit.shields.directional { 4 } else { 1 };
-            for pool in &mut unit.shields.now[..pools] {
-                *pool = (*pool).max(threshold);
+            let caps = unit.shields.caps();
+            for (pool, cap) in unit.shields.now[..pools].iter_mut().zip(caps) {
+                *pool = (*pool).max(cap * shields_returned);
             }
         }
     }

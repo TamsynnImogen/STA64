@@ -5,6 +5,7 @@
 - [?] #1772 `shieldGeometryName` with a name not in the engine's list: confirm on the original (stock Armada II, Fleet Operations, Roots) whether the first shield hit of such an ordnance on a shielded target crashes, and under the Fleet Operations hooks with and without the target's shield-type keys; a known name in mixed case should draw normally.
 - [?] #1772 #1681 Roots repeat build (zero-ratio missile reflector): what a repeated job does at the head of the queue when resources run short (waits or is dropped).
 - [?] #1772 `missileDetonator`: how the original's commanded special-weapon task approaches the target and whether the attack order ends once the weapon has fired (STA64 runs the attack approach with the weapon's range and ends the order after the shot, interim).
+- [?] #1772 #883 A Fleet Operations repair special on a remodulated unit: STA64 drops the remodulation with the other timed effects it clears and clears the invincible flag with it; whether the original's repair deletes the timed invincibility effect is not traced.
 - [?] #1772 #883 A second shield remodulation on an object already remodulated: STA64 extends the running one to the later end; the original creates no second timed effect (the static reading leaves open whether a short-lived second one clears the flag at once).
 
 ## Follow-ups
