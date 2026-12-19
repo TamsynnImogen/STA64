@@ -21,9 +21,14 @@ use std::collections::{HashMap, HashSet};
 
 mod pbr;
 
+
 #[cfg(test)]
 #[path = "model_scene/gltf_tests.rs"]
 mod gltf_tests;
+
+#[cfg(test)]
+#[path = "model_scene/normals_tests.rs"]
+mod normals_tests;
 
 #[cfg(test)]
 #[path = "model_scene/defiant_tests.rs"]
@@ -147,6 +152,33 @@ pub fn to_bevy(m: &Matrix34) -> Transform {
 
 fn mirror(p: [f32; 3]) -> [f32; 3] {
     [p[0], p[1], -p[2]]
+}
+
+/// A face group's vertex normals. A mesh's own normals (`authored`, by source position, M3D) win. Otherwise SOD,
+/// which stores none: area-weighted face normals summed per source position index of the file, so corners that
+/// share a position index are smoothed together and a position the exporter split into two indices (a hard edge,
+/// such as a wing's trailing edge) keeps a normal per side. Summing by coordinate value instead welded those
+/// splits back together and rounded every hard edge (alpha feedback batch 001; in FO 4.0's SODs 35% of positions
+/// share their coordinates with another index, nearly all of them across edges sharper than 30 degrees). The
+/// engine's own normal generation has not been read (INTERIM); this follows the file's topology, as
+/// `a2fmt::sod::Mesh::smooth_normals` does.
+pub(crate) fn group_normals(positions: &[[f32; 3]], indices: &[u32], source_positions: &[usize], authored: Option<&[[f32; 3]]>, mirror: impl Fn([f32; 3]) -> [f32; 3]) -> Vec<[f32; 3]> {
+    let mut by_source: HashMap<usize, Vec3> = HashMap::new();
+    for t in indices.chunks_exact(3) {
+        let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(positions[i as usize]));
+        let n = (b - a).cross(c - a);
+        for i in t {
+            *by_source.entry(source_positions[*i as usize]).or_default() += n;
+        }
+    }
+    source_positions
+        .iter()
+        .map(|src| {
+            authored
+                .and_then(|n| n.get(*src)).copied().map(&mirror)
+                .unwrap_or_else(|| by_source.get(src).copied().unwrap_or_default().normalize_or(Vec3::Y).to_array())
+        })
+        .collect()
 }
 
 /// Alpha mode and whether the group is unlit, from its blend mode.
@@ -624,25 +656,7 @@ fn spawn_mesh(
         if indices.is_empty() {
             continue;
         }
-        // Area-weighted normals by shared position (SOD stores none).
-        let mut by_pos: HashMap<[u32; 3], Vec3> = HashMap::new();
-        let key = |p: [f32; 3]| p.map(f32::to_bits);
-        for t in indices.chunks_exact(3) {
-            let [a, b, c] = [t[0], t[1], t[2]].map(|i| Vec3::from(positions[i as usize]));
-            let n = (b - a).cross(c - a);
-            for i in t {
-                *by_pos.entry(key(positions[*i as usize])).or_default() += n;
-            }
-        }
-        let normals: Vec<[f32; 3]> = positions
-            .iter()
-            .enumerate()
-            .map(|(i, p)| {
-                attributes.and_then(|a| a.normals.as_ref())
-                .and_then(|n| n.get(source_positions[i])).copied().map(mirror)
-                .unwrap_or_else(|| by_pos[&key(*p)].normalize_or(Vec3::Y).to_array())
-            })
-            .collect();
+        let normals = group_normals(&positions, &indices, &source_positions, attributes.and_then(|a| a.normals.as_deref()), mirror);
 
         let triangles = indices.len() / 3;
 
