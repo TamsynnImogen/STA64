@@ -26,9 +26,15 @@
 //! unchanged by the formula, as in the original. A "plain move" is a craft with a target
 //! and none of the jobs that aim it themselves (attack, scripted order, mining, mining a
 //! ship, trade, docking, colonizing, repair, construction, wormhole transit): the original
-//! applies the rule to its move and idle command only. INTERIM: formation followers (their
-//! slot points, and a follower flying a solo point) are not displaced, and not held when
-//! the point lies inside such an obstacle (the original's follow branch).
+//! applies the rule to its move and idle command only.
+//!
+//! Formation followers (ADR 0011 G5) take the original's follow branch instead, on the slot
+//! point they steer at ([`follower_slot`]; read from the executable, static, the
+//! same in every Armada II family game): the obstacle search is the same, round the
+//! follower. While the leader is on its way the slot point is displaced once, each tick
+//! afresh (the slot point is recomputed from the leader every tick, so nothing persists).
+//! While the leader is idle (the original's stop command: arrived, no order) the follower is
+//! held instead: it gets no new steering that tick and keeps the target it last had.
 
 use sta_core::{EntityId, Fixed, Vec3};
 
@@ -45,6 +51,44 @@ const STOPPED_SPEED: i32 = 5;
 
 fn length(x: Fixed, y: Fixed, z: Fixed) -> Fixed {
     (x * x + y * y + z * z).sqrt()
+}
+
+/// An object that may displace a goal this tick.
+pub(crate) struct GoalObstacle {
+    id: EntityId,
+    at: Vec3,
+    radius: Fixed,
+    group: Option<crate::group::GroupId>,
+}
+
+/// The first obstacle (lowest id) whose sphere, grown by the mover's `radius`, holds `goal`
+/// strictly inside, within [`SEARCH_HALF`] of the mover at `pos` and not in its `group`:
+/// its centre and the displacement radius (the two full radii).
+fn first_hit(
+    obstacles: &[GoalObstacle],
+    mover: EntityId,
+    pos: Vec3,
+    radius: Fixed,
+    group: Option<crate::group::GroupId>,
+    goal: Vec3,
+) -> Option<(Vec3, Fixed)> {
+    let half = Fixed::from_int(SEARCH_HALF);
+    obstacles
+        .iter()
+        .find(|o| {
+            let (at, reach) = (o.at, radius + o.radius);
+            o.id != mover
+                && reach > Fixed::ZERO
+                && (at.x - pos.x).abs() <= half
+                && (at.z - pos.z).abs() <= half
+                // Per-axis test first: squares overflow far out.
+                && (goal.x - at.x).abs() < reach
+                && (goal.y - at.y).abs() < reach
+                && (goal.z - at.z).abs() < reach
+                && length(goal.x - at.x, goal.y - at.y, goal.z - at.z) < reach
+                && (group.is_none() || o.group != group)
+        })
+        .map(|o| (o.at, radius + o.radius))
 }
 
 /// One application of the rule: `goal`, inside the sphere of `radius` round `centre`, turned
@@ -92,19 +136,12 @@ impl Sim {
             && !self.wormhole_transit.in_transit(u.id)
     }
 
-    /// Displace the move goals of craft whose goal lies inside a stopped obstacle (module
-    /// notes). Armada II family only.
-    pub(crate) fn displace_move_goals(&mut self) {
-        let Some(db) = self.content.clone() else { return };
-        if !db.profile().is_armada2() {
-            return;
-        }
-        let half = Fixed::from_int(SEARCH_HALF);
+    /// The objects that may displace a goal this tick: stopped, alive craft, stations and
+    /// planets whose class has a non-zero `avoidanceClass` (module notes).
+    pub(crate) fn goal_obstacles(&self, db: &sta_content::ContentDb) -> Vec<GoalObstacle> {
         let stopped = Fixed::from_int(STOPPED_SPEED);
         let dying = |u: &crate::world::Entity| u.flags.contains(crate::view::UnitFlags::DYING);
-        let group_of = |id: EntityId| self.groups.of_entity(id).map(|g| g.id);
-        let obstacles: Vec<(EntityId, Vec3, Fixed, Option<crate::group::GroupId>)> = self
-            .units
+        self.units
             .iter()
             .filter(|o| !dying(o) && o.speed <= stopped)
             .filter_map(|o| {
@@ -115,9 +152,33 @@ impl Sim {
                     EntityKind::Resource => d.class.0 == "planet",
                     _ => false,
                 };
-                (kind && d.displaces_goals()).then_some((o.id, o.pos, d.radius, group_of(o.id)))
+                (kind && d.displaces_goals()).then(|| GoalObstacle {
+                    id: o.id,
+                    at: o.pos,
+                    radius: d.radius,
+                    group: self.groups.of_entity(o.id).map(|g| g.id),
+                })
             })
-            .collect();
+            .collect()
+    }
+
+    /// The obstacles the follow branch tests formation followers against this tick: `None`
+    /// outside the Armada II family or when nothing can displace a goal.
+    pub(crate) fn follower_obstacles(&self) -> Option<(std::sync::Arc<sta_content::ContentDb>, Vec<GoalObstacle>)> {
+        let db = self.content.clone().filter(|db| db.profile().is_armada2())?;
+        let obstacles = self.goal_obstacles(&db);
+        (!obstacles.is_empty()).then_some((db, obstacles))
+    }
+
+    /// Displace the move goals of craft whose goal lies inside a stopped obstacle (module
+    /// notes). Armada II family only.
+    pub(crate) fn displace_move_goals(&mut self) {
+        let Some(db) = self.content.clone() else { return };
+        if !db.profile().is_armada2() {
+            return;
+        }
+        let dying = |u: &crate::world::Entity| u.flags.contains(crate::view::UnitFlags::DYING);
+        let obstacles = self.goal_obstacles(&db);
         if obstacles.is_empty() {
             return;
         }
@@ -132,26 +193,13 @@ impl Sim {
             }
             let Some(goal) = u.target else { continue };
             let group = self.groups.of_entity(u.id);
-            // Formation followers keep their slot and solo points (module notes).
+            // Formation followers take the follow branch on their slot point instead (module notes).
             if group.is_some_and(|g| g.leader != u.id && g.mode == crate::command::MoveMode::Formation) {
                 continue;
             }
             let group = group.map(|g| g.id);
-            let hit = obstacles.iter().find(|&&(id, at, r, other)| {
-                let reach = d.radius + r;
-                id != u.id
-                    && reach > Fixed::ZERO
-                    && (at.x - u.pos.x).abs() <= half
-                    && (at.z - u.pos.z).abs() <= half
-                    // Per-axis test first: squares overflow far out.
-                    && (goal.x - at.x).abs() < reach
-                    && (goal.y - at.y).abs() < reach
-                    && (goal.z - at.z).abs() < reach
-                    && length(goal.x - at.x, goal.y - at.y, goal.z - at.z) < reach
-                    && (group.is_none() || other != group)
-            });
-            if let Some(&(_, at, r, _)) = hit
-                && let Some(to) = displaced(u.pos, at, d.radius + r, goal)
+            if let Some((at, reach)) = first_hit(&obstacles, u.id, u.pos, d.radius, group, goal)
+                && let Some(to) = displaced(u.pos, at, reach, goal)
             {
                 moved.push((u.id, to));
             }
@@ -159,5 +207,27 @@ impl Sim {
         for (id, to) in moved {
             self.set_target(id, Some(to));
         }
+    }
+}
+
+/// The follow branch for a formation follower `u` of `group` whose slot point is `slot`
+/// (module notes): the point to steer at, or `None` to hold it (it keeps its current target
+/// and gets no new steering this tick). `leader_idle`: the leader has no order left.
+pub(crate) fn follower_slot(
+    db: &sta_content::ContentDb,
+    obstacles: &[GoalObstacle],
+    u: &crate::world::Entity,
+    group: crate::group::GroupId,
+    slot: Vec3,
+    leader_idle: bool,
+) -> Option<Vec3> {
+    let Some(d) = db.unit(u.def) else { return Some(slot) };
+    if u.kind != EntityKind::Craft || u.mobile_station || d.is_starbase {
+        return Some(slot);
+    }
+    match first_hit(obstacles, u.id, u.pos, d.radius, Some(group), slot) {
+        None => Some(slot),
+        Some(_) if leader_idle => None,
+        Some((centre, reach)) => Some(displaced(u.pos, centre, reach, slot).unwrap_or(slot)),
     }
 }

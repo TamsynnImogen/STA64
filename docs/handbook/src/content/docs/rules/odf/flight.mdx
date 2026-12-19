@@ -10,6 +10,7 @@ sources:
   - crates/sta_sim/src/kinematics.rs
   - crates/sta_sim/src/avoid.rs
   - crates/sta_sim/src/avoid/goal.rs
+  - crates/sta_sim/src/group/formation_move.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -50,7 +51,13 @@ the two objects' full bounding radii added together.
   none, lets it displace goals. Moons, background planets, black holes, fields
   and nebulae never do.
 - Craft of the moving craft's own group never displace its goal, so a group
-  stays together. A formation follower's slot point is not displaced.
+  stays together.
+- A formation follower's slot point gets the same test, round the follower.
+  While its leader is still on its way, the slot point is turned toward the
+  object's edge once, worked out afresh each tick from the leader. Once the
+  leader has arrived and holds no order, the follower is held instead: it keeps
+  the point it was flying to and gets no new steering while the slot point
+  stays inside the object.
 - A class with `is_starbase = 1`, and any moving station, never has its goal
   displaced.
 - A goal on the straight line from the craft through the object's centre is

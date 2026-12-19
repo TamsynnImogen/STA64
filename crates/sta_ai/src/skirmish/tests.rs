@@ -1278,31 +1278,47 @@ fn fleet_roles_require_a_regular_attack_mount_and_keep_mining_priority() {
     assert_eq!(fleet_role(&game, game.key("fx_cruiser").unwrap()), Role::Warship);
 }
 
-/// AI-05: a warship whose ODF says `collisionRadius = 2` plays no fleet role; any other value,
-/// or none, keeps it a warship.
+/// AI-05, `collisionRadius`: the Roots engine (`Fo4`) takes no warship whose radius float has a
+/// zero low byte into fleets; every other profile ignores the key here.
 #[test]
-fn a_collision_radius_of_two_keeps_a_warship_out_of_fleets() {
+fn roots_leaves_warships_whose_collision_radius_float_has_a_zero_low_byte_out_of_fleets() {
     let fake = sta_content::fake::db();
-    let with = |r: Option<i32>| {
-        let mut b = ContentDb::builder().profile(fake.profile()).features(fake.features().clone());
+    let with = |profile: sta_content::Profile, r: Option<f64>| {
+        let mut b = ContentDb::builder().profile(profile).features(profile.features());
         for w in fake.weapons() {
             b = b.weapon(w.clone());
         }
         for u in fake.units() {
             let mut u = u.clone();
             if u.odf == "fx_cruiser" {
-                u.stats.collision_radius = r.map(sta_sim::Fixed::from_int);
+                u.stats.collision_radius = r.map(sta_sim::Fixed::from_f64);
             }
             b = b.unit(u);
         }
         b.build().unwrap()
     };
-    for (r, want) in [(None, Role::Warship), (Some(3), Role::Warship), (Some(2), Role::Other)] {
-        let db = with(r);
-        assert_eq!(super::fleet_role(&db, db.key("fx_cruiser").unwrap()), want, "collisionRadius {r:?}");
+    use sta_content::Profile;
+    // Whole numbers and halves have a zero low byte; 2.1 and 3.3 do not; zero and negatives set no radius.
+    let roots = [
+        (None, Role::Warship),
+        (Some(6.0), Role::Other),
+        (Some(4.0), Role::Other),
+        (Some(2.5), Role::Other),
+        (Some(2.1), Role::Warship),
+        (Some(3.3), Role::Warship),
+        (Some(0.0), Role::Warship),
+        (Some(-4.0), Role::Warship),
+    ];
+    for (r, want) in roots {
+        let db = with(Profile::Fo4, r);
+        assert_eq!(super::fleet_role(&db, db.key("fx_cruiser").unwrap()), want, "Fo4 collisionRadius {r:?}");
     }
-    // The miner keeps its role whatever the key says.
-    let db = with(Some(2));
+    for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Native] {
+        let db = with(profile, Some(4.0));
+        assert_eq!(super::fleet_role(&db, db.key("fx_cruiser").unwrap()), Role::Warship, "{profile:?}");
+    }
+    // The miner keeps its role whatever the key says (only warships are gated in STA64).
+    let db = with(Profile::Fo4, Some(4.0));
     assert_eq!(super::fleet_role(&db, db.key("fx_miner").unwrap()), Role::Miner);
 }
 

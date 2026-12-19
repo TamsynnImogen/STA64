@@ -268,3 +268,80 @@ fn armada1_and_native_keep_their_rules() {
         assert_eq!(t, Some(goal), "{profile:?}");
     }
 }
+
+/// Put `follower` 100 behind `slot` in X, so a point 15 off `slot` in Z lies off its line.
+fn beside(sim: &mut Sim, follower: EntityId, slot: Vec3) {
+    sim.unit_mut(follower).unwrap().pos = Vec3 { x: slot.x - n(100), ..slot };
+}
+
+/// A formation ordered to `to`, one tick later: the sim, the leader and a follower that
+/// started near the origin. Two members start behind, so the group (which dissolves once most
+/// members are near the destination) stays together.
+fn formation(profile: Profile, to: Vec3) -> (Sim, EntityId, EntityId) {
+    let mut sim = sim(profile);
+    let near = [put(&mut sim, "tq_cutter", p3(0, 0, 0)), put(&mut sim, "tq_cutter", p3(0, 0, 80))];
+    let far = [put(&mut sim, "tq_cutter", p3(-600, 0, 0)), put(&mut sim, "tq_cutter", p3(-600, 0, 80))];
+    let kind = CommandKind::Order(Order::Move {
+        units: [near, far].concat(),
+        to,
+        queue: false,
+        mode: Some(crate::command::MoveMode::Formation),
+    });
+    sim.step(&[Command { player: PlayerId(1), seq: 0, kind }]);
+    let g = sim.group_of(near[0]).expect("a formation group");
+    assert_eq!(g.mode, crate::command::MoveMode::Formation);
+    let leader = g.leader;
+    let follower = near.into_iter().find(|&id| id != leader).unwrap();
+    (sim, leader, follower)
+}
+
+/// The follow branch, leader on its way: a slot point inside a parked outsider is displaced
+/// (turned toward its edge at the same travel distance), afresh every tick.
+#[test]
+fn a_follower_slot_inside_a_parked_craft_is_displaced_while_the_leader_moves() {
+    for profile in DISPLACING {
+        let (mut sim, leader, follower) = formation(profile, p3(400, 0, 0));
+        let slot = target(&sim, follower).expect("steering at its slot");
+        beside(&mut sim, follower, slot);
+        let from = pos(&sim, follower);
+        put(&mut sim, "tq_tag_one", Vec3 { z: slot.z + n(15), ..slot });
+        sim.step(&[]);
+        assert!(target(&sim, leader).is_some(), "{profile:?}: the leader is still on its way");
+        let got = target(&sim, follower).expect("still steering");
+        assert!(dist(got, slot) > 1.0, "{profile:?}: slot point not displaced: {got:?}");
+        assert!((dist(got, from) - dist(slot, from)).abs() < 12.0, "{profile:?}: travel distance changed: {got:?}");
+        // An outsider of class 0 leaves the slot point alone.
+        let (mut sim, _, follower) = formation(profile, p3(400, 0, 0));
+        let slot = target(&sim, follower).unwrap();
+        beside(&mut sim, follower, slot);
+        put(&mut sim, "tq_opt_out", Vec3 { z: slot.z + n(15), ..slot });
+        sim.step(&[]);
+        assert!(dist(target(&sim, follower).unwrap(), slot) < 1.0, "{profile:?}: class 0 displaced the slot");
+    }
+}
+
+/// The follow branch, leader idle: a follower whose slot point lies inside a parked outsider
+/// is held (keeps the target it had, no new steering), as the original's stop branch does.
+#[test]
+fn a_follower_slot_inside_a_parked_craft_is_held_while_the_leader_is_idle() {
+    let marker = p3(0, 0, -300);
+    let held = |profile: Profile, obstacle: &str| {
+        let (mut sim, leader, follower) = formation(profile, p3(400, 0, 0));
+        sim.unit_mut(leader).unwrap().target = None;
+        sim.step(&[]);
+        assert!(sim.group_of(follower).is_some(), "{profile:?}: the group is still together");
+        let slot = target(&sim, follower).expect("steering at its slot beside the idle leader");
+        beside(&mut sim, follower, slot);
+        put(&mut sim, obstacle, Vec3 { z: slot.z + n(10), ..slot });
+        sim.unit_mut(follower).unwrap().target = Some(marker);
+        sim.step(&[]);
+        target(&sim, follower) == Some(marker)
+    };
+    for profile in DISPLACING {
+        assert!(held(profile, "tq_tag_one"), "{profile:?}: not held");
+        assert!(!held(profile, "tq_opt_out"), "{profile:?}: held by a class-0 craft");
+    }
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        assert!(!held(profile, "tq_tag_one"), "{profile:?}: the follow branch is Armada II family only");
+    }
+}

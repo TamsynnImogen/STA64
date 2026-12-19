@@ -111,6 +111,8 @@ impl Sim {
             return Vec::new();
         }
         let keep_out = self.formation_keep_out();
+        // `avoidanceClass` follow branch (Armada II family; `crate::avoid::goal`).
+        let goal_rule = self.follower_obstacles();
         let mut steered = Vec::new();
         let rules = self.group_rules();
         let content = self.content.as_deref();
@@ -127,6 +129,8 @@ impl Sim {
                 continue;
             };
             let leader_anchor = leader.target.unwrap_or(leader.pos);
+            // The original's stop command: the leader has arrived and holds no order.
+            let leader_idle = leader.target.is_none() && self.weapons.attack_of(g.leader).is_none();
             let leader_heading = if is_a1 {
                 (Fixed::ZERO, Fixed::ONE)
             } else {
@@ -159,6 +163,16 @@ impl Sim {
                     k.clear_black_holes(point, leader_anchor, hull)
                 } else {
                     slot_point
+                };
+                let slot_point = match &goal_rule {
+                    Some((db, obstacles)) => {
+                        match crate::avoid::goal::follower_slot(db, obstacles, u, g.id, slot_point, leader_idle) {
+                            Some(point) => point,
+                            // Held: no new steering, the target it had stays.
+                            None => continue,
+                        }
+                    }
+                    None => slot_point,
                 };
                 let dist = flat_dist_xz(u.pos, slot_point);
                 let arrive = u.stats.too_close_to_turn.max(arrive_floor);
