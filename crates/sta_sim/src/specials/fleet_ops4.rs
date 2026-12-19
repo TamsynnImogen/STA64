@@ -36,11 +36,17 @@ pub(super) enum Status {
     Ramming(EntityId),
     /// A `resourceweapon` with `oneTimeMode` on hardpoint `.0` that has made its one grant.
     ResourceGranted(u8),
+    /// A button (toggled) `resourceweapon`, special `.0` of its carrier (the `Order::Special`
+    /// slot), that is switched on.
+    ResourceOn(u8),
 }
 
 pub(super) fn valid(db: Option<&ContentDb>, weapon: ContentKey, status: Status) -> bool {
     if let Status::ResourceGranted(_) = status {
         return db.and_then(|db| db.weapon(weapon)).and_then(|w| w.resource.as_ref()).is_some_and(|r| r.one_time);
+    }
+    if let Status::ResourceOn(_) = status {
+        return db.and_then(|db| db.weapon(weapon)).is_some_and(|w| w.resource.is_some());
     }
     let Some(db) = db.filter(|db| db.profile().has_fo_hook()) else { return false };
     let Some(w) = db.weapon(weapon) else { return false };
@@ -131,6 +137,22 @@ impl super::Specials {
     pub(crate) fn mark_resource_granted(&mut self, unit: EntityId, weapon: ContentKey, slot: u8) {
         self.a2.record_effect(Effect { target: unit, source: unit, weapon, until: Tick::MAX,
             status: A2Status::Fleet(Status::ResourceGranted(slot)) });
+    }
+
+    /// Whether the button `resourceweapon` that is `unit`'s special `slot` is switched on.
+    pub(crate) fn resource_on(&self, unit: EntityId, weapon: ContentKey, slot: u8) -> bool {
+        self.a2.effects.iter().any(|e| e.target == unit && e.weapon == weapon
+            && e.status == A2Status::Fleet(Status::ResourceOn(slot)))
+    }
+
+    /// Switch the button `resourceweapon` that is `unit`'s special `slot` on or off.
+    pub(crate) fn set_resource_on(&mut self, unit: EntityId, weapon: ContentKey, slot: u8, on: bool) {
+        let status = A2Status::Fleet(Status::ResourceOn(slot));
+        if on {
+            self.a2.record_effect(Effect { target: unit, source: unit, weapon, until: Tick::MAX, status });
+        } else {
+            self.a2.effects.retain(|e| !(e.target == unit && e.weapon == weapon && e.status == status));
+        }
     }
 
     pub(crate) fn has_fleet_ram(&self) -> bool {

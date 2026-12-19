@@ -89,15 +89,18 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
         .filter_map(|(slot, (kind, weapon))| {
             // A1's speed rail has five authored places. In the Armada II family a special
             // weapon has a button only when it holds an entry of the special-weapon list
-            // (`special_list`); Native hides slot -1 only.
+            // (`special_list`); Native hides slot -1, and resource weapons that are no button.
             (slot <= u8::MAX as usize
                 && (kind != SpecialKind::A1(sta_content::A1SpecialKind::DetectCloak))
                 && entries.as_ref().map_or(weapon.raw.i64("buttonSlot") != Some(-1), |e| e.get(slot).is_some_and(Option::is_some))
+                // Native: a resource weapon has a button only when it is one (not always active for the
+                // player, a slot above zero).
+                && (entries.is_some() || kind != SpecialKind::Resource || weapon.resource.is_some_and(|r| !r.always_player) && button_slot(weapon) > 0)
                 && (!matches!(kind, SpecialKind::A1(_))
                     || db.profile() != sta_content::Profile::Sta1Classic
                         && !db.weapon_features(weapon).a1_compat
                     || weapon.raw.i64("buttonSlot").is_some_and(|n| (1..=5).contains(&n)))
-                && !super::avatar::choice_weapon(db, def, kind, weapon)).then_some((slot as u8, kind))
+                && !super::avatar::choice_weapon(db, def, view, u.id, slot)).then_some((slot as u8, kind))
         })
         .collect();
     if let Some(entries) = &entries {
@@ -164,11 +167,23 @@ pub(crate) fn place_specials(slots: impl IntoIterator<Item = i64>) -> Vec<Option
 }
 
 /// The special-weapon list entry of each of a unit's specials (in [`specials_in_view`] order), in the Armada
-/// II family; `None` in Native and Armada I, whose palettes follow their own rules.
+/// II family; `None` in Native and Armada I, whose palettes follow their own rules. The engine fills the list in
+/// weapon (hardpoint) order.
 pub(crate) fn special_list(db: &ContentDb, def: &sta_content::UnitDef, view: &sta_sim::WorldView, id: EntityId) -> Option<Vec<Option<usize>>> {
-    db.profile()
-        .is_armada2()
-        .then(|| place_specials(specials_in_view(db, def, view, id).map(|(_, weapon)| button_slot(weapon))))
+    if !db.profile().is_armada2() {
+        return None;
+    }
+    let specials: Vec<(usize, &sta_content::WeaponDef)> = sta_sim::specials::specials_indexed_in_view(db, def, view, id)
+        .map(|(index, _, weapon)| (index, weapon))
+        .collect();
+    let mut order: Vec<usize> = (0..specials.len()).collect();
+    order.sort_by_key(|&n| specials[n].0);
+    let placed = place_specials(order.iter().map(|&n| button_slot(specials[n].1)));
+    let mut entries = vec![None; specials.len()];
+    for (&n, entry) in order.iter().zip(placed) {
+        entries[n] = entry;
+    }
+    Some(entries)
 }
 
 /// The special-weapon list entry of the selection's special `slot` (the first own selected unit's list;
@@ -427,6 +442,62 @@ mod tests {
             view: Arc::new(WorldView { units: vec![unit], ..Default::default() }),
             player: PlayerId(1), selected: vec![EntityId(1)], content: Some(db), ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_special_list_is_filled_in_hardpoint_order_and_holds_button_resource_weapons() {
+        use sta_content::Profile;
+        // A button resource weapon on the first hardpoint, a special on the second, both slot 3: the sim counts
+        // resource weapons after the other specials, the list is filled in weapon order.
+        let mut feed = special_slots_feed(Profile::Fo4, &[Some(3)]);
+        let db = feed.content.clone().unwrap();
+        let mut build = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features());
+        let mut convert = WeaponDef::new("slot_convert", "resourceweapon", WeaponKind::Projectile);
+        convert.resource = Some(sta_content::ResourceWeaponDef { add: [Fixed::ONE; 4], crew: Fixed::ZERO, one_time: false, always_player: false, always_ai: false });
+        convert.raw = Arc::new(sta_odf::resolve("slot_convert", &mut |_| Some("buttonSlot = 3\n".into())).unwrap());
+        build = build.weapon(convert);
+        for w in db.weapons().cloned() {
+            build = build.weapon(w);
+        }
+        let mut ship = db.unit(db.key("slot_ship").unwrap()).unwrap().clone();
+        ship.hardpoints.insert(0, Hardpoint { weapon: DefRef::new("slot_convert"), node: String::new(), arc: None });
+        let db = Arc::new(build.unit(ship).build().unwrap());
+        let mut view = (*feed.view).clone();
+        view.units[0].def = db.key("slot_ship").unwrap();
+        feed.view = Arc::new(view);
+        feed.content = Some(db);
+        let entries: Vec<_> = (0..2).map(|slot| selected_special_entry(&feed, slot)).collect();
+        assert_eq!(entries, vec![Some(6), Some(3)]);
+        assert_eq!(shared(&feed).specials, vec![(1, SpecialKind::Resource), (0, SpecialKind::A2(sta_content::A2Target::Immediate))]);
+    }
+
+    #[test]
+    fn native_shows_a_resource_weapon_only_when_it_is_a_button() {
+        use sta_content::Profile;
+        let feed = |always: bool, slot: i64| {
+            let mut build = ContentDb::builder().profile(Profile::Native).features(Profile::Native.features());
+            let mut w = WeaponDef::new("supply", "resourceweapon", WeaponKind::Projectile);
+            w.resource = Some(sta_content::ResourceWeaponDef { add: [Fixed::ONE; 4], crew: Fixed::ZERO, one_time: false, always_player: always, always_ai: always });
+            w.raw = Arc::new(sta_odf::resolve("supply", &mut |_| Some(format!("buttonSlot = {slot}\n"))).unwrap());
+            build = build.weapon(w);
+            let mut ship = UnitDef::new("slot_ship", "craft");
+            ship.hardpoints.push(Hardpoint { weapon: DefRef::new("supply"), node: String::new(), arc: None });
+            let db = Arc::new(build.unit(ship).build().unwrap());
+            let unit = UnitView {
+                id: EntityId(1), def: db.key("slot_ship").unwrap(), owner: PlayerId(1),
+                pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO,
+                hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
+                crew: None, energy: None, autonomy: None,
+                flags: UnitFlags::SELECTABLE, progress: None,
+            };
+            HudFeed {
+                view: Arc::new(WorldView { units: vec![unit], ..Default::default() }),
+                player: PlayerId(1), selected: vec![EntityId(1)], content: Some(db), ..Default::default()
+            }
+        };
+        assert_eq!(shared(&feed(false, 1)).specials, vec![(0, SpecialKind::Resource)]);
+        assert!(shared(&feed(true, 1)).specials.is_empty(), "always active: no button");
+        assert!(shared(&feed(false, 0)).specials.is_empty(), "slot 0: no button");
     }
 
     #[test]

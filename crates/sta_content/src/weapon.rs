@@ -503,7 +503,9 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     if fo_hook {
         d.status_match = crate::def::StatusMatch {
             weapon_type: own.clone(),
-            button_slot: odf.i64("buttonSlot").unwrap_or(0),
+            // Absent inherits the parent class, and the root weapon template sets 1 (read from the
+            // executable, static), so an absent key and an explicit 1 compare equal.
+            button_slot: odf.i64("buttonSlot").unwrap_or(1),
             ordnance: odf.str("ordName").map(|name| stem(name).trim().to_ascii_lowercase()).filter(|name| !name.is_empty()),
             affector_type: (own == "rangedobjectaffector").then(|| odf.i64("affectorType").unwrap_or(0)),
         };
@@ -1540,7 +1542,7 @@ mod tests {
         let read = |odf, profile| weapon_def_for_profile("w", odf, None, profile, false, &mut Vec::new()).0;
         for profile in [Fo3, FleetOps4, Fo4] {
             assert_eq!(read(&field, profile).status_match, StatusMatch { weapon_type: "rangedobjectaffector".into(), button_slot: 4, ordnance: None, affector_type: Some(2) }, "{profile:?}");
-            assert_eq!(read(&gun, profile).status_match, StatusMatch { weapon_type: "launcher".into(), button_slot: 0, ordnance: Some("slug".into()), affector_type: None }, "{profile:?}");
+            assert_eq!(read(&gun, profile).status_match, StatusMatch { weapon_type: "launcher".into(), button_slot: 1, ordnance: Some("slug".into()), affector_type: None }, "{profile:?}");
         }
         for profile in [Sta1Classic, Sta2Classic, Native] {
             assert_eq!(read(&field, profile).status_match, StatusMatch::default(), "{profile:?}");

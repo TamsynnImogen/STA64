@@ -793,6 +793,16 @@ impl Sim {
                     {
                         continue;
                     }
+                    // A button resource weapon: the press switches it (Fleet Operations hooks).
+                    if let Some(index) = self.units.get(id)
+                        .filter(|u| (!c.player.is_player() || u.owner == c.player) && u.hull[0] > Fixed::ZERO && !u.is_unfinished())
+                        .and_then(|u| db.unit(u.def))
+                        .and_then(|def| specials::specials_indexed(&db, def).nth(usize::from(*slot)))
+                        .and_then(|(index, kind, _)| (kind == specials::SpecialKind::Resource).then_some(index))
+                    {
+                        accepted |= self.toggle_resource_weapon(&db, id, index, *slot);
+                        continue;
+                    }
                     match self.order_a2_special(&db, c.player, id, *slot, *target)
                         .or_else(|| self.order_a1_special(&db, c.player, id, *slot, *target))
                     {
@@ -1086,12 +1096,10 @@ impl Sim {
         self.step_colonies();
         let colony_crew = self.content.as_deref().map(|db| self.colony_crew_income(db)).unwrap_or_default();
         if let Some(db) = self.content.clone() {
-            self.grant_one_time_resources(&db);
-        }
-        if let Some(db) = self.content.clone() {
             self.step_ship_attacks(&db);
         }
-        if let Some(db) = &self.content {
+        if let Some(content) = self.content.clone() {
+            let db = &content;
             let world = economy::ChoiceWorld {
                 ai_seats: &self.ai_seats,
                 diplomacy: relations::Diplomacy::new(&self.players, &self.relations),
@@ -1101,7 +1109,7 @@ impl Sim {
             self.economy.step(&mut self.units, db, &self.attrs, self.clock, &self.confinement, world, &mut self.rng, &mut self.events);
             self.economy.step_trade(&mut self.units, economy::trade::TradeRules(db, &self.attrs),
                 economy::trade::TradeStep { tick: self.clock, bounds: self.bounds, production: &self.production }, &mut self.rng);
-            self.economy.step_passive(&self.units, db, &self.players, &self.ai_seats, self.clock);
+            self.step_resource_weapons(db);
             self.economy.step_crew(&self.units, db, &self.attrs, self.clock, &colony_crew);
             let from = self.events.len();
             self.production.update_research_poses(db, &mut self.units);

@@ -1204,7 +1204,7 @@ fn grid_with(feed: &HudFeed, page: Page, capacity: usize, stock: bool) -> Vec<Bu
             b
         };
         if let Some(weapon) = weapon {
-            if matches!(kind, sta_sim::specials::SpecialKind::Replace | sta_sim::specials::SpecialKind::A1(_) | sta_sim::specials::SpecialKind::A2(_))
+            if matches!(kind, sta_sim::specials::SpecialKind::Replace | sta_sim::specials::SpecialKind::Resource | sta_sim::specials::SpecialKind::A1(_) | sta_sim::specials::SpecialKind::A2(_))
                 || weapon.class.0 == "phasecloakdevice"
             {
                 let stem = weapon.odf.rsplit(['/', '\\']).next().unwrap_or(&weapon.odf).trim_end_matches(".odf");

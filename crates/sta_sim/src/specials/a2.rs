@@ -109,6 +109,18 @@ enum Status {
     Boarding { size: Fixed, team: PlayerId },
 }
 
+impl Status {
+    /// The special slot of an effect a repeated order can switch off: a self-destruct countdown,
+    /// a regeneration, a speed boost or an area effect running from that slot.
+    fn toggled_slot(self) -> Option<u8> {
+        match self {
+            Status::Destruct(slot) | Status::Regenerate(slot) => Some(slot),
+            Status::Stock(status) => status.slot(),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 struct Effect {
     target: EntityId,
@@ -600,6 +612,7 @@ impl State {
                     Some((e.target, slot))
                 }
                 Status::Stock(status) if e.until > tick => status.slot().map(|slot| (e.target, slot)),
+                Status::Fleet(fleet_ops4::Status::ResourceOn(slot)) => Some((e.target, slot)),
                 _ => None,
             }));
         view.active.extend(
@@ -914,27 +927,19 @@ impl Sim {
         if let Some(result) = self.cancel_federation(id, slot, target) {
             return Some(result);
         }
+        // A repeated order with no target switches an active weapon off when its `toggle` is set (the
+        // engine's special-attack handler; the regeneration, speed-boost and area-effect classes force it on;
+        // read from the executable, static). A self-destruct's class leaves `toggle` off, yet a second order
+        // cancels its countdown (measured on the original).
         let toggle = match rule.effect {
             A2Effect::SelfDestruct(_) => Some(Status::Destruct(slot)),
             A2Effect::Regeneration(_) => Some(Status::Regenerate(slot)),
             _ => None,
         };
-        if matches!(rule.effect, A2Effect::Stock(StockSpecial::SpeedBoost { .. } | StockSpecial::Aura { .. }))
+        let switches_off = w.toggle || matches!(rule.effect, A2Effect::SelfDestruct(_));
+        if switches_off
             && target == Target::None
-            && let Some(index) = self.specials.a2.effects.iter().position(|e|
-                e.target == id && matches!(e.status, Status::Stock(status) if status.slot() == Some(slot)))
-        {
-            self.specials.a2.effects.remove(index);
-            return Some(true);
-        }
-        if let Some(toggle) = toggle
-            && target == Target::None
-            && let Some(index) = self
-                .specials
-                .a2
-                .effects
-                .iter()
-                .position(|e| e.target == id && e.status == toggle)
+            && let Some(index) = self.specials.a2.effects.iter().position(|e| e.target == id && e.status.toggled_slot() == Some(slot))
         {
             self.specials.a2.effects.remove(index);
             return Some(true);
