@@ -89,10 +89,13 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
         .filter_map(|(slot, (kind, weapon))| {
             // A1's speed rail has five authored places. In the Armada II family a special
             // weapon has a button only when it holds an entry of the special-weapon list
-            // (`special_list`); Native hides slot -1 only.
+            // (`special_list`); Native hides slot -1, and resource weapons that are no button.
             (slot <= u8::MAX as usize
                 && (kind != SpecialKind::A1(sta_content::A1SpecialKind::DetectCloak))
                 && entries.as_ref().map_or(weapon.raw.i64("buttonSlot") != Some(-1), |e| e.get(slot).is_some_and(Option::is_some))
+                // Native: a resource weapon has a button only when it is one (not always active for the
+                // player, a slot above zero).
+                && (entries.is_some() || kind != SpecialKind::Resource || weapon.resource.is_some_and(|r| !r.always_player) && button_slot(weapon) > 0)
                 && (!matches!(kind, SpecialKind::A1(_))
                     || db.profile() != sta_content::Profile::Sta1Classic
                         && !db.weapon_features(weapon).a1_compat
@@ -466,6 +469,35 @@ mod tests {
         let entries: Vec<_> = (0..2).map(|slot| selected_special_entry(&feed, slot)).collect();
         assert_eq!(entries, vec![Some(6), Some(3)]);
         assert_eq!(shared(&feed).specials, vec![(1, SpecialKind::Resource), (0, SpecialKind::A2(sta_content::A2Target::Immediate))]);
+    }
+
+    #[test]
+    fn native_shows_a_resource_weapon_only_when_it_is_a_button() {
+        use sta_content::Profile;
+        let feed = |always: bool, slot: i64| {
+            let mut build = ContentDb::builder().profile(Profile::Native).features(Profile::Native.features());
+            let mut w = WeaponDef::new("supply", "resourceweapon", WeaponKind::Projectile);
+            w.resource = Some(sta_content::ResourceWeaponDef { add: [Fixed::ONE; 4], crew: Fixed::ZERO, one_time: false, always_player: always, always_ai: always });
+            w.raw = Arc::new(sta_odf::resolve("supply", &mut |_| Some(format!("buttonSlot = {slot}\n"))).unwrap());
+            build = build.weapon(w);
+            let mut ship = UnitDef::new("slot_ship", "craft");
+            ship.hardpoints.push(Hardpoint { weapon: DefRef::new("supply"), node: String::new(), arc: None });
+            let db = Arc::new(build.unit(ship).build().unwrap());
+            let unit = UnitView {
+                id: EntityId(1), def: db.key("slot_ship").unwrap(), owner: PlayerId(1),
+                pos: Vec3::ZERO, heading: (Fixed::ZERO, Fixed::ONE), speed: Fixed::ZERO,
+                hull: [Fixed::ONE; 2], shields: [[Fixed::ZERO; 2]; 4],
+                crew: None, energy: None, autonomy: None,
+                flags: UnitFlags::SELECTABLE, progress: None,
+            };
+            HudFeed {
+                view: Arc::new(WorldView { units: vec![unit], ..Default::default() }),
+                player: PlayerId(1), selected: vec![EntityId(1)], content: Some(db), ..Default::default()
+            }
+        };
+        assert_eq!(shared(&feed(false, 1)).specials, vec![(0, SpecialKind::Resource)]);
+        assert!(shared(&feed(true, 1)).specials.is_empty(), "always active: no button");
+        assert!(shared(&feed(false, 0)).specials.is_empty(), "slot 0: no button");
     }
 
     #[test]

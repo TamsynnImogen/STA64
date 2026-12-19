@@ -91,27 +91,28 @@ impl Economy {
 }
 
 impl crate::Sim {
-    /// One tick of every resource weapon, ascending entity id, hardpoint order (the hooks'
-    /// `ResourceWeapon` simulate routine, read from the hooks, static).
+    /// One tick of every resource weapon, ascending entity id, hardpoint order (the resource
+    /// weapon class's per-tick routine in the hooks, read from the hooks, static).
     pub(crate) fn step_resource_weapons(&mut self, db: &ContentDb) {
         let mut work = Vec::new();
         for u in self.units.iter().filter(|u| carries(u, &self.players)) {
             let Some(def) = db.unit(u.def) else { continue };
+            let ai = self.ai_seats.contains(&u.owner);
             for (slot, hp) in def.hardpoints.iter().enumerate().take(usize::from(u8::MAX) + 1) {
-                if let Some(w) = db.weapon(hp.weapon.key).filter(|w| w.resource.is_some()) {
-                    // The button state is kept by special slot, the one a press names.
-                    let special = crate::specials::specials_indexed(db, def).position(|(i, _, _)| i == slot)
-                        .and_then(|n| u8::try_from(n).ok());
-                    work.push((u.id, u.owner, w.key, slot as u8, special));
-                }
+                let Some(w) = db.weapon(hp.weapon.key) else { continue };
+                let Some(r) = w.resource.as_ref() else { continue };
+                // A button's state is kept by special slot, the one a press names.
+                let button = (!always(r, ai)).then(|| crate::specials::specials_indexed(db, def)
+                    .position(|(i, _, _)| i == slot).and_then(|n| u8::try_from(n).ok()));
+                work.push((u.id, u.owner, w.key, slot as u8, button));
             }
         }
         let tick = self.clock;
-        for (id, owner, key, slot, special) in work {
+        for (id, owner, key, slot, button) in work {
             let Some(w) = db.weapon(key) else { continue };
             let Some(r) = w.resource.as_ref() else { continue };
-            let always = always(r, self.ai_seats.contains(&owner));
-            let active = match (always, r.one_time) {
+            let special = button.flatten();
+            let active = match (button.is_none(), r.one_time) {
                 (true, true) => {
                     let used = self.specials.resource_granted(id, key, slot);
                     if !used {
@@ -165,13 +166,14 @@ impl crate::Sim {
 
     /// A press of a button resource weapon (`id`'s special `slot`, at hardpoint `index`):
     /// switches it on or off (read from the hooks, static). A weapon that is always active for
-    /// its owner ignores the switch while it is.
+    /// its owner takes no press.
     pub(crate) fn toggle_resource_weapon(&mut self, db: &ContentDb, id: EntityId, index: usize, slot: u8) -> bool {
         let Some(u) = self.units.get(id) else { return false };
         let Some(w) = db.unit(u.def).and_then(|def| def.hardpoints.get(index)).and_then(|hp| db.weapon(hp.weapon.key)) else {
             return false;
         };
-        if w.resource.is_none() {
+        // A weapon always active for its owner has no switch to throw.
+        if w.resource.as_ref().is_none_or(|r| always(r, self.ai_seats.contains(&u.owner))) {
             return false;
         }
         let on = self.specials.resource_on(id, w.key, slot);
@@ -533,6 +535,38 @@ mod tests {
         spawn(&mut sim, "fx_crewgen", 0);
         run(&mut sim, 10 * SECOND);
         near(sim.economy.crew_of(PlayerId(0)).unwrap() - Fixed::from_int(100), over(Fixed::from_int(2), 10 * SECOND + 1));
+    }
+
+    #[test]
+    fn a_switched_on_button_survives_a_snapshot_round_trip() {
+        let db = db(&[("toggle_convert", BUTTON)]);
+        let mut live = game(Arc::clone(&db));
+        spawn(&mut live, "fx_toggle_convert", 0);
+        let id = carrier(&live, "fx_toggle_convert", 0);
+        let c = Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Cargo(PlayerId(0), 3, Fixed::from_int(100))) };
+        live.step(&[c]);
+        assert!(press(&mut live, id));
+        run(&mut live, 7);
+        let mut copy = Sim::from_snapshot(&live.snapshot(), Some(Arc::clone(&db))).unwrap();
+        let key = db.key("toggle_convert").unwrap();
+        assert!(copy.specials.resource_on(id, key, 0));
+        assert_eq!(copy.digest(), live.digest());
+        for _ in 0..200 {
+            let (a, b) = (live.step(&[]), copy.step(&[]));
+            assert_eq!(a.view.digest, b.view.digest);
+            assert!(crate::specials::a1_special_active(&b.view, id, 0), "the button stays lit");
+        }
+        assert_eq!((press(&mut live, id), press(&mut copy, id)), (false, false), "a second press switches both off");
+        assert_eq!(copy.digest(), live.digest());
+    }
+
+    #[test]
+    fn an_always_active_weapon_takes_no_press() {
+        let mut sim = game(db(&[("f_generate_supply", F_SUPPLY)]));
+        spawn(&mut sim, "fx_f_generate_supply", 0);
+        let id = carrier(&sim, "fx_f_generate_supply", 0);
+        assert!(!press(&mut sim, id), "nothing lights");
+        assert!(!sim.specials.resource_on(id, sim.content().unwrap().key("f_generate_supply").unwrap(), 0));
     }
 
     #[test]

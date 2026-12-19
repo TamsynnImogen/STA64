@@ -7,4 +7,5 @@
 - [ ] `toggle`, Fleet Operations hooks: the toggle cannon (a cannon with `toggle` set flips on each activation) is not modelled.
 - [ ] `showChoiceDialog`, FO 3.x: its hook opens the command info bar once, when the unit is made; Evolution and Roots re-open it whenever it is hidden. STA64 re-opens it in every hook profile.
 - [ ] `hasNegativeEffectOnOwner`: the Fleet Operations effect bar (effect icons for granted weapons and `showAsEffectIcon`, red when the key is set, hidden with `showEffectIcon = 0`) is not drawn; Fo3, FleetOps4 and Fo4 only.
-- [ ] Resource weapons: whether a press is refused while the carrier's weapons are off, or while it is cloaked, is not traced; STA64 takes every press from the owner.
+- [ ] Resource weapons: whether a press is refused while the carrier's weapons are off, or while it is cloaked, is not traced; STA64 takes every press from the owner, except under the Fleet Operations cease-fire, which drops it with the other special orders (not traced either).
+- [ ] Special-weapon list, `special` flag: the engine lists a weapon only when its `special` key is set; `commands::special_list` places every weapon STA64 counts as a special, whatever the key.
