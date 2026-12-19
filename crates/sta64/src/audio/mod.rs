@@ -10,7 +10,8 @@
 //! `--audio-test` ([`AudioTestTones`]).
 
 // The API is for AUD-02..05 and tests; the binary does not use all of it yet.
-#![allow(dead_code, unused_imports)]
+#![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
+#![allow(unused_imports)]
 
 mod ambient;
 mod event_gate;

@@ -1093,7 +1093,6 @@ impl Production {
         }
     }
 
-    #[allow(dead_code)] // the snapshot calls it
     pub(crate) fn to_rec(&self) -> ProductionRec {
         ProductionRec {
             rallies: self.rallies.to_rec(),
@@ -1152,7 +1151,6 @@ impl Production {
         Some(())
     }
 
-    #[allow(dead_code)] // the snapshot calls it
     pub(crate) fn from_rec(r: &ProductionRec) -> Option<Production> {
         let mut p = Production {
             rallies: rally::Rallies::from_rec(&r.rallies)?,

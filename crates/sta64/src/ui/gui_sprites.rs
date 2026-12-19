@@ -108,7 +108,7 @@ pub struct GuiButtonLabel;
 
 /// Which sprite table supplies a static GUI picture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[allow(dead_code)] // Explicit shared-table opt-in for wireframe consumers.
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
 pub enum GuiImageSource {
     #[default]
     Gui,
@@ -144,7 +144,7 @@ pub struct GuiImage {
     pub sampling: GuiImageSampling,
 }
 
-#[allow(dead_code)] // Builder methods are also exercised by isolated art fixtures.
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
 impl GuiImage {
     pub fn new(name: impl Into<String>) -> Self {
         Self { names: vec![name.into()], frame: 0, color: Color::WHITE, source: GuiImageSource::Gui, sampling: GuiImageSampling::Nearest }

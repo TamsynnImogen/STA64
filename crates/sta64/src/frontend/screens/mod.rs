@@ -14,7 +14,8 @@
 //! - **Camera.** The plugin spawns a 2D camera unless [`ScreensConfig::own_camera`]
 //!   is off (the menu scene, UI-06, has the camera then).
 
-#![allow(dead_code, unused_imports)]
+#![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
+#![allow(unused_imports)]
 
 use bevy::ecs::schedule::SystemCondition;
 use bevy::prelude::*;

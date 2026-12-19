@@ -130,7 +130,6 @@ struct Inner {
     callbacks: Vec<Callback>,
     shared: Rc<RefCell<Shared>>,
     ctx: ApiShared,
-    #[allow(dead_code)] // owns the state the callbacks belong to
     lua: Lua,
 }
 

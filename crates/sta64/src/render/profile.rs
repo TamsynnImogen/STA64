@@ -23,7 +23,7 @@
 //! never takes away an effect that has no stock version yet. A change sends
 //! [`ProfileChanged`] for systems that must rebuild what they spawned.
 
-#![allow(dead_code)] // the stock packages (RND-23..26) are the registry's users; until they land only the plugin runs
+#![expect(dead_code, reason = "the stock packages (RND-23..26) are the registry's users; until they land only the plugin runs")]
 
 use bevy::prelude::*;
 

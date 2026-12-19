@@ -43,7 +43,7 @@
 //! field of faint stars, so it works without assets.
 
 // Wired into the game by INT-M4; until then only the frame run and tests use it.
-#![allow(dead_code)]
+#![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
 
 use std::f32::consts::TAU;
 

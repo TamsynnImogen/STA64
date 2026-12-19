@@ -49,7 +49,7 @@ pub const FIRST_ROW: &str = "c_select";
 /// minimap and the armed modes returns one of these; the invalid column is chosen by one bit of the action.
 /// The table is fixed in the executable; only the art is data (the install's cursor table, read at run time).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // The whole table is here; the armed modes use the rows STA64 has commands for.
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
 pub enum CursorAction {
     /// Nothing to do, or a selection (the first row).
     Select,

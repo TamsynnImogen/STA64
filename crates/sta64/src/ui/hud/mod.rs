@@ -26,7 +26,7 @@
 //! and order systems, and a `SimLink` with a content resource.
 
 // Wired into the game by INT-M3; until then only the frame runs and tests use it.
-#![allow(dead_code)]
+#![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
 
 mod avatar;
 mod yard_routing;

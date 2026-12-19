@@ -150,7 +150,7 @@ pub struct Unhandled {
     seen: BTreeMap<String, u32>,
 }
 
-#[allow(dead_code)] // `count` and `list`: the bench and tests read them
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
 impl Unhandled {
     /// Counts one request of `what`; true (and a log line) the first time.
     pub fn note(&mut self, what: &str) -> bool {
@@ -495,7 +495,6 @@ pub struct ObjectiveLine {
     pub state: ObjectiveState,
 }
 
-#[allow(dead_code)] // `fill`: the host that runs the mission calls it
 impl ObjectivesView {
     /// The panel's content from the mission runtime's objectives and file-backed
     /// briefing (`MissionRuntime::objectives`, `objective_briefing`); visibility kept.

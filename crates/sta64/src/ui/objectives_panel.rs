@@ -47,7 +47,7 @@ use super::hud::stock::layout::{HudFit, StockLayout, fit_canvas};
 /// One piece of the panel's picture.
 #[derive(Clone, Debug)]
 pub(crate) struct ArtPiece {
-    #[allow(dead_code)] // read by the tests
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
     pub frame: usize,
     /// Panel-relative, in canvas units.
     pub rect: [f32; 4],

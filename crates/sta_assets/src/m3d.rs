@@ -618,7 +618,7 @@ fn parse(data: &[u8], fmt: &impl Fn(u32) -> Bytes) -> Result<File, Bytes> {
 
 #[derive(Default)]
 // Counters written by the hierarchy clean-up; only `warnings` is reported.
-#[allow(dead_code)]
+#[expect(dead_code, reason = "the hierarchy clean-up writes these counters but only `warnings` is read")]
 struct Stats {
     source_version: f32,
     materials: usize,
@@ -643,7 +643,7 @@ struct Stats {
     hierarchy: Vec<(Bytes, Bytes, Bytes)>,
     textures: Vec<TextureBinding>,
 }
-#[allow(dead_code)]
+#[expect(dead_code, reason = "not constructed yet: the clean-up records no texture bindings")]
 struct TextureBinding {
     mesh: Bytes,
     diffuse: Bytes,

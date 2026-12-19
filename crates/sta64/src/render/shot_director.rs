@@ -38,7 +38,7 @@ use sta_sim::EntityId;
 /// The seven shot sizes, close to far. Not every size is used by a call site STA64 has yet (the wormhole and dock
 /// shots of the original are not built).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
 pub enum ShotSize {
     /// Extreme close-up.
     Ecu,

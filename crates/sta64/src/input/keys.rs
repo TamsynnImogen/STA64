@@ -288,7 +288,7 @@ impl Default for KeyBindings {
     }
 }
 
-#[allow(dead_code)] // rebind: the options screen (UI-20) calls it
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
 impl KeyBindings {
     pub fn keys(&self, a: Action) -> &[KeyCode] {
         self.keys.get(&a).map_or(&[], |v| v.as_slice())
@@ -471,7 +471,6 @@ pub fn parse_flag(v: &str) -> Option<bool> {
 }
 
 /// A key by its `Debug` name, for the keys worth binding.
-#[allow(dead_code)]
 fn parse_key(s: &str) -> Option<KeyCode> {
     use KeyCode::*;
     const CANDIDATES: &[KeyCode] = &[

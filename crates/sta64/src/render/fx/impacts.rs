@@ -108,7 +108,7 @@ pub struct ImpactFx {
     pub kind: ImpactKind,
     pub unit: EntityId,
     /// Which of a burst (the tests' key; nothing else reads it).
-    #[allow(dead_code)]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
     pub idx: u8,
     pub fired: Tick,
     /// Ticks it lives, counted from `fired` (sparks start `delay` ticks late).

@@ -31,7 +31,7 @@
 //! the [`MenuRequest`] message. `--headless` with `STA64_MENU_SCENE=1` runs the scene on
 //! its own for the bench and the frame tests ([`run_headless`]).
 
-#![allow(dead_code)] // the screens (INT-M4) are the plugin's users; until they land only `run_headless` is
+#![expect(dead_code, reason = "the screens (INT-M4) are the plugin's users; until they land only `run_headless` is")]
 
 mod screen;
 mod sol;

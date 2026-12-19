@@ -35,7 +35,7 @@
 //! these messages.
 
 // The API is for MED-04, UI-30 and the bridge display; the binary uses the intro and mission paths.
-#![allow(dead_code)]
+#![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
 
 mod decoder;
 pub mod campaign;

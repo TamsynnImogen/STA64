@@ -16,7 +16,7 @@ pub(in crate::ui::hud) enum IdentityField {
 }
 
 #[derive(Component, Debug, Clone, Copy)]
-pub(in crate::ui::hud) struct IdentityText(#[allow(dead_code)] pub IdentityField);
+pub(in crate::ui::hud) struct IdentityText(pub IdentityField);
 
 fn area(
     layout: &StockLayout,
