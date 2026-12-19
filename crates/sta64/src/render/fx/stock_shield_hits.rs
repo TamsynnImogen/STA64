@@ -31,7 +31,9 @@
 //!   authored cap art slightly outside the model-fitted ellipsoid. The reconstructed ring sits on the same
 //!   ellipsoid where the beam ends. The roll about the pole
 //!   is not established (the shortest turn from the pole is taken, INTERIM). Roots then scales the frame by the
-//!   craft's non-zero `shieldScale` ([`shield_draw_scale`]; read from the executable, static).
+//!   craft's non-zero `shieldScale` ([`shield_draw_scale`]; read from the executable, static). The Fleet
+//!   Operations hooks also double the cap: FO 3.x always, FO 4 and Roots when `SHIELD_EFFECT_RESCALE` is 1
+//!   (`ShotCfg::shield_hit_scale`; read from the executable, static).
 //! - **Colour** (read from the executable, static; the gain measured): unlit, texel times [`GAIN`] times
 //!   (1 - f, f, 0), where f is the shield fraction. Fleet Operations 4 and Roots use the mounted
 //!   texture without a damage tint when `SHIELD_EFFECT_DAMAGE_COLORED` differs from 1.
@@ -176,6 +178,13 @@ pub fn shield_draw_scale(profile: Profile, def: Option<&UnitDef>) -> f32 {
         Some(s) if s != 0.0 && s.is_finite() => s,
         _ => 1.0,
     }
+}
+
+/// Everything a cap's frame is multiplied by after the ellipsoid fit: the Fleet Operations hooks' doubling
+/// ([`ShotCfg::shield_hit_scale`](sta_content::rules::ShotCfg::shield_hit_scale)) times Roots' per-craft
+/// [`shield_draw_scale`].
+pub fn cap_scale(profile: Profile, shots: &sta_content::rules::ShotCfg, def: Option<&UnitDef>) -> f32 {
+    shots.shield_hit_scale(profile) * shield_draw_scale(profile, def)
 }
 
 /// A cap's life in seconds when the ordnance has no `shieldDuration` (read from the executable, static).
@@ -752,7 +761,7 @@ pub(super) fn update_caps(
         // the hull's uniform stretch).
         let (mut frame, turn) = cap_frame(centre, rot, Vec3::new(axes.x, axes.y, axes.z * warp.of_stock(cap.target)), r_db, cap.dir);
         let def = link.curr().unit(cap.target).and_then(|u| content.0.unit(u.def));
-        frame.scale *= shield_draw_scale(content.0.profile(), def);
+        frame.scale *= cap_scale(content.0.profile(), &content.0.rules().shots, def);
         *tf = frame;
         if let Some(CapVisual(child)) = visual
             && let Ok(mut t) = turns.get_mut(*child)

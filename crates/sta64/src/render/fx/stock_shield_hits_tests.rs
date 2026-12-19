@@ -1425,3 +1425,39 @@ fn simultaneous_hits_face_their_own_contact_on_the_first_frame() {
         assert!((turn * POLE - dir).length() < 1e-5);
     }
 }
+
+#[test]
+fn the_fleet_ops_hooks_double_the_cap_as_their_rescale_switch_says() {
+    use sta_content::Profile;
+    use sta_content::rules::ShotCfg;
+    let with = |text: &str| {
+        let mut unit = UnitDef::new("fixture", "craft");
+        let text = text.to_owned();
+        unit.raw = Arc::new(sta_odf::resolve("fixture", &mut |_| Some(text.clone())).unwrap());
+        unit
+    };
+    let (plain, big) = (with("maxShields = 10"), with("shieldScale = 1.5"));
+    let rescale = |on: Option<bool>| ShotCfg { shield_effect_rescale: on, ..ShotCfg::default() };
+    for (profile, on, want_plain, want_big) in [
+        // Armada I, Armada II and Native: no doubling, no `shieldScale`, whatever the switch.
+        (Profile::Sta1Classic, Some(true), 1.0, 1.0),
+        (Profile::Sta2Classic, Some(true), 1.0, 1.0),
+        (Profile::Native, Some(true), 1.0, 1.0),
+        // FO 3.x: always doubled; no `shieldScale`.
+        (Profile::Fo3, None, 2.0, 2.0),
+        (Profile::Fo3, Some(false), 2.0, 2.0),
+        // FO 4: doubled only by the switch; no `shieldScale`.
+        (Profile::FleetOps4, Some(true), 2.0, 2.0),
+        (Profile::FleetOps4, Some(false), 1.0, 1.0),
+        (Profile::FleetOps4, None, 1.0, 1.0),
+        // Roots: the switch's doubling, then the craft's `shieldScale` on top.
+        (Profile::Fo4, Some(true), 2.0, 3.0),
+        (Profile::Fo4, Some(false), 1.0, 1.5),
+        (Profile::Fo4, None, 1.0, 1.5),
+    ] {
+        let cfg = rescale(on);
+        assert_eq!(cap_scale(profile, &cfg, Some(&plain)), want_plain, "{profile:?} {on:?} plain");
+        assert_eq!(cap_scale(profile, &cfg, Some(&big)), want_big, "{profile:?} {on:?} shieldScale 1.5");
+        assert_eq!(cap_scale(profile, &cfg, None), want_plain, "{profile:?} {on:?} no definition");
+    }
+}
