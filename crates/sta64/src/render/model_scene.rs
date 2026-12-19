@@ -158,10 +158,9 @@ fn mirror(p: [f32; 3]) -> [f32; 3] {
 /// which stores none: area-weighted face normals summed per source position index of the file, so corners that
 /// share a position index are smoothed together and a position the exporter split into two indices (a hard edge,
 /// such as a wing's trailing edge) keeps a normal per side. Summing by coordinate value instead welded those
-/// splits back together and rounded every hard edge (alpha feedback batch 001; in FO 4.0's SODs 35% of positions
-/// share their coordinates with another index, nearly all of them across edges sharper than 30 degrees). The
-/// engine's own normal generation has not been read (INTERIM); this follows the file's topology, as
-/// `a2fmt::sod::Mesh::smooth_normals` does.
+/// splits back together and rounded every hard edge (alpha feedback batch 001; measured on installed models: most
+/// such splits lie across sharp edges). The engine's own normal generation has not been read (INTERIM); this follows
+/// the file's topology, as `a2fmt::sod::Mesh::smooth_normals` does.
 pub(crate) fn group_normals(positions: &[[f32; 3]], indices: &[u32], source_positions: &[usize], authored: Option<&[[f32; 3]]>, mirror: impl Fn([f32; 3]) -> [f32; 3]) -> Vec<[f32; 3]> {
     let mut by_source: HashMap<usize, Vec3> = HashMap::new();
     for t in indices.chunks_exact(3) {
