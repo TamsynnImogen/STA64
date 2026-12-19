@@ -102,7 +102,7 @@ impl Sim {
             wormhole_travel: self.wormhole_links.travel_rows(),
             traded: self.economy.other_traded_rows(),
             systems: self.craft_system_rows(),
-            invincible: self.units.iter().filter(|u| self.specials.invincible(self.content.as_deref(), u)).map(|u| u.id).collect(),
+            invincible: self.units.iter().filter(|u| self.specials.invincible(self.content.as_deref(), u, self.clock)).map(|u| u.id).collect(),
         }
     }
 

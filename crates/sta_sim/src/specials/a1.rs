@@ -568,10 +568,13 @@ impl State {
     }
 
     pub(crate) fn view(&self, now: Tick, units: &Entities, db: Option<&ContentDb>) -> SpecialView {
-        // A reflector authored with a reflection ratio of zero reflects nothing: it is a switch other rules read
-        // (a yard's repeat build), and the original skips the shield effect for it (read from the executable, static; matches a yard with it on in play). It stays in
-        // `active` so its button shows the on state, but gets no status and no effect row, which the renderer draws.
-        let draws = |key: ContentKey| !db.and_then(|db| db.weapon(key)).and_then(|w| w.a1_special).and_then(|s| s.reflect_chance).is_some_and(|(reflect, _)| reflect == Fixed::ZERO);
+        // Roots: a reflector authored with a reflection ratio of zero reflects nothing: it is a switch other rules
+        // read (a yard's repeat build), and the Roots executable skips its shield effect and sound (read from the
+        // executable, static; matches a yard with it on in play). It stays in `active` so its button shows the on
+        // state, but gets no status and no effect row, which the renderer draws. Every other profile draws it as any
+        // reflector (the stock routine has no such test; read from the executable, static).
+        let roots = db.is_some_and(|db| db.profile() == sta_content::Profile::Fo4);
+        let draws = |key: ContentKey| !roots || !db.and_then(|db| db.weapon(key)).and_then(|w| w.a1_special).and_then(|s| s.reflect_chance).is_some_and(|(reflect, _)| reflect == Fixed::ZERO);
         SpecialView {
             assimilated: Vec::new(),
             scrambled: Vec::new(),
@@ -657,9 +660,12 @@ impl State {
 }
 
 impl Specials {
-    /// Roots' production hook tests the live missile reflector and its ratio.
+    /// Roots' patched production finish tests the live missile reflector and its ratio. The patch
+    /// is in the Roots executable, not in the Fleet Operations hooks, whose finish detour only
+    /// wraps the stock routine, so FleetOps4 (a stock executable under the hooks) does not repeat
+    /// (read from the executables and hooks, static).
     pub(crate) fn repeat_build_active(&self, db: &ContentDb, id: EntityId) -> bool {
-        matches!(db.profile(), sta_content::Profile::FleetOps4 | sta_content::Profile::Fo4)
+        db.profile() == sta_content::Profile::Fo4
             && self.a1.holds.get(id).and_then(|held| held.reflector)
                 .and_then(|(_, weapon)| db.weapon(weapon)?.a1_special)
                 .is_some_and(|rule| rule.reflect_missile && rule.reflect_chance.is_some_and(|(ratio, _)| ratio == Fixed::ZERO))

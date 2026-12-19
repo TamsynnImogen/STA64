@@ -605,7 +605,7 @@ impl Sim {
             Edit::Damage(id, amount) => {
                 let stock_a2 = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic);
                 // Straight to the hull, past the shields; lethal unless immortal.
-                let invincible = self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u));
+                let invincible = self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u, self.clock));
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO) else {
                     return false;
                 };
@@ -628,7 +628,7 @@ impl Sim {
             }
             Edit::Hull(id, to) => {
                 let stock_a2 = from == PlayerId::SCRIPT && self.content.as_deref().is_some_and(|db| db.profile() == sta_content::Profile::Sta2Classic);
-                let invincible = self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u));
+                let invincible = self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u, self.clock));
                 let Some(u) = self.units.get_mut(id).filter(|u| u.hull[0] > Fixed::ZERO) else {
                     return false;
                 };

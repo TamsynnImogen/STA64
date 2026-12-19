@@ -174,7 +174,8 @@ fn the_repeat_switch_is_profile_and_missile_specific() {
         (Profile::Fo4, false, Fixed::ZERO, 1),
         (Profile::Fo4, true, Fixed::ONE, 1),
         (Profile::Fo4, true, Fixed::ZERO, 2),
-        (Profile::FleetOps4, true, Fixed::ZERO, 2),
+        // The repeat is a patch of the Roots executable; FleetOps4 runs the stock one under the hooks.
+        (Profile::FleetOps4, true, Fixed::ZERO, 1),
     ] {
         let mut sim = Sim::from_setup(&setup(profile, missile, ratio, ""));
         let yard = id(&sim, "yard");
@@ -363,6 +364,10 @@ fn mounted_repeat_produces_a_second_ship_on_an_authored_yard() {
     let (index, _) = sta_content::OdfIndex::build(&vfs);
     let (db, _) = ContentDb::load(&vfs, &index).unwrap();
     assert!(matches!(db.profile(), Profile::FleetOps4 | Profile::Fo4));
+    // Only Roots repeats (a patch of its own executable).
+    if db.profile() != Profile::Fo4 {
+        return;
+    }
     let db = Arc::new(db);
     let mut exercised = 0;
     for yard in db.units().filter(|unit| {

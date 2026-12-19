@@ -2540,3 +2540,41 @@ fn passive_repair_ignores_the_hyper_effect_in_armada_one_and_for_a_non_positive_
         assert_eq!((plain, plain_yard), (with, with_yard));
     }
 }
+
+/// A shield remodulation sets the per-object invincible flag on every update while it lasts and
+/// clears it when it ends (read from the executable, static): a script's hull decrease and
+/// damage call are dropped while it runs, and an object a mission made invincible before takes
+/// them again once it has ended. Every Armada II family profile.
+#[test]
+fn a_remodulation_holds_the_invincible_flag_and_clears_it_when_it_ends() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut remodulate = special("remod", A2Effect::Remodulate, A2Target::Entity, false);
+        remodulate.a2_special.as_mut().unwrap().duration = 20;
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(ship("caster", &["remod"])).unit(ship("target", &[])).weapon(remodulate)
+            .build().unwrap();
+        let mut sim = setup(db);
+        let caster = spawn(&mut sim, "caster", 0, 0);
+        let target = spawn(&mut sim, "target", 0, 50);
+        sim.step(&[script_edit(Edit::Invincible(target, true))]);
+        for _ in 0..4 {
+            sim.step(&[cast(0, caster, 0, Target::Entity(target))]);
+        }
+        assert!(sim.specials.a2_invulnerable(target, sim.tick), "{profile:?}: remodulated");
+        // The mission clears its own flag; the remodulation still holds it.
+        sim.step(&[script_edit(Edit::Invincible(target, false))]);
+        let hull = sim.units.get(target).unwrap().hull[0];
+        sim.step(&[script_edit(Edit::Damage(target, fixed(5))), script_edit(Edit::Hull(target, hull - fixed(5)))]);
+        assert_eq!(sim.units.get(target).unwrap().hull[0], hull, "{profile:?}: no hull decrease while remodulated");
+        assert!(sim.script_reads_view().is_invincible(target), "{profile:?}: the script reads the flag set");
+        // Set it again by script: the remodulation's end clears it.
+        sim.step(&[script_edit(Edit::Invincible(target, true))]);
+        for _ in 0..40 {
+            sim.step(&[]);
+        }
+        assert!(!sim.specials.a2_invulnerable(target, sim.tick), "{profile:?}: ended");
+        assert!(!sim.script_reads_view().is_invincible(target), "{profile:?}: cleared at the end");
+        sim.step(&[script_edit(Edit::Damage(target, fixed(5)))]);
+        assert_eq!(sim.units.get(target).unwrap().hull[0], hull - fixed(5), "{profile:?}: damage lands again");
+    }
+}

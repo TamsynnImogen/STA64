@@ -339,8 +339,8 @@ pub(crate) fn apply(
                 && !t.flags.contains(crate::view::UnitFlags::DYING)
                 && (damage > Fixed::ZERO || db.weapon(weapon).is_none_or(|w| !crate::specials::is_special(w)))
                 && !specials.stasis(target, tick)
-                && !specials.a2_invulnerable(target, tick) && !specials.phased(db, t)
-                && !specials.invincible(Some(db), t)
+                && !specials.phased(db, t)
+                && !specials.invincible(Some(db), t, tick)
         }) {
             let pool = if t.shields.directional {
                 usize::from(facing).min(3)
@@ -761,7 +761,7 @@ impl Sim {
         // It returns as early for a craft with the per-object invincible flag (the Roots
         // `invincible` field or the class's flag), not for `CraftCannotDie` (read from the
         // executable, static).
-        if db.profile().is_armada2() && self.specials.invincible(Some(db), ship) {
+        if db.profile().is_armada2() && self.specials.invincible(Some(db), ship, self.clock) {
             return true;
         }
         if db.profile() == sta_content::Profile::Sta2Classic && sub == Subsystem::Engines && protects_engines(ship, &self.switches) {

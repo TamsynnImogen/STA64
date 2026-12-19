@@ -7,8 +7,8 @@
 //! executable, static).
 //!
 //! INTERIM, not measured: the approach is the attack approach run with the detonator's range;
-//! once the weapon fires, the attack order ends. The original's third use, no collision
-//! avoidance of the weapon's target, is not modelled (TODO.md).
+//! once the weapon fires, the attack order ends. The original's third use: the push out of an
+//! overlapped planet skips the planet the detonator targets ([`Sim::detonator_planet`]).
 
 use sta_content::{ContentDb, Profile, UnitDef, WeaponDef};
 use sta_core::{EntityId, Fixed, PlayerId};
@@ -55,6 +55,22 @@ pub(crate) fn takes_attack(db: &ContentDb, units: &Entities, player: PlayerId, i
 }
 
 impl Sim {
+    /// The planet `id`'s detonator is aimed at, if any: the Armada II family's push of a craft out
+    /// of a planet it overlaps skips the planet its `missileDetonator` weapon targets, so such a
+    /// craft can fly into the planet it attacks; every other solid, and other craft, still push
+    /// it (read from the executable, static). The weapon's target is taken as the craft's attack
+    /// target (inferred: the attack order is what aims the weapon).
+    pub(crate) fn detonator_planet(&self, id: EntityId) -> Option<EntityId> {
+        let db = self.content.as_deref()?;
+        let target = self.weapons.attack_of(id)?;
+        let def = db.unit(self.units.get(id)?.def)?;
+        detonator(db, def)?;
+        let t = self.units.get(target)?;
+        let planet = t.kind == crate::world::EntityKind::Resource
+            && db.unit(t.def).is_some_and(|d| matches!(d.class.0.as_str(), "planet" | "planet_obj"));
+        planet.then_some(target)
+    }
+
     /// Fire the detonator of every craft attacking a unit, once the special can be cast on it;
     /// a fired detonator ends the attack (INTERIM).
     pub(crate) fn step_missile_detonators(&mut self, db: &ContentDb) {

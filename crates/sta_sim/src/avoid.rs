@@ -420,12 +420,13 @@ impl Sim {
         let obstacles = self.obstacles();
         for b in bodies.iter().filter(|body| body.movable) {
             let dock = self.economy.collision_dock_of(b.id);
+            let detonating = self.detonator_planet(b.id);
             let at = shifts.binary_search_by_key(&b.id, |x| x.0);
             let (mut sx, mut sz) = at.map_or((Fixed::ZERO, Fixed::ZERO), |i| shifts[i].1);
             let from = (sx, sz);
             for o in obstacles
                 .iter()
-                .filter(|o| o.blocks(b.id, dock))
+                .filter(|o| o.blocks(b.id, dock) && (detonating.is_none() || o.source != detonating))
             {
                 let p = Vec3 {
                     x: b.pos.x + sx,

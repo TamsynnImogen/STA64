@@ -26,6 +26,7 @@ sources:
   - crates/sta_sim/src/movement/approach.rs
   - crates/sta_sim/src/specials/a2.rs
   - crates/sta_sim/src/orders/missile_detonator.rs
+  - crates/sta_sim/src/avoid.rs
   - crates/sta64/src/render/turrets.rs
   - crates/sta64/src/render/fx/stock_shots.rs
   - crates/sta_sim/src/combat/fire_node.rs
@@ -215,8 +216,11 @@ color = 1.0 0.6 0.2
 `missileDetonator` names one of the craft's own weapons. An attack order on a
 unit then uses that weapon: the craft closes to its range and fires it, and
 the attack cursor is offered on enemies even when the craft has no regular
-weapon. Once the weapon has fired, the attack order ends. Armada II and every
-Fleet Operations build read the key; Armada I has no such key and ignores it.
+weapon. Once the weapon has fired, the attack order ends. While that weapon is
+aimed at a planet, the craft is not pushed back out of that planet when it
+overlaps it, so it can fly into the planet it attacks; every other solid and
+other ships still push it. Armada II and every Fleet Operations build read the
+key; Armada I has no such key and ignores it.
 
 ```ini title="rammer.odf"
 weapon1 = "rammerCharge"

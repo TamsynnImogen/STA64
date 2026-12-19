@@ -134,3 +134,37 @@ fn the_detonator_fires_at_the_ordered_target_once_in_range_and_the_attack_ends()
         assert_eq!(sim.weapons.attack_of(missile), None, "{profile:?}: the fired detonator ends the attack");
     }
 }
+
+/// The push of a craft out of a planet it overlaps skips the planet its detonator weapon
+/// targets, and only that one (read from the executable, static): the detonator craft stays
+/// inside the planet it attacks, one with no attack on it is pushed out, and Armada I (no such
+/// key) pushes it out too.
+#[test]
+fn a_detonator_craft_is_not_pushed_out_of_the_planet_it_attacks() {
+    for profile in DETONATING.into_iter().chain([Profile::Sta1Classic]) {
+        let mut world = UnitDef::new("world", "planet");
+        world.radius = Fixed::from_int(400);
+        let mut missile = ship("missile", &["det"], Some("det"));
+        missile.radius = Fixed::from_int(100);
+        let mut det = WeaponDef::new("det", "det", WeaponKind::Beam);
+        det.base.special = Some(true);
+        det.range = Fixed::from_int(300);
+        let db = ContentDb::builder().profile(profile).features(profile.features())
+            .unit(missile).unit(world).weapon(det).build().unwrap();
+        let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 3, content: Arc::new(db), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
+            players: vec![seat(0), seat(1)],
+        });
+        let planet = spawn(&mut sim, "world", 1, 0);
+        let attacking = spawn(&mut sim, "missile", 0, 200);
+        let idle = spawn(&mut sim, "missile", 0, -200);
+        sim.weapons.set_attack(attacking, planet);
+        assert_eq!(sim.detonator_planet(attacking), (profile != Profile::Sta1Classic).then_some(planet), "{profile:?}");
+        assert_eq!(sim.detonator_planet(idle), None, "{profile:?}");
+        sim.separate_units();
+        let x = |id| sim.units.get(id).unwrap().pos.x;
+        assert_eq!(x(attacking) == Fixed::from_int(200), profile != Profile::Sta1Classic, "{profile:?}: the attacked planet");
+        assert!(x(idle) < Fixed::from_int(-200), "{profile:?}: pushed out");
+    }
+}
