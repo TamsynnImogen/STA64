@@ -138,3 +138,28 @@ fn the_roots_officer_cap_sentinel_is_read_bit_for_bit_and_only_under_roots() {
         assert_eq!(stats(&load_as(profile), "u_carrier").officer_cap_bonus, None, "{profile:?}");
     }
 }
+
+/// Roots: a `percentNebulaWarn` that parses to exactly +0.0, own or inherited, keeps the builder card's race icon at a
+/// full queue; a negative zero, any other value, an absent key and the other games do not.
+#[test]
+fn a_roots_class_with_a_zero_nebula_warning_keeps_its_race_icon_at_a_full_queue() {
+    let with = |value: &str| format!("unitName = \"x\"\nclassLabel = \"shipyard\"\npercentNebulaWarn = {value}\n");
+    let (zero, negative, small) = (with("0"), with("-0"), with("0.0001"));
+    let child = "#include \"u_zero.odf\"\nmaxHealth = 5\n";
+    let files: [(&str, &str); 5] = [("u_zero.odf", &zero), ("u_negative.odf", &negative), ("u_small.odf", &small), ("u_child.odf", child), ("u_plain.odf", PLAIN)];
+    let load_as = |profile| {
+        let names: Vec<String> = files.iter().map(|f| f.0.trim_end_matches(".odf").to_owned()).collect();
+        load_with(profile, &Overrides::default(), &names, &mut |name, version| {
+            files.iter().find(|f| f.0.eq_ignore_ascii_case(name) && version == 0).map(|f| f.1.to_owned())
+        })
+        .unwrap()
+        .0
+    };
+    let roots = load_as(Profile::Fo4);
+    for (name, keeps) in [("u_zero", true), ("u_child", true), ("u_negative", false), ("u_small", false), ("u_plain", false)] {
+        assert_eq!(stats(&roots, name).race_icon_at_full_queue, keeps, "{name}");
+    }
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4] {
+        assert!(!stats(&load_as(profile), "u_zero").race_icon_at_full_queue, "{profile:?}");
+    }
+}

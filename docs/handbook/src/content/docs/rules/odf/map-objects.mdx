@@ -15,6 +15,7 @@ sources:
   - crates/sta_sim/src/wormholes.rs
   - crates/sta_sim/src/start_effects.rs
   - crates/sta_mission/src/api/transwarp.rs
+  - crates/sta64/src/ui/hud/stock/selection_readouts.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -51,7 +52,10 @@ Part of [ODF files](../). The key table is on that page.
   the tick that damage destroys the craft. For example,
   `percentNebulaWarn = 0.5` on a class makes it warn at half crew. Only the
   craft's owner hears these lines. The lines are the install's own `events.dat` entries, so
-  a mod changes the words by changing those entries.
+  a mod changes the words by changing those entries. Roots only: a class
+  whose value is exactly `0` keeps the race icon on its single-selection
+  builder card while its build queue holds the engine's queue limit; every other class, and every
+  class in the other games, loses it there.
 - **Nebula flux** (`nebulaflux` ordnance, Armada II family). Its blast hits
   every craft and station in a square of `damage_range` either side of the
   point (not a circle), once for each kind of nebula the ship is in: a ship in

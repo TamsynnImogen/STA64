@@ -8,6 +8,7 @@ mod fire_arc_preview;
 pub(super) use fire_arc_preview::draw as draw_fire_arcs;
 mod selection_readouts;
 pub(super) use selection_readouts::update as update_selection_readouts;
+pub(super) use selection_readouts::update_race_icon;
 pub(super) use window::apply_switch as apply_cinematic_switch;
 pub(super) use info::update_backdrop_fallback;
 pub(super) use info::tint_ammunition;

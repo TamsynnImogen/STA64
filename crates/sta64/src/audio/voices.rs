@@ -13,7 +13,7 @@
 //! - **Slots** ([`slot`]): a key the profile's engine does not read is absent; a name the
 //!   events table does not have (exact case) stands for its first, empty event: silence.
 //! - **Fleet Operations combat variants** ([`fo_variant`], Fo3, FleetOps4, Fo4), from the unit's
-//!   [`combat_situation`] as last assessed (every 2 s, or when a counted unit dies) and the time it was last attacked.
+//!   [`combat_situation`] as last assessed (every 2 s, or when a unit it tracks dies) and the time it was last attacked.
 //! - **Builds**, Armada II family: the producer's advisor line as a build starts and as it ends
 //!   ([`construction_line`], with the Fleet Operations `constructionVoice`), the local player's own only.
 //! - **Separation**: a separating weapon's `eventFire`, said by the local player's craft as it separates.
@@ -165,14 +165,35 @@ fn attack_power(def: &UnitDef) -> f32 {
 /// Roots engine).
 pub const REASSESS_TICKS: sta_sim::Tick = 2 * sta_sim::TICK_HZ as sta_sim::Tick;
 
+/// Below this maximum a craft's shield fraction reads 0 in the engine's shield query (read from the executable,
+/// static; the same in every Armada II family engine).
+const SHIELD_FRACTION_MIN_MAX: f32 = 0.01;
+
+/// `u`'s current and maximum shields as the engine keeps them: one pool, or the facings' sum with directional shields.
+fn shield_pool(db: &sta_content::ContentDb, def: &UnitDef, u: &sta_sim::UnitView) -> (f32, f32) {
+    if db.unit_features(def).directional_shields {
+        u.shields.iter().fold((0.0, 0.0), |(n, m), s| (n + s[0].to_f32(), m + s[1].to_f32()))
+    } else {
+        (u.shields[0][0].to_f32(), u.shields[0][1].to_f32())
+    }
+}
+
 /// The combat situation of `id` that the Fleet Operations variants read (read from the executable, static: the stock
-/// combat assessment, kept by the hooks), with the units it counted. Only an armed unit assesses one; an unarmed unit
+/// combat assessment, kept by the hooks), with the units whose death reassesses it at once. Only a unit with at least
+/// one weapon, regular or special, assesses one (the engine gives such a craft its weapon carrier); a unit with none
 /// has none. It counts the other live units within a square on the map plane (not a circle) whose half-side is the
 /// larger of the unit's scan range times its team's sensor upgrade and its longest regular weapon range (special
 /// weapons do not count): the enemy ones, their summed `attackPower`, and the summed `attackPower` of the friendly
 /// ones; neutral units do not count, nor does a unit that is decloaking. It counts the units the local player's team
 /// sees. The scan range is the one the sensors use now (a nebula's or a disabled sensor's override), as the fog's.
 /// The voice state keeps it between assessments (`assess_combat`).
+///
+/// The units it tracks are the ones the engine's assessment keeps in its slots: the friendly unit with the lowest
+/// shield fraction (Roots skips cloaked ones and ones without shields there) and the one with the most shields, and,
+/// among the enemies within the circle of that half-side, the best target by the Fleet Operations hooks' score
+/// (`attackPower / (hull + shields)`), the nearest by surface distance and the one with the most shields. Ties go to
+/// the first in STA64's unit order (the engine's to the first in its spatial-grid walk); the engine's further
+/// target-validity tests on the enemy slots are not repeated.
 pub fn combat_situation(
     db: &sta_content::ContentDb,
     view: &sta_sim::WorldView,
@@ -182,9 +203,10 @@ pub fn combat_situation(
 ) -> Option<(Combat, Vec<EntityId>)> {
     let unit = view.unit(id)?;
     let def = db.unit(unit.def)?;
-    if !sta_sim::combat::weapons::armed(db, def) {
+    if !def.hardpoints.iter().any(|h| db.weapon(h.weapon.key).is_some()) {
         return None;
     }
+    let roots = db.profile() == Profile::Fo4;
     let scan = match view.sensor_range_overrides.binary_search_by_key(&id, |row| row.0) {
         Ok(i) => view.sensor_range_overrides[i].1,
         Err(_) => def.sensor,
@@ -199,7 +221,23 @@ pub fn combat_situation(
         .fold(scan, f32::max);
     let at = unit.pos.to_f32();
     let mut c = Combat::default();
-    let mut counted = Vec::new();
+    // The tracked slots: (value, unit). A lower value wins `weakest_ally` and `nearest`, a higher one the others.
+    let mut weakest_ally: Option<(f32, EntityId)> = None;
+    let mut strongest_ally: Option<(f32, EntityId)> = None;
+    let mut best: Option<(f32, EntityId)> = None;
+    let mut nearest: Option<(f32, EntityId)> = None;
+    let mut most_shields: Option<(f32, EntityId)> = None;
+    let higher = |slot: &mut Option<(f32, EntityId)>, v: f32, id| {
+        // The engine starts these slots at -1 and takes a strictly higher value.
+        if v > slot.map_or(-1.0, |s| s.0) {
+            *slot = Some((v, id));
+        }
+    };
+    let lower = |slot: &mut Option<(f32, EntityId)>, v: f32, id| {
+        if slot.is_none_or(|s| v < s.0) {
+            *slot = Some((v, id));
+        }
+    };
     for u in crate::render::units::drawn_units(view, Some(me), false) {
         let Some(d) = db.unit(u.def) else { continue };
         let kind = sta_sim::world::EntityKind::of_def(d);
@@ -215,23 +253,36 @@ pub fn combat_situation(
             continue;
         }
         let power = attack_power(d);
+        let (shields, max_shields) = shield_pool(db, d, u);
         if sta_sim::context::is_friend(view, unit.owner, u.owner) {
             c.friendly_power += power;
-            counted.push(u.id);
+            let fraction = if max_shields < SHIELD_FRACTION_MIN_MAX { 0.0 } else { shields / max_shields };
+            if !(roots && (u.flags.contains(sta_sim::view::UnitFlags::CLOAKED) || max_shields == 0.0)) {
+                lower(&mut weakest_ally, fraction, u.id);
+            }
+            higher(&mut strongest_ally, shields, u.id);
         } else if u.owner.is_player() {
             c.enemies += 1;
             c.enemy_power += power;
-            counted.push(u.id);
+            let dist = ((p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2) + (p[2] - at[2]).powi(2)).sqrt();
+            if dist <= reach {
+                higher(&mut best, power / (u.hull[0].to_f32() + shields), u.id);
+                lower(&mut nearest, dist - def.radius.to_f32() - d.radius.to_f32(), u.id);
+                higher(&mut most_shields, shields, u.id);
+            }
         }
     }
-    Some((c, counted))
+    let mut tracked: Vec<EntityId> = [weakest_ally, strongest_ally, best, nearest, most_shields].into_iter().flatten().map(|s| s.1).collect();
+    tracked.sort_unstable();
+    tracked.dedup();
+    Some((c, tracked))
 }
 
-/// A unit's last combat assessment: when it was made (game clock), what it found and the units it counted.
+/// A unit's last combat assessment: when it was made (game clock), what it found and the units it tracks.
 struct Assessment {
     at: sta_sim::Tick,
     combat: Combat,
-    counted: Vec<EntityId>,
+    tracked: Vec<EntityId>,
 }
 
 /// What a unit says: one of its voice topics, or a fixed advisor line.
@@ -500,9 +551,8 @@ fn sync_race(
 
 /// Keep the local player's armed units' combat situations as the original engine does (Fo3, FleetOps4, Fo4; read from
 /// the executable, static): a unit reassesses when [`REASSESS_TICKS`] of game time have passed since its last
-/// assessment, or at once when a unit it tracks has died; otherwise a line reads the last one. The engine tracks the
-/// units its target choice keeps (best target, nearest, and so on); STA64 takes every unit the assessment counted. A
-/// unit assesses from the first frame it is armed. Presentation only: nothing here reaches the simulation.
+/// assessment, or at once when a unit it tracks ([`combat_situation`]) has died; otherwise a line reads the last one.
+/// A unit assesses from the first frame it has a weapon. Presentation only: nothing here reaches the simulation.
 fn assess_combat(
     link: Option<Res<SimLink>>,
     scene: Option<Res<crate::frontend::scene::MenuScene>>,
@@ -527,15 +577,15 @@ fn assess_combat(
     let mut upgrades = None;
     for u in view.units.iter().filter(|u| u.owner == me) {
         let due = st.situations.get(&u.id).is_none_or(|a| {
-            now < a.at || now - a.at >= REASSESS_TICKS || a.counted.iter().any(|&c| gone(c))
+            now < a.at || now - a.at >= REASSESS_TICKS || a.tracked.iter().any(|&c| gone(c))
         });
         if !due {
             continue;
         }
         let upgrades = upgrades.get_or_insert_with(|| crate::render::fog::view_upgrades(db, view));
         match combat_situation(db, view, upgrades, me, u.id) {
-            Some((combat, counted)) => {
-                st.situations.insert(u.id, Assessment { at: now, combat, counted });
+            Some((combat, tracked)) => {
+                st.situations.insert(u.id, Assessment { at: now, combat, tracked });
             }
             None => {
                 st.situations.remove(&u.id);
@@ -1130,6 +1180,20 @@ mod tests {
     }
 
     #[test]
+    fn a_colonize_order_says_the_acknowledge_line() {
+        // The colony ship's colonize order is answered with eventAcknowledge in every profile, as the HUD and the
+        // right-click send it.
+        let order = sta_sim::command::Order::Colonize { units: vec![EntityId(1)], planet: EntityId(2) };
+        assert_eq!(OrderKind::of(&order), Some(OrderKind::Acknowledge));
+        for p in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(topic_for_order(p, OrderKind::Acknowledge, Speaker::default()), Some(Line::Topic(VoiceTopic::Acknowledge)), "{p:?}");
+        }
+        let mut r = rig("{ units: [{ id: 1, def: \"cruiser\", owner: 0, rails: [{ at: 0, pos: { x: 0, y: 0, z: 0 } }] }], events: [] }");
+        r.order(&[1], OrderKind::of(&order).unwrap());
+        assert_eq!(r.frame(), ["CruiserAck"]);
+    }
+
+    #[test]
     fn a_special_order_follows_the_weapons_speak_on_attack_and_attack_speech() {
         let with = |speak, attack| Speaker { special: Some(SpecialVoice { speak, attack, deactivate: false }), ..Speaker::default() };
         let t = |p, w| topic_for_order(p, OrderKind::Special(0), w);
@@ -1340,19 +1404,21 @@ mod tests {
         }
     }
 
+    fn two_enemies_line(c: &mut UnitDef) {
+        armed(c);
+        c.sensor = sta_sim::Fixed::from_int(500);
+        c.attack_power = Some(sta_sim::Fixed::from_f64(0.9));
+        c.sounds.voice.set(VoiceTopic::SelectCombat, Some("CruiserCombat".into()));
+        c.sounds.voice.set(VoiceTopic::SelectEasyCombat, Some("CruiserEasy".into()));
+    }
+
     #[test]
-    fn a_counted_units_death_reassesses_at_once() {
-        let tweak = |c: &mut UnitDef| {
-            armed(c);
-            c.sensor = sta_sim::Fixed::from_int(500);
-            c.attack_power = Some(sta_sim::Fixed::from_f64(0.9));
-            c.sounds.voice.set(VoiceTopic::SelectCombat, Some("CruiserCombat".into()));
-            c.sounds.voice.set(VoiceTopic::SelectEasyCombat, Some("CruiserEasy".into()));
-        };
-        // Two enemies (1.0 / 0.9: the normal line); one dies at 0.5 s and a third arrives at 0.7 s. At 1.0 s the death
-        // has reassessed (one enemy, 0.5 / 0.9: the easy line) and the newcomer is not counted yet.
-        let world = world_of(&[("warbird", 1, (100, 0), 0, None), ("warbird", 1, (0, 100), 0, Some(15)), ("warbird", 1, (-100, 0), 21, None)]);
-        let mut r = rig_with(&world, Profile::Fo4, tweak);
+    fn a_tracked_units_death_reassesses_at_once() {
+        // Two enemies (1.0 / 0.9: the normal line); the nearer one, the assessment's nearest enemy, dies at 0.5 s and a
+        // third arrives at 0.7 s. At 1.0 s the death has reassessed (one enemy, 0.5 / 0.9: the easy line) and the
+        // newcomer is not counted yet.
+        let world = world_of(&[("warbird", 1, (100, 0), 0, None), ("warbird", 1, (0, 50), 0, Some(15)), ("warbird", 1, (-100, 0), 21, None)]);
+        let mut r = rig_with(&world, Profile::Fo4, two_enemies_line);
         r.select(&[1]);
         assert_eq!(r.frame(), ["CruiserCombat"], "two enemies");
         r.until(30);
@@ -1362,6 +1428,77 @@ mod tests {
         r.until(3 * 30);
         r.select(&[1]);
         assert_eq!(r.frame(), ["CruiserCombat"], "2 s after the death");
+    }
+
+    #[test]
+    fn an_untracked_units_death_waits_for_the_next_assessment() {
+        // Two equal enemies; the farther one holds none of the assessment's slots (the first one wins every tie and is
+        // the nearer), so its death at 0.5 s leaves the count as it was until the assessment 2 s in.
+        let world = world_of(&[("warbird", 1, (100, 0), 0, None), ("warbird", 1, (0, 150), 0, Some(15))]);
+        for profile in [Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let mut r = rig_with(&world, profile, two_enemies_line);
+            assert!(r.frame().is_empty(), "the first assessment");
+            r.until(30);
+            r.select(&[1]);
+            assert_eq!(r.frame(), ["CruiserCombat"], "{profile:?}: the dead enemy still counts");
+            r.until(2 * 30 + 12);
+            r.select(&[1]);
+            assert_eq!(r.frame(), ["CruiserEasy"], "{profile:?}: reassessed");
+        }
+    }
+
+    #[test]
+    fn the_tracked_units_are_the_engines_slots() {
+        use sta_sim::WorldSource;
+        let tracked = |profile: Profile, units: &[Placed], edit: &dyn Fn(&mut sta_sim::WorldView)| {
+            let db = db_with(profile, flees);
+            let source = ScriptedSource::from_json5(&world_of(units), &db).unwrap();
+            let mut view = (*source.view()).clone();
+            edit(&mut view);
+            combat_situation(&db, &view, &sta_sim::ship_upgrades::ShipUpgrades::default(), PlayerId(0), EntityId(1)).map(|(_, t)| t)
+        };
+        let shields = |id: u32, now: i32, max: i32| {
+            move |view: &mut sta_sim::WorldView| {
+                let u = view.units.iter_mut().find(|u| u.id == EntityId(id)).unwrap();
+                u.shields = [[sta_sim::Fixed::from_int(now), sta_sim::Fixed::from_int(max)]; 4];
+            }
+        };
+        // An enemy in the square but outside the circle (450, 450 is 636 away) is counted, never tracked.
+        let corner = [("warbird", 1, (450, 450), 0, None)];
+        assert_eq!(tracked(Profile::Fo4, &corner, &|_| ()), Some(vec![]));
+        // Allies: the lowest shield fraction and the most shields. A friend without shields has the lowest fraction in
+        // Fleet Operations 3.x and 4; Roots skips it there, so the other friend holds both slots.
+        let allies = [("cruiser", 0, (100, 0), 0, None), ("cruiser", 0, (0, 100), 0, None)];
+        let unshielded = |view: &mut sta_sim::WorldView| {
+            shields(10, 50, 100)(view);
+            shields(11, 0, 0)(view);
+        };
+        assert_eq!(tracked(Profile::FleetOps4, &allies, &unshielded), Some(vec![EntityId(10), EntityId(11)]));
+        assert_eq!(tracked(Profile::Fo4, &allies, &unshielded), Some(vec![EntityId(10)]));
+        // Enemies in the circle: the best score, the nearest and the most shields, each its own unit here.
+        let enemies = [("warbird", 1, (300, 0), 0, None), ("warbird", 1, (0, 100), 0, None), ("warbird", 1, (-200, 0), 0, None), ("warbird", 1, (0, -400), 0, None)];
+        let spread = |view: &mut sta_sim::WorldView| {
+            for (id, now) in [(10, 0), (11, 40), (12, 90), (13, 60)] {
+                shields(id, now, 100)(view);
+            }
+        };
+        assert_eq!(tracked(Profile::Fo4, &enemies, &spread), Some(vec![EntityId(10), EntityId(11), EntityId(12)]));
+        // A unit with only a special weapon assesses too; one without any weapon does not.
+        let only = |special: bool| {
+            move |c: &mut UnitDef| {
+                c.sensor = sta_sim::Fixed::from_int(500);
+                if special {
+                    c.hardpoints.push(sta_content::Hardpoint { weapon: sta_content::DefRef::new("lance"), node: String::new(), arc: None });
+                }
+            }
+        };
+        for (special, assesses) in [(true, true), (false, false)] {
+            let db = db_with(Profile::Fo4, only(special));
+            let source = ScriptedSource::from_json5(&world_of(&corner), &db).unwrap();
+            let view = source.view();
+            let found = combat_situation(&db, &view, &sta_sim::ship_upgrades::ShipUpgrades::default(), PlayerId(0), EntityId(1));
+            assert_eq!(found.map(|(c, _)| c.enemies), assesses.then_some(1), "special weapon only: {special}");
+        }
     }
 
     #[test]
