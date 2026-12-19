@@ -426,8 +426,12 @@ impl Odf {
         first.parse().ok().or_else(|| first.parse::<f64>().ok().map(|f| f as i64))
     }
 
+    /// Flag value: `1`/`true`/`yes` or `0`/`false`/`no`, case ignored. A trailing `;` is
+    /// accepted as it is on numbers ([`f32`](Self::f32), [`i64`](Self::i64)): the classic
+    /// engines read a flag as the value's leading number, so `canTrade = 1;` is 1 there (read
+    /// from the executables, static; see [`ValueRules::Classic`]).
     pub fn bool(&self, key: &str) -> Option<bool> {
-        match self.str(key)?.to_ascii_lowercase().as_str() {
+        match self.str(key)?.trim_end_matches(';').trim_end().to_ascii_lowercase().as_str() {
             "1" | "true" | "yes" => Some(true),
             "0" | "false" | "no" => Some(false),
             _ => None,
@@ -772,5 +776,30 @@ mod tests {
         let a1 = resolve_layered_with_policy("w", LookupPolicy::PrefixFirst, &mut |_, v| (v == 0).then(|| "nameA = plain\nnameB = \"quoted\"\n".to_owned()))
             .unwrap().with_value_rules(ValueRules::Classic);
         assert_eq!(a1.quoted("name"), Some("quoted"));
+    }
+
+    #[test]
+    fn a_flag_accepts_the_trailing_semicolon_numbers_already_accept() {
+        let odf = resolve("r", &mut |_| Some("a = 1;\nb = 0;\nc = 1 ;\nd = true;\ne = 1\nf = ;\ng = 1;;\nh = x;\n".to_owned())).unwrap();
+        assert_eq!(odf.bool("a"), Some(true));
+        assert_eq!(odf.bool("b"), Some(false));
+        assert_eq!(odf.bool("c"), Some(true));
+        assert_eq!(odf.bool("d"), Some(true));
+        assert_eq!(odf.bool("e"), Some(true));
+        assert_eq!(odf.bool("f"), None, "a bare semicolon is no flag");
+        assert_eq!(odf.bool("g"), Some(true));
+        assert_eq!(odf.bool("h"), None, "a word with a semicolon is still no flag");
+        // Matches the number readers on the same text.
+        assert_eq!(odf.i64("a"), Some(1));
+    }
+
+    #[test]
+    fn a_case_variant_duplicate_with_semicolons_follows_the_lookup_policy() {
+        // The KA2 race file pattern: the same key twice, case differing, each with a `;`.
+        let text = "canTrade = 0;\ncantrade = 1;\n";
+        let last = resolve_layered_with_policy("r", LookupPolicy::Exact, &mut |_, v| (v == 0).then(|| text.to_owned())).unwrap();
+        assert_eq!(last.bool("cantrade"), Some(true), "last assignment wins");
+        let first = resolve_layered_with_policy("r", LookupPolicy::ExactFirst, &mut |_, v| (v == 0).then(|| text.to_owned())).unwrap();
+        assert_eq!(first.bool("CANTRADE"), Some(false), "first assignment wins");
     }
 }
