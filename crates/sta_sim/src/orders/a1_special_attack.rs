@@ -1,3 +1,15 @@
+//! Scripted and held special-weapon attacks: the order process that makes a craft close
+//! in on a special's target and fire it, then hand control back.
+//!
+//! Two callers share it. Under Armada I (`Sta1Classic`) a mission script orders a unit's
+//! special ([`Sim::order_a1_special_attack`], script player only); in the Armada II family a
+//! player's special ordered out of reach is held here ([`Sim::hold_a2_special`]) until the
+//! craft is in range. While a row is held, [`Sim::special_fire_targets`] also decides what
+//! the craft's regular weapons shoot at, which differs between stock Armada II and the
+//! Fleet Operations hooks (see that function).
+//!
+//! The rows are simulation state: they are hashed into the digest and kept in snapshots,
+//! so a new field needs both.
 use serde::{Deserialize, Serialize};
 use sta_content::{ContentDb, Profile, WeaponDef};
 use sta_core::{ContentKey, EntityId, Fixed, PlayerId, Vec3};

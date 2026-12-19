@@ -1,9 +1,18 @@
+//! The bug report: what goes into it, how it is redacted, and where it is saved.
+//!
+//! The player fills in a [`Form`]; [`Preview::make`] turns it and the session folder into the
+//! exact files and remote body to be sent, so the player sees everything before it leaves.
+//! Diagnostics (logs, hardware, OS, configuration, mods, profile, crash, performance,
+//! screenshot) are included only when selected. Every string passes through [`clean`]. The
+//! contact field is the one exception: the player typed it in order to share it.
+
 use super::*;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use regex::Regex;
 use std::{collections::BTreeMap, sync::LazyLock};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
+/// The categories a report can be filed under; the form must pick one of these.
 pub const CATEGORIES: [&str; 10] = [
     "General bug",
     "Crash",
@@ -17,6 +26,10 @@ pub const CATEGORIES: [&str; 10] = [
     "Feature request",
 ];
 
+/// Redacts text before it can leave the machine, line by line. A line that mentions a
+/// credential is dropped whole. Paths, URLs, e-mail addresses, IP addresses and host names
+/// become `[private]`, the account's user name becomes `[user]`, and control and format
+/// characters are removed. Used on every log excerpt and on the report's free-text fields.
 pub fn clean(text: &str) -> String {
     static SECRET: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)authorization|bearer|password|passwd|token|cookie|secret|credential|api[_ -]?key|gh[pousr]_|github_pat_|private key").unwrap()
@@ -61,6 +74,7 @@ pub fn clean(text: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+/// [`clean`] applied to every string inside a JSON value.
 fn scrub(v: &mut Value) {
     match v {
         Value::String(s) => *s = clean(s),
@@ -70,6 +84,8 @@ fn scrub(v: &mut Value) {
     }
 }
 
+/// What the player filled in on the report page: the text fields, one switch per optional
+/// diagnostic to attach, and where to send it (a GitHub issue and/or a local zip).
 #[derive(Deserialize, Serialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct Form {
@@ -94,6 +110,8 @@ pub struct Form {
     pub github: bool,
     pub zip: bool,
 }
+/// The report exactly as it would be sent, shown to the player before anything leaves:
+/// the files of the local bundle and the body for the remote relay.
 pub struct Preview {
     pub files: BTreeMap<String, String>,
     pub remote: Value,
@@ -102,6 +120,9 @@ pub struct Preview {
     pub github: bool,
 }
 impl Preview {
+    /// Builds the preview from a session folder and the form, attaching only the
+    /// diagnostics the form selects. Fails on a missing category or title, or on an
+    /// oversized report.
     pub fn make(dir: &Path, f: Form) -> Result<Self> {
         if !CATEGORIES.contains(&f.category.as_str())
             || f.title.trim().is_empty()
@@ -306,6 +327,8 @@ impl Preview {
         Ok(path)
     }
 }
+/// Where to save a local report bundle: the active mod's `logs` folder, else a `logs`
+/// folder beside the game executable, else the maintenance folder's own.
 pub fn folder(root: &Path, dir: &Path) -> PathBuf {
     let private = read(&dir.join("private.json"));
     if let Some(id) = private["active"].as_str() {

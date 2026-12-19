@@ -1,3 +1,11 @@
+//! The map editor's side panel: the tool buttons (play, save, exit, rotate, delete), the
+//! placement palette, and the object inspector or map-settings form when one is open.
+//!
+//! [`draw`] rebuilds the whole panel, but only when something it shows changed (the editing
+//! state, the selection, the document, the theme, or the inspected unit's view). It keeps an
+//! open inspector in place, so typed drafts in its text fields survive. Buttons carry an
+//! [`Act`]; the editor's systems in [`super`] read the clicks and do the work. The panel
+//! itself changes no editor or document state.
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 
@@ -18,6 +26,7 @@ pub(super) struct InspectorField(pub &'static str);
 #[derive(Component)]
 pub(super) struct InspectorError;
 
+/// What a panel button does when clicked; handled by the editor's systems in [`super`].
 #[derive(Component)]
 pub(crate) enum Act {
     Play,
