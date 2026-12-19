@@ -490,6 +490,24 @@ pub(crate) struct FrontEndData {
     pub menu_music: Vec<String>,
 }
 
+/// The front end's playlist. The Fleet Operations hooks (FO 3.x, FO 4, Roots) play
+/// `RTS_CFG.h`'s `cfgSOUND_SHELL_MUSIC` on the menus (the key is read by the hooks, static;
+/// the value is read from data: `shell.ogg` in FO 4 and Roots, `Mfed300.wav` in the STA2
+/// Classic mods). Elsewhere, or when the key is absent or empty, the first playable race's
+/// single-player track as before (INTERIM: the Armada I and II executables' own menu track
+/// has not been read).
+pub(crate) fn menu_playlist(profile: sta_content::Profile, cfg: Option<&sta_assets::cfg_h::CfgH>, race_track: Option<String>) -> Vec<String> {
+    use sta_content::Profile;
+    let hook = matches!(profile, Profile::Fo3 | Profile::FleetOps4 | Profile::Fo4);
+    let shell = cfg
+        .filter(|_| hook)
+        .and_then(|c| c.raw("cfgSOUND_SHELL_MUSIC"))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    shell.or(race_track).into_iter().collect()
+}
+
 /// Whether a BZN belongs in the Instant Action map catalogue.
 fn instant_action_map(map: &sta_bzn::Map) -> bool {
     let kind = map.mission_type.trim();
@@ -539,7 +557,9 @@ pub(crate) fn front_end_data(vfs: &sta_vfs::Vfs, catalogue: &mut Catalogue, inst
         debug!("mods: {n}");
     }
     info!("front end: {} multiplayer maps of {}, {} mods, in {:.1?}", maps.len(), names.len(), mods.len(), t0.elapsed());
-    let menu_music = races.playable().into_iter().find_map(|r| r.single_player_music.clone()).into_iter().collect();
+    let cfg = sta_content::layered::cfg_h(vfs, "RTS_CFG.h");
+    let race_track = races.playable().into_iter().find_map(|r| r.single_player_music.clone());
+    let menu_music = menu_playlist(db.profile(), cfg.as_ref(), race_track);
     let scene = MenuSceneConfig::new(db.clone(), MenuMap::from_vfs(vfs, &db), MapDef::empty());
     let colours = TeamColours::load_for(vfs, db.profile());
     let base_version = ScreenData::version_in(vfs);
