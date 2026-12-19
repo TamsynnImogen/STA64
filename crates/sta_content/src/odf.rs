@@ -1170,6 +1170,28 @@ mod tests {
         assert_eq!(db.unit(db.key("disabled").unwrap()).unwrap().self_destruct_blast, None);
     }
 
+    #[test]
+    fn a_transwarp_gate_flag_with_the_stock_trailing_semicolon_marks_the_gate() {
+        // Stock Armada II's Borg transwarp hub writes `isTranswarpGate = 1;`.
+        let files = [
+            ("bportal", "classLabel = \"sensor\"\nisTranswarpGate = 1;\n"),
+            ("plain", "classLabel = \"sensor\"\nisTranswarpGate = 1\n"),
+            ("off", "classLabel = \"sensor\"\nisTranswarpGate = 0;\n"),
+            ("notsensor", "classLabel = \"craft\"\nisTranswarpGate = 1;\n"),
+        ];
+        let stems: Vec<_> = files.iter().map(|(name, _)| (*name).to_owned()).collect();
+        let map: HashMap<_, _> = files.iter().map(|(name, body)| (format!("{name}.odf"), (*body).to_owned())).collect();
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            let (db, warnings) = load_with(profile, &Overrides::default(), &stems, &mut |name, _| map.get(&name.to_ascii_lowercase()).cloned()).unwrap();
+            assert!(warnings.is_empty(), "{profile:?}: {warnings:?}");
+            let gate = |n: &str| db.unit(db.key(n).unwrap()).unwrap().is_transwarp_gate;
+            assert!(gate("bportal"), "{profile:?}");
+            assert!(gate("plain"), "{profile:?}");
+            assert!(!gate("off"), "{profile:?}");
+            assert!(!gate("notsensor"), "{profile:?}: only a sensor array is a gate");
+        }
+    }
+
     /// #1783: a craft whose definitions never set `fireball` dies with the engine's default explosion in every game
     /// profile; an authored name or `null` is kept, and Native content gets none. Invented values.
     #[test]
