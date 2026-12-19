@@ -112,7 +112,7 @@ fn unit_slots<'a>(feed: &'a HudFeed, db: &'a ContentDb, unit: &UnitView) -> ([Ra
         let provider_kind = matches!(kind, SpecialKind::A1(_) | SpecialKind::A2(_) | SpecialKind::Cloak)
             || kind == SpecialKind::PointDefence && weapon.a1_special.is_some();
         if !provider_kind || kind == SpecialKind::A1(A1SpecialKind::DetectCloak)
-            || crate::ui::hud::avatar::choice_weapon(db, def, kind, weapon)
+            || crate::ui::hud::avatar::choice_weapon(db, def, &feed.view, unit.id, usize::from(slot))
             || db.tech_tree().is_some_and(|t| t.entry(&weapon.odf).map_or(!weapon.campaign_transwarp(), |e| e.withheld))
         {
             continue;

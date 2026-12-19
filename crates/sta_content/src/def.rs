@@ -2552,7 +2552,7 @@ pub struct StatusMatch {
     /// The weapon's own `classLabel`, lower case: the engines' weapon type, one per class label
     /// read (executable, static).
     pub weapon_type: String,
-    /// `buttonSlot`, 0 when absent.
+    /// `buttonSlot`, 1 when absent (the root weapon template's value).
     pub button_slot: i64,
     /// `ordName`, lower case, without `.odf`; `None` without ordnance.
     pub ordnance: Option<String>,

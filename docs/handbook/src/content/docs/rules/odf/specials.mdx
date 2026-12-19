@@ -20,6 +20,7 @@ sources:
   - crates/sta64/src/render/fx/stock_cloak.rs
   - crates/sta64/src/ui/hud/stock/mod.rs
   - crates/sta64/src/ui/hud/commands.rs
+  - crates/sta64/src/ui/hud/avatar.rs
   - crates/sta_content/src/weapon.rs
   - crates/sta_content/src/mine_array.rs
   - crates/sta_sim/src/mine_array.rs
@@ -120,8 +121,10 @@ in weapon order from each weapon's `buttonSlot`:
 - a slot that is taken, or 7 and above, takes the highest free place;
 - with all seven places taken, the weapon has no button.
 
-A weapon without `buttonSlot` has slot 1, the value of the base weapon
-template. The special buttons appear in place order after the commands. Class
+Weapon order is hardpoint order: a weapon on an earlier hardpoint claims its
+place first, whatever kind of special it is. A weapon without `buttonSlot` has
+slot 1, the value of the base weapon template. The special buttons appear in
+place order after the commands. Class
 abilities such as colonizing, cloak detection or self-destruct reach the
 palette through their commands, not through the weapon's button.
 
@@ -173,9 +176,11 @@ weapon changes what the craft is doing, by keys of the weapon:
 no new target, switches it off (every game). The wormhole generator class
 starts with it on, and the cloak, cloak detection, reflection, regeneration,
 speed boost, area-effect, hologram and toggled-beam classes always have it on,
-whatever the file says. In STA64 point defence is the special that reads it:
-with `toggle = 0` a second order leaves point defence on, and it goes off only
-when its special energy runs out.
+whatever the file says. With `toggle = 0` a second order leaves point defence
+on, and it goes off only when its special energy runs out; a regeneration,
+speed boost or area effect goes off on a second order because its class forces
+the key. A self-destruct countdown is the exception: its class leaves `toggle`
+off, yet a second order cancels the countdown.
 
 ```ini title="myshield_pd.odf (weapon)"
 classLabel = "ordnancedefenseweapon"
@@ -189,6 +194,11 @@ lit. It is a look only: the weapon does not act because of it, and a
 replacement weapon still replaces the ship only when its button is pressed.
 Only the Fleet Operations games read it, in those two classes; Armada I and
 stock Armada II ignore it. STA64 shows no button for a utility weapon yet.
+
+A unit with `showChoiceDialog = 1` (Fleet Operations builds only) opens the
+command info bar while it exists; the bar holds the first places of the
+unit's special-weapon list, in place order, and those buttons leave the command
+palette.
 
 ```ini title="myswap.odf (weapon)"
 classLabel = "replaceweapon"

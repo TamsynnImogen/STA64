@@ -1352,6 +1352,8 @@ fn a_cloak_aura_lets_cloaked_allies_fire_and_hides_no_one() {
     let mut aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 1 }), A2Target::Immediate, false);
     aura.energy_cost = Fixed::ZERO;
     aura.range = fixed(300);
+    // The area-effect class forces `toggle` on when its ODF is read.
+    aura.toggle = true;
     let db = ContentDb::builder().profile(Profile::Sta2Classic)
         .unit(ship("cloaker", &["gun", "cloak"])).unit(ship("booster", &["aura"])).unit(ship("target", &[]))
         .weapon(gun).weapon(device).weapon(aura).build().unwrap();
@@ -2176,6 +2178,8 @@ fn a_cloak_aura_lists_able_craft_in_any_cloak_state_and_opens_their_hold_while_e
     let mut aura = special("aura", A2Effect::Stock(StockSpecial::Aura { effect: Aura::Cloak, interval: 1 }), A2Target::Immediate, false);
     aura.energy_cost = Fixed::ZERO;
     aura.range = fixed(300);
+    // The area-effect class forces `toggle` on when its ODF is read.
+    aura.toggle = true;
     let db = ContentDb::builder().profile(Profile::Sta2Classic)
         .unit(ship("cloaker", &["gun", "cloak"])).unit(ship("booster", &["aura"])).unit(ship("target", &[]))
         .weapon(gun).weapon(device).weapon(aura).build().unwrap();
@@ -2577,4 +2581,25 @@ fn a_remodulation_holds_the_invincible_flag_and_clears_it_when_it_ends() {
         sim.step(&[script_edit(Edit::Damage(target, fixed(5)))]);
         assert_eq!(sim.units.get(target).unwrap().hull[0], hull - fixed(5), "{profile:?}: damage lands again");
     }
+}
+
+/// A repeated untargeted order switches a running effect off by the weapon's `toggle` (classes such as the speed
+/// boost force it on when their ODF is read); a self-destruct countdown is cancelled either way (measured).
+#[test]
+fn a_repeated_order_switches_off_by_the_toggle_key() {
+    use sta_content::stock_special::StockSpecial;
+    let run = |toggle: bool| {
+        let mut boost = special("boost", A2Effect::Stock(StockSpecial::SpeedBoost { multiplier: fixed(2) }), A2Target::Immediate, false);
+        boost.toggle = toggle;
+        boost.energy_cost = Fixed::ZERO;
+        let db = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features())
+            .unit(ship("racer", &["boost"])).weapon(boost).build().unwrap();
+        let mut sim = setup(db);
+        let racer = spawn(&mut sim, "racer", 0, 0);
+        let on = super::a1_special_active(&sim.step(&[cast(0, racer, 0, Target::None)]).view, racer, 0);
+        let still = super::a1_special_active(&sim.step(&[cast(0, racer, 0, Target::None)]).view, racer, 0);
+        (on, still)
+    };
+    assert_eq!(run(true), (true, false), "toggle set: the second order switches it off");
+    assert!(run(false).1, "toggle off: the second order leaves it running");
 }

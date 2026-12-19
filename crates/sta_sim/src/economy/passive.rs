@@ -1,38 +1,39 @@
-//! Passive resource income (SIM-24): `resourceweapon` hardpoints that add
-//! resources to their owner's stock.
+//! Resource weapons (SIM-24): `resourceweapon` hardpoints that add resources to their owner's
+//! stock.
 //!
-//! Source: Fleet Operations 3.x and later (Roots, Fleet Ops 4.0, Dominion
-//! War); stock Armada I and II have no such class. A unit or station lists
-//! the weapon like any other (`f_generate_supply` on `fbase`, hardpoint
-//! `root`), and the engine applies `addDilithium`, `addLatinum`, `addMetal`,
-//! `addBiomatter` and `addCrew` to the owner. `alwaysActivePlayer` / `alwaysActiveAI`
-//! say whether the weapon works without being triggered for a human or an AI
-//! seat; with neither set it is a button ability (`bor_recycle_dilithium`,
-//! `buttonslot = 1`), which this module leaves alone.
+//! Source: the Fleet Operations hooks (3.x, Evolution, Roots); stock Armada I and II have no such
+//! class. A unit or station lists the weapon like any other, and every tick the hook's simulate
+//! routine applies `addDilithium`, `addLatinum`, `addMetal`, `addBiomatter` and `addCrew` to the
+//! owner (read from the hooks, static; [`crate::Sim::step_resource_weapons`]):
 //!
-//! - Amounts come from the weapon's ODF ([`sta_content::ResourceWeaponDef`]),
-//!   never from a constant here. They are signed; the stock never drops below
-//!   zero.
+//! - `alwaysActivePlayer` / `alwaysActiveAI` (by whether the owner is a computer seat) make the
+//!   weapon work without being triggered; with `oneTimeMode` as well it works once in its life.
+//! - Otherwise it is a button: each press switches it on or off ([`crate::Sim::toggle_resource_weapon`]).
+//! - While it works, its `specialEnergyCost` is charged from the carrier's special energy: per
+//!   second for a continuous weapon, whole for `oneTimeMode`. Energy that would fall below zero
+//!   switches the weapon off and nothing is paid.
+//! - The amounts are all or nothing: a negative amount the pool cannot cover stops the whole
+//!   application; no energy is spent then and the weapon stays on.
+//! - `oneTimeMode` amounts are a lump sum, the others per second. A button weapon with
+//!   `oneTimeMode` pays its lump on every tick while it is on and its energy lasts: an original
+//!   quirk, kept.
+//!
+//! - Amounts come from the weapon's ODF ([`sta_content::ResourceWeaponDef`]), never from a
+//!   constant here. They are signed; the stock never drops below zero.
 //! - The time base is [`SECONDS_PER_CYCLE`]: see the measurement note there.
-//! - Fractions accumulate without drift and without stored state: the gain of
-//!   tick `t` is `floor(rate * (t + 1) / HZ) - floor(rate * t / HZ)` on the
-//!   exact fixed-point bits, so any whole second adds exactly the ODF amount
-//!   and the sim keeps no remainder to snapshot or hash.
-//! - Any carrier counts, hidden `pod` research items included (`borR_connections*`
-//!   add metal per second); a station still being built, or dying, produces nothing.
-//!
-//! - `oneTimeMode` on an always-active weapon is a lump sum: the full amounts once in the
-//!   weapon's life, at its first tick ([`crate::Sim::grant_one_time_resources`]).
-//!
-//! Not yet: button-activated resource weapons (a toggle in the hooks) and the
-//! `specialEnergyCost` charge are skipped.
+//! - Per-second fractions accumulate without drift and without stored state: the gain of tick
+//!   `t` is `floor(rate * (t + 1) / HZ) - floor(rate * t / HZ)` on the exact fixed-point bits, so
+//!   any whole second adds exactly the ODF amount and the sim keeps no remainder to snapshot or
+//!   hash.
+//! - Any carrier counts, hidden research items included; a station still being built, or dying,
+//!   produces nothing.
 
 use sta_content::{ContentDb, ResourceWeaponDef};
-use sta_core::{Fixed, PlayerId, TICK_HZ};
+use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
 use super::{Economy, RESOURCES};
 use crate::view::UnitFlags;
-use crate::world::{Entities, EntityKind};
+use crate::world::EntityKind;
 
 /// Game seconds one application of the `add*` amounts takes: the amounts are
 /// per second, applied continuously (evidence grade: measured on the original
@@ -63,42 +64,17 @@ fn carries(u: &crate::world::Entity, players: &[(PlayerId, sta_core::TeamId)]) -
 }
 
 impl Economy {
-    /// One tick of every passive resource weapon, ascending entity id.
-    pub(crate) fn step_passive(&mut self, units: &Entities, db: &ContentDb, players: &[(PlayerId, sta_core::TeamId)], ai_seats: &[PlayerId], tick: u64) {
-        for u in units.iter() {
-            if !carries(u, players) {
-                continue;
-            }
-            let Some(def) = db.unit(u.def) else { continue };
-            let ai = ai_seats.contains(&u.owner);
-            for hp in &def.hardpoints {
-                let Some(r) = db.weapon(hp.weapon.key).and_then(|w| w.resource.as_ref()) else { continue };
-                if r.one_time || !always(r, ai) {
-                    continue;
-                }
-                let mut g = [Fixed::ZERO; RESOURCES];
-                for (slot, add) in r.add.iter().enumerate() {
-                    if *add != Fixed::ZERO {
-                        g[slot] = gain(*add, tick);
-                    }
-                }
-                let crew_gain = if r.crew != Fixed::ZERO { gain(r.crew, tick) } else { Fixed::ZERO };
-                self.grant(u.owner, &g, crew_gain);
-            }
-        }
-    }
-
-    /// One application, all or nothing: every slot must allow its amount (a negative one only
-    /// while the pool stays at or above zero) or nothing is paid (read from the hooks, static).
-    fn grant(&mut self, owner: PlayerId, g: &[Fixed; RESOURCES], crew_gain: Fixed) {
+    /// Whether every slot allows its amount: a negative one only while the pool stays at or
+    /// above zero (read from the hooks, static).
+    fn affords(&self, owner: PlayerId, g: &[Fixed; RESOURCES], crew_gain: Fixed) -> bool {
         let have = self.stock_of(owner);
         let held = |slot: usize| have.get(slot).copied().unwrap_or(Fixed::ZERO);
-        let crew_have = self.crew_of(owner);
-        if (0..RESOURCES).any(|s| g[s] < Fixed::ZERO && held(s) + g[s] < Fixed::ZERO)
-            || (crew_gain < Fixed::ZERO && crew_have.is_some_and(|c| c + crew_gain < Fixed::ZERO))
-        {
-            return;
-        }
+        !((0..RESOURCES).any(|s| g[s] < Fixed::ZERO && held(s) + g[s] < Fixed::ZERO)
+            || (crew_gain < Fixed::ZERO && self.crew_of(owner).is_some_and(|c| c + crew_gain < Fixed::ZERO)))
+    }
+
+    /// Pay one application; the caller has checked [`Economy::affords`].
+    fn pay(&mut self, owner: PlayerId, g: &[Fixed; RESOURCES], crew_gain: Fixed) {
         for (slot, add) in g.iter().enumerate() {
             if *add != Fixed::ZERO {
                 let s = &mut self.slot(owner)[slot];
@@ -106,7 +82,7 @@ impl Economy {
             }
         }
         if crew_gain != Fixed::ZERO
-            && let Some(c) = crew_have
+            && let Some(c) = self.crew_of(owner)
         {
             let limit = self.officer_base(owner);
             self.set_personnel(owner, Some(Fixed::from_bits(c.to_bits().saturating_add(crew_gain.to_bits()))), limit);
@@ -115,26 +91,92 @@ impl Economy {
 }
 
 impl crate::Sim {
-    /// `oneTimeMode` on an always-active resource weapon: the hooks mark the weapon used and
-    /// grant the full amounts once in its life, at its first tick; a grant the pool cannot afford
-    /// is lost, not retried (read from the hooks, static).
-    pub(crate) fn grant_one_time_resources(&mut self, db: &ContentDb) {
-        let mut grants = Vec::new();
+    /// One tick of every resource weapon, ascending entity id, hardpoint order (the hooks'
+    /// `ResourceWeapon` simulate routine, read from the hooks, static).
+    pub(crate) fn step_resource_weapons(&mut self, db: &ContentDb) {
+        let mut work = Vec::new();
         for u in self.units.iter().filter(|u| carries(u, &self.players)) {
             let Some(def) = db.unit(u.def) else { continue };
-            let ai = self.ai_seats.contains(&u.owner);
             for (slot, hp) in def.hardpoints.iter().enumerate().take(usize::from(u8::MAX) + 1) {
-                let Some(w) = db.weapon(hp.weapon.key) else { continue };
-                let Some(r) = w.resource.as_ref().filter(|r| r.one_time && always(r, ai)) else { continue };
-                if !self.specials.resource_granted(u.id, w.key, slot as u8) {
-                    grants.push((u.id, u.owner, w.key, slot as u8, r.add, r.crew));
+                if let Some(w) = db.weapon(hp.weapon.key).filter(|w| w.resource.is_some()) {
+                    // The button state is kept by special slot, the one a press names.
+                    let special = crate::specials::specials_indexed(db, def).position(|(i, _, _)| i == slot)
+                        .and_then(|n| u8::try_from(n).ok());
+                    work.push((u.id, u.owner, w.key, slot as u8, special));
                 }
             }
         }
-        for (id, owner, weapon, slot, add, crew) in grants {
-            self.specials.mark_resource_granted(id, weapon, slot);
-            self.economy.grant(owner, &add, crew);
+        let tick = self.clock;
+        for (id, owner, key, slot, special) in work {
+            let Some(w) = db.weapon(key) else { continue };
+            let Some(r) = w.resource.as_ref() else { continue };
+            let always = always(r, self.ai_seats.contains(&owner));
+            let active = match (always, r.one_time) {
+                (true, true) => {
+                    let used = self.specials.resource_granted(id, key, slot);
+                    if !used {
+                        self.specials.mark_resource_granted(id, key, slot);
+                    }
+                    !used
+                }
+                (true, false) => true,
+                (false, _) => special.is_some_and(|special| self.specials.resource_on(id, key, special)),
+            };
+            if !active {
+                continue;
+            }
+            // Energy: `specialEnergyCost` whole for a lump, per second otherwise.
+            let cost = if r.one_time { w.energy_cost } else { w.energy_cost / Fixed::from_int(TICK_HZ as i32) };
+            if cost != Fixed::ZERO
+                && let Some(def) = self.units.get(id).and_then(|u| db.unit(u.def))
+            {
+                self.specials.ensure_pool(id, def);
+            }
+            // A carrier without a pool has no energy to spend.
+            let left = self.specials.energy_of(id).unwrap_or(Fixed::ZERO) - cost;
+            if left < Fixed::ZERO {
+                if let Some(special) = special {
+                    self.specials.set_resource_on(id, key, special, false);
+                }
+                continue;
+            }
+            let (g, crew) = if r.one_time {
+                (r.add, r.crew)
+            } else {
+                let mut g = [Fixed::ZERO; RESOURCES];
+                for (s, add) in r.add.iter().enumerate() {
+                    if *add != Fixed::ZERO {
+                        g[s] = gain(*add, tick);
+                    }
+                }
+                (g, if r.crew != Fixed::ZERO { gain(r.crew, tick) } else { Fixed::ZERO })
+            };
+            if !self.economy.affords(owner, &g, crew) {
+                continue;
+            }
+            self.economy.pay(owner, &g, crew);
+            if cost != Fixed::ZERO
+                && let Some(e) = self.specials.energy_mut(id)
+            {
+                *e = left;
+            }
         }
+    }
+
+    /// A press of a button resource weapon (`id`'s special `slot`, at hardpoint `index`):
+    /// switches it on or off (read from the hooks, static). A weapon that is always active for
+    /// its owner ignores the switch while it is.
+    pub(crate) fn toggle_resource_weapon(&mut self, db: &ContentDb, id: EntityId, index: usize, slot: u8) -> bool {
+        let Some(u) = self.units.get(id) else { return false };
+        let Some(w) = db.unit(u.def).and_then(|def| def.hardpoints.get(index)).and_then(|hp| db.weapon(hp.weapon.key)) else {
+            return false;
+        };
+        if w.resource.is_none() {
+            return false;
+        }
+        let on = self.specials.resource_on(id, w.key, slot);
+        self.specials.set_resource_on(id, w.key, slot, !on);
+        true
     }
 }
 
@@ -317,8 +359,107 @@ mod tests {
         assert_eq!(stock(&sim, 1), [Fixed::ZERO; RESOURCES]);
     }
 
+    /// The first unit of `odf` (`fx_<weapon>`) owned by `player`.
+    fn carrier(sim: &Sim, odf: &str, player: u8) -> sta_core::EntityId {
+        let key = sim.content().unwrap().key(odf).unwrap();
+        sim.units.iter().find(|u| u.def == key && u.owner == PlayerId(player)).unwrap().id
+    }
+
+    /// The owner presses the special button of `id`'s only special.
+    fn press(sim: &mut Sim, id: sta_core::EntityId) -> bool {
+        let order = crate::command::Order::Special { units: vec![id], slot: 0, target: crate::command::Target::None };
+        let out = sim.step(&[Command { player: PlayerId(0), seq: 9, kind: CommandKind::Order(order) }]);
+        crate::specials::a1_special_active(&out.view, id, 0)
+    }
+
+    /// `db` with every `fx_` carrier given a special-energy pool of `max`, refilling at `rate`
+    /// per second.
+    fn db_with_energy(weapons: &[(&str, &str)], max: i32, rate: i32) -> Arc<sta_content::ContentDb> {
+        let base = db(weapons);
+        let mut b = sta_content::ContentDb::builder().profile(base.profile()).features(base.features().clone());
+        for w in base.weapons().cloned() {
+            b = b.weapon(w);
+        }
+        for mut u in base.units().cloned() {
+            if u.odf.starts_with("fx_") {
+                u.special_energy_max = Fixed::from_int(max);
+                u.special_energy_rate = Fixed::from_int(rate);
+            }
+            b = b.unit(u);
+        }
+        Arc::new(b.build().unwrap())
+    }
+
     #[test]
-    fn a_one_time_weapon_grants_its_lump_once_and_a_button_weapon_nothing() {
+    fn a_button_weapon_works_while_switched_on_by_its_press() {
+        let mut sim = game(db(&[("toggle_convert", BUTTON)]));
+        spawn(&mut sim, "fx_toggle_convert", 0);
+        let id = carrier(&sim, "fx_toggle_convert", 0);
+        let c = Command { player: PlayerId::BENCH, seq: 1, kind: CommandKind::Edit(Edit::Cargo(PlayerId(0), 3, Fixed::from_int(100))) };
+        sim.step(&[c]);
+        run(&mut sim, 2 * SECOND);
+        assert_eq!(stock(&sim, 0)[0], Fixed::ZERO, "off until pressed");
+        assert!(press(&mut sim, id), "the view shows it on (the button is lit)");
+        run(&mut sim, 2 * SECOND);
+        let on = stock(&sim, 0)[0];
+        near(on, over(Fixed::from_int(5), 2 * SECOND + 1));
+        assert!(stock(&sim, 0)[3] < Fixed::from_int(100), "the conversion is paid for");
+        assert!(!press(&mut sim, id));
+        let off = stock(&sim, 0)[0];
+        run(&mut sim, 2 * SECOND);
+        assert_eq!(stock(&sim, 0)[0], off, "a second press switches it off");
+        assert!(off >= on);
+    }
+
+    #[test]
+    fn special_energy_is_charged_and_an_empty_pool_switches_the_button_off() {
+        // Costs 10 energy a second from a pool of 30 that refills at 1 a second.
+        let button = format!("{BUTTON}specialEnergyCost = 10\n").replace("addbiomatter = -0.33\n", "");
+        let mut sim = game(db_with_energy(&[("toggle_convert", &button)], 30, 1));
+        spawn(&mut sim, "fx_toggle_convert", 0);
+        let id = carrier(&sim, "fx_toggle_convert", 0);
+        press(&mut sim, id);
+        run(&mut sim, SECOND);
+        let energy = sim.specials.energy_of(id).unwrap();
+        assert!(energy < Fixed::from_int(25) && energy > Fixed::from_int(15), "{energy:?}");
+        run(&mut sim, 5 * SECOND);
+        let made = stock(&sim, 0)[0];
+        assert!(made > Fixed::from_int(10) && made < Fixed::from_int(25), "about three seconds of work: {made:?}");
+        assert!(!sim.specials.resource_on(id, sim.content().unwrap().key("toggle_convert").unwrap(), 0), "switched off");
+        run(&mut sim, 30 * SECOND);
+        assert_eq!(stock(&sim, 0)[0], made, "the refill does not switch it back on");
+    }
+
+    #[test]
+    fn a_pool_short_of_the_cost_pays_nothing_for_an_always_active_weapon() {
+        let always = format!("{F_SUPPLY}specialEnergyCost = 5\n");
+        let mut sim = game(db(&[("supply", &always)]));
+        spawn(&mut sim, "fx_supply", 0);
+        run(&mut sim, 3 * SECOND);
+        assert_eq!(stock(&sim, 0), [Fixed::ZERO; RESOURCES], "a carrier without a pool cannot pay the cost");
+        let mut sim = game(db_with_energy(&[("supply", &always)], 100, 0));
+        spawn(&mut sim, "fx_supply", 0);
+        let id = carrier(&sim, "fx_supply", 0);
+        run(&mut sim, 2 * SECOND);
+        assert!(stock(&sim, 0)[3] > Fixed::ZERO);
+        let energy = sim.specials.energy_of(id).unwrap();
+        assert!(energy < Fixed::from_int(91) && energy > Fixed::from_int(88), "{energy:?}");
+    }
+
+    #[test]
+    fn a_button_lump_weapon_pays_its_lump_every_tick_while_its_energy_lasts() {
+        // The original quirk: `oneTimeMode` on a button weapon is a lump per tick.
+        let lump = "addmetal = 20\nonetimemode = 1\nspecialEnergyCost = 10\nbuttonslot = 1\nclasslabel = \"resourceweapon\"\n";
+        let mut sim = game(db_with_energy(&[("lump_button", lump)], 35, 0));
+        spawn(&mut sim, "fx_lump_button", 0);
+        let id = carrier(&sim, "fx_lump_button", 0);
+        press(&mut sim, id);
+        run(&mut sim, SECOND);
+        assert_eq!(stock(&sim, 0)[2], Fixed::from_int(60), "three lumps, then the pool is short");
+    }
+
+    #[test]
+    fn a_one_time_weapon_grants_its_lump_once_and_a_button_weapon_nothing_unpressed() {
         let db = db(&[("lump_grant", ONE_TIME), ("toggle_convert", BUTTON)]);
         let mut sim = game(Arc::clone(&db));
         spawn(&mut sim, "fx_lump_grant", 0);

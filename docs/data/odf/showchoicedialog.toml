@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Opens the command info bar with the unit's special buttons (a fixed maximum); size and place come from the interface config"
 
 [support]
-status = "partial"
-note = "Fleet Operations hooks only; the Armada I and II profiles ignore it. STA64's dialog holds the craft's replacing specials that need no target, not every special button (see the TODO file)."
+status = { FO3 = "partial", FO4 = "yes", Roots = "yes" }
+note = "Fleet Operations hooks only (read from the hooks, static); the Armada I and II profiles ignore it. While an own unit with the flag exists, the hooks open the command info bar; it holds the first entries (up to a fixed count) of the unit's special-weapon list (the `buttonSlot` places), in place order, with the bar's layout from the interface config. STA64 fills it the same way (ui/hud/avatar.rs) and leaves those buttons out of the command palette. Gap, FO 3.x: its hook opens the bar once when the unit is made, Evolution and Roots re-open it whenever it is hidden; STA64 re-opens it in every hook profile."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

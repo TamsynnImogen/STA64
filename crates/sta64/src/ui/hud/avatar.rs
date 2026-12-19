@@ -4,7 +4,7 @@
 
 use bevy::{picking::Pickable, prelude::*};
 use sta_content::{ContentDb, UnitDef, WeaponDef};
-use sta_sim::specials::{SpecialKind, specials_of};
+use sta_sim::specials::specials_of;
 use sta_sim::view::UnitFlags;
 use sta_sim::{
     ContentKey, EntityId, Fixed, Tick,
@@ -81,23 +81,29 @@ fn shows_choice_dialog(db: &ContentDb, def: &UnitDef) -> bool {
     db.profile().has_fo_hook() && def.raw.bool("showChoiceDialog").unwrap_or(false)
 }
 
-pub(super) fn choice_weapon(db: &ContentDb, def: &UnitDef, kind: SpecialKind, weapon: &WeaponDef) -> bool {
-    shows_choice_dialog(db, def)
-        && kind == SpecialKind::Replace
-        && weapon.base.need_target != Some(true)
+/// Whether the unit's special `slot` is a button of its choice dialog (so the palette leaves it out).
+pub(super) fn choice_weapon(db: &ContentDb, def: &UnitDef, view: &sta_sim::WorldView, id: EntityId, slot: usize) -> bool {
+    shows_choice_dialog(db, def) && choices(db, def, view, id).iter().any(|(s, _)| usize::from(*s) == slot)
 }
 
-fn choices<'a>(db: &'a ContentDb, def: &'a UnitDef) -> impl Iterator<Item = (u8, &'a WeaponDef)> {
-    specials_of(db, def)
+/// The dialog's buttons: the first five entries of the craft's special-weapon list, in entry order (the hooks
+/// fill the bar from the craft's special-weapon buttons, read from the hooks, static;
+/// [`super::commands::special_list`]).
+fn choices<'a>(db: &'a ContentDb, def: &'a UnitDef, view: &sta_sim::WorldView, id: EntityId) -> Vec<(u8, &'a WeaponDef)> {
+    if !shows_choice_dialog(db, def) {
+        return Vec::new();
+    }
+    let Some(entries) = super::commands::special_list(db, def, view, id) else { return Vec::new() };
+    let mut listed: Vec<(usize, u8, &WeaponDef)> = specials_of(db, def)
         .enumerate()
-        .filter_map(|(slot, (kind, weapon))| {
-            if !choice_weapon(db, def, kind, weapon) {
-                return None;
-            }
-            Some((u8::try_from(slot).ok()?, weapon))
-        })
-        .take(5)
+        .filter_map(|(slot, (_, weapon))| Some((entries.get(slot).copied().flatten()?, u8::try_from(slot).ok()?, weapon)))
+        .collect();
+    listed.sort_by_key(|(entry, _, _)| *entry);
+    listed.into_iter().take(CHOICE_BUTTONS).map(|(_, slot, weapon)| (slot, weapon)).collect()
 }
+
+/// Buttons the command info bar holds (read from the hooks, static).
+const CHOICE_BUTTONS: usize = 5;
 
 fn starter(feed: &HudFeed) -> Option<(EntityId, ContentKey)> {
     let db = feed.content.as_deref()?;
@@ -111,7 +117,7 @@ fn starter(feed: &HudFeed) -> Option<(EntityId, ContentKey)> {
         }
         let def = db.unit(unit.def)?;
         shows_choice_dialog(db, def).then_some(())?;
-        choices(db, def).next().map(|_| (unit.id, unit.def))
+        (!choices(db, def, &feed.view, unit.id).is_empty()).then_some((unit.id, unit.def))
     })
 }
 
@@ -214,7 +220,7 @@ pub(super) fn refresh(
             ))
             .id()
     };
-    for (index, (slot, weapon)) in choices(db, def).enumerate() {
+    for (index, (slot, weapon)) in choices(db, def, &feed.view, starter).into_iter().enumerate() {
         let caption = weapon.raw.str("tooltip").unwrap_or(&weapon.odf);
         let mut tip = Tooltip::new(caption);
         // The weapon class reads `verboseTooltip` only; `verbose` is a command definition's key.
@@ -289,7 +295,7 @@ pub(super) fn press(
     }
     let valid = feed.content.as_deref().is_some_and(|db| {
         db.unit(def)
-            .is_some_and(|def| choices(db, def).any(|(s, w)| s == slot && w.key == weapon))
+            .is_some_and(|def| choices(db, def, &feed.view, starter).iter().any(|(s, w)| *s == slot && w.key == weapon))
     });
     if valid {
         queue.0.push(CommandKind::Order(Order::Special {
@@ -319,6 +325,33 @@ mod tests {
             let def = db.unit(db.key("starter").unwrap()).unwrap();
             assert_eq!(shows_choice_dialog(&db, def), profile.has_fo_hook(), "{profile:?}");
         }
+    }
+
+    /// The dialog holds the craft's special-weapon list entries, in entry order, whatever their class
+    /// (invented names).
+    #[test]
+    fn the_choice_dialog_holds_the_special_list_in_entry_order() {
+        use sta_content::{A2Effect, A2SpecialDef, A2Target, Profile, WeaponKind, def::{DefRef, Hardpoint}};
+        let mut build = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features());
+        let mut unit = UnitDef::new("starter", "starbase");
+        unit.raw = Arc::new(sta_odf::resolve("starter", &mut |_| Some("showChoiceDialog = 1\n".into())).unwrap());
+        for (index, slot) in [2, 1, 0].into_iter().enumerate() {
+            let name = format!("choice_{index}");
+            let mut weapon = WeaponDef::new(&name, "myotron", WeaponKind::Projectile);
+            weapon.a2_special = Some(A2SpecialDef {
+                target: A2Target::Immediate, effect: A2Effect::RestoreShields(Fixed::ONE),
+                duration: 0, flight: 0, max_targets: 1, hit_condition: 0, projectile: false,
+            });
+            weapon.raw = Arc::new(sta_odf::resolve(&name, &mut |_| Some(format!("buttonSlot = {slot}\n"))).unwrap());
+            unit.hardpoints.push(Hardpoint { weapon: DefRef::new(&name), node: String::new(), arc: None });
+            build = build.weapon(weapon);
+        }
+        let db = build.unit(unit).build().unwrap();
+        let def = db.unit(db.key("starter").unwrap()).unwrap();
+        let view = sta_sim::WorldView::default();
+        let slots: Vec<u8> = choices(&db, def, &view, EntityId(1)).iter().map(|(slot, _)| *slot).collect();
+        assert_eq!(slots, vec![1, 0], "entry 1, then entry 2; slot 0 has no entry");
+        assert!(choice_weapon(&db, def, &view, EntityId(1), 0) && !choice_weapon(&db, def, &view, EntityId(1), 2));
     }
 
     #[test]

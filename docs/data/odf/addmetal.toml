@@ -6,7 +6,7 @@ kind = "float"
 purpose = "Metal granted on use (with optional threshold cap)"
 
 [support]
-status = "partial"
-note = "Resource weapon: per second while always active, or once with oneTimeMode. Button (toggled) resource weapons and their special-energy cost are not implemented."
+status = "yes"
+note = "Fleet Operations hooks (3.x, Evolution, Roots; read from the hooks, static): every tick a resource weapon that is always active for its owner (`alwaysActivePlayer` for a human seat, `alwaysActiveAI` for a computer seat), or a button weapon its owner switched on with a press, adds its amounts: per second, or as one lump with `oneTimeMode`. While it works it costs its `specialEnergyCost` from the carrier's special energy (per second, or whole for a lump); energy that would fall below zero pays nothing and switches a button off. The amounts are all or nothing: a negative amount the pool cannot cover pays nothing, spends no energy and leaves the weapon on. The `add*Threshold` keys are read by the hooks and never used, so STA64 ignores them. STA64: sta_sim economy/passive.rs; the button is a special (lit while on)."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

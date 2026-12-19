@@ -75,6 +75,9 @@ pub enum SpecialKind {
     Replace,
     A1(sta_content::A1SpecialKind),
     A2(sta_content::A2Target),
+    /// A Fleet Operations `resourceweapon`: a press switches a button one on or off
+    /// ([`crate::Sim::toggle_resource_weapon`]).
+    Resource,
 }
 
 impl SpecialKind {
@@ -83,6 +86,7 @@ impl SpecialKind {
         match w.class.0.as_str() {
             "cloakingdevice" | "cloakingdeviceimp" | "phasecloakdevice" => Some(SpecialKind::Cloak),
             _ if w.replace.is_some() => Some(SpecialKind::Replace),
+            _ if w.resource.is_some() => Some(SpecialKind::Resource),
             _ if w.kind == sta_content::WeaponKind::PointDefence => Some(SpecialKind::PointDefence),
             _ if w.a2_special.is_some() => w.a2_special.map(|s| SpecialKind::A2(s.target)),
             _ => w.a1_special.map(|s| SpecialKind::A1(s.kind)),
@@ -161,9 +165,11 @@ pub fn specials_indexed<'a>(
         let enabled = kind != SpecialKind::PointDefence || pd_enabled(db, w);
         enabled.then_some((i, kind, w))
     });
-    // Existing cloak and point-defence slot numbers are used by scripts and AI.
-    supported().filter(|(_, kind, _)| *kind != SpecialKind::Replace)
+    // Existing cloak and point-defence slot numbers are used by scripts and AI, so the kinds
+    // added later count after them.
+    supported().filter(|(_, kind, _)| !matches!(kind, SpecialKind::Replace | SpecialKind::Resource))
         .chain(supported().filter(|(_, kind, _)| *kind == SpecialKind::Replace))
+        .chain(supported().filter(|(_, kind, _)| *kind == SpecialKind::Resource))
 }
 
 pub(crate) fn with_assimilated<'a, 'iter>(
@@ -628,7 +634,7 @@ impl Specials {
             any |= match kind {
                 Some(SpecialKind::Cloak) => self.cloak_one(db, units, player, id, None),
                 // Toggled by `Weapons::order_special`, which routes it.
-                Some(SpecialKind::PointDefence | SpecialKind::Replace | SpecialKind::A1(_) | SpecialKind::A2(_)) | None => false,
+                Some(SpecialKind::PointDefence | SpecialKind::Replace | SpecialKind::Resource | SpecialKind::A1(_) | SpecialKind::A2(_)) | None => false,
             };
         }
         any

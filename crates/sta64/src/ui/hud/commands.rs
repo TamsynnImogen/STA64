@@ -97,7 +97,7 @@ fn one(db: &ContentDb, view: &sta_sim::WorldView, u: &UnitView) -> Capabilities 
                     || db.profile() != sta_content::Profile::Sta1Classic
                         && !db.weapon_features(weapon).a1_compat
                     || weapon.raw.i64("buttonSlot").is_some_and(|n| (1..=5).contains(&n)))
-                && !super::avatar::choice_weapon(db, def, kind, weapon)).then_some((slot as u8, kind))
+                && !super::avatar::choice_weapon(db, def, view, u.id, slot)).then_some((slot as u8, kind))
         })
         .collect();
     if let Some(entries) = &entries {
@@ -164,11 +164,23 @@ pub(crate) fn place_specials(slots: impl IntoIterator<Item = i64>) -> Vec<Option
 }
 
 /// The special-weapon list entry of each of a unit's specials (in [`specials_in_view`] order), in the Armada
-/// II family; `None` in Native and Armada I, whose palettes follow their own rules.
+/// II family; `None` in Native and Armada I, whose palettes follow their own rules. The engine fills the list in
+/// weapon (hardpoint) order.
 pub(crate) fn special_list(db: &ContentDb, def: &sta_content::UnitDef, view: &sta_sim::WorldView, id: EntityId) -> Option<Vec<Option<usize>>> {
-    db.profile()
-        .is_armada2()
-        .then(|| place_specials(specials_in_view(db, def, view, id).map(|(_, weapon)| button_slot(weapon))))
+    if !db.profile().is_armada2() {
+        return None;
+    }
+    let specials: Vec<(usize, &sta_content::WeaponDef)> = sta_sim::specials::specials_indexed_in_view(db, def, view, id)
+        .map(|(index, _, weapon)| (index, weapon))
+        .collect();
+    let mut order: Vec<usize> = (0..specials.len()).collect();
+    order.sort_by_key(|&n| specials[n].0);
+    let placed = place_specials(order.iter().map(|&n| button_slot(specials[n].1)));
+    let mut entries = vec![None; specials.len()];
+    for (&n, entry) in order.iter().zip(placed) {
+        entries[n] = entry;
+    }
+    Some(entries)
 }
 
 /// The special-weapon list entry of the selection's special `slot` (the first own selected unit's list;
@@ -427,6 +439,33 @@ mod tests {
             view: Arc::new(WorldView { units: vec![unit], ..Default::default() }),
             player: PlayerId(1), selected: vec![EntityId(1)], content: Some(db), ..Default::default()
         }
+    }
+
+    #[test]
+    fn the_special_list_is_filled_in_hardpoint_order_and_holds_button_resource_weapons() {
+        use sta_content::Profile;
+        // A button resource weapon on the first hardpoint, a special on the second, both slot 3: the sim counts
+        // resource weapons after the other specials, the list is filled in weapon order.
+        let mut feed = special_slots_feed(Profile::Fo4, &[Some(3)]);
+        let db = feed.content.clone().unwrap();
+        let mut build = ContentDb::builder().profile(Profile::Fo4).features(Profile::Fo4.features());
+        let mut convert = WeaponDef::new("slot_convert", "resourceweapon", WeaponKind::Projectile);
+        convert.resource = Some(sta_content::ResourceWeaponDef { add: [Fixed::ONE; 4], crew: Fixed::ZERO, one_time: false, always_player: false, always_ai: false });
+        convert.raw = Arc::new(sta_odf::resolve("slot_convert", &mut |_| Some("buttonSlot = 3\n".into())).unwrap());
+        build = build.weapon(convert);
+        for w in db.weapons().cloned() {
+            build = build.weapon(w);
+        }
+        let mut ship = db.unit(db.key("slot_ship").unwrap()).unwrap().clone();
+        ship.hardpoints.insert(0, Hardpoint { weapon: DefRef::new("slot_convert"), node: String::new(), arc: None });
+        let db = Arc::new(build.unit(ship).build().unwrap());
+        let mut view = (*feed.view).clone();
+        view.units[0].def = db.key("slot_ship").unwrap();
+        feed.view = Arc::new(view);
+        feed.content = Some(db);
+        let entries: Vec<_> = (0..2).map(|slot| selected_special_entry(&feed, slot)).collect();
+        assert_eq!(entries, vec![Some(6), Some(3)]);
+        assert_eq!(shared(&feed).specials, vec![(1, SpecialKind::Resource), (0, SpecialKind::A2(sta_content::A2Target::Immediate))]);
     }
 
     #[test]
