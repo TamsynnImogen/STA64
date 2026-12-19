@@ -1,4 +1,4 @@
-# PR #NNNN: SOD normals keep the exporter's hard edges
+# PR #2208: SOD normals keep the exporter's hard edges
 
 Evidence grade: measured (installed models' topology); the engine's own normal generation not read.
 
