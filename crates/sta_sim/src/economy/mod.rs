@@ -120,7 +120,6 @@ impl Phase {
             Phase::Idle => MinerPhase::Idle,
         }
     }
-    #[allow(dead_code)] // used by from_rec, which the snapshot calls
     fn from_code(c: u8) -> Phase {
         match c {
             1 => Phase::Mining,
@@ -1598,7 +1597,6 @@ impl Economy {
     }
 
     /// The state in plain form, for the snapshot.
-    #[allow(dead_code)] // the snapshot (separate package) calls it
     pub(crate) fn to_rec(&self) -> EconomyRec {
         EconomyRec {
             stock: self
@@ -1628,7 +1626,6 @@ impl Economy {
         }
     }
 
-    #[allow(dead_code)] // the snapshot (separate package) calls it
     pub(crate) fn from_rec(r: &EconomyRec) -> Economy {
         let mut stock: Vec<_> = r.stock.iter().map(|&(p, s)| (PlayerId(p), s.map(Fixed::from_bits))).collect();
         stock.sort_by_key(|s| s.0);

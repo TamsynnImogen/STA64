@@ -60,7 +60,7 @@ impl Material for PersistentShieldMaterial {
 }
 
 #[derive(Component, Debug, Clone, Copy)]
-pub struct PersistentShield(#[allow(dead_code)] pub EntityId);
+pub struct PersistentShield(#[expect(dead_code, reason = "only `Debug` output reads the unit id")] pub EntityId);
 
 #[derive(Resource, Default)]
 struct OutlineState {

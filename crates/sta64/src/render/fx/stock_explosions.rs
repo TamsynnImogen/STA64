@@ -349,7 +349,7 @@ pub struct StockExplosion {
 #[derive(Component, Debug, Clone)]
 pub struct StockRing {
     /// The unit whose explosion made it; read by the tests.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
     pub unit: EntityId,
     pub born: f64,
     pub radius: f32,

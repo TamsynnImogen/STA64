@@ -346,7 +346,7 @@ fn write_stamp(path: &Path, text: &str) -> std::io::Result<()> {
 
 enum Lock {
     /// Held until dropped.
-    Held(#[allow(dead_code)] std::fs::File),
+    Held(#[expect(dead_code, reason = "held only so the lock lasts until it is dropped")] std::fs::File),
     /// Locking is not available here: the run goes on without.
     Unlocked,
     /// Another process holds it.

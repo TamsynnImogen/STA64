@@ -288,7 +288,6 @@ impl SpriteFont {
 
 /// Horizontal alignment of a block of text inside its width.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum Align {
     #[default]
     Left,
@@ -443,7 +442,6 @@ impl SpriteFont {
 /// The game's named fonts. The GUI cfgs do not name font files (docs/STOCK_HUD_CFG.md);
 /// the games name them by role: the `Font<Role>.spr` of the mounted mod chain.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[allow(dead_code)]
 pub enum FontRole {
     Small,
     Medium,
@@ -451,7 +449,7 @@ pub enum FontRole {
     VeryLarge,
 }
 
-#[allow(dead_code)]
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
 impl FontRole {
     pub const ALL: [FontRole; 4] = [Self::Small, Self::Medium, Self::Large, Self::VeryLarge];
 
@@ -1077,7 +1075,7 @@ pub struct SpriteTextStyle {
 #[derive(Component)]
 pub struct UnderlineRule;
 
-#[allow(dead_code)]
+#[expect(dead_code, reason = "not every builder method has a caller yet")]
 impl SpriteTextStyle {
     pub fn role(role: FontRole) -> Self {
         SpriteTextStyle { role: Some(role), ..default() }

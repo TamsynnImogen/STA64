@@ -45,7 +45,8 @@
 //! regions are measured and which arranged. Armada I and Fleet Operations are not measured.
 
 // The screens are for INT-M4/M5 to start; the binary does not yet.
-#![allow(dead_code, unused_imports)]
+#![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
+#![allow(unused_imports)]
 
 use std::collections::VecDeque;
 use std::hash::{BuildHasher, Hasher};

@@ -84,7 +84,7 @@ impl FontRule {
 /// A font role of the original's text: which base size it asks for. The caller picks it by
 /// what the text is.
 // Title, Big and Small have no caller yet (notices and markup are not wired; see the PR).
-#[allow(dead_code)]
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum StockRole {
     /// Readouts, labels, button labels, tooltips, selection names.
@@ -189,7 +189,7 @@ pub enum HAlign {
 
 /// Vertical alignment of a stock text's line box in its rectangle. (`Bottom` is part of the
 /// rule; no element uses it yet.)
-#[allow(dead_code)]
+#[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum VAlign {
     #[default]

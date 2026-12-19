@@ -199,20 +199,18 @@ impl FogGrid {
     }
 
     /// The cell of a sim-space point, if it is on the grid.
-    #[allow(dead_code)] // read by the minimap (UI-05) and the tests
     pub fn cell_of(&self, x: f32, z: f32) -> Option<usize> {
         let (cx, cz) = ((x - self.min[0]) / self.cell, (z - self.min[1]) / self.cell);
         (cx >= 0.0 && cz >= 0.0 && (cx as usize) < self.w && (cz as usize) < self.h).then(|| cz as usize * self.w + cx as usize)
     }
 
     /// Is the point in sight now? Off the grid: no.
-    #[allow(dead_code)] // read by the minimap (UI-05) and the tests
     pub fn visible_at(&self, x: f32, z: f32) -> bool {
         self.cell_of(x, z).is_some_and(|i| self.visible[i] < 128)
     }
 
     /// Has the point ever been in sight? Off the grid: no.
-    #[allow(dead_code)] // read by the minimap (UI-05) and the tests
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
     pub fn explored_at(&self, x: f32, z: f32) -> bool {
         self.cell_of(x, z).is_some_and(|i| self.explored[i] < 128)
     }
@@ -262,7 +260,7 @@ impl FogGrid {
     }
 
     /// How many cells are in sight now / were ever.
-    #[allow(dead_code)] // read by the minimap (UI-05) and the tests
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
     pub fn counts(&self) -> (usize, usize) {
         (self.visible.iter().filter(|&&v| v < 128).count(), self.explored.iter().filter(|&&v| v < 128).count())
     }

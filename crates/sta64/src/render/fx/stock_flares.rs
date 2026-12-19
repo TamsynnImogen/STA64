@@ -164,7 +164,7 @@ pub enum Anchor {
 #[derive(Component, Debug, Clone)]
 pub struct Flare {
     /// Which flare; read by the tests and by the spark slices that will share the store.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
     pub kind: FlareKind,
     /// The sim unit it hangs on and is visible with.
     pub object: EntityId,
@@ -197,7 +197,7 @@ impl NodeParticles {
         self.slots.iter().filter(|s| s.0 == object).count()
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
     pub fn total(&self) -> usize {
         self.slots.len()
     }

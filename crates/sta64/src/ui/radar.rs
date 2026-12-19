@@ -26,7 +26,7 @@
 //! running against z").
 
 // Wired into the game by INT-M3; until then only the frame runs use it.
-#![allow(dead_code)]
+#![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;

@@ -18,7 +18,7 @@
 //! in the rest of the kit until the SDF font lands; no shader.
 
 // Tooltips and chat are for the HUD and net packages; the binary only sends notices for now.
-#![allow(dead_code)]
+#![expect(dead_code, reason = "module-wide for now: this module has items no non-test code uses yet; they are to be removed or given their own expect, item by item")]
 
 use std::collections::VecDeque;
 

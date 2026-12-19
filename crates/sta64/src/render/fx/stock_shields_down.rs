@@ -79,7 +79,7 @@ pub fn down_model_name(profile: sta_content::Profile, def: &sta_content::UnitDef
 /// What one band of the model needs.
 pub struct BandGeometry {
     /// The node's name (the tests read it).
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "only tests use it"))]
     pub name: String,
     pub mesh: Mesh,
     /// The texture's name.
