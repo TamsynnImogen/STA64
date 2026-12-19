@@ -385,11 +385,15 @@ pub struct ShotCfg {
     pub normal_weapon_team_color: Option<bool>,
     /// Fleet Operations' integer switch for the stock shield hit tint.
     pub shield_effect_damage_colored: Option<bool>,
+    /// `SHIELD_EFFECT_RESCALE` (whole number): Fleet Operations 4 and Roots draw shield hits at
+    /// twice the engine's size when it is 1 (read from the executable, static; the value is read
+    /// from data). See [`ShotCfg::shield_hit_scale`].
+    pub shield_effect_rescale: Option<bool>,
 }
 
 impl ShotCfg {
-    pub const KEYS: [&'static str; 3] = [
-        "BEAM_MISS_LIFETIME", "NORMAL_WEAPON_TEAM_COLOR", "SHIELD_EFFECT_DAMAGE_COLORED",
+    pub const KEYS: [&'static str; 4] = [
+        "BEAM_MISS_LIFETIME", "NORMAL_WEAPON_TEAM_COLOR", "SHIELD_EFFECT_DAMAGE_COLORED", "SHIELD_EFFECT_RESCALE",
     ];
 
     /// Whether normal weapons take the owner's team colour (absent: no, INTERIM).
@@ -405,6 +409,20 @@ impl ShotCfg {
             crate::Profile::FleetOps4 | crate::Profile::Fo4 => self.shield_effect_damage_colored.unwrap_or(true),
             crate::Profile::Fo3 => false,
             _ => true,
+        }
+    }
+
+    /// The size factor of a shield hit's cap, on all three axes, over the engine's own size. The
+    /// FO 3.x hook always doubles it; the Fleet Operations 4 hooks (FleetOps4, and Roots under
+    /// `Fo4`) double it only when `SHIELD_EFFECT_RESCALE` is 1 (read from the executable,
+    /// static). Absent key: no doubling (INTERIM: the hooks' default for an absent key was not
+    /// read; the shipped FO 4 and Roots headers set it to 1). Roots' per-craft `shieldScale`
+    /// multiplies on top of this. Armada I, Armada II and Native: 1.
+    pub fn shield_hit_scale(&self, profile: crate::Profile) -> f32 {
+        match profile {
+            crate::Profile::Fo3 => 2.0,
+            crate::Profile::FleetOps4 | crate::Profile::Fo4 if self.shield_effect_rescale == Some(true) => 2.0,
+            _ => 1.0,
         }
     }
 
@@ -426,6 +444,12 @@ impl ShotCfg {
             match cfg.i64("SHIELD_EFFECT_DAMAGE_COLORED") {
                 Some(v) => out.shield_effect_damage_colored = Some(v == 1),
                 None => warnings.push(Warning::new("RTS_CFG.h", "SHIELD_EFFECT_DAMAGE_COLORED is not a whole number; treated as unset")),
+            }
+        }
+        if cfg.raw("SHIELD_EFFECT_RESCALE").is_some() {
+            match cfg.i64("SHIELD_EFFECT_RESCALE") {
+                Some(v) => out.shield_effect_rescale = Some(v == 1),
+                None => warnings.push(Warning::new("RTS_CFG.h", "SHIELD_EFFECT_RESCALE is not a whole number; treated as unset")),
             }
         }
         out
@@ -2345,6 +2369,33 @@ mod shot_cfg_tests {
         let (invalid, warnings) = parse("int SHIELD_EFFECT_DAMAGE_COLORED = invalid;");
         assert_eq!(warnings, 1);
         assert!(invalid.shield_damage_tint(Profile::Fo4));
+    }
+
+    #[test]
+    fn shield_hit_scale_follows_each_fleet_ops_hook() {
+        use crate::Profile;
+
+        // Absent key: only the FO 3.x hook doubles (it ignores the switch).
+        let absent = ShotCfg::default();
+        assert_eq!(absent.shield_hit_scale(Profile::Fo3), 2.0);
+        for profile in [Profile::FleetOps4, Profile::Fo4, Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native] {
+            assert_eq!(absent.shield_hit_scale(profile), 1.0, "{profile:?}");
+        }
+        for (value, doubled) in [(1, true), (0, false), (2, false), (-1, false)] {
+            let (cfg, warnings) = parse(&format!("int SHIELD_EFFECT_RESCALE = {value};"));
+            assert_eq!(warnings, 0);
+            let want = if doubled { 2.0 } else { 1.0 };
+            for profile in [Profile::FleetOps4, Profile::Fo4] {
+                assert_eq!(cfg.shield_hit_scale(profile), want, "{profile:?} = {value}");
+            }
+            assert_eq!(cfg.shield_hit_scale(Profile::Fo3), 2.0, "FO 3.x doubles whatever the switch says");
+            for profile in [Profile::Sta1Classic, Profile::Sta2Classic, Profile::Native] {
+                assert_eq!(cfg.shield_hit_scale(profile), 1.0, "{profile:?} has no such switch");
+            }
+        }
+        let (invalid, warnings) = parse("int SHIELD_EFFECT_RESCALE = big;");
+        assert_eq!(warnings, 1);
+        assert_eq!(invalid.shield_hit_scale(Profile::Fo4), 1.0);
     }
 
     #[test]
