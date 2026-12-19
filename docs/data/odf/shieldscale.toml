@@ -2,6 +2,6 @@ key = "shieldscale"
 
 [support]
 status = "partial"
-note = "Roots: a non-zero value scales the craft's shield hit and shields-down drawing about the shield's centre. Its other Roots uses are not applied yet: the ordnance hit volume, the selection ring and the placement buffer that shares its slot."
+note = "Roots only (the key takes over the craft-class slot stock used for upBuffer; default zero, no scaling). Rule (executable, static): when non-zero, an ordnance hit test against a craft's shield uses the shield ellipsoid with its radii multiplied by shieldScale, and the hit point, the end of a beam and the shield-hit effect's frame lie on that scaled surface; the craft's selection effect is drawn shieldScale times larger; the shield draw also multiplies by it, but only for an object drawn with its own scale, which craft normally are not (inferred). The stock placement routine still reads the slot as the up buffer, but the Fleet Operations hooks replace that routine (not traced). STA64: the shield hit and shields-down drawing is scaled about the shield's centre; not yet: the hit test, beam end and hit placement on the scaled ellipsoid, the selection effect (STA64 draws another selection marker for Roots), and whether the shields-down drawing should scale at all (docs/todo/odf-roots-loss-shield.md). STA64 reads no vertical placement buffer in any profile. Armada I, stock Armada II, FO 3.x and FO 4 have no such key."
 ignored = ["A1", "A2", "FO3", "FO4"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

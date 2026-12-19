@@ -410,8 +410,14 @@ impl Specials {
     /// setter drops any decrease; the object stays a target and a destroy call still removes it
     /// (read from the executable and the hooks, static). Not `CraftCannotDie`
     /// ([`crate::view::UnitFlags::IMMORTAL`]), which keeps its own rules.
-    pub(crate) fn invincible(&self, db: Option<&ContentDb>, unit: &crate::world::Entity) -> bool {
-        self.invincible.get(unit.id).copied().unwrap_or_else(|| crate::combat::damage::invincible(db, unit))
+    ///
+    /// A shield remodulation (Armada II family) holds the same flag: its timed effect sets it on
+    /// every update while it lasts and clears it when it ends, whatever the class or a mission
+    /// said before ([`Sim::end_remodulation`](crate::Sim::end_remodulation); read from the
+    /// executable, static).
+    pub(crate) fn invincible(&self, db: Option<&ContentDb>, unit: &crate::world::Entity, now: Tick) -> bool {
+        self.a2_invulnerable(unit.id, now)
+            || self.invincible.get(unit.id).copied().unwrap_or_else(|| crate::combat::damage::invincible(db, unit))
     }
 
     /// `Edit::Invincible`: false for anything gone or dying.

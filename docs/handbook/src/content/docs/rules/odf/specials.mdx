@@ -26,6 +26,7 @@ sources:
   - crates/sta_sim/src/colony/beam.rs
   - crates/sta_sim/src/colony/mod.rs
   - crates/sta_sim/src/specials/a1.rs
+  - crates/sta_sim/src/specials/a1_support.rs
 adr:
   - "0004 D1"
   - "0004 D11"
@@ -369,6 +370,23 @@ Roots also reads `avoidanceClass` as a tag for the two aura specials: in `fo4` a
 weapon enhancer's aura passes over an allied unit whose class is one of two
 tag values, and a sensor scrambler's aura over an allied unit of one of two
 others (one value is common to both). The cloak aura skips nobody.
+
+## Shield remodulation and the engineering team
+
+A shield remodulation makes its target invincible while it lasts: no hit
+damages it, and a script cannot lower its hull. When it ends, the target's
+invincible flag is cleared, also when the unit's own `invincible` key or a
+mission had set it. Every Armada II family game.
+
+An engineering team's ordnance repairs all of the target's systems at once and
+raises its shields to `shieldsReturned` times their maximum when they are
+lower; it never lowers them. Without the key a fixed built-in default applies. In the
+Armada II family the factor is not capped at one, so a value above one lifts the
+shields over their maximum.
+
+```ini title="my_engineers.odf"
+shieldsReturned = 0.75
+```
 
 ## Fleet Operations special abilities
 

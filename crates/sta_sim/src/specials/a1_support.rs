@@ -38,14 +38,17 @@ impl Sim {
         let Some(unit) = self.units.get_mut(target) else {
             return;
         };
-        let fraction = shields_returned.max(Fixed::ZERO).min(Fixed::ONE);
         if a1 {
+            let fraction = shields_returned.max(Fixed::ZERO).min(Fixed::ONE);
             unit.hull[0] = unit.hull[0].max(unit.hull[1] * fraction);
         } else {
-            let threshold = unit.shields.max * fraction;
+            // The Armada II family raises the shields to `shieldsReturned` times their maximum
+            // when they are lower and never lowers them; the factor is not capped at one, so a
+            // value above one lifts them over their maximum (read from the executable, static).
             let pools = if unit.shields.directional { 4 } else { 1 };
-            for pool in &mut unit.shields.now[..pools] {
-                *pool = (*pool).max(threshold);
+            let caps = unit.shields.caps();
+            for (pool, cap) in unit.shields.now[..pools].iter_mut().zip(caps) {
+                *pool = (*pool).max(cap * shields_returned);
             }
         }
     }

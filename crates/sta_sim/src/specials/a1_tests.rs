@@ -49,9 +49,14 @@ fn world_with(tech: Option<&str>, cases: &[K], shot_speed: Fixed) -> Sim {
 
 /// As [`world_with`], with the reflector's authored reflection chances (A2 profiles read them; `None` is A1's).
 fn world_reflecting(tech: Option<&str>, cases: &[K], shot_speed: Fixed, reflect_chance: Option<(Fixed, Fixed)>) -> Sim {
+    world_reflecting_in(Profile::Sta1Classic, tech, cases, shot_speed, reflect_chance)
+}
+
+/// As [`world_reflecting`], under `profile`.
+fn world_reflecting_in(profile: Profile, tech: Option<&str>, cases: &[K], shot_speed: Fixed, reflect_chance: Option<(Fixed, Fixed)>) -> Sim {
     let mut builder = ContentDb::builder()
-        .profile(Profile::Sta1Classic)
-        .features(Profile::Sta1Classic.features());
+        .profile(profile)
+        .features(profile.features());
     let mut weapon_names = Vec::new();
     for (i, &kind) in cases.iter().enumerate() {
         let name = format!("special{i}");
@@ -391,23 +396,27 @@ fn the_view_lists_each_hold_as_a_status_with_its_end() {
     assert!(out.view.a1_specials.statuses.is_empty(), "{:?}", out.view.a1_specials.statuses);
 }
 
-/// A reflector authored with a reflection ratio of zero reflects nothing; it is a switch other rules read (a yard's
-/// repeat build), so the view draws nothing for it: no status and no effect row. The press still turns it on,
-/// which the button shows (`active`). Read from the executable, static (the effect is skipped for ratio zero); a yard with it on in play draws nothing.
+/// Roots: a reflector authored with a reflection ratio of zero reflects nothing; it is a switch other rules read (a
+/// yard's repeat build), so the view draws nothing for it: no status and no effect row. The press still turns it on,
+/// which the button shows (`active`). Read from the executable, static (the Roots executable skips the effect for
+/// ratio zero); a yard with it on in play draws nothing. Every other Armada II family profile draws it as any
+/// reflector (the stock routine and the hooks have no such test; read from the executables, static).
 #[test]
-fn a_reflector_that_reflects_nothing_draws_nothing_but_stays_on() {
-    let mut sim = world_reflecting(None, &[K::Reflector], Fixed::from_int(6000), Some((Fixed::ZERO, Fixed::ZERO)));
-    let caster = spawn(&mut sim, "caster", 1, 0);
-    let out = sim.step(&[special(caster, 0, Target::None)]);
-    assert!(a1_special_active(&out.view, caster, 0), "the switch is on");
-    assert!(out.view.a1_specials.statuses.is_empty(), "{:?}", out.view.a1_specials.statuses);
-    assert!(out.view.a1_specials.effects.is_empty(), "{:?}", out.view.a1_specials.effects);
-    // A real reflector still draws.
-    let mut sim = world_reflecting(None, &[K::Reflector], Fixed::from_int(6000), Some((Fixed::ONE / Fixed::from_int(2), Fixed::ZERO)));
-    let caster = spawn(&mut sim, "caster", 1, 0);
-    let out = sim.step(&[special(caster, 0, Target::None)]);
-    assert_eq!(out.view.a1_specials.statuses.len(), 1);
-    assert_eq!(out.view.a1_specials.effects.len(), 1);
+fn a_reflector_that_reflects_nothing_draws_nothing_in_roots_but_stays_on() {
+    for (profile, draws) in [(Profile::Fo4, false), (Profile::Sta2Classic, true), (Profile::Fo3, true), (Profile::FleetOps4, true)] {
+        let mut sim = world_reflecting_in(profile, None, &[K::Reflector], Fixed::from_int(6000), Some((Fixed::ZERO, Fixed::ZERO)));
+        let caster = spawn(&mut sim, "caster", 1, 0);
+        let out = sim.step(&[special(caster, 0, Target::None)]);
+        assert!(a1_special_active(&out.view, caster, 0), "{profile:?}: the switch is on");
+        assert_eq!(out.view.a1_specials.statuses.len(), usize::from(draws), "{profile:?}: {:?}", out.view.a1_specials.statuses);
+        assert_eq!(out.view.a1_specials.effects.len(), usize::from(draws), "{profile:?}: {:?}", out.view.a1_specials.effects);
+        // A real reflector still draws.
+        let mut sim = world_reflecting_in(profile, None, &[K::Reflector], Fixed::from_int(6000), Some((Fixed::ONE / Fixed::from_int(2), Fixed::ZERO)));
+        let caster = spawn(&mut sim, "caster", 1, 0);
+        let out = sim.step(&[special(caster, 0, Target::None)]);
+        assert_eq!(out.view.a1_specials.statuses.len(), 1, "{profile:?}");
+        assert_eq!(out.view.a1_specials.effects.len(), 1, "{profile:?}");
+    }
 }
 
 #[test]
@@ -613,4 +622,51 @@ fn an_area_hold_with_hit_condition_two_takes_neutrals_but_not_allies() {
     assert!(!sim.subsystem_state(neutral, Subsystem::Engines).unwrap().0, "the neutral is held");
     assert!(!sim.subsystem_state(enemy, Subsystem::Engines).unwrap().0, "the enemy is held");
     assert!(sim.subsystem_state(ally, Subsystem::Engines).unwrap().0, "the ally is skipped");
+}
+
+/// The Armada II family's engineering team raises the shields to `shieldsReturned` times their
+/// maximum when they are lower, never lowers them, and does not cap the factor at one (read
+/// from the executable, static): a factor above one lifts them over the maximum.
+#[test]
+fn the_armada_two_engineering_team_does_not_cap_shields_returned_at_one() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let mut patient = craft("patient", &[]);
+        patient.shields.max = Fixed::from_int(100);
+        let db = ContentDb::builder().profile(profile).features(profile.features()).unit(patient).build().unwrap();
+        let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "test".into(), control: Control::Idle };
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 3, map: Arc::new(MapDef::empty()), content: Arc::new(db), players: vec![seat], options: GameOptions::default(),
+        });
+        let id = spawn(&mut sim, "patient", 1, 0);
+        let db = sim.content().unwrap().clone();
+        sim.units.get_mut(id).unwrap().shields.now[0] = Fixed::from_int(20);
+        sim.a1_engineering(&db, id, Fixed::from_int(3) / Fixed::from_int(2));
+        assert_eq!(sim.units.get(id).unwrap().shields.now[0], Fixed::from_int(150), "{profile:?}: over the maximum");
+        sim.a1_engineering(&db, id, Fixed::ONE / Fixed::from_int(2));
+        assert_eq!(sim.units.get(id).unwrap().shields.now[0], Fixed::from_int(150), "{profile:?}: never lowered");
+    }
+}
+
+/// Directional shields: each facing is raised to `shieldsReturned` times its own cap, not times
+/// the total maximum.
+#[test]
+fn the_engineering_team_raises_each_shield_facing_to_its_own_cap() {
+    let mut patient = craft("patient", &[]);
+    patient.shields.max = Fixed::from_int(100);
+    let profile = Profile::Native;
+    let db = ContentDb::builder().profile(profile).features(profile.features()).unit(patient).build().unwrap();
+    let seat = PlayerSetup { id: PlayerId(1), team: TeamId(1), race: "test".into(), control: Control::Idle };
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 3, map: Arc::new(MapDef::empty()), content: Arc::new(db), players: vec![seat], options: GameOptions::default(),
+    });
+    let id = spawn(&mut sim, "patient", 1, 0);
+    let db = sim.content().unwrap().clone();
+    {
+        let shields = &mut sim.units.get_mut(id).unwrap().shields;
+        shields.directional = true;
+        shields.facing_template = Some([40, 20, 20, 20].map(Fixed::from_int));
+        shields.now = [Fixed::ZERO; 4];
+    }
+    sim.a1_engineering(&db, id, Fixed::ONE / Fixed::from_int(2));
+    assert_eq!(sim.units.get(id).unwrap().shields.now, [20, 10, 10, 10].map(Fixed::from_int));
 }

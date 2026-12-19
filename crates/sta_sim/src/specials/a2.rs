@@ -1307,6 +1307,9 @@ impl Sim {
                 if effect.status == Status::Fleet(fleet_ops4::Status::Repair) {
                     self.fleet_repair_effects(effect.target);
                 }
+                if effect.status == Status::Remodulate {
+                    self.end_remodulation(effect.target);
+                }
                 if let Status::Boarding { size, team } = effect.status {
                     self.commando_boards(db, effect.target, effect.source, size, team);
                 }
@@ -1529,6 +1532,13 @@ impl Sim {
         }
     }
 
+    /// A shield remodulation's end: the original's timed effect clears the object's invincible
+    /// flag as it goes, so an object whose class or mission made it invincible loses that too
+    /// (read from the executable, static). A second remodulation still running keeps it covered.
+    pub(crate) fn end_remodulation(&mut self, target: EntityId) {
+        self.specials.set_invincible(&self.units, target, false);
+    }
+
     fn a2_polaron(&mut self, db: &ContentDb, target: EntityId) -> Option<Subsystem> {
         let u = self.units.get(target)?;
         let def = db.unit(u.def)?;
@@ -1617,8 +1627,7 @@ impl Sim {
                 }
             }
             // Type 10 takes the same hull-damage path as type 0 (read from the executable, static).
-            0 | 10 if !self.specials.a2_invulnerable(id, self.clock)
-                && !self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u)) => {
+            0 | 10 if !self.units.get(id).is_some_and(|u| self.specials.invincible(self.content.as_deref(), u, self.clock)) => {
                 let u = self.units.get_mut(id)?;
                 let floor = if u.flags.contains(UnitFlags::IMMORTAL) {
                     Fixed::ONE

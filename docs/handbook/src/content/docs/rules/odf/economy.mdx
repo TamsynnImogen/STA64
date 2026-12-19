@@ -13,6 +13,7 @@ sources:
   - crates/sta_sim/src/economy/recycle.rs
   - crates/sta_content/src/build_time.rs
   - crates/sta_sim/src/production/mod.rs
+  - crates/sta_sim/src/specials/a1.rs
   - crates/sta_sim/src/setup.rs
   - crates/sta_sim/src/economy/freight_rules.rs
   - crates/sta_sim/src/production/site.rs
@@ -301,9 +302,11 @@ dilithiumConversionRate = 0.75
 
 ## Yards, build lists and recycling per game
 
-On FleetOps4 and Roots yards that charge when work starts, an active
+On Roots yards that charge when work starts, an active
 missile reflector with `reflectMissile = 1` and `reflectionRatio = 0`
-turns on repeat construction. Each completed product goes to the back of
+turns on repeat construction. The rule is a change in the Roots engine
+itself, so FleetOps4 yards do not repeat, and only Roots hides such a
+reflector's shield effect and sound. Each completed product goes to the back of
 the queue unpaid. A queue that was full just before completion has no
 room for that copy. A yard that evolves or is used up cannot repeat.
 

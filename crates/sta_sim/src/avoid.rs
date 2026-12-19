@@ -418,14 +418,17 @@ impl Sim {
             self.craft_shifts(&living)
         };
         let obstacles = self.obstacles();
+        // Ascending id: the planet each detonator craft's weapon targets, which does not push it.
+        let detonating: Vec<(EntityId, EntityId)> = bodies.iter().filter_map(|b| Some((b.id, self.detonator_planet(b.id)?))).collect();
         for b in bodies.iter().filter(|body| body.movable) {
             let dock = self.economy.collision_dock_of(b.id);
+            let detonating = detonating.binary_search_by_key(&b.id, |d| d.0).ok().map(|i| detonating[i].1);
             let at = shifts.binary_search_by_key(&b.id, |x| x.0);
             let (mut sx, mut sz) = at.map_or((Fixed::ZERO, Fixed::ZERO), |i| shifts[i].1);
             let from = (sx, sz);
             for o in obstacles
                 .iter()
-                .filter(|o| o.blocks(b.id, dock))
+                .filter(|o| o.blocks(b.id, dock) && (detonating.is_none() || o.source != detonating))
             {
                 let p = Vec3 {
                     x: b.pos.x + sx,
@@ -456,7 +459,8 @@ impl Sim {
                 }
                 if u.pos != previous {
                     let radius = bodies.binary_search_by_key(&id, |b| b.id).map_or(Fixed::ZERO, |i| bodies[i].radius);
-                    constrain_position(&mut self.confinement, u, previous, radius, &obstacles, self.economy.collision_dock_of(id));
+                    let skip = detonating.binary_search_by_key(&id, |d| d.0).ok().map(|i| detonating[i].1);
+                    constrain_position_skipping(&mut self.confinement, u, previous, radius, &obstacles, self.economy.collision_dock_of(id), skip);
                 }
             }
         }
@@ -530,9 +534,22 @@ pub(crate) fn constrain_position(
     obstacles: &[Obstacle],
     dock: Option<EntityId>,
 ) {
+    constrain_position_skipping(confinement, unit, previous, radius, obstacles, dock, None);
+}
+
+/// [`constrain_position`] that leaves out the solid of `skip` (a detonator craft's target planet).
+pub(crate) fn constrain_position_skipping(
+    confinement: &mut crate::boundary::state::Confinement,
+    unit: &mut crate::Unit,
+    previous: Vec3,
+    radius: Fixed,
+    obstacles: &[Obstacle],
+    dock: Option<EntityId>,
+    skip: Option<EntityId>,
+) {
     let Some(volume) = confinement.position_updated(unit) else { return };
     use crate::boundary::contact::{contact, distance, legal_target};
-    let solids: Vec<_> = obstacles.iter().filter(|o| o.blocks(unit.id, dock)).map(|o| o.solid).collect();
+    let solids: Vec<_> = obstacles.iter().filter(|o| o.blocks(unit.id, dock) && (skip.is_none() || o.source != skip)).map(|o| o.solid).collect();
     let desired = unit.pos;
     if legal_target(&volume, previous, desired, radius, &solids) { return; }
     let replacement = solids.iter().enumerate().filter_map(|(index, solid)| {
