@@ -6,6 +6,6 @@ kind = "int"
 purpose = "Craft speed on move orders without targets or when chasing moving targets; needs combatSpeed above 0"
 
 [support]
-status = { A1 = "yes", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+status = { A1 = "yes", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "yes" }
 note = "Class-level physics, all games (executable, static). Armada I: STA64 matches. Armada II family: with a positive combatSpeed an absent impulseSpeed takes the craft root class value (no craft class overrides it) and the unit moves; STA64 follows. An explicit value of zero or less with a positive combatSpeed: the original keeps a control that cannot move and turns at its full turn rate (the at-rest speed ratio is undefined); every shipped file of this shape has zero turn keys, so STA64's static unit matches, and a mod with non-zero turn keys differs (STA64's choice). A physics file whose combatSpeed is absent, zero or less leaves the craft without a flight control: it never moves or turns and the file's impulseSpeed is ignored (the class keeps its parent's values, which nothing that moves a craft without a control reads); STA64 makes such a unit static (with a load warning when the file sets a positive `impulseSpeed`), which matches. The one limit left is the turn-in-place case above; the Fleet Operations hooks and the Roots engine leave the rule unchanged (executable, static)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
