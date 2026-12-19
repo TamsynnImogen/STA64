@@ -1,4 +1,4 @@
-# PR #NUMBER: ODF: move goal, depth and collision radius per game
+# PR #2234: ODF: move goal, depth and collision radius per game
 
 Evidence grade for every row: read from the executable, static. Armada I and Native are
 unchanged.
