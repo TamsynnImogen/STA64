@@ -1,4 +1,4 @@
-# In-game button sounds from the race ODF (PR #NN)
+# In-game button sounds from the race ODF (PR #2237)
 
 ## Needs your check
 

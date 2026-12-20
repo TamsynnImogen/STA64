@@ -1,4 +1,4 @@
-# PR #NN: Audio: in-game button sounds come from the race ODF
+# PR #2237: Audio: in-game button sounds come from the race ODF
 
 | key / rule | profiles | before (STA64) | after | why |
 |---|---|---|---|---|
