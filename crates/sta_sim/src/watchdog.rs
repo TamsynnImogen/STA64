@@ -38,10 +38,10 @@
 //! cleared like any other and may raise the event again after another
 //! interval.
 //!
-//! The rule is STA64's own, after the Armada II planner's (read from the
-//! executable, static): a unit that gets no 100 units nearer its waypoint in
-//! about 15 s plans again, and stops when no plan is found. STA64's windows
-//! are longer, for slow and large craft that turn and gather speed slowly.
+//! The original Armada II replans when a unit stops gaining ground for a
+//! while, and stops it when no plan is found (read from the executable,
+//! static). STA64's windows are its own tuning, longer for slow and large
+//! craft that turn and gather speed slowly.
 //! No original-game measurement of how a stuck craft ends was made (not
 //! measured).
 //!
@@ -65,7 +65,8 @@ use crate::{Sim, SimEvent, TICK_HZ};
 pub(crate) const REPLAN: u64 = 20 * TICK_HZ as u64;
 /// Ticks with no progress after the replan before the order ends: 40 s.
 pub(crate) const GIVE_UP: u64 = 40 * TICK_HZ as u64;
-/// Units nearer than the least way left so far that count as progress.
+/// Units nearer than the least way left so far that count as progress: the margin the
+/// Armada II planner asks of a unit before it replans (read from the executable, static).
 const PROGRESS: i32 = 100;
 /// The least threshold, for the slowest craft.
 const GAIN: i32 = 8;
