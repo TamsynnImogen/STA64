@@ -224,13 +224,18 @@ impl Sim {
         {
             return;
         }
+        // Only a seat's side has a bit (the snapshot refuses any other).
+        if !self.is_seat_owner(o.owner) {
+            return;
+        }
         let team = o.owner;
         InvalidTargets::or(&mut self.invalid_targets.next, target, team);
     }
 
     /// A holding or tractor beam of `w` from `owner` held on `target` this update: the engine's
     /// beam hits its target every update, which stamps the target's last enemy hit as any hit
-    /// does (`alert`: the yellow alert window, the guard's answer, the Roots keep above), unless
+    /// does (`alert`: the yellow-alert opportunity window, the automatic specials' under-attack
+    /// test, the Roots keep above; it does not note the attacker for the assist), unless
     /// the target is phase cloaked or hidden in a nebula from an owner that is not (read from the
     /// executables, static). Ordnance with the Fleet Operations hooks' `registerTargetHit = 0`
     /// stamps nothing, as its other hits do not (the hook's effect here is not traced; todo).
@@ -259,7 +264,7 @@ impl Sim {
         if !db.profile().is_armada2() || w.base.force_invalidate_target != Some(true) {
             return;
         }
-        let Some(team) = self.units.get(caster).map(|u| u.owner) else { return };
+        let Some(team) = self.units.get(caster).map(|u| u.owner).filter(|&p| self.is_seat_owner(p)) else { return };
         if self.units.get(target).is_some_and(|t| !t.flags.contains(UnitFlags::DYING)) {
             self.invalid_targets.mark_now(target, team);
         }
@@ -277,6 +282,11 @@ impl Sim {
         for team in teams {
             self.invalid_targets.clear_team(target, team);
         }
+    }
+
+    /// Is `owner` one of the match's seats (the only sides the marks carry)?
+    fn is_seat_owner(&self, owner: PlayerId) -> bool {
+        self.players.iter().any(|(p, _)| *p == owner)
     }
 
     /// Is `t` marked for `u`'s team?

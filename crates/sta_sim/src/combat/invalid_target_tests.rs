@@ -354,27 +354,43 @@ fn an_attack_without_a_target_waits_for_the_mark_on_the_only_enemy_to_go() {
 }
 
 #[test]
-fn an_idle_craft_does_not_take_up_an_attacker_its_side_holds() {
-    for (flag, answers) in [(false, true), (true, false)] {
-        let mut s = scene(Profile::Sta2Classic, hold(flag, None), false);
-        let db = Arc::clone(s.sim.content.as_ref().unwrap());
-        // The only enemy is an armed unit of seat 1 in reach of the gunner, which fires at it.
-        for id in [s.target, s.outsider] {
-            assert!(s.sim.despawn(id, None));
-        }
-        let attacker = s.sim.spawn_def(db.key("fx_gunner").unwrap(), PlayerId(1), at(100, 300), (Fixed::ZERO, -Fixed::ONE)).unwrap();
-        let u = s.sim.units.get_mut(attacker).unwrap();
-        u.flags = u.flags.with(crate::view::UnitFlags::ENGINES_OFF, true);
-        let c = order(0, Order::Special { units: vec![s.caster], slot: 0, target: Target::Entity(attacker) });
-        let gunner = s.gunner;
+fn a_search_and_destroy_roams_on_past_an_enemy_its_side_holds() {
+    for profile in ARMADA_TWO {
+        let mut s = scene(profile, hold(true, None), false);
+        s.sim.bounds = Some((at(-2000, -2000), at(2000, 2000)));
+        // The held target is the only enemy.
+        assert!(s.sim.despawn(s.outsider, None));
+        let (gunner, target) = (s.gunner, s.target);
+        let c = cast(&s);
         WorldSource::step(&mut s.sim, &[c]);
-        let mut engaged = false;
-        for _ in 0..300 {
-            WorldSource::step(&mut s.sim, &[]);
-            engaged |= s.sim.weapons.attack_of(gunner) == Some(attacker);
-        }
-        assert_eq!(engaged, answers, "flag {flag}");
+        WorldSource::step(&mut s.sim, &[]);
+        let hunt = order(0, Order::SearchAndDestroy { units: vec![gunner] });
+        assert!(shots_at(&mut s, gunner, target, 30, &[(0, hunt)]).is_empty(), "{profile:?}: holds fire");
+        assert_eq!(s.sim.specials.holding_beam_counts(&s.sim.units).len(), 1, "{profile:?}: the hold lasts");
+        assert!(matches!(s.sim.scripted.job(gunner), Some(crate::orders::Job::SearchAndDestroy)), "{profile:?}");
+        assert!(s.sim.unit(gunner).unwrap().target.is_some(), "{profile:?}: it roams to a map point");
     }
+}
+
+#[test]
+fn a_unit_of_no_seat_marks_nothing_and_the_snapshot_loads() {
+    let mut s = scene(Profile::Sta2Classic, hold(true, None), false);
+    let db = Arc::clone(s.sim.content.as_ref().unwrap());
+    let stray = s.sim.spawn_def(db.key("fx_caster").unwrap(), PlayerId(5), at(-300, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let w = db.weapon(db.key("fx_hold").unwrap()).unwrap();
+    let target = s.target;
+    s.sim.mark_on_commanded_special(&db, w, stray, target);
+    assert!(s.sim.invalid_targets.is_empty(), "no cast mark for a side that is no seat");
+    s.sim.begin_invalid_marks(&db, &[]);
+    s.sim.mark_from_ordnance(&db, w, stray, target);
+    let from = s.sim.events.len();
+    s.sim.finish_invalid_marks(&db, from);
+    assert!(s.sim.invalid_targets.is_empty(), "no ordnance mark for a side that is no seat");
+    // A seat's unit marks in the same way.
+    s.sim.mark_on_commanded_special(&db, w, s.caster, target);
+    assert!(s.sim.invalid_targets.marked(target, PlayerId(0)));
+    let back = Sim::from_snapshot(&s.sim.snapshot(), Some(db)).unwrap();
+    assert_eq!(back.invalid_targets.rows(), s.sim.invalid_targets.rows());
 }
 
 #[test]

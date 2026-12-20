@@ -729,8 +729,9 @@ impl Sim {
                     // Armada II family: an enemy in reach that is left out only because it is marked
                     // invalid for the craft's team keeps the attack without a target alive: the
                     // engine keeps the command and picks again every update, so the craft takes the
-                    // enemy once the mark is gone (read from the executable, static).
-                    let held_back = pick.is_none() && db.profile().is_armada2() && self.units.iter().any(|t| {
+                    // enemy once the mark is gone (read from the executable, static). A search and
+                    // destroy moves on instead (the hunt passes marked enemies over and roams).
+                    let held_back = pick.is_none() && db.profile().is_armada2() && !matches!(job, Job::SearchAndDestroy) && self.units.iter().any(|t| {
                         self.marked_for(u, t) && flat(pos, t.pos) <= reach
                             && targeting::candidate(&db, u, t, dip, &self.perception, seen, Some(&self.switches), derelicts)
                     });

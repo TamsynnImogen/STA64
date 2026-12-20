@@ -324,9 +324,7 @@ impl Sim {
                     continue;
                 }
                 if let Some((_, by)) = self.engagement.hit.get(a.id)
-                    // An attacker marked invalid for the craft's team is not answered
-                    // (`invalid_target`): the engine's idle craft takes no such target.
-                    && let Some(t) = self.units.get(*by).filter(|t| candidate(&db, u, t, dip, &self.perception, seen, None, derelicts) && !self.marked_for(u, t))
+                    && let Some(t) = self.units.get(*by).filter(|t| candidate(&db, u, t, dip, &self.perception, seen, None, derelicts))
                 {
                     pick = Some(t.id);
                     break;
