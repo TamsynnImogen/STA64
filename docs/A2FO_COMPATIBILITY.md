@@ -85,6 +85,18 @@ restored into the same content digest, a replay and a second peer. Check Linux
 and Windows with the same inputs. Prefer synthetic fixtures and hold real
 install comparisons locally. Record skipped tests and unknown profiles.
 
+### Producer submenus after the baseline
+
+Row 61 (#2284) is partial. On A2-family shipyards and starbases,
+`buildItemXRefitY` contributes real child products in numeric order to
+the resolved build list. Normal admission, technology and cost checks
+then use those classes. Missing children cannot turn the presentation
+parent into a product or leave an unrestricted queue. See
+`sta_sim/tests/producer_pages.rs` for inherited definitions, direct
+commands, stock, snapshot and replay. This publishes a flat list.
+Nested UI navigation, research pods, AI verification and row 60's
+four-method hybrid producer remain open.
+
 ### KA2 Anniversary Edition 1.6
 
 The [1.6 release listing](https://www.moddb.com/downloads/klingon-academy-ii-anniversary-edition-v16)

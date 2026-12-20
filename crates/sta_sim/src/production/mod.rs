@@ -582,7 +582,9 @@ impl Production {
         let (Some(bd), Some(product)) = (db.unit(bdef), db.unit(what)) else {
             return false;
         };
-        if bd.research_build.is_empty() && !bd.build.list.is_empty() && !bd.build.list.iter().any(|r| r.key == what) {
+        if bd.research_build.is_empty() && (bd.build.has_submenus || !bd.build.list.is_empty())
+            && !bd.build.list.iter().any(|r| r.key == what)
+        {
             return false;
         }
         if !self.admits_officer_upgrade(b, bd, product)

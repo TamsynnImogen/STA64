@@ -767,11 +767,23 @@ pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, co
     d.build.setup_scale = crate::build_time::SetupScale::of(profile, &file, ship, evolve, trade_station);
     d.build.officers = r.fixed("officerCost");
     let item_limit = build_item_limit(profile);
-    for (_, raw) in numbered(odf, "builditem").into_iter().filter(|(index, _)| item_limit.is_none_or(|limit| *index < limit)) {
+    // Publish actual products to the shared AI, tech and order paths.
+    // Research pods and module catalogues have their own indexed rules.
+    let pages = if profile.is_armada2() && matches!(d.class.0.as_str(), "shipyard" | "starbase") {
+        build_pages(odf)
+    } else {
+        Default::default()
+    };
+    for (slot, raw) in numbered(odf, "builditem").into_iter().filter(|(index, _)| item_limit.is_none_or(|limit| *index < limit)) {
         let item = raw.trim().trim_matches('"').trim();
         // `NULL` leaves a gap in the button grid; it is not a reference.
         if !item.is_empty() && !item.eq_ignore_ascii_case("null") {
-            d.build.list.push(DefRef::new(item));
+            if let Some(page) = pages.get(&slot) {
+                d.build.has_submenus = true;
+                d.build.list.extend(page.values().map(|child| DefRef::new(child.as_str())));
+            } else {
+                d.build.list.push(DefRef::new(item));
+            }
         }
     }
     d.build.availability = crate::build_availability::read(odf, profile, &file, r.warnings);
@@ -1009,6 +1021,28 @@ const A2_BUILD_ITEMS: u32 = 14;
 /// `buildItem#` entries the Fleet Operations hooks (3.x, Evolution, Roots) read
 /// (read from the hook, static).
 const FO_HOOK_BUILD_ITEMS: u32 = 57;
+
+/// A2FOHybridBuild's presentation ODF is never itself a product. Child
+/// indices are sparse and numeric. A child keeps its own product identity,
+/// so ordinary definition resolution and missing-reference warnings apply.
+fn build_pages(odf: &Odf) -> std::collections::BTreeMap<u32, std::collections::BTreeMap<u32, String>> {
+    fn slot(index: &str) -> Option<u32> {
+        if !index.bytes().all(|b| b.is_ascii_digit()) { return None; }
+        index.parse::<u32>().ok().filter(|i| *i < FO_HOOK_BUILD_ITEMS)
+    }
+    let mut pages = std::collections::BTreeMap::new();
+    for key in odf.keys() {
+        let Some((prefix, rest)) = key.split_at_checked("builditem".len()) else { continue };
+        if !prefix.eq_ignore_ascii_case("builditem") || rest.len() < 7 { continue; }
+        let lower = rest.to_ascii_lowercase();
+        let Some((parent, child)) = lower.split_once("refit") else { continue };
+        let (Some(parent), Some(child), Some(raw)) = (slot(parent), slot(child), odf.str(key)) else { continue };
+        let name = crate::techtree::stem(raw.trim_end_matches(';').trim().trim_matches('"'));
+        if name.is_empty() || name == "null" { continue; }
+        pages.entry(parent).or_insert_with(std::collections::BTreeMap::new).insert(child, name);
+    }
+    pages
+}
 
 /// How many `buildItem#` indexes (from 0) the profile's engine reads; later ones are
 /// ignored. Native reads any.
