@@ -702,10 +702,10 @@ pub struct Weapons {
     /// craft id. Set by the sim before each step; not state of its own.
     special_fire: Vec<(EntityId, EntityId)>,
     /// The crafts whose attack order's target fails the commanded-target test because their last
-    /// commanded special was `beneficial` (`Sim::beneficial_latched`): they fire at the ordered
-    /// target only while they can hit it, else pick as an idle craft does. Ascending. Set by the
-    /// sim before each step; not state of its own.
-    beneficial_latched: Vec<EntityId>,
+    /// commanded special was `beneficial`, with the enemy that takes its place as their current
+    /// target (`Sim::beneficial_picks`): fired at and approached as the order's target is.
+    /// Ascending craft id. Set by the sim before each tick's approach; not state of its own.
+    beneficial_picks: Vec<(EntityId, EntityId)>,
     /// The invalid-target marks of this update (`super::invalid_target`): team bits per unit,
     /// ascending id. Set by the sim before each step; not state of its own.
     invalid: Vec<(EntityId, u32)>,
@@ -755,7 +755,7 @@ impl Weapons {
             crew_delay: Vec::new(),
             guard_fire: Vec::new(),
             special_fire: Vec::new(),
-            beneficial_latched: Vec::new(),
+            beneficial_picks: Vec::new(),
             invalid: Vec::new(),
         })
     }
@@ -1108,16 +1108,21 @@ impl Weapons {
         self.special_fire = rows;
     }
 
-    /// The crafts whose last commanded special was `beneficial`, for the next step.
-    pub(crate) fn set_beneficial_latched(&mut self, rows: Vec<EntityId>) {
-        self.beneficial_latched = rows;
+    /// The enemies that take the place of attack orders' targets this tick (ascending craft id).
+    pub(crate) fn set_beneficial_picks(&mut self, rows: Vec<(EntityId, EntityId)>) {
+        self.beneficial_picks = rows;
+    }
+
+    /// The enemy that takes the place of `id`'s attack order's target this tick, if any.
+    pub(crate) fn beneficial_pick(&self, id: EntityId) -> Option<EntityId> {
+        self.beneficial_picks.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.beneficial_picks[i].1)
     }
 
     /// The order's target the regular weapons of `id` fire at: its attack order's, else the
     /// target its held commanded special gives them, unless the unit holds its fire
     /// (`Opportunity::No`; STA64's choice, not traced in the original).
     fn ordered_target(&self, id: EntityId, opportunity: Opportunity) -> Option<EntityId> {
-        self.attack.get(id).copied().or_else(|| {
+        self.attack.get(id).map(|&t| self.beneficial_pick(id).unwrap_or(t)).or_else(|| {
             if opportunity == Opportunity::No {
                 return None;
             }
@@ -2252,11 +2257,8 @@ impl Weapons {
                 return None;
             }
             // SIM-36: on Roots a weapon that cannot reach the ordered target
-            // fires at another enemy in range (measured; stock does not). An attack order
-            // whose target fails the commanded-target test after a beneficial special does the
-            // same in every Armada II profile (read from the executable, static).
-            let latched = self.attack.get(u.id).is_some() && self.beneficial_latched.binary_search(&u.id).is_ok();
-            if hittable(t) || primary_only || !(db.features().attack_opportunity_fire || latched) {
+            // fires at another enemy in range (measured; stock does not).
+            if hittable(t) || primary_only || !db.features().attack_opportunity_fire {
                 return hittable(t).then_some(t);
             }
         }

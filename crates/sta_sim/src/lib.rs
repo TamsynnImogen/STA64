@@ -818,6 +818,11 @@ impl Sim {
                         accepted |= self.toggle_resource_weapon(&db, id, index, *slot);
                         continue;
                     }
+                    // The engine stores the targeted order, and with it the special's `beneficial`,
+                    // before it tries the cast (`LastSpecialBeneficial`).
+                    if self.units.get(id).is_some_and(|u| !c.player.is_player() || u.owner == c.player) {
+                        self.latch_commanded_special(&db, c.player, id, *slot, *target);
+                    }
                     // A toggled special switched off in reach fires no shot ([`Sim::a2_toggle_refire`]).
                     let switch_off = self.a2_toggle_refire(&db, id, *slot, *target) && self.a2_special_in_reach(&db, id, *slot, *target);
                     match self.order_a2_special(&db, c.player, id, *slot, *target)
@@ -834,7 +839,6 @@ impl Sim {
                         }
                         Some(true) => {
                             accepted = true;
-                            self.latch_commanded_special(&db, c.player, id, *slot, *target);
                             // The new order clears the caster's team mark on its target before the
                             // cast may set it again (`combat::invalid_target`).
                             if let command::Target::Entity(t) = *target {
@@ -855,7 +859,6 @@ impl Sim {
                                 self.apply_command(&command::Command { player: c.player, seq: c.seq, kind: CommandKind::Order(Order::Stop { units: vec![id] }) });
                             }
                             self.hold_a2_special(&db, id, *slot, *target);
-                            self.latch_commanded_special(&db, c.player, id, *slot, *target);
                             if let command::Target::Entity(t) = *target {
                                 self.clear_invalid_mark_on_order(&[id], t);
                             }
@@ -965,6 +968,13 @@ impl Sim {
         }
         // #1483: before the approach, so a new attack order steers this tick.
         self.step_computer_engage(&hidden);
+        // The enemies that replace attack orders' targets after a beneficial special, for the
+        // approach and the weapons of this tick.
+        let picks = match self.content.clone() {
+            Some(db) => self.beneficial_picks(&db),
+            None => Vec::new(),
+        };
+        self.weapons.set_beneficial_picks(picks);
         let mut plans = self.steer_attackers(&gravity_wells, &speed_caps);
         // Before routing and avoidance replace targets with detours.
         self.follow_into_wormholes();
@@ -1048,8 +1058,6 @@ impl Sim {
             self.weapons.set_guard_fire(guard_fire);
             let special_fire = self.special_fire_targets(&db);
             self.weapons.set_special_fire(special_fire);
-            let latched = self.beneficial_latched(&db);
-            self.weapons.set_beneficial_latched(latched);
             let crew_delay = self.crew_weapon_delays(&db);
             self.weapons.set_crew_delay(crew_delay);
             self.weapons.set_invalid_marks(self.invalid_targets.rows());

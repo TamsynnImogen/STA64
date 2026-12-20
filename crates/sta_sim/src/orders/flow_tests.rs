@@ -344,3 +344,17 @@ fn a_converted_mine_attack_with_warp_enable_ends_the_warp_on_the_mine_path() {
     assert_eq!(s.sim.economy.ship_attack(me), Some(enemy), "the converted attack waits on its target");
     assert!(!s.sim.scripted.is_warp(me) && !s.sim.approach_warp.contains(me), "the warp ended with the old course");
 }
+
+/// A converted Mine attack is a commanded special the engine stores, so a freighter whose
+/// weapon for ships is `beneficial` gets the last-special flag from its first tick, whoever owns
+/// it (Armada II family; read from the executable, static).
+#[test]
+fn a_converted_mine_attack_with_a_beneficial_weapon_sets_the_last_special_flag() {
+    for profile in [Profile::Sta2Classic, Profile::Fo4] {
+        let mut s = scene(profile, "st_miner", |w| w.base.beneficial = Some(true));
+        let (me, enemy) = (s.me, s.enemy);
+        s.sim.step(&[order(ME, Order::Mine { units: vec![me], node: enemy })]);
+        s.sim.step(&[]);
+        assert!(s.sim.last_special_beneficial.contains(me), "{profile:?}");
+    }
+}
