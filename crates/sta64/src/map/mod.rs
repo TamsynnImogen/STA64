@@ -1528,7 +1528,7 @@ fn rebuild(
             st.armada1 = armada1_radar;
         }
     });
-    commands.insert_resource(crate::ui::radar_layers::RadarStatics::of_map(&map, &map_def.regions, armada1_radar, |name| {
+    commands.insert_resource(crate::ui::radar_layers::RadarStatics::of_map(&map, &map_def.regions, armada1_radar, content.profile(), |name| {
         content.key(name).and_then(|key| content.unit(key)).or_else(|| db.key(name).and_then(|key| db.unit(key)))
     }));
     let formats = device
@@ -1664,7 +1664,7 @@ fn rebuild(
             // ScaleSOD, moving as the field's spring system (render::asteroid_field).
             let mut rng = Lcg(o.entity_id as u32 as u64 ^ 0x9e37_79b9_7f4a_7c15);
             let count = crate::render::asteroid_field::asteroid_count(odf, rng.next());
-            let radius = crate::ui::radar_layers::field_radius(odf);
+            let radius = crate::ui::radar_layers::field_radius(odf, content.profile());
             let scale = odf.f32("ScaleSOD").or_else(|| odf.f32("scaleSOD")).filter(|s| *s > 0.0).unwrap_or(1.0);
             let gate = sight_gate(&mut commands, root, &mut fog_regions, Some(sta_content::RegionKind::AsteroidField), o, radius, gates_start_hidden);
             // An Armada I field bound to a belt moves with the sim (#1482).

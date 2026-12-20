@@ -329,12 +329,18 @@ fn city(i: FragIn) -> vec4<f32> {
 }
 
 fn stock_light(n: vec3<f32>) -> vec3<f32> {
+    return min(stock_light_sum(n), vec3<f32>(1.0));
+}
+
+// The sum of the lights before the clamp: the engine scales a material's colours (the cloud shell's tint) before the
+// lit colour is clamped.
+fn stock_light_sum(n: vec3<f32>) -> vec3<f32> {
     var l = vec3<f32>(p.base.w) + p.dcol0.rgb * max(dot(n, p.dvec0.xyz), 0.0) + p.dcol1.rgb * max(dot(n, p.dvec1.xyz), 0.0);
     let count = i32(p.dvec1.w);
     for (var j = 0; j < count; j++) {
         l += p.extra_dcol[j].rgb * max(dot(n, p.extra_dvec[j].xyz), 0.0);
     }
-    return min(l, vec3<f32>(1.0));
+    return l;
 }
 
 // The cities under the Stock look: the development texture times the alloc picture (colour and
@@ -362,7 +368,7 @@ fn stock(i: FragIn) -> vec4<f32> {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
     let n = normalize(i.world_position.xyz - p.centre.xyz);
-    let l = stock_light(n) * (vec3<f32>(1.0) + p.tint_shift.rgb);
+    let l = min(stock_light_sum(n) * (vec3<f32>(1.0) + p.tint_shift.rgb), vec3<f32>(1.0));
     let t = textureSample(tex, tex_sampler, i.uv);
     let shown = pow(max(t.rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)) * l;
     // shine.w is 1 in sight; a planet out of sight is dimmed by it (#1146).

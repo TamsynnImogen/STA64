@@ -47,10 +47,12 @@
 //!
 //! A shipyard whose ODF sets `buildAnimation` drives its whole model by its building instead (read from the
 //! executables, static; [`YardPlayback`]): Armada II and Fleet Operations set flag 4 (back to the first key) while it
-//! builds and flag 2 (forward to the last key) while it does not and repairs no one, every update, so an idle yard
-//! stands open and building outranks the repair dock. Armada I sets the same two flags on events only, 4 when a build
-//! starts and 2 when one finishes or is cancelled, so its yard rests shut until its first build ends. STA64 moves
-//! between the two ends from the pose it has, as for the repair dock (INTERIM: the original restarts the play).
+//! builds, keep the flag they have while a craft they built is still leaving through their build output, and set
+//! flag 2 (forward to the last key) otherwise, each update and only on a change, so an idle yard stands open and
+//! building outranks the repair dock. A starbase runs the shipyard's update, so one that sets the key does the same.
+//! Each change restarts the play: forward from the first key, or back from the last. Armada I sets the same two flags
+//! on events only, 4 when a build starts and 2 when one finishes or is cancelled, so its yard rests shut until its
+//! first build ends.
 //!
 //! The choice is read from the unit's content, never from a model or track name.
 use crate::clock::AnimClock;
@@ -328,7 +330,7 @@ pub fn assign_triggers(
                 match def {
                     Some(d) => {
                         a.repair = d.animates_repair(c.0.profile()).then(RepairPlayback::default);
-                        a.yard = d.animates_builds().then(|| YardPlayback::new(c.0.profile()));
+                        a.yard = d.animates_builds(c.0.profile()).then(|| YardPlayback::new(c.0.profile()));
                         Some(Caps::of(d, &c.0))
                     }
                     None => continue,
@@ -452,25 +454,43 @@ pub struct YardPlayback {
     building: bool,
     /// A build has ended since the yard was made.
     ended: bool,
+    /// The flag the yard holds: `Some(true)` forward to the last key (2), `Some(false)` back to the first (4).
+    flag: Option<bool>,
+    /// Armada II family: the output hold and the restart on each change (read from the executables, static).
+    /// Armada I and Native keep moving on from the pose they have, with no hold.
+    armada2: bool,
 }
 
 impl YardPlayback {
     pub fn new(profile: sta_content::Profile) -> Self {
-        YardPlayback { playback: RepairPlayback::default(), events_only: profile == sta_content::Profile::Sta1Classic, building: false, ended: false }
+        YardPlayback { playback: RepairPlayback::default(), events_only: profile == sta_content::Profile::Sta1Classic, building: false, ended: false, flag: None, armada2: profile.is_armada2() }
     }
 
-    /// Whether the model goes to its last key (flag 2) rather than its first (flag 4, or no flag yet).
-    pub fn open(&mut self, building: bool) -> bool {
+    /// Whether the model goes to its last key (flag 2) rather than its first (flag 4, or no flag yet). `launching`:
+    /// a craft the yard built is still leaving through its build output, which holds the flag the yard has.
+    pub fn open(&mut self, building: bool, launching: bool) -> bool {
         if self.building && !building {
             self.ended = true;
         }
         self.building = building;
-        !building && (self.ended || !self.events_only)
+        if self.events_only {
+            return !building && self.ended;
+        }
+        if !self.armada2 {
+            return !building;
+        }
+        if building {
+            self.flag = Some(false);
+        } else if !launching {
+            self.flag = Some(true);
+        }
+        self.flag == Some(true)
     }
 
-    fn pose(&mut self, track: &NodeAnim, now: f64, building: bool) -> Transform {
-        let open = self.open(building);
-        self.playback.pose(track, now, open).unwrap_or_else(|| track.pose_at(0.0))
+    fn pose(&mut self, track: &NodeAnim, now: f64, building: bool, launching: bool) -> Transform {
+        let open = self.open(building, launching);
+        let pose = if self.armada2 { self.playback.restarting_pose(track, now, open) } else { self.playback.pose(track, now, open) };
+        pose.unwrap_or_else(|| track.pose_at(0.0))
     }
 }
 
@@ -488,13 +508,24 @@ pub struct RepairPlayback {
 
 impl RepairPlayback {
     fn pose(&mut self, track: &NodeAnim, now: f64, docked: bool) -> Option<Transform> {
+        self.pose_from(track, now, docked, false)
+    }
+
+    /// As [`Self::pose`], but a change of direction restarts the play from its own end (forward from the first key,
+    /// back from the last), as the engine's trigger does.
+    fn restarting_pose(&mut self, track: &NodeAnim, now: f64, open: bool) -> Option<Transform> {
+        self.pose_from(track, now, open, true)
+    }
+
+    fn pose_from(&mut self, track: &NodeAnim, now: f64, docked: bool, restart: bool) -> Option<Transform> {
         let mut fraction = self.since.map_or(0.0, |since| {
             let step = (now - since).max(0.0) as f32 / track.period;
             (self.from + if self.open { step } else { -step }).clamp(0.0, 1.0)
         });
         if docked != self.open {
             self.open = docked;
-            self.from = fraction;
+            self.from = if !restart { fraction } else if docked { 0.0 } else { 1.0 };
+            fraction = self.from;
             self.since = Some(now);
         }
         self.since?;
@@ -504,6 +535,11 @@ impl RepairPlayback {
         }
         Some(track.pose_at(fraction))
     }
+}
+
+/// Whether a craft `id` built is still leaving through its build output.
+fn unit_launching(link: &crate::sim_link::SimLink, id: sta_sim::EntityId) -> bool {
+    link.curr().launching_yards.binary_search(&id).is_ok()
 }
 
 fn unit_docked(link: &crate::sim_link::SimLink, id: sta_sim::EntityId) -> bool {
@@ -549,7 +585,7 @@ pub fn assign_gates(
         let caps = Caps::of(def, &c.0);
         let mut ec = commands.entity(e);
         ec.insert(GateChecked);
-        if def.animates_builds() {
+        if def.animates_builds(c.0.profile()) {
             ec.insert(AmbientGate::Yard(YardPlayback::new(c.0.profile())));
         } else if def.animates_repair(c.0.profile()) {
             ec.insert(AmbientGate::Repair { playback: RepairPlayback::default(), mode: caps.mode, started: None });
@@ -595,7 +631,7 @@ pub fn play_gated(
                 (AmbientGate::Repair { playback, mode, started }, pose)
             }
             AmbientGate::Yard(mut yard) => {
-                let pose = yard.pose(track, now, unit_building(&link, id));
+                let pose = yard.pose(track, now, unit_building(&link, id), unit_launching(&link, id));
                 (AmbientGate::Yard(yard), pose)
             }
         };
@@ -669,7 +705,8 @@ pub fn play_events(clock: Res<AnimClock>,
         let owner = roots.get(a.root).ok().map(|id| id.0);
         let EventAnim { repair, yard, track, .. } = &mut *a;
         if let Some(yard) = yard {
-            let pose = yard.pose(track, now, owner.is_some_and(|id| link.as_deref().is_some_and(|l| unit_building(l, id))));
+            let (building, launching) = owner.zip(link.as_deref()).map_or((false, false), |(id, l)| (unit_building(l, id), unit_launching(l, id)));
+            let pose = yard.pose(track, now, building, launching);
             if *tf != pose { *tf = pose; }
             continue;
         }
@@ -823,24 +860,77 @@ mod tests {
     fn a_build_animation_yard_opens_by_its_building_per_game() {
         for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
             let mut yard = YardPlayback::new(profile);
-            assert_eq!([yard.open(false), yard.open(true), yard.open(false)], [true, false, true], "{profile:?}");
+            assert_eq!([yard.open(false, false), yard.open(true, false), yard.open(false, false)], [true, false, true], "{profile:?}");
         }
         let mut yard = YardPlayback::new(sta_content::Profile::Sta1Classic);
-        assert_eq!([yard.open(false), yard.open(true), yard.open(false), yard.open(true)], [false, false, true, false]);
+        assert_eq!([yard.open(false, false), yard.open(true, false), yard.open(false, false), yard.open(true, false)], [false, false, true, false]);
     }
 
-    /// Sweep M3: the yard's model moves to the end its building asks for, from the pose it has.
+    /// An Armada II family yard keeps the flag it has while a craft it built leaves through its build output: shut
+    /// after a build until the craft is out, then open; a yard that never had a flag stays at rest.
+    #[test]
+    fn a_build_animation_yard_holds_while_its_new_craft_leaves() {
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            let mut yard = YardPlayback::new(profile);
+            assert!(!yard.open(false, true), "{profile:?}: no flag yet");
+            assert!(!yard.open(true, false));
+            assert!(!yard.open(false, true), "{profile:?}: held shut while the craft leaves");
+            assert!(yard.open(false, false), "{profile:?}: open once it is out");
+            assert!(yard.open(false, true), "{profile:?}: held open");
+        }
+        for profile in [sta_content::Profile::Native, sta_content::Profile::Sta1Classic] {
+            let mut yard = YardPlayback::new(profile);
+            assert!(!yard.open(true, false));
+            assert!(yard.open(false, true), "{profile:?}: no output hold, the yard opens when the build ends");
+        }
+    }
+
+    /// Each change of flag restarts the play from its own end: a yard told to shut half way through opening jumps to
+    /// the last key and plays back from there.
+    #[test]
+    fn a_build_animation_yard_restarts_its_play_on_each_change() {
+        let door = door();
+        let mut yard = YardPlayback::new(sta_content::Profile::Fo4);
+        let mut position = |second, building| yard.pose(&door, second, building, false).translation.x;
+        assert_eq!(position(0.0, false), 0.0);
+        assert!((position(1.0, false) - 9.5).abs() < 0.6, "half way open");
+        assert_eq!(position(1.0, true), 19.0, "back from the last key");
+        assert!((position(2.0, true) - 9.5).abs() < 0.6);
+        assert_eq!(position(2.0, false), 0.0, "forward from the first key");
+        // Armada I and Native move on from the pose they have.
+        for profile in [sta_content::Profile::Native, sta_content::Profile::Sta1Classic] {
+            let mut yard = YardPlayback::new(profile);
+            let mut position = |second, building| yard.pose(&door, second, building, false).translation.x;
+            position(0.0, true);
+            assert_eq!(position(0.0, false), 0.0, "{profile:?}: a build ended, so even Armada I opens");
+            assert!((position(1.0, false) - 9.5).abs() < 0.6);
+            assert!((position(1.0, true) - 9.5).abs() < 0.6, "{profile:?}: no jump to the last key");
+        }
+    }
+
+    /// A starbase that sets `buildAnimation` runs the shipyard's update in the Armada II family.
+    #[test]
+    fn a_starbase_animates_its_builds_in_the_armada_two_family() {
+        let base = unit("starbase", true, "buildAnimation = 1");
+        for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+            assert!(base.animates_builds(profile), "{profile:?}");
+        }
+        assert!(!base.animates_builds(sta_content::Profile::Sta1Classic));
+        assert!(!unit("starbase", true, "").animates_builds(sta_content::Profile::Fo4));
+    }
+
+    /// Sweep M3: the yard's model moves to the end its building asks for.
     #[test]
     fn a_build_animation_yard_moves_its_model_between_the_two_ends() {
         let door = door();
         let mut yard = YardPlayback::new(sta_content::Profile::Sta2Classic);
-        let mut position = |second, building| yard.pose(&door, second, building).translation.x;
+        let mut position = |second, building| yard.pose(&door, second, building, false).translation.x;
         assert_eq!(position(0.0, false), 0.0);
         assert_eq!(position(5.0, false), 19.0);
         assert_eq!(position(6.0, true), 19.0);
         assert_eq!(position(9.0, true), 0.0);
         let mut a1 = YardPlayback::new(sta_content::Profile::Sta1Classic);
-        assert_eq!(a1.pose(&door, 5.0, false).translation.x, 0.0);
+        assert_eq!(a1.pose(&door, 5.0, false, false).translation.x, 0.0);
     }
 
     #[test]
@@ -1036,11 +1126,12 @@ mod tests {
     /// Sweep M3: `buildAnimation` is a shipyard's, read as a number; off by default.
     #[test]
     fn build_animation_is_a_shipyards_key() {
-        assert!(unit("shipyard", false, "buildAnimation = 1").animates_builds());
-        assert!(unit("shipyard", false, "buildAnimation = 2").animates_builds());
-        assert!(!unit("shipyard", false, "buildAnimation = 0").animates_builds());
-        assert!(!unit("shipyard", false, "").animates_builds());
-        assert!(!unit("sensor", false, "buildAnimation = 1").animates_builds());
+        let p = sta_content::Profile::Sta2Classic;
+        assert!(unit("shipyard", false, "buildAnimation = 1").animates_builds(p));
+        assert!(unit("shipyard", false, "buildAnimation = 2").animates_builds(p));
+        assert!(!unit("shipyard", false, "buildAnimation = 0").animates_builds(p));
+        assert!(!unit("shipyard", false, "").animates_builds(p));
+        assert!(!unit("sensor", false, "buildAnimation = 1").animates_builds(p));
     }
 
     #[test]

@@ -627,7 +627,7 @@ impl MapDef {
             };
             match class.as_str() {
                 "asteroidfield" => {
-                    let radius = field_radius(&odf);
+                    let radius = field_radius(&odf, db.profile());
                     if let Some(b) = belt_of(m, index, pos, &mut belt_paths, map.regions.len()) {
                         map.belts.push(b);
                     }
@@ -826,11 +826,24 @@ pub fn nebula_draw_radius(odf: &sta_odf::Odf) -> f32 {
 /// STA64's drawing size for a nebula without an effect radius ([`nebula_draw_radius`]).
 pub const NEBULA_DRAW_RADIUS: f32 = 300.0;
 
-/// An asteroid field's radius, world units: `fieldRadius` when positive, else the default; the
-/// one reading, shared like [`nebula_radius`].
-pub fn field_radius(odf: &sta_odf::Odf) -> f32 {
-    odf.f32("fieldRadius").filter(|r| *r > 0.0).unwrap_or(200.0)
+/// An asteroid field's radius, world units; the one reading, shared like [`nebula_radius`]. Armada II family:
+/// `fieldRadius`, else [`DEFAULT_FIELD_RADIUS`], an authored value kept as it is (STA64 reads a negative one as zero).
+/// Armada I (its own default is not established) and Native: a positive `fieldRadius`, else [`NATIVE_FIELD_RADIUS`].
+pub fn field_radius(odf: &sta_odf::Odf, profile: crate::Profile) -> f32 {
+    let authored = odf.f32("fieldRadius").filter(|r| r.is_finite());
+    if profile.is_armada2() {
+        authored.map_or(DEFAULT_FIELD_RADIUS, |r| r.max(0.0))
+    } else {
+        authored.filter(|r| *r > 0.0).unwrap_or(NATIVE_FIELD_RADIUS)
+    }
 }
+
+/// `fieldRadius` of an asteroid field whose ODF has none (Armada II family; read from the executables, static).
+pub const DEFAULT_FIELD_RADIUS: f32 = 100.0;
+
+/// STA64's own field radius where no game's default applies: Native, Armada I (not established) and a field whose
+/// ODF cannot be read.
+pub const NATIVE_FIELD_RADIUS: f32 = 200.0;
 
 /// The moon definitions a resource marker (`trigger_dilithium`, ...) is swapped for when
 /// the map starts in the Fleet Operations profiles (and Native): for each of its weapons that is a `replaceweapon`, the
@@ -879,10 +892,18 @@ mod tests {
         assert_eq!(nebula_radius(&odf("effectRadius = -40\n")), 0.0);
         assert_eq!(nebula_draw_radius(&odf("")), NEBULA_DRAW_RADIUS);
         assert_eq!(nebula_draw_radius(&odf("effectRadius = 9000\n")), 9000.0);
-        assert_eq!(field_radius(&odf("fieldRadius = 125\n")), 125.0);
-        assert_eq!(field_radius(&odf("")), 200.0);
-        assert_eq!(field_radius(&odf("fieldRadius = 0\n")), 200.0);
-        assert_eq!(field_radius(&odf("fieldRadius = -4\n")), 200.0);
+        use crate::Profile;
+        for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+            assert_eq!(field_radius(&odf("fieldRadius = 125\n"), profile), 125.0);
+            assert_eq!(field_radius(&odf(""), profile), DEFAULT_FIELD_RADIUS, "{profile:?}: no key, the engine's default");
+            assert_eq!(field_radius(&odf("fieldRadius = 0\n"), profile), 0.0, "{profile:?}: an authored zero stays zero");
+            assert_eq!(field_radius(&odf("fieldRadius = -4\n"), profile), 0.0);
+        }
+        for profile in [Profile::Sta1Classic, Profile::Native] {
+            assert_eq!(field_radius(&odf("fieldRadius = 125\n"), profile), 125.0);
+            assert_eq!(field_radius(&odf(""), profile), NATIVE_FIELD_RADIUS, "{profile:?}");
+            assert_eq!(field_radius(&odf("fieldRadius = 0\n"), profile), NATIVE_FIELD_RADIUS, "{profile:?}");
+        }
     }
 
     use super::*;

@@ -6,6 +6,6 @@ kind = "float"
 purpose = "Width of the welding beam"
 
 [support]
-status = "partial"
-note = "Welding beam width of a rig (read by every game from the executable, static). Drone-type specials also read it; STA64 reads it for rigs only."
+status = { A1 = "yes", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "yes" }
+note = "Welding beam width of a construction rig's worker bees, inherited, with the engine's default when absent (every game, executable, static); zero draws no beam. Drone-type special weapons also read it in the Armada II family; STA64 does not draw drone bees yet (no Roots weapon is of that class, so Roots data is fully covered; a Roots mod with a drone-class weapon draws none, #2240)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

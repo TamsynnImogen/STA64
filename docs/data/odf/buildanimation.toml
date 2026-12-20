@@ -6,6 +6,6 @@ kind = "bool"
 purpose = "Whether the shipyard plays an animation while constructing"
 
 [support]
-status = "partial"
-note = "Class shipyard (every game; default off; any non-zero number on): the whole model goes to its last key while idle and its first while building (Armada II family, every update; building outranks the repair dock), or on build events only in Armada I (shut until the first build ends). Moves from the current pose (INTERIM). Starbases that set it are not animated by it yet (their own update is not traced)."
+status = { A1 = "partial", A2 = "yes", FO3 = "yes", FO4 = "yes", Roots = "yes" }
+note = "Classes shipyard and, in the Armada II family, starbase (its update runs the shipyard's); default off, any non-zero number on (executables, static). Armada II family: each update the whole model is sent to its first key while the unit builds, keeps where it is going while a craft it built is still leaving through its build output, and is sent to its last key otherwise, so an idle yard stands open and building outranks the repair dock; each change restarts the play from its own end. Armada I sets the same two directions on build events only (shut until the first build ends); its starbases are not checked, and STA64 animates Armada I shipyards only."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

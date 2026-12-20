@@ -156,6 +156,11 @@ pub struct WorldView {
     /// Completed Fleet Operations 4 allied-repair upgrades, by yard id.
     #[serde(default)]
     pub allied_repair_yards: Vec<EntityId>,
+    /// Producers a craft they built is still leaving through their build output (the way out the production node
+    /// gives it), ascending id. A yard animated by its building holds its pose while this lasts. Derived; no state of
+    /// its own.
+    #[serde(default)]
+    pub launching_yards: Vec<EntityId>,
     /// Craft a weapon enhancer or a sensor scrambler aura reaches this tick, ascending by craft then kind: the wave
     /// lights the renderer draws on their hulls. Derived from the special-weapon effects; presentation only.
     #[serde(default)]
