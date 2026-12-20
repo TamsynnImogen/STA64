@@ -847,6 +847,10 @@ pub struct UnitDef {
     /// `originalClass` (Fleet Operations hooks and Native): the class a double click treats this
     /// craft as, besides its own (ODF stem; read from the hooks, static).
     pub original_class: Option<String>,
+    /// `nextrankClass` as the Fleet Operations hooks load it (ODF stem), whatever the rank keys
+    /// say: the class a `replacementMode` 4 replacement weapon builds (read from the hooks,
+    /// static). The rank-up itself uses [`RankDef::promotion`].
+    pub next_rank_class: Option<String>,
     /// Set by [`ContentDb`](crate::ContentDb) when it is built.
     pub key: ContentKey,
     /// ODF name without extension; the definition's name in the database.
@@ -1574,6 +1578,7 @@ impl UnitDef {
             yard_vanish: 0,
             yard_research: false,
             original_class: None,
+            next_rank_class: None,
             fleet_policy: FleetUnitPolicy::default(),
             overlay_model: None,
             mount_nodes: Vec::new(),

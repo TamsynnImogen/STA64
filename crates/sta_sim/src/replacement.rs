@@ -414,10 +414,25 @@ impl Sim {
         accepted
     }
 
+    /// `replacementMode` 3 and 4 under the Fleet Operations hooks (read from the hooks, static,
+    /// every hook build alike): one replacement, at the slot origin (no offset), admitted
+    /// without any test (no tech, capacity, same-class or empty-entry test). Mode 3 builds the
+    /// class its source's object label names: the map's or script's label, else the class
+    /// `label`; mode 4 builds its source class's `nextrankClass`, whatever its rank keys say.
+    /// The original dereferences a missing class (a label naming no class, an object with only
+    /// its generated name, no `nextrankClass`); STA64 builds nothing then.
+    fn label_or_rank_choice(&self, db: &ContentDb, id: EntityId, source: ContentKey, mode: i64) -> Option<(ContentKey, [Fixed; 3])> {
+        let name = if mode == 3 { self.labels.get(id)?.as_str() } else { db.unit(source)?.next_rank_class.as_deref()? };
+        db.key(name).filter(|&key| db.unit(key).is_some()).map(|key| (key, [Fixed::ZERO; 3]))
+    }
+
     fn replacement_choices(
         &mut self, db: &ContentDb, id: EntityId, source: ContentKey, rule: &ReplaceDef, room: usize,
     ) -> Vec<(ContentKey, [Fixed; 3])> {
         let options = &rule.options;
+        if matches!(rule.mode, 3 | 4) && db.profile().has_fo_hook() {
+            return self.label_or_rank_choice(db, id, source, rule.mode).into_iter().collect();
+        }
         if matches!(rule.mode, 3 | 4) {
             let lineage = self.replacements.0.get(id);
             let key = if rule.mode == 3 {
@@ -564,7 +579,7 @@ impl Sim {
                 db, self, id, key, matches!(rule.mode, 3 | 4) || skip_tech, skip_cap,
                 options.keep_owner, reversed,
             );
-            if !capacity || reversed == available {
+            if !(matches!(rule.mode, 3 | 4) && db.profile().has_fo_hook()) && (!capacity || reversed == available) {
                 continue;
             }
             let (hx, hz) = source.heading;
@@ -768,8 +783,16 @@ mod tests {
     fn capped_fixture_in(
         profile: Option<sta_content::Profile>, odf: &str, source_in_cap: bool, tree_text: &str,
     ) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
+        capped_fixture_with(profile, odf, source_in_cap, tree_text, |_| {})
+    }
+
+    /// [`capped_fixture_in`] with `edit` applied to the source class.
+    fn capped_fixture_with(
+        profile: Option<sta_content::Profile>, odf: &str, source_in_cap: bool, tree_text: &str, edit: impl FnOnce(&mut UnitDef),
+    ) -> (Sim, Arc<ContentDb>, ContentKey, ContentKey) {
         let mut base = UnitDef::new("replace_base", "craft");
         base.hull = Fixed::from_int(100);
+        edit(&mut base);
         base.hardpoints.push(Hardpoint { weapon: DefRef::new("replace_test"), node: "hp01".into(), arc: None });
         let mut result = UnitDef::new("replace_result", "craft");
         result.hull = Fixed::from_int(100);
@@ -1020,6 +1043,67 @@ mod tests {
         sim.step(&[use_weapon(source, Target::None)]);
         assert!(!sim.units.contains(source));
         assert_eq!(sim.units.iter().filter(|u| u.def == old).count(), 1);
+    }
+
+    /// Modes 3 and 4 under the hooks: the class the source's label names, or its class's
+    /// `nextrankClass`, at the slot origin, admitted with the cap full; nothing when the name
+    /// resolves to no class. Native keeps its lineage rule.
+    #[test]
+    fn modes_three_and_four_build_the_label_or_next_rank_class_without_admission() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4, Native};
+        let odf = "replacement0Class0Position = \"50,0,0\"\n";
+        for profile in [Fo3, FleetOps4, Fo4] {
+            // (mode, map label, class `label`, nextrankClass)
+            for (mode, label, class_label, next) in [
+                (3, Some("replace_result"), None, None), (3, None, Some("replace_result"), None), (4, None, None, Some("replace_result")),
+            ] {
+                let (mut sim, _, old, new) = capped_fixture_with(Some(profile), &format!("replacementMode = {mode}\n{odf}"), false,
+                    "replace_base 0\nreplace_result 0\n", |base| {
+                        base.next_rank_class = next.map(str::to_owned);
+                        base.stats.label = class_label.map(str::to_owned);
+                    });
+                sim.spawn_def(new, OWNER, Vec3::ZERO, HEADING).unwrap();
+                let source = sim.spawn_def(old, OWNER, Vec3 { x: Fixed::from_int(500), ..Vec3::ZERO }, HEADING).unwrap();
+                if let Some(label) = label { sim.labels.insert(source, label.into()); }
+                sim.step(&[use_weapon(source, Target::None)]);
+                assert!(!sim.units.contains(source), "{profile:?} mode {mode}");
+                let built: Vec<_> = sim.units.iter().filter(|u| u.def == new && u.pos.x != Fixed::ZERO).map(|u| u.pos).collect();
+                assert_eq!(built, vec![Vec3 { x: Fixed::from_int(500), ..Vec3::ZERO }], "{profile:?} mode {mode}: one result, no offset");
+            }
+            for (mode, label) in [(3, Some("no_such_class")), (3, None), (4, None)] {
+                let (mut sim, _, old, _) = capped_fixture_with(Some(profile), &format!("replacementMode = {mode}\n"), true,
+                    "replace_base 0\nreplace_result 0\n", |_| {});
+                let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+                if let Some(label) = label { sim.labels.insert(source, label.into()); }
+                sim.step(&[use_weapon(source, Target::None)]);
+                assert!(sim.units.contains(source), "{profile:?} mode {mode} {label:?}: nothing to build");
+            }
+        }
+        // Native: mode 4 still returns to the class the lineage began as (here the source's own).
+        let (mut sim, _, old, _) = capped_fixture_with(Some(Native), "replacementMode = 4\n", false,
+            "replace_base -1\nreplace_result 0\n", |base| base.next_rank_class = Some("replace_result".into()));
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.step(&[use_weapon(source, Target::None)]);
+        assert!(!sim.units.contains(source));
+        assert_eq!(sim.units.iter().filter(|u| u.def == old).count(), 1);
+    }
+
+    /// Without `replacementKeepOwner` the 3.x hook retries a failed instant replacement every tick;
+    /// the 4.x and Roots hooks wait for the next cycle (none here).
+    #[test]
+    fn a_failed_instant_replacement_retries_each_tick_only_in_the_three_x_hook() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4};
+        for (profile, retries) in [(Fo3, true), (FleetOps4, false), (Fo4, false)] {
+            let (mut sim, _, old, new) = capped_fixture_in(Some(profile), "replacementInstantPlayer = 1\n", false,
+                "replace_base 0\nreplace_result 0\n");
+            let blocker = sim.spawn_def(new, OWNER, Vec3::ZERO, HEADING).unwrap();
+            let source = sim.spawn_def(old, OWNER, Vec3 { x: Fixed::from_int(500), ..Vec3::ZERO }, HEADING).unwrap();
+            for _ in 0..3 { sim.step(&[]); }
+            assert!(sim.units.contains(source), "{profile:?}: the cap is full");
+            sim.retire(blocker);
+            for _ in 0..3 { sim.step(&[]); }
+            assert_eq!(!sim.units.contains(source), retries, "{profile:?}");
+        }
     }
 
     #[test]
