@@ -289,3 +289,62 @@ fn owners_that_are_not_seats_are_on_one_side() {
     let d = Diplomacy::new(&seats, &rel);
     assert!(!d.confirmed_ally(PlayerId(1), PlayerId(4)) && d.confirmed_ally(PlayerId(4), PlayerId(5)));
 }
+
+/// Who fired at whom over `ticks` ticks.
+fn shots(sim: &mut Sim, ticks: u32) -> Vec<(EntityId, EntityId)> {
+    let mut out = Vec::new();
+    for _ in 0..ticks {
+        for e in &sim.step(&[]).events {
+            if let SimEvent::Fired { shooter, target: crate::event::Target::Entity(t), .. } = *e {
+                out.push((shooter, t));
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// `replacementEnemyOfAll`: a flagged unit and every unit of a seat are enemies exactly when their
+/// classes differ, whoever owns them; the seat relation decides for everyone else.
+#[test]
+fn an_enemy_of_all_unit_fights_every_other_class_and_spares_its_own() {
+    let mut f = fixture();
+    let frigate = f.sim.content().unwrap().key("fx_frigate").unwrap();
+    let own = f.sim.spawn_def(frigate, PlayerId(1), at(2000, 1650), AHEAD).unwrap();
+    let before = shots(&mut f.sim, 60);
+    assert!(before.contains(&(f.a, f.b)) && before.contains(&(f.b, f.a)), "seats 1 and 2 are enemies: {before:?}");
+    assert!(!before.iter().any(|&(s, t)| (s, t) == (f.a, own) || (s, t) == (own, f.a)), "one seat: {before:?}");
+
+    let mut f = fixture();
+    let own = f.sim.spawn_def(frigate, PlayerId(1), at(2000, 1650), AHEAD).unwrap();
+    f.sim.enemy_of_all.insert(f.a);
+    let fired = shots(&mut f.sim, 60);
+    assert!(fired.contains(&(f.a, own)) && fired.contains(&(own, f.a)), "own side, other class: {fired:?}");
+    assert!(!fired.iter().any(|&(s, t)| (s, t) == (f.a, f.b) || (s, t) == (f.b, f.a)), "one class on enemy seats: {fired:?}");
+}
+
+#[test]
+fn the_unit_relations_read_the_flag_before_the_seats() {
+    use crate::relations::{Diplomacy, EnemyOfAll, Side};
+    let players = [(PlayerId(1), TeamId(1)), (PlayerId(2), TeamId(2))];
+    let db = sta_content::fake::db();
+    let (cruiser, frigate) = (db.key("fx_cruiser").unwrap(), db.key("fx_frigate").unwrap());
+    let mut unlike = EnemyOfAll::new();
+    unlike.insert(EntityId(1));
+    let dip = Diplomacy::plain(&players).with_unlike(&unlike);
+    let side = |id, owner, class| Side { id: EntityId(id), owner: PlayerId(owner), class };
+    let flagged = side(1, 1, cruiser);
+    // Enemy, either way round.
+    assert!(dip.units_enemy(flagged, side(2, 1, frigate)) && dip.units_enemy(side(2, 1, frigate), flagged));
+    assert!(!dip.units_enemy(flagged, side(3, 2, cruiser)) && !dip.units_enemy(side(3, 2, cruiser), flagged));
+    // An owner that is no seat keeps the seat relation: neutral, never an enemy.
+    assert!(!dip.units_enemy(flagged, side(4, 9, frigate)) && !dip.units_enemy(side(4, 9, frigate), flagged));
+    // Ally: asked of the flagged unit only.
+    assert!(dip.units_ally(flagged, side(3, 2, cruiser)) && !dip.units_ally(flagged, side(2, 1, frigate)));
+    assert!(dip.units_ally(side(2, 1, frigate), flagged), "the other unit's view is its seat's");
+    assert!(!dip.units_ally(side(3, 2, cruiser), flagged));
+    // Without the flag, the seats decide.
+    let plain = Diplomacy::plain(&players);
+    assert!(plain.units_enemy(flagged, side(3, 2, cruiser)) && !plain.units_enemy(flagged, side(2, 1, frigate)));
+}

@@ -44,6 +44,7 @@ use sta_core::{EntityId, Fixed, PlayerId, TICK_HZ};
 
 use super::damage::Subsystems;
 use crate::event::SimEvent;
+use crate::relations::Side;
 use crate::view::UnitFlags;
 use crate::world::{Entity, EntityKind, Fnv, Table};
 use crate::Sim;
@@ -262,7 +263,7 @@ pub(crate) fn candidate(
     t.id != u.id
         && t.hull[1] > Fixed::ZERO
         && !t.flags.contains(UnitFlags::DYING)
-        && dip.is_enemy(u.owner, perception.get(t.id).copied().unwrap_or(t.owner))
+        && dip.units_enemy(Side::of(u, u.owner), Side::of(t, perception.get(t.id).copied().unwrap_or(t.owner)))
         && !(seen.is_none() && t.flags.contains(UnitFlags::CLOAKED) && !dip.confirmed_ally(t.owner, u.owner))
         && seen.is_none_or(|ids| ids.binary_search(&t.id).is_ok())
         && !db.unit(t.def).is_some_and(|d| d.invalid_as_target || d.fleet_policy.ignored_target)
@@ -279,7 +280,7 @@ impl Sim {
         if !f.idle_assist || self.engagement.is_empty() {
             return;
         }
-        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations);
+        let dip = crate::relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all);
         let derelicts = Derelicts::of(&db, &self.subsystems, &self.ai_seats, &self.idle_seats);
         let visibility = crate::sensors::compute_memo(&mut self.nav.sight, &self.units, Some(&db), dip, &self.specials, &self.subsystems, self.clock).shared;
         let mut orders: Vec<(EntityId, EntityId)> = Vec::new();

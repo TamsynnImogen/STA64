@@ -72,6 +72,7 @@ pub const DEV_APPENDED: &[u8] = &[
     0, // the campaign difficulty factor on mining
     0, // the invalid-target marks
     0, // the live probe torpedoes
+    0, // the units hostile to every other class
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

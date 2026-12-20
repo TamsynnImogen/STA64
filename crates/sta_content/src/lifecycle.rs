@@ -89,6 +89,9 @@ pub struct ReplaceOptions {
     pub cost: [Fixed; 4],
     pub crew_cost: Fixed,
     pub event: Option<String>,
+    /// `replacementEnemyOfAll`: the Fleet Operations hooks mark each new object hostile to every
+    /// other class (see `sta_sim::relations`).
+    pub enemy_of_all: bool,
     pub warp_speed: Fixed,
     /// `requiredCrew` (an int, 0 when absent). Each hook reads it; what it does differs per game
     /// (see `sta_sim::replacement`).
@@ -171,6 +174,7 @@ pub fn replace_def(odf: &sta_odf::Odf) -> Option<ReplaceDef> {
         .map(|key| Fixed::from_int(odf.i64(key).unwrap_or(0) as i32));
     options.crew_cost = Fixed::from_int(odf.i64("CrewCost").unwrap_or(0) as i32);
     options.event = odf.str("replacementEvent").map(str::to_owned);
+    options.enemy_of_all = flag(odf, "replacementEnemyOfAll");
     options.warp_speed = Fixed::from_f64(odf.f32("warpInSpeed").filter(|v| v.is_finite()).unwrap_or(400.0) as f64);
     options.required_crew = odf.i64("requiredCrew").unwrap_or(0);
     options.required = ["requiredDilithium", "requiredLatinum", "requiredMetal", "requiredBiomatter"]
@@ -307,7 +311,7 @@ mod tests {
 
     #[test]
     fn replacement_options_and_signed_reuse_class_are_read() {
-        let r = replace_def(&odf("classLabel = \"replaceweapon\"\nreplacement0class0 = \"\"\nreplacement0class0RandomWeight = -2\nreplacement0Class0Position = 1, 2 3\nreplacement0class1 = \"b\"\nreplacement0class1RandomWeight = 3\nreplacement0class3 = \"skipped\"\nreplacement2class0 = \"skipped\"\nreplacementKeepName = 1\nreplacementKeepOwner = 1\nreplacementResetCrew = 1\nreplacementResetSpecialEnergy = 1\nreplacementMaintainOrders = 1\nignoreSameClass = 1\nignoreTechTree = 1\nreplacementIgnoreFleetCap = 1\nreplacementFindOpenSpot = 1\nwarpIn = 1\ntransferStats = 0\ntransferExtraWeapons = 0\nselectMode = 2\nconcurrentChilds = 3\nreplacementInstantCycle = 0.5\nDilithiumCost = 10\nLatinumCost = 20\nMetalCost = 30\nBiomatterCost = 40\nCrewCost = 5\nreplacementEvent = \"swap\"\nwarpInSpeed = 500\n")).unwrap();
+        let r = replace_def(&odf("classLabel = \"replaceweapon\"\nreplacement0class0 = \"\"\nreplacement0class0RandomWeight = -2\nreplacement0Class0Position = 1, 2 3\nreplacement0class1 = \"b\"\nreplacement0class1RandomWeight = 3\nreplacement0class3 = \"skipped\"\nreplacement2class0 = \"skipped\"\nreplacementKeepName = 1\nreplacementKeepOwner = 1\nreplacementResetCrew = 1\nreplacementResetSpecialEnergy = 1\nreplacementMaintainOrders = 1\nignoreSameClass = 1\nignoreTechTree = 1\nreplacementIgnoreFleetCap = 1\nreplacementFindOpenSpot = 1\nwarpIn = 1\ntransferStats = 0\ntransferExtraWeapons = 0\nselectMode = 2\nconcurrentChilds = 3\nreplacementInstantCycle = 0.5\nDilithiumCost = 10\nLatinumCost = 20\nMetalCost = 30\nBiomatterCost = 40\nCrewCost = 5\nreplacementEvent = \"swap\"\nreplacementEnemyOfAll = 1\nwarpInSpeed = 500\n")).unwrap();
         assert_eq!(r.entries.len(), 1);
         assert_eq!(r.entries[0].classes.len(), 2);
         assert_eq!((r.entries[0].classes[0].odf.as_str(), r.entries[0].classes[0].weight), ("", -2));
@@ -318,7 +322,7 @@ mod tests {
             find_open_spot: true, warp_in: true, transfer_stats: false, transfer_extra_weapons: false,
             select_mode: 2, concurrent_children: 3, cycle: 15,
             cost: [10, 20, 30, 40].map(Fixed::from_int), crew_cost: Fixed::from_int(5),
-            event: Some("swap".into()), warp_speed: Fixed::from_int(500), required_crew: 0,
+            event: Some("swap".into()), enemy_of_all: true, warp_speed: Fixed::from_int(500), required_crew: 0,
             required: [Fixed::ZERO; 4],
         });
         let defaults = replace_def(&odf("classLabel = \"replaceweapon\"\n")).unwrap();

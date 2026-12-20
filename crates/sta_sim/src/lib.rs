@@ -270,6 +270,8 @@ pub struct Sim {
     engagement: combat::targeting::Engagement,
     /// The per-team invalid-as-target marks (`forceInvalidateTarget`); in the digest once any exists.
     invalid_targets: combat::invalid_target::InvalidTargets,
+    /// The units hostile to every other class (`replacementEnemyOfAll`); in the digest once any is.
+    enemy_of_all: relations::EnemyOfAll,
     /// Alert levels, last enemy hits and ally attack counters (LUA-32); in the digest once any exists.
     alerts: alert::Alerts,
     /// Pending start-helper lifecycle steps (SIM-28); in the digest once any exist.
@@ -406,6 +408,7 @@ impl Sim {
             approach_warp: Default::default(),
             engagement: Default::default(),
             invalid_targets: Default::default(),
+            enemy_of_all: Default::default(),
             alerts: Default::default(),
             start_effects: Default::default(),
             replacements: Default::default(),
@@ -1035,7 +1038,7 @@ impl Sim {
             let cease_fire = self.fleet_cease_fire();
             // The probes fired on earlier ticks fly on or go before this tick's launchers fire.
             self.specials.step_probes(&db, &self.units, self.clock);
-            let mut impact_rules = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations), &self.appearance_factions, &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, (&self.ai_seats, &self.idle_seats), cease_fire, self.bounds);
+            let mut impact_rules = self.weapons.step_with_perception(self.clock, &self.units, &db, relations::Diplomacy::new(&self.players, &self.relations).with_unlike(&self.enemy_of_all), &self.appearance_factions, &self.perception, &mut self.specials, &self.subsystems, &mut self.rng, &self.switches, &mut self.alerts, &mut self.events, &mut self.nav.sight, (&self.ai_seats, &self.idle_seats), cease_fire, self.bounds);
             let blast_hits = std::mem::take(&mut self.specials.a2.blast_hits);
             if !blast_hits.is_empty() {
                 impact_rules.extend(blast_hits.into_iter().map(|(index, law, credit)| (index, combat::damage::ImpactRule::Blast(law, credit))));
@@ -1409,6 +1412,9 @@ impl Sim {
         }
         if !self.invalid_targets.is_empty() {
             self.invalid_targets.hash_into(&mut h);
+        }
+        if !self.enemy_of_all.is_empty() {
+            self.enemy_of_all.hash_into(&mut h);
         }
         h.u64(self.labels.len() as u64);
         for (id, label) in self.labels.iter() {

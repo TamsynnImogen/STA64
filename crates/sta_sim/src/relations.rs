@@ -19,11 +19,28 @@
 //! so a game no mission touches has an empty table, an unchanged digest and
 //! an unchanged snapshot body apart from the empty record.
 //!
+//! Unit level (Fleet Operations hooks, `replacementEnemyOfAll`; read from the
+//! executables and the hooks, static): the engine also keeps a per-object
+//! "enemy of all unlike" flag, which a replacement with that key sets on each
+//! new object. Its object-to-object tests read the flag before the team
+//! relation: when either object carries it and the other belongs to a seat,
+//! the two are enemies exactly when their classes differ, whoever owns them;
+//! and an object of a seat is the flagged object's ally exactly when it is of
+//! the same class (asked of the flagged object only). The engine's mind-control
+//! checks come first and still win; STA64 has no mind control, so nothing
+//! precedes the flag here. The seat-to-seat tests above ignore the flag.
+//! [`Diplomacy::units_enemy`] and [`Diplomacy::units_ally`] are the unit-level
+//! reading, used where a unit picks or fires at another on its own: the
+//! automatic pick, answering an attacker, assists, auto-fire and a guard's
+//! defence.
+//!
 //! Not modelled: explicit attack orders are never refused for relation (as in
 //! the original); a commanded attack is dropped when the shooter's view of the
 //! target changes after the order (see `Weapons::relation_changed`).
 
-use sta_core::{PlayerId, TeamId};
+use std::collections::BTreeSet;
+
+use sta_core::{ContentKey, EntityId, PlayerId, TeamId};
 
 use crate::view::Relation;
 use crate::world::Fnv;
@@ -149,23 +166,94 @@ fn rank(r: Relation) -> u8 {
     code(r)
 }
 
+/// The units a replacement marked hostile to every other class (`replacementEnemyOfAll`, Fleet
+/// Operations hooks; see the module docs). Saved in one record appended in the development format,
+/// in the digest once any exists.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct EnemyOfAll(BTreeSet<EntityId>);
+
+impl EnemyOfAll {
+    pub(crate) const fn new() -> Self {
+        EnemyOfAll(BTreeSet::new())
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(crate) fn contains(&self, id: EntityId) -> bool {
+        self.0.contains(&id)
+    }
+
+    pub(crate) fn insert(&mut self, id: EntityId) {
+        self.0.insert(id);
+    }
+
+    pub(crate) fn remove(&mut self, id: EntityId) {
+        self.0.remove(&id);
+    }
+
+    /// The snapshot record: the marked units in id order.
+    pub(crate) fn rows(&self) -> Vec<EntityId> {
+        self.0.iter().copied().collect()
+    }
+
+    /// `None` for rows out of order, repeated or of an unknown entity.
+    pub(crate) fn from_rows(rows: Vec<EntityId>, exists: impl Fn(EntityId) -> bool) -> Option<Self> {
+        if !rows.windows(2).all(|w| w[0] < w[1]) || !rows.iter().all(|&id| exists(id)) {
+            return None;
+        }
+        Some(EnemyOfAll(rows.into_iter().collect()))
+    }
+
+    pub(crate) fn hash_into(&self, h: &mut Fnv) {
+        h.str("enemy_of_all");
+        h.u64(self.0.len() as u64);
+        for id in &self.0 {
+            h.u64(id.0 as u64);
+        }
+    }
+}
+
+/// One side of a unit-level relation test: the unit, the owner the test reads (the perceived owner
+/// for a target, as the seat tests do) and its class.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Side {
+    pub id: EntityId,
+    pub owner: PlayerId,
+    pub class: ContentKey,
+}
+
+impl Side {
+    pub(crate) fn of(u: &crate::world::Entity, owner: PlayerId) -> Self {
+        Side { id: u.id, owner, class: u.def }
+    }
+}
+
 /// The seats and their relations, as the consumers ask for them.
 #[derive(Clone, Copy)]
 pub struct Diplomacy<'a> {
     pub players: &'a [(PlayerId, TeamId)],
     pub rel: &'a Relations,
+    unlike: &'a EnemyOfAll,
 }
 
 static NO_RELATIONS: Relations = Relations::new();
+static NO_UNLIKE: EnemyOfAll = EnemyOfAll::new();
 
 impl<'a> Diplomacy<'a> {
     pub fn new(players: &'a [(PlayerId, TeamId)], rel: &'a Relations) -> Self {
-        Diplomacy { players, rel }
+        Diplomacy { players, rel, unlike: &NO_UNLIKE }
+    }
+
+    /// The same, with the units marked hostile to every other class for the unit-level tests.
+    pub(crate) fn with_unlike(self, unlike: &'a EnemyOfAll) -> Self {
+        Diplomacy { unlike, ..self }
     }
 
     /// Seats only, no mission overrides (standalone steps and tests).
     pub fn plain(players: &'a [(PlayerId, TeamId)]) -> Self {
-        Diplomacy { players, rel: &NO_RELATIONS }
+        Diplomacy { players, rel: &NO_RELATIONS, unlike: &NO_UNLIKE }
     }
 
     pub fn is_seat(&self, p: PlayerId) -> bool {
@@ -189,6 +277,26 @@ impl<'a> Diplomacy<'a> {
     /// `a` may pick `b` on its own: both are seats and a's view of b is Enemy.
     pub fn is_enemy(&self, a: PlayerId, b: PlayerId) -> bool {
         self.is_seat(a) && self.is_seat(b) && self.view(a, b) == Relation::Enemy
+    }
+
+    /// Unit `a` may pick unit `b` on its own: when either carries the enemy-of-all-unlike flag and
+    /// the other's owner is a seat, exactly when their classes differ; else [`Self::is_enemy`] of
+    /// the owners (see the module docs).
+    pub(crate) fn units_enemy(&self, a: Side, b: Side) -> bool {
+        if (self.unlike.contains(a.id) && self.is_seat(b.owner)) || (self.unlike.contains(b.id) && self.is_seat(a.owner)) {
+            return a.class != b.class;
+        }
+        self.is_enemy(a.owner, b.owner)
+    }
+
+    /// Unit `b` counts as unit `a`'s ally: when `a` carries the enemy-of-all-unlike flag and `b`'s
+    /// owner is a seat, exactly when they are of one class; else [`Self::confirmed_ally`] of the
+    /// owners. Only the asking unit's flag counts, as in the engine.
+    pub(crate) fn units_ally(&self, a: Side, b: Side) -> bool {
+        if self.unlike.contains(a.id) && self.is_seat(b.owner) {
+            return a.class == b.class;
+        }
+        self.confirmed_ally(b.owner, a.owner)
     }
 
     /// Mutual allies, which share sight and count as friends in victory.

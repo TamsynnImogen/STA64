@@ -623,6 +623,11 @@ impl Sim {
         if db.profile().has_fo_hook() {
             for (i, &new) in spawned.iter().enumerate() {
                 self.log_fleet_replacement(id, new, i == 0 && weapon.replacement_keeps_log, weapon.replacement_log_creation != 0);
+                // `replacementEnemyOfAll`: every hook marks each new object hostile to every other
+                // class (`relations`; read from the hooks, static).
+                if options.enemy_of_all {
+                    self.enemy_of_all.insert(new);
+                }
             }
         }
         if manual {
@@ -1230,6 +1235,39 @@ mod tests {
         assert_eq!(Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap().digest(), sim.digest());
     }
 
+
+    /// `replacementEnemyOfAll`: each Fleet Operations hook marks the new objects; the flag is saved,
+    /// goes with its unit, and a snapshot outside those profiles or of an unknown unit is refused.
+    #[test]
+    fn enemy_of_all_marks_each_new_object_under_the_hooks_only() {
+        use sta_content::Profile::{FleetOps4, Fo3, Fo4, Sta2Classic};
+        for (profile, marked) in [(Some(Fo3), true), (Some(FleetOps4), true), (Some(Fo4), true), (Some(Sta2Classic), false), (None, false)] {
+            let (mut sim, db, old, new) = fixture_in(profile, "replacementEnemyOfAll = 1\n");
+            let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+            sim.step(&[use_weapon(source, Target::None)]);
+            let output = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+            assert_eq!(sim.enemy_of_all.contains(output), marked, "{profile:?}");
+            let restored = Sim::from_snapshot(&sim.snapshot(), Some(db.clone())).unwrap();
+            assert_eq!(restored.enemy_of_all, sim.enemy_of_all, "{profile:?}");
+            assert_eq!(restored.digest(), sim.digest(), "{profile:?}");
+            sim.retire(output);
+            assert!(sim.enemy_of_all.is_empty(), "{profile:?}: the flag goes with its unit");
+        }
+        let (mut sim, db, old, new) = fixture_in(Some(Fo4), "");
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.step(&[use_weapon(source, Target::None)]);
+        let output = sim.units.iter().find(|u| u.def == new).expect("replaced").id;
+        assert!(sim.enemy_of_all.is_empty(), "the key is off by default");
+        let digest = sim.digest();
+        sim.enemy_of_all.insert(output);
+        assert_ne!(sim.digest(), digest, "the flag is in the digest");
+        sim.enemy_of_all.insert(EntityId(output.0 + 1000));
+        assert!(Sim::from_snapshot(&sim.snapshot(), Some(db)).is_err(), "a flag of an unknown unit");
+        let (mut sim, db, old, _) = fixture_in(Some(Sta2Classic), "");
+        let source = sim.spawn_def(old, OWNER, Vec3::ZERO, HEADING).unwrap();
+        sim.enemy_of_all.insert(source);
+        assert!(Sim::from_snapshot(&sim.snapshot(), Some(db)).is_err(), "a flag outside the hooks");
+    }
 
     #[test]
     fn autonomous_keep_owner_cycles_but_respects_live_child_capacity_after_load() {

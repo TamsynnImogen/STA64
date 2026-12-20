@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Spawned vessel is hostile to everyone while still controlled by its team"
 
 [support]
-status = "no"
-note = "Read by every Fleet Operations hook: the new object takes the engine's enemy-of-all-unlike flag, so after the mind-control checks it is an enemy of every object of a team whose class differs, its own side's included, and an ally only of its own class. STA64 relations are between seats only: not implemented (#2251)."
+status = "yes"
+note = "Every Fleet Operations hook marks each new object with the engine's enemy-of-all-unlike flag. The engine's object relation then reads, after its mind-control checks: when either object is flagged and the other belongs to a player, they are enemies exactly when their classes differ, whoever owns them; the flagged object counts an object of a player as its ally exactly when it is of the same class. Seat-to-seat relations ignore the flag. STA64 applies it to the automatic pick, answering an attacker, assists and auto-fire; the other relation readers are tracked in #2251."
 ignored = ["A1", "A2"]
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }
