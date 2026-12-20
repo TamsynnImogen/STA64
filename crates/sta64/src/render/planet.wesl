@@ -30,6 +30,7 @@ struct PlanetParams {
     surf_drift: vec4<f32>,    // cos, sin of the drift; the shadow's strength; its reach
     surf_misc: vec4<f32>,     // x: the relief's strength; y: 1 with clouds
     tint_shift: vec4<f32>,    // Stock: the cloud shell's light times (1 + rgb), the race tint less white
+    ground_maps: vec4<f32>,   // bump, light, emission, specular
     rot0: vec4<f32>,          // the body's rotation: columns taking its own frame to the world (all zero: none)
     rot1: vec4<f32>,
     rot2: vec4<f32>,
@@ -48,6 +49,11 @@ struct PlanetParams {
 @group(constants::MATERIAL_BIND_GROUP) @binding(8) var s_clouds_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(9) var city_alloc: texture_2d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(10) var city_alloc_sampler: sampler;
+
+@group(constants::MATERIAL_BIND_GROUP) @binding(11) var bump_tex: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(12) var light_tex: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(13) var emission_tex: texture_2d<f32>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(14) var specular_tex: texture_2d<f32>;
 
 struct FragIn {
     @builtin(position) position: vec4<f32>,
@@ -115,12 +121,40 @@ fn lit(s: Sky) -> vec3<f32> {
     return clamp(s.light, vec3<f32>(0.0), vec3<f32>(max(1.0, p.dcol0.a)));
 }
 
+// The polar fans shrink U towards each pole. Derive the basis from the
+// actual interpolants so the normal follows the authored UVs as the body
+// turns. The loader puts slopes along -V in green.
+fn ground_normal(i: FragIn) -> vec3<f32> {
+    let n = normalize(i.world_position.xyz - p.centre.xyz);
+    if p.ground_maps.x < 0.5 { return n; }
+    let b = textureSample(bump_tex, tex_sampler, i.uv).xyz * 2.0 - 1.0;
+    let dx = dpdx(i.world_position.xyz);
+    let dy = dpdy(i.world_position.xyz);
+    let u = dpdx(i.uv);
+    let v = dpdy(i.uv);
+    let d = sign(u.x * v.y - u.y * v.x);
+    let tu = (dx * v.y - dy * u.y) * d;
+    let tv = (dx * v.x - dy * u.x) * d;
+    let t = tu - n * dot(n, tu);
+    let a = tv - n * dot(n, tv);
+    let m = n * max(b.z, 0.001) + b.x * t / max(length(t), 1e-8) + b.y * a / max(length(a), 1e-8);
+    return normalize(m);
+}
+
+fn ground_colour(i: FragIn, diffuse: vec3<f32>, glint: vec3<f32>, fallback: f32) -> vec3<f32> {
+    var c = diffuse;
+    if p.ground_maps.y > 0.5 { c *= textureSample(light_tex, tex_sampler, i.uv).rgb; }
+    if p.ground_maps.z > 0.5 { c += textureSample(emission_tex, tex_sampler, i.uv).rgb; }
+    if p.ground_maps.w > 0.5 { return c + glint * textureSample(specular_tex, tex_sampler, i.uv).rgb; }
+    return c + glint * fallback;
+}
+
 fn ground(i: FragIn) -> vec4<f32> {
-    let s = shade(i.world_position.xyz);
+    let s = shade_n(i.world_position.xyz, ground_normal(i), 1.0);
     let t = textureSample(tex, tex_sampler, i.uv);
     // Water is taken to be where the ground is bluer than it is red or green.
     let wet = saturate((t.b - max(t.r, t.g)) * 8.0 + 0.15) * saturate(1.2 - dot(t.rgb, vec3<f32>(0.333)) * 1.5);
-    let c = t.rgb * lit(s) + s.glow + s.spec * p.shine.x * wet;
+    let c = ground_colour(i, t.rgb * lit(s), s.spec * p.shine.x, wet) + s.glow;
     return vec4<f32>(max(c, vec3<f32>(0.0)) * p.shine.w, 1.0);
 }
 
@@ -367,10 +401,18 @@ fn stock(i: FragIn) -> vec4<f32> {
         // A cloud shell whose texture is missing would be a white wall: no shell.
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
     }
-    let n = normalize(i.world_position.xyz - p.centre.xyz);
+    let n = ground_normal(i);
     let l = min(stock_light_sum(n) * (vec3<f32>(1.0) + p.tint_shift.rgb), vec3<f32>(1.0));
     let t = textureSample(tex, tex_sampler, i.uv);
     let shown = pow(max(t.rgb, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)) * l;
+    if p.mode.z < 0.5 && any(p.ground_maps > vec4<f32>(0.5)) {
+        var glint = vec3<f32>(0.0);
+        if p.ground_maps.w > 0.5 {
+            glint = shade_n(i.world_position.xyz, n, 1.0).spec * p.shine.x;
+        }
+        let c = ground_colour(i, pow(shown, vec3<f32>(2.2)), glint, 0.0);
+        return vec4<f32>(c * p.shine.w, t.a);
+    }
     // shine.w is 1 in sight; a planet out of sight is dimmed by it (#1146).
     return vec4<f32>(pow(shown, vec3<f32>(2.2)) * p.shine.w, t.a);
 }

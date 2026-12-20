@@ -486,6 +486,30 @@ The Remaster look keeps its own cloud drift and recipe surfaces; it follows
 `groundDistance` for the layers only. Armada I's planets are model objects and
 none of these keys apply there.
 
+### Optional planet ground maps
+
+STA64 can add detail to either ground hemisphere in Stock and Refit. Each
+optional planet ODF key takes a texture stem, just like `groundTextureName`.
+
+```ini
+groundTextureName = "Terra"
+STA64_groundBump = "TerraRelief"
+STA64_groundLight = "TerraShade"
+STA64_groundEmissive = "TerraLights"
+STA64_groundSpecular = "TerraGlint"
+```
+
+Supply matching halves, for example `TerraRelief1.dds` and `TerraRelief2.dds`.
+Keep the same UV layout as `Terra1` and `Terra2`. Bump accepts greyscale
+heights or Direct3D normal maps. Light multiplies the lit ground (white is
+neutral). Emissive adds unlit colour, including on the night side. Specular
+masks the highlight in RGB, replacing Refit's estimate of where water lies.
+Use black for no emission or no reflection. These three maps use sRGB colours.
+
+A missing map leaves that effect at its usual setting for the affected half.
+Clouds, colony lights and Refit surface recipes keep their own materials.
+These keys are STA64 extensions. The original games do not require them.
+
 ## Reference
 
 - **Two looks.** The Stock look draws effects as the original engine does. The

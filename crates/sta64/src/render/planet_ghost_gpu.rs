@@ -52,6 +52,11 @@ fn frame_with_main_eye(
     gated: bool,
     main_eye: Option<Vec3>,
 ) -> Option<image::RgbaImage> {
+    fixture(profile, out_of_sight, fogged, tonemapping, gated, main_eye, false)
+}
+
+fn fixture(profile: RenderProfile, out_of_sight: bool, fogged: bool, tonemapping: Tonemapping,
+    gated: bool, main_eye: Option<Vec3>, maps: bool) -> Option<image::RgbaImage> {
     let mut app = App::new();
     app.add_plugins(
         DefaultPlugins
@@ -115,6 +120,7 @@ fn frame_with_main_eye(
         relief: None,
         clouds: None,
         city: None,
+        bump: None, light: None, emission: None, specular: None,
         alpha: AlphaMode::Opaque,
     });
     let mesh = app.world_mut().resource_mut::<Assets<Mesh>>().add(Sphere::new(1.0).mesh().ico(4).unwrap());
@@ -126,7 +132,7 @@ fn frame_with_main_eye(
         Mesh3d(mesh),
         MeshMaterial3d(material.clone()),
         Transform::IDENTITY,
-        PlanetBody { materials: vec![material], ground: vec![], shell: None, ground_name: String::new(), atmo_name: String::new(), applied: None, radius: 1.0 },
+        PlanetBody { materials: vec![material.clone()], ground: vec![], shell: None, ground_name: String::new(), atmo_name: String::new(), applied: None, radius: 1.0 },
     ));
     if gated {
         let body = app.world_mut().query_filtered::<Entity, With<PlanetBody>>().single(app.world()).unwrap();
@@ -159,6 +165,9 @@ fn frame_with_main_eye(
         return None;
     }
     eprintln!("adapter: {} ({:?})", adapter.name, adapter.device_type);
+    if maps {
+        check_ground_maps(&mut app, profile, &target, &material);
+    }
     let img = shoot(&mut app, &target);
     if let Ok(dir) = std::env::var("STA64_GPU_OUT") {
         std::fs::create_dir_all(&dir).unwrap();
@@ -249,5 +258,49 @@ fn a_planet_out_of_sight_is_dimmer_than_in_sight_on_gpu() {
             eprintln!("Refit with the tone mapper: in sight {a:.2}, out of sight {b:.2}, ratio {:.3}", b / a);
             assert!(b < a * 0.6, "out of sight is dimmer in the tone-mapped look: {b} against {a}");
         }
+    }
+}
+
+/// Each stage is toggled against the same textured sphere, camera and key.
+fn check_ground_maps(app: &mut App, profile: RenderProfile, target: &Handle<Image>, handle: &Handle<PlanetMaterial>) {
+    let mut images = app.world_mut().resource_mut::<Assets<Image>>();
+    let mut solid = |rgba: [u8; 4], srgb| {
+        let px = sta_assets::Rgba { width: 2, height: 2, has_alpha: false, pixels: rgba.repeat(4) };
+        images.add(crate::render::textures::upload(&[px], srgb))
+    };
+    let handles = [
+        solid([100, 100, 100, 255], true), solid([223, 128, 210, 255], false),
+        solid([80, 80, 80, 255], true), solid([190, 20, 0, 255], true), solid([255, 255, 255, 255], true),
+    ].map(Some);
+    {
+        let mut mat = app.world_mut().resource_mut::<Assets<PlanetMaterial>>();
+        let mut m = mat.get_mut(handle).unwrap();
+        [m.texture, m.bump, m.light, m.emission, m.specular] = handles;
+    }
+    let mut capture = |name: &str, flags| {
+        app.world_mut().resource_mut::<Assets<PlanetMaterial>>().get_mut(handle).unwrap().params.ground_maps = flags;
+        for _ in 0..6 { app.update(); }
+        let image = shoot(app, target);
+        if let Ok(dir) = std::env::var("STA64_GPU_OUT") {
+            std::fs::create_dir_all(&dir).unwrap();
+            image.save(std::path::Path::new(&dir).join(format!("ground-{profile:?}-{name}.png"))).unwrap();
+        }
+        image
+    };
+    let base = capture("base", Vec4::ZERO);
+    let bump = capture("bump", Vec4::X);
+    assert!(base.pixels().zip(bump.pixels()).filter(|(a,b)| a != b).count() > 100);
+    assert!(mean(&capture("light", Vec4::Y)) < mean(&base) - 5.0);
+    assert!(mean(&capture("emission", Vec4::Z)) > mean(&base) + 5.0);
+    assert!(mean(&capture("specular", Vec4::W)) > mean(&base));
+    assert_eq!(base, capture("restored", Vec4::ZERO));
+}
+
+#[test]
+fn each_optional_ground_map_changes_the_lit_disc() {
+    if std::env::var("STA64_GPU_TESTS").as_deref() != Ok("1") { return; }
+    let _serial = crate::bench::frames::gpu_serial();
+    for profile in [RenderProfile::Stock, RenderProfile::Refit] {
+        let _ = fixture(profile, false, false, Tonemapping::None, true, None, true);
     }
 }

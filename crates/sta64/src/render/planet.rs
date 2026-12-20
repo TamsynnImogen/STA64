@@ -73,6 +73,9 @@ pub struct PlanetParams {
     pub surf_misc: Vec4,
     /// Stock: the cloud shell's light is times (1 + rgb): the race's atmosphere tint blended in less white (zero: none).
     pub tint_shift: Vec4,
+    /// Exactly the maps resolved for this hemisphere. Missing textures
+    /// disable their stage instead of sampling a white fallback.
+    pub ground_maps: Vec4,
     /// The body's rotation, as the columns of the matrix that takes its own frame to the world (xyz; w unused). All
     /// zero (a body no `update` has reached) means no rotation: the shader checks.
     pub rot0: Vec4,
@@ -128,6 +131,15 @@ pub struct PlanetMaterial {
     #[texture(9)]
     #[sampler(10)]
     pub city: Option<Handle<Image>>,
+    // All ground maps share the diffuse sampler and its UVs.
+    #[texture(11)]
+    pub bump: Option<Handle<Image>>,
+    #[texture(12)]
+    pub light: Option<Handle<Image>>,
+    #[texture(13)]
+    pub emission: Option<Handle<Image>>,
+    #[texture(14)]
+    pub specular: Option<Handle<Image>>,
     pub alpha: AlphaMode,
 }
 
@@ -315,13 +327,29 @@ pub fn spawn(
             if tex.is_none() {
                 missing.push(name);
             }
+            let mut flags = Vec4::ZERO;
+            let [bump, light, emission, specular] = std::array::from_fn(|slot| {
+                let stem = &keys.ground_maps[slot];
+                if stem.is_empty() || tex.is_none() {
+                    return None;
+                }
+                let name = format!("{stem}{}", h + 1);
+                let image = if slot == 0 { loader.normal_from_bump(&name) } else { loader.colour(&name, false) };
+                if image.is_some() {
+                    flags[slot] = 1.0;
+                } else {
+                    missing.push(name);
+                }
+                image
+            });
             let m = materials.add(PlanetMaterial {
-                params: PlanetParams { mode: Vec4::ZERO, ..params },
+                params: PlanetParams { mode: Vec4::ZERO, ground_maps: flags, ..params },
                 texture: tex,
                 albedo: None,
                 relief: None,
                 clouds: None,
                 city: None,
+                bump, light, emission, specular,
                 alpha: AlphaMode::Opaque,
             });
             handles.push(m.clone());
@@ -349,6 +377,7 @@ pub fn spawn(
             relief: None,
             clouds: None,
             city: None,
+            bump: None, light: None, emission: None, specular: None,
             alpha: if ground.is_empty() { AlphaMode::Opaque } else { AlphaMode::Blend },
         });
         handles.push(m.clone());
@@ -388,6 +417,7 @@ pub fn spawn(
                 relief: None,
                 clouds: None,
                 city: None,
+                bump: None, light: None, emission: None, specular: None,
                 alpha: AlphaMode::Add,
             });
             handles.push(m.clone());
@@ -1025,6 +1055,7 @@ fn update_cities(
                         relief: None,
                         clouds: None,
                         city: None,
+                        bump: None, light: None, emission: None, specular: None,
                         alpha: AlphaMode::Blend,
                     });
                     body.materials.push(material.clone());
@@ -1214,7 +1245,7 @@ mod tests {
                 .init_resource::<Assets<PlanetMaterial>>()
                 .add_systems(Update, update);
             let material = |app: &mut App| {
-                app.world_mut().resource_mut::<Assets<PlanetMaterial>>().add(PlanetMaterial { params: base_params(), texture: None, albedo: None, relief: None, clouds: None, city: None, alpha: AlphaMode::Opaque })
+                app.world_mut().resource_mut::<Assets<PlanetMaterial>>().add(PlanetMaterial { params: base_params(), texture: None, albedo: None, relief: None, clouds: None, city: None, bump: None, light: None, emission: None, specular: None, alpha: AlphaMode::Opaque })
             };
             let (a, b, c) = (material(&mut app), material(&mut app), material(&mut app));
             app.world_mut().spawn((Camera3d::default(), GlobalTransform::from(Transform::from_xyz(0.0, 0.0, 10.0))));
@@ -1257,6 +1288,7 @@ mod tests {
             relief: None,
             clouds: None,
             city: None,
+            bump: None, light: None, emission: None, specular: None,
             alpha: AlphaMode::Opaque,
         });
         app.world_mut().spawn((Camera3d::default(), GlobalTransform::from(Transform::from_translation(eye))));
@@ -1530,6 +1562,7 @@ mod tests {
             relief: None,
             clouds: None,
             city: None,
+            bump: None, light: None, emission: None, specular: None,
             alpha: AlphaMode::Blend,
         };
         assert!(<super::PlanetMaterial as bevy::pbr::Material>::depth_bias(&m) < 0.0);
@@ -1606,7 +1639,7 @@ mod tests {
             .insert_resource(crate::sim_link::SimLink::new(Box::new(Held(std::sync::Arc::new(first))), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(0)))
             .add_systems(Update, update_cities);
         let mut materials = app.world_mut().resource_mut::<Assets<PlanetMaterial>>();
-        let mut add = || materials.add(PlanetMaterial { params: base_params(), texture: None, albedo: None, relief: None, clouds: None, city: None, alpha: AlphaMode::Opaque });
+        let mut add = || materials.add(PlanetMaterial { params: base_params(), texture: None, albedo: None, relief: None, clouds: None, city: None, bump: None, light: None, emission: None, specular: None, alpha: AlphaMode::Opaque });
         let body = if ground {
             let ground: Vec<_> = (0..2).map(|_| add()).collect();
             PlanetBody { materials: ground.clone(), ground, shell: None, ground_name: String::new(), atmo_name: String::new(), applied: None, radius: 1.0 }
