@@ -1304,7 +1304,10 @@ mod smooth {
         // its arrival does (read from the executable, static): a point within reach on the
         // plane but farther in height is still steered to.
         let near_final = if attitude::pitches(u) { to_final_3d } else { to_final };
-        let close = height_ok && (near_final <= st.too_close_to_turn || inside_circle);
+        // A pursuit always steers at its aim: no too-close band (the missile controller's ram
+        // servos its direction straight at the target every tick; read from the executables,
+        // static).
+        let close = !leg.pursue && height_ok && (near_final <= st.too_close_to_turn || inside_circle);
 
         // Speed by distance along the nose, or full speed.
         // A pitched craft measures it along its pitched nose to the chase point on the line to
@@ -1316,7 +1319,12 @@ mod smooth {
             h.0 * cx + h.1 * cz
         };
         let by_distance = close || dot > cone();
-        let (ds, v) = if by_distance {
+        let (ds, v) = if leg.pursue {
+            // The ram asks for its impulse speed straight, whatever its heading: no braking rule
+            // and no slowing by distance (read from the executables, static; the Fleet
+            // Operations hooks replace no part of it).
+            vc(u.speed, st.max_speed, lim.accel, dt)
+        } else if by_distance {
             let fcd = st.forward_control_distance;
             let mut d = along;
             if fcd > Fixed::ZERO && d.abs() < fcd {

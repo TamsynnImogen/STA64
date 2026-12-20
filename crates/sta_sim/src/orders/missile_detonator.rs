@@ -169,6 +169,26 @@ impl Sim {
         is_planet(db, t).then_some(target)
     }
 
+    /// A special order on the object `target` to `id`, become the detonator's order
+    /// ([`converts_special_order`]): the craft takes it as an attack on `target` whatever the
+    /// target's relation, armed or not, as the engine redirects the special order to the
+    /// detonator weapon on any object (read from the executables, static). The order replaces
+    /// the craft's course, mining and pending build as an attack order does. `false` when the
+    /// target is dead or dying.
+    pub(crate) fn take_detonator_order(&mut self, db: &ContentDb, player: PlayerId, id: EntityId, target: EntityId) -> bool {
+        if !self.units.get(target).is_some_and(|t| t.hull[0] > Fixed::ZERO && !t.flags.contains(UnitFlags::DYING)) {
+            return false;
+        }
+        self.weapons.set_attack(id, target);
+        self.clear_scripted(player, &[id]);
+        self.a1_maneuvers.remove(id);
+        self.clear_invalid_mark_on_order(&[id], target);
+        self.movement.clear_waypoints(id);
+        self.economy.cancel_keeping_node(Some(db), &self.units, player, &[id]);
+        self.production.cancel(db, &self.units, &mut self.economy, player, &[id]);
+        true
+    }
+
     /// Does `id` run the missile controller ([`missile_controller`])?
     pub(crate) fn runs_missile_controller(&self, db: &ContentDb, id: EntityId) -> bool {
         self.units.get(id).and_then(|u| db.unit(u.def)).is_some_and(|d| missile_controller(db, d))

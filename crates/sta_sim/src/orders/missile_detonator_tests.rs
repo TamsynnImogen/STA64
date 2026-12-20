@@ -195,12 +195,33 @@ fn missile_sim(profile: Profile, effect: A2Effect, range: i32) -> Sim {
     };
     let mut target = ship("target", &[], None);
     target.radius = Fixed::from_int(20);
+    // A missile under the Fleet Operations speed controller, quick to reach its impulse speed.
+    let mut braking = controlled("braking", &["det"]);
+    braking.movement.brake_accel = true;
+    braking.movement.forward_accel = Fixed::from_int(10);
+    // A detonator craft whose first special is aimed at a point.
+    let mut storm = WeaponDef::new("storm", "storm", WeaponKind::Beam);
+    storm.base.special = Some(true);
+    storm.range = Fixed::from_int(1000);
+    storm.shot_speed = Fixed::from_int(1000);
+    storm.stock_object = Some("storm_fixture".into());
+    let mut field = UnitDef::new("storm_fixture", "ionstorm_obj");
+    field.special_hazard = Some(sta_content::stock_special::Hazard {
+        radius: Fixed::from_int(75), damage: Fixed::from_int(60), lifetime: 5, storm: None,
+    });
+    storm.a2_special = Some(A2SpecialDef {
+        effect: A2Effect::Stock(sta_content::stock_special::StockSpecial::Field {
+            kind: sta_content::stock_special::FieldKind::IonStorm, growth: 0, shrink: 0, scale: Fixed::ONE,
+        }),
+        target: A2Target::Point, duration: 50, flight: 100, max_targets: 1, hit_condition: 0, projectile: false,
+    });
     let mut world = UnitDef::new("world", "planet");
     world.radius = Fixed::from_int(400);
     world.hull = Fixed::from_int(500);
     let db = ContentDb::builder().profile(profile).features(profile.features())
         .unit(controlled("missile", &["det"])).unit(controlled("armed", &["gun", "det"])).unit(target).unit(world)
-        .weapon(det).weapon(gun).build().unwrap();
+        .unit(braking).unit(controlled("stormer", &["storm", "det"])).unit(field)
+        .weapon(det).weapon(gun).weapon(storm).build().unwrap();
     let seat = |p| PlayerSetup { id: PlayerId(p), team: TeamId(p), race: "test".into(), control: Control::Idle };
     Sim::from_setup(&GameSetup {
         seed: 3, content: Arc::new(db), map: Arc::new(MapDef::empty()), options: GameOptions::default(),
@@ -481,18 +502,31 @@ fn the_ram_holds_impulse_speed_close_in() {
 }
 
 /// An explicit special order on an object to a detonator craft becomes the detonator's order,
-/// as an attack order does; one on a point does not. Native keeps the special order.
+/// as an attack order does, whatever the target's relation and whether the craft is armed; one
+/// on a point does not, and casts its special. Native keeps the special order.
 #[test]
 fn a_special_order_on_an_object_becomes_the_detonators_order() {
     for profile in DETONATING.into_iter().chain([Profile::Native]) {
+        for (name, friendly) in [("missile", false), ("armed", true)] {
+            let mut sim = missile_sim(profile, A2Effect::SensorJammer, 1);
+            let craft = spawn(&mut sim, name, 0, 0);
+            let target = spawn(&mut sim, "target", u8::from(!friendly), 2000);
+            // The detonator is the craft's only special: slot 0.
+            let slot = 0;
+            let special = |target| Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![craft], slot, target }) };
+            sim.step(&[special(Target::Point(Vec3 { x: Fixed::from_int(500), ..Vec3::ZERO }))]);
+            assert_eq!(sim.weapons.attack_of(craft), None, "{profile:?} {name}: a point order");
+            sim.step(&[special(Target::Entity(target))]);
+            assert_eq!(sim.weapons.attack_of(craft) == Some(target), profile != Profile::Native, "{profile:?} {name} friendly {friendly}");
+        }
+        // A point order casts the special pressed.
         let mut sim = missile_sim(profile, A2Effect::SensorJammer, 1);
-        let missile = spawn(&mut sim, "missile", 0, 0);
-        let target = spawn(&mut sim, "target", 1, 2000);
-        let special = |target| Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![missile], slot: 0, target }) };
-        sim.step(&[special(Target::Point(Vec3 { x: Fixed::from_int(500), ..Vec3::ZERO }))]);
-        assert_eq!(sim.weapons.attack_of(missile), None, "{profile:?}: a point order");
-        sim.step(&[special(Target::Entity(target))]);
-        assert_eq!(sim.weapons.attack_of(missile) == Some(target), profile != Profile::Native, "{profile:?}");
+        let stormer = spawn(&mut sim, "stormer", 0, 0);
+        let point = Vec3 { x: Fixed::from_int(300), ..Vec3::ZERO };
+        let order = Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Special { units: vec![stormer], slot: 0, target: Target::Point(point) }) };
+        let events = sim.step(&[order]).events;
+        assert!(events.iter().any(|e| matches!(e, SimEvent::Fired { shooter, target: Target::Point(_), .. } if *shooter == stormer)), "{profile:?}: the point special casts");
+        assert_eq!(sim.weapons.attack_of(stormer), None, "{profile:?}");
     }
 }
 
@@ -513,5 +547,60 @@ fn the_ram_keeps_to_the_ordered_target_after_a_beneficial_pick() {
             let goal = sim.unit(missile).unwrap().target.unwrap();
             assert_eq!(goal.x > Fixed::ZERO, controller, "{profile:?} controller {controller}");
         }
+    }
+}
+
+/// Under the Fleet Operations speed controller too, the ram asks for its impulse speed straight,
+/// at any heading: from rest on a diagonal it reaches impulse and holds it up to the target
+/// (read from the executables, static).
+#[test]
+fn the_ram_reaches_and_holds_impulse_on_a_diagonal_under_the_brake_rule() {
+    let diagonal = Fixed::from_f64(std::f64::consts::FRAC_1_SQRT_2);
+    for profile in DETONATING {
+        let mut sim = missile_sim(profile, A2Effect::SensorJammer, 1);
+        let key = sim.content.as_ref().unwrap().key("braking").unwrap();
+        let missile = sim.spawn_def(key, PlayerId(0), Vec3::ZERO, (diagonal, diagonal)).unwrap();
+        let target = spawn(&mut sim, "target", 1, 0);
+        sim.units.get_mut(target).unwrap().pos = Vec3 { x: Fixed::from_int(92), y: Fixed::ZERO, z: Fixed::from_int(92) };
+        sim.weapons.set_attack(missile, target);
+        let impulse = sim.unit(missile).unwrap().stats.max_speed;
+        let mut reached = None;
+        for tick in 0..40 {
+            sim.step(&[]);
+            let u = sim.unit(missile).unwrap();
+            if u.pos.x > Fixed::from_int(55) {
+                break;
+            }
+            match reached {
+                None if u.speed == impulse => reached = Some(tick),
+                Some(_) => assert_eq!(u.speed, impulse, "{profile:?} tick {tick}: held"),
+                None => {}
+            }
+        }
+        assert!(reached.is_some(), "{profile:?}: impulse reached before the target");
+    }
+}
+
+/// A caster the shot does not take turns back at the target's centre after passing it: it
+/// neither stalls nor flies off.
+#[test]
+fn a_surviving_ram_turns_back_to_its_target() {
+    for profile in DETONATING {
+        let mut sim = missile_sim(profile, A2Effect::SensorJammer, 1);
+        let missile = spawn(&mut sim, "missile", 0, 0);
+        let target = spawn(&mut sim, "target", 1, 120);
+        sim.weapons.set_attack(missile, target);
+        sim.units.get_mut(missile).unwrap().speed = sim.unit(missile).unwrap().stats.max_speed;
+        let centre = sim.unit(target).unwrap().pos;
+        let mut farthest = Fixed::ZERO;
+        for _ in 0..300 {
+            sim.step(&[]);
+            let u = sim.unit(missile).unwrap();
+            let (dx, dz) = (u.pos.x - centre.x, u.pos.z - centre.z);
+            farthest = farthest.max((dx * dx + dz * dz).sqrt());
+            assert!(u.speed > Fixed::ZERO, "{profile:?}: no stall");
+        }
+        assert!(farthest < Fixed::from_int(400), "{profile:?}: stays at the target ({farthest:?})");
+        assert_eq!(sim.weapons.attack_of(missile), Some(target), "{profile:?}");
     }
 }
