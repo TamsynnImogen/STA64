@@ -396,11 +396,12 @@ fn bad_last_special_rows_are_refused() {
     let with_rows = |sim: &Sim, rows: &[EntityId]| {
         let bytes = sim.snapshot();
         let end = bytes.len() - crate::fingerprint::LEN;
-        // The record is the last one before the fingerprint, here empty (one byte).
-        assert_eq!(bytes[end - 1], 0);
-        let mut out = bytes[..end - 1].to_vec();
+        // The record is the second last before the fingerprint, here empty (one byte), before
+        // the empty kept replacement weapon orders.
+        assert_eq!(bytes[end - 2..end], [0, 0]);
+        let mut out = bytes[..end - 2].to_vec();
         out.extend(postcard::to_allocvec(&rows.to_vec()).unwrap());
-        out.extend_from_slice(&bytes[end..]);
+        out.extend_from_slice(&bytes[end - 1..]);
         Sim::from_snapshot(&out, sim.content.clone())
     };
     let (sim, caster, friend, _) = two_specials(Profile::Fo4);

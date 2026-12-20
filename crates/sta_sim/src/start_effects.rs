@@ -73,7 +73,9 @@ impl Act {
     }
 }
 
-/// A pending lifecycle step.
+/// A pending lifecycle step. For a replacement weapon under the Fleet Operations hooks' instant
+/// rules, `at` stands for the time its timer has left: each tick in which the timer does not run
+/// puts it off by one (`put_off_idle_instant_timers`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Row {
     pub at: Tick,
@@ -278,8 +280,9 @@ impl Sim {
         if !db.profile().has_fo_hook() {
             return;
         }
-        let first_pending: Vec<(EntityId, u8)> = self.start_effects.rows.iter()
+        let mut first_pending: Vec<(EntityId, u8)> = self.start_effects.rows.iter()
             .filter_map(|r| if let Act::Replace(hp) = r.act { Some((r.id, hp)) } else { None }).collect();
+        first_pending.sort_unstable();
         let off: Vec<bool> = self.start_effects.rows.iter().map(|r| {
             let (Act::Replace(hp) | Act::ReplaceCycle(hp)) = r.act else { return false };
             if !self.hook_instant_rule(db, r.id, hp) || self.queue_holds_replacement(db, r.id, usize::from(hp)) {
@@ -289,7 +292,7 @@ impl Sim {
                 (Trigger::Off, _) | (Trigger::EnergyShort, Act::Replace(_)) => true,
                 (Trigger::EnergyShort, _) => false,
                 (Trigger::On, Act::Replace(_)) => false,
-                (Trigger::On, _) => cycle_from_spawn(db.profile()) && first_pending.contains(&(r.id, hp)),
+                (Trigger::On, _) => cycle_from_spawn(db.profile()) && first_pending.binary_search(&(r.id, hp)).is_ok(),
             }
         }).collect();
         if off.iter().any(|&o| o) {
@@ -300,6 +303,13 @@ impl Sim {
             }
             self.start_effects.rows.sort_unstable();
         }
+    }
+
+    /// The `replacementInstantDelay` of the replacement weapon at `hardpoint` of `id`.
+    fn first_delay(&self, db: &ContentDb, id: EntityId, hardpoint: u8) -> Tick {
+        self.units.get(id).and_then(|u| db.unit(u.def))
+            .and_then(|def| db.weapon(def.hardpoints.get(usize::from(hardpoint))?.weapon.key))
+            .and_then(|w| w.replace.as_ref()).map_or(0, |r| r.delay)
     }
 
     /// Whether the replacement weapon at `hardpoint` of `id` runs under the hooks' instant rules
@@ -333,20 +343,31 @@ impl Sim {
         let due = self.start_effects.take_due(self.clock);
         // A 4.x cycle row due on the tick the first activation runs, or before it, waits for the
         // tick after (the hooks test the cycle only once the first activation is done).
-        let first: Vec<(EntityId, u8)> = due.iter().chain(&self.start_effects.rows)
+        let mut first: Vec<(EntityId, u8)> = due.iter().chain(&self.start_effects.rows)
             .filter_map(|r| if let Act::Replace(hp) = r.act { Some((r.id, hp)) } else { None }).collect();
+        first.sort_unstable();
         for row in due {
             match row.act {
                 Act::Expire => {
                     self.retire(row.id);
                 }
-                Act::Replace(hp) | Act::ReplaceCycle(hp) if self.queue_holds_replacement(&db, row.id, usize::from(hp)) => {
-                    // Roots' production hold: the first delay has run out, so the weapon fires on
-                    // the first tick the hold is off. A cycle row does not get here: the hold
-                    // stops its timer (`step_replacement_holds`).
+                Act::Replace(hp) if self.queue_holds_replacement(&db, row.id, usize::from(hp)) => {
+                    // Roots' production hold: a first delay that runs out during the hold marks
+                    // the first activation done without firing it, so the weapon goes off only
+                    // at the end of its cycle, counted from the release (the cycle row from the
+                    // spawn, stopped by the hold), and never without a cycle. A weapon without a
+                    // first delay fires on the first tick the hold is off (read from the hook,
+                    // static).
+                    if self.first_delay(&db, row.id, hp) == 0 || !self.hook_instant_rule(&db, row.id, hp) {
+                        self.start_effects.add(Row { at: self.clock.saturating_add(1), ..row });
+                    }
+                }
+                Act::ReplaceCycle(hp) if self.queue_holds_replacement(&db, row.id, usize::from(hp)) => {
+                    // The hold stops the cycle timer (`step_replacement_holds`), so a due cycle
+                    // waits for the release.
                     self.start_effects.add(Row { at: self.clock.saturating_add(1), ..row });
                 }
-                Act::ReplaceCycle(hp) if cycle_from_spawn(db.profile()) && first.contains(&(row.id, hp))
+                Act::ReplaceCycle(hp) if cycle_from_spawn(db.profile()) && first.binary_search(&(row.id, hp)).is_ok()
                     && self.hook_instant_rule(&db, row.id, hp) =>
                 {
                     self.start_effects.add(Row { at: self.clock.saturating_add(1), ..row });
