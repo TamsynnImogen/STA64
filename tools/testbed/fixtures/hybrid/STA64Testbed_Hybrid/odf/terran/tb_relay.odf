@@ -1,0 +1,6 @@
+classLabel = "pod"
+unitName = "Signal Relay"
+race = "terran"
+basename = "tb_h_turret"
+maxHealth = 150
+buildTime = 2

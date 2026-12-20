@@ -378,10 +378,19 @@ const CRAFT_SENSOR_RANGE_DEFAULT: i32 = 200;
 const STARBASE_CREW_GAIN_DEFAULT: i32 = 3000;
 
 pub(crate) fn unit_def_for_profile(name: &str, odf: &Odf, phys: Option<&Odf>, combat: Option<&Odf>, profile: crate::Profile, a1_compat: bool, warnings: &mut Vec<Warning>) -> UnitDef {
+    unit_def_as(name, odf, odf.class_label().unwrap_or(""), (phys, combat), profile, a1_compat, warnings)
+}
+
+/// Apply the effective class before reading class-specific slots and stats.
+/// Keep the resolved ODF unchanged so an alias remains distinguishable from
+/// an ordinary research station when interpreting extension commands.
+pub(crate) fn unit_def_as(
+    name: &str, odf: &Odf, class: &str, (phys, combat): (Option<&Odf>, Option<&Odf>),
+    profile: crate::Profile, a1_compat: bool, warnings: &mut Vec<Warning>,
+) -> UnitDef {
     let file = format!("{}.odf", stem(name));
     // Armada I rules, also under the Armada I compatibility feature.
     let armada_one = profile == crate::Profile::Sta1Classic || a1_compat;
-    let class = odf.class_label().unwrap_or("");
     let mut d = UnitDef::new(name.trim().trim_end_matches(".odf"), class);
     d.class = ClassLabel::new(class.trim());
     d.raw = std::sync::Arc::new(odf.clone());
@@ -1025,6 +1034,57 @@ fn root_items(odf: &Odf, profile: crate::Profile) -> impl Iterator<Item = (u32, 
         (limit.is_none_or(|max| slot < max) && !item.is_empty() && !item.eq_ignore_ascii_case("null"))
             .then_some((slot, item))
     })
+}
+
+/// An explicit Research palette replaces both fallback tables (guide p. 550).
+/// Only an activated alias has both identities. Ordinary research stations
+/// keep their native lists even if they inherit extension keys.
+pub(crate) fn explicit_research(def: &UnitDef) -> bool {
+    def.class.0 == "research" && def.raw.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case("hybridbuild"))
+        && numbered(&def.raw, "researchitem").iter().any(|(slot, _)| *slot < FO_HOOK_BUILD_ITEMS)
+}
+
+/// Publish only actual research projects. The synchronized order names
+/// a target, so a project shared with another method would be ambiguous.
+/// Keep the source index for reserved hardpoints even across sparse rows.
+pub(crate) fn resolve_hybrid_research(
+    def: &mut UnitDef, pods: &std::collections::BTreeSet<String>, file: &str, warnings: &mut Vec<Warning>,
+) {
+    let odf = &def.raw;
+    let mut other = std::collections::BTreeSet::new();
+    for method in ["constructitem", "yarditem", "evolveitem"] {
+        for (index, value) in numbered(odf, method) {
+            if index < FO_HOOK_BUILD_ITEMS { other.insert(stem(value)); }
+        }
+    }
+    if !explicit_research(def) {
+        // Explicit methods take precedence over ordinary buildItem entries.
+        def.build.list.retain(|entry| !other.contains(&stem(&entry.odf)));
+        return;
+    }
+    def.build.list.clear();
+    for slot in &mut def.research_slots { slot.reserved_for = None; }
+    for (index, value) in numbered(odf, "researchitem") {
+        let target = stem(value);
+        if index >= FO_HOOK_BUILD_ITEMS || target.is_empty() || target == "null" { continue; }
+        let problem = if other.contains(&target) {
+            Some("also declared for another production method")
+        } else if !pods.contains(&target) {
+            Some("not a resolved pod")
+        } else {
+            None
+        };
+        if let Some(reason) = problem {
+            warnings.push(Warning::new(file, format!("researchItem{index}: {target} {reason}, dropped")));
+            continue;
+        }
+        if let Some(slot) = def.research_slots.get_mut(index as usize)
+            && odf.bool(&format!("reserveItem{index}")) == Some(true)
+        {
+            slot.reserved_for = Some(target.clone());
+        }
+        def.build.list.push(DefRef::new(target));
+    }
 }
 
 /// Guide p. 549 and A2FOHybridBuild. Validate against the mounted classes

@@ -1,0 +1,9 @@
+classLabel = "HybridBuild"
+unitName = "Relay Laboratory"
+race = "terran"
+basename = "euresear"
+maxHealth = 900
+buildTime = 8
+podHardpoints = "pod01"
+buildItem0 = "tb_relay"
+reserveItem0 = 1

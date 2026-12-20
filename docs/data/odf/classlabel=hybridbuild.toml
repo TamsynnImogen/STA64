@@ -6,6 +6,6 @@ kind = "enum"
 purpose = "Class label for stations with several production methods"
 
 [support]
-status = "no"
-ignored = ["A1", "A2", "FO3", "FO4", "Roots"]
+status = { A1 = "no", A2 = "partial", FO3 = "partial", FO4 = "partial", Roots = "partial" }
+note = "A2FOHybridBuild and A2FOFeaturePack selected. The alias retains its source label and runs as a research station, including pod sockets. Other production methods and the shared queue remain open (#2284)."
 verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

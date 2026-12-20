@@ -12,9 +12,9 @@ module. The PDF is a local reference and is not part of the repository.
 This is a comparison against STA64 1097712f3. The guide labels its
 extension references 4ee2095. The source matrix uses A2FOExtensions
 7eaa2c7. Preserve the original grades at cf6c30dc9 for comparison.
-Review unmerged branches separately. Including #2346 moves row 69
-from missing to partial (53 partial, 11 missing). #2348 extends submenu
-validation under #2284. Typed hybrid queues and navigation remain partial.
+The current rows also include attached yards (#2346), submenu validation
+(#2348) and the hybrid research path (#2284). Rows 60 and 69 are partial.
+The shared queue and other hybrid methods remain outstanding.
 
 ## Additional checks
 
@@ -30,7 +30,7 @@ same-class craft independence, malformed data and old-map round trips.
 The 92 rows contain 85 applicable behaviours and seven host-only entries.
 Fourteen await manual verification (16.5%) and seven have equivalent
 native paths (8.2%). Together that is 21 implementation candidates
-(24.7%). Another 52 are partial (61.2%) and 12 missing (14.1%).
+(24.7%). Another 54 are partial (63.5%) and 10 missing (11.8%).
 None has full acceptance across all applicable paths and profiles.
 These are feature counts for this inventory, with no weighting for
 runtime use. A successful parse or replay alone cannot establish parity.

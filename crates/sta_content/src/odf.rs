@@ -147,12 +147,11 @@ const DEFAULT_FIREBALL: &str = "xfirebal";
 /// Whether a unit without `fireball` takes [`DEFAULT_FIREBALL`]: the engines read the key in the craft class, so every
 /// craft-derived class does, in every game profile; Native content names its own. The craft-derived classes are the
 /// ones that carry the key in the games' data (read from data); planets carry it only in the Armada II family.
-fn takes_default_fireball(odf: &Odf, profile: Profile) -> bool {
-    let class = odf.class_label().unwrap_or("").trim().to_ascii_lowercase();
+fn takes_default_fireball(class: &str, profile: Profile) -> bool {
     profile != Profile::Native
-        && (CRAFT_CLASSES.contains(&class.as_str())
-            || matches!(class.as_str(), "pod" | "research")
-            || profile.is_armada2() && matches!(class.as_str(), "colony" | "trading_station" | "minearray" | "planet"))
+        && (CRAFT_CLASSES.contains(&class)
+            || matches!(class, "pod" | "research")
+            || profile.is_armada2() && matches!(class, "colony" | "trading_station" | "minearray" | "planet"))
 }
 
 /// The name of an ODF as the lookups key it: lower case, no folder, no `.odf`.
@@ -440,7 +439,7 @@ pub fn resolve_exact_for_profile(name: &str, profile: Profile, loader: &mut Load
 /// Build the database from ODFs found by `stems`. [`load`] is this over an
 /// install; tests give an in-memory loader.
 pub fn load_with(profile: Profile, mod_overrides: &Overrides, stems: &[String], loader: &mut Loader<'_>) -> Result<(ContentDb, Vec<Warning>)> {
-    load_with_a1(profile, mod_overrides, stems, loader, false)
+    load_with_mount(profile, mod_overrides, stems, loader, None)
 }
 
 fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader: &mut Loader<'_>, warnings: &mut Vec<Warning>) -> Option<crate::SelfDestructBlast> {
@@ -483,7 +482,7 @@ fn explosion_blast(name: &str, profile: Profile, direct_shockwave: bool, loader:
     (blast.damage > Fixed::ZERO && blast.radius_factor > Fixed::ZERO && blast.rate > Fixed::ZERO).then_some(blast)
 }
 
-fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], loader: &mut Loader<'_>, a1_module: bool) -> Result<(ContentDb, Vec<Warning>)> {
+fn load_with_mount(profile: Profile, mod_overrides: &Overrides, stems: &[String], loader: &mut Loader<'_>, mount: Option<&sta_vfs::Vfs>) -> Result<(ContentDb, Vec<Warning>)> {
     let mut warnings = Vec::new();
     for name in &mod_overrides.unknown {
         warnings.push(Warning::new("info.ini", format!("[Features] {name} is not a feature switch")));
@@ -499,6 +498,14 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
     let mut resolved: BTreeMap<String, Option<Arc<Odf>>> = BTreeMap::new();
     let features = resolve_features(profile, &[mod_overrides]);
     let a1_features = features.a1_compat;
+    let a1_module = mount.is_some_and(crate::profile::a1_compat);
+    // Guide pp. 550–551. Only inspect the extension policy when a resolved
+    // class actually uses the alias. Inactive mods keep normal classification.
+    let hybrid = std::cell::LazyCell::new(|| profile.is_armada2() && mount.is_some_and(|vfs| {
+        crate::profile::a2fo_module_selected(vfs, "A2FOHybridBuild")
+            && crate::profile::a2fo_module_selected(vfs, "A2FOFeaturePack")
+    }));
+    let hybrid_host = |odf: &Odf| odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case("hybridbuild")) && *hybrid;
     let a1_officers = profile == Profile::Sta1Classic || a1_module || a1_features;
     let mut get = |name: &str, warn: &mut Vec<Warning>, loader: &mut Loader<'_>| -> Option<Arc<Odf>> {
         let key = stem(name);
@@ -550,6 +557,7 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
         match kind {
             Kind::Unit => units.push((s.clone(), odf)),
             Kind::Weapon => weapons.push((s.clone(), odf)),
+            Kind::Other if hybrid_host(&odf) => units.push((s.clone(), odf)),
             Kind::Other if a1_officers && odf.class_label().is_some_and(|c| c.eq_ignore_ascii_case("upgrade")) => units.push((s.clone(), odf)),
             Kind::Other => {}
         }
@@ -646,6 +654,9 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
     let mut caps: BTreeMap<String, Option<Arc<crate::CapacityList>>> = BTreeMap::new();
     let mut self_destruct_blasts: BTreeMap<String, Option<crate::SelfDestructBlast>> = BTreeMap::new();
     let unit_names: BTreeSet<String> = units.iter().map(|(s, _)| stem(s)).collect();
+    let pods = std::cell::LazyCell::new(|| units.iter()
+        .filter(|(_, odf)| odf.class_label().is_some_and(|c| c.trim().eq_ignore_ascii_case("pod")))
+        .map(|(name, _)| stem(name)).collect::<BTreeSet<_>>());
     let mut explosion_names: Vec<String> = Vec::new();
     for (s, odf) in &units {
         let phys = match odf.str("physicsFile").map(str::trim).filter(|p| !p.is_empty()) {
@@ -675,8 +686,10 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
                 }
                 found
             });
-        let mut def = crate::unit::unit_def_for_profile(s, odf, phys.as_deref(), combat.as_deref(), profile, a1_features, &mut warnings);
-        let default_fireball = def.fx.explosion.is_none() && odf.raw("fireball").is_none() && takes_default_fireball(odf, profile);
+        let is_hybrid = hybrid_host(odf);
+        let class = if is_hybrid { "research" } else { odf.class_label().unwrap_or("") };
+        let mut def = crate::unit::unit_def_as(s, odf, class, (phys.as_deref(), combat.as_deref()), profile, a1_features, &mut warnings);
+        let default_fireball = def.fx.explosion.is_none() && odf.raw("fireball").is_none() && takes_default_fireball(&def.class.0, profile);
         if default_fireball {
             def.fx.explosion = Some(DEFAULT_FIREBALL.to_owned());
         }
@@ -904,6 +917,9 @@ fn load_with_a1(profile: Profile, mod_overrides: &Overrides, stems: &[String], l
             }
         }
         explosion_names.extend(def.stats.self_destruct.clone());
+        if is_hybrid {
+            crate::unit::resolve_hybrid_research(&mut def, &pods, &file, &mut warnings);
+        }
         crate::unit::resolve_build_pages(&mut def, profile, &unit_names, &file, &mut warnings);
         def.build.list.retain_mut(|b| {
             let n = stem(&b.odf);
@@ -1002,9 +1018,9 @@ pub fn load(vfs: &sta_vfs::Vfs, profile: Profile, index: &OdfIndex) -> Result<(C
     {
         overrides.insert("turrets", true);
     }
-    let (db, mut warnings) = load_with_a1(
+    let (db, mut warnings) = load_with_mount(
         profile, &overrides, &stems, &mut |n, v| index.load(vfs, n, v),
-        crate::profile::a1_compat(vfs),
+        Some(vfs),
     )?;
     // #1153: the chunk settings of the effective `ART_CFG.h` (self-includes expanded, ADR 0004 D11).
     let mut table = db.explosions().clone();

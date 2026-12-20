@@ -416,3 +416,127 @@ fn attached_yards_reserve_slots_keep_queues_and_follow_the_root_across_saves() {
         assert!(loaded.unit(ids[1]).is_some());
     }
 }
+
+/// A mounted alias must run the normal research lifecycle, including the
+/// one-use hardpoint and deterministic restoration of a pending job.
+#[test]
+fn hybrid_host_retains_research_admission_and_restores_a_pending_pod() {
+    use std::fs;
+    const INFO: &str = include_str!("../../../tools/testbed/fixtures/hybrid/STA64Testbed_Hybrid/info.ini");
+    const LAB: &str = include_str!("../../../tools/testbed/fixtures/hybrid/STA64Testbed_Hybrid/odf/terran/tb_t_research.odf");
+    const RELAY: &str = include_str!("../../../tools/testbed/fixtures/hybrid/STA64Testbed_Hybrid/odf/terran/tb_relay.odf");
+    struct Temp(std::path::PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+    let dir = Temp(std::env::temp_dir().join(format!("sta-hybrid-{}", std::process::id())));
+    let root = dir.0.join("Data");
+    fs::create_dir_all(root.join("odf")).unwrap();
+    fs::create_dir_all(root.join("techtree")).unwrap();
+    // One synthetic SOD 1.93 null node. Research rejects a slot whose
+    // model has no attachment pose, even when the ODF declares it.
+    fs::create_dir_all(root.join("sod")).unwrap();
+    let mut model = b"Storm3D_SW".to_vec();
+    model.extend(1.93_f32.to_le_bytes());
+    model.extend(b"\0\0\x01\0\0\0\x05\0pod01\0\0");
+    for v in [1_f32, 0., 0., 0., 1., 0., 0., 0., 1., 12., 0., 0.] {
+        model.extend(v.to_le_bytes());
+    }
+    model.extend([0; 4]);
+    fs::write(root.join("sod/euresear.sod"), model).unwrap();
+    fs::write(root.join("odf/tb_relay.odf"), RELAY).unwrap();
+    fs::write(root.join("techtree/tech1.tt"), "lab.odf 0\ntb_relay.odf 1 lab.odf\n").unwrap();
+    let load = |profile, info: &str, lab: &str| {
+        fs::write(root.join("info.ini"), info.replace("ParentMod=STA64Testbed", "")).unwrap();
+        fs::write(root.join("odf/lab.odf"), lab).unwrap();
+        let vfs = sta_vfs::Vfs::mount_install(&dir.0, None).unwrap();
+        let (index, _) = sta_content::OdfIndex::build(&vfs);
+        Arc::new(ContentDb::load_as(&vfs, profile, &index).unwrap().0)
+    };
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = load(profile, INFO, LAB);
+        let station = db.unit(db.key("lab").unwrap()).unwrap();
+        assert_eq!(station.class.0, "research", "{profile:?}");
+        assert!(station.research_slots[0].pose.is_some());
+        assert_eq!(station.raw.class_label(), Some("HybridBuild"));
+        assert_eq!(station.research_slots[0].reserved_for.as_deref(), Some("tb_relay"));
+        let native = load(profile, INFO, &LAB.replace("HybridBuild", "research"));
+        assert_eq!(db.digest(), native.digest());
+        let explicit = LAB.replace("buildItem0 = \"tb_relay\"", "buildItem0 = lab\nReSeArChItem56 = tb_relay\nresearchItem57 = lab\nsecondaryBuildItem0 = lab");
+        assert_ne!(explicit, LAB);
+        let db = load(profile, INFO, &explicit);
+        let host = db.unit(db.key("lab").unwrap()).unwrap();
+        assert_eq!(host.build.list.iter().map(|v| v.odf.as_str()).collect::<Vec<_>>(), ["tb_relay"]);
+        assert!(host.research_build.is_empty());
+        let ordinary = load(profile, INFO, &explicit.replace("HybridBuild", "research"));
+        let ordinary = ordinary.unit(ordinary.key("lab").unwrap()).unwrap();
+        assert_eq!(ordinary.build.list[0].odf, "lab");
+        let invalid = load(profile, INFO, &format!("{LAB}\nresearchItem1 = lab\nresearchItem2 = missing"));
+        assert!(invalid.unit(invalid.key("lab").unwrap()).unwrap().build.list.is_empty());
+        let conflict = load(profile, INFO, &format!("{explicit}\nyardItem2 = \"fleet/TB_RELAY.ODF\""));
+        assert!(conflict.unit(conflict.key("lab").unwrap()).unwrap().build.list.is_empty());
+        assert_ne!(db.digest(), conflict.digest());
+        let mut sim = Sim::from_setup(&GameSetup {
+            seed: 41, map: Arc::new(MapDef::empty()), content: db.clone(),
+            players: vec![PlayerSetup { id: PlayerId(0), team: TeamId(0), race: "terran".into(), control: Control::Human }],
+            options: GameOptions::default(),
+        });
+        let id = sim.spawn_def(key(&sim, "lab"), PlayerId(0), at(0, 0, 0), (Fixed::ZERO, Fixed::ONE)).unwrap();
+        assert!(build(&mut sim, id, "tb_relay", 1));
+        let job = sim.production_view().into_iter().find(|r| r.builder == id).unwrap().jobs[0].queue_id.unwrap();
+        sim.step(&[Command { player: PlayerId(0), seq: 2, kind: CommandKind::Order(Order::CancelBuild { builder: id, slot: 0, job }) }]);
+        assert!(build(&mut sim, id, "tb_relay", 3));
+        assert!(!build(&mut sim, id, "tb_relay", 4));
+        let mut restored = Sim::from_snapshot(&sim.snapshot(), Some(db)).unwrap();
+        for _ in 0..100 {
+            sim.step(&[]);
+            restored.step(&[]);
+        }
+        assert_eq!(research(&sim, id).pods.len(), 1);
+        assert_eq!(research(&sim, id).pods[0].slot, 0);
+        assert_eq!(sim.digest(), restored.digest());
+    }
+    let anonymous = LAB.replace("unitName", "description");
+    let selected = load(Profile::Sta2Classic, INFO, &anonymous);
+    assert!(selected.key("lab").is_some());
+    for (profile, info) in [
+        (Profile::Sta1Classic, INFO), (Profile::Native, INFO), (Profile::Sta2Classic, ""),
+        (Profile::Fo4, &format!("{INFO}\nreject2=A2FOHybridBuild")),
+        (Profile::Fo3, &format!("{INFO}\nreject2=A2FOFeaturePack")),
+    ] {
+        assert!(load(profile, info, &anonymous).key("lab").is_none(), "{profile:?}");
+    }
+}
+
+/// Optional assembled testbed. Native parent movement data alone leaves
+/// constructors immobile under the Armada II rules needed by this child.
+#[test]
+fn assembled_hybrid_testbed_can_move_a_constructor_and_complete_research() {
+    let Some(root) = std::env::var_os("STA64_TEST_HYBRID_INSTALL") else { return };
+    let vfs = sta_vfs::Vfs::mount_install(std::path::Path::new(&root), Some("STA64Testbed_Hybrid")).unwrap();
+    let (index, _) = sta_content::OdfIndex::build(&vfs);
+    let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+    assert_eq!(db.profile(), Profile::Sta2Classic);
+    let tree = db.tech_tree().unwrap();
+    let has_base = sta_content::Owned::new("terran").with("tb_t_starbase", 1);
+    assert!(tree.availability_for_builder(&db, "tb_t_research", "tb_t_constructor", &has_base, false).is_available());
+    assert!(tree.allows_ai_build(&db, "tb_relay", "tb_t_research", &has_base.with("tb_t_research", 1), Some("terran")));
+    let mut map = MapDef::empty();
+    map.bounds = (at(-4000, -500, -4000), at(4000, 500, 4000));
+    let owner = PlayerId(0);
+    let mut sim = Sim::from_setup(&GameSetup {
+        seed: 41, map: Arc::new(map), content: Arc::new(db),
+        players: vec![PlayerSetup { id: owner, team: TeamId(0), race: "terran".into(), control: Control::Human }],
+        options: GameOptions::default(),
+    });
+    let facing = (Fixed::ZERO, Fixed::ONE);
+    let ship = sim.spawn_def(key(&sim, "tb_t_constructor"), owner, Vec3::ZERO, facing).unwrap();
+    let lab = sim.spawn_def(key(&sim, "tb_t_research"), owner, at(-1500, 0, 0), facing).unwrap();
+    sim.step(&[Command { player: owner, seq: 0, kind: CommandKind::Order(Order::Move {
+        units: vec![ship], to: at(0, 0, 1500), queue: false, mode: None,
+    }) }]);
+    assert!(build(&mut sim, lab, "tb_relay", 1));
+    for _ in 0..120 { sim.step(&[]); }
+    assert_ne!(sim.unit(ship).unwrap().pos, Vec3::ZERO);
+    assert_eq!(research(&sim, lab).pods.len(), 1);
+}
