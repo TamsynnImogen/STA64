@@ -13,6 +13,10 @@ fn scene(profile: Profile, control: Control, bypass: bool) -> (Sim, Arc<ContentD
 }
 
 fn scene_with_effect(profile: Profile, control: Control, bypass: bool, effect: A2Effect, target: A2Target) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
+    scene_with_weapon(profile, control, bypass, effect, target, |_| {})
+}
+
+fn scene_with_weapon(profile: Profile, control: Control, bypass: bool, effect: A2Effect, target: A2Target, edit: impl FnOnce(&mut WeaponDef)) -> (Sim, Arc<ContentDb>, [EntityId; 2], EntityId) {
     let mut weapon = WeaponDef::new("automatic", "launcher", WeaponKind::Projectile);
     weapon.range = Fixed::from_int(360);
     if !matches!(effect, A2Effect::Regeneration(_)) {
@@ -27,6 +31,7 @@ fn scene_with_effect(profile: Profile, control: Control, bypass: bool, effect: A
         hit_condition: if matches!(effect, A2Effect::RestoreShields(_)) { 1 } else { 2 },
         projectile: false,
     });
+    edit(&mut weapon);
     let mut user = UnitDef::new("caster", "craft");
     user.hull = Fixed::from_int(1000);
     user.sensor = Fixed::from_int(1000);
@@ -212,5 +217,26 @@ fn native_difficulty_scales_the_team_timer() {
         assert_eq!(team.timing, scale);
         assert_eq!(team.ready_after, until);
         assert_eq!(sim.autonomy.levels(sim.units.iter().next().unwrap().id)[1], 2);
+    }
+}
+
+/// `combat::invalid_target`: the enemy picks of an automatic special pass over a target marked
+/// invalid for the caster's team, unless the weapon sets `ignoreValidAsTarget`.
+#[test]
+fn automatic_specials_pass_over_a_marked_enemy_unless_the_weapon_ignores_the_mark() {
+    for profile in [Profile::Sta2Classic] {
+        for ignores in [None, Some(true)] {
+            let (mut sim, _, [first, _], foe) = scene_with_weapon(
+                profile, Control::Ai("skirmish".into()), true, A2Effect::Polaron, A2Target::Entity,
+                |w| w.base.ignore_valid_as_target = ignores,
+            );
+            sim.invalid_targets.mark_now(foe, PlayerId(0));
+            let cast = casts(&sim.step(&[]));
+            assert_eq!(cast.contains(&first), ignores.is_some(), "{profile:?} ignoreValidAsTarget {ignores:?}");
+        }
+        // The other team's mark does not matter.
+        let (mut sim, _, [first, _], foe) = scene(profile, Control::Ai("skirmish".into()), true);
+        sim.invalid_targets.mark_now(foe, PlayerId(1));
+        assert!(casts(&sim.step(&[])).contains(&first), "{profile:?}");
     }
 }

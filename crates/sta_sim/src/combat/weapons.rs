@@ -686,6 +686,9 @@ pub struct Weapons {
     /// (`Sim::special_fire_targets`): fired at as an attack order's target is. Ascending
     /// craft id. Set by the sim before each step; not state of its own.
     special_fire: Vec<(EntityId, EntityId)>,
+    /// The invalid-target marks of this update (`super::invalid_target`): team bits per unit,
+    /// ascending id. Set by the sim before each step; not state of its own.
+    invalid: Vec<(EntityId, u32)>,
 }
 
 /// [`Weapons`] as the snapshot stores it (SIM-10).
@@ -732,6 +735,7 @@ impl Weapons {
             crew_delay: Vec::new(),
             guard_fire: Vec::new(),
             special_fire: Vec::new(),
+            invalid: Vec::new(),
         })
     }
 
@@ -1093,6 +1097,17 @@ impl Weapons {
             }
             self.special_fire.binary_search_by_key(&id, |r| r.0).ok().map(|i| self.special_fire[i].1)
         })
+    }
+
+    /// The invalid-target marks for the next step (ascending unit id).
+    pub(crate) fn set_invalid_marks(&mut self, rows: Vec<(EntityId, u32)>) {
+        self.invalid = rows;
+    }
+
+    /// Is `target` marked invalid for `team` (`super::invalid_target`)? The engine's regular fire
+    /// refuses such a target, also an explicit attack target.
+    fn invalid_for(&self, target: EntityId, team: PlayerId) -> bool {
+        team.0 < 32 && self.invalid.binary_search_by_key(&target, |r| r.0).is_ok_and(|i| self.invalid[i].1 & (1 << team.0) != 0)
     }
 
     pub(crate) fn hold_fire(&mut self, mut ids: Vec<EntityId>) {
@@ -2128,10 +2143,16 @@ impl Weapons {
                 && arc.allows(u, t.pos)
                 && clear(t)
         };
-        if let Some(t) = self.guard_target(u.id).and_then(|t| units.get(t)).filter(|t| hittable(t)) {
+        // Armada II family: no regular fire at a target marked invalid for the unit's team, the
+        // guard's and the ordered target included (read from the executable, static).
+        let invalid = |t: &Entity| self.invalid_for(t.id, u.owner);
+        if let Some(t) = self.guard_target(u.id).and_then(|t| units.get(t)).filter(|t| hittable(t) && !invalid(t)) {
             return Some(t);
         }
         if let Some(t) = self.ordered_target(u.id, opportunity).and_then(|t| units.get(t)) {
+            if invalid(t) {
+                return None;
+            }
             // SIM-36: on Roots a weapon that cannot reach the ordered target
             // fires at another enemy in range (measured; stock does not).
             if hittable(t) || primary_only || !db.features().attack_opportunity_fire {
@@ -2154,7 +2175,7 @@ impl Weapons {
                 _ => {
                     // Armada II family: a candidate behind a planet (from the unit's centre) is
                     // passed over before the best is chosen (read from the executable, static).
-                    let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches), derelicts) && !self.screened(u.id, t.id) && returns(t) && !planets.block(u.pos, t.pos, t.id));
+                    let candidates = units.iter().filter(|t| Some(t.id) != ordered && super::targeting::candidate(db, u, t, teams, perception, seen, Some(switches), derelicts) && !self.screened(u.id, t.id) && returns(t) && !invalid(t) && !planets.block(u.pos, t.pos, t.id));
                     let best = super::targeting::best(db, u, reach, true, candidates);
                     *scored = Some((reach, best.map(|t| t.id)));
                     best
@@ -2165,7 +2186,7 @@ impl Weapons {
         let mut best: Option<(Fixed, &Entity)> = None;
         for t in units.iter() {
             let perceived = perception.get(t.id).copied().unwrap_or(t.owner);
-            if !teams.is_enemy(u.owner, perceived) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target || d.fleet_policy.ignored_target) || switches.blocked_for(t.id, u.owner) || derelicts.spares(u.owner, t.id) || !returns(t) {
+            if !teams.is_enemy(u.owner, perceived) || !hittable(t) || db.unit(t.def).is_some_and(|d| d.invalid_as_target || d.fleet_policy.ignored_target) || switches.blocked_for(t.id, u.owner) || derelicts.spares(u.owner, t.id) || !returns(t) || invalid(t) {
                 continue;
             }
             let d = flat(u.pos, t.pos).1;

@@ -70,6 +70,7 @@ pub const DEV_APPENDED: &[u8] = &[
     100, // the build-time modifier (the default, in percent)
     0, // freighters' mining shots
     0, // the campaign difficulty factor on mining
+    0, // the invalid-target marks
 ];
 pub const FROM_EMPTY_MOVE_MODE_TO_FORMAT_59: &[u8] = &[1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0];
 

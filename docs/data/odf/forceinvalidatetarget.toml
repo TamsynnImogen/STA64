@@ -6,7 +6,7 @@ kind = "bool"
 purpose = "Target is ignored by default while hit by this ordnance; manual attack orders still fire once"
 
 [support]
-status = "parsed"
-note = "Read into the weapon's data in the Armada II family; no system uses it yet. No effect in Armada I, which has no such key."
+status = "yes"
+note = "Armada II family: read from the ordnance only (on a weapon it is dead data). Such ordnance marks its target invalid for its owner's team when it takes the target, every update a beam is sustained and when it hits, and a commanded special marks its target as it is cast; no mark on a phase-cloaked target or on one hidden in a nebula from an owner that is not. The owner's team (only) then leaves the target alone: no regular fire at it, the explicit attack target included, except on the update of a new order naming it; no pick for opportunity fire, an idle craft's own pick, an attack without a target or a guard; automatic specials pass over it unless their weapon sets ignoreValidAsTarget. Stock Armada II, Fleet Operations 3.x and 4.0 clear every mark each update; Roots keeps a craft's or station's marks while an enemy has hit it within a short fixed window. Roots also gates the ordnance marks of a computer seat's unit with lodShift. No effect in Armada I, which has no such key."
 ignored = ["A1"]
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

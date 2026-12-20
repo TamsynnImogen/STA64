@@ -89,6 +89,12 @@ impl Sim {
         {
             return false;
         }
+        // A sustained beam marks its target every update (`combat::invalid_target`); a holding or
+        // tractor beam also counts as an enemy hit on it every update.
+        self.mark_from_ordnance(db, w, channel.source, channel.target);
+        if matches!(rule.effect, A2Effect::HoldingBeam { .. } | A2Effect::TractorBeam(_)) {
+            self.stamp_sustained_hit(db, w, channel.source, channel.target);
+        }
 
         let per_tick = Fixed::from_int(TICK_HZ as i32);
         match rule.effect {

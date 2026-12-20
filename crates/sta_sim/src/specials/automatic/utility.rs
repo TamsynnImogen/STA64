@@ -57,10 +57,16 @@ impl<'a> Situation<'a> {
 
     /// Native tactical selection tests the threatening, shielded and nearest enemy in that order.
     fn enemy_candidates(&self, db: &ContentDb) -> [Option<&'a Entity>; 3] {
+        self.enemy_candidates_where(db, |_| true)
+    }
+
+    /// [`Self::enemy_candidates`] among the enemies `keep` lets through.
+    fn enemy_candidates_where(&self, db: &ContentDb, keep: impl Fn(&Entity) -> bool) -> [Option<&'a Entity>; 3] {
         use std::cmp::Reverse;
         let armada_one = db.profile() == Profile::Sta1Classic;
         let enemies = self.enemies.iter().copied()
-            .filter(|enemy| armada_one || distance(self.caster.pos, enemy.pos) <= self.scan);
+            .filter(|enemy| armada_one || distance(self.caster.pos, enemy.pos) <= self.scan)
+            .filter(|enemy| keep(enemy));
         let threat = enemies.clone().max_by_key(|enemy| {
             let value = if armada_one { intrinsic_value(db, enemy) } else { attack_power(db, enemy) };
             (value / shield_points(enemy, armada_one).0.max(Fixed::ONE), Reverse(enemy.id))
@@ -144,7 +150,11 @@ impl Sim {
             let [weakest, strongest] = combat.ally_candidates(armada_one);
             [weakest, strongest, None]
         } else {
-            combat.enemy_candidates(db)
+            // Armada II family: the enemy picks pass over a target marked invalid for the caster's
+            // team; a weapon with `ignoreValidAsTarget` picks among all enemies (read from the
+            // executable, static; `combat::invalid_target`).
+            let ignores = weapon.base.ignore_valid_as_target == Some(true);
+            combat.enemy_candidates_where(db, |enemy| ignores || !self.invalid_targets.marked(enemy.id, caster.owner))
         };
         choices.into_iter().flatten()
             .filter(|target| a2::target_in_reach(db, weapon, rule, caster, target, dip, weapon.range))
