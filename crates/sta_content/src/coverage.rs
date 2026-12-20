@@ -421,6 +421,7 @@ pub fn cfg_unread(vfs: &Vfs, name: &str) -> Vec<CfgUnread> {
 }
 
 fn map_refs(vfs: &Vfs, index: &OdfIndex, report: &mut Report) {
+    let a1 = crate::Profile::detect(vfs) == crate::Profile::Sta1Classic;
     for path in vfs.list("bzn") {
         if !path.ends_with(".bzn") {
             continue;
@@ -447,7 +448,9 @@ fn map_refs(vfs: &Vfs, index: &OdfIndex, report: &mut Report) {
             report.maps.push(MapRef { map: name.clone(), kind: "starfield", name: star.to_owned() });
         }
         let tt = map.tech_tree_file.trim();
-        if !tt.is_empty() && !tt.eq_ignore_ascii_case("none") && vfs.resolve(&format!("techtree/{tt}")).is_none() && vfs.resolve(tt).is_none() {
+        if !tt.is_empty() && !tt.eq_ignore_ascii_case("none") && vfs.resolve(&format!("techtree/{tt}")).is_none() && vfs.resolve(tt).is_none()
+            && !(a1 && tt.to_ascii_lowercase().ends_with(".tt") && vfs.resolve(&format!("addon/{tt}")).is_some())
+        {
             report.maps.push(MapRef { map: name, kind: "techtree", name: tt.to_owned() });
         }
     }
@@ -574,7 +577,14 @@ pub fn why_text(vfs: &Vfs, file: &str, key: Option<&str>) -> String {
     let mut out = String::new();
     let norm = if file.contains('/') || file.contains('\\') || file.contains('.') { file.to_owned() } else { format!("{file}.odf") };
     let lower = norm.to_ascii_lowercase();
-    let mut hits = why_file(vfs, &norm);
+    let mut hits = if let Some(stem) = lower.strip_suffix(".tt")
+        && crate::Profile::detect(vfs) == crate::Profile::Sta1Classic
+        && let Some(path) = TechTree::find(vfs, stem)
+    {
+        why_file(vfs, &path)
+    } else {
+        why_file(vfs, &norm)
+    };
     if hits.is_empty() && (lower.ends_with(".tt") || lower.ends_with(".xml")) {
         // Tech trees sit under techtree/ (or the root, as Armada I's ZFS names them).
         hits = why_file(vfs, &format!("techtree/{norm}"));
@@ -703,6 +713,47 @@ mod tests {
         assert!(r.cfg.is_empty());
         assert_eq!(r.cfg_unread.len(), 2);
         assert!(r.to_string().contains("2 entries of the layer's own headers"));
+    }
+
+    #[test]
+    fn armada_one_addon_trees_gate_the_roster_and_report_the_winning_copy() {
+        use crate::{ContentDb, Owned, Profile};
+        let t = Tmp::new("addon_tree");
+        t.write("Data/techtree/tech1.tt", "stock.odf 0\nminer.odf -1\n");
+        t.write("Data/addon/tech1.tt", "#include tech1.tt\nminer.odf 0\n");
+        t.write("Data/addon/extra.tt", "obsolete.odf 0\n");
+        t.write("Data/addon/miner.odf", "classLabel = \"freighter\"\n");
+        t.write("Data/Mods/Child/info.ini", "[mod]\nName=Child\nAssetVersion=10000\n");
+        t.write("Data/Mods/Child/techtree/tech1.tt", "#include tech1.tt\n#include extra.tt\nyard.odf 0\n");
+        t.write("Data/Mods/Child/techtree/extra.tt", "ship.odf 0\n");
+        let vfs = Vfs::mount_install(&t.0, Some("Child")).unwrap();
+        let (index, _) = OdfIndex::build(&vfs);
+        let (db, _) = ContentDb::load(&vfs, &index).unwrap();
+        assert_eq!(db.profile(), Profile::Sta1Classic);
+        let tree = db.tech_tree().unwrap();
+        let state = Owned::new("synthetic");
+        for item in ["stock", "miner", "ship", "yard"] {
+            assert!(tree.availability(item, &state).is_available(), "{item}");
+        }
+        assert!(tree.entry("obsolete").is_none());
+        for (item, layer, file) in [
+            ("miner", "Data", "addon/tech1.tt"),
+            ("stock", "Data", "techtree/tech1.tt"),
+            ("ship", "Child", "techtree/extra.tt"),
+            ("yard", "Child", "techtree/tech1.tt"),
+        ] {
+            let source = why_key(&vfs, "tech1.tt", item).unwrap();
+            assert_eq!((source.layer.as_str(), source.file.as_str()), (layer, file));
+        }
+
+        // Same files, explicit profile. Only A1 searches addon for tech trees.
+        let flat = Vfs::mount_install(&t.0, None).unwrap();
+        let (index, _) = OdfIndex::build(&flat);
+        let load = |profile| ContentDb::load_as(&flat, profile, &index).unwrap().0;
+        let classic = load(Profile::Sta1Classic);
+        assert!(classic.tech_tree().unwrap().availability("miner", &state).is_available());
+        let sequel = load(Profile::Sta2Classic);
+        assert!(sequel.tech_tree().unwrap().entry("miner").unwrap().withheld);
     }
 
     #[test]

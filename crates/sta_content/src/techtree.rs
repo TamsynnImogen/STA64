@@ -425,33 +425,57 @@ impl TechTree {
         self.sources.get(&stem(odf))
     }
 
-    /// The virtual path and layer of the `version`-th copy of the tech tree
-    /// file `base`, looked up beside `dir` (`techtree/`, or the root).
+    /// Return the same layer and path used by the reader, including when
+    /// an Armada I addon includes the stock file of the same name.
     pub fn locate(vfs: &sta_vfs::Vfs, dir: &str, base: &str, version: usize) -> Option<(String, String)> {
-        for p in [format!("{dir}{base}"), format!("techtree/{base}"), base.to_owned()] {
-            let all = vfs.resolve_all(&p);
+        let (layer, path, _) = Self::source_copy(vfs, Profile::detect(vfs), dir, base, version)?;
+        Some((layer.to_owned(), path))
+    }
+
+    /// Armada I mods commonly place loose trees in addon/ while the ZFS
+    /// supplies techtree/. Rank by mount first so a parent's loose file
+    /// cannot mask the active mod. Preserve each path's whiteout boundary.
+    fn source_copy<'a>(
+        vfs: &'a sta_vfs::Vfs, profile: Profile, dir: &str, base: &str, version: usize,
+    ) -> Option<(&'a str, String, &'a sta_vfs::Source)> {
+        if profile == Profile::Sta1Classic && base.to_ascii_lowercase().ends_with(".tt") {
+            let mut copies = Vec::new();
+            for path in [format!("addon/{base}"), format!("techtree/{base}"), base.to_owned()] {
+                for (layer, source) in vfs.resolve_all(&path) {
+                    copies.push((vfs.layer_index(layer)?, layer, path.clone(), source));
+                }
+            }
+            copies.sort_by_key(|copy| copy.0);
+            return copies.into_iter().nth(version).map(|(_, layer, path, source)| (layer, path, source));
+        }
+        for path in [format!("{dir}{base}"), format!("techtree/{base}"), base.to_owned()] {
+            let all = vfs.resolve_all(&path);
             if !all.is_empty() {
-                return all.get(version).map(|(layer, _)| ((*layer).to_owned(), p));
+                let (layer, source) = *all.get(version)?;
+                return Some((layer, path, source));
             }
         }
         None
     }
 
-    /// Where the tech tree called `stem` (no extension) lives in a mounted
-    /// install: the highest-priority layer that has `techtree/<stem>.xml`,
-    /// `techtree/<stem>.tt` or `<stem>.tt`, the `.xml` first within one layer
-    /// (Fleet Operations' base ships both; a mod's own `.tt` beats the base's
-    /// `.xml`). Armada I's `.zfs` puts `.tt` files under `techtree/`.
+    /// Find a named tree in the highest-priority mount. Within a mount
+    /// XML takes precedence, then Armada I addon overrides, then stock TT.
     pub fn find(vfs: &sta_vfs::Vfs, stem: &str) -> Option<String> {
+        Self::find_for_profile(vfs, stem, Profile::detect(vfs))
+    }
+
+    fn find_for_profile(vfs: &sta_vfs::Vfs, stem: &str, profile: Profile) -> Option<String> {
         let s = stem.to_ascii_lowercase();
-        [format!("techtree/{s}.xml"), format!("techtree/{s}.tt"), format!("{s}.tt")]
-            .into_iter()
+        let addon = (profile == Profile::Sta1Classic).then(|| format!("addon/{s}.tt"));
+        [Some(format!("techtree/{s}.xml")), addon, Some(format!("techtree/{s}.tt")), Some(format!("{s}.tt"))]
+            .into_iter().flatten()
             .filter_map(|p| vfs.resolve(&p).map(|(layer, _)| (layer, p)))
             .min_by_key(|(layer, _)| *layer)
             .map(|(_, p)| p)
     }
 
-    /// Load the tree [`find`](TechTree::find) names. Includes resolve beside
+    /// Load the tree [`find`](TechTree::find) names. Armada I TT includes use
+    /// the same addon priority as the root. Other includes resolve beside
     /// the including file, then under `techtree/`, then by bare name; a file
     /// that includes its own name inherits the copy in the layer below (D11),
     /// and an include cycle or malformed XML refuses the whole tree. `None`
@@ -463,22 +487,16 @@ impl TechTree {
     pub(crate) fn from_vfs_for_profile(
         vfs: &sta_vfs::Vfs, stem: &str, profile: Profile,
     ) -> crate::Result<Option<(TechTree, Vec<Warning>)>> {
-        let Some(path) = Self::find(vfs, stem) else { return Ok(None) };
+        let Some(path) = Self::find_for_profile(vfs, stem, profile) else { return Ok(None) };
         let (dir, name) = match path.rsplit_once('/') {
             Some((d, n)) => (format!("{d}/"), n.to_owned()),
             None => (String::new(), path.clone()),
         };
         let mut load = |n: &str, version: usize| {
             let base = n.rsplit(['/', '\\']).next()?;
-            for p in [format!("{dir}{base}"), format!("techtree/{base}"), base.to_owned()] {
-                let all = vfs.resolve_all(&p);
-                if !all.is_empty() {
-                    let (layer, source) = *all.get(version)?;
-                    let bytes = vfs.read_from(vfs.layer_index(layer)?, source).ok()?;
-                    return Some(crate::strings::decode_text(&bytes));
-                }
-            }
-            None
+            let (layer, _, source) = Self::source_copy(vfs, profile, &dir, base, version)?;
+            let bytes = vfs.read_from(vfs.layer_index(layer)?, source).ok()?;
+            Some(crate::strings::decode_text(&bytes))
         };
         let (tree, warnings, failure) = Self::load_inner(&name, &mut load, ReaderRules::of(profile));
         match failure {
