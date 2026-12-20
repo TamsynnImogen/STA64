@@ -18,6 +18,13 @@
 //!   (`rotationStiffness`), rate-limited by `maxRotationSpeed` with a lag of
 //!   `1 / rotationAcceleration`; these three come from the combat set (the
 //!   `combatPhysicsFile` over the physics file) in every mode.
+//! - *Righting.* The same law, with the same keys and its own rate limit per
+//!   axis, turns the craft's pitch and bank back to level: the control always
+//!   wants both at zero. STA64 works the error per axis on its yaw, pitch and
+//!   bank angles; the engine takes it from the rotation between the attitude
+//!   it has and the one it wants, which differs only while the craft is
+//!   tilted and turning at once (INTERIM, STA64's own). Nothing in STA64
+//!   tilts a Borg craft yet; the righting is ready for the colonize tilt.
 //! - *Near the goal.* Within `tooCloseToTurn` of its final point the craft
 //!   holds position on the chase point with the same stiffness and holds its
 //!   facing while slower than `tooSlowToTurn`. With nothing to do it brakes
@@ -30,8 +37,8 @@
 //!   Armada II engine (not measured); at our 30 Hz tick it is every third
 //!   tick.
 //!
-//! Not modelled yet: pitch and roll righting (STA64 does not tilt craft), the
-//! colonize tilt, facing the repair point on a guided repair (guided repairs
+//! Not modelled yet: the colonize tilt (a Borg colony ship turns its top or
+//! bottom toward the planet and shoots or beams only once it does), facing the repair point on a guided repair (guided repairs
 //! move the craft themselves), the leading side for weapon arcs and other
 //! facing queries, and the combat set's linear keys (STA64 has no Armada II
 //! dogfight maneuvers, so the craft always flies its first set).
@@ -81,6 +88,18 @@ pub(crate) struct State {
     pub alpha: Fixed,
     /// Ticks into the current control frame.
     pub frame: u8,
+    /// Pitch, radians, nose up positive (as the smooth control's).
+    pub pitch: Fixed,
+    /// Bank, radians, positive lifts the right wing (as the smooth control's).
+    pub roll: Fixed,
+    /// Pitch rate, radians per second.
+    pub pitch_rate: Fixed,
+    /// Bank rate, radians per second.
+    pub roll_rate: Fixed,
+    /// Pitch acceleration held across the control frame, radians per second squared.
+    pub pitch_alpha: Fixed,
+    /// Bank acceleration held across the control frame, radians per second squared.
+    pub roll_alpha: Fixed,
 }
 
 impl State {
@@ -93,6 +112,12 @@ impl State {
             accel: Vec3::ZERO,
             alpha: Fixed::ZERO,
             frame: 0,
+            pitch: Fixed::ZERO,
+            roll: Fixed::ZERO,
+            pitch_rate: Fixed::ZERO,
+            roll_rate: Fixed::ZERO,
+            pitch_alpha: Fixed::ZERO,
+            roll_alpha: Fixed::ZERO,
         }
     }
 
@@ -100,13 +125,17 @@ impl State {
         let unit = |h: (Fixed, Fixed)| (h.0 * h.0 + h.1 * h.1 - Fixed::ONE).abs() < Fixed::from_f64(0.01);
         let max = Fixed::from_int(1 << 20);
         self.side < 4 && self.frame < FRAME_TICKS && unit(self.desired)
-            && [self.vel.x, self.vel.y, self.vel.z, self.accel.x, self.accel.y, self.accel.z, self.alpha]
+            && self.pitch.abs() <= pi() && self.roll.abs() <= pi()
+            && [self.vel.x, self.vel.y, self.vel.z, self.accel.x, self.accel.y, self.accel.z, self.alpha,
+                self.pitch_rate, self.roll_rate, self.pitch_alpha, self.roll_alpha]
                 .into_iter().all(|v| v.abs() < max)
     }
 
     pub(crate) fn hash_into(self, h: &mut crate::world::Fnv) {
         h.str("borg-flight");
-        for f in [self.vel.x, self.vel.y, self.vel.z, self.desired.0, self.desired.1, self.accel.x, self.accel.y, self.accel.z, self.alpha] {
+        for f in [self.vel.x, self.vel.y, self.vel.z, self.desired.0, self.desired.1, self.accel.x, self.accel.y, self.accel.z, self.alpha,
+            self.pitch, self.roll, self.pitch_rate, self.roll_rate, self.pitch_alpha, self.roll_alpha]
+        {
             h.fixed(f);
         }
         h.u64(u64::from(self.side) | u64::from(self.frame) << 8);
@@ -217,8 +246,28 @@ pub(crate) fn carry(u: &mut Unit, dir: (Fixed, Fixed)) {
         s.vel = Vec3 { x: dir.0 * u.speed, y: Fixed::ZERO, z: dir.1 * u.speed };
         s.accel = Vec3::ZERO;
         s.alpha = Fixed::ZERO;
+        s.pitch_alpha = Fixed::ZERO;
+        s.roll_alpha = Fixed::ZERO;
         s.frame = 0;
     }
+}
+
+/// The pitch and bank of a Borg craft, radians, where it has any.
+pub(crate) fn tilt(u: &Unit) -> Option<[Fixed; 2]> {
+    u.borg.filter(|s| s.pitch != Fixed::ZERO || s.roll != Fixed::ZERO).map(|s| [s.pitch, s.roll])
+}
+
+/// One axis of the righting over a tick: angle and rate after `dt` under the held
+/// acceleration, the angle kept within a half turn either way.
+fn turn_axis(angle: Fixed, rate: Fixed, alpha: Fixed, dt: Fixed) -> (Fixed, Fixed) {
+    let mut a = angle + rate * dt + alpha * dt * dt / Fixed::from_int(2);
+    let two_pi = Fixed::from_int(2) * pi();
+    if a > pi() {
+        a = a - two_pi;
+    } else if a <= -pi() {
+        a = a + two_pi;
+    }
+    (a, rate + alpha * dt)
 }
 
 /// The facing wanted becomes the current one (a craft adrift).
@@ -262,6 +311,8 @@ pub(crate) fn step(u: &mut Unit, b: &BorgFlight, leg: Leg) {
         u.heading = rotate_by(u.heading, turn);
     }
     u.omega = u.omega + s.alpha * dt;
+    (s.pitch, s.pitch_rate) = turn_axis(s.pitch, s.pitch_rate, s.pitch_alpha, dt);
+    (s.roll, s.roll_rate) = turn_axis(s.roll, s.roll_rate, s.roll_alpha, dt);
     u.speed = length(s.vel);
     s.frame = (s.frame + 1) % FRAME_TICKS;
     u.borg = Some(s);
@@ -324,13 +375,22 @@ fn evaluate(u: &mut Unit, s: &mut State, b: &BorgFlight, leg: Leg) {
         commanded
     };
 
-    // Spin, from the combat set's keys.
+    // Spin, from the combat set's keys, on each axis: the facing wanted, and pitch and bank
+    // level.
+    let spin = |err: Fixed, w: Fixed| spin_accel(err, w, b.rotation_stiffness, b.rotation_acceleration, b.max_rotation_speed);
     let err = angle(u.heading, s.desired);
-    match spin_accel(err, u.omega, b.rotation_stiffness, b.rotation_acceleration, b.max_rotation_speed) {
+    match spin(err, u.omega) {
         Some(alpha) => s.alpha = alpha,
         None => {
             s.alpha = Fixed::ZERO;
             u.omega = Fixed::ZERO;
+        }
+    }
+    match (spin(-s.pitch, s.pitch_rate), spin(-s.roll, s.roll_rate)) {
+        (Some(pitch), Some(roll)) => (s.pitch_alpha, s.roll_alpha) = (pitch, roll),
+        _ => {
+            (s.pitch_alpha, s.roll_alpha) = (Fixed::ZERO, Fixed::ZERO);
+            (s.pitch_rate, s.roll_rate) = (Fixed::ZERO, Fixed::ZERO);
         }
     }
 }

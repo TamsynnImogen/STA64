@@ -113,8 +113,16 @@ Near its point (within `tooCloseToTurn`) it holds onto it and keeps its facing
 while slower than `tooSlowToTurn`. It may enter warp once its facing is close
 to the one it wants, at any speed.
 
+The spin keys also level a Borg craft: it always wants no pitch and no bank, and
+turns back to level by the same law and limits as it turns to its facing, each
+axis on its own. A craft that cannot spin (`maxRotationSpeed = 0`) keeps any
+tilt it has. Under the stock Armada II profile a Borg colony ship also tilts
+toward the planet it colonizes; STA64 does not do that yet.
+
 STA64 does not have the hover control yet: hover craft fly the smooth model and
-STA64 warns at load. The Armada I and native profiles do not read `physics`.
+STA64 warns at load. No unit of the stock, Fleet Operations or Roots data uses hover,
+so this matters only for mods. The Armada I and native profiles do not read
+`physics`.
 
 A smooth craft slows into its last point from `forwardControlDistance` out:
 inside that distance (a decimal number of world units; zero turns it off) the

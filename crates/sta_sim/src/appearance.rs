@@ -160,7 +160,8 @@ impl Sim {
             scaled_shots: self.content.as_deref().map_or_else(Vec::new, |db| self.specials.scaled_shots(db)),
             attitudes: self.units.iter().filter_map(|unit| unit.a1_flight
                 .map(|flight| (unit.id, [flight.pitch, flight.bank]))
-                .or_else(|| unit.attitude.map(|a| (unit.id, [a.pitch, a.roll])))).collect(),
+                .or_else(|| unit.attitude.map(|a| (unit.id, [a.pitch, a.roll])))
+                .or_else(|| crate::kinematics::borg::tilt(unit).map(|t| (unit.id, t)))).collect(),
             probe_scans: self.specials.probe_eyes(self.content.as_deref()).into_iter()
                 .map(|eye| ProbeScanRow { owner: eye.owner, at: eye.pos, range: eye.range }).collect(),
             script_scales: self.script_draw.scale_rows(),
