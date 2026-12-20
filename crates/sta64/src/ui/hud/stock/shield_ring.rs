@@ -145,12 +145,17 @@ fn hint(face: usize, [now, cap]: [i32; 2], strings: Option<&Strings>) -> Tooltip
     // A2FOCraftIdentity uses separate directional strings. The ODF's
     // shieldTooltip describes the aggregate bar, not an individual arc.
     let key = format!("GUI_SD_DIRSHIELD_{}", FACES[face].to_ascii_uppercase());
-    let lookup = |key: &str| strings.and_then(|s| s.native_text(key)).filter(|s| !s.trim().is_empty());
-    let label = lookup(&format!("{key}_TOOLTIP")).unwrap_or(FACES[face]);
+    let lookup = |key: &str, fallback: &str| strings.and_then(|s| s.native_text(key))
+        .filter(|s| !s.trim().is_empty())
+        .map(std::borrow::Cow::Borrowed)
+        .unwrap_or_else(|| std::borrow::Cow::Owned(crate::ui::i18n::tr(fallback)));
+    let label = lookup(&format!("{key}_TOOLTIP"), FACES[face]);
     let fallback = ["Protection at the bow", "Protection at the stern", "Protection on the port side", "Protection on the starboard side"];
-    let detail = lookup(&format!("{key}_VTOOLTIP")).unwrap_or(fallback[face]);
-    let strength = lookup("GUI_SD_DIRSHIELD_STRENGTH").unwrap_or("Shield strength");
-    Tooltip::new(format!("{label}: {now} / {cap}")).verbose(format!("{detail}\n{strength}: {now} / {cap}"))
+    let detail = lookup(&format!("{key}_VTOOLTIP"), fallback[face]);
+    let strength = lookup("GUI_SD_DIRSHIELD_STRENGTH", "Shield strength");
+    let amount = format!("{now} / {cap}");
+    Tooltip::new(crate::ui::i18n::trf("{0}: {1}", &[&label, &amount]))
+        .verbose(crate::ui::i18n::trf("{0}\n{1}: {2}", &[&detail, &strength, &amount]))
 }
 
 pub(super) fn spawn(
