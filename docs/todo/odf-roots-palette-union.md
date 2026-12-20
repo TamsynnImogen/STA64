@@ -1,4 +1,4 @@
-# Special weapon palette: mixed selections as in the original (PR #NNNN)
+# Special weapon palette: mixed selections as in the original (PR #2352)
 
 ## Needs your check
 

@@ -1,4 +1,4 @@
-# PR #NNNN: Special weapon palette: mixed selections as in the original
+# PR #2352: Special weapon palette: mixed selections as in the original
 
 Evidence grade: read from the executable and the hooks, static.
 
