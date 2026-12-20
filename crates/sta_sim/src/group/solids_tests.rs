@@ -12,7 +12,7 @@ use crate::avoid::Obstacle;
 use crate::command::{Command, CommandKind, MoveMode, Order};
 use crate::group::pace::PaceCap;
 use crate::setup::{Control, GameOptions, GameSetup, PlayerSetup};
-use crate::spatial::Solid;
+use crate::spatial::{Shape, Solid};
 use crate::{Sim, SimEvent, WorldSource};
 
 fn fx(n: i32) -> Fixed {
@@ -24,20 +24,21 @@ fn v(x: i32, z: i32) -> Vec3 {
 }
 
 fn sphere(x: i32, z: i32, r: i32, source: Option<EntityId>) -> Obstacle {
-    Obstacle { solid: Solid::Sphere { centre: v(x, z), radius: fx(r) }, source, station: false }
+    Obstacle::of(Solid::Sphere { centre: v(x, z), radius: fx(r) }.into(), source, false)
 }
 
 #[test]
-fn a_leg_meets_a_box_grown_by_the_clearance_with_square_corners() {
-    let b = Solid::Box { min: v(0, 0), max: v(100, 100) };
+fn a_leg_meets_a_box_grown_by_the_clearance_with_rounded_corners() {
+    let b = Shape::Solid(Solid::Box { min: v(0, 0), max: v(100, 100) });
     let ten = fx(10);
     assert!(leg_near(v(-50, 50), v(150, 50), &b, ten), "through the box");
     assert!(leg_near(v(-50, 109), v(150, 109), &b, ten), "beside a face, within the clearance");
     assert!(!leg_near(v(-50, 115), v(150, 115), &b, ten), "beside a face, clear of it");
     assert!(!leg_near(v(-50, 300), v(150, 300), &b, ten), "far off");
     assert!(!leg_near(v(-50, 50), v(-20, 50), &b, ten), "ends short of the box");
-    // 11.3 from the corner, outside the true rounded clearance: the square corner counts it.
-    assert!(leg_near(v(98, 118), v(118, 98), &b, ten), "conservative at a corner");
+    // 11.3 from the corner: clear of the rounded clearance, as collision and the planner see it.
+    assert!(!leg_near(v(98, 118), v(118, 98), &b, ten), "past a corner");
+    assert!(leg_near(v(96, 114), v(114, 96), &b, ten), "8.5 from the corner");
 }
 
 /// A leader inside a solid (the station it leaves) or at its own berth leaves that solid out of
@@ -180,6 +181,59 @@ fn a_leader_grazing_one_side_of_a_gap_does_not_make_its_followers_flicker() {
             assert!(filed[k], "{id:?} filed through the gap");
         }
         assert!(switches[k] <= 2, "{id:?} switched between filing and its slot {} times", switches[k]);
+        assert!(sim.units.get(id).unwrap().target.is_none(), "{id:?} arrived");
+    }
+}
+
+/// Stations collide by their shield outline in the Armada II family. A long, thin outline
+/// (invented, 60 across and 400 along the way) stands 250 beside a formation's line of flight:
+/// its bounding circle (400) covers the followers' lanes, the outline itself is well clear of
+/// them. The followers keep their slots past it (none files behind the leader), and all arrive.
+#[test]
+fn followers_keep_their_slots_past_an_outline_they_clear() {
+    let base = sta_content::fake::db_with_formations();
+    let mut b = ContentDb::builder().profile(Profile::Sta2Classic).features(Profile::Sta2Classic.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_yard" {
+            u.radius = fx(300);
+            u.scale = Fixed::ONE;
+            u.shield_geometry = Some(sta_content::def::ShieldGeometry { centre: Vec3::ZERO, axes: Vec3::from_f32([60.0, 80.0, 400.0]) });
+        }
+        b = b.unit(u);
+    }
+    let mut light = UnitDef::new("fx_light", "craft");
+    light.race = "fx".into();
+    light.movement = MoveStats::from_f32(160.0, 1.5, 1.5, 1.2, 0.3);
+    light.hull = fx(300);
+    light.radius = fx(25);
+    light.stats.ship_type = Some("b".into());
+    let db = Arc::new(b.unit(light).build().unwrap().with_formations(base.formations().clone()).with_rules(Rules::default()));
+    let seats = [0, 1].map(|id| PlayerSetup { id: PlayerId(id), team: TeamId(id), race: "fx".into(), control: Control::Human });
+    let mut sim = Sim::from_setup(&GameSetup { seed: 17, map: Arc::new(MapDef::empty()), content: db, players: seats.to_vec(), options: GameOptions::default() });
+    let yard = sim.content.as_deref().unwrap().key("fx_yard").unwrap();
+    let station = sim.spawn_def(yard, PlayerId(1), v(250, 1500), (Fixed::ZERO, Fixed::ONE)).unwrap();
+    let outline = sim.obstacles().into_iter().find(|o| o.source == Some(station)).and_then(|o| o.ellipse);
+    assert!(outline.is_some(), "the station collides by its outline");
+    let key = sim.content.as_deref().unwrap().key("fx_light").unwrap();
+    let ids: Vec<EntityId> = [-60, 0, 60].iter().map(|&x| sim.spawn_def(key, PlayerId(0), v(x, 0), (Fixed::ZERO, Fixed::ONE)).unwrap()).collect();
+    sim.step(&[
+        Command { player: PlayerId(0), seq: 0, kind: CommandKind::Order(Order::Formation { units: ids.clone(), kind: crate::movement::FORM_LINE }) },
+        Command { player: PlayerId(0), seq: 1, kind: CommandKind::Order(Order::Move { units: ids.clone(), to: v(0, 3500), queue: false, mode: Some(MoveMode::Formation) }) },
+    ]);
+    let mut filed = 0;
+    for _ in 0..2000 {
+        sim.step(&[]);
+        filed += sim.nav.last_formation_trail.len();
+        if ids.iter().all(|&id| sim.units.get(id).unwrap().target.is_none()) {
+            break;
+        }
+    }
+    assert_eq!(filed, 0, "followers filed behind the leader past an outline they clear");
+    for &id in &ids {
         assert!(sim.units.get(id).unwrap().target.is_none(), "{id:?} arrived");
     }
 }

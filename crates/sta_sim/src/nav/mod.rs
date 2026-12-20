@@ -133,8 +133,7 @@ use crate::Sim;
 use crate::movement::gravity::GravityWells;
 use crate::spatial::{Shape, Solid};
 use crate::world::EntityKind;
-use grid::{Area, BLOCKED, Field, Grid, Hazard, Hazards, Spec};
-pub(crate) use grid::{ceil_units, floor_units};
+use grid::{Area, BLOCKED, Field, Grid, Hazard, Hazards, Spec, ceil_units, floor_units};
 
 /// The most cells a side of the grid has; the cell doubles from the
 /// rules' resolution until the map fits.

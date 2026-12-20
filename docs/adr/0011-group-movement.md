@@ -184,7 +184,9 @@ leader's track instead of its slot:
 
 - *Formation move.* While the leader has a move order, a follower whose slot
   beside the leader, carried a short way along the leader's leg, or whose way
-  back to that slot comes within its body radius of a solid steers at a point
+  back to that slot comes within its body radius of a solid (the shape
+  collision pushes it off: a station's shield outline where it has one)
+  steers at a point
   on the leader's leg a little ahead of itself. Left to the leader are only
   its own berth and a solid it is inside (the station it is leaving); a
   solid the leader merely passes close to still counts. The follower is
