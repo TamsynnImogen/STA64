@@ -2691,7 +2691,9 @@ fn weapon_text(db: &ContentDb, w: &WeaponDef, era: ContentEra) -> String {
 fn geometry_text(db: &ContentDb, u: &UnitDef, era: ContentEra) -> String {
     let mut text = Canon::new();
     text.fixed("radius", u.radius);
-    if era >= ContentEra::PreStockMissile && matches!(db.profile, Profile::Sta1Classic | Profile::Sta2Classic)
+    // The Fleet Operations profiles collide by the ellipsoid since station collision moved to it.
+    let shields = matches!(db.profile, Profile::Sta1Classic | Profile::Sta2Classic) || (era == ContentEra::Current && db.profile.is_armada2());
+    if era >= ContentEra::PreStockMissile && shields
         && let Some(shield) = u.shield_geometry
     {
         let vector = |v: sta_core::Vec3| [v.x, v.y, v.z].map(fixed_text);

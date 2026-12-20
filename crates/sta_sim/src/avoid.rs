@@ -22,6 +22,28 @@
 //!   facility. A welding rig is held in place.
 //! - Moons that are mining nodes are not solid: miners work from beside them.
 //!
+//! # Station shapes
+//!
+//! In the Armada II family (stock Armada II, Fleet Operations 3.x and 4, Roots) a craft
+//! collides with a station's shield ellipsoid, which never moves. The ellipsoid is fitted to the
+//! model's hull: centred on the centre of the hull's box (not the model origin), its semi-axes
+//! the box's half extents grown in proportion until every vertex lies inside, then padded by
+//! `shieldPad` ([`ShieldGeometry`](sta_content::def::ShieldGeometry)). It turns with the station,
+//! also where the station-rotation module turned it at placement (the module turns the placed
+//! object, its footprints and planner rectangles, not collision). Read from the executable,
+//! static, for stock Armada II; Roots' routines are byte-identical; Fleet Operations 3.x and 4
+//! are assumed to match (their engine is packed; derived from data). Craft against station is
+//! not measured on the bench.
+//!
+//! STA64 keeps collision flat, so a station is its ellipsoid's outline in XZ. The original
+//! measures the overlap along the line between the two centres, with the craft's own
+//! ellipsoid; here the craft is its round body, and contact is where its centre reaches the
+//! outline grown by the body on both semi-axes: exact on the axes, at most a few units further
+//! out between them. A craft is pushed out along the line from the outline's centre. A
+//! station without a readable model keeps the circle below; Armada I and Native keep it too.
+//! Steering goes round the outline itself (tested and detoured where the outline is a unit
+//! circle); the planner keeps planning round the footprint box (SIM-23).
+//!
 //! # Steering
 //!
 //! Kinematics ([`kinematics`](crate::kinematics), both models) stays as it is
@@ -45,7 +67,7 @@ use sta_core::{EntityId, Fixed, Vec3};
 
 use crate::Sim;
 use crate::kinematics::Model;
-use crate::spatial::{Body, Grid, Solid, push_from_solid, separate, separate_3d};
+use crate::spatial::{Body, Ellipse, Grid, Shape, Solid, push_from_shape, separate, separate_3d};
 use crate::world::EntityKind;
 
 /// Grid cell width, `2^7` units.
@@ -71,7 +93,11 @@ fn three_quarters(r: Fixed) -> Fixed {
 
 /// An obstacle, with its source actor when it comes from a map object.
 pub(crate) struct Obstacle {
+    /// Its shape for the planner and for steering: for a station with a shield outline
+    /// (`ellipse`), that outline's bounding circle.
     pub(crate) solid: Solid,
+    /// The station's shield outline, which collision uses instead of `solid`.
+    pub(crate) ellipse: Option<Ellipse>,
     /// Static regions have no actor; a moving solid never blocks itself.
     pub(crate) source: Option<EntityId>,
     pub(crate) station: bool,
@@ -85,6 +111,11 @@ impl Obstacle {
         let (c, r) = self.circle();
         let reach = r + slack;
         (p.x - c.x).abs() <= reach && (p.z - c.z).abs() <= reach
+    }
+
+    /// The shape collision pushes craft off.
+    pub(crate) fn shape(&self) -> Shape {
+        self.ellipse.map_or(Shape::Solid(self.solid), Shape::Ellipse)
     }
 
     pub(crate) fn blocks(&self, actor: EntityId, dock: Option<EntityId>) -> bool {
@@ -135,6 +166,7 @@ impl Sim {
             .into_iter()
             .map(|solid| Obstacle {
                 solid,
+                ellipse: None,
                 source: None,
                 station: false,
             })
@@ -159,6 +191,21 @@ impl Sim {
                 _ => false,
             };
             if solid {
+                // The Armada II family's collision pushes craft off a station's shield ellipsoid
+                // (module notes); the planner keeps the footprint below.
+                let outline = (!planning && e.kind == EntityKind::Station && db.profile().is_armada2())
+                    .then_some(d.shield_geometry)
+                    .flatten()
+                    .and_then(|shield| station_outline(shield, e.pos, e.heading));
+                if let Some(ellipse) = outline {
+                    out.push(Obstacle {
+                        solid: Solid::Sphere { centre: ellipse.centre, radius: ellipse.bounding_radius() },
+                        ellipse: Some(ellipse),
+                        source: Some(e.id),
+                        station: true,
+                    });
+                    continue;
+                }
                 // Stock construction clearance is reserved by the planner, not a
                 // larger collision hull. Tows must still approach the starbase.
                 // The planner holds the footprint without `footprintBuffer`: that
@@ -175,6 +222,7 @@ impl Sim {
                     });
                 out.push(Obstacle {
                     solid,
+                    ellipse: None,
                     source: Some(e.id),
                     station: e.kind == EntityKind::Station,
                 });
@@ -213,12 +261,12 @@ impl Sim {
             let dock = self.economy.collision_dock_of(u.id);
             let mine = || obstacles.iter().filter(move |o| o.blocks(id, dock));
             let volume = self.confinement.active_volume(u);
-            let solids: Vec<_> = if volume.is_some() { mine().map(|o| o.solid).collect() } else { Vec::new() };
+            let solids: Vec<Shape> = if volume.is_some() { mine().map(Obstacle::shape).collect() } else { Vec::new() };
             // A destination inside a solid ends at its edge: a margin beyond
             // it, so arriving there is neither touching (pushed back) nor a
             // leg that grazes the solid (steered round for ever).
             for o in mine().filter(|o| o.near(real, ur + margin)) {
-                let (dx, dz) = push_from_solid(t, ur + margin, &o.solid);
+                let (dx, dz) = push_from_shape(t, ur + margin, &o.shape());
                 t.x = t.x + dx;
                 t.z = t.z + dz;
             }
@@ -300,7 +348,7 @@ impl Sim {
                 continue;
             }
             let (ux, uz) = (lx / len, lz / len);
-            let mut hit: Option<(Fixed, Vec3, Fixed, Solid)> = None;
+            let mut hit: Option<(Fixed, Vec3, Fixed, Shape)> = None;
             let grow = ur + margin / Fixed::from_int(2);
             for o in mine() {
                 let (c, r) = o.circle();
@@ -319,7 +367,7 @@ impl Sim {
                 // wide gap may have overlapping circles (#1865).
                 if let Solid::Box { min, max } = o.solid {
                     if leg_hits_box(p, t, (ux, uz), min, max, grow) {
-                        hit = hit.filter(|h| h.0 <= s).or(Some((s, c, r + ur + margin, o.solid)));
+                        hit = hit.filter(|h| h.0 <= s).or(Some((s, c, r + ur + margin, o.shape())));
                     }
                     continue;
                 }
@@ -328,15 +376,24 @@ impl Sim {
                 if cx * ux + cz * uz <= Fixed::ZERO {
                     continue;
                 }
-                let (qx, qz) = (cx - ux * s, cz - uz * s);
-                if (qx * qx + qz * qz).sqrt() < reach && hit.is_none_or(|h| s < h.0) {
-                    hit = Some((s, c, r + ur + margin, o.solid));
+                let on_leg = match o.ellipse {
+                    // A station's shield outline is tested as itself, grown as a circle is.
+                    Some(ellipse) => leg_hits_ellipse(p, t, &ellipse.grown(grow)),
+                    None => {
+                        let (qx, qz) = (cx - ux * s, cz - uz * s);
+                        (qx * qx + qz * qz).sqrt() < reach
+                    }
+                };
+                if on_leg && hit.is_none_or(|h| s < h.0) {
+                    hit = Some((s, c, r + ur + margin, o.shape()));
                 }
             }
             let Some((_, c, ring, solid)) = hit else { continue };
             let round = |dir: (Fixed, Fixed)| match solid {
-                Solid::Box { min, max } => box_detours(p, t, dir, min, max, grow + margin / Fixed::from_int(4), far),
-                Solid::Sphere { .. } => detours(p, dir, c, ring, t.y, far),
+                Shape::Solid(Solid::Box { min, max }) => box_detours(p, t, dir, min, max, grow + margin / Fixed::from_int(4), far),
+                Shape::Solid(Solid::Sphere { .. }) => detours(p, dir, c, ring, t.y, far),
+                Shape::Ellipse(ellipse) => ellipse_detours(p, dir, &ellipse.grown(ur + margin), t.y, far)
+                    .unwrap_or_else(|| detours(p, dir, c, ring, t.y, far)),
             };
             let preferred = round((ux, uz))[0];
             let target = if let Some(volume) = volume {
@@ -488,7 +545,7 @@ impl Sim {
                 if !o.near(p, b.radius) {
                     continue;
                 }
-                let (dx, dz) = push_from_solid(p, b.radius, &o.solid);
+                let (dx, dz) = push_from_shape(p, b.radius, &o.shape());
                 sx = sx + dx;
                 sz = sz + dz;
             }
@@ -535,7 +592,7 @@ pub(crate) fn finish_motion(
     let mut stopped = false;
     if radius > Fixed::ZERO && (unit.pos.x, unit.pos.z) != (previous.x, previous.z) {
         for obstacle in obstacles.iter().filter(|o| o.station && o.blocks(unit.id, dock)) {
-            if let Some(contact) = crate::boundary::contact::stop_at_solid(previous, unit.pos, &obstacle.solid, radius) {
+            if let Some(contact) = crate::boundary::contact::stop_at_solid(previous, unit.pos, &obstacle.shape(), radius) {
                 unit.pos = contact;
                 stopped = true;
             }
@@ -599,7 +656,7 @@ pub(crate) fn constrain_position_skipping(
 ) {
     let Some(volume) = confinement.position_updated(unit) else { return };
     use crate::boundary::contact::{contact, distance, legal_target};
-    let solids: Vec<_> = obstacles.iter().filter(|o| o.blocks(unit.id, dock) && (skip.is_none() || o.source != skip)).map(|o| o.solid).collect();
+    let solids: Vec<Shape> = obstacles.iter().filter(|o| o.blocks(unit.id, dock) && (skip.is_none() || o.source != skip)).map(Obstacle::shape).collect();
     let desired = unit.pos;
     if legal_target(&volume, previous, desired, radius, &solids) { return; }
     let replacement = solids.iter().enumerate().filter_map(|(index, solid)| {
@@ -633,6 +690,51 @@ fn leg_hits_box(p: Vec3, t: Vec3, dir: (Fixed, Fixed), min: Vec3, max: Vec3, gro
     let cross = |x: Fixed, z: Fixed| dir.0 * (z - p.z) - dir.1 * (x - p.x);
     let k = [cross(lo_x, lo_z), cross(lo_x, hi_z), cross(hi_x, lo_z), cross(hi_x, hi_z)];
     !(k.iter().all(|&v| v >= Fixed::ZERO) || k.iter().all(|&v| v <= Fixed::ZERO))
+}
+
+/// A station's shield outline at `pos` facing `heading`: the ellipsoid's semi-axes along the
+/// model's x and z, centred on its own centre (the hull box's), which turns with the station.
+fn station_outline(shield: sta_content::def::ShieldGeometry, pos: Vec3, heading: (Fixed, Fixed)) -> Option<Ellipse> {
+    // A station without a facing keeps the model's axes on the world's.
+    let heading = if heading == (Fixed::ZERO, Fixed::ZERO) { crate::production::site::FORWARD } else { heading };
+    let axes = Ellipse { centre: pos, radii: (shield.axes.x, shield.axes.z), heading };
+    if axes.radii.0 <= Fixed::ZERO || axes.radii.1 <= Fixed::ZERO {
+        return None;
+    }
+    let (dx, dz) = axes.world((shield.centre.x, shield.centre.z))?;
+    Some(Ellipse { centre: Vec3 { x: pos.x + dx, y: pos.y, z: pos.z + dz }, ..axes })
+}
+
+/// Whether the leg `p` to `t` enters `ellipse` (already grown by the craft's reach). Touching
+/// does not count; a leg from inside it does.
+fn leg_hits_ellipse(p: Vec3, t: Vec3, ellipse: &Ellipse) -> bool {
+    let (Some(a), Some(b)) = (ellipse.unit(p), ellipse.unit(t)) else {
+        // An end too far out to scale: the leg is judged by the bounding circle.
+        return crate::nav::segment_near(p, t, ellipse.centre, ellipse.bounding_radius());
+    };
+    if crate::spatial::inside_unit(a) || crate::spatial::inside_unit(b) {
+        return true;
+    }
+    let wide = |(x, z): (i64, i64)| (i128::from(x), i128::from(z));
+    !crate::boundary::contact::leg_clear_of_circle(wide(a), wide(b), (0, 0), i128::from(Fixed::ONE.to_bits())).unwrap_or(false)
+}
+
+/// [`detours`] round an ellipse (already grown by the craft's radius and the margin): the
+/// tangent points found where the ellipse is the unit circle, mapped back (an affine map keeps
+/// tangents tangent). `None` where the craft's point does not scale.
+fn ellipse_detours(p: Vec3, dir: (Fixed, Fixed), ring: &Ellipse, y: Fixed, far: Fixed) -> Option<[Vec3; 2]> {
+    let (ux, uz) = ring.unit(p)?;
+    let (lx, lz) = ring.local(dir)?;
+    let (dx, dz) = (lx / ring.radii.0, lz / ring.radii.1);
+    let length = (dx * dx + dz * dz).sqrt();
+    if length == Fixed::ZERO {
+        return None;
+    }
+    // Kept beyond `far` in the world wherever the scale is least.
+    let near = far / ring.radii.0.min(ring.radii.1);
+    let here = Vec3 { x: Fixed::from_bits(ux), y, z: Fixed::from_bits(uz) };
+    let [a, b] = detours(here, (dx / length, dz / length), Vec3::ZERO, Fixed::ONE, y, near);
+    Some([ring.from_unit((a.x.to_bits(), a.z.to_bits()), y)?, ring.from_unit((b.x.to_bits(), b.z.to_bits()), y)?])
 }
 
 /// Aim points round a box for a leg `p` to `t`: the corner of the box grown

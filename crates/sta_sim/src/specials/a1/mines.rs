@@ -156,7 +156,7 @@ impl Sim {
                 let radius = if armada_one {
                     Fixed::ZERO
                 } else {
-                    db.unit(target.def).and_then(|def| def.shield_geometry)
+                    crate::combat::ordnance_motion::shield_hit_shape(db, target.def)
                         .map_or_else(|| self.full_radius(target.def), |shield| max_axis(shield.axes))
                 };
                 let gap = length(difference(target.pos, flight.at));
@@ -194,7 +194,7 @@ impl Sim {
             target.shields.now[0] > Fixed::ZERO
         };
         let shield_contact = shielded.then(|| {
-            if let Some(shield) = db.unit(target.def).and_then(|def| def.shield_geometry) {
+            if let Some(shield) = crate::combat::ordnance_motion::shield_hit_shape(db, target.def) {
                 return shield_entry(flight.at, shift, target, shield);
             }
             // Content without a readable model keeps the implicit sphere.

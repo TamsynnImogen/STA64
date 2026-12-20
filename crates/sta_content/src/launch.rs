@@ -93,7 +93,10 @@ pub(crate) fn read_sod(vfs: &sta_vfs::Vfs, key: &str) -> ModelSod {
 /// one with no model at all keeps zero.
 pub fn attach_radii<'a>(vfs: &sta_vfs::Vfs, units: impl Iterator<Item = &'a mut UnitDef>, profile: Profile) -> Vec<Warning> {
     let repair_bounds = profile.is_armada2();
-    let stock_shields = matches!(profile, Profile::Sta1Classic | Profile::Sta2Classic);
+    // Armada I's ordnance hits the ellipsoid; every Armada II family engine also collides by it
+    // (byte-identical routines in Roots, read from the executable; assumed for the packed Fleet
+    // Operations 3.x and Evolution engines).
+    let stock_shields = profile == Profile::Sta1Classic || profile.is_armada2();
     let mut geometry = BTreeMap::new();
     let mut warnings = Vec::new();
     for u in units {

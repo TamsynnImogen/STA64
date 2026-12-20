@@ -649,3 +649,106 @@ fn avoid_me_props_and_latinum_fields_are_not_solid_in_the_armada_two_family() {
     assert_eq!(solids_under(Profile::Native), [true, false, true]);
     assert_eq!(solids_under(Profile::Sta1Classic), [true, true, true]);
 }
+
+// Station shield outlines (Armada II family). Invented station: model circle 200 (sphere body
+// 150 round the model origin), shield semi-axes 300 along the model's x and 120 along its z,
+// centred 100 units along the model's x from its origin. Cruiser body 75.
+
+fn outline_content(profile: sta_content::Profile) -> Arc<ContentDb> {
+    let base = content();
+    let mut b = ContentDb::builder().profile(profile).features(profile.features());
+    for w in base.weapons() {
+        b = b.weapon(w.clone());
+    }
+    for u in base.units() {
+        let mut u = u.clone();
+        if u.odf == "fx_station" {
+            u.shield_geometry = Some(sta_content::def::ShieldGeometry {
+                centre: Vec3::from_f32([100.0, 0.0, 0.0]),
+                axes: Vec3::from_f32([300.0, 80.0, 120.0]),
+            });
+        }
+        b = b.unit(u);
+    }
+    Arc::new(b.build().unwrap())
+}
+
+/// Where separation leaves a resting cruiser set down at `at` beside a station at the origin
+/// facing `heading`.
+fn rest_beside_station(profile: sta_content::Profile, heading: (Fixed, Fixed), at: Vec3) -> Vec3 {
+    let mut sim = sim_with(Vec::new(), outline_content(profile));
+    let key = sim.content().unwrap().key("fx_station").unwrap();
+    sim.spawn_def(key, PlayerId(1), v(0, 0), heading).unwrap();
+    let ship = put(&mut sim, "fx_cruiser", 2, at);
+    sim.separate_units();
+    sim.unit(ship).unwrap().pos
+}
+
+fn near(p: Vec3, x: f64, z: f64) -> bool {
+    (p.x.to_f32() as f64 - x).abs() < 0.01 && (p.z.to_f32() as f64 - z).abs() < 0.01
+}
+
+/// Contact is the outline grown by the body, from the outline's own centre (off the model
+/// origin), along both semi-axes, in every Armada II family profile.
+#[test]
+fn a_craft_rests_against_a_stations_shield_outline_in_the_armada_two_family() {
+    use sta_content::Profile;
+    let ahead = (Fixed::ZERO, Fixed::ONE);
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        // Along the long semi-axis, both sides of the off-centre outline.
+        let p = rest_beside_station(profile, ahead, v(150, 0));
+        assert!(near(p, 475.0, 0.0), "{profile:?}: +x at {p:?}");
+        let p = rest_beside_station(profile, ahead, v(50, 0));
+        assert!(near(p, -275.0, 0.0), "{profile:?}: -x at {p:?}");
+        // Along the short one.
+        let p = rest_beside_station(profile, ahead, v(100, 30));
+        assert!(near(p, 100.0, 195.0), "{profile:?}: +z at {p:?}");
+        // Outside the outline grown by the body nothing moves, though the old circle round
+        // the model origin would have reached it.
+        let p = rest_beside_station(profile, ahead, v(-100, 180));
+        assert!(near(p, -100.0, 180.0), "{profile:?}: clear at {p:?}");
+    }
+}
+
+/// The outline turns with the station: facing +x, the model's x runs along the world's -z.
+#[test]
+fn a_stations_shield_outline_turns_with_it() {
+    let east = (Fixed::ONE, Fixed::ZERO);
+    let p = rest_beside_station(sta_content::Profile::Fo4, east, v(0, -150));
+    assert!(near(p, 0.0, -475.0), "at {p:?}");
+    let p = rest_beside_station(sta_content::Profile::Fo4, east, v(30, -100));
+    assert!(near(p, 195.0, -100.0), "at {p:?}");
+}
+
+/// Armada I and Native keep the circle round the model origin (three quarters of the model
+/// circle) whatever shield the model has.
+#[test]
+fn armada_one_and_native_stations_keep_their_circle() {
+    use sta_content::Profile;
+    for profile in [Profile::Sta1Classic, Profile::Native] {
+        let p = rest_beside_station(profile, (Fixed::ZERO, Fixed::ONE), v(150, 0));
+        assert!(near(p, 225.0, 0.0), "{profile:?} at {p:?}");
+        let p = rest_beside_station(profile, (Fixed::ZERO, Fixed::ONE), v(-100, 180));
+        assert!(gap(p, v(0, 0)) >= 224.99, "{profile:?} at {p:?}");
+    }
+}
+
+/// A craft ordered straight through the station steers round its outline and never enters it.
+#[test]
+fn a_ship_ordered_through_a_stations_outline_goes_round_it() {
+    let mut sim = sim_with(Vec::new(), outline_content(sta_content::Profile::Sta2Classic));
+    put(&mut sim, "fx_station", 1, v(0, 0));
+    let ship = put(&mut sim, "fx_cruiser", 1, v(100, -900));
+    go(&mut sim, 1, &[ship], v(100, 900));
+    let inside = |p: Vec3| {
+        let (x, z) = ((p.x.to_f32() - 100.0) / (300.0 + 75.0 - 15.0), p.z.to_f32() / (120.0 + 75.0 - 15.0));
+        x * x + z * z < 1.0
+    };
+    for _ in 0..2400 {
+        sim.step(&[]);
+        let p = sim.unit(ship).unwrap().pos;
+        assert!(!inside(p), "inside the outline at {p:?}");
+    }
+    let u = sim.unit(ship).unwrap();
+    assert!(u.target.is_none() && gap(u.pos, v(100, 900)) < 25.0, "ended at {:?}, target {:?}", u.pos, u.target);
+}

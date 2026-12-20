@@ -296,6 +296,7 @@ impl Sim {
             .filter(|(_, _, radius)| *radius > Fixed::ZERO)
             .map(|(id, centre, radius)| crate::avoid::Obstacle {
                 solid: crate::spatial::Solid::Sphere { centre, radius },
+                ellipse: None,
                 source: Some(id),
                 station: false,
             })

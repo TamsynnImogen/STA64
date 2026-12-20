@@ -68,6 +68,15 @@ pub(crate) fn steer(heading: Vec3, aim: Vec3, limit: Fixed) -> Vec3 {
     direction(turned, length(turned))
 }
 
+/// The shield ellipsoid ordnance hits on `def`: Armada I and stock Armada II only. The Fleet
+/// Operations profiles load the ellipsoid for station collision, but their shots keep the
+/// rule they had (whether their hook changes shield hits is not established).
+pub(crate) fn shield_hit_shape(db: &sta_content::ContentDb, def: sta_core::ContentKey) -> Option<ShieldGeometry> {
+    matches!(db.profile(), sta_content::Profile::Sta1Classic | sta_content::Profile::Sta2Classic)
+        .then(|| db.unit(def).and_then(|d| d.shield_geometry))
+        .flatten()
+}
+
 pub(crate) fn max_axis(axes: Vec3) -> Fixed {
     axes.x.max(axes.y).max(axes.z)
 }

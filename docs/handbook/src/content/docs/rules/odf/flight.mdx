@@ -10,6 +10,8 @@ sources:
   - crates/sta_sim/src/kinematics.rs
   - crates/sta_sim/src/avoid.rs
   - crates/sta_sim/src/avoid/goal.rs
+  - crates/sta_sim/src/spatial.rs
+  - crates/sta_sim/src/boundary/contact.rs
   - crates/sta_sim/src/group/formation_move.rs
   - crates/sta_sim/src/combat/fire_node.rs
 adr:
@@ -36,6 +38,23 @@ such a craft out of its path obstacle filter, and ranks obstacles by
 `avoidanceClass` (a moving obstacle of a lower class than the craft's own is
 ignored unless it is stopped); STA64 models neither yet, so both keys only
 affect separation.
+
+## Station collision
+
+In Armada II and the Fleet Operations profiles, a craft collides with a
+station's shield ellipsoid, seen from above. The engine fits the ellipsoid
+to the station's model: centred on the centre of the model's box (not the
+model origin), its axes in the box's proportions and grown until the whole
+model fits inside, then grown by `shieldPad` along its longest axis.
+`scaleSOD` scales it with the model. It turns with the station. A craft
+stops at that outline grown by its own body and is pushed out along the
+line from the outline's centre. Steering goes round the same outline. Route
+planning still uses the station's footprint (its model box with the side
+buffers), so a gap the footprint leaves open may still be closed by the
+outline.
+
+A station whose model cannot be read is a circle round its origin, as in
+Armada I and Native, where every station keeps that circle.
 
 ## Move goals inside a stopped object
 
