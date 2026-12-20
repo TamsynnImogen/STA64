@@ -172,6 +172,14 @@ pub(crate) fn read_craft(r: &mut Reader<'_>, class: &str) -> Config {
     Config { stores, provider, target_type }
 }
 
-pub(crate) fn read_costs(r: &mut Reader<'_>) -> Amounts {
-    PREFIXES.map(|prefix| nonnegative(r, &format!("{prefix}Cost")))
+/// A2FOEnergySystems registers one store per launcher after inheritance.
+/// Multiple positive costs leave the weapon unmetered. Native supports an
+/// atomic debit across stores and must keep every authored amount.
+pub(crate) fn read_costs(r: &mut Reader<'_>, profile: crate::Profile) -> Amounts {
+    let costs = PREFIXES.map(|prefix| nonnegative(r, &format!("{prefix}Cost")));
+    if profile.is_armada2() && costs.iter().filter(|&&cost| cost > Fixed::ZERO).count() > 1 {
+        r.warnings.push(Warning::new(r.file, "multiple positive ammunition costs on one launcher, ignoring all store costs"));
+        return [Fixed::ZERO; 3];
+    }
+    costs
 }

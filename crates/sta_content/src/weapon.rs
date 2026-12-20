@@ -445,7 +445,7 @@ pub(crate) fn weapon_def_for_profile(name: &str, odf: &Odf, ordnance: Option<&Od
     }
 
     let mut r = Reader { odf, file: &file, warnings };
-    d.ammunition_cost = crate::ammunition::read_costs(&mut r);
+    d.ammunition_cost = crate::ammunition::read_costs(&mut r, profile);
     d.custom_arc = crate::fire_arcs::CustomArc::read(&mut r);
     if !a1 {
         d.damage_controls = damage_controls(&mut r);
