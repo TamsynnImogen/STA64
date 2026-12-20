@@ -826,11 +826,15 @@ pub fn nebula_draw_radius(odf: &sta_odf::Odf) -> f32 {
 /// STA64's drawing size for a nebula without an effect radius ([`nebula_draw_radius`]).
 pub const NEBULA_DRAW_RADIUS: f32 = 300.0;
 
-/// An asteroid field's radius, world units: `fieldRadius` when positive, else the default; the
-/// one reading, shared like [`nebula_radius`].
+/// An asteroid field's radius, world units: `fieldRadius`, else [`DEFAULT_FIELD_RADIUS`]; the one reading, shared
+/// like [`nebula_radius`]. An authored value is kept as it is, as the engines do, except that STA64 reads a negative
+/// one as zero.
 pub fn field_radius(odf: &sta_odf::Odf) -> f32 {
-    odf.f32("fieldRadius").filter(|r| *r > 0.0).unwrap_or(200.0)
+    odf.f32("fieldRadius").filter(|r| r.is_finite()).map_or(DEFAULT_FIELD_RADIUS, |r| r.max(0.0))
 }
+
+/// `fieldRadius` of an asteroid field whose ODF has none (Armada II family; read from the executables, static).
+pub const DEFAULT_FIELD_RADIUS: f32 = 100.0;
 
 /// The moon definitions a resource marker (`trigger_dilithium`, ...) is swapped for when
 /// the map starts in the Fleet Operations profiles (and Native): for each of its weapons that is a `replaceweapon`, the
@@ -880,9 +884,10 @@ mod tests {
         assert_eq!(nebula_draw_radius(&odf("")), NEBULA_DRAW_RADIUS);
         assert_eq!(nebula_draw_radius(&odf("effectRadius = 9000\n")), 9000.0);
         assert_eq!(field_radius(&odf("fieldRadius = 125\n")), 125.0);
-        assert_eq!(field_radius(&odf("")), 200.0);
-        assert_eq!(field_radius(&odf("fieldRadius = 0\n")), 200.0);
-        assert_eq!(field_radius(&odf("fieldRadius = -4\n")), 200.0);
+        assert_eq!(field_radius(&odf("")), DEFAULT_FIELD_RADIUS, "no key: the engine's default");
+        assert_eq!(DEFAULT_FIELD_RADIUS, 100.0);
+        assert_eq!(field_radius(&odf("fieldRadius = 0\n")), 0.0, "an authored zero stays zero");
+        assert_eq!(field_radius(&odf("fieldRadius = -4\n")), 0.0);
     }
 
     use super::*;

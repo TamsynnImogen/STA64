@@ -152,6 +152,16 @@ impl Repairs {
         yards
     }
 
+    /// Yards a craft they built is still leaving through their build output, ascending id
+    /// ([`crate::view::WorldView::launching_yards`]).
+    pub(crate) fn launching_yards(&self) -> Vec<EntityId> {
+        let mut yards: Vec<_> = self.motions.iter()
+            .filter_map(|&(_, yard, motion)| matches!(motion, DockMotion::Launching { .. }).then_some(yard)).collect();
+        yards.sort_unstable();
+        yards.dedup();
+        yards
+    }
+
     /// Ships in a yard's repair line within the profile's waiting reach of the yard, or on a guided approach,
     /// the dock or the way out of it, ascending id ([`crate::view::WorldView::dock_queued`]).
     pub(crate) fn queued_ships(&self, db: &ContentDb, units: &crate::world::Entities) -> Vec<EntityId> {

@@ -6,6 +6,6 @@ kind = "int"
 purpose = "Number of worker bees the rig carries"
 
 [support]
-status = "partial"
-note = "Number of worker bees a construction rig carries (read by every game from the executable, static). STA64 draws no bees when it is absent, which differs from the original's default."
+status = "yes"
+note = "Number of worker bees a construction rig carries, inherited, with the engine's own count when absent (every game, executable, static). Only the construction rig class reads it: an evolver's or a shipyard's bee keys have no effect. STA64 follows this in every legacy profile; Native draws bees for any class whose ODF sets a count and keeps its own timing defaults."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

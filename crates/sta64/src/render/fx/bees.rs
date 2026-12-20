@@ -12,6 +12,18 @@ use sta_odf::Odf;
 
 // Legacy construction rigs select this model when workerBeeName is absent (both host readers, static).
 const RIG_BEE_MODEL: &str = "fbee";
+/// `numberOfWorkerBees` of a legacy construction rig whose ODF has none (every game; read from the executables, static).
+const RIG_BEE_COUNT: i64 = 6;
+/// `timeUntilTakeoff` and `timeUntilClosure` of a legacy construction rig whose ODF has none (every game; read from the
+/// executables, static).
+const RIG_TAKEOFF: f32 = 1.0;
+const RIG_CLOSURE: f32 = 1.0;
+/// `timeWelding` and `weldingBeamWidth` when the ODF has none (every game; read from the executables, static).
+const RIG_WELDING: f32 = 0.5;
+const RIG_BEAM_WIDTH: f32 = 1.0;
+/// STA64's own timing defaults for a Native construction ship that leaves them out.
+const NATIVE_TAKEOFF: f32 = 2.0;
+const NATIVE_CLOSURE: f32 = 2.0;
 
 /// Most bees a site draws, whatever the ODF says.
 pub const MAX_BEES: u8 = 24;
@@ -49,19 +61,28 @@ impl BeeSpec {
     }
 }
 
-/// The bees of a unit's resolved ODF; `None` if it has no `numberOfWorkerBees`
-/// (a unit that is not a construction ship, or content without the key).
+/// The bees of a unit's resolved ODF; `None` for a unit that has none.
+///
+/// The original engines read the bee keys on the construction rig class only, with their own defaults where the ODF
+/// is silent (read from the executables, static): any other class has no bees, whatever its ODF says (an evolver's
+/// bee keys are read by no one). Native draws bees for any class whose ODF has a `numberOfWorkerBees`.
 pub fn bee_spec(odf: &Odf, profile: Profile, class: &str) -> Option<BeeSpec> {
-    let count = odf.i64("numberofworkerbees")?.clamp(0, MAX_BEES as i64) as u8;
+    let legacy = profile != Profile::Native;
+    if legacy && class != "constructionrig" {
+        return None;
+    }
+    let count = match odf.i64("numberofworkerbees") {
+        Some(count) => count,
+        None if legacy => RIG_BEE_COUNT,
+        None => return None,
+    };
+    let count = count.clamp(0, MAX_BEES as i64) as u8;
     let named = |key: &str| {
         odf.str(key).map(str::trim).filter(|s| {
             !s.is_empty() && !s.eq_ignore_ascii_case("empty") && !s.eq_ignore_ascii_case("none")
         })
     };
-    let model = if profile != Profile::Native
-        && class == "constructionrig"
-        && odf.raw("workerbeename").is_none()
-    {
+    let model = if legacy && odf.raw("workerbeename").is_none() {
         Some(RIG_BEE_MODEL.to_owned())
     } else {
         named("workerbeename").map(str::to_owned)
@@ -89,11 +110,11 @@ pub fn bee_spec(odf: &Odf, profile: Profile, class: &str) -> Option<BeeSpec> {
             .map(|name| name.trim_matches('"')).filter(|name| !name.is_empty())
             .map(str::to_owned).collect(),
         sprite,
-        width: timing("weldingbeamwidth", 1.0),
+        width: timing("weldingbeamwidth", RIG_BEAM_WIDTH),
         stand_off: timing("sta64_workerbeestandoff", 15.0),
-        takeoff: timing("timeuntiltakeoff", 2.0),
-        welding: timing("timewelding", 0.5),
-        closure: timing("timeuntilclosure", 2.0),
+        takeoff: timing("timeuntiltakeoff", if legacy { RIG_TAKEOFF } else { NATIVE_TAKEOFF }),
+        welding: timing("timewelding", RIG_WELDING),
+        closure: timing("timeuntilclosure", if legacy { RIG_CLOSURE } else { NATIVE_CLOSURE }),
     })
 }
 
@@ -310,8 +331,25 @@ mod tests {
                 Some("sample_wisp")
             );
             let plain = odf("numberOfWorkerBees = 7\n");
-            assert_eq!(bee_spec(&plain, profile, "shipyard").unwrap().model, None);
-            assert!(bee_spec(&odf(""), profile, "constructionrig").is_none());
+            if profile == Profile::Native {
+                assert_eq!(bee_spec(&plain, profile, "shipyard").unwrap().model, None);
+                assert!(bee_spec(&odf(""), profile, "constructionrig").is_none());
+            } else {
+                assert!(bee_spec(&plain, profile, "shipyard").is_none(), "{profile:?}: only the rig class reads the keys");
+                assert!(bee_spec(&plain, profile, "evolver").is_none(), "{profile:?}");
+            }
+        }
+    }
+
+    /// A legacy rig that leaves the keys out gets the engines' own: six bees, the fixed model and sprite, beam width
+    /// one, a second before take-off and closure, half a second of welding.
+    #[test]
+    fn a_legacy_rig_without_the_keys_takes_the_engine_defaults() {
+        for profile in Profile::ALL.into_iter().filter(|p| *p != Profile::Native) {
+            let spec = bee_spec(&odf("unitName = \"x\"\n"), profile, "constructionrig").unwrap();
+            assert_eq!(spec.count, 6, "{profile:?}");
+            assert_eq!((spec.model.as_deref(), spec.sprite.as_deref()), (Some(RIG_BEE_MODEL), Some("phaser")));
+            assert_eq!((spec.width, spec.takeoff, spec.welding, spec.closure), (1.0, 1.0, 0.5, 1.0), "{profile:?}");
         }
     }
 

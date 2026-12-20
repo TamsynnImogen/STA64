@@ -33,6 +33,7 @@ sources:
   - crates/sta_content/src/stock_special.rs
   - crates/sta64/src/render/fx/commando_fall.rs
   - crates/sta64/src/render/anim.rs
+  - crates/sta64/src/render/planet.wesl
 adr:
   - "0004 D12"
 ---
@@ -63,7 +64,7 @@ slot (D12).
 | A commando team's model on its target, and its fall | the ordnance ODF's `stayDuration`, `fallDuration`, `fallRate`, `rotationRate` | [Special-weapon models](#special-weapon-models) |
 | How fast a nanite shot rolls | the ordnance ODF's `rollRate` | [Special-weapon models](#special-weapon-models) |
 | Which shield effect an ordnance's hits draw | the ordnance ODF's `shieldGeometryName`; (Fleet Operations) the craft ODF's `ShieldAdd`, `ShieldSub`, `ShieldSpecial1` to `ShieldSpecial4` | [Special-weapon models](#special-weapon-models) |
-| A shipyard's model following its building | the shipyard ODF's `buildAnimation` | [Special-weapon models](#special-weapon-models) |
+| A shipyard's or starbase's model following its building | the shipyard or starbase ODF's `buildAnimation` | [Special-weapon models](#special-weapon-models) |
 | The moving light band on craft a weapon enhancer or sensor scrambler reaches | the enhancer weapon's `cycleColorRed`, `cycleColorGreen`, `cycleColorBlue`; Roots' `ART_CFG.h` entries | [Aura wave lights](#aura-wave-lights) |
 | A shot's light on nearby ships, and (Fleet Operations) an object's | the ordnance or object ODF's `lightColor`, `lightFalloffStart`, `lightFalloffRange` | [Shot and object lights](#shot-and-object-lights) |
 | Colour of a weapon with no recipe (Remaster look) | the weapon ODF's `lightColor` (three numbers, 0 to 1 or 0 to 255) | [ODF files](../../rules/odf/) |
@@ -133,7 +134,15 @@ On a construction rig, set `numberOfWorkerBees` for the count and
 absent, Armada I, Armada II and Fleet Operations look for the default model
 in your mounted content. Native requires an explicit model. Use
 `workerBeeName = "empty"` to hide the model while keeping the welding beam.
-An omitted count still draws no bees in STA64.
+`timeUntilTakeoff`, `timeWelding` and `timeUntilClosure` time the bees' trip,
+and `weldingBeamSprite` and `weldingBeamWidth` their beam.
+
+In the legacy profiles only the construction rig class reads these keys, as in
+the originals: bee keys on an evolver or a shipyard do nothing. A rig that
+leaves a key out gets the engine's own value, so an omitted count still sends
+out a full set of bees. The Native profile draws bees for any class that sets
+`numberOfWorkerBees`, and only then. Drone-type special weapons that name bee
+keys draw no bees in STA64 yet.
 
 ### Build sparks
 
@@ -361,9 +370,12 @@ one. A name that is not one of the game's effects draws the plain hit.
 
 A shipyard whose ODF sets `buildAnimation = 1` moves its whole model with its
 building. In Armada II and Fleet Operations the model goes to its last key while
-the yard is idle and back to its first while it builds. In Armada I it rests on
-its first key until its first build ends, then goes to the last key whenever a
-build finishes or is cancelled, and back when the next one starts.
+the yard is idle and back to its first while it builds. A craft it has just built
+holds the model where it is until the craft has left the yard. Each change
+starts the play again from its own end. A starbase that sets the key does the
+same. In Armada I a shipyard rests on its first key until its first build ends,
+then goes to the last key whenever a build finishes or is cancelled, and back
+when the next one starts.
 
 ### Shot and object lights
 
@@ -447,9 +459,10 @@ model only gives the radius). Under the Stock look:
 - `turbulence` above zero makes the cloud texture wobble, except near the
   poles; zero keeps it still. The size of the value changes nothing.
 - A race's `atmosphereTint` colours the clouds of the planets it owns, the more
-  the fuller the planet is of its class's population cap. The tint eases in and
-  out with the planet's cities: a planet that changes hands loses the old tint
-  before the new one comes in.
+  the fuller the planet is of its class's population cap. The tint scales the
+  light on the clouds before it is capped at full brightness. It eases in and
+  out with the planet's drawn population, also on a planet without ground: a
+  planet that changes hands loses the old tint before the new one comes in.
 - A race's `cityTextureName` names the stem of the city textures its colonies
   show (`PD_<stem>1`, `PD_<stem>2` and their `alloc` pictures), and `numCities`
   how they fill in. In the Armada II and Fleet Operations profiles a race that

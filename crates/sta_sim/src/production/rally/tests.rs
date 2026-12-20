@@ -215,6 +215,47 @@ fn a2_default_rally_uses_the_yards_launch_axis_until_overridden() {
     assert_eq!(sim.unit(made[0].1).unwrap().target, Some(manual));
 }
 
+/// A yard reports a craft it built as leaving through its build output until the craft is out (the hold of a yard
+/// animated by its `buildAnimation`), and nothing before or after.
+#[test]
+fn a_yard_is_launching_while_the_craft_it_built_leaves_its_output() {
+    let mut setup = setup();
+    let mut db = ContentDb::builder()
+        .profile(sta_content::Profile::Sta2Classic)
+        .features(setup.content.features().clone());
+    for def in setup.content.units() {
+        let mut def = def.clone();
+        if def.odf == "fx_yard" {
+            def.radius = Fixed::from_int(100);
+            def.launch = Some(sta_content::LaunchPoint {
+                offset: (Fixed::ZERO, Fixed::ZERO),
+                height: Fixed::ZERO,
+                dir: (Fixed::ONE, Fixed::ZERO),
+                clear: def.radius,
+                node: Some("build".into()),
+            });
+        }
+        db = db.unit(def);
+    }
+    setup.content = Arc::new(db.build().unwrap());
+    let mut sim = Sim::from_setup(&setup);
+    assert!(sim.view().launching_yards.is_empty());
+    let command = build(&sim, YARD);
+    accepted(&mut sim, &[command]);
+    let made = completed(&mut sim, 2);
+    assert_eq!(made.len(), 1);
+    assert_eq!(sim.view().launching_yards, vec![YARD], "the new craft is on its way out");
+    let mut out = false;
+    for _ in 0..2000 {
+        accepted(&mut sim, &[]);
+        if sim.view().launching_yards.is_empty() {
+            out = true;
+            break;
+        }
+    }
+    assert!(out, "the craft leaves the output in the end");
+}
+
 #[test]
 fn entity_rally_samples_the_current_position_at_each_completion() {
     let mut s = Sim::from_setup(&setup());

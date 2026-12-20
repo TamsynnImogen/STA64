@@ -646,7 +646,7 @@ fn wobble_clouds(
 /// Stock look: the drawn race tints the cloud shell by the drawn population's share of the class's cap
 /// (`planet_rules::blend_tint`), the race and population the cities are drawn at ([`Drawn`]; the engine reads the
 /// same two values for both, read from the executable, static). No drawn race (a planet never owned) and the Refit
-/// look: no tint. A planet without ground has no cities to ease the values: it takes the sim's at once (interim).
+/// look: no tint. A planet without ground draws no cities but eases the same values ([`update_cities`]).
 fn tint_atmospheres(
     link: Res<crate::sim_link::SimLink>,
     races: Res<CityRaces>,
@@ -678,8 +678,8 @@ fn tint_atmospheres(
     }
 }
 
-/// The race and population a planet's clouds are tinted by: those its cities are drawn at, once seen; a planet
-/// without cities (no ground) takes the view's own.
+/// The race and population a planet's clouds are tinted by: those its cities are drawn at, once seen (a planet
+/// without ground eases them too, with no layers); before [`update_cities`] has reached it, the view's own.
 fn atmosphere_state(cities: Option<&PlanetCities>, view: &sta_sim::WorldView, id: sta_sim::EntityId) -> Option<(Option<String>, f32)> {
     match cities {
         Some(c) if c.seen => Some((c.drawn.race.clone(), c.drawn.pop)),
@@ -1040,6 +1040,10 @@ fn update_cities(
                     state.layers.push(CityLayer { material, entity, alloc: None, shown: None });
                 }
                 commands.entity(parent).insert(state);
+            } else if state.is_some() && body.ground.is_empty() && body.shell.is_some() {
+                // A planet with clouds and no ground draws no cities, but the engine eases its drawn race and
+                // population all the same (on the planet, whatever it draws), and its clouds are tinted by them.
+                commands.entity(parent).insert(PlanetCities { layers: Vec::new(), drawn: Drawn::default(), seen: false, painted: None });
             }
             continue;
         };
@@ -1583,6 +1587,11 @@ mod tests {
     }
 
     fn city_app(tag: &str, first: sta_sim::WorldView) -> App {
+        planet_app(tag, first, true)
+    }
+
+    /// As [`city_app`]; `ground` false: a planet with a cloud shell and no ground.
+    fn planet_app(tag: &str, first: sta_sim::WorldView, ground: bool) -> App {
         use super::*;
         let mut app = App::new();
         app.add_plugins(bevy::asset::AssetPlugin::default())
@@ -1596,15 +1605,15 @@ mod tests {
             .insert_resource(crate::sim_link::SimLink::new(Box::new(Held(std::sync::Arc::new(first))), Box::new(sta_sim::command::LocalRouter::new()), sta_sim::PlayerId(0)))
             .add_systems(Update, update_cities);
         let mut materials = app.world_mut().resource_mut::<Assets<PlanetMaterial>>();
-        let ground: Vec<_> = (0..2)
-            .map(|_| {
-                materials.add(PlanetMaterial { params: base_params(), texture: None, albedo: None, relief: None, clouds: None, city: None, alpha: AlphaMode::Opaque })
-            })
-            .collect();
-        app.world_mut().spawn((
-            PlanetColony(sta_sim::EntityId(5)),
-            PlanetBody { materials: ground.clone(), ground, shell: None, ground_name: String::new(), atmo_name: String::new(), applied: None, radius: 1.0 },
-        ));
+        let mut add = || materials.add(PlanetMaterial { params: base_params(), texture: None, albedo: None, relief: None, clouds: None, city: None, alpha: AlphaMode::Opaque });
+        let body = if ground {
+            let ground: Vec<_> = (0..2).map(|_| add()).collect();
+            PlanetBody { materials: ground.clone(), ground, shell: None, ground_name: String::new(), atmo_name: String::new(), applied: None, radius: 1.0 }
+        } else {
+            let shell = add();
+            PlanetBody { materials: vec![shell.clone()], ground: Vec::new(), shell: Some(shell), ground_name: String::new(), atmo_name: String::new(), applied: None, radius: 1.0 }
+        };
+        app.world_mut().spawn((PlanetColony(sta_sim::EntityId(5)), body));
         app.update();
         app
     }
@@ -1708,6 +1717,21 @@ mod tests {
         assert!(layers.iter().all(|&e| visible(&app, e)));
         frame(&mut app, 30);
         assert_eq!(drawn(&mut app).pop, 400.0);
+    }
+
+    /// A planet with clouds and no ground draws no cities but eases its drawn population all the same, so its cloud
+    /// tint comes in as a colony grows, as on a planet with ground.
+    #[test]
+    fn a_planet_without_ground_eases_what_its_clouds_are_tinted_by() {
+        let mut app = planet_app("shell-only", fx(0), false);
+        frame(&mut app, 0);
+        assert!(layer_entities(&mut app).is_empty(), "no city layers without ground");
+        feed(&mut app, fx(1000));
+        frame(&mut app, 30);
+        assert_eq!(drawn(&mut app).pop, 200.0, "eased, not the sim's 1000");
+        let cities = app.world_mut().query::<&super::PlanetCities>().single(app.world()).unwrap();
+        let view = fx(1000);
+        assert_eq!(super::atmosphere_state(Some(cities), &view, sta_sim::EntityId(5)), Some((Some("fx".into()), 200.0)));
     }
 
     /// An unowned planet seen first, colonized later: still no snap, it fills in.

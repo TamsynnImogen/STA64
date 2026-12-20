@@ -6,6 +6,6 @@ kind = "int"
 purpose = "Minimum count of visual asteroids; below 1 crashes"
 
 [support]
-status = "partial"
-note = "Rock count is drawn; without the key the engine's own minimum applies (until #1725 STA64 used a smaller one of its own). Placement approximates the original."
+status = "yes"
+note = "Fewest rocks of an asteroid field: the count is drawn between this and maxAsteroids, and the engine's own minimum applies without the key (every game, executable, static), as STA64 does."
 verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }

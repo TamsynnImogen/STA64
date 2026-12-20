@@ -1423,9 +1423,11 @@ impl UnitDef {
     }
 
     /// Whether a shipyard's model follows its building (`buildAnimation`, class `shipyard`, every game; default off;
-    /// read from the executables, static). The value is read as a number, any non-zero value on.
-    pub fn animates_builds(&self) -> bool {
-        self.class.0 == "shipyard"
+    /// read from the executables, static). The value is read as a number, any non-zero value on. In the Armada II
+    /// family a starbase reads it too: its update runs the shipyard's (read from the executables, static); Armada I
+    /// keeps it to shipyards (its starbases are not checked).
+    pub fn animates_builds(&self, profile: crate::Profile) -> bool {
+        (self.class.0 == "shipyard" || (profile.is_armada2() && self.class.0 == "starbase"))
             && self.raw.i64("buildAnimation").map(|v| v != 0).or_else(|| self.raw.bool("buildAnimation")).unwrap_or(false)
     }
 

@@ -1439,8 +1439,8 @@ mod tests {
         // A 6400 x 3200 map counts its longer side, not the shorter.
         let wide = RadarMap::of_bounds(Vec2::ZERO, Vec2::new(6400.0, 3200.0));
         assert_eq!(at("100", &wide), 4);
-        // No `fieldRadius` key: the shared default, still twice the radius.
-        assert_eq!(texels("asteroidfield", "mapSize = 2\n", 0.0, &big), 8);
+        // No `fieldRadius` key: the engine's default, still twice the radius.
+        assert_eq!(texels("asteroidfield", "mapSize = 2\n", 0.0, &big), 4);
     }
 
     /// A nebula is its model's bounding radius wide, not its effect radius.
