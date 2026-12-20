@@ -283,16 +283,13 @@ pub fn combat_situation(
     Some((c, tracked))
 }
 
-/// Whether `u` is fully cloaked by the engine's phase cloaking device: the combat assessment skips such a unit, friend or
-/// enemy, before it counts anything (read from the executable, static: the object flag it tests is set only by that
-/// device while fully cloaked).
+/// Whether `u` is fully phase cloaked: the combat assessment skips such a unit, friend or enemy, before it counts
+/// anything (read from the executable and hooks, static: the object flag it tests is set while the engine's phase
+/// cloaking device, or a Fleet Operations cloak with `phaseCloak`, holds the unit fully cloaked; the cloak's `phased`).
 fn phase_cloaked(db: &sta_content::ContentDb, view: &sta_sim::WorldView, u: &sta_sim::UnitView, d: &UnitDef) -> bool {
     view.cloak_of(u.id).is_some_and(|row| row.phase == sta_sim::view::CloakPhase::Cloaked)
-        && sta_sim::specials::specials_of(db, d).any(|(kind, w)| kind == sta_sim::specials::SpecialKind::Cloak && w.class.0 == PHASE_CLOAK_CLASS)
+        && sta_sim::specials::cloak_def(db, d).is_some_and(|c| c.phased)
 }
-
-/// The engine's phase cloaking device class (its class label; read from the executable, static).
-const PHASE_CLOAK_CLASS: &str = "phasecloakdevice";
 
 /// A unit's last combat assessment: when it was made (game clock), what it found and the units it tracks.
 struct Assessment {
@@ -1624,10 +1621,20 @@ mod tests {
     #[test]
     fn a_fully_phase_cloaked_unit_is_not_counted() {
         use sta_sim::WorldSource;
-        // The enemy carries a phase cloak or a plain one; only the phase cloak, fully engaged, takes it out of the count.
-        for (class, cloaked, counted) in [("phasecloakdevice", true, 0), ("phasecloakdevice", false, 1), ("cloakingdevice", true, 1)] {
+        // The enemy carries a stock phase cloak, a plain one, or a Fleet Operations cloak with or without `phaseCloak`;
+        // only a phasing cloak, fully engaged, takes it out of the count.
+        let fleet = |phase: bool| sta_content::def::FleetCloak { initial: false, phase, disable_shields: false, shield_delay: 0, disable_weapons: false, drain: sta_sim::Fixed::ZERO };
+        for (class, fleet_cloak, cloaked, counted) in [
+            ("phasecloakdevice", None, true, 0),
+            ("phasecloakdevice", None, false, 1),
+            ("cloakingdevice", None, true, 1),
+            ("cloakingdeviceimp", Some(fleet(true)), true, 0),
+            ("cloakingdeviceimp", Some(fleet(false)), true, 1),
+        ] {
             let base = db_with(Profile::Fo4, flees);
-            let mut b = ContentDb::builder().profile(Profile::Fo4).weapon(sta_content::WeaponDef::new("veil", class, sta_content::WeaponKind::Beam));
+            let mut veil = sta_content::WeaponDef::new("veil", class, sta_content::WeaponKind::Beam);
+            veil.fleet_cloak = fleet_cloak;
+            let mut b = ContentDb::builder().profile(Profile::Fo4).weapon(veil);
             for w in base.weapons().cloned() {
                 b = b.weapon(w);
             }
@@ -1644,7 +1651,8 @@ mod tests {
                 view.cloak_rows = vec![sta_sim::view::CloakRow { id: EntityId(10), phase: sta_sim::view::CloakPhase::Cloaked, left: 0, total: 10 }];
             }
             let found = combat_situation(&db, &view, &sta_sim::ship_upgrades::ShipUpgrades::default(), PlayerId(0), EntityId(1));
-            assert_eq!(found.map(|(c, _)| c.enemies), Some(counted), "{class} cloaked {cloaked}");
+            let phase = fleet_cloak.map(|c| c.phase);
+            assert_eq!(found.map(|(c, _)| c.enemies), Some(counted), "{class} {phase:?} cloaked {cloaked}");
         }
     }
 

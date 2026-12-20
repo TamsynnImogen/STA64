@@ -570,3 +570,14 @@ fn a_crafts_own_model_draws_when_the_mount_lacks_the_default() {
     assert_eq!(bands(&app, without), 0);
     assert!(app.world().get::<BandsAttached>(without).is_some());
 }
+
+/// Every Fleet Operations hook renames the engine's shields-down model; the other profiles keep the stock one.
+#[test]
+fn the_default_shields_down_model_is_the_hooks_renamed_one_under_fleet_operations() {
+    for profile in [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4] {
+        assert_eq!(default_model(profile), FLEET_OPS_MODEL, "{profile:?}");
+    }
+    for profile in [sta_content::Profile::Sta2Classic, sta_content::Profile::Sta1Classic, sta_content::Profile::Native] {
+        assert_eq!(default_model(profile), MODEL, "{profile:?}");
+    }
+}

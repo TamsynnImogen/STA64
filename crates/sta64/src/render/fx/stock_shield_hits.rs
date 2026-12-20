@@ -217,7 +217,8 @@ fn impact_model(profile: Profile, def: Option<&UnitDef>, fraction: f32) -> Optio
 /// slot stock used for `upBuffer`, default 0; its ordnance collision tests and places the hit on the ellipsoid with the
 /// radii times the key, so a beam ends there). The cap itself and the shields-down drawing keep the craft's own
 /// ellipsoid: the shield draw multiplies by the key only for an object drawn at a scale of its own, which a craft is
-/// only when the strategic camera enlarges a small one, which STA64 does not do yet. No other game reads the key:
+/// only when the strategic camera enlarges a small one or a wormhole queue, a colony ship's or an evolver's construction
+/// effect scales it, which STA64 does not do yet (#2304). No other game reads the key:
 /// 1 there.
 pub fn shield_collision_scale(profile: Profile, def: Option<&UnitDef>) -> f32 {
     if profile != Profile::Fo4 {
