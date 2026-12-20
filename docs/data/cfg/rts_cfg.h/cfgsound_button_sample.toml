@@ -1,4 +1,6 @@
 file = "RTS_CFG.h"
 entry = "cfgSOUND_BUTTON_SAMPLE"
 status = "yes"
-note = "HUD click sound."
+note = "The original plays it only in the sound settings dialog; the in-game buttons take the race ODF's clickSound and rolloverSound at match start (executable, static; Fleet Operations hooks and Roots unchanged). STA64 uses it as the in-game click only until a race is set (the viewer, bench scenes). Armada I has no such entry."
+ignored = ["A1"]
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

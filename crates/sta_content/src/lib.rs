@@ -174,7 +174,7 @@ pub use race::Loadout;
 pub use race::RaceBoarding;
 pub use race::RaceCrew;
 pub use race::RaceDef;
-pub use race::RaceLogLabels;
+pub use race::{RaceButtonSounds, RaceLogLabels};
 pub use race::RaceScriptValues;
 pub use race::RaceOfficerText;
 pub use race::RaceRepair;

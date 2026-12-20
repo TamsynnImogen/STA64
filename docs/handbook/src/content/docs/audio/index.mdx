@@ -16,6 +16,7 @@ sources:
   - crates/sta_content/src/race.rs
   - crates/sta64/src/audio/music.rs
   - crates/sta64/src/media/locate.rs
+  - crates/sta64/src/audio/ui.rs
   - crates/sta_media/src/lib.rs
 adr:
   - "0004 D1"
@@ -43,6 +44,7 @@ giving a new name and pointing a key at it.
 | Give a map object a looping sound | set `ambientSound` (and the two ambient factors) in its ODF |
 | Change what a unit says when selected or ordered | the unit's voice keys (`eventSelect`, `eventMove`, `eventAttack`, ...; see [Unit voices](#unit-voices)) |
 | Change a race's music | see [Music](music/) |
+| Change the in-game button click and rollover | `clickSound` and `rolloverSound` in the race ODF (see [Button sounds](#button-sounds)) |
 | Replace an intro or mission movie | add a movie file with the same name, `.bik` or `.mp4` |
 
 ## Your first change
@@ -124,6 +126,32 @@ Everything is decoded to stereo at the file's own sample rate.
   level: each is at full level within the minimum distance times its own
   `ambientMinimumFactor` and fades with distance beyond it, and their levels
   add up in power.
+
+## Button sounds
+
+In Armada II and Fleet Operations (3.x, 4 and Roots) the in-game buttons take
+their sounds from the race you play. A race ODF's `clickSound` names the sound a
+button makes when pressed, `rolloverSound` the one it makes when the pointer
+comes onto it. Absent, each is the race's `name` with `_click.wav` or
+`_rollover.wav` added, so a race named `"myrace"` plays `myrace_click.wav` and
+`myrace_rollover.wav` unless it says otherwise. The sounds are set when the match
+starts, from your race (in a mission, the mission's race).
+
+```ini
+// my_race.odf
+clickSound = "myrace_press"
+rolloverSound = "myrace_hover"
+```
+
+A named file your mod does not have is logged once when the match starts and
+replaced by the engine's own button sound; when that is missing too, the
+buttons are silent. The config header's button sample is not used for these
+buttons. The front-end menus keep their own sounds, from the config header's
+shell button keys. Armada I has no such race keys.
+
+Sounds a mod ships are found like any other sound: in the mod's own sound
+folders, its parent mods and the base game, and under Roots also in the mod's
+copy in the settings folder.
 
 ## Unit voices
 
