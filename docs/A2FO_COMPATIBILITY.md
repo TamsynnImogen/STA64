@@ -177,6 +177,12 @@ then use those classes. Missing children cannot turn the presentation
 parent into a product or leave an unrestricted queue. See
 `sta_sim/tests/producer_pages.rs` for inherited definitions, direct
 commands, stock, snapshot and replay. This publishes a flat list.
+The guide (Live build submenus, p. 549) rejects ambiguous pages and
+allows at most 57 real targets. A2FOHybridBuild at 7eaa2c7 keeps the first
+valid page for a shared parent class and ignores a later page. STA64
+warns on duplicate parents. It excludes missing targets from the count,
+rejects all submenu children on overflow and preserves ordinary siblings.
+[Producer Pages](ALPHA_TESTBED.md#producer-pages-2284) covers inheritance.
 Nested UI navigation, research pods, AI verification and row 60's
 four-method hybrid producer remain open.
 

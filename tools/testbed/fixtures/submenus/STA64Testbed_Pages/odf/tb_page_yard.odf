@@ -1,0 +1,9 @@
+classLabel = "shipyard"
+unitName = "Patrol yard"
+race = "terran"
+basename = "euyard1"
+maxHealth = 1000
+buildItem0 = "tb_page_label"
+buildItem0Refit56 = "tb_t_destroyer"
+buildItem0Refit2 = "tb_t_scout"
+buildItem4 = "tb_t_miner"

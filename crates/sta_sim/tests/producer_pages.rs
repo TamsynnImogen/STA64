@@ -45,7 +45,8 @@ fn children_are_sparse_ordered_and_contribute_to_the_effective_digest() {
 
 #[test]
 fn page_cannot_be_purchased_and_child_keeps_its_own_cost_on_replay() {
-    for (page, valid) in [(PAGE, true), ("buildItem0Refit1=missing", false)] {
+    let overflow = full_page(57) + "buildItem1Refit0 = heavy\nbuildItem1 = heavy\n";
+    for (page, valid) in [(PAGE, true), ("buildItem0Refit1=missing", false), (overflow.as_str(), false)] {
         let db = load(Profile::Fo4, page);
         let mut map = MapDef::empty();
         map.objects.push(MapObject {
@@ -76,5 +77,55 @@ fn page_cannot_be_purchased_and_child_keeps_its_own_cost_on_replay() {
         assert_eq!(view.players[0].resources[0], Fixed::from_int(if valid { 75 } else { 100 }));
         let replay = Replay::decode(&game.finish().encode()).unwrap();
         assert_eq!(view.digest, replay.play(db).unwrap().digest());
+    }
+}
+
+fn full_page(count: usize) -> String {
+    (0..count).map(|i| format!("buildItem0Refit{i} = scout\n")).collect()
+}
+
+#[test]
+fn duplicate_page_identity_keeps_only_the_first_resolved_page() {
+    for profile in [Profile::Sta2Classic, Profile::Fo3, Profile::FleetOps4, Profile::Fo4] {
+        let db = load(profile, "buildItem0Refit5=scout\nbuildItem2=fleet/MENU.odf\nbuildItem2Refit9=heavy");
+        let yard = db.unit(db.key("yard").unwrap()).unwrap();
+        assert_eq!(yard.build.list.len(), 1, "{profile:?}");
+        assert_eq!(yard.build.list[0].key, db.key("scout").unwrap());
+    }
+}
+
+#[test]
+fn expanded_limit_counts_resolved_targets_and_preserves_ordinary_siblings() {
+    let products = |text: &str| {
+        let db = load(Profile::Fo4, text);
+        db.unit(db.key("yard").unwrap()).unwrap().build.list.iter()
+            .map(|item| item.odf.clone()).collect::<Vec<_>>()
+    };
+    let mut text = full_page(56);
+    text.push_str("buildItem0Refit56=absent\nbuildItem3=heavy\n");
+    assert_eq!(products(&text).len(), 57);
+    assert_eq!(products(&(full_page(57) + "buildItem3=heavy\n")), ["heavy"]);
+    assert_eq!(products("buildItem1=absent\nbuildItem1Refit0=scout"), ["menu"]);
+}
+
+#[test]
+fn testbed_inherited_page_collision_warns_and_cannot_add_products() {
+    const YARD: &str = include_str!("../../../tools/testbed/fixtures/submenus/STA64Testbed_Pages/odf/tb_page_yard.odf");
+    const DUPLICATE: &str = include_str!("../../../tools/testbed/fixtures/submenus/STA64Testbed_Pages/odf/tb_page_duplicate.odf");
+    let names = ["tb_page_yard", "tb_page_label", "tb_page_duplicate", "tb_t_scout", "tb_t_destroyer", "tb_t_miner", "tb_t_cruiser"]
+        .map(str::to_owned);
+    let (db, warnings) = sta_content::odf::load_with(Profile::FleetOps4, &Default::default(), &names, &mut |path, layer| {
+        if layer != 0 { return None; }
+        Some(match path.trim_end_matches(".odf") {
+            "tb_page_yard" => YARD,
+            "tb_page_duplicate" => DUPLICATE,
+            _ => "classLabel = craft\nmaxHealth = 100\n",
+        }.to_owned())
+    }).unwrap();
+    assert!(warnings.iter().any(|w| w.file.contains("tb_page_duplicate") && w.message.contains("duplicate submenu parent")));
+    for name in ["tb_page_yard", "tb_page_duplicate"] {
+        let yard = db.unit(db.key(name).unwrap()).unwrap();
+        let products: Vec<_> = yard.build.list.iter().map(|r| r.odf.as_str()).collect();
+        assert_eq!(products, ["tb_t_scout", "tb_t_destroyer", "tb_t_miner"]);
     }
 }

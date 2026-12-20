@@ -177,3 +177,15 @@ First run without a stock shell. Then copy the generated
 distinct. Missing and empty settings should match each other, with no
 geometry on the first run and the Frigate on the second. Cancellation
 must clear the preview in both runs.
+
+### Producer Pages (#2284)
+
+Place `tools/testbed/fixtures/submenus/STA64Testbed_Pages` beside
+`STA64Testbed` and mount the child with its sibling `pages.ini`.
+This fixture explicitly selects AssetVersion 40000. The left yard has
+two sparse children and one ordinary item. The right yard inherits
+that list and tries to reuse the page's name in another slot. Expect a
+duplicate-parent warning. The effective products on each side are scout,
+destroyer and miner, in that order. Neither the label nor the extra cruiser
+is orderable. This scenario checks the resolved roster, independent of
+nested HUD navigation.
