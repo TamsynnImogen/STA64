@@ -80,9 +80,9 @@ pub(in crate::ui::hud) struct AmmunitionTint(EntityId, usize);
 pub(in crate::ui::hud) fn tint_ammunition(
     feed: Res<HudFeed>,
     stock: Res<super::StockState>,
-    mut rows: Query<(&AmmunitionTint, Option<&mut SpriteText>, Option<&mut GuiImage>, Option<&mut BackgroundColor>)>,
+    mut rows: Query<(&AmmunitionTint, Has<StockBar>, Option<&mut SpriteText>, Option<&mut GuiImage>, Option<&mut BackgroundColor>)>,
 ) {
-    for (&AmmunitionTint(id, slot), text, icon, bar) in &mut rows {
+    for (&AmmunitionTint(id, slot), is_bar, text, icon, bar) in &mut rows {
         let Some([now, max]) = feed.view.ammunition.stores_for(id).map(|row| row[slot]) else { continue; };
         let fraction = now.to_f32() / max.to_f32();
         let (suffix, fallback) = if fraction <= 0.25 { ("CriticalColor", Color::srgb(1.0, 0.20, 0.15)) }
@@ -92,7 +92,9 @@ pub(in crate::ui::hud) fn tint_ammunition(
         let color = stock.layout.as_ref().and_then(|layout| layout.colour(&key)).unwrap_or(fallback);
         if let Some(mut text) = text && text.color != color { text.color = color; }
         if let Some(mut icon) = icon && icon.color != color { icon.color = color; }
-        if let Some(mut bar) = bar && bar.0 != color { bar.0 = color; }
+        // Bevy also gives labels and icons a background. Filling it with
+        // the foreground colour makes the caption disappear.
+        if is_bar && let Some(mut bar) = bar && bar.0 != color { bar.0 = color; }
     }
 }
 
@@ -1293,6 +1295,32 @@ mod tests {
         view::{PlayerView, WorldView},
     };
     use std::sync::Arc;
+
+    #[test]
+    fn ammunition_tint_changes_text_and_icons_without_filling_their_backgrounds() {
+        let mut app = App::new();
+        let mut feed = HudFeed::default();
+        let id = EntityId(1);
+        Arc::make_mut(&mut feed.view).ammunition.stores.push((id, [[Fixed::ONE; 2]; 3]));
+        app.insert_resource(feed)
+            .init_resource::<super::super::StockState>()
+            .add_systems(Update, tint_ammunition);
+        let tint = AmmunitionTint(id, 0);
+        let label = app.world_mut().spawn((
+            tint, SpriteText { text: "Reserve".into(), size: 12., color: Color::WHITE }, BackgroundColor(Color::NONE),
+        )).id();
+        let icon = app.world_mut().spawn((tint, GuiImage::new("reserve"), BackgroundColor(Color::NONE))).id();
+        let fill = app.world_mut().spawn((tint, StockBar::Ammunition(id, 0, 80.), BackgroundColor(Color::NONE))).id();
+        app.update();
+        let healthy = Color::srgb(0.25, 1.0, 0.30);
+        let world = app.world();
+        assert_eq!(world.get::<SpriteText>(label).unwrap().color, healthy);
+        assert_eq!(world.get::<GuiImage>(icon).unwrap().color, healthy);
+        assert_eq!(world.get::<BackgroundColor>(fill).unwrap().0, healthy);
+        for entity in [label, icon] {
+            assert_eq!(world.get::<BackgroundColor>(entity).unwrap().0, Color::NONE);
+        }
+    }
 
     #[test]
     fn magazine_labels_and_status_use_the_mounted_game_translation_first() {
