@@ -125,6 +125,19 @@ mod tests {
     }
 
     #[test]
+    fn positions_scale_once_and_a_disabled_builder_area_wins() {
+        use sta_content::gui_cfg::{GuiLayout, Rect};
+        let mut cfg = GuiLayout { canvas: (1600, 1200), ..Default::default() };
+        cfg.rects.insert("infoBuildDirectionalShieldsForwardArea".into(), Rect { x: 0, y: 0, w: 0, h: 0 });
+        let odf = sta_odf::resolve("probe.odf", &mut |_| Some("forwardShieldPos = 4 6 16 8".into())).unwrap();
+        let layout = StockLayout::new(&cfg, Vec2::new(800., 600.));
+        let ring = R::new(20., 40., 256., 64.);
+        assert_eq!(position(&layout, Vec2::ZERO, ring, false, &odf, 0), Some(R::new(22., 43., 8., 4.)));
+        assert_eq!(position(&layout, Vec2::ZERO, ring, true, &odf, 0), None);
+        assert_eq!(position(&layout, Vec2::ZERO, ring, false, &odf, 2), Some(R::new(72., 94., 152., 10.)));
+    }
+
+    #[test]
     fn depletion_thresholds_and_empty_tracks() {
         let colors = [Color::WHITE, Color::srgb(1., 0.5, 0.), Color::srgb(1., 0., 0.)];
         let sample = |n, fixed| style([Fixed::from_int(n), Fixed::from_int(4)], colors, fixed);
