@@ -7,6 +7,7 @@ mod inspector;
 mod map_settings;
 mod palette;
 mod panel;
+mod planets;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -204,6 +205,11 @@ impl Plugin for EditorPlugin {
             .add_systems(Update, tools.in_set(GameSet::Input).after(toggle_key).after(crate::input::orders::aim)
                 .run_if(resource_exists::<Editing>).run_if(in_state(AppState::InGame))
                 .run_if(crate::ui::ingame_menu::menu_closed).run_if(crate::cheats::input::game_input_free))
+            .add_systems(Update, planets::attach.in_set(GameSet::Interpolate)
+                .after(crate::render::units::sync_units).before(crate::render::units::attach_models)
+                .run_if(resource_exists::<Document>).run_if(resource_exists::<AuthoredIds>)
+                .run_if(resource_exists::<crate::render::units::UnitModels>)
+                .run_if(resource_exists::<Assets<crate::render::planet::PlanetMaterial>>))
             .add_systems(Update, (panel::draw, panel::inspector_grid_update, panel::inspector_error).chain().in_set(GameSet::Ui));
     }
 }
