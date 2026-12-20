@@ -15,3 +15,4 @@
 - [ ] Whether the original's repair queue, like its build queue, is exempt from station collision is not established; STA64 steps the repair entry and exit clear of the outline instead.
 - [ ] With a long outline a guided hull is carried further forward along its launch line before it turns to its rally point (the original's build queue releases it where its own queue manager does; not measured).
 - [ ] A finished hull from a builder without a launch node is not guided out and is let go at its launch point, which may lie inside the builder's outline; it is pushed out sideways there.
+- [ ] Queue entries are stepped with each ship's own body. A smaller ship behind a larger head can wait a little under its spacing behind the head (about 0.75 × the difference in radii, rounded to the 25-unit step); the gap stays positive.
