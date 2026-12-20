@@ -194,6 +194,19 @@ shipNameColor = 0.9 0.8 0.2
 systemIconLowColor = 0.95 0.8 0.15
 ```
 
+### Ammunition captions
+
+A stock ammunition row can use a game string key as its label. For
+example, set `photonTorpedoLabel` to a key in
+`Dynamic_Localized_Strings.h`. The selected unit panel looks up that key
+in the same mounted table as the unit name. A missing key falls back
+to a STA64 translation or the literal label. An explicitly empty entry
+hides the caption.
+
+The ready and waiting states look up `GUI_SD_SPE_READY` and
+`GUI_SD_AMMO_WAITING` in the same order. Their English fallbacks are
+“Ready” and “Resupply”.
+
 ### Tooltips
 
 The component definition ODF sets the tooltip delays in seconds:
