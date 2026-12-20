@@ -7,5 +7,5 @@ purpose = "Model used for the ordnance (only some ordnance classes use it)"
 
 [support]
 status = "yes"
-note = "Model of the ordnance, for the classes that use one."
-verified = { A1 = "exe", A2 = "exe", FO3 = "derived", FO4 = "derived", Roots = "derived" }
+note = "Model of the ordnance, for the classes that draw one (mines, the shield disruptor's shot, stasis, black hole creator, flux wave, commando team, mining beams). The engine's torpedo classes never draw it. Under the Fleet Operations hooks (FO 3.x, FO 4, Roots) the hooks' torpedo class unitorpedo draws it when its Sprite names no entry of the sprite table: native size, front along its flight, its sprite and emitter nodes included (Stock look; #2214)."
+verified = { A1 = "exe", A2 = "exe", FO3 = "exe", FO4 = "exe", Roots = "exe" }

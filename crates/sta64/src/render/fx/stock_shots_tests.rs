@@ -1120,6 +1120,7 @@ fn a_pulse_streak_and_a_torpedo_sprite_fly_to_their_target_and_end_on_the_hit() 
                     assert_eq!(s.path, ShotPath::Sprite);
                     assert!((c.distance(s.muzzle) - flown).abs() < 0.2, "sprite at {c} after {a} ticks");
                 }
+                Geom::Model { .. } => panic!("no model shot in this scene"),
                 Geom::None => {}
             }
         }
@@ -2248,4 +2249,107 @@ fn a_posed_sprite_on_its_own_clock_carries_its_own_frame() {
         assert_eq!(own.uv[quad * 4 + 2], [u + w, v + h]);
     }
     assert_ne!(own.uv[0], own.uv[4], "two sparks born apart show different frames");
+}
+
+/// A Fleet Operations hook torpedo (#2214): invented names.
+fn uni_torpedo(odf: &str, geometry: Option<&str>, sprite: Option<&str>) -> WeaponDef {
+    let look = ShotLook { sprite: sprite.map(str::to_owned), geometry: geometry.map(str::to_owned), radius: Some(4.0), ..default() };
+    weapon(odf, UNI_TORPEDO_CLASS, WeaponKind::Projectile, look)
+}
+
+const HOOK_PROFILES: [sta_content::Profile; 3] = [sta_content::Profile::Fo3, sta_content::Profile::FleetOps4, sta_content::Profile::Fo4];
+
+/// #2214: under the Fleet Operations hooks a torpedo of the hooks' class without a sprite of the table is drawn as its
+/// own `shotGeometry` model, so two such torpedoes with different models draw differently; without the hooks the class
+/// keeps today's drawing. Before: no stock drawing for the class in any game (one class-coloured bolt for all).
+#[test]
+fn a_hook_torpedo_without_a_sprite_is_drawn_as_its_own_model_under_every_fleet_operations_hook() {
+    let t = table();
+    let (a, b) = (uni_torpedo("w_uni_a", Some("Wuni_A.SOD"), None), uni_torpedo("w_uni_b", Some("wuni_b.sod"), None));
+    for profile in HOOK_PROFILES {
+        let spec = |d: &WeaponDef| stock_spec_in(RenderProfile::Stock, profile, d, &t);
+        let (sa, sb) = (spec(&a).expect("a model shot"), spec(&b).expect("a model shot"));
+        assert_eq!((sa.path, sa.model.as_deref()), (ShotPath::Model, Some("wuni_a")), "{profile:?}");
+        assert_eq!((sb.path, sb.model.as_deref()), (ShotPath::Model, Some("wuni_b")), "{profile:?}");
+        // The Remaster look draws by class, as it always did.
+        assert_eq!(stock_spec_in(RenderProfile::Refit, profile, &a, &t), None, "{profile:?}");
+    }
+    for profile in [sta_content::Profile::Sta1Classic, sta_content::Profile::Sta2Classic, sta_content::Profile::Native] {
+        assert_eq!(stock_spec_in(RenderProfile::Stock, profile, &a, &t), None, "{profile:?}: no hooks, no such class");
+        assert_eq!(hook_spec(profile, &a, &t), None, "{profile:?}");
+    }
+}
+
+/// #2214: the hooks draw the torpedo's sprite when its `Sprite` names an entry of the table (white, half size
+/// `Radius`), its model only when it does not, and nothing when it has neither. Invented names.
+#[test]
+fn a_hook_torpedo_takes_its_sprite_over_its_model_and_draws_nothing_without_either() {
+    let t = table();
+    for profile in HOOK_PROFILES {
+        let spec = |d: &WeaponDef| stock_spec_in(RenderProfile::Stock, profile, d, &t);
+        let sprite = spec(&uni_torpedo("w", Some("wuni_a.sod"), Some("TorpSpr"))).expect("a sprite shot");
+        assert_eq!((sprite.path, sprite.sprite.as_str(), sprite.radius, sprite.model), (ShotPath::Sprite, "TorpSpr", 4.0, None), "{profile:?}");
+        // A sprite name the table lacks counts as none.
+        let model = spec(&uni_torpedo("w", Some("wuni_a.sod"), Some("nosuchsprite"))).expect("a model shot");
+        assert_eq!((model.path, model.model.as_deref()), (ShotPath::Model, Some("wuni_a")), "{profile:?}");
+        let nothing = spec(&uni_torpedo("w", None, None)).expect("a shot that draws nothing");
+        assert_eq!((nothing.path, nothing.model), (ShotPath::Model, None), "{profile:?}");
+        // A sprite STA64 cannot draw the stock way keeps today's drawing.
+        assert_eq!(spec(&uni_torpedo("w", Some("wuni_a.sod"), Some("alphaspr"))), None, "{profile:?}");
+        // The engine's own torpedo class draws its sprite and never its model, also under the hooks.
+        let photon = WeaponDef { look: ShotLook { geometry: Some("wuni_a.sod".into()), ..torpedo().look }, ..torpedo() };
+        assert_eq!(spec(&photon).map(|s| (s.path, s.model)), Some((ShotPath::Sprite, None)), "{profile:?}");
+    }
+}
+
+#[test]
+fn a_model_faces_its_flight() {
+    for dir in [Vec3::NEG_Z, Vec3::X, Vec3::new(1.0, 0.5, -2.0)] {
+        let r = model_facing(dir, Quat::IDENTITY);
+        assert!((r * Vec3::NEG_Z).distance(dir.normalize()) < 1e-5, "{dir:?}: the model's front (-z) runs along the flight");
+    }
+    assert_eq!(model_facing(Vec3::ZERO, Quat::from_rotation_y(1.0)), Quat::from_rotation_y(1.0), "no flight: as it was");
+}
+
+fn uni_db(profile: sta_content::Profile) -> ContentDb {
+    let mut ship = UnitDef::new("t_ship", "cruiser");
+    ship.hardpoints = vec![Hardpoint { weapon: DefRef::new("w_uni"), node: "hp_uni".into(), arc: None }];
+    ContentBuilder::default()
+        .profile(profile)
+        .weapon(uni_torpedo("w_uni", Some("Wuni_A.SOD"), None))
+        .unit(ship)
+        .unit(UnitDef::new("t_target", "cruiser"))
+        .build()
+        .unwrap()
+}
+
+/// #2214: a fired hook torpedo flies as a stock shot carrying its model, placed at the shot and facing its flight while
+/// it flies; without the hooks it is not a stock shot. Invented content.
+#[test]
+fn a_fired_hook_torpedo_carries_its_model_along_its_flight() {
+    for profile in [sta_content::Profile::Fo4, sta_content::Profile::Sta2Classic] {
+        let setup = Setup { db: uni_db(profile), events: vec![(4, "w_uni", 0, 2)], ..Setup::new(ShotCfg::default()) };
+        let mut app = setup.app(Some(RenderProfile::Stock));
+        let mut posed = 0;
+        for _ in 0..12 {
+            app.update();
+            let mut q = app.world_mut().query::<(&StockShot, &super::super::a1::OrdnanceModel, &Transform, &Visibility)>();
+            for (s, m, tf, vis) in q.iter(app.world()) {
+                assert_eq!((s.path, m.name.as_str(), m.field), (ShotPath::Model, "wuni_a", None), "{profile:?}");
+                if let Geom::Model { c, dir } = s.geom {
+                    assert_eq!((tf.translation, *vis), (c, Visibility::Inherited), "{profile:?}");
+                    assert!((tf.rotation * Vec3::NEG_Z).distance(dir.normalize()) < 1e-4, "{profile:?}: faces its flight");
+                    posed += 1;
+                } else {
+                    assert_eq!(*vis, Visibility::Hidden, "{profile:?}");
+                }
+            }
+        }
+        if profile.has_fo_hook() {
+            assert!(posed > 0, "{profile:?}: the model was never placed");
+        } else {
+            assert_eq!(posed, 0, "{profile:?}");
+            assert!(shots(&mut app).is_empty(), "{profile:?}: no stock shot without the hooks");
+        }
+    }
 }
